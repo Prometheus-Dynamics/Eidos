@@ -7408,6 +7408,9 @@ const CELL_BASE_M: f64 = 0.01;
 const CELL_POINTS: usize = 2;
 const CELL_MAX: usize = 16;
 const CELL_OPEN_FRAMES: usize = 300;
+/// How far past a cell's face, as a share of its side, a settling point
+/// joins that open cell rather than opening its own (see `settled_cell`).
+const CELL_JOIN: f64 = 0.5;
 /// Dead slots (evicted or culled points no track holds) that make
 /// `budget_points` free them: at least this many, and at least an eighth of
 /// the table.
@@ -7452,6 +7455,52 @@ fn budget_cell(p: Point3, level: u8) -> u64 {
     (u64::from(level as u32) << 60) | (q(p.x) << 40) | (q(p.y) << 20) | q(p.z)
 }
 
+/// The cell a point settling at `p` joins: its own cell when that is open,
+/// else the open neighbour (of the 26 at `level`) whose cube lies nearest
+/// `p` when it lies within `CELL_JOIN` of a side, else its own (a new cell).
+/// A point of a mapped surface seen again lands within its triangulation
+/// error of where the first visit's points settled; where that error carries
+/// it over a cell face it joins the cell beyond instead of opening a new one,
+/// so revisits do not scatter points into new cells around the surface.
+fn settled_cell(cells: &HashMap<u64, BudgetCell>, p: Point3, level: u8) -> u64 {
+    let own = budget_cell(p, level);
+    if cells.contains_key(&own) {
+        return own;
+    }
+    let side = CELL_BASE_M * f64::from(1u32 << level);
+    let reach = CELL_JOIN * side;
+    // Per axis, the offset to the neighbouring cube and the distance to it.
+    let axis = |x: f64| {
+        let f = x / side - (x / side).floor();
+        [(-1.0, f * side), (0.0, 0.0), (1.0, (1.0 - f) * side)]
+    };
+    let (ax, ay, az) = (axis(p.x), axis(p.y), axis(p.z));
+    let mut best: Option<(f64, u64)> = None;
+    for &(dx, ex) in &ax {
+        for &(dy, ey) in &ay {
+            for &(dz, ez) in &az {
+                if dx == 0.0 && dy == 0.0 && dz == 0.0 {
+                    continue;
+                }
+                let d2 = ex * ex + ey * ey + ez * ez;
+                if d2 > reach * reach || best.is_some_and(|(b, _)| b <= d2) {
+                    continue;
+                }
+                let q = Point3 {
+                    x: p.x + dx * side,
+                    y: p.y + dy * side,
+                    z: p.z + dz * side,
+                };
+                let key = budget_cell(q, level);
+                if cells.contains_key(&key) {
+                    best = Some((d2, key));
+                }
+            }
+        }
+    }
+    best.map_or(own, |(_, key)| key)
+}
+
 /// Bounds the map's points per region, at keyframe time. A point that no
 /// track holds and that is not in the window adjustment has left the live
 /// map: it settles into a cell of space. Cells are sized by depth: the
@@ -7465,7 +7514,8 @@ fn budget_cell(p: Point3, level: u8) -> u64 {
 /// one not shown, then the oldest). So the first visit keeps its density and a
 /// region seen again and again keeps a fixed number of points. A loaded map's
 /// points are never evicted, and a point settling farther than `FAR_POINT_M`
-/// from the camera is dropped. An evicted point that was shown is removed from
+/// from the camera is dropped. A point just past the face of an open cell
+/// joins it rather than opening its own (`settled_cell`). An evicted point that was shown is removed from
 /// the consumer's map; once enough slots are dead they are freed
 /// (`free_dead_points`).
 fn budget_points(map: &mut MapState, front: &mut FrontEnd, frame: usize) -> Result<(), BoxError> {
@@ -7535,7 +7585,7 @@ fn budget_points(map: &mut MapState, front: &mut FrontEnd, frame: usize) -> Resu
         let level = *regions
             .entry(region_key(q))
             .or_insert_with(|| budget_level(depth));
-        let key = budget_cell(q, level);
+        let key = settled_cell(cells, q, level);
         points[i].cell = key;
         let cell = cells.entry(key).or_insert_with(|| BudgetCell {
             opened: frame,
@@ -8899,6 +8949,39 @@ mod map_floor_tests {
     #[test]
     fn the_loud_default_stays_loud() {
         assert_eq!(map_floor(unknown_covariance()), unknown_covariance());
+    }
+}
+
+#[cfg(test)]
+mod settled_cell_tests {
+    use super::*;
+
+    /// A point just past an open cell's face joins it; one past `CELL_JOIN`
+    /// of a side, or in its own open cell, keeps its own.
+    #[test]
+    fn a_point_just_past_an_open_cell_joins_it() {
+        let level = 3;
+        let side = CELL_BASE_M * f64::from(1u32 << level);
+        let mut cells = HashMap::new();
+        let at = |x: f64, y: f64, z: f64| Point3 { x, y, z };
+        let open = budget_cell(at(0.5 * side, 0.5 * side, 0.5 * side), level);
+        cells.insert(open, BudgetCell::default());
+        let near = at(1.2 * side, 0.5 * side, 0.5 * side);
+        assert_eq!(settled_cell(&cells, near, level), open, "past the +x face");
+        let corner = at(1.2 * side, 1.3 * side, -0.2 * side);
+        assert_eq!(settled_cell(&cells, corner, level), open, "past a corner");
+        let far = at(1.7 * side, 0.5 * side, 0.5 * side);
+        assert_eq!(
+            settled_cell(&cells, far, level),
+            budget_cell(far, level),
+            "too far: its own cell"
+        );
+        cells.insert(budget_cell(near, level), BudgetCell::default());
+        assert_eq!(
+            settled_cell(&cells, near, level),
+            budget_cell(near, level),
+            "its own cell is open"
+        );
     }
 }
 
