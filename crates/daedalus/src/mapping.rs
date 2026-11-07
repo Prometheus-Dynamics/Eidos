@@ -1772,11 +1772,21 @@ pub fn mapping_live_map(
         };
     }
 
+    // The internal detector (no detections wired in) reads the frame's own
+    // half-size level when the host attaches one; with detections the
+    // calibrator does not read the frame.
+    let calibration_levels = if tags.is_none() {
+        host_pyramid(&frame, &state.resident)?
+    } else {
+        Vec::new()
+    };
     if let Phase::Calibrating {
         calibrator, frames, ..
     } = &mut state.phase
     {
-        calibrator.observe(grey, tags, t_ns).map_err(map_error)?;
+        calibrator
+            .observe_with_pyramid(grey, &calibration_levels, tags, t_ns)
+            .map_err(map_error)?;
         *frames += 1;
     }
     let step = match &mut state.phase {
@@ -1861,7 +1871,9 @@ pub fn mapping_live_map(
     // due this frame replaces the mapper's camera, and once it has converged
     // the refiner is dropped.
     if let Some(calibrator) = refiner.as_mut() {
-        calibrator.observe(grey, tags, t_ns).map_err(map_error)?;
+        calibrator
+            .observe_with_pyramid(grey, &calibration_levels, tags, t_ns)
+            .map_err(map_error)?;
         if calibrator.refit_due() {
             if let Some(fit) = calibrator.refit().map_err(map_error)? {
                 mapper.update_calibration(fit.calibration);

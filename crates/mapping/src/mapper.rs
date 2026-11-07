@@ -252,6 +252,18 @@ impl LevelPools {
         )
     }
 
+    /// [`Self::new`] with no buffer made up front: the frame's buffers too
+    /// are made on first use, so a caller that never leases a frame (its
+    /// detections come from outside) holds none.
+    pub(crate) fn lazy(width: usize, height: usize, frames: usize) -> Self {
+        let size = |k: usize| (width >> k) * (height >> k);
+        Self(
+            (0..POOLED_LEVELS)
+                .map(|k| BufferPool::lazy(size(k), frames))
+                .collect(),
+        )
+    }
+
     fn level(&self, k: usize) -> &BufferPool {
         &self.0[k.min(POOLED_LEVELS - 1)]
     }

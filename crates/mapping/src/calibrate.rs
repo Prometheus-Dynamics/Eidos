@@ -26,7 +26,7 @@ use eidos_detectors::catalog::TrackedDetectorParams;
 
 use crate::api::{FitQuality, MapError, SelfCalibration};
 use crate::mapper::{
-    LevelPools, MAX_CALIBRATION_VIEWS, Sighting, calibration_views, detect_tags, lease,
+    LevelPools, MAX_CALIBRATION_VIEWS, Provided, Sighting, calibration_views, detect_tags, lease,
     sightings_of,
 };
 
@@ -178,7 +178,7 @@ impl TagCalibrator {
             out: TrackedTagOutput::default(),
             sightings: Vec::new(),
             observed: 0,
-            pools: LevelPools::new(config.width, config.height, 6),
+            pools: LevelPools::lazy(config.width, config.height, 6),
             first_ns: None,
             last_ns: 0,
             diversity: Diversity::default(),
@@ -201,6 +201,22 @@ impl TagCalibrator {
         tags: Option<&TrackedTagOutput>,
         t_ns: i64,
     ) -> Result<(), MapError> {
+        self.observe_with_pyramid(grey, &[], tags, t_ns)
+    }
+
+    /// [`Self::observe`] for a frame that carries its coarser levels
+    /// (`pyramid`, finest first, each the 2x2 box reduction of the one above,
+    /// as a camera ISP attaches them). Only the internal detector (`tags`
+    /// `None`) reads the frame: it then takes the half-size level from
+    /// `pyramid` instead of building it. With `tags` the frame is not copied
+    /// at all.
+    pub fn observe_with_pyramid<'a>(
+        &mut self,
+        grey: BorrowedLuma<'a>,
+        pyramid: &'a [BorrowedLuma<'a>],
+        tags: Option<&TrackedTagOutput>,
+        t_ns: i64,
+    ) -> Result<(), MapError> {
         if grey.width() != self.config.width || grey.height() != self.config.height {
             return Err(MapError::InvalidInput(format!(
                 "frame is {}x{}, the calibration runs at {}x{}",
@@ -210,12 +226,18 @@ impl TagCalibrator {
                 self.config.height
             )));
         }
-        let frame = self.observed;
-        let image = lease(grey, &self.pools, frame, None).map_err(MapError::internal)?;
         let found: Vec<Sighting> = match tags {
             Some(out) => sightings_of(out),
-            None => detect_tags(&mut self.detector, &mut self.out, &image)
-                .map_err(MapError::internal)?,
+            None => {
+                let provided = (!pyramid.is_empty()).then_some(Provided {
+                    views: pyramid,
+                    trusted: true,
+                });
+                let image = lease(grey, &self.pools, self.observed, provided)
+                    .map_err(MapError::internal)?;
+                detect_tags(&mut self.detector, &mut self.out, &image)
+                    .map_err(MapError::internal)?
+            }
         };
         self.record(t_ns, found);
         Ok(())
