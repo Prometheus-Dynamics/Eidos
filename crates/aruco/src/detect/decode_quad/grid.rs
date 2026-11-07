@@ -769,10 +769,18 @@ mod tests {
     /// A 36h11 tag (one-cell black border) rendered through [`steep_view`],
     /// 4x4 supersampled on a 200 background, and its integer corners.
     fn steep_tag_frame(id: usize) -> (FrameLease, ArucoQuad, [u8; 7]) {
+        steep_tag_frame_of(crate::ArucoDictionaryKind::AprilTag36h11, id)
+    }
+
+    /// [`steep_tag_frame`] for a 6x6 tag of `kind`.
+    fn steep_tag_frame_of(
+        kind: crate::ArucoDictionaryKind,
+        id: usize,
+    ) -> (FrameLease, ArucoQuad, [u8; 7]) {
         use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
         let scale = 100.0f32;
         let project = steep_view(scale);
-        let dict = crate::dictionary(crate::ArucoDictionaryKind::AprilTag36h11);
+        let dict = crate::dictionary(kind);
         let bytes = dict.marker_iter().nth(id).expect("marker").rotations[0];
         let cell = |u: f32, v: f32| -> u32 {
             if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
@@ -893,5 +901,80 @@ mod tests {
             )
             .expect("validate");
         assert_eq!(out.kept.items, detections.items, "{:?}", out.rejected);
+    }
+
+    /// Nearest code (id, corrections) of the payload of `values` (an 8x8
+    /// grid) read at its Otsu level, over every code and rotation of `dict`.
+    fn nearest_code(dict: &crate::ArucoDictionary, values: &[u8]) -> (u32, u32) {
+        let level = i16::from(otsu_dark_level(values).expect("split"));
+        let key = payload_key_above(values, 8, 1, 6, level);
+        let mut best = (u32::MAX, u32::MAX);
+        for marker in dict.marker_iter() {
+            for bytes in marker.rotations {
+                let code = bytes
+                    .iter()
+                    .take(5)
+                    .fold(0u64, |key, byte| (key << 8) | u64::from(*byte));
+                let d = (code ^ key).count_ones();
+                if d < best.1 {
+                    best = (marker.id, d);
+                }
+            }
+        }
+        best
+    }
+
+    /// A steep 36h12 tag whose bilinear grid lands nearest another code,
+    /// within the decoder's corrections: the decoder reads the quad again
+    /// with perspective cells, and reports the tag, not the bilinear code.
+    #[test]
+    fn a_steep_misread_is_replaced_by_the_perspective_reading() {
+        let kind = crate::ArucoDictionaryKind::ArucoMip36h12;
+        let dict = crate::dictionary(kind);
+        let id = 0;
+        let (frame, quad, _) = steep_tag_frame_of(kind, id);
+        let plane = StridedLuma::from_frame(&frame)
+            .expect("plane")
+            .expect("luma");
+        let read = |placement| {
+            let mut values = [0u8; MAX_GRID_CELLS];
+            sample_full_grid_mean3x3_at(
+                GridSource::Plane(plane),
+                quad_corners_f32(&quad),
+                8,
+                placement,
+                &mut values,
+            )
+            .expect("sample");
+            nearest_code(dict, &values[..64])
+        };
+        let (bilinear_id, bilinear_bits) = read(CellPlacement::Bilinear);
+        assert_ne!(bilinear_id, id as u32, "the bilinear grid reads the tag");
+        assert!(
+            bilinear_bits <= u32::from(dict.max_correction_bits),
+            "the bilinear code {bilinear_id} is {bilinear_bits} bits off"
+        );
+        assert_eq!(read(CellPlacement::Perspective), (id as u32, 0));
+
+        // As the tracked detector decodes: validation is a later stage.
+        let policy = crate::QuadDecodePolicy {
+            validation: None,
+            ..crate::QuadDecodePolicy::default()
+        };
+        let mut decoder =
+            crate::QuadDetectionDecoder::new_with_policy(dict, dict.max_correction_bits, policy);
+        let quads = crate::ArucoQuads { items: vec![quad] };
+        let detections = decoder
+            .apply(crate::DecodeQuadsArgs {
+                frame: &frame,
+                quads: &quads,
+            })
+            .expect("decode");
+        let found: Vec<(u32, u8)> = detections
+            .items
+            .iter()
+            .map(|d| (d.id, d.hamming_distance))
+            .collect();
+        assert_eq!(found, [(id as u32, 0)]);
     }
 }

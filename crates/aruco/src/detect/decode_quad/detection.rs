@@ -657,6 +657,7 @@ fn decode_quads_into(
             if !(grid_sample_mode && grid_source.is_some()) {
                 clock.lap(&mut phases.sample);
             }
+            let mut read_placement = placement;
             let decoded = match sampled {
                 Ok(decoded) => decoded,
                 Err(rejection) => {
@@ -683,6 +684,37 @@ fn decode_quads_into(
                     continue;
                 }
             };
+            let decoded = match grid_source {
+                Some(source) if grid_sample_mode && !border_candidate => {
+                    match cross_placement_read(
+                        decoder,
+                        source,
+                        sample_corners,
+                        sample_size,
+                        border_bits,
+                        placement,
+                        decoded,
+                        allowed_correction_bits(decoder.dictionary, validation.unwrap_or_default()),
+                        sampler.config.threshold,
+                        &mut grid,
+                    )? {
+                        CrossRead::Keep => decoded,
+                        CrossRead::Replace(read, other, count) => {
+                            grid_count = count;
+                            read_placement = other;
+                            read
+                        }
+                        CrossRead::Reject => {
+                            report.rejected_count = report.rejected_count.saturating_add(1);
+                            report.correction_reject_count =
+                                report.correction_reject_count.saturating_add(1);
+                            clock.lap(&mut phases.emit);
+                            break;
+                        }
+                    }
+                }
+                _ => decoded,
+            };
             if let (Some(config), Some(source)) = (validation, grid_source) {
                 let candidate = ArucoDetection2d {
                     id: decoded.id,
@@ -698,7 +730,7 @@ fn decode_quads_into(
                     (descriptor.width, descriptor.height),
                     &candidate,
                     sample_corners,
-                    placement,
+                    read_placement,
                     &mut grid,
                     grid_count,
                 )?;
@@ -732,6 +764,97 @@ fn decode_quads_into(
     report.packed_marker_scratch_bytes = std::mem::size_of::<[u8; 7]>();
     Ok(report)
 }
+
+/// A decode that spends more than half of the corrections validation
+/// allows (and misses them by at most [`PERSPECTIVE_RETRY_SLACK_BITS`]) is
+/// read again with its cells placed the other way (bilinear or
+/// perspective, [`CellPlacement`]). When that reading names another code
+/// with at least [`CROSS_READ_MARGIN_BITS`] fewer corrections, it is the
+/// better reading of the quad: on a steep view the bilinear cells sit off,
+/// and a grid read half a cell off can land within the corrections of a
+/// wrong code. Within half the allowed corrections it replaces the first
+/// reading ([`CrossRead::Replace`], its samples in `grid`); beyond that the
+/// two readings disagree with neither confident, and the quad is dropped
+/// ([`CrossRead::Reject`]). Thresholds scale with the dictionary's allowed
+/// corrections, so a code space that corrects nothing never reads twice.
+#[allow(clippy::too_many_arguments)]
+fn cross_placement_read(
+    decoder: &QuadDecoder,
+    source: GridSource<'_>,
+    corners: [PointF; 4],
+    sample_size: usize,
+    border_bits: usize,
+    placement: CellPlacement,
+    decoded: DecodedMarker,
+    allowed: u8,
+    threshold: u8,
+    grid: &mut [u8; MAX_GRID_CELLS],
+) -> EidosResult<CrossRead> {
+    // Up to the near-miss reach of the perspective retry: a grid further
+    // off is background, which the validator turns away anyway.
+    let bits = decoded.hamming_distance;
+    if u16::from(bits) * 2 <= u16::from(allowed)
+        || bits > allowed.saturating_add(PERSPECTIVE_RETRY_SLACK_BITS)
+        || projective_weights(corners).is_none()
+    {
+        return Ok(CrossRead::Keep);
+    }
+    let other = match placement {
+        CellPlacement::Bilinear => CellPlacement::Perspective,
+        _ => CellPlacement::Bilinear,
+    };
+    let mut cells = [0u8; MAX_GRID_CELLS];
+    let count = match source.plane() {
+        Some(plane)
+            if other == CellPlacement::Perspective
+                && cell_pitch(corners, sample_size) < PERSPECTIVE_POINT_MAX_CELL_PX =>
+        {
+            sample_full_grid_point_at(plane, corners, sample_size, other, &mut cells)?
+        }
+        _ => sample_full_grid_mean3x3_at(source, corners, sample_size, other, &mut cells)?,
+    };
+    let marker_size = usize::from(decoder.dictionary.marker_size);
+    let Ok(read) = otsu_grid_decode(
+        decoder,
+        &cells[..count],
+        sample_size,
+        border_bits,
+        marker_size,
+        threshold,
+        true,
+    ) else {
+        return Ok(CrossRead::Keep);
+    };
+    if read.id == decoded.id
+        || u16::from(read.hamming_distance) + u16::from(CROSS_READ_MARGIN_BITS)
+            > u16::from(decoded.hamming_distance)
+    {
+        return Ok(CrossRead::Keep);
+    }
+    // The two readings name different codes: the quad is ambiguous unless
+    // the better one is a confident read on its own, within half the
+    // allowed corrections.
+    if u16::from(read.hamming_distance) * 2 > u16::from(allowed) {
+        return Ok(CrossRead::Reject);
+    }
+    grid[..count].copy_from_slice(&cells[..count]);
+    Ok(CrossRead::Replace(read, other, count))
+}
+
+/// What [`cross_placement_read`] makes of a quad's first reading.
+enum CrossRead {
+    /// The first reading stands.
+    Keep,
+    /// The other placement's reading (and its cell count) replaces it.
+    Replace(DecodedMarker, CellPlacement, usize),
+    /// The readings disagree and neither is confident: the quad is dropped.
+    Reject,
+}
+
+/// How many fewer corrections the other cell placement's reading of a quad
+/// needs to replace the first reading ([`cross_placement_read`]): one bit
+/// is within the noise of a blurred cell.
+const CROSS_READ_MARGIN_BITS: u8 = 2;
 
 /// Per-quad Otsu decode of a full sampled grid. When every cell has the same
 /// value there is no split and the fixed `threshold` decides.
