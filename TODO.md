@@ -19,7 +19,7 @@ Owners of the open work, 2026-11-06. An item owned by a lane names it as **[lane
 - **resident/ISP:** the `ResidentLuma` copy policy, a tagged PiSP recording on Raze #1.
 - **pin+graph:** the joint Daedalus 04d747d / Styx / Lemnos 80d5d1e pin, the CM5 tag A/B, dense stage speed.
 - **live_map alloc:** zero steady allocations, keyframe admission on revisit, the new-corners cell search, LK.
-- **branches:** landing or deleting the old local branches, the `wip/rvv` renames.
+- **branches:** landing or deleting the old local branches (the `wip/rvv` renames landed as 0fdee0dc).
 - **coverage:** the RVV, NEON32 and GPU gaps, the `daedalus-accel` pin bump.
 
 ## Only on local commits, not on dev [lane: branches]
@@ -28,7 +28,6 @@ The branches lane lands or deletes each of these. `wip/gpu-2026-11-02` and `wip/
 
 | Where | State | What it holds | What is left to land it |
 |---|---|---|---|
-| `wip/rvv-2026-11-02` e8a13f53 (`$S/wt-rvve`) | Clippy clean with the GPU feature; no targeted CI | The three breaking API renames and their CHANGELOG entry | The application's sign-off, then targeted CI |
 | `wip/front-alpha-2026-11-02` bece4eae (`$S/wt-front-alpha`) | Clippy clean, seen in a 400-frame replay; no targeted CI | Front-end `stage-trace` timers (corner detect and select, LK sub-stages) | Targeted CI |
 | `archive/gpu-2026-11-02` fe87630c | Not built or tested | Paired and four-line SGM aggregate kernels; the startup probe times them against the existing two | Build, conformance, bench coverage, a V3D measurement |
 | `archive/arm-2026-11-02` a6a7461b | Each part passed CI on an older base; the combined run was stopped | NEON fill and features, plus a TODO note | Rebase on dev, targeted CI |
@@ -147,7 +146,7 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
 - **API dedup and review**
   - What: rerun the 2026-10-29 public-API audit (`$S/api-audit.md`) and merge duplicates.
   - Why: frozen-list items 7 and 9. The GPU, RVV and armv7 additions and the new ports came after it.
-  - Now: rerun on 2026-11-02 at dev 26ff2840 (same method; data in `$S/api-audit2/`). 14,302 pub definitions (13,693 before), 6,371 reachable; the application still names the same items (54 counting one test import the old extractor missed). From the first audit, D5 and D7 are resolved, D1 mostly, D3, D4 and D15 partly; the rest are open. New duplicates N1 to N12 are proposed, and no API change is on dev. The three breaking renames are on local `wip/rvv-2026-11-02`, not applied. Non-breaking: ray tables (N1), half downscale and halving (N2), tight copies of a `BorrowedLuma` (N3), pyramid weights (N4), the backend label mapping (N6), node ids and port names as pub consts (N7), test conform helpers (N8), `AT_HWCAP` readers (N9), armv7 shims (N10), grey invert (N12). Breaking, needs the application's sign-off first: `gpu::SweepPoll` into `ReadState` (N5); `gpu::{PAGE_BLOCKS, WindowStats, GpuDepthImage}` renamed (N11); the benches' `backend_kind_label`. Also found: `frame::luma_strided_row` still floors `src.len() / stride` (the top-10 #1 sibling), and `dense.rs` leaks one string per backend fallback (`Box::leak`).
+  - Now: rerun on 2026-11-02 at dev 26ff2840 (same method; data in `$S/api-audit2/`). 14,302 pub definitions (13,693 before), 6,371 reachable; the application still names the same items (54 counting one test import the old extractor missed). From the first audit, D5 and D7 are resolved, D1 mostly, D3, D4 and D15 partly; the rest are open. New duplicates N1 to N12 were proposed. Landed: the breaking renames N5 (`gpu::SweepPoll` into `ReadState`), N11 (`gpu::{PAGE_BLOCKS, WindowStats, GpuDepthImage}`) and N6 (the benches' `backend_kind_label` into `CvBackendKind::label`), 0fdee0dc, signed off 2026-11-06; and the `frame::luma_strided_row` floor (the top-10 #1 sibling), 0621a22c. Open, non-breaking: ray tables (N1), half downscale and halving (N2), tight copies of a `BorrowedLuma` (N3), pyramid weights (N4), node ids and port names as pub consts (N7), test conform helpers (N8), `AT_HWCAP` readers (N9), armv7 shims (N10), grey invert (N12). Also open: `dense.rs` leaks one string per backend note (`Box::leak` into `DenseStatus::backend_detail`, a `&'static str`, kept so the status output does not allocate); the fix changes that public member's type. No lane owns this item; it overlaps the leap's C surface, which trims the same public surface.
   - Done when: the audit shows no new duplicates and the application compiles against the result.
   - Blocked by: nothing.
 
@@ -198,7 +197,7 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
   - Why: user rule of 2026-10-30. "Impossible" only where the hardware physically lacks the feature.
   - Now, at 5a884137: 1065 passes, no failures. By backend: scalar 215 and wired 215 of 215 (997d475c to 20352ffc), AVX2 125, SSE2 124, NEON64 126, NEON32 122, RVV 127, GPU 33 on dev 2026-11-02 (see GPU coverage), portable SIMD 0.
   - Done when: `accel-matrix render --release` passes and the marker scan is clean.
-  - Blocked by: the per-backend gaps below, and the `daedalus-accel` pin bump from 03cb4a8 to 5a1404c with the fixed-function mappings and a re-render [lane: coverage].
+  - Blocked by: the per-backend gaps below. The `daedalus-accel` pin moved from 03cb4a8 to 5a1404c with the fixed-function mappings in 5c84c1cc; the release re-render is the coverage lane's.
 
 - **RVV kernels: what is left** [lane: coverage]: written, untested on board **[board: K230D]**
   - What: RVV kernels for the ops without one.
@@ -366,7 +365,7 @@ These only say what gets run when the user calls a release.
 - **"120 fps on one core"** under When Eidos reopens: a duplicate of the first Alpha (Raze) item.
 - **"PiSP job cost"** under When Eidos reopens: a caution, not a task; kept as a header note.
 - **"Raze #2 reboot"** under When Eidos reopens: a caution, not a task; kept as a header note.
-- **The "When Eidos reopens" section:** Eidos reopened on 2026-11-06; its other items moved (the matrix pin to the coverage lane, the MCU footprint to Done).
+- **The "When Eidos reopens" section:** Eidos reopened on 2026-11-06; its other items moved (the matrix pin landed in 5c84c1cc, the MCU footprint to Done).
 
 ## Done
 
@@ -376,6 +375,9 @@ These only say what gets run when the user calls a release.
 - **Lone-tag pose ambiguity:** fe385046 (a lone small tag fused with the last pose after a relocalisation; flips 2, 3, 0, 0, 0, 0 → 0 over 6 seeds, max 71.9 → 22.4 cm on seed 0), 35471794 (a lone tag under 30 px on fewer than 4 points is held; turnaway wrong-branch commits 78 of 20,216 → 1 of 19,965 over 30 seeds, worst 211.2 → 59.6 cm and 30.7° → 9.1°), 6399cc1a and b772baad (held when its pose fits worse than 1.5 px; seed 27 75.0 → 38.9 cm without the far-point rule). x86 only. Closed: no input shows a well-fitting (under 1.5 px) one-point commit on the wrong branch; reopen if one turns up.
 - **MCU and small-RAM footprint:** measured once and recorded in 1dc62318 (counting allocator and painted stack, 2042-frame recording, 1280x800 and 640x400; the bench code is kept outside the repository). Heap peak, 64-bit: tags 2.61 / 1.47 MiB, tags + live_map 23.89 / 5.55 MiB; stack: tags 11.0 KiB (x86_64), tags + live_map 79.3 KiB. Gaps, as listed: K230D fits about 55 MiB but a 20-minute session projects to about 47.5 MiB (board curve under K230D RAM fit); RV1106-class has no gap (3.1 / 1.9 MiB tags); ESP32-P4: the tag heap fits PSRAM, but `eidos-aruco` and `eidos-detectors` need `std` and riscv32 has no std target. The 168,650 steady allocations per 1021 frames of tags + live_map are the live_map alloc lane's.
 - **`wired_at` call sites:** 997d475c (per-op wired call sites for every op), 20352ffc (scalar 215 and wired 215 of 215).
+- **API renames N5, N11, N6:** 0fdee0dc (`gpu::SweepPoll` → `gpu::ReadState`, `PAGE_BLOCKS` → `TSDF_PAGE_BLOCKS`, `WindowStats` → `WindowStatsPlanes`, `GpuDepthImage` → `GpuDownsampleRemap`, `backend_kind_label(kind)` → `kind.label()`), from `wip/rvv-2026-11-02`.
+- **`daedalus-accel` pin 03cb4a8 → 5a1404c:** 5c84c1cc, with the fixed-function rows mapped onto Daedalus image nodes and the KPU-only rows deferred.
+- **`luma_strided_row` keeps an unpadded row's last pixel:** 0621a22c, the sibling of 042420c9; scalar, SSE2 and NEON stride-2 kernels sized by `ceil(src.len() / stride)`.
 
 ### 2026-11-06
 
