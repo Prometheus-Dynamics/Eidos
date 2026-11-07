@@ -36,7 +36,7 @@ use crate::census::{
     census_nibbles, census_planes, census_planes_rows, census_words, pad_into, replicate_border,
 };
 use crate::depth_map::{DepthMap, Rays};
-use crate::image::{downsample_half, half_calibration};
+use crate::image::downsample_halvings;
 use crate::sgm::{BandRows, Bands, SgmPaths, aggregate_band_rows};
 use eidos_frame::BorrowedLuma;
 
@@ -854,10 +854,7 @@ impl PlaneSweep {
                 .coarse
                 .get_or_insert_with(|| Box::new(PlaneSweep::new(coarse_config)));
             coarse.set_config(coarse_config);
-            let mut coarse_calibration = *calibration;
-            for _ in 0..c.halvings {
-                coarse_calibration = half_calibration(&coarse_calibration);
-            }
+            let coarse_calibration = calibration.halved(c.halvings as u32);
             self.coarse_grey.resize_with(neighbours.len() + 1, Vec::new);
             let size = halve(
                 reference.image,
@@ -2181,24 +2178,12 @@ fn halve(
     tmp: &mut Vec<u8>,
     out: &mut Vec<u8>,
 ) -> EidosResult<(usize, usize)> {
-    match halvings {
-        1 => downsample_half(image, out),
-        2 => {
-            let (w, h) = downsample_half(image, tmp)?;
-            downsample_half(BorrowedLuma::tight_grey(tmp, w, h)?, out)
-        }
-        _ => Err(EidosError::InvalidFrameDescriptor {
+    if !matches!(halvings, 1 | 2) {
+        return Err(EidosError::InvalidFrameDescriptor {
             reason: "coarse-to-fine sweep takes 1 or 2 halvings",
-        }),
+        });
     }
-}
-
-/// `image` copied tight into `out`.
-fn compact_into(image: BorrowedLuma<'_>, out: &mut Vec<u8>) {
-    out.clear();
-    for y in 0..image.height() {
-        out.extend_from_slice(image.line(y));
-    }
+    downsample_halvings(image, halvings, tmp, out)
 }
 
 /// `pose * point`.

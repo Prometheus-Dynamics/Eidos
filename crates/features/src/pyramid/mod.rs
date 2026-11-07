@@ -186,10 +186,8 @@ impl Pyramid {
         self.levels.clear();
         let mut offset = 0;
         for level in 0..levels {
-            let scale = f64::from(scale_factor).powf(level as f64) as f32;
-            let inv_scale = 1.0 / scale;
-            let width = (image.width() as f32 * inv_scale).round_ties_even() as usize;
-            let height = (image.height() as f32 * inv_scale).round_ties_even() as usize;
+            let (width, height, scale) =
+                orb_level_shape(image.width(), image.height(), scale_factor, level);
             let stride = width + 2 * border;
             self.levels.push(Level {
                 width,
@@ -530,10 +528,31 @@ fn pad_reflect(block: &mut [u8], level: Level, border: usize, columns: &mut Vec<
     }
 }
 
+/// Level `level` of the pyramid of a `width x height` image: its width,
+/// height and scale (`scale_factor^level`), as OpenCV's ORB sizes them. The
+/// GPU pyramid sizes its levels with it, so both stay the same.
+#[doc(hidden)]
+pub fn orb_level_shape(
+    width: usize,
+    height: usize,
+    scale_factor: f32,
+    level: usize,
+) -> (usize, usize, f32) {
+    let scale = f64::from(scale_factor).powf(level as f64) as f32;
+    let inv_scale = 1.0 / scale;
+    (
+        (width as f32 * inv_scale).round_ties_even() as usize,
+        (height as f32 * inv_scale).round_ties_even() as usize,
+        scale,
+    )
+}
+
 /// OpenCV `interpolationLinear::getCoeffs`: source offset and 8-bit
 /// fixed-point weights per destination index, and the first and one past
-/// the last index that interpolate (the others replicate an edge).
-fn linear_weights(
+/// the last index that interpolate (the others replicate an edge). The GPU
+/// pyramid builds its tables with it.
+#[doc(hidden)]
+pub fn orb_linear_weights(
     src_len: usize,
     dst_len: usize,
     offsets: &mut Vec<u32>,
@@ -611,9 +630,9 @@ fn resize_linear_exact(
     let (dst_w, dst_h) = (level.width, level.height);
     let (src_w, src_h) = (src.width(), src.height());
     let (x_first, x_end) =
-        linear_weights(src_w, dst_w, &mut scratch.x_offsets, &mut scratch.x_weights);
+        orb_linear_weights(src_w, dst_w, &mut scratch.x_offsets, &mut scratch.x_weights);
     let (y_first, y_end) =
-        linear_weights(src_h, dst_h, &mut scratch.y_offsets, &mut scratch.y_weights);
+        orb_linear_weights(src_h, dst_h, &mut scratch.y_offsets, &mut scratch.y_weights);
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     if route == Route::Neon {
         let (first, end) = (x_first.min(dst_w), x_end.max(x_first.min(dst_w)));

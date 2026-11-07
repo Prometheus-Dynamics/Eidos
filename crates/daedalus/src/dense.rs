@@ -91,7 +91,7 @@ use eidos_calibration::{CameraCalibration as Calibration, Se3Transform};
 use eidos_core::FrameLease;
 use eidos_depth::{
     CoarseToFine, DepthMap, FamilyCombine, MAX_SWEEP_DIRECTIONS, PlaneFill, PlaneFillConfig,
-    PlaneSweep, PlaneSweepConfig, SgmPaths, SweepView, downsample_half, half_calibration,
+    PlaneSweep, PlaneSweepConfig, SgmPaths, SweepView, downsample_halvings,
 };
 use eidos_reconstruction::{
     DepthImage, ExtractionConfig, IntegrationConfig, MeshExtractor, PostConfig, TriangleMesh,
@@ -1444,32 +1444,16 @@ fn halve(
     scratch: &mut Vec<u8>,
 ) -> Result<(), String> {
     let full = BorrowedLuma::grey(pixels, width, height, stride).map_err(|e| format!("{e:?}"))?;
-    if halvings == 0 {
-        out.clear();
-        for y in 0..height {
-            out.extend_from_slice(&pixels[y * stride..y * stride + width]);
-        }
-        return Ok(());
-    }
-    let (mut w, mut h) = downsample_half(full, out).map_err(|e| format!("{e:?}"))?;
-    for _ in 1..halvings {
-        core::mem::swap(out, scratch);
-        let src = BorrowedLuma::tight_grey(scratch, w, h).map_err(|e| format!("{e:?}"))?;
-        (w, h) = downsample_half(src, out).map_err(|e| format!("{e:?}"))?;
-    }
-    // The buffers swap between the sizes, so `out` may hold a larger one's
-    // capacity: kept frames would hold it for their whole window.
+    downsample_halvings(full, halvings, scratch, out).map_err(|e| format!("{e:?}"))?;
+    // `out` may hold a larger step's capacity (three halvings or more): kept
+    // frames would hold it for their whole window.
     out.shrink_to_fit();
     Ok(())
 }
 
 /// The calibration of the frames halved `halvings` times (the sweep size).
 fn half_of(calibration: &Calibration, halvings: u32) -> Calibration {
-    let mut half = *calibration;
-    for _ in 0..halvings {
-        half = half_calibration(&half);
-    }
-    half
+    calibration.halved(halvings)
 }
 
 /// A sweep-size image of `grey` (`width` x `height`) with its pose.

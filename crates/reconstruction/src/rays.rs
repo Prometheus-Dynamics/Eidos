@@ -3,7 +3,7 @@
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
-use eidos_calibration::{CameraCalibration, PixelCoordinate, unproject_pixel};
+use eidos_calibration::{CameraCalibration, unproject_rows};
 
 /// The ray through one pixel centre: the undistorted normalised point
 /// `(x/z, y/z)` and `|(x/z, y/z, 1)|`, the range per unit of depth. A
@@ -69,29 +69,20 @@ impl RayTable {
         }
         let first = self.rays.len() / width.max(1);
         let end = first.saturating_add(rows).min(height);
-        {
-            for y in first..end {
-                for x in 0..width {
-                    let pixel = PixelCoordinate {
-                        u: x as f64,
-                        v: y as f64,
-                    };
-                    let ray = match unproject_pixel(pixel, calibration) {
-                        Some(n) if n.x.is_finite() && n.y.is_finite() => Ray {
-                            x: n.x as f32,
-                            y: n.y as f32,
-                            range_per_depth: (n.x * n.x + n.y * n.y + 1.0).sqrt() as f32,
-                        },
-                        _ => Ray {
-                            x: f32::NAN,
-                            y: f32::NAN,
-                            range_per_depth: f32::NAN,
-                        },
-                    };
-                    self.rays.push(ray);
-                }
-            }
-        }
+        self.rays.extend(
+            unproject_rows(calibration, width, first..end).map(|ray| match ray {
+                Some(n) if n.x.is_finite() && n.y.is_finite() => Ray {
+                    x: n.x as f32,
+                    y: n.y as f32,
+                    range_per_depth: (n.x * n.x + n.y * n.y + 1.0).sqrt() as f32,
+                },
+                _ => Ray {
+                    x: f32::NAN,
+                    y: f32::NAN,
+                    range_per_depth: f32::NAN,
+                },
+            }),
+        );
         if end < height {
             return false;
         }

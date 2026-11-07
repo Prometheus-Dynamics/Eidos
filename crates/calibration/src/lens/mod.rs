@@ -73,6 +73,25 @@ impl CalibrationStatus {
 }
 
 impl CameraCalibration {
+    /// The camera of an image reduced 2x2 `halvings` times (each output
+    /// pixel the mean of a 2x2 block, odd trailing rows and columns dropped).
+    /// Pixel centres are at integer coordinates, so after one halving output
+    /// pixel `i` is centred on source coordinate `2 i + 0.5`: the focal
+    /// lengths and skew halve and `c` maps to `(c - 0.5) / 2`. The lens model
+    /// and its coefficients are unchanged.
+    pub fn halved(&self, halvings: u32) -> CameraCalibration {
+        let mut half = *self;
+        for _ in 0..halvings {
+            let k = &mut half.intrinsics;
+            k.fx *= 0.5;
+            k.fy *= 0.5;
+            k.skew *= 0.5;
+            k.cx = (k.cx - 0.5) * 0.5;
+            k.cy = (k.cy - 0.5) * 0.5;
+        }
+        half
+    }
+
     /// See [`CalibrationStatus`].
     pub fn status(&self) -> CalibrationStatus {
         let k = self.intrinsics;
@@ -278,6 +297,28 @@ pub fn unproject_pixel(pixel: PixelCoordinate, calibration: &CameraCalibration) 
         calibration.distortion,
         calibration.lens_model,
     )
+}
+
+/// The undistorted normalised point of every pixel centre in rows `rows` of
+/// a `width`-wide image of `calibration`, row-major: [`unproject_pixel`] at
+/// integer coordinates, `None` where the lens has no inverse. The per-pixel
+/// ray tables (depth, fusion, the GPU stages) are all made from it.
+pub fn unproject_rows(
+    calibration: &CameraCalibration,
+    width: usize,
+    rows: core::ops::Range<usize>,
+) -> impl Iterator<Item = Option<Point2>> + '_ {
+    rows.flat_map(move |v| {
+        (0..width).map(move |u| {
+            unproject_pixel(
+                PixelCoordinate {
+                    u: u as f64,
+                    v: v as f64,
+                },
+                calibration,
+            )
+        })
+    })
 }
 
 /// The pixel a camera-frame point projects to, through the calibration's

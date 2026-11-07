@@ -43,12 +43,12 @@ use std::time::Instant;
 
 use daedalus::gpu::{FragmentPass, FragmentRects, GpuStorage, GpuTexture, wgpu};
 use eidos_calibration::{
-    CameraCalibration, LensModel, PixelCoordinate, Point3, Se3Transform,
-    project_camera_point_checked, se3_compose, se3_inverse, unproject_pixel,
+    CameraCalibration, LensModel, Point3, Se3Transform, project_camera_point_checked, se3_compose,
+    se3_inverse, unproject_rows,
 };
 use eidos_depth::{
     CensusCost, CoarseToFine, DepthMap, FamilyCombine, PlaneSweepConfig, SgmPaths, SweepReport,
-    SweepView, half_calibration, plan,
+    SweepView, plan,
 };
 use eidos_frame::BorrowedLuma;
 
@@ -3364,25 +3364,13 @@ fn push_rays(
     width: usize,
     rows: std::ops::Range<usize>,
 ) {
-    for v in rows {
-        for u in 0..width {
-            let ray = unproject_pixel(
-                PixelCoordinate {
-                    u: u as f64,
-                    v: v as f64,
-                },
-                calibration,
-            );
-            out.push(ray.map_or([f64::NAN; 2], |point| [point.x, point.y]));
-        }
-    }
+    out.extend(
+        unproject_rows(calibration, width, rows)
+            .map(|ray| ray.map_or([f64::NAN; 2], |point| [point.x, point.y])),
+    );
 }
 
 /// The coarse level's calibration: `calibration` halved `c.halvings` times.
 fn coarse_calibration(calibration: &CameraCalibration, c: CoarseToFine) -> CameraCalibration {
-    let mut out = *calibration;
-    for _ in 0..c.halvings {
-        out = half_calibration(&out);
-    }
-    out
+    calibration.halved(c.halvings as u32)
 }

@@ -46,7 +46,7 @@ mod vector;
 pub use census::MAX_CENSUS_RADIUS;
 pub use consistency::{ConsistencyConfig, ConsistencyFilter, PosedDepth};
 pub use depth_map::DepthMap;
-pub use image::{downsample_half, half_calibration, remap_bilinear};
+pub use image::{downsample_half, downsample_halvings, half_calibration, remap_bilinear};
 pub use prior::{Plane, PlanePrior, PlanePriorConfig, RansacConfig, fit_planes};
 pub use semidense::{SemiDenseConfig, SemiDenseFilter, UpdateReport};
 pub use sgm::SgmPaths;

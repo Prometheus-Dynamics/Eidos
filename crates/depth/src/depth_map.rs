@@ -3,7 +3,7 @@
 
 use alloc::vec::Vec;
 
-use eidos_calibration::{CameraCalibration, PixelCoordinate, unproject_pixel};
+use eidos_calibration::{CameraCalibration, unproject_rows};
 
 /// A dense depth map of one camera image: per pixel, the depth along the
 /// optical axis (the camera-frame `z`, in the poses' length unit) or `0.0`
@@ -130,19 +130,10 @@ impl Rays {
         let (calibration, width, height) = key;
         let first = self.rays.len() / width.max(1);
         let end = rows.min(height);
-        for v in first..end {
-            for u in 0..width {
-                let ray = unproject_pixel(
-                    PixelCoordinate {
-                        u: u as f64,
-                        v: v as f64,
-                    },
-                    &calibration,
-                );
-                self.rays
-                    .push(ray.map_or([f64::NAN; 2], |point| [point.x, point.y]));
-            }
-        }
+        self.rays.extend(
+            unproject_rows(&calibration, width, first..end)
+                .map(|ray| ray.map_or([f64::NAN; 2], |point| [point.x, point.y])),
+        );
         if self.rays.len() < width * height {
             return false;
         }

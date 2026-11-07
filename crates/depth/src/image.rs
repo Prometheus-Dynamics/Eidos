@@ -41,18 +41,39 @@ pub fn downsample_half(src: BorrowedLuma<'_>, dst: &mut Vec<u8>) -> EidosResult<
     Ok((width, height))
 }
 
-/// The camera of an image reduced by [`downsample_half`]: pixel centres at
-/// integer coordinates, so output pixel `i` is centred on source coordinate
-/// `2 i + 0.5`. The lens model and its coefficients are unchanged.
+/// `src` reduced by [`downsample_half`] `halvings` times into `dst` (tight).
+/// The steps alternate between `tmp` and `dst` so that the last lands in
+/// `dst`: with two halvings `tmp` holds the first. The buffers are never
+/// swapped, so each keeps its own size. Zero halvings copies `src` tight.
+/// Returns the output size.
+pub fn downsample_halvings(
+    src: BorrowedLuma<'_>,
+    halvings: usize,
+    tmp: &mut Vec<u8>,
+    dst: &mut Vec<u8>,
+) -> EidosResult<(usize, usize)> {
+    if halvings == 0 {
+        src.copy_tight_into(dst);
+        return Ok((src.width(), src.height()));
+    }
+    // Step `i` writes `dst` when an even number of steps follow it.
+    let into_dst = |step: usize| (halvings - 1 - step).is_multiple_of(2);
+    let mut size = downsample_half(src, if into_dst(0) { &mut *dst } else { &mut *tmp })?;
+    for step in 1..halvings {
+        let (from, to) = if into_dst(step) {
+            (&*tmp, &mut *dst)
+        } else {
+            (&*dst, &mut *tmp)
+        };
+        size = downsample_half(BorrowedLuma::tight_grey(from, size.0, size.1)?, to)?;
+    }
+    Ok(size)
+}
+
+/// The camera of an image reduced by [`downsample_half`]:
+/// [`CameraCalibration::halved`] once.
 pub fn half_calibration(calibration: &CameraCalibration) -> CameraCalibration {
-    let mut half = *calibration;
-    let k = &mut half.intrinsics;
-    k.fx *= 0.5;
-    k.fy *= 0.5;
-    k.skew *= 0.5;
-    k.cx = (k.cx - 0.5) * 0.5;
-    k.cy = (k.cy - 0.5) * 0.5;
-    half
+    calibration.halved(1)
 }
 
 /// `src` resampled through `map` into `dst` (tight, `map.width x

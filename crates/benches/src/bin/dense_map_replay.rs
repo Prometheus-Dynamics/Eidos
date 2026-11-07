@@ -45,7 +45,7 @@
 //!
 //! `MAP_JSON` is the output of `live_map_replay` (its `live` poses) or of
 //! `tag_map_replay` (its `smoothed` poses), with the camera it calibrated.
-//! The frames are halved (`downsample_half`, `half_calibration`). Every
+//! The frames are halved (`downsample_halvings`, `CameraCalibration::halved`). Every
 //! `--key-every`-th posed frame is a keyframe; its depth comes from a plane
 //! sweep against up to four posed frames within `--window` frames of it,
 //! chosen 10 to 80 cm away (two before and two after it, or four before with
@@ -78,7 +78,7 @@ use eidos_depth::{
     CensusCost, CoarseToFine, ConsistencyConfig, ConsistencyFilter, DepthFilter, DepthFilterConfig,
     DepthMap, FamilyCombine, FillReport, MAX_SWEEP_DIRECTIONS, Plane, PlaneFill, PlaneFillConfig,
     PlanePrior, PlanePriorConfig, PlaneSweep, PlaneSweepConfig, PosedDepth, RansacConfig, SgmPaths,
-    SweepView, downsample_half, fit_planes, half_calibration,
+    SweepView, downsample_halvings, fit_planes,
 };
 use eidos_reconstruction::{
     CloudConfig, DepthImage, ExtractionConfig, IntegrationConfig, MeshExtractor, PlanarConfig,
@@ -736,21 +736,14 @@ fn halve_into(
     out: &mut Vec<u8>,
     scratch: &mut Vec<u8>,
 ) -> Result<(), BoxError> {
-    if halvings == 0 {
-        out.clear();
-        out.extend_from_slice(&pixels[..width * height]);
-        return Ok(());
-    }
-    let (mut w, mut h) = (width, height);
-    for step in 0..halvings {
-        let src: &[u8] = if step == 0 { pixels } else { scratch };
-        (w, h) = downsample_half(BorrowedLuma::tight_grey(src, w, h)?, out)?;
-        if step + 1 < halvings {
-            core::mem::swap(scratch, out);
-        }
-    }
-    // The buffers swap between the sizes, so `out` may hold a larger one's
-    // capacity: kept frames would hold it for their whole window.
+    downsample_halvings(
+        BorrowedLuma::tight_grey(pixels, width, height)?,
+        halvings,
+        scratch,
+        out,
+    )?;
+    // `out` may hold a larger step's capacity (three halvings or more): kept
+    // frames would hold it for their whole window.
     out.shrink_to_fit();
     Ok(())
 }
@@ -913,10 +906,7 @@ impl SweepCompare {
 fn main() -> Result<(), BoxError> {
     let args = parse_args()?;
     let (calibration, poses) = load_map(&args.map)?;
-    let mut half = calibration;
-    for _ in 0..args.halvings {
-        half = half_calibration(&half);
-    }
+    let half = calibration.halved(args.halvings as u32);
     let (hw, hh) = (args.width >> args.halvings, args.height >> args.halvings);
     if !args.depth_dir.is_empty() {
         std::fs::create_dir_all(&args.depth_dir)?;

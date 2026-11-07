@@ -39,25 +39,19 @@ const DESCRIPTORS: usize = 8;
 /// Descriptor words (u32) a keypoint.
 const WORDS: usize = ORB_DESCRIPTOR_BYTES / 4;
 
-/// OpenCV `interpolationLinear::getCoeffs` (as eidos-features' pyramid):
-/// per destination index the source offset and the weight of the next
-/// source pixel (the edges replicate with weight 0).
+/// OpenCV `interpolationLinear::getCoeffs`
+/// ([`eidos_features::orb_linear_weights`]): per destination index the
+/// source offset and the weight of the next source pixel (the edges
+/// replicate with weight 0).
 fn linear_weights(src_len: usize, dst_len: usize, out: &mut Vec<[u32; 2]>) {
-    let scale = 1.0 / (dst_len as f64 / src_len as f64);
-    for d in 0..dst_len {
-        let fval = scale * (d as f64 + 0.5) - 0.5;
-        let ival = fval.floor();
-        let mut entry = [0u32, 0];
-        if ival >= 0.0 && src_len > 1 {
-            let i = ival as usize;
-            if i < src_len - 1 {
-                entry = [i as u32, ((fval - ival) * 256.0).round_ties_even() as u32];
-            } else {
-                entry = [(src_len - 1) as u32, 0];
-            }
-        }
-        out.push(entry);
-    }
+    let (mut offsets, mut weights) = (Vec::new(), Vec::new());
+    eidos_features::orb_linear_weights(src_len, dst_len, &mut offsets, &mut weights);
+    out.extend(
+        offsets
+            .iter()
+            .zip(&weights)
+            .map(|(&offset, &[_, next])| [offset, u32::from(next)]),
+    );
 }
 
 /// A pyramid's level shapes: width, height, stride, block start and
@@ -141,10 +135,7 @@ impl GpuPyramid {
         let mut shapes = Vec::with_capacity(levels);
         let mut offset = 0usize;
         for level in 0..levels {
-            let scale = f64::from(scale_factor).powf(level as f64) as f32;
-            let inv_scale = 1.0 / scale;
-            let w = (width as f32 * inv_scale).round_ties_even() as usize;
-            let h = (height as f32 * inv_scale).round_ties_even() as usize;
+            let (w, h, _) = eidos_features::orb_level_shape(width, height, scale_factor, level);
             let stride = w + 2 * border;
             let len = stride * (h + 2 * border);
             shapes.push((w, h, stride, offset, len));
@@ -379,13 +370,7 @@ impl GpuPyramid {
         *keypoints = grouped;
         // The level shapes and scales, as the pyramid computes them.
         let level_shape = |level: usize| {
-            let scale = f64::from(config.scale_factor).powf(level as f64) as f32;
-            let inv_scale = 1.0 / scale;
-            (
-                (width as f32 * inv_scale).round_ties_even() as usize,
-                (height as f32 * inv_scale).round_ties_even() as usize,
-                scale,
-            )
+            eidos_features::orb_level_shape(width, height, config.scale_factor, level)
         };
         keypoints.retain(|k| {
             let (lw, lh, _) = level_shape(k.octave as usize);

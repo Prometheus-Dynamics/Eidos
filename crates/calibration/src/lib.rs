@@ -45,7 +45,7 @@ pub use homography::{
 pub use lens::{
     CalibrationStatus, Jacobian2, Jacobian2x3, distort_norm_with_jacobian,
     project_camera_point_checked, project_camera_point_with_jacobian, undistort_norm,
-    unproject_pixel,
+    unproject_pixel, unproject_rows,
 };
 pub use lie::{
     Matrix3, Matrix6, Matrix7, Vector3, Vector6, Vector7, rodrigues_vector, se3_act, se3_adjoint,

@@ -9,8 +9,7 @@
 //! 99.5% of the pixels.
 
 use eidos_calibration::{
-    CameraCalibration, LensModel, PixelCoordinate, Se3Transform, se3_compose, se3_inverse,
-    unproject_pixel,
+    CameraCalibration, LensModel, Se3Transform, se3_compose, se3_inverse, unproject_rows,
 };
 use eidos_depth::{ConsistencyConfig, DepthMap, PosedDepth};
 
@@ -89,20 +88,11 @@ impl RayTable {
         }
         self.bytes.clear();
         self.bytes.reserve(width * height * 8);
-        for v in 0..height {
-            for u in 0..width {
-                let ray = unproject_pixel(
-                    PixelCoordinate {
-                        u: u as f64,
-                        v: v as f64,
-                    },
-                    calibration,
-                )
-                .filter(|p| p.x.is_finite() && p.y.is_finite());
-                let (x, y) = ray.map_or((-1.0e30, -1.0e30), |p| (p.x as f32, p.y as f32));
-                self.bytes.extend_from_slice(&x.to_le_bytes());
-                self.bytes.extend_from_slice(&y.to_le_bytes());
-            }
+        for ray in unproject_rows(calibration, width, 0..height) {
+            let ray = ray.filter(|p| p.x.is_finite() && p.y.is_finite());
+            let (x, y) = ray.map_or((-1.0e30, -1.0e30), |p| (p.x as f32, p.y as f32));
+            self.bytes.extend_from_slice(&x.to_le_bytes());
+            self.bytes.extend_from_slice(&y.to_le_bytes());
         }
         self.key = Some(key);
         true

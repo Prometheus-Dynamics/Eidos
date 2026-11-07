@@ -9,7 +9,7 @@
 //! block corner or an unobserved voxel can go the other way:
 //! `tests/backend_conformance.rs` holds the rendered views to the CPU's.
 
-use eidos_calibration::{CameraCalibration, PixelCoordinate, Se3Transform, unproject_pixel};
+use eidos_calibration::{CameraCalibration, Se3Transform, unproject_rows};
 use eidos_reconstruction::{
     BLOCK_COORD_LIMIT, BLOCK_VOXELS, RaycastConfig, RenderedView, TsdfVolume,
 };
@@ -130,26 +130,17 @@ impl GpuRaycaster {
         let key = (*calibration, width, height);
         if self.rays_key != Some(key) {
             let mut rays = Vec::with_capacity(pixels * 4);
-            for y in 0..height {
-                for x in 0..width {
-                    let ray = unproject_pixel(
-                        PixelCoordinate {
-                            u: x as f64,
-                            v: y as f64,
-                        },
-                        calibration,
-                    )
-                    .filter(|n| n.x.is_finite() && n.y.is_finite());
-                    rays.extend_from_slice(&match ray {
-                        Some(n) => [
-                            n.x as f32,
-                            n.y as f32,
-                            (n.x * n.x + n.y * n.y + 1.0).sqrt() as f32,
-                            0.0,
-                        ],
-                        None => [0.0; 4],
-                    });
-                }
+            for ray in unproject_rows(calibration, width, 0..height) {
+                let ray = ray.filter(|n| n.x.is_finite() && n.y.is_finite());
+                rays.extend_from_slice(&match ray {
+                    Some(n) => [
+                        n.x as f32,
+                        n.y as f32,
+                        (n.x * n.x + n.y * n.y + 1.0).sqrt() as f32,
+                        0.0,
+                    ],
+                    None => [0.0; 4],
+                });
             }
             self.kernel.write(gpu, RAYS, &f32_bytes(&rays))?;
             self.rays_key = Some(key);

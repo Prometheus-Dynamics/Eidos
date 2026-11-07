@@ -34,7 +34,7 @@ use eidos_calibration::{
     Se3Transform, Translation3,
 };
 use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
-use eidos_depth::{DepthMap, SemiDenseConfig, SemiDenseFilter, downsample_half, half_calibration};
+use eidos_depth::{DepthMap, SemiDenseConfig, SemiDenseFilter, downsample_halvings};
 use eidos_reconstruction::{
     CloudConfig, DepthImage, ExtractionConfig, IntegrationConfig, MeshExtractor, PlyFormat,
     PointCloud, PostConfig, TriangleMesh, TsdfConfig, TsdfIntegrator, TsdfVolume,
@@ -213,19 +213,12 @@ fn halve_into(
     out: &mut Vec<u8>,
     scratch: &mut Vec<u8>,
 ) -> Result<(), BoxError> {
-    if halvings == 0 {
-        out.clear();
-        out.extend_from_slice(&pixels[..width * height]);
-        return Ok(());
-    }
-    let (mut w, mut h) = (width, height);
-    for step in 0..halvings {
-        let src: &[u8] = if step == 0 { pixels } else { scratch };
-        (w, h) = downsample_half(BorrowedLuma::tight_grey(src, w, h)?, out)?;
-        if step + 1 < halvings {
-            core::mem::swap(scratch, out);
-        }
-    }
+    downsample_halvings(
+        BorrowedLuma::tight_grey(pixels, width, height)?,
+        halvings,
+        scratch,
+        out,
+    )?;
     Ok(())
 }
 
@@ -401,10 +394,7 @@ struct Reference {
 fn main() -> Result<(), BoxError> {
     let args = parse_args()?;
     let (calibration, poses) = load_map(&args.map)?;
-    let mut half = calibration;
-    for _ in 0..args.halvings {
-        half = half_calibration(&half);
-    }
+    let half = calibration.halved(args.halvings as u32);
     let (hw, hh) = (args.width >> args.halvings, args.height >> args.halvings);
     let mut filter = SemiDenseFilter::new(args.filter);
     let mut volume = TsdfVolume::new(TsdfConfig {
