@@ -22,15 +22,16 @@ Owners of the open work, 2026-11-06. An item owned by a lane names it as **[lane
 - **branches:** landing or deleting the old local branches, the `wip/rvv` renames.
 - **coverage:** the RVV, NEON32 and GPU gaps, the `daedalus-accel` pin bump.
 
-## Only on local commits, not on dev
+## Only on local commits, not on dev [lane: branches]
+
+The branches lane lands or deletes each of these. `wip/gpu-2026-11-02` and `wip/arm-2026-11-02` no longer exist as branches and their worktrees are gone: fe87630c and a6a7461b are reachable only by hash, so a `git gc` can lose them. Give them a ref (an `archive/` branch) before anything else.
 
 | Where | State | What it holds | What is left to land it |
 |---|---|---|---|
-| `$S/ram2/keyframe_budget.patch` | Patch, measured | Tagless keyframe budget for the K230D | Not landing as it stands. Keeping every tag-seeing keyframe retires only 5% of them on the long input. |
 | `wip/rvv-2026-11-02` e8a13f53 (`$S/wt-rvve`) | Clippy clean with the GPU feature; no targeted CI | The three breaking API renames and their CHANGELOG entry | The application's sign-off, then targeted CI |
 | `wip/front-alpha-2026-11-02` bece4eae (`$S/wt-front-alpha`) | Clippy clean, seen in a 400-frame replay; no targeted CI | Front-end `stage-trace` timers (corner detect and select, LK sub-stages) | Targeted CI |
-| `wip/gpu-2026-11-02` fe87630c (`$S/wt-gpu`) | Not built or tested | Paired and four-line SGM aggregate kernels; the startup probe times them against the existing two | Build, conformance, bench coverage, a V3D measurement |
-| `wip/arm-2026-11-02` a6a7461b (`$S/wt-arm2`) | Each part passed CI on an older base; the combined run was stopped | NEON fill and features, plus a TODO note | Rebase on dev, targeted CI |
+| fe87630c, was `wip/gpu-2026-11-02` (no ref) | Not built or tested | Paired and four-line SGM aggregate kernels; the startup probe times them against the existing two | Build, conformance, bench coverage, a V3D measurement |
+| a6a7461b, was `wip/arm-2026-11-02` (no ref) | Each part passed CI on an older base; the combined run was stopped | NEON fill and features, plus a TODO note | Rebase on dev, targeted CI |
 | `arm-map` 0fa81ee2 (`$S/wt-arm4`) | Old base, CI incomplete | Guided template, PnP normal equations, frame, mask, filter and motion conformance pins | Rebase, full CI |
 | `arm-planes` e5075422 (`$S/wt-arm7`) | Micro-measured only; matches scalar bytes in its conformance test | NEON interior warp for the planes stage: 11.9 instructions a sample against 36.2 for compiled scalar | Full-keyframe count, then a CM5 run |
 | `arm-x86runs` 827eb65f (`$S/wt-arm6`) | Tests pass, not measured | x86 version of the motion row runs | A measurement |
@@ -288,31 +289,6 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
   - Done when: a session of at least 20 minutes on the K230D stays under budget with a flat RSS slope on revisits.
   - Blocked by: **[board: K230D]** for the curve (`live_map_node_bench --rss-every 1000`). Reducing it further isn't blocked: the live_map alloc lane's keyframe admission on revisit is the next cut [lane: live_map alloc].
 
-## When Eidos reopens
-
-To carry into the work once the user reopens Eidos. The list comes from the coordinator's 2026-11-03 update.
-
-- **120 fps on one core:** the first [Alpha (Raze)](#alpha-raze) item, then the rest of that list in order.
-- **Backend matrix pin:** move `daedalus-accel` from 03cb4a8 to 5a1404c, add the fixed-function mappings and re-render.
-- **MCU and small-RAM footprint**
-  - What: Eidos's exact memory for an MCU-style build, tags only and tags plus live_map, at 1280x800 and 640x400: static image, heap peak and stack.
-  - Why: small-RAM targets. The K230D has 128 MB in total, about 55 MiB of it for Eidos. RV1106-class Linux boards aim for under 64 MB for the whole system, tags only. No-MMU MCUs like the ESP32-P4 have at most 32 MB of PSRAM and no RVV, tags only.
-  - Now: parked (2026-11-06). Measured once with a counting allocator and a painted stack, on the 2042-frame 1280x800 recording and at 640x400. The bench code is kept outside the repo. Heap (64-bit; armv7 is 0.4-4% lower):
-
-    | Work | Size | Setup | Heap peak | End | Steady allocations (1021 frames) |
-    |---|---|---|---|---|---|
-    | Tags | 1280x800 | 0.40 MiB | 2.61 MiB | 2.61 MiB | 1 |
-    | Tags | 640x400 | 0.40 MiB | 1.47 MiB | 1.47 MiB | 9 |
-    | Tags + live_map | 1280x800 | 6.28 MiB | 23.89 MiB | 22.70 MiB | 168,650 |
-    | Tags + live_map | 640x400 | 1.89 MiB | 5.55 MiB | 5.04 MiB | 42,005 |
-
-    - Stack: tags 11.0 KiB on x86_64, 11.3 on aarch64, 10.9 on riscv64gc, 8.5 on armv7. Tags + live_map 79.3, 86.5, 88.4 and 63.1 KiB, reached at setup in `LiveMapper::new`.
-    - K230D: tags + live_map needs about 25.5 MiB here and fits in about 55 MiB. The gap is session length: from the long input's slope, a 20-minute session projects to about 47.5 MiB. The board curve is still open.
-    - RV1106-class: tags need about 3.1 MiB at 1280x800 and 1.9 MiB at 640x400, so there is no gap on Eidos's side.
-    - ESP32-P4: the tag heap fits in PSRAM, not in on-chip SRAM. The gap is the build: `eidos-aruco` and `eidos-detectors` need `std`, and there is no riscv32 std target, so nothing is measured on riscv32.
-  - Done when: the numbers exist and the gap to each target is listed.
-  - Blocked by: Eidos reopening.
-
 ## Architecture leap (GO 2026-11-06)
 
 The user's GO, 2026-11-06: clear this file first, then move Eidos to a `cdylib` plugin on Daedalus's stable path, with a small versioned C surface, a static Rust client wrapper, and static and shared forms. Per-frame hot loops stay inside the library: the LTO A/B showed +26% across a boundary. Not started; work starts after the clear is reported. Moved here from "Decided, starts when the user says".
@@ -384,12 +360,22 @@ These only say what gets run when the user calls a release.
 - CM5 per-frame timing of the commit, and the board runs above.
 - Every CHANGELOG entry carries its measured numbers.
 
+## Dropped 2026-11-06
+
+- **Tagless keyframe budget** (`$S/ram2/keyframe_budget.patch`): keeping every tag-seeing keyframe retired only 5% of them on the long input, and keyframe admission on dev (14,542 → 542 keyframes over 73,512 frames) superseded it.
+- **"120 fps on one core"** under When Eidos reopens: a duplicate of the first Alpha (Raze) item.
+- **"PiSP job cost"** under When Eidos reopens: a caution, not a task; kept as a header note.
+- **"Raze #2 reboot"** under When Eidos reopens: a caution, not a task; kept as a header note.
+- **The "When Eidos reopens" section:** Eidos reopened on 2026-11-06; its other items moved (the matrix pin to the coverage lane, the MCU footprint to Done).
+
 ## Done
 
 ### 2026-11-06 (TODO clear)
 
 - **`ComputeBackend::Auto`:** f8d0ef8c, 43599d6f, 337ec02e; the `dense.map` default is `auto`. The CM5 done-when was met on v3d18 (2026-11-02): the cold start measured in 7.26 s (v3d17: 27.5 s on every start) and picked the GPU; warm starts used the stored probe (setup 229-230 ms, no sweeps); the store sits beside the pipeline cache (`*.eidos-backends`); the fallback test passes (`tests/dense_map.rs`). Probe on the Raze: t_cpu 556.9 ms (sweep 375.9, fill 22.0, integrate 158.9), t_gpu 1365.5 ms (sweep 1204.3, update 161.2), v_gpu 42.6 ms; rate 0.43 against 0.73 keyframes a second. Left to the application: its GPU switch (`wants_gpu`) extended to `auto` once the offload gate passes.
 - **Lone-tag pose ambiguity:** fe385046 (a lone small tag fused with the last pose after a relocalisation; flips 2, 3, 0, 0, 0, 0 → 0 over 6 seeds, max 71.9 → 22.4 cm on seed 0), 35471794 (a lone tag under 30 px on fewer than 4 points is held; turnaway wrong-branch commits 78 of 20,216 → 1 of 19,965 over 30 seeds, worst 211.2 → 59.6 cm and 30.7° → 9.1°), 6399cc1a and b772baad (held when its pose fits worse than 1.5 px; seed 27 75.0 → 38.9 cm without the far-point rule). x86 only. Closed: no input shows a well-fitting (under 1.5 px) one-point commit on the wrong branch; reopen if one turns up.
+- **MCU and small-RAM footprint:** measured once and recorded in 1dc62318 (counting allocator and painted stack, 2042-frame recording, 1280x800 and 640x400; the bench code is kept outside the repository). Heap peak, 64-bit: tags 2.61 / 1.47 MiB, tags + live_map 23.89 / 5.55 MiB; stack: tags 11.0 KiB (x86_64), tags + live_map 79.3 KiB. Gaps, as listed: K230D fits about 55 MiB but a 20-minute session projects to about 47.5 MiB (board curve under K230D RAM fit); RV1106-class has no gap (3.1 / 1.9 MiB tags); ESP32-P4: the tag heap fits PSRAM, but `eidos-aruco` and `eidos-detectors` need `std` and riscv32 has no std target. The 168,650 steady allocations per 1021 frames of tags + live_map are the live_map alloc lane's.
+- **`wired_at` call sites:** 997d475c (per-op wired call sites for every op), 20352ffc (scalar 215 and wired 215 of 215).
 
 ### 2026-11-06
 
@@ -460,7 +446,6 @@ Figures here are from when each was tried and have not been re-measured.
 
 - **Dense depth outliers:** on the HQ film export, mesh-against-keyframe residual median 76-123 mm but p90 0.4-2.7 m. Consider confidence or consistency filtering in the live path.
 - **Map tilt bias** as the camera backs away from a lone tag.
-- **`wired_at` call sites** for the registry, which also fills the `wired` column.
 - **Triangulation tail:** about 10% of first-pass points reproject 11 to 22 px off on later passes.
 - **Descriptor linking at track birth:** t300 improved from 6.8 to 5.2 cm median, but it failed on jumps in `all` and off1200. Revisit it under the 20-seed gate.
 - **Map optimize tolerance 1e-9 (TT9):** 22% faster on x86. It lost a room relocalisation on 2 of 5 seeds under the old gate; re-judge it under the 20-seed gate.
