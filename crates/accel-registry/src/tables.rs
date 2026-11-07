@@ -11030,7 +11030,9 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.features.response_box_sums",
         Backend::Neon32,
-        Status::Gap("no kernel on this backend yet"),
+        Status::Impossible(
+            "ARMv7 NEON has no f64 lanes; the box sums widen to f64 and run an f64 chain (VFP computes one double a step)",
+        ),
     ),
     Kernel::implemented(
         "eidos.features.response_box_sums",
@@ -11085,7 +11087,9 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.features.response_reach_scan",
         Backend::Neon32,
-        Status::Gap("no kernel on this backend yet"),
+        Status::Gap(
+            "NEON f32 lanes for the column sums and the bound, with a per-lane guard (any operand of a sum below 2^-100, or of a product below 2^-63, and nonzero) that sends the lane to the VFP scalar test, so that flush-to-zero never changes a flag",
+        ),
     ),
     Kernel::implemented(
         "eidos.features.response_reach_scan",
@@ -11392,10 +11396,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/depth/src/sweep/fill/neon.rs",
         "eidos_depth::sweep::fill::neon::fill_rows_match_scalar_exactly",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.fill_planes",
         Backend::Neon32,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/depth/src/sweep/fill/armv7.rs",
+        "eidos_depth::sweep::fill::armv7::armv7_fill_rows_match_scalar_exactly",
     ),
     Kernel::implemented(
         "eidos.depth.fill_planes",

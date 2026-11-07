@@ -23,6 +23,8 @@ use crate::DepthMap;
 use crate::EidosResult;
 use crate::depth_map::Rays;
 
+#[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+mod armv7;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
@@ -761,6 +763,10 @@ fn gradient_row(lines: [&[u8]; 3], out: &mut [u16]) {
     if rvv::available() {
         return rvv::gradient_row(lines, out);
     }
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    if armv7::available() {
+        return armv7::gradient_row(lines, out);
+    }
     #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
     scalar::gradient_row(lines, out)
 }
@@ -774,6 +780,10 @@ fn textureless_row(rows: [&[u16]; 5], columns: &mut [u16], limit: u16, out: &mut
     #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
     if rvv::available() {
         return rvv::textureless_row(rows, columns, limit, out);
+    }
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    if armv7::available() {
+        return armv7::textureless_row(rows, columns, limit, out);
     }
     #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
     scalar::textureless_row(rows, columns, limit, out)

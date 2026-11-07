@@ -726,6 +726,13 @@ impossible_ext.rvv.zbb = "Zbb adds scalar bit counts and scans (cpop, ctz, clz),
 # and 5.36 M (largest passing index in lanes).
 neon_compiler.response_box_sums = { symbol = "response::row_sums3", source = "crates/features/src/response/mod.rs" }
 neon_compiler.response_reach_scan = { symbol = "response::min_eigen_reach", source = "crates/features/src/response/mod.rs" }
+# ARMv7 NEON has no double-precision lanes (VFP's f64 is one value a step), and the box sums are
+# f64 throughout: the widened entering-minus-leaving differences and the running chain.
+impossible_ops.response_box_sums.armv7 = "ARMv7 NEON has no f64 lanes; the box sums widen to f64 and run an f64 chain (VFP computes one double a step)"
+# The reach scan is f32, but ARMv7 NEON flushes subnormals to zero, and its sums and differences
+# can come out subnormal (a 3x3 sum of products ~2^-98, cancelling cross products, a tiny
+# `level`), where a flushed `p`, `q`, `b * b` or `p * q` would flip a lane's flag.
+plan_ops.response_reach_scan.armv7 = "NEON f32 lanes for the column sums and the bound, with a per-lane guard (any operand of a sum below 2^-100, or of a product below 2^-63, and nonzero) that sends the lane to the VFP scalar test, so that flush-to-zero never changes a flag"
 
 [[family.variants]]
 # Zbb `ctz` over the FAST strip masks (riscv64), picked by riscv_hwprobe.
@@ -1231,6 +1238,7 @@ scalar = ["depth/src/tests/stereo.rs::rectified_fisheye_pair_gives_depth"]
 scalar = ["depth/src/temporal.rs::converges_on_a_steady_depth_and_ignores_one_outlier"]
 
 [op_tests."eidos.depth.fill_planes"]
+armv7 = ["depth/src/sweep/fill/armv7.rs::armv7_fill_rows_match_scalar_exactly"]
 neon = ["depth/src/sweep/fill/neon.rs::fill_rows_match_scalar_exactly"]
 rvv = ["depth/src/sweep/fill/rvv.rs::rvv_fill_rows_match_scalar_exactly"]
 scalar = ["depth/src/tests/sweep_directions.rs::fill_recovers_a_textureless_plane"]
