@@ -88,6 +88,36 @@ In plain terms:
 - **Every AprilTag and OpenCV configuration is 28x or more slower than NAPA** on the
   median frame.
 
+### 4K (3840x2160)
+
+CM5 timing is one A76 core (CPU 3) of Raze #1, image dev.934+599c63cd, under the board lock
+with the vision service stopped. Eidos is dev 2a619403, which has the lobe corner refinement
+of 29dbadca. Accuracy is from desktop dumps, which match the board's. Section "4K" has the
+inputs and the details.
+
+| Detector | Corpus p50 / p99 ms | Corpus found | Wrong IDs, false pos. | Worst corner median / p95 px | All found from | Sequence p50 / p99 ms | Sequence found | Sequence wrong IDs, false pos. |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Eidos tracked | n/a (stills) | n/a | n/a | n/a | n/a | 2.528 / 5.551 | 77.44% (2111/2726) | 0, 0 |
+| Eidos full | 4.756 / 25.970 | 98.30% (1855/1887) | 0, 0 | 0.0195 / 0.0659 | 40 px | 5.644 / 8.150 | 82.10% (2238/2726) | 0, 0 |
+| NAPA | 2.003 / 19.401 | 100.00% (1887/1887) | 0, 0 | 0.0187 / 0.1822 | 22 px | 2.774 / 4.142 | 83.93% (2288/2726) | 0, 0 |
+| NAPA m16 | 9.854 / 67.270 | 99.89% (1885/1887) | 0, 0 | 0.0183 / 0.1799 | 12 px | 14.902 / 19.719 | 84.19% (2295/2726) | 0, 0 |
+
+What the columns are:
+- **Corpus:** NAPA's renderer at 3840x2160 with NAPA's own seed scheme: 1000 new frames, not
+  upscaled.
+- **All found from:** the range sweep, rendered at 3840x2160.
+- **Sequence:** Eidos's synthetic room, rendered at 4K with motion and ground truth (600
+  frames). Its found counts are tags in full view.
+
+In plain terms:
+- At 4K, NAPA's median frame is 2.4x faster than Eidos's full search (per-frame ratio 2.42;
+  Eidos is faster on 32 frames of 1000).
+- Eidos's corners are the tightest at the p95: 0.066 against NAPA's 0.182 px.
+- Eidos misses 32 of 1887 tags, and sees no tag under 36 px. Its validation gate scales
+  with the frame (section "4K").
+- On the sequence, the tracked path's median frame is 0.91x NAPA's (2.53 against 2.77 ms),
+  with 5% fewer tags found. Its p99 is 1.34x NAPA's.
+
 ## Detectors
 
 | Name | What runs |
@@ -361,6 +391,153 @@ separate, so it is not a false-positive count.
 | AprilTag 3.4.5, decimate 1 | 71.28% (13648/19148) / 199 | 91.17% (17457/19148) / 461 | 97.81% (18728/19148) / 718 |
 | OpenCV 5.0.0 ArUco, subpixel | 55.35% (10599/19148) / 240 | 77.17% (14777/19148) / 405 | 83.11% (15914/19148) / 511 |
 
+## 4K (3840x2160)
+
+### Inputs
+
+- **Corpus.**
+  - `export_napa_corpus.py NAPA_SRC OUT --resolutions 3840x2160 --range-resolution 3840x2160`:
+    NAPA's renderer, unmodified, at seed 2468.
+  - Each frame's seed is (seed, scenario, width, height, index), NAPA's own scheme, so these
+    are new frames of the same 20 scenarios and not upscaled copies. Tag sizes scale with
+    the frame as NAPA's do (`min(width, height) / 480`).
+  - Size: 1000 frames, 1887 tags with sides of 32 to 1195 px, and the 18-size range sweep
+    (900 frames, 12 to 96 px).
+  - Re-rendering NAPA's 1920x1080 frames this way gives them byte for byte.
+  - `SHA256SUMS`:
+
+    ```text
+    652d3c85258f15e9d7db637c4db151b21b4b077e3947ef410da2ce64fffcafc1  main-3840x2160/frames.raw
+    168ce18b12c535bca9fd5f0bea1e9e55c68d50d8e29f5b5344e8080d0c3472df  main-3840x2160/truth.jsonl
+    2a7366c8c82af31665da8f9507d9b49fc6f4d06096a1d90405732523f4e12aba  range-3840x2160/frames.raw
+    89628ece641dafcb415ceff27f51806eca1ee6f3b057ff24e6cd9071e776ba17  range-3840x2160/truth.jsonl
+    ```
+
+- **Sequence.**
+  - Rendered with `synth_scene --scene room --seed 1 --frames 600 --supersample 2 --size
+    3840x2160`: the synth corner gate's room and trajectory, through the same fisheye lens.
+  - The intrinsics are scaled 3x, and 120 rows are cropped at the top and at the bottom.
+  - The 4K pixel is a third of the 1280x800 pixel's size, so 2 x 2 rays per pixel sample
+    the scene more finely than the gate's 3 x 3 at 1280x800.
+  - Motion blur scales with the image (up to 120 px). The lens blur stays about 1 px, so
+    tag edges are 4K-sharp, not upscaled.
+  - It is not an upscale of the 1280x800 recording: upscaling would give blurred tags that
+    no 4K camera sees.
+  - The render took 3 h on the loaded desktop.
+
+### Timing (CM5, one A76 core)
+
+Board, build and procedure:
+- Raze #1, image 2026.2.0-dev.934+599c63cd, CPU 3, pinned with `pincpu`.
+- Builds: Eidos dev 2a619403, `graph,neon,simd`, `target-cpu=cortex-a76`, aarch64 musl; NAPA
+  as in "Builds".
+- 8.3 MB a frame does not fit the board's 5 GB free in one file. So each input is pushed in
+  chunks: 4 x 250 corpus frames, 2 x 300 sequence frames.
+- Each chunk runs in one session:
+  - one hold of `raze-gpu.lock`;
+  - the vision socket and service stopped, then restored, socket first;
+  - `board.sh` with `RAZE_LOCK_HELD=1`.
+- Corpus, one round. Sequence, two rounds in alternating order, whose dumps are identical.
+- Percentiles are over all frames, interpolated at (n - 1) q.
+- The tracked path restarts at the second sequence chunk (frame 300) with an empty track.
+  Accuracy is from the desktop's one continuous run.
+
+| Detector | Corpus p50 / p99 / max ms | Empty frame (median) | Clutter, no tag (median) | Sequence r1 p50 / p99 / max | Sequence r2 p50 / p99 / max |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Eidos tracked | n/a | n/a | n/a | 2.528 / 5.551 / 7.181 | 2.436 / 5.359 / 5.872 |
+| Eidos full | 4.756 / 25.970 / 31.495 | 3.248 | 5.897 | 5.644 / 8.150 / 9.623 | 5.609 / 8.463 / 94.746 |
+| NAPA | 2.003 / 19.401 / 93.517 | 1.026 | 2.682 | 2.774 / 4.142 / 7.529 | 2.821 / 4.005 / 6.497 |
+| NAPA m16 | 9.854 / 67.270 / 97.563 | 5.417 | 11.650 | 14.902 / 19.719 / 21.355 | 14.834 / 19.071 / 25.805 |
+
+- **Per-frame ratio on the corpus:** the median Eidos full / NAPA frame is 2.42, the same
+  as at 1080p (2.47 on dev.931). Eidos is faster on 32 frames of 1000.
+- **The empty 4K frame:**
+  - Eidos takes 3.25 ms, against NAPA's 1.03.
+  - At 1080p the empty frame costs 0.915 / 0.234 ms, so both scale with the 4x pixel count.
+  - The fixed per-pixel cost (level and mask) is Eidos's 4K floor.
+- **One-frame outliers:** NAPA's 93.5 ms corpus maximum and Eidos full's 94.7 ms in sequence
+  round 2 each appear in one round only. The other round of the same frame is normal.
+- **Against an earlier pass:** an earlier pass at dev 89f8c99b, before 29dbadca, timed Eidos
+  full at 4.717 / 26.316 ms in the same way. The lobe refinement does not move the 4K
+  timing.
+
+### Accuracy (desktop dumps)
+
+Corpus, all 1000 frames:
+- The board's dumps have the same detections as the desktop's, with corners within 0.008 px.
+- Misses, by scenario:
+  - Eidos: small-tags 111/131, steep-angle 99/106, underexposed 105/110.
+  - NAPA: none.
+  - NAPA m16: low-contrast 98/100.
+- No detector has a wrong ID or a false positive, decoys included.
+
+Worst-corner median / p95 per scenario, px:
+
+| Scenario | Eidos full | NAPA | NAPA m16 |
+| --- | ---: | ---: | ---: |
+| blur | 0.017 / 0.036 | 0.022 / 0.053 | 0.020 / 0.043 |
+| motion-blur | 0.017 / 0.036 | 0.019 / 0.040 | 0.018 / 0.037 |
+| noise-free | 0.015 / 0.035 | 0.012 / 0.047 | 0.011 / 0.052 |
+| overexposed | 0.033 / 0.161 | 0.310 / 0.772 | 0.310 / 0.770 |
+| steep-angle | 0.016 / 0.060 | 0.015 / 0.056 | 0.016 / 0.055 |
+| small-tags | 0.022 / 0.064 | 0.028 / 0.072 | 0.028 / 0.070 |
+
+Range sweep at 3840x2160, found of 50 per size:
+
+| Detector (of 50 per size) | 12 px | 14 px | 16 px | 18 px | 20 px | 22 px | 24 px | 28 px | 32 px | 36 px | 40 px | 48 px | 56 px | 64 px | 72 px | 80 px | 88 px | 96 px |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Eidos full | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 31 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 |
+| NAPA | 0 | 0 | 14 | 36 | 48 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 |
+| NAPA m16 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 |
+
+**Why Eidos sees no tag under 36 px at 4K.**
+- The marker validator turns away a quad whose perimeter is under `min_perimeter_permille`
+  (38) of the frame's longest side. That is 146 px of perimeter at 3840, a 36.5 px side.
+  At 1920 it is an 18 px side, and at 640 a 6 px side.
+- At 1920x1080 the same sweep (rendered for this check) finds 0 at 16 px and 29 at 18 px,
+  and all from 22 px. NAPA also finds all from 22 px.
+- All 20 of Eidos's 4K small-tags misses are 32-36 px.
+- A local trial capped the gate's frame length at 1280 (the gate stops growing past a
+  1280-wide frame). Against dev:
+  - 4K range: 431 to 817 found, all found from 20 px;
+  - 1080 range: 728 to 820;
+  - 4K corpus: 1855 to 1875;
+  - the corpus's corner median and p95 within 0.001 px;
+  - 640, 720 and 1080 corpus and the generated gate: unchanged.
+- But the trial adds 2 false positives on the 4K corpus (noise, steep-angle), and moves real
+  1080 stills from 9 to 16 wrong IDs (label recall 17175 to 17514). It needs a decode guard
+  before it can land, so it is left to the validation stage's lane. Not landed.
+
+Sequence, 600 frames. A tag counts when it is in full view: all four corners inside the
+frame and a side of at least 8 px. Values are found, then worst-corner median / p95 in px:
+
+| Detector | 3840x2160 (2726 in view) | 1280x800, same trajectory (`--supersample 3`, 2725 in view) |
+| --- | ---: | ---: |
+| Eidos tracked | 77.44% (2111), 0.343 / 1.706 | 60.04% (1636), 0.274 / 0.729 |
+| Eidos full | 82.10% (2238), 0.357 / 1.990 | 61.50% (1676), 0.275 / 0.719 |
+| NAPA | 83.93% (2288), 0.394 / 2.523 | 62.13% (1693), 0.317 / 0.870 |
+| NAPA m16 | 84.19% (2295), 0.395 / 2.545 | 74.79% (2038), 0.353 / 0.901 |
+
+No wrong IDs or false positives at either size.
+
+- **Recall at 4K.** The same tags are three times larger in pixels, so every detector finds
+  more. Eidos full and NAPA find the same 24 of 82 tags with sides of 24-32 px.
+- **The sequence's corners measure the lens, not the detectors.** The room is seen through
+  an equidistant fisheye, so a tag's edges are curved in the image. Every detector fits
+  straight edges. The error grows with the tag's size in pixels: Eidos full reads 0.28 px
+  on 30-60 px sides and 2.26 px on tags over 240 px, and NAPA reads 0.37 and 2.47. So the
+  4K corner numbers are worse than the 1280x800 ones for every detector. Corner accuracy
+  is judged on the corpus, which is pinhole.
+
+Raw files:
+- corpus and range: `results/cm5-4k-v2/` (board chunks), `results/cm5-4k-v2-merged/`,
+  `results/cm5-4k-v2.json`;
+- desktop: `results/x86-dev2/`, `results/dev2.json`;
+- NAPA's desktop dumps: `results/x86-4k/`;
+- the gate-cap trial: `results/x86-exp/`, `results/exp-cand.json`;
+- sequence: `results/cm5-4k-v2-merged/synth-3840x2160/`,
+  `results/x86-dev2/synth-{3840x2160,1280x800}.json`.
+
 ## Generated stills gate (desktop dumps)
 
 NAPA's corpus leaves gaps:
@@ -409,22 +586,24 @@ ddcaaed17f6690f05a21419d0237902dd7f779380c208c7944685a0e92fe9de4  gate-small-128
 8d48d5f16a9df4ca4281979390a972f03124ba6c8059e489733e31d0643b52f2  gate-small-1280x720/truth.jsonl
 ```
 
-Found, then worst-corner median / p95 in px. Desktop dumps, Eidos at dev 89f8c99b (raw:
-`results/x86-gate/`, `results/x86-gate.json`). No detector has a wrong ID or a false
-positive on either group.
+Found, then worst-corner median / p95 in px. Desktop dumps: Eidos at dev 2a619403, with the
+lobe corner refinement of 29dbadca (`results/x86-dev2/`, `results/dev2.json`); the other
+detectors from `results/x86-gate/`. Dev 89f8c99b, before 29dbadca, read 0.069 / 0.989 over
+all nine, 0.730 / 1.045 on overexposed and 0.602 / 2.766 on motion blur, with the same found
+counts. No detector has a wrong ID or a false positive on either group.
 
 | Scenario | Eidos full | NAPA | NAPA m16 | AprilTag d2 | AprilTag d1 | OpenCV |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| blur | 148/149, 0.093 / 0.369 | 149/149, 0.030 / 0.297 | 149/149, 0.031 / 0.296 | 149/149, 0.127 / 0.429 | 149/149, 0.066 / 0.402 | 142/149, 0.664 / 2.144 |
-| clean | 148/148, 0.015 / 0.031 | 148/148, 0.017 / 0.039 | 148/148, 0.017 / 0.042 | 148/148, 0.021 / 0.057 | 148/148, 0.021 / 0.060 | 146/148, 0.238 / 0.338 |
-| distortion | 148/148, 0.092 / 0.309 | 148/148, 0.106 / 0.355 | 148/148, 0.104 / 0.363 | 148/148, 0.100 / 0.316 | 148/148, 0.099 / 0.322 | 146/148, 0.242 / 0.328 |
-| motion-blur | 143/150, 0.602 / 2.766 | 146/150, 0.031 / 2.003 | 147/150, 0.032 / 2.062 | 143/150, 0.263 / 1.135 | 140/150, 0.098 / 1.107 | 129/150, 1.289 / 4.673 |
+| blur | 148/149, 0.027 / 0.369 | 149/149, 0.030 / 0.297 | 149/149, 0.031 / 0.296 | 149/149, 0.127 / 0.429 | 149/149, 0.066 / 0.402 | 142/149, 0.664 / 2.144 |
+| clean | 148/148, 0.013 / 0.027 | 148/148, 0.017 / 0.039 | 148/148, 0.017 / 0.042 | 148/148, 0.021 / 0.057 | 148/148, 0.021 / 0.060 | 146/148, 0.238 / 0.338 |
+| distortion | 148/148, 0.093 / 0.337 | 148/148, 0.106 / 0.355 | 148/148, 0.104 / 0.363 | 148/148, 0.100 / 0.316 | 148/148, 0.099 / 0.322 | 146/148, 0.242 / 0.328 |
+| motion-blur | 143/150, 0.033 / 1.651 | 146/150, 0.031 / 2.003 | 147/150, 0.032 / 2.062 | 143/150, 0.263 / 1.135 | 140/150, 0.098 / 1.107 | 129/150, 1.289 / 4.673 |
 | noise | 152/152, 0.063 / 0.112 | 152/152, 0.070 / 0.118 | 152/152, 0.072 / 0.123 | 152/152, 0.072 / 0.124 | 152/152, 0.076 / 0.133 | 147/152, 0.277 / 0.477 |
-| overexposed | 150/150, 0.730 / 1.045 | 150/150, 0.045 / 0.233 | 150/150, 0.043 / 0.234 | 150/150, 0.706 / 1.055 | 150/150, 0.705 / 1.032 | 150/150, 0.952 / 1.334 |
-| steep | 84/109, 0.023 / 0.095 | 81/109, 0.022 / 0.048 | 88/109, 0.025 / 0.102 | 92/109, 0.038 / 0.262 | 98/109, 0.039 / 0.347 | 96/109, 0.398 / 2.857 |
+| overexposed | 150/150, 0.051 / 0.212 | 150/150, 0.045 / 0.233 | 150/150, 0.043 / 0.234 | 150/150, 0.706 / 1.055 | 150/150, 0.705 / 1.032 | 150/150, 0.952 / 1.334 |
+| steep | 84/109, 0.020 / 0.095 | 81/109, 0.022 / 0.048 | 88/109, 0.025 / 0.102 | 92/109, 0.038 / 0.262 | 98/109, 0.039 / 0.347 | 96/109, 0.398 / 2.857 |
 | steep-small | 163/206, 0.078 / 0.220 | 92/206, 0.061 / 0.247 | 188/206, 0.102 / 0.366 | 112/206, 0.056 / 0.197 | 185/206, 0.094 / 0.311 | 186/206, 0.775 / 2.033 |
-| underexposed | 141/155, 0.050 / 0.098 | 151/155, 0.053 / 0.103 | 151/155, 0.056 / 0.100 | 155/155, 0.058 / 0.116 | 155/155, 0.060 / 0.120 | 153/155, 0.278 / 0.494 |
-| all nine | 1277/1367, 0.069 / 0.989 | 1217/1367, 0.044 / 0.258 | 1321/1367, 0.048 / 0.298 | 1249/1367, 0.078 / 0.856 | 1325/1367, 0.073 / 0.809 | 1295/1367, 0.397 / 2.180 |
+| underexposed | 141/155, 0.046 / 0.096 | 151/155, 0.053 / 0.103 | 151/155, 0.056 / 0.100 | 155/155, 0.058 / 0.116 | 155/155, 0.060 / 0.120 | 153/155, 0.278 / 0.494 |
+| all nine | 1277/1367, 0.047 / 0.284 | 1217/1367, 0.044 / 0.258 | 1321/1367, 0.048 / 0.298 | 1249/1367, 0.078 / 0.856 | 1325/1367, 0.073 / 0.809 | 1295/1367, 0.397 / 2.180 |
 
 Small tags (`gate-small-1280x720`), found of 400 per nominal side:
 
@@ -439,13 +618,14 @@ Small tags (`gate-small-1280x720`), found of 400 per nominal side:
 
 What the set shows, beyond NAPA's corpus:
 
-- **Overexposure is Eidos's largest corner gap.** Eidos reads 0.730 / 1.045 px, and AprilTag
-  0.71 / 1.03. NAPA reads 0.045 / 0.233. Once the white clips after the blur, an edge set
-  at a fixed threshold between the local black and white moves outward. NAPA's corners
-  stay put. How NAPA fits its edges is not studied here.
-- **Motion blur is the next gap:** a 0.602 median against NAPA's 0.031. Gaussian blur is
-  closer (0.093 against 0.030).
-- **Eidos is at least as good as NAPA** on clean, noise, distortion and steep tags at
+- **Corners at dev are close to NAPA everywhere.** Over all nine scenarios, the p95 is 0.284
+  against 0.258. The tails left are Gaussian blur (p95 0.369 against 0.297) and steep views
+  (0.095 against 0.048). On motion blur Eidos's p95 is lower (1.651 against 2.003), and the
+  median nearly ties (0.033 against 0.031). Overexposure reads 0.051 / 0.212 against NAPA's
+  0.045 / 0.233. Before 29dbadca it
+  read 0.730 / 1.045, the same as AprilTag: an edge set at a fixed threshold between the
+  local black and white moves outward once the white clips after the blur.
+- **Eidos is at least as good as NAPA** on clean, noise, distortion and steep tags at the
   median. Distortion costs every detector about 0.1 px, because each fits straight edges to
   curved ones.
 - **Small tags:** Eidos finds all of them from 22 px, against NAPA m16 and AprilTag d1 from
@@ -1858,6 +2038,28 @@ published 0.272 / 0.690 px was read the old way.
 
 Survey of public sets: see "Public datasets with corner truth". Nothing was downloaded.
 Kept.
+
+### 4K, round 1: corpus, range sweep and a rendered sequence at 3840x2160 (2026-11-06)
+
+Added 4K to the comparison:
+- the corpus, at NAPA's seed scheme;
+- a range sweep at 4K;
+- the synth room rendered at 4K with motion.
+
+The section "4K" and the Summary's 4K table have the numbers. Harness changes:
+`export_napa_corpus.py --resolutions/--range-resolution`, `synth_scene --size WxH`, and
+`board.sh` honouring `RAZE_LOCK_HELD`. The board runs are chunked to fit `/data`.
+
+Measured:
+- Eidos full is 2.4x NAPA on the median 4K frame, the same ratio as at 1080p.
+- Eidos has the tightest corner p95 (0.066 against 0.182 px). NAPA's overexposed corners
+  are 0.31 px at 4K.
+- Eidos finds 98.30% of the tags against NAPA's 100%.
+- Eidos is blind under 36 px, because of the validator's relative perimeter gate.
+
+Lost: capping that gate at a 1280-wide frame takes the 4K range from 40 to 20 px. But it
+adds 2 false positives on the corpus and 7 wrong IDs on real 1080 stills. Not landed, and
+left to the validation lane, which needs a decode guard for it.
 
 ## Notes
 
