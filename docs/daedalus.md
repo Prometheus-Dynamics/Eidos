@@ -371,6 +371,7 @@ the variants) and take a variant by name, case-insensitive, or by index.
 | `dp_min_x100` | int | 100 | 0..=10000 | Smallest Douglas-Peucker tolerance, hundredths of a pixel |
 | `solid_max_side` | int | 12 | 0..=65535 | Runs route: components without a hole are skipped from this bounding-box side on; 0 traces all, like the mask route |
 | `hull_fallback_min_side` | int | 12 | 0..=65535 | Contours from this bounding-box side on with 5 to 8 Douglas-Peucker vertices are retried on the hull of those vertices (below 16 px only when the contour encloses at least 88% of that quad); 0 turns it off |
+| `min_side` | int | 0 | 0..=65535 | Runs route: components whose larger bounding-box side is under this are skipped; 0 keeps every component. The tracked groups fix it at 6 on their level searches (`detectors.tracked_detect`'s level floor), so the staged and single-node searches trace the same components |
 
 `aruco.decode` (`DecodeConfig`):
 

@@ -95,6 +95,7 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
             "dp_min_x100",
             "solid_max_side",
             "hull_fallback_min_side",
+            "min_side",
         ],
     ),
     (
@@ -107,6 +108,7 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
             "dp_min_x100",
             "solid_max_side",
             "hull_fallback_min_side",
+            "min_side",
         ],
     ),
     (
@@ -259,6 +261,7 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
             "dp_min_x100",
             "solid_max_side",
             "hull_fallback_min_side",
+            "min_side",
         ],
     ),
     (
@@ -630,6 +633,7 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
             ("hull_fallback_min_side", r#"{"type":"Int","value":12}"#),
             ("min_height", r#"{"type":"Int","value":4}"#),
             ("min_points", r#"{"type":"Int","value":4}"#),
+            ("min_side", r#"{"type":"Int","value":0}"#),
             ("min_width", r#"{"type":"Int","value":4}"#),
             ("solid_max_side", r#"{"type":"Int","value":12}"#),
         ],
@@ -642,6 +646,7 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
             ("hull_fallback_min_side", r#"{"type":"Int","value":12}"#),
             ("min_height", r#"{"type":"Int","value":4}"#),
             ("min_points", r#"{"type":"Int","value":4}"#),
+            ("min_side", r#"{"type":"Int","value":0}"#),
             ("min_width", r#"{"type":"Int","value":4}"#),
             ("solid_max_side", r#"{"type":"Int","value":12}"#),
         ],
@@ -809,6 +814,7 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
             ("invert", r#"{"type":"Bool","value":true}"#),
             ("min_height", r#"{"type":"Int","value":4}"#),
             ("min_points", r#"{"type":"Int","value":4}"#),
+            ("min_side", r#"{"type":"Int","value":0}"#),
             ("min_width", r#"{"type":"Int","value":4}"#),
             ("offset", r#"{"type":"Int","value":7}"#),
             ("pyramid_level", r#"{"type":"Int","value":1}"#),

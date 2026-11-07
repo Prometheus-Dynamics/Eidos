@@ -70,6 +70,13 @@ pub struct QuadConfig {
         description = "Contours from this bounding-box side on that Douglas-Peucker leaves with 5 to 8 vertices are retried on the hull of those vertices (below 16 px only when the contour encloses at least 88% of that quad); 0 turns it off."
     )]
     pub hull_fallback_min_side: u32,
+    #[port(
+        default = 0,
+        min = 0,
+        max = 65535,
+        description = "Runs route: skip components whose larger bounding-box side is under this; 0 keeps every component. The tracked groups fix it on their level searches, as the tracked detector does."
+    )]
+    pub min_side: u32,
 }
 
 /// Sub-pixel corners are always output (pixel-edge outline, centre-correct
@@ -86,6 +93,7 @@ impl Default for QuadConfig {
             dp_min_x100: 100,
             solid_max_side: 12,
             hull_fallback_min_side: 12,
+            min_side: 0,
         }
     }
 }
@@ -101,6 +109,7 @@ impl QuadConfig {
             douglas_peucker_min_x100: self.dp_min_x100,
             solid_max_side: self.solid_max_side,
             dp_hull_fallback_min_side: self.hull_fallback_min_side,
+            min_side: self.min_side,
             ..CandidateQuadFinderConfig::default()
         }
     }

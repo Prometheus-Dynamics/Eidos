@@ -416,7 +416,7 @@ pub struct TrackedTagDetector {
 /// real-image sets and the recording: no detection changes at 6; at 7 four
 /// tags of the 640x480 real set are lost. The coarse and full-resolution
 /// searches keep every component.
-const LEVEL_MIN_COMPONENT_SIDE: u32 = 6;
+pub const LEVEL_MIN_COMPONENT_SIDE: u32 = 6;
 
 impl TrackedTagDetector {
     /// Cells across the black square of the markers it decodes, border

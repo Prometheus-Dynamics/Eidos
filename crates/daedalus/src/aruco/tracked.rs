@@ -631,6 +631,8 @@ impl TrackedDetectConfig {
             dp_min_x100: self.dp_min_x100,
             solid_max_side: self.solid_max_side,
             hull_fallback_min_side: self.hull_fallback_min_side,
+            // The tracked detector sets its level searches' floor itself.
+            min_side: 0,
         }
     }
 

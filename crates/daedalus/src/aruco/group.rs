@@ -17,6 +17,7 @@ use daedalus::runtime::config::NodeConfig;
 use daedalus::runtime::graph_builder::{GraphCtx, graph_to_json};
 use daedalus::runtime::plugins::{PluginError, PluginRegistry, PluginResult};
 use daedalus::runtime::{EMBEDDED_GRAPH_KEY, EMBEDDED_HOST_KEY};
+use eidos_detectors::aruco::LEVEL_MIN_COMPONENT_SIDE;
 use styx_core::daedalus::FRAME_TYPE_KEY;
 
 use super::ids;
@@ -75,6 +76,11 @@ fn stages() -> [Stage; 5] {
 /// the group's separate stage.
 const FIXED_DECODE_PORTS: &[&str] = &["validate"];
 
+/// Quad config ports the group fixes instead of exposing: `min_side` is the
+/// tracked groups' level floor; the full group keeps every component (0),
+/// as `detectors.aruco` does.
+const FIXED_QUAD_PORTS: &[&str] = &["min_side"];
+
 /// Ports of a detector group.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DetectorGroupPorts {
@@ -90,6 +96,9 @@ pub fn detector_group_ports() -> DetectorGroupPorts {
     for stage in stages() {
         for port in &stage.ports {
             if stage.id == ids::DECODE && FIXED_DECODE_PORTS.contains(&port.name.as_str()) {
+                continue;
+            }
+            if stage.id == ids::QUADS_FROM_RUNS && FIXED_QUAD_PORTS.contains(&port.name.as_str()) {
                 continue;
             }
             match config.iter_mut().find(|(name, _)| *name == port.name) {
@@ -233,8 +242,17 @@ fn tracked_stages() -> Vec<TrackedStage> {
 }
 
 /// Config ports of the tracked groups' stages the group fixes instead of
-/// exposing: decode's own validation off, sub-pixel quads on.
-const TRACKED_FIXED_PORTS: &[(&str, bool)] = &[("validate", false), ("subpixel", true)];
+/// exposing: decode's own validation off, sub-pixel quads on, and the level
+/// searches' component floor (`min_side`) at the tracked detector's
+/// [`LEVEL_MIN_COMPONENT_SIDE`], so the full and window searches trace the
+/// components `detectors.tracked_detect` traces.
+fn tracked_fixed_ports() -> [(&'static str, Value); 3] {
+    [
+        ("validate", Value::Bool(false)),
+        ("subpixel", Value::Bool(true)),
+        ("min_side", Value::Int(i64::from(LEVEL_MIN_COMPONENT_SIDE))),
+    ]
+}
 
 /// Node aliases of a tracked group's stages, in pipeline order, with their
 /// node ids; [`register_detector_groups`] builds the groups from them.
@@ -422,9 +440,9 @@ fn register_tracked_group(
         }
     }
     for (stage, handle) in stages.iter().zip(&handles) {
-        for (port, value) in TRACKED_FIXED_PORTS {
+        for (port, value) in tracked_fixed_ports() {
             if stage.ports.iter().any(|name| name == port) {
-                ctx.try_const_input(&handle.input(*port), Value::Bool(*value))
+                ctx.try_const_input(&handle.input(port), value)
                     .map_err(|error| install_error(error.to_string()))?;
             }
         }
@@ -523,6 +541,10 @@ fn register_group(
     }
     for port in FIXED_DECODE_PORTS {
         ctx.try_const_input(&decode.input(*port), Value::Bool(false))
+            .map_err(|error| install_error(error.to_string()))?;
+    }
+    for port in FIXED_QUAD_PORTS {
+        ctx.try_const_input(&quads.input(*port), Value::Int(0))
             .map_err(|error| install_error(error.to_string()))?;
     }
     let outputs = [
