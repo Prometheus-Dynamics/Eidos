@@ -287,3 +287,27 @@ depth map, and `dense_map_replay` JSON and PLY on the recorded video).
 Not done: the flood and the region-start scan (3.2 M) stay scalar; the
 photometric check (3.6 M, and `project_camera_point_checked`, 1.8 M in the
 calibration crate) runs per pixel through the lens model.
+
+## Warp sampling on the CM5 (2026-11-07, no-go)
+
+The census warp writes each plane's view samples with a bilinear tap per
+pixel: the interior path (`sample_interior`) in each 4 px grid cell at sweep
+size. It was the largest part of the sweep (about 85 ms of the 257 ms per
+keyframe). Two vector forms were tried with identical output: differential
+tests on x86 and simd, and the same mesh on the board. Neither was faster.
+`dense_map_node_bench` on the recorded live video (1280x800, 700 frames,
+budget 0, 88 keyframes), one A76 core on Raze #2, base dev 75b0ea8f, runs
+alternating base, new, new, base:
+
+| Variant | Sweep per keyframe | Against base |
+| --- | --- | --- |
+| Base (scalar, per cell) | 257.1-257.4 ms | |
+| Vector bilinear inside each cell (`gather_pairs` taps, 4 lanes) | 256.5-256.7 ms | -0.6 ms (noise) |
+| Positions pass, then one vector sampler per span | 263.3-264.4 ms | +6.8 ms |
+
+The cells are 4 px, one NEON register, so the per-cell setup is what the
+first form leaves; the second form spends more on its position buffers and
+lane fix-ups than the gathers save. NEON has no gather, so the taps stay
+per-lane loads either way. The patches are kept at
+`$S/wholegraph/warp-span-v2.patch` and `$S/wholegraph/warp-diag.patch`
+(the latter adds a tick split of positions against sampling, not yet run).

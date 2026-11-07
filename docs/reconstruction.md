@@ -210,6 +210,32 @@ Integration is about half allocation (per pixel) and half the voxel update
 (per voxel; the fisheye's projection and wider view cost more there); a
 raycast is about 0.7 us per ray. Every kernel is scalar.
 
+### Integration update on the CM5 (2026-11-07)
+
+`dense_map_node_bench` on the recorded live video (1280x800, 700 frames,
+budget 0, 88 keyframes), one A76 core on Raze #2. Integrate totals 9.5 s,
+of which the block update is about 8.9 s. Timers and the 54 MHz counter
+(`cntvct_el0`) were put round the update's parts for this run, then removed.
+The diagnostic patch is kept at `$S/wholegraph/diag-update2.patch`.
+
+| Part | Time (88 keyframes) |
+| --- | --- |
+| Block centres (f64) | 0.69 s |
+| Voxel projection (fisheye vector kernel) | 2.11 s |
+| Per-voxel loop | 6.65 s |
+| of it, near voxels: signed distance (bilinear depth, range sqrt) | 1.17 s |
+| of it, near voxels: silhouette check | 0.82 s |
+| of it, near voxels: TSDF and weight update | 1.18 s |
+| of it, near voxels: grey average | 0.81 s |
+
+Voxel counts: 160.6 M visited, 152.0 M inside the image, 55.8 M near the
+surface, 46.1 M updated. No part dominates. A branchless prefilter of the
+near test before the loop gave the identical mesh but ran about 1% slower
+(9.60 s against 9.45-9.51 s), so it was dropped. The patch is kept at
+`$S/wholegraph/near-prefilter.patch`. The sweep's warp (85 ms per
+keyframe) was the next target; see "Warp sampling on the CM5" in
+`docs/depth.md`.
+
 ## Export
 
 `write_mesh_ply` / `write_cloud_ply` append PLY 1.0, ASCII or binary little
