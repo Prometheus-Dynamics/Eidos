@@ -200,7 +200,7 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.sampling.sample_remap", "grid, homography-grid, cell-mean and remap sampling", "crates/sampling/src/lib.rs").wired_at(&[CallSite::new("crates/sampling/src/ops/mod.rs", "fill_luma_remap_nearest_routed(")]),
     Op::new("eidos.sampling.sample_remap_linear", "grid, homography-grid, cell-mean and remap sampling", "crates/sampling/src/lib.rs").wired_at(&[CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "vector::sample_bilinear_clamp_points")]),
     Op::new("eidos.sampling.extract_patch", "grid, homography-grid, cell-mean and remap sampling", "crates/sampling/src/lib.rs").wired_at(&[CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "fill_luma_patch(border")]),
-    Op::new("eidos.features.fast", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/fast/mod.rs", "neon::row_candidates")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
+    Op::new("eidos.features.fast", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/fast/mod.rs", "armv7::row_candidates")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.features.good_features", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/response/mod.rs", "neon::column_response")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.features.orb", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/orb/mod.rs", "neon::harris_sums")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.features.brief", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/orb/mod.rs", "neon::harris_sums")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
@@ -208,7 +208,7 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.features.corner_subpix", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/features/src/subpix.rs", "refine_corners(image")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.features.response_box_sums", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/response/mod.rs", "row_sums3(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.features.response_reach_scan", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/gftt.rs", "min_eigen_reach(sub")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
-    Op::new("eidos.features.match", "descriptor Hamming distance and brute-force matching", "crates/features/src/distance/mod.rs").wired_at(&[CallSite::new("crates/features/src/distance/mod.rs", "neon::hamming_to_all")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::X86Avx2, &[Ext::Popcnt]), (Backend::Rvv, &[Ext::Zbb])]),
+    Op::new("eidos.features.match", "descriptor Hamming distance and brute-force matching", "crates/features/src/distance/mod.rs").wired_at(&[CallSite::new("crates/features/src/distance/mod.rs", "armv7::hamming_to_all")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::X86Avx2, &[Ext::Popcnt]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.depth.census_transform", "multi-view plane sweep: census, warped costs over planes, coarse band, SGM, pick", "crates/depth/src/lib.rs").wired_at(&[CallSite::new("crates/depth/src/census.rs", "vector::census_distances")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::X86Avx2, &[Ext::Popcnt]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zba])]),
     Op::new("eidos.depth.plane_sweep", "multi-view plane sweep: census, warped costs over planes, coarse band, SGM, pick", "crates/depth/src/lib.rs").wired_at(&[CallSite::new("crates/depth/src/sweep/mod.rs", "census_planes("), CallSite::new("crates/depth/src/sweep/mod.rs", "census_planes_rows(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::X86Avx2, &[Ext::Popcnt]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zba])]),
     Op::new("eidos.depth.sgm_aggregate", "multi-view plane sweep: census, warped costs over planes, coarse band, SGM, pick", "crates/depth/src/lib.rs").wired_at(&[CallSite::new("crates/depth/src/sgm.rs", "vector::aggregate_band_rows")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::X86Avx2, &[Ext::Popcnt]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zba])]),
@@ -390,12 +390,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/frame/src/pixels/neon_impl/packed_luma_difference.rs",
         "eidos_frame::pixels::neon_sad::native_sums_match_the_scalar_oracle",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.luma_difference_rows",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/frame/src/pixels/neon_impl/packed_luma_difference.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/pixels/neon_impl/packed_luma_difference.rs",
+        "eidos_frame::tests::luma_motion::neon_packed_luma_differences_match_scalar",
     ),
     Kernel::implemented(
         "eidos.frame.luma_difference_rows",
@@ -10706,10 +10705,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/features/src/fast/neon.rs",
         "eidos_features::fast::neon::neon_fast_matches_scalar_corners_before_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.fast",
         Backend::Neon32,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/features/src/fast/armv7.rs",
+        "eidos_features::fast::armv7::armv7_fast_matches_scalar_corners_before_tail",
     ),
     Kernel::implemented(
         "eidos.features.fast",
@@ -11129,10 +11129,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/features/src/distance/neon.rs",
         "eidos_features::distance::neon::hamming_default_matches_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.match",
         Backend::Neon32,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/features/src/distance/armv7.rs",
+        "eidos_features::distance::armv7::armv7_hamming_matches_scalar",
     ),
     Kernel::implemented(
         "eidos.features.match",

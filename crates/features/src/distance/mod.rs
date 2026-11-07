@@ -12,6 +12,8 @@ use eidos_core::CvBackendKind;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
+#[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+mod armv7;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod inorder;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
@@ -69,6 +71,11 @@ pub(crate) fn hamming_to_all(
         Route::X86 => x86::hamming_to_all(query, train, out),
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         Route::Neon => (neon::hamming_to_all(query, train, out), CvBackendKind::Neon),
+        #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+        Route::Armv7 => (
+            armv7::hamming_to_all(query, train, out),
+            CvBackendKind::NeonArmv7,
+        ),
     };
     if words == 4 {
         let q: [u64; 4] = query.try_into().expect("4 words");
@@ -150,6 +157,11 @@ pub(crate) fn l2_to_all(
         Route::X86 => x86::l2_to_all(query, train, out),
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         Route::Neon => (neon::l2_to_all(query, train, out), CvBackendKind::Neon),
+        // L2 keeps the route this build had before the ARMv7 one: ARMv7
+        // NEON's f32 lanes flush denormals to zero, where the scalar sum
+        // keeps them.
+        #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+        Route::Armv7 => return l2_to_all(query, train, out, Route::armv7_fallback()),
     };
     for (row, distance) in out.iter_mut().enumerate().skip(done) {
         *distance = l2_squared_scalar(query, &train[row * dims..(row + 1) * dims]).sqrt();

@@ -566,6 +566,10 @@ fn cov_row(rows: [&[u8]; 3], scale: f32, outputs: [&mut [f32]; 3], route: Route)
         Route::X86 => x86::cov_row(rows, scale, [&mut *cxx, &mut *cxy, &mut *cyy]),
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         Route::Neon => neon::cov_row(rows, scale, [&mut *cxx, &mut *cxy, &mut *cyy]),
+        #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+        Route::Armv7 => {
+            return cov_row(rows, scale, [cxx, cxy, cyy], Route::armv7_fallback());
+        }
     };
     cov_row_scalar(rows, scale, 0..1, [&mut *cxx, &mut *cxy, &mut *cyy]);
     cov_row_scalar(rows, scale, end.max(1)..rows[1].len(), [cxx, cxy, cyy]);
@@ -663,6 +667,17 @@ fn column_response(
             neon::column_response([&mut *s0, &mut *s1, &mut *s2], added, removed, measure, dst),
             CvBackendKind::Neon,
         ),
+        #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+        Route::Armv7 => {
+            return column_response(
+                [s0, s1, s2],
+                added,
+                removed,
+                measure,
+                dst,
+                Route::armv7_fallback(),
+            );
+        }
     };
     column_response_scalar([s0, s1, s2], added, removed, measure, dst, done);
     (done, backend)

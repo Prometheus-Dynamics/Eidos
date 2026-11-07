@@ -30,6 +30,8 @@ use eidos_core::{
     FrameLease,
 };
 
+#[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+mod armv7;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
@@ -661,6 +663,11 @@ fn row_candidates(
         Route::Rvv => (
             rvv::row_candidates(rows, width, threshold, kind, out),
             CvBackendKind::Rvv,
+        ),
+        #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+        Route::Armv7 => (
+            armv7::row_candidates(rows, width, threshold, kind, out),
+            CvBackendKind::NeonArmv7,
         ),
     };
     row_candidates_scalar(rows, width, next, threshold, kind, out);

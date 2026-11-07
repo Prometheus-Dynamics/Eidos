@@ -712,6 +712,9 @@ named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches
 # the board profile runs again.
 neon_ops = ["fast", "orb", "brief", "feature_pyramid", "good_features", "response_box_sums", "response_reach_scan", "corner_subpix"]
 op_dirs = { fast = "fast/", good_features = "response/", orb = "orb/", brief = "orb/", feature_pyramid = "pyramid/", corner_subpix = "subpix" }
+# The NEON64 kernels are AArch64 intrinsics; ARMv7 runs the ops on the route it had before
+# (the armv7 cfgs in these files are those fallback arms, not kernels).
+neon_own_ops = ["good_features", "orb", "brief", "feature_pyramid", "corner_subpix", "response_box_sums", "response_reach_scan"]
 wired_ops.feature_pyramid = [["crates/features/src/pyramid/mod.rs", "neon::plan_row"], ["crates/features/src/pyramid/mod.rs", "blur_row("]]
 wired_ops.corner_subpix = [["crates/features/src/subpix.rs", "refine_corners(image"]]
 wired_ops.response_box_sums = [["crates/features/src/response/mod.rs", "row_sums3("]]
@@ -1346,6 +1349,7 @@ neon = ["features/src/subpix/neon.rs::neon_patch_rows_match_scalar", "features/s
 scalar = ["features/src/tests/corners.rs::corner_subpix_matches_opencv"]
 
 [op_tests."eidos.features.fast"]
+armv7 = ["features/src/fast/armv7.rs::armv7_fast_matches_scalar_corners_before_tail"]
 neon = ["features/src/fast/neon.rs::neon_fast_matches_scalar_corners_before_tail"]
 rvv = ["features/src/fast/rvv.rs::rvv_fast_matches_scalar_corners_before_tail"]
 scalar = ["features/src/tests/fast.rs::fast_matches_opencv_digests"]
@@ -1364,6 +1368,7 @@ scalar = ["features/src/tests/corners.rs::good_features_match_opencv"]
 x86 = ["features/src/response/x86.rs::avx2_good_features_matches_scalar_cov_row", "features/src/response/x86.rs::sse2_good_features_matches_scalar_cov_row", "features/src/response/x86.rs::avx2_good_features_matches_scalar_column_response", "features/src/response/x86.rs::sse2_good_features_matches_scalar_column_response"]
 
 [op_tests."eidos.features.match"]
+armv7 = ["features/src/distance/armv7.rs::armv7_hamming_matches_scalar"]
 neon = ["features/src/distance/neon.rs::hamming_default_matches_scalar"]
 rvv = ["features/src/distance/rvv.rs::rvv_hamming_matches_scalar"]
 scalar = ["features/src/tests/matching.rs::matching_matches_opencv"]
@@ -1598,7 +1603,8 @@ rvv = ["frame/src/pixels/rvv.rs::rvv_downscale_rows_match_scalar"]
 scalar = ["frame/src/tests/neon_frame.rs::downscale_2x2_u8_row_matches_scalar_oracle_for_tail_widths"]
 
 [op_tests."eidos.frame.luma_difference_rows"]
-neon = ["frame/src/pixels/neon_sad.rs::native_sums_match_the_scalar_oracle"]
+armv7 = ["frame/src/tests/luma_motion.rs::neon_packed_luma_differences_match_scalar"]
+neon = ["frame/src/pixels/neon_sad.rs::native_sums_match_the_scalar_oracle", "frame/src/tests/luma_motion.rs::neon_packed_luma_differences_match_scalar"]
 rvv = ["frame/src/pixels/rvv.rs::rvv_packed_luma_differences_match_scalar"]
 scalar = ["frame/src/tests/luma_motion.rs::packed_luma_difference_mask_row_matches_scalar_oracle_for_layout_pairs"]
 

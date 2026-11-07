@@ -509,3 +509,58 @@ fn threshold_state_strided_row_matches_scalar_oracle_for_odd_strides() {
         }
     }
 }
+
+/// The NEON packed-luma difference rows (AArch64 and ARMv7) against the
+/// scalar rule, for every layout at lengths around the 16-pixel blocks.
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
+#[test]
+fn neon_packed_luma_differences_match_scalar() {
+    crate::accel::conform_all(
+        &[
+            (
+                "eidos.frame.luma_difference_rows",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.frame.luma_difference_rows",
+                daedalus_accel::Backend::Neon32,
+            ),
+        ],
+        || {
+            for channels in [
+                PackedChannels::Rgb,
+                PackedChannels::Bgr,
+                PackedChannels::Rgba,
+                PackedChannels::Bgra,
+            ] {
+                let bpp = channels.bytes_per_pixel();
+                let (r, g, b) = crate::pixels::packed_rgb_offsets(channels);
+                for n in [0usize, 1, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 255, 1000] {
+                    let prev: Vec<u8> = (0..n * bpp + 2)
+                        .map(|index| ((index * 23 + n * 7 + 11) & 0xff) as u8)
+                        .collect();
+                    let current: Vec<u8> = (0..n * bpp + 2)
+                        .map(|index| ((index * 41 + n * 3 + 17) & 0xff) as u8)
+                        .collect();
+                    let luma = |row: &[u8], x: usize| {
+                        crate::pixels::packed_luma_rgb(
+                            row[x * bpp + r],
+                            row[x * bpp + g],
+                            row[x * bpp + b],
+                        )
+                    };
+                    let mut want = vec![9u8; n + 1];
+                    for (x, out) in want.iter_mut().enumerate().take(n) {
+                        *out = luma(&current, x).abs_diff(luma(&prev, x));
+                    }
+                    let mut got = vec![9u8; n + 1];
+                    crate::pixels::abs_diff_packed_luma_row(channels, n, &prev, &current, &mut got);
+                    assert_eq!(got, want, "{channels:?} n={n}");
+                }
+            }
+        },
+    );
+}
