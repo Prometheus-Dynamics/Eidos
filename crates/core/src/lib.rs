@@ -39,6 +39,7 @@ extern crate alloc;
 extern crate self as eidos_core;
 
 pub mod catalog;
+pub mod dataflow;
 mod features;
 pub mod math;
 mod metrics;

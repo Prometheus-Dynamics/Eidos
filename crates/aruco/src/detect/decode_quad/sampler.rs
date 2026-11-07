@@ -580,6 +580,10 @@ fn mean3x3_clamped_contiguous(
     let y0 = (sy - 1).clamp(0, max_y) as usize * width;
     let y1 = sy.clamp(0, max_y) as usize * width;
     let y2 = (sy + 1).clamp(0, max_y) as usize * width;
+    eidos_core::dataflow::add(eidos_core::dataflow::SAMPLES, 1);
+    for row in [y0, y1, y2] {
+        eidos_core::dataflow::touch_at(data, row + x0, x2 - x0 + 1);
+    }
     let sum = u16::from(data[y0 + x0])
         + u16::from(data[y0 + x1])
         + u16::from(data[y0 + x2])
@@ -600,6 +604,10 @@ fn mean3x3_interior_contiguous(data: &[u8], width: usize, sx: usize, sy: usize) 
     let x0 = sx - 1;
     let x1 = sx;
     let x2 = sx + 1;
+    eidos_core::dataflow::add(eidos_core::dataflow::SAMPLES, 1);
+    for row in [y0, y1, y2] {
+        eidos_core::dataflow::touch_at(data, row + x0, 3);
+    }
     let sum = u16::from(data[y0 + x0])
         + u16::from(data[y0 + x1])
         + u16::from(data[y0 + x2])

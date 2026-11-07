@@ -34,6 +34,9 @@ metrics = []
 # per-stage hardware counters and allocations in `eidos-benches`'s
 # `stage-metrics`. Bench-only; off, the boundaries compile to nothing.
 stage-probe = ["std"]
+# The `dataflow` module's tag path byte and pass counters (the `dataflow_audit`
+# bench). Off by default: every hook is then an empty inline function.
+dataflow-counters = []
 serde = ["std", "dep:serde"]
 
 [lints]

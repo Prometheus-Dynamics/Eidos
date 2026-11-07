@@ -63,6 +63,10 @@ impl<'a> StridedLuma<'a> {
         let y1 = sy.clamp(0, max_y) as usize * self.stride;
         let y2 = (sy + 1).clamp(0, max_y) as usize * self.stride;
         let data = self.data;
+        eidos_core::dataflow::add(eidos_core::dataflow::SAMPLES, 1);
+        for row in [y0, y1, y2] {
+            eidos_core::dataflow::touch_at(data, row + x0, x2 - x0 + 1);
+        }
         let sum = u16::from(data[y0 + x0])
             + u16::from(data[y0 + x1])
             + u16::from(data[y0 + x2])
@@ -149,6 +153,10 @@ impl<'a> StridedLuma<'a> {
     pub(crate) fn mean3x3_interior(&self, sx: i32, sy: i32) -> u8 {
         let top = (sy as usize - 1) * self.stride + sx as usize - 1;
         let rows = &self.data[top..top + 2 * self.stride + 3];
+        eidos_core::dataflow::add(eidos_core::dataflow::SAMPLES, 1);
+        for k in 0..3 {
+            eidos_core::dataflow::touch_at(rows, k * self.stride, 3);
+        }
         let row = |offset: usize| {
             u16::from(rows[offset]) + u16::from(rows[offset + 1]) + u16::from(rows[offset + 2])
         };
@@ -181,6 +189,9 @@ impl<'a> StridedLuma<'a> {
         let row0 = y0 * self.stride;
         let row1 = y1 * self.stride;
         let data = self.data;
+        eidos_core::dataflow::add(eidos_core::dataflow::SAMPLES, 1);
+        eidos_core::dataflow::touch_at(data, row0 + x0, x1 - x0 + 1);
+        eidos_core::dataflow::touch_at(data, row1 + x0, x1 - x0 + 1);
         let p00 = f32::from(data[row0 + x0]);
         let p10 = f32::from(data[row0 + x1]);
         let p01 = f32::from(data[row1 + x0]);
@@ -257,6 +268,9 @@ impl<'a> StridedLuma<'a> {
         let index = y0 * self.stride + x0;
         let top_row = &self.data[index..index + 2];
         let bottom_row = &self.data[index + self.stride..index + self.stride + 2];
+        eidos_core::dataflow::add(eidos_core::dataflow::SAMPLES, 1);
+        eidos_core::dataflow::touch(top_row.as_ptr(), 2);
+        eidos_core::dataflow::touch(bottom_row.as_ptr(), 2);
         let p00 = f32::from(top_row[0]);
         let p10 = f32::from(top_row[1]);
         let p01 = f32::from(bottom_row[0]);

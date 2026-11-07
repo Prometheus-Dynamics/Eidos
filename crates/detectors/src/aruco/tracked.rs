@@ -864,12 +864,14 @@ impl TrackedTagDetector {
                 report.unreadable = mark_unreadable_tracks(&mut self.tracker, &self.subpixel);
             }
             if !self.probation.is_empty() {
+                eidos_core::dataflow::set_pass(eidos_core::dataflow::P_PROBATION);
                 report.probation_added = self.probation_pass(args, &mut report, out)?;
             }
             let found = self.tracker.all_tracks_found(detection_pairs(out));
             if !found && tracking.loss_search == LossSearch::SameFrame {
                 self.tracker
                     .escalate_to_full_search(FullSearchReason::TrackLost);
+                eidos_core::dataflow::set_pass(eidos_core::dataflow::P_FULL);
                 report.level_pixels += self
                     .search
                     .apply_full_into(args.level, &mut self.level_quads)?;
@@ -877,6 +879,7 @@ impl TrackedTagDetector {
             }
             report.candidate_quads = self.level_quads.items.len();
         } else {
+            eidos_core::dataflow::set_pass(eidos_core::dataflow::P_FULL);
             report.level_pixels = match slices.as_deref_mut().filter(|slices| slices.full) {
                 Some(slices) => self.search.finish_full_slices(
                     args.level,
@@ -952,6 +955,7 @@ impl TrackedTagDetector {
         // the small tracks are searched in their predicted windows on the
         // frame, and what they add is merged in.
         if plan.full_search.is_some() {
+            eidos_core::dataflow::set_pass(eidos_core::dataflow::P_FINE_WINDOWS);
             self.fine_track_windows(args, &mut report, out)?;
         }
         // The coarse pass, on the frame's final plan: a full search leaves it
@@ -982,6 +986,7 @@ impl TrackedTagDetector {
             self.fine_band_pass(args, &mut report, early, out)?;
         }
         let update_stage = StageScope::enter("tag.update");
+        eidos_core::dataflow::set_pass(eidos_core::dataflow::P_NONE);
         report.update = self.tracker.update(detection_pairs(out));
         if let Some(fine) = self.fine.as_ref() {
             self.tracker
@@ -1060,6 +1065,7 @@ impl TrackedTagDetector {
         let Some(coarse) = self.coarse.as_mut() else {
             return Ok(());
         };
+        eidos_core::dataflow::set_pass(eidos_core::dataflow::P_COARSE);
         report.coarse_pixels = match early {
             // Built and searched as the level's rows arrived.
             Some(early) => coarse.finish_slices_into(
@@ -1114,6 +1120,11 @@ impl TrackedTagDetector {
         out: &mut TrackedTagOutput,
     ) -> EidosResult<u64> {
         let _stage = StageScope::enter("tag.windows");
+        eidos_core::dataflow::set_pass(if full_mask {
+            eidos_core::dataflow::P_RECOVERY
+        } else {
+            eidos_core::dataflow::P_WINDOWS
+        });
         let frame_size = size_of_frame(args.frame);
         let level_size = size_of_frame(args.level);
         let (early, fine_early) = match early {
@@ -1145,7 +1156,9 @@ impl TrackedTagDetector {
         let Some(fine) = self.fine.as_mut() else {
             return Ok(pixels);
         };
-        let (fine_pixels, added, retry_pixels) = fine.tracked(
+        let pass = eidos_core::dataflow::pass();
+        eidos_core::dataflow::set_pass(eidos_core::dataflow::P_FINE_WINDOWS);
+        let fine_result = fine.tracked(
             &mut self.search,
             &mut self.stages,
             self.edge_offset,
@@ -1154,7 +1167,9 @@ impl TrackedTagDetector {
             full_mask,
             fine_early,
             out,
-        )?;
+        );
+        eidos_core::dataflow::set_pass(pass);
+        let (fine_pixels, added, retry_pixels) = fine_result?;
         report.fine_pixels += fine_pixels;
         report.fine_added += added;
         Ok(pixels + retry_pixels)
@@ -1205,6 +1220,7 @@ impl TrackedTagDetector {
         let Some(fine) = self.fine.as_mut() else {
             return Ok(());
         };
+        eidos_core::dataflow::set_pass(eidos_core::dataflow::P_FINE_BAND);
         let mut found = core::mem::take(&mut fine.band_found);
         let frame_size = size_of_frame(args.frame);
         // The same band searched as the frame's rows arrived.
@@ -1484,6 +1500,20 @@ impl DecodeStages {
         quads: &RefinedCorners,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<()> {
+        use eidos_core::dataflow as flow;
+        flow::set_sub(flow::S_DECODE);
+        flow::add(flow::TRIES, quads.items.len() as u64);
+        let result = self.run_stages(frame, quads, out);
+        flow::set_sub(flow::S_SEARCH);
+        result
+    }
+
+    fn run_stages(
+        &mut self,
+        frame: &FrameLease,
+        quads: &RefinedCorners,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<()> {
         let stage = StageScope::enter("tag.decode");
         self.decoder.apply_subpixel_into(
             DecodeSubpixelQuadsArgs { frame, quads },
@@ -1492,6 +1522,15 @@ impl DecodeStages {
         )?;
         drop(stage);
         let stage = StageScope::enter("tag.validate");
+        if eidos_core::dataflow::ENABLED {
+            use eidos_core::dataflow as flow;
+            let r = self.decoder.last_report();
+            flow::add(flow::REJ, r.rejected_count as u64);
+            flow::add(flow::BORDER_REJ, r.border_reject_count as u64);
+            flow::add(flow::CORR_REJ, r.correction_reject_count as u64);
+            flow::add(flow::WEAK, r.weak_refine_count as u64);
+        }
+        eidos_core::dataflow::set_sub(eidos_core::dataflow::S_VALIDATE);
         self.validator.apply_subpixel_into(
             MarkerValidateSubpixelArgs {
                 frame,
@@ -1503,6 +1542,7 @@ impl DecodeStages {
         )?;
         drop(stage);
         let _stage = StageScope::enter("tag.refine");
+        eidos_core::dataflow::set_sub(eidos_core::dataflow::S_REFINE);
         self.refiner.apply_corners_into(
             CornerRefineCornersArgs {
                 frame,

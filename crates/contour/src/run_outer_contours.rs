@@ -440,6 +440,23 @@ where
     let all_runs = runs.runs();
     let offsets = runs.row_offsets();
     let mut report = RunOuterContourReport::default();
+    {
+        use eidos_core::dataflow as flow;
+        flow::add(flow::CALLS, 1);
+        flow::add(flow::PIX, (width * height) as u64);
+        flow::add(flow::RUNS, all_runs.len() as u64);
+        flow::add_with(flow::FG, || {
+            all_runs
+                .iter()
+                .map(|r| u64::from(r.end_x - r.start_x))
+                .sum()
+        });
+        // parent, bounds, keep and kept, per run.
+        flow::add(
+            flow::JOIN_BYTES,
+            (all_runs.len() * (size_of::<u32>() + size_of::<RunBounds>() + 1 + 8)) as u64,
+        );
+    }
     if all_runs.is_empty() || offsets.len() != height + 1 {
         return report;
     }
@@ -510,12 +527,22 @@ where
                 & (box_height >= gate.min_height)
                 & !(solid_too_large & !bounds.has_hole());
             keep[set] = traced;
+            if traced {
+                eidos_core::dataflow::push_box(
+                    u32::from(bounds.min_x),
+                    bounds.min_y,
+                    u32::from(bounds.max_x),
+                    bounds.max_y,
+                );
+            }
             components += usize::from(root);
             kept_components += usize::from(traced);
         }
     }
     report.components = components;
     report.kept_components = kept_components;
+    eidos_core::dataflow::add(eidos_core::dataflow::COMPS, components as u64);
+    eidos_core::dataflow::add(eidos_core::dataflow::KEPT, kept_components as u64);
     clock.lap(&mut report.substage_ns.bounds);
     if report.kept_components == 0 {
         return report;
@@ -544,6 +571,19 @@ where
     }
     let kept = &kept[..kept_runs];
     planes.reset(width, height);
+    {
+        use eidos_core::dataflow as flow;
+        flow::add(flow::KEPT_RUNS, kept_runs as u64);
+        flow::add_with(flow::PAINT_PX, || {
+            kept.iter()
+                .map(|&(i, _)| u64::from(all_runs[i as usize].end_x - all_runs[i as usize].start_x))
+                .sum()
+        });
+        flow::add(
+            flow::PLANE_BYTES,
+            (planes.foreground.len() + planes.visited.len() * 8) as u64,
+        );
+    }
     for &(index, y) in kept {
         planes.paint(all_runs[index as usize], y as usize);
     }
@@ -563,6 +603,8 @@ where
                 planes.trace::<true, false>(start, WEST, &mut contour.points);
             }
             report.contours += 1;
+            eidos_core::dataflow::add(eidos_core::dataflow::CONTOURS, 1);
+            eidos_core::dataflow::add(eidos_core::dataflow::POINTS, contour.points.len() as u64);
             let measurement = measure_points(&contour.points);
             clock.lap(&mut report.substage_ns.trace);
             visit(contour, measurement, &mut clock, &mut report.substage_ns);

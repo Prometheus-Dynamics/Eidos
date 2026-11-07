@@ -97,6 +97,11 @@ path = "src/bin/tag_compare_bench.rs"
 required-features = ["graph"]
 
 [[bin]]
+name = "dataflow_audit"
+path = "src/bin/dataflow_audit.rs"
+required-features = ["graph", "dataflow-counters"]
+
+[[bin]]
 name = "aruco_quad_stage"
 path = "src/bin/aruco_quad_stage.rs"
 
@@ -170,6 +175,9 @@ libc = { version = "0.2", optional = true }
 
 [features]
 default = []
+# `dataflow_audit`: the tag path's byte and pass counters (`eidos-core`'s
+# `dataflow` module), off in every other build.
+dataflow-counters = ["eidos-core/dataflow-counters"]
 # `aruco_graph_overhead`: the ArUco stages in a Daedalus host graph.
 graph = ["dep:daedalus", "dep:eidos-daedalus"]
 # The live path's finer stages (see eidos-mapping's `stage-trace`).
