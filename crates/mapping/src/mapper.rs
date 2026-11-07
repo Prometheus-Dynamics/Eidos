@@ -3070,8 +3070,6 @@ struct MapState {
     /// The kept keyframes' bins of place and view direction (see
     /// `keyframe_bin`), each with the smallest position sigma among them (m).
     keyframe_bins: HashMap<u64, f64>,
-    /// The last kept keyframe.
-    last_kept_keyframe: Option<usize>,
     map_desc: BinaryDescriptors,
     desc_point: Vec<usize>,
     ba_graph: FactorGraph,
@@ -3338,7 +3336,6 @@ impl LiveMapper {
                 keyframes: Vec::new(),
                 keyframe_temp: Vec::new(),
                 keyframe_bins: HashMap::new(),
-                last_kept_keyframe: None,
                 map_desc: BinaryDescriptors::new(32),
                 desc_point: Vec::new(),
                 ba_graph: FactorGraph::new(),
@@ -6016,7 +6013,6 @@ impl LiveMapper {
             map.poses.insert(frame, k.pose);
             map.cov_of.insert(frame, k.covariance);
             keep_keyframe_bin(&mut map.keyframe_bins, &k.pose, &k.covariance);
-            map.last_kept_keyframe = Some(frame);
         }
         for p in file.points {
             let id = map.points.len();
@@ -6701,7 +6697,6 @@ fn commit_job(
         ref mut keyframes,
         ref mut keyframe_temp,
         ref mut keyframe_bins,
-        ref mut last_kept_keyframe,
         ref mut map_desc,
         ref mut desc_point,
         ref mut cov_of,
@@ -6751,11 +6746,11 @@ fn commit_job(
     let kept = keyframe
         && admit_keyframe(
             keyframe_bins,
-            last_kept_keyframe,
-            frame,
             &pose,
             &local,
-            sightings.iter().any(|s| !tags.contains_key(&s.id)),
+            sightings
+                .iter()
+                .any(|s| !tags.contains_key(&s.id) && side_px(&s.corners) >= TAG_PLACE_MIN_SIDE_PX),
         );
     stream_pose(
         stream,
@@ -6774,7 +6769,7 @@ fn commit_job(
     // reference frame (`tag_from_reference`), fitted to every
     // sighting together with RANSAC over them.
     for s in &sightings {
-        if tags.contains_key(&s.id) || side_px(&s.corners) < 20.0 {
+        if tags.contains_key(&s.id) || side_px(&s.corners) < TAG_PLACE_MIN_SIDE_PX {
             continue;
         }
         let seen = pending.entry(s.id).or_default();
@@ -7727,11 +7722,10 @@ fn announced_chain<'a>(nodes: &'a [usize], temp: &'a [usize]) -> impl Iterator<I
         .filter(move |&k| k == 0 || k + 1 == nodes.len() || temp.binary_search(&nodes[k]).is_err())
 }
 
+/// The smallest side, px, of a sighting that places a new tag.
+const TAG_PLACE_MIN_SIDE_PX: f64 = 20.0;
 /// The size of a keyframe bin of place, m (see `keyframe_bin`).
 const KEYFRAME_BIN_M: f64 = 0.5;
-/// A kept keyframe at least this often, in frames, whatever the bins say: a
-/// sparse skeleton of the path.
-const KEYFRAME_KEEP_EVERY: usize = 300;
 /// A keyframe in a covered bin is kept when its position sigma is below this
 /// share of the bin's best: it constrains a place the map holds loosely.
 const KEYFRAME_SIGMA_GAIN: f64 = 0.5;
@@ -7767,13 +7761,13 @@ fn keep_keyframe_bin(bins: &mut HashMap<u64, f64>, pose: &Se3Transform, cov: &[[
 /// Whether a new keyframe enters the map, or stays a temporary one of the
 /// window: it is kept when its view adds something, a tag the map has not
 /// placed, a place and view direction no kept keyframe covers, or a pose
-/// the map constrains only loosely there (`KEYFRAME_SIGMA_GAIN`), and at
-/// least every `KEYFRAME_KEEP_EVERY` frames. Revisits of a mapped place
-/// add temporary keyframes only, so the map stops growing with time spent.
+/// the map constrains only loosely there (`KEYFRAME_SIGMA_GAIN`). A tag
+/// counts as new only in a sighting large enough to place it
+/// (`TAG_PLACE_MIN_SIDE_PX`): one the map never places adds nothing. Revisits
+/// of a mapped place add temporary keyframes only, so the map stops growing
+/// with time spent.
 fn admit_keyframe(
     bins: &mut HashMap<u64, f64>,
-    last_kept: &mut Option<usize>,
-    frame: usize,
     pose: &Se3Transform,
     cov: &[[f64; 6]; 6],
     new_tag: bool,
@@ -7782,12 +7776,10 @@ fn admit_keyframe(
     let covered = bins
         .get(&keyframe_bin(pose))
         .is_some_and(|&best| sigma >= KEYFRAME_SIGMA_GAIN * best);
-    let due = last_kept.is_none_or(|k| frame >= k + KEYFRAME_KEEP_EVERY);
-    if covered && !new_tag && !due {
+    if covered && !new_tag {
         return false;
     }
     keep_keyframe_bin(bins, pose, cov);
-    *last_kept = Some(frame);
     true
 }
 
@@ -8860,51 +8852,31 @@ mod admission_tests {
         assert_eq!(named, [100, 110, 120, 123]);
     }
 
-    /// A covered bin keeps a new keyframe out unless it sees a new tag, has a
-    /// much tighter pose, or the skeleton spacing is due.
+    /// A covered bin keeps a new keyframe out unless it sees a new tag or has
+    /// a much tighter pose, however long the camera stays.
     #[test]
     fn admission_keeps_only_views_that_add_something() {
         let mut bins = HashMap::new();
-        let mut last = None;
         let pose = se3_identity();
         let mut cov = [[0.0; 6]; 6];
         for (i, row) in cov.iter_mut().enumerate() {
             row[i] = 0.01 * 0.01;
         }
-        assert!(
-            admit_keyframe(&mut bins, &mut last, 0, &pose, &cov, false),
-            "a new bin"
-        );
-        assert!(
-            !admit_keyframe(&mut bins, &mut last, 5, &pose, &cov, false),
-            "covered"
-        );
-        assert!(
-            admit_keyframe(&mut bins, &mut last, 10, &pose, &cov, true),
-            "a new tag"
-        );
+        assert!(admit_keyframe(&mut bins, &pose, &cov, false), "a new bin");
+        assert!(!admit_keyframe(&mut bins, &pose, &cov, false), "covered");
+        assert!(admit_keyframe(&mut bins, &pose, &cov, true), "a new tag");
         let mut tight = cov;
         for (i, row) in tight.iter_mut().enumerate() {
             row[i] = 0.004 * 0.004;
         }
+        assert!(admit_keyframe(&mut bins, &pose, &tight, false), "tighter");
         assert!(
-            admit_keyframe(&mut bins, &mut last, 15, &pose, &tight, false),
-            "tighter"
-        );
-        assert!(
-            !admit_keyframe(&mut bins, &mut last, 20, &pose, &tight, false),
+            !admit_keyframe(&mut bins, &pose, &tight, false),
             "covered again"
         );
         assert!(
-            admit_keyframe(
-                &mut bins,
-                &mut last,
-                15 + KEYFRAME_KEEP_EVERY,
-                &pose,
-                &tight,
-                false
-            ),
-            "due"
+            (0..100).all(|_| !admit_keyframe(&mut bins, &pose, &tight, false)),
+            "covered however long the camera stays"
         );
     }
 }
