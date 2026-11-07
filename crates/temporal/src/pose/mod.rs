@@ -62,6 +62,12 @@ impl PoseObservationSmoother {
         self.seen_ids.clear();
         self.seen_ids.reserve(observations.len());
         for observation in observations.iter_mut() {
+            // A non-finite observation is passed through as it came, not
+            // smoothed and not stored: it counts as a missed frame of its
+            // track, so one bad value can never stick to the id.
+            if !pose_is_finite(observation) {
+                continue;
+            }
             self.seen_ids.insert(observation.id);
             match self.tracks.get_mut(&observation.id) {
                 Some(track) => {
@@ -92,6 +98,12 @@ impl PoseObservationSmoother {
         });
         observations.sort_by_key(|observation| observation.id);
     }
+}
+
+fn pose_is_finite(observation: &PoseObservation) -> bool {
+    observation.position.iter().all(|v| v.is_finite())
+        && observation.rotation.iter().all(|v| v.is_finite())
+        && observation.confidence.is_finite()
 }
 
 fn smooth_pose_observation(

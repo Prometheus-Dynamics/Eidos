@@ -91,6 +91,12 @@ impl ObservationSmoother {
         self.seen_ids.clear();
         self.seen_ids.reserve(observations.len());
         for observation in observations.iter_mut() {
+            // A non-finite observation is passed through as it came, not
+            // smoothed and not stored: it counts as a missed frame of its
+            // track, so one bad value can never stick to the id.
+            if !observation_is_finite(observation) {
+                continue;
+            }
             self.seen_ids.insert(observation.id);
             match self.tracks.get_mut(&observation.id) {
                 Some(track) => {
@@ -125,6 +131,14 @@ impl ObservationSmoother {
         });
         observations.sort_by_key(|observation| observation.id);
     }
+}
+
+fn observation_is_finite(observation: &StructuredObservation) -> bool {
+    observation.confidence.is_finite()
+        && observation
+            .points
+            .iter()
+            .all(|point| point.x.is_finite() && point.y.is_finite())
 }
 
 fn normalized_observation_config(config: ObservationSmoothingConfig) -> ObservationSmoothingConfig {

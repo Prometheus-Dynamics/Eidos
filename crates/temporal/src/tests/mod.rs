@@ -807,3 +807,58 @@ fn observation_at(id: u64, points: &[(f32, f32)]) -> StructuredObservation {
             .collect(),
     )
 }
+
+/// A non-finite pose observation never sticks to its id: it is passed
+/// through unsmoothed and not stored, and the next finite one smooths
+/// against the last finite one.
+#[test]
+fn a_non_finite_pose_observation_does_not_poison_its_track() {
+    let mut smoother = PoseObservationSmoother::new(
+        PoseSmoothingConfig {
+            alpha: 0.5,
+            normalize_rotation: false,
+        },
+        5,
+    );
+    let pose = |x: f32| PoseObservation {
+        id: 3,
+        position: [x, 0.0, 1.0],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        confidence: 1.0,
+    };
+    smoother.apply(&mut [pose(0.0)]);
+    for bad in [f32::NAN, f32::INFINITY] {
+        let mut frame = [pose(bad)];
+        smoother.apply(&mut frame);
+        assert_eq!(frame[0].position[0].to_bits(), bad.to_bits());
+    }
+    let mut next = [pose(2.0)];
+    smoother.apply(&mut next);
+    assert_eq!(next[0].position, [1.0, 0.0, 1.0]);
+    for _ in 0..10 {
+        let mut frame = [pose(2.0)];
+        smoother.apply(&mut frame);
+        assert!(frame[0].position.iter().all(|v| v.is_finite()));
+    }
+}
+
+/// A non-finite point observation never sticks to its id either.
+#[test]
+fn a_non_finite_point_observation_does_not_poison_its_track() {
+    let mut smoother = ObservationSmoother::new(ObservationSmoothingConfig {
+        alpha: 0.5,
+        max_missing_frames: 5,
+        reset_point_distance: None,
+    });
+    smoother.apply(&mut [observation_at(4, &[(0.0, 0.0)])]);
+    let mut bad = vec![observation_at(4, &[(f32::NAN, 1.0)])];
+    smoother.apply(&mut bad);
+    assert!(bad[0].points[0].x.is_nan());
+    let mut next = vec![observation_at(4, &[(2.0, 2.0)])];
+    smoother.apply(&mut next);
+    assert_eq!(next[0].points[0], ObservationPoint { x: 1.0, y: 1.0 });
+    assert_eq!(
+        smoother.track(4).expect("track").observation.points[0],
+        ObservationPoint { x: 1.0, y: 1.0 }
+    );
+}
