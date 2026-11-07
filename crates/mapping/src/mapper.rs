@@ -995,7 +995,7 @@ fn pick_scouts(
         let cy = ((p.v.max(0.0) as usize * ROWS) / height.max(1)).min(ROWS - 1);
         cy * COLS + cx
     };
-    mature.sort_by_key(|&i| (cell(i), std::cmp::Reverse(tracks[i].obs.len()), i));
+    mature.sort_by_key(|&i| (cell(i), std::cmp::Reverse(tracks[i].seen), i));
     let mut taken = [0usize; COLS * ROWS];
     for &i in mature.iter() {
         let c = cell(i);
@@ -1173,7 +1173,7 @@ fn lk_pass(
         });
         match (probe.as_mut(), end) {
             (Some(found), _) => found.push(end),
-            (None, Some(p)) => spares.push_obs(&mut tracks[i].obs, Obs::new(frame, p)),
+            (None, Some(p)) => spares.push_obs(&mut tracks[i], Obs::new(frame, p)),
             (None, None) => {
                 tracks[i].alive = false;
                 spares.drop_patch(&mut tracks[i].patch);
@@ -1712,8 +1712,11 @@ impl Obs {
 
 /// One tracked image corner.
 struct Track {
-    /// Every sighting: frame and pixel.
+    /// The sightings that can still be read: every one at a posed frame or
+    /// in the last `prune_tracks` horizon, frame and pixel, in frame order.
     obs: Vec<Obs>,
+    /// Sightings ever made, kept or not.
+    seen: u32,
     point: Option<usize>,
     alive: bool,
     /// The track of a relocalization candidate: it keeps its point so the
@@ -1735,7 +1738,38 @@ struct TrackSpares {
     patches: Vec<Box<guided::RefPatch>>,
 }
 
+/// A track's sightings are thinned (see `prune_tracks`) once it holds this
+/// many.
+const PRUNE_SIGHTINGS_FROM: usize = 32;
+
+/// Sighting lists made at setup per track the tracker keeps at once, and
+/// the sightings each holds: tracks that start and grow then take these.
+const SPARE_LISTS_PER_TRACK: usize = 2;
+const SPARE_LIST_SIGHTINGS: usize = 64;
+/// Long sighting lists made at setup, one per this many tracks: a track that
+/// lives long holds its sightings of the pruning horizon (`prune_tracks`,
+/// 80 frames) and of the posed keyframes in the pose reach (about 32 more),
+/// and moves into one of these when its list fills.
+const LONG_LIST_TRACKS: usize = 4;
+const LONG_LIST_SIGHTINGS: usize = 160;
+
 impl TrackSpares {
+    /// Spares for a tracker of `target_tracks` (it tops up to 100 more): the
+    /// sighting lists, and a reference patch per track.
+    fn sized(target_tracks: usize) -> Self {
+        let lists = SPARE_LISTS_PER_TRACK * (target_tracks + 100);
+        let long = (target_tracks + 100) / LONG_LIST_TRACKS;
+        Self {
+            obs: (0..long)
+                .map(|_| Vec::with_capacity(LONG_LIST_SIGHTINGS))
+                .chain((0..lists).map(|_| Vec::with_capacity(SPARE_LIST_SIGHTINGS)))
+                .collect(),
+            patches: (0..target_tracks + 100)
+                .map(|_| Box::new(guided::RefPatch::blank()))
+                .collect(),
+        }
+    }
+
     /// A new track at `p` in `frame`.
     fn track(&mut self, frame: usize, p: PixelCoordinate, point: Option<usize>) -> Track {
         // Eight sightings fit the first frames of a track without regrowing
@@ -1745,6 +1779,7 @@ impl TrackSpares {
         obs.push(Obs::new(frame, p));
         Track {
             obs,
+            seen: 1,
             point,
             alive: true,
             candidate: false,
@@ -1785,7 +1820,9 @@ impl TrackSpares {
     /// largest spare list that holds more (the full one becomes a spare),
     /// so long tracks take the storage of retired ones and regrow only when
     /// no spare is larger.
-    fn push_obs(&mut self, obs: &mut Vec<Obs>, o: Obs) {
+    fn push_obs(&mut self, track: &mut Track, o: Obs) {
+        track.seen = track.seen.saturating_add(1);
+        let obs = &mut track.obs;
         if obs.len() == obs.capacity()
             && let Some((k, _)) = self
                 .obs
@@ -1828,8 +1865,27 @@ struct RelocCandidate {
 /// Drops the tracks that are dead and whose last sighting has left the
 /// window bundle adjustment looks at: they can no longer change anything,
 /// and the rest keep their order, so the adjustment is unchanged.
-fn prune_tracks(tracks: &mut Vec<Track>, spares: &mut TrackSpares, frame: usize) {
+fn prune_tracks(
+    tracks: &mut Vec<Track>,
+    spares: &mut TrackSpares,
+    poses: &FrameVec<Se3Transform>,
+    frame: usize,
+) {
     let horizon = 2 * KEYFRAME_EVERY * WINDOW_KEYFRAMES;
+    // Sightings at frames that were never posed and have left the horizon
+    // are dropped: every reader of a track's sightings takes posed frames
+    // (keyframes) or window slots only, besides the last sighting and the
+    // count (`Track::seen`), and a frame older than the horizon is no
+    // longer posed later (frames are posed when committed, a few frames
+    // behind). The rest keep their order.
+    for t in tracks.iter_mut() {
+        if t.obs.len() >= PRUNE_SIGHTINGS_FROM {
+            t.obs.retain(|o| {
+                let f = o.frame as usize;
+                f + horizon > frame || poses.contains_key(&f)
+            });
+        }
+    }
     let mut kept = 0;
     for i in 0..tracks.len() {
         let t = &tracks[i];
@@ -2651,7 +2707,7 @@ struct FrontEnd {
     live: VecDeque<TrajectoryRecord>,
     /// Records that left `live`, whose lists the next records reuse.
     spare_records: Vec<TrajectoryRecord>,
-    keyframe_sightings: BTreeMap<usize, Vec<Sighting>>,
+    keyframe_sightings: SortedFrames<Vec<Sighting>>,
     /// Sighting lists of frames that are not, or no longer, keyframes: the
     /// next frames' lists.
     spare_sightings: Vec<Vec<Sighting>>,
@@ -2761,6 +2817,13 @@ impl<T> SortedFrames<T> {
 
     fn len(&self) -> usize {
         self.items.len()
+    }
+
+    fn remove(&mut self, f: &usize) -> Option<T> {
+        self.items
+            .binary_search_by_key(f, |(k, _)| *k)
+            .ok()
+            .map(|i| self.items.remove(i).1)
     }
 
     fn keys(&self) -> impl Iterator<Item = usize> + '_ {
@@ -3192,14 +3255,14 @@ impl LiveMapper {
                     ..SparseLucasKanadeConfig::default()
                 }),
                 tracks: Vec::new(),
-                spares: TrackSpares::default(),
+                spares: TrackSpares::sized(config.tracker.target_tracks),
                 live: VecDeque::new(),
                 spare_records: Vec::new(),
                 weak: None,
                 weak_last: None,
                 map_drift: [0.0; 6],
                 observed: Vec::new(),
-                keyframe_sightings: BTreeMap::new(),
+                keyframe_sightings: SortedFrames::default(),
                 spare_sightings: Vec::new(),
                 tag_views: TagViews::default(),
                 prev: None,
@@ -3819,7 +3882,7 @@ impl LiveMapper {
                         });
                     match found {
                         Some(a) => spares.push_obs(
-                            &mut t.obs,
+                            t,
                             Obs::new(
                                 frame,
                                 PixelCoordinate {
@@ -5457,7 +5520,7 @@ impl LiveMapper {
             ..
         } = *map;
         if frame.is_multiple_of(10) {
-            prune_tracks(&mut *tracks, &mut *spares, frame);
+            prune_tracks(&mut *tracks, &mut *spares, poses, frame);
         }
         // Mature tracks seen this frame take their reference here, at the
         // frame's pose: new ones, and those whose warp has left the old one.
@@ -6373,7 +6436,7 @@ fn online_fit(
     side: f64,
     reference_tag: u32,
     keyframes: &[usize],
-    sightings: &BTreeMap<usize, Vec<Sighting>>,
+    sightings: &SortedFrames<Vec<Sighting>>,
     poses: &FrameVec<Se3Transform>,
     width: usize,
     height: usize,
@@ -6798,7 +6861,7 @@ fn commit_job(
     }
     // New points: tracks seen from two posed frames far enough apart.
     for t in tracks.iter_mut() {
-        if !t.alive || t.point.is_some() || t.obs.len() < 6 {
+        if !t.alive || t.point.is_some() || t.seen < 6 {
             continue;
         }
         let last = *t.obs.last().expect("observed");
@@ -7177,7 +7240,7 @@ fn update_tag_excess(
     tags: &BTreeMap<u32, (Se3Transform, usize)>,
     poses: &FrameVec<Se3Transform>,
     window: &[(usize, PoseId)],
-    sightings: &BTreeMap<usize, Vec<Sighting>>,
+    sightings: &SortedFrames<Vec<Sighting>>,
     camera: &RigCamera,
     side: f64,
 ) {
@@ -7481,6 +7544,9 @@ fn budget_points(map: &mut MapState, front: &mut FrontEnd, frame: usize) -> Resu
         points[i].cell = key;
         let cell = cells.entry(key).or_insert_with(|| BudgetCell {
             opened: frame,
+            // A cell holds at most `CELL_MAX` points and the one it adds
+            // before it drops one.
+            members: Vec::with_capacity(CELL_MAX + 1),
             ..BudgetCell::default()
         });
         cell.members.push(i as u32);
@@ -9058,6 +9124,7 @@ mod pyramid_tests {
         );
         m.front.tracks.push(Track {
             obs: vec![Obs::new(10, PixelCoordinate { u: 1.0, v: 1.0 })],
+            seen: 1,
             point: Some(0),
             alive: true,
             candidate: false,

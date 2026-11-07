@@ -63,6 +63,23 @@ pub(crate) struct RefPatch {
     pub(crate) stale: bool,
 }
 
+impl RefPatch {
+    /// A zero patch: storage for a later `sample`, never used as a reference.
+    pub(crate) fn blank() -> Self {
+        let level = RefLevel {
+            px: [0; REF_SIDE * REF_SIDE],
+            x: 0.0,
+            y: 0.0,
+        };
+        Self {
+            levels: [level.clone(), level],
+            du: [0.0; 3],
+            dv: [0.0; 3],
+            stale: true,
+        }
+    }
+}
+
 /// Level-1 coordinates of a level-0 position (2x2 box pyramid: level-1
 /// pixel `i` is the centre of level-0 pixels `2i` and `2i + 1`).
 fn to_level1(x: f32) -> f32 {
