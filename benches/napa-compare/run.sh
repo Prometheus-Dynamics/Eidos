@@ -16,7 +16,8 @@
 # Environment: BOARD [root@172.31.12.81], VIDEO (the 1280x800 grey recording, 2042 frames,
 # sha256 116c24de...; BOARD_VIDEO is its path on the board, pushed when missing), CPUS for
 # the desktop runs, STOP_SERVICES (the board's vision service units, stopped for each timed
-# group and restarted after; may be empty), and build.sh's variables. Results: WORK_DIR/results/{x86,cm5}.
+# group and restarted after; may be empty), NAPA_COMPARE_REFS (1 adds AprilTag and OpenCV:
+# the final check, not routine runs) and build.sh's variables. Results: WORK_DIR/results/{x86,cm5}.
 set -eu
 W=$1; shift
 STEPS=${*:-"fetch build inputs accuracy board score"}
@@ -28,8 +29,12 @@ K=/data/tmp/eidos-napa
 NAPA_REV=de613adcd5a047e0f9345b7cfebcfd879cac8d98
 REAL_REV=527979f5ee524ea769cf1d15a948fa19d389129c
 export NAPA_SRC=${NAPA_SRC:-$W/napa-src}
-STILL="eidos_full napa napa_m16 at_c300 at_d2 at_d1 ocv_subpix"
-VID="eidos_full eidos_search eidos_tracked napa napa_m16 at_c300 at_d2 at_d1 ocv_subpix"
+# Routine runs are Eidos against NAPA (and NAPA m16). AprilTag and OpenCV are the final
+# check's references: set NAPA_COMPARE_REFS=1 to add them (build.sh then builds their runners).
+REFS=""
+[ "${NAPA_COMPARE_REFS:-0}" = 1 ] && REFS=" at_c300 at_d2 at_d1 ocv_subpix"
+STILL="eidos_full napa napa_m16$REFS"
+VID="eidos_full eidos_search eidos_tracked napa napa_m16$REFS"
 mkdir -p "$W/results/cm5" "$W/results/x86"
 
 for step in $STEPS; do
@@ -56,7 +61,8 @@ for step in $STEPS; do
         : "${STOP_SERVICES?set STOP_SERVICES (may be empty)}"
         kit=$W/build/board
         mkdir -p "$kit/bin"
-        cp "$W"/build/a76/*_bench "$kit/bin/"
+        cp "$W"/build/a76/tag_compare_bench "$W"/build/a76/napa_detect_bench "$kit/bin/"
+        [ -z "$REFS" ] || cp "$W"/build/a76/apriltag_detect_bench "$W"/build/a76/opencv_detect_bench "$kit/bin/"
         cp "${PINCPU:?set PINCPU to the aarch64 pincpu binary}" "$kit/bin/pincpu"
         cp "$HERE/run_group.sh" "$HERE/board.sh" "$kit/"
         (cd "$kit" && sha256sum bin/* ./*.sh > SHA256SUMS)
@@ -74,7 +80,7 @@ for step in $STEPS; do
                     sh "$HERE/push_pieces.sh" "$W/inputs/$g/frames.raw" "$BOARD" "$raw" ;;
             esac
             wh=${g##*-}
-            ssh "$BOARD" "cd $K && exec 9> $K/run.lock && flock 9 && STOP='$STOP_SERVICES' LOCKED=1 \
+            ssh "$BOARD" "cd $K && exec 9> $K/run.lock && flock 9 && STOP='$STOP_SERVICES' LOCKED=1 NAPA_COMPARE_REFS=${NAPA_COMPARE_REFS:-0} \
                 nohup setsid sh board.sh $g $raw ${wh%x*} ${wh#*x} '$dets' $rounds \
                 > $K/$g.log 2>&1 < /dev/null &"
             ssh "$BOARD" "flock $K/run.lock true; cat $K/$g.log"

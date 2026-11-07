@@ -11,8 +11,12 @@ set -eu
 BIN=$1; IN=$2; VIDEO=$3; OUT=$4; JOBS=${5:-6}
 shift 5 2>/dev/null || shift $#
 HERE=$(cd "$(dirname "$0")" && pwd)
-STILL="eidos_full napa napa_m16 at_c300 at_d2 at_d1 ocv_subpix"
-VID="eidos_full eidos_search eidos_tracked napa napa_m16 at_c300 at_d2 at_d1 ocv_subpix"
+# Routine runs are Eidos against NAPA (and NAPA m16). AprilTag and OpenCV are the final
+# check's references: set NAPA_COMPARE_REFS=1 to add them (build.sh then builds their runners).
+REFS=""
+[ "${NAPA_COMPARE_REFS:-0}" = 1 ] && REFS=" at_c300 at_d2 at_d1 ocv_subpix"
+STILL="eidos_full napa napa_m16$REFS"
+VID="eidos_full eidos_search eidos_tracked napa napa_m16$REFS"
 # The tracked count moves with the band sweep's starting band alone, so the recording
 # also runs every start (12 bands at 800 rows); score.py reports their median.
 PHASES="eidos_tracked_p1 eidos_tracked_p2 eidos_tracked_p3 eidos_tracked_p4 eidos_tracked_p5 eidos_tracked_p6"

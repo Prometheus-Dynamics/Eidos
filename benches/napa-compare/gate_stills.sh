@@ -7,7 +7,8 @@
 # BIN_DIR holds tag_still_corpus and tag_compare_bench (cargo build --release -p eidos-benches
 # --features graph,simd,x86 --bin tag_still_corpus --bin tag_compare_bench), plus build.sh's
 # NAPA, AprilTag and OpenCV runners for those detectors. DETECTORS is run_group.sh's list
-# [eidos_full]. Writes WORK_DIR/inputs/eidos-gate/{gate-1280x720,gate-small-1280x720} (the
+# [eidos_full]; routine runs add napa napa_m16 at most, and AprilTag and OpenCV need
+# NAPA_COMPARE_REFS=1 (the final check). Writes WORK_DIR/inputs/eidos-gate/{gate-1280x720,gate-small-1280x720} (the
 # render is deterministic: SHA256SUMS in docs/napa-comparison.md, "Generated stills gate"),
 # WORK_DIR/results/gate/<group>/<det>_dets.jsonl and WORK_DIR/results/gate.json, and prints
 # found, wrong IDs, false positives and the worst-corner median / p95 per scenario.

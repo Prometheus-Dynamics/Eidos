@@ -219,6 +219,16 @@ Python there, see "Not measured").
 
 ## Method
 
+- **Detector set.** Routine runs are Eidos against NAPA, with NAPA m16 as the optional
+  second NAPA row. This is the default of `run.sh`, `accuracy_x86.sh` and the gates;
+  `board.sh` takes the list it is given. AprilTag and OpenCV are references for one final
+  check, once Eidos beats NAPA:
+  - set `NAPA_COMPARE_REFS=1` to add them;
+  - `run_group.sh` refuses `at_*` and `ocv_*` without it;
+  - `build.sh` builds their runners only with it, and the runners stay in `runners/`.
+
+  Their rows in the tables above are from runs with the flag set (dev.931, and the
+  2026-11-07 rerun).
 - **Same input for all.** Every runner reads the same 8-bit grey raw file (frames back to
   back). It mmaps or reads one frame and times only the detect call. Loading, the first
   (warm-up) call and output writing are outside the clock.

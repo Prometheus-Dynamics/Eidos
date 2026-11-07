@@ -7,7 +7,8 @@
 # pincpu), run_group.sh, results/GROUP/. Every detector runs pinned to CPU 3 (CPU=),
 # one thread, while holding /run/lock/raze-gpu.lock (the board's shared timing lock).
 # Round r1 runs the detectors in the given order, r2 in reverse, and so on.
-# Services named in STOP (required, may be empty: the board's vision service) are stopped for the run and
+# DETECTORS is run_group.sh's list; AprilTag and OpenCV need NAPA_COMPARE_REFS=1 (passed
+# through to run_group.sh). Services named in STOP (required, may be empty: the board's vision service) are stopped for the run and
 # started again on exit, also on error or interrupt; the governor and clock are left
 # as they are and logged. The whole call holds $K/run.lock, so a waiter can block on
 # it (`flock $K/run.lock true`) instead of polling. Each call's environment and `top` go to

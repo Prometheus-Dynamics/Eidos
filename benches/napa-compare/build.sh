@@ -11,6 +11,9 @@
 #                 de613adcd5a047e0f9345b7cfebcfd879cac8d98). Compiled as NAPA's own CMake and
 #                 setup.py do: -O3 -std=c99 -fvisibility=hidden -fno-wrapv. SIMD is NAPA's
 #                 default: SSE2 (+ runtime SSSE3) on x86-64, NEON on aarch64.
+#   NAPA_COMPARE_REFS  1 also builds the AprilTag and OpenCV runners (the final check's
+#                 references); without it only NAPA and Eidos are built, and the four
+#                 variables below are not needed.
 #   APRILTAG_SRC  AprilTag v3.4.5 source (commit 94be783968e5091bcc9972c72c84fd63efce2935).
 #   APRILTAG_A76  that source's static aarch64 libapriltag.a (CMake Release, -O3,
 #                 zig cc -target aarch64-linux-musl -mcpu=cortex_a76).
@@ -28,7 +31,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 EIDOS_REPO=${EIDOS_REPO:-$(cd "$HERE/../.." && pwd)}
 R=$HERE/runners
 N=$NAPA_SRC/src/napa_vision/_native
-A=$APRILTAG_SRC
+A=${APRILTAG_SRC:-}
 ZA="zig cc -target aarch64-linux-musl -mcpu=cortex_a76"
 mkdir -p "$OUT/x86/at" "$OUT/a76"
 NAPA_FLAGS="-O3 -std=c99 -fvisibility=hidden -fno-wrapv"
@@ -41,6 +44,7 @@ $ZA $NAPA_FLAGS -c "$N/napa_core.c" -o "$OUT/a76/napa_core.o"
 $ZA -O3 -std=c99 -I"$N" -c "$R/napa_detect_bench.c" -o "$OUT/a76/napa_runner.o"
 $ZA -static "$OUT/a76/napa_core.o" "$OUT/a76/napa_runner.o" -lm -o "$OUT/a76/napa_detect_bench"
 
+if [ "${NAPA_COMPARE_REFS:-0}" = 1 ]; then
 # AprilTag
 (cd "$OUT/x86/at" && gcc -O3 -c -I"$A" "$A/apriltag.c" "$A/apriltag_quad_thresh.c" "$A/tag36h11.c" "$A"/common/*.c)
 gcc -O3 -I"$A" "$R/apriltag_detect_bench.c" "$OUT"/x86/at/*.o -lm -lpthread -o "$OUT/x86/apriltag_detect_bench"
@@ -55,6 +59,8 @@ zig c++ -target aarch64-linux-musl -mcpu=cortex_a76 -O3 -static -I"$OPENCV_A76/i
     "$R/opencv_detect_bench.cpp" -L"$OPENCV_A76/lib" $CVLIBS -L"$OPENCV_A76/lib/opencv5/3rdparty" \
     -lkleidicv_hal -lkleidicv_thread -lkleidicv -ltegra_hal -llibclapack -lzlib -lpthread \
     -o "$OUT/a76/opencv_detect_bench"
+
+fi
 
 # Eidos (the tracked detector node's default, see crates/benches/src/bin/tag_compare_bench.rs)
 T=${CARGO_TARGET_DIR:?set CARGO_TARGET_DIR}

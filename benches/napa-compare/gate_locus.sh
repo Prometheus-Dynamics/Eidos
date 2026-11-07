@@ -10,7 +10,8 @@
 # 36h11 at 640x480, 1280x720, 1920x1080 and 3840x2160, high_iso, low_key, raw_pipeline,
 # and the AprilGrid Brown-Conrady and Kannala-Brandt distortion sets. WORK_DIR gets
 # inputs/locus/<subset> (prep_locus.py, made when missing), results/locus/<subset> and
-# results/locus.json. DETECTOR is a run_group.sh name [eidos_full]; the bounds below are
+# results/locus.json. DETECTOR is a run_group.sh name [eidos_full] (AprilTag and OpenCV
+# only with NAPA_COMPARE_REFS=1, the final check); the bounds below are
 # eidos_full's, set just outside its values at dev b10dcba7 (docs/napa-comparison.md,
 # "locus-tag-bench"): found and wrong IDs per subset, false positives after the ignore
 # rule for partial tags and ids the truth leaves out, and the worst-corner median / p95.
