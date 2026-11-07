@@ -1416,7 +1416,7 @@ fn memory_sample(frame: usize, mapper: &LiveMapper, bench_bytes: usize) {
     };
     let s = mapper.sizes();
     eprintln!(
-        "memory frame {frame} rss_kb {} hwm_kb {} bench_kb {} points {} valid {} poses {} covariances {} keyframes {} descriptors {} tracks {}",
+        "memory frame {frame} rss_kb {} hwm_kb {} bench_kb {} points {} valid {} poses {} covariances {} keyframes {} descriptors {} tracks {} cells {} cells_beyond_pool {}",
         field("VmRSS:"),
         field("VmHWM:"),
         bench_bytes / 1024,
@@ -1426,6 +1426,8 @@ fn memory_sample(frame: usize, mapper: &LiveMapper, bench_bytes: usize) {
         s.covariances,
         s.keyframes,
         s.descriptors,
-        s.tracks
+        s.tracks,
+        s.cells,
+        s.cells_beyond_pool
     );
 }

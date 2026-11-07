@@ -3100,6 +3100,31 @@ What these do and do not show:
   no loss on a steep sequence and cannot show the wrong-ID gain. The render is at
   /mnt/ssd-samsung/eidos-targets/retryid/turnaway-ss3 and is not in this repo.
 
+### Live map storage, round 1: revisits stop growing the map (2026-11-07)
+
+The tags and live map graph made 168,650 steady allocations over clip a (1021 frames) against
+1 for the tags alone. The frame path, the tag map refit, long tracks, the new corners' spacing
+test and LK's scalar windows now reuse their storage (same output). Two map rules grew the map
+on a revisit of mapped space: the keyframe admission kept a covered view every 300 frames, and
+budget cells opened around mapped surfaces as triangulation noise carried settling points past
+a cell face. Both changes go through mapper gate v2. Base: clean dev bbd634a6. Nulls N1-N3
+rebuilt on it. 10 noise seeds a side. Each cell gives the median, base to new, then worse-by
+(the new build's mean difference, positive is worse) with the null range.
+
+| Arm | Change | Verdict | Cells that moved (posed frames; err in cm) |
+| --- | --- | --- | --- |
+| A | admission: no forced 300-frame keep; a tag counts as new only in a sighting large enough to place it (20 px) | PASS | none: worse-by +0 in all 15 cells (the forced keep never fired on these inputs) |
+| A + B | B: a point settling within half a side past an open cell's face joins that cell | PASS | off1200 posed 1582 -> 1582, +20.3 (null -3..+19.7; seed CI -10.9..+70.7, p 0.21), err -0.049; t300 posed +2.5, err -0.021; synth posed 1568 -> 1564, +4.6 (null +5.3..+15.9), err -0.007; all and off400 +0. Map points on `all` 2015 -> 1783 |
+
+On the sweep test (tags and the live map, the camera going back and forth over a mapped
+scene, `mapping_live.rs`): before A, B and the setup pools, 19 of 240 ticks allocated after
+720 frames of warm-up. After them, 0 of 240 ticks allocate after 1800 frames, with the budget
+cells (six per track, 2100 at the default 250 tracks) and the refit's views (1200) made at
+setup: 672 KB more heap at setup, peak live heap +350 KB (28.70 to 29.05 MiB) and max RSS
+29.1 to 30.0 MiB on the recording. The refit's sampled views keep growing
+until its log holds 300 keyframes (1500 frames), hence the warm-up. The recording's runs open
+446-983 cells.
+
 ## Notes
 
 - **A bug in an earlier comparison.** The OpenCV runner used before this harness

@@ -1051,6 +1051,11 @@ pub struct MapSizes {
     pub descriptors: usize,
     /// Image tracks held, alive or not.
     pub tracks: usize,
+    /// Budget cells of space the settled points are kept in.
+    pub cells: usize,
+    /// Of them, those opened after the cells' setup pool ran out: each took
+    /// an allocation while the map ran.
+    pub cells_beyond_pool: usize,
 }
 
 /// The whole map at one moment, in the reference frame: plain data, cheap to

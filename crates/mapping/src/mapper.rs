@@ -3040,6 +3040,11 @@ struct MapState {
     /// The budget cells (see `budget_points`), and the run's points that have
     /// not settled into one yet, by slot.
     cells: HashMap<u64, BudgetCell>,
+    /// Member lists made at setup for the cells opened later (`cell_pool`
+    /// of them, the cells' table reserved as many), and the cells opened
+    /// after they ran out, each an allocation (`MapSizes::cells_beyond_pool`).
+    cell_members: Vec<Vec<u32>>,
+    cells_beyond_pool: usize,
     unsettled: Vec<u32>,
     /// Slots of evicted or culled points no track holds, since the dead
     /// slots were last freed (see `free_dead_points`).
@@ -3054,6 +3059,10 @@ struct MapState {
     /// Slots whose point has turned invalid and is not freed yet: what
     /// `free_dead_points` looks at, so it does not walk the table.
     dying: Vec<u32>,
+    /// Scratch of `free_dead_points`: the dying slots still held, and a flag
+    /// per slot for the rows freed (kept so the frees allocate nothing).
+    dying_spare: Vec<u32>,
+    gone: Vec<bool>,
     /// Each region's cell level, set by the first point that settles in it
     /// (see `budget_points`).
     regions: HashMap<u64, u8>,
@@ -3324,12 +3333,18 @@ impl LiveMapper {
                 pending: HashMap::new(),
                 points: Vec::new(),
                 next_point_id: 0,
-                cells: HashMap::new(),
+                cells: HashMap::with_capacity(cell_pool(config.tracker.target_tracks)),
+                cell_members: (0..cell_pool(config.tracker.target_tracks))
+                    .map(|_| Vec::with_capacity(CELL_MAX + 1))
+                    .collect(),
+                cells_beyond_pool: 0,
                 unsettled: Vec::new(),
                 dead: 0,
                 free_due: false,
                 free: Vec::new(),
                 dying: Vec::new(),
+                dying_spare: Vec::new(),
+                gone: Vec::new(),
                 regions: HashMap::new(),
                 in_use: Vec::new(),
                 poses: FrameVec::default(),
@@ -3355,7 +3370,7 @@ impl LiveMapper {
                 map_runs: Vec::new(),
                 rig_fit: None,
                 rig_views: RigViewCache::default(),
-                rig_work: TagMapWork::default(),
+                rig_work: TagMapWork::sized(),
                 online_calibration: config.online_calibration,
                 online_runs: Vec::new(),
                 online_sigma: None,
@@ -5936,6 +5951,8 @@ impl LiveMapper {
             keyframes: self.map.keyframes.len(),
             descriptors: self.map.map_desc.len(),
             tracks: self.front.tracks.len(),
+            cells: self.map.cells.len(),
+            cells_beyond_pool: self.map.cells_beyond_pool,
         }
     }
 
@@ -7408,6 +7425,17 @@ const CELL_BASE_M: f64 = 0.01;
 const CELL_POINTS: usize = 2;
 const CELL_MAX: usize = 16;
 const CELL_OPEN_FRAMES: usize = 300;
+/// Budget cells made at setup per track the tracker keeps (it tops up to
+/// 100 more; see `cell_pool`).
+const CELL_POOL_PER_TRACK: usize = 6;
+
+/// The budget cells whose storage is made at setup for a tracker of
+/// `target_tracks` (see `MapState::cell_members`): every settled point was a
+/// track's, and the recording's runs open up to 2.8 cells per track (983 at
+/// the default 250 tracks), so this is about twice that.
+fn cell_pool(target_tracks: usize) -> usize {
+    CELL_POOL_PER_TRACK * (target_tracks + 100)
+}
 /// How far past a cell's face, as a share of its side, a settling point
 /// joins that open cell rather than opening its own (see `settled_cell`).
 const CELL_JOIN: f64 = 0.5;
@@ -7526,6 +7554,8 @@ fn budget_points(map: &mut MapState, front: &mut FrontEnd, frame: usize) -> Resu
     let MapState {
         ref mut points,
         ref mut cells,
+        ref mut cell_members,
+        ref mut cells_beyond_pool,
         ref mut regions,
         ref mut unsettled,
         ref mut dead,
@@ -7587,12 +7617,18 @@ fn budget_points(map: &mut MapState, front: &mut FrontEnd, frame: usize) -> Resu
             .or_insert_with(|| budget_level(depth));
         let key = settled_cell(cells, q, level);
         points[i].cell = key;
-        let cell = cells.entry(key).or_insert_with(|| BudgetCell {
-            opened: frame,
+        let cell = cells.entry(key).or_insert_with(|| {
             // A cell holds at most `CELL_MAX` points and the one it adds
-            // before it drops one.
-            members: Vec::with_capacity(CELL_MAX + 1),
-            ..BudgetCell::default()
+            // before it drops one: the setup pool's lists hold as many.
+            let members = cell_members.pop().unwrap_or_else(|| {
+                *cells_beyond_pool += 1;
+                Vec::with_capacity(CELL_MAX + 1)
+            });
+            BudgetCell {
+                opened: frame,
+                members,
+                ..BudgetCell::default()
+            }
         });
         cell.members.push(i as u32);
         if frame <= cell.opened + CELL_OPEN_FRAMES {
@@ -7930,6 +7966,8 @@ fn free_dead_points(map: &mut MapState) {
         ref mut free,
         ref mut dead,
         ref mut dying,
+        ref mut dying_spare,
+        ref mut gone,
         ref in_use,
         ref dirty_points,
         ref mut desc_point,
@@ -7940,7 +7978,8 @@ fn free_dead_points(map: &mut MapState) {
     // Every point that turned invalid is in `dying` (or still in this
     // frame's `dirty_points`): those no track holds are freed.
     let freed_before = free.len();
-    let mut waiting = Vec::new();
+    let mut waiting = std::mem::take(dying_spare);
+    waiting.clear();
     for slot in dying
         .drain(..)
         .chain(dirty_points.iter().map(|&p| p as u32))
@@ -7959,12 +7998,14 @@ fn free_dead_points(map: &mut MapState) {
     }
     waiting.sort_unstable();
     waiting.dedup();
-    *dying = waiting;
+    // `dying` is drained: its storage is the next call's spare.
+    *dying_spare = std::mem::replace(dying, waiting);
     // The rows of the slots freed now, looked up in a flag per slot (the
     // table itself is too large to touch row by row).
     let freed_now = &free[freed_before..];
     if !freed_now.is_empty() {
-        let mut gone = vec![false; points.len()];
+        gone.clear();
+        gone.resize(points.len(), false);
         for &slot in freed_now {
             gone[slot as usize] = true;
         }
@@ -8094,6 +8135,31 @@ struct TagMapWork {
     spare: Option<(Vec<u32>, RigCalibrationFit)>,
 }
 
+/// The keyframes the tag map's refit samples: every `len / REFIT_KEYFRAMES`-th
+/// logged one, so at most `2 * REFIT_KEYFRAMES - 1` of them.
+const REFIT_KEYFRAMES: usize = 150;
+/// The refit's views made at setup: tag sightings per sampled keyframe they
+/// cover (more take an allocation each when a refit first needs them).
+const REFIT_TAGS_PER_KEYFRAME: usize = 4;
+
+impl TagMapWork {
+    /// The refit's views for the most keyframes it samples, with
+    /// `REFIT_TAGS_PER_KEYFRAME` tags each, made at setup (four corners each).
+    fn sized() -> Self {
+        let views = 2 * REFIT_KEYFRAMES * REFIT_TAGS_PER_KEYFRAME;
+        Self {
+            views: (0..views)
+                .map(|_| RigTargetView {
+                    object: Vec::with_capacity(4),
+                    image: Vec::with_capacity(4),
+                    ..RigTargetView::default()
+                })
+                .collect(),
+            ..Self::default()
+        }
+    }
+}
+
 fn tag_map(
     map: &mut MapState,
     front: &mut FrontEnd,
@@ -8181,7 +8247,7 @@ fn tag_map(
                 view_count += 1;
             }
         };
-        tag_views.sample(150, &mut view);
+        tag_views.sample(REFIT_KEYFRAMES, &mut view);
         let views = &views[..view_count];
         stages.add(frame, "map views", map_tick);
         // The last solution starts this one; the tags and frames it lacks
