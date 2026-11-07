@@ -5,7 +5,12 @@
 //! background costs a few instructions per sixteen pixels instead of a
 //! compare and branch per pixel. Written, untested on board. With `x86` on
 //! x86-64 the same walk runs on byte masks: four SSE2 16-byte compares, or
-//! two AVX2 32-byte ones when detected, give 64 pixels a step.
+//! two AVX2 32-byte ones when detected, give 64 pixels a step. With `neon`
+//! on 32-bit ARM the NEON nibble mask comes from one asm block (`vtst.8`,
+//! `vshrn.u16 #4`) when `eidos_frame::armv7` finds NEON; with `rvv` on
+//! riscv64 `vmsne` gives a bit a byte for 64 bytes a step when
+//! `eidos_frame::rvv` finds V (which implies VLEN 128 and up). Without the unit
+//! both run the byte scan.
 
 /// Calls `run(start_x, end_x)` (inclusive) for every run of nonzero bytes in
 /// `data`, left to right.
@@ -15,8 +20,14 @@ pub(super) fn for_each_run(data: &[u8], run: impl FnMut(usize, usize)) {
     return neon::for_each_run(data, run);
     #[cfg(all(feature = "x86", target_arch = "x86_64"))]
     return x86::for_each_run(data, run);
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    return armv7::for_each_run(data, run);
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    return rvv::for_each_run(data, run);
     #[cfg(not(any(
         all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "neon", target_arch = "arm", target_os = "linux"),
+        all(feature = "rvv", target_arch = "riscv64"),
         all(feature = "x86", target_arch = "x86_64")
     )))]
     scalar(data, run)
@@ -28,6 +39,8 @@ pub(super) fn for_each_run(data: &[u8], run: impl FnMut(usize, usize)) {
 /// nibbles, 1 for x86 byte masks) and `BITS` the mask's width.
 #[cfg(any(
     all(feature = "neon", target_arch = "aarch64"),
+    all(feature = "neon", target_arch = "arm", target_os = "linux"),
+    all(feature = "rvv", target_arch = "riscv64"),
     all(feature = "x86", target_arch = "x86_64")
 ))]
 #[inline(always)]
@@ -63,6 +76,8 @@ fn walk_edges<const STEP: u32, const BITS: u32>(
 /// last run's close.
 #[cfg(any(
     all(feature = "neon", target_arch = "aarch64"),
+    all(feature = "neon", target_arch = "arm", target_os = "linux"),
+    all(feature = "rvv", target_arch = "riscv64"),
     all(feature = "x86", target_arch = "x86_64")
 ))]
 fn finish_bytes(data: &[u8], from: usize, mut start: usize, run: &mut impl FnMut(usize, usize)) {
@@ -116,6 +131,8 @@ fn scalar(data: &[u8], mut run: impl FnMut(usize, usize)) {
     test,
     any(
         all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "neon", target_arch = "arm", target_os = "linux"),
+        all(feature = "rvv", target_arch = "riscv64"),
         all(feature = "x86", target_arch = "x86_64")
     )
 ))]
@@ -195,6 +212,145 @@ mod neon {
                 daedalus_accel::Backend::Neon64,
                 || {
                     super::super::check_against_bytes(80, |row, out| {
+                        super::for_each_run(row, |a, b| out.push((a, b)))
+                    })
+                },
+            );
+        }
+    }
+}
+
+#[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+#[allow(unsafe_code)]
+mod armv7 {
+    use core::arch::asm;
+
+    /// [`super::for_each_run`] sixteen bytes a step with NEON, else the
+    /// byte scan.
+    pub(super) fn for_each_run(data: &[u8], mut run: impl FnMut(usize, usize)) {
+        if !eidos_frame::armv7::available() {
+            return super::scalar(data, run);
+        }
+        let width = data.len();
+        eidos_frame::backend_tally::note(eidos_core::CvBackendKind::NeonArmv7, width);
+        let mut start = usize::MAX;
+        for chunk in 0..width / 16 {
+            // SAFETY: NEON is present; the sixteen bytes at `chunk * 16` are
+            // inside `data`.
+            let set = unsafe { nonzero_nibbles(data.as_ptr().add(chunk * 16)) };
+            super::walk_edges::<4, 64>(set, chunk * 16, &mut start, &mut run);
+        }
+        super::finish_bytes(data, width / 16 * 16, start, &mut run);
+    }
+
+    /// Nibble `k` of the result is `0xf` where byte `k` is nonzero.
+    ///
+    /// # Safety
+    /// NEON is present and `at` points at sixteen readable bytes.
+    #[inline]
+    unsafe fn nonzero_nibbles(at: *const u8) -> u64 {
+        let (lo, hi): (u32, u32);
+        unsafe {
+            asm!(
+                ".fpu neon",
+                "vld1.8 {{d0, d1}}, [{at}]",
+                "vtst.8 q0, q0, q0",
+                "vshrn.u16 d0, q0, #4",
+                "vmov {lo}, {hi}, d0",
+                at = in(reg) at,
+                lo = out(reg) lo,
+                hi = out(reg) hi,
+                // `d` clobbers: a `q` clobber does not mark the aliased
+                // `d`/`s` registers on this target.
+                out("d0") _, out("d1") _,
+                options(nostack, readonly, preserves_flags),
+            );
+        }
+        u64::from(lo) | (u64::from(hi) << 32)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        /// Every row length up to 80 at five densities against the byte scan
+        /// (the byte scan itself without NEON).
+        #[test]
+        fn armv7_row_runs_match_the_byte_scan() {
+            crate::accel::conform(
+                "eidos.motion.extract_regions",
+                daedalus_accel::Backend::Neon32,
+                || {
+                    super::super::check_against_bytes(80, |row, out| {
+                        super::for_each_run(row, |a, b| out.push((a, b)))
+                    })
+                },
+            );
+        }
+    }
+}
+
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+#[allow(unsafe_code)]
+mod rvv {
+    use core::arch::asm;
+
+    /// [`super::for_each_run`] 64 bytes a step with V, else the byte scan.
+    pub(super) fn for_each_run(data: &[u8], mut run: impl FnMut(usize, usize)) {
+        if !eidos_frame::rvv::available() {
+            return super::scalar(data, run);
+        }
+        let width = data.len();
+        eidos_frame::backend_tally::note(eidos_core::CvBackendKind::Rvv, width);
+        let mut start = usize::MAX;
+        for chunk in 0..width / 64 {
+            // SAFETY: V is present; the 64 bytes at `chunk * 64` are inside
+            // `data`.
+            let set = unsafe { nonzero_bits(data.as_ptr().add(chunk * 64)) };
+            super::walk_edges::<1, 64>(set, chunk * 64, &mut start, &mut run);
+        }
+        super::finish_bytes(data, width / 64 * 64, start, &mut run);
+    }
+
+    /// Bit `k` of the result is set where byte `k` is nonzero: 64 bytes at
+    /// LMUL 4 (VLMAX is at least 64: the V extension implies VLEN 128 and up,
+    /// Zvl128b), the compare mask's first 64 bits read as one element.
+    ///
+    /// # Safety
+    /// V is present and `at` points at 64 readable bytes.
+    #[inline]
+    unsafe fn nonzero_bits(at: *const u8) -> u64 {
+        let set: u64;
+        unsafe {
+            asm!(
+                ".option push",
+                ".option arch, +v",
+                "li {n}, 64",
+                "vsetvli zero, {n}, e8, m4, ta, ma",
+                "vle8.v v8, ({at})",
+                "vmsne.vi v0, v8, 0",
+                "vsetivli zero, 1, e64, m1, ta, ma",
+                "vmv.x.s {set}, v0",
+                ".option pop",
+                at = in(reg) at,
+                n = out(reg) _,
+                set = out(reg) set,
+                options(nostack, readonly),
+            );
+        }
+        set
+    }
+
+    #[cfg(test)]
+    mod tests {
+        /// Every row length up to 200 (runs on and across the 64-byte step
+        /// edges) at five densities against the byte scan (the byte scan
+        /// itself without V).
+        #[test]
+        fn rvv_row_runs_match_the_byte_scan() {
+            crate::accel::conform(
+                "eidos.motion.extract_regions",
+                daedalus_accel::Backend::Rvv,
+                || {
+                    super::super::check_against_bytes(200, |row, out| {
                         super::for_each_run(row, |a, b| out.push((a, b)))
                     })
                 },

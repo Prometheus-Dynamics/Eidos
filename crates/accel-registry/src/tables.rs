@@ -10136,15 +10136,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/motion/src/summary/runs.rs",
         "eidos_motion::summary::runs::neon_row_runs_match_the_byte_scan",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.extract_regions",
         Backend::Neon32,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/motion/src/summary/runs.rs",
+        "eidos_motion::summary::runs::armv7_row_runs_match_the_byte_scan",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.extract_regions",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/motion/src/summary/runs.rs",
+        "eidos_motion::summary::runs::rvv_row_runs_match_the_byte_scan",
     ),
     Kernel::missing(
         "eidos.motion.extract_regions",

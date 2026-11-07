@@ -1245,7 +1245,9 @@ fn neon_fade_and_trail_rows_match_byte_oracles() {
         ("eidos.motion.trail_motion", backend),
     ];
     crate::accel::conform_all(&pairs, || {
-        let byte = |i: usize, seed: usize| ((i * 2_654_435_761 + seed * 40_503) >> 9) as u8;
+        let byte = |i: usize, seed: usize| {
+            (i.wrapping_mul(2_654_435_761).wrapping_add(seed * 40_503) >> 9) as u8
+        };
         for width in (0..70).chain([127, 128, 129, 1280]) {
             for value in [1u8, 7, 128, 255] {
                 let row: Vec<u8> = (0..width).map(|i| byte(i, value as usize)).collect();
