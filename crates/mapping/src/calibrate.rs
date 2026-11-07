@@ -208,8 +208,10 @@ impl TagCalibrator {
     /// (`pyramid`, finest first, each the 2x2 box reduction of the one above,
     /// as a camera ISP attaches them). Only the internal detector (`tags`
     /// `None`) reads the frame: it then takes the half-size level from
-    /// `pyramid` instead of building it. With `tags` the frame is not copied
-    /// at all.
+    /// `pyramid` instead of building it when that level is the 2x2 box
+    /// reduction of the frame (checked on sampled rows, as
+    /// [`FrameInput::with_pyramid`](crate::FrameInput::with_pyramid)), and
+    /// builds it otherwise. With `tags` the frame is not copied at all.
     pub fn observe_with_pyramid<'a>(
         &mut self,
         grey: BorrowedLuma<'a>,
@@ -231,7 +233,7 @@ impl TagCalibrator {
             None => {
                 let provided = (!pyramid.is_empty()).then_some(Provided {
                     views: pyramid,
-                    trusted: true,
+                    trusted: false,
                 });
                 let image = lease(grey, &self.pools, self.observed, provided)
                     .map_err(MapError::internal)?;

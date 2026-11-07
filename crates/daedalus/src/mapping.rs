@@ -1773,8 +1773,8 @@ pub fn mapping_live_map(
     }
 
     // The internal detector (no detections wired in) reads the frame's own
-    // half-size level when the host attaches one; with detections the
-    // calibrator does not read the frame.
+    // half-size level when the host attaches one and it is a box reduction
+    // (checked); with detections the calibrator does not read the frame.
     let calibration_levels = if tags.is_none() {
         host_pyramid(&frame, &state.resident)?
     } else {
@@ -1903,8 +1903,10 @@ pub fn mapping_live_map(
     };
     let input = mapping::FrameInput::new(t_ns, grey);
     // The host's half-size levels (the frame's pyramid companions) are read in
-    // place (or from their copies, when uncached): the mapper builds only the
-    // levels the host does not attach.
+    // place (or from their copies, when uncached) where each is the 2x2 box
+    // reduction of the one above: an ISP scaler's level (its own filter, or a
+    // truncating box) fails the check and the mapper builds that level and the
+    // ones below itself. The shared level is a box built here, so trusted.
     let host_levels = host_pyramid(&frame, &state.resident)?;
     let input = if host_levels.is_empty() {
         match shared_levels.as_ref() {
@@ -1912,7 +1914,7 @@ pub fn mapping_live_map(
             None => input,
         }
     } else {
-        input.with_trusted_pyramid(&host_levels)
+        input.with_pyramid(&host_levels)
     };
     let input = match tags {
         Some(tags) => input.with_tags(tags),
