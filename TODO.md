@@ -19,21 +19,13 @@ Owners of the open work, 2026-11-06. An item owned by a lane names it as **[lane
 - **resident/ISP:** the `ResidentLuma` copy policy, a tagged PiSP recording on Raze #1.
 - **pin+graph:** the joint Daedalus 04d747d / Styx / Lemnos 80d5d1e pin, the CM5 tag A/B, dense stage speed.
 - **live_map alloc:** zero steady allocations, keyframe admission on revisit, the new-corners cell search, LK.
-- **branches:** landing or deleting the old local branches (the `wip/rvv` renames landed as 0fdee0dc).
 - **coverage:** the RVV, NEON32 and GPU gaps, the `daedalus-accel` pin bump.
 
-## Only on local commits, not on dev [lane: branches]
+## Former local branches (closed 2026-11-06)
 
-The branches lane lands or deletes each of these. `wip/gpu-2026-11-02` and `wip/arm-2026-11-02` had lost their branches and worktrees; fe87630c and a6a7461b are kept by the pushed tags `archive/wip-gpu-2026-11-02-2026-11-06` and `archive/wip-arm-2026-11-02-2026-11-06`.
-
-| Where | State | What it holds | What is left to land it |
-|---|---|---|---|
-| `wip/front-alpha-2026-11-02` bece4eae (`$S/wt-front-alpha`) | Clippy clean, seen in a 400-frame replay; no targeted CI | Front-end `stage-trace` timers (corner detect and select, LK sub-stages) | Targeted CI |
-| tag `archive/wip-gpu-2026-11-02-2026-11-06` fe87630c | Not built or tested | Paired and four-line SGM aggregate kernels; the startup probe times them against the existing two | Build, conformance, bench coverage, a V3D measurement |
-| tag `archive/wip-arm-2026-11-02-2026-11-06` a6a7461b | Each part passed CI on an older base; the combined run was stopped | NEON fill and features, plus a TODO note | Rebase on dev, targeted CI |
-| `arm-map` 0fa81ee2 (`$S/wt-arm4`) | Old base, CI incomplete | Guided template, PnP normal equations, frame, mask, filter and motion conformance pins | Rebase, full CI |
-| `arm-planes` e5075422 (`$S/wt-arm7`) | Micro-measured only; matches scalar bytes in its conformance test | NEON interior warp for the planes stage: 11.9 instructions a sample against 36.2 for compiled scalar | Full-keyframe count, then a CM5 run |
-| `arm-x86runs` 827eb65f (`$S/wt-arm6`) | Tests pass, not measured | x86 version of the motion row runs | A measurement |
+Every old local branch is landed or archived under a pushed `archive/<branch>-2026-11-06` tag (`/` in the name becomes `-`). Two pieces of archived work are still open:
+- `archive/wip-gpu-2026-11-02-2026-11-06` (fe87630c): `SgmKernel::LinePairs` (left+right, then down+up, sums in two halves) and `LineQuads` (all four paths in one dispatch, sums in four quarters), and the probe tries every kernel. It builds, and eidos-daedalus's `--features gpu` tests pass on its old base (3a09181c), but it has no conformance cells and no measurement, and dense_map_replay doesn't know the kernels. [lane: coverage]
+- `archive/wip-mask-slim-2026-11-06` (a38f994a, on a 3-week-old base): deletes eidos-mask's unused experiments (`mask_candidates`, `run_complement`, `signedoff_dim_mask`, `run_morphology`, `byte_run_components` and nine more modules, about 25k lines) and their benches (`mask_candidate_suite`, `signedoff_mask_dump_all78`). These modules are still on dev and have had armv7 work since, so the slimming has to be redone fresh: check each module's callers on dev, then delete. Rule: no modes, no junk.
 
 ## Alpha (Raze)
 
@@ -77,7 +69,7 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
 - **Faster dense planes stage (CPU)** [lane: pin+graph]
   - What: the sweep's plane stage, with byte-identical output.
   - Why: it is the largest part of a CPU keyframe, and CPU dense is what limits the keyframe rate.
-  - Now: planes are 68-69% of the real-time step time on the whole recording, about 2.43 s of 3.5 s, then TSDF update 14-15% and aggregate 4% (`$S/gpu/boardrun/cpusteps`). A 150-frame callgrind profile is in `$S/cpufill`. Nothing on dev yet; a NEON interior warp is on local `arm-planes` [lane: branches], with no full-keyframe figure.
+  - Now: planes are 68-69% of the real-time step time on the whole recording, about 2.43 s of 3.5 s, then TSDF update 14-15% and aggregate 4% (`$S/gpu/boardrun/cpusteps`). A 150-frame callgrind profile is in `$S/cpufill`. Nothing on dev yet. The NEON interior warp (`archive/arm-planes-2026-11-06`, e5075422) lost on the board: CM5 dev.934, CPU 3, 150 frames (18 keyframes) at the node defaults, 3 alternating rounds, median planes per keyframe 341 ms base against 344 ms, sweep 410 against 415 ms, depth byte-identical. Its 3x fewer instructions per interior sample (micro bench) don't show, so the interior bilinear warp is not what bounds the planes stage.
   - Done when: fewer instructions on the planes stage (`perf stat -e instructions:u`), the depth output byte-identical, and a CM5 run showing the lower vision core per keyframe.
   - Blocked by: nothing.
 
