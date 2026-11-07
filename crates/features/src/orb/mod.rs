@@ -139,6 +139,8 @@ pub(crate) const ORB_PATHS: &[CvPathDeclaration] = &[
     ),
 ];
 
+#[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+mod armv7;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
@@ -528,6 +530,8 @@ fn harris_response(image: PaddedView<'_>, x0: isize, y0: isize, route: Route) ->
         Route::Neon => neon::harris_sums(image, x0, y0),
         #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
         Route::Rvv => rvv::harris_sums(image, x0, y0),
+        #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+        Route::Armv7 => armv7::harris_sums(image, x0, y0),
         _ => None,
     };
     let (a, b, c) = sums.unwrap_or_else(|| harris_sums(image, x0, y0));
@@ -617,6 +621,8 @@ fn ic_angle(
         Route::Neon => neon::ic_moments(image, x, y, umax, half_patch),
         #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
         Route::Rvv => rvv::ic_moments(image, x, y, umax, half_patch),
+        #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+        Route::Armv7 => armv7::ic_moments(image, x, y, umax, half_patch),
         _ => None,
     };
     let (m01, m10) = moments.unwrap_or_else(|| ic_moments(image, x, y, umax, half_patch));
@@ -809,6 +815,28 @@ impl Sampler {
                     *word = bits;
                 }
                 continue;
+            }
+            #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+            if route == Route::Armv7 {
+                // The rotated offsets in NEON lanes (when its guard lets
+                // them), the tests as below.
+                let (first, second) = offsets.split_at_mut(TEST_POINTS / 2);
+                if armv7::rotated_offsets(sides, a, b, stride as i32, first, second) {
+                    let centre = cy * stride + cx;
+                    for (word, (first, second)) in words
+                        .iter_mut()
+                        .zip(first.chunks_exact(64).zip(second.chunks_exact(64)))
+                    {
+                        let mut bits = 0u64;
+                        for (bit, (&f, &s)) in first.iter().zip(second).enumerate() {
+                            let less = image.at_offset(centre + f as isize)
+                                < image.at_offset(centre + s as isize);
+                            bits |= u64::from(less) << bit;
+                        }
+                        *word = bits;
+                    }
+                    continue;
+                }
             }
             let _ = route;
             // OpenCV's `GET_VALUE`: `x = px a - py b`, `y = px b + py a`,

@@ -18,6 +18,8 @@
 
 use crate::grey_dimensions;
 
+#[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+mod armv7;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
 use alloc::vec::Vec;
@@ -299,6 +301,10 @@ pub(crate) fn rect_sub_pix(
 /// the tap `t[j] = a12 row[j + 1] + a22 next[j + 1]` and `prev` the last
 /// tap's carried part `t s` (`first` before the first).
 fn sub_pix_row(row: &[u8], next: &[u8], weights: (f32, f32, f64), first: f32, out: &mut [f32]) {
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    if armv7::sub_pix_row(row, next, weights, first, out) {
+        return;
+    }
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     neon::sub_pix_row(row, next, weights, first, out);
     #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]

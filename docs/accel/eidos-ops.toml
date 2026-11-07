@@ -710,8 +710,8 @@ named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches
 # the board profile runs again.
 neon_ops = ["fast", "orb", "brief", "feature_pyramid", "good_features", "response_box_sums", "response_reach_scan", "corner_subpix"]
 op_dirs = { fast = "fast/", good_features = "response/", orb = "orb/", brief = "orb/", feature_pyramid = "pyramid/", corner_subpix = "subpix" }
-# The NEON64 kernels are AArch64 intrinsics; ARMv7 runs the ops on the route it had before
-# (the armv7 cfgs in these files are those fallback arms, not kernels).
+# The NEON64 kernels are AArch64 intrinsics, so they imply no ARMv7 form; the ARMv7 kernels
+# (inline assembly, own files) are listed in `armv7_ops` below.
 neon_own_ops = ["good_features", "orb", "brief", "feature_pyramid", "corner_subpix", "response_box_sums", "response_reach_scan"]
 wired_ops.feature_pyramid = [["crates/features/src/pyramid/mod.rs", "neon::plan_row"], ["crates/features/src/pyramid/mod.rs", "blur_row("]]
 wired_ops.corner_subpix = [["crates/features/src/subpix.rs", "refine_corners(image"]]
@@ -733,9 +733,13 @@ neon_compiler.response_reach_scan = { symbol = "response::min_eigen_reach", sour
 # 2^-63 go to the VFP), so both are bit-identical to scalar.
 # Good features: the derivative products (cov_row) on NEON f32 lanes, exact without a guard (scale
 # at least 1/31620, so every value is zero or at least 2^-38, every product at least 2^-76); the
-# column response stays scalar. The pyramid's Gaussian row and column passes run on NEON f32 lanes (no subnormal can arise:
+# column response stays scalar. ORB: the Harris sums and centroid moments in integer lanes (exact);
+# BRIEF/ORB descriptors: the rotated test points in f32 lanes behind a guard (a, b zero or at least
+# 2^-40, coordinates zero or at least 2^-20). Sub-pixel corners: the patch rows (f32 taps on NEON,
+# carried parts on the VFP, guard: weights, s and the first part zero or at least 2^-60); the window
+# gradient sums stay scalar (f64). The pyramid's Gaussian row and column passes run on NEON f32 lanes (no subnormal can arise:
 # products of normal taps with bytes or row outputs), rounding half to even through 2^23.
-armv7_ops = ["fast", "good_features", "feature_pyramid", "response_box_sums", "response_reach_scan"]
+armv7_ops = ["fast", "good_features", "orb", "brief", "feature_pyramid", "corner_subpix", "response_box_sums", "response_reach_scan"]
 
 [[family.variants]]
 # Zbb `ctz` over the FAST strip masks (riscv64), picked by riscv_hwprobe.
@@ -1348,12 +1352,14 @@ rvv = ["draw/src/tests/vector.rs::masked_patterns_match_scalar_mask_kernels"]
 x86 = ["draw/src/tests/vector.rs::masked_patterns_match_scalar_mask_kernels"]
 
 [op_tests."eidos.features.brief"]
+armv7 = ["features/src/orb/armv7.rs::armv7_brief_matches_scalar_words"]
 neon = ["features/src/orb/neon.rs::neon_brief_matches_scalar_words"]
 rvv = ["features/src/orb/rvv.rs::rvv_brief_matches_scalar_words"]
 scalar = ["features/src/tests/repeatability.rs::brief_is_unrotated_orb"]
 x86 = ["features/src/orb/x86.rs::avx2_brief_matches_scalar_words"]
 
 [op_tests."eidos.features.corner_subpix"]
+armv7 = ["features/src/subpix/armv7.rs::armv7_patch_rows_match_scalar"]
 neon = ["features/src/subpix/neon.rs::neon_patch_rows_match_scalar", "features/src/subpix/neon.rs::neon_gradient_sums_match_scalar"]
 scalar = ["features/src/tests/corners.rs::corner_subpix_matches_opencv"]
 
@@ -1386,6 +1392,7 @@ scalar = ["features/src/tests/matching.rs::matching_matches_opencv"]
 x86 = ["features/src/matcher.rs::fused_two_nearest_matches_scalar"]
 
 [op_tests."eidos.features.orb"]
+armv7 = ["features/src/orb/armv7.rs::armv7_orb_matches_scalar_harris_sums", "features/src/orb/armv7.rs::armv7_orb_matches_scalar_ic_moments", "features/src/orb/armv7.rs::armv7_orb_matches_scalar_rotated_offsets"]
 neon = ["features/src/orb/neon.rs::neon_orb_matches_scalar_harris_sums", "features/src/orb/neon.rs::neon_orb_matches_scalar_ic_moments", "features/src/orb/neon.rs::neon_orb_matches_scalar_rotated_offsets"]
 rvv = ["features/src/orb/rvv.rs::rvv_orb_matches_scalar_harris_sums", "features/src/orb/rvv.rs::rvv_orb_matches_scalar_ic_moments"]
 scalar = ["features/src/tests/orb.rs::orb_matches_opencv"]
