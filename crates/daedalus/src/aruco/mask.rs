@@ -201,6 +201,13 @@ impl SharedLevels {
     }
 }
 
+/// The level `level` of `frame` a mask stage of this graph has already
+/// downscaled (see [`SharedLevels`]), if one did: a reader outside the mask
+/// stages takes it rather than building its own copy of the same pixels.
+pub(crate) fn shared_level(frame: &Arc<FrameLease>, level: u8) -> Option<Arc<FrameLease>> {
+    SHARED_LEVELS.lock().ok()?.find(frame, level)
+}
+
 impl LevelSource {
     pub(crate) fn select<'a>(
         &'a mut self,

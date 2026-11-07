@@ -1877,13 +1877,28 @@ pub fn mapping_live_map(
     // within the frame, which the next frame reports).
     let camera = mapper.camera();
     let (frame_width, frame_height) = (grey.width(), grey.height());
+    // Without a companion, the half-size level a tag stage of this graph
+    // built for the frame (the same box reduction the mapper would build)
+    // is taken instead of building it again.
+    let shared_half = if frame.pyramid_level(1).is_none() {
+        crate::aruco::shared_level(&frame, 1)
+    } else {
+        None
+    };
+    let shared_levels = match shared_half.as_deref() {
+        Some(level) => Some([BorrowedLuma::from_frame(level).map_err(node_error)?]),
+        None => None,
+    };
     let input = mapping::FrameInput::new(t_ns, grey);
     // The host's half-size levels (the frame's pyramid companions) are read in
     // place (or from their copies, when uncached): the mapper builds only the
     // levels the host does not attach.
     let host_levels = host_pyramid(&frame, &state.resident)?;
     let input = if host_levels.is_empty() {
-        input
+        match shared_levels.as_ref() {
+            Some(levels) => input.with_trusted_pyramid(levels),
+            None => input,
+        }
     } else {
         input.with_trusted_pyramid(&host_levels)
     };
