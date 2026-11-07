@@ -1269,6 +1269,64 @@ outside the rounds' spread, and the p99 rises 2.3% and 1.4%. Next: win that cost
 stage on stills (for example, skip the lobe polish where the base pass's line-fit residual is
 already small), and find the jitter's source so the lobe polish can run on cells under 10 px.
 
+### Corner refinement, round 5: the mid-size jitter, and half-floor lobe weights (2026-11-06)
+
+What makes the lobe polish jitter on 40-80 px tags (cells of 5-10 px), screened with
+`benches/mapper-gate/side_jitter.py` on the recording's tracked dump: the 40-80 px side second
+difference, rms, against dev 89f8c99b (0.6700 px). Each row runs the lobe polish from 5 px cells
+(as e2i) with one change; the corpus column is the pooled worst-corner median / p95 (x86).
+
+| Lobe from 5 px cells, plus | 40-80 px side jitter | Corpus median / p95 | Result |
+| --- | ---: | ---: | --- |
+| nothing (e2i on this dev) | 0.6958 (+3.9%) | 0.0199 / 0.0667 | |
+| soft lobe weights (gradient less the floor) | 0.6958 (+3.9%) | 0.0182 / 0.0688 | jitter unchanged: the lobe's hard ends are not the source |
+| lobe floor 0.15 / 0.25 | +4.7% / +4.2% | 0.0192 / 0.0869; 0.0305 / 0.1175 | lost |
+| window radius kept from the first pass | +4.4% | 0.0193 / 0.0936, motion blur 640 0.144 | lost |
+| radius not rounded to the half pixel | +13.3% | 0.0249 / 0.1131 | lost |
+| fixed 5% side margin (not the ramp width) | +2.7% | 0.0181 / 0.0688 | partial |
+| profile step 0.5 / 0.33 px, with the fixed margin | +2.8% / +3.7% | 0.0183 / 0.0734; 0.0188 / 0.0740 | lost: pixel phase is not the source |
+| two / three final passes | +3.9% / +3.9% | 0.0177 / 0.0713; 0.0177 / 0.0720 | lost: not convergence |
+| six mid passes, no early stop | +5.1% | 0.0183 / 0.0691 | lost |
+
+The excess does not depend on image motion: binned by corner speed it is +4.5% under 4 px per
+frame and +2.3% to +5.3% above (`$S/corners/jitmotion.py`), so it is not motion blur either. On the
+same recording, against the base's tracked dump, NAPA's detections jitter +12.2% (m16 +12.9%),
+AprilTag 3 +3.0% and OpenCV +140%. The base is already the smoothest, and every detector that
+is more accurate per image moves more from frame to frame. Nothing in the refiner's window,
+weights, sampling or convergence removes the excess. Under the 2026-11-06 ruling, the cost of this
+jitter in the map is a mapper question (observation weighting), and it is with the mapper work.
+The lobe polish stays at cells of 10 px and up.
+
+Half-floor weights (kept). With the lobe at 10 px cells, weighting each gradient by its excess over
+part of the floor (x86):
+
+| Variant | Corpus median / p95 | Motion blur 640 / 1280 / 1920 | Result |
+| --- | ---: | ---: | --- |
+| C10 (dev 29dbadca) | 0.0207 / 0.0724 | 0.034 / 0.018 / 0.017 | |
+| whole floor subtracted | 0.0194 / 0.0747 | 0.032 / 0.017 / 0.016 | lost on p95 (noise-free 1920 p95 0.058 to 0.085) |
+| floor 0.1 | 0.0203 / 0.0849 | 0.040 / 0.017 / 0.016 | lost |
+| floor 0.025, whole floor subtracted | 0.0194 / 0.0730 | 0.033 / 0.017 / 0.015 | close |
+| floor 0.025, twice the floor subtracted | 0.0211 / 0.0813 | | lost |
+| S1h: half the floor subtracted | 0.0194 / 0.0728 | 0.033 / 0.017 / 0.015 | kept |
+
+S1h against C10: per-scenario medians fall in most cells, among them noise 1920 0.040 to 0.034,
+underexposed 640 0.046 to 0.041, blur 1920 0.018 to 0.016. A few p95 cells rise: noise-free 1920
+0.058 to 0.074, large tags 1920 0.059 to 0.066, low contrast 1920 0.049 to 0.060. Real-image label
+medians are unchanged to the third decimal (p95 slightly lower). Small tags, the synth room-ss3
+(0.274 / 0.730), the recording's side jitter (0.6700) and its sightings are unchanged, with
+0 wrong ids and 1 false positive. Pooled, the corpus now meets NAPA's 0.020 / 0.092 on both
+figures. The NEON lanes compute the same weights (bit-identical test). CM5 Raze #1 (image
+2026.2.0-dev.934+599c63cd, CPU 3, one session, 6 alternating rounds, median of rounds with the range
+over the rounds, ms) against C10 at dev 29dbadca:
+
+| Input | C10 p50 | S1h p50 | C10 p99 | S1h p99 |
+| --- | ---: | ---: | ---: | ---: |
+| Recording 1280x800, tracked | 0.586 [0.575-0.617] | 0.579 [0.577-0.637] | 1.154 [1.115-1.226] | 1.139 [1.112-1.381] |
+| Corpus 640x480, full search | 0.451 [0.439-0.459] | 0.452 [0.441-0.467] | 1.009 [0.981-1.070] | 1.022 [0.973-1.101] |
+| Corpus 1920x1080, full search | 1.661 [1.644-1.695] | 1.666 [1.644-1.728] | 6.362 [6.260-6.423] | 6.358 [6.312-6.465] |
+
+The cost is within the rounds' spread everywhere (one subtraction per lobe sample).
+
 ### Recording tracking layer, round 4: an adaptive full-search schedule (2026-11-06)
 
 What drives the base's 304 full-search frames on the recording:

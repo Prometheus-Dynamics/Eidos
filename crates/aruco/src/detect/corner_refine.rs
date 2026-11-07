@@ -13,7 +13,8 @@
 //! search cut off. The lobe polish follows. Each profile's edge is the
 //! centroid of the gradient lobe around its strongest step on a profile
 //! sampled a pixel apart (the lobe ends where the gradient falls under a
-//! twentieth of the peak), each line is
+//! twentieth of the peak, and each gradient weighs its excess over half
+//! that floor), each line is
 //! fit weighted by the peak and refit once without points about a pixel off
 //! it. The first window is a tenth of the side (1.5..`polish_radius` px).
 //! Up to three passes of 8 profiles 1.5 px apart follow the measured ramp
@@ -1135,7 +1136,11 @@ fn lobe_edge(
             .count();
     let hi = best + grads[best + 1..].iter().take_while(|&&v| v > floor).count();
     let (mut sum, mut moment) = (0.0f32, 0.0f32);
+    // Weights less a share of the floor, so a gradient joining or leaving
+    // the lobe as the edge moves enters with little weight.
+    let soft = LOBE_SOFT * floor;
     for (g, &value) in grads.iter().enumerate().take(hi + 1).skip(lo) {
+        let value = value - soft;
         sum += value;
         moment += value * (g + 1) as f32;
     }
@@ -1304,8 +1309,10 @@ const CLIP_DARK: f32 = 5.0;
 const CLIP_SIDE_SAMPLES: usize = 4;
 const CLIP_SIDE_SLACK: f32 = 0.1;
 /// A gradient lobe ends where the gradient falls under this share of its
-/// peak.
+/// peak; the centroid weighs each gradient by its excess over
+/// `LOBE_SOFT` of that floor.
 const LOBE_FLOOR: f32 = 0.05;
+const LOBE_SOFT: f32 = 0.5;
 /// A lobe wider than this many cells that runs past its window is located
 /// at the mid-level crossing instead.
 const CROSSING_CELLS: f32 = 0.6;

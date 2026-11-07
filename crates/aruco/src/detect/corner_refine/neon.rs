@@ -15,7 +15,7 @@
 
 use core::arch::aarch64::*;
 
-use super::{CROSSING_CELLS, LOBE_FLOOR, LOBE_STEP, LobeEdge, MAX_PROFILE};
+use super::{CROSSING_CELLS, LOBE_FLOOR, LOBE_SOFT, LOBE_STEP, LobeEdge, MAX_PROFILE};
 use crate::PointF;
 use crate::decode::luma_plane::StridedLuma;
 
@@ -234,12 +234,13 @@ unsafe fn group(
             let over = vcgtq_f32(grad(g), floor);
             run = vbslq_u32(over, run, vdupq_n_u32((g as u32).wrapping_sub(1)));
         }
+        let soft = vmulq_f32(vdupq_n_f32(LOBE_SOFT), floor);
         let mut sum = vdupq_n_f32(0.0);
         let mut moment = vdupq_n_f32(0.0);
         for g in 0..len {
             let index = vdupq_n_u32(g as u32);
             let inside = vandq_u32(vcleq_u32(lo, index), vcleq_u32(index, hi));
-            let value = grad(g);
+            let value = vsubq_f32(grad(g), soft);
             sum = vbslq_f32(inside, vaddq_f32(sum, value), sum);
             let weighted = vmulq_f32(value, vdupq_n_f32((g + 1) as f32));
             moment = vbslq_f32(inside, vaddq_f32(moment, weighted), moment);
