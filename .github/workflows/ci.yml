@@ -47,6 +47,29 @@ jobs:
       - name: Run workspace tests
         run: cargo test --workspace
 
+  release-tests:
+    # Tests too long for the test profile, marked `#[ignore]` there: the
+    # sweep in which tags and the live map must allocate nothing once warm
+    # (about 2,000 ticks). No LTO and parallel codegen keep the release
+    # build short.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.99.0
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run release-only tests
+        run: cargo test --release --locked -p eidos-daedalus --test mapping_live -- --ignored
+
   rayon-rows:
     # Its own job: the Rayon builds share no Eidos crate with the workspace
     # tests, which ran them one after the other.

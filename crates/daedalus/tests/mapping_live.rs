@@ -24,6 +24,11 @@ use eidos_daedalus::types::{
 use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
 use styx_core::daedalus::shared_frame_payload;
 
+use common::alloc::{CountingAllocator, allocations_during};
+
+#[global_allocator]
+static GLOBAL: CountingAllocator = CountingAllocator;
+
 const WIDTH: u32 = 640;
 const HEIGHT: u32 = 400;
 const KIND: ArucoDictionaryKind = ArucoDictionaryKind::AprilTag36h11;
@@ -91,6 +96,11 @@ fn tag_level(
 /// `index * STEP_M` along x. Near points shift further per frame than far
 /// ones, so the scene has the parallax a moving camera gives.
 fn frame(index: usize) -> Arc<FrameLease> {
+    frame_at(index as f64 * STEP_M, index)
+}
+
+/// The scene from `camera_x` metres along x, as frame `index`.
+fn frame_at(camera_x: f64, index: usize) -> Arc<FrameLease> {
     let dictionary = eidos_aruco::dictionary(KIND);
     let cells = usize::from(dictionary.marker_size) + 2;
     let grids: Vec<(u32, (f64, f64), eidos_aruco::BitGrid)> = TAG_CENTRES
@@ -103,7 +113,6 @@ fn frame(index: usize) -> Arc<FrameLease> {
             )
         })
         .collect();
-    let camera_x = index as f64 * STEP_M;
     let (cx, cy) = (f64::from(WIDTH) / 2.0, f64::from(HEIGHT) / 2.0);
     let mut frame = FrameFixture::new(FixtureSize {
         width: WIDTH,
@@ -854,4 +863,67 @@ fn a_failed_mapper_is_rebuilt_after_its_backoff() {
     }
     assert_eq!(errors, [0, 3, 8], "the failed frames");
     assert_eq!(state.mapper_builds(), 4);
+}
+
+/// Tags and the live map on one core, once the map has seen the whole of a
+/// back-and-forth sweep: no tick allocates. The camera sweeps the scene
+/// forward and back (`SWEEP` frames each way). Revisits add no map keyframes
+/// and no budget cells, but the tag map's refit samples a log of every
+/// keyframe's sightings, whose sampled views grow until the log holds twice
+/// the refit's 150 keyframes (1500 frames); after `WARM_SWEEPS` (1800 frames)
+/// the ticks of the next sweeps make no heap allocation (frames are made, and
+/// outputs dropped, outside the counted call). The node is called directly:
+/// the Daedalus runtime's own per-tick allocations are upstream's. About
+/// 3 minutes at the test profile's opt-level 1, so it runs in release (CI's
+/// `release-tests` job).
+#[test]
+#[ignore = "2,000 ticks: the release job runs it (cargo test --release -- --ignored)"]
+fn tags_and_the_live_map_allocate_nothing_once_warm() {
+    const SWEEP: usize = 30;
+    const WARM_SWEEPS: usize = 30;
+    const MEASURED_SWEEPS: usize = 4;
+    let position = |tick: usize| {
+        let phase = tick % (2 * SWEEP);
+        let step = if phase < SWEEP {
+            phase
+        } else {
+            2 * SWEEP - phase
+        };
+        step as f64 * STEP_M
+    };
+    let mut state = MappingState::default();
+    let calibration = Some(calibration());
+    let config = config();
+    let mut counts = Vec::new();
+    for tick in 0..(WARM_SWEEPS + MEASURED_SWEEPS) * 2 * SWEEP {
+        let image = frame_at(position(tick), tick);
+        let (count, result) = allocations_during(|| {
+            mapping_live_map_impl(
+                image,
+                calibration,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                config,
+                &mut state,
+            )
+        });
+        let outputs = result.expect("tick");
+        drop(outputs);
+        if tick >= WARM_SWEEPS * 2 * SWEEP {
+            counts.push((tick, count));
+        }
+    }
+    let allocating: Vec<_> = counts.iter().filter(|(_, count)| *count > 0).collect();
+    assert!(
+        allocating.is_empty(),
+        "{} of {} warm ticks allocate: {:?}",
+        allocating.len(),
+        counts.len(),
+        &allocating[..allocating.len().min(20)]
+    );
 }
