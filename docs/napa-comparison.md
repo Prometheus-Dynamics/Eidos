@@ -1465,6 +1465,97 @@ cm, though the recording improves: `all` 1.65, `off400` 2.56, `off1200` 1.98); l
 weight from the placement sigma (posed frames fall: `all` 1979 to 1945, `off1200` 1582 to 1496,
 the synth tail fails).
 
+### Recall 4: the perspective retry for near misses (2026-11-06)
+
+**Landed.** A grid quad the bilinear grid turns away is read again with cells placed by the
+view's perspective (`CellPlacement::Perspective`: the plane projection of the quad, shrunk
+towards the bilinear grid by `d^2 / (d^2 + 1 px^2)`, `d` the projected centre's shift; cells
+under 3 px as point samples), in the decoder and in the validator. The decoder retries only a
+near miss: a grid that decoded and failed validation, or whose nearest code is within 3 bits of
+the allowed corrections. One default, no setting. The bilinear read comes first and is
+unchanged, so nothing it found is lost.
+
+Found (0 wrong ids everywhere; lost against the base 0 on every set):
+
+| Set | Base | Retry |
+| --- | ---: | ---: |
+| Corpus pooled (640 / 720 / 1080) | 5309 (96.16%) | 5490 (99.44%) |
+| Steep-angle (640 / 720 / 1080) | 40 / 42 / 36 | 102 / 106 / 91 |
+| Range 640 | 786 | 823 |
+| Real stills, 640 / 720 / 1080 (detections added) | | +92 / +59 / +12 |
+| Recording, full search | 3573 | 3618 |
+| Synth (`synth/room`, full search) | 3802 | 3936 |
+
+Recording tracked, at every start of the fine sweep (12 phases; the same phase for both):
+
+| Phase | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Base | 3651 | 3606 | 3607 | 3623 | 3625 | 3643 | 3632 | 3596 | 3590 | 3590 | 3648 | 3602 |
+| Retry | 3672 | 3706 | 3687 | 3689 | 3693 | 3693 | 3682 | 3695 | 3682 | 3658 | 3669 | 3702 |
+| Lost | 39 | 9 | 11 | 22 | 23 | 21 | 21 | 9 | 9 | 8 | 39 | 9 |
+| Gained | 60 | 109 | 91 | 88 | 91 | 71 | 71 | 108 | 101 | 76 | 60 | 109 |
+| Net | +21 | +100 | +80 | +66 | +68 | +50 | +50 | +99 | +92 | +68 | +21 | +100 |
+
+Median 3688 against 3615 (worst 3658 against 3590). The null is the base against itself at a
+shifted phase (all 132 pairs): lost median 12, p95 55, max 63; net median per shift -11 to +11.
+The retry's loss (median 16, max 39) is within the null, and its median net is +68.
+
+Corners against ground truth, worst corner (median / p95, px):
+
+| | Base | Retry |
+| --- | --- | --- |
+| Corpus pooled, every found tag | 0.0296 / 0.3347 | 0.0293 / 0.3279 |
+| Corpus, tags both find (5309) | 0.0296 / 0.3347 | 0.0295 / 0.3329 |
+| Corpus, added tags (181) | | 0.0226 / 0.0632 |
+| Range, added tags (37, 12-16 px) | | 0.126 / 0.248 |
+| Synth, tags both find (3802) | 0.4653 / 0.9774 | 0.4653 / 0.9774 |
+| Synth, added tags (134) | | 0.486 / 0.880 |
+
+Of the shared tags, 24 of 5309 corpus and 9 of 3802 synth moved: by under 0.02 and 0.22 px,
+except two corpus tags that went from 11-13 px wrong to 0.02-0.03 px (a neighbour that now
+decodes). Calibrations: the recording's mapper runs use `demo/video_map_v3.json`'s `camera`
+block, the offline calibration recovered after the 2026-10-29 drive loss (its note: "PARTIAL,
+k1 per seq 20807"; calibration rms 0.110 px, bundle rms 0.296 px), with `--lens fisheye`; synth
+uses `synth/room/scene.json`'s camera (the render's truth); the corpus has pixel truth and needs
+no camera model. The detector gates use no calibration.
+
+Retry rules tried (x86 user instructions against the base on the 1080p corpus, the recording
+tracked and the 20 slowest 1080p frames; kept of the 693 detections the unconditional retry adds;
+0 lost in every row):
+
+| Retry when | Kept | Corpus | Recording | Tail |
+| --- | ---: | ---: | ---: | ---: |
+| Always | 693 | +11.9% | +4.2% | +18.5% |
+| Near miss, 3 bits (landed; 2 and 5 keep the same) | 560 | +8.0% | +2.4% | +12.7% |
+| Near miss, 1 bit | 46 | +1.3% | +0.7% | +2.3% |
+| Border mostly dark, or decoded | 560 | +9.6% | +3.1% | +15.2% |
+| Near miss and border | 560 | +8.9% | +2.8% | +14.2% |
+| Perspective centre shift 0.25 / 0.5 px | 356 / 274 | +9.4 / +8.6% | +2.6 / +2.9% | +14.9 / +13.5% |
+| Near miss, or cells under 3 px | 693 | +11.0% | +4.0% | +17.2% |
+| Cells under 3 px only | 454 | +8.9% | +4.0% | +15.1% |
+
+The 133 the near-miss rule drops are small tags (cells under 3 px): their bilinear 3x3 read is
+blurred past any margin and their border reads bright, so no near-miss test sees them, and the
+small candidate quads they share the rule with are most of the cost. They are the next round:
+read cells under 3 px with perspective point samples first, instead of the bilinear 3x3 read.
+
+CM5 (Raze #1, CPU 3, `tag_compare_bench` aarch64 `neon,simd`, 6 interleaved rounds, base
+59270d30):
+
+| | Base | Retry |
+| --- | --- | --- |
+| 1080p corpus p50 / p99 (median of rounds) | 1.584 / 5.833 ms | 1.656 / 6.326 ms (+4.6 / +8.5%) |
+| Recording tracked p50 / p99 | 0.558 / 1.079 ms | 0.570 / 1.099 ms (+2.1 / +1.9%) |
+| Recording tracked, frames over 1 ms (min of rounds) | 13 | 35 |
+| Recording full search p50 / p99 | 1.165 / 1.658 ms | 1.247 / 1.779 ms (+7.0 / +7.3%) |
+
+Open (the mapper's bug, not a gate): the unconditional retry's sightings through the base mapper
+at 10 seeds (gate v2 against RCB) give `all` 3.01, `off400` 3.44, `off1200` 3.18 cm and synth
+0.693 cm, against 1.78 / 2.77 / 2.10 / 0.642. The tag refit only solves the component around the
+reference tag: in the base, 43% of each refit's variables are unreached (with the retry 62%),
+because keyframes that share no tag with that component are joined only by the camera motion,
+which the refit does not see. Relative keyframe links from the live odometry are being added.
+
 ## Notes
 
 - **A bug in an earlier comparison.** The OpenCV runner used before this harness

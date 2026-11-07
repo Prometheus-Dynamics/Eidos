@@ -1,8 +1,9 @@
 use super::border::decode_masked_border;
 use super::grid::{
-    GridSource, MAX_GRID_CELLS, POINT_SAMPLE_MAX_CELL_PX, cell_pitch, key_bit_for_index,
-    off_frame_cells, otsu_dark_level, payload_key_above, quad_corners_f32,
-    sample_full_grid_mean3x3_at, sample_full_grid_point_at,
+    CellPlacement, GridSource, MAX_GRID_CELLS, PERSPECTIVE_POINT_MAX_CELL_PX,
+    POINT_SAMPLE_MAX_CELL_PX, cell_pitch, key_bit_for_index, off_frame_cells, otsu_dark_level,
+    payload_key_above, projective_weights, quad_corners_f32, sample_full_grid_mean3x3_at,
+    sample_full_grid_point_at,
 };
 use super::*;
 use crate::decode::validate::{
@@ -241,6 +242,13 @@ pub const WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT: u32 = 50;
 /// so it accepts nothing a first read of the refined corners would not.
 const LOW_CORRECTION_RETRY_SLACK: u32 = 3;
 
+/// A grid the bilinear read rejects is read again with perspective cells
+/// ([`CellPlacement::Perspective`]) only when it was a near miss: it decoded
+/// and the validator turned it away, or its nearest code is within this many
+/// bits beyond the allowed corrections. Background blobs miss by far more,
+/// so they skip the second read.
+const PERSPECTIVE_RETRY_SLACK_BITS: u8 = 3;
+
 fn decode_quads_into(
     decoder: &QuadDecoder,
     sampler: &mut BitGridSampler,
@@ -332,294 +340,383 @@ fn decode_quads_into(
     let mut clock = crate::stage_record::StageClock::start();
     let mut phases = crate::DecodeSubstageNs::default();
     for index in 0..quads.len() {
-        let (mut quad_value, mut sample_corners, mut refined) = quads.get(index);
-        // Sample along clockwise corners (a counter-clockwise reading is the
-        // marker's mirror image); the rotation is applied at the end.
-        if crate::corner_order::is_counter_clockwise(sample_corners) {
-            quad_value.corners = crate::corner_order::reverse_winding(quad_value.corners);
-            sample_corners = crate::corner_order::reverse_winding(sample_corners);
-        }
-        if quad_value
-            .corners
-            .iter()
-            .any(|point| point.x < 0 || point.y < 0 || point.x >= width || point.y >= height)
-        {
-            report.sampler_out_of_bounds_count =
-                report.sampler_out_of_bounds_count.saturating_add(1);
-        }
-        let mut grid_count = 0usize;
-        // A quad the margin gate turns away is a border candidate: its cells
-        // off the frame are unknown, not errors (see `decode_masked_border`).
-        let frame_size = (descriptor.width, descriptor.height);
-        let border_candidate = grid_sample_mode
-            && grid_source.is_some()
-            && is_border_quad(&quad_value, frame_size, validation.unwrap_or_default());
-        let sampled = if let (true, Some(source)) = (border_candidate, grid_source) {
-            let config = validation.unwrap_or_default();
-            let allowed = allowed_correction_bits(decoder.dictionary, config);
-            // The off-frame share is known from the corners alone: a candidate
-            // over the cap costs no grid read.
-            // The cell centres lie inside the quad, so with every corner in
-            // the frame (most border candidates) no cell is off it and the
-            // cell map is not needed.
-            let (frame_w, frame_h) = (frame_size.0 as f32, frame_size.1 as f32);
-            let corner_off_frame = sample_corners
+        // A grid quad the bilinear grid turns away, at decode or validation, is
+        // read again with its cells placed by the view's perspective when it
+        // was a near miss (`PERSPECTIVE_RETRY_SLACK_BITS`): on a steep view the
+        // bilinear cells sit half a cell or more off. The report counts the
+        // last reading.
+        let report_before = report;
+        let mut near_miss = true;
+        for placement in [CellPlacement::Bilinear, CellPlacement::Perspective] {
+            let (mut quad_value, mut sample_corners, mut refined) = quads.get(index);
+            // Sample along clockwise corners (a counter-clockwise reading is the
+            // marker's mirror image); the rotation is applied at the end.
+            if crate::corner_order::is_counter_clockwise(sample_corners) {
+                quad_value.corners = crate::corner_order::reverse_winding(quad_value.corners);
+                sample_corners = crate::corner_order::reverse_winding(sample_corners);
+            }
+            if placement == CellPlacement::Perspective {
+                // Only grids read by cells, and only quads with a perspective
+                // (a degenerate or non-convex quad reads the same again).
+                if !grid_sample_mode
+                    || grid_source.is_none()
+                    || !near_miss
+                    || projective_weights(sample_corners).is_none()
+                {
+                    break;
+                }
+                report = report_before;
+            }
+            if quad_value
+                .corners
                 .iter()
-                .any(|c| c.x < 0.0 || c.y < 0.0 || c.x >= frame_w || c.y >= frame_h);
-            let mut unknown = [false; MAX_GRID_CELLS];
-            let off = if corner_off_frame {
-                off_frame_cells(sample_corners, sample_size, frame_size, &mut unknown)
-            } else {
-                0
-            };
-            if off_frame_usable(off, sample_size * sample_size) {
-                grid_count =
-                    sample_full_grid_mean3x3_at(source, sample_corners, sample_size, &mut grid)?;
+                .any(|point| point.x < 0 || point.y < 0 || point.x >= width || point.y >= height)
+            {
+                report.sampler_out_of_bounds_count =
+                    report.sampler_out_of_bounds_count.saturating_add(1);
+            }
+            let mut grid_count = 0usize;
+            // A quad the margin gate turns away is a border candidate: its cells
+            // off the frame are unknown, not errors (see `decode_masked_border`).
+            let frame_size = (descriptor.width, descriptor.height);
+            let border_candidate = grid_sample_mode
+                && grid_source.is_some()
+                && is_border_quad(&quad_value, frame_size, validation.unwrap_or_default());
+            let sampled = if let (true, Some(source)) = (border_candidate, grid_source) {
+                let config = validation.unwrap_or_default();
+                let allowed = allowed_correction_bits(decoder.dictionary, config);
+                // The off-frame share is known from the corners alone: a candidate
+                // over the cap costs no grid read.
+                // The cell centres lie inside the quad, so with every corner in
+                // the frame (most border candidates) no cell is off it and the
+                // cell map is not needed.
+                let (frame_w, frame_h) = (frame_size.0 as f32, frame_size.1 as f32);
+                let corner_off_frame = sample_corners
+                    .iter()
+                    .any(|c| c.x < 0.0 || c.y < 0.0 || c.x >= frame_w || c.y >= frame_h);
+                let mut unknown = [false; MAX_GRID_CELLS];
+                let off = if corner_off_frame {
+                    off_frame_cells(
+                        sample_corners,
+                        sample_size,
+                        placement,
+                        frame_size,
+                        &mut unknown,
+                    )
+                } else {
+                    0
+                };
+                if off_frame_usable(off, sample_size * sample_size) {
+                    grid_count = sample_full_grid_mean3x3_at(
+                        source,
+                        sample_corners,
+                        sample_size,
+                        placement,
+                        &mut grid,
+                    )?;
+                    clock.lap(&mut phases.sample);
+                    decode_masked_border(
+                        decoder,
+                        decoder.dictionary.marker_size,
+                        &grid[..grid_count],
+                        &unknown[..grid_count],
+                        sample_size,
+                        border_bits,
+                        allowed,
+                        config,
+                    )
+                } else {
+                    Err(DecodeReject::TooManyCorrections {
+                        best_distance: u8::MAX,
+                        max: allowed,
+                    })
+                }
+            } else if let (true, Some(source)) = (grid_sample_mode, grid_source) {
+                // A perspective grid of cells under PERSPECTIVE_POINT_MAX_CELL_PX
+                // reads their exact centres: a 3x3 window is wider than a cell.
+                grid_count = match source.plane() {
+                    Some(plane)
+                        if placement == CellPlacement::Perspective
+                            && cell_pitch(sample_corners, sample_size)
+                                < PERSPECTIVE_POINT_MAX_CELL_PX =>
+                    {
+                        sample_full_grid_point_at(
+                            plane,
+                            sample_corners,
+                            sample_size,
+                            placement,
+                            &mut grid,
+                        )?
+                    }
+                    _ => sample_full_grid_mean3x3_at(
+                        source,
+                        sample_corners,
+                        sample_size,
+                        placement,
+                        &mut grid,
+                    )?,
+                };
                 clock.lap(&mut phases.sample);
-                decode_masked_border(
+                let first = otsu_grid_decode_timed(
                     decoder,
-                    decoder.dictionary.marker_size,
                     &grid[..grid_count],
-                    &unknown[..grid_count],
                     sample_size,
                     border_bits,
-                    allowed,
-                    config,
-                )
-            } else {
-                Err(DecodeReject::TooManyCorrections {
-                    best_distance: u8::MAX,
-                    max: allowed,
-                })
-            }
-        } else if let (true, Some(source)) = (grid_sample_mode, grid_source) {
-            grid_count =
-                sample_full_grid_mean3x3_at(source, sample_corners, sample_size, &mut grid)?;
-            clock.lap(&mut phases.sample);
-            let first = otsu_grid_decode_timed(
-                decoder,
-                &grid[..grid_count],
-                sample_size,
-                border_bits,
-                marker_size,
-                sampler.config.threshold,
-                require_dark_border,
-                &mut clock,
-                &mut phases,
-            );
-            let weak = match &first {
-                Ok(decoded) => decoded.hamming_distance > retry_above,
-                // Only the full correction search reports a measured best
-                // distance; the exact and one-bit lookups do not, so a
-                // dictionary correcting fewer than two bits (16h5 corrects
-                // none) measures its nearest code here.
-                Err(DecodeReject::TooManyCorrections { best_distance, max }) => {
-                    if *max >= 2 {
-                        *best_distance <= max.saturating_add(1)
-                    } else {
-                        let dark_level = otsu_dark_level(&grid[..grid_count])
-                            .map_or(i16::from(sampler.config.threshold) - 1, i16::from);
-                        let key = payload_key_above(
-                            &grid[..grid_count],
-                            sample_size,
-                            border_bits,
-                            marker_size,
-                            dark_level,
-                        );
-                        decoder.nearest_distance(key)
-                            <= u32::from(*max) + LOW_CORRECTION_RETRY_SLACK
-                    }
+                    marker_size,
+                    sampler.config.threshold,
+                    require_dark_border,
+                    &mut clock,
+                    &mut phases,
+                );
+                if placement == CellPlacement::Bilinear {
+                    near_miss = match &first {
+                        Ok(_) => true,
+                        Err(DecodeReject::TooManyCorrections { best_distance, max }) => {
+                            if *max >= 2 {
+                                *best_distance <= max.saturating_add(PERSPECTIVE_RETRY_SLACK_BITS)
+                            } else {
+                                let dark_level = otsu_dark_level(&grid[..grid_count])
+                                    .map_or(i16::from(sampler.config.threshold) - 1, i16::from);
+                                let key = payload_key_above(
+                                    &grid[..grid_count],
+                                    sample_size,
+                                    border_bits,
+                                    marker_size,
+                                    dark_level,
+                                );
+                                decoder.nearest_distance(key)
+                                    <= u32::from(*max) + u32::from(PERSPECTIVE_RETRY_SLACK_BITS)
+                            }
+                        }
+                        Err(_) => false,
+                    };
                 }
-                Err(_) => false,
-            };
-            let decoded = match (first, weak_refine, source.plane()) {
-                (first, Some(config), Some(plane))
-                    if weak
-                        && border_mostly_dark(&grid[..grid_count], sample_size, border_bits) =>
-                {
-                    report.weak_refine_count = report.weak_refine_count.saturating_add(1);
-                    match crate::decode::corner_refine::refine_corners(
-                        plane,
-                        sample_corners,
-                        config,
-                    ) {
-                        Some(corners) => {
-                            let mut retry = [0u8; MAX_GRID_CELLS];
-                            let count = sample_full_grid_mean3x3_at(
-                                source,
-                                corners,
-                                sample_size,
-                                &mut retry,
-                            )?;
-                            let mut second = otsu_grid_decode(
-                                decoder,
-                                &retry[..count],
+                let weak = match &first {
+                    Ok(decoded) => decoded.hamming_distance > retry_above,
+                    // Only the full correction search reports a measured best
+                    // distance; the exact and one-bit lookups do not, so a
+                    // dictionary correcting fewer than two bits (16h5 corrects
+                    // none) measures its nearest code here.
+                    Err(DecodeReject::TooManyCorrections { best_distance, max }) => {
+                        if *max >= 2 {
+                            *best_distance <= max.saturating_add(1)
+                        } else {
+                            let dark_level = otsu_dark_level(&grid[..grid_count])
+                                .map_or(i16::from(sampler.config.threshold) - 1, i16::from);
+                            let key = payload_key_above(
+                                &grid[..grid_count],
                                 sample_size,
                                 border_bits,
                                 marker_size,
-                                sampler.config.threshold,
-                                require_dark_border,
+                                dark_level,
                             );
-                            let pitch = cell_pitch(corners, sample_size);
-                            if second.is_err() && pitch < POINT_SAMPLE_MAX_CELL_PX {
-                                let mut point = [0u8; MAX_GRID_CELLS];
-                                let count = sample_full_grid_point_at(
-                                    plane,
+                            decoder.nearest_distance(key)
+                                <= u32::from(*max) + LOW_CORRECTION_RETRY_SLACK
+                        }
+                    }
+                    Err(_) => false,
+                };
+                let decoded = match (first, weak_refine, source.plane()) {
+                    (first, Some(config), Some(plane))
+                        if weak
+                            && border_mostly_dark(
+                                &grid[..grid_count],
+                                sample_size,
+                                border_bits,
+                            ) =>
+                    {
+                        report.weak_refine_count = report.weak_refine_count.saturating_add(1);
+                        match crate::decode::corner_refine::refine_corners(
+                            plane,
+                            sample_corners,
+                            config,
+                        ) {
+                            Some(corners) => {
+                                let mut retry = [0u8; MAX_GRID_CELLS];
+                                let count = sample_full_grid_mean3x3_at(
+                                    source,
                                     corners,
                                     sample_size,
-                                    &mut point,
+                                    placement,
+                                    &mut retry,
                                 )?;
-                                let third = otsu_grid_decode(
+                                let mut second = otsu_grid_decode(
                                     decoder,
-                                    &point[..count],
+                                    &retry[..count],
                                     sample_size,
                                     border_bits,
                                     marker_size,
                                     sampler.config.threshold,
                                     require_dark_border,
                                 );
-                                if third.is_ok() {
-                                    retry = point;
-                                    second = third;
+                                let pitch = cell_pitch(corners, sample_size);
+                                if second.is_err() && pitch < POINT_SAMPLE_MAX_CELL_PX {
+                                    let mut point = [0u8; MAX_GRID_CELLS];
+                                    let count = sample_full_grid_point_at(
+                                        plane,
+                                        corners,
+                                        sample_size,
+                                        placement,
+                                        &mut point,
+                                    )?;
+                                    let third = otsu_grid_decode(
+                                        decoder,
+                                        &point[..count],
+                                        sample_size,
+                                        border_bits,
+                                        marker_size,
+                                        sampler.config.threshold,
+                                        require_dark_border,
+                                    );
+                                    if third.is_ok() {
+                                        retry = point;
+                                        second = third;
+                                    }
+                                }
+                                let better = match (&first, &second) {
+                                    (_, Err(_)) => false,
+                                    (Err(_), Ok(_)) => true,
+                                    (Ok(a), Ok(b)) => b.hamming_distance < a.hamming_distance,
+                                };
+                                if better {
+                                    report.weak_refine_improved_count =
+                                        report.weak_refine_improved_count.saturating_add(1);
+                                    grid = retry;
+                                    grid_count = count;
+                                    sample_corners = corners;
+                                    quad_value = round_corners(corners);
+                                    refined = true;
+                                    second
+                                } else {
+                                    first
                                 }
                             }
-                            let better = match (&first, &second) {
-                                (_, Err(_)) => false,
-                                (Err(_), Ok(_)) => true,
-                                (Ok(a), Ok(b)) => b.hamming_distance < a.hamming_distance,
-                            };
-                            if better {
-                                report.weak_refine_improved_count =
-                                    report.weak_refine_improved_count.saturating_add(1);
-                                grid = retry;
-                                grid_count = count;
-                                sample_corners = corners;
-                                quad_value = round_corners(corners);
-                                refined = true;
-                                second
-                            } else {
-                                first
-                            }
+                            None => first,
                         }
-                        None => first,
+                    }
+                    (first, _, _) => first,
+                };
+                clock.lap(&mut phases.weak_refine);
+                decoded
+            } else if adaptive_sample_mode {
+                let mut values = [0u8; 49];
+                let rows = adaptive_rows.expect("adaptive rows are initialized");
+                if sampler.config.sample_mode == BitGridSampleMode::Mean3x3BorderSweep3 {
+                    let (count, threshold) = sampler
+                        .sample_payload_values_with_border_threshold_from_rows(
+                            rows,
+                            &quad_value,
+                            &mut values,
+                        )?;
+                    let thresholds = [
+                        threshold.saturating_sub(16),
+                        threshold,
+                        threshold.saturating_add(16),
+                    ];
+                    fixed_threshold_decode(decoder, &values[..count], &thresholds)
+                } else {
+                    let count =
+                        sampler.sample_payload_values_from_rows(rows, &quad_value, &mut values)?;
+                    match sampler.config.sample_mode {
+                        BitGridSampleMode::Mean3x3MinMax => {
+                            min_max_threshold_decode(decoder, &values[..count])
+                        }
+                        BitGridSampleMode::Mean3x3ThresholdSweep5 => fixed_threshold_decode(
+                            decoder,
+                            &values[..count],
+                            &[96, 112, 128, 144, 160],
+                        ),
+                        BitGridSampleMode::Mean3x3ThresholdSweep7 => fixed_threshold_decode(
+                            decoder,
+                            &values[..count],
+                            &[80, 96, 112, 128, 144, 160, 176],
+                        ),
+                        BitGridSampleMode::Mean3x3BestHamming => {
+                            best_threshold_decode(decoder, &values[..count])
+                        }
+                        BitGridSampleMode::Mean3x3BestHammingPerspective => {
+                            best_threshold_decode(decoder, &values[..count])
+                        }
+                        _ => unreachable!("sample mode checked above"),
                     }
                 }
-                (first, _, _) => first,
-            };
-            clock.lap(&mut phases.weak_refine);
-            decoded
-        } else if adaptive_sample_mode {
-            let mut values = [0u8; 49];
-            let rows = adaptive_rows.expect("adaptive rows are initialized");
-            if sampler.config.sample_mode == BitGridSampleMode::Mean3x3BorderSweep3 {
-                let (count, threshold) = sampler
-                    .sample_payload_values_with_border_threshold_from_rows(
-                        rows,
-                        &quad_value,
-                        &mut values,
-                    )?;
-                let thresholds = [
-                    threshold.saturating_sub(16),
-                    threshold,
-                    threshold.saturating_add(16),
-                ];
-                fixed_threshold_decode(decoder, &values[..count], &thresholds)
             } else {
-                let count =
-                    sampler.sample_payload_values_from_rows(rows, &quad_value, &mut values)?;
-                match sampler.config.sample_mode {
-                    BitGridSampleMode::Mean3x3MinMax => {
-                        min_max_threshold_decode(decoder, &values[..count])
-                    }
-                    BitGridSampleMode::Mean3x3ThresholdSweep5 => {
-                        fixed_threshold_decode(decoder, &values[..count], &[96, 112, 128, 144, 160])
-                    }
-                    BitGridSampleMode::Mean3x3ThresholdSweep7 => fixed_threshold_decode(
-                        decoder,
-                        &values[..count],
-                        &[80, 96, 112, 128, 144, 160, 176],
-                    ),
-                    BitGridSampleMode::Mean3x3BestHamming => {
-                        best_threshold_decode(decoder, &values[..count])
-                    }
-                    BitGridSampleMode::Mean3x3BestHammingPerspective => {
-                        best_threshold_decode(decoder, &values[..count])
-                    }
-                    _ => unreachable!("sample mode checked above"),
-                }
-            }
-        } else {
-            let packed = sampler.sample_packed_bytes(BitGridSamplerArgs {
-                frame,
-                quad: &quad_value,
-            })?;
-            decoder.decode_packed_bytes(packed)
-        };
-        if !(grid_sample_mode && grid_source.is_some()) {
-            clock.lap(&mut phases.sample);
-        }
-        let decoded = match sampled {
-            Ok(decoded) => decoded,
-            Err(rejection) => {
-                report.rejected_count = report.rejected_count.saturating_add(1);
-                match rejection {
-                    DecodeReject::TooManyCorrections { .. } => {
-                        report.correction_reject_count =
-                            report.correction_reject_count.saturating_add(1);
-                    }
-                    DecodeReject::EmptyDictionary => {
-                        report.empty_dictionary_reject_count =
-                            report.empty_dictionary_reject_count.saturating_add(1);
-                    }
-                    DecodeReject::BorderNotDark => {
-                        report.border_reject_count = report.border_reject_count.saturating_add(1);
-                    }
-                    DecodeReject::WrongSize { .. } => {
-                        report.wrong_size_reject_count =
-                            report.wrong_size_reject_count.saturating_add(1);
-                    }
-                }
-                clock.lap(&mut phases.emit);
-                continue;
-            }
-        };
-        if let (Some(config), Some(source)) = (validation, grid_source) {
-            let candidate = ArucoDetection2d {
-                id: decoded.id,
-                rotation: decoded.rotation,
-                hamming_distance: decoded.hamming_distance,
-                quad: quad_value,
+                let packed = sampler.sample_packed_bytes(BitGridSamplerArgs {
+                    frame,
+                    quad: &quad_value,
+                })?;
+                decoder.decode_packed_bytes(packed)
             };
-            let verdict = validate_marker(
-                decoder.dictionary,
-                config,
-                sampler.config.border_bits,
-                source,
-                (descriptor.width, descriptor.height),
-                &candidate,
-                sample_corners,
-                &mut grid,
-                grid_count,
-            )?;
-            if verdict.is_err() {
-                report.rejected_count = report.rejected_count.saturating_add(1);
-                report.validation_reject_count = report.validation_reject_count.saturating_add(1);
-                clock.lap(&mut phases.emit);
-                continue;
+            if !(grid_sample_mode && grid_source.is_some()) {
+                clock.lap(&mut phases.sample);
             }
+            let decoded = match sampled {
+                Ok(decoded) => decoded,
+                Err(rejection) => {
+                    report.rejected_count = report.rejected_count.saturating_add(1);
+                    match rejection {
+                        DecodeReject::TooManyCorrections { .. } => {
+                            report.correction_reject_count =
+                                report.correction_reject_count.saturating_add(1);
+                        }
+                        DecodeReject::EmptyDictionary => {
+                            report.empty_dictionary_reject_count =
+                                report.empty_dictionary_reject_count.saturating_add(1);
+                        }
+                        DecodeReject::BorderNotDark => {
+                            report.border_reject_count =
+                                report.border_reject_count.saturating_add(1);
+                        }
+                        DecodeReject::WrongSize { .. } => {
+                            report.wrong_size_reject_count =
+                                report.wrong_size_reject_count.saturating_add(1);
+                        }
+                    }
+                    clock.lap(&mut phases.emit);
+                    continue;
+                }
+            };
+            if let (Some(config), Some(source)) = (validation, grid_source) {
+                let candidate = ArucoDetection2d {
+                    id: decoded.id,
+                    rotation: decoded.rotation,
+                    hamming_distance: decoded.hamming_distance,
+                    quad: quad_value,
+                };
+                let verdict = validate_marker(
+                    decoder.dictionary,
+                    config,
+                    sampler.config.border_bits,
+                    source,
+                    (descriptor.width, descriptor.height),
+                    &candidate,
+                    sample_corners,
+                    placement,
+                    &mut grid,
+                    grid_count,
+                )?;
+                if verdict.is_err() {
+                    report.rejected_count = report.rejected_count.saturating_add(1);
+                    report.validation_reject_count =
+                        report.validation_reject_count.saturating_add(1);
+                    clock.lap(&mut phases.emit);
+                    continue;
+                }
+            }
+            // Corners in marker order (crate::corner_order), rotation 0.
+            detections
+                .items
+                .push(crate::corner_order::marker_detection(decoded, quad_value));
+            if let Some(out) = corners_out.as_mut() {
+                out.items.push(RefinedQuad {
+                    corners: crate::corner_order::marker_order(sample_corners, decoded.rotation),
+                    refined,
+                });
+            }
+            report.decoded_count = report.decoded_count.saturating_add(1);
+            clock.lap(&mut phases.emit);
+            break;
         }
-        // Corners in marker order (crate::corner_order), rotation 0.
-        detections
-            .items
-            .push(crate::corner_order::marker_detection(decoded, quad_value));
-        if let Some(out) = corners_out.as_mut() {
-            out.items.push(RefinedQuad {
-                corners: crate::corner_order::marker_order(sample_corners, decoded.rotation),
-                refined,
-            });
-        }
-        report.decoded_count = report.decoded_count.saturating_add(1);
-        clock.lap(&mut phases.emit);
     }
     report.substage_ns = phases;
     report.output_capacity = detections.items.capacity();

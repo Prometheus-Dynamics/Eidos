@@ -275,6 +275,126 @@ pub(super) fn mean3x3_grid_row(
     fits != 0
 }
 
+/// Up to nine decode grid cells at given centres: cell `k` (`k <
+/// out.len()`) is the rounded 3x3 mean of `data` (row stride `stride`)
+/// around `(round(xs[k]), round(ys[k]))`, `round` half away from zero, so
+/// every byte is the scalar sampler's. Returns false, writing nothing, when
+/// a 3x3 window would leave `data`.
+pub(super) fn mean3x3_cells(
+    data: &[u8],
+    stride: usize,
+    xs: &[f32],
+    ys: &[f32],
+    out: &mut [u8],
+) -> bool {
+    let n = out.len();
+    assert!(n <= 9 && xs.len() >= n && ys.len() >= n);
+    if n == 0 {
+        return true;
+    }
+    // The last top-left index whose window fits.
+    let limit = match data.len().checked_sub(2 * stride + 3) {
+        Some(limit) => limit,
+        None => return false,
+    };
+    let fits: usize;
+    // SAFETY: V is present (checked by the caller); `n` is at most 9, under
+    // VLMAX at e32/m4 for any VLEN of 128 or more, so one pass covers the
+    // cells; the two position rows hold `n` values and `out` `n` bytes; the
+    // gathers run only when the largest window index (unsigned, so a
+    // negative one is huge) is at most `limit`, so every tap is in `data`.
+    unsafe {
+        asm!(
+            ".option push",
+            ".option arch, +v",
+            "frrm {mode}",
+            "fsrmi 0",
+            "vsetvli zero, {n}, e32, m4, ta, ma",
+            "vle32.v v12, ({xs})",
+            "vle32.v v20, ({ys})",
+            // round half away from zero
+            "fsrmi 4",
+            "vfcvt.x.f.v v12, v12",
+            "vfcvt.x.f.v v20, v20",
+            "fsrmi 0",
+            // top-left index (sy - 1) stride + sx - 1
+            "vsetvli zero, {n}, e64, m8, ta, ma",
+            "vsext.vf2 v0, v20",
+            "vadd.vi v0, v0, -1",
+            "vmul.vx v0, v0, {stride}",
+            "vsext.vf2 v24, v12",
+            "vadd.vi v24, v24, -1",
+            "vadd.vv v24, v24, v0",
+            "vmv.s.x v8, zero",
+            "vredmaxu.vs v8, v24, v8",
+            "vmv.x.s {top}, v8",
+            "li {fits}, 0",
+            "bltu {limit}, {top}, 2f",
+            "li {fits}, 1",
+            // nine taps, summed in 16 bits
+            "vsetvli zero, {n}, e8, m1, ta, ma",
+            "vluxei64.v v1, ({d}), v24",
+            "addi {a}, {d}, 1",
+            "vluxei64.v v2, ({a}), v24",
+            "vwaddu.vv v4, v1, v2",
+            "addi {a}, {d}, 2",
+            "vluxei64.v v1, ({a}), v24",
+            "vwaddu.wv v4, v4, v1",
+            "add {a}, {d}, {stride}",
+            "vluxei64.v v1, ({a}), v24",
+            "vwaddu.wv v4, v4, v1",
+            "addi {a}, {a}, 1",
+            "vluxei64.v v1, ({a}), v24",
+            "vwaddu.wv v4, v4, v1",
+            "addi {a}, {a}, 1",
+            "vluxei64.v v1, ({a}), v24",
+            "vwaddu.wv v4, v4, v1",
+            "add {a}, {d}, {stride}",
+            "add {a}, {a}, {stride}",
+            "vluxei64.v v1, ({a}), v24",
+            "vwaddu.wv v4, v4, v1",
+            "addi {a}, {a}, 1",
+            "vluxei64.v v1, ({a}), v24",
+            "vwaddu.wv v4, v4, v1",
+            "addi {a}, {a}, 1",
+            "vluxei64.v v1, ({a}), v24",
+            "vwaddu.wv v4, v4, v1",
+            // (sum + 4) / 9
+            "vsetvli zero, {n}, e16, m2, ta, ma",
+            "vadd.vi v4, v4, 4",
+            "li {a}, 9",
+            "vdivu.vx v4, v4, {a}",
+            "vsetvli zero, {n}, e8, m1, ta, ma",
+            "vnsrl.wi v1, v4, 0",
+            "vse8.v v1, ({o})",
+            "2:",
+            "fsrm {mode}",
+            ".option pop",
+            mode = out(reg) _,
+            top = out(reg) _,
+            a = out(reg) _,
+            fits = out(reg) fits,
+            n = in(reg) n,
+            xs = in(reg) xs.as_ptr(),
+            ys = in(reg) ys.as_ptr(),
+            stride = in(reg) stride,
+            limit = in(reg) limit,
+            d = in(reg) data.as_ptr(),
+            o = in(reg) out.as_mut_ptr(),
+            out("v0") _, out("v1") _, out("v2") _, out("v3") _,
+            out("v4") _, out("v5") _, out("v6") _, out("v7") _,
+            out("v8") _, out("v9") _, out("v10") _, out("v11") _,
+            out("v12") _, out("v13") _, out("v14") _, out("v15") _,
+            out("v16") _, out("v17") _, out("v18") _, out("v19") _,
+            out("v20") _, out("v21") _, out("v22") _, out("v23") _,
+            out("v24") _, out("v25") _, out("v26") _, out("v27") _,
+            out("v28") _, out("v29") _, out("v30") _, out("v31") _,
+            options(nostack),
+        );
+    }
+    fits != 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::StridedLuma;
@@ -349,6 +469,54 @@ mod tests {
                 0.0,
                 &mut out
             ));
+        });
+    }
+
+    /// Decode grid cells at given centres against the scalar sampler (round
+    /// half away, `mean3x3_interior`), bit for bit: 1 to 9 cells with
+    /// centres anywhere in the interior, rounding ties included, and windows
+    /// that leave the plane refused.
+    #[test]
+    fn rvv_cells_match_scalar_exactly() {
+        crate::accel::conform_rvv(&["eidos.aruco.aruco_decode"], || {
+            if !available() {
+                return;
+            }
+            let mut state = 0x2545_f491_4f6c_dd1du64;
+            let mut next = |bound: u64| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state % bound.max(1)
+            };
+            for case in 0..4000 {
+                let width = 6 + next(80) as usize;
+                let height = 6 + next(60) as usize;
+                let stride = width + next(5) as usize;
+                let data: Vec<u8> = (0..stride * height).map(|_| next(256) as u8).collect();
+                let plane = StridedLuma::new(&data, stride, width, height).expect("plane");
+                let n = 1 + next(9) as usize;
+                let mut coord = |size: usize| {
+                    let span = (size - 3) as f32;
+                    if case % 2 == 0 {
+                        1.0 + next((span * 2.0) as u64) as f32 * 0.5
+                    } else {
+                        1.0 + next(1 << 20) as f32 / (1u64 << 20) as f32 * span
+                    }
+                };
+                let xs: Vec<f32> = (0..n).map(|_| coord(width)).collect();
+                let ys: Vec<f32> = (0..n).map(|_| coord(height)).collect();
+                let want: Vec<u8> = (0..n)
+                    .map(|k| plane.mean3x3_interior(xs[k].round() as i32, ys[k].round() as i32))
+                    .collect();
+                let mut got = vec![0u8; n];
+                assert!(mean3x3_cells(&data, stride, &xs, &ys, &mut got));
+                assert_eq!(want, got, "case {case} n {n}");
+            }
+            let data = vec![7u8; 10 * 10];
+            let mut out = [0u8; 2];
+            let (xs, ys) = ([1.0f32, 9.0], [1.0f32, 9.0]);
+            assert!(!mean3x3_cells(&data, 10, &xs, &ys, &mut out));
         });
     }
 

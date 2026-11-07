@@ -19,9 +19,9 @@
 //! cannot cherry-pick a reading of background texture.
 
 use super::decode_quad::grid::{
-    GridSource, MAX_GRID_CELLS, POINT_SAMPLE_MAX_CELL_PX, cell_pitch, is_border_cell,
-    key_bit_for_index, off_frame_cells, quad_corners_f32, sample_full_grid_mean3x3_at,
-    sample_full_grid_point_at,
+    CellPlacement, GridSource, MAX_GRID_CELLS, POINT_SAMPLE_MAX_CELL_PX, cell_pitch,
+    is_border_cell, key_bit_for_index, off_frame_cells, projective_weights, quad_corners_f32,
+    sample_full_grid_mean3x3_at, sample_full_grid_point_at,
 };
 use crate::dictionary::packed_marker_bytes;
 use crate::{
@@ -177,7 +177,7 @@ impl MarkerValidator {
         let source = GridSource::from_frame(args.frame)?;
         let mut grid = [0u8; MAX_GRID_CELLS];
         for (index, detection) in args.detections.items.iter().enumerate() {
-            let verdict = validate_marker(
+            let verdict = validate_with_perspective_retry(
                 self.dictionary,
                 self.config,
                 self.border_bits,
@@ -186,7 +186,6 @@ impl MarkerValidator {
                 detection,
                 quad_corners_f32(&detection.quad),
                 &mut grid,
-                0,
             )?;
             match verdict {
                 Ok(()) => out.kept.items.push(*detection),
@@ -237,7 +236,7 @@ impl MarkerValidator {
             .zip(&args.corners.items)
             .enumerate()
         {
-            let verdict = validate_marker(
+            let verdict = validate_with_perspective_retry(
                 self.dictionary,
                 self.config,
                 self.border_bits,
@@ -246,7 +245,6 @@ impl MarkerValidator {
                 detection,
                 corners.corners,
                 &mut grid,
-                0,
             )?;
             match verdict {
                 Ok(()) => {
@@ -309,11 +307,57 @@ fn drop_repeated_tags(kept: &mut Vec<ArucoDetection2d>, corners: &mut Vec<Refine
     }
 }
 
+/// [`validate_marker`] on the bilinear grid, and when that fails on a quad
+/// with a perspective, again with the cells placed by the view's
+/// perspective (see [`CellPlacement`]).
+#[allow(clippy::too_many_arguments)]
+fn validate_with_perspective_retry(
+    dictionary: &ArucoDictionary,
+    config: MarkerValidationConfig,
+    border_bits: u8,
+    source: GridSource<'_>,
+    frame_size: (u32, u32),
+    detection: &ArucoDetection2d,
+    corners: [PointF; 4],
+    grid: &mut [u8; MAX_GRID_CELLS],
+) -> EidosResult<Result<(), MarkerRejectReason>> {
+    let verdict = validate_marker(
+        dictionary,
+        config,
+        border_bits,
+        source,
+        frame_size,
+        detection,
+        corners,
+        CellPlacement::Bilinear,
+        grid,
+        0,
+    )?;
+    if verdict.is_ok() || projective_weights(corners).is_none() {
+        return Ok(verdict);
+    }
+    // A detection both readings reject keeps the bilinear reading's reason.
+    let retry = validate_marker(
+        dictionary,
+        config,
+        border_bits,
+        source,
+        frame_size,
+        detection,
+        corners,
+        CellPlacement::Perspective,
+        grid,
+        0,
+    )?;
+    Ok(if retry.is_ok() { retry } else { verdict })
+}
+
 /// All gates for one detection; the outer `Result` carries sampling errors.
 /// The geometric gates read `detection.quad`; the grid is sampled at
-/// `corners` (the detection's corners, sub-pixel when known). When
-/// `presampled` equals the grid's cell count, `grid` already holds the
-/// detection's samples and is not sampled again.
+/// `corners` (the detection's corners, sub-pixel when known), its cells
+/// placed by `placement`. When `presampled` equals the grid's cell count,
+/// `grid` already holds the detection's samples and is not sampled again.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn validate_marker(
     dictionary: &ArucoDictionary,
     config: MarkerValidationConfig,
@@ -322,6 +366,7 @@ pub(crate) fn validate_marker(
     frame_size: (u32, u32),
     detection: &ArucoDetection2d,
     corners: [PointF; 4],
+    placement: CellPlacement,
     grid: &mut [u8; MAX_GRID_CELLS],
     presampled: usize,
 ) -> EidosResult<Result<(), MarkerRejectReason>> {
@@ -345,7 +390,7 @@ pub(crate) fn validate_marker(
     let count = if presampled == sample_size * sample_size {
         presampled
     } else {
-        sample_full_grid_mean3x3_at(source, corners, sample_size, grid)?
+        sample_full_grid_mean3x3_at(source, corners, sample_size, placement, grid)?
     };
     let verdict = check_grid_of(
         &grid[..count],
@@ -357,6 +402,7 @@ pub(crate) fn validate_marker(
         config,
         border,
         corners,
+        placement,
         frame_size,
     );
     // Cells under POINT_SAMPLE_MAX_CELL_PX blur into their neighbours in a
@@ -366,7 +412,7 @@ pub(crate) fn validate_marker(
         (Ok(Err(_)), Some(plane))
             if cell_pitch(corners, sample_size) < POINT_SAMPLE_MAX_CELL_PX =>
         {
-            let count = sample_full_grid_point_at(plane, corners, sample_size, grid)?;
+            let count = sample_full_grid_point_at(plane, corners, sample_size, placement, grid)?;
             Ok(check_grid_of(
                 &grid[..count],
                 sample_size,
@@ -377,6 +423,7 @@ pub(crate) fn validate_marker(
                 config,
                 border,
                 corners,
+                placement,
                 frame_size,
             )?)
         }
@@ -397,6 +444,7 @@ fn check_grid_of(
     config: MarkerValidationConfig,
     border: bool,
     corners: [PointF; 4],
+    placement: CellPlacement,
     frame_size: (u32, u32),
 ) -> EidosResult<Result<(), MarkerRejectReason>> {
     let count = grid.len();
@@ -413,7 +461,7 @@ fn check_grid_of(
         ));
     }
     let mut unknown = [false; MAX_GRID_CELLS];
-    let off = off_frame_cells(corners, sample_size, frame_size, &mut unknown);
+    let off = off_frame_cells(corners, sample_size, placement, frame_size, &mut unknown);
     if !off_frame_usable(off, count) {
         return Ok(Err(MarkerRejectReason::TooManyOffFrameCells));
     }

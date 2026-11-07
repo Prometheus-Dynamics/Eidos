@@ -112,6 +112,30 @@ impl<'a> StridedLuma<'a> {
         false
     }
 
+    /// The interior samples of arbitrary decode grid cells with RVV lanes,
+    /// up to nine cells a pass (`rvv::mean3x3_cells`), or NEON lanes, four
+    /// cells a vector (`neon::mean3x3_cells`): cell `i` is the rounded 3x3
+    /// mean at the rounded centre `(xs[i], ys[i])`, into `out[i]`. False,
+    /// with nothing promised in `out`, when the lanes do not run here or a
+    /// window would leave the plane.
+    #[inline(always)]
+    pub(crate) fn mean3x3_cells(&self, xs: &[f32], ys: &[f32], out: &mut [u8]) -> bool {
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if rvv::available() {
+            for ((xs, ys), out) in xs.chunks(9).zip(ys.chunks(9)).zip(out.chunks_mut(9)) {
+                if !rvv::mean3x3_cells(self.data, self.stride, xs, ys, out) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        return neon::mean3x3_cells(self.data, self.stride, xs, ys, out);
+        #[allow(unreachable_code)]
+        let _ = (xs, ys, out);
+        false
+    }
+
     /// Whether every pixel within one of the box `[x0, x1] x [y0, y1]` is in
     /// the plane, so [`Self::mean3x3_interior`] may sample anywhere in it.
     #[inline(always)]

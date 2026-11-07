@@ -292,7 +292,9 @@ fn weak_decodes_are_refined_and_decoded_again() {
 fn small_16h5_quads_retry_with_refined_corners() {
     // A 16h5 marker of 3 px cells, its quad a pixel inside the outline:
     // 16h5 corrects no bits, so the first read fails; the nearest code is a
-    // few bits away, so the quad is refined and read again.
+    // few bits away, so the quad is refined and read again. Without the
+    // refine, the near miss is read again with perspective cells, which on
+    // cells under 3 px are point samples at the cell centres: they read it.
     let dict = dictionary(ArucoDictionaryKind::AprilTag16h5);
     let grid = BitGrid::from_marker(dict, 6, 1).expect("grid");
     let fixture = MarkerFixture {
@@ -335,8 +337,10 @@ fn small_16h5_quads_retry_with_refined_corners() {
             .expect("decode");
         (detections, decoder.last_report())
     };
-    let (plain, _) = decode(false);
-    assert!(plain.items.is_empty(), "{plain:?}");
+    let (plain, report) = decode(false);
+    assert_eq!(report.weak_refine_count, 0, "{report:?}");
+    assert_eq!(plain.items.len(), 1, "{plain:?}");
+    assert_eq!(plain.items[0].id, 6);
     let (refined, report) = decode(true);
     assert_eq!(report.weak_refine_count, 1, "{report:?}");
     assert_eq!(refined.items.len(), 1, "{report:?}");

@@ -58,6 +58,109 @@ impl<'a> GridSource<'a> {
     }
 }
 
+/// Where a decode grid's cells are placed on its quad.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CellPlacement {
+    /// The bilinear blend of the corners, as the payload samplers place
+    /// cells: right for a head-on or small tag.
+    Bilinear,
+    /// The view's perspective ([`projective_weights`]): on a steep view the
+    /// cells bunch towards the far side, where the bilinear blend puts them
+    /// half a cell to more than a cell off. A quad without a projection
+    /// (degenerate or not convex) is placed bilinearly.
+    Perspective,
+}
+
+/// The centre shift, in pixels, against which [`projective_weights`]
+/// judges a quad's perspective: a quad whose projected centre sits this far
+/// from its corners' mean is placed halfway between the bilinear and the
+/// projective grid, one with much more perspective (a steep view)
+/// projectively, one with much less (a small or head-on tag, whose
+/// candidate corners are too rough to show its perspective) nearly
+/// bilinearly.
+const PERSPECTIVE_SHIFT_PX: f32 = 1.0;
+
+/// Cells narrower than this, in pixels, are read at their exact centres
+/// ([`sample_full_grid_point_at`]) instead of as 3x3 means when a grid is
+/// read with [`CellPlacement::Perspective`]: the 3x3 window is wider than
+/// such a cell.
+pub(crate) const PERSPECTIVE_POINT_MAX_CELL_PX: f32 = 3.0;
+
+/// The homogeneous weights of a quad's corners 1 to 3 (corner 0 weighs 1):
+/// the bilinear blend of the weighted corners over the blend of the weights
+/// places cell `(u, v)` of the unit square (corner 0 at `(0, 0)`, 1 at
+/// `(1, 0)`, 2 at `(1, 1)`, 3 at `(0, 1)`). The plane projection's weights
+/// are shrunk towards 1 (the bilinear grid) by `d^2 / (d^2 + s^2)`, `d`
+/// the projected centre's distance from the corners' mean and `s`
+/// [`PERSPECTIVE_SHIFT_PX`]; corners still map to corners. `None` for a
+/// degenerate or non-convex quad.
+pub(crate) fn projective_weights(corners: [PointF; 4]) -> Option<[f32; 3]> {
+    let (p00, p10, p11, p01) = (corners[0], corners[1], corners[2], corners[3]);
+    // w1 (p10 - p11) + w3 (p01 - p11) = p00 - p11, with w2 = w1 + w3 - 1.
+    let (ax, ay) = (p10.x - p11.x, p10.y - p11.y);
+    let (bx, by) = (p01.x - p11.x, p01.y - p11.y);
+    let (cx, cy) = (p00.x - p11.x, p00.y - p11.y);
+    let det = ax.mul_add(by, -bx * ay);
+    if det.is_nan() || det.abs() <= 1.0e-6 {
+        return None;
+    }
+    let w1 = cx.mul_add(by, -bx * cy) / det;
+    let w3 = ax.mul_add(cy, -cx * ay) / det;
+    let w2 = w1 + w3 - 1.0;
+    if !(w1 > 0.0 && w2 > 0.0 && w3 > 0.0) {
+        return None;
+    }
+    let sum = 1.0 + w1 + w2 + w3;
+    let dx = (p00.x + w1 * p10.x + w2 * p11.x + w3 * p01.x) / sum
+        - 0.25 * (p00.x + p10.x + p11.x + p01.x);
+    let dy = (p00.y + w1 * p10.y + w2 * p11.y + w3 * p01.y) / sum
+        - 0.25 * (p00.y + p10.y + p11.y + p01.y);
+    let d2 = dx.mul_add(dx, dy * dy);
+    let s = PERSPECTIVE_SHIFT_PX;
+    let k = d2 / s.mul_add(s, d2);
+    Some([
+        k.mul_add(w1 - 1.0, 1.0),
+        k.mul_add(w2 - 1.0, 1.0),
+        k.mul_add(w3 - 1.0, 1.0),
+    ])
+}
+
+/// Cell centres of the `sample_size`-cell grid on `corners` with the corner
+/// weights of [`projective_weights`], row-major into `xs` and `ys`.
+fn perspective_cell_centres(
+    corners: [PointF; 4],
+    sample_size: usize,
+    [w1, w2, w3]: [f32; 3],
+    xs: &mut [f32; MAX_GRID_CELLS],
+    ys: &mut [f32; MAX_GRID_CELLS],
+) {
+    let (p00, p10, p11, p01) = (corners[0], corners[1], corners[2], corners[3]);
+    let n = sample_size as f32;
+    let mut index = 0usize;
+    for gy in 0..sample_size {
+        let v = (gy as f32 + 0.5) / n;
+        for gx in 0..sample_size {
+            let u = (gx as f32 + 0.5) / n;
+            let (k00, k10) = ((1.0 - u) * (1.0 - v), u * (1.0 - v) * w1);
+            let (k11, k01) = (u * v * w2, (1.0 - u) * v * w3);
+            let inv = 1.0 / (k00 + k10 + k11 + k01);
+            xs[index] = (k00 * p00.x + k10 * p10.x + k11 * p11.x + k01 * p01.x) * inv;
+            ys[index] = (k00 * p00.y + k10 * p10.y + k11 * p11.y + k01 * p01.y) * inv;
+            index += 1;
+        }
+    }
+}
+
+/// The corner weights a grid on `corners` is placed with: `None` places it
+/// bilinearly.
+#[inline(always)]
+fn placement_weights(placement: CellPlacement, corners: [PointF; 4]) -> Option<[f32; 3]> {
+    match placement {
+        CellPlacement::Bilinear => None,
+        CellPlacement::Perspective => projective_weights(corners),
+    }
+}
+
 /// Samples every cell of the `sample_size` x `sample_size` grid (border ring
 /// included) as the rounded 3x3 mean at the cell centre, row-major into
 /// `values`, and returns the cell count. Cell centres are placed exactly as
@@ -68,7 +171,13 @@ pub(crate) fn sample_full_grid_mean3x3(
     sample_size: usize,
     values: &mut [u8; MAX_GRID_CELLS],
 ) -> EidosResult<usize> {
-    sample_full_grid_mean3x3_at(source, quad_corners_f32(quad), sample_size, values)
+    sample_full_grid_mean3x3_at(
+        source,
+        quad_corners_f32(quad),
+        sample_size,
+        CellPlacement::Bilinear,
+        values,
+    )
 }
 
 /// The corners of `quad` as `f32`.
@@ -80,11 +189,13 @@ pub(crate) fn quad_corners_f32(quad: &ArucoQuad) -> [PointF; 4] {
     })
 }
 
-/// [`sample_full_grid_mean3x3`] for sub-pixel corners.
+/// [`sample_full_grid_mean3x3`] for sub-pixel corners, the cells placed by
+/// `placement`.
 pub(crate) fn sample_full_grid_mean3x3_at(
     source: GridSource<'_>,
     corners: [PointF; 4],
     sample_size: usize,
+    placement: CellPlacement,
     values: &mut [u8; MAX_GRID_CELLS],
 ) -> EidosResult<usize> {
     let count = sample_size * sample_size;
@@ -92,6 +203,9 @@ pub(crate) fn sample_full_grid_mean3x3_at(
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "decode grid must be between 1x1 and 9x9 cells",
         });
+    }
+    if let Some(weights) = placement_weights(placement, corners) {
+        return sample_perspective_mean3x3(source, corners, sample_size, weights, values);
     }
     let (p00, p10, p11, p01) = (corners[0], corners[1], corners[2], corners[3]);
     let mut top_x = [0.0f32; 9];
@@ -164,6 +278,57 @@ pub(crate) fn sample_full_grid_mean3x3_at(
     Ok(count)
 }
 
+/// [`sample_full_grid_mean3x3_at`] with the cells placed by corner
+/// `weights` ([`perspective_cell_centres`]).
+fn sample_perspective_mean3x3(
+    source: GridSource<'_>,
+    corners: [PointF; 4],
+    sample_size: usize,
+    weights: [f32; 3],
+    values: &mut [u8; MAX_GRID_CELLS],
+) -> EidosResult<usize> {
+    let count = sample_size * sample_size;
+    let mut xs = [0.0f32; MAX_GRID_CELLS];
+    let mut ys = [0.0f32; MAX_GRID_CELLS];
+    perspective_cell_centres(corners, sample_size, weights, &mut xs, &mut ys);
+    // The centres lie inside the convex quad, so they round into the
+    // corners' rounded bounding box; inside the plane by a pixel, they are
+    // sampled without clamping. The weights exist only for finite corners.
+    if let GridSource::Plane(plane) = source {
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for corner in &corners {
+            x0 = x0.min(corner.x);
+            y0 = y0.min(corner.y);
+            x1 = x1.max(corner.x);
+            y1 = y1.max(corner.y);
+        }
+        if x0 > -1e6
+            && y0 > -1e6
+            && x1 < 1e6
+            && y1 < 1e6
+            && plane.box_is_interior(
+                x0.floor() as i32 - 1,
+                y0.floor() as i32 - 1,
+                x1.ceil() as i32 + 1,
+                y1.ceil() as i32 + 1,
+            )
+        {
+            if plane.mean3x3_cells(&xs[..count], &ys[..count], &mut values[..count]) {
+                return Ok(count);
+            }
+            for index in 0..count {
+                values[index] =
+                    plane.mean3x3_interior(xs[index].round() as i32, ys[index].round() as i32);
+            }
+            return Ok(count);
+        }
+    }
+    for index in 0..count {
+        values[index] = source.mean3x3(xs[index].round() as i32, ys[index].round() as i32)?;
+    }
+    Ok(count)
+}
+
 /// Cells narrower than this, in pixels, are read at their exact centres
 /// ([`sample_full_grid_point_at`]) where a grid is read again (the decoder's
 /// retry) or checked (validation): a 3x3 mean of cells that small reaches
@@ -189,6 +354,7 @@ pub(crate) fn sample_full_grid_point_at(
     plane: StridedLuma<'_>,
     corners: [PointF; 4],
     sample_size: usize,
+    placement: CellPlacement,
     values: &mut [u8; MAX_GRID_CELLS],
 ) -> EidosResult<usize> {
     let count = sample_size * sample_size;
@@ -196,6 +362,16 @@ pub(crate) fn sample_full_grid_point_at(
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "decode grid must be between 1x1 and 9x9 cells",
         });
+    }
+    if let Some(weights) = placement_weights(placement, corners) {
+        let mut xs = [0.0f32; MAX_GRID_CELLS];
+        let mut ys = [0.0f32; MAX_GRID_CELLS];
+        perspective_cell_centres(corners, sample_size, weights, &mut xs, &mut ys);
+        for index in 0..count {
+            let value = plane.bilinear(xs[index], ys[index]);
+            values[index] = value.round().clamp(0.0, 255.0) as u8;
+        }
+        return Ok(count);
     }
     let (p00, p10, p11, p01) = (corners[0], corners[1], corners[2], corners[3]);
     let mut index = 0usize;
@@ -225,9 +401,23 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 pub(crate) fn off_frame_cells(
     corners: [PointF; 4],
     sample_size: usize,
+    placement: CellPlacement,
     (width, height): (u32, u32),
     unknown: &mut [bool; MAX_GRID_CELLS],
 ) -> usize {
+    if let Some(weights) = placement_weights(placement, corners) {
+        let mut xs = [0.0f32; MAX_GRID_CELLS];
+        let mut ys = [0.0f32; MAX_GRID_CELLS];
+        perspective_cell_centres(corners, sample_size, weights, &mut xs, &mut ys);
+        let mut count = 0usize;
+        for index in 0..sample_size * sample_size {
+            let (sx, sy) = (xs[index].round(), ys[index].round());
+            let off = !(sx >= 0.0 && sy >= 0.0 && sx < width as f32 && sy < height as f32);
+            unknown[index] = off;
+            count += usize::from(off);
+        }
+        return count;
+    }
     let (p00, p10, p11, p01) = (corners[0], corners[1], corners[2], corners[3]);
     let mut count = 0usize;
     let mut index = 0usize;
@@ -470,10 +660,18 @@ mod tests {
             PointF { x: lo, y: hi },
         ];
         let mut point = [0u8; MAX_GRID_CELLS];
-        let count = sample_full_grid_point_at(plane, corners, cells, &mut point).expect("point");
+        let count =
+            sample_full_grid_point_at(plane, corners, cells, CellPlacement::Bilinear, &mut point)
+                .expect("point");
         let mut mean = [0u8; MAX_GRID_CELLS];
-        sample_full_grid_mean3x3_at(GridSource::Plane(plane), corners, cells, &mut mean)
-            .expect("mean");
+        sample_full_grid_mean3x3_at(
+            GridSource::Plane(plane),
+            corners,
+            cells,
+            CellPlacement::Bilinear,
+            &mut mean,
+        )
+        .expect("mean");
         let mut blurred = 0;
         for index in 0..count {
             let want = level(index % cells, index / cells);
@@ -484,5 +682,216 @@ mod tests {
             blurred, count,
             "every 3x3 mean of a 2 px cell mixes in neighbours"
         );
+    }
+
+    /// A unit square seen at a steep angle (`x / (1 + 2 y)` foreshortening,
+    /// far side a third as wide), `scale` px on the near side.
+    fn steep_view(scale: f32) -> impl Fn(f32, f32) -> PointF {
+        move |u: f32, v: f32| {
+            let w = 1.0 + 2.0 * v;
+            PointF {
+                x: 10.0 + scale * 0.5 + scale * (u - 0.5) / w,
+                y: 10.0 + scale * v / w,
+            }
+        }
+    }
+
+    /// A steep view's cells sit where the plane projection puts them; a
+    /// parallelogram's (no perspective) where the bilinear blend does, and a
+    /// quad without a projection has no perspective placement.
+    #[test]
+    fn perspective_cells_follow_the_view_and_parallelograms_stay_bilinear() {
+        let project = steep_view(100.0);
+        let corners = [
+            project(0.0, 0.0),
+            project(1.0, 0.0),
+            project(1.0, 1.0),
+            project(0.0, 1.0),
+        ];
+        let weights = projective_weights(corners).expect("a convex quad has a projection");
+        let (mut xs, mut ys) = ([0.0f32; MAX_GRID_CELLS], [0.0f32; MAX_GRID_CELLS]);
+        perspective_cell_centres(corners, 8, weights, &mut xs, &mut ys);
+        let (mut worst, mut worst_bilinear) = (0.0f32, 0.0f32);
+        for gy in 0..8 {
+            for gx in 0..8 {
+                let (u, v) = ((gx as f32 + 0.5) / 8.0, (gy as f32 + 0.5) / 8.0);
+                let want = project(u, v);
+                let k = gy * 8 + gx;
+                worst = worst.max((xs[k] - want.x).hypot(ys[k] - want.y));
+                let blend = |a: f32, b: f32, c: f32, d: f32| {
+                    (1.0 - u) * (1.0 - v) * a + u * (1.0 - v) * b + u * v * c + (1.0 - u) * v * d
+                };
+                let bx = blend(corners[0].x, corners[1].x, corners[2].x, corners[3].x);
+                let by = blend(corners[0].y, corners[1].y, corners[2].y, corners[3].y);
+                worst_bilinear = worst_bilinear.max((bx - want.x).hypot(by - want.y));
+            }
+        }
+        // The bilinear blend is about 9 px off; the shrink leaves about 1 %.
+        assert!(worst_bilinear > 5.0, "bilinear {worst_bilinear} px");
+        assert!(worst < 0.2, "worst cell {worst} px off the projection");
+
+        let parallelogram = [
+            PointF { x: 10.0, y: 10.0 },
+            PointF { x: 50.0, y: 14.0 },
+            PointF { x: 56.0, y: 54.0 },
+            PointF { x: 16.0, y: 50.0 },
+        ];
+        let weights = projective_weights(parallelogram).expect("projection");
+        for w in weights {
+            assert!((w - 1.0).abs() < 1e-5, "{weights:?}");
+        }
+        perspective_cell_centres(parallelogram, 4, weights, &mut xs, &mut ys);
+        let (u, v) = (0.375f32, 0.625f32);
+        let k = 2 * 4 + 1;
+        assert!(
+            (xs[k] - (10.0 + 40.0 * u + 6.0 * v)).abs() < 1e-4,
+            "{}",
+            xs[k]
+        );
+        assert!(
+            (ys[k] - (10.0 + 4.0 * u + 40.0 * v)).abs() < 1e-4,
+            "{}",
+            ys[k]
+        );
+
+        let p = PointF { x: 0.0, y: 0.0 };
+        assert_eq!(projective_weights([p, p, p, p]), None, "degenerate");
+        let dart = [
+            PointF { x: 0.0, y: 0.0 },
+            PointF { x: 40.0, y: 0.0 },
+            PointF { x: 10.0, y: 10.0 },
+            PointF { x: 0.0, y: 40.0 },
+        ];
+        assert_eq!(projective_weights(dart), None, "not convex");
+        assert_eq!(placement_weights(CellPlacement::Bilinear, corners), None);
+    }
+
+    /// A 36h11 tag (one-cell black border) rendered through [`steep_view`],
+    /// 4x4 supersampled on a 200 background, and its integer corners.
+    fn steep_tag_frame(id: usize) -> (FrameLease, ArucoQuad, [u8; 7]) {
+        use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
+        let scale = 100.0f32;
+        let project = steep_view(scale);
+        let dict = crate::dictionary(crate::ArucoDictionaryKind::AprilTag36h11);
+        let bytes = dict.marker_iter().nth(id).expect("marker").rotations[0];
+        let cell = |u: f32, v: f32| -> u32 {
+            if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
+                return 200;
+            }
+            let (gx, gy) = ((u * 8.0) as usize, (v * 8.0) as usize);
+            if gx == 0 || gy == 0 || gx == 7 || gy == 7 {
+                30
+            } else if crate::marker_bit(bytes, (gy - 1) * 6 + (gx - 1)) {
+                230
+            } else {
+                30
+            }
+        };
+        let mut frame = FrameFixture::new(FixtureSize {
+            width: 128,
+            height: 64,
+        })
+        .pattern(FixturePattern::Solid(200))
+        .build()
+        .expect("frame");
+        frame
+            .visible_rows_mut(0)
+            .expect("rows")
+            .for_each_row_mut(|y, mut row| {
+                for (x, value) in row.data().iter_mut().enumerate() {
+                    let mut sum = 0u32;
+                    for s in 0..16 {
+                        let px = x as f32 - 0.375 + 0.25 * (s % 4) as f32;
+                        let py = y as f32 - 0.375 + 0.25 * (s / 4) as f32;
+                        // Inverse of `steep_view`: v from y, then u from x.
+                        let dy = (py - 10.0) / scale;
+                        let v = dy / (1.0 - 2.0 * dy);
+                        let u = 0.5 + (px - 10.0 - scale * 0.5) * (1.0 + 2.0 * v) / scale;
+                        sum += cell(u, v);
+                    }
+                    *value = ((sum + 8) / 16) as u8;
+                }
+            });
+        let quad = ArucoQuad {
+            corners: [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(u, v)| {
+                let p = project(u, v);
+                crate::PointI {
+                    x: p.x.round() as i32,
+                    y: p.y.round() as i32,
+                }
+            }),
+        };
+        (frame, quad, bytes)
+    }
+
+    /// The steep tag's payload: the bilinear grid misreads it past what the
+    /// 36h11 code corrects, the perspective grid reads it whole, and the
+    /// decoder (bilinear first, perspective on a near miss) finds the tag.
+    #[test]
+    fn a_steep_tag_decodes_on_the_perspective_retry() {
+        let id = 31;
+        let (frame, quad, bytes) = steep_tag_frame(id);
+        let plane = StridedLuma::from_frame(&frame)
+            .expect("plane")
+            .expect("luma");
+        let corners = quad_corners_f32(&quad);
+        let misread = |placement| {
+            let mut values = [0u8; MAX_GRID_CELLS];
+            sample_full_grid_mean3x3_at(
+                GridSource::Plane(plane),
+                corners,
+                8,
+                placement,
+                &mut values,
+            )
+            .expect("sample");
+            let mut wrong = 0;
+            for gy in 1..7 {
+                for gx in 1..7 {
+                    let bright = values[gy * 8 + gx] > 130;
+                    wrong +=
+                        usize::from(bright != crate::marker_bit(bytes, (gy - 1) * 6 + (gx - 1)));
+                }
+            }
+            wrong
+        };
+        let dict = crate::dictionary(crate::ArucoDictionaryKind::AprilTag36h11);
+        let (bilinear, perspective) = (
+            misread(CellPlacement::Bilinear),
+            misread(CellPlacement::Perspective),
+        );
+        assert!(
+            bilinear > usize::from(dict.max_correction_bits),
+            "bilinear misreads {bilinear} bits"
+        );
+        assert_eq!(perspective, 0, "perspective misreads {perspective} bits");
+
+        let mut decoder = crate::QuadDetectionDecoder::new(dict, dict.max_correction_bits);
+        let quads = crate::ArucoQuads { items: vec![quad] };
+        let detections = decoder
+            .apply(crate::DecodeQuadsArgs {
+                frame: &frame,
+                quads: &quads,
+            })
+            .expect("decode");
+        let ids: Vec<u32> = detections.items.iter().map(|d| d.id).collect();
+        assert_eq!(ids, [id as u32]);
+
+        // The validator re-reads the grid the same way: bilinear first, then
+        // perspective, so it keeps the tag.
+        let detections = detections.clone();
+        let mut validator =
+            crate::MarkerValidator::new(dict, crate::MarkerValidationConfig::DEFAULT);
+        let mut out = crate::ValidatedDetections::default();
+        validator
+            .apply_into(
+                crate::MarkerValidateArgs {
+                    frame: &frame,
+                    detections: &detections,
+                },
+                &mut out,
+            )
+            .expect("validate");
+        assert_eq!(out.kept.items, detections.items, "{:?}", out.rejected);
     }
 }

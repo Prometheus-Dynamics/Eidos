@@ -174,7 +174,7 @@ pub(crate) fn decode_masked_border(
 #[cfg(test)]
 mod tests {
     use super::super::QuadDecoder;
-    use super::super::grid::off_frame_cells;
+    use super::super::grid::{CellPlacement, off_frame_cells};
     use super::*;
     use crate::PointF;
     use crate::decode::validate::MarkerValidationConfig as Config;
@@ -276,6 +276,7 @@ mod tests {
         off_frame_cells(
             cut_square(60.0, cut, edge),
             sample,
+            CellPlacement::Bilinear,
             (100, 100),
             &mut unknown,
         );
