@@ -63,7 +63,12 @@
 //!   not lost to the lower offset;
 //! - **new tags** are found by the next full search, at most
 //!   `full_search_every - 1` frames after they appear, or sooner (the
-//!   change cue, a loss, a request, or a window that already covers them);
+//!   change cue, a loss, a request, or a window that already covers them).
+//!   A quad the full search decoded and the validator turned away (a tag
+//!   entering the view, read with a bit or two wrong) is searched around on
+//!   every tracked frame until the next full search, in a probation window
+//!   that is exact like a track's, so the tag is picked up as soon as it
+//!   reads cleanly;
 //! - **the coarse pass** ([`TrackedTagConfig::coarse_pass`], on by default,
 //!   [`CoarseSearch`]) searches the level below the mask's for tags the
 //!   finer threshold hollows out, on the first tracked frame after every
@@ -343,6 +348,10 @@ pub struct TrackedFrameReport {
     pub recovery_rois: usize,
     /// Detections the recovery pass added.
     pub recovered: usize,
+    /// Detections the probation windows added: windows around the quads the
+    /// last full search read and the validator turned away (see the module
+    /// docs).
+    pub probation_added: usize,
     /// On a full-search frame, the full search's detections (before the
     /// window pass joins its own; the window pass's detections come last).
     pub full_detections: usize,
@@ -392,6 +401,10 @@ pub struct TrackedTagDetector {
     /// corners.
     window_quads: ArucoQuads,
     window_subpixel: RefinedCorners,
+    /// Probation windows ([`probation_windows_into`]): around the quads the
+    /// last full search decoded and the validator turned away, searched on
+    /// every tracked frame until the next full search. At most `max_tracks`.
+    probation: Vec<TrackRoi>,
     /// The full search's detections of the current frame (id, refined
     /// corners), before the window pass.
     full_pairs: Vec<(u32, [PointF; 4])>,
@@ -453,6 +466,7 @@ impl TrackedTagDetector {
             recovered: TrackedTagOutput::default(),
             window_quads: ArucoQuads::default(),
             window_subpixel: RefinedCorners::default(),
+            probation: Vec::with_capacity(max_tracks),
             full_pairs: Vec::with_capacity(config.tracking.max_tracks),
             coarse: config
                 .coarse_pass
@@ -500,6 +514,7 @@ impl TrackedTagDetector {
         self.tracker.reset();
         self.cue.reset();
         self.coarse_due = false;
+        self.probation.clear();
         if let Some(fine) = self.fine.as_mut() {
             fine.band = 0;
         }
@@ -843,6 +858,10 @@ impl TrackedTagDetector {
                 result?;
                 report.unreadable = mark_unreadable_tracks(&mut self.tracker, &self.subpixel);
             }
+            if !self.probation.is_empty() {
+                report.probation_added =
+                    self.probation_pass(args, level_size, frame_size, &mut report, out)?;
+            }
             let found = self.tracker.all_tracks_found(detection_pairs(out));
             if !found && tracking.loss_search == LossSearch::SameFrame {
                 self.tracker
@@ -874,6 +893,12 @@ impl TrackedTagDetector {
             );
             // The full search's detections; the window pass below adds to them.
             self.decode_subpixel(args.frame, out)?;
+            probation_windows_into(
+                &out.validated.rejected,
+                frame_size,
+                self.tracker.config().max_tracks,
+                &mut self.probation,
+            );
             report.full_detections = out.validated.kept.items.len();
             self.full_pairs.clear();
             self.full_pairs.extend(detection_pairs(out));
@@ -1352,6 +1377,46 @@ impl TrackedTagDetector {
 
     /// Decode, validation and refinement of the sub-pixel quads
     /// (`self.subpixel`).
+    /// The probation windows on a tracked frame: searched on the level at the
+    /// window offset like a track's window, decoded, and merged into `out`
+    /// as new detections. Returns how many were added.
+    fn probation_pass(
+        &mut self,
+        args: TrackedTagArgs<'_>,
+        level_size: (u32, u32),
+        frame_size: (u32, u32),
+        report: &mut TrackedFrameReport,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<usize> {
+        report.level_pixels += self.search.apply_windows_mask_into(
+            args.level,
+            &self.probation,
+            frame_size,
+            false,
+            &mut self.window_quads,
+        )?;
+        rescale_quads_subpixel(
+            &self.window_quads,
+            (level_size.0 as usize, level_size.1 as usize),
+            (frame_size.0 as usize, frame_size.1 as usize),
+            self.edge_offset,
+            &mut self.window_subpixel,
+        );
+        if self.window_subpixel.items.is_empty() {
+            return Ok(0);
+        }
+        core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
+        let mut window = core::mem::take(&mut self.recovered);
+        let result = self.decode_subpixel(args.frame, &mut window);
+        core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
+        let added = merge_new_detections(
+            TrackedDetectionsMut::of(out),
+            TrackedDetections::of(&window),
+        );
+        self.recovered = window;
+        result.map(|()| added)
+    }
+
     fn decode_subpixel(
         &mut self,
         frame: &FrameLease,
@@ -1917,6 +1982,54 @@ impl<'a> TrackedDetectionsMut<'a> {
         }
     }
 }
+
+/// Fills `windows` with the probation windows of a full search: one around
+/// each quad it decoded that the validator turned away (`rejected`, frame
+/// pixels), grown by half the quad's larger side plus [`PROBATION_MARGIN`] for
+/// the motion until the next frame, and clamped to the frame. At most `cap`.
+///
+/// A tag entering the view is often first read on a full-search frame with a
+/// bit or two wrong (motion blur, a steep view), and turned away. On the
+/// next frames it reads cleanly, but a tracked frame searches only the
+/// tracks' windows, so it would wait for the next full search. Searching the
+/// rejected quads' surroundings until then picks it up on the next frame
+/// instead, whatever the schedule's phase. The windows are exact like any
+/// window, so what they find is an exact detection at the window offset.
+fn probation_windows_into(
+    rejected: &[eidos_aruco::RejectedMarker],
+    frame_size: (u32, u32),
+    cap: usize,
+    windows: &mut Vec<TrackRoi>,
+) {
+    windows.clear();
+    let (width, height) = (frame_size.0 as f32, frame_size.1 as f32);
+    for marker in rejected.iter().take(cap) {
+        let corners = &marker.detection.quad.corners;
+        let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+        for c in corners {
+            x0 = x0.min(c.x);
+            y0 = y0.min(c.y);
+            x1 = x1.max(c.x);
+            y1 = y1.max(c.y);
+        }
+        let (x0, y0, x1, y1) = (x0 as f32, y0 as f32, x1 as f32, y1 as f32);
+        let margin = 0.5 * (x1 - x0).max(y1 - y0) + PROBATION_MARGIN;
+        let roi = TrackRoi {
+            x0: (x0 - margin).max(0.0),
+            y0: (y0 - margin).max(0.0),
+            x1: (x1 + margin + 1.0).min(width),
+            y1: (y1 + margin + 1.0).min(height),
+            track: 0,
+        };
+        if roi.x1 > roi.x0 && roi.y1 > roi.y0 {
+            windows.push(roi);
+        }
+    }
+}
+
+/// Frame pixels added around a probation window's quad beyond half its
+/// larger side ([`probation_windows_into`]).
+const PROBATION_MARGIN: f32 = 8.0;
 
 /// Appends to `out` the detections of `extra` (a recovery pass) that `out`
 /// does not already hold (same id, centre within half a side), and all of
@@ -2545,6 +2658,45 @@ mod tests {
         assert_eq!(centres, [(100.0, 100.0), (300.0, 200.0), (301.0, 200.0)]);
         // Nothing is added twice when the same set is merged again.
         assert_eq!(union_subpixel(&mut full, &extra), 0);
+    }
+
+    fn rejected_at(x: i32, y: i32, side: i32) -> eidos_aruco::RejectedMarker {
+        let p = |x, y| eidos_aruco::PointI { x, y };
+        eidos_aruco::RejectedMarker {
+            index: 0,
+            detection: ArucoDetection2d {
+                id: 9,
+                rotation: 0,
+                hamming_distance: 1,
+                quad: ArucoQuad {
+                    corners: [
+                        p(x, y),
+                        p(x + side, y),
+                        p(x + side, y + side),
+                        p(x, y + side),
+                    ],
+                },
+            },
+            reason: eidos_aruco::MarkerRejectReason::TooManyCorrections,
+        }
+    }
+
+    #[test]
+    fn probation_windows_surround_the_rejected_quads_within_the_frame() {
+        let mut windows = Vec::new();
+        // A 40 px quad: grown by 20 + 8 on each side (and the far pixel).
+        probation_windows_into(&[rejected_at(100, 200, 40)], (640, 480), 4, &mut windows);
+        assert_eq!(windows.len(), 1);
+        let w = windows[0];
+        assert_eq!((w.x0, w.y0, w.x1, w.y1), (72.0, 172.0, 169.0, 269.0));
+        // Clamped at the frame's edges; capped; refilled, not appended.
+        let rejected: Vec<_> = (0..6).map(|k| rejected_at(k * 100, 0, 20)).collect();
+        probation_windows_into(&rejected, (300, 480), 3, &mut windows);
+        assert_eq!(windows.len(), 3);
+        assert_eq!((windows[0].x0, windows[0].y0), (0.0, 0.0));
+        assert_eq!(windows[2].x1, 239.0);
+        probation_windows_into(&[], (300, 480), 3, &mut windows);
+        assert!(windows.is_empty());
     }
 
     #[test]

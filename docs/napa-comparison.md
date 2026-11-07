@@ -2061,6 +2061,47 @@ Lost: capping that gate at a 1280-wide frame takes the 4K range from 40 to 20 px
 adds 2 false positives on the corpus and 7 wrong IDs on real 1080 stills. Not landed, and
 left to the validation lane, which needs a decode guard for it.
 
+### Recording tracking layer, round 5: picking up entering tags whatever the sweep phase (2026-11-06)
+
+On the perspective-retry dev, tag 9's first tracked sighting depends on the start of the
+band sweep: frame 163 at 5 of the 12 starts, 146 to 156 at the others, and tags 9 and 10
+have 22 to 32 sightings over frames 150 to 175. The reset-each-frame search reads tag 9
+from frame 152. The tag is about 40 x 58 px in the middle of the frame, so an edge scan
+does not help. At start 0 the full search on frame 155 has its quad and reads id 9, but the
+validator turns it away (one correction too many); the next full search is frame 163, and
+the bands of the light frames between do not cover its rows.
+
+Arms, x86, 12 starts (cost: recording instructions per frame, mean over the starts; one
+start alone moves by up to 1.5% with how many tags it tracks):
+
+| Arm | 12-start median | Worst / best | First tag-9 sighting, worst start | Tags 9/10 over 150-175 | Lost / net vs dev, same start | Cost |
+| --- | ---: | --- | ---: | --- | --- | ---: |
+| Dev | 3677.5 | 3652 / 3710 | 163 | 22-32 | - | - |
+| Probation windows around the full search's rejected quads | 3686.5 | 3652 / 3710 | 156 | 31-33 | max 16 / +75 | +0.78% |
+| The same, a window dropped once its quad reads (or after 1-4 frames) | 3675.5 | 3652 / 3710 | 156 | 31-32 | max 18 / +21 | +0.3 to +0.5% |
+| Band order stride 5 (co-prime with 12) | 3674 | 3664 / 3694 | 163 | 22-32 | max 39 / +2 | +0.31% |
+| Probation and stride 5 | 3684.5 | 3670 / 3703 | 156 | 31-32 | max 37 / +65 | +0.99% |
+| Probation and stride 7 | 3680.5 | 3652 / 3695 | 156 | 31-33 | max 39 / +20 | not measured |
+| Full-resolution probes around the full search's small undecoded quads | 3668 | 3660 / 3684 | 163 | 22-33 | max 42 / -113 | about +4.5% |
+| Probes, probation and stride 5 | 3686 | 3663 / 3710 | 156 | 31-33 | max 34 / +96 | +4.3% |
+
+A window dropped once its own quad reads loses the gain: the window around tag 9 is what
+also reads tag 10 at frame 157. The phase null (dev against itself at another start) loses a
+median of 15 sightings, p95 50, max 61.
+
+The spread that is left comes from small tags only the full-resolution band reads (tag 5
+at frames 4 to 62, 22 x 28 px; tags 15 and 16 at 396 to 440; tag 2 at the left edge at 1172
+to 1180). The level has no usable candidate for them (at tag 5 the full search's quad is
+6 px), so a proposal pass on the half-size level would not see them either. The
+full-resolution probes reach them, but at about seven times the probation's cost.
+
+Landed: the probation windows. Corpus, real stills and their corners are unchanged, since
+the windows run on tracked frames only. On the recording, consensus median 3604 to 3612. Synth
+room (supersampled, 600 frames, tracked): 1649 to 1672 scored, worst-corner median 0.2742 to
+0.2747 px, p95 0.7294 unchanged. CM5 (one A76 core, dev.934, 6 alternating rounds, start 0, which gains 45 sightings): recording tracked p50 0.559 -> 0.566 ms (paired median +0.006), p99 1.050 -> 1.050 (paired -0.025); full-search frames p50 0.908 -> 0.904; 1080p full (no tracked frames) p50 -0.037 ms, a layout effect. The first sighting of tag 9 cannot come before frame 156 at
+the starts whose full search falls on 155 without a look at the level between full
+searches. The band order (stride 5) is the next change, measured on top.
+
 ## Notes
 
 - **A bug in an earlier comparison.** The OpenCV runner used before this harness
