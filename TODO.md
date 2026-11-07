@@ -24,14 +24,14 @@ Owners of the open work, 2026-11-06. An item owned by a lane names it as **[lane
 
 ## Only on local commits, not on dev [lane: branches]
 
-The branches lane lands or deletes each of these. `wip/gpu-2026-11-02` and `wip/arm-2026-11-02` no longer exist as branches and their worktrees are gone: fe87630c and a6a7461b are reachable only by hash, so a `git gc` can lose them. Give them a ref (an `archive/` branch) before anything else.
+The branches lane lands or deletes each of these. `wip/gpu-2026-11-02` and `wip/arm-2026-11-02` had lost their branches and worktrees; fe87630c and a6a7461b now sit on local `archive/gpu-2026-11-02` and `archive/arm-2026-11-02` so a `git gc` keeps them.
 
 | Where | State | What it holds | What is left to land it |
 |---|---|---|---|
 | `wip/rvv-2026-11-02` e8a13f53 (`$S/wt-rvve`) | Clippy clean with the GPU feature; no targeted CI | The three breaking API renames and their CHANGELOG entry | The application's sign-off, then targeted CI |
 | `wip/front-alpha-2026-11-02` bece4eae (`$S/wt-front-alpha`) | Clippy clean, seen in a 400-frame replay; no targeted CI | Front-end `stage-trace` timers (corner detect and select, LK sub-stages) | Targeted CI |
-| fe87630c, was `wip/gpu-2026-11-02` (no ref) | Not built or tested | Paired and four-line SGM aggregate kernels; the startup probe times them against the existing two | Build, conformance, bench coverage, a V3D measurement |
-| a6a7461b, was `wip/arm-2026-11-02` (no ref) | Each part passed CI on an older base; the combined run was stopped | NEON fill and features, plus a TODO note | Rebase on dev, targeted CI |
+| `archive/gpu-2026-11-02` fe87630c | Not built or tested | Paired and four-line SGM aggregate kernels; the startup probe times them against the existing two | Build, conformance, bench coverage, a V3D measurement |
+| `archive/arm-2026-11-02` a6a7461b | Each part passed CI on an older base; the combined run was stopped | NEON fill and features, plus a TODO note | Rebase on dev, targeted CI |
 | `arm-map` 0fa81ee2 (`$S/wt-arm4`) | Old base, CI incomplete | Guided template, PnP normal equations, frame, mask, filter and motion conformance pins | Rebase, full CI |
 | `arm-planes` e5075422 (`$S/wt-arm7`) | Micro-measured only; matches scalar bytes in its conformance test | NEON interior warp for the planes stage: 11.9 instructions a sample against 36.2 for compiled scalar | Full-keyframe count, then a CM5 run |
 | `arm-x86runs` 827eb65f (`$S/wt-arm6`) | Tests pass, not measured | x86 version of the motion row runs | A measurement |
