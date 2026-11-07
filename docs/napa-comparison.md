@@ -1327,6 +1327,27 @@ over the rounds, ms) against C10 at dev 29dbadca:
 
 The cost is within the rounds' spread everywhere (one subtraction per lobe sample).
 
+S1h after landing, on the generated stills gate (`tag_still_corpus`, 2a619403) and the 4K corpus
+(x86, against C10 at 29dbadca; worst corner median / p95, px):
+
+| Set | C10 | S1h |
+| --- | ---: | ---: |
+| Gate, all nine scenarios | 0.0470 / 0.2835 | 0.0440 / 0.2835 |
+| Gate, overexposed | 0.0510 / 0.2123 | 0.0477 / 0.2168 |
+| Gate, noise | 0.0635 / 0.1117 | 0.0581 / 0.1031 |
+| Gate, clean / steep / blur | 0.0127 / 0.0270; 0.0198 / 0.0954; 0.0274 / 0.3688 | 0.0118 / 0.0272; 0.0188 / 0.0954; 0.0267 / 0.3688 |
+| Gate small sweep | 0.0651 / 0.1595 | 0.0651 / 0.1595 |
+| 4K corpus, pooled | 0.0195 / 0.0659 | 0.0178 / 0.0679 |
+| 4K noise-free | 0.0146 / 0.0346 | 0.0124 / 0.0429 |
+| 4K low contrast | 0.0229 / 0.0415 | 0.0207 / 0.0510 |
+| 4K large tags | 0.0161 / 0.0499 | 0.0160 / 0.0584 |
+| 4K underexposed | 0.0492 / 0.1047 | 0.0396 / 0.0965 |
+
+Found, wrong ids (0) and false positives (0) are unchanged on both sets. The pattern is the same as
+on NAPA's corpus: medians fall almost everywhere, while on clean, large, high-resolution tags the
+p95 rises 10-25%, beyond the noise of those cells. The next step is a tail fix on those (or a
+revert of S1h if the tail outweighs the medians).
+
 ### Recording tracking layer, round 4: an adaptive full-search schedule (2026-11-06)
 
 What drives the base's 304 full-search frames on the recording:
