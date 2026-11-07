@@ -538,8 +538,9 @@ pub struct DenseStatus {
     /// not kept). The TSDF volume is in `timing` (`volume_bytes`).
     pub bytes: u64,
     /// Why the node runs on its backend, under `auto`: the measurement's
-    /// inputs and choice, or the fallback's reason (empty otherwise).
-    pub backend_detail: &'static str,
+    /// inputs and choice, or the fallback's reason (empty otherwise). Shared
+    /// with the mapper, so a tick's status clones a reference, not the text.
+    pub backend_detail: Arc<str>,
 }
 
 // ---------------------------------------------------------------- type keys
@@ -720,7 +721,7 @@ impl ToValue for DenseStatus {
             entry("bytes", Value::Int(self.bytes as i64)),
             entry(
                 "backend_detail",
-                Value::String(Cow::Borrowed(self.backend_detail)),
+                Value::String(Cow::Owned(String::from(&*self.backend_detail))),
             ),
         ])
     }
@@ -1247,7 +1248,7 @@ pub struct DenseMapper {
     gpu_slow: u32,
     #[cfg(feature = "gpu")]
     gpu_fallback: bool,
-    backend_detail: &'static str,
+    backend_detail: Arc<str>,
     #[cfg(feature = "gpu")]
     gpu_tsdf_due: bool,
     /// The GPU state is all built (no more warm-up pieces).
@@ -1500,7 +1501,7 @@ impl DenseMapper {
             gpu_slow: 0,
             #[cfg(feature = "gpu")]
             gpu_fallback: false,
-            backend_detail: "",
+            backend_detail: Arc::default(),
             #[cfg(feature = "gpu")]
             gpu_tsdf_due: false,
             #[cfg(feature = "gpu")]
@@ -1697,8 +1698,9 @@ impl DenseMapper {
         {
             eprintln!("eidos dense backend: {detail}");
         }
-        // Once per mapper: the status output stays allocation-free.
-        self.backend_detail = Box::leak(detail.into_boxed_str());
+        // At most twice per mapper (the decision and a fallback); each tick's
+        // status shares it.
+        self.backend_detail = Arc::from(detail);
     }
 
     /// Whether the sweep runs on the GPU now.
@@ -1708,8 +1710,8 @@ impl DenseMapper {
     }
 
     /// Why the node runs where it does (empty unless it measured).
-    pub fn backend_detail(&self) -> &'static str {
-        self.backend_detail
+    pub fn backend_detail(&self) -> &str {
+        &self.backend_detail
     }
 
     /// [`ComputeBackend::Auto`], after a keyframe finished on the GPU: three
@@ -3606,7 +3608,7 @@ pub fn dense_map_tick(
         mapper.keyframes(),
         mapper.submaps(),
         mapper.geometry_bytes(),
-        mapper.backend_detail(),
+        Arc::clone(&mapper.backend_detail),
     );
     let (submaps, blocks, volume_bytes) = mapper.volume_stats();
     let timing = timing_output(
@@ -3644,23 +3646,23 @@ fn status_output(
     state: &mut DenseState,
     frame: u64,
     t_ns: i64,
-    counts: Option<(u64, u64, u64, &'static str)>,
+    counts: Option<(u64, u64, u64, Arc<str>)>,
 ) -> Result<Arc<DenseStatus>, NodeError> {
     let epoch = state.epoch.unwrap_or(0);
     state.statuses.fill(
         || Ok::<_, NodeError>(DenseStatus::default()),
         |status| {
-            *status = DenseStatus {
-                frame,
-                t_ns,
-                epoch,
-                ..DenseStatus::default()
-            };
-            if let Some((keyframes, submaps, bytes, detail)) = counts {
+            status.frame = frame;
+            status.t_ns = t_ns;
+            status.epoch = epoch;
+            // One member at a time: the detail is replaced only when it changed
+            // (an empty `Arc<str>` does not allocate).
+            let (keyframes, submaps, bytes, detail) = counts.unwrap_or_default();
+            status.keyframes = keyframes;
+            status.submaps = submaps;
+            status.bytes = bytes;
+            if !Arc::ptr_eq(&status.backend_detail, &detail) {
                 status.backend_detail = detail;
-                status.keyframes = keyframes;
-                status.submaps = submaps;
-                status.bytes = bytes;
             }
             Ok::<(), NodeError>(())
         },
