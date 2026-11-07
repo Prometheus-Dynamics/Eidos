@@ -154,16 +154,16 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
 
 ### GPU backend
 
-- **GPU flags and dead variants**
+- **GPU flags and dead variants**: parked behind the v3d19 run **[board: CM5 V3D]**
   - What: dev read 22 `EIDOS_*` variables in the dense path. 5 stay (`TRACE`, `TRACE_MS`, `AUDIT`, `TIMELINE`, `THROTTLE`).
   - Why: no modes and no junk (user, 2026-11-01). Valid per-hardware paths stay; scaffolding and dead variants go, with their numbers logged first.
   - Now: the board-settled part is done (`docs/gpu-dense-log.md`, "Flags and variants removed"): `BOX`, `SUMS16` and the packed sums, `PACK`, `WARM_DRY` and the blank sweep, `WARM_DRY_TSDF`, `WARM_TOUCH`, `SPACING`, `SPACING_TIME`, and `FRAME_IMPORT_CHECK` (a test hook now). Output unchanged.
     - Still to remove: `SETUP`, `SPLIT_SUBMIT`, `POOL_BLOCKS`, `DENSE_LOAD_PIECE`, `DENSE_LOAD_OVERLAP`.
     - `MAPPED_UPLOADS` and `MAPPED_READS` go as flags, with the queue and staging path kept as the fallback where mapping isn't possible.
   - Done when: those flags are gone, `docs/gpu-dense-log.md` keeps their numbers and last commit, and output is unchanged.
-  - Blocked by: the v3d19 board run, whose tails (mesh load, untimed ticks) these flags bear on.
+  - Blocked by: the v3d19 board run, whose tails (mesh load, untimed ticks) decide which of these variants stays as the default, so removing them first would lose the comparison.
 
-- **GPU coverage: every op**
+- **GPU coverage: every op** [lane: coverage]
   - What: a GPU kernel for every op that can run on the GPU, so the matrix's GPU column has no unexplained blanks.
   - Why: full backend coverage (user, 2026-10-30; coordinator, 2026-11-02). "Impossible" only where the hardware physically lacks something (user, 2026-10-31), so the serial-looking ops get a GPU form built and measured too, not a "not GPU-suitable" note.
   - Order: after the K230D RAM fit (Mapping). Then:
@@ -177,13 +177,13 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
   - Done when: every GPU cell passes conformance on lavapipe and V3D, or is impossible with a physical reason.
   - Blocked by: the K230D RAM fit, by order.
 
-- **Uncached frames on Rockchip: copy-once path**
+- **Uncached frames on Rockchip: copy-once path** [lane: resident/ISP]: written, untested on board
   - What: `ResidentLuma` copies uncached luma (rkisp leases, `CpuAccess::Uncached`) once per frame for tracked detect, calibration and live_map.
   - Now: written, untested on board. x86: 23 us per 1280x800 copy, about 7 ns on cached frames. The split tracked stage nodes and the mask nodes still read uncached levels in place.
   - Done when: a Rockchip run times the copy and the live path on rkisp frames against in-place reads.
   - Blocked by: **[board: Rockchip]**.
 
-- **GPU backend on Mali**
+- **GPU backend on Mali**: written, untested on board **[board: Rockchip]**
   - What: the GPU backend on Rockchip's Mali. A Mali device class picks the compute sweep and line aggregation.
   - Why: the Rockchip modules are targets.
   - Now: written, untested on board. No figures.
@@ -192,14 +192,14 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
 
 ### Backend coverage
 
-- **Full backend coverage on the registry (daedalus-accel)**
+- **Full backend coverage on the registry (daedalus-accel)** [lane: coverage]
   - What: every cell of the matrix passes or is impossible with a reason. A cell passes only on CI evidence.
   - Why: user rule of 2026-10-30. "Impossible" only where the hardware physically lacks the feature.
   - Now, at 5a884137: 1065 passes, no failures. By backend: scalar 215 and wired 215 of 215 (997d475c to 20352ffc), AVX2 125, SSE2 124, NEON64 126, NEON32 122, RVV 127, GPU 33 on dev 2026-11-02 (see GPU coverage), portable SIMD 0.
   - Done when: `accel-matrix render --release` passes and the marker scan is clean.
-  - Blocked by: the per-backend gaps below.
+  - Blocked by: the per-backend gaps below, and the `daedalus-accel` pin bump from 03cb4a8 to 5a1404c with the fixed-function mappings and a re-render [lane: coverage].
 
-- **RVV kernels: what is left**
+- **RVV kernels: what is left** [lane: coverage]: written, untested on board **[board: K230D]**
   - What: RVV kernels for the ops without one.
   - Why: the K230D has VLEN 128 RVV.
   - Now: RVV passes 135 of 226 (rendered matrix, 2026-11-02). The K230D tracking path is covered (704ca967 to 07f3c3c2): FAST, Hamming match, ORB orientation and rBRIEF, pyramid, Harris and Shi-Tomasi response, the 9 sparse LK kernels; bit-exact at VLEN 128, 256 and 512 and with V off, tracked signature 3541/3501/150 unchanged. Radius-5 adaptive mean (2dd8d44d) and `farthest_point_pair` (b43cd136) are in; nothing shipped uses radius 5. Per-frame driver work (step 3, on dev): LK driver gathers and prefetch, PnP normal equations and robust cost, guided template, response box sums and reach scan, run quad tracer neighbour codes. Measured and dropped: a lane pass for the run tracer's join overlaps (each run's `[first, last)` range of touching runs above, one lane per run, `vlse16` over the `RowRun` members): qemu retired instructions over two tracked frames at VLEN 128, base 27.45 M, codes alone 27.03 M (kept), overlaps alone 28.12 M (+0.68 M), both 27.78 M; rows hold few runs, so the per-run-above vector loop costs more than the scalar merge. Next: the remaining ops a K230D build runs per frame, most expensive first; dense and GPU-only ops after. Everything on RVV is written, untested on board.
@@ -211,21 +211,21 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
   - Done when: each kernel is bit-exact against scalar under qemu at VLEN 128, 256 and 512, with V on and off, the tracked signature is unchanged, and K230D timing exists.
   - Blocked by: nothing for kernels. Timing needs **[board: K230D]**.
 
-- **armv7 NEON: LK and features**
+- **armv7 NEON: LK and features** [lane: coverage]
   - What: armv7 kernels for the 6 dedicated files that build only on aarch64: `crates/features/src/{distance,fast,orb,pyramid,response}/neon.rs` and `crates/motion/src/flow/lucas_kanade/neon.rs`. Their list of missing shim intrinsics is in `$S/armv7-work/REMAINING.md`.
   - Why: the Flame's RV1106G2 is a Cortex-A7, and LK and features are its tracking path.
   - Now: NEON32 passes 40 ops on dev, none of them features or LK. The other kernels are on dev (20def903 through adb8c6e8). Written, untested on board.
   - Done when: the 6 files pass under qemu-arm with NEON on and off, and per-frame timing is measured on the Flame.
   - Blocked by: nothing for kernels. Timing needs **[board: Flame]**.
 
-- **In-order A53 and A55 NEON variants**
+- **In-order A53 and A55 NEON variants**: written, untested on board **[board: Rockchip]**
   - What: LK window kernels, the Hamming distances and related variants for the in-order cores (69f5ce21, 7bfcb2d7, ce2b488a).
   - Why: kernels tuned on the A76 don't carry over to in-order cores.
   - Now: on dev; written, untested on board. They pass under qemu (`a53` and `a55` lanes), and llvm-mca predicts every variant faster on its target core (`$S/a55-mca.txt`). That is a prediction, not a measurement.
   - Done when: measured on an A53 and an A55, keeping what wins.
   - Blocked by: **[board: Rockchip]**.
 
-- **Rockchip tiers (RK3576, RK3588S, RK3562, RK3566)**
+- **Rockchip tiers (RK3576, RK3588S, RK3562, RK3566)**: parked **[board: Rockchip]**, a measurement only: the bench and the model exist, no code is missing
   - What: per-frame timing and RAM per module, with `aruco_video_staged --summary-json` and the model in `docs/performance-model.md`.
   - Why: the module choice needs measured figures.
   - Now: no measurements. The model's figures for these cores are estimates.
@@ -234,7 +234,7 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
 
 ### Mapping
 
-- **K230D RAM fit**
+- **K230D RAM fit**: written, untested on board **[board: K230D]**
   - What: tags and live_map inside the K230D's memory.
   - Why: about 55 MiB is available to Eidos on a 128 MB system.
   - Now, x86, musl as the board's allocator, 2x the long input (73,512 frames, the scene revisited), written, untested on board:
@@ -285,9 +285,8 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
     - Mapper process (`live_map_replay`, without the bench's own records) at 1k/36k frames: 35.5/41.0 MiB.
     - RSS varies run to run by a few MiB with the graph's threads (allocation order); x86 glibc. The board's allocator is musl.
     - Points at 36k frames: 11,711, with 0.137 new points a frame after the first 12k (a206ae4c).
-    - Not landed: the tagless keyframe budget.
   - Done when: a session of at least 20 minutes on the K230D stays under budget with a flat RSS slope on revisits.
-  - Blocked by: **[board: K230D]** for the curve (`live_map_node_bench --rss-every 1000`). Reducing it further isn't blocked.
+  - Blocked by: **[board: K230D]** for the curve (`live_map_node_bench --rss-every 1000`). Reducing it further isn't blocked: the live_map alloc lane's keyframe admission on revisit is the next cut [lane: live_map alloc].
 
 ## When Eidos reopens
 
