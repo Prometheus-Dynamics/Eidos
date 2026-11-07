@@ -49,8 +49,12 @@ impl Default for InvertConfig {
 /// output buffer.
 #[derive(Default)]
 pub struct InvertState {
+    /// The engine's device, looked up on the first GPU tick (`None` inside:
+    /// the context has no GPU).
     #[cfg(feature = "gpu")]
-    gpu: Option<(crate::gpu::GpuDevice, crate::gpu::GpuInvert)>,
+    device: Option<Option<crate::gpu::GpuDevice>>,
+    #[cfg(feature = "gpu")]
+    gpu: Option<crate::gpu::GpuInvert>,
     #[cfg(feature = "gpu")]
     in_flight: bool,
     tight: Vec<u8>,
@@ -80,22 +84,24 @@ pub fn gpu_invert(
         state.tight.extend_from_slice(image.line(y));
     }
     #[cfg(feature = "gpu")]
-    let device = (config.backend == ComputeBackend::Gpu)
-        .then(|| {
-            ctx.gpu
-                .as_ref()
-                .and_then(crate::gpu::GpuDevice::from_context)
-        })
-        .flatten();
+    let has_device = config.backend == ComputeBackend::Gpu
+        && state
+            .device
+            .get_or_insert_with(|| {
+                ctx.gpu
+                    .as_ref()
+                    .and_then(crate::gpu::GpuDevice::from_context)
+            })
+            .is_some();
     #[cfg(not(feature = "gpu"))]
     let _ = ctx;
     #[cfg(feature = "gpu")]
-    let status = resolve_backend(config.backend, device.is_some());
+    let status = resolve_backend(config.backend, has_device);
     #[cfg(not(feature = "gpu"))]
     let status = resolve_backend(config.backend, false);
     #[cfg(feature = "gpu")]
-    if let Some(device) = device {
-        return gpu_tick(state, device).map(|out| (out, status.name().to_string()));
+    if has_device {
+        return gpu_tick(state).map(|out| (out, status.name().to_string()));
     }
     let bytes = state.tight.iter().map(|&p| 255 - p).collect();
     Ok((Some(Arc::new(Bytes { bytes })), status_name(status)))
@@ -108,21 +114,17 @@ fn status_name(status: BackendStatus) -> String {
 /// One GPU tick: the last submission's result if it is done, and this
 /// frame submitted when the GPU is free.
 #[cfg(feature = "gpu")]
-fn gpu_tick(
-    state: &mut InvertState,
-    device: crate::gpu::GpuDevice,
-) -> Result<Option<Arc<Bytes>>, NodeError> {
+fn gpu_tick(state: &mut InvertState) -> Result<Option<Arc<Bytes>>, NodeError> {
+    let Some(Some(device)) = state.device.as_ref() else {
+        return Ok(None);
+    };
     let len = state.tight.len();
-    if state
-        .gpu
-        .as_ref()
-        .is_none_or(|(_, kernel)| kernel.len() != len)
-    {
-        let kernel = crate::gpu::GpuInvert::new(&device, len).map_err(NodeError::Handler)?;
-        state.gpu = Some((device, kernel));
+    if state.gpu.as_ref().is_none_or(|kernel| kernel.len() != len) {
+        let kernel = crate::gpu::GpuInvert::new(device, len).map_err(NodeError::Handler)?;
+        state.gpu = Some(kernel);
         state.in_flight = false;
     }
-    let Some((device, kernel)) = state.gpu.as_mut() else {
+    let Some(kernel) = state.gpu.as_mut() else {
         return Ok(None);
     };
     let mut out = None;

@@ -3404,6 +3404,11 @@ pub struct DenseState {
     /// [`DenseMapper::import_frame`]), made on its first use.
     #[cfg(all(feature = "gpu", target_os = "linux"))]
     frame_imports: Option<daedalus::gpu::GpuFrameImports>,
+    /// The engine's device for the sweep, looked up on the first tick that
+    /// asks for one (`None` inside: the context has no GPU). Taken once, so
+    /// later ticks neither query nor copy the adapter's description.
+    #[cfg(feature = "gpu")]
+    device: Option<Option<crate::gpu::GpuDevice>>,
 }
 
 /// The epoch's first value: the start time, masked to 63 bits.
@@ -3514,23 +3519,36 @@ pub fn dense_map_tick(
         }
         state.calibration = Some(camera);
     }
+    // The engine's device, once: only a config that may use the GPU asks,
+    // and only a tick with an execution context (the graph's) records the
+    // answer.
+    #[cfg(feature = "gpu")]
+    if config.backend != ComputeBackend::Cpu
+        && state.device.is_none()
+        && let Some(ctx) = ctx
+    {
+        state.device = Some(
+            ctx.gpu
+                .as_ref()
+                .and_then(crate::gpu::GpuDevice::from_context),
+        );
+    }
     let epoch = state.epoch.unwrap_or(0);
     let mapper = state.mapper.as_mut().expect("built above");
     // The sweep's backend: the config's, on the engine's GPU when it has one.
     #[cfg(feature = "gpu")]
     {
-        let device = (config.backend != ComputeBackend::Cpu)
-            .then(|| {
-                ctx.and_then(|ctx| ctx.gpu.as_ref())
-                    .and_then(crate::gpu::GpuDevice::from_context)
-            })
-            .flatten();
+        let device = if config.backend == ComputeBackend::Cpu {
+            None
+        } else {
+            state.device.as_ref().and_then(Option::as_ref)
+        };
         let status = resolve_backend(config.backend, device.is_some());
         match device {
             Some(device) if config.backend == ComputeBackend::Auto => {
-                mapper.set_gpu_auto(&device, &image);
+                mapper.set_gpu_auto(device, &image);
             }
-            Some(device) => mapper.set_gpu(Some(&device)),
+            Some(device) => mapper.set_gpu(Some(device)),
             None => mapper.set_backend_status(status),
         }
     }

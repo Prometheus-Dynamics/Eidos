@@ -14,6 +14,15 @@ that has a GPU path is opted in by its consumer.
   Daedalus's `GpuContextHandle::wgpu()`), so the engine needs its GPU on
   (`EngineConfig::gpu = GpuBackend::Device`). Every GPU node of a graph shares that device and
   its buffers.
+- **When.** Only a node with a GPU path asks for the device. It does so on its first tick whose
+  config can use the GPU, and keeps the answer in its state, so later ticks do not query the
+  adapter again. `dense.map` with `backend: auto` runs its probe on that tick, its setup tick.
+  - Nothing else touches the device: not loading the plugin, not registering its nodes, not
+    building a graph, and never a graph without such a node (`tests/gpu_device_use.rs`).
+  - The engine itself opens the device for every graph when `EngineConfig::gpu` is `Device`. A
+    host that runs graphs without GPU nodes keeps it at `Cpu` to keep the driver out of the
+    process. On a CM5 the driver is about 4.2 MB of PSS (libvulkan_broadcom, libvulkan and
+    libstdc++).
 - **Fallback.** A node asked for `gpu` runs its CPU path when the build has no GPU backend
   (`cpu_no_gpu_build`) or the engine has no wgpu device (`cpu_no_adapter`: GPU off, or no
   adapter). It logs one line per process and reports where it ran in its status; it never fails

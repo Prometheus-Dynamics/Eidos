@@ -345,6 +345,7 @@ pub fn probe(
     integrator: &TsdfIntegrator,
     volume: &TsdfVolume,
 ) -> Result<ProbeResult, String> {
+    super::note_device_use();
     let key = cache_key(gpu, config, size);
     let path = cache.map(|c| c.with_extension("eidos-backends"));
     if let Some((values, at)) = path.as_deref().and_then(|p| load(p, &key))

@@ -63,6 +63,23 @@ pub use sweep::{BoxKernel, GpuSweep, MAX_GPU_PLANES, MAX_GPU_VIEWS, SgmKernel, S
 pub use temporal::GpuDepthFilter;
 pub use tsdf::{BLOCK_BYTES, GATHER_MAX_BLOCKS, GpuTsdf, TSDF_PAGE_BLOCKS};
 
+/// Times this process took a device for Eidos ([`GpuDevice::open`],
+/// [`GpuDevice::from_context`]) or ran the backend probe ([`probe::probe`]).
+static DEVICE_USES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub(crate) fn note_device_use() {
+    DEVICE_USES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Times this process took a device for Eidos or ran the backend probe. Only
+/// a GPU-capable node (`gpu.invert`, `dense.map`) asks, on its first tick
+/// with a GPU in its context. Loading the plugin, registering its nodes and
+/// running a graph without such a node never do (tests).
+#[doc(hidden)]
+pub fn device_uses() -> usize {
+    DEVICE_USES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Whether the GPU node builds its whole GPU state on its first tick, before
 /// any keyframe: every pipeline, buffer and texture of the sweep, the volume's
 /// pages for the map's whole block budget and the update's scratch, so no

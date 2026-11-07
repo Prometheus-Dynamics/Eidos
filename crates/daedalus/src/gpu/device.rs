@@ -45,6 +45,7 @@ impl GpuDevice {
     /// or `None` when the context has no wgpu device (the noop and mock
     /// backends).
     pub fn from_context(gpu: &GpuContextHandle) -> Option<Self> {
+        super::note_device_use();
         let (device, queue) = gpu.wgpu()?;
         Some(Self {
             context: gpu.clone(),
@@ -68,6 +69,7 @@ impl GpuDevice {
     /// enumeration, racing any device created outside that lock
     /// (`tests/gpu_concurrent_open.rs`).
     pub fn open() -> Result<Self, String> {
+        super::note_device_use();
         let handle = select_backend(&GpuOptions {
             preferred_backend: Some(GpuBackendKind::Wgpu),
             allow_software: true,
