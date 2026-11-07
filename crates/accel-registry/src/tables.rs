@@ -10921,10 +10921,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/features/src/pyramid/neon.rs",
         "eidos_features::pyramid::neon::neon_feature_pyramid_matches_scalar_blur_row",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.feature_pyramid",
         Backend::Neon32,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/features/src/pyramid/armv7.rs",
+        "eidos_features::pyramid::armv7::armv7_feature_pyramid_matches_scalar_blur_row",
     ),
     Kernel::implemented(
         "eidos.features.feature_pyramid",

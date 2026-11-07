@@ -731,7 +731,9 @@ neon_compiler.response_reach_scan = { symbol = "response::min_eigen_reach", sour
 # span about 2^-60 to 2^-3); the reach scan runs on NEON f32 lanes with a guard against NEON's
 # flush-to-zero (rows with an input below 2^-100 and lanes with a sum, difference or factor below
 # 2^-63 go to the VFP), so both are bit-identical to scalar.
-armv7_ops = ["fast", "response_box_sums", "response_reach_scan"]
+# The pyramid's Gaussian row and column passes run on NEON f32 lanes (no subnormal can arise:
+# products of normal taps with bytes or row outputs), rounding half to even through 2^23.
+armv7_ops = ["fast", "feature_pyramid", "response_box_sums", "response_reach_scan"]
 
 [[family.variants]]
 # Zbb `ctz` over the FAST strip masks (riscv64), picked by riscv_hwprobe.
@@ -1361,6 +1363,7 @@ scalar = ["features/src/tests/fast.rs::fast_matches_opencv_digests"]
 x86 = ["features/src/fast/x86.rs::avx2_fast_matches_scalar_corners_before_tail", "features/src/fast/x86.rs::sse2_fast_matches_scalar_corners_before_tail"]
 
 [op_tests."eidos.features.feature_pyramid"]
+armv7 = ["features/src/pyramid/armv7.rs::armv7_feature_pyramid_matches_scalar_blur_row", "features/src/pyramid/armv7.rs::armv7_feature_pyramid_matches_scalar_blur_column"]
 neon = ["features/src/pyramid/neon.rs::neon_feature_pyramid_matches_scalar_blur_row", "features/src/pyramid/neon.rs::neon_feature_pyramid_matches_scalar_blur_column", "features/src/pyramid/neon.rs::neon_feature_pyramid_matches_scalar_resize_levels"]
 rvv = ["features/src/pyramid/rvv.rs::rvv_feature_pyramid_matches_scalar_blur_row", "features/src/pyramid/rvv.rs::rvv_feature_pyramid_matches_scalar_blur_column", "features/src/pyramid/rvv.rs::rvv_feature_pyramid_matches_scalar_resize_passes", "features/src/pyramid/rvv.rs::rvv_feature_pyramid_matches_scalar_resize_levels"]
 scalar = ["features/src/tests/orb.rs::pyramid_resize_matches_opencv_linear_exact"]

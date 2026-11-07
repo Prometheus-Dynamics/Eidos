@@ -27,6 +27,8 @@ use eidos_core::CvBackendKind;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
+#[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+mod armv7;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
@@ -825,6 +827,8 @@ fn blur_row(src: &[u8], dst: &mut [f32], route: Route) -> usize {
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         Route::Neon => neon::blur_row(src, dst),
         #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+        Route::Armv7 if armv7::available() => armv7::blur_row(src, dst),
+        #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
         Route::Armv7 => blur_row(src, dst, Route::armv7_fallback()),
     }
 }
@@ -841,6 +845,10 @@ fn blur_column(rows: &[&[f32]; 7], dst: &mut [u8], route: Route) -> (usize, CvBa
         Route::X86 => x86::blur_column(rows, dst),
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         Route::Neon => (neon::blur_column(rows, dst), CvBackendKind::Neon),
+        #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+        Route::Armv7 if armv7::available() => {
+            (armv7::blur_column(rows, dst), CvBackendKind::NeonArmv7)
+        }
         #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
         Route::Armv7 => blur_column(rows, dst, Route::armv7_fallback()),
     }
