@@ -26,7 +26,11 @@ Truth matching per frame (NAPA's scorer, plus a location check): a detection
 whose id is in the frame's truth and not yet matched, with its centre within one
 side of that tag's centre, is found. Any other detection is a wrong id when its
 centre lies within half a side of a truth tag of another id, else a false
-positive (repeats of a found id included). Real-image labels are a detector's output, not truth: the
+positive (repeats of a found id included). Inputs whose truth is incomplete may list, per
+frame, `partial` tags (on the target but not all four corners in view) and `ignore_ids`
+(ids on the target that the truth leaves out): a detection of a partial tag (its id, centre
+within one side) or of an ignored id is neither found nor false, and is counted in
+`ignored_partial` / `ignored_unlisted`; `false_positives_raw` counts them as false. Real-image labels are a detector's output, not truth: the
 same rule gives "label recall" and "detections the labels lack".
 
 Percentiles interpolate at (n - 1) * q, as `scripts/run_percentiles.py` does.
@@ -93,7 +97,7 @@ def detections(path, shift):
 
 
 def score_truth(truth_rows, dets):
-    tags = found = wrong = false = order_fixed = 0
+    tags = found = wrong = false = order_fixed = ignored_partial = ignored_unlisted = 0
     errors, dx, dy = [], [], []
     per_scenario = defaultdict(lambda: {"tags": 0, "found": 0, "wrong_ids": 0, "false_positives": 0, "errors": []})
     per_side = defaultdict(lambda: [0, 0])
@@ -123,6 +127,13 @@ def score_truth(truth_rows, dets):
                     dx.extend(o[0] for o in offsets)
                     dy.extend(o[1] for o in offsets)
                     continue
+            # Incomplete truth: a partial tag, or an id on the target the truth leaves out.
+            if any(p["id"] == det_id and math.dist(c, centre(p["corners"])) <= p["side_px"] for p in row.get("partial", ())):
+                ignored_partial += 1
+                continue
+            if det_id in row.get("ignore_ids", ()) and det_id not in by_id:
+                ignored_unlisted += 1
+                continue
             # On a truth tag of another id: a misread. Elsewhere, or a repeat of a found id: false.
             inside = any(
                 t["id"] != det_id and math.dist(c, centre(t["corners"])) <= 0.5 * t["side_px"] for t in frame_tags
@@ -149,6 +160,9 @@ def score_truth(truth_rows, dets):
         "recall": found / tags if tags else None,
         "wrong_ids": wrong,
         "false_positives": false,
+        "false_positives_raw": false + ignored_partial + ignored_unlisted,
+        "ignored_partial": ignored_partial,
+        "ignored_unlisted": ignored_unlisted,
         "worst_corner_px": {
             "median": percentile(errors, 0.5),
             "p95": percentile(errors, 0.95),

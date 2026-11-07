@@ -117,6 +117,8 @@ In plain terms:
   with the frame (section "4K").
 - On the sequence, the tracked path's median frame is 0.91x NAPA's (2.53 against 2.77 ms),
   with 5% fewer tags found. Its p99 is 1.34x NAPA's.
+- On locus-tag-bench's public 4K renders (section "locus-tag-bench at 3840x2160"), every
+  detector finds all 50 tags. Eidos's median frame is 2.33x NAPA's, on Raze #2.
 
 ## Detectors
 
@@ -538,6 +540,25 @@ Raw files:
 - sequence: `results/cm5-4k-v2-merged/synth-3840x2160/`,
   `results/x86-dev2/synth-{3840x2160,1280x800}.json`.
 
+### locus-tag-bench at 3840x2160 (public, rendered truth)
+
+The 4K subset of locus-tag-bench (section "locus-tag-bench") is 50 Blender Cycles renders,
+one 36h11 tag each, 48-377 px sides. It is a second 4K check that NAPA's renderer did not
+make. Timing is Raze #2: image dev.936+429a89d7, one A76 core (CPU 3), under the board lock
+with the vision service stopped, round r1 of 3. Raze #1 is not comparable, because its image
+differs. Eidos is dev b10dcba7.
+
+| Detector | p50 / p99 ms | Found | Wrong IDs, false pos. | Worst corner median / p95 px |
+| --- | ---: | ---: | ---: | ---: |
+| Eidos full | 14.344 / 54.853 | 50/50 | 0, 0 | 0.663 / 0.855 |
+| NAPA | 6.155 / 37.838 | 50/50 | 0, 0 | 0.658 / 0.861 |
+| NAPA m16 | 33.160 / 209.887 | 50/50 | 0, 0 | 0.654 / 0.861 |
+
+- Eidos full's median frame is 2.33x NAPA's. On the corpus it is 2.4x, measured on Raze #1.
+- The corners cannot separate the detectors. This subset is tone-mapped "filmic", which
+  puts every detector's corners 0.5-0.7 px inside the rendered square (the filmic floor,
+  section "locus-tag-bench"). Only found, wrong IDs and timing count here.
+
 ## Generated stills gate (desktop dumps)
 
 NAPA's corpus leaves gaps:
@@ -637,14 +658,14 @@ What the set shows, beyond NAPA's corpus:
 These are gate inputs, like the corpus: a detector change must not lose a found tag, add a
 wrong ID or false positive, or worsen a scenario's corner median or p95 here.
 
-### Public datasets with corner truth (survey, nothing downloaded)
+### Public datasets with corner truth (survey)
 
-The survey was done for the gaps above. Downloads wait for approval.
+The survey was done for the gaps above. Downloads wait for approval; locus-tag-bench and the FlyingArUco v2 base were approved and downloaded.
 
 | Dataset | License | Size | Corner truth | Use here |
 | --- | --- | --- | --- | --- |
-| locus-tag-bench (huggingface.co/datasets/NoeFontana/locus-tag-bench) | MIT | about 850 synthetic images, 640x480 to 3840x2160 | float corners; how they were made is not stated | best download candidate: 36h11, AprilGrid, ChArUco, two distortion models, high-ISO and low-key subsets; small and steep subsets not confirmed |
-| FlyingArUco v2 (zenodo.org/records/14053985) | CC BY 4.0 | 12.2 GB (base 278 MB) | synthetic, probably exact | ArUco dictionaries only (no 36h11); blur, noise and contrast variants |
+| locus-tag-bench (huggingface.co/datasets/NoeFontana/locus-tag-bench) | MIT | about 850 synthetic images, 640x480 to 3840x2160 | rendered from the scene, pixel-corner coordinates | downloaded (9 subsets) and run: section "locus-tag-bench" |
+| FlyingArUco v2 (zenodo.org/records/14053985) | CC BY 4.0; backgrounds are MS COCO (Flickr licenses) | 12.2 GB (base 278 MB) | synthetic, probably exact | base downloaded, not run: ArUco dictionaries only (no 36h11); blur, noise and contrast variants |
 | TUM-VI calib-cam (cvg.cit.tum.de/data/datasets/vi-dataset) | CC BY 4.0 (not checked on TUM's own page) | about 12 GB | board geometry plus calibration only | real fisheye distortion at 1024x1024, few small or steep tags |
 | Shadow-ArUco (zenodo.org/record/10791293) | CC BY 4.0 | 8652 frames, 800x600 | no: detector labels | lighting only |
 | TopoTag, DeepTag (herohuyongtao.github.io) | not stated | 247 GB, 104 GB | no corner labels | recall under blur and noise only |
@@ -653,6 +674,136 @@ The survey was done for the gaps above. Downloads wait for approval.
 
 No public set found has exact truth for 10-30 px or 55-78° tags. The generated set above
 covers both.
+
+## locus-tag-bench (public, rendered truth; desktop dumps and Raze #2)
+
+locus-tag-bench (huggingface.co/datasets/NoeFontana/locus-tag-bench, MIT, Noé Fontana
+2026) is rendered with Blender Cycles by `render-tag`. Its ground truth comes from the
+scene, not from a detector. Nine subsets were downloaded, 1.5 GB:
+- 36h11 at 640x480, 1280x720, 1920x1080 and 3840x2160;
+- high_iso, low_key and raw_pipeline, at 1920x1080;
+- the AprilGrid 6x6 boards with Brown-Conrady and Kannala-Brandt distortion, at 1920x1080.
+
+Each subset is 50 images. The download sits outside the repo, with its SHA256SUMS and a
+SOURCE.txt (URL, license, retrieval date). MIT would allow redistribution, but the data is
+not copied here. `gate_locus.sh` reads it from a path and skips when it is absent.
+
+`prep_locus.py` converts each subset to raw grey plus `truth.jsonl`:
+- **Reader:** `parquet_min.py`, a standard-library Parquet reader, so no pyarrow. The
+  images are PNGs in the parquet; they are decoded with OpenCV and made grey with
+  `cvtColor(BGR2GRAY)`.
+- **Corner convention, checked:** against the raw truth, every detector sat at
+  (-0.50, -0.50) px on every subset, so the truth is in pixel-corner coordinates. The
+  converter subtracts 0.5. After that, every detector's mean offset is under 0.02 px, and
+  the corner order matches the truth's (`order_fixed` 0).
+- **Ignored detections:** tags with a corner out of view go to `partial`. On the AprilGrid
+  subsets, board ids that a frame's truth leaves out go to `ignore_ids` (see the second
+  caveat). `score.py` counts a detection of either apart from the false positives.
+
+Two caveats before reading the tables:
+- **The filmic floor.** Seven subsets are tone-mapped "filmic": the four 36h11 sizes,
+  high_iso and both AprilGrid sets. low_key and raw_pipeline are linear. The filmic curve
+  moves the black-white edge's mid-grey into the black, so the detected square is smaller
+  than the rendered one.
+  - Every detector reads 0.5-0.7 px inward along the diagonal (radial mean -0.57 px,
+    tangential 0.00 on high_iso). The shift is constant in pixels from 48 to 377 px sides
+    and at all four resolutions.
+  - The linear subsets of the same scenes, poses and seeds show no such bias (radial +0.003
+    px on low_key).
+  - So on the filmic subsets the worst-corner error is about 0.66 px for every detector.
+    Only found, wrong IDs and differences between detectors mean anything there.
+- **The AprilGrid truth is incomplete.**
+  - Only 29 of 50 Brown-Conrady frames and 2 of 50 Kannala-Brandt frames list all 36 board
+    tags.
+  - Example: frame 0 (`scene_0000_cam_0000`) has no truth for ids 5, 30 and 31. Id 31 is
+    fully in view, and Eidos reads it correctly.
+  - A detection of a board id the frame does not list is "unlisted", and one of a tag with a
+    corner out of view is "partial". Both are reported but not counted as false positives.
+    The raw count is given too.
+
+Accuracy (desktop dumps, dev b10dcba7; the board's dumps have the same counts, with corners
+within 0.0003 px). Worst-corner median / p95 in px; the false-positive column shows
+counted (raw):
+
+| Subset | Tags | Eidos full found, wrong, false | Eidos corners | NAPA found, wrong, false | NAPA corners | NAPA m16 found, wrong, false | NAPA m16 corners |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 36h11 640x480 (filmic) | 50 | 50, 0, 0 | 0.677 / 0.901 | 50, 0, 0 | 0.685 / 0.902 | 50, 0, 0 | 0.683 / 0.897 |
+| 36h11 1280x720 (filmic) | 50 | 50, 0, 0 | 0.683 / 0.852 | 50, 0, 0 | 0.675 / 0.862 | 50, 0, 0 | 0.677 / 0.862 |
+| 36h11 1920x1080 (filmic) | 50 | 50, 0, 0 | 0.673 / 0.870 | 50, 0, 0 | 0.672 / 0.867 | 50, 0, 0 | 0.675 / 0.871 |
+| 36h11 3840x2160 (filmic) | 50 | 50, 0, 0 | 0.663 / 0.855 | 50, 0, 0 | 0.658 / 0.861 | 50, 0, 0 | 0.654 / 0.861 |
+| high_iso (filmic, noise) | 50 | 50, 0, 0 | 0.675 / 0.874 | 50, 0, 0 | 0.668 / 0.871 | 50, 0, 0 | 0.672 / 0.871 |
+| low_key (linear, dark) | 50 | 50, 0, 0 | 0.038 / 0.082 | 50, 0, 0 | 0.048 / 0.105 | 50, 0, 0 | 0.049 / 0.102 |
+| raw_pipeline (linear) | 50 | 50, 0, 0 | 0.047 / 0.253 | 50, 0, 0 | 0.113 / 0.371 | 50, 0, 0 | 0.114 / 0.375 |
+| AprilGrid Brown-Conrady (filmic) | 1740 | 1393, 0, 1 (13) | 0.137 / 14.893 | 705, 0, 0 (4) | 0.122 / 0.625 | 1394, 0, 0 (5) | 0.135 / 0.804 |
+| AprilGrid Kannala-Brandt (filmic) | 1496 | 1104, 1, 0 (27) | 1.176 / 28.410 | 351, 0, 0 (11) | 1.183 / 2.933 | 626, 0, 0 (8) | 1.134 / 2.193 |
+
+CM5 timing. This is Raze #2, image dev.936+429a89d7, one A76 core (CPU 3), under the board
+lock with the vision service stopped. Values are round r1 p50 / p99 ms. Each subset has 50
+frames, so p99 is close to the slowest frame. The p50 moved under 3% over the three rounds.
+
+| Subset | Eidos full | NAPA | NAPA m16 | Eidos / NAPA p50 |
+| --- | ---: | ---: | ---: | ---: |
+| 36h11 3840x2160 | 14.344 / 54.853 | 6.155 / 37.838 | 33.160 / 209.887 | 2.33 |
+| 36h11 1920x1080 | 3.939 / 13.815 | 1.530 / 7.316 | 8.234 / 38.274 | 2.57 |
+| high_iso | 4.056 / 13.875 | 1.636 / 8.012 | 8.917 / 37.408 | 2.48 |
+| low_key | 1.668 / 11.631 | 0.879 / 4.106 | 4.862 / 25.334 | 1.90 |
+| raw_pipeline | 3.301 / 15.056 | 1.334 / 5.165 | 8.217 / 31.117 | 2.47 |
+| AprilGrid Brown-Conrady | 7.165 / 18.024 | 2.893 / 9.108 | 11.476 / 34.767 | 2.48 |
+| AprilGrid Kannala-Brandt | 5.511 / 9.237 | 1.368 / 3.150 | 6.921 / 15.710 | 4.03 |
+
+What the misses and outliers are (Eidos full; frame numbers are the converted order,
+`truth.jsonl`'s `name` gives the image id):
+- **Single tags (seven subsets, 350 tags):** nothing is missed, there are no wrong IDs or
+  false positives, and the same holds for NAPA. On the linear subsets Eidos has the tightest
+  corners: low_key p95 0.082 against NAPA's 0.105 px, raw_pipeline 0.253 against 0.371.
+- **AprilGrid corner bridging, the Eidos defect found here.**
+  - The black corner squares of an AprilGrid touch each tag's border at its corners. Eidos's
+    quad then runs one corner (sometimes more) diagonally out through that square, while the
+    other corners stay right.
+  - Brown-Conrady: 70 detections with one far corner (more than 0.1 side off, the other
+    three within 2 px), and 10 with several.
+  - Kannala-Brandt: 48 with one far corner, 46 with several.
+  - This is the whole of Eidos's AprilGrid p95. NAPA m16 has no such corner: all 1394 of its
+    Brown-Conrady corners are within 2 px.
+  - Samples: BC frame 16 id 25 (65.6 px off); frame 0 ids 12, 18, 33, 34 and 35; frame 1
+    ids 3, 19 and 21. KB frame 23 id 10 (128.6 px off); frame 4 ids 22 and 27; frame 5 ids
+    14, 20 and 22.
+- **Kannala-Brandt curvature.** 115 Eidos and 57 NAPA m16 detections are 2 px to 0.1 side
+  off on every corner. Strong fisheye bends the edges, and straight-edge quads do not follow
+  them. Samples: KB frame 1 ids 3 and 11, frame 3 ids 17, 23 and 29.
+- **Misses.**
+  - Brown-Conrady: 347. 190 of them are 20-40 px sides, the rest are spread out. The worst
+    frames are 43 (36 misses), 10, 11 and 26.
+  - Kannala-Brandt: 392, mostly 40-100 px sides at the fisheye's edge. The worst frames
+    are 19, 10 and 47.
+  - NAPA's default misses far more: 1035 and 1145.
+- **Genuine false positives and wrong IDs.** Eidos has one false positive on Brown-Conrady
+  (id 340, frame 49) and one wrong ID on Kannala-Brandt (id 52 read on a truth tag, frame
+  18). NAPA has none. Every other raw false positive, for every detector, is a partial or an
+  unlisted tag.
+
+These are gate inputs. `gate_locus.sh` holds Eidos full to the bounds below, each just
+outside its values at b10dcba7. It skips when the dataset is absent.
+- **The seven single-tag subsets:** all found, no wrong IDs or false positives, and the
+  corner median and p95 within about 0.02-0.03 px of today's.
+- **Brown-Conrady:** at least 1385 found, no wrong IDs, at most 1 false positive, corners
+  0.145 / 15.5 px.
+- **Kannala-Brandt:** at least 1095 found, at most 1 wrong ID, no false positives, corners
+  1.20 / 29.5 px.
+
+The AprilGrid p95 bounds are today's corner-bridging defect. The fix should tighten them.
+
+Raw files:
+- inputs: `inputs/locus/<subset>/`;
+- desktop: `results/locus-x86/`, `results/locus-x86.json`;
+- board: `results/locus-raze2-v2/`, `results/locus-raze2-v2.json`.
+
+FlyingArUco v2 (base archive, 278 MB, CC BY 4.0) was downloaded too, but not run.
+- Its markers are ArUco dictionary markers, which NAPA cannot read, so it can only give
+  Eidos numbers.
+- `tag_compare_bench` reads 36h11 only; running it needs a dictionary flag.
+- Its backgrounds are MS COCO images, which keep their own Flickr licenses, so it is not
+  redistributable either.
 
 ## NAPA's published claims
 
@@ -2206,6 +2357,32 @@ room (supersampled, 600 frames, tracked): 1649 to 1672 scored, worst-corner medi
 0.2747 px, p95 0.7294 unchanged. CM5 (one A76 core, dev.934, 6 alternating rounds, start 0, which gains 45 sightings): recording tracked p50 0.559 -> 0.566 ms (paired median +0.006), p99 1.050 -> 1.050 (paired -0.025); full-search frames p50 0.908 -> 0.904; 1080p full (no tracked frames) p50 -0.037 ms, a layout effect. The first sighting of tag 9 cannot come before frame 156 at
 the starts whose full search falls on 155 without a look at the level between full
 searches. The band order (stride 5) is the next change, measured on top.
+
+### Datasets, round 2: locus-tag-bench, nine subsets, desktop and Raze #2 (2026-11-06)
+
+The first public set with rendered truth, run end to end on dev b10dcba7. Section
+"locus-tag-bench" has the tables, and "locus-tag-bench at 3840x2160" the 4K subset. New:
+`prep_locus.py` and `parquet_min.py` (the converter, standard library plus OpenCV),
+`gate_locus.sh` (the gate, which skips without the data), and `score.py`'s `partial` /
+`ignore_ids` rule (raw counts kept).
+
+Measured:
+- **Truth convention:** the truth is in pixel-corner coordinates. Every detector sat at
+  (-0.50, -0.50) px against it.
+- **The filmic floor:** the filmic subsets cap every detector at about 0.66 px worst corner.
+  This is tone-curve edge shift, not detector error. The linear subsets resolve the
+  detectors: low_key 0.038 / 0.082 px for Eidos against NAPA's 0.048 / 0.105.
+- **Single tags:** all 350 are found by every detector, with no wrong IDs or false
+  positives. CM5 p50 is 1.9-2.6x NAPA's, on Raze #2.
+- **AprilGrid:** Eidos finds 2x NAPA's default (1393 against 705 on Brown-Conrady), about
+  the same as NAPA m16. But it bridges corners into the board's corner squares on 80 and 94
+  detections, which makes its p95 14.9 and 28.4 px. NAPA m16 has no such corner.
+
+Board note: Raze #1 was being reimaged, so the timing is from Raze #2, whose image
+(dev.936) differs. Its numbers are not mixed with Raze #1's tables.
+
+Lost: nothing landed in the detector. The AprilGrid bridging went to a fix lane. FlyingArUco
+is not run: it needs a dictionary flag on `tag_compare_bench`, and NAPA cannot read ArUco.
 
 ## Notes
 
