@@ -2142,7 +2142,8 @@ const PROBATION_MARGIN: f32 = 8.0;
 /// does not already hold (same id, centre within half a side), and all of
 /// `extra`'s rejections; returns how many detections. A window overlapping
 /// an earlier one finds its tags again, bit for bit, so the first copy
-/// stays. No allocation once `out` has the room.
+/// stays. Of a marker and a reading inside it (`eidos_aruco::is_nested_read`)
+/// only the marker stays. No allocation once `out` has the room.
 pub fn merge_new_detections(out: TrackedDetectionsMut<'_>, extra: TrackedDetections<'_>) -> usize {
     let mut added = 0;
     for (k, detection) in extra.kept.iter().enumerate() {
@@ -2155,7 +2156,36 @@ pub fn merge_new_detections(out: TrackedDetectionsMut<'_>, extra: TrackedDetecti
             let o = quad_centre(&r.corners);
             d.id == detection.id && ((o.0 - c.0).powi(2) + (o.1 - c.1).powi(2)).sqrt() < 0.5 * side
         });
-        if known {
+        // A reading inside a marker another pass found (or the marker
+        // around such a reading) keeps only the marker
+        // ([`eidos_aruco::is_nested_read`]): the new one is dropped, or takes
+        // the inner reading's place, so the detections before it keep their
+        // indices.
+        let nested =
+            |d: &ArucoDetection2d, c: &RefinedQuad, o: &ArucoDetection2d, oc: &RefinedQuad| {
+                eidos_aruco::is_nested_read(d, &c.corners, o, &oc.corners)
+            };
+        if known
+            || out
+                .kept
+                .iter()
+                .zip(out.corners.iter())
+                .any(|(o, oc)| nested(detection, corners, o, oc))
+        {
+            continue;
+        }
+        if let Some(k) = out
+            .kept
+            .iter()
+            .zip(out.corners.iter())
+            .position(|(o, oc)| nested(o, oc, detection, corners))
+        {
+            out.kept[k] = *detection;
+            out.corners[k] = *corners;
+            if let Some(slot) = out.refined.get_mut(k) {
+                *slot = *refined;
+            }
+            added += 1;
             continue;
         }
         out.kept.push(*detection);
@@ -2844,5 +2874,67 @@ mod tests {
         assert!(!inner.contains(4, 10) && !inner.contains(35, 10) && !inner.contains(10, 25));
         let corner = Interior::of(roi(0, 0, 40, 30), (40, 30), 5);
         assert!(corner.contains(0, 0) && corner.contains(39, 29));
+    }
+
+    /// Of a marker and a smaller, noisier reading inside it found by
+    /// another pass, the merge keeps only the marker, whichever pass came
+    /// first; the marker takes the reading's place, so the detections
+    /// before the merge keep their indices.
+    #[test]
+    fn a_reading_inside_a_marker_from_another_pass_is_not_kept() {
+        let read = |id: u32, hamming_distance: u8| ArucoDetection2d {
+            id,
+            rotation: 0,
+            hamming_distance,
+            quad: ArucoQuad {
+                corners: [eidos_aruco::PointI { x: 0, y: 0 }; 4],
+            },
+        };
+        let (marker, marker_quad) = (read(3, 0), quad_at(100.0, 100.0, 80.0));
+        let (cell, cell_quad) = (read(9, 6), quad_at(95.0, 105.0, 30.0));
+        let (other, other_quad) = (read(4, 1), quad_at(300.0, 100.0, 40.0));
+        let merge = |first: &[(ArucoDetection2d, RefinedQuad)],
+                     second: &[(ArucoDetection2d, RefinedQuad)]| {
+            let mut kept: Vec<ArucoDetection2d> = first.iter().map(|d| d.0).collect();
+            let mut corners: Vec<RefinedQuad> = first.iter().map(|d| d.1).collect();
+            let mut refined = corners.clone();
+            let mut rejected = Vec::new();
+            let extra_kept: Vec<ArucoDetection2d> = second.iter().map(|d| d.0).collect();
+            let extra_corners: Vec<RefinedQuad> = second.iter().map(|d| d.1).collect();
+            let added = merge_new_detections(
+                TrackedDetectionsMut {
+                    kept: &mut kept,
+                    corners: &mut corners,
+                    refined: &mut refined,
+                    rejected: &mut rejected,
+                },
+                TrackedDetections {
+                    kept: &extra_kept,
+                    corners: &extra_corners,
+                    refined: &extra_corners,
+                    rejected: &[],
+                },
+            );
+            (kept.iter().map(|d| d.id).collect::<Vec<_>>(), added)
+        };
+        assert_eq!(
+            merge(
+                &[(marker, marker_quad), (other, other_quad)],
+                &[(cell, cell_quad)]
+            ),
+            (vec![3, 4], 0)
+        );
+        assert_eq!(
+            merge(
+                &[(cell, cell_quad), (other, other_quad)],
+                &[(marker, marker_quad)]
+            ),
+            (vec![3, 4], 1)
+        );
+        // A whole marker's worth of corrections: both stay.
+        assert_eq!(
+            merge(&[(marker, marker_quad)], &[(read(9, 0), cell_quad)]),
+            (vec![3, 9], 1)
+        );
     }
 }

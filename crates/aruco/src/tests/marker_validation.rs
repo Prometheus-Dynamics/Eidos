@@ -378,3 +378,60 @@ fn small_dim_cells_pass_on_their_centres_when_their_3x3_means_blur() {
         .expect("validate");
     assert_eq!(out.kept.items, detections.items, "{:?}", out.rejected);
 }
+
+/// A quad inside a marker, smaller than its outline by more than an eighth
+/// and at least an eighth of its side, read with more corrections, is a
+/// reading of the marker's cells; an outline of about the same side, a
+/// whole small marker inside a much larger quad, a quad outside, or one
+/// the enclosing detection does not beat on corrections is not.
+#[test]
+fn a_smaller_noisier_reading_inside_a_marker_is_nested() {
+    use crate::{PointF, is_nested_read};
+    let square = |x: f32, y: f32, side: f32| {
+        [
+            PointF { x, y },
+            PointF { x: x + side, y },
+            PointF {
+                x: x + side,
+                y: y + side,
+            },
+            PointF { x, y: y + side },
+        ]
+    };
+    let read = |id: u32, hamming_distance: u8| ArucoDetection2d {
+        id,
+        rotation: 0,
+        hamming_distance,
+        quad: ArucoQuad {
+            corners: [PointI { x: 0, y: 0 }; 4],
+        },
+    };
+    let outer = square(100.0, 100.0, 80.0);
+    let (marker, inner) = (read(3, 0), read(9, 6));
+    assert!(is_nested_read(
+        &inner,
+        &square(120.0, 110.0, 30.0),
+        &marker,
+        &outer
+    ));
+    assert!(
+        !is_nested_read(&inner, &square(102.0, 102.0, 76.0), &marker, &outer),
+        "another outline of the marker"
+    );
+    assert!(
+        !is_nested_read(&inner, &square(130.0, 130.0, 8.0), &marker, &outer),
+        "under one cell of the outer grid"
+    );
+    assert!(
+        !is_nested_read(&inner, &square(200.0, 110.0, 30.0), &marker, &outer),
+        "outside"
+    );
+    assert!(
+        !is_nested_read(&read(9, 0), &square(120.0, 110.0, 30.0), &marker, &outer),
+        "no more corrections than the marker"
+    );
+    assert!(
+        !is_nested_read(&marker, &outer, &inner, &square(120.0, 110.0, 30.0)),
+        "the marker is not inside its cell"
+    );
+}

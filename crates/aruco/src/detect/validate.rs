@@ -259,6 +259,7 @@ impl MarkerValidator {
             }
         }
         drop_repeated_tags(&mut out.kept.items, &mut kept_corners.items);
+        drop_nested_reads(&mut out.kept.items, &mut kept_corners.items);
         Ok(())
     }
 }
@@ -303,6 +304,80 @@ fn drop_repeated_tags(kept: &mut Vec<ArucoDetection2d>, corners: &mut Vec<Refine
                 corners.remove(k);
             }
             None => k += 1,
+        }
+    }
+}
+
+/// Whether `inner` (at `inner_corners`) is a reading of a marker's own cells
+/// inside `outer`: its centre lies inside `outer`'s quad, its side is
+/// between [`NESTED_MIN_SIDE_RATIO`] and [`NESTED_SIDE_RATIO`] of `outer`'s,
+/// and `outer` needed fewer corrections. A quad inside a marker and smaller
+/// than its outline frames a dark payload region (one cell or more) like a
+/// border, and the code read there is noise; two outlines of one marker
+/// differ in side by far less, and a whole marker a few cells wide inside a
+/// much larger quad is not one of its cells. No allocation.
+pub fn is_nested_read(
+    inner: &ArucoDetection2d,
+    inner_corners: &[PointF; 4],
+    outer: &ArucoDetection2d,
+    outer_corners: &[PointF; 4],
+) -> bool {
+    fn side(c: &[PointF; 4]) -> f32 {
+        (0..4)
+            .map(|k| {
+                let (a, b) = (c[k], c[(k + 1) % 4]);
+                ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
+            })
+            .sum::<f32>()
+            * 0.25
+    }
+    let (outer_side, inner_side) = (side(outer_corners), side(inner_corners));
+    if outer.hamming_distance >= inner.hamming_distance
+        || outer_side * NESTED_SIDE_RATIO <= inner_side
+        || outer_side * NESTED_MIN_SIDE_RATIO > inner_side
+    {
+        return false;
+    }
+    let x = inner_corners.iter().map(|p| p.x).sum::<f32>() * 0.25;
+    let y = inner_corners.iter().map(|p| p.y).sum::<f32>() * 0.25;
+    let mut sign = 0.0f32;
+    for k in 0..4 {
+        let (a, b) = (outer_corners[k], outer_corners[(k + 1) % 4]);
+        let cross = (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
+        if cross != 0.0 {
+            if sign != 0.0 && (cross > 0.0) != (sign > 0.0) {
+                return false;
+            }
+            sign = cross;
+        }
+    }
+    true
+}
+
+/// Largest side, as a share of the enclosing detection's side, of a quad
+/// [`is_nested_read`] takes for a reading inside a marker: smaller by more
+/// than an eighth (a 6x6 code's sub-square is at most 7/8 of its 8-cell
+/// grid).
+pub const NESTED_SIDE_RATIO: f32 = 0.875;
+
+/// Smallest side, as a share of the enclosing detection's side, of a quad
+/// [`is_nested_read`] takes for a reading inside a marker: one cell of an
+/// 8-cell grid.
+pub const NESTED_MIN_SIDE_RATIO: f32 = 0.125;
+
+/// Drops every detection [`is_nested_read`] finds inside another kept one;
+/// `corners[k]` belong to `kept[k]`. No allocation.
+fn drop_nested_reads(kept: &mut Vec<ArucoDetection2d>, corners: &mut Vec<RefinedQuad>) {
+    let mut k = 0;
+    while k < kept.len().min(corners.len()) {
+        let nested = (0..kept.len().min(corners.len())).any(|j| {
+            j != k && is_nested_read(&kept[k], &corners[k].corners, &kept[j], &corners[j].corners)
+        });
+        if nested {
+            kept.remove(k);
+            corners.remove(k);
+        } else {
+            k += 1;
         }
     }
 }

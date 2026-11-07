@@ -920,12 +920,19 @@ Checked before scoring:
 - **Corner order:** the truth corners run anticlockwise in image coordinates. `score.py`
   takes the best of the 8 orders.
 
-Accuracy (12970 tags in view, sides 7-142 px, Eidos at dev fb37e3e8):
+Accuracy (12970 tags in view, sides 7-142 px):
 
 | Detector | Found | Wrong IDs | False positives | Worst corner median / p95 px | All found from |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Eidos full | 8768 (67.6%) | 695 | 2266 | 0.598 / 1.217 | 140 px |
+| Eidos full, with the cross-placement re-read and the nested-read rule | 9384 (72.4%) | 190 | 2251 | 0.605 / 1.314 | |
+| Eidos full at dev fb37e3e8 | 8768 (67.6%) | 695 | 2266 | 0.598 / 1.217 | 140 px |
 | OpenCV ArUco, `cornerSubPix` (reference) | 11631 (89.7%) | 63 | 2199 | 0.662 / 2.066 | 142 px |
+
+The first row is on dev f65cd076, where the a48d9d50 lobe floor puts the base at 0.599 /
+1.229 px. On the 8767 tags both runs find, the worst corner is 0.599 / 1.229 px before and
+0.599 / 1.204 px after. The overall p95 rises because the 617 added tags are mostly steep
+views, at 0.670 / 2.373 px. The decode rounds are in "Decode 1" below. The tables that
+follow are dev fb37e3e8's.
 
 Found by side, Eidos against OpenCV:
 
@@ -939,7 +946,8 @@ Found by side, Eidos against OpenCV:
 | 100+ | 549 | 84% | 84% |
 
 What the misses and errors are:
-- **Wrong IDs and false positives come from the 7-bit correction allowance.**
+- **Wrong IDs and false positives come from the 7-bit correction allowance** (dev
+  fb37e3e8; "Decode 1" attributes them to decode paths and cuts the wrong IDs to 190).
   - MIP_36h12's minimum distance is 12. Eidos applies OpenCV's 60% of the table's 12 bits,
     so up to 7 corrected bits.
   - At 7 bits, about 15% of random 36-bit patterns lie within reach of one of the 1000
@@ -956,9 +964,11 @@ What the misses and errors are:
   | 5 | 8064 | 28 | 150 | 1.047 |
   | 4 | 7663 | 5 | 81 | 0.970 |
 
-  OpenCV at 7 bits has 63 wrong IDs, so Eidos's extra decode paths (the weak-decode
-  retry, the perspective retry) are where the misreads get in. tag36h11 corrects 0 bits
-  here, which is why the 36h11 sets have no wrong IDs.
+  OpenCV at 7 bits has 63 wrong IDs. The suspicion was that Eidos's extra decode paths
+  (the weak-decode retry, the perspective retry) let the misreads in. "Decode 1" measured
+  it: the first bilinear read admits most of them, and the decoder's perspective re-read
+  never runs in the tracked detector. tag36h11 corrects 0 bits here, which is why the 36h11
+  sets have no wrong IDs.
 - **The small-tag recall gap.** At 10-29 px Eidos finds 54% of tags, against OpenCV's 88%.
   That is 2383 of the 2863 tags between them. The perimeter gate is not the cause:
   at 640 wide it admits sides from 6 px.
@@ -970,9 +980,10 @@ What the misses and errors are:
 
   Frame numbers are `truth.jsonl`'s; its `name` is the COCO image id.
 
-The gate: `gate_flyingaruco.sh` holds Eidos full to at least 8740 found, at most 700 wrong
-IDs and 2280 false positives, and corners at most 0.61 / 1.24 px. These are today's values,
-which a decode fix should beat. It skips when the dataset is absent.
+The gate: `gate_flyingaruco.sh` holds Eidos full to at least 9370 found, at most 195 wrong
+IDs and 2260 false positives, and corners at most 0.61 / 1.32 px. With `REF` set to an
+earlier run's detections, the worst-corner p95 on the tags both runs find must not rise
+either. It skips when the dataset is absent.
 
 Raw files:
 - inputs: `inputs/flyingaruco/flyingaruco-640x360/`;
@@ -2916,6 +2927,98 @@ Profile of the 1000-frame corpora (stage table in
 
 Raw files: `$S/skip/cm5/` (prof, span) and `$S/skip/mb/` (the microbench), with
 `$S = /mnt/nvme-wd/eidos-session`.
+
+### Decode 1: where FlyingArUco's wrong IDs get in, and two decode rules (2026-11-07)
+
+The question was whether the weak-decode retry and the perspective re-read let random
+patterns in within 7 corrected bits. Every final detection was traced to the decode path
+that accepted it, with its Hamming distance, its gap to the second-best code, its border
+cells and its bit margins (a local trace, not landed). The validator's read is the
+validator's own bilinear check, or its perspective retry.
+
+FlyingArUco v2, Eidos full at dev 7b093a2c (found / wrong IDs / false positives):
+
+| Accepting decode path | Validator bilinear | Validator perspective retry |
+| --- | ---: | ---: |
+| First read, bilinear | 8019 / 562 / 1401 | 49 / 15 / 63 |
+| Weak-decode retry, refined corners, 3x3 means | 675 / 113 / 508 | 8 / 0 / 18 |
+| Weak-decode retry, cell centres | 17 / 2 / 8 | - |
+| Masked border decode | 0 / 1 / 174 | 0 / 2 / 93 |
+| Decoder perspective re-read (f0030ee8) | 0 / 0 / 0 | 0 / 0 / 0 |
+| Total | 8768 / 695 / 2266 | |
+
+What the trace shows:
+- **The first read admits most misreads, not the retries.** The decoder's perspective
+  re-read never runs here. The tracked detector decodes with the decoder's own validation off
+  (validation is its next stage), so a bilinear read within 12 bits of any code is passed on
+  as read. The validator's perspective retry then re-checks the same id. This is an open
+  item: the tracked path is the live path, and the next round measures it on its own
+  (FlyingArUco in frame order, the recording, a steep synth sequence).
+- **The wrong IDs are of two kinds:**
+  - about 420 are quads inside a tag, 0.2-0.9 of its side: a dark payload region framed like
+    a border, read as noise;
+  - about 250 are tag outlines misread on a steep view, and for 141 of them the perspective
+    grid reads the true id.
+- **Bad reads sit at 6-7 bits; correct reads spread over 0-7.** The gap to the second-best
+  code is 3 for correct reads and 2 for bad ones (medians). Correct reads' corrected cells
+  sit nearer the class midpoint, but no single cut on the gap, the corrected cells' margins,
+  the border cells or the payload/border separation keeps every found tag and removes more
+  than a few hundred bad reads.
+- **The listed background false positives** (frame 1 ids 240, 32, 94, 159; frame 7 id 101)
+  are first reads or weak retries at 6-7 bits with confidently wrong cells, on distractor
+  squares. Nothing here separates them from real tags read at 7 bits, so they stay.
+
+The rounds, FlyingArUco found / wrong IDs / false positives (base 8768 / 695 / 2266); each
+row includes the rows above it:
+
+| Round | Rule | Found | Wrong | False | Lost (other gates) |
+| --- | --- | ---: | ---: | ---: | --- |
+| x1 | over half the allowance: re-read with the other placement; another code 2+ bits better replaces the read | 9469 | 712 | 2928 | 1 |
+| x2 | it replaces only within half the allowance; better but beyond half drops the quad | 9384 | 504 | 2261 | 1 |
+| x3 | a smaller detection inside a marker that needed fewer corrections is dropped (validator, per pass) | 9384 | 368 | 2256 | 1 |
+| x4 | the same across passes (`merge_new_detections`) | 9384 | 190 | 2250 | 1 (real stills 10 / 13 / 2) |
+| x5 | the inner side must be at least 1/8 of the outer's | 9384 | 190 | 2251 | 1 (none) |
+| x6 | the re-read stops 3 bits past the allowance | 9384 | 190 | 2251 | 1 (none), same output as x5 |
+| x7 | no re-read under a quarter cell of perspective shift | 9261 | | | not landed: drops 123 of the gains for -3.2% instructions |
+
+x4's real-still losses were real tags inside a large false quad (id 323, 240-440 px); the
+1/8 bound stops that. x6 landed, as two commits: the re-read and the nested-read rule.
+
+The one known lost tag is frame 1292 id 236. Its bilinear read is correct at 7 bits. The
+perspective read at its 2.4 px cells is point sampled and names another code at 4-5 bits, so
+the quad is dropped as ambiguous. Keeping such a quad would bring back the wrong IDs it
+drops, so it is not chased.
+
+Gates, dev 7b093a2c against x6 (found / wrong IDs / false positives; lost / gained tags):
+- FlyingArUco v2: 8768 / 695 / 2266 -> 9384 / 190 / 2251, 1 lost, 617 gained.
+  - Worst corner overall: 0.598 / 1.217 -> 0.604 / 1.299 px. Rebased on dev f65cd076
+    (after the a48d9d50 lobe floor): 0.599 / 1.229 -> 0.605 / 1.314 px, with the same
+    counts on every gate.
+  - On the 8767 common tags: 0.598 / 1.217 -> 0.598 / 1.199 px; rebased, 0.599 / 1.229 ->
+    0.599 / 1.204 px.
+- NAPA corpus: 640 1799 -> 1800, 1280 1876 -> 1877, 1920 1815 -> 1816, 0 lost, 0 wrong
+  IDs. The range set is unchanged at 823, and corners hold (640: 0.0934 -> 0.0933 px p95).
+- Real stills: 8741 -> 8742, 15179 and 17175 unchanged, 0 lost; wrong IDs 4 / 5 / 9 and
+  false positives as before.
+- Generated stills (1277 and 3144), all nine locus-tag-bench subsets (the AprilGrid ones
+  1393 and 1104): unchanged, as are corners, wrong IDs and false positives.
+- Recording, full, search and tracked at all 12 sweep starts: the same sightings frame
+  for frame.
+- Synth room (supersampled, tracked): unchanged, 1672 scored, 0.2747 / 0.7276 px.
+- r1 tag-16 frames: id 16 on 60 of 60 frames, full and tracked.
+
+Cost, x86 user instructions: 1080p corpus +0.05%, real 1080p stills +0.09%, recording
+tracked +0.41%, FlyingArUco +10.5%. On FlyingArUco most decoded quads spend 4-10 bits, so
+most get a second grid read, and that buys the 617 tags.
+
+Cost on the CM5 (Raze #2, dev.936, one core, the camera service stopped, 6 interleaved
+rounds, medians of rounds; dev b3528a32 against the same two commits on it):
+- NAPA corpus 1920x1080, full: p50 1.639 -> 1.626 ms, p99 6.176 -> 6.256 ms; paired
+  per-frame mean +0.011 ms.
+- FlyingArUco v2, full: p50 0.901 -> 0.977 ms, p99 1.772 -> 1.964 ms.
+- Recording 1280x800, tracked: p50 0.557 -> 0.558 ms, p99 1.070 -> 1.073 ms, frames over
+  1 ms 37 -> 47; paired per-frame mean 0.5759 -> 0.5786 ms (+0.47%). The detections are
+  the same (3707).
 
 ## Notes
 

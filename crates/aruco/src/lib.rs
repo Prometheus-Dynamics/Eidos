@@ -135,9 +135,10 @@ pub use decode::{
     CornerRefiner, CornerRefinerConfig, DecodeQuadsArgs, DecodeQuadsReport, DecodeReject,
     DecodeSubpixelQuadsArgs, DecodedMarker, MAX_BRIGHT_BORDER_PERCENT, MarkerRejectReason,
     MarkerValidateArgs, MarkerValidateSubpixelArgs, MarkerValidationConfig, MarkerValidator,
-    QuadDecodePolicy, QuadDecoder, QuadDetectionDecoder, QuadDetectionDecoderConfig,
-    RejectedMarker, ValidatedDetections, WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT,
-    decode_packed_bytes, parse_bit_grid_sample_mode,
+    NESTED_MIN_SIDE_RATIO, NESTED_SIDE_RATIO, QuadDecodePolicy, QuadDecoder, QuadDetectionDecoder,
+    QuadDetectionDecoderConfig, RejectedMarker, ValidatedDetections,
+    WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT, decode_packed_bytes, is_nested_read,
+    parse_bit_grid_sample_mode,
 };
 pub use detection_dedup::{
     DetectionDedupMeta, LatticeExtrapolatedQuadConfig, QuadDedupConfig,
