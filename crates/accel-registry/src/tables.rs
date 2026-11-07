@@ -12281,7 +12281,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.aruco.aruco_corner_refine",
         Backend::Scalar,
-        "crates/aruco/src/detect/corner_refine.rs",
+        "crates/aruco/src/detect/decode_quad/detection.rs",
         "eidos_aruco::tests::corner_refine::small_tilted_square_corners_are_accurate_and_steady_under_noise",
     ),
     Kernel::missing(
@@ -12309,8 +12309,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.aruco.aruco_corner_refine",
         Backend::Neon64,
-        "crates/aruco/src/detect/luma_plane/neon.rs",
-        "eidos_aruco::detect::luma_plane::neon::neon_profile_samples_match_scalar_exactly",
+        "crates/aruco/src/detect/corner_refine/neon.rs",
+        "eidos_aruco::detect::corner_refine::neon::neon_lobe_groups_match_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.aruco.aruco_corner_refine",

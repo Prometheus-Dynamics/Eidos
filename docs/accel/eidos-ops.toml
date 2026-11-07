@@ -995,7 +995,7 @@ wired_ops.run_quad_tracer = [["crates/contour/src/candidate_quads.rs", "trace_ru
 id = "aruco.decode"
 crate = "aruco"
 summary = "marker decode (grid sampling and dictionary lookup) and corner refinement"
-claims = ["aruco/src/detect/decode_quad/**", "aruco/src/detect/corner_refine.rs", "aruco/src/detect/luma_plane.rs", "aruco/src/detect/luma_plane/**"]
+claims = ["aruco/src/detect/decode_quad/**", "aruco/src/detect/corner_refine.rs", "aruco/src/detect/corner_refine/**", "aruco/src/detect/luma_plane.rs", "aruco/src/detect/luma_plane/**"]
 ops = ["aruco_decode", "aruco_corner_refine"]
 # neon64 (2026-11-02), qemu-aarch64 instructions per call against the compiled scalar: an 8x8
 # decode grid 2975 -> 2056, a 24-sample refine profile 955 -> 569. Lost first: grid rows a call
@@ -2072,7 +2072,7 @@ rvv = ["estimation/src/solver/rvv.rs::rvv_rank3_block_matches_scalar_exactly"]
 scalar = ["estimation/src/tests/bundle.rs::stereo_rig_bundle_adjustment_recovers_the_scene"]
 
 [op_tests."eidos.aruco.aruco_corner_refine"]
-neon = ["aruco/src/detect/luma_plane/neon.rs::neon_profile_samples_match_scalar_exactly"]
+neon = ["aruco/src/detect/corner_refine/neon.rs::neon_lobe_groups_match_scalar_exactly", "aruco/src/detect/luma_plane/neon.rs::neon_profile_samples_match_scalar_exactly"]
 rvv = ["aruco/src/detect/luma_plane/rvv.rs::rvv_profile_samples_match_scalar_exactly"]
 scalar = ["aruco/src/tests/corner_refine.rs::small_tilted_square_corners_are_accurate_and_steady_under_noise"]
 
