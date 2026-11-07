@@ -13,13 +13,14 @@
 //! | `eidos:aruco.pose` | `detections`, `refined_corners` (optional), `camera` (optional, `eidos:camera_calibration`) | `poses` (`eidos:tag_poses`), `solutions` (`eidos:tag_pose_solutions`) |
 //! | `eidos:aruco.multi_tag_pose` | `detections`, `refined_corners` (optional), `known_tags` (`eidos:known_tag_poses`), `camera` (optional), `extrinsics` (optional, `eidos:camera_extrinsics`) | `camera_pose` (`eidos:multi_tag_pose`) |
 //! | `eidos:detectors.tracked_detect` | `frame` | `detections`, `rejected`, `refined_corners` |
-//! | `eidos:detectors.track_plan` | `frame` | `track` (`eidos:track_state`), `full_frame`, `windows` (`eidos:track_windows`) |
+//! | `eidos:detectors.track_plan` | `frame` | `track` (`eidos:track_state`), `full_frame`, `windows` (`eidos:track_windows`), `probation` (`eidos:track_windows`) |
 //! | `eidos:detectors.track_windows` | `frame`, `windows`, `full_quads` | `quads` |
-//! | `eidos:detectors.track_loss` | `frame`, `track`, `windows`, `detections`, `refined_corners` | `second_frame`, `recovery_windows`, `full_frame` |
+//! | `eidos:detectors.track_probation` | `frame`, `probation` | `detections`, `rejected`, `refined_corners` |
+//! | `eidos:detectors.track_loss` | `frame`, `track`, `windows`, `detections`, `refined_corners`, `probation_*` | `second_frame`, `recovery_windows`, `full_frame` |
 //! | `eidos:detectors.track_coarse` | `frame`, `track` | `detections`, `rejected`, `refined_corners` |
 //! | `eidos:detectors.track_fine_windows` | `frame`, `track`, `windows`, `full_frame`, `detections`, `rejected`, `refined_corners` | `detections`, `rejected`, `refined_corners` |
 //! | `eidos:detectors.track_fine_band` | `frame`, `track`, `windows`, `second_frame` | `detections`, `rejected`, `refined_corners` |
-//! | `eidos:detectors.track_update` | `track`, `detections`, `rejected`, `refined_corners`, `second_*`, `coarse_*`, `band_*` | `detections`, `rejected`, `refined_corners` |
+//! | `eidos:detectors.track_update` | `track`, `detections`, `rejected`, `refined_corners`, `second_*`, `probation_*`, `coarse_*`, `band_*`, `full_frame`, `full_rejected` | `detections`, `rejected`, `refined_corners` |
 //!
 //! `frame` is a Styx `FrameLease` (`styx:framelease`). Mask prep runs on the
 //! frame's half-size pyramid companion by default and the quad nodes
@@ -79,8 +80,9 @@ pub use tracked_stages::{
     TrackCoarseNodeHandle, TrackCoarseState, TrackFineBandNode, TrackFineBandNodeHandle,
     TrackFineBandState, TrackFineWindowsNode, TrackFineWindowsNodeHandle, TrackFineWindowsState,
     TrackLossNode, TrackLossNodeHandle, TrackLossState, TrackPlanConfig, TrackPlanNode,
-    TrackPlanNodeHandle, TrackPlanState, TrackState, TrackUpdateNode, TrackUpdateNodeHandle,
-    TrackUpdateState, TrackWindows, TrackWindowsNode, TrackWindowsNodeHandle, TrackWindowsState,
+    TrackPlanNodeHandle, TrackPlanState, TrackProbationNode, TrackProbationNodeHandle,
+    TrackProbationState, TrackState, TrackUpdateNode, TrackUpdateNodeHandle, TrackUpdateState,
+    TrackWindows, TrackWindowsNode, TrackWindowsNodeHandle, TrackWindowsState,
 };
 
 /// Full node ids of the ArUco stage nodes.
@@ -98,6 +100,7 @@ pub mod ids {
     pub const TRACK_PLAN: &str = "eidos:detectors.track_plan";
     pub const TRACK_WINDOWS: &str = "eidos:detectors.track_windows";
     pub const TRACK_LOSS: &str = "eidos:detectors.track_loss";
+    pub const TRACK_PROBATION: &str = "eidos:detectors.track_probation";
     pub const TRACK_COARSE: &str = "eidos:detectors.track_coarse";
     pub const TRACK_FINE_WINDOWS: &str = "eidos:detectors.track_fine_windows";
     pub const TRACK_FINE_BAND: &str = "eidos:detectors.track_fine_band";

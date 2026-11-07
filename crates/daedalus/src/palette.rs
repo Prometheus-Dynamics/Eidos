@@ -102,6 +102,7 @@ const ENTRIES: &[Entry] = &[
     stage("detectors.track_plan", "Track plan"),
     stage("detectors.track_windows", "Track windows"),
     stage("detectors.track_loss", "Track loss"),
+    stage("detectors.track_probation", "Probation windows"),
     stage("detectors.track_coarse", "Coarse pass"),
     stage("detectors.track_fine_windows", "Full-resolution windows"),
     stage("detectors.track_fine_band", "Full-resolution band"),

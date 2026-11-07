@@ -85,7 +85,7 @@ pub use tracked::{
     TrackedDetections, TrackedDetectionsMut, TrackedFrameReport, TrackedTagArgs, TrackedTagConfig,
     TrackedTagDetector, TrackedTagOutput, TrackedTagSlices, TrackedTagStages, coarse_fits,
     fine_band, fine_band_count, fine_band_fits, mark_unreadable_tracks, merge_new_detections,
-    repeats_quad, tracked_pairs, union_subpixel,
+    probation_windows_into, repeats_quad, tracked_pairs, union_subpixel,
 };
 
 #[cfg(test)]

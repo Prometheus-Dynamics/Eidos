@@ -859,8 +859,7 @@ impl TrackedTagDetector {
                 report.unreadable = mark_unreadable_tracks(&mut self.tracker, &self.subpixel);
             }
             if !self.probation.is_empty() {
-                report.probation_added =
-                    self.probation_pass(args, level_size, frame_size, &mut report, out)?;
+                report.probation_added = self.probation_pass(args, &mut report, out)?;
             }
             let found = self.tracker.all_tracks_found(detection_pairs(out));
             if !found && tracking.loss_search == LossSearch::SameFrame {
@@ -1375,22 +1374,55 @@ impl TrackedTagDetector {
         self.decode_subpixel(frame, out)
     }
 
-    /// Decode, validation and refinement of the sub-pixel quads
-    /// (`self.subpixel`).
     /// The probation windows on a tracked frame: searched on the level at the
     /// window offset like a track's window, decoded, and merged into `out`
     /// as new detections. Returns how many were added.
     fn probation_pass(
         &mut self,
         args: TrackedTagArgs<'_>,
-        level_size: (u32, u32),
-        frame_size: (u32, u32),
         report: &mut TrackedFrameReport,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<usize> {
-        report.level_pixels += self.search.apply_windows_mask_into(
+        let windows = core::mem::take(&mut self.probation);
+        let mut window = core::mem::take(&mut self.recovered);
+        let result = self.probation_detections_into(args, &windows, &mut window);
+        self.probation = windows;
+        let added = match &result {
+            Ok((pixels, decoded)) => {
+                report.level_pixels += pixels;
+                if *decoded {
+                    merge_new_detections(
+                        TrackedDetectionsMut::of(out),
+                        TrackedDetections::of(&window),
+                    )
+                } else {
+                    0
+                }
+            }
+            Err(_) => 0,
+        };
+        self.recovered = window;
+        result.map(|_| added)
+    }
+
+    /// The search of probation `windows` ([`probation_windows_into`]) on
+    /// `args.level` at the window offset, like a track's window, and the
+    /// decode, validation and refinement of its quads into `out`: the pass
+    /// [`Self::apply_into`] runs on a tracked frame after the recovery pass,
+    /// for the tracked groups' stage nodes, which merge `out` in themselves.
+    /// Returns the level pixels read and whether any quad was decoded (`out`
+    /// is left as it was when none was).
+    pub fn probation_detections_into(
+        &mut self,
+        args: TrackedTagArgs<'_>,
+        windows: &[TrackRoi],
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<(u64, bool)> {
+        let frame_size = size_of_frame(args.frame);
+        let level_size = size_of_frame(args.level);
+        let pixels = self.search.apply_windows_mask_into(
             args.level,
-            &self.probation,
+            windows,
             frame_size,
             false,
             &mut self.window_quads,
@@ -1403,20 +1435,16 @@ impl TrackedTagDetector {
             &mut self.window_subpixel,
         );
         if self.window_subpixel.items.is_empty() {
-            return Ok(0);
+            return Ok((pixels, false));
         }
         core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
-        let mut window = core::mem::take(&mut self.recovered);
-        let result = self.decode_subpixel(args.frame, &mut window);
+        let result = self.decode_subpixel(args.frame, out);
         core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
-        let added = merge_new_detections(
-            TrackedDetectionsMut::of(out),
-            TrackedDetections::of(&window),
-        );
-        self.recovered = window;
-        result.map(|()| added)
+        result.map(|()| (pixels, true))
     }
 
+    /// Decode, validation and refinement of the sub-pixel quads
+    /// (`self.subpixel`).
     fn decode_subpixel(
         &mut self,
         frame: &FrameLease,
@@ -1985,7 +2013,7 @@ impl<'a> TrackedDetectionsMut<'a> {
 
 /// Fills `windows` with the probation windows of a full search: one around
 /// each quad it decoded that the validator turned away (`rejected`, frame
-/// pixels), grown by half the quad's larger side plus [`PROBATION_MARGIN`] for
+/// pixels), grown by half the quad's larger side plus `PROBATION_MARGIN` for
 /// the motion until the next frame, and clamped to the frame. At most `cap`.
 ///
 /// A tag entering the view is often first read on a full-search frame with a
@@ -1995,7 +2023,7 @@ impl<'a> TrackedDetectionsMut<'a> {
 /// rejected quads' surroundings until then picks it up on the next frame
 /// instead, whatever the schedule's phase. The windows are exact like any
 /// window, so what they find is an exact detection at the window offset.
-fn probation_windows_into(
+pub fn probation_windows_into(
     rejected: &[eidos_aruco::RejectedMarker],
     frame_size: (u32, u32),
     cap: usize,

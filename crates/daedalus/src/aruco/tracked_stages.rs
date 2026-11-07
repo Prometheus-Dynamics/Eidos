@@ -16,15 +16,22 @@
 //!    search it passes the full search's quads on unchanged.
 //! 3. `aruco.decode`, `aruco.validate` and `aruco.refine`, as in the
 //!    untracked chain.
-//! 4. `detectors.track_loss` (tracked frames) starts the second pass when
+//! 4. `detectors.track_probation` searches the probation windows on a tracked
+//!    frame (`TrackedTagDetector::probation_detections_into`), for the loss
+//!    and the update to join in. The update sets them on a full search,
+//!    around the quads the validator turned away, and the plan hands them on
+//!    while there are any; without them the node does not run.
+//! 5. `detectors.track_loss` (tracked frames) starts the second pass when
 //!    the tracked pass missed a track: with `loss_search` `recover` widened
 //!    windows around the missed tracks, searched by a second
 //!    `detectors.track_windows`; with `same_frame` a second full search
 //!    (`aruco.mask_prep_runs`, `aruco.quads_from_runs`), passed on by that
 //!    second `detectors.track_windows`. A second decode, validate and refine
 //!    follow.
-//! 5. `detectors.track_update` joins the second pass in (the recovery's new
+//! 6. `detectors.track_update` joins the second pass in (the recovery's new
 //!    detections, or the second full search's in place of the first pass's),
+//!    then the probation windows' new detections (dropped when a second full
+//!    search replaced the pass),
 //!    marks the tracks whose recovery window held an unreadable quad,
 //!    matches the frame's detections to the tracks and outputs them.
 //!
@@ -53,7 +60,8 @@ use eidos_detectors::aruco::{
     FINE_FULL_SEARCH_MAX_AREA, FINE_RELEASE_SIDE, FullSearchReason,
     LossSearch as TrackerLossSearch, TagTracker, TagTrackerConfig, TrackRoi, TrackWindowSearch,
     TrackedDetections, TrackedDetectionsMut, TrackedTagArgs, TrackedTagDetector, TrackedTagOutput,
-    coarse_fits, fine_band_fits, mark_unreadable_tracks, merge_new_detections, tracked_pairs,
+    coarse_fits, fine_band_fits, mark_unreadable_tracks, merge_new_detections,
+    probation_windows_into, tracked_pairs,
 };
 use eidos_temporal::{FrameChangeCue, FramePlan, PredictionMode};
 
@@ -86,6 +94,12 @@ pub struct TrackState {
     /// (`detectors.track_fine_windows`, `detectors.track_fine_band`), that
     /// the update marks on the tracks (`TagTracker::mark_full_res_sightings`).
     fine_seen: Mutex<Sightings>,
+    /// The probation windows: around the quads the last full search decoded
+    /// and the validator turned away (set by `detectors.track_update`),
+    /// handed on by `detectors.track_plan` and searched by
+    /// `detectors.track_probation` on every tracked frame until the next full
+    /// search, as in `TrackedTagDetector`. At most `max_tracks`.
+    probation: Mutex<Vec<TrackRoi>>,
 }
 
 /// `(id, refined corners)` of detections read from full-resolution quads.
@@ -93,11 +107,19 @@ type Sightings = Vec<(u32, [eidos_aruco::PointF; 4])>;
 
 impl TrackState {
     fn new(tracker: TagTracker) -> Self {
+        let max_tracks = tracker.config().max_tracks;
         Self {
             tracker: Mutex::new(tracker),
             coarse_due: AtomicBool::new(false),
             fine_seen: Mutex::new(Vec::new()),
+            probation: Mutex::new(Vec::with_capacity(max_tracks)),
         }
+    }
+
+    fn lock_probation(&self) -> Result<MutexGuard<'_, Vec<TrackRoi>>, NodeError> {
+        self.probation
+            .lock()
+            .map_err(|_| NodeError::Handler("track state lock poisoned".into()))
     }
 
     fn lock_fine_seen(&self) -> Result<MutexGuard<'_, Sightings>, NodeError> {
@@ -379,18 +401,21 @@ pub struct TrackPlanState {
     cue: Option<FrameChangeCue>,
     source: LevelSource,
     windows: OutputPool<TrackWindows>,
+    probation: OutputPool<TrackWindows>,
     telemetry: NodeTelemetry,
 }
 
 /// Plans a frame of tracked detection: the change cue on the level, then
 /// `TagTracker::plan_frame`. A full search hands on the frame
-/// (`full_frame`), a tracked frame the track windows (`windows`); `track`
-/// is the tracker for the later stages.
+/// (`full_frame`), a tracked frame the track windows (`windows`) and, while
+/// the last full search left any, its probation windows (`probation`, for
+/// `detectors.track_probation`); `track` is the tracker for the later
+/// stages.
 #[node(
     id = "detectors.track_plan",
     summary = "Tracked tag detection, stage 1: full search or windows around the tracks, from the tracker and the change cue",
     inputs("frame", config = TrackPlanConfig),
-    outputs("track", "full_frame", "windows"),
+    outputs("track", "full_frame", "windows", "probation"),
     state(TrackPlanState)
 )]
 #[allow(clippy::type_complexity)]
@@ -404,6 +429,7 @@ pub fn track_plan(
         Arc<TrackState>,
         Option<Arc<FrameLease>>,
         Option<Arc<TrackWindows>>,
+        Option<Arc<TrackWindows>>,
     ),
     NodeError,
 > {
@@ -415,6 +441,7 @@ pub fn track_plan(
         cue,
         source,
         windows,
+        probation: probation_pool,
         telemetry,
     } = state;
     let start = telemetry.start();
@@ -425,8 +452,12 @@ pub fn track_plan(
         let tracker = TagTracker::new(config.tracker());
         match track {
             Some(track) => {
+                let max_tracks = tracker.config().max_tracks;
                 *track.lock()? = tracker;
                 track.coarse_due.store(false, Ordering::Relaxed);
+                let mut probation = track.lock_probation()?;
+                probation.clear();
+                probation.reserve(max_tracks);
             }
             None => *track = Some(Arc::new(TrackState::new(tracker))),
         }
@@ -454,8 +485,8 @@ pub fn track_plan(
         None
     };
     let plan = tracker.plan_frame(frame_width, frame_height, change);
-    let (full_frame, planned) = if plan.full_search.is_some() {
-        (Some(Arc::clone(&frame)), None)
+    let (full_frame, planned, probation) = if plan.full_search.is_some() {
+        (Some(Arc::clone(&frame)), None, None)
     } else {
         let max_windows = tracker.config().max_tracks;
         let planned = windows.fill::<NodeError>(
@@ -476,7 +507,31 @@ pub fn track_plan(
                 Ok(())
             },
         )?;
-        (None, Some(planned))
+        let probation = track.lock_probation()?;
+        let probation = (!probation.is_empty())
+            .then(|| {
+                probation_pool.fill::<NodeError>(
+                    || {
+                        Ok(TrackWindows {
+                            windows: Vec::with_capacity(max_windows),
+                            ..TrackWindows::default()
+                        })
+                    },
+                    |out| {
+                        out.windows.clear();
+                        out.windows.extend_from_slice(&probation);
+                        out.full_res.clear();
+                        out.frame_width = frame_width;
+                        out.frame_height = frame_height;
+                        out.max_windows = max_windows;
+                        out.window_offset = config.window_threshold_offset;
+                        out.full_mask = false;
+                        Ok(())
+                    },
+                )
+            })
+            .transpose()?;
+        (None, Some(planned), probation)
     };
     let window_bytes = std::mem::size_of_val(tracker.rois());
     drop(tracker);
@@ -491,7 +546,7 @@ pub fn track_plan(
             0,
         )
     });
-    Ok((Arc::clone(track), full_frame, planned))
+    Ok((Arc::clone(track), full_frame, planned, probation))
 }
 
 /// Window search node state: the stage, the level source and the reused
@@ -626,10 +681,15 @@ pub fn track_windows(
     Ok(Some(out))
 }
 
-/// Loss node state: the reused recovery window lists.
+/// Loss node state: the reused recovery window lists and the scratch of
+/// the tracked pass joined with the probation windows' detections.
 #[derive(Default)]
 pub struct TrackLossState {
     windows: OutputPool<TrackWindows>,
+    kept: Vec<eidos_aruco::ArucoDetection2d>,
+    corners: Vec<eidos_aruco::RefinedQuad>,
+    refined: Vec<eidos_aruco::RefinedQuad>,
+    rejected: Vec<eidos_aruco::RejectedMarker>,
 }
 
 /// Track loss on a tracked frame (`windows`, the tracked pass's, only gates
@@ -641,23 +701,35 @@ pub struct TrackLossState {
 ///   window search;
 /// - `same_frame`: a full search of the same frame (`full_frame`, for the
 ///   second full search's mask prep), the plan turned into one
-///   (`TagTracker::escalate_to_full_search`).
+///   (`TagTracker::escalate_to_full_search`), when a track is missed by the
+///   tracked pass and the probation windows' new detections
+///   (`probation_*`) together.
 ///
 /// Nothing when every track was found, and with the other policies.
 #[node(
     id = "detectors.track_loss",
     summary = "Tracked tag detection: recovery windows around missed tracks, or a full search of the same frame",
-    inputs("frame", "track", "windows", "detections", "refined_corners"),
+    inputs(
+        "frame",
+        "track",
+        "windows",
+        "detections",
+        "refined_corners",
+        "probation_detections",
+        "probation_refined_corners"
+    ),
     outputs("second_frame", "recovery_windows", "full_frame"),
     state(TrackLossState)
 )]
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn track_loss(
     frame: Arc<FrameLease>,
     track: &TrackState,
     windows: &TrackWindows,
     detections: &Detections,
     refined_corners: &RefinedCorners,
+    probation_detections: Option<&Detections>,
+    probation_refined_corners: Option<&RefinedCorners>,
     state: &mut TrackLossState,
 ) -> Result<
     (
@@ -697,12 +769,136 @@ pub fn track_loss(
             )?;
             Ok((Some(frame), Some(recovery), None))
         }
-        TrackerLossSearch::SameFrame if !tracker.all_tracks_found(pairs) => {
+        TrackerLossSearch::SameFrame => {
+            // The tracked pass with the probation windows' new detections,
+            // as `TrackedTagDetector` decides on them.
+            let found = match (probation_detections, probation_refined_corners) {
+                (Some(extra), Some(extra_refined)) => {
+                    let TrackLossState {
+                        kept,
+                        corners,
+                        refined,
+                        rejected,
+                        ..
+                    } = state;
+                    kept.clear();
+                    kept.extend_from_slice(&detections.detections.items);
+                    corners.clear();
+                    corners.extend_from_slice(&detections.subpixel.items);
+                    refined.clear();
+                    refined.extend_from_slice(&refined_corners.corners.items);
+                    rejected.clear();
+                    merge_new_detections(
+                        TrackedDetectionsMut {
+                            kept,
+                            corners,
+                            refined,
+                            rejected,
+                        },
+                        TrackedDetections {
+                            kept: &extra.detections.items,
+                            corners: &extra.subpixel.items,
+                            refined: &extra_refined.corners.items,
+                            rejected: &[],
+                        },
+                    );
+                    tracker.all_tracks_found(tracked_pairs(kept, refined))
+                }
+                _ => tracker.all_tracks_found(pairs),
+            };
+            if found {
+                return Ok((None, None, None));
+            }
             tracker.escalate_to_full_search(FullSearchReason::TrackLost);
             Ok((Some(Arc::clone(&frame)), None, Some(frame)))
         }
         _ => Ok((None, None, None)),
     }
+}
+
+/// Probation node state: the detector whose probation search and decode
+/// chain run here (`TrackedTagDetector::probation_detections_into`), the level
+/// source, the pass's detections and the reused outputs.
+#[derive(Default)]
+pub struct TrackProbationState {
+    stage: CachedStage<TrackedDetectConfig, TrackedTagDetector>,
+    source: LevelSource,
+    out: TrackedTagOutput,
+    outputs: PassOutputs,
+    telemetry: NodeTelemetry,
+}
+
+/// The probation windows of tracked detection, as `TrackedTagDetector` keeps
+/// them (`probation`, from `detectors.track_plan`: around the quads the
+/// last full search decoded and the validator turned away, set by
+/// `detectors.track_update`), searched on a tracked frame on the level at
+/// the window offset and their quads decoded, validated and refined, for
+/// `detectors.track_loss` (a same-frame search counts what they find) and
+/// `detectors.track_update` (which joins their new detections in after the
+/// recovery pass). The node runs only while there are such windows, and
+/// outputs nothing when they hold no quad.
+#[node(
+    id = "detectors.track_probation",
+    summary = "Tracked tag detection: windows around the quads the last full search turned away",
+    inputs("frame", "probation", config = TrackedDetectConfig),
+    outputs("detections", "rejected", "refined_corners"),
+    state(TrackProbationState)
+)]
+#[allow(clippy::type_complexity)]
+pub fn track_probation(
+    frame: Arc<FrameLease>,
+    probation: &TrackWindows,
+    config: TrackedDetectConfig,
+    state: &mut TrackProbationState,
+    ctx: &ExecutionContext,
+) -> Result<
+    (
+        Option<Arc<Detections>>,
+        Option<Arc<RejectedMarkers>>,
+        Option<Arc<RefinedCorners>>,
+    ),
+    NodeError,
+> {
+    // A sliced frame is read once complete.
+    wait_complete(&frame)?;
+    // The shared frame, for its level shared across the stages.
+    let shared_frame = frame;
+    let frame: &FrameLease = &shared_frame;
+    let TrackProbationState {
+        stage,
+        source,
+        out,
+        outputs,
+        telemetry,
+    } = state;
+    let start = telemetry.start();
+    // The detector `detectors.tracked_detect` builds from these settings;
+    // only its probation search and decode chain run here.
+    let detector = stage.get(config.shape(), TrackedDetectConfig::detector);
+    let mask = config.mask();
+    let (level, _) = source
+        .select(&shared_frame, mask.pyramid_level, mask.downscale_missing)
+        .map_err(node_error)?;
+    let (pixels, decoded) = detector
+        .probation_detections_into(TrackedTagArgs { frame, level }, &probation.windows, out)
+        .map_err(node_error)?;
+    if !decoded {
+        return Ok((None, None, None));
+    }
+    let (kept, rejected, refined) = outputs.fill(out, frame_size(frame))?;
+    telemetry.record(ctx, start, "track_probation", Some(frame), || {
+        StageReport::new(
+            StageSub::None,
+            StageBytes {
+                read: pixels,
+                written: (kept.detections.items.len() * size_of::<eidos_aruco::ArucoDetection2d>())
+                    as u64,
+                scratch_in_use: 0,
+            },
+            0,
+        )
+    });
+    Ok((Some(kept), Some(rejected), Some(refined)))
 }
 
 /// Update node state: the merge scratch and the reused merged outputs.
@@ -1162,7 +1358,10 @@ pub fn track_fine_band(
 /// (`mark_unreadable_tracks`). The coarse pass's new detections (`coarse_*`)
 /// join last, on the frames `TrackedTagDetector` runs it, and a later full
 /// search leaves it due for the next frame. Then `TagTracker::update`
-/// matches them to the tracks.
+/// matches them to the tracks. On a planned full search (`full_frame`) the
+/// probation windows are set around the quads it decoded and the validator
+/// turned away (`full_rejected`, the first validation's;
+/// `probation_windows_into`), for the tracked frames until the next one.
 #[node(
     id = "detectors.track_update",
     summary = "Tracked tag detection, last stage: the second pass joined in, the tracker's update, the frame's detections",
@@ -1175,12 +1374,17 @@ pub fn track_fine_band(
         "second_detections",
         "second_rejected",
         "second_refined_corners",
+        "probation_detections",
+        "probation_rejected",
+        "probation_refined_corners",
         "coarse_detections",
         "coarse_rejected",
         "coarse_refined_corners",
         "band_detections",
         "band_rejected",
-        "band_refined_corners"
+        "band_refined_corners",
+        "full_frame",
+        "full_rejected"
     ),
     outputs("detections", "rejected", "refined_corners"),
     state(TrackUpdateState)
@@ -1195,15 +1399,31 @@ pub fn track_update(
     second_detections: Option<Arc<Detections>>,
     second_rejected: Option<Arc<RejectedMarkers>>,
     second_refined_corners: Option<Arc<RefinedCorners>>,
+    probation_detections: Option<Arc<Detections>>,
+    probation_rejected: Option<Arc<RejectedMarkers>>,
+    probation_refined_corners: Option<Arc<RefinedCorners>>,
     coarse_detections: Option<Arc<Detections>>,
     coarse_rejected: Option<Arc<RejectedMarkers>>,
     coarse_refined_corners: Option<Arc<RefinedCorners>>,
     band_detections: Option<Arc<Detections>>,
     band_rejected: Option<Arc<RejectedMarkers>>,
     band_refined_corners: Option<Arc<RefinedCorners>>,
+    full_frame: Option<&FrameLease>,
+    full_rejected: Option<&RejectedMarkers>,
     state: &mut TrackUpdateState,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), NodeError> {
     let mut tracker = track.lock()?;
+    if let (Some(frame), Some(full_rejected)) = (full_frame, full_rejected) {
+        // The full search's turned-away quads, until the next full search.
+        probation_windows_into(
+            &full_rejected.items,
+            frame_size(frame),
+            tracker.config().max_tracks,
+            &mut *track.lock_probation()?,
+        );
+    }
+    // A second full search replaces the pass, the probation windows' too.
+    let mut replaced = false;
     // The pass whose detections join the search's: the recovery pass's (or,
     // with `same_frame`, the second full search's in place of them).
     let mut base = (detections, rejected, refined_corners);
@@ -1218,6 +1438,7 @@ pub fn track_update(
             if tracker.config().loss_search == TrackerLossSearch::SameFrame =>
         {
             base = (full, full_rejected, full_refined);
+            replaced = true;
         }
         (Some(quads), Some(extra), Some(extra_rejected), Some(extra_refined)) => {
             recovery = Some((quads, extra, extra_rejected, extra_refined));
@@ -1252,8 +1473,17 @@ pub fn track_update(
         (Some(kept), Some(rejected), Some(refined)) => Some((kept, rejected, refined)),
         _ => None,
     };
+    let probation = match (
+        replaced,
+        probation_detections,
+        probation_rejected,
+        probation_refined_corners,
+    ) {
+        (false, Some(kept), Some(rejected), Some(refined)) => Some((kept, rejected, refined)),
+        _ => None,
+    };
     let (detections, rejected, refined_corners) =
-        if recovery.is_none() && coarse.is_none() && band.is_none() {
+        if recovery.is_none() && probation.is_none() && coarse.is_none() && band.is_none() {
             base
         } else {
             let TrackUpdateState {
@@ -1290,6 +1520,23 @@ pub fn track_update(
                     },
                 );
                 mark_unreadable_tracks(&mut tracker, &quads.subpixel);
+            }
+            // The probation windows' new detections, after the recovery's.
+            if let Some((extra, extra_rejected, extra_refined)) = &probation {
+                merge_new_detections(
+                    TrackedDetectionsMut {
+                        kept,
+                        corners,
+                        refined,
+                        rejected: rejected_scratch,
+                    },
+                    TrackedDetections {
+                        kept: &extra.detections.items,
+                        corners: &extra.subpixel.items,
+                        refined: &extra_refined.corners.items,
+                        rejected: &extra_rejected.items,
+                    },
+                );
             }
             if let Some((extra, extra_rejected, extra_refined)) = &coarse {
                 merge_new_detections(

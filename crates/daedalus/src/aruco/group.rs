@@ -227,6 +227,7 @@ fn tracked_stages() -> Vec<TrackedStage> {
         stage("validate", ids::VALIDATE, &validate),
         stage("refine", ids::REFINE, &refine),
         stage("fine_windows", ids::TRACK_FINE_WINDOWS, &coarse),
+        stage("probation", ids::TRACK_PROBATION, &coarse),
         stage("loss", ids::TRACK_LOSS, &Vec::new()),
         stage("same_frame_mask_prep", ids::MASK_PREP_RUNS, &mask),
         stage("same_frame_quads", ids::QUADS_FROM_RUNS, &quads),
@@ -351,6 +352,19 @@ fn register_tracked_group(
             )?;
         }
         edge("plan", "full_frame", "fine_windows", "full_frame")?;
+        // Probation windows: set by the update from a full search's
+        // turned-away quads, handed on by the plan on the tracked frames.
+        edge("host", "frame", "probation", "frame")?;
+        edge("plan", "probation", "probation", "probation")?;
+        edge("plan", "full_frame", "update", "full_frame")?;
+        edge("validate", "rejected", "update", "full_rejected")?;
+        edge("probation", "detections", "loss", "probation_detections")?;
+        edge(
+            "probation",
+            "refined_corners",
+            "loss",
+            "probation_refined_corners",
+        )?;
         // Loss: the second pass, recovery windows or the same frame in
         // full.
         edge("host", "frame", "loss", "frame")?;
@@ -401,6 +415,14 @@ fn register_tracked_group(
             "refined_corners",
             "update",
             "second_refined_corners",
+        )?;
+        edge("probation", "detections", "update", "probation_detections")?;
+        edge("probation", "rejected", "update", "probation_rejected")?;
+        edge(
+            "probation",
+            "refined_corners",
+            "update",
+            "probation_refined_corners",
         )?;
         edge("coarse", "detections", "update", "coarse_detections")?;
         edge("coarse", "rejected", "update", "coarse_rejected")?;

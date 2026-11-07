@@ -2507,6 +2507,17 @@ room (supersampled, 600 frames, tracked): 1649 to 1672 scored, worst-corner medi
 the starts whose full search falls on 155 without a look at the level between full
 searches. The band order (stride 5) is the next change, measured on top.
 
+The staged tracked group got the probation windows next (`detectors.track_probation`). Until
+then it differed from the single node on 0 to 69 frames per start. Through the group, 12
+starts: median 3677.5 to 3686.5, total +75, now equal to the single node at every start.
+On the CM5 (Raze #2, dev.936, 6 rotating rounds) the group's tracked frames cost 18 us more
+at p50 (the single node: 16 us). A first layout that ran the node on every frame cost 31
+us. The node took about 10 us a tick even with nothing to search, as the coarse, fine-band
+and fine-window nodes do on their idle frames (`track_loss`: 2.8 us). Resolving the config
+is not that cost: Daedalus decodes each node's config once, and every later call reuses it
+(probed on x86: one miss per node, the rest const-list hits). The probation node now runs only on
+frames that have windows (91 of 2042).
+
 ### Datasets, round 2: locus-tag-bench, nine subsets, desktop and Raze #2 (2026-11-06)
 
 The first public set with rendered truth, run end to end on dev b10dcba7. Section
