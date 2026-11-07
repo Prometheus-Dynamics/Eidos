@@ -13,6 +13,7 @@ description = "Reusable scratch storage for Eidos operations."
 [dev-dependencies]
 # Conformance evidence for the acceleration inventory (eidos-accel-registry).
 daedalus-accel.workspace = true
+eidos-accel-conform.workspace = true
 
 [features]
 default = ["std"]

@@ -1,0 +1,16 @@
+[package]
+name = "eidos-accel-conform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+description = "Test helpers: backend kernel checks recorded as evidence in the shared acceleration inventory."
+publish = false
+
+[dependencies]
+daedalus-accel.workspace = true
+
+[lints]
+workspace = true

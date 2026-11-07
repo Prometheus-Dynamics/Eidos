@@ -16,6 +16,7 @@ rayon = { workspace = true, optional = true }
 [dev-dependencies]
 # Conformance evidence for the acceleration inventory (eidos-accel-registry).
 daedalus-accel.workspace = true
+eidos-accel-conform.workspace = true
 eidos-test-fixtures.workspace = true
 
 [features]

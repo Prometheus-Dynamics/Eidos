@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/eidos",
+    "crates/accel-conform",
     "crates/accel-registry",
     "crates/aruco",
     "crates/benches",
@@ -45,6 +46,7 @@ authors = ["Mathias Petersen"]
 
 [workspace.dependencies]
 eidos = { path = "crates/eidos", version = "1.0.1-dev", default-features = false }
+eidos-accel-conform = { path = "crates/accel-conform", version = "1.0.1-dev" }
 eidos-aruco = { path = "crates/aruco", version = "1.0.1-dev" }
 eidos-benches = { path = "crates/benches", version = "1.0.1-dev" }
 eidos-calibration = { path = "crates/calibration", version = "1.0.1-dev", default-features = false }

@@ -17,6 +17,7 @@ eidos-mask.workspace = true
 [dev-dependencies]
 # Conformance evidence for the acceleration inventory (eidos-accel-registry).
 daedalus-accel.workspace = true
+eidos-accel-conform.workspace = true
 eidos-geometry.workspace = true
 eidos-test-fixtures.workspace = true
 rayon.workspace = true
