@@ -1577,6 +1577,77 @@ on NAPA's corpus: medians fall almost everywhere, while on clean, large, high-re
 p95 rises 10-25%, beyond the noise of those cells. The next step is a tail fix on those (or a
 revert of S1h if the tail outweighs the medians).
 
+### Corner refinement, round 6: the lobe floor from the quad's noise (2026-11-07)
+
+Why S1h's half-floor weights widen the p95 on clean, large tags (round 5's 4K table): the
+subtraction is a constant taken off every sample of a lobe whose length (2 to 4 samples) depends on
+where the edge falls between pixels, so on a sharp edge it adds an error that varies with the pixel
+phase. An ideal area-sampled step, profiles a pixel apart, gives an rms phase error of 0.015 px with
+C10's hard weights and 0.019 px with S1h's at no blur, while S1h is the better from 0.5 px of blur
+on (`$S/corners2/phase.py`). Both weightings drop the lobe's tails under the 0.05 floor, and that
+loss is what biases the centroid; a lower floor keeps the tails, but on noisy edges it takes in
+noise. So the floor follows the quad's noise: the first lobe pass that has gradients a sample or
+more outside its lobes (at C10's 0.05 floor) measures their mean magnitude over the whole quad, and
+the later passes end the lobe at twice that noise, at least 0.025 of the peak, with S1h's half-floor
+weights. The NEON lanes compute the same floor and noise sums (bit-identical test).
+
+x86 worst corner, median / p95 px; NAPA's corpus per size, the 4K corpus, the generated stills gate.
+Every row has 0 wrong ids and found tags unchanged. "4K p95 above C10" counts the per-scenario cells
+whose paired bootstrap 95% interval of the p95 change against C10 lies above zero
+(`$S/corners2/crit.py`).
+
+| Variant | Corpus pooled | 4K pooled | Gate | 4K p95 above C10 | Result |
+| --- | ---: | ---: | ---: | --- | --- |
+| C10 (29dbadca) | 0.0207 / 0.0724 | 0.0195 / 0.0659 | 0.0470 / 0.2835 | | |
+| S1h (dev) | 0.0194 / 0.0728 | 0.0178 / 0.0679 | 0.0440 / 0.2835 | many-tags, overexposed | |
+| floor 0.025, whole floor subtracted | 0.0194 / 0.0730 | 0.0171 / 0.0646 | 0.0440 | | lost: 4K low contrast p95 0.056, noise medians up |
+| floor 0.025, half subtracted | 0.0195 / 0.0738 | 0.0173 / 0.0690 | 0.0452 | | lost: noise 640 median 0.045 to 0.050, jpeg up |
+| floor 0.0125 / 0.035, whole subtracted | 0.0202 / 0.0766; 0.0194 / 0.0748 | 0.0189 / 0.0732; 0.0172 / 0.0669 | | | lost |
+| subtraction only on lobes of 4+ samples | 0.0195 / 0.0716 | 0.0178 / 0.0669 | 0.0442 | many-tags | lost |
+| weight ramping from 0 at the floor to whole at twice it | 0.0205 / 0.0741 | 0.0193 / 0.0714 | 0.0452 | | lost |
+| per-profile noise, k = 2 / 3 / 4 (floor max(0.025 peak, k noise)) | 0.0207 / 0.0773; 0.0194 / 0.0703; 0.0198 / 0.0704 | 0.0196 / 0.0718; 0.0180 / 0.0627; 0.0180 / 0.0620 | | k 2: busy, many, one-tag | lost: not monotone in k, the lobe's own tails count as noise |
+| per-profile noise, one sample guard, k 3, at least 3 grey levels | 0.0195 / 0.0725 | 0.0172 / 0.0614 | 0.0428 | | lost: 640 uneven light p95 0.064 to 0.078 (2-4 noise samples a profile) |
+| lobe ends where the gradient stops falling | | | 0.0480 / 0.7081 | motion blur everywhere | lost: motion-blur plateaus |
+| quad noise, k 2 / 3 / 4 (each pass re-measured) | 0.0186 / 0.0676; 0.0187 / 0.0678; 0.0185 / 0.0702 | 0.0166 / 0.0582; 0.0166 / 0.0583; 0.0166 / 0.0603 | 0.0430; 0.0430; 0.0433 | | close |
+| quad noise k 2, at least 3 grey levels | 0.0186 / 0.0676 | 0.0166 / 0.0584 | 0.0430 | | close |
+| quad noise k 2, soft whole floor / floor 0.0125 | 0.0187 / 0.0686; 0.0185 / 0.0675 | 0.0167 / 0.0616; 0.0166 / 0.0588 | | | close |
+| **Q2: quad noise k 2, measured once, floor 0.025** | **0.0187 / 0.0686** | **0.0167 / 0.0604** | **0.0433 / 0.2835** | **none** | **kept** |
+
+Q2 per scenario (C10 / S1h / Q2):
+
+| Cell | C10 | S1h | Q2 |
+| --- | ---: | ---: | ---: |
+| 4K noise-free | 0.0146 / 0.0346 | 0.0124 / 0.0429 | 0.0112 / 0.0310 |
+| 4K large tags | 0.0161 / 0.0499 | 0.0160 / 0.0584 | 0.0131 / 0.0425 |
+| 4K low contrast | 0.0229 / 0.0415 | 0.0207 / 0.0510 | 0.0206 / 0.0378 |
+| 4K busy background | 0.0151 / 0.0391 | 0.0136 / 0.0462 | 0.0116 / 0.0352 |
+| 4K many tags | 0.0163 / 0.0530 | 0.0143 / 0.0596 | 0.0131 / 0.0468 |
+| 4K noise | 0.0482 / 0.0890 | 0.0417 / 0.0833 | 0.0378 / 0.0769 |
+| 4K underexposed | 0.0492 / 0.1047 | 0.0396 / 0.0965 | 0.0393 / 0.0877 |
+| 4K blur | 0.0170 / 0.0355 | 0.0141 / 0.0296 | 0.0157 / 0.0284 |
+| 1920 noise-free | 0.0152 / 0.0584 | 0.0128 / 0.0744 | 0.0109 / 0.0405 |
+| 1920 large tags | 0.0162 / 0.0592 | 0.0144 / 0.0663 | 0.0132 / 0.0451 |
+| 640 motion blur | 0.0342 / 1.665 | 0.0332 / 1.665 | 0.0331 / 1.665 |
+| Gate clean / noise / steep | 0.0127 / 0.0270; 0.0635 / 0.1117; 0.0198 / 0.0954 | 0.0118 / 0.0272; 0.0581 / 0.1031; 0.0188 / 0.0954 | 0.0110 / 0.0267; 0.0531 / 0.1024; 0.0181 / 0.0954 |
+| Gate overexposed / motion blur | 0.0510 / 0.2123; 0.0327 / 1.651 | 0.0477 / 0.2168; 0.0327 / 1.651 | 0.0506 / 0.2165; 0.0332 / 1.651 |
+
+Every 4K per-scenario p95 is at or under C10's, and every 4K median at or under S1h's except blur
+(0.0141 to 0.0157, still under C10). The gate's overexposed and motion-blur medians give back S1h's
+small gain. Real-image labels (median to the fourth decimal), the range sweep (0.0296 to 0.0297 /
+0.127), the synth room-ss3 (0.2749 / 0.7295), the recording's sightings (3707 tracked, 3626 full),
+consensus found and its side jitter (40-80 px 0.6693 unchanged, 80 px and up 1.1901 to 1.1914) are
+unchanged or within the fourth decimal, with 0 wrong ids and 1 false positive. CM5 Raze #1 (image
+2026.2.0-dev.969+114b3ec9, a new image: not comparable with the dev.934 tables; CPU 3, one locked
+session, 6 alternating rounds, median of rounds with the range, ms) against dev bc310279 (S1h):
+
+| Input | S1h p50 | Q2 p50 | S1h p99 | Q2 p99 |
+| --- | ---: | ---: | ---: | ---: |
+| Recording 1280x800, tracked | 0.593 [0.590-0.598] | 0.594 [0.588-0.598] | 1.221 [1.176-1.301] | 1.244 [1.146-1.292] |
+| Corpus 640x480, full search | 0.451 [0.442-0.463] | 0.456 [0.446-0.468] | 1.019 [0.974-1.113] | 1.041 [0.989-1.103] |
+| Corpus 1920x1080, full search | 1.672 [1.651-1.694] | 1.674 [1.656-1.686] | 6.402 [6.364-6.647] | 6.471 [6.328-6.686] |
+
+Within the rounds' spread everywhere: the noise sum runs once per quad's first measuring pass.
+
 ### Recording tracking layer, round 4: an adaptive full-search schedule (2026-11-06)
 
 What drives the base's 304 full-search frames on the recording:

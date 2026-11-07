@@ -14,7 +14,9 @@
 //! centroid of the gradient lobe around its strongest step on a profile
 //! sampled a pixel apart (the lobe ends where the gradient falls under a
 //! twentieth of the peak, and each gradient weighs its excess over half
-//! that floor), each line is
+//! that floor; once a pass has measured the quad's gradient noise outside
+//! the lobes, the floor is twice that noise, at least a fortieth of the
+//! peak), each line is
 //! fit weighted by the peak and refit once without points about a pixel off
 //! it. The first window is a tenth of the side (1.5..`polish_radius` px).
 //! Up to three passes of 8 profiles 1.5 px apart follow the measured ramp
@@ -822,6 +824,10 @@ struct LobeEdge {
     offset: f32,
     weight: f32,
     width: f32,
+    /// Sum and count of the gradient magnitudes a sample or more outside
+    /// the lobe, measured when the floor is not set from the noise.
+    noise_sum: f32,
+    noise_count: u32,
 }
 
 /// Lobe polish: centroid of the positive gradient lobe around the peak
@@ -856,7 +862,11 @@ fn lobe_polish(
         config,
         mid,
         LOBE_SPACING,
+        None,
     )?;
+    // The first pass that measures the noise (one with samples outside the
+    // lobes) sets the later passes' lobe floor.
+    let mut noise = current.2;
     for _ in 1..LOBE_PASSES {
         let w = current.1;
         width = w;
@@ -873,8 +883,12 @@ fn lobe_polish(
             config,
             mid,
             LOBE_SPACING,
+            noise,
         ) {
-            Some(n) => current = n,
+            Some(n) => {
+                noise = noise.or(n.2);
+                current = n;
+            }
             None => break,
         }
         if settled {
@@ -890,6 +904,7 @@ fn lobe_polish(
         config,
         FINAL_SAMPLES,
         1.0,
+        noise,
     ) {
         Some(n) => Some(n.0),
         None => Some(current.0),
@@ -906,7 +921,8 @@ fn lobe_pass(
     config: CornerRefinerConfig,
     max_samples: usize,
     spacing: f32,
-) -> Option<([PointF; 4], f32)> {
+    noise: Option<f32>,
+) -> Option<([PointF; 4], f32, Option<f32>)> {
     let centre = PointF {
         x: (corners[0].x + corners[1].x + corners[2].x + corners[3].x) * 0.25,
         y: (corners[0].y + corners[1].y + corners[2].y + corners[3].y) * 0.25,
@@ -920,6 +936,7 @@ fn lobe_pass(
     let mut weights = [1.0f32; MAX_SIDE_SAMPLES];
     let mut buffers = LobeBuffers::new();
     let (mut width_sum, mut width_n) = (0.0f32, 0usize);
+    let (mut noise_sum, mut noise_n) = (0.0f32, 0u32);
     for side in 0..4 {
         let (a, b) = (corners[side], corners[(side + 1) % 4]);
         let length = distance(a, b);
@@ -969,6 +986,7 @@ fn lobe_pass(
                 radius,
                 min_side,
                 config.min_step,
+                noise,
                 &mut buffers,
             );
             for (p, e) in centres.iter().zip(edges).take(group) {
@@ -980,6 +998,8 @@ fn lobe_pass(
                 weights[count] = e.weight;
                 width_sum += e.width;
                 width_n += 1;
+                noise_sum += e.noise_sum;
+                noise_n += e.noise_count;
                 count += 1;
             }
             k += group;
@@ -1016,7 +1036,8 @@ fn lobe_pass(
     } else {
         0.0
     };
-    Some((refined, width))
+    let measured = (noise.is_none() && noise_n > 0).then(|| noise_sum / noise_n as f32);
+    Some((refined, width, measured))
 }
 
 /// Reused profile storage of a lobe pass.
@@ -1045,6 +1066,7 @@ fn lobe_edges(
     radius: f32,
     min_side: f32,
     min_step: f32,
+    noise: Option<f32>,
     buffers: &mut LobeBuffers,
 ) -> [Option<LobeEdge>; 4] {
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
@@ -1056,6 +1078,7 @@ fn lobe_edges(
             radius,
             min_side,
             min_step,
+            noise,
             &mut buffers.lanes,
         )
     {
@@ -1070,6 +1093,7 @@ fn lobe_edges(
             radius,
             min_side,
             min_step,
+            noise,
             &mut buffers.scalar,
         );
     }
@@ -1083,6 +1107,7 @@ fn lobe_edge(
     radius: f32,
     min_side: f32,
     min_step: f32,
+    noise: Option<f32>,
     buffer: &mut [f32; 2 * MAX_PROFILE],
 ) -> Option<LobeEdge> {
     let cell = min_side / 8.0;
@@ -1127,7 +1152,12 @@ fn lobe_edge(
     if peak.is_nan() || peak < min_step {
         return None;
     }
-    let floor = LOBE_FLOOR * peak;
+    let floor = match noise {
+        Some(noise) => (LOBE_NOISE_FLOOR * peak)
+            .max(LOBE_NOISE_RATE * noise)
+            .min(peak),
+        None => LOBE_FLOOR * peak,
+    };
     let lo = best
         - grads[..best]
             .iter()
@@ -1145,6 +1175,15 @@ fn lobe_edge(
         moment += value * (g + 1) as f32;
     }
     let mut c = moment / sum;
+    let (mut noise_sum, mut noise_count) = (0.0f32, 0u32);
+    if noise.is_none() {
+        for (g, &value) in grads.iter().enumerate() {
+            if g + 1 < lo || g > hi + 1 {
+                noise_sum += value.abs();
+                noise_count += 1;
+            }
+        }
+    }
     let width = (hi - lo + 1) as f32 * LOBE_STEP;
     let truncated = lo == 0 || hi + 1 == len;
     if truncated && width > CROSSING_CELLS * cell {
@@ -1172,6 +1211,8 @@ fn lobe_edge(
         offset: -radius + c * LOBE_STEP,
         weight: peak,
         width,
+        noise_sum,
+        noise_count,
     })
 }
 
@@ -1271,8 +1312,8 @@ fn clip_correct(plane: StridedLuma<'_>, corners: [PointF; 4], cells: u8) -> Opti
             let radius =
                 ((0.4 * cell).clamp(MIN_POLISH_RADIUS, 3.0) / PROFILE_STEP).round() * PROFILE_STEP;
             let (Some(outer), Some(inner)) = (
-                lobe_edge(plane, p0, outward, radius, side_len, 4.0, &mut buffer),
-                lobe_edge(plane, p1, inward, radius, side_len, 4.0, &mut buffer),
+                lobe_edge(plane, p0, outward, radius, side_len, 4.0, None, &mut buffer),
+                lobe_edge(plane, p1, inward, radius, side_len, 4.0, None, &mut buffer),
             ) else {
                 continue;
             };
@@ -1310,9 +1351,16 @@ const CLIP_SIDE_SAMPLES: usize = 4;
 const CLIP_SIDE_SLACK: f32 = 0.1;
 /// A gradient lobe ends where the gradient falls under this share of its
 /// peak; the centroid weighs each gradient by its excess over
-/// `LOBE_SOFT` of that floor.
+/// `LOBE_SOFT` of that floor. Once a quad's first lobe pass has measured
+/// its noise (the mean gradient magnitude a sample or more outside the
+/// lobes), the floor is `LOBE_NOISE_RATE` times that noise, at least
+/// `LOBE_NOISE_FLOOR` of the peak: a clean edge keeps more of its lobe's
+/// tails, whose loss biases the centroid with the pixel phase, while a
+/// noisy one keeps its noise out.
 const LOBE_FLOOR: f32 = 0.05;
 const LOBE_SOFT: f32 = 0.5;
+const LOBE_NOISE_FLOOR: f32 = 0.025;
+const LOBE_NOISE_RATE: f32 = 2.0;
 /// A lobe wider than this many cells that runs past its window is located
 /// at the mid-level crossing instead.
 const CROSSING_CELLS: f32 = 0.6;

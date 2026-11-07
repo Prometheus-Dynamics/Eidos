@@ -15,7 +15,10 @@
 
 use core::arch::aarch64::*;
 
-use super::{CROSSING_CELLS, LOBE_FLOOR, LOBE_SOFT, LOBE_STEP, LobeEdge, MAX_PROFILE};
+use super::{
+    CROSSING_CELLS, LOBE_FLOOR, LOBE_NOISE_FLOOR, LOBE_NOISE_RATE, LOBE_SOFT, LOBE_STEP, LobeEdge,
+    MAX_PROFILE,
+};
 use crate::PointF;
 use crate::decode::luma_plane::StridedLuma;
 
@@ -33,6 +36,7 @@ pub(super) fn lobe_edges(
     radius: f32,
     min_side: f32,
     min_step: f32,
+    noise: Option<f32>,
     lanes: &mut Lanes,
 ) -> Option<[Option<LobeEdge>; 4]> {
     let cell = min_side / 8.0;
@@ -75,6 +79,7 @@ pub(super) fn lobe_edges(
             delta,
             n,
             min_step,
+            noise,
             CROSSING_CELLS * cell,
             lanes,
         )
@@ -99,6 +104,8 @@ pub(super) fn lobe_edges(
                 offset: -radius + lobes.c[l] * LOBE_STEP,
                 weight: lobes.peak[l],
                 width: lobes.width[l],
+                noise_sum: lobes.noise_sum[l],
+                noise_count: lobes.noise_count[l],
             });
         }
     }
@@ -115,6 +122,8 @@ struct LaneLobes {
     valid: [bool; 4],
     /// Valid, cut by the window and wider than the crossing width.
     cross: [bool; 4],
+    noise_sum: [f32; 4],
+    noise_count: [u32; 4],
 }
 
 fn lanes_bool(mask: uint32x4_t) -> [bool; 4] {
@@ -122,6 +131,13 @@ fn lanes_bool(mask: uint32x4_t) -> [bool; 4] {
     // SAFETY: a plain store of four lanes into a four-lane array.
     unsafe { vst1q_u32(m.as_mut_ptr(), mask) };
     m.map(|v| v != 0)
+}
+
+fn lanes_u32(v: uint32x4_t) -> [u32; 4] {
+    let mut m = [0u32; 4];
+    // SAFETY: a plain store of four lanes into a four-lane array.
+    unsafe { vst1q_u32(m.as_mut_ptr(), v) };
+    m
 }
 
 fn lanes_f32(v: float32x4_t) -> [f32; 4] {
@@ -141,6 +157,7 @@ unsafe fn group(
     (dx, dy): (i64, i64),
     n: usize,
     min_step: f32,
+    noise: Option<f32>,
     cross_width: f32,
     lanes: &mut Lanes,
 ) -> LaneLobes {
@@ -214,7 +231,16 @@ unsafe fn group(
         let number = vceqq_f32(peak, peak);
         let small = vcltq_f32(peak, vdupq_n_f32(min_step));
         let valid = vbicq_u32(number, small);
-        let floor = vmulq_f32(vdupq_n_f32(LOBE_FLOOR), peak);
+        let floor = match noise {
+            Some(noise) => vminq_f32(
+                vmaxq_f32(
+                    vmulq_f32(vdupq_n_f32(LOBE_NOISE_FLOOR), peak),
+                    vdupq_n_f32(LOBE_NOISE_RATE * noise),
+                ),
+                peak,
+            ),
+            None => vmulq_f32(vdupq_n_f32(LOBE_FLOOR), peak),
+        };
         // Lobe start: the first index of the run of gradients over the
         // floor that ends just below the peak (the peak when there is none).
         let mut lo = vdupq_n_u32(0);
@@ -246,6 +272,19 @@ unsafe fn group(
             moment = vbslq_f32(inside, vaddq_f32(moment, weighted), moment);
         }
         let c = vdivq_f32(moment, sum);
+        // Noise: gradient magnitudes a sample or more outside the lobe.
+        let mut noise_sum = vdupq_n_f32(0.0);
+        let mut noise_count = vdupq_n_u32(0);
+        if noise.is_none() {
+            for g in 0..len {
+                let index = vdupq_n_u32(g as u32);
+                let before = vcltq_u32(vdupq_n_u32(g as u32 + 1), lo);
+                let after = vcgtq_u32(index, vaddq_u32(hi, vdupq_n_u32(1)));
+                let outside = vorrq_u32(before, after);
+                noise_sum = vbslq_f32(outside, vaddq_f32(noise_sum, vabsq_f32(grad(g))), noise_sum);
+                noise_count = vsubq_u32(noise_count, outside);
+            }
+        }
         let count = vaddq_u32(vsubq_u32(hi, lo), vdupq_n_u32(1));
         let width = vmulq_f32(vcvtq_f32_u32(count), vdupq_n_f32(LOBE_STEP));
         let truncated = vorrq_u32(
@@ -260,6 +299,8 @@ unsafe fn group(
             width: lanes_f32(width),
             valid: lanes_bool(valid),
             cross: lanes_bool(cross),
+            noise_sum: lanes_f32(noise_sum),
+            noise_count: lanes_u32(noise_count),
         }
     }
 }
@@ -431,16 +472,34 @@ mod tests {
                         y: cy + along.y * a + normal.y * off,
                     }
                 });
+                let noise = (case % 2 == 1).then(|| next(1000) as f32 / 100.0);
                 let Some(got) = lobe_edges(
-                    plane, &points, normal, radius, min_side, min_step, &mut lanes,
+                    plane, &points, normal, radius, min_side, min_step, noise, &mut lanes,
                 ) else {
                     continue;
                 };
                 grouped += 1;
                 for (l, &p) in points.iter().enumerate() {
-                    let want = lobe_edge(plane, p, normal, radius, min_side, min_step, &mut scalar);
+                    let want = lobe_edge(
+                        plane,
+                        p,
+                        normal,
+                        radius,
+                        min_side,
+                        min_step,
+                        noise,
+                        &mut scalar,
+                    );
                     let bits = |e: Option<LobeEdge>| {
-                        e.map(|e| (e.offset.to_bits(), e.weight.to_bits(), e.width.to_bits()))
+                        e.map(|e| {
+                            (
+                                e.offset.to_bits(),
+                                e.weight.to_bits(),
+                                e.width.to_bits(),
+                                e.noise_sum.to_bits(),
+                                e.noise_count,
+                            )
+                        })
                     };
                     assert_eq!(bits(want), bits(got[l]), "case {case} lane {l}");
                     if let Some(e) = want
