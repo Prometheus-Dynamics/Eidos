@@ -90,12 +90,14 @@ pub fn device_uses() -> usize {
 }
 
 /// The engine's GPU context of a node's tick: the one place a node reads it.
-/// `None` is an engine without a GPU. A node asked for `auto` treats an error
-/// as the CPU and asks again later; one asked for `gpu` returns it.
+/// `None` is an engine without a GPU. An error is never swallowed here: a node
+/// asked for `gpu` returns it, and `dense.map` under `auto` reads through
+/// `DenseMapper::read_engine_gpu` (the CPU meanwhile, noted, asked again after
+/// the capped backoff).
 pub(crate) fn engine_gpu(
     ctx: &daedalus::runtime::ExecutionContext,
 ) -> Result<Option<&daedalus::gpu::GpuContextHandle>, daedalus::runtime::NodeError> {
-    Ok(ctx.gpu.as_ref())
+    ctx.gpu()
 }
 
 /// Whether the GPU node builds its whole GPU state on its first tick, before

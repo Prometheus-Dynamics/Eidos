@@ -733,6 +733,11 @@ fn main() -> BoxResult<()> {
                 if let Some(camera) = camera {
                     camera.join().map_err(|_| "the camera thread panicked")?;
                 }
+                if let Some(failure) = telemetry.errors.first() {
+                    return Err(
+                        format!("node {} failed: {}", failure.node_id, failure.message).into(),
+                    );
+                }
                 let detections = graph.host.take_payload(ports::DETECTIONS);
                 let rejected = graph.host.take_payload(ports::REJECTED);
                 let refined = graph.host.take_payload(ports::REFINED_CORNERS);

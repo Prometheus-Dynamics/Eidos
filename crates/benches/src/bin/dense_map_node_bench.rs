@@ -614,6 +614,9 @@ fn main() -> Result<(), BoxError> {
         let telemetry = host
             .tick()
             .map_err(|e| format!("tick {frame_index}: {e}"))?;
+        if let Some(failure) = telemetry.errors.first() {
+            return Err(format!("node {} failed: {}", failure.node_id, failure.message).into());
+        }
         host.recycle_telemetry(telemetry);
         let timing = host.take_payload("timing").ok_or("timing")?;
         let timing = timing

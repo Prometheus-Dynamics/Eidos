@@ -372,7 +372,20 @@ fn a_sliced_frame_that_fails_is_an_error_for_the_group_and_the_next_frames_go_on
                 CpuAccess::Cached,
             );
             sliced_graph.push_payload(ports::FRAME, shared_frame_payload(frame));
-            assert!(sliced_graph.tick().is_err(), "frame {index} failed");
+            let t = sliced_graph.tick().expect("tick");
+            assert!(
+                t.errors
+                    .iter()
+                    .any(|e| e.node_id == "eidos:detectors.track_plan"),
+                "frame {index} failed: {:?}",
+                t.errors
+            );
+            // The two nodes that read the frame's rows each drop theirs.
+            assert_eq!(
+                t.recovery.as_ref().map(|r| r.skipped_frames),
+                Some(2),
+                "frame {index}"
+            );
             writer.join().expect("writer");
             drain(&mut sliced_graph);
             continue;

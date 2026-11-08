@@ -333,6 +333,9 @@ fn main() -> Result<(), BoxError> {
         let started = Instant::now();
         host.push_payload(ports::FRAME, shared_frame_payload(frame));
         let telemetry = host.tick()?;
+        if let Some(failure) = telemetry.errors.first() {
+            return Err(format!("node {} failed: {}", failure.node_id, failure.message).into());
+        }
         host.recycle_telemetry(telemetry);
         let pose_payload = host.take_payload("pose").expect("pose output");
         let delta_payload = host.take_payload("delta").expect("delta output");

@@ -377,7 +377,10 @@ fn main() -> Result<(), BoxError> {
             let (cycles_before, instructions_before) = (cycles.read(), instructions.read());
             let start = Instant::now();
             host.push_payload(ports::FRAME, shared_frame_payload(Arc::clone(frame)));
-            host.tick()?;
+            let telemetry = host.tick()?;
+            if let Some(failure) = telemetry.errors.first() {
+                return Err(format!("node {} failed: {}", failure.node_id, failure.message).into());
+            }
             let output = take(&mut host);
             ticks.push(start.elapsed().as_secs_f64() * 1e3);
             whole_cycles.push(cycles.read() - cycles_before);
@@ -417,7 +420,10 @@ fn main() -> Result<(), BoxError> {
             }
             let (cycles_before, instructions_before) = (cycles.read(), instructions.read());
             host.push_payload(ports::FRAME, shared_frame_payload(Arc::new(sliced)));
-            host.tick()?;
+            let telemetry = host.tick()?;
+            if let Some(failure) = telemetry.errors.first() {
+                return Err(format!("node {} failed: {}", failure.node_id, failure.message).into());
+            }
             let output = take(&mut host);
             let end = base.elapsed().as_nanos() as u64;
             sliced_cycles.push(cycles.read() - cycles_before);

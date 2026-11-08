@@ -256,6 +256,9 @@ fn main() -> Result<(), BoxError> {
         let started = Instant::now();
         host.push_payload(ports::FRAME, shared_frame_payload(frame));
         let telemetry = host.tick()?;
+        if let Some(failure) = telemetry.errors.first() {
+            return Err(format!("node {} failed: {}", failure.node_id, failure.message).into());
+        }
         let pose = host.take_payload(ports::MAP_POSE);
         let map_timing = host.take_payload(ports::MAP_TIMING);
         let dense_timing = host.take_payload(ports::DENSE_TIMING);

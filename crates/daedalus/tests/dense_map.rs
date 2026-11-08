@@ -1578,3 +1578,74 @@ fn a_slow_gpu_is_measured_again_and_never_switched_off() {
         mapper.backend_detail()
     );
 }
+
+/// The engine's GPU context failing to come up: under `auto` the CPU serves,
+/// the failure shows in the status, and the context is asked again only
+/// after the capped backoff, until it answers; under `gpu` every ask is the
+/// node's error (the graph backs the node off) until it answers.
+#[cfg(feature = "gpu")]
+#[test]
+fn a_failing_engine_gpu_is_retried_under_auto_and_an_error_under_gpu() {
+    use daedalus::runtime::NodeError;
+    use eidos_daedalus::backend::ComputeBackend;
+    let cal = calibration().calibration();
+    let new =
+        || DenseMapper::new(test_config(), &cal, WIDTH as usize, HEIGHT as usize).expect("mapper");
+    let failing = |left: &std::cell::Cell<u32>| -> Result<Option<u32>, NodeError> {
+        if left.get() > 0 {
+            left.set(left.get() - 1);
+            return Err(NodeError::GpuUnavailable("injected".into()));
+        }
+        Ok(Some(7))
+    };
+
+    let mut mapper = new();
+    let left = std::cell::Cell::new(3);
+    let mut asked_at = Vec::new();
+    let mut answer = None;
+    for ms in (0..3000i64).step_by(10) {
+        let before = left.get();
+        let mut asked = false;
+        let got = mapper
+            .read_engine_gpu(ComputeBackend::Auto, ms * 1_000_000, || {
+                asked = true;
+                failing(&left)
+            })
+            .expect("auto is never the node's error");
+        if asked {
+            asked_at.push(ms);
+        }
+        if got.is_some() {
+            answer = got;
+            break;
+        }
+        assert!(left.get() <= before);
+        assert_eq!(mapper.backend().name(), "cpu_gpu_fault");
+        assert!(
+            mapper.backend_detail().contains("GPU context failed"),
+            "{}",
+            mapper.backend_detail()
+        );
+    }
+    assert_eq!(asked_at, [0, 250, 750, 1750], "asked at {asked_at:?} ms");
+    assert_eq!(answer, Some(Some(7)));
+    assert!(
+        mapper.backend_detail().contains("recovered"),
+        "{}",
+        mapper.backend_detail()
+    );
+
+    let mut mapper = new();
+    let left = std::cell::Cell::new(2);
+    for tick in 0..2i64 {
+        let error = mapper
+            .read_engine_gpu(ComputeBackend::Gpu, tick, || failing(&left))
+            .expect_err("gpu returns the error");
+        assert!(matches!(error, NodeError::GpuUnavailable(_)), "{error}");
+        assert_eq!(mapper.backend().name(), "cpu_gpu_fault");
+    }
+    let answer = mapper
+        .read_engine_gpu(ComputeBackend::Gpu, 2, || failing(&left))
+        .expect("answered");
+    assert_eq!(answer, Some(Some(7)));
+}

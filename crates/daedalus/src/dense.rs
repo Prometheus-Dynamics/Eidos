@@ -1168,6 +1168,8 @@ const GPU_PARTS: usize = 4;
 #[cfg(feature = "gpu")]
 #[derive(Default)]
 struct GpuHealth {
+    /// The engine's GPU context failing to come up (`ctx.gpu()`).
+    context: Retry,
     probe: Retry,
     sweep: Retry,
     volume: Retry,
@@ -1843,6 +1845,43 @@ impl DenseMapper {
         *self.sweep.config()
     }
 
+    /// Reads the engine's GPU context with `read`, under the failure policy.
+    /// `Ok(Some(answer))` is the context's answer. A failure is noted and
+    /// counted in the backoff; for `backend = gpu` it is the node's error
+    /// (the graph backs the node off and runs it again), under `auto` the
+    /// tick goes on on the CPU (`Ok(None)`) and `read` runs again only once
+    /// the backoff has passed.
+    #[cfg(feature = "gpu")]
+    #[doc(hidden)]
+    pub fn read_engine_gpu<T>(
+        &mut self,
+        backend: ComputeBackend,
+        now_ns: i64,
+        read: impl FnOnce() -> Result<Option<T>, NodeError>,
+    ) -> Result<Option<Option<T>>, NodeError> {
+        let required = backend == ComputeBackend::Gpu;
+        if !required && !self.health.context.due(now_ns) {
+            return Ok(None);
+        }
+        match read() {
+            Ok(answer) => {
+                if self.health.context.recovered() {
+                    self.note_backend("GPU context recovered".into());
+                }
+                Ok(Some(answer))
+            }
+            Err(error) => {
+                let wait = self.health.context.failed(now_ns);
+                self.backend = BackendStatus::CpuGpuFault;
+                self.note_backend(format!(
+                    "GPU context failed (try {}): {error}; asked again in {wait} ms",
+                    self.health.context.failures()
+                ));
+                if required { Err(error) } else { Ok(None) }
+            }
+        }
+    }
+
     /// Why the node runs where it does, for its status (and stderr, once).
     #[cfg(feature = "gpu")]
     fn note_backend(&mut self, detail: String) {
@@ -1942,6 +1981,9 @@ impl DenseMapper {
             self.backend = status;
             #[cfg(feature = "gpu")]
             {
+                if self.health.context.failing() {
+                    self.backend = BackendStatus::CpuGpuFault;
+                }
                 self.gpu = None;
                 self.gpu_spare = None;
             }
@@ -3944,16 +3986,21 @@ pub fn dense_map_tick(
         config.backend != ComputeBackend::Cpu && (posed.is_some() || state.device.is_some());
     // The engine's device, once: only a tick with an execution context (the
     // graph's) records the answer. A context that fails to come up is `auto`
-    // on the CPU, asking again on the next tick, or the error for `gpu`.
+    // on the CPU, asked again after its backoff, or the error for `gpu`.
     #[cfg(feature = "gpu")]
     if gpu_started
         && state.device.is_none()
         && let Some(ctx) = ctx
     {
-        match crate::gpu::engine_gpu(ctx) {
-            Ok(gpu) => state.device = Some(gpu.and_then(crate::gpu::GpuDevice::from_context)),
-            Err(error) if config.backend == ComputeBackend::Gpu => return Err(error),
-            Err(_) => {}
+        let answer = state
+            .mapper
+            .as_mut()
+            .expect("built above")
+            .read_engine_gpu(config.backend, t_ns, || {
+                Ok(crate::gpu::engine_gpu(ctx)?.and_then(crate::gpu::GpuDevice::from_context))
+            })?;
+        if answer.is_some() {
+            state.device = answer;
         }
     }
     let epoch = state.epoch.unwrap_or(0);
@@ -3990,7 +4037,9 @@ pub fn dense_map_tick(
     #[cfg(all(feature = "gpu", target_os = "linux"))]
     if mapper.arrived() > arrived
         && mapper.gpu_sweeps()
-        && let Some(gpu) = ctx.and_then(|ctx| crate::gpu::engine_gpu(ctx).ok().flatten())
+        && let Some(ctx) = ctx
+        && let Some(Some(gpu)) =
+            mapper.read_engine_gpu(config.backend, t_ns, || crate::gpu::engine_gpu(ctx))?
     {
         let imports = state
             .frame_imports
