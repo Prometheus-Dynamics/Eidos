@@ -6,7 +6,7 @@
 //! guard without `Drop`, so they compile to nothing and change nothing.
 //!
 //! With the feature, a bench installs one [`StageProbe`] function per
-//! process ([`install`]) and is called at every boundary: it reads hardware
+//! process (`install`) and is called at every boundary: it reads hardware
 //! counters, allocation counters or the clock there (see
 //! `eidos-benches`'s `stage-metrics` feature and `docs/stage-metrics.md`).
 //! Library crates never install a probe and never read what a probe
