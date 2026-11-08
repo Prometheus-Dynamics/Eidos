@@ -24,6 +24,8 @@ mod armv7;
 mod neon;
 #[cfg(all(feature = "x86", target_arch = "x86_64"))]
 mod x86;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
 use alloc::vec::Vec;
 use eidos_frame::BorrowedLuma;
 
@@ -317,6 +319,10 @@ fn sub_pix_row(row: &[u8], next: &[u8], weights: (f32, f32, f64), first: f32, ou
     }
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     neon::sub_pix_row(row, next, weights, first, out);
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if rvv::sub_pix_row(row, next, weights, first, out) {
+        return;
+    }
     #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
     scalar::sub_pix_row_from(row, next, weights, first, 0, out)
 }

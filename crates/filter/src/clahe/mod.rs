@@ -10,6 +10,8 @@ use eidos_frame::row_execution::{self, ExecutionSummary};
 use eidos_frame::validate_writable;
 use eidos_frame::worker_scratch::WorkerScratchPool;
 mod kernel;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
 
 use eidos_core::time::Instant;
 use kernel::*;

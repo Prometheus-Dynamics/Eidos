@@ -19,6 +19,9 @@ use eidos_frame::LumaRows;
 use super::planning::{DENSE_BLOCK_MATCHING_PATHS, validate_dense_block_matching_config};
 use crate::luma_pair::{luma_pair_path, luma_pair_rows};
 
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
+
 /// Block-matches `prev` against `current` on the configured grid.
 pub fn dense_block_matching(
     prev: &FrameLease,
@@ -138,6 +141,10 @@ fn best_match(
     x: usize,
     y: usize,
 ) -> (isize, isize, u32) {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if let Some(best) = rvv::best_match(image, config, x, y) {
+        return best;
+    }
     let block = config.block_radius as isize;
     let search = config.search_radius as isize;
     let (x, y) = (x as isize, y as isize);

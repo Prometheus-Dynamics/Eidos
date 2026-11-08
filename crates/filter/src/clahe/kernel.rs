@@ -215,6 +215,10 @@ pub(super) fn apply_tile_table_64(
                 reason: "CLAHE 64-bin tile destination row is outside frame data",
             },
         )?;
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if super::rvv::map_row(row, table, 2) {
+            continue;
+        }
         for value in row {
             *value = table[(*value >> 2) as usize];
         }
@@ -239,6 +243,14 @@ pub(super) fn apply_tile_table_64_8x8(
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "CLAHE 64-bin 8x8 tile destination is outside frame data",
         });
+    }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if eidos_frame::rvv::available() {
+        for y in tile.y0..tile.y0 + 8 {
+            let start = tile.row_start(y, stride);
+            super::rvv::map_row(&mut data[start..start + 8], table, 2);
+        }
+        return Ok(());
     }
     for y in tile.y0..tile.y0 + 8 {
         let start = tile.row_start(y, stride);
@@ -674,6 +686,10 @@ pub(super) fn apply_tile_table(
                 reason: "CLAHE tile destination row is outside frame data",
             },
         )?;
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if super::rvv::map_row(row, table, 0) {
+            continue;
+        }
         for value in row {
             *value = table[*value as usize];
         }
@@ -698,6 +714,14 @@ pub(super) fn apply_tile_table_8x8(
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "CLAHE 8x8 tile destination is outside frame data",
         });
+    }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if eidos_frame::rvv::available() {
+        for y in tile.y0..tile.y0 + 8 {
+            let start = tile.row_start(y, stride);
+            super::rvv::map_row(&mut data[start..start + 8], table, 0);
+        }
+        return Ok(());
     }
     for y in tile.y0..tile.y0 + 8 {
         let start = tile.row_start(y, stride);
