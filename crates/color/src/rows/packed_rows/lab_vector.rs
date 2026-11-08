@@ -251,6 +251,25 @@ mod tests {
         }
     }
 
+    /// The lanes on RVV, where [`super::super::lab_lanes`] takes them.
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    #[test]
+    fn rvv_lab_rows_match_the_scalar_rows() {
+        crate::accel::conform_all(
+            &[
+                ("eidos.color.lab_to_rgb", daedalus_accel::Backend::Rvv),
+                ("eidos.color.rgb_to_lab", daedalus_accel::Backend::Rvv),
+            ],
+            || {
+                if super::super::vector_pixels::lane_backend() != eidos_core::CvBackendKind::Rvv {
+                    return;
+                }
+                assert!(super::super::lab_lanes());
+                vector_lab_rows_match_the_scalar_rows_for_every_layout_pair();
+            },
+        );
+    }
+
     #[test]
     fn vector_lab_covers_every_24_bit_value() {
         crate::accel::conform_all(

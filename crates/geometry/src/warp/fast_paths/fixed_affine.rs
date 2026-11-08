@@ -30,6 +30,10 @@ pub(crate) fn execute_copy_first_plane(
                     .ok_or(EidosError::InvalidFrameDescriptor {
                         reason: "warp copy destination row is shorter than visible width",
                     })?;
+            #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+            if crate::warp::rvv::copy(src_data, dst_data) {
+                return Ok(());
+            }
             dst_data.copy_from_slice(src_data);
             Ok(())
         })?;

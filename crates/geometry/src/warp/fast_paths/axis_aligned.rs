@@ -516,6 +516,10 @@ pub(crate) fn copy_translated_clamp_row(
     bpp: usize,
     tx: i32,
 ) {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if crate::warp::rvv::translated_clamp_row(src, dst, src_width, dst_width, bpp, tx) {
+        return;
+    }
     let first = &src[..bpp];
     let last_start = (src_width - 1) * bpp;
     let last = &src[last_start..last_start + bpp];

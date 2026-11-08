@@ -20,6 +20,8 @@ mod hsv_mask_vector;
 mod hsv_vector;
 mod lab_vector;
 mod opencv_space_rows;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod spaces_rvv;
 pub(crate) use opencv_space_rows::{
     hls_to_rgb_row, luv_to_rgb_row, rgb_to_hls_row, rgb_to_luv_row, rgb_to_xyz_row, xyz_to_rgb_row,
 };
@@ -708,6 +710,11 @@ fn packed_rgb_bpp4_layout_row<
 /// x86-64): 0.22x on the portable arrays, 0.69x on `wide`. NEON has no
 /// gather either and keeps the scalar tables untimed.
 pub(crate) fn lab_lanes() -> bool {
+    // RVV gathers natively (`vluxei32`, `vluxei8`), as AVX2 does.
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if lane_backend() == CvBackendKind::Rvv {
+        return true;
+    }
     lane_backend() == CvBackendKind::X86Avx2
 }
 

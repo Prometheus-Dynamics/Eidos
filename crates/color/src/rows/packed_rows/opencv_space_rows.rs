@@ -21,6 +21,12 @@ macro_rules! pixel_rows {
             src: &[u8],
             dst: &mut [u8],
         ) -> EidosResult<CvBackendKind> {
+            #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+            if let Some(backend) =
+                super::spaces_rvv::$name(src_channels, dst_channels, width, src, dst)
+            {
+                return Ok(backend);
+            }
             transform_packed_rgb_row(src_channels, dst_channels, width, src, dst, $convert);
             Ok(CvBackendKind::ScalarSpecialized)
         }

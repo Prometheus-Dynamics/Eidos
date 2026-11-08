@@ -35,4 +35,6 @@ pub(crate) use linear_lanes::{LinearMath, linear_math};
 mod nearest_clamp;
 pub(crate) use nearest_clamp::*;
 mod remap_sampling;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+pub(crate) mod rvv;
 pub(crate) use remap_sampling::*;

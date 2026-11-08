@@ -126,6 +126,18 @@ where
             if dy < y_start || dy >= y_end {
                 return Ok(());
             }
+            #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+            if crate::warp::rvv::kernel_row(
+                src_rows,
+                (src_width, src_height, bpp),
+                border,
+                map,
+                (dy, x_start, x_end),
+                kernel,
+                dst_row,
+            )? {
+                return Ok(());
+            }
             for dx in x_start..x_end {
                 let point = map(dx, dy);
                 let sample =

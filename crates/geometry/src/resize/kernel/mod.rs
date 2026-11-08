@@ -11,6 +11,9 @@ use crate::interp_weights::{MAX_TAPS, SeparableKernel};
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
+
 const COEF_SCALE: f32 = 2048.0;
 const ROUND_SHIFT: u32 = 22;
 
@@ -137,6 +140,17 @@ pub(crate) fn resize_kernel(
                 .ok_or(EidosError::InvalidFrameDescriptor {
                     reason: "kernel resize destination row is shorter than its width",
                 })?;
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if rvv::resize_row(
+            &rows[..taps],
+            y_coef,
+            &tables.x.index,
+            &tables.x.coef,
+            bpp,
+            dst_row,
+        ) {
+            return Ok(());
+        }
         for (dx, dst_pixel) in dst_row.chunks_exact_mut(bpp).enumerate() {
             let x_index = &tables.x.index[dx * taps..dx * taps + taps];
             let x_coef = &tables.x.coef[dx * taps..dx * taps + taps];
