@@ -3068,3 +3068,68 @@ Raw files: `$S/sliced-staged/board/` (`asg1.log`, `asg2.log`, `ago1.log`, `ago2.
   - the 22 px size: 49 of 50.
 
   They are recorded here as measured; nothing in Eidos was changed for this comparison.
+
+### Uncached frames, round 1: the copy-once policy and the tracked node's row waits (2026-11-06)
+
+The fused tracked node measured here has since been removed in favour of the staged group,
+and its `last_timing` and `eidos.tracked_detect.*` metrics went with it. The node columns and
+the row-wait table stay as the record of this round.
+
+Reported: the tracked node took 0.91-0.95 ms with the ISP's L1 against 0.50-0.54 ms with a
+CPU L1, the staged group the same on both, and the L1 was flagged uncached. Over IPC the
+frame and L1 turned out to be cached, so the copy was not running. Two things were measured
+on CM5 Raze #1 (dev.934), one A76 core (CPU 3), with a bench outside the repo that puts the
+L1 in host memory, a cached dma-heap buffer, or an uncached V4L2 (vb2 dma-contig) buffer.
+
+Copy of one 640x400 level (256 KB), median of 400:
+
+| Kernel | Warm host | Cold host | Cold dma-heap | Uncached V4L2 |
+| --- | ---: | ---: | ---: | ---: |
+| In-place read (no copy) | 5.9 us | 79 us | 71 us | 149 us (1.72 GB/s) |
+| `ResidentLuma` (two 64 B ld1 x4 before the stores) | 8.6 | 113 | 103 | 155-160 (1.6 GB/s) |
+| memcpy | 8.6 | 119 | 103 | 172-180 |
+| ldp q, 128 / 256 / 512 B in flight | 8.4 / 8.4 / 9.6 | 107 / 109 / 113 | 101 / 104 / 108 | 156-181 / 158-176 / 178-192 |
+| ldnp q, 256 B | 9.0 | 107 | 101 | 156-173 |
+| Prefetch 1 KB / 4 KB ahead | 9.1 | 116 | 117 | 157-180 |
+| `dc zva` on the destination | 16.6 | 124 | 115 | 163-198 |
+| Four streams | 8.9 | 158 | 131 | 211-269 |
+
+The copy runs at what the memory allows: uncached reads are 1.7 GB/s on the A76 whatever
+the load width or the number in flight, and the copy adds 4% to that. Nothing beat the
+existing kernel; it stays.
+
+Tracked detection on the recording, 700 frames, 6 alternating rounds, p50 / mean / p99 ms
+(ranges over rounds). Base dev 3d0e4527, candidate the shared copy (one per frame, made by
+the first stage that reads the level, taken by every other):
+
+| Source of the L1 | Node, base | Node, candidate | Staged group, base | Staged group, candidate |
+| --- | --- | --- | --- | --- |
+| Host (CPU box2) | 0.447-0.477 / 0.47-0.50 / 0.97-1.08 | 0.448-0.454 / 0.47-0.48 / 0.96-1.03 | 0.534-0.576 / 0.56-0.59 / 1.07-1.19 | 0.534-0.547 / 0.55-0.57 / 1.07-1.26 |
+| Cached dma-heap | 0.455-0.483 / 0.48-0.51 / 0.97-1.09 | 0.456-0.468 / 0.48-0.49 / 0.98-1.05 | 0.542-0.582 / 0.57-0.61 / 1.10-1.33 | 0.546-0.561 / 0.57-0.58 / 1.10-1.15 |
+| Uncached V4L2 | 0.618-0.655 / 0.65-0.68 / 1.16-1.22 | 0.632-0.648 / 0.65-0.67 / 1.17-1.32 | 0.898-0.920 / 1.24-1.26 / 3.24-3.44 | 0.728-0.751 / 0.75-0.77 / 1.30-1.44 |
+
+Detections and refined corners are bit-identical in every cell. **Kept**: the staged group
+read an uncached level in place (2x the copy at the mean, 2.5x at p99), now it reads the one
+shared copy; cached sources are read in place as before.
+
+Where the reported 0.4 ms goes: the node takes its row-progressive path when the level comes
+attached to a frame whose rows are still arriving, and that call blocks until the frame
+completes. The node now times every call (`TrackedDetectState::last_timing`, and with `stage-timing`
+the `eidos.tracked_detect.*` metrics; the camera simulated by a thread on CPU 2 publishing
+the recording's frames and L1, node on CPU 3):
+
+| Frames | Compute p50 / p99 | Row wait p50 | Wall p50 |
+| --- | ---: | ---: | ---: |
+| Complete, L1 attached | 0.484 / 1.04 | 0.000 | 0.52 |
+| 16 slices, 0.5 ms apart | 0.633 / 1.46 | 9.17 | 9.98 |
+| 16 slices, no gap | 0.644 / 1.43 | 0.87 | 1.70 |
+| 4 slices, 2 ms apart | 0.610 / 1.33 | 6.88 | 7.67 |
+| 32 slices, 0.25 ms apart | 0.658 / 1.46 | 10.26 | 11.11 |
+
+The row-progressive detection costs about 0.15 ms of CPU a frame more than detecting the
+complete frame (with or without gaps between slices, so it is the per-slice work, not cold
+caches), and the rest of a sliced call is waiting for the camera. A node time that includes
+the wait is not CPU time; `compute` is the number to compare with the stage nodes, whose
+timers start once the frame is complete. Raze #2's live path confirms it: every frame there
+arrives cached and row-progressive with either L1, the copy never runs, and the longer handler
+time with the ISP's L1 is row wait (same CPU per frame).

@@ -40,7 +40,6 @@ use eidos_core::FrameLease;
 use eidos_detectors::calibration_target::{
     CharucoBoard, ChessboardBoard, LayoutTag, TargetDetector, TargetSpec,
 };
-use eidos_frame::ResidentLuma;
 use serde::{Deserialize, Serialize};
 
 use crate::aruco::{Dictionary, LevelSource};
@@ -246,10 +245,9 @@ pub struct CalibrationCameraState {
     session: Option<TargetSession>,
     solve_high: bool,
     reset_high: bool,
+    /// The searched level: an uncached one as its host copy, made once per
+    /// frame and shared with the other stages.
     source: LevelSource,
-    /// The searched level copied once into host memory when the CPU reads
-    /// it uncached; read in place otherwise.
-    resident: ResidentLuma,
 }
 
 /// Whether `input` is high now and was not last tick: the rising edge.
@@ -572,7 +570,6 @@ pub fn calibration_camera(
         detector,
         session,
         source,
-        resident,
         ..
     } = state;
     let session = session.as_mut().expect("built above");
@@ -589,7 +586,6 @@ pub fn calibration_camera(
         None => view.reason = Some("no_target".to_owned()),
         Some(detector) => {
             let (level, _) = source.select(&frame, 1, true).map_err(node_error)?;
-            let level = resident.resident(0, level).map_err(node_error)?;
             let found = detector.detect(&frame, level).map_err(node_error)?;
             view = judge_views(session, &found);
         }

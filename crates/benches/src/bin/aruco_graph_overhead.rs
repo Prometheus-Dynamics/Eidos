@@ -61,6 +61,13 @@
 //! the level is attached before the push, as a camera ISP provides it, and
 //! not timed.
 //!
+//! `--slices N` (with the companion) hands each graph its frame as a camera
+//! does while the frame is still being read out: the frame and its level
+//! carry `FrameProgress`, and a thread publishes their rows in `N` slices
+//! over `--readout-us` (8000 by default; the pixels are final from the
+//! start, only the progress moves). The tracked group's stage nodes read the
+//! frame once complete.
+//!
 //! `--jsonl OUT` writes one line per frame and graph (first run):
 //! `{"frame","seq","ts_ns","t0_ns","graph","wall_ns","bare_ns","tick":
 //! FrameTickSample,"nodes":{label:ns},"node_copies","node_copy_bytes",
@@ -109,11 +116,14 @@ use styx_core::daedalus::shared_frame_payload;
 static ALLOC: daedalus::alloc_probe::CountingAllocator =
     daedalus::alloc_probe::CountingAllocator::system();
 
+#[path = "aruco_graph_overhead/sliced.rs"]
+mod sliced;
+
 type BoxResult<T> = Result<T, Box<dyn std::error::Error>>;
 
 const USAGE: &str = "aruco_graph_overhead --video RAW --width W --height H [--stride S] \
 [--dict 36h11|4x4_50|NAME] [--frames N] [--start N] [--runs N] \
-[--graph group|template|both|tracked] [--track-every N] [--companion on|off] [--metrics off|basic|detailed] [--daedalus-report] [--jsonl OUT]";
+[--graph group|template|both|tracked] [--track-every N] [--companion on|off] [--slices N] [--readout-us US] [--metrics off|basic|detailed] [--daedalus-report] [--jsonl OUT]";
 
 struct Args {
     video: PathBuf,
@@ -130,6 +140,10 @@ struct Args {
     tracked: bool,
     track_every: u32,
     companion: bool,
+    /// Hand the frames over in this many row slices (0: complete).
+    slices: usize,
+    /// Readout time the slices spread over, in microseconds.
+    readout_us: u64,
     jsonl: Option<PathBuf>,
     /// Engine metrics level: `off` for the overhead itself, `detailed` for
     /// per-node handler times and the nodes' stage records.
@@ -153,6 +167,8 @@ fn parse_args() -> BoxResult<Args> {
         tracked: false,
         track_every: 8,
         companion: true,
+        slices: 0,
+        readout_us: 8000,
         jsonl: None,
         metrics: if eidos_aruco::STAGE_TIMING {
             MetricsLevel::Detailed
@@ -191,6 +207,8 @@ fn parse_args() -> BoxResult<Args> {
                     other => return Err(format!("--companion takes on|off, not {other}").into()),
                 }
             }
+            "--slices" => args.slices = value("--slices")?.parse()?,
+            "--readout-us" => args.readout_us = value("--readout-us")?.parse()?,
             "--jsonl" => args.jsonl = Some(PathBuf::from(value("--jsonl")?)),
             "--metrics" => {
                 args.metrics = match value("--metrics")?.as_str() {
@@ -216,6 +234,9 @@ fn parse_args() -> BoxResult<Args> {
     args.width = width.ok_or("--width is required")?;
     args.height = height.ok_or("--height is required")?;
     args.stride = stride.unwrap_or(args.width);
+    if args.slices > 0 && !args.companion {
+        return Err("--slices needs the companion level (--companion on)".into());
+    }
     if args.width == 0 || args.height == 0 || args.stride < args.width || args.runs == 0 {
         return Err("need width, height > 0, stride >= width and runs >= 1".into());
     }
@@ -694,11 +715,24 @@ fn main() -> BoxResult<()> {
             let count = graphs.len();
             for step in 0..count {
                 let graph = &mut graphs[(index + step) % count];
+                let (pushed, camera) = if args.slices > 0 {
+                    let (sliced, camera) = sliced::hand_over(
+                        &frame,
+                        args.slices,
+                        Duration::from_micros(args.readout_us),
+                    )?;
+                    (Arc::new(sliced), Some(camera))
+                } else {
+                    (Arc::clone(&frame), None)
+                };
                 let start = Instant::now();
                 graph
                     .host
-                    .push_payload(ports::FRAME, shared_frame_payload(Arc::clone(&frame)));
+                    .push_payload(ports::FRAME, shared_frame_payload(pushed));
                 let telemetry = graph.host.tick()?;
+                if let Some(camera) = camera {
+                    camera.join().map_err(|_| "the camera thread panicked")?;
+                }
                 let detections = graph.host.take_payload(ports::DETECTIONS);
                 let rejected = graph.host.take_payload(ports::REJECTED);
                 let refined = graph.host.take_payload(ports::REFINED_CORNERS);

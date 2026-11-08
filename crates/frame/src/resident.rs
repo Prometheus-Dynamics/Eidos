@@ -1,13 +1,43 @@
 //! Copy-once reads of frames the CPU reads uncached.
 //!
-//! A frame whose [`FrameLease::cpu_access`] is [`CpuAccess::Uncached`] (an
-//! ISP's dma-buf mapped write-combined or uncached) pays memory latency on
-//! every read, so a consumer that reads it more than once (a pyramid, a tag
-//! search, LK, corners, a depth sweep) copies it first. [`ResidentLuma`]
-//! copies the luma plane once per frame into host memory it keeps across
-//! frames, in one sequential pass of wide loads, and hands the copy to the
-//! consumer. Every other frame (host memory, a cached dma-buf) is handed back
-//! as it is: no copy, the same bytes read in place.
+//! # The policy
+//!
+//! One rule for every Eidos consumer of a frame or pyramid level (the
+//! tracked detector in one node, the detector stage nodes, calibration,
+//! the live mapper), decided by the lease alone. No mode, no config.
+//!
+//! - **Cached reads in place.** A plane whose [`FrameLease::cpu_access`] is
+//!   [`CpuAccess::Cached`] (host memory, a cached dma-buf synced for the
+//!   CPU) is read where it is, by every consumer. It is never copied.
+//! - **Uncached is copied once per frame.** A luma plane whose access is
+//!   [`CpuAccess::Uncached`] (an ISP or capture buffer mapped
+//!   write-combined or uncached) costs a trip to memory on every read. A
+//!   consumer that reads it in whole-plane passes (a searched level, the
+//!   mapper's frame and levels) reads it through one host copy: a GREY frame
+//!   with the source's stride, timestamp and metadata, bit for bit the
+//!   source's luma plane. In a graph, the consumers of one frame share that
+//!   copy (eidos-daedalus keeps it with the frame's other shared levels),
+//!   so each uncached plane is copied once per frame, by its first reader.
+//! - **Sparse reads stay in place.** Reads of a few small windows (corner
+//!   refinement around the tags on the full-resolution frame) and a single
+//!   sequential pass (a downscale that reads its source once) read an
+//!   uncached plane in place. A copy would read every byte to save a few.
+//! - [`CpuAccess::None`] is not copied either: readers refuse it as before.
+//!
+//! [`ResidentLuma::is_uncached`] is the one decision. [`ResidentLuma`]
+//! holds a consumer's own copies (slot per plane), and also copies a sliced
+//! frame's rows as they become final; [`ResidentLuma::host_copy`] and
+//! [`ResidentLuma::refill`] make the copies a graph shares. A stream of
+//! frames of one size allocates nothing after the first.
+//!
+//! Measured on a Cortex-A76 (CM5), one 640x400 level (256 KB) per frame:
+//! the copy runs at the memory's speed, about 1.6 GB/s from an uncached
+//! V4L2 buffer (155 us) and 2.3 GB/s from cold cached memory (110 us).
+//! Wider or more loads in flight (ldp/ldnp of q registers, 128 to 512 bytes
+//! per step) do not read uncached memory faster. Reading that buffer in
+//! place makes the tracked detector about 1.3x slower at the median and 2x
+//! at the mean than reading the copy, while copying a cached level only
+//! adds the copy (about 35 us a frame).
 
 use eidos_core::{BufferPool, CpuAccess, FourCc, FrameMeta, MediaFormat};
 
@@ -85,27 +115,35 @@ impl ResidentLuma {
         if !Self::is_uncached(frame) {
             return Ok(());
         }
-        let rows = frame.luma_rows()?;
-        let (stride, width, height) = (rows.stride(), rows.row_bytes(), rows.len());
-        let len = span_end(stride, width, height, height);
-        let meta = host_meta(frame.meta());
-        let reusable = entry.copy.as_ref().is_some_and(|copy| {
-            copy.meta().format == meta.format
-                && copy
-                    .layout_slice()
-                    .first()
-                    .is_some_and(|layout| layout.stride == stride && layout.len == len)
-        });
         match &mut entry.copy {
-            Some(copy) if reusable => *copy.meta_mut() = meta,
-            copy => {
-                // A new size: one buffer, kept for the frames after it.
-                let buffer = BufferPool::lazy(0, 1).lease_sized(len);
-                *copy = Some(FrameLease::single_plane(meta, buffer, len, stride));
-            }
+            Some(copy) if fits(copy, frame)? => *copy.meta_mut() = host_meta(frame.meta()),
+            // A new size: one buffer, kept for the frames after it.
+            copy => *copy = Some(empty_copy(frame)?),
         }
         entry.copied = true;
         Ok(())
+    }
+
+    /// A host copy of uncached `frame`'s luma plane (all rows), bit for bit
+    /// the source's, for a copy several consumers share. Prefer
+    /// [`ResidentLuma::refill`] on a copy from an earlier frame of the same
+    /// size: it allocates nothing.
+    pub fn host_copy(frame: &FrameLease) -> EidosResult<FrameLease> {
+        let mut copy = empty_copy(frame)?;
+        copy_all(&mut copy, frame)?;
+        Ok(copy)
+    }
+
+    /// Makes `copy` (a [`ResidentLuma::host_copy`] of an earlier frame) the
+    /// host copy of `frame`, in place, when it has `frame`'s size and
+    /// stride; `false`, and `copy` untouched, when it does not.
+    pub fn refill(copy: &mut FrameLease, frame: &FrameLease) -> EidosResult<bool> {
+        if !fits(copy, frame)? {
+            return Ok(false);
+        }
+        *copy.meta_mut() = host_meta(frame.meta());
+        copy_all(copy, frame)?;
+        Ok(true)
     }
 
     /// Copies `frame`'s luma rows below `rows` (clamped to its height) that
@@ -157,6 +195,50 @@ impl ResidentLuma {
             _ => frame,
         }
     }
+}
+
+/// Whether `copy` can hold `frame`'s luma copy: the same format and plane
+/// span.
+fn fits(copy: &FrameLease, frame: &FrameLease) -> EidosResult<bool> {
+    let rows = frame.luma_rows()?;
+    let (stride, width, height) = (rows.stride(), rows.row_bytes(), rows.len());
+    let len = span_end(stride, width, height, height);
+    let format = host_meta(frame.meta()).format;
+    Ok(copy.meta().format == format
+        && copy
+            .layout_slice()
+            .first()
+            .is_some_and(|layout| layout.stride == stride && layout.len == len))
+}
+
+/// A host frame sized for `frame`'s luma copy, its bytes not yet copied.
+fn empty_copy(frame: &FrameLease) -> EidosResult<FrameLease> {
+    let rows = frame.luma_rows()?;
+    let (stride, width, height) = (rows.stride(), rows.row_bytes(), rows.len());
+    let len = span_end(stride, width, height, height);
+    let buffer = BufferPool::lazy(0, 1).lease_sized(len);
+    Ok(FrameLease::single_plane(
+        host_meta(frame.meta()),
+        buffer,
+        len,
+        stride,
+    ))
+}
+
+/// Copies all of `frame`'s luma rows into `copy` (sized by [`fits`]).
+fn copy_all(copy: &mut FrameLease, frame: &FrameLease) -> EidosResult<()> {
+    let source = frame.luma_rows()?;
+    let (stride, width, height) = (source.stride(), source.row_bytes(), source.len());
+    let end = span_end(stride, width, height, height);
+    let bytes = source.as_bytes();
+    let dst = copy
+        .plane_data_mut(0)
+        .and_then(|plane| plane.get_mut(..end))
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "resident luma copy is smaller than its source",
+        })?;
+    copy_span(dst, &bytes[..end.min(bytes.len())]);
+    Ok(())
 }
 
 /// The end of the bytes of the first `rows` rows: whole rows (with their

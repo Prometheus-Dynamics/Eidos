@@ -102,6 +102,17 @@ fn allocations_during(call: impl FnOnce()) -> u64 {
     ALLOCATIONS.with(Cell::get)
 }
 
+/// Held by every test: the stages' level and host-copy cache is
+/// process-wide, and these tests replay the same frames, so a test running
+/// beside another would see its cached levels evicted and rebuilt.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 // Shadow nodes: the Eidos node signatures, no work.
 
 /// A prebuilt output, shared like the Eidos nodes share theirs.
@@ -753,6 +764,7 @@ fn allocations_per_frame(
 
 #[test]
 fn detector_graph_allocates_nothing_in_eidos_nodes_per_frame() {
+    let _serial = serial();
     let kind = ArucoDictionaryKind::Aruco4x4_50;
     let frames: Vec<Arc<FrameLease>> = (0..4)
         .map(|index| {
@@ -904,6 +916,7 @@ fn tracked_group_graph(
 
 #[test]
 fn tracked_stage_nodes_allocate_nothing_in_eidos_code_per_frame() {
+    let _serial = serial();
     let kind = ArucoDictionaryKind::Aruco4x4_50;
     // Markers drifting, jumping (recovery windows, losses), and two
     // leaving: the passes cover full searches, tracked frames, recovery
@@ -1039,6 +1052,7 @@ struct ProbePlugin;
 
 #[test]
 fn derived_config_ports_allocate_nothing_per_frame() {
+    let _serial = serial();
     let mut registry = PluginRegistry::new();
     registry
         .install(&StyxFramesPlugin::new())
@@ -1174,6 +1188,7 @@ fn tracked_pose_graph(
 /// pose tails), so that difference is not attributed to graph overhead here.
 #[test]
 fn pose_tails_allocate_nothing_per_tick_over_tracked_group() {
+    let _serial = serial();
     let kind = ArucoDictionaryKind::Aruco4x4_50;
     // Markers drifting, jumping, and one frame where two leave: full
     // searches, tracked frames and lost tracks all run in the window.

@@ -170,6 +170,36 @@ fn uncached_copies_allocate_nothing_once_warm() {
     assert_eq!(allocations, 0);
 }
 
+#[test]
+fn shared_host_copies_read_as_the_source_and_refill_in_place() {
+    let first = dmabuf_grey(301, 21, 320, CpuAccess::Uncached, 2);
+    let mut copy = ResidentLuma::host_copy(&first).expect("copy");
+    assert_eq!(copy.cpu_access(), CpuAccess::Cached);
+    assert_eq!(rows_of(&copy), rows_of(&host_grey(301, 21, 320, 2)));
+    // A later frame of the same size refills it without allocating.
+    let next = dmabuf_grey(301, 21, 320, CpuAccess::Uncached, 4);
+    let (allocations, refilled) =
+        allocations_during(|| ResidentLuma::refill(&mut copy, &next).expect("refill"));
+    assert!(refilled);
+    assert_eq!(allocations, 0);
+    assert_eq!(rows_of(&copy), rows_of(&host_grey(301, 21, 320, 4)));
+    assert_eq!(
+        copy.plane_at(0).expect("plane").data(),
+        host_grey(301, 21, 320, 4)
+            .plane_at(0)
+            .expect("plane")
+            .data()
+    );
+    // Another size or stride is refused and leaves the copy as it was.
+    for other in [
+        dmabuf_grey(300, 21, 320, CpuAccess::Uncached, 6),
+        dmabuf_grey(301, 21, 384, CpuAccess::Uncached, 6),
+    ] {
+        assert!(!ResidentLuma::refill(&mut copy, &other).expect("refill"));
+        assert_eq!(rows_of(&copy), rows_of(&host_grey(301, 21, 320, 4)));
+    }
+}
+
 /// Copy-once costs on this core:
 ///
 /// `cargo test --release -p eidos-frame --lib resident_bench -- --ignored --nocapture`

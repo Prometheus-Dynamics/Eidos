@@ -66,7 +66,7 @@
 //!
 //! The node is stateful and not `shareable`: the mapper owns its map.
 
-use eidos_frame::{BorrowedLuma, RESIDENT_SLOTS, ResidentLuma};
+use eidos_frame::{BorrowedLuma, RESIDENT_SLOTS};
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -82,7 +82,7 @@ use eidos_detectors::aruco::TrackedTagOutput;
 use eidos_mapping as mapping;
 use serde::{Deserialize, Serialize};
 
-use crate::aruco::Dictionary;
+use crate::aruco::{Dictionary, shared_resident};
 use crate::retry::Retry;
 use crate::support::{OutputPool, frame_size, node_error, wait_complete};
 use crate::types::{
@@ -1330,9 +1330,10 @@ pub struct MappingState {
     epoch: u64,
     trajectory_ticks: std::collections::VecDeque<(u64, mapping::TrajectoryDelta)>,
     trajectories: OutputPool<MapTrajectory>,
-    /// The frame and its levels copied once into host memory when the CPU
-    /// reads them uncached; read in place otherwise.
-    resident: ResidentLuma,
+    /// The frame and its levels as the mapper reads them: an uncached one
+    /// as its host copy, made once per frame and shared with the other
+    /// stages; read in place otherwise.
+    resident: ResidentLevels,
     /// A mapper that failed past recovery (or could not be built): rebuilt
     /// after a capped backoff (`crate::retry`), never given up.
     rebuild: Retry,
@@ -1359,6 +1360,25 @@ impl MappingState {
     #[doc(hidden)]
     pub fn mapper_builds(&self) -> u64 {
         self.builds
+    }
+}
+
+/// The host copies of the frame (slot 0) and its pyramid levels (slot
+/// `level`) the CPU reads uncached, for this tick; `None` for the ones read
+/// in place.
+#[derive(Default)]
+struct ResidentLevels {
+    copies: [Option<Arc<FrameLease>>; RESIDENT_SLOTS],
+}
+
+impl ResidentLevels {
+    /// The plane to read for slot `level` (`plane` being the frame or that
+    /// level): its copy when staged uncached, else `plane`.
+    fn get<'a>(&'a self, level: usize, plane: &'a FrameLease) -> &'a FrameLease {
+        self.copies
+            .get(level)
+            .and_then(Option::as_deref)
+            .unwrap_or(plane)
     }
 }
 
@@ -1653,7 +1673,7 @@ fn log_output(
 /// [`stage_resident`]). The levels stop at the first one missing.
 fn host_pyramid<'a>(
     frame: &'a FrameLease,
-    resident: &'a ResidentLuma,
+    resident: &'a ResidentLevels,
 ) -> Result<Vec<BorrowedLuma<'a>>, NodeError> {
     let mut levels = Vec::new();
     for level in 1..=u8::MAX {
@@ -1668,15 +1688,20 @@ fn host_pyramid<'a>(
 
 /// Stages the frame (slot 0) and its pyramid levels (slot `level`) in
 /// `resident`: the mapper reads each many times (calibration, LK, corners),
-/// so an uncached one is copied once into host memory; the others are read
-/// in place.
-fn stage_resident(frame: &FrameLease, resident: &mut ResidentLuma) -> Result<(), NodeError> {
-    resident.stage(0, frame).map_err(node_error)?;
-    for level in 1..RESIDENT_SLOTS {
-        let Some(companion) = frame.pyramid_level(level as u8) else {
-            break;
+/// so an uncached one is read through its host copy, made once per frame
+/// and shared with the other stages; the others are read in place.
+fn stage_resident(frame: &Arc<FrameLease>, resident: &mut ResidentLevels) -> Result<(), NodeError> {
+    let mut copies = eidos_core::stage_timing::CopyStats::default();
+    let [first, rest @ ..] = &mut resident.copies;
+    *first = shared_resident(frame, 0, frame, &mut copies).map_err(node_error)?;
+    for (index, slot) in rest.iter_mut().enumerate() {
+        let level = index as u8 + 1;
+        *slot = match frame.pyramid_level(level) {
+            Some(companion) => {
+                shared_resident(frame, level, companion, &mut copies).map_err(node_error)?
+            }
+            None => None,
         };
-        resident.stage(level, companion).map_err(node_error)?;
     }
     Ok(())
 }

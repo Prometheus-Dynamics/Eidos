@@ -9,7 +9,9 @@ mod common;
 
 use std::sync::Arc;
 
-use common::{compile, marker_scene, registry, thin_tag_scene, webcam_case, with_half_level};
+use common::{
+    compile, marker_scene, registry, thin_tag_scene, uncached, webcam_case, with_half_level,
+};
 use daedalus::data::model::Value;
 use daedalus::engine::HostGraph;
 use daedalus::runtime::handler_registry::HandlerRegistry;
@@ -327,6 +329,30 @@ fn staged_tracked_groups_report_what_the_library_detector_reports() {
     assert!(coverage.same_frame > 0, "{coverage:?}");
     assert!(coverage.loss_full > 0, "{coverage:?}");
     assert!(coverage.detections > coverage.frames, "{coverage:?}");
+}
+
+/// Frames and levels the CPU reads uncached: the staged group reads them
+/// through the one host copy per frame and reports what it reports for the
+/// same frames in host memory.
+#[test]
+fn staged_group_reads_uncached_frames_as_host_frames() {
+    let registry = registry();
+    let config = TrackedGroupConfig {
+        dictionary: Dictionary::AprilTag36h11,
+        ..TrackedGroupConfig::default()
+    };
+    let host = drifting_frames(ArucoDictionaryKind::AprilTag36h11, &[5, 120], true);
+    let mapped: Vec<_> = host.iter().map(|frame| Arc::new(uncached(frame))).collect();
+    let id = group_id(config.dictionary);
+    let mut on_host = graph(&registry, id, &config);
+    let mut on_mapped = graph(&registry, id, &config);
+    let mut found = 0;
+    for (index, (host, mapped)) in host.iter().zip(&mapped).enumerate() {
+        let expected = run(&mut on_host, host);
+        assert_eq!(run(&mut on_mapped, mapped), expected, "{id}: frame {index}");
+        found += expected.detections.len();
+    }
+    assert!(found > host.len(), "{found} detections");
 }
 
 /// The committed 16h5 webcam stills (`testing/aruco16h5_webcam_cases`) as
