@@ -37,12 +37,17 @@ env:
 
 jobs:
   accel-inventory:
-    # Python only: no toolchain, no build.
+    # Python and rustfmt (it formats the tables it compares): no build.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.99.0
+        with:
+          components: rustfmt
 
       - name: Check the acceleration inventory
         run: python3 scripts/accel_inventory.py check
@@ -179,9 +184,12 @@ jobs:
 
       - name: Run the GPU tests on lavapipe
         run: |
+          # Each test runs even after another failed.
           set -o pipefail
-          cargo test --locked -p eidos-daedalus --features gpu --test backend_conformance -- --nocapture | tee "$RUNNER_TEMP/gpu.log"
-          cargo test --locked -p eidos-daedalus --features gpu --test gpu_concurrent_open -- --nocapture
-          cargo test --locked -p eidos-benches --features gpu --test gpu_frame_import -- --nocapture
+          fail=0
+          cargo test --locked -p eidos-daedalus --features gpu --test backend_conformance -- --nocapture | tee "$RUNNER_TEMP/gpu.log" || fail=1
+          cargo test --locked -p eidos-daedalus --features gpu --test gpu_concurrent_open -- --nocapture || fail=1
+          cargo test --locked -p eidos-benches --features gpu --test gpu_frame_import -- --nocapture || fail=1
           # The conformance test passes without an adapter; this job must not.
-          grep -q '^conformance gpu adapter' "$RUNNER_TEMP/gpu.log"
+          grep -q '^conformance gpu adapter' "$RUNNER_TEMP/gpu.log" || fail=1
+          exit $fail
