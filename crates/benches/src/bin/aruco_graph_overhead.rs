@@ -93,7 +93,7 @@ use eidos_core::{
     plane_layout_with_stride,
 };
 use eidos_daedalus::aruco::{
-    DecodeConfig, Dictionary, MaskPrepConfig, QuadConfig, RefineConfig, TrackedDetectConfig,
+    DecodeConfig, Dictionary, MaskPrepConfig, QuadConfig, RefineConfig, TrackedGroupConfig,
     ValidateConfig, rescale_quads_to_frame, subpixel_quads_to_frame,
 };
 use eidos_daedalus::templates::{
@@ -362,7 +362,7 @@ struct TrackedBare {
 }
 
 impl TrackedBare {
-    fn new(config: &TrackedDetectConfig) -> Self {
+    fn new(config: &TrackedGroupConfig) -> Self {
         Self {
             level_pool: BufferPool::lazy(0, 4),
             detector: config.detector(),
@@ -394,7 +394,7 @@ impl TrackedBare {
 /// `eidos:detectors.tracked_detect` alone between the frame and the outputs.
 fn tracked_node_graph(
     registry: &PluginRegistry,
-    config: &TrackedDetectConfig,
+    config: &TrackedGroupConfig,
 ) -> BoxResult<daedalus::planner::Graph> {
     use daedalus::data::model::Value;
     use daedalus::runtime::handles::PortHandle;
@@ -619,10 +619,10 @@ fn main() -> BoxResult<()> {
             window,
         ));
     }
-    let tracked_config = TrackedDetectConfig {
+    let tracked_config = TrackedGroupConfig {
         dictionary: args.dictionary,
         full_search_every: args.track_every,
-        ..TrackedDetectConfig::default()
+        ..TrackedGroupConfig::default()
     };
     if args.tracked {
         graphs.push(GraphRun::new(

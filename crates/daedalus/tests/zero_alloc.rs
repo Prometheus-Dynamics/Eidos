@@ -29,7 +29,7 @@ use eidos_aruco::ArucoDictionaryKind;
 use eidos_core::FrameLease;
 use eidos_daedalus::aruco::{
     DecodeConfig, Dictionary, Lens, LossSearch, MaskPrepConfig, MultiTagPoseConfig, PoseConfig,
-    QuadConfig, RefineConfig, Sampler, TrackWindows, TrackedDetectConfig, ValidateConfig,
+    QuadConfig, RefineConfig, Sampler, TrackWindows, TrackedGroupConfig, ValidateConfig,
 };
 use eidos_daedalus::templates::{
     CameraInput, DetectorTemplate, MaskRoute, MultiTagPoseTemplate, StructuredInput,
@@ -265,14 +265,14 @@ struct ShadowTrackedState {
 
 #[node(
     id = "detectors.tracked_detect",
-    inputs("frame", config = TrackedDetectConfig),
+    inputs("frame", config = TrackedGroupConfig),
     outputs("detections", "rejected", "refined_corners"),
     state(ShadowTrackedState)
 )]
 #[allow(clippy::type_complexity)]
 fn shadow_tracked_detect(
     _frame: &FrameLease,
-    _config: TrackedDetectConfig,
+    _config: TrackedGroupConfig,
     state: &mut ShadowTrackedState,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), NodeError> {
     Ok((
@@ -329,7 +329,7 @@ struct ShadowTrackPlanState {
 
 #[node(
     id = "detectors.track_plan",
-    inputs("frame", config = TrackedDetectConfig),
+    inputs("frame", config = TrackedGroupConfig),
     outputs(
         "track",
         "full_frame",
@@ -343,7 +343,7 @@ struct ShadowTrackPlanState {
 #[allow(clippy::type_complexity)]
 fn shadow_track_plan(
     frame: Arc<FrameLease>,
-    _config: TrackedDetectConfig,
+    _config: TrackedGroupConfig,
     state: &mut ShadowTrackPlanState,
 ) -> Result<
     (
@@ -417,7 +417,7 @@ struct ShadowTrackLossState {
 
 #[node(
     id = "detectors.track_probation",
-    inputs("frame", "track", "probation", config = TrackedDetectConfig),
+    inputs("frame", "track", "probation", config = TrackedGroupConfig),
     outputs("detections", "rejected", "refined_corners")
 )]
 #[allow(clippy::type_complexity)]
@@ -425,7 +425,7 @@ fn shadow_track_probation(
     _frame: &FrameLease,
     _track: &ShadowTrackState,
     _probation: &TrackWindows,
-    _config: TrackedDetectConfig,
+    _config: TrackedGroupConfig,
 ) -> Result<
     (
         Option<Arc<Detections>>,
@@ -482,7 +482,7 @@ fn shadow_track_loss(
 
 #[node(
     id = "detectors.track_coarse",
-    inputs("frame", "track", "windows", "second_frame", config = TrackedDetectConfig),
+    inputs("frame", "track", "windows", "second_frame", config = TrackedGroupConfig),
     outputs("detections", "rejected", "refined_corners")
 )]
 #[allow(clippy::type_complexity)]
@@ -491,7 +491,7 @@ fn shadow_track_coarse(
     _track: &ShadowTrackState,
     _windows: Option<&TrackWindows>,
     _second_frame: Option<&FrameLease>,
-    _config: TrackedDetectConfig,
+    _config: TrackedGroupConfig,
 ) -> Result<
     (
         Option<Arc<Detections>>,
@@ -513,7 +513,7 @@ fn shadow_track_coarse(
         "detections",
         "rejected",
         "refined_corners",
-        config = TrackedDetectConfig
+        config = TrackedGroupConfig
     ),
     outputs("detections", "rejected", "refined_corners")
 )]
@@ -526,14 +526,14 @@ fn shadow_track_fine_windows(
     detections: Arc<Detections>,
     rejected: Arc<RejectedMarkers>,
     refined_corners: Arc<RefinedCorners>,
-    _config: TrackedDetectConfig,
+    _config: TrackedGroupConfig,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), NodeError> {
     Ok((detections, rejected, refined_corners))
 }
 
 #[node(
     id = "detectors.track_fine_band",
-    inputs("frame", "track", "windows", "second_frame", config = TrackedDetectConfig),
+    inputs("frame", "track", "windows", "second_frame", config = TrackedGroupConfig),
     outputs("detections", "rejected", "refined_corners")
 )]
 #[allow(clippy::type_complexity)]
@@ -542,7 +542,7 @@ fn shadow_track_fine_band(
     _track: &ShadowTrackState,
     _windows: Option<&TrackWindows>,
     _second_frame: Option<&FrameLease>,
-    _config: TrackedDetectConfig,
+    _config: TrackedGroupConfig,
 ) -> Result<
     (
         Option<Arc<Detections>>,
@@ -955,7 +955,7 @@ fn tracked_detector_allocates_nothing_in_eidos_code_per_frame() {
 /// policy.
 fn tracked_group_graph(
     registry: &PluginRegistry,
-    config: &TrackedDetectConfig,
+    config: &TrackedGroupConfig,
 ) -> HostGraph<HandlerRegistry> {
     let detector = |port: &str| PortHandle::new("detector", port);
     let loss = match config.loss_search {
@@ -1037,11 +1037,11 @@ fn tracked_stage_nodes_allocate_nothing_in_eidos_code_per_frame() {
     eidos_daedalus::aruco::register_detector_groups(&mut shadow).expect("shadow groups");
     let mut seen = FrameSchedule::default();
     for loss_search in [LossSearch::Recover, LossSearch::SameFrame] {
-        let config = TrackedDetectConfig {
+        let config = TrackedGroupConfig {
             full_search_every: 5,
             loss_search,
             loss_escalation_change: 0.0,
-            ..TrackedDetectConfig::default()
+            ..TrackedGroupConfig::default()
         };
         // The plan of every tick `allocations_per_frame` runs (two warm-up
         // passes and three measured ones, each over `frames` twice), from
@@ -1189,7 +1189,7 @@ fn tracked_pose_graph(
     let detector = |port: &str| PortHandle::new("detector", port);
     let pose = |port: &str| PortHandle::new("pose", port);
     let multi = |port: &str| PortHandle::new("multi_tag_pose", port);
-    let every = TrackedDetectConfig::default().full_search_every;
+    let every = TrackedGroupConfig::default().full_search_every;
     let mut builder = registry
         .graph_builder()
         .expect("builder")

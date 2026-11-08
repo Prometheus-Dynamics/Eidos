@@ -78,7 +78,7 @@ use super::mask::LevelSource;
 use super::quads::{rescale_quads_to_frame, subpixel_quads_to_frame};
 use super::sliced::{drive_slices, sliced_level};
 use super::telemetry::{NodeTelemetry, StageReport};
-use super::tracked::TrackedDetectConfig;
+use super::tracked_config::TrackedGroupConfig;
 use super::{MaskPrepConfig, QuadConfig};
 use crate::support::{CachedStage, OutputPool, frame_size, node_error, wait_complete};
 use crate::types::{Detections, PyramidPlacement, Quads, RefinedCorners, RejectedMarkers};
@@ -235,7 +235,7 @@ impl TrackWindows {
 /// search's quads of a sliced frame.
 #[derive(Default)]
 pub struct TrackPlanState {
-    built: Option<TrackedDetectConfig>,
+    built: Option<TrackedGroupConfig>,
     track: Option<Arc<TrackState>>,
     source: LevelSource,
     windows: OutputPool<TrackWindows>,
@@ -269,7 +269,7 @@ pub struct TrackPlanState {
 #[node(
     id = "detectors.track_plan",
     summary = "Tracked tag detection, stage 1: full search or windows around the tracks, from the tracker and the change cue",
-    inputs("frame", config = TrackedDetectConfig),
+    inputs("frame", config = TrackedGroupConfig),
     outputs(
         "track",
         "full_frame",
@@ -283,7 +283,7 @@ pub struct TrackPlanState {
 #[allow(clippy::type_complexity)]
 pub fn track_plan(
     frame: Arc<FrameLease>,
-    config: TrackedDetectConfig,
+    config: TrackedGroupConfig,
     state: &mut TrackPlanState,
     ctx: &ExecutionContext,
 ) -> Result<
@@ -815,7 +815,7 @@ pub struct TrackProbationState {
 #[node(
     id = "detectors.track_probation",
     summary = "Tracked tag detection: windows around the quads the last full search turned away",
-    inputs("frame", "track", "probation", config = TrackedDetectConfig),
+    inputs("frame", "track", "probation", config = TrackedGroupConfig),
     outputs("detections", "rejected", "refined_corners"),
     state(TrackProbationState)
 )]
@@ -824,7 +824,7 @@ pub fn track_probation(
     frame: Arc<FrameLease>,
     track: &TrackState,
     probation: &TrackWindows,
-    config: TrackedDetectConfig,
+    config: TrackedGroupConfig,
     state: &mut TrackProbationState,
     ctx: &ExecutionContext,
 ) -> Result<
@@ -913,7 +913,7 @@ pub struct TrackCoarseState {
         "track",
         "windows",
         "second_frame",
-        config = TrackedDetectConfig
+        config = TrackedGroupConfig
     ),
     outputs("detections", "rejected", "refined_corners"),
     state(TrackCoarseState)
@@ -924,7 +924,7 @@ pub fn track_coarse(
     track: &TrackState,
     windows: Option<&TrackWindows>,
     second_frame: Option<&FrameLease>,
-    config: TrackedDetectConfig,
+    config: TrackedGroupConfig,
     state: &mut TrackCoarseState,
     ctx: &ExecutionContext,
 ) -> Result<
@@ -1140,7 +1140,7 @@ pub struct TrackFineWindowsState {
         "detections",
         "rejected",
         "refined_corners",
-        config = TrackedDetectConfig
+        config = TrackedGroupConfig
     ),
     outputs("detections", "rejected", "refined_corners"),
     state(TrackFineWindowsState)
@@ -1154,7 +1154,7 @@ pub fn track_fine_windows(
     detections: Arc<Detections>,
     rejected: Arc<RejectedMarkers>,
     refined_corners: Arc<RefinedCorners>,
-    config: TrackedDetectConfig,
+    config: TrackedGroupConfig,
     state: &mut TrackFineWindowsState,
     ctx: &ExecutionContext,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), NodeError> {
@@ -1271,7 +1271,7 @@ pub struct TrackFineBandState {
         "track",
         "windows",
         "second_frame",
-        config = TrackedDetectConfig
+        config = TrackedGroupConfig
     ),
     outputs("detections", "rejected", "refined_corners"),
     state(TrackFineBandState)
@@ -1282,7 +1282,7 @@ pub fn track_fine_band(
     track: &TrackState,
     windows: Option<&TrackWindows>,
     second_frame: Option<&FrameLease>,
-    config: TrackedDetectConfig,
+    config: TrackedGroupConfig,
     state: &mut TrackFineBandState,
     ctx: &ExecutionContext,
 ) -> Result<

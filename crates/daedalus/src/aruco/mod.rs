@@ -13,9 +13,9 @@
 //! | `eidos:aruco.pose` | `detections`, `refined_corners` (optional), `camera` (optional, `eidos:camera_calibration`) | `poses` (`eidos:tag_poses`), `solutions` (`eidos:tag_pose_solutions`) |
 //! | `eidos:aruco.multi_tag_pose` | `detections`, `refined_corners` (optional), `known_tags` (`eidos:known_tag_poses`), `camera` (optional), `extrinsics` (optional, `eidos:camera_extrinsics`) | `camera_pose` (`eidos:multi_tag_pose`) |
 //! | `eidos:detectors.tracked_detect` | `frame` | `detections`, `rejected`, `refined_corners` |
-//! | `eidos:detectors.track_plan` | `frame` | `track` (`eidos:track_state`), `full_frame`, `windows` (`eidos:track_windows`), `probation` (`eidos:track_windows`) |
-//! | `eidos:detectors.track_windows` | `frame`, `windows`, `full_quads` | `quads` |
-//! | `eidos:detectors.track_probation` | `frame`, `probation` | `detections`, `rejected`, `refined_corners` |
+//! | `eidos:detectors.track_plan` | `frame` | `track` (`eidos:track_state`), `full_frame`, `windows` (`eidos:track_windows`), `probation` (`eidos:track_windows`), `search_frame`, `sliced_quads` |
+//! | `eidos:detectors.track_windows` | `frame`, `windows`, `full_quads`, `sliced_quads`, `track` | `quads` |
+//! | `eidos:detectors.track_probation` | `frame`, `track`, `probation` | `detections`, `rejected`, `refined_corners` |
 //! | `eidos:detectors.track_loss` | `frame`, `track`, `windows`, `detections`, `refined_corners`, `probation_*` | `second_frame`, `recovery_windows`, `full_frame` |
 //! | `eidos:detectors.track_coarse` | `frame`, `track` | `detections`, `rejected`, `refined_corners` |
 //! | `eidos:detectors.track_fine_windows` | `frame`, `track`, `windows`, `full_frame`, `detections`, `rejected`, `refined_corners` | `detections`, `rejected`, `refined_corners` |
@@ -48,6 +48,7 @@ mod quads;
 mod sliced;
 mod telemetry;
 mod tracked;
+mod tracked_config;
 mod tracked_stages;
 
 pub use decode::{
@@ -73,9 +74,8 @@ pub use quads::{
     QuadsNodeHandle, QuadsState, rescale_quads_to_frame, subpixel_quads_to_frame,
 };
 pub use telemetry::NodeTelemetry;
-pub use tracked::{
-    TrackedDetectConfig, TrackedDetectNode, TrackedDetectNodeHandle, TrackedDetectState,
-};
+pub use tracked::{TrackedDetectNode, TrackedDetectNodeHandle, TrackedDetectState};
+pub use tracked_config::TrackedGroupConfig;
 pub use tracked_stages::{
     PassOutputs, TRACK_STATE_TYPE_KEY, TRACK_WINDOWS_TYPE_KEY, TrackCoarseNode,
     TrackCoarseNodeHandle, TrackCoarseState, TrackFineBandNode, TrackFineBandNodeHandle,

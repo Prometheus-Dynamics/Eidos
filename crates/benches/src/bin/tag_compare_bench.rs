@@ -9,7 +9,7 @@
 //! detector call; the level's share is written separately.
 //!
 //! The detector is the tracked detector node's default
-//! (`eidos_daedalus::aruco::TrackedDetectConfig::default()`), reading tag36h11
+//! (`eidos_daedalus::aruco::TrackedGroupConfig::default()`), reading tag36h11
 //! unless `--dictionary` names another dictionary by its config name
 //! (`aruco_mip_36h12`, `aruco_6x6_250`, ...; `apriltag_36h11` is the default):
 //!
@@ -65,7 +65,7 @@ use std::{
 
 use eidos_core::stage_probe::StageScope;
 use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
-use eidos_daedalus::aruco::{Dictionary, TrackedDetectConfig};
+use eidos_daedalus::aruco::{Dictionary, TrackedGroupConfig};
 use eidos_detectors::aruco::{TrackedTagArgs, TrackedTagDetector, TrackedTagOutput};
 
 type BoxResult<T> = Result<T, Box<dyn std::error::Error>>;
@@ -173,9 +173,9 @@ fn parse_args() -> BoxResult<Args> {
 }
 
 fn detector(dictionary: Dictionary) -> TrackedTagDetector {
-    TrackedDetectConfig {
+    TrackedGroupConfig {
         dictionary,
-        ..TrackedDetectConfig::default()
+        ..TrackedGroupConfig::default()
     }
     .detector()
 }

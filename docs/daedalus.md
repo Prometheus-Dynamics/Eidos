@@ -503,7 +503,7 @@ Every stage that reads pixels also reads the group's `frame` input.
   the frame on `full_frame` for a second `mask_prep_runs` and
   `quads_from_runs`, passed on by that second `track_windows`. A second
   decode, validate and refine follow.
-- **`detectors.track_coarse`** (`TrackedDetectConfig`, the group's ports)
+- **`detectors.track_coarse`** (`TrackedGroupConfig`, the group's ports)
   runs the coarse pass (`eidos_detectors::aruco::CoarseSearch`, mask prep
   and the quad search on the level below the mask's) and decodes, validates
   and refines its quads with the group's stages, on the first tracked frame
@@ -512,7 +512,7 @@ Every stage that reads pixels also reads the group's `frame` input.
   level) and that runs no second pass (`second_frame` from
   `detectors.track_loss`); the due flag lives in `TrackState`. On other frames it outputs
   nothing.
-- **`detectors.track_fine_windows`** (`TrackedDetectConfig`) follows each
+- **`detectors.track_fine_windows`** (`TrackedGroupConfig`) follows each
   pass's refine. A track whose tag was read from a full-resolution quad the
   level did not read is marked `TagTrack::full_res` (until it grows to 32 px
   or ends); `detectors.track_windows` leaves its windows out (`TrackWindows::full_res`),
@@ -521,7 +521,7 @@ Every stage that reads pixels also reads the group's `frame` input.
   On a full search it searches the predicted windows of the marked tracks
   the full search did not read, within 8192 px in all. The frame's
   detections it adds are recorded in `TrackState` for the update.
-- **`detectors.track_fine_band`** (`TrackedDetectConfig`) searches one
+- **`detectors.track_fine_band`** (`TrackedGroupConfig`) searches one
   112-row band of the frame at full resolution (12 bands cover 1280x800)
   on a tracked frame whose planned windows cover at most a sixteenth of the
   level (`fine_band_fits`) and that runs no second pass and no coarse pass;

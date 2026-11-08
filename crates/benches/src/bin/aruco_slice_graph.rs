@@ -459,8 +459,20 @@ fn main() -> Result<(), BoxError> {
         println!("{label}:");
         percentiles(label, "after last row", &after_last);
         percentiles(label, "tick (complete)", &ticks);
-        counts(label, "complete", &whole_cycles, &whole_instructions, counted);
-        counts(label, "sliced", &sliced_cycles, &sliced_instructions, counted);
+        counts(
+            label,
+            "complete",
+            &whole_cycles,
+            &whole_instructions,
+            counted,
+        );
+        counts(
+            label,
+            "sliced",
+            &sliced_cycles,
+            &sliced_instructions,
+            counted,
+        );
     }
     drop(jobs);
     writer.join().map_err(|_| "writer panicked")??;

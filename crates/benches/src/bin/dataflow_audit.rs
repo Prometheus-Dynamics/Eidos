@@ -16,7 +16,7 @@ use eidos_core::{
     BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution,
     dataflow as flow,
 };
-use eidos_daedalus::aruco::{Dictionary, TrackedDetectConfig};
+use eidos_daedalus::aruco::{Dictionary, TrackedGroupConfig};
 use eidos_detectors::aruco::{
     ArucoMaskPrep, ArucoMaskPrepConfig, CompactRunImage, TrackedTagArgs, TrackedTagDetector,
     TrackedTagOutput,
@@ -163,9 +163,9 @@ fn main() -> BoxResult<()> {
     let format = MediaFormat::new(FourCc::GREY, resolution, ColorSpace::Unknown);
     let pool = BufferPool::with_limits(2, frame_bytes, 2);
     let level_pool = BufferPool::lazy(0, 2);
-    let mut detector: TrackedTagDetector = TrackedDetectConfig {
+    let mut detector: TrackedTagDetector = TrackedGroupConfig {
         dictionary: Dictionary::AprilTag36h11,
-        ..TrackedDetectConfig::default()
+        ..TrackedGroupConfig::default()
     }
     .detector();
     let mut result = TrackedTagOutput::default();

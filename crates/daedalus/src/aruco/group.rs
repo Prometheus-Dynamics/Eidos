@@ -22,7 +22,7 @@ use styx_core::daedalus::FRAME_TYPE_KEY;
 
 use super::ids;
 use super::{
-    DecodeConfig, Dictionary, MaskPrepConfig, QuadConfig, RefineConfig, TrackedDetectConfig,
+    DecodeConfig, Dictionary, MaskPrepConfig, QuadConfig, RefineConfig, TrackedGroupConfig,
     ValidateConfig,
 };
 
@@ -168,9 +168,9 @@ pub fn register_detector_groups(registry: &mut PluginRegistry) -> PluginResult<(
 }
 
 /// Config ports of the tracked groups, in order: those of
-/// `detectors.tracked_detect`.
+/// [`TrackedGroupConfig`].
 pub fn tracked_group_ports() -> Vec<String> {
-    TrackedDetectConfig::ports(&TypeRegistry::new())
+    TrackedGroupConfig::ports(&TypeRegistry::new())
         .into_iter()
         .map(|port| port.name)
         .collect()
@@ -208,7 +208,7 @@ fn tracked_stages() -> Vec<TrackedStage> {
     let refine = port_names::<RefineConfig>(&types);
     // The coarse pass builds the tracked detector's stages from all of the
     // group's settings.
-    let coarse = port_names::<TrackedDetectConfig>(&types);
+    let coarse = port_names::<TrackedGroupConfig>(&types);
     let stage = |alias, id, ports: &Vec<String>| TrackedStage {
         alias,
         id,
@@ -272,8 +272,8 @@ fn register_tracked_group(
     dictionary: Dictionary,
 ) -> PluginResult<()> {
     let capabilities = registry.combined_transport_capabilities()?;
-    let ports = TrackedDetectConfig::ports(&TypeRegistry::new());
-    let metadata = TrackedDetectConfig::metadata();
+    let ports = TrackedGroupConfig::ports(&TypeRegistry::new());
+    let metadata = TrackedGroupConfig::metadata();
     let outputs = ["detections", "rejected", "refined_corners"];
     let mut inputs: Vec<&str> = vec!["frame"];
     inputs.extend(ports.iter().map(|port| port.name.as_str()));

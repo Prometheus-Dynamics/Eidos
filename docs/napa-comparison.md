@@ -194,7 +194,7 @@ The 4K summary of the Raze #1 pass (image dev.934+599c63cd, Eidos dev 2a619403):
 
 | Name | What runs |
 | --- | --- |
-| Eidos full | `TrackedDetectConfig { dictionary: AprilTag36h11, ..default() }.detector()` (the stream node's default), `apply_still_into`: a full search of every frame. |
+| Eidos full | `TrackedGroupConfig { dictionary: AprilTag36h11, ..default() }.detector()` (the stream node's default), `apply_still_into`: a full search of every frame. |
 | Eidos search | the same detector, `reset` then `apply_into` each frame (video only). |
 | Eidos tracked | the same detector, `apply_into` on consecutive frames: the shipping stream path (video only). |
 | NAPA | `napa_detect` with the Python package's defaults: `min_tag_px` 32, the layout's recommended Hamming (3), `min_contrast` 20, `min_border_cells` 22, `sharpening_x100` 25, 64 outputs (never saturated). | | n/a

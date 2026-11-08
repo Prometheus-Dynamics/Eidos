@@ -20,7 +20,7 @@ use eidos_aruco::{ArucoDetection2d, ArucoDictionaryKind, RefinedQuad, RejectedMa
 use eidos_core::FrameLease;
 use eidos_daedalus::aruco::{
     APRILTAG_TRACKED_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID, ARUCO_TRACKED_DETECTOR_GROUP_ID,
-    Dictionary, LossSearch, TrackedDetectConfig, ids, tracked_group_ports, tracked_group_stages,
+    Dictionary, LossSearch, TrackedGroupConfig, ids, tracked_group_ports, tracked_group_stages,
 };
 use eidos_daedalus::templates::ports;
 use eidos_daedalus::types::{Detections, RefinedCorners, RejectedMarkers};
@@ -72,7 +72,7 @@ fn run(host: &mut HostGraph<HandlerRegistry>, frame: &Arc<FrameLease>) -> Frame 
 }
 
 /// The tracking ports a case sets, as constants.
-fn constants(config: &TrackedDetectConfig) -> Vec<(&'static str, Value)> {
+fn constants(config: &TrackedGroupConfig) -> Vec<(&'static str, Value)> {
     let loss = match config.loss_search {
         LossSearch::Off => "off",
         LossSearch::NextFrame => "next_frame",
@@ -112,7 +112,7 @@ fn constants(config: &TrackedDetectConfig) -> Vec<(&'static str, Value)> {
 fn graph(
     registry: &PluginRegistry,
     id: &str,
-    config: &TrackedDetectConfig,
+    config: &TrackedGroupConfig,
 ) -> HostGraph<HandlerRegistry> {
     let node = |port: &str| PortHandle::new("detector", port);
     let mut builder = registry
@@ -158,7 +158,7 @@ struct Coverage {
 /// `direct`) `TrackedTagDetector`, asserting identical reports.
 fn check(
     registry: &PluginRegistry,
-    config: &TrackedDetectConfig,
+    config: &TrackedGroupConfig,
     frames: &[Arc<FrameLease>],
     direct: bool,
     what: &str,
@@ -238,10 +238,10 @@ fn drifting_frames(
         .collect()
 }
 
-fn cases(dictionary: Dictionary) -> Vec<(String, TrackedDetectConfig)> {
-    let base = TrackedDetectConfig {
+fn cases(dictionary: Dictionary) -> Vec<(String, TrackedGroupConfig)> {
+    let base = TrackedGroupConfig {
         dictionary,
-        ..TrackedDetectConfig::default()
+        ..TrackedGroupConfig::default()
     };
     let mut cases = Vec::new();
     for loss_search in [
@@ -252,14 +252,14 @@ fn cases(dictionary: Dictionary) -> Vec<(String, TrackedDetectConfig)> {
     ] {
         cases.push((
             format!("{loss_search:?}"),
-            TrackedDetectConfig {
+            TrackedGroupConfig {
                 loss_search,
                 ..base
             },
         ));
         cases.push((
             format!("{loss_search:?}, no change cue, escalate on every miss"),
-            TrackedDetectConfig {
+            TrackedGroupConfig {
                 loss_search,
                 change_threshold: 0.0,
                 loss_escalation_change: 0.0,
@@ -270,7 +270,7 @@ fn cases(dictionary: Dictionary) -> Vec<(String, TrackedDetectConfig)> {
     }
     cases.push((
         "recover, two tracks, K = 2".into(),
-        TrackedDetectConfig {
+        TrackedGroupConfig {
             max_tracks: 2,
             loss_full_search_after: 2,
             loss_escalation_change: 0.0,
@@ -311,9 +311,9 @@ fn staged_tracked_groups_report_what_the_single_node_reports() {
         let frames = drifting_frames(kind, ids, false);
         check(
             &registry,
-            &TrackedDetectConfig {
+            &TrackedGroupConfig {
                 dictionary,
-                ..TrackedDetectConfig::default()
+                ..TrackedGroupConfig::default()
             },
             &frames,
             false,
@@ -371,11 +371,11 @@ fn staged_tracked_group_matches_on_the_webcam_stills() {
     for frames in &streams {
         for loss_search in [LossSearch::Recover, LossSearch::SameFrame] {
             for change_threshold in [24.0, 0.0] {
-                let config = TrackedDetectConfig {
+                let config = TrackedGroupConfig {
                     dictionary: Dictionary::AprilTag16h5,
                     loss_search,
                     change_threshold,
-                    ..TrackedDetectConfig::default()
+                    ..TrackedGroupConfig::default()
                 };
                 check(
                     &registry,
@@ -399,7 +399,7 @@ fn staged_tracked_group_matches_on_the_webcam_stills() {
 fn plan_ports_match_the_group_ports() {
     let types = daedalus::data::typing::TypeRegistry::new();
     use daedalus::runtime::config::NodeConfig;
-    let group = TrackedDetectConfig::ports(&types);
+    let group = TrackedGroupConfig::ports(&types);
     assert_eq!(tracked_group_ports().len(), group.len());
     // The group runs the stage nodes, not the single node.
     let stages = tracked_group_stages();
@@ -681,7 +681,7 @@ fn groups_under_test() -> [GroupSpec; 3] {
     let dictionary = Dictionary::Aruco4x4_50;
     let mut configs = cases(dictionary).into_iter().map(|(_, config)| config);
     let first = configs.next().expect("recover case");
-    let second = TrackedDetectConfig {
+    let second = TrackedGroupConfig {
         full_search_every: 3,
         loss_search: LossSearch::SameFrame,
         ..first
@@ -730,7 +730,7 @@ fn template_tracking_overrides_cover_the_tracking_ports_and_apply() {
     };
     // The tracking ports: the mask level's two and those from
     // `full_search_every` on.
-    let names = TrackedDetectConfig::port_names();
+    let names = TrackedGroupConfig::port_names();
     let first = names
         .iter()
         .position(|name| *name == "full_search_every")
@@ -787,12 +787,12 @@ fn template_tracking_overrides_cover_the_tracking_ports_and_apply() {
         assert_eq!(values(&graph, port), values(&default_graph, port), "{port}");
     }
     let mut host = compile(&registry, graph);
-    let config = TrackedDetectConfig {
+    let config = TrackedGroupConfig {
         dictionary,
         full_search_every: 8,
         loss_full_search_after: 0,
         margin_growth_misses: 6,
-        ..TrackedDetectConfig::default()
+        ..TrackedGroupConfig::default()
     };
     let mut detector = config.detector();
     let mut out = TrackedTagOutput::default();

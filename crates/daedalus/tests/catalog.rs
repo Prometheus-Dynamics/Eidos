@@ -20,7 +20,7 @@ use eidos_core::FrameLease;
 use eidos_daedalus::aruco::{
     APRILTAG_DETECTOR_GROUP_ID, APRILTAG_TRACKED_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID,
     ARUCO_TRACKED_DETECTOR_GROUP_ID, DecodeConfig, MaskPrepConfig, MultiTagPoseConfig, PoseConfig,
-    QuadConfig, RefineConfig, TrackedDetectConfig, ValidateConfig, detector_group_ports, ids,
+    QuadConfig, RefineConfig, TrackedGroupConfig, ValidateConfig, detector_group_ports, ids,
     tracked_group_ports,
 };
 use eidos_daedalus::types;
@@ -296,7 +296,7 @@ fn config_defaults_match_their_port_defaults() {
     check_defaults::<RefineConfig>("RefineConfig");
     check_defaults::<PoseConfig>("PoseConfig");
     check_defaults::<MultiTagPoseConfig>("MultiTagPoseConfig");
-    check_defaults::<TrackedDetectConfig>("TrackedDetectConfig");
+    check_defaults::<TrackedGroupConfig>("TrackedGroupConfig");
     check_defaults::<eidos_daedalus::calibration::CalibrationConfig>("CalibrationConfig");
 }
 
@@ -512,7 +512,7 @@ fn main_nodes_declare_their_display_metadata() {
         }
         node
     };
-    let tracked = check(ids::TRACKED_DETECT, TrackedDetectConfig::port_names());
+    let tracked = check(ids::TRACKED_DETECT, TrackedGroupConfig::port_names());
     assert_eq!(
         text(&tracked, "inputs.radius.group").as_deref(),
         Some("Mask prep")
