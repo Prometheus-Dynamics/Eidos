@@ -3125,6 +3125,22 @@ setup: 672 KB more heap at setup, peak live heap +350 KB (28.70 to 29.05 MiB) an
 until its log holds 300 keyframes (1500 frames), hence the warm-up. The recording's runs open
 446-983 cells.
 
+On the CM5 (Raze #2, image dev.993, one core, 2042-frame recording, tags and the live map through
+the graph, base dev 1a8c8c0b, three interleaved rounds each):
+
+| Per tick | Base | With this series |
+| --- | --- | --- |
+| p50 | 8.25-8.27 ms | 8.22-8.42 ms |
+| p90 | 16.63-16.76 ms | 15.61-15.79 ms |
+| max | 33.14-33.52 ms | 31.54-31.71 ms |
+| RSS at frame 2000 | 34.5-35.2 MB | 38.0-38.4 MB |
+| Posed frames | 1979 | 1979 |
+| Points in the last snapshot | 1997 | 1742 |
+
+Max RSS rises about 3 MB on the board against about 1 MB on x86. The 672 KB of setup pools are
+part of it; the rest is not attributed yet. The smaller last snapshot is the admission and budget
+join change (A + B above), which passed gate v2.
+
 ## Notes
 
 - **A bug in an earlier comparison.** The OpenCV runner used before this harness
