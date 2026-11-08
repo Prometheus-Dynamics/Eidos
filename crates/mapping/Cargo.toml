@@ -56,6 +56,7 @@ x86 = [
     "eidos-detectors/x86",
     "eidos-features/x86",
     "eidos-motion/x86",
+    "eidos-calibration/x86",
 ]
 
 [lints.rust]

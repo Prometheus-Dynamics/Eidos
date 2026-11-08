@@ -37,6 +37,8 @@ mod general;
 mod neon;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 mod rvv;
+#[cfg(all(feature = "x86", target_arch = "x86_64"))]
+mod x86;
 
 pub use general::{
     P3pSolutions, PnpMethod, PnpRansacConfig, PnpRansacResult, PnpRansacSample, PnpSolver, epnp,
@@ -792,6 +794,10 @@ fn normal_equations(
     if rvv::available() {
         return normal_equations_rvv(object, image, calibration, pose, loss, weights);
     }
+    #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+    if x86::available() {
+        return normal_equations_x86(object, image, calibration, pose, loss, weights);
+    }
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     return normal_equations_neon(object, image, calibration, pose, loss, weights);
     #[allow(unreachable_code)]
@@ -879,6 +885,34 @@ fn normal_equations_neon(
     for (n, (o, i)) in object.iter().zip(image).enumerate() {
         let (jac, weight) = point_rows(o, i, calibration, pose, loss, weights, n)?;
         neon::accumulate(&mut sums, &jac, weight);
+    }
+    let mut normal = [[0.0f64; 6]; 6];
+    let mut gradient = [0.0f64; 6];
+    for a in 0..6 {
+        for b in a..6 {
+            normal[a][b] = sums[a][b];
+            normal[b][a] = sums[a][b];
+        }
+        gradient[a] = sums[a][6];
+    }
+    Some((normal, gradient))
+}
+
+/// [`normal_equations`] with each row of the sums four entries an AVX2
+/// register (`x86::accumulate`), bit for bit the scalar sums.
+#[cfg(all(feature = "x86", target_arch = "x86_64"))]
+fn normal_equations_x86(
+    object: &[Point3],
+    image: &[PixelCoordinate],
+    calibration: &CameraCalibration,
+    pose: &Se3Transform,
+    loss: RobustLoss,
+    weights: Option<&[f64]>,
+) -> Option<([[f64; 6]; 6], [f64; 6])> {
+    let mut sums: x86::Sums = [[0.0; 8]; 6];
+    for (n, (o, i)) in object.iter().zip(image).enumerate() {
+        let (jac, weight) = point_rows(o, i, calibration, pose, loss, weights, n)?;
+        x86::accumulate(&mut sums, &jac, weight);
     }
     let mut normal = [[0.0f64; 6]; 6];
     let mut gradient = [0.0f64; 6];

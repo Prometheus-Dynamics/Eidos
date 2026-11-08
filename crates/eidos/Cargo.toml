@@ -147,6 +147,7 @@ rvv = [
     "eidos-sampling/rvv",
 ]
 x86 = [
+    "eidos-calibration/x86",
     "eidos-reconstruction/x86",
     "eidos-depth/x86",
     "eidos-color/x86",
