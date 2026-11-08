@@ -354,6 +354,10 @@ fn decode_quads_into(
         // last reading.
         let report_before = report;
         let mut near_miss = true;
+        // The weak-decode refinement of this quad's corners: both readings
+        // refine the same input corners (a reading that improves on them
+        // decodes and ends the quad), so the second reuses the first's.
+        let mut weak_refined: Option<Option<[PointF; 4]>> = None;
         for placement in [CellPlacement::Bilinear, CellPlacement::Perspective] {
             let (mut quad_value, mut sample_corners, mut refined) = quads.get(index);
             // Sample along clockwise corners (a counter-clockwise reading is the
@@ -464,9 +468,13 @@ fn decode_quads_into(
                     )?,
                 };
                 clock.lap(&mut phases.sample);
-                let first = otsu_grid_decode_timed(
+                // The grid's Otsu level, read once: the decode, the near-miss
+                // and weak tests and the dark-border test all split this grid.
+                let otsu = otsu_dark_level(&grid[..grid_count]);
+                let first = otsu_level_decode_timed(
                     decoder,
                     &grid[..grid_count],
+                    otsu,
                     sample_size,
                     border_bits,
                     marker_size,
@@ -482,8 +490,8 @@ fn decode_quads_into(
                             if *max >= 2 {
                                 *best_distance <= max.saturating_add(PERSPECTIVE_RETRY_SLACK_BITS)
                             } else {
-                                let dark_level = otsu_dark_level(&grid[..grid_count])
-                                    .map_or(i16::from(sampler.config.threshold) - 1, i16::from);
+                                let dark_level =
+                                    otsu.map_or(i16::from(sampler.config.threshold) - 1, i16::from);
                                 let key = payload_key_above(
                                     &grid[..grid_count],
                                     sample_size,
@@ -508,8 +516,8 @@ fn decode_quads_into(
                         if *max >= 2 {
                             *best_distance <= max.saturating_add(1)
                         } else {
-                            let dark_level = otsu_dark_level(&grid[..grid_count])
-                                .map_or(i16::from(sampler.config.threshold) - 1, i16::from);
+                            let dark_level =
+                                otsu.map_or(i16::from(sampler.config.threshold) - 1, i16::from);
                             let key = payload_key_above(
                                 &grid[..grid_count],
                                 sample_size,
@@ -527,17 +535,20 @@ fn decode_quads_into(
                     (first, Some(config), Some(plane))
                         if weak
                             && border_mostly_dark(
+                                otsu,
                                 &grid[..grid_count],
                                 sample_size,
                                 border_bits,
                             ) =>
                     {
                         report.weak_refine_count = report.weak_refine_count.saturating_add(1);
-                        match crate::decode::corner_refine::refine_corners(
-                            plane,
-                            sample_corners,
-                            config,
-                        ) {
+                        match *weak_refined.get_or_insert_with(|| {
+                            crate::decode::corner_refine::refine_corners(
+                                plane,
+                                sample_corners,
+                                config,
+                            )
+                        }) {
                             Some(corners) => {
                                 let mut retry = [0u8; MAX_GRID_CELLS];
                                 let count = sample_full_grid_mean3x3_at(
@@ -867,9 +878,10 @@ fn otsu_grid_decode(
     threshold: u8,
     require_dark_border: bool,
 ) -> Result<DecodedMarker, DecodeReject> {
-    otsu_grid_decode_timed(
+    otsu_level_decode_timed(
         decoder,
         grid,
+        otsu_dark_level(grid),
         sample_size,
         border_bits,
         marker_size,
@@ -880,11 +892,14 @@ fn otsu_grid_decode(
     )
 }
 
-/// [`otsu_grid_decode`], lapping `clock` into `phases` after the Otsu level
-/// (and border gate) and after the dictionary lookup.
-fn otsu_grid_decode_timed<C: eidos_core::stage_timing::StageLap>(
+/// [`otsu_grid_decode`] of a grid whose [`otsu_dark_level`] is `otsu`,
+/// lapping `clock` into `phases` after the border gate and after the
+/// dictionary lookup.
+#[allow(clippy::too_many_arguments)]
+fn otsu_level_decode_timed<C: eidos_core::stage_timing::StageLap>(
     decoder: &QuadDecoder,
     grid: &[u8],
+    otsu: Option<u8>,
     sample_size: usize,
     border_bits: usize,
     marker_size: usize,
@@ -893,7 +908,6 @@ fn otsu_grid_decode_timed<C: eidos_core::stage_timing::StageLap>(
     clock: &mut C,
     phases: &mut crate::DecodeSubstageNs,
 ) -> Result<DecodedMarker, DecodeReject> {
-    let otsu = otsu_dark_level(grid);
     if require_dark_border
         && let Some(level) = otsu
         && bright_border_percent_above(grid, sample_size, border_bits, level)
@@ -1550,8 +1564,14 @@ fn bright_border_percent_above(
 
 /// Whether at most [`WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT`] of the
 /// border ring of a sampled full grid reads bright at the grid's Otsu level.
-fn border_mostly_dark(grid: &[u8], sample_size: usize, border_bits: usize) -> bool {
-    let Some(dark_level) = otsu_dark_level(grid) else {
+/// `otsu` is the grid's [`otsu_dark_level`].
+fn border_mostly_dark(
+    otsu: Option<u8>,
+    grid: &[u8],
+    sample_size: usize,
+    border_bits: usize,
+) -> bool {
+    let Some(dark_level) = otsu else {
         return false;
     };
     let (mut cells, mut bright) = (0u32, 0u32);

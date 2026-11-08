@@ -341,6 +341,8 @@ mod border;
 mod detection;
 mod dictionary_decode;
 pub(super) mod grid;
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod grid_neon;
 mod sampler;
 
 pub use detection::{MAX_BRIGHT_BORDER_PERCENT, WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT};

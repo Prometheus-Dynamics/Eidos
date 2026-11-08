@@ -130,6 +130,21 @@ pub(crate) fn projective_weights(corners: [PointF; 4]) -> Option<[f32; 3]> {
 fn perspective_cell_centres(
     corners: [PointF; 4],
     sample_size: usize,
+    weights: [f32; 3],
+    xs: &mut [f32; MAX_GRID_CELLS],
+    ys: &mut [f32; MAX_GRID_CELLS],
+) {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    return super::grid_neon::perspective_cell_centres(corners, sample_size, weights, xs, ys);
+    #[allow(unreachable_code)]
+    perspective_cell_centres_scalar(corners, sample_size, weights, xs, ys)
+}
+
+/// [`perspective_cell_centres`] in scalar code, one cell at a time.
+#[cfg_attr(all(feature = "neon", target_arch = "aarch64"), allow(dead_code))]
+fn perspective_cell_centres_scalar(
+    corners: [PointF; 4],
+    sample_size: usize,
     [w1, w2, w3]: [f32; 3],
     xs: &mut [f32; MAX_GRID_CELLS],
     ys: &mut [f32; MAX_GRID_CELLS],
@@ -367,13 +382,12 @@ pub(crate) fn sample_full_grid_point_at(
         let mut xs = [0.0f32; MAX_GRID_CELLS];
         let mut ys = [0.0f32; MAX_GRID_CELLS];
         perspective_cell_centres(corners, sample_size, weights, &mut xs, &mut ys);
-        for index in 0..count {
-            let value = plane.bilinear(xs[index], ys[index]);
-            values[index] = value.round().clamp(0.0, 255.0) as u8;
-        }
+        bilinear_cells(plane, &xs[..count], &ys[..count], &mut values[..count]);
         return Ok(count);
     }
     let (p00, p10, p11, p01) = (corners[0], corners[1], corners[2], corners[3]);
+    let mut xs = [0.0f32; MAX_GRID_CELLS];
+    let mut ys = [0.0f32; MAX_GRID_CELLS];
     let mut index = 0usize;
     for gy in 0..sample_size {
         let v = (gy as f32 + 0.5) / sample_size as f32;
@@ -381,12 +395,26 @@ pub(crate) fn sample_full_grid_point_at(
             let u = (gx as f32 + 0.5) / sample_size as f32;
             let (top_x, top_y) = (lerp(p00.x, p10.x, u), lerp(p00.y, p10.y, u));
             let (bottom_x, bottom_y) = (lerp(p01.x, p11.x, u), lerp(p01.y, p11.y, u));
-            let value = plane.bilinear(lerp(top_x, bottom_x, v), lerp(top_y, bottom_y, v));
-            values[index] = value.round().clamp(0.0, 255.0) as u8;
+            xs[index] = lerp(top_x, bottom_x, v);
+            ys[index] = lerp(top_y, bottom_y, v);
             index += 1;
         }
     }
+    bilinear_cells(plane, &xs[..count], &ys[..count], &mut values[..count]);
     Ok(count)
+}
+
+/// Each cell's bilinear luma at its centre, rounded: `values[i]` from
+/// `(xs[i], ys[i])`; NEON lanes where they run, the scalar sample
+/// elsewhere, bit for bit the same.
+fn bilinear_cells(plane: StridedLuma<'_>, xs: &[f32], ys: &[f32], values: &mut [u8]) {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if super::grid_neon::bilinear_cells(plane, xs, ys, values) {
+        return;
+    }
+    for ((value, &x), &y) in values.iter_mut().zip(xs).zip(ys) {
+        *value = plane.bilinear(x, y).round().clamp(0.0, 255.0) as u8;
+    }
 }
 
 #[inline(always)]
@@ -457,6 +485,14 @@ pub(crate) fn is_border_cell(gx: usize, gy: usize, sample_size: usize, border_bi
 /// largest between-class variance), computed by sweeping the splits between
 /// distinct sorted values.
 pub(crate) fn otsu_dark_level(values: &[u8]) -> Option<u8> {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    return super::grid_neon::otsu_dark_level(values);
+    #[allow(unreachable_code)]
+    otsu_dark_level_scalar(values)
+}
+
+/// [`otsu_dark_level`] in scalar code, one split at a time.
+pub(crate) fn otsu_dark_level_scalar(values: &[u8]) -> Option<u8> {
     let count = values.len();
     if count > MAX_GRID_CELLS {
         return None;
@@ -617,6 +653,101 @@ mod tests {
         }
         assert_eq!(otsu_dark_level(&[7; 10]), None);
         assert_eq!(otsu_dark_level(&[]), None);
+        assert_eq!(otsu_dark_level(&[3, 9]), Some(3));
+    }
+
+    /// The dispatched Otsu level (NEON lanes on AArch64) is the scalar
+    /// sweep's on every grid, ties and near-ties of the split variance
+    /// included.
+    #[test]
+    fn dispatched_otsu_matches_the_scalar_sweep() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for trial in 0..200_000 {
+            let len = [64usize, 81, 49, 36, 1, 2, 3, 5, 16, 63][trial % 10];
+            let spread = [255u64, 4, 40, 2, 1, 128][trial % 6];
+            let base = (next() % 256) as u8;
+            let mut values: Vec<u8> = (0..len)
+                .map(|_| base.saturating_add((next() % (spread + 1)) as u8))
+                .collect();
+            if trial % 7 == 0 {
+                // Two-level grids: exact ties between splits are common.
+                let (a, b) = ((next() % 256) as u8, (next() % 256) as u8);
+                for v in &mut values {
+                    *v = if next() & 1 == 0 { a } else { b };
+                }
+            }
+            assert_eq!(
+                otsu_dark_level(&values),
+                otsu_dark_level_scalar(&values),
+                "{values:?}"
+            );
+        }
+    }
+
+    /// The NEON cell centres and bilinear cell reads are the scalar ones
+    /// bit for bit, over random quads on a random plane (edges and clamped
+    /// positions included).
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[test]
+    fn neon_cells_match_the_scalar_cells() {
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let (w, h) = (97usize, 61usize);
+        let data: Vec<u8> = (0..w * h).map(|_| next() as u8).collect();
+        let plane = StridedLuma::new(&data, w, w, h).expect("plane");
+        let mut unit = move || (next() % 1_000_000) as f32 / 1_000_000.0;
+        for trial in 0..20_000 {
+            let n = [8usize, 6, 9, 3, 1][trial % 5];
+            let corners = [(); 4].map(|_| PointF {
+                x: unit() * 120.0 - 10.0,
+                y: unit() * 80.0 - 10.0,
+            });
+            let weights = [
+                unit() * 3.0 + 0.05,
+                unit() * 3.0 + 0.05,
+                unit() * 3.0 + 0.05,
+            ];
+            let (mut xa, mut ya) = ([0.0f32; MAX_GRID_CELLS], [0.0f32; MAX_GRID_CELLS]);
+            let (mut xb, mut yb) = ([0.0f32; MAX_GRID_CELLS], [0.0f32; MAX_GRID_CELLS]);
+            super::super::grid_neon::perspective_cell_centres(
+                corners, n, weights, &mut xa, &mut ya,
+            );
+            perspective_cell_centres_scalar(corners, n, weights, &mut xb, &mut yb);
+            for i in 0..n * n {
+                assert_eq!(
+                    xa[i].to_bits(),
+                    xb[i].to_bits(),
+                    "x {i} {corners:?} {weights:?}"
+                );
+                assert_eq!(
+                    ya[i].to_bits(),
+                    yb[i].to_bits(),
+                    "y {i} {corners:?} {weights:?}"
+                );
+            }
+            let mut fast = [0u8; MAX_GRID_CELLS];
+            assert!(super::super::grid_neon::bilinear_cells(
+                plane,
+                &xa[..n * n],
+                &ya[..n * n],
+                &mut fast[..n * n]
+            ));
+            for i in 0..n * n {
+                let slow = plane.bilinear(xa[i], ya[i]).round().clamp(0.0, 255.0) as u8;
+                assert_eq!(fast[i], slow, "cell {i} at ({}, {})", xa[i], ya[i]);
+            }
+        }
     }
 
     #[test]

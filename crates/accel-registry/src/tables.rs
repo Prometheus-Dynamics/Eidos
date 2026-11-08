@@ -12671,6 +12671,10 @@ pub(crate) static KERNELS: &[Kernel] = &[
 
 pub(crate) static EXEMPT: &[Exempt] = &[
     Exempt {
+        path: "crates/aruco/src/detect/decode_quad/grid_neon.rs",
+        reason: "dispatch or helper code of aruco.decode; its kernels are registered under the family's ops",
+    },
+    Exempt {
         path: "crates/aruco/src/detect/luma_plane/neon.rs",
         reason: "dispatch or helper code of aruco.decode; its kernels are registered under the family's ops",
     },
