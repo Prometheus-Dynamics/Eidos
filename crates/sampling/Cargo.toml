@@ -27,6 +27,7 @@ simd = ["eidos-frame/simd"]
 neon = ["eidos-frame/neon"]
 rvv = ["simd", "eidos-frame/rvv"]
 x86 = ["eidos-frame/x86"]
+backend-test-override = ["eidos-frame/backend-test-override"]
 
 [lints.rust]
 unsafe_code = "deny"

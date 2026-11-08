@@ -92,11 +92,11 @@ lane_armv7() {
         if declares "$c" neon; then
             local std
             std=$(std_of "$c")
-            step cargo clippy --target $t --all-targets --no-default-features --features "${std}neon" -p "$c" -- -D warnings
+            step cargo clippy --target $t --all-targets --no-default-features --features "${std}neon,backend-test-override" -p "$c" -- -D warnings
             for expect in 1 0; do
                 echo "### qemu -cpu cortex-a7 (EIDOS_ARMV7_NEON=$expect ARM_EXPECT_NEON=$expect)"
                 ARM_QEMU_CPU=cortex-a7 EIDOS_ARMV7_NEON=$expect ARM_EXPECT_NEON=$expect \
-                    step cargo test -q --target $t --no-default-features --features "${std}neon" -p "$c"
+                    step cargo test -q --target $t --no-default-features --features "${std}neon,backend-test-override" -p "$c"
             done
         else
             step cargo test -q --target $t -p "$c"

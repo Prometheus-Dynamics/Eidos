@@ -19,7 +19,7 @@
 #                 daedalus-accel's conform counts ARMv7 NEON (and RVV) only
 #                 when the target feature is in the rustflags (stable `cfg`
 #                 cannot see it there), and Eidos's kernels detect NEON at run
-#                 time (EIDOS_ARMV7_NEON=1)
+#                 time (HWCAP_NEON)
 #   a53 a55       qemu-aarch64 -cpu cortex-a53 / cortex-a55, the in-order
 #                 core class (eidos_frame::arm_core::CoreClass, read from
 #                 the emulated MIDR): every crate's tests as in the aarch64
@@ -230,7 +230,7 @@ lane_armv7() {
     export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_RUNNER="$root_dir/scripts/qemu-arm.sh"
     export ACCEL_TARGET=$t ACCEL_RUNNER="qemu-arm cortex-a7"
     for c in "${crates[@]}"; do
-        ARM_QEMU_CPU=cortex-a7 EIDOS_ARMV7_NEON=1 ARM_EXPECT_NEON=1 \
+        ARM_QEMU_CPU=cortex-a7 ARM_EXPECT_NEON=1 \
             run armv7 "$c" test --target $t --no-default-features --features "$(features_of "$c" std neon)"
     done
 }

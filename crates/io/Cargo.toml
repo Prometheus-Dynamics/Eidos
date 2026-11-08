@@ -32,6 +32,7 @@ jpeg = ["dep:zune-jpeg"]
 # The JPEG decoder's own x86 and NEON kernels, opt-in like the workspace's.
 x86 = ["zune-jpeg?/x86"]
 neon = ["zune-jpeg?/neon"]
+backend-test-override = ["eidos-frame/backend-test-override"]
 
 [lints]
 workspace = true

@@ -39,6 +39,7 @@ simd = ["eidos-frame/simd"]
 neon = ["eidos-frame/neon", "eidos-scratch/neon"]
 rvv = ["simd", "eidos-frame/rvv", "eidos-scratch/rvv"]
 x86 = ["eidos-frame/x86", "eidos-scratch/x86"]
+backend-test-override = ["eidos-frame/backend-test-override", "eidos-scratch/backend-test-override"]
 
 [lints.rust]
 unsafe_code = "deny"

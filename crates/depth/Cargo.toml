@@ -31,6 +31,7 @@ rvv = ["simd", "eidos-frame/rvv"]
 
 # The workspace lints, with `unsafe_code` at deny rather than forbid: the
 # steady-state allocation test installs a counting global allocator.
+backend-test-override = ["eidos-frame/backend-test-override"]
 [lints.rust]
 unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"

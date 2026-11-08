@@ -142,6 +142,7 @@ x86 = [
 
 # The workspace lints, with `unsafe_code` denied rather than forbidden so the
 # allocation test can install a counting global allocator.
+backend-test-override = ["eidos-frame/backend-test-override"]
 [lints.rust]
 unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"

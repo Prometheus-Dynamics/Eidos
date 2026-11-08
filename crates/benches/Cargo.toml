@@ -303,6 +303,7 @@ stage-timing = [
 
 # `lk_track_bench --stages`: the sparse Lucas-Kanade stage clocks.
 lk-stage-timing = ["eidos-motion/stage-timing"]
+backend-test-override = ["eidos-frame/backend-test-override", "eidos-scratch/backend-test-override"]
 
 [lints.rust]
 # `deny`, not `forbid`: support/heap_counter.rs is the one module allowed to

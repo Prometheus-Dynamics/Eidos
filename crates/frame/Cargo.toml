@@ -28,6 +28,10 @@ simd = ["dep:wide"]
 neon = []
 rvv = []
 x86 = []
+# Compiles in the EIDOS_ARMV7_NEON=0 override of the 32-bit ARM NEON detection:
+# test lanes only (qemu has no ARMv7 core with D32 and without NEON). No
+# shipped build reads the environment for it.
+backend-test-override = ["std"]
 
 [lints.rust]
 unsafe_code = "deny"

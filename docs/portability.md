@@ -96,7 +96,8 @@ and its `with` closure must not reach the same key again.
 - On 32-bit ARM Linux (`armv7-unknown-linux-musleabihf`, Cortex-A7 class)
   the same `neon` feature selects the armv7 NEON kernels, chosen at run time:
   `eidos_frame::armv7::available()` reads `HWCAP_NEON` once and caches it,
-  and `EIDOS_ARMV7_NEON=0` (with `std`) keeps them off. They are inline asm
+  and that bit alone decides (the `backend-test-override` feature, for the
+  CI fallback lanes only, adds `EIDOS_ARMV7_NEON=0` to keep them off). They are inline asm
   (the toolchain has no stable 32-bit NEON intrinsics); single precision
   runs on VFP, since ARMv7 NEON flushes subnormals. Bare-metal ARM targets
   (`thumbv7em-none-eabihf`) stay scalar with `neon` on. Link with `rust-lld`

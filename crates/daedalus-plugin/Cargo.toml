@@ -35,6 +35,7 @@ stage-timing = ["eidos-daedalus/stage-timing"]
 # `#[unsafe(no_mangle)]` entry points, which the workspace's
 # `unsafe_code = "forbid"` cannot allow; this crate denies it instead, and
 # the macro allows it on the module it expands to.
+backend-test-override = ["eidos-daedalus/backend-test-override"]
 [lints.rust]
 unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"

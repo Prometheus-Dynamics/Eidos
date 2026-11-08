@@ -1,7 +1,8 @@
 //! 32-bit ARM NEON support for the bitset row scans: runtime detection and
 //! the three aarch64 intrinsics `neon.rs` uses. eidos-scratch depends on no
 //! other Eidos crate, so this is a small copy of `eidos_frame::armv7`: the
-//! same `HWCAP_NEON` check (cached) and `EIDOS_ARMV7_NEON=0` override, and the
+//! same `HWCAP_NEON` check (cached), the same `EIDOS_ARMV7_NEON=0` test
+//! override (feature `backend-test-override`), and the
 //! same `dreg`-operand asm form of the intrinsics (a 128-bit value is two
 //! `f64` halves the compiler keeps in VFP `d` registers).
 #![allow(unsafe_code, non_camel_case_types)]
@@ -11,8 +12,8 @@ use core::sync::atomic::{AtomicU8, Ordering};
 
 static STATE: AtomicU8 = AtomicU8::new(0);
 
-/// Whether the running core implements NEON (and `EIDOS_ARMV7_NEON` does
-/// not turn it off).
+/// Whether the running core implements NEON (test lanes with
+/// `backend-test-override` can turn it off with `EIDOS_ARMV7_NEON=0`).
 #[inline]
 pub(crate) fn available() -> bool {
     match STATE.load(Ordering::Relaxed) {
@@ -31,7 +32,7 @@ fn detect() -> bool {
     }
     // SAFETY: `getauxval` reads the process's auxiliary vector.
     let hwcap = unsafe { getauxval(AT_HWCAP) };
-    #[cfg(feature = "std")]
+    #[cfg(feature = "backend-test-override")]
     let off = std::env::var_os("EIDOS_ARMV7_NEON").is_some_and(|value| {
         let value = value.to_string_lossy();
         value == "0"
@@ -39,7 +40,7 @@ fn detect() -> bool {
             || value.eq_ignore_ascii_case("false")
             || value.eq_ignore_ascii_case("no")
     });
-    #[cfg(not(feature = "std"))]
+    #[cfg(not(feature = "backend-test-override"))]
     let off = false;
     let present = hwcap & HWCAP_NEON != 0 && !off;
     STATE.store(if present { 2 } else { 1 }, Ordering::Relaxed);

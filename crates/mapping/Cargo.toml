@@ -60,6 +60,7 @@ x86 = [
     "eidos-motion/x86",
     "eidos-calibration/x86",
 ]
+backend-test-override = ["eidos-frame/backend-test-override"]
 
 [lints.rust]
 # Denied rather than forbidden so the RVV kernels (`guided/rvv.rs`) can allow it.

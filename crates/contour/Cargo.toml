@@ -35,6 +35,7 @@ run-quads-substage-timing = []
 # Every sub-step timer of this crate (today the run-quads phases); the
 # umbrella the ArUco stage timers forward to.
 stage-timing = ["run-quads-substage-timing"]
+backend-test-override = ["eidos-frame/backend-test-override"]
 
 [lints.rust]
 unsafe_code = "deny"

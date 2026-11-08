@@ -171,6 +171,7 @@ serde = [
     "eidos-estimation/serde",
     "eidos-temporal?/serde",
 ]
+backend-test-override = ["eidos-frame/backend-test-override"]
 
 [lints]
 workspace = true

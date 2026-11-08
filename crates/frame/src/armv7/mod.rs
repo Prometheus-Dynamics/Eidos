@@ -50,14 +50,14 @@ fn detect() -> bool {
     present
 }
 
-/// `EIDOS_ARMV7_NEON=0` (or `off`, `false`, `no`) keeps the armv7 kernels off
-/// on a NEON core: the scalar fallback on the same binary, for A/B timing on
-/// the device and for the fallback test lanes (qemu-user has no ARMv7 core
-/// with the 32 VFP registers but without NEON, and the toolchain's runtime
-/// needs those registers). Read once, with the detection; without `std` there
-/// is no environment and the kernels follow the hardware bit.
+/// Test lanes only (feature `backend-test-override`): `EIDOS_ARMV7_NEON=0`
+/// (or `off`, `false`, `no`) keeps the armv7 kernels off on a NEON core, the
+/// scalar fallback on the same binary (qemu-user has no ARMv7 core with the
+/// 32 VFP registers but without NEON, and the toolchain's runtime needs those
+/// registers). Read once, with the detection. Every other build follows the
+/// hardware bit; a device A/B builds with and without the `neon` feature.
 fn disabled_by_env() -> bool {
-    #[cfg(feature = "std")]
+    #[cfg(feature = "backend-test-override")]
     {
         std::env::var_os("EIDOS_ARMV7_NEON").is_some_and(|value| {
             let value = value.to_string_lossy();
@@ -67,7 +67,7 @@ fn disabled_by_env() -> bool {
                 || value.eq_ignore_ascii_case("no")
         })
     }
-    #[cfg(not(feature = "std"))]
+    #[cfg(not(feature = "backend-test-override"))]
     {
         false
     }
