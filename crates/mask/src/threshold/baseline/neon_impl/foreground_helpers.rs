@@ -81,29 +81,6 @@ fn append_scalar_foreground_compact_run(
     }
 }
 
-#[inline(always)]
-fn append_scalar_foreground_compact_run_gap1(
-    foreground: bool,
-    x: usize,
-    run_start: &mut usize,
-    runs: &mut CompactRunImage,
-) {
-    const NO_RUN: usize = usize::MAX;
-    if foreground {
-        if *run_start == NO_RUN {
-            *run_start = x;
-        }
-    } else if *run_start != NO_RUN {
-        push_compact_run_reserved_gap1(
-            runs,
-            RowRun {
-                start_x: *run_start as u16,
-                end_x: x as u16,
-            },
-        );
-        *run_start = NO_RUN;
-    }
-}
 
 #[inline(always)]
 unsafe fn sum_u16_window_u32(ptr: *const u16, len: usize) -> u32 {

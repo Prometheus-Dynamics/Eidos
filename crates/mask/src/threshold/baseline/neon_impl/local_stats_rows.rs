@@ -515,21 +515,23 @@ pub(crate) fn adaptive_mean_radius5_add_sub_threshold_row_compact_runs_shrn_u16(
                 )
             }
             (1, ThresholdPolarity::BinaryInv) => {
-                if len == 1280 && offset == 9 {
-                    adaptive_mean_radius5_add_sub_threshold_row_compact_runs_1280_inv_offset::<9>(
+                if len >= INV_OFFSET_MIN_WIDTH && offset == 9 {
+                    adaptive_mean_radius5_add_sub_threshold_row_compact_runs_inv_offset::<9>(
                         src_data,
                         add_data,
                         sub_data,
                         &mut column_sums[..len],
+                        len,
                         run_start,
                         runs,
                     )
-                } else if len == 1280 && offset == 10 {
-                    adaptive_mean_radius5_add_sub_threshold_row_compact_runs_1280_inv_offset::<10>(
+                } else if len >= INV_OFFSET_MIN_WIDTH && offset == 10 {
+                    adaptive_mean_radius5_add_sub_threshold_row_compact_runs_inv_offset::<10>(
                         src_data,
                         add_data,
                         sub_data,
                         &mut column_sums[..len],
+                        len,
                         run_start,
                         runs,
                     )
@@ -615,12 +617,13 @@ pub(crate) fn adaptive_mean_box_add_sub_threshold_row_compact_runs_shrn_u16<cons
                 )
             }
             (1, ThresholdPolarity::BinaryInv) => {
-                if RADIUS == 7 && offset == 4 && len == 1280 {
-                    adaptive_mean_radius7_add_sub_threshold_row_compact_runs_1280_inv_offset4(
+                if RADIUS == 7 && offset == 4 && len >= INV_OFFSET_MIN_WIDTH {
+                    adaptive_mean_radius7_add_sub_threshold_row_compact_runs_inv_offset::<4>(
                         src_data,
                         add_data,
                         sub_data,
                         column_sums,
+                        len,
                         run_start,
                         runs,
                     )
