@@ -164,6 +164,19 @@ pub(crate) fn draw_line(
     if start.y == end.y {
         return draw_horizontal_line_span(rows, channels, width, height, start, end, color, config);
     }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if crate::raster::rvv::line(
+        rows,
+        Some(channels),
+        width,
+        height,
+        start,
+        end,
+        color,
+        config.blend,
+    )? {
+        return Ok(());
+    }
 
     let mut x0 = start.x;
     let mut y0 = start.y;

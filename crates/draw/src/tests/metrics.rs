@@ -81,6 +81,17 @@ fn filled_rect_reports_the_span_fill_backend() {
             CvBackendKind::ScalarSpecialized
         }
     );
+    // The byte fill has its own RVV kernel.
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    assert_eq!(
+        draw_backend(FixtureFormat::R8, DrawConfig::default()),
+        if eidos_frame::rvv::available() {
+            CvBackendKind::Rvv
+        } else {
+            CvBackendKind::ScalarSpecialized
+        }
+    );
+    #[cfg(not(all(feature = "rvv", target_arch = "riscv64")))]
     assert_eq!(
         draw_backend(FixtureFormat::R8, DrawConfig::default()),
         CvBackendKind::ScalarSpecialized

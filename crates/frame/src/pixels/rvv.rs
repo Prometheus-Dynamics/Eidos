@@ -559,6 +559,221 @@ unsafe fn packed4_loop(src: *const u8, dst: *mut u8, n: usize, additive: usize) 
     );
 }
 
+/// The layout-converting replace overlay (`replace_overlay_row`): each pixel's
+/// red, green and blue moved to the destination layout, and alpha copied or,
+/// from a three-byte source, set to 255. False without V, or for a pair of
+/// layouts this does not convert (a same-layout copy is the caller's).
+pub(super) fn replace_packed_row(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> bool {
+    if !available() || src_channels == dst_channels {
+        return false;
+    }
+    let (sbpp, dbpp) = (
+        src_channels.bytes_per_pixel(),
+        dst_channels.bytes_per_pixel(),
+    );
+    let red_first = |c| matches!(c, PackedChannels::Rgb | PackedChannels::Rgba);
+    let swap = red_first(src_channels) != red_first(dst_channels);
+    let n = width.min(src.len() / sbpp).min(dst.len() / dbpp);
+    if n != 0 {
+        // SAFETY: V is present; `n` pixels of each layout lie inside the rows.
+        unsafe {
+            replace_loop(
+                src.as_ptr(),
+                dst.as_mut_ptr(),
+                n,
+                usize::from(sbpp == 4),
+                usize::from(dbpp == 4),
+                usize::from(swap),
+            )
+        };
+    }
+    true
+}
+
+/// One strip of pixels per pass: the source channels deinterleave into
+/// v8-v11 (v11 = 255 from a three-byte source), red and blue swap through v12
+/// when the orders differ, and the destination interleaves from v8.
+#[inline(never)]
+unsafe fn replace_loop(
+    src: *const u8,
+    dst: *mut u8,
+    n: usize,
+    src4: usize,
+    dst4: usize,
+    swap: usize,
+) {
+    asm!(
+        ".option push",
+        ".option arch, +v",
+        "2:",
+        "vsetvli {vl}, {n}, e8, m1, ta, ma",
+        "bnez {src4}, 3f",
+        "vlseg3e8.v v8, ({src})",
+        "vmv.v.x v11, {c255}",
+        "mul {step}, {vl}, {three}",
+        "j 4f",
+        "3:",
+        "vlseg4e8.v v8, ({src})",
+        "slli {step}, {vl}, 2",
+        "4:",
+        "add {src}, {src}, {step}",
+        "beqz {swap}, 5f",
+        "vmv1r.v v12, v8",
+        "vmv1r.v v8, v10",
+        "vmv1r.v v10, v12",
+        "5:",
+        "bnez {dst4}, 6f",
+        "vsseg3e8.v v8, ({dst})",
+        "mul {step}, {vl}, {three}",
+        "j 7f",
+        "6:",
+        "vsseg4e8.v v8, ({dst})",
+        "slli {step}, {vl}, 2",
+        "7:",
+        "add {dst}, {dst}, {step}",
+        "sub {n}, {n}, {vl}",
+        "bnez {n}, 2b",
+        ".option pop",
+        vl = out(reg) _,
+        step = out(reg) _,
+        n = inout(reg) n => _,
+        src = inout(reg) src => _,
+        dst = inout(reg) dst => _,
+        src4 = in(reg) src4,
+        dst4 = in(reg) dst4,
+        swap = in(reg) swap,
+        three = in(reg) 3usize,
+        c255 = in(reg) 255usize,
+        options(nostack),
+    );
+}
+
+/// One stroke's colour rule over the `n` pixels of `pixels` (`bpp` of 1, 3 or
+/// 4 bytes each), for the draw crate's run writer. `mode` 0 sets each channel
+/// to `k`; 2 adds `k` with saturation; any other value blends
+/// `(d * inv + k) / 255`, the division exact for `d * inv + k <= 255 * 255 +
+/// 127`. Alpha (the fourth byte) becomes `alpha`. Returns false, with nothing
+/// written, without V.
+pub fn paint_run(
+    pixels: &mut [u8],
+    n: usize,
+    bpp: usize,
+    mode: usize,
+    k: [usize; 3],
+    inv: usize,
+    alpha: usize,
+) -> bool {
+    assert!(matches!(bpp, 1 | 3 | 4), "one, three or four bytes a pixel");
+    assert!(pixels.len() / bpp >= n, "run inside the row");
+    if !crate::rvv::available() {
+        return false;
+    }
+    if n != 0 {
+        // SAFETY: V is present; `n` pixels of `bpp` bytes lie inside `pixels`.
+        unsafe { paint_loop(pixels.as_mut_ptr(), n, bpp, mode, k, inv, alpha) };
+    }
+    true
+}
+
+#[inline(never)]
+unsafe fn paint_loop(
+    p: *mut u8,
+    n: usize,
+    bpp: usize,
+    mode: usize,
+    k: [usize; 3],
+    inv: usize,
+    alpha: usize,
+) {
+    asm!(
+        ".option push",
+        ".option arch, +v",
+        "2:",
+        "vsetvli {vl}, {n}, e8, m1, ta, ma",
+        "li {t}, 3",
+        "bltu {bpp}, {t}, 3f",
+        "beq {bpp}, {t}, 4f",
+        "vlseg4e8.v v8, ({p})",
+        "j 5f",
+        "3:",
+        "vle8.v v8, ({p})",
+        "j 5f",
+        "4:",
+        "vlseg3e8.v v8, ({p})",
+        "5:",
+        "beqz {mode}, 6f",
+        "li {t}, 2",
+        "beq {mode}, {t}, 7f",
+        // Blend: div255(d * inv + k) per channel.
+        "vwmulu.vx v12, v8, {inv}",
+        "vwmulu.vx v14, v9, {inv}",
+        "vwmulu.vx v16, v10, {inv}",
+        "vsetvli zero, {vl}, e16, m2, ta, ma",
+        "vadd.vx v12, v12, {k0}",
+        "vadd.vx v14, v14, {k1}",
+        "vadd.vx v16, v16, {k2}",
+        "vsrl.vi v18, v12, 8",
+        "vadd.vv v12, v12, v18",
+        "vsrl.vi v18, v14, 8",
+        "vadd.vv v14, v14, v18",
+        "vsrl.vi v18, v16, 8",
+        "vadd.vv v16, v16, v18",
+        "vadd.vi v12, v12, 1",
+        "vadd.vi v14, v14, 1",
+        "vadd.vi v16, v16, 1",
+        "vsetvli zero, {vl}, e8, m1, ta, ma",
+        "vnsrl.wi v8, v12, 8",
+        "vnsrl.wi v9, v14, 8",
+        "vnsrl.wi v10, v16, 8",
+        "j 8f",
+        "6:",
+        "vmv.v.x v8, {k0}",
+        "vmv.v.x v9, {k1}",
+        "vmv.v.x v10, {k2}",
+        "j 8f",
+        "7:",
+        "vsaddu.vx v8, v8, {k0}",
+        "vsaddu.vx v9, v9, {k1}",
+        "vsaddu.vx v10, v10, {k2}",
+        "8:",
+        "vmv.v.x v11, {alpha}",
+        "li {t}, 3",
+        "bltu {bpp}, {t}, 9f",
+        "beq {bpp}, {t}, 10f",
+        "vsseg4e8.v v8, ({p})",
+        "j 11f",
+        "9:",
+        "vse8.v v8, ({p})",
+        "j 11f",
+        "10:",
+        "vsseg3e8.v v8, ({p})",
+        "11:",
+        "mul {t}, {vl}, {bpp}",
+        "add {p}, {p}, {t}",
+        "sub {n}, {n}, {vl}",
+        "bnez {n}, 2b",
+        ".option pop",
+        vl = out(reg) _,
+        t = out(reg) _,
+        n = inout(reg) n => _,
+        p = inout(reg) p => _,
+        bpp = in(reg) bpp,
+        mode = in(reg) mode,
+        k0 = in(reg) k[0],
+        k1 = in(reg) k[1],
+        k2 = in(reg) k[2],
+        inv = in(reg) inv,
+        alpha = in(reg) alpha,
+        options(nostack),
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -922,6 +1137,53 @@ mod tests {
                             sub,
                         );
                         assert_eq!(public, want, "trail dispatch n={n}");
+                    }
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn rvv_replace_overlay_rows_match_scalar() {
+        crate::accel::conform(
+            "eidos.draw.overlay_frame_replace",
+            daedalus_accel::Backend::Rvv,
+            || {
+                let all = [
+                    PackedChannels::Rgb,
+                    PackedChannels::Bgr,
+                    PackedChannels::Rgba,
+                    PackedChannels::Bgra,
+                ];
+                // The channel index of red, green, blue and alpha.
+                let order = |c: PackedChannels| match c {
+                    PackedChannels::Rgb | PackedChannels::Rgba => [0, 1, 2, 3],
+                    PackedChannels::Bgr | PackedChannels::Bgra => [2, 1, 0, 3],
+                };
+                let widths = (0..=70).chain([95, 127, 128, 129, 257, 1000, 1283]);
+                for n in widths {
+                    for &from in &all {
+                        for &to in &all {
+                            let (sb, db) = (from.bytes_per_pixel(), to.bytes_per_pixel());
+                            let src = bytes(0x63 + n as u64 * 7 + sb as u64, n * sb);
+                            let base = bytes(0x74 + n as u64, n * db + 3);
+                            let mut want = base.clone();
+                            for x in 0..n {
+                                let (so, d) = (order(from), order(to));
+                                for c in 0..3 {
+                                    want[x * db + d[c]] = src[x * sb + so[c]];
+                                }
+                                if db == 4 {
+                                    want[x * db + 3] = if sb == 4 { src[x * sb + 3] } else { 255 };
+                                }
+                            }
+                            let mut got = base.clone();
+                            let ran = replace_packed_row(from, to, n, &src, &mut got);
+                            assert_eq!(ran, available() && from != to);
+                            if ran {
+                                assert_eq!(got, want, "{from:?} -> {to:?} n={n}");
+                            }
+                        }
                     }
                 }
             },

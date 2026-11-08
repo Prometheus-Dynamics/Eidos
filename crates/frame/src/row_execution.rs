@@ -1662,6 +1662,16 @@ fn copy_window_rows_serial(
     {
         return;
     }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if crate::row_kernels::rvv::copy_window_rows(
+        source,
+        destination,
+        row_bytes,
+        source_stride,
+        destination_stride,
+    ) {
+        return;
+    }
     if source_stride == row_bytes && destination_stride == row_bytes {
         destination.copy_from_slice(source);
         return;

@@ -10,6 +10,8 @@
 
 use core::sync::atomic::{AtomicU8, Ordering};
 
+pub use crate::pixels::paint_run;
+
 const UNKNOWN: u8 = 0;
 const ABSENT: u8 = 1;
 const PRESENT: u8 = 2;

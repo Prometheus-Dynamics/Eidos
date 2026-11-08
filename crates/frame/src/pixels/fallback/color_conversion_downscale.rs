@@ -626,6 +626,12 @@ pub fn overlay_packed_row_with_backend(
         return Ok(eidos_core::CvBackendKind::ScalarSpecialized);
     }
 
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if blend == PackedOverlayBlendMode::Replace
+        && rvv::replace_packed_row(src_channels, dst_channels, width, src, dst)
+    {
+        return Ok(eidos_core::CvBackendKind::Rvv);
+    }
     match blend {
         PackedOverlayBlendMode::Replace => {
             replace_overlay_row(src_layout, dst_layout, width, src, dst)

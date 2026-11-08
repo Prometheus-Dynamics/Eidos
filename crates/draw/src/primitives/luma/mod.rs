@@ -19,6 +19,10 @@ pub(crate) fn draw_luma_line(
         };
         return draw_stroke_segment(&mut canvas, start, end, color);
     }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if crate::raster::rvv::line(rows, None, width, height, start, end, color, config.blend)? {
+        return Ok(());
+    }
     let mut x0 = start.x;
     let mut y0 = start.y;
     let x1 = end.x;

@@ -34,6 +34,18 @@ pub(crate) fn draw_rect(
         ];
         draw_polyline(rows, channels, width, height, &corners, true, color, config)?;
     } else {
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if crate::raster::rvv::rect_outline(
+            rows,
+            channels,
+            width,
+            height,
+            rect,
+            color,
+            config.blend,
+        )? {
+            return Ok(());
+        }
         for x in x0..=x1 {
             draw_point(
                 rows,

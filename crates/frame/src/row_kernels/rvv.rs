@@ -258,3 +258,114 @@ pub unsafe fn median_5x5_row_pair(
 ) -> bool {
     unsafe { super::median5_backend::row_pair::<RvvBlock>(rows, width, dst0, dst1, scratch) }
 }
+
+/// `dst.copy_from_slice(src)` as RVV byte strips (at LMUL 8), for the
+/// strided window copies (`crate::row_execution`): the platform `memcpy`
+/// (musl's on riscv64) moves a word at a time. `false` without V or for
+/// slices of different lengths (the scalar copy reports them).
+pub(crate) fn copy_bytes(src: &[u8], dst: &mut [u8]) -> bool {
+    if !crate::rvv::available() || src.len() != dst.len() {
+        return false;
+    }
+    if !src.is_empty() {
+        // SAFETY: V is present; both slices hold `len` bytes and do not overlap
+        // (one is shared, one exclusive).
+        unsafe { copy_loop(src.as_ptr(), dst.as_mut_ptr(), src.len()) };
+    }
+    true
+}
+
+#[inline(never)]
+unsafe fn copy_loop(src: *const u8, dst: *mut u8, n: usize) {
+    asm!(
+        ".option push",
+        ".option arch, +v",
+        "2:",
+        "vsetvli {vl}, {n}, e8, m8, ta, ma",
+        "vle8.v v8, ({src})",
+        "vse8.v v8, ({dst})",
+        "add {src}, {src}, {vl}",
+        "add {dst}, {dst}, {vl}",
+        "sub {n}, {n}, {vl}",
+        "bnez {n}, 2b",
+        ".option pop",
+        vl = out(reg) _,
+        n = inout(reg) n => _,
+        src = inout(reg) src => _,
+        dst = inout(reg) dst => _,
+        options(nostack),
+    );
+}
+
+/// `copy_window_rows_serial` (in `crate::row_execution`) with every row
+/// copied by [`copy_bytes`], in the same order; `false` without V or where
+/// the scalar copy would panic.
+pub(crate) fn copy_window_rows(
+    source: &[u8],
+    destination: &mut [u8],
+    row_bytes: usize,
+    source_stride: usize,
+    destination_stride: usize,
+) -> bool {
+    if !crate::rvv::available() {
+        return false;
+    }
+    if source_stride == row_bytes && destination_stride == row_bytes {
+        return copy_bytes(source, destination);
+    }
+    let source_last_start = source.len() - row_bytes;
+    let destination_last_start = destination.len() - row_bytes;
+    let (source_rows, source_last) = source.split_at(source_last_start);
+    let (destination_rows, destination_last) = destination.split_at_mut(destination_last_start);
+    for (source_row, destination_row) in source_rows
+        .chunks_exact(source_stride)
+        .zip(destination_rows.chunks_exact_mut(destination_stride))
+    {
+        copy_bytes(&source_row[..row_bytes], &mut destination_row[..row_bytes]);
+    }
+    copy_bytes(source_last, destination_last);
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec::Vec;
+
+    #[test]
+    fn rvv_window_copies_match_scalar() {
+        crate::accel::conform("eidos.geometry.crop", daedalus_accel::Backend::Rvv, || {
+            if !crate::rvv::available() {
+                return;
+            }
+            for row_bytes in (1..=70).chain([95, 127, 128, 129, 257, 1283]) {
+                for (pad_src, pad_dst, rows) in [
+                    (0usize, 0usize, 3usize),
+                    (3, 0, 4),
+                    (0, 5, 2),
+                    (7, 2, 5),
+                    (1, 1, 1),
+                ] {
+                    let (ss, ds) = (row_bytes + pad_src, row_bytes + pad_dst);
+                    let src: Vec<u8> = (0..ss * (rows - 1) + row_bytes)
+                        .map(|i| (i * 31 + i / 9) as u8)
+                        .collect();
+                    let base: Vec<u8> = (0..ds * (rows - 1) + row_bytes)
+                        .map(|i| (i * 7) as u8 ^ 0x5a)
+                        .collect();
+                    let mut want = base.clone();
+                    for y in 0..rows {
+                        want[y * ds..y * ds + row_bytes]
+                            .copy_from_slice(&src[y * ss..y * ss + row_bytes]);
+                    }
+                    let mut got = base.clone();
+                    assert!(copy_window_rows(&src, &mut got, row_bytes, ss, ds));
+                    assert_eq!(
+                        got, want,
+                        "row_bytes {row_bytes} strides {ss} {ds} rows {rows}"
+                    );
+                }
+            }
+        });
+    }
+}

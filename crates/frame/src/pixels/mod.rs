@@ -15,6 +15,8 @@ mod neon;
 mod neon_sad;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 mod rvv;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+pub use rvv::paint_run;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
 
