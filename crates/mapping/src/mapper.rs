@@ -7,10 +7,11 @@ pub(crate) struct Sighting {
     pub(crate) corners: [PixelCoordinate; 4],
 }
 use crate::api::{
-    AlignmentState, CalibrationInfo, CameraSetup, FrameInput, FrameOutput, Hypothesis,
-    KeyframeMove, LoopCorrection, MapDelta, MapError, MapSizes, MapSnapshot, MapperConfig,
-    ObservedTag, PointBuffer, PointRecord, PoseEstimate, PosePrior, PosedFrame, RigPose, Status,
-    TagRecord, TrackingState, TrajectoryCorrection, TrajectoryDelta, TrajectoryPose, WeakPose,
+    AlignmentState, CalibrationInfo, CameraSetup, FrameInput, FrameOutput, FrameSource, HalfLevel,
+    Hypothesis, KeyframeMove, LoopCorrection, MapDelta, MapError, MapSizes, MapSnapshot,
+    MapperConfig, ObservedTag, PointBuffer, PointRecord, PoseEstimate, PosePrior, PosedFrame,
+    RigPose, Status, TagRecord, TrackingState, TrajectoryCorrection, TrajectoryDelta,
+    TrajectoryPose, WeakPose,
 };
 use crate::calibrate::{MIN_VIEW_SIDE_PX, VIEW_GAP_S, tag_geometry};
 use crate::guided;
@@ -37,6 +38,7 @@ use eidos_calibration::{
 use eidos_core::catalog::OpParams;
 use eidos_core::{
     BufferPool, ColorSpace, CompanionKind, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution,
+    box_downscale_luma_in,
 };
 use eidos_detectors::aruco::{TrackedTagArgs, TrackedTagOutput};
 use eidos_detectors::catalog::TrackedDetectorParams;
@@ -199,6 +201,16 @@ pub(crate) fn detect_tags(
     frame: &FrameLease,
 ) -> Result<Vec<Sighting>, BoxError> {
     let level = frame.pyramid_level(1).ok_or("level")?;
+    detect_tags_on(detector, out, frame, level)
+}
+
+/// [`detect_tags`] with the half-size level given apart from the frame.
+fn detect_tags_on(
+    detector: &mut eidos_detectors::aruco::TrackedTagDetector,
+    out: &mut TrackedTagOutput,
+    frame: &FrameLease,
+    level: &FrameLease,
+) -> Result<Vec<Sighting>, BoxError> {
     detector.apply_into(TrackedTagArgs { frame, level }, out)?;
     Ok(sightings_of(out))
 }
@@ -238,23 +250,9 @@ pub(crate) struct LevelPools(Vec<BufferPool>);
 const POOLED_LEVELS: usize = 4;
 
 impl LevelPools {
-    /// Pools for `width` x `height` frames: `frames` buffers of the frame
-    /// made up front, the levels' buffers on first use.
-    pub(crate) fn new(width: usize, height: usize, frames: usize) -> Self {
-        let size = |k: usize| (width >> k) * (height >> k);
-        Self(
-            (0..POOLED_LEVELS)
-                .map(|k| match k {
-                    0 => BufferPool::with_limits(frames, size(0), frames),
-                    _ => BufferPool::lazy(size(k), frames),
-                })
-                .collect(),
-        )
-    }
-
-    /// [`Self::new`] with no buffer made up front: the frame's buffers too
-    /// are made on first use, so a caller that never leases a frame (its
-    /// detections come from outside) holds none.
+    /// Pools for `width` x `height` frames, each keeping up to `frames` free
+    /// buffers. Nothing is made up front: a caller that never needs a level
+    /// (or never copies a frame) holds none of its buffers.
     pub(crate) fn lazy(width: usize, height: usize, frames: usize) -> Self {
         let size = |k: usize| (width >> k) * (height >> k);
         Self(
@@ -298,6 +296,30 @@ pub(crate) fn lease(
         }
     }
     Ok(lease.with_box_pyramid_in(1, 1, pools.level(1))?)
+}
+
+/// The offered half-size level of `current` when it can stand in for the box
+/// reduction: the right size, and trusted or exact on sampled rows. The
+/// offer is `given`, or the frame's own level 1 companion.
+fn usable_half<'a>(
+    current: &'a FrameLease,
+    given: Option<HalfLevel<'a>>,
+) -> Result<Option<&'a FrameLease>, BoxError> {
+    let (level, trusted) = match given {
+        Some(HalfLevel { level, trusted }) => (level, trusted),
+        None => match current.pyramid_level(1) {
+            Some(level) => (level, false),
+            None => return Ok(None),
+        },
+    };
+    let (parent, child) = (
+        BorrowedLuma::from_frame(current)?,
+        BorrowedLuma::from_frame(level)?,
+    );
+    let usable = child.width() == parent.width() / 2
+        && child.height() == parent.height() / 2
+        && (trusted || is_box_reduction(parent, child));
+    Ok(usable.then_some(level))
 }
 
 /// A copy of a strided grey view as a pooled frame, tight rows.
@@ -2473,7 +2495,8 @@ struct FrontEnd {
     keyframe_sightings: BTreeMap<usize, Vec<Sighting>>,
     /// The tag sightings the tag map's refit samples (see `TagViews`).
     tag_views: TagViews,
-    prev: Option<Arc<FrameLease>>,
+    /// The copy kept of the last [`FrameInput::copied`] frame.
+    prev: Option<FrameLease>,
     corners_buf: Vec<KeyPoint>,
     alive_idx: Vec<usize>,
     gate: GateScratch,
@@ -2905,9 +2928,9 @@ pub struct LiveMapper {
 }
 
 /// What the frame path hands the map work.
-struct MapInputs {
+struct MapInputs<'a> {
     frame: usize,
-    current: Arc<FrameLease>,
+    current: &'a FrameLease,
     sightings: Vec<Sighting>,
     committed: Option<Committed>,
     ctx: MapCtx,
@@ -2936,7 +2959,6 @@ struct Committed {
 
 /// What the frame path leaves for the map work and the frame's tail.
 struct FrameSolve {
-    current: Arc<FrameLease>,
     sightings: Vec<Sighting>,
     tick: Instant,
     committed: Option<Committed>,
@@ -2970,7 +2992,7 @@ impl LiveMapper {
             camera_from_rig: config.rig_from_camera.map(se3_inverse),
             map_budget: config.map_budget_us.map(Duration::from_micros),
             front: FrontEnd {
-                pools: LevelPools::new(config.width, config.height, 6),
+                pools: LevelPools::lazy(config.width, config.height, 6),
                 detector: params.detector(),
                 out: TrackedTagOutput::default(),
                 tag_solver: RigPoseSolver::new(RigPoseConfig::default()),
@@ -3120,13 +3142,17 @@ impl LiveMapper {
     /// no map change). A frame of the wrong size is a caller error and fails
     /// the same way.
     pub fn process(&mut self, input: FrameInput<'_>) -> Result<FrameOutput<'_>, MapError> {
-        if input.grey.width() != self.width || input.grey.height() != self.height {
+        let (input_width, input_height) = match input.frame {
+            FrameSource::Frame(frame) => {
+                let grey = BorrowedLuma::from_frame(frame).map_err(MapError::internal)?;
+                (grey.width(), grey.height())
+            }
+            FrameSource::CopyOf(grey) => (grey.width(), grey.height()),
+        };
+        if input_width != self.width || input_height != self.height {
             return Err(MapError::InvalidInput(format!(
                 "frame is {}x{}, the mapper runs at {}x{}",
-                input.grey.width(),
-                input.grey.height(),
-                self.width,
-                self.height
+                input_width, input_height, self.width, self.height
             )));
         }
         let frame = self.front.frame;
@@ -3142,7 +3168,9 @@ impl LiveMapper {
         self.advance(
             frame,
             input.t_ns,
-            input.grey,
+            input.frame,
+            input.previous,
+            input.half,
             input.tags,
             input.pose_priors,
             provided,
@@ -3175,23 +3203,87 @@ impl LiveMapper {
         Ok(self.output(frame, input.t_ns))
     }
 
-    /// Tracks and maps one frame: the frame path, the map work, then the frame's
-    /// tail. Errors here are internal (the mapper is then discarded).
+    /// Resolves the frame, its half-size level and the previous frame, then
+    /// runs the tick on them. A borrowed frame is read in place; only a
+    /// [`FrameInput::copied`] one is copied, and its copy kept for the next
+    /// tick. A failed tick leaves that copy as it was.
+    #[allow(clippy::too_many_arguments)]
     fn advance(
         &mut self,
         frame: usize,
         t_ns: i64,
-        grey: BorrowedLuma<'_>,
+        source: FrameSource<'_>,
+        previous: Option<&FrameLease>,
+        half: Option<HalfLevel<'_>>,
         external: Option<&TrackedTagOutput>,
         priors: &[PosePrior],
         provided: Option<Provided<'_>>,
     ) -> Result<(), BoxError> {
+        let tick = Instant::now();
+        let stage = StageLog::start("frame+level");
+        let (borrowed, copied) = match source {
+            FrameSource::Frame(frame) => (Some(frame), None),
+            FrameSource::CopyOf(grey) => {
+                (None, Some(lease(grey, &self.front.pools, frame, provided)?))
+            }
+        };
+        let current = borrowed.or(copied.as_ref()).ok_or("no frame")?;
+        let offered = match source {
+            FrameSource::Frame(_) => usable_half(current, half)?,
+            FrameSource::CopyOf(_) => current.pyramid_level(1),
+        };
+        let built = match offered {
+            Some(_) => None,
+            None => Some(box_downscale_luma_in(
+                current,
+                1,
+                self.front.pools.level(1),
+            )?),
+        };
+        let level = offered.or(built.as_ref()).ok_or("no half-size level")?;
+        self.front.stages.add(frame, "frame+level", stage);
+        let held = self.front.prev.take();
+        let previous = match source {
+            FrameSource::Frame(_) => previous,
+            FrameSource::CopyOf(_) => held.as_ref(),
+        };
+        let result = self.tick(
+            frame, t_ns, current, level, previous, external, priors, tick,
+        );
+        match result {
+            Ok(()) => {
+                drop(built);
+                self.front.prev = copied;
+                Ok(())
+            }
+            Err(error) => {
+                self.front.prev = held;
+                Err(error)
+            }
+        }
+    }
+
+    /// Tracks and maps one frame: the frame path, the map work, then the frame's
+    /// tail. Errors here are internal (the mapper is then discarded).
+    #[allow(clippy::too_many_arguments)]
+    fn tick(
+        &mut self,
+        frame: usize,
+        t_ns: i64,
+        current: &FrameLease,
+        level: &FrameLease,
+        previous: Option<&FrameLease>,
+        external: Option<&TrackedTagOutput>,
+        priors: &[PosePrior],
+        tick: Instant,
+    ) -> Result<(), BoxError> {
         let FrameSolve {
-            current,
             sightings,
             tick,
             committed,
-        } = self.track_and_solve(frame, t_ns, grey, external, priors, provided)?;
+        } = self.track_and_solve(
+            frame, t_ns, current, level, previous, external, priors, tick,
+        )?;
         self.front.observed.clear();
         self.front
             .observed
@@ -3220,7 +3312,7 @@ impl LiveMapper {
         };
         let inputs = MapInputs {
             frame,
-            current: Arc::clone(&current),
+            current,
             sightings,
             committed,
             ctx,
@@ -3233,19 +3325,22 @@ impl LiveMapper {
             self.camera.calibration = calibration;
             self.rig.cameras[0].calibration = calibration;
         }
-        self.finish_frame(frame, current, tick)
+        self.finish_frame(frame, current, level, tick)
     }
 
     /// Tracks and solves one frame: detection, tracking, the pose and its loop
     /// correction, and the frame's committed pose. The map work follows.
+    #[allow(clippy::too_many_arguments)]
     fn track_and_solve(
         &mut self,
         frame: usize,
         t_ns: i64,
-        grey: BorrowedLuma<'_>,
+        current: &FrameLease,
+        level: &FrameLease,
+        prev: Option<&FrameLease>,
         external: Option<&TrackedTagOutput>,
         priors: &[PosePrior],
-        provided: Option<Provided<'_>>,
+        tick: Instant,
     ) -> Result<FrameSolve, BoxError> {
         let intrinsics = self.pose_intrinsics();
         let reloc_queries = if self.map.loaded_frames > 0 {
@@ -3268,7 +3363,6 @@ impl LiveMapper {
             ..
         } = *self;
         let FrontEnd {
-            ref pools,
             ref mut detector,
             ref mut out,
             ref mut tag_solver,
@@ -3285,7 +3379,6 @@ impl LiveMapper {
             ref mut weak,
             ref mut weak_last,
             ref mut map_drift,
-            ref mut prev,
             ref mut alive_idx,
             ref mut gate,
             ref mut observations,
@@ -3343,14 +3436,10 @@ impl LiveMapper {
             ref mut dirty_tags,
             ..
         } = *map;
-        let tick = Instant::now();
-        let t = StageLog::start("frame+level");
-        let current = lease(grey, pools, frame, provided)?;
-        stages.add(frame, "frame+level", t);
         let t = StageLog::start("tag detect");
         let sightings: Vec<Sighting> = match external {
             Some(found) => sightings_of(found),
-            None => detect_tags(detector, out, &current)?,
+            None => detect_tags_on(detector, out, current, level)?,
         };
         stages.add(frame, "tag detect", t);
         // Constant velocity from the last two live outputs (the poses the
@@ -3378,7 +3467,7 @@ impl LiveMapper {
         // scouts give: a few of them, tracked by Lucas-Kanade only to refine
         // the predicted pose. The candidates (the other tracks) are then
         // tracked by Lucas-Kanade from where that pose's rotation moves them.
-        if let Some(prev) = prev.as_ref() {
+        if let Some(prev) = prev {
             // The rotation from the previous frame to a pose of this one,
             // when the previous frame's pose is the last output.
             let rotation_to = |pose: Option<Se3Transform>| match (pose, previous.first()) {
@@ -3415,7 +3504,7 @@ impl LiveMapper {
                 lk_pass(
                     flow,
                     prev,
-                    &current,
+                    current,
                     frame,
                     rotation,
                     0,
@@ -3488,8 +3577,8 @@ impl LiveMapper {
             if let Some(pose) = scouted {
                 let t_align = StageLog::start("map track");
                 let camera_from_map = se3_compose(camera.camera_from_rig, se3_inverse(pose));
-                let l0 = BorrowedLuma::from_frame(&current)?;
-                let l1 = BorrowedLuma::from_frame(current.pyramid_level(1).ok_or("level 1")?)?;
+                let l0 = BorrowedLuma::from_frame(current)?;
+                let l1 = BorrowedLuma::from_frame(level)?;
                 for &i in &*guided_idx {
                     let t = &mut tracks[i];
                     let point = points[t.point.expect("mature")].p;
@@ -3528,7 +3617,7 @@ impl LiveMapper {
             lk_pass(
                 flow,
                 prev,
-                &current,
+                current,
                 frame,
                 candidate_rotation,
                 levels,
@@ -3847,11 +3936,11 @@ impl LiveMapper {
         let tag_pending = reloc_candidate.as_ref().is_some_and(|c| c.tag_based);
         if tag_pending && map_desc.len() >= RELOC_MIN_MAP_POINTS {
             let t_guided = StageLog::start("relocalize");
-            good.detect_frame(&current, &mut *detected)?;
+            good.detect_frame(current, &mut *detected)?;
             *detected_frame = Some(frame);
             reloc_corners.clone_from(&*detected);
             brief.compute(
-                BorrowedLuma::from_frame(&current)?,
+                BorrowedLuma::from_frame(current)?,
                 &mut *reloc_corners,
                 &mut *reloc_desc,
             )?;
@@ -3896,12 +3985,12 @@ impl LiveMapper {
             && (pending || t_ns >= *reloc_due_ns)
         {
             let t_reloc = StageLog::start("relocalize");
-            good.detect_frame(&current, &mut *detected)?;
+            good.detect_frame(current, &mut *detected)?;
             *detected_frame = Some(frame);
             reloc_corners.clone_from(&*detected);
             reloc_corners.truncate(reloc_queries);
             brief.compute(
-                BorrowedLuma::from_frame(&current)?,
+                BorrowedLuma::from_frame(current)?,
                 &mut *reloc_corners,
                 &mut *reloc_desc,
             )?;
@@ -4997,7 +5086,6 @@ impl LiveMapper {
             sightings
         };
         Ok(FrameSolve {
-            current: Arc::new(current),
             sightings,
             tick,
             committed,
@@ -5009,7 +5097,8 @@ impl LiveMapper {
     fn finish_frame(
         &mut self,
         frame: usize,
-        current: Arc<FrameLease>,
+        current: &FrameLease,
+        level: &FrameLease,
         tick: Instant,
     ) -> Result<(), BoxError> {
         let Self {
@@ -5026,7 +5115,6 @@ impl LiveMapper {
             ref mut good,
             ref mut tracks,
             ref live,
-            ref mut prev,
             ref mut corners_buf,
             ref mut taken,
             ref mut stages,
@@ -5069,8 +5157,8 @@ impl LiveMapper {
         if let Some(record) = live.back().filter(|l| l.frame == frame) {
             let t_ref = StageLog::start("reference");
             let camera_from_map = se3_compose(camera.camera_from_rig, se3_inverse(record.pose));
-            let l0 = BorrowedLuma::from_frame(&current)?;
-            let l1 = BorrowedLuma::from_frame(current.pyramid_level(1).ok_or("level 1")?)?;
+            let l0 = BorrowedLuma::from_frame(current)?;
+            let l1 = BorrowedLuma::from_frame(level)?;
             for t in tracks.iter_mut() {
                 let Some(p) = t.point.filter(|&p| points[p].valid) else {
                     continue;
@@ -5135,7 +5223,7 @@ impl LiveMapper {
                 *c = c.saturating_add(1);
             }
             corners_buf.clear();
-            let image = BorrowedLuma::from_frame(&current)?;
+            let image = BorrowedLuma::from_frame(current)?;
             for cy in 0..rows {
                 let mut cx = 0;
                 while cx < cols {
@@ -5176,7 +5264,7 @@ impl LiveMapper {
             if *detected_frame == Some(frame) {
                 corners_buf.clone_from(&*detected);
             } else {
-                good.detect_frame(&current, &mut *corners_buf)?;
+                good.detect_frame(current, &mut *corners_buf)?;
             }
             // The scale cell searches are judged by: the weakest corner the
             // detection kept when it hit its cap, else its quality threshold.
@@ -5228,7 +5316,6 @@ impl LiveMapper {
         *floor_stale = cell_replenish && taken.len() < target_tracks * CELL_PERCENT / 100;
         stages.trace(frame, "corners select", t_select.ms());
         stages.add(frame, "new corners", t_new);
-        *prev = Some(current);
         *frame_ms = tick.elapsed().as_secs_f64() * 1e3;
 
         let (next, state, anchor) = align_to_layout(reference.as_ref(), tags);
@@ -5744,7 +5831,7 @@ impl LiveMapper {
         if self.map.free_due {
             free_dead_points(&mut self.map);
         }
-        run_map_jobs(&mut self.map, &mut self.front, &ctx, None).expect("map work finishes");
+        run_map_jobs(&mut self.map, &mut self.front, &ctx, None, None).expect("map work finishes");
         let snap = self.snapshot();
         let points = by_id(&self.map.points)
             .map(|i| &self.map.points[i])
@@ -6022,7 +6109,10 @@ enum MapJob {
         frame: usize,
         committed: Box<Committed>,
         sightings: Vec<Sighting>,
-        current: Arc<FrameLease>,
+        /// A copy of the frame's luma when the job outlived its tick (a map
+        /// budget); `None` while the job is on its own tick, which reads the
+        /// caller's frame in place.
+        deferred: Option<Arc<FrameLease>>,
     },
     /// The keyframe window's graph.
     WindowBuild { frame: usize },
@@ -6039,7 +6129,7 @@ enum MapJob {
 fn map_work(
     map: &mut MapState,
     front: &mut FrontEnd,
-    inputs: MapInputs,
+    inputs: MapInputs<'_>,
     budget: Option<Duration>,
 ) -> Result<Option<CameraCalibration>, BoxError> {
     let MapInputs {
@@ -6063,7 +6153,7 @@ fn map_work(
             frame,
             committed: Box::new(committed),
             sightings,
-            current,
+            deferred: None,
         });
         if frame.is_multiple_of(KEYFRAME_EVERY) {
             map.jobs.push_back(MapJob::WindowBuild { frame });
@@ -6074,7 +6164,17 @@ fn map_work(
         }
     }
     map.jobs.push_back(MapJob::TagMap { frame });
-    run_map_jobs(map, front, &ctx, budget)?;
+    run_map_jobs(map, front, &ctx, budget, Some(current))?;
+    // A commit the budget left queued reads this frame on a later tick: only
+    // then is the frame copied (its luma, the only level a commit reads).
+    for job in &mut map.jobs {
+        if let MapJob::Commit { deferred, .. } = job
+            && deferred.is_none()
+        {
+            let view = BorrowedLuma::from_frame(current)?;
+            *deferred = Some(Arc::new(copy_grey(view, front.pools.level(0), frame)?));
+        }
+    }
     Ok(map.pending_calibration.take())
 }
 
@@ -6086,6 +6186,7 @@ fn run_map_jobs(
     front: &mut FrontEnd,
     ctx: &MapCtx,
     budget: Option<Duration>,
+    tick_frame: Option<&FrameLease>,
 ) -> Result<(), BoxError> {
     let start = Instant::now();
     let mut first = true;
@@ -6109,8 +6210,14 @@ fn run_map_jobs(
                 frame,
                 committed,
                 sightings,
-                current,
-            } => commit_job(map, front, ctx, frame, *committed, sightings, current)?,
+                deferred,
+            } => {
+                let current = deferred
+                    .as_deref()
+                    .or(tick_frame)
+                    .ok_or("a queued commit without its frame")?;
+                commit_job(map, front, ctx, frame, *committed, sightings, current)?
+            }
             MapJob::WindowBuild { frame } => window_build(map, front, ctx, frame)?,
             MapJob::WindowSolve { frame } => window_solve(map, front, ctx, frame)?,
             MapJob::WindowApply { frame } => {
@@ -6162,7 +6269,7 @@ fn commit_job(
     frame: usize,
     committed: Committed,
     sightings: Vec<Sighting>,
-    current: Arc<FrameLease>,
+    current: &FrameLease,
 ) -> Result<(), BoxError> {
     let FrontEnd {
         ref mut tracks,
@@ -6212,7 +6319,7 @@ fn commit_job(
         ..
     } = *ctx;
     let t_map = StageLog::start("map update");
-    let image = BorrowedLuma::from_frame(&current)?;
+    let image = BorrowedLuma::from_frame(current)?;
     let pose = committed.pose;
     poses.insert(frame, pose);
     dirty_poses.push(frame);
@@ -6437,7 +6544,7 @@ fn commit_job(
     }
     if !pending_desc.is_empty() {
         brief.compute(
-            BorrowedLuma::from_frame(&current)?,
+            BorrowedLuma::from_frame(current)?,
             &mut *pending_desc,
             &mut *described,
         )?;
@@ -8316,7 +8423,7 @@ mod pyramid_tests {
             BorrowedLuma::grey(&half, 32, 24, 32).expect("grey view"),
             BorrowedLuma::grey(&quarter, 16, 12, 16).expect("grey view"),
         ];
-        let pools = LevelPools::new(64, 48, 2);
+        let pools = LevelPools::lazy(64, 48, 2);
         let frame = lease(
             view,
             &pools,
@@ -8340,7 +8447,7 @@ mod pyramid_tests {
         let mut approx = exact.clone();
         approx[0] = approx[0].wrapping_add(1);
         let levels = [BorrowedLuma::grey(&approx, 32, 24, 32).expect("grey view")];
-        let pools = LevelPools::new(64, 48, 2);
+        let pools = LevelPools::lazy(64, 48, 2);
         let checked = lease(
             view,
             &pools,
@@ -8376,7 +8483,7 @@ mod pyramid_tests {
             BorrowedLuma::grey(&half, 32, 24, 32).expect("grey view"),
             BorrowedLuma::grey(&quarter, 16, 12, 16).expect("grey view"),
         ];
-        let pools = LevelPools::new(64, 48, 2);
+        let pools = LevelPools::lazy(64, 48, 2);
         let frame = lease(
             view,
             &pools,
@@ -8772,7 +8879,7 @@ mod lone_hold_tests {
             let tags = tag_output(corners);
             let out = mapper
                 .process(
-                    FrameInput::new(
+                    FrameInput::copied(
                         k as i64 * 33_333_333,
                         BorrowedLuma::grey(&pixels, 640, 480, 640).expect("grey view"),
                     )

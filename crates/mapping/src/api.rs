@@ -18,6 +18,7 @@
 //! - Frame indices count the frames given to [`crate::LiveMapper::process`],
 //!   from 0.
 
+use eidos_core::FrameLease;
 use eidos_frame::BorrowedLuma;
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -307,9 +308,28 @@ pub struct RelativeMotion {
     pub covariance: [[f64; 6]; 6],
 }
 
+/// The pixels of one [`FrameInput`].
+#[derive(Clone, Copy)]
+pub enum FrameSource<'a> {
+    /// The caller's frame, read in place for the tick.
+    Frame(&'a FrameLease),
+    /// A grey view the mapper copies (see [`FrameInput::copied`]).
+    CopyOf(BorrowedLuma<'a>),
+}
+
+/// A half-size level of the frame offered to the mapper (see
+/// [`FrameInput::half`]).
+#[derive(Clone, Copy)]
+pub struct HalfLevel<'a> {
+    pub level: &'a FrameLease,
+    /// The caller vouches that `level` is the frame's 2x2 box reduction, so
+    /// the sampled check is skipped.
+    pub trusted: bool,
+}
+
 /// One frame given to the mapper. Build it with [`FrameInput::new`] and the
 /// `with_*` methods; it is `#[non_exhaustive]` so new inputs can be added.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 #[non_exhaustive]
 pub struct FrameInput<'a> {
     /// Capture time, nanoseconds: the frame's mid-exposure on the caller's
@@ -317,14 +337,24 @@ pub struct FrameInput<'a> {
     /// constraints against frames.
     pub t_ns: i64,
     /// The frame. Its size must match [`MapperConfig`]'s `width x height`.
-    pub grey: BorrowedLuma<'a>,
+    pub frame: FrameSource<'a>,
+    /// The frame given to the previous successful [`FrameInput`] of this
+    /// mapper, which the tracker reads. The caller keeps it alive across the
+    /// tick; `None` tracks nothing this frame. Unused by [`FrameInput::copied`]
+    /// frames (the mapper holds its own copy).
+    pub previous: Option<&'a FrameLease>,
+    /// The half-size level the tag detector and the map-guided search read:
+    /// used when it is the frame's 2x2 box reduction (checked on sampled rows
+    /// unless trusted), else built by the mapper. `None` offers the frame's
+    /// own level 1 companion, checked. Unused by [`FrameInput::copied`] frames.
+    pub half: Option<HalfLevel<'a>>,
     /// Tags seen in this frame, from the caller's detector: the detector's
     /// own output (its validated detections and their refined corners, in the
     /// detector's marker order). `None` runs the mapper's own detector.
     pub tags: Option<&'a eidos_detectors::aruco::TrackedTagOutput>,
-    /// Optional coarser levels of the frame (half size each, as strided
-    /// views, finest first) for the tracker to use instead of building its
-    /// own pyramid. Each level is used only when it is the 2x2 box reduction
+    /// For a [`FrameInput::copied`] frame only: coarser levels of the frame
+    /// (half size each, as strided views, finest first) for the tracker to
+    /// use instead of building its own pyramid. Each level is used only when it is the 2x2 box reduction
     /// of the level above it (checked on sampled rows) unless
     /// `pyramid_trusted` is set; the first level that fails the check and
     /// every level after it are built by the mapper.
@@ -342,17 +372,59 @@ pub struct FrameInput<'a> {
 }
 
 impl<'a> FrameInput<'a> {
-    /// A frame with the mapper's own detector and no constraints.
-    pub fn new(t_ns: i64, grey: BorrowedLuma<'a>) -> Self {
+    /// A frame read in place, with the mapper's own detector and no
+    /// constraints. Nothing of it is copied per frame. The tracker reads the
+    /// previous frame too: give it with [`Self::with_previous`] and keep it
+    /// alive for the tick.
+    pub fn new(t_ns: i64, frame: &'a FrameLease) -> Self {
+        Self::from_source(t_ns, FrameSource::Frame(frame))
+    }
+
+    /// For callers without a [`FrameLease`]; copies the frame. The mapper
+    /// then holds the copy as the next frame's previous frame. Prefer
+    /// [`Self::new`].
+    pub fn copied(t_ns: i64, grey: BorrowedLuma<'a>) -> Self {
+        Self::from_source(t_ns, FrameSource::CopyOf(grey))
+    }
+
+    fn from_source(t_ns: i64, frame: FrameSource<'a>) -> Self {
         Self {
             t_ns,
-            grey,
+            frame,
+            previous: None,
+            half: None,
             tags: None,
             pyramid: None,
             pyramid_trusted: false,
             pose_priors: &[],
             relative_motions: &[],
         }
+    }
+
+    /// The frame this mapper was last given (see [`FrameInput::previous`]).
+    pub fn with_previous(mut self, previous: &'a FrameLease) -> Self {
+        self.previous = Some(previous);
+        self
+    }
+
+    /// A half-size level of the frame, used if it passes the sampled box
+    /// check (see [`FrameInput::half`]).
+    pub fn with_half(mut self, level: &'a FrameLease) -> Self {
+        self.half = Some(HalfLevel {
+            level,
+            trusted: false,
+        });
+        self
+    }
+
+    /// [`FrameInput::with_half`] for a level known to be the frame's 2x2 box
+    /// reduction: no check.
+    pub fn with_trusted_half(mut self, level: &'a FrameLease) -> Self {
+        self.half = Some(HalfLevel {
+            level,
+            trusted: true,
+        });
+        self
     }
 
     /// The caller's tag detections for this frame (`Some(&TrackedTagOutput::default())`

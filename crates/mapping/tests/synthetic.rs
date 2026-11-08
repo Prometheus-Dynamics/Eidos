@@ -9,6 +9,7 @@ use eidos_aruco::{
 use eidos_calibration::{
     CameraCalibration, CameraIntrinsics, DistortionCoefficients, LensModel, square_object_corners,
 };
+use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
 use eidos_detectors::aruco::TrackedTagOutput;
 use eidos_frame::BorrowedLuma;
 use eidos_mapping::{
@@ -96,7 +97,7 @@ fn deltas_apply_to_the_snapshot_and_the_pose_is_found() {
         let tags = detections(x, &[(7, 0.0)]);
         let out = mapper
             .process(
-                FrameInput::new(
+                FrameInput::copied(
                     k * 33_333_333,
                     BorrowedLuma::grey(&pixels, W, H, W).expect("grey view"),
                 )
@@ -153,7 +154,7 @@ fn revisits_add_no_map_keyframes_and_the_keyframe_flag_never_flips_back() {
         let tags = detections(path(k), &[(7, 0.0), (8, 0.5)]);
         let out = mapper
             .process(
-                FrameInput::new(
+                FrameInput::copied(
                     k as i64 * 33_333_333,
                     BorrowedLuma::grey(&pixels, W, H, W).expect("grey view"),
                 )
@@ -218,7 +219,7 @@ fn bad_frames_are_recoverable_and_the_mapper_stays_usable() {
     let ok = BorrowedLuma::grey(&pixels, W, H, W).expect("grey view");
     assert!(
         mapper
-            .process(FrameInput::new(0, ok).with_tags(&tags))
+            .process(FrameInput::copied(0, ok).with_tags(&tags))
             .is_ok()
     );
 }
@@ -256,7 +257,7 @@ fn a_known_layout_puts_the_outputs_in_its_frame() {
         let tags = detections(x, &[(7, 0.0), (8, 0.5)]);
         let out = mapper
             .process(
-                FrameInput::new(
+                FrameInput::copied(
                     k * 33_333_333,
                     BorrowedLuma::grey(&pixels, W, H, W).expect("grey view"),
                 )
@@ -329,7 +330,7 @@ fn the_streamed_trajectory_rebuilds_the_full_trajectory() {
         };
         let out = mapper
             .process(
-                FrameInput::new(
+                FrameInput::copied(
                     k * 33_333_333,
                     BorrowedLuma::grey(&pixels, W, H, W).expect("grey view"),
                 )
@@ -381,7 +382,7 @@ fn a_lone_small_tag_with_no_points_is_held() {
         let tags = detections_at(x, distance, &[(7, 0.0)]);
         let out = mapper
             .process(
-                FrameInput::new(
+                FrameInput::copied(
                     k * 33_333_333,
                     BorrowedLuma::grey(&pixels, W, H, W).expect("grey view"),
                 )
@@ -430,7 +431,7 @@ fn a_correct_pose_prior_keeps_a_tracked_camera_on_track() {
             covariance,
         }];
         let tags = detections(x, &[(7, 0.0)]);
-        let input = FrameInput::new(
+        let input = FrameInput::copied(
             k * 33_333_333,
             BorrowedLuma::grey(&pixels, W, H, W).expect("grey view"),
         )
@@ -459,7 +460,7 @@ fn the_state_reads_coasting_for_the_whole_tagless_coast() {
     for k in 0..30usize {
         let tags = detections(-0.5 + 0.01 * k as f64, &[(7, 0.0)]);
         let out = mapper
-            .process(FrameInput::new(k as i64 * 33_333_333, view()).with_tags(&tags))
+            .process(FrameInput::copied(k as i64 * 33_333_333, view()).with_tags(&tags))
             .expect("a valid frame");
         if out.pose.is_some() {
             last_posed = k;
@@ -468,7 +469,7 @@ fn the_state_reads_coasting_for_the_whole_tagless_coast() {
     assert_eq!(last_posed, 29, "the tag poses the camera");
     for k in 30..100usize {
         let out = mapper
-            .process(FrameInput::new(k as i64 * 33_333_333, view()).with_tags(&none))
+            .process(FrameInput::copied(k as i64 * 33_333_333, view()).with_tags(&none))
             .expect("a valid frame");
         assert!(out.pose.is_none(), "frame {k}: blank frames give no pose");
         let expected = if k - last_posed <= 50 {
@@ -491,7 +492,7 @@ fn a_saved_map_reloads_to_the_same_bytes_and_poses_on_its_tag() {
         let tags = two_tags(path_x(k));
         let view = BorrowedLuma::grey(&pixels, W, H, W).expect("grey view");
         let out = mapper
-            .process(FrameInput::new(k as i64 * 33_333_333, view).with_tags(&tags))
+            .process(FrameInput::copied(k as i64 * 33_333_333, view).with_tags(&tags))
             .expect("a valid frame");
         if k + 1 == POSED {
             offset = out.pose.expect("posed").reference_from_camera.translation.x - path_x(k);
@@ -512,7 +513,7 @@ fn a_saved_map_reloads_to_the_same_bytes_and_poses_on_its_tag() {
     let tags = two_tags(x);
     let view = BorrowedLuma::grey(&pixels, W, H, W).expect("grey view");
     let out = loaded
-        .process(FrameInput::new(0, view).with_tags(&tags))
+        .process(FrameInput::copied(0, view).with_tags(&tags))
         .expect("a valid frame");
     assert_eq!(out.frame, POSED, "frame numbers continue from the map");
     assert!(
@@ -521,7 +522,7 @@ fn a_saved_map_reloads_to_the_same_bytes_and_poses_on_its_tag() {
     );
     let view = BorrowedLuma::grey(&pixels, W, H, W).expect("grey view");
     let out = loaded
-        .process(FrameInput::new(1, view).with_tags(&tags))
+        .process(FrameInput::copied(1, view).with_tags(&tags))
         .expect("a valid frame");
     let pose = out.pose.expect("the loaded tag poses the confirmed start");
     let t = pose.reference_from_camera.translation;
@@ -537,7 +538,7 @@ fn a_saved_map_reloads_to_the_same_bytes_and_poses_on_its_tag() {
     for k in 2..=5usize {
         let view = BorrowedLuma::grey(&pixels, W, H, W).expect("grey view");
         loaded
-            .process(FrameInput::new((POSED + k) as i64 * 33_333_333, view).with_tags(&tags))
+            .process(FrameInput::copied((POSED + k) as i64 * 33_333_333, view).with_tags(&tags))
             .expect("a valid frame");
     }
     let snapshot = loaded.snapshot();
@@ -594,7 +595,7 @@ fn lose_camera(mapper: &mut LiveMapper, pixels: &[u8]) -> f64 {
         } else {
             none.clone()
         };
-        let input = FrameInput::new(k as i64 * 33_333_333, view_at(pixels)).with_tags(&tags);
+        let input = FrameInput::copied(k as i64 * 33_333_333, view_at(pixels)).with_tags(&tags);
         let out = mapper.process(input).expect("a valid frame");
         assert_eq!(out.pose.is_some(), k < POSED, "frame {k}");
         if k + 1 == POSED {
@@ -618,7 +619,9 @@ fn a_tag_relocalization_commits_once_the_next_frame_agrees() {
     let offset = lose_camera(&mut mapper, &pixels);
     // The tags are back: the first frame is a candidate, not output.
     let out = mapper
-        .process(FrameInput::new(at(RETURN), view_at(&pixels)).with_tags(&two_tags(path_x(RETURN))))
+        .process(
+            FrameInput::copied(at(RETURN), view_at(&pixels)).with_tags(&two_tags(path_x(RETURN))),
+        )
         .expect("a valid frame");
     assert!(out.pose.is_none(), "the candidate is not output");
     assert_eq!(out.status.state, TrackingState::Lost);
@@ -629,7 +632,7 @@ fn a_tag_relocalization_commits_once_the_next_frame_agrees() {
     // The next frame agrees: it commits, as relocalized.
     let next = RETURN + 1;
     let out = mapper
-        .process(FrameInput::new(at(next), view_at(&pixels)).with_tags(&two_tags(path_x(next))))
+        .process(FrameInput::copied(at(next), view_at(&pixels)).with_tags(&two_tags(path_x(next))))
         .expect("a valid frame");
     let pose = out.pose.expect("the confirmed relocalization is posed");
     assert_eq!(out.status.state, TrackingState::Relocalized);
@@ -661,7 +664,7 @@ fn a_candidate_a_later_frame_contradicts_is_never_posed_and_waits_for_agreement(
     };
     for k in RETURN..RETURN + 3 {
         let out = mapper
-            .process(FrameInput::new(at(k), view_at(&pixels)).with_tags(&seen(k)))
+            .process(FrameInput::copied(at(k), view_at(&pixels)).with_tags(&seen(k)))
             .expect("a valid frame");
         if let Some(pose) = &out.pose {
             let x = pose.reference_from_camera.translation.x;
@@ -687,5 +690,71 @@ fn a_candidate_a_later_frame_contradicts_is_never_posed_and_waits_for_agreement(
                 assert_eq!(out.status.reason, "relocalization confirmed by two tags");
             }
         }
+    }
+}
+
+/// A textured frame sliding sideways with `k`, for the tracker.
+fn textured(k: usize) -> Vec<u8> {
+    let cell =
+        |x: usize, y: usize| ((x.wrapping_mul(2_654_435_761) ^ y.wrapping_mul(40_503)) >> 7) as u8;
+    (0..H)
+        .flat_map(|y| (0..W).map(move |x| cell((x + 3 * k) / 16, y / 16)))
+        .collect()
+}
+
+fn frame_of(pixels: &[u8], k: usize, pool: &BufferPool) -> FrameLease {
+    let mut buffer = pool.lease_sized(pixels.len());
+    buffer.as_mut_slice().copy_from_slice(pixels);
+    let format = MediaFormat::new(
+        FourCc::GREY,
+        Resolution::new(W as u32, H as u32).expect("size"),
+        ColorSpace::Unknown,
+    );
+    FrameLease::single_plane(FrameMeta::new(format, k as u64), buffer, pixels.len(), W)
+}
+
+/// The borrowed path (the caller holds the previous frame) gives what the
+/// copying one does, frame by frame, also when a map budget leaves commits
+/// queued past their tick.
+#[test]
+fn a_borrowed_frame_maps_as_a_copied_one() {
+    for budget in [None, Some(0)] {
+        let config = || {
+            let mut config = MapperConfig::new(TAG_SIDE, W, H);
+            config.map_budget_us = budget;
+            config
+        };
+        let mut copying = LiveMapper::new(config(), CameraSetup::Known(camera()));
+        let mut borrowing = LiveMapper::new(config(), CameraSetup::Known(camera()));
+        let pool = BufferPool::lazy(W * H, 3);
+        let mut previous: Option<FrameLease> = None;
+        for k in 0..40 {
+            let t_ns = k as i64 * 33_333_333;
+            let tags = detections(-0.5 + 0.03 * k as f64, &[(7, 0.0)]);
+            let pixels = textured(k);
+            let view = BorrowedLuma::grey(&pixels, W, H, W).expect("grey view");
+            let copied = copying
+                .process(FrameInput::copied(t_ns, view).with_tags(&tags))
+                .expect("a valid frame")
+                .pose
+                .clone();
+            let current = frame_of(&pixels, k, &pool);
+            let input = FrameInput::new(t_ns, &current).with_tags(&tags);
+            let input = match &previous {
+                Some(previous) => input.with_previous(previous),
+                None => input,
+            };
+            let borrowed = borrowing
+                .process(input)
+                .expect("a valid frame")
+                .pose
+                .clone();
+            assert_eq!(copied, borrowed, "frame {k}, budget {budget:?}");
+            previous = Some(current);
+        }
+        assert_eq!(
+            copying.snapshot().points.len(),
+            borrowing.snapshot().points.len()
+        );
     }
 }

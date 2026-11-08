@@ -38,6 +38,9 @@
 //! `aligned`: whether the map was aligned to the layout then (a frame before
 //! that is in the map's own frame); `position` and `rotation` stay in the map's frame.
 
+use eidos_core::{
+    BufferPool, ColorSpace, CompanionKind, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution,
+};
 use eidos_frame::BorrowedLuma;
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -604,6 +607,8 @@ fn run(args: Args) -> Result<(), BoxError> {
     };
     let mut reader = FrameReader::open(&args)?;
     let mut pixels = vec![0u8; size];
+    let frame_pool = BufferPool::lazy(0, 12);
+    let mut previous_frame: Option<FrameLease> = None;
     for _ in 0..args.skip {
         if !reader.next(&mut pixels) {
             return Err("--skip past the end of the input".into());
@@ -674,14 +679,37 @@ fn run(args: Args) -> Result<(), BoxError> {
                 BorrowedLuma::grey(data, *width, *height, *width).expect("grey view")
             })
             .collect();
-        let input = FrameInput::new(
-            (frame as f64 * 1e9 / args.fps).round() as i64,
-            grey_view(&pixels, args.width, args.height),
-        );
-        let input = match (args.pyramid, args.pyramid_trust) {
-            (PyramidSource::None, _) => input,
-            (_, true) => input.with_trusted_pyramid(&views),
-            (_, false) => input.with_pyramid(&views),
+        let t_ns = (frame as f64 * 1e9 / args.fps).round() as i64;
+        // A frame of its own for the borrowed path (the mapper's default),
+        // box levels attached to it as a camera stack attaches them; a level
+        // that is not a box goes through the copying path, whose check the
+        // bench's `--pyramid-trust` selects.
+        let current = (!matches!(args.pyramid, PyramidSource::Bilinear(_))).then(|| {
+            luma_frame(
+                &pixels,
+                args.width,
+                args.height,
+                frame,
+                levels.as_deref().unwrap_or_default(),
+                &frame_pool,
+            )
+        });
+        let input = match (&current, args.pyramid_trust) {
+            (Some(current), _) => {
+                let input = FrameInput::new(t_ns, current);
+                match &previous_frame {
+                    Some(previous) => input.with_previous(previous),
+                    None => input,
+                }
+            }
+            (None, trusted) => {
+                let input = FrameInput::copied(t_ns, grey_view(&pixels, args.width, args.height));
+                if trusted {
+                    input.with_trusted_pyramid(&views)
+                } else {
+                    input.with_pyramid(&views)
+                }
+            }
         };
         let input = match tags {
             Some(detections) => input.with_tags(detections),
@@ -720,6 +748,9 @@ fn run(args: Args) -> Result<(), BoxError> {
         eidos_core::stage_probe::leave("map.process");
         #[cfg(all(feature = "stage-metrics", target_os = "linux"))]
         eidos_benches::stage_metrics::frame_done();
+        if current.is_some() {
+            previous_frame = current;
+        }
         // The output's frame numbers are the mapper's (a map continues its own;
         // a cold start with --skip numbers from 0), so the records are keyed by it.
         let mapped = output.frame;
@@ -1096,6 +1127,42 @@ fn build_levels(
         h = nh;
     }
     Ok(out)
+}
+
+/// The frame's pixels as a frame of their own, from `pool`.
+fn luma_frame(
+    pixels: &[u8],
+    width: usize,
+    height: usize,
+    frame: usize,
+    levels: &[(Vec<u8>, usize, usize)],
+    pool: &BufferPool,
+) -> FrameLease {
+    let plane = |pixels: &[u8], width: usize, height: usize| {
+        let mut buffer = pool.lease_sized(pixels.len());
+        buffer.as_mut_slice().copy_from_slice(pixels);
+        let format = MediaFormat::new(
+            FourCc::GREY,
+            Resolution::new(width as u32, height as u32).expect("frame size"),
+            ColorSpace::Unknown,
+        );
+        FrameLease::single_plane(
+            FrameMeta::new(format, frame as u64),
+            buffer,
+            pixels.len(),
+            width,
+        )
+    };
+    let mut lease = plane(pixels, width, height);
+    for (k, (data, width, height)) in levels.iter().enumerate() {
+        lease = lease
+            .with_companion(
+                CompanionKind::Pyramid { level: k as u8 + 1 },
+                plane(data, *width, *height),
+            )
+            .expect("a pyramid level");
+    }
+    lease
 }
 
 fn grey_view(pixels: &[u8], width: usize, height: usize) -> BorrowedLuma<'_> {

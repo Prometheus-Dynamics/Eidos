@@ -1339,6 +1339,12 @@ pub struct MappingState {
     /// Mapper failures still to inject (tests), and the mappers built.
     inject: u32,
     builds: u64,
+    /// The last frame the mapper took, which its tracker reads on the next
+    /// tick: held when read in place, or as its copy in `previous_resident`
+    /// (`previous_copied`) when the CPU reads it uncached.
+    previous: Option<Arc<FrameLease>>,
+    previous_resident: ResidentLuma,
+    previous_copied: bool,
 }
 
 impl MappingState {
@@ -1785,9 +1791,11 @@ pub fn mapping_live_map(
     let tags = external.then_some(&state.tags);
 
     if matches!(state.phase, Phase::Idle) && state.rebuild.due(t_ns) {
-        // A new mapper starts a new trajectory.
+        // A new mapper starts a new trajectory, with no previous frame.
         state.builds += 1;
         state.epoch += 1;
+        state.previous = None;
+        state.previous_copied = false;
         state.trajectory_ticks.clear();
         state.phase = match (&key.map, key.calibration) {
             (Some(map), _) => Phase::Mapping {
@@ -1944,24 +1952,26 @@ pub fn mapping_live_map(
     } else {
         None
     };
-    let shared_levels = match shared_half.as_deref() {
-        Some(level) => Some([BorrowedLuma::from_frame(level).map_err(node_error)?]),
-        None => None,
-    };
-    let input = mapping::FrameInput::new(t_ns, grey);
-    // The host's half-size levels (the frame's pyramid companions) are read in
-    // place (or from their copies, when uncached) where each is the 2x2 box
-    // reduction of the one above: an ISP scaler's level (its own filter, or a
-    // truncating box) fails the check and the mapper builds that level and the
-    // ones below itself. The shared level is a box built here, so trusted.
-    let host_levels = host_pyramid(&frame, &state.resident)?;
-    let input = if host_levels.is_empty() {
-        match shared_levels.as_ref() {
-            Some(levels) => input.with_trusted_pyramid(levels),
-            None => input,
-        }
+    // The frame is read in place (or from its copy, when uncached), and the
+    // tracker reads the last tick's the same way.
+    let input = mapping::FrameInput::new(t_ns, state.resident.get(0, &frame));
+    let previous = if state.previous_copied {
+        Some(state.previous_resident.get(0, &frame))
     } else {
-        input.with_pyramid(&host_levels)
+        state.previous.as_deref()
+    };
+    let input = match previous {
+        Some(previous) => input.with_previous(previous),
+        None => input,
+    };
+    // The half-size level the mapper reads as a box reduction: the host's
+    // (the frame's pyramid companion) passes the sampled check only when it
+    // is one, and an ISP scaler's level (its own filter, or a truncating box)
+    // makes the mapper build its own. The shared level is a box built here.
+    let input = match (frame.pyramid_level(1), shared_half.as_deref()) {
+        (Some(companion), _) => input.with_half(state.resident.get(1, companion)),
+        (None, Some(level)) => input.with_trusted_half(level),
+        (None, None) => input,
     };
     let input = match tags {
         Some(tags) => input.with_tags(tags),
@@ -1991,6 +2001,10 @@ pub fn mapping_live_map(
     if state.rebuild.recovered() {
         log_mapping("mapper recovered");
     }
+    // The frame is the tracker's previous one on the next tick.
+    std::mem::swap(&mut state.resident, &mut state.previous_resident);
+    state.previous_copied = ResidentLuma::is_uncached(&frame);
+    state.previous = (!state.previous_copied).then(|| Arc::clone(&frame));
 
     let pose = state.poses.fill(
         || Ok::<_, NodeError>(MapPose::default()),
