@@ -32,6 +32,10 @@ impl ContourFinder {
             while x < width {
                 let index = row_base + x;
                 if row[x] == 0 || labels[index] != 0 {
+                    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+                    if let Some(next) = crate::find_contours::rvv::skip_zero(row, x, width) {
+                        x = next;
+                    }
                     while x < width && (row[x] == 0 || labels[row_base + x] != 0) {
                         x += 1;
                     }

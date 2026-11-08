@@ -40,6 +40,10 @@ impl ContourFinder {
             let row_base = y * width;
             let mut x = 0usize;
             while x < width {
+                #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+                if let Some(next) = crate::find_contours::rvv::skip_zero(row, x, width) {
+                    x = next;
+                }
                 while x < width && row[x] == 0 {
                     x += 1;
                 }
@@ -56,6 +60,10 @@ impl ContourFinder {
                         self.push_contour(contour);
                         self.hierarchy.push(ContourHierarchyEntry::default());
                     }
+                }
+                #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+                if let Some(next) = crate::find_contours::rvv::skip_nonzero(row, x, width) {
+                    x = next;
                 }
                 while x < width && row[x] != 0 {
                     x += 1;

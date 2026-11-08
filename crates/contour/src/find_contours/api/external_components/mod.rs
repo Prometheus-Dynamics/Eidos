@@ -91,6 +91,10 @@ impl ContourFinder {
             while x < width {
                 let index = y * width + x;
                 if mask_rows[y][x] == 0 || self.boundary_marks.is_set(index) {
+                    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+                    if let Some(next) = crate::find_contours::rvv::skip_zero(row, x, width) {
+                        x = next;
+                    }
                     while x < width && (row[x] == 0 || self.boundary_marks.is_set(row_base + x)) {
                         x += 1;
                     }

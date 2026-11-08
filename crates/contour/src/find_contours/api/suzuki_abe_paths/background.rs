@@ -64,6 +64,10 @@ impl ContourFinder {
 
 #[inline(always)]
 pub(crate) fn advance_zero_u8_row(row: &[u8], mut x: usize, end_exclusive: usize) -> usize {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if let Some(next) = crate::find_contours::rvv::skip_zero(row, x, end_exclusive) {
+        return next;
+    }
     while x + 8 <= end_exclusive {
         let chunk = u64::from_ne_bytes(row[x..x + 8].try_into().expect("8-byte row chunk"));
         if chunk != 0 {
@@ -79,6 +83,10 @@ pub(crate) fn advance_zero_u8_row(row: &[u8], mut x: usize, end_exclusive: usize
 
 #[inline(always)]
 pub(crate) fn copy_mask_row_to_suzuki_u8_labels(src: &[u8], dst: &mut [u8], width: usize) -> usize {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if let Some(count) = crate::find_contours::rvv::labels_from_mask(src, dst, width) {
+        return count;
+    }
     const LOW_SEVEN_BITS: u64 = 0x7f7f_7f7f_7f7f_7f7f;
     const HIGH_BITS: u64 = 0x8080_8080_8080_8080;
 
@@ -107,6 +115,10 @@ pub(crate) fn copy_mask_row_to_suzuki_u8_labels(src: &[u8], dst: &mut [u8], widt
 
 #[inline(always)]
 pub(crate) fn advance_foreground_u8_row(row: &[u8], mut x: usize, end_exclusive: usize) -> usize {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if let Some(next) = crate::find_contours::rvv::skip_nonzero(row, x, end_exclusive) {
+        return next;
+    }
     const LOW_BITS: u64 = 0x0101_0101_0101_0101;
     const HIGH_BITS: u64 = 0x8080_8080_8080_8080;
     while x + 8 <= end_exclusive {
@@ -130,6 +142,10 @@ pub(crate) fn advance_suzuki_foreground_u8_row(
     end_exclusive: usize,
     lnbd: &mut i32,
 ) -> usize {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if let Some(next) = crate::find_contours::rvv::advance_suzuki(row, x, end_exclusive, lnbd) {
+        return next;
+    }
     const PLAIN_FOREGROUND_8: u64 = u64::from_ne_bytes([1; 8]);
     while x + 8 <= end_exclusive {
         let chunk = u64::from_ne_bytes(row[x..x + 8].try_into().expect("8-byte row chunk"));
