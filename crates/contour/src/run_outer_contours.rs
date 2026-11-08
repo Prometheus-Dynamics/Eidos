@@ -17,6 +17,8 @@ use eidos_mask::{CompactRunImage, RowRun};
 
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 mod rvv;
+#[cfg(all(feature = "x86", target_arch = "x86_64"))]
+mod x86;
 
 /// Suzuki-Abe neighbour order, y down: E, SE, S, SW, W, NW, N, NE.
 const DIRECTIONS: [(i32, i32); 8] = [
@@ -171,8 +173,15 @@ impl RunOuterContourScratch {
         slice.report = RunOuterContourReport::default();
     }
 
-    /// Turns the RVV lanes off (tests compare them with the scalar code).
-    #[cfg(all(test, feature = "rvv", target_arch = "riscv64"))]
+    /// Turns the RVV or AVX2 lanes off (tests compare them with the scalar
+    /// code).
+    #[cfg(all(
+        test,
+        any(
+            all(feature = "rvv", target_arch = "riscv64"),
+            all(feature = "x86", target_arch = "x86_64")
+        )
+    ))]
     pub(crate) fn set_lanes_off(&mut self, off: bool) {
         self.planes.lanes_off = off;
     }
@@ -912,6 +921,16 @@ impl BitPlanes {
                 &mut self.code_bytes,
             );
         }
+        #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+        if self.codes_on && rows.start < rows.end {
+            x86::neighbour_codes(
+                &self.foreground,
+                self.words_per_row * 64,
+                rows.start + 1..rows.end + 1,
+                &mut self.codes,
+                &mut self.code_bytes,
+            );
+        }
         #[cfg(not(all(feature = "rvv", target_arch = "riscv64")))]
         let _ = rows;
     }
@@ -1262,9 +1281,14 @@ fn window_of_code(code: u8) -> usize {
     above | (middle << 3) | (below << 6)
 }
 
-/// The RVV lanes run here: the feature is on and the CPU has V.
+/// The neighbour-code lanes run here: the feature is on and the CPU has V
+/// (RVV) or AVX2 (x86).
 #[inline(always)]
 fn lanes_available() -> bool {
+    #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+    if x86::available() {
+        return true;
+    }
     #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
     {
         rvv::available()
