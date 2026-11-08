@@ -22,6 +22,8 @@ use crate::grey_dimensions;
 mod armv7;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
+#[cfg(all(feature = "x86", target_arch = "x86_64"))]
+mod x86;
 use alloc::vec::Vec;
 use eidos_frame::BorrowedLuma;
 
@@ -122,7 +124,12 @@ impl CornerSubPix {
                 refine_corners(image, config, weights, patch, corners)?;
                 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
                 let backend = CvBackendKind::Neon;
-                #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+                #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+                let backend: CvBackendKind = x86::backend();
+                #[cfg(not(any(
+                    all(feature = "neon", target_arch = "aarch64"),
+                    all(feature = "x86", target_arch = "x86_64")
+                )))]
                 let backend = CvBackendKind::Scalar;
                 let mut run = CvRun::new(CvPathKind::Native, backend);
                 run.input_pixels = (image.width() * image.height()) as u64;
@@ -282,6 +289,10 @@ fn gradient_sums(
     if let Some(sums) = armv7::gradient_sums(patch, weights, window, half) {
         return sums;
     }
+    #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+    if let Some(sums) = x86::gradient_sums(patch, weights, window, half) {
+        return sums;
+    }
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
         neon::gradient_sums(patch, weights, window, half)
@@ -296,6 +307,10 @@ fn gradient_sums(
 /// the tap `t[j] = a12 row[j + 1] + a22 next[j + 1]` and `prev` the last
 /// tap's carried part `t s` (`first` before the first).
 fn sub_pix_row(row: &[u8], next: &[u8], weights: (f32, f32, f64), first: f32, out: &mut [f32]) {
+    #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+    if x86::sub_pix_row(row, next, weights, first, out) {
+        return;
+    }
     #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
     if armv7::sub_pix_row(row, next, weights, first, out) {
         return;
