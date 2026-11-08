@@ -206,9 +206,9 @@ fn tracked_stages() -> Vec<TrackedStage> {
     let decode = port_names::<DecodeConfig>(&types);
     let validate = port_names::<ValidateConfig>(&types);
     let refine = port_names::<RefineConfig>(&types);
-    // The coarse pass builds the tracked detector's stages from all of the
-    // group's settings.
-    let coarse = port_names::<TrackedGroupConfig>(&types);
+    let all = port_names::<TrackedGroupConfig>(&types);
+    // The stages on the group's detector read it from the track state.
+    let none = Vec::new();
     let stage = |alias, id, ports: &Vec<String>| TrackedStage {
         alias,
         id,
@@ -217,26 +217,26 @@ fn tracked_stages() -> Vec<TrackedStage> {
     vec![
         // The plan's detector runs the searches a sliced frame starts as its
         // rows arrive, so the plan has all of the group's settings.
-        stage("plan", ids::TRACK_PLAN, &coarse),
+        stage("plan", ids::TRACK_PLAN, &all),
         stage("full_mask_prep", ids::MASK_PREP_RUNS, &mask),
         stage("full_quads", ids::QUADS_FROM_RUNS, &quads),
         stage("windows", ids::TRACK_WINDOWS, &windows),
         stage("decode", ids::DECODE, &decode),
         stage("validate", ids::VALIDATE, &validate),
         stage("refine", ids::REFINE, &refine),
-        stage("fine_windows", ids::TRACK_FINE_WINDOWS, &coarse),
-        stage("probation", ids::TRACK_PROBATION, &coarse),
-        stage("loss", ids::TRACK_LOSS, &Vec::new()),
+        stage("fine_windows", ids::TRACK_FINE_WINDOWS, &none),
+        stage("probation", ids::TRACK_PROBATION, &none),
+        stage("loss", ids::TRACK_LOSS, &none),
         stage("same_frame_mask_prep", ids::MASK_PREP_RUNS, &mask),
         stage("same_frame_quads", ids::QUADS_FROM_RUNS, &quads),
         stage("second_windows", ids::TRACK_WINDOWS, &windows),
         stage("second_decode", ids::DECODE, &decode),
         stage("second_validate", ids::VALIDATE, &validate),
         stage("second_refine", ids::REFINE, &refine),
-        stage("second_fine_windows", ids::TRACK_FINE_WINDOWS, &coarse),
-        stage("coarse", ids::TRACK_COARSE, &coarse),
-        stage("fine_band", ids::TRACK_FINE_BAND, &coarse),
-        stage("update", ids::TRACK_UPDATE, &Vec::new()),
+        stage("second_fine_windows", ids::TRACK_FINE_WINDOWS, &none),
+        stage("coarse", ids::TRACK_COARSE, &none),
+        stage("fine_band", ids::TRACK_FINE_BAND, &none),
+        stage("update", ids::TRACK_UPDATE, &none),
     ]
 }
 
@@ -383,12 +383,12 @@ fn register_tracked_group(
         // Coarse pass.
         edge("host", "frame", "coarse", "frame")?;
         edge("plan", "track", "coarse", "track")?;
-        edge("plan", "windows", "coarse", "windows")?;
+        edge("plan", "coarse_windows", "coarse", "windows")?;
         edge("loss", "second_frame", "coarse", "second_frame")?;
         // Full-resolution band.
         edge("host", "frame", "fine_band", "frame")?;
         edge("plan", "track", "fine_band", "track")?;
-        edge("plan", "windows", "fine_band", "windows")?;
+        edge("plan", "band_windows", "fine_band", "windows")?;
         edge("loss", "second_frame", "fine_band", "second_frame")?;
         // Update.
         edge("plan", "track", "update", "track")?;

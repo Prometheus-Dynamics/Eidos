@@ -99,6 +99,9 @@ pub struct TrackState {
     /// The next tracked frame runs the coarse pass (`detectors.track_coarse`),
     /// set by the update of a full search, as in `TrackedTagDetector`.
     coarse_due: AtomicBool,
+    /// Whether the group runs the coarse pass at all, set by
+    /// `detectors.track_plan` from its `coarse_pass` setting.
+    coarse_pass: AtomicBool,
     /// The frame's detections read from full-resolution quads
     /// (`detectors.track_fine_windows`, `detectors.track_fine_band`), that
     /// the update marks on the tracks (`TagTracker::mark_full_res_sightings`).
@@ -142,6 +145,7 @@ impl TrackState {
         Self {
             tracker: Mutex::new(tracker),
             coarse_due: AtomicBool::new(false),
+            coarse_pass: AtomicBool::new(false),
             fine_seen: Mutex::new(Vec::new()),
             probation: Mutex::new(Vec::with_capacity(max_tracks)),
             front: Mutex::new(SlicedFront {
@@ -211,6 +215,11 @@ pub struct TrackWindows {
     /// `detectors.track_fine_windows`, not on the level by
     /// `detectors.track_windows`.
     pub full_res: Vec<bool>,
+    /// The searched pyramid level, for the stages that read it with no
+    /// config of their own.
+    pub pyramid_level: u8,
+    /// Whether a frame without that level gets it downscaled.
+    pub downscale_missing: bool,
 }
 
 impl TrackWindows {
@@ -251,7 +260,12 @@ pub struct TrackPlanState {
 /// tracked frame the track windows (`windows`) and, while the last full
 /// search left any, its probation windows (`probation`, for
 /// `detectors.track_probation`); `track` is the tracker for the later
-/// stages.
+/// stages. The windows go to `detectors.track_coarse` (`coarse_windows`)
+/// and `detectors.track_fine_band` (`band_windows`) only on the frames
+/// those can run, so they do not run on the others. This is the only
+/// stage that takes the group's settings: it builds the group's detector
+/// from them, and the stages on that detector read what they need from
+/// the track state and the windows.
 ///
 /// A sliced frame (`FrameLease::progress`, rows still arriving) carrying
 /// the searched level as a companion is started on the rows final when the
@@ -276,7 +290,9 @@ pub struct TrackPlanState {
         "windows",
         "probation",
         "search_frame",
-        "sliced_quads"
+        "sliced_quads",
+        "coarse_windows",
+        "band_windows"
     ),
     state(TrackPlanState)
 )]
@@ -294,6 +310,8 @@ pub fn track_plan(
         Option<Arc<TrackWindows>>,
         Option<Arc<FrameLease>>,
         Option<Arc<Quads>>,
+        Option<Arc<TrackWindows>>,
+        Option<Arc<TrackWindows>>,
     ),
     NodeError,
 > {
@@ -338,6 +356,13 @@ pub fn track_plan(
             }
         }
         *built = Some(shape);
+        if let Some(track) = track.as_ref() {
+            let coarse_pass = config.tracking().coarse_pass;
+            track.coarse_pass.store(coarse_pass, Ordering::Relaxed);
+            if !coarse_pass {
+                track.coarse_due.store(false, Ordering::Relaxed);
+            }
+        }
     }
     let Some(track) = track.as_ref() else {
         return Err(NodeError::Handler("track plan state".into()));
@@ -410,6 +435,8 @@ pub fn track_plan(
                 out.max_windows = max_windows;
                 out.window_offset = config.window_threshold_offset;
                 out.full_mask = false;
+                out.pyramid_level = config.pyramid_level;
+                out.downscale_missing = config.downscale_missing;
                 Ok(())
             },
         )?;
@@ -432,6 +459,8 @@ pub fn track_plan(
                         out.max_windows = max_windows;
                         out.window_offset = config.window_threshold_offset;
                         out.full_mask = false;
+                        out.pyramid_level = config.pyramid_level;
+                        out.downscale_missing = config.downscale_missing;
                         Ok(())
                     },
                 )
@@ -477,6 +506,27 @@ pub fn track_plan(
         (Some(frame), None) => Some(Arc::clone(frame)),
         _ => None,
     };
+    // The coarse pass and the band run only on the frames that can have
+    // them. Without the level at hand its size is not known here, and the
+    // stages decide.
+    let (coarse_windows, band_windows) = match &planned {
+        Some(planned) => {
+            let dims = (frame_width, frame_height);
+            let level_size = frame.pyramid_level(config.pyramid_level).map(frame_size);
+            let fits = |room: fn(&[TrackRoi], (u32, u32), (u32, u32)) -> bool| {
+                level_size.is_none_or(|size| room(&planned.windows, dims, size))
+            };
+            let coarse = track.coarse_due.load(Ordering::Relaxed) && fits(coarse_fits);
+            let band = config.tracking().fine_pass
+                && fits(fine_band_fits)
+                && (level_size.is_none() || !coarse);
+            (
+                coarse.then(|| Arc::clone(planned)),
+                band.then(|| Arc::clone(planned)),
+            )
+        }
+        None => (None, None),
+    };
     let window_bytes = std::mem::size_of_val(tracker.rois());
     drop(tracker);
     telemetry.record(ctx, start, "track_plan", Some(&frame), || {
@@ -497,6 +547,8 @@ pub fn track_plan(
         probation,
         search_frame,
         early,
+        coarse_windows,
+        band_windows,
     ))
 }
 
@@ -740,6 +792,8 @@ pub fn track_loss(
                     out.window_offset = windows.window_offset;
                     // The retry is at the mask offset.
                     out.full_mask = true;
+                    out.pyramid_level = windows.pyramid_level;
+                    out.downscale_missing = windows.downscale_missing;
                     Ok(())
                 },
             )?;
@@ -815,7 +869,7 @@ pub struct TrackProbationState {
 #[node(
     id = "detectors.track_probation",
     summary = "Tracked tag detection: windows around the quads the last full search turned away",
-    inputs("frame", "track", "probation", config = TrackedGroupConfig),
+    inputs("frame", "track", "probation"),
     outputs("detections", "rejected", "refined_corners"),
     state(TrackProbationState)
 )]
@@ -824,7 +878,6 @@ pub fn track_probation(
     frame: Arc<FrameLease>,
     track: &TrackState,
     probation: &TrackWindows,
-    config: TrackedGroupConfig,
     state: &mut TrackProbationState,
     ctx: &ExecutionContext,
 ) -> Result<
@@ -847,9 +900,12 @@ pub fn track_probation(
         telemetry,
     } = state;
     let start = telemetry.start();
-    let mask = config.mask();
     let (level, _) = source
-        .select(&shared_frame, mask.pyramid_level, mask.downscale_missing)
+        .select(
+            &shared_frame,
+            probation.pyramid_level,
+            probation.downscale_missing,
+        )
         .map_err(node_error)?;
     let (pixels, decoded) = track
         .lock_front()?
@@ -908,13 +964,7 @@ pub struct TrackCoarseState {
 #[node(
     id = "detectors.track_coarse",
     summary = "Tracked tag detection: candidate quads on the coarse level, on the first tracked frame after each full search",
-    inputs(
-        "frame",
-        "track",
-        "windows",
-        "second_frame",
-        config = TrackedGroupConfig
-    ),
+    inputs("frame", "track", "windows", "second_frame"),
     outputs("detections", "rejected", "refined_corners"),
     state(TrackCoarseState)
 )]
@@ -922,9 +972,8 @@ pub struct TrackCoarseState {
 pub fn track_coarse(
     frame: Arc<FrameLease>,
     track: &TrackState,
-    windows: Option<&TrackWindows>,
+    windows: &TrackWindows,
     second_frame: Option<&FrameLease>,
-    config: TrackedGroupConfig,
     state: &mut TrackCoarseState,
     ctx: &ExecutionContext,
 ) -> Result<
@@ -940,13 +989,11 @@ pub fn track_coarse(
     // The shared frame, for its level shared across the stages.
     let shared_frame = frame;
     let frame: &FrameLease = &shared_frame;
-    // A tracked frame (planned windows) with the pass due; the room test
-    // needs the level, below.
-    let (Some(windows), None) = (windows, track.lock()?.plan().full_search) else {
-        return Ok((None, None, None));
-    };
     // Not due, or the frame runs a second pass (`detectors.track_loss`).
-    if !track.coarse_due.load(Ordering::Relaxed) || second_frame.is_some() {
+    if track.lock()?.plan().full_search.is_some()
+        || !track.coarse_due.load(Ordering::Relaxed)
+        || second_frame.is_some()
+    {
         return Ok((None, None, None));
     }
     let TrackCoarseState {
@@ -958,9 +1005,12 @@ pub fn track_coarse(
         telemetry,
     } = state;
     let start = telemetry.start();
-    let mask = config.mask();
     let (level, _) = source
-        .select(&shared_frame, mask.pyramid_level, mask.downscale_missing)
+        .select(
+            &shared_frame,
+            windows.pyramid_level,
+            windows.downscale_missing,
+        )
         .map_err(node_error)?;
     if !coarse_fits(
         &windows.windows,
@@ -978,7 +1028,10 @@ pub fn track_coarse(
         resident,
         sliced,
     } = &mut *front;
-    let pixels = match frame.pyramid_level(mask.pyramid_level).filter(|_| *sliced) {
+    let pixels = match frame
+        .pyramid_level(windows.pyramid_level)
+        .filter(|_| *sliced)
+    {
         Some(level) => detector.coarse_detections_sliced_into(
             TrackedTagArgs {
                 frame,
@@ -1139,8 +1192,7 @@ pub struct TrackFineWindowsState {
         "full_frame",
         "detections",
         "rejected",
-        "refined_corners",
-        config = TrackedGroupConfig
+        "refined_corners"
     ),
     outputs("detections", "rejected", "refined_corners"),
     state(TrackFineWindowsState)
@@ -1154,7 +1206,6 @@ pub fn track_fine_windows(
     detections: Arc<Detections>,
     rejected: Arc<RejectedMarkers>,
     refined_corners: Arc<RefinedCorners>,
-    config: TrackedGroupConfig,
     state: &mut TrackFineWindowsState,
     ctx: &ExecutionContext,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), NodeError> {
@@ -1168,7 +1219,7 @@ pub fn track_fine_windows(
         return Ok((detections, rejected, refined_corners));
     }
     let tracked = match (windows, full_frame) {
-        (Some(windows), _) => Some(windows.full_mask),
+        (Some(windows), _) => Some(windows),
         (None, Some(_)) if tracker.plan().full_search.is_some() => {
             if tracker.fill_predicted_rois() == 0 {
                 return Ok((detections, rejected, refined_corners));
@@ -1195,10 +1246,13 @@ pub fn track_fine_windows(
     let (pixels, added) = match tracked {
         // A tracked pass: the marked tracks' windows on the frame, then
         // the ones that read nothing on the level.
-        Some(full_mask) => {
-            let mask = config.mask();
+        Some(windows) => {
             let (level, _) = source
-                .select(&shared_frame, mask.pyramid_level, mask.downscale_missing)
+                .select(
+                    &shared_frame,
+                    windows.pyramid_level,
+                    windows.downscale_missing,
+                )
                 .map_err(node_error)?;
             // A sliced frame: the frame windows searched as their rows
             // arrived.
@@ -1207,7 +1261,7 @@ pub fn track_fine_windows(
                 .fine_tracked_into(
                     TrackedTagArgs { frame, level },
                     &tracker,
-                    full_mask,
+                    windows.full_mask,
                     slices,
                     out,
                 )
@@ -1266,13 +1320,7 @@ pub struct TrackFineBandState {
 #[node(
     id = "detectors.track_fine_band",
     summary = "Tracked tag detection: one full-resolution band of the frame on a light tracked frame",
-    inputs(
-        "frame",
-        "track",
-        "windows",
-        "second_frame",
-        config = TrackedGroupConfig
-    ),
+    inputs("frame", "track", "windows", "second_frame"),
     outputs("detections", "rejected", "refined_corners"),
     state(TrackFineBandState)
 )]
@@ -1280,9 +1328,8 @@ pub struct TrackFineBandState {
 pub fn track_fine_band(
     frame: Arc<FrameLease>,
     track: &TrackState,
-    windows: Option<&TrackWindows>,
+    windows: &TrackWindows,
     second_frame: Option<&FrameLease>,
-    config: TrackedGroupConfig,
     state: &mut TrackFineBandState,
     ctx: &ExecutionContext,
 ) -> Result<
@@ -1298,15 +1345,7 @@ pub fn track_fine_band(
     // The shared frame, for its level shared across the stages.
     let shared_frame = frame;
     let frame: &FrameLease = &shared_frame;
-    let tracking = config.tracking();
-    let (Some(windows), None, true) = (
-        windows,
-        track.lock()?.plan().full_search,
-        tracking.fine_pass,
-    ) else {
-        return Ok((None, None, None));
-    };
-    if second_frame.is_some() {
+    if track.lock()?.plan().full_search.is_some() || second_frame.is_some() {
         return Ok((None, None, None));
     }
     let TrackFineBandState {
@@ -1316,16 +1355,18 @@ pub fn track_fine_band(
         telemetry,
     } = state;
     let start = telemetry.start();
-    let mask = config.mask();
     let (level, _) = source
-        .select(&shared_frame, mask.pyramid_level, mask.downscale_missing)
+        .select(
+            &shared_frame,
+            windows.pyramid_level,
+            windows.downscale_missing,
+        )
         .map_err(node_error)?;
     let frame_dims = (windows.frame_width, windows.frame_height);
     let level_size = frame_size(level);
     // The coarse pass takes the frame when it is due and has room
     // (`detectors.track_coarse`); the band waits.
-    let coarse_runs = tracking.coarse_pass
-        && track.coarse_due.load(Ordering::Relaxed)
+    let coarse_runs = track.coarse_due.load(Ordering::Relaxed)
         && coarse_fits(&windows.windows, frame_dims, level_size);
     if coarse_runs || !fine_band_fits(&windows.windows, frame_dims, level_size) {
         return Ok((None, None, None));
@@ -1457,7 +1498,9 @@ pub fn track_update(
     // The coarse pass on the frame's final plan (`TrackedTagDetector`).
     let coarse_runs = match tracker.plan().full_search {
         Some(_) => {
-            track.coarse_due.store(true, Ordering::Relaxed);
+            track
+                .coarse_due
+                .store(track.coarse_pass.load(Ordering::Relaxed), Ordering::Relaxed);
             false
         }
         // The coarse node ran (it had room): the pass is done.

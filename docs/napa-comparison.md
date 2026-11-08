@@ -3019,6 +3019,40 @@ rounds, medians of rounds; dev b3528a32 against the same two commits on it):
 - Recording 1280x800, tracked: p50 0.557 -> 0.558 ms, p99 1.070 -> 1.073 ms, frames over
   1 ms 37 -> 47; paired per-frame mean 0.5759 -> 0.5786 ms (+0.47%). The detections are
   the same (3707).
+### Tracked group on sliced frames, round 1: group against the one-node detector (2026-11-08)
+
+The tracked groups now start on a sliced frame's first rows, on one detector per group
+driven by `detectors.track_plan`. CM5 Raze #2 (dev.993, CPU 3, 1280x800 at 120 fps, 700
+frames, `aruco_slice_graph`, slices at rows 640 and 800, 12 runs ABBA, detections identical):
+
+| | After the last row p50 / p99 (ms) | Sliced frame cycles (median) | IPC | Instructions |
+| --- | --- | --- | --- | --- |
+| One-node detector | 0.203 / 0.869 | 1.298 M | 2.05 | 2.781 M |
+| Tracked group | 0.247 / 1.016 | 1.386 M | 1.99 | 2.859 M |
+
+The group costs 6.8% more cycles and 44 µs at p50. Before the coarse and band stages were
+gated and the four stages lost their config ports, it was 8.5% and 91k instructions; it is
+78k now. The split, measured before that change (`aruco_graph_overhead --graph tracked`):
+33 µs in the handlers and 37 µs in the engine, 4.0 µs per node run over about 11 runs. The
+rest is Daedalus's to win back: the per-node-run cost (inputs, node I/O, dispatch, inject)
+and the per-port `ConfigCache::get` check (`has_edge_input` per port name on every call).
+
+Slice points (same setup, after the last row p50 / p99 ms, one-node then group):
+
+| Slice rows before the last | One-node detector | Tracked group |
+| --- | --- | --- |
+| 640 | 0.199 / 0.817 | 0.249 / 0.871 |
+| 600 | 0.208 / 0.806 | 0.254 / 0.966 |
+| 400 | 0.311 / 0.916 | 0.362 / 0.992 |
+| 400, 640 | 0.197 / 0.794 | 0.242 / 0.946 |
+| 400, 600, 640 | 0.197 / 0.792 | 0.243 / 0.941 |
+| every 64 rows | 0.159 / 0.631 | 0.208 / 0.772 |
+
+One slice at row 640 or 600 is enough. More points before it change nothing at p50; every
+64 rows buys 40 µs at p50 for 0.10 M cycles (8%) more per frame, which one core does not
+repay. The stages take whatever `FrameLease::progress` reports.
+
+Raw files: `$S/sliced-staged/board/` (`asg1.log`, `asg2.log`, `ago1.log`, `ago2.log`).
 
 ## Notes
 

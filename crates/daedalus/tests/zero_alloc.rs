@@ -336,7 +336,9 @@ struct ShadowTrackPlanState {
         "windows",
         "probation",
         "search_frame",
-        "sliced_quads"
+        "sliced_quads",
+        "coarse_windows",
+        "band_windows"
     ),
     state(ShadowTrackPlanState)
 )]
@@ -353,6 +355,8 @@ fn shadow_track_plan(
         Option<Arc<TrackWindows>>,
         Option<Arc<FrameLease>>,
         Option<Arc<Quads>>,
+        Option<Arc<TrackWindows>>,
+        Option<Arc<TrackWindows>>,
     ),
     NodeError,
 > {
@@ -366,15 +370,20 @@ fn shadow_track_plan(
             None,
             Some(frame),
             None,
+            None,
+            None,
         ))
     } else {
+        let windows = state.windows.get(TrackWindows::default);
         Ok((
             track,
             None,
-            Some(state.windows.get(TrackWindows::default)),
+            Some(Arc::clone(&windows)),
             Some(state.probation.get(TrackWindows::default)),
             None,
             None,
+            Some(Arc::clone(&windows)),
+            Some(windows),
         ))
     }
 }
@@ -417,7 +426,7 @@ struct ShadowTrackLossState {
 
 #[node(
     id = "detectors.track_probation",
-    inputs("frame", "track", "probation", config = TrackedGroupConfig),
+    inputs("frame", "track", "probation"),
     outputs("detections", "rejected", "refined_corners")
 )]
 #[allow(clippy::type_complexity)]
@@ -425,7 +434,6 @@ fn shadow_track_probation(
     _frame: &FrameLease,
     _track: &ShadowTrackState,
     _probation: &TrackWindows,
-    _config: TrackedGroupConfig,
 ) -> Result<
     (
         Option<Arc<Detections>>,
@@ -482,16 +490,15 @@ fn shadow_track_loss(
 
 #[node(
     id = "detectors.track_coarse",
-    inputs("frame", "track", "windows", "second_frame", config = TrackedGroupConfig),
+    inputs("frame", "track", "windows", "second_frame"),
     outputs("detections", "rejected", "refined_corners")
 )]
 #[allow(clippy::type_complexity)]
 fn shadow_track_coarse(
     _frame: &FrameLease,
     _track: &ShadowTrackState,
-    _windows: Option<&TrackWindows>,
+    _windows: &TrackWindows,
     _second_frame: Option<&FrameLease>,
-    _config: TrackedGroupConfig,
 ) -> Result<
     (
         Option<Arc<Detections>>,
@@ -512,8 +519,7 @@ fn shadow_track_coarse(
         "full_frame",
         "detections",
         "rejected",
-        "refined_corners",
-        config = TrackedGroupConfig
+        "refined_corners"
     ),
     outputs("detections", "rejected", "refined_corners")
 )]
@@ -526,23 +532,21 @@ fn shadow_track_fine_windows(
     detections: Arc<Detections>,
     rejected: Arc<RejectedMarkers>,
     refined_corners: Arc<RefinedCorners>,
-    _config: TrackedGroupConfig,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), NodeError> {
     Ok((detections, rejected, refined_corners))
 }
 
 #[node(
     id = "detectors.track_fine_band",
-    inputs("frame", "track", "windows", "second_frame", config = TrackedGroupConfig),
+    inputs("frame", "track", "windows", "second_frame"),
     outputs("detections", "rejected", "refined_corners")
 )]
 #[allow(clippy::type_complexity)]
 fn shadow_track_fine_band(
     _frame: &FrameLease,
     _track: &ShadowTrackState,
-    _windows: Option<&TrackWindows>,
+    _windows: &TrackWindows,
     _second_frame: Option<&FrameLease>,
-    _config: TrackedGroupConfig,
 ) -> Result<
     (
         Option<Arc<Detections>>,

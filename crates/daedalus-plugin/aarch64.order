@@ -110,7 +110,7 @@ eidos_daedalus::aruco::quads::rescale_quads_to_frame
 <daedalus_runtime::io::NodeIo>::push_arc_as_to::<eidos_daedalus::types::RejectedMarkers, &str>
 <eidos_daedalus::aruco::decode::RefineNode>::handler_registry_in::{closure#0}
 <daedalus_runtime::io::NodeIo>::push_arc_as_to::<eidos_daedalus::types::RefinedCorners, &str>
-<daedalus_runtime::const_cache::ConfigCache<eidos_daedalus::aruco::tracked::TrackedDetectConfig>>::get
+<daedalus_runtime::const_cache::ConfigCache<eidos_daedalus::aruco::tracked_config::TrackedGroupConfig>>::get
 daedalus_transport::payload::storage::typed_arc::<eidos_daedalus::types::Detections>
 daedalus_transport::payload::storage::typed_arc::<eidos_daedalus::types::RejectedMarkers>
 <daedalus_transport::payload::storage::ArcValue<eidos_daedalus::types::RejectedMarkers> as daedalus_transport::payload::storage::PayloadStorage>::as_any
@@ -158,12 +158,12 @@ eidos_detectors::aruco::tracked::merge_new_detections
 <core::option::Option<(eidos_daedalus::aruco::decode::DecodeState, daedalus_runtime::const_cache::ConfigCache<eidos_daedalus::aruco::decode::DecodeConfig>, daedalus_runtime::const_cache::DecodedInputs)> as core::any::Any>::type_id
 <core::option::Option<(eidos_daedalus::aruco::decode::ValidateState, daedalus_runtime::const_cache::ConfigCache<eidos_daedalus::aruco::decode::ValidateConfig>, daedalus_runtime::const_cache::DecodedInputs)> as core::any::Any>::type_id
 <core::option::Option<(eidos_daedalus::aruco::decode::RefineState, daedalus_runtime::const_cache::ConfigCache<eidos_daedalus::aruco::decode::RefineConfig>, daedalus_runtime::const_cache::DecodedInputs)> as core::any::Any>::type_id
-<core::option::Option<(eidos_daedalus::aruco::tracked_stages::TrackFineWindowsState, daedalus_runtime::const_cache::ConfigCache<eidos_daedalus::aruco::tracked::TrackedDetectConfig>, daedalus_runtime::const_cache::DecodedInputs)> as core::any::Any>::type_id
-<core::option::Option<(eidos_daedalus::aruco::tracked_stages::TrackFineBandState, daedalus_runtime::const_cache::ConfigCache<eidos_daedalus::aruco::tracked::TrackedDetectConfig>, daedalus_runtime::const_cache::DecodedInputs)> as core::any::Any>::type_id
+<core::option::Option<(eidos_daedalus::aruco::tracked_stages::TrackFineWindowsState, daedalus_runtime::const_cache::ConfigCache<eidos_daedalus::aruco::tracked_config::TrackedGroupConfig>, daedalus_runtime::const_cache::DecodedInputs)> as core::any::Any>::type_id
+<core::option::Option<(eidos_daedalus::aruco::tracked_stages::TrackFineBandState, daedalus_runtime::const_cache::ConfigCache<eidos_daedalus::aruco::tracked_config::TrackedGroupConfig>, daedalus_runtime::const_cache::DecodedInputs)> as core::any::Any>::type_id
 eidos_detectors::aruco::tracked::coarse_fits
-<core::option::Option<(eidos_daedalus::aruco::tracked_stages::TrackCoarseState, daedalus_runtime::const_cache::ConfigCache<eidos_daedalus::aruco::tracked::TrackedDetectConfig>, daedalus_runtime::const_cache::DecodedInputs)> as core::any::Any>::type_id
-<eidos_daedalus::support::CachedStage<eidos_daedalus::aruco::tracked::TrackedDetectConfig, eidos_detectors::aruco::tracked::TrackedTagDetector>>::get::<<eidos_daedalus::aruco::tracked::TrackedDetectConfig>::detector>
-<eidos_daedalus::aruco::tracked::TrackedDetectConfig>::detector
+<core::option::Option<(eidos_daedalus::aruco::tracked_stages::TrackCoarseState, daedalus_runtime::const_cache::ConfigCache<eidos_daedalus::aruco::tracked_config::TrackedGroupConfig>, daedalus_runtime::const_cache::DecodedInputs)> as core::any::Any>::type_id
+<eidos_daedalus::support::CachedStage<eidos_daedalus::aruco::tracked_config::TrackedGroupConfig, eidos_detectors::aruco::tracked::TrackedTagDetector>>::get::<<eidos_daedalus::aruco::tracked_config::TrackedGroupConfig>::detector>
+<eidos_daedalus::aruco::tracked_config::TrackedGroupConfig>::detector
 <eidos_detectors::aruco::tracked::TrackedTagDetector>::coarse_detections_into
 <eidos_daedalus::support::OutputPool<eidos_daedalus::types::Detections>>::fill::<daedalus_runtime::executor::errors::NodeError, eidos_daedalus::aruco::tracked_stages::track_coarse_impl::{closure#0}, eidos_daedalus::aruco::tracked_stages::track_coarse_impl::{closure#1}>
 <core::option::Option<(eidos_daedalus::aruco::tracked_stages::TrackUpdateState, daedalus_runtime::const_cache::DecodedInputs)> as core::any::Any>::type_id
@@ -207,14 +207,14 @@ core::ptr::drop_glue::<daedalus_runtime::const_cache::ConfigCache<eidos_daedalus
 core::ptr::drop_glue::<core::option::Option<(eidos_daedalus::aruco::decode::DecodeState, daedalus_runtime::const_cache::ConfigCache<eidos_daedalus::aruco::decode::DecodeConfig>, daedalus_runtime::const_cache::DecodedInputs)>>
 core::ptr::drop_glue::<(eidos_daedalus::aruco::decode::DecodeState, daedalus_runtime::const_cache::ConfigCache<eidos_daedalus::aruco::decode::DecodeConfig>, daedalus_runtime::const_cache::DecodedInputs)>
 core::ptr::drop_glue::<daedalus_runtime::const_cache::ConfigCache<eidos_daedalus::pnp::PoseRefineConfig>>
-core::ptr::drop_glue::<core::option::Option<(eidos_daedalus::aruco::tracked_stages::TrackFineBandState, daedalus_runtime::const_cache::ConfigCache<eidos_daedalus::aruco::tracked::TrackedDetectConfig>, daedalus_runtime::const_cache::DecodedInputs)>>
-core::ptr::drop_glue::<(eidos_daedalus::aruco::tracked_stages::TrackFineBandState, daedalus_runtime::const_cache::ConfigCache<eidos_daedalus::aruco::tracked::TrackedDetectConfig>, daedalus_runtime::const_cache::DecodedInputs)>
+core::ptr::drop_glue::<core::option::Option<(eidos_daedalus::aruco::tracked_stages::TrackFineBandState, daedalus_runtime::const_cache::ConfigCache<eidos_daedalus::aruco::tracked_config::TrackedGroupConfig>, daedalus_runtime::const_cache::DecodedInputs)>>
+core::ptr::drop_glue::<(eidos_daedalus::aruco::tracked_stages::TrackFineBandState, daedalus_runtime::const_cache::ConfigCache<eidos_daedalus::aruco::tracked_config::TrackedGroupConfig>, daedalus_runtime::const_cache::DecodedInputs)>
 core::ptr::drop_glue::<eidos_daedalus::aruco::tracked_stages::TrackFineBandState>
 core::ptr::drop_glue::<eidos_daedalus::aruco::tracked_stages::PassOutputs>
 <alloc::sync::Arc<eidos_daedalus::types::RefinedCorners>>::drop_slow
-core::ptr::drop_glue::<daedalus_runtime::const_cache::ConfigCache<eidos_daedalus::aruco::tracked::TrackedDetectConfig>>
-core::ptr::drop_glue::<core::option::Option<(eidos_daedalus::aruco::tracked_stages::TrackCoarseState, daedalus_runtime::const_cache::ConfigCache<eidos_daedalus::aruco::tracked::TrackedDetectConfig>, daedalus_runtime::const_cache::DecodedInputs)>>
-core::ptr::drop_glue::<(eidos_daedalus::aruco::tracked_stages::TrackCoarseState, daedalus_runtime::const_cache::ConfigCache<eidos_daedalus::aruco::tracked::TrackedDetectConfig>, daedalus_runtime::const_cache::DecodedInputs)>
+core::ptr::drop_glue::<daedalus_runtime::const_cache::ConfigCache<eidos_daedalus::aruco::tracked_config::TrackedGroupConfig>>
+core::ptr::drop_glue::<core::option::Option<(eidos_daedalus::aruco::tracked_stages::TrackCoarseState, daedalus_runtime::const_cache::ConfigCache<eidos_daedalus::aruco::tracked_config::TrackedGroupConfig>, daedalus_runtime::const_cache::DecodedInputs)>>
+core::ptr::drop_glue::<(eidos_daedalus::aruco::tracked_stages::TrackCoarseState, daedalus_runtime::const_cache::ConfigCache<eidos_daedalus::aruco::tracked_config::TrackedGroupConfig>, daedalus_runtime::const_cache::DecodedInputs)>
 core::ptr::drop_glue::<eidos_daedalus::aruco::tracked_stages::TrackCoarseState>
 <alloc::sync::Arc<eidos_aruco::decode::decode_quad::DecodeTables>>::drop_slow
 <alloc::sync::Arc<core::option::Option<eidos_aruco::decode::decode_quad::CorrectionIndex>>>::drop_slow
@@ -716,9 +716,9 @@ daedalus_runtime::const_coerce::register_default_const_coercer::<eidos_daedalus:
 daedalus_runtime::const_coerce::register_default_const_coercer::<eidos_daedalus::types::KnownTagPoses>
 daedalus_runtime::const_coerce::register_default_const_coercer::<eidos_daedalus::types::CameraExtrinsics>
 <eidos_daedalus::aruco::tracked::TrackedDetectNode as daedalus_runtime::plugins::NodeInstall>::register
-<eidos_daedalus::aruco::tracked::TrackedDetectConfig as daedalus_runtime::config::NodeConfig>::ports
-<eidos_daedalus::aruco::tracked::TrackedDetectConfig as daedalus_runtime::config::NodeConfig>::metadata
-<eidos_daedalus::aruco::tracked::TrackedDetectConfig as daedalus_runtime::config::NodeConfig>::register_const_coercers
+<eidos_daedalus::aruco::tracked_config::TrackedGroupConfig as daedalus_runtime::config::NodeConfig>::ports
+<eidos_daedalus::aruco::tracked_config::TrackedGroupConfig as daedalus_runtime::config::NodeConfig>::metadata
+<eidos_daedalus::aruco::tracked_config::TrackedGroupConfig as daedalus_runtime::config::NodeConfig>::register_const_coercers
 daedalus_runtime::const_coerce::register_default_const_coercer::<eidos_daedalus::aruco::params::LossSearch>
 core::slice::sort::stable::driftsort_main::<daedalus_registry::capability::declarations::PortDecl, <[daedalus_registry::capability::declarations::PortDecl]>::sort_by<<daedalus_registry::capability::declarations::NodeDecl>::normalize::{closure#0}>::{closure#0}, alloc::vec::Vec<daedalus_registry::capability::declarations::PortDecl>>
 core::slice::sort::stable::drift::sort::<daedalus_registry::capability::declarations::PortDecl, <[daedalus_registry::capability::declarations::PortDecl]>::sort_by<<daedalus_registry::capability::declarations::NodeDecl>::normalize::{closure#0}>::{closure#0}>

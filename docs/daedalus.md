@@ -200,12 +200,12 @@ the same pipeline: every node and template takes them through `dictionary`.
 | `eidos:aruco.pose` | `detections`, `refined_corners` (optional), `camera` (optional) | `poses`, `solutions` | `TagPoseEstimator::apply_solutions_into`, on the refined corners, or on the decoded corners when `refined_corners` is unconnected |
 | `eidos:aruco.multi_tag_pose` | `detections`, `refined_corners` (optional), `known_tags`, `camera` (optional), `extrinsics` (optional) | `camera_pose` | `MultiTagPoseEstimator::apply_into`, corners as for pose |
 | `eidos:detectors.tracked_detect` | `frame` | `detections`, `rejected`, `refined_corners` | `TrackedTagDetector`: the whole chain with tag tracking in one node ([Tracked detector groups](#tracked-detector-groups)) |
-| `eidos:detectors.track_plan` | `frame` | `track` (`eidos:track_state`), `full_frame` (conditional), `windows` (conditional, `eidos:track_windows`) | Tracked stage 1: the change cue and `TagTracker::plan_frame`; holds the tracker |
+| `eidos:detectors.track_plan` | `frame` | `track` (`eidos:track_state`), `full_frame` (conditional), `windows` (conditional, `eidos:track_windows`), `probation`, `search_frame`, `sliced_quads`, `coarse_windows`, `band_windows` (conditional) | Tracked stage 1: the change cue and `TagTracker::plan_frame`; holds the tracker |
 | `eidos:detectors.track_windows` | `frame`, `windows` (optional), `full_quads` (optional) | `quads` (conditional) | `TrackWindowSearch::apply_windows_into`: candidate quads inside the track windows; without windows it passes `full_quads` on |
 | `eidos:detectors.track_loss` | `frame`, `track`, `windows`, `detections`, `refined_corners` | `second_frame`, `recovery_windows`, `full_frame` (all conditional) | A missed track: recovery windows (`recover`) or a full search of the same frame (`same_frame`) |
-| `eidos:detectors.track_coarse` | `frame`, `track` | `detections`, `rejected`, `refined_corners` (all conditional) | The coarse pass (`TrackedTagDetector::coarse_detections_into`): the level below the mask's, on the first tracked frame after every full search whose planned windows leave room for it (`coarse_fits`) |
+| `eidos:detectors.track_coarse` | `frame`, `track`, `windows` (from the plan's `coarse_windows`), `second_frame` (optional) | `detections`, `rejected`, `refined_corners` (all conditional) | The coarse pass (`TrackedTagDetector::coarse_detections_into`): the level below the mask's, on the first tracked frame after every full search whose planned windows leave room for it (`coarse_fits`) |
 | `eidos:detectors.track_fine_windows` | `frame`, `track`, `windows` (optional), `full_frame` (optional), `detections`, `rejected`, `refined_corners` | `detections`, `rejected`, `refined_corners` | The full-resolution part of a pass: the windows of the tracks marked `TagTrack::full_res` on the frame itself, then on the level when they read nothing (`TrackedTagDetector::fine_tracked_into`); on a full search the predicted windows of the marked tracks it did not read (`fine_windows_into`) |
-| `eidos:detectors.track_fine_band` | `frame`, `track`, `windows`, `second_frame` | `detections`, `rejected`, `refined_corners` (all conditional) | One full-resolution band of the frame (`TrackedTagDetector::fine_band_into`) on a light tracked frame (`fine_band_fits`) that runs no second pass and no coarse pass |
+| `eidos:detectors.track_fine_band` | `frame`, `track`, `windows` (from the plan's `band_windows`), `second_frame` (optional) | `detections`, `rejected`, `refined_corners` (all conditional) | One full-resolution band of the frame (`TrackedTagDetector::fine_band_into`) on a light tracked frame (`fine_band_fits`) that runs no second pass and no coarse pass |
 | `eidos:detectors.track_update` | `track`, `detections`, `rejected`, `refined_corners`, `second_*`, `coarse_*`, `band_*` (optional) | `detections`, `rejected`, `refined_corners` | The second pass, the coarse pass and the band joined in (`merge_new_detections`, `mark_unreadable_tracks`), then `TagTracker::update` and `TagTracker::mark_full_res_sightings` |
 
 **Pose through the lens model.** Both pose nodes unproject the corners
@@ -503,16 +503,15 @@ Every stage that reads pixels also reads the group's `frame` input.
   the frame on `full_frame` for a second `mask_prep_runs` and
   `quads_from_runs`, passed on by that second `track_windows`. A second
   decode, validate and refine follow.
-- **`detectors.track_coarse`** (`TrackedGroupConfig`, the group's ports)
-  runs the coarse pass (`eidos_detectors::aruco::CoarseSearch`, mask prep
+- **`detectors.track_coarse`** runs the coarse pass (`eidos_detectors::aruco::CoarseSearch`, mask prep
   and the quad search on the level below the mask's) and decodes, validates
   and refines its quads with the group's stages, on the first tracked frame
-  after every full search whose planned windows (`windows`, from the plan)
-  leave room for it (`coarse_fits`: their area at most a quarter of the
+  after every full search whose planned windows (`coarse_windows`, from the
+  plan, which sends them only on the frames the pass can run) leave room for it (`coarse_fits`: their area at most a quarter of the
   level) and that runs no second pass (`second_frame` from
   `detectors.track_loss`); the due flag lives in `TrackState`. On other frames it outputs
   nothing.
-- **`detectors.track_fine_windows`** (`TrackedGroupConfig`) follows each
+- **`detectors.track_fine_windows`** follows each
   pass's refine. A track whose tag was read from a full-resolution quad the
   level did not read is marked `TagTrack::full_res` (until it grows to 32 px
   or ends); `detectors.track_windows` leaves its windows out (`TrackWindows::full_res`),
@@ -521,7 +520,7 @@ Every stage that reads pixels also reads the group's `frame` input.
   On a full search it searches the predicted windows of the marked tracks
   the full search did not read, within 8192 px in all. The frame's
   detections it adds are recorded in `TrackState` for the update.
-- **`detectors.track_fine_band`** (`TrackedGroupConfig`) searches one
+- **`detectors.track_fine_band`** searches one
   112-row band of the frame at full resolution (12 bands cover 1280x800)
   on a tracked frame whose planned windows cover at most a sixteenth of the
   level (`fine_band_fits`) and that runs no second pass and no coarse pass;
