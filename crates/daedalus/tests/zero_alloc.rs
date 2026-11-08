@@ -482,15 +482,28 @@ fn shadow_track_loss(
 
 #[node(
     id = "detectors.track_coarse",
-    inputs("frame", "track", "windows", "second_frame"),
+    inputs(
+        "frame",
+        "track",
+        "windows",
+        "second_frame",
+        "detections",
+        "refined_corners",
+        "probation_detections",
+        "probation_refined_corners"
+    ),
     outputs("detections", "rejected", "refined_corners")
 )]
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn shadow_track_coarse(
     _frame: &FrameLease,
     _track: &ShadowTrackState,
     _windows: &TrackWindows,
     _second_frame: Option<&FrameLease>,
+    _detections: &Detections,
+    _refined_corners: &RefinedCorners,
+    _probation_detections: Option<&Detections>,
+    _probation_refined_corners: Option<&RefinedCorners>,
 ) -> Result<
     (
         Option<Arc<Detections>>,

@@ -385,6 +385,20 @@ fn register_tracked_group(
         edge("plan", "track", "coarse", "track")?;
         edge("plan", "coarse_windows", "coarse", "windows")?;
         edge("loss", "second_frame", "coarse", "second_frame")?;
+        edge("fine_windows", "detections", "coarse", "detections")?;
+        edge(
+            "fine_windows",
+            "refined_corners",
+            "coarse",
+            "refined_corners",
+        )?;
+        edge("probation", "detections", "coarse", "probation_detections")?;
+        edge(
+            "probation",
+            "refined_corners",
+            "coarse",
+            "probation_refined_corners",
+        )?;
         // Full-resolution band.
         edge("host", "frame", "fine_band", "frame")?;
         edge("plan", "track", "fine_band", "track")?;

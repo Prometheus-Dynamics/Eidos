@@ -572,7 +572,7 @@ impl TrackedTagDetector {
     /// detector's; the frame is finished piece by piece by the
     /// stage nodes: [`Self::finish_change`], [`Self::finish_full_search`],
     /// [`TrackWindowSearch::apply_windows_sliced_into`],
-    /// [`Self::coarse_detections_sliced_into`], [`Self::fine_band_into`] and
+    /// [`Self::coarse_new_detections_into`], [`Self::fine_band_into`] and
     /// [`Self::fine_tracked_into`], each with the same result as on the
     /// complete frame. The tracker is not changed.
     pub fn begin_frame_with(
@@ -1224,26 +1224,31 @@ impl TrackedTagDetector {
         args: TrackedTagArgs<'_>,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<u64> {
-        self.coarse_detections_from(args, None, out)
+        self.coarse_detections_from(args, &[], None, out)
     }
 
-    /// [`Self::coarse_detections_into`] on the complete frame of a sliced
-    /// frame [`Self::begin_frame_with`] began on this detector: the coarse
-    /// level built and searched as its rows arrived is finished instead of
-    /// searched again (searched whole when the frame began none). The same
-    /// detections and return value.
-    pub fn coarse_detections_sliced_into(
+    /// [`Self::coarse_detections_into`] for a frame already holding the
+    /// refined quads `known`: a coarse quad whose corners are a known quad's
+    /// is not decoded, as on a tracked frame's coarse pass, since the merge
+    /// would drop it. On the complete frame of a sliced frame
+    /// [`Self::begin_frame_with`] began on this detector (`slices`), the
+    /// coarse level built and searched as its rows arrived is finished
+    /// instead of searched again (searched whole when the frame began none).
+    /// Returns the coarse-level pixels thresholded.
+    pub fn coarse_new_detections_into(
         &mut self,
         args: TrackedTagArgs<'_>,
-        slices: &mut TrackedTagSlices,
+        known: &[RefinedQuad],
+        slices: Option<&mut TrackedTagSlices>,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<u64> {
-        self.coarse_detections_from(args, Some(&mut slices.coarse), out)
+        self.coarse_detections_from(args, known, slices.map(|slices| &mut slices.coarse), out)
     }
 
     fn coarse_detections_from(
         &mut self,
         args: TrackedTagArgs<'_>,
+        known: &[RefinedQuad],
         early: Option<&mut CoarseSlices>,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<u64> {
@@ -1266,6 +1271,9 @@ impl TrackedTagDetector {
                 &mut self.window_subpixel,
             )?,
         };
+        self.window_subpixel
+            .items
+            .retain(|quad| !covers_known(known, &quad.corners));
         core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
         let result = self.decode_subpixel(args.frame, out);
         core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);

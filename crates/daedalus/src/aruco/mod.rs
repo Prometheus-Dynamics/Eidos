@@ -16,7 +16,7 @@
 //! | `eidos:detectors.track_windows` | `frame`, `windows`, `full_quads`, `sliced_quads`, `track` | `quads` |
 //! | `eidos:detectors.track_probation` | `frame`, `track`, `probation` | `detections`, `rejected`, `refined_corners` |
 //! | `eidos:detectors.track_loss` | `frame`, `track`, `windows`, `detections`, `refined_corners`, `probation_*` | `second_frame`, `recovery_windows`, `full_frame` |
-//! | `eidos:detectors.track_coarse` | `frame`, `track` | `detections`, `rejected`, `refined_corners` |
+//! | `eidos:detectors.track_coarse` | `frame`, `track`, `windows`, `second_frame`, `detections`, `refined_corners`, `probation_*` | `detections`, `rejected`, `refined_corners` |
 //! | `eidos:detectors.track_fine_windows` | `frame`, `track`, `windows`, `full_frame`, `detections`, `rejected`, `refined_corners` | `detections`, `rejected`, `refined_corners` |
 //! | `eidos:detectors.track_fine_band` | `frame`, `track`, `windows`, `second_frame` | `detections`, `rejected`, `refined_corners` |
 //! | `eidos:detectors.track_update` | `track`, `detections`, `rejected`, `refined_corners`, `second_*`, `probation_*`, `coarse_*`, `band_*`, `full_frame`, `full_rejected` | `detections`, `rejected`, `refined_corners` |

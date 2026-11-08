@@ -312,6 +312,20 @@ fn tracked_frames_report_what_full_search_reports_without_allocating() {
                     .coarse_detections_into(TrackedTagArgs { frame, level }, &mut coarse_out)
                     .expect("coarse pass");
                 let expected_coarse = signature(&coarse_out);
+                // A coarse quad over a tag the frame holds is not decoded.
+                let known = coarse_out.refined.items.clone();
+                coarse
+                    .coarse_new_detections_into(
+                        TrackedTagArgs { frame, level },
+                        &known,
+                        None,
+                        &mut coarse_out,
+                    )
+                    .expect("coarse pass beside known quads");
+                assert!(
+                    coarse_out.validated.kept.items.is_empty(),
+                    "frame {index}: a coarse quad over a known tag was decoded"
+                );
                 let got = signature(&tracked_out);
                 assert!(
                     got.iter().all(

@@ -949,6 +949,10 @@ pub struct TrackUpdateState {
 pub struct TrackCoarseState {
     source: LevelSource,
     out: TrackedTagOutput,
+    kept: Vec<eidos_aruco::ArucoDetection2d>,
+    corners: Vec<eidos_aruco::RefinedQuad>,
+    known: Vec<eidos_aruco::RefinedQuad>,
+    merge_rejected: Vec<eidos_aruco::RejectedMarker>,
     detections: OutputPool<Detections>,
     rejected: OutputPool<RejectedMarkers>,
     refined: OutputPool<RefinedCorners>,
@@ -960,11 +964,22 @@ pub struct TrackCoarseState {
 /// refined as the other passes are, on the first tracked frame after every
 /// full search with room for it (`coarse_fits` on the planned `windows`;
 /// `TrackedTagDetector`'s schedule). `detectors.track_update` merges its detections in last.
+/// A quad over a tag the tracked pass or the probation windows hold
+/// (`detections`, `refined_corners`, `probation_*`) is not decoded.
 /// Nothing on the other frames.
 #[node(
     id = "detectors.track_coarse",
     summary = "Tracked tag detection: candidate quads on the coarse level, on the first tracked frame after each full search",
-    inputs("frame", "track", "windows", "second_frame"),
+    inputs(
+        "frame",
+        "track",
+        "windows",
+        "second_frame",
+        "detections",
+        "refined_corners",
+        "probation_detections",
+        "probation_refined_corners"
+    ),
     outputs("detections", "rejected", "refined_corners"),
     state(TrackCoarseState)
 )]
@@ -974,6 +989,10 @@ pub fn track_coarse(
     track: &TrackState,
     windows: &TrackWindows,
     second_frame: Option<&FrameLease>,
+    detections: &Detections,
+    refined_corners: &RefinedCorners,
+    probation_detections: Option<&Detections>,
+    probation_refined_corners: Option<&RefinedCorners>,
     state: &mut TrackCoarseState,
     ctx: &ExecutionContext,
 ) -> Result<
@@ -999,7 +1018,11 @@ pub fn track_coarse(
     let TrackCoarseState {
         source,
         out,
-        detections,
+        kept: scratch_kept,
+        corners: scratch_corners,
+        known: scratch_known,
+        merge_rejected,
+        detections: detections_pool,
         rejected,
         refined,
         telemetry,
@@ -1019,6 +1042,36 @@ pub fn track_coarse(
     ) {
         return Ok((None, None, None));
     }
+    // What the frame holds so far: the tracked pass's detections and the
+    // probation windows' new ones, as `TrackedTagDetector` has them here.
+    let known: &[eidos_aruco::RefinedQuad] = match (probation_detections, probation_refined_corners)
+    {
+        (Some(extra), Some(extra_refined)) => {
+            scratch_kept.clear();
+            scratch_kept.extend_from_slice(&detections.detections.items);
+            scratch_corners.clear();
+            scratch_corners.extend_from_slice(&detections.subpixel.items);
+            scratch_known.clear();
+            scratch_known.extend_from_slice(&refined_corners.corners.items);
+            merge_rejected.clear();
+            merge_new_detections(
+                TrackedDetectionsMut {
+                    kept: scratch_kept,
+                    corners: scratch_corners,
+                    refined: scratch_known,
+                    rejected: merge_rejected,
+                },
+                TrackedDetections {
+                    kept: &extra.detections.items,
+                    corners: &extra.subpixel.items,
+                    refined: &extra_refined.corners.items,
+                    rejected: &[],
+                },
+            );
+            scratch_known
+        }
+        _ => &refined_corners.corners.items,
+    };
     // A sliced frame: the detector built and searched the coarse level as
     // the rows arrived, and finishes it.
     let mut front = track.lock_front()?;
@@ -1032,20 +1085,23 @@ pub fn track_coarse(
         .pyramid_level(windows.pyramid_level)
         .filter(|_| *sliced)
     {
-        Some(level) => detector.coarse_detections_sliced_into(
+        Some(level) => detector.coarse_new_detections_into(
             TrackedTagArgs {
                 frame,
                 level: resident.get(0, level),
             },
-            slices,
+            known,
+            Some(slices),
             out,
         ),
-        None => detector.coarse_detections_into(TrackedTagArgs { frame, level }, out),
+        None => {
+            detector.coarse_new_detections_into(TrackedTagArgs { frame, level }, known, None, out)
+        }
     }
     .map_err(node_error)?;
     drop(front);
     let (frame_width, frame_height) = frame_size(frame);
-    let kept = detections.fill::<NodeError>(
+    let kept = detections_pool.fill::<NodeError>(
         || Ok(Detections::default()),
         |dst| {
             dst.frame_width = frame_width;
