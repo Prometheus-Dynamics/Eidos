@@ -608,7 +608,6 @@ dependencies = [
  "eidos-calibration",
  "eidos-contour",
  "eidos-core",
- "eidos-fastedge-env",
  "eidos-frame",
  "eidos-geometry",
  "eidos-mask",
@@ -811,17 +810,12 @@ version = "1.0.1-dev"
 dependencies = [
  "csv",
  "eidos",
- "eidos-fastedge-env",
  "eidos-test-fixtures",
  "font8x8",
  "image",
  "minifb",
  "rayon",
 ]
-
-[[package]]
-name = "eidos-fastedge-env"
-version = "1.0.1-dev"
 
 [[package]]
 name = "eidos-features"

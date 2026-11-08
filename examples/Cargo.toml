@@ -11,7 +11,6 @@ description = "Top-level examples for the Eidos workspace."
 
 [dependencies]
 eidos = { workspace = true, features = ["std", "aruco", "detectors", "temporal", "io"] }
-eidos-fastedge-env.workspace = true
 eidos-test-fixtures = { workspace = true, features = ["std"] }
 csv = { workspace = true, optional = true }
 font8x8.workspace = true
@@ -144,15 +143,6 @@ path = "eidos-mask/gradient_gate.rs"
 [[bin]]
 name = "eidos_detectors_aruco_pose"
 path = "eidos-detectors/aruco_pose.rs"
-
-[[bin]]
-name = "eidos_detect_image"
-path = "eidos-detectors/detect_image.rs"
-required-features = ["csv"]
-
-[[bin]]
-name = "eidos_detect_raw_stream"
-path = "eidos-detectors/detect_raw_stream.rs"
 
 [[bin]]
 name = "eidos_detection_evidence_probe"

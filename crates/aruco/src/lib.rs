@@ -83,41 +83,19 @@ mod accel;
 mod aruco3;
 mod candidate_quads;
 pub mod catalog;
-mod collapsed_quad_repair;
-mod compact_run_materialize;
 mod corner_order;
-mod current_boundary_extrema;
-mod current_fused_hull_dp;
 #[path = "detect/mod.rs"]
 mod decode;
-mod detection_dedup;
-mod detection_runtime;
 mod detections;
 mod dictionaries;
 mod dictionary;
-mod family_grid_discriminator;
-mod fastedge_decode_guards;
-mod final_geometry_cleanup;
-mod final_geometry_refine;
 mod geometry;
-mod grid_corner_refine;
 mod grid_evidence;
-mod labeled_rowrun_bands;
-mod live_detector_impl;
-mod live_fastedge_runtime;
-mod mask_cached_grids;
 mod mask_prep;
-mod parallel;
 mod pose;
-mod predecode_pregate;
-mod predecode_variants;
-mod roi_frontend_env;
-mod runtime_env;
 pub mod stage_record;
 mod subpixel_quads;
-mod trace_roi_rank_decode;
 mod types;
-mod variant_grid_evidence;
 
 pub use aruco3::{
     Aruco3SegmentationConfig, aruco3_best_decode_level_by_width, aruco3_segmentation_scale,
@@ -128,90 +106,67 @@ pub use candidate_quads::{
     CandidateQuadFinderConfig, CandidateQuadFinderReport, CandidateQuadFinderRoiArgs,
     CandidateQuadRunsReport, CandidateQuadTiming,
 };
-pub use corner_order::{clockwise_corners, clockwise_quad, marker_order, quad_signed_area2};
+pub use corner_order::{clockwise_corners, marker_order};
+pub use corner_order::{clockwise_quad, quad_signed_area2};
 pub use decode::{
     BitGrid, BitGridSampleMode, BitGridSampler, BitGridSamplerArgs, BitGridSamplerConfig,
-    CornerRefineArgs, CornerRefineCornersArgs, CornerRefineQuadsArgs, CornerRefineReport,
-    CornerRefiner, CornerRefinerConfig, DecodeQuadsArgs, DecodeQuadsReport, DecodeReject,
-    DecodeRoute, DecodeSubpixelQuadsArgs, DecodedMarker, MAX_BRIGHT_BORDER_PERCENT,
-    MarkerRejectReason, MarkerValidateArgs, MarkerValidateSubpixelArgs, MarkerValidationConfig,
-    MarkerValidator, NESTED_MIN_SIDE_RATIO, NESTED_SIDE_RATIO, QuadDecodePolicy, QuadDecoder,
-    QuadDetectionDecoder, QuadDetectionDecoderConfig, RejectedMarker, ValidatedDetections,
-    WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT, decode_packed_bytes, is_nested_read,
+    CornerRefineArgs, CornerRefineCornersArgs, CornerRefineQuadsArgs, CornerRefiner,
+    CornerRefinerConfig, DecodeQuadsArgs, DecodeRoute, DecodeSubpixelQuadsArgs, MarkerRejectReason,
+    MarkerValidateArgs, MarkerValidateSubpixelArgs, MarkerValidationConfig, MarkerValidator,
+    NESTED_MIN_SIDE_RATIO, NESTED_SIDE_RATIO, QuadDecodePolicy, QuadDecoder, QuadDetectionDecoder,
+    QuadDetectionDecoderConfig, RejectedMarker, ValidatedDetections, is_nested_read,
     parse_bit_grid_sample_mode, weak_decode_retry,
 };
-pub use detection_dedup::{
-    DetectionDedupMeta, LatticeExtrapolatedQuadConfig, QuadDedupConfig,
-    append_lattice_extrapolated_detection_quads, dedup_detection_metas_overlapping_any_id,
-    dedup_detection_metas_prefer_first, dedup_detection_metas_spatial_local,
-    dedup_detections_after_decode_cached, dedup_detections_after_decode_cached_with_scratch,
-    dedup_detections_prefer_first, dedup_detections_spatial_local,
-    dedup_overlapping_detections_prefer_first_any_id, dedup_quads_spatial_local,
-    detection_dedup_meta, detection_metas_likely_share_physical_tag,
-    detections_likely_share_physical_tag, filter_variant_detections_by_support,
-    filter_variant_quads_not_near_detections,
-    filter_variant_quads_not_near_detections_with_scratch, quad_bbox_iou, quad_bbox_iou_from_boxes,
-    variant_detections_support_each_other,
+pub use decode::{
+    CornerRefineReport, DecodeQuadsReport, DecodeReject, DecodedMarker, MAX_BRIGHT_BORDER_PERCENT,
+    WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT,
 };
-pub use dictionary::{detector_boundary, dictionary, hamming_bytes};
+pub use dictionary::dictionary;
+pub use dictionary::hamming_bytes;
 /// The state of a sliced pass ([`ArucoMaskPrep::advance_runs_slices`],
 /// [`CandidateQuadFinder::advance_runs_slices`]).
 pub use eidos_contour::RunQuadSlices;
 pub use eidos_mask::CompactRunSlices;
 pub use eidos_mask::{CompactRunImage, RowRun};
-pub use family_grid_discriminator::{
-    FamilyGridDiscrimination, FamilyGridDiscriminator, FamilyGridDiscriminatorArgs,
-    FamilyGridDiscriminatorConfig, FamilyGridDiscriminatorError, FamilyGridLargerLatticeWitness,
-    FamilyGridMatch, FamilyGridPhotometricFit,
-};
-pub use final_geometry_cleanup::{
-    FinalGeometryCleanupConfig, cleanup_final_detection_geometry,
-    cleanup_final_detection_geometry_with_scratch, quad_is_axis_aligned_bbox_like,
-};
-pub use geometry::{quad_area, quad_center};
+pub use geometry::quad_area;
+pub use geometry::quad_center;
+pub use grid_evidence::detection_grid_evidence_score;
 pub use grid_evidence::{
-    DetectionGridEvidenceScore, FastFalsePositiveGateConfig, detection_border_contrast_passes,
-    detection_grid_evidence_gate_passes, detection_grid_evidence_prefer,
-    detection_grid_evidence_score, detection_grid_evidence_weak_rejects,
-    detection_outer_border_contrast_passes, fast_false_positive_gate_rejects_detection,
-    fast_fp_expected_grid_evidence_is_weak, fast_fp_hamming_corrected_grid_evidence_passes,
-    fast_fp_outer_border_delta, lookup_marker_bytes, marker_bit, mean3x3_clamped_u8,
-    near_frame_partial_rejects_detection,
-};
-pub use live_fastedge_runtime::{
-    LiveDecodeDebugQuads, LiveDecodePassStats, LiveFastedgeComponents, LiveFastedgeDetector,
-    LiveFastedgeExternalCcRuns, LiveFastedgeOutput, LiveFastedgeTiming,
-    set_live_debug_decode_quads_enabled,
+    DetectionGridEvidenceScore, lookup_marker_bytes, marker_bit, mean3x3_clamped_u8,
 };
 pub use mask_prep::{ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig};
 pub use pose::{
     IntrinsicsSigma, MultiTagCovarianceScratch, MultiTagPoseArgs, MultiTagPoseEstimator, PoseArgs,
-    PoseCovarianceMatrix, PoseUncertainty, RefinedPoseArgs, TagCornersArgs, TagPose,
-    TagPoseEstimator, TagPoseSolution, TagPoseSolutions, TagPoses, estimate_tag_homography,
-    estimate_tag_homography_from_corners, estimate_tag_pose, estimate_tag_pose_from_corners,
-    estimate_tag_pose_solution, left_perturbation_covariance, multi_tag_covariance,
-    multi_tag_covariance_with, multi_tag_covariance_with_scratch, pose_covariance,
-    pose_covariance_with, project_tag_corners,
+    PoseCovarianceMatrix, PoseUncertainty, TagCornersArgs, TagPose, TagPoseEstimator,
+    TagPoseSolution, TagPoseSolutions, TagPoses, left_perturbation_covariance,
+    multi_tag_covariance_with, multi_tag_covariance_with_scratch, pose_covariance_with,
 };
-pub use predecode_pregate::{
-    apriltag16h5_predecode_tables, build_dictionary_key_bits16, build_dictionary_min_hamming16,
-    predecode_grid_pregate_enabled, predecode_point_pregate_enabled,
-    predecode_quad_grid_pregate_passes, predecode_quad_point_pregate_passes, top4_mean_u8,
-};
-pub use stage_record::{
-    DecodeSubstageNs, FrameStageRecord, MaskSubstageNs, RefineSubstageNs, STAGE_TIMING, StageBytes,
-    StageEntry, StageSub,
-};
+pub use pose::{RefinedPoseArgs, pose_covariance};
+pub use stage_record::{DecodeSubstageNs, MaskSubstageNs, RefineSubstageNs};
+pub use stage_record::{FrameStageRecord, STAGE_TIMING, StageBytes, StageEntry, StageSub};
 pub use subpixel_quads::{SUBPIXEL_QUAD_EDGE_OFFSET, rescale_quads_subpixel};
 pub use types::{
-    ArucoDetection2d, ArucoDetections, ArucoDetectorBoundary, ArucoDictionary, ArucoDictionaryKind,
-    ArucoMarker, ArucoQuad, ArucoQuads, CandidateQuad, CorrectionPolicy, DecodedMarkerHandoff,
-    DetectionAreaFilterConfig, DetectionIdFilterConfig, DetectionSelectMode, DictionaryCollision,
-    DictionaryLookupEntry, DictionaryLookupTable, DictionaryValidationReport, MarkerMetadata,
-    RefinedCorners, RefinedQuad, RejectedCandidate, SampledGrid, SpatialMergeConfig,
-    SpatialMergeScratch,
+    ArucoDetection2d, ArucoDetections, ArucoDictionaryKind, ArucoQuad, ArucoQuads,
+    DictionaryLookupTable, RefinedCorners, RefinedQuad,
 };
-pub use variant_grid_evidence::variant_grid_evidence_passes;
+pub use types::{
+    ArucoDictionary, ArucoMarker, CorrectionPolicy, DetectionAreaFilterConfig,
+    DetectionIdFilterConfig, DetectionSelectMode, DictionaryCollision, DictionaryLookupEntry,
+    DictionaryValidationReport, MarkerMetadata, SpatialMergeConfig, SpatialMergeScratch,
+};
 
 #[cfg(test)]
 mod tests;
+pub use dictionary::detector_boundary;
+pub use pose::estimate_tag_homography;
+pub use pose::estimate_tag_homography_from_corners;
+pub use pose::estimate_tag_pose;
+pub use pose::estimate_tag_pose_from_corners;
+pub use pose::estimate_tag_pose_solution;
+pub use pose::multi_tag_covariance;
+pub use pose::project_tag_corners;
+pub use types::ArucoDetectorBoundary;
+pub use types::CandidateQuad;
+pub use types::DecodedMarkerHandoff;
+pub use types::RejectedCandidate;
+pub use types::SampledGrid;

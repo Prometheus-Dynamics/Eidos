@@ -403,4 +403,3 @@ mod grid_neon;
 mod sampler;
 
 pub use detection::{MAX_BRIGHT_BORDER_PERCENT, WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT};
-pub use dictionary_decode::decode_packed_bytes;

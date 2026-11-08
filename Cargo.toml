@@ -31,7 +31,6 @@ members = [
     "crates/temporal",
     "crates/test-fixtures",
     "examples",
-    "tools/fastedge-env",
 ]
 resolver = "3"
 
@@ -72,7 +71,6 @@ eidos-sampling = { path = "crates/sampling", version = "1.0.1-dev", default-feat
 eidos-scratch = { path = "crates/scratch", version = "1.0.1-dev", default-features = false }
 eidos-temporal = { path = "crates/temporal", version = "1.0.1-dev" }
 eidos-test-fixtures = { path = "crates/test-fixtures", version = "1.0.1-dev", default-features = false }
-eidos-fastedge-env = { path = "tools/fastedge-env", version = "1.0.1-dev" }
 csv = "1.4"
 # The shared acceleration inventory (no dependencies, no_std): the registry
 # crate's tables and the conformance evidence in the op crates' tests only.

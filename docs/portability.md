@@ -270,7 +270,7 @@ none; e.g. device memory) paired with an owned frame is still
   aruco): the detectors.
 - `eidos-io`: files and reports.
 - `eidos-daedalus` and `eidos-daedalus-plugin`: the Daedalus nodes.
-- `eidos-benches`, `tools/fastedge-env` and `examples`.
+- `eidos-benches` and `examples`.
 - `rayon` on every crate: it implies `std`. Without it rows run serially.
 - `eidos-draw`'s `aruco` feature (marker and tag-pose drawing) and the
   facade's `aruco`, `detectors`, `temporal`, `io` and `daedalus` features

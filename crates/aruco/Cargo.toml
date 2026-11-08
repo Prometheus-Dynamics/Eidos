@@ -24,7 +24,6 @@ smallvec.workspace = true
 # Conformance evidence for the acceleration inventory (eidos-accel-registry).
 daedalus-accel.workspace = true
 eidos-accel-conform.workspace = true
-eidos-fastedge-env.workspace = true
 eidos-test-fixtures = { workspace = true, features = ["std"] }
 
 [features]

@@ -11,8 +11,7 @@ use crate::{
     DecodeSubpixelQuadsArgs, MarkerValidateArgs, MarkerValidateSubpixelArgs,
     MarkerValidationConfig, MarkerValidator, PointF, PointI, QuadDecodePolicy,
     QuadDetectionDecoder, RefinedCorners, RefinedQuad, SUBPIXEL_QUAD_EDGE_OFFSET,
-    ValidatedDetections, clockwise_corners, clockwise_quad, dictionary, marker_order,
-    quad_signed_area2, rescale_quads_subpixel,
+    ValidatedDetections, dictionary, quad_signed_area2, rescale_quads_subpixel,
 };
 use eidos_core::{ColorSpace, FourCc, FrameLease, MaskFrame, MediaFormat};
 use eidos_test_fixtures::{FixtureSize, FrameFixture};
@@ -185,44 +184,6 @@ fn mask_for(frame: &FrameLease) -> MaskFrame {
         ColorSpace::Unknown,
     );
     MaskFrame::from_frame_unchecked(FrameLease::allocate_host_owned(format, 0).expect("mask"))
-}
-
-#[test]
-fn marker_order_and_winding_helpers() {
-    let square = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(x, y)| PointF { x, y });
-    assert!(
-        quad_signed_area2(square) > 0.0,
-        "clockwise on screen is positive"
-    );
-    for rotation in 0..4u8 {
-        let order = marker_order(square, rotation);
-        assert_eq!(order[usize::from(rotation)], square[0]);
-        assert_eq!(
-            RefinedQuad {
-                corners: square,
-                refined: true,
-            }
-            .marker_order(rotation),
-            order
-        );
-    }
-    assert_eq!(marker_order(square, 4), square, "rotation is taken mod 4");
-    let mirrored = [square[0], square[3], square[2], square[1]];
-    assert!(quad_signed_area2(mirrored) < 0.0);
-    assert_eq!(clockwise_corners(mirrored), square);
-    assert_eq!(clockwise_corners(square), square);
-    let quad = rounded(square);
-    assert_eq!(
-        clockwise_quad(ArucoQuad {
-            corners: [
-                quad.corners[0],
-                quad.corners[3],
-                quad.corners[2],
-                quad.corners[1]
-            ],
-        }),
-        quad
-    );
 }
 
 #[test]

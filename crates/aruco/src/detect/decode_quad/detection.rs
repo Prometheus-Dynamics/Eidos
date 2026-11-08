@@ -306,7 +306,7 @@ fn decode_quads_into(
     let border_bits = sampler.config.border_bits as usize;
     let sample_size = marker_size + border_bits * 2;
     #[cfg(feature = "rayon")]
-    let parallel_min_quads = crate::runtime_env::decode_parallel_adaptive_min_quads();
+    let parallel_min_quads = 512usize;
     #[cfg(feature = "rayon")]
     {
         if adaptive_sample_mode
@@ -1237,40 +1237,11 @@ fn best_threshold_decode_exact16(
     decoder: &QuadDecoder,
     values: &[u8],
 ) -> Result<DecodedMarker, DecodeReject> {
-    let fast_probe_mode = exact16_fast_probe_mode();
-    match fast_probe_mode {
-        Exact16FastProbeMode::Fixed128 | Exact16FastProbeMode::Fixed128ThenMinMax => {
-            if let Some(decoded) = exact16_lookup_fixed_threshold(decoder, values, 128) {
-                return Ok(decoded);
-            }
-            if matches!(fast_probe_mode, Exact16FastProbeMode::Fixed128ThenMinMax)
-                && let Some(decoded) = exact16_lookup_minmax_threshold(decoder, values)
-            {
-                return Ok(decoded);
-            }
-        }
-        Exact16FastProbeMode::MinMax => {
-            if let Some(decoded) = exact16_lookup_minmax_threshold(decoder, values) {
-                return Ok(decoded);
-            }
-        }
-        Exact16FastProbeMode::ValueSweep => {
-            if let Some(decoded) = exact16_lookup_value_sweep(decoder, values) {
-                return Ok(decoded);
-            }
-        }
-        Exact16FastProbeMode::Fixed128ThenMinMaxThenValueSweep => {
-            if let Some(decoded) = exact16_lookup_fixed_threshold(decoder, values, 128) {
-                return Ok(decoded);
-            }
-            if let Some(decoded) = exact16_lookup_minmax_threshold(decoder, values) {
-                return Ok(decoded);
-            }
-            if let Some(decoded) = exact16_lookup_value_sweep(decoder, values) {
-                return Ok(decoded);
-            }
-        }
-        Exact16FastProbeMode::Off => {}
+    if let Some(decoded) = exact16_lookup_fixed_threshold(decoder, values, 128) {
+        return Ok(decoded);
+    }
+    if let Some(decoded) = exact16_lookup_minmax_threshold(decoder, values) {
+        return Ok(decoded);
     }
 
     let mut sorted = [(0u8, 0usize); 16];
@@ -1421,44 +1392,10 @@ fn best_threshold_decode_hamming1_exact16(
     })
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Exact16FastProbeMode {
-    Off,
-    Fixed128,
-    MinMax,
-    Fixed128ThenMinMax,
-    ValueSweep,
-    Fixed128ThenMinMaxThenValueSweep,
-}
-
-fn exact16_fast_probe_mode() -> Exact16FastProbeMode {
-    static MODE: std::sync::OnceLock<Exact16FastProbeMode> = std::sync::OnceLock::new();
-    *MODE.get_or_init(|| {
-        let value = crate::runtime_env::exact16_fast_probe_mode_name();
-        match value.as_str() {
-            "128" | "fixed128" | "fixed-128" => Exact16FastProbeMode::Fixed128,
-            "minmax" | "min-max" => Exact16FastProbeMode::MinMax,
-            "both" | "128-minmax" | "fixed128-minmax" => Exact16FastProbeMode::Fixed128ThenMinMax,
-            "values" | "value-sweep" | "value_sweep" => Exact16FastProbeMode::ValueSweep,
-            "both-values" | "both_values" | "128-minmax-values" => {
-                Exact16FastProbeMode::Fixed128ThenMinMaxThenValueSweep
-            }
-            "off" | "none" | "0" | "false" => Exact16FastProbeMode::Off,
-            _ => Exact16FastProbeMode::Fixed128ThenMinMax,
-        }
-    })
-}
-
-/// [`exact16_fast_probe_mode`] as [`DecodeRoute::exact16_probe`] codes it.
+/// The exact16 probe route as [`DecodeRoute::exact16_probe`] codes it: the fixed
+/// 128 threshold, then the min-max threshold (3).
 pub(super) fn exact16_probe_code() -> u8 {
-    match exact16_fast_probe_mode() {
-        Exact16FastProbeMode::Off => 0,
-        Exact16FastProbeMode::Fixed128 => 1,
-        Exact16FastProbeMode::MinMax => 2,
-        Exact16FastProbeMode::Fixed128ThenMinMax => 3,
-        Exact16FastProbeMode::ValueSweep => 4,
-        Exact16FastProbeMode::Fixed128ThenMinMaxThenValueSweep => 5,
-    }
+    3
 }
 
 #[inline(always)]
@@ -1486,16 +1423,6 @@ fn exact16_lookup_minmax_threshold(decoder: &QuadDecoder, values: &[u8]) -> Opti
     }
     let threshold = ((u16::from(min_value) + u16::from(max_value)) / 2) as u8;
     exact16_lookup_fixed_threshold(decoder, values, threshold)
-}
-
-#[inline(always)]
-fn exact16_lookup_value_sweep(decoder: &QuadDecoder, values: &[u8]) -> Option<DecodedMarker> {
-    for threshold in values.iter().copied() {
-        if let Some(decoded) = exact16_lookup_fixed_threshold(decoder, values, threshold) {
-            return Some(decoded);
-        }
-    }
-    None
 }
 
 #[inline(always)]
