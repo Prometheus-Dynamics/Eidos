@@ -181,6 +181,50 @@ fn compact_runs_match_mask_runs_across_radii_offsets_and_layouts() {
     }
 }
 
+/// The inverted fixed-offset rows (radius 5 at offsets 8 and 9, radius 7 at
+/// offset 3) emit the mask route's runs at every width, 1280 and 1920
+/// included: no backend merges runs the scalar rule keeps apart.
+#[test]
+fn fixed_offset_inverted_runs_match_mask_runs_at_every_width() {
+    let mut runs = CompactRunImage::default();
+    let mut expected = CompactRunImage::default();
+    let mut seed = 9000u32;
+    for (radius, offset) in [(5usize, 8i16), (5, 9), (6, 3), (7, 3)] {
+        let widths = (28u32..=300)
+            .step_by(7)
+            .chain([639, 640, 641, 1279, 1280, 1281, 1920]);
+        for width in widths {
+            seed += 1;
+            let src = textured_source(FixtureFormat::R8, width, 2 * radius as u32 + 4, 0, seed);
+            for polarity in [ThresholdPolarity::Binary, ThresholdPolarity::BinaryInv] {
+                // The range entry is the one that runs the hand-written
+                // radius 5 and 7 rows; the whole-frame entry takes the window
+                // route on x86 and NEON.
+                let config = AdaptiveThresholdConfig { radius, offset };
+                let label = format!("r{radius} o{offset} width {width} {polarity:?} seed {seed}");
+                let height = src.descriptor().height as usize;
+                let mut mask = mask_for(width, height as u32, 3);
+                let mut threshold = AdaptiveMeanThreshold::new(config);
+                threshold
+                    .apply_with_polarity(
+                        ThresholdArgs {
+                            src: &src,
+                            dst: &mut mask,
+                        },
+                        polarity,
+                    )
+                    .expect("mask threshold");
+                expected.rebuild_from_mask(&mask).expect("mask runs");
+                threshold
+                    .apply_compact_runs_range_with_polarity(&src, &mut runs, polarity, 0, height)
+                    .expect("range threshold");
+                assert_eq!(runs.row_offsets(), expected.row_offsets(), "{label}");
+                assert_eq!(runs.runs(), expected.runs(), "{label}");
+            }
+        }
+    }
+}
+
 /// Packed colour runs take the window route at every radius, the ArUco
 /// radius included, on every backend, and emit the mask route's runs.
 #[test]

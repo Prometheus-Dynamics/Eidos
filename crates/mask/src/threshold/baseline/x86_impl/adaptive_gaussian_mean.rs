@@ -480,6 +480,10 @@ unsafe fn adaptive_mean_box_offset_threshold_row_compact_runs_u16_sse2<const RAD
         return RADIUS.min(width);
     }
     let full_width = RADIUS * 2 + 1;
+    // The comparison below is unsigned 16-bit: both sides have to fit.
+    if (u32::from(offset) + 255) * (full_width * full_width) as u32 > u32::from(u16::MAX) {
+        return RADIUS.min(width);
+    }
     let count = (full_width * full_width) as i16;
     let interior_end = width - RADIUS;
     let half_count = _mm_set1_epi16(count / 2);
@@ -504,7 +508,12 @@ unsafe fn adaptive_mean_box_offset_threshold_row_compact_runs_u16_sse2<const RAD
         let src = unsafe { _mm_loadl_epi64(src_data.as_ptr().add(x) as *const __m128i) };
         let src = _mm_unpacklo_epi8(src, zero);
         let upper = _mm_add_epi16(_mm_mullo_epi16(src, count_vec), offset_term);
-        let mask = _mm_and_si128(_mm_cmpgt_epi16(upper, lhs), byte_mask);
+        // Radius 6 and 7 windows pass i16::MAX: compare as unsigned.
+        let sign = _mm_set1_epi16(i16::MIN);
+        let mask = _mm_and_si128(
+            _mm_cmpgt_epi16(_mm_xor_si128(upper, sign), _mm_xor_si128(lhs, sign)),
+            byte_mask,
+        );
         let packed = _mm_xor_si128(_mm_packus_epi16(mask, zero), invert_mask);
         let bits = (_mm_movemask_epi8(packed) as u32) & 0xff;
         append_run_bits::<8>(bits, x, run_start, runs);
