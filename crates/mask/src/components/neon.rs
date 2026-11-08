@@ -91,13 +91,17 @@ mod tests {
         } else {
             daedalus_accel::Backend::Neon32
         };
-        let pairs = [
+        let mut pairs = alloc::vec![
             "eidos.mask.connected_components",
             "eidos.mask.component_stats_run_length",
             "eidos.mask.component_stats_run_length_release_workspace",
             "eidos.mask.component_stats_quad_like_candidates",
-        ]
-        .map(|op| (op, backend));
+        ];
+        // The block 2x2 scan takes these runs on AArch64 only.
+        if cfg!(target_arch = "aarch64") {
+            pairs.push("eidos.mask.component_stats_block2x2_run_length");
+        }
+        let pairs: alloc::vec::Vec<_> = pairs.into_iter().map(|op| (op, backend)).collect();
         crate::accel::conform_all(&pairs, || {
             let mut state = 0x2545_f491_u32;
             let mut next = || {
@@ -106,7 +110,7 @@ mod tests {
                 state ^= state << 5;
                 state
             };
-            for len in [0usize, 1, 15, 16, 17, 31, 32, 33, 47, 64, 100, 257] {
+            for len in (0usize..=72).chain([95, 100, 127, 129, 257]) {
                 for _ in 0..20 {
                     let mut row = alloc::vec![0u8; len];
                     let mut x = 0;

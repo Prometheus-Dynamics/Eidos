@@ -9,6 +9,8 @@ use eidos_frame::{LumaPolicy, LumaSourceKind, luma_source};
 mod neon;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 mod rvv;
+#[cfg(all(feature = "x86", target_arch = "x86_64"))]
+pub(crate) mod x86;
 
 /// One-byte luma plane read in place, with its row stride.
 #[derive(Clone, Copy)]
@@ -109,6 +111,8 @@ impl<'a> StridedLuma<'a> {
             }
             return true;
         }
+        #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+        return x86::mean3x3_grid(self.data, self.stride, x, y, out);
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         return neon::mean3x3_grid(self.data, self.stride, x, y, out);
         #[allow(unreachable_code)]
@@ -133,6 +137,8 @@ impl<'a> StridedLuma<'a> {
             }
             return true;
         }
+        #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+        return x86::mean3x3_cells(self.data, self.stride, xs, ys, out);
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         return neon::mean3x3_cells(self.data, self.stride, xs, ys, out);
         #[allow(unreachable_code)]
@@ -166,7 +172,10 @@ impl<'a> StridedLuma<'a> {
 
     /// The plane's bytes, row stride, width and height, for lane kernels
     /// that walk it.
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", target_arch = "x86_64")
+    ))]
     #[inline(always)]
     pub(crate) fn parts(&self) -> (&'a [u8], usize, usize, usize) {
         (self.data, self.stride, self.width, self.height)
@@ -235,6 +244,10 @@ impl<'a> StridedLuma<'a> {
         #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
         if rvv::available() {
             return rvv::bilinear_steps(self.data, self.stride, (x, y), (dx, dy), out);
+        }
+        #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+        if x86::bilinear_steps(self.data, self.stride, (x, y), (dx, dy), out) {
+            return;
         }
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         return neon::bilinear_steps(self.data, self.stride, (x, y), (dx, dy), out);

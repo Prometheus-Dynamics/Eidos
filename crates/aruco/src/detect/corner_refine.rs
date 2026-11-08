@@ -39,6 +39,8 @@
 use crate::decode::luma_plane::StridedLuma;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
+#[cfg(all(feature = "x86", target_arch = "x86_64"))]
+mod x86;
 use crate::{
     ArucoDetections, ArucoQuad, ArucoQuads, EidosResult, PointF, RefinedCorners, RefinedQuad,
 };
@@ -1126,6 +1128,8 @@ struct LobeBuffers {
     scalar: [f32; 2 * MAX_PROFILE],
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     lanes: neon::Lanes,
+    #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+    x86_lanes: x86::Lanes,
 }
 
 impl LobeBuffers {
@@ -1134,6 +1138,8 @@ impl LobeBuffers {
             scalar: [0.0; 2 * MAX_PROFILE],
             #[cfg(all(feature = "neon", target_arch = "aarch64"))]
             lanes: [[0.0; 4]; 2 * MAX_PROFILE],
+            #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+            x86_lanes: [[0.0; 4]; 2 * MAX_PROFILE],
         }
     }
 }
@@ -1161,6 +1167,21 @@ fn lobe_edges(
             min_step,
             noise,
             &mut buffers.lanes,
+        )
+    {
+        return edges;
+    }
+    #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+    if let Ok(four) = <&[PointF; 4]>::try_from(centres)
+        && let Some(edges) = x86::lobe_edges(
+            plane,
+            four,
+            normal,
+            radius,
+            min_side,
+            min_step,
+            noise,
+            &mut buffers.x86_lanes,
         )
     {
         return edges;

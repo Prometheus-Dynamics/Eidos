@@ -4,6 +4,8 @@ mod armv7;
 mod neon;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 mod rvv;
+#[cfg(all(feature = "x86", target_arch = "x86_64"))]
+mod x86;
 use crate::analysis::geometry::analyze_contour;
 use crate::analysis::shape_match::contour_shape_metrics;
 use crate::{
@@ -174,6 +176,12 @@ fn farthest_from_line(points: &[PointI], dx: f32, dy: f32, line_term: f32) -> (f
             return found;
         }
     }
+    #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+    {
+        if let Some(found) = x86::farthest_from_line(points, dx, dy, line_term) {
+            return found;
+        }
+    }
     let numerator_sq = |point: PointI| {
         let numerator = ((dy * point.x as f32) - (dx * point.y as f32) + line_term).abs();
         numerator * numerator
@@ -278,6 +286,12 @@ pub(crate) fn open_path_length(points: &[PointI]) -> f32 {
     #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
     {
         if let Some(sum) = armv7::open_path_length(points) {
+            return sum;
+        }
+    }
+    #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+    {
+        if let Some(sum) = x86::open_path_length(points) {
             return sum;
         }
     }

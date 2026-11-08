@@ -47,6 +47,22 @@ pub(crate) fn conform_neon(ops: &[&str], check: impl Fn()) {
     conform_with(&pairs, &check);
 }
 
+/// Runs `check` (a test comparing an x86 AVX2 kernel with the scalar
+/// code) and records it as the AVX2 evidence of each of `ops`; in the
+/// scalar lane it records them on the scalar backend.
+#[cfg(all(feature = "x86", target_arch = "x86_64"))]
+#[allow(dead_code)]
+pub(crate) fn conform_x86(ops: &[&str], check: impl Fn()) {
+    let backend = if std::env::var_os("ACCEL_SCALAR_LANE").is_some() {
+        daedalus_accel::Backend::Scalar
+    } else {
+        daedalus_accel::Backend::X86Avx2
+    };
+    let pairs: std::vec::Vec<(&str, daedalus_accel::Backend)> =
+        ops.iter().map(|&op| (op, backend)).collect();
+    conform_with(&pairs, &check);
+}
+
 fn conform_with(pairs: &[(&str, daedalus_accel::Backend)], check: &dyn Fn()) {
     match pairs.split_first() {
         None => check(),

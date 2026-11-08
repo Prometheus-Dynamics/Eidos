@@ -146,3 +146,77 @@ fn next_foreground_run_scalar(row: &[u8], mut x: usize, width: usize) -> Option<
     }
     Some((start, x))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        best_next_foreground_run, next_foreground_run_avx2_checked, next_foreground_run_scalar,
+        next_foreground_run_sse2_checked,
+    };
+
+    /// The AVX2 and SSE2 run finders (and the one this CPU selects) give
+    /// the scalar runs from every start, over rows of random runs (single
+    /// pixels to whole rows) at every width to 72 and longer odd ones.
+    #[test]
+    fn x86_foreground_runs_match_scalar() {
+        let features = eidos_core::detected_x86_features();
+        assert!(
+            features.supports(eidos_core::X86Feature::Avx2),
+            "the x86 lane runs on AVX2 hosts"
+        );
+        let pairs = [
+            "eidos.mask.connected_components",
+            "eidos.mask.component_stats_run_length",
+            "eidos.mask.component_stats_run_length_release_workspace",
+            "eidos.mask.component_stats_block2x2_run_length",
+            "eidos.mask.component_stats_quad_like_candidates",
+        ]
+        .map(|op| (op, daedalus_accel::Backend::X86Avx2));
+        crate::accel::conform_all(&pairs, || {
+            let (selected, _) = best_next_foreground_run();
+            let mut state = 0x2545_f491_u32;
+            let mut next = || {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state
+            };
+            for len in (0usize..=72).chain([95, 100, 127, 129, 257, 513]) {
+                for _ in 0..12 {
+                    let mut row = alloc::vec![0u8; len];
+                    let mut x = 0;
+                    let scale = [1u32, 4, 20, 300][(next() % 4) as usize];
+                    while x < len {
+                        let gap = (next() % scale) as usize;
+                        let run = 1 + (next() % scale) as usize;
+                        x += gap;
+                        for p in row.iter_mut().skip(x).take(run) {
+                            *p = 1 + (next() % 255) as u8;
+                        }
+                        x += run;
+                    }
+                    for start in 0..=len {
+                        for width in [len, len.saturating_sub(3)] {
+                            let at = start.min(width);
+                            let want = next_foreground_run_scalar(&row, at, width);
+                            let case = || format!("len {len} start {start} width {width}");
+                            assert_eq!(
+                                next_foreground_run_avx2_checked(&row, at, width),
+                                want,
+                                "avx2 {}",
+                                case()
+                            );
+                            assert_eq!(
+                                next_foreground_run_sse2_checked(&row, at, width),
+                                want,
+                                "sse2 {}",
+                                case()
+                            );
+                            assert_eq!(selected(&row, at, width), want, "selected {}", case());
+                        }
+                    }
+                }
+            }
+        });
+    }
+}

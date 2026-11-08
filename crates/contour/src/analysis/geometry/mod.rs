@@ -12,6 +12,8 @@ mod moments;
 mod neon;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 mod rvv;
+#[cfg(all(feature = "x86", target_arch = "x86_64"))]
+mod x86;
 
 pub use moments::*;
 
@@ -731,6 +733,13 @@ fn farthest_point_pair(points: &[PointI]) -> (usize, usize) {
     allow(dead_code)
 )]
 fn extreme_indices_scalar(points: &[PointI]) -> [u32; 8] {
+    // On x86_64 with AVX2 both passes are one kernel (`x86::extreme_indices`,
+    // the same indices); this is the one dispatch point the scalar build
+    // keeps unchanged.
+    #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+    if let Some(first) = x86::extreme_indices(points) {
+        return first;
+    }
     let sum = |point: &PointI| point.x.saturating_add(point.y);
     let difference = |point: &PointI| point.x.saturating_sub(point.y);
     let (mut low_x, mut high_x) = (i32::MAX, i32::MIN);

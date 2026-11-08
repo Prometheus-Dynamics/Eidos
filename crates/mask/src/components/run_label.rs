@@ -646,6 +646,36 @@ impl ConnectedComponents {
         self.parent_labels.push(0);
         let mut next_label = 1u32;
         let scan_start = Instant::now();
+        // The x86 and AArch64 NEON run finders (the plain foreground run from
+        // `x`, as the RVV lanes below), picked once.
+        #[cfg(all(
+            feature = "x86",
+            any(target_arch = "x86", target_arch = "x86_64"),
+            not(all(
+                feature = "neon",
+                any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+            ))
+        ))]
+        let (next_run, scan_backend) = x86::best_next_foreground_run();
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        let (next_run, scan_backend) = (
+            super::neon::next_foreground_run as fn(&[u8], usize, usize) -> Option<(usize, usize)>,
+            eidos_frame::NEON_BACKEND,
+        );
+        #[cfg(any(
+            all(
+                feature = "x86",
+                any(target_arch = "x86", target_arch = "x86_64"),
+                not(all(
+                    feature = "neon",
+                    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+                ))
+            ),
+            all(feature = "neon", target_arch = "aarch64")
+        ))]
+        {
+            self.scan_backend = scan_backend;
+        }
 
         for y in 0..height {
             let row = mask_rows.row(y, "component block-RLE scan row is outside frame data")?;
@@ -661,6 +691,21 @@ impl ConnectedComponents {
                     .map(|scan| super::rvv::next_foreground_run(scan, row, x, width));
                 #[cfg(not(all(feature = "rvv", target_arch = "riscv64")))]
                 let lanes: Option<Option<(usize, usize)>> = None;
+                #[cfg(any(
+                    all(
+                        feature = "x86",
+                        any(target_arch = "x86", target_arch = "x86_64"),
+                        not(all(
+                            feature = "neon",
+                            any(
+                                target_arch = "aarch64",
+                                all(target_arch = "arm", target_os = "linux")
+                            )
+                        ))
+                    ),
+                    all(feature = "neon", target_arch = "aarch64")
+                ))]
+                let lanes = lanes.or(Some(next_run(row, x, width)));
                 let start_x;
                 if let Some(run) = lanes {
                     let Some((start, end)) = run else {
