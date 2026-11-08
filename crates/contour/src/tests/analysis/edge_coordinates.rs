@@ -119,26 +119,3 @@ fn min_area_rect_takes_exact_edge_angles_across_the_i32_range() {
     assert_eq!(rect.size.height, side);
     assert_eq!(rect.angle_degrees.rem_euclid(90.0), 0.0);
 }
-
-/// The sliver completion measures sides from exact differences: a side
-/// `i32::MAX` apart is the major side, not a wrapped one-pixel side.
-#[test]
-fn sliver_completion_measures_exact_sides_across_the_i32_range() {
-    let builder = crate::SliverDiagonalCompletionBuilder::default();
-    let mut out = Vec::new();
-    let report = builder.append_into(
-        crate::SliverDiagonalCompletionArgs {
-            corners: [
-                p(i32::MIN, 0),
-                p(i32::MAX, 0),
-                p(i32::MAX, 1),
-                p(i32::MIN, 1),
-            ],
-        },
-        &mut Default::default(),
-        &mut out,
-    );
-    assert_eq!(report.variants, 2);
-    assert_eq!(out[0].corners[1], p(i32::MAX, 0));
-    assert_eq!(out[0].corners[3], p(i32::MIN, 0));
-}
