@@ -1344,7 +1344,7 @@ pub struct MappingState {
     /// tick: held when read in place, or as its copy in `previous_resident`
     /// (`previous_copied`) when the CPU reads it uncached.
     previous: Option<Arc<FrameLease>>,
-    previous_resident: ResidentLuma,
+    previous_resident: ResidentLevels,
     previous_copied: bool,
 }
 
@@ -2028,7 +2028,7 @@ pub fn mapping_live_map(
     }
     // The frame is the tracker's previous one on the next tick.
     std::mem::swap(&mut state.resident, &mut state.previous_resident);
-    state.previous_copied = ResidentLuma::is_uncached(&frame);
+    state.previous_copied = eidos_frame::ResidentLuma::is_uncached(&frame);
     state.previous = (!state.previous_copied).then(|| Arc::clone(&frame));
 
     let pose = state.poses.fill(
