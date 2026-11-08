@@ -2888,6 +2888,35 @@ Lost (all byte-identical, all dropped):
 - Not tried: fusing the join into the threshold's row loop. It needs a row hook in every
   threshold route and the join state carried between the staged mask and quad nodes.
 
+### Full search, skipping work, round 1 (2026-11-07)
+
+The question: can the full search skip parts of the image, or skip pixels, and still give
+the same output? Every candidate below was scored against identical output, or at least no
+lost tag on any gate. The board was Raze #2 (image dev.993+e1097ec7), CPU 3, under the
+board lock with the vision service stopped. The code was dev 6afac23e with a local stage
+probe, which adds a clock read at each stage boundary and leaves the detections unchanged.
+All timings are of the bare detector, which builds every level on the CPU.
+
+Profile of the 1000-frame corpora (stage table in
+[full-search-stages.md](full-search-stages.md)):
+- **1920x1080:** p50 / p98 1.603 / 5.913 ms. The slowest 2% are mostly noise (9 of 20),
+  small-tags (4), jpeg and many-tags frames.
+- **Where the slowest frames' time goes (1080p):** 6.23 ms in all. Shapes take 2.17 ms on
+  the main pass and 0.99 on the coarse pass. Decode takes 0.85 and 0.73 ms, for 183 and 158
+  candidates (about 4.6 µs each, nearly all junk).
+- **4K, the same split:** 10.0 and 3.9 ms of shapes, and 3.2 and 2.9 ms of decode, out of
+  24.8 ms.
+
+| Idea | What was measured | Result | Verdict |
+| --- | --- | --- | --- |
+| (3) Coarse steers fine: the main pass skips what a coarse-found tag explains | Candidates lying inside a kept tag (probe count, 1080p): main pass median 2, p98 13, slowest-2% mean 3.8; coarse candidates inside a main-pass tag: median 1, slowest-2% mean 1.9. At the measured 4.6-4.9 µs a decode, plus an estimated 1 µs a traced outline, the ceiling is about 10-25 µs a median frame (under 1.5%) and about 20 µs of a 6.2 ms slowest frame | Not built. The coarse pass runs after the main pass so that its repeats are never decoded (round 1's repeat skip). Running it first to steer the main pass would pay the coarse decode of every tag both passes find, about the size of the saving. The same skip inside one pass (decode large candidates first and skip those inside a tag) is not exact either: the validator keeps the copy of a tag with fewer corrected bits, which can be the inner candidate on a blurred tag | drop |
+| (4) Clutter tail: reject components before tracing | Kept components on the main pass, slowest 2%: 741 a frame, of which 456 have no hole. Hole-less, off-edge, larger side 12 px or more: 0 at 1080p and at 4K (coarse pass the same). Kept components by width plus height on the main pass, slowest 2%: 8-11 px 157, 12-15 px 252, 16-19 px 124, 20 px and up 208 | A solid-blob gate rejects nothing on these frames. Fill, runs and hole gates lose close-up tags on stills (an earlier finding), and no exact shape reject exists before extraction (round 2). What is left is a size gate (next row) | drop (no exact gate) |
+| (4/5) Trace gate implied by the validator's perimeter rule (38 per mille of the frame's longer side: 73 px at 1080p, 146 px at 4K), as width plus height of the component's box | Temporary knob, CM5, paired per-frame differences against the base run of the same slot. 1080p main pass W+H >= 13: p50 -0.022 ms, p98 5.788 (mean of the slot's two base runs) to 5.697 ms. W+H >= 16: p50 -0.026, p98 to 5.580. 4K main / coarse >= 24 / 12: p50 -0.126, p98 22.85 to 21.29. 4K >= 32 / 14: p50 -0.107, p98 to 20.30, p99 24.62 to 20.90. Corpus dumps byte-identical to the base at every setting (1080p and 4K) | Not provable for every shape. The validator checks the perimeter of the final quad, not of the contour, and two steps sit in between. First, the outline is offset by half a level pixel with mitred corners, which moves a corner of angle a by 0.5 / sin(a/2): unbounded as a goes to 0, and the quad finder has no angle limit (a thin diagonal streak of a few pixels makes such a sliver). Second, the weak-decode refine moves each corner by up to 2 x (3 + 1.5) px. Any bound that covers the mitre allows every component through | drop (not provable; measured gain logged) |
+| (5) Flat cells, min/max fused into the half-level build | CM5 microbench, Styx's NEON box2 against the same loop also keeping each 16-pixel chunk's min and max over 8-row strips (alternating order, per frame). 1080p 221-224 to 256-264 µs (paired +35 to +43 µs). 4K 1038-1052 to 1334-1344 µs (+272 to +285). A strip-major order, with min and max kept in registers, was slower still (344-368 µs at 1080p) | No dark pixel can appear where a window spans at most 7 levels: dark needs round(mean) - p >= 8, and round(mean) <= max, p >= min. So the skip is exact. The radius-3 kernel skips by 64-pixel blocks (80 columns over the band and the strips above and below). Share of those blocks that are flat, main / coarse pass: recording 0.001 / 0.000, real 1920x1080 stills 0.035 / 0.017, real 1280x720 0.021 / 0.002, rendered 1080p corpus 0.395 / 0.355, rendered 4K corpus 0.509 / 0.471. Round 1's flat-block skip saved 0.09 ms net on all-flat 1080p frames, after a flag pass of about 0.07 ms, so about 0.16 ms gross; the coarse mask is about 0.055 ms. Net on real 1080p stills: 0.035 x 0.16 + 0.017 x 0.055 = 0.007 ms saved, against 0.035-0.043 ms added: about +0.03 ms. On the recording, under 0.001 ms saved against about 0.02 added (box2 cost scaled to 1280x800). Flat cells cost nothing in the shape stage, which gets no runs from them. Only the rendered corpora gain: about 0.08 ms gross at 1080p, before the mask's flag reads | drop (a loss on camera frames) |
+
+Raw files: `$S/skip/cm5/` (prof, span) and `$S/skip/mb/` (the microbench), with
+`$S = /mnt/nvme-wd/eidos-session`.
+
 ## Notes
 
 - **A bug in an earlier comparison.** The OpenCV runner used before this harness
