@@ -93,17 +93,19 @@ prepended to a kernel's source) handles both:
   does. Products that feed an add or a subtract go through `exact_mul`; a product by a power of
   two is exact either way.
 - **Division and square root.** WGSL allows 2.5 ulp for `a / b` and less for `sqrt`.
-  `exact_div` and `exact_sqrt` take one correction from the residual: `r = fma(-q, b, a)` is the
-  exact remainder when `fma` is fused, and `q + r / b` rounds to the correctly rounded quotient
-  (the square root likewise).
+  `exact_div` and `exact_sqrt` take one correction from the residual: `a - q * b` comes from
+  Dekker's exact product (`exact_product`, Veltkamp's split, only rounded adds and multiplies, each
+  behind `exact_zero`), and `q + r / b` rounds to the correctly rounded quotient (the square root
+  likewise).
 
-What it assumes: a real fused `fma` (WGSL's `fma` may be unfused; then the correction is only
-approximate), division and square root within the ulps WGSL allows, and f32 adds and multiplies
-correctly rounded with denormals kept or flushed as on the CPU. On lavapipe and radeon these
-hold. With it, `motion.sparse_lucas_kanade` equals the CPU in every position and status on radeon
-(it moved badly fitted tracks by up to 4.3 px before), and bit for bit on lavapipe. On V3D and
-Mali it is written, untested on board: if their `fma` is not fused or their division is looser,
-the results fall back to within the ops' documented tolerances.
+What it assumes: division and square root within the ulps WGSL allows, f32 adds and multiplies
+correctly rounded with denormals kept or flushed as on the CPU, and magnitudes of about 2^-70 to
+2^110 in a division or square root. It does not need a fused `fma`: WGSL's may be unfused. An
+earlier form computed the residual with `fma`; on a llvmpipe whose `fma` was not fused
+(LLVM 20.1.2), the 1 ulp left in each division moved badly fitted LK tracks by up to 9.78 px and
+marching-cubes vertices by 2.4e-7. With it, `motion.sparse_lucas_kanade` equals the CPU in every
+position and status on radeon and bit for bit on lavapipe. On V3D and Mali it is written, untested
+on board.
 
 ## Per-device forms and kernels
 
