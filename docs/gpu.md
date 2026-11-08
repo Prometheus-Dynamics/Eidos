@@ -14,9 +14,13 @@ that has a GPU path is opted in by its consumer.
   Daedalus's `GpuContextHandle::wgpu()`), so the engine needs its GPU on
   (`EngineConfig::gpu = GpuBackend::Device`). Every GPU node of a graph shares that device and
   its buffers.
-- **When.** Only a node with a GPU path asks for the device. It does so on its first tick whose
-  config can use the GPU, and keeps the answer in its state, so later ticks do not query the
-  adapter again. `dense.map` with `backend: auto` runs its probe on that tick, its setup tick.
+- **When.** Only a node with a GPU path asks for the device, and it keeps the answer in its state,
+  so later ticks do not query the adapter again.
+  - `gpu.invert` asks on its first tick with `backend: gpu`.
+  - `dense.map` asks on its first calibrated tick with a pose, when the mapping starts. Its GPU
+    work begins there: the probe under `backend: auto`, then the GPU state, built on the idle ticks
+    before the first keyframe. Calibrated ticks with no pose yet touch nothing GPU. A pose lost
+    later does not stop it.
   - Nothing else touches the device: not loading the plugin, not registering its nodes, not
     building a graph, and never a graph without such a node (`tests/gpu_device_use.rs`).
   - The engine itself opens the device for every graph when `EngineConfig::gpu` is `Device`. A

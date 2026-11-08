@@ -125,12 +125,9 @@ pub fn gpu_invert(
     state: &mut InvertState,
 ) -> Result<(Option<Arc<Bytes>>, String), NodeError> {
     #[cfg(feature = "gpu")]
-    if config.backend == ComputeBackend::Gpu {
-        state.device.get_or_insert_with(|| {
-            ctx.gpu
-                .as_ref()
-                .and_then(crate::gpu::GpuDevice::from_context)
-        });
+    if config.backend == ComputeBackend::Gpu && state.device.is_none() {
+        state.device =
+            Some(crate::gpu::engine_gpu(ctx)?.and_then(crate::gpu::GpuDevice::from_context));
     }
     #[cfg(not(feature = "gpu"))]
     let _ = ctx;

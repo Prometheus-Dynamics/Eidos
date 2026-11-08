@@ -72,12 +72,22 @@ pub(crate) fn note_device_use() {
 }
 
 /// Times this process took a device for Eidos or ran the backend probe. Only
-/// a GPU-capable node (`gpu.invert`, `dense.map`) asks, on its first tick
-/// with a GPU in its context. Loading the plugin, registering its nodes and
-/// running a graph without such a node never do (tests).
+/// a GPU-capable node asks: `gpu.invert` on its first tick with a GPU in its
+/// context, `dense.map` on its first tick with a pose. Loading the plugin,
+/// registering its nodes and running a graph without such a node never do
+/// (tests).
 #[doc(hidden)]
 pub fn device_uses() -> usize {
     DEVICE_USES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The engine's GPU context of a node's tick: the one place a node reads it.
+/// `None` is an engine without a GPU. A node asked for `auto` treats an error
+/// as the CPU and asks again later; one asked for `gpu` returns it.
+pub(crate) fn engine_gpu(
+    ctx: &daedalus::runtime::ExecutionContext,
+) -> Result<Option<&daedalus::gpu::GpuContextHandle>, daedalus::runtime::NodeError> {
+    Ok(ctx.gpu.as_ref())
 }
 
 /// Whether the GPU node builds its whole GPU state on its first tick, before

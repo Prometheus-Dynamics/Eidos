@@ -3951,25 +3951,32 @@ pub fn dense_map_tick(
         }
         state.calibration = Some(camera);
     }
-    // The engine's device, once: only a config that may use the GPU asks,
-    // and only a tick with an execution context (the graph's) records the
-    // answer.
+    let posed = pose.estimate.as_ref().map(|e| e.reference_from_camera);
+    // Nothing GPU until the mapping runs: the first tick with a pose starts
+    // it (the device, `auto`'s probe, the GPU state built on the idle ticks
+    // before the first keyframe), and it stays on when the pose is lost.
     #[cfg(feature = "gpu")]
-    if config.backend != ComputeBackend::Cpu
+    let gpu_started =
+        config.backend != ComputeBackend::Cpu && (posed.is_some() || state.device.is_some());
+    // The engine's device, once: only a tick with an execution context (the
+    // graph's) records the answer. A context that fails to come up is `auto`
+    // on the CPU, asking again on the next tick, or the error for `gpu`.
+    #[cfg(feature = "gpu")]
+    if gpu_started
         && state.device.is_none()
         && let Some(ctx) = ctx
     {
-        state.device = Some(
-            ctx.gpu
-                .as_ref()
-                .and_then(crate::gpu::GpuDevice::from_context),
-        );
+        match crate::gpu::engine_gpu(ctx) {
+            Ok(gpu) => state.device = Some(gpu.and_then(crate::gpu::GpuDevice::from_context)),
+            Err(error) if config.backend == ComputeBackend::Gpu => return Err(error),
+            Err(_) => {}
+        }
     }
     let epoch = state.epoch.unwrap_or(0);
     let mapper = state.mapper.as_mut().expect("built above");
     // The sweep's backend: the config's, on the engine's GPU when it has one.
     #[cfg(feature = "gpu")]
-    {
+    if gpu_started || config.backend == ComputeBackend::Cpu {
         let device = if config.backend == ComputeBackend::Cpu {
             None
         } else {
@@ -3989,7 +3996,6 @@ pub fn dense_map_tick(
         let _ = ctx;
         mapper.set_backend_status(resolve_backend(config.backend, false));
     }
-    let posed = pose.estimate.as_ref().map(|e| e.reference_from_camera);
     #[cfg(all(feature = "gpu", target_os = "linux"))]
     let arrived = mapper.arrived();
     let report = mapper
@@ -4000,7 +4006,7 @@ pub fn dense_map_tick(
     #[cfg(all(feature = "gpu", target_os = "linux"))]
     if mapper.arrived() > arrived
         && mapper.gpu_sweeps()
-        && let Some(gpu) = ctx.and_then(|ctx| ctx.gpu.as_ref())
+        && let Some(gpu) = ctx.and_then(|ctx| crate::gpu::engine_gpu(ctx).ok().flatten())
     {
         let imports = state
             .frame_imports
