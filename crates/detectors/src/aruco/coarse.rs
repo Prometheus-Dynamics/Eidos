@@ -32,6 +32,9 @@ pub struct CoarseSlices {
     active: bool,
     /// Coarse rows built from the level so far.
     rows_built: usize,
+    /// The quads are found once, whole, when the search finishes; the rows
+    /// only build and threshold ([`CoarseSearch::defer_quads`]).
+    quads_at_end: bool,
     runs: CompactRunImage,
     mask: CompactRunSlices,
     quads: RunQuadSlices,
@@ -163,6 +166,7 @@ impl CoarseSearch {
             .begin_runs_slices(built, &mut slices.runs, &mut slices.mask)?;
         self.quad_finder.begin_runs_slices(&mut slices.quads);
         slices.rows_built = 0;
+        slices.quads_at_end = false;
         slices.active = true;
         Ok(true)
     }
@@ -193,34 +197,18 @@ impl CoarseSearch {
                 .map_err(|_| EidosError::InvalidFrameDescriptor {
                     reason: "coarse level source has no luma rows",
                 })?;
-            let first = slices.rows_built;
-            let mut result = Ok(());
-            built
-                .visible_rows_mut(0)
-                .map_err(|_| EidosError::InvalidFrameDescriptor {
-                    reason: "coarse level rows are not writable",
-                })?
-                .for_each_row_mut(|y, mut row| {
-                    if y < first || y >= ready || result.is_err() {
-                        return;
-                    }
-                    match (source.row(2 * y), source.row(2 * y + 1)) {
-                        (Some(top), Some(bottom)) => {
-                            box2_row(
-                                top.data(),
-                                bottom.data(),
-                                &mut row.data()[..cw as usize],
-                                cw as usize,
-                            );
-                        }
-                        _ => {
-                            result = Err(EidosError::InvalidFrameDescriptor {
-                                reason: "coarse level source rows missing",
-                            })
-                        }
-                    }
-                });
-            result?;
+            let mut planes = built.planes_mut();
+            let stride = planes[0].stride();
+            let data = planes[0].data();
+            for y in slices.rows_built..ready {
+                let (Some(top), Some(bottom)) = (source.row(2 * y), source.row(2 * y + 1)) else {
+                    return Err(EidosError::InvalidFrameDescriptor {
+                        reason: "coarse level source rows missing",
+                    });
+                };
+                let row = &mut data[y * stride..y * stride + cw as usize];
+                box2_row(top.data(), bottom.data(), row, cw as usize);
+            }
             slices.rows_built = ready;
         }
         let built = self
@@ -235,8 +223,18 @@ impl CoarseSearch {
             &mut slices.runs,
             &mut slices.mask,
         )?;
+        if slices.quads_at_end {
+            return Ok(());
+        }
         self.quad_finder
             .advance_runs_slices(&slices.runs, done, &mut slices.quads)
+    }
+
+    /// A sliced search from here on only builds and thresholds its rows;
+    /// [`Self::finish_slices_into`] finds the quads of the finished runs
+    /// whole.
+    pub(crate) fn defer_quads(slices: &mut CoarseSlices) {
+        slices.quads_at_end = true;
     }
 
     /// [`Self::apply_into`] on the complete `level` of a sliced search:
@@ -265,8 +263,16 @@ impl CoarseSearch {
                 reason: "coarse level missing",
             })?;
         let (cw, ch) = size_of(built);
-        self.quad_finder
-            .finish_runs_slices(&slices.runs, &mut slices.quads, &mut self.quads)?;
+        if slices.quads_at_end {
+            self.quad_finder
+                .apply_runs_into(&slices.runs, &mut self.quads)?;
+        } else {
+            self.quad_finder.finish_runs_slices(
+                &slices.runs,
+                &mut slices.quads,
+                &mut self.quads,
+            )?;
+        }
         rescale_quads_subpixel(
             &self.quads,
             (cw as usize, ch as usize),

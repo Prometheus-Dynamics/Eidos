@@ -224,6 +224,46 @@ fn signature(out: &TrackedTagOutput) -> Vec<(u32, [[u32; 2]; 4])> {
 }
 
 #[test]
+fn still_frame_builds_its_levels_for_the_same_detections_without_allocating() {
+    let pool = BufferPool::with_limits(2, 1 << 22, 4);
+    let mut whole = detector(1);
+    let mut strips = detector(1);
+    let (mut a, mut b) = (TrackedTagOutput::default(), TrackedTagOutput::default());
+    let mut found = 0;
+    for index in 0..6 {
+        let frame = scene(index, &pool);
+        let level = frame.pyramid_level(1).expect("level");
+        let args = TrackedTagArgs {
+            frame: &frame,
+            level,
+        };
+        let report_a = whole.apply_still_into(args, &mut a).expect("whole");
+        let report_b = strips
+            .apply_still_frame_into(&frame, &mut b)
+            .expect("strips");
+        assert_eq!(a, b, "image {index}");
+        assert_eq!(
+            report_a.level_pixels, report_b.level_pixels,
+            "image {index}"
+        );
+        assert_eq!(
+            report_a.coarse_pixels, report_b.coarse_pixels,
+            "image {index}"
+        );
+        found += b.validated.kept.items.len();
+    }
+    assert!(found > 0, "the scenes hold tags");
+    let frame = scene(0, &pool);
+    strips.apply_still_frame_into(&frame, &mut b).expect("warm");
+    let allocations = allocations_during(|| {
+        strips
+            .apply_still_frame_into(&frame, &mut b)
+            .expect("strips");
+    });
+    assert_eq!(allocations, 0, "a warm still allocates nothing");
+}
+
+#[test]
 fn tracked_frames_report_what_full_search_reports_without_allocating() {
     // The scalar lane's evidence for detectors.tracked_window_masks.
     let check = || {

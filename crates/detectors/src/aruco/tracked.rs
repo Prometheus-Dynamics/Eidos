@@ -114,7 +114,7 @@ use eidos_aruco::{
     ValidatedDetections, rescale_quads_subpixel,
 };
 use eidos_core::stage_probe::StageScope;
-use eidos_core::{EidosError, FrameLease};
+use eidos_core::{BufferPool, EidosError, FrameLease, box_downscale_luma_in, box2_row};
 use eidos_frame::FrameRoi;
 use eidos_temporal::{
     ChangeCueSlices, FrameChangeCue, FramePlan, FullSearchReason, LossSearch, TagTracker,
@@ -204,6 +204,9 @@ pub struct LevelSlices {
     runs: CompactRunImage,
     mask: CompactRunSlices,
     quads: RunQuadSlices,
+    /// The quads are found once, whole, when the search finishes
+    /// ([`TrackWindowSearch::advance_full_mask`]).
+    quads_at_end: bool,
 }
 
 /// The tracked pass's level windows of a frame whose rows arrive top to
@@ -423,7 +426,18 @@ pub struct TrackedTagDetector {
     /// The full-resolution searches; `None` with
     /// [`TrackedTagConfig::fine_pass`] off.
     fine: Option<FineSearch>,
+    /// The half level [`Self::apply_still_frame_into`] builds, reused from
+    /// image to image, its pool and its sliced state.
+    still_level: Option<FrameLease>,
+    still_pool: BufferPool,
+    still_slices: TrackedTagSlices,
 }
+
+/// Half-level rows [`TrackedTagDetector::apply_still_frame_into`] builds and
+/// thresholds in one step, with the quarter-level rows they complete: the
+/// rows it wrote are still in cache when the threshold reads them. Bigger
+/// strips measured the same on the CM5, smaller ones slower.
+const STILL_LEVEL_STRIP_ROWS: usize = 16;
 
 /// Smallest larger bounding-box side, in level pixels, of a component the
 /// level search traces (`CandidateQuadFinderConfig::min_side`): 6 on the
@@ -478,6 +492,9 @@ impl TrackedTagDetector {
                 .then(|| CoarseSearch::new(stages.mask, stages.quads)),
             coarse_due: false,
             slice_generation: 0,
+            still_level: None,
+            still_pool: BufferPool::lazy(0, 1),
+            still_slices: TrackedTagSlices::default(),
             fine: config.fine_pass.then(|| FineSearch {
                 search: TrackWindowSearch::new(stages.mask, window_mask, stages.quads, max_tracks),
                 small: Vec::with_capacity(max_tracks),
@@ -1093,6 +1110,105 @@ impl TrackedTagDetector {
         if self.coarse.is_some() {
             self.coarse_due = false;
             self.coarse_pass(TrackedTagArgs { frame, level }, &mut report, None, out)?;
+        }
+        Ok(report)
+    }
+
+    /// [`Self::apply_still_into`] for an image with no level yet: the half
+    /// and quarter levels are built here and thresholded strip by strip as
+    /// they are written, for exactly the detections of building them first
+    /// and calling [`Self::apply_still_into`]. The level is kept for the
+    /// next image of its size.
+    pub fn apply_still_frame_into(
+        &mut self,
+        frame: &FrameLease,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<TrackedFrameReport> {
+        let (width, height) = size_of_frame(frame);
+        let reuse = frame.meta().crop.is_none()
+            && self
+                .still_level
+                .as_ref()
+                .is_some_and(|level| size_of_frame(level) == (width / 2, height / 2));
+        let mut level = match self.still_level.take() {
+            Some(level) if reuse => level,
+            _ => box_downscale_luma_in(frame, 1, &self.still_pool).map_err(|_| {
+                EidosError::InvalidFrameDescriptor {
+                    reason: "half level could not be built from the frame",
+                }
+            })?,
+        };
+        let mut slices = core::mem::take(&mut self.still_slices);
+        let result = if reuse {
+            self.still_strips(frame, &mut level, &mut slices, out)
+        } else {
+            let level = &level;
+            self.apply_still_into(TrackedTagArgs { frame, level }, out)
+        };
+        self.still_slices = slices;
+        self.still_level = Some(level);
+        result
+    }
+
+    /// [`Self::apply_still_frame_into`] into the uncropped half-level buffer
+    /// `level`, whose pixels are rewritten.
+    fn still_strips(
+        &mut self,
+        frame: &FrameLease,
+        level: &mut FrameLease,
+        slices: &mut TrackedTagSlices,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<TrackedFrameReport> {
+        self.reset();
+        self.begin_frame(TrackedTagArgs { frame, level }, slices)?;
+        if let Some(coarse) = self.coarse.as_mut()
+            && coarse.begin_slices(frame, level, &mut slices.coarse)?
+        {
+            CoarseSearch::defer_quads(&mut slices.coarse);
+        }
+        let source = frame
+            .luma_rows()
+            .map_err(|_| EidosError::InvalidFrameDescriptor {
+                reason: "tracked detector frame has no luma rows",
+            })?;
+        let (width, height) = size_of_frame(level);
+        let (width, height) = (width as usize, height as usize);
+        let mut done = 0;
+        while done < height {
+            let end = (done + STILL_LEVEL_STRIP_ROWS).min(height);
+            {
+                let _stage = StageScope::enter("tag.level");
+                let mut planes = level.planes_mut();
+                let stride = planes[0].stride();
+                let data = planes[0].data();
+                for y in done..end {
+                    let (Some(top), Some(bottom)) = (source.row(2 * y), source.row(2 * y + 1))
+                    else {
+                        return Err(EidosError::InvalidFrameDescriptor {
+                            reason: "tracked detector frame rows missing",
+                        });
+                    };
+                    let row = &mut data[y * stride..y * stride + width];
+                    box2_row(top.data(), bottom.data(), row, width);
+                }
+            }
+            done = end;
+            let stage = StageScope::enter("tag.mask");
+            if slices.full {
+                self.search
+                    .advance_full_mask(level, done, &mut slices.level)?;
+            }
+            drop(stage);
+            if let Some(coarse) = self.coarse.as_mut() {
+                let _stage = StageScope::enter("tag.coarse");
+                coarse.advance_slices(level, done, &mut slices.coarse)?;
+            }
+        }
+        let args = TrackedTagArgs { frame, level };
+        let mut report = self.finish(args, slices, out)?;
+        if self.coarse.is_some() {
+            self.coarse_due = false;
+            self.coarse_pass(args, &mut report, Some(&mut slices.coarse), out)?;
         }
         Ok(report)
     }
@@ -2655,6 +2771,26 @@ impl TrackWindowSearch {
         self.full_mask_prep
             .begin_runs_slices(level, &mut slices.runs, &mut slices.mask)?;
         self.quad_finder.begin_runs_slices(&mut slices.quads);
+        slices.quads_at_end = false;
+        Ok(())
+    }
+
+    /// Thresholds the level rows that rows `0..rows_ready` of `level`
+    /// complete and leaves the quads for [`Self::finish_full_slices`], which
+    /// then finds them whole.
+    pub(crate) fn advance_full_mask(
+        &mut self,
+        level: &FrameLease,
+        rows_ready: usize,
+        slices: &mut LevelSlices,
+    ) -> EidosResult<()> {
+        slices.quads_at_end = true;
+        self.full_mask_prep.advance_runs_slices(
+            level,
+            rows_ready,
+            &mut slices.runs,
+            &mut slices.mask,
+        )?;
         Ok(())
     }
 
@@ -2687,9 +2823,14 @@ impl TrackWindowSearch {
     ) -> EidosResult<u64> {
         self.rois.clear();
         let (width, height) = size_of_frame(level);
-        self.advance_full_slices(level, height as usize, slices)?;
-        self.quad_finder
-            .finish_runs_slices(&slices.runs, &mut slices.quads, quads)?;
+        if slices.quads_at_end {
+            self.advance_full_mask(level, height as usize, slices)?;
+            self.quad_finder.apply_runs_into(&slices.runs, quads)?;
+        } else {
+            self.advance_full_slices(level, height as usize, slices)?;
+            self.quad_finder
+                .finish_runs_slices(&slices.runs, &mut slices.quads, quads)?;
+        }
         Ok(u64::from(width) * u64::from(height))
     }
 

@@ -6,7 +6,9 @@
 //! frame. Each frame is copied into a reused buffer before the timer starts,
 //! as the C runners do. The timed region is the half-size box level
 //! (`with_box_pyramid_in`, which the other detectors don't need) plus the
-//! detector call; the level's share is written separately.
+//! detector call; the level's share is written separately. In `--mode full`
+//! (raw grey in, `apply_still_frame_into`) the detector builds its levels as
+//! it thresholds them, so the whole call is timed and `level_ms` is 0.
 //!
 //! The detector is the tracked detector node's default
 //! (`eidos_daedalus::aruco::TrackedGroupConfig::default()`), reading tag36h11
@@ -213,6 +215,13 @@ impl Runner {
         let frame = FrameLease::single_plane(meta, buffer, pixels.len(), self.width);
         let _frame_stage = StageScope::enter("tag.frame");
         let t0 = Instant::now();
+        if matches!(self.mode, Mode::Full) && !self.companion {
+            // Raw grey in: the detector builds its levels as it thresholds them.
+            let _detect_stage = StageScope::enter("tag.detect");
+            self.detector
+                .apply_still_frame_into(&frame, &mut self.out)?;
+            return Ok((t0.elapsed().as_secs_f64() * 1e3, 0.0));
+        }
         let level_stage = StageScope::enter("tag.level");
         let frame = frame.with_box_pyramid_in(1, 1, &self.level_pool)?;
         drop(level_stage);
