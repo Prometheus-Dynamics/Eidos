@@ -16,6 +16,10 @@
 #   hardware lacks what the op needs (an instruction, a unit), with that
 #   reason. "Not data-parallel", "probably slower" and "not worth it" are not
 #   reasons: such cells are gaps with a plan, the hint in the plan's text;
+# - `platform_ops.<op>.<backend>` / `platform_calls.<op>`: the op's whole work on
+#   that backend is a slice copy (`[[path, call], ...]`, which `check` finds in the
+#   code), so the platform memcpy does it and no kernel is written; `platform`
+#   cells are counted apart from gaps;
 # - `rvv_ops` / `gpu_ops`: the ops whose RVV or GPU kernels exist (the files
 #   alone cannot say which op of a shared family they serve);
 # - `rvv_wide_ops.<op>`: ops of a vector-layer family whose vector form in an
@@ -74,6 +78,7 @@ border_following_cpu = "hint, serial chain: SIMD the 8-neighbour probe of each s
 border_following_gpu = "hint, serial chain: parallel contour extraction (boundary runs per row band, linked by a merge pass, or label propagation then per-label boundary marking)"
 flood_cpu = "hint, serial frontier: scanline SIMD flood (span extension by vector compares, the next rows' seeds from span masks)"
 flood_gpu = "hint, serial frontier: label propagation from the seeds (GPU connected components, iterated to a fixed point)"
+platform_memcpy = "uses the platform memcpy: every row is one `copy_from_slice`, which is the C library's memcpy, already vectorised for the CPU it runs on; a kernel here would reimplement it"
 memcpy = "rows go through the platform memcpy, already vectorised: register the copy as the kernel, checked by an asm check of the memcpy it calls"
 
 # ---------------------------------------------------------------- frame
@@ -354,8 +359,12 @@ ops = [
   "warp_perspective_linear", "warp_perspective_cubic", "warp_perspective_lanczos3",
   "flip", "rotate", "crop",
 ]
-plan_ops.crop = { x86 = "@memcpy", neon = "@memcpy", armv7 = "@memcpy", rvv = "@memcpy" }
-plan_ops.warp_affine_identity_copy = { x86 = "@memcpy", neon = "@memcpy", armv7 = "@memcpy", rvv = "@memcpy" }
+plan_ops.crop = { armv7 = "@memcpy", rvv = "@memcpy" }
+plan_ops.warp_affine_identity_copy = { armv7 = "@memcpy", rvv = "@memcpy" }
+platform_ops.crop = { x86 = "@platform_memcpy", neon = "@platform_memcpy" }
+platform_calls.crop = [["crates/geometry/src/transform/crop/mod.rs", "copy_from_slice(src_row)"], ["crates/frame/src/row_execution.rs", "copy_from_slice"]]
+platform_ops.warp_affine_identity_copy = { x86 = "@platform_memcpy", neon = "@platform_memcpy" }
+platform_calls.warp_affine_identity_copy = [["crates/geometry/src/warp/fast_paths/fixed_affine.rs", "copy_from_slice(src_data)"]]
 
 # ---------------------------------------------------------------- mask
 wired_ops.flip = [["crates/geometry/src/transform/mod.rs", "vector::dispatch"]]
@@ -437,7 +446,9 @@ ops = [
   "reconstruct_morphology",
 ]
 rvv_via.fill = ["frame.row_kernels"]
-plan_ops.copy = { x86 = "@memcpy", neon = "@memcpy", armv7 = "@memcpy", rvv = "@memcpy" }
+plan_ops.copy = { armv7 = "@memcpy", rvv = "@memcpy" }
+platform_ops.copy = { x86 = "@platform_memcpy", neon = "@platform_memcpy" }
+platform_calls.copy = [["crates/mask/src/byte_mask_frame_copy.rs", "copy_from_slice(&args.mask[start..start + args.width])"]]
 gpu_claims = ["daedalus/src/gpu/invert.rs", "daedalus/src/gpu_invert.rs", "daedalus/src/gpu/shaders/invert.wgsl"]
 gpu_ops = ["invert"]
 named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
@@ -732,6 +743,8 @@ named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches
 # Listed rather than read from the route ledger, which shows corner_subpix missing on neon until
 # the board profile runs again.
 neon_ops = ["fast", "orb", "brief", "feature_pyramid", "good_features", "response_box_sums", "response_reach_scan", "corner_subpix"]
+# Listed for the same reason: corner_subpix's AVX2 forms (2026-11-08) are missing from the ledger.
+x86_ops = ["fast", "orb", "brief", "feature_pyramid", "good_features", "response_box_sums", "response_reach_scan", "corner_subpix"]
 op_dirs = { fast = "fast/", good_features = "response/", orb = "orb/", brief = "orb/", feature_pyramid = "pyramid/", corner_subpix = "subpix" }
 # The NEON64 kernels are AArch64 intrinsics, so they imply no ARMv7 form; the ARMv7 kernels
 # (inline assembly, own files) are listed in `armv7_ops` below.
@@ -988,6 +1001,8 @@ rvv_ops = ["pnp_normal_equations", "pnp_robust_cost"]
 # 40 points with the projection: 4.86 M scalar, 4.35 M NEON; the sums kept in 18 registers 4.77 M,
 # dropped). The robust cost's lens model in f64x2 lanes is not written yet.
 neon_ops = ["pnp_normal_equations"]
+# x86_64 (2026-11-08): the normal equations' sums four entries an AVX2 register, no FMA.
+x86_ops = ["pnp_normal_equations"]
 wired_ops.pnp_normal_equations = [["crates/calibration/src/pnp/mod.rs", "normal_equations(object, image, calibration, &pose, config.loss, weights)"]]
 wired_ops.pnp_robust_cost = [["crates/calibration/src/pnp/mod.rs", "robust_cost(object, image, calibration, &pose, config.loss, weights)"]]
 
@@ -1044,6 +1059,8 @@ ops = ["run_quad_tracer"]
 # append_nibble_mask_compact_runs). What remains is the run join over runs (~25% of a c1 trace)
 # and the 3x3 border steps (~15%).
 rvv_ops = ["run_quad_tracer"]
+# x86_64 (2026-11-08): the neighbour codes in AVX2, 32 pixels a step (the RVV lanes' form).
+x86_ops = ["run_quad_tracer"]
 wired_ops.run_quad_tracer = [["crates/contour/src/candidate_quads.rs", "trace_run_outer_contours("]]
 
 [[family]]
@@ -1395,6 +1412,7 @@ x86 = ["features/src/orb/x86.rs::avx2_brief_matches_scalar_words"]
 armv7 = ["features/src/subpix/armv7.rs::armv7_patch_rows_match_scalar", "features/src/subpix/armv7.rs::armv7_gradient_sums_match_scalar"]
 neon = ["features/src/subpix/neon.rs::neon_patch_rows_match_scalar", "features/src/subpix/neon.rs::neon_gradient_sums_match_scalar"]
 scalar = ["features/src/tests/corners.rs::corner_subpix_matches_opencv"]
+x86 = ["features/src/subpix/x86.rs::x86_patch_rows_match_scalar", "features/src/subpix/x86.rs::x86_gradient_sums_match_scalar"]
 
 [op_tests."eidos.features.fast"]
 armv7 = ["features/src/fast/armv7.rs::armv7_fast_matches_scalar_corners_before_tail"]
@@ -2220,6 +2238,7 @@ x86 = ["aruco/src/detect/luma_plane/x86.rs::x86_grids_match_scalar_exactly", "ar
 neon = ["calibration/src/pnp/neon.rs::normal_equations_match_scalar_exactly"]
 rvv = ["calibration/src/pnp/rvv.rs::normal_equations_match_scalar_exactly"]
 scalar = ["calibration/src/tests/pnp_synthetic.rs::refinement_in_the_distorted_image_beats_the_undistorted_solve"]
+x86 = ["calibration/src/pnp/x86.rs::x86_normal_equations_match_scalar_exactly"]
 
 [op_tests."eidos.calibration.pnp_robust_cost"]
 rvv = ["calibration/src/pnp/rvv.rs::robust_cost_matches_scalar_exactly"]
@@ -2228,6 +2247,7 @@ scalar = ["calibration/src/tests/pnp_synthetic.rs::refinement_in_the_distorted_i
 [op_tests."eidos.contour.run_quad_tracer"]
 rvv = ["contour/src/tests/run_candidate_quads.rs::rvv_run_quad_tracer_matches_scalar_exactly"]
 scalar = ["contour/src/tests/run_candidate_quads.rs::run_outer_contours_match_mask_suzuki_external_contours"]
+x86 = ["contour/src/tests/run_candidate_quads.rs::x86_run_quad_tracer_matches_scalar_exactly", "contour/src/run_outer_contours/x86.rs::x86_neighbour_codes_are_the_scalar_bits"]
 
 [op_tests."eidos.detectors.tracked_window_masks"]
 rvv = ["detectors/tests/tracked_tag_detector.rs::window_masks_match_the_scalar_build"]

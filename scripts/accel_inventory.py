@@ -42,7 +42,12 @@ no kernel of its own whose work runs on other families' RVV kernels names
 those families in `rvv_via.<op>`; their RVV files are its sources. An op
 whose neon64 kernel is the scalar code as LLVM vectorizes it (a hand form
 lost) names that code in `neon_compiler.<op> = { symbol, source }`: the
-cell's source is `source`, and its `symbol` goes to the asm check.
+cell's source is `source`, and its `symbol` goes to the asm check. An op
+whose whole work on a backend is one slice copy names that backend in
+`platform_ops.<op>` and the copy's call in `platform_calls.<op>`: the cell is
+`platform` (no kernel of Eidos's own to write, the platform memcpy does the
+work), counted apart from gaps; the registry has no such status, so its row
+is a `Gap` whose reason says so.
 
 Tests are found the same way, in the family's files and `tests` globs: a test
 compiled only in a backend's build checks that backend; an ungated test whose
@@ -664,7 +669,7 @@ def wired_sites(cells: list[Cell], ops: list[dict], files: dict[str, SourceFile]
         sites: list[tuple[str, str]] = []
         complete = True
         for c in by_op[o["id"]]:
-            if c.backend not in CPU_SIMD or c.cell in ("gap", "impossible") or not c.sources:
+            if c.backend not in CPU_SIMD or c.cell in ("gap", "impossible", "platform") or not c.sources:
                 continue
             primary = kernel_primary(c, files)
             if primary is None:
@@ -815,6 +820,20 @@ def build() -> tuple[list[Cell], list[dict], list[str], dict[str, SourceFile]]:
                     c.cell, c.reason = "impossible", resolve_reason(manifest, reason)
                     cells.append(c)
                     continue
+                platform = fam.get("platform_ops", {}).get(op, {}).get(b)
+                if platform:
+                    if has_kernel:
+                        errors.append(f"{op_id}: {b} marked platform but has a kernel")
+                    calls = fam.get("platform_calls", {}).get(op, [])
+                    if not calls:
+                        errors.append(f"{op_id}: platform_ops without platform_calls")
+                    for path, call in calls:
+                        if call not in code_of(path.removeprefix("crates/")):
+                            errors.append(f"{op_id}: platform_calls: {call!r} not in {path}")
+                    if not has_kernel:
+                        c.cell, c.reason = "platform", resolve_reason(manifest, platform)
+                        cells.append(c)
+                        continue
                 if not has_kernel:
                     c.cell = "gap"
                     gpu_reason = "per-pixel or per-element work: possible on the GPU, no kernel yet"
@@ -946,7 +965,7 @@ def cmd_totals(args: argparse.Namespace) -> int:
     for r in rows:
         if r["cell"] == "untested":
             r["cell"] = "kernel+test" if r["evidence"].startswith("test:") else "kernel, no test"
-    kinds = ("kernel+test", "kernel, no test", "gap", "impossible")
+    kinds = ("kernel+test", "kernel, no test", "gap", "platform", "impossible")
     print("| Backend | cells | " + " | ".join(kinds) + " |")
     print("| --- | ---: | " + " | ".join("---:" for _ in kinds) + " |")
     for b in BACKENDS:
@@ -1113,7 +1132,7 @@ def registry_rows(cells: list[Cell], files: dict[str, SourceFile]) -> tuple[list
         status_missing = None
         if c.cell == "impossible":
             status_missing = f"Status::Impossible({rust_str(c.reason)})"
-        elif c.cell == "gap":
+        elif c.cell in ("gap", "platform"):
             status_missing = f"Status::Gap({rust_str(c.reason)})"
         names = {"scalar": ["Scalar"], "neon": ["Neon64"], "armv7": ["Neon32"], "rvv": ["Rvv"], "gpu": ["Gpu"]}.get(c.backend)
         if c.backend == "x86":

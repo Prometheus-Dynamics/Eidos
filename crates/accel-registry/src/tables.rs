@@ -5160,14 +5160,14 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.warp_affine_identity_copy",
         Backend::X86Avx2,
         Status::Gap(
-            "rows go through the platform memcpy, already vectorised: register the copy as the kernel, checked by an asm check of the memcpy it calls",
+            "uses the platform memcpy: every row is one `copy_from_slice`, which is the C library's memcpy, already vectorised for the CPU it runs on; a kernel here would reimplement it",
         ),
     ),
     Kernel::missing(
         "eidos.geometry.warp_affine_identity_copy",
         Backend::X86Sse2,
         Status::Gap(
-            "rows go through the platform memcpy, already vectorised: register the copy as the kernel, checked by an asm check of the memcpy it calls",
+            "uses the platform memcpy: every row is one `copy_from_slice`, which is the C library's memcpy, already vectorised for the CPU it runs on; a kernel here would reimplement it",
         ),
     ),
     Kernel::missing(
@@ -5179,7 +5179,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.warp_affine_identity_copy",
         Backend::Neon64,
         Status::Gap(
-            "rows go through the platform memcpy, already vectorised: register the copy as the kernel, checked by an asm check of the memcpy it calls",
+            "uses the platform memcpy: every row is one `copy_from_slice`, which is the C library's memcpy, already vectorised for the CPU it runs on; a kernel here would reimplement it",
         ),
     ),
     Kernel::missing(
@@ -5523,14 +5523,14 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.crop",
         Backend::X86Avx2,
         Status::Gap(
-            "rows go through the platform memcpy, already vectorised: register the copy as the kernel, checked by an asm check of the memcpy it calls",
+            "uses the platform memcpy: every row is one `copy_from_slice`, which is the C library's memcpy, already vectorised for the CPU it runs on; a kernel here would reimplement it",
         ),
     ),
     Kernel::missing(
         "eidos.geometry.crop",
         Backend::X86Sse2,
         Status::Gap(
-            "rows go through the platform memcpy, already vectorised: register the copy as the kernel, checked by an asm check of the memcpy it calls",
+            "uses the platform memcpy: every row is one `copy_from_slice`, which is the C library's memcpy, already vectorised for the CPU it runs on; a kernel here would reimplement it",
         ),
     ),
     Kernel::missing(
@@ -5542,7 +5542,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.crop",
         Backend::Neon64,
         Status::Gap(
-            "rows go through the platform memcpy, already vectorised: register the copy as the kernel, checked by an asm check of the memcpy it calls",
+            "uses the platform memcpy: every row is one `copy_from_slice`, which is the C library's memcpy, already vectorised for the CPU it runs on; a kernel here would reimplement it",
         ),
     ),
     Kernel::missing(
@@ -6502,14 +6502,14 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.copy",
         Backend::X86Avx2,
         Status::Gap(
-            "rows go through the platform memcpy, already vectorised: register the copy as the kernel, checked by an asm check of the memcpy it calls",
+            "uses the platform memcpy: every row is one `copy_from_slice`, which is the C library's memcpy, already vectorised for the CPU it runs on; a kernel here would reimplement it",
         ),
     ),
     Kernel::missing(
         "eidos.mask.copy",
         Backend::X86Sse2,
         Status::Gap(
-            "rows go through the platform memcpy, already vectorised: register the copy as the kernel, checked by an asm check of the memcpy it calls",
+            "uses the platform memcpy: every row is one `copy_from_slice`, which is the C library's memcpy, already vectorised for the CPU it runs on; a kernel here would reimplement it",
         ),
     ),
     Kernel::missing(
@@ -6521,7 +6521,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.copy",
         Backend::Neon64,
         Status::Gap(
-            "rows go through the platform memcpy, already vectorised: register the copy as the kernel, checked by an asm check of the memcpy it calls",
+            "uses the platform memcpy: every row is one `copy_from_slice`, which is the C library's memcpy, already vectorised for the CPU it runs on; a kernel here would reimplement it",
         ),
     ),
     Kernel::missing(
@@ -10934,15 +10934,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.corner_subpix",
         Backend::X86Avx2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/features/src/subpix/x86.rs",
+        "eidos_features::subpix::x86::x86_patch_rows_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.corner_subpix",
         Backend::X86Sse2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/features/src/subpix/x86.rs",
+        "eidos_features::subpix::x86::x86_patch_rows_match_scalar",
     ),
     Kernel::missing(
         "eidos.features.corner_subpix",
@@ -11875,15 +11877,16 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.calibration.pnp_normal_equations",
         Backend::X86Avx2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/calibration/src/pnp/x86.rs",
+        "eidos_calibration::pnp::x86::x86_normal_equations_match_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.calibration.pnp_normal_equations",
         Backend::X86Sse2,
-        Status::Gap("no kernel on this backend yet"),
+        Status::Gap("no X86Sse2 form of the x86 kernel"),
     ),
     Kernel::missing(
         "eidos.calibration.pnp_normal_equations",
@@ -12176,15 +12179,16 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.run_quad_tracer",
         Backend::X86Avx2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/contour/src/run_outer_contours/x86.rs",
+        "eidos_contour::tests::run_candidate_quads::x86_run_quad_tracer_matches_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.contour.run_quad_tracer",
         Backend::X86Sse2,
-        Status::Gap("no kernel on this backend yet"),
+        Status::Gap("no X86Sse2 form of the x86 kernel"),
     ),
     Kernel::missing(
         "eidos.contour.run_quad_tracer",
