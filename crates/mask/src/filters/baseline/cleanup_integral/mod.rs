@@ -121,6 +121,25 @@ fn foreground_bounds(
     let mut max_x = 0usize;
     let mut min_y = height;
     let mut max_y = 0usize;
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if eidos_frame::rvv::available() {
+        for y in 0..height {
+            let row = &data[y * stride..y * stride + width];
+            let Some(Some((first, last))) = crate::filters::rvv::nonzero_extent(row) else {
+                continue;
+            };
+            min_x = min_x.min(first);
+            max_x = max_x.max(last);
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+        }
+        return (min_y != height).then_some(HoleScanBounds {
+            min_x,
+            max_x,
+            min_y,
+            max_y,
+        });
+    }
     for y in 0..height {
         let row = &data[y * stride..y * stride + width];
         let Some(first) = eidos_frame::first_nonzero_u8(row) else {
@@ -370,6 +389,19 @@ pub(crate) fn enqueue_mask_neighbor_runs_in_place(
     target_on: bool,
     fill_value: u8,
 ) -> u32 {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if let Some(filled) = crate::filters::rvv::neighbor_runs_in_place(
+        &mut data[y * stride..],
+        y,
+        width,
+        queue,
+        left,
+        right,
+        target_on,
+        fill_value,
+    ) {
+        return filled;
+    }
     let mut filled = 0u32;
     let mut x = left;
     while x <= right {

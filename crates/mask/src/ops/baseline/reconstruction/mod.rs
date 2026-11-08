@@ -33,6 +33,24 @@ pub(crate) fn reconstruct_mask_rows(
     current.clear();
     current.resize(pixels, 0);
     queue.clear();
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if crate::ops::rvv::reconstruct(
+        |y| marker_rows.row(y).map(|row| row.data()),
+        |y| mask_rows.row(y).map(|row| row.data()),
+        width,
+        height,
+        matches!(connectivity, crate::Connectivity::Eight),
+        current,
+        queue,
+    )
+    .is_some()
+    {
+        let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+        dst_rows.for_each_row_mut(|y, mut row| {
+            row.data()[..width].copy_from_slice(&current[y * width..(y + 1) * width]);
+        });
+        return Ok(());
+    }
     for y in 0..height {
         let marker_row = marker_rows
             .row(y)

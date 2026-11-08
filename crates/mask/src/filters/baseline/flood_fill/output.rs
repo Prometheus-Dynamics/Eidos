@@ -194,6 +194,10 @@ pub(crate) fn span_fill_in_place(
 /// its half-open extent; long runs are filled eight bytes at a time.
 #[inline]
 fn fill_run_in_place(row: &mut [u8], x: usize, target_on: bool, fill_value: u8) -> (usize, usize) {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if let Some(span) = crate::filters::rvv::fill_run(row, x, target_on, fill_value) {
+        return span;
+    }
     let fillable = |value: u8| (value != 0) == target_on;
     let mut start = x;
     while start > 0 && fillable(row[start - 1]) {
@@ -238,6 +242,10 @@ fn fillable_high_bits(src: &[u8], dst: &[u8], x: usize, target_on: bool) -> u64 
 /// and returns its half-open extent.
 #[inline]
 fn mark_run_around(src: &[u8], dst: &mut [u8], x: usize, target_on: bool) -> (usize, usize) {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if let Some(span) = crate::filters::rvv::mark_run_around(src, dst, x, target_on) {
+        return span;
+    }
     const HIGH: u64 = 0x8080_8080_8080_8080;
     let mut start = x;
     // Whole fillable words first, as in `mark_matching_forward`.
@@ -266,6 +274,10 @@ fn mark_matching_forward(
     end: usize,
     target_on: bool,
 ) -> usize {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if let Some(stop) = crate::filters::rvv::mark_forward(src, dst, x, end, target_on) {
+        return stop;
+    }
     const HIGH: u64 = 0x8080_8080_8080_8080;
     while x + 8 <= end {
         if fillable_high_bits(src, dst, x, target_on) != HIGH {
@@ -304,6 +316,24 @@ pub(crate) fn flood_luma_region_to_output(
             let dst_row_start = y * dst_stride;
             let dst_row = &mut dst_data[dst_row_start..dst_row_start + dst_stride];
 
+            // Native luma rows grow by vector compares; the byte loops below
+            // then stop at their first pixel.
+            #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+            if matches!(
+                src_row.kind(),
+                eidos_frame::LumaSourceKind::Native | eidos_frame::LumaSourceKind::Nv12
+            ) && let Some((l, r, n)) = crate::filters::rvv::luma_span(
+                src_row.data(),
+                dst_row,
+                left,
+                right,
+                width,
+                matcher.seed_value,
+                matcher.tolerance,
+            ) {
+                (left, right) = (l, r);
+                filled = filled.saturating_add(n);
+            }
             while left > 0 {
                 let next = left - 1;
                 if output_marked_row(dst_row, next) {

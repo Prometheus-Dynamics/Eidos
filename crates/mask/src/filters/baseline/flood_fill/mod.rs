@@ -108,6 +108,21 @@ pub(crate) fn seeded_flood_fill_roi(
         let mut left = index % width;
         let y = index / width;
 
+        // The run grows by vector compares; the byte loops below then stop
+        // at their first pixel.
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if let Some((l, r, n)) = crate::filters::rvv::extend_in_place(
+            &mut data[y * stride..y * stride + x_end],
+            left,
+            right,
+            x_min,
+            x_end,
+            target_on,
+            fill_value,
+        ) {
+            (left, right) = (l, r);
+            filled = filled.saturating_add(n);
+        }
         while left > x_min
             && mark_matching_mask_in_place(data, stride, left - 1, y, target_on, fill_value)
         {

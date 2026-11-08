@@ -6,6 +6,10 @@ pub(crate) fn horizontal_binary_squared_distance_row_capped_u8(
     out: &mut [u8],
     cap: u8,
 ) -> bool {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if let Some(background) = crate::filters::rvv::squared_distance_row(src, width, out, cap) {
+        return background;
+    }
     let src = &src[..width];
     if src.iter().all(|&pixel| pixel != 0) {
         out[..width].fill(cap);

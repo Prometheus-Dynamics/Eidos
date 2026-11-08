@@ -24,6 +24,8 @@ mod grayscale_arithmetic;
 mod hit_or_miss;
 mod morphology;
 mod reconstruction;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
 pub(crate) use baseline::RectScratchPool;
 
 pub use basic::InvertMask;

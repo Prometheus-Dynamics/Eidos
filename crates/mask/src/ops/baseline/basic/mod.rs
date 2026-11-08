@@ -9,6 +9,10 @@ pub(crate) fn copy_mask_rows(
     dst: &mut MaskFrame,
     roi: Option<eidos_frame::FrameRoi>,
 ) -> EidosResult<(eidos_frame::FrameRoi, ExecutionSummary)> {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if let Some(result) = crate::ops::rvv::copy_mask_rows(src, dst, roi) {
+        return result;
+    }
     let src_rows = src.as_frame().visible_rows(0)?;
     let bounds = eidos_frame::FrameRoi {
         x: 0,

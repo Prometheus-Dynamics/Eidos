@@ -175,6 +175,10 @@ pub(crate) fn distance_transform_l2(
 // The first EDT dimension sees only binary costs, so nearest-seed distance is
 // equivalent to the capped 1D lower-envelope result without building envelopes.
 pub(crate) fn horizontal_binary_distance_row_u8(src: &[u8], width: usize, out: &mut [u8]) -> bool {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if let Some(background) = crate::filters::rvv::binary_distance_row(src, width, out) {
+        return background;
+    }
     let src = &src[..width];
     if src.iter().all(|&pixel| pixel != 0) {
         out.fill(255);
@@ -274,6 +278,10 @@ pub(crate) fn chessboard_backward_pass(distances: &mut [u32], width: usize, heig
 // the vertical step saturates exactly like the original combined pass.
 
 pub(crate) fn l1_forward_pass_u8(distances: &mut [u8], width: usize, height: usize) {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if crate::filters::rvv::l1_pass(distances, width, height, true) {
+        return;
+    }
     if width == 0 || height == 0 {
         return;
     }
@@ -290,6 +298,10 @@ pub(crate) fn l1_forward_pass_u8(distances: &mut [u8], width: usize, height: usi
 }
 
 pub(crate) fn l1_backward_pass_u8(distances: &mut [u8], width: usize, height: usize) {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if crate::filters::rvv::l1_pass(distances, width, height, false) {
+        return;
+    }
     if width == 0 || height == 0 {
         return;
     }
@@ -306,6 +318,10 @@ pub(crate) fn l1_backward_pass_u8(distances: &mut [u8], width: usize, height: us
 }
 
 pub(crate) fn chessboard_forward_pass_u8(distances: &mut [u8], width: usize, height: usize) {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if crate::filters::rvv::chessboard_pass(distances, width, height, true) {
+        return;
+    }
     if width == 0 || height == 0 {
         return;
     }
@@ -320,6 +336,10 @@ pub(crate) fn chessboard_forward_pass_u8(distances: &mut [u8], width: usize, hei
 }
 
 pub(crate) fn chessboard_backward_pass_u8(distances: &mut [u8], width: usize, height: usize) {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if crate::filters::rvv::chessboard_pass(distances, width, height, false) {
+        return;
+    }
     if width == 0 || height == 0 {
         return;
     }

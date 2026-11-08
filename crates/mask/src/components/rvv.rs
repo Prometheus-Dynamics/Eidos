@@ -218,7 +218,11 @@ mod tests {
         }
     }
 
-    const OPS: [&str; 4] = [
+    /// The ops whose labelling scan is this run scan (`connected_components`
+    /// and `remove_small_noise` label through the run-length rows).
+    const OPS: [&str; 6] = [
+        "eidos.mask.connected_components",
+        "eidos.mask.remove_small_noise",
         "eidos.mask.component_stats_run_length",
         "eidos.mask.component_stats_run_length_release_workspace",
         "eidos.mask.component_stats_block2x2_run_length",
