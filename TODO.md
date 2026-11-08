@@ -180,7 +180,7 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
 - **Full backend coverage on the registry (daedalus-accel)** [lane: coverage]
   - What: every cell of the matrix passes or is impossible with a reason. A cell passes only on CI evidence.
   - Why: user rule of 2026-10-30. "Impossible" only where the hardware physically lacks the feature.
-  - Now (`scripts/accel_inventory.py totals` at dev 6afac23e, 227 ops): kernel with test scalar 227, x86 130 (24 more without a test, 73 gaps), NEON64 158 (5, 64), NEON32 149 (5, 73), RVV 168 (0, 59), GPU 33 (194 gaps); none impossible. The last rendered matrix (5a884137, 1065 passes) predates these counts.
+  - Now (`scripts/accel_inventory.py totals` at dev df117f75, 227 ops): kernel with test scalar 227, x86 130 (24 more without a test, 73 gaps), NEON64 158 (5, 64), NEON32 152 (5, 70), RVV 168 (0, 59), GPU 33 (194 gaps); none impossible. The last rendered matrix (5a884137, 1065 passes) predates these counts.
   - Done when: `accel-matrix render --release` passes and the marker scan is clean.
   - Blocked by: the per-backend gaps below. The `daedalus-accel` pin moved from 03cb4a8 to 5a1404c with the fixed-function mappings in 5c84c1cc; the release re-render is the coverage lane's.
 
@@ -199,7 +199,7 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
 - **armv7 NEON: LK and features** [lane: coverage]
   - What: armv7 kernels for the tracking-path files that had only aarch64 NEON: `crates/features/src/{distance,fast,pyramid,response}` now have `armv7.rs`; `crates/features/src/orb/neon.rs` and `crates/motion/src/flow/lucas_kanade/neon.rs` still build only on aarch64. Their list of missing shim intrinsics is in `$S/armv7-work/REMAINING.md`.
   - Why: the Flame's RV1106G2 is a Cortex-A7, and LK and features are its tracking path.
-  - Now: NEON32 has a tested kernel for 149 of 227 ops (accel inventory at dev 6afac23e). Features are partly done: Hamming distance and FAST (bc310279), response box sums and reach scan (38941b44), the ORB pyramid Gaussian passes (f4915917), good features `cov_row` (ffe8f928). Left in features: `orb` (Harris sums, IC moments), `brief`, `corner_subpix` (in review on the coverage lane), the good features column response; in motion: `sparse_lucas_kanade` and `lucas_kanade_driver` (`lucas_kanade/neon.rs` still builds only on aarch64). Written, untested on board.
+  - Now: NEON32 has a tested kernel for 152 of 227 ops (accel inventory after df117f75). Features are partly done: Hamming distance and FAST (bc310279), response box sums and reach scan (38941b44), the ORB pyramid Gaussian passes (f4915917), good features `cov_row` (ffe8f928), ORB Harris sums and IC moments, the ORB and BRIEF rotated test points and the sub-pixel patch rows (df117f75). Left in features: the sub-pixel window gradient sums and the good features column response; in motion: `sparse_lucas_kanade` and `lucas_kanade_driver` (`lucas_kanade/neon.rs` still builds only on aarch64). Written, untested on board.
   - Done when: features and LK pass under qemu-arm with NEON on and off, and per-frame timing is measured on the Flame.
   - Blocked by: nothing for kernels. Timing needs **[board: Flame]**.
 
