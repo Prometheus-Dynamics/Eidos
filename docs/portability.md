@@ -169,17 +169,6 @@ are compared with the `std` build's recorded outputs within **one level per
 byte** and **4 ulp per `f64`** (relative to the value's magnitude). With
 `std` they must match exactly.
 
-## Environment knobs
-
-`eidos-mask` reads tuning knobs from the environment (`FASTEDGE_*`, the
-`EIDOS_RUN_SUPPORT_*`, `EIDOS_ISOLATED_*` and `EIDOS_LOW_CONTRAST_*` cell
-filters, `EIDOS_MASK_ROW_LABEL_GEOMETRY_EVENTS`; one helper,
-`crates/mask/src/env_knob.rs`), and `eidos-contour` one
-(`CONTOUR_COMPACT_SPARSE_CLEAR`). With `std` they are read as before.
-Without `std` there is no environment: every knob takes its default, which
-is what an unset variable gives with `std`. They are experiment switches;
-nothing an application needs is behind one.
-
 ## Frames in caller memory
 
 Frames are Styx `FrameLease`s in both builds.

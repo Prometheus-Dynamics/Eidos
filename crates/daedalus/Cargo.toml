@@ -53,6 +53,9 @@ default = []
 # its CPU node as the fallback: Daedalus's wgpu backend (Vulkan, Metal,
 # DX12), opt-in like `neon` and `x86`. The default build has no wgpu.
 gpu = ["daedalus/gpu-wgpu", "daedalus/gpu-dmabuf"]
+# Compiles in EIDOS_GPU_THROTTLE, which repeats the sweep's census window to
+# simulate a slow GPU: timing experiments only. No shipped build reads it.
+gpu-test-throttle = ["gpu"]
 # Load-test support for the `cdylib` export (`eidos-daedalus-plugin`): the
 # host side of Daedalus's native plugin loader.
 dylib = ["daedalus/dylib-plugins"]

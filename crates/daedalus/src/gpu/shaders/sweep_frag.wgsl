@@ -57,7 +57,8 @@ var<private> origin: vec2<i32>;
 const INVALID: f32 = -1.0e30;
 const TILE: i32 = 16;
 // The distance passes run their census window this many times (the same
-// bits): `EIDOS_GPU_THROTTLE`, a test hook for a slow GPU.
+// bits): `EIDOS_GPU_THROTTLE` with feature `gpu-test-throttle`, a test hook
+// for a slow GPU; 1 in every other build.
 const THROTTLE: u32 = 1u;
 
 @BINDINGS

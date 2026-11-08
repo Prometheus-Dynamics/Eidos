@@ -191,6 +191,7 @@ stage-trace = ["eidos-mapping/stage-trace"]
 # The GPU paths of the graph nodes (`eidos-daedalus/gpu`, wgpu): `gpu_probe`,
 # and `dense_map_replay --backend gpu`.
 gpu = ["graph", "eidos-daedalus/gpu", "dep:libc"]
+gpu-test-throttle = ["gpu", "eidos-daedalus/gpu-test-throttle"]
 # Per-stage hardware counters (perf_event_open, Linux), heap allocations
 # and analytic bytes at the pipelines' stage boundaries
 # (`eidos_core::stage_probe`): `--stage-metrics OUT.csv` of tag_compare_bench,

@@ -163,15 +163,21 @@ fn fragment_pass(
         let at = textures.len() + i;
         bindings += &format!("@group(0) @binding({at}) var<storage, read> {name}: {ty};\n");
     }
-    let throttle = std::env::var("EIDOS_GPU_THROTTLE")
-        .ok()
-        .and_then(|v| v.parse::<u32>().ok())
-        .unwrap_or(1)
-        .max(1);
-    let mut source = section("common").replace("@BINDINGS", &bindings).replace(
+    let source = section("common").replace("@BINDINGS", &bindings);
+    // Test hook, compiled out by default: a slow GPU for timing work.
+    #[cfg(feature = "gpu-test-throttle")]
+    let source = source.replace(
         "const THROTTLE: u32 = 1u;",
-        &format!("const THROTTLE: u32 = {throttle}u;"),
+        &format!(
+            "const THROTTLE: u32 = {}u;",
+            std::env::var("EIDOS_GPU_THROTTLE")
+                .ok()
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(1)
+                .max(1)
+        ),
     );
+    let mut source = source;
     for name in sections {
         source += section(name);
     }
