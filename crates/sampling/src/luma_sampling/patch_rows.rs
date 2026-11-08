@@ -1,6 +1,7 @@
 //! Patch rows: copied with AArch64 NEON under `neon` (and 32-bit ARM NEON
 //! when `eidos_frame::armv7` finds it), with RVV under `rvv` when
-//! `eidos_frame::rvv` finds V, else `copy_from_slice`. Written, untested on
+//! `eidos_frame::rvv` finds V, with SSE2/AVX2 steps under `x86`, else
+//! `copy_from_slice`. Written, untested on
 //! board.
 //!
 //! A patch row is a few dozen bytes, where the platform `memcpy` spends
@@ -23,6 +24,10 @@ pub(super) fn copy_row(dst: &mut [u8], src: &[u8]) {
     }
     #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
     if rvv::copy_row(dst, src) {
+        return;
+    }
+    #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+    if x86::copy_row(dst, src) {
         return;
     }
     #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
@@ -96,6 +101,119 @@ mod rvv {
                             );
                             let expected = (1..=64).contains(&len) && eidos_frame::rvv::available();
                             assert_eq!(taken, expected, "len {len}");
+                            if taken {
+                                assert_eq!(
+                                    &dst[offset..offset + len],
+                                    &src[offset + 3..offset + 3 + len]
+                                );
+                            }
+                            assert!(dst[..offset].iter().all(|&b| b == 0xa5), "len {len}");
+                            assert!(dst[offset + len..].iter().all(|&b| b == 0xa5), "len {len}");
+                        }
+                    }
+                },
+            );
+        }
+    }
+}
+
+#[cfg(all(feature = "x86", target_arch = "x86_64"))]
+#[allow(unsafe_code)]
+mod x86 {
+    use core::arch::x86_64::*;
+
+    /// Copies a row of 1 to 64 bytes: two or four overlapping 16-byte SSE2
+    /// steps from 16 bytes (two overlapping 32-byte AVX2 steps from 33 bytes
+    /// where the CPU has AVX2), two overlapping 8- or 4-byte words below,
+    /// byte by byte under 4; returns false, copying nothing, for longer rows
+    /// (and empty ones), where `memcpy` does as well.
+    ///
+    /// # Panics
+    /// When the lengths differ.
+    #[inline]
+    pub(super) fn copy_row(dst: &mut [u8], src: &[u8]) -> bool {
+        assert_eq!(dst.len(), src.len(), "patch row lengths");
+        let len = src.len();
+        if !(1..=64).contains(&len) {
+            return false;
+        }
+        let (from, to) = (src.as_ptr(), dst.as_mut_ptr());
+        if len > 32 && eidos_core::x86_feature_detected!("avx2") {
+            // SAFETY: AVX2 is present (checked above); both steps stay
+            // inside the rows (`len - 32 >= 1`), which do not overlap.
+            unsafe { copy_32_to_64(to, from, len) };
+            return true;
+        }
+        // SAFETY: SSE2 is part of the x86_64 baseline; every load reads
+        // `src[at..at + k]` and every store writes `dst[at..at + k]` with
+        // `at + k <= len` (the overlapping steps start at `len - k`).
+        unsafe {
+            if len >= 16 {
+                let step = |at: usize| {
+                    _mm_storeu_si128(to.add(at).cast(), _mm_loadu_si128(from.add(at).cast()))
+                };
+                step(0);
+                if len > 32 {
+                    step(16);
+                    step(len - 32);
+                }
+                step(len - 16);
+            } else if len >= 8 {
+                let head = from.cast::<u64>().read_unaligned();
+                let tail = from.add(len - 8).cast::<u64>().read_unaligned();
+                to.cast::<u64>().write_unaligned(head);
+                to.add(len - 8).cast::<u64>().write_unaligned(tail);
+            } else if len >= 4 {
+                let head = from.cast::<u32>().read_unaligned();
+                let tail = from.add(len - 4).cast::<u32>().read_unaligned();
+                to.cast::<u32>().write_unaligned(head);
+                to.add(len - 4).cast::<u32>().write_unaligned(tail);
+            } else {
+                for k in 0..len {
+                    *to.add(k) = *from.add(k);
+                }
+            }
+        }
+        true
+    }
+
+    /// Two overlapping 32-byte steps, at 0 and `len - 32`.
+    ///
+    /// # Safety
+    /// AVX2 is present; `33 <= len <= 64` bytes are readable at `from` and
+    /// writable at `to`, not overlapping.
+    #[target_feature(enable = "avx2")]
+    unsafe fn copy_32_to_64(to: *mut u8, from: *const u8, len: usize) {
+        unsafe {
+            let head = _mm256_loadu_si256(from.cast());
+            let tail = _mm256_loadu_si256(from.add(len - 32).cast());
+            _mm256_storeu_si256(to.cast(), head);
+            _mm256_storeu_si256(to.add(len - 32).cast(), tail);
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::copy_row;
+
+        /// Every length up to 80 at every source and destination offset:
+        /// the x86 rows copy exactly and touch nothing around them, and
+        /// only rows of 1 to 64 bytes take them.
+        #[test]
+        fn x86_patch_rows_copy_exactly() {
+            crate::accel::conform(
+                "eidos.sampling.extract_patch",
+                daedalus_accel::Backend::X86Avx2,
+                || {
+                    let src: std::vec::Vec<u8> = (0..128u32).map(|i| (i * 37 + 11) as u8).collect();
+                    for len in 0..80 {
+                        for offset in 0..16 {
+                            let mut dst = [0xa5u8; 112];
+                            let taken = copy_row(
+                                &mut dst[offset..offset + len],
+                                &src[offset + 3..offset + 3 + len],
+                            );
+                            assert_eq!(taken, (1..=64).contains(&len), "len {len}");
                             if taken {
                                 assert_eq!(
                                     &dst[offset..offset + len],

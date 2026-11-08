@@ -456,7 +456,7 @@ mod tests {
     #[test]
     fn window_kernels_match_scalar_exactly() {
         let mut rng = Lcg(7);
-        for size in (1..=30).chain([41, 64]) {
+        for size in (1..=72).chain([95]) {
             for _ in 0..40 {
                 let w = Bilinear::new(rng.fraction(), rng.fraction());
                 // A window inside a source with a row of slack on each side.
@@ -511,7 +511,7 @@ mod tests {
     #[test]
     fn build_kernels_match_scalar_exactly() {
         let mut rng = Lcg(11);
-        for width in (1..=40).chain([63, 64, 65, 1280]) {
+        for width in (1..=72).chain([95, 127, 129, 1280]) {
             let row =
                 |rng: &mut Lcg, n: usize| -> Vec<u8> { (0..n).map(|_| rng.pixel()).collect() };
             let (above, mid, below) = (

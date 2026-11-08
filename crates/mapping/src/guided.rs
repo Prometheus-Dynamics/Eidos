@@ -21,6 +21,8 @@ use eidos_frame::BorrowedLuma;
 mod neon;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 mod rvv;
+#[cfg(all(feature = "x86", target_arch = "x86_64"))]
+mod x86;
 
 /// The aligned window's side (8x8, centred between pixels: offsets
 /// -3.5..=3.5), and the template's, one sample wider on each side for its
@@ -281,6 +283,10 @@ fn sample_rows(level: &RefLevel, inverse: [f32; 4], t: &mut [f32; TSIDE * TSIDE]
     if rvv::available() {
         return sample_rows_rvv(level, inverse, t);
     }
+    #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+    if x86::available() {
+        return sample_rows_x86(level, inverse, t);
+    }
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     return sample_rows_neon(level, inverse, t);
     #[allow(unreachable_code)]
@@ -346,6 +352,25 @@ fn sample_rows_neon(
     Some(())
 }
 
+/// [`sample_rows`] a row at a time in AVX2 lanes (see `x86::template_row`).
+#[cfg(all(feature = "x86", target_arch = "x86_64"))]
+fn sample_rows_x86(
+    level: &RefLevel,
+    inverse: [f32; 4],
+    t: &mut [f32; TSIDE * TSIDE],
+) -> Option<()> {
+    let dx: [f32; TSIDE] = core::array::from_fn(|i| i as f32 + LO - 1.0);
+    for (j, row) in t.as_chunks_mut::<TSIDE>().0.iter_mut().enumerate() {
+        let dy = j as f32 + LO - 1.0;
+        let (b, d) = (inverse[1] * dy, inverse[3] * dy);
+        let (u, v) = ((level.x, inverse[0], b), (level.y, inverse[2], d));
+        if !x86::template_row(&level.px, &dx, u, v, row) {
+            return None;
+        }
+    }
+    Some(())
+}
+
 /// The smallest gradient eigenvalue per window pixel (grey levels squared)
 /// a template needs.
 const MIN_EIG: f32 = 4.0;
@@ -401,6 +426,10 @@ fn window_rows(
     if rvv::available() {
         return rvv::window_rows(data, top, stride, w, out, sums);
     }
+    #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+    if x86::available() {
+        return x86::window_rows(data, top, stride, w, out, sums);
+    }
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     return neon::window_rows(data, top, stride, w, out, sums);
     #[allow(unreachable_code)]
@@ -438,6 +467,10 @@ fn step_sums(w: &[f32; SIDE * SIDE], t: &Template, bx: &mut [f32; SIDE], by: &mu
     #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
     if rvv::available() {
         return rvv::step_sums(w, &t.value, &t.gx, &t.gy, bx, by);
+    }
+    #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+    if x86::available() {
+        return x86::step_sums(w, &t.value, &t.gx, &t.gy, bx, by);
     }
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     return neon::step_sums(w, &t.value, &t.gx, &t.gy, bx, by);

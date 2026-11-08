@@ -38,6 +38,8 @@ mod rvv;
 mod simd;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
+#[cfg(all(feature = "x86", target_arch = "x86_64"))]
+mod x86_sums;
 
 /// Largest block size: keeps the `f64` box sums exact.
 pub const MAX_BLOCK_SIZE: u32 = 31;
@@ -178,6 +180,20 @@ pub(crate) fn min_eigen_reach(
             let lanes = [&mut c0[..], &mut c1[..], &mut c2[..]];
             if let Ok(last) =
                 armv7::reach_row(rows, width, x0, y, n, level, REACH_TRACE, lanes, bound)
+            {
+                if let Some(last) = last {
+                    let column = x0 + last;
+                    reach = Some((reach.map_or(column, |r| r.0.max(column)), y));
+                }
+                continue;
+            }
+        }
+        #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+        if matches!(route, Route::X86) {
+            let [c0, c1, c2] = column;
+            let rows = [&cov[0][..], &cov[1][..], &cov[2][..]];
+            let lanes = [&mut c0[..], &mut c1[..], &mut c2[..]];
+            if let Ok(last) = x86_sums::reach_row(rows, width, x0, y, n, level, REACH_TRACE, lanes)
             {
                 if let Some(last) = last {
                     let column = x0 + last;
@@ -560,6 +576,8 @@ fn row_sums3(ext: [&[f32]; 3], bs: usize, dst: [&mut [f64]; 3]) {
         let done = rvv::widen_differences(leaving, entering, &mut d[1..]);
         #[cfg(not(all(feature = "rvv", target_arch = "riscv64")))]
         let done = 0;
+        #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+        let done = done + x86_sums::widen_differences(leaving, entering, &mut d[1 + done..]);
         let (leaving, entering) = (&leaving[done..], &entering[done..]);
         for ((d, &l), &r) in d[1 + done..].iter_mut().zip(leaving).zip(entering) {
             *d = f64::from(r) - f64::from(l);
