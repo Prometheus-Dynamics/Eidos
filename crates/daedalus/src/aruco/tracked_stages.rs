@@ -49,8 +49,8 @@
 //! and keeps each one's state apart, so several groups can share a graph.
 //!
 //! This is `TrackedTagDetector::apply_into`, step for step, with the same
-//! stage objects, so the group reports exactly what `detectors.tracked_detect`
-//! (the detector in one node) reports. The tracker lives in the plan node's
+//! stage objects, so the group reports exactly what the library's detector
+//! reports. The tracker lives in the plan node's
 //! state and reaches the later stages as the shared [`TrackState`] value;
 //! Daedalus graphs are acyclic, so the update cannot hand it back to the
 //! plan of the next frame as a value of its own. Nodes on a path that does

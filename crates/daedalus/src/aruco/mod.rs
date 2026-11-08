@@ -12,7 +12,6 @@
 //! | `eidos:aruco.refine` | `frame`, `detections` | `refined_corners` (`eidos:refined_corners`) |
 //! | `eidos:aruco.pose` | `detections`, `refined_corners` (optional), `camera` (optional, `eidos:camera_calibration`) | `poses` (`eidos:tag_poses`), `solutions` (`eidos:tag_pose_solutions`) |
 //! | `eidos:aruco.multi_tag_pose` | `detections`, `refined_corners` (optional), `known_tags` (`eidos:known_tag_poses`), `camera` (optional), `extrinsics` (optional, `eidos:camera_extrinsics`) | `camera_pose` (`eidos:multi_tag_pose`) |
-//! | `eidos:detectors.tracked_detect` | `frame` | `detections`, `rejected`, `refined_corners` |
 //! | `eidos:detectors.track_plan` | `frame` | `track` (`eidos:track_state`), `full_frame`, `windows` (`eidos:track_windows`), `probation` (`eidos:track_windows`), `search_frame`, `sliced_quads` |
 //! | `eidos:detectors.track_windows` | `frame`, `windows`, `full_quads`, `sliced_quads`, `track` | `quads` |
 //! | `eidos:detectors.track_probation` | `frame`, `track`, `probation` | `detections`, `rejected`, `refined_corners` |
@@ -27,12 +26,11 @@
 //! rescale their quads to the full frame, where decode, validation and
 //! refinement read the pixels.
 //!
-//! `detectors.tracked_detect` is the whole chain with tag tracking in one node
-//! (`eidos_detectors::aruco::TrackedTagDetector`, its track table in node
-//! state). The tracked groups `eidos:detectors.aruco_tracked` and
-//! `eidos:detectors.apriltag_tracked` run the same detector as stage nodes
+//! The tracked groups `eidos:detectors.aruco_tracked` and
+//! `eidos:detectors.apriltag_tracked` are the whole chain with tag tracking
+//! (`eidos_detectors::aruco::TrackedTagDetector`) as stage nodes
 //! (`detectors.track_*` around the ArUco stages, see `tracked_stages.rs`),
-//! with the same outputs.
+//! with the outputs of the detector groups.
 //!
 //! With the `stage-timing` feature every stage node records its stage
 //! record (sub-step times, bytes, scratch, copies) as custom node metrics;
@@ -47,7 +45,6 @@ mod pose;
 mod quads;
 mod sliced;
 mod telemetry;
-mod tracked;
 mod tracked_config;
 mod tracked_stages;
 
@@ -74,7 +71,6 @@ pub use quads::{
     QuadsNodeHandle, QuadsState, rescale_quads_to_frame, subpixel_quads_to_frame,
 };
 pub use telemetry::NodeTelemetry;
-pub use tracked::{TrackedDetectNode, TrackedDetectNodeHandle, TrackedDetectState};
 pub use tracked_config::TrackedGroupConfig;
 pub use tracked_stages::{
     PassOutputs, TRACK_STATE_TYPE_KEY, TRACK_WINDOWS_TYPE_KEY, TrackCoarseNode,
@@ -97,7 +93,6 @@ pub mod ids {
     pub const REFINE: &str = "eidos:aruco.refine";
     pub const POSE: &str = "eidos:aruco.pose";
     pub const MULTI_TAG_POSE: &str = "eidos:aruco.multi_tag_pose";
-    pub const TRACKED_DETECT: &str = "eidos:detectors.tracked_detect";
     pub const TRACK_PLAN: &str = "eidos:detectors.track_plan";
     pub const TRACK_WINDOWS: &str = "eidos:detectors.track_windows";
     pub const TRACK_LOSS: &str = "eidos:detectors.track_loss";

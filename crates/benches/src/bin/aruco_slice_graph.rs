@@ -1,19 +1,18 @@
 //! Replays recorded frames as sliced frames (`FrameLease::progress`, rows
 //! landing at a camera's readout pace with the half-size level as a
-//! companion that fills with them) into the tracked detector graphs, and
-//! times each graph after the frame's last row: from the frame's
+//! companion that fills with them) into the tracked detector group, and
+//! times the graph after the frame's last row: from the frame's
 //! completion to the tick's outputs taken. Then the same frames complete,
 //! timing the whole tick (push, tick, take).
 //!
 //! ```text
 //! aruco_slice_graph RAW WIDTH HEIGHT [--dict 16h5|36h11] [--frames N]
-//!     [--readout-ms F] [--slices ROWS[@MS],...] [--graph group|node|both]
+//!     [--readout-ms F] [--slices ROWS[@MS],...]
 //!     [--track-every N] [--cpu N] [--writer-cpu N]
 //! ```
 //!
-//! The graphs are `tracked_detector_graph`: the tracked group
-//! (`eidos:detectors.*_tracked`, `group`) and, while it exists, the
-//! tracked detector in one node (`node`). Each frame's rows land evenly
+//! The graph is `tracked_detector_graph`: the tracked group
+//! (`eidos:detectors.*_tracked`). Each frame's rows land evenly
 //! over `--readout-ms` (7.6, 1280x800 at 120 fps); the slices end at the
 //! `--slices` rows (400,688; the last ends at the height) and the level's
 //! rows trail the frame's by three rows. A slice may give its publish time
@@ -25,14 +24,13 @@
 //! between them, as a camera's would run apart from the detector); the
 //! graph runs on the main thread (pinned to `--cpu`).
 //!
-//! Reported per graph: the time after the last row (p50, p90, p99, max,
+//! Reported: the time after the last row (p50, p90, p99, max,
 //! ms), the complete frames' tick (push, tick, take; same percentiles),
 //! and the graph thread's cycles and instructions per frame, sliced and
 //! complete (hardware counters of that thread, kernel included, so a wait
 //! for the next row counts only what it spins; `n/a` where the kernel
-//! offers no counters). Every graph's detections,
-//! sliced and complete, are checked equal to the first graph's complete
-//! ones; any difference fails the run.
+//! offers no counters). The sliced frames' detections are checked equal
+//! to the complete frames'; any difference fails the run.
 #![allow(unsafe_code)]
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -249,13 +247,12 @@ fn percentiles(label: &str, what: &str, values: &[f64]) {
 fn main() -> Result<(), BoxError> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() < 3 {
-        return Err("usage: aruco_slice_graph RAW WIDTH HEIGHT [--dict 16h5|36h11] [--frames N] [--readout-ms F] [--slices R1,R2] [--graph group|node|both] [--track-every N] [--cpu N] [--writer-cpu N]".into());
+        return Err("usage: aruco_slice_graph RAW WIDTH HEIGHT [--dict 16h5|36h11] [--frames N] [--readout-ms F] [--slices R1,R2] [--track-every N] [--cpu N] [--writer-cpu N]".into());
     }
     let (width, height) = (args[1].parse::<usize>()?, args[2].parse::<usize>()?);
     let (mut dictionary, mut max_frames, mut readout_ms) =
         (Dictionary::AprilTag36h11, 700usize, 7.6f64);
-    let (mut graphs, mut track_every, mut cpu, mut writer_cpu) =
-        ("both".to_string(), 8u32, None, None);
+    let (mut track_every, mut cpu, mut writer_cpu) = (8u32, None, None);
     let mut ends: Vec<(usize, Option<f64>)> = vec![(400, None), (688, None)];
     let mut rest = args[3..].iter();
     while let Some(flag) = rest.next() {
@@ -270,7 +267,6 @@ fn main() -> Result<(), BoxError> {
             }
             "--frames" => max_frames = value.parse()?,
             "--readout-ms" => readout_ms = value.parse()?,
-            "--graph" => graphs = value.clone(),
             "--track-every" => track_every = value.parse()?,
             "--cpu" => cpu = Some(value.parse()?),
             "--writer-cpu" => writer_cpu = Some(value.parse()?),
@@ -361,29 +357,19 @@ fn main() -> Result<(), BoxError> {
 
     let mut registry = PluginRegistry::new();
     eidos_daedalus::install(&mut registry)?;
-    let compile = |single_node: bool| -> Result<HostGraph<HandlerRegistry>, BoxError> {
-        let template = TrackedDetectorTemplate {
-            single_node,
-            ..TrackedDetectorTemplate::new(dictionary, track_every)
-        };
+    let compile = || -> Result<HostGraph<HandlerRegistry>, BoxError> {
+        let template = TrackedDetectorTemplate::new(dictionary, track_every);
         Ok(Engine::new(EngineConfig::default())?
             .compile_registry(&registry, tracked_detector_graph(&registry, &template)?)?)
     };
-    let mut runs: Vec<(&str, bool)> = Vec::new();
-    if graphs == "node" || graphs == "both" {
-        runs.push(("node", true));
-    }
-    if graphs == "group" || graphs == "both" {
-        runs.push(("group", false));
-    }
     let cycles = Counter::new(0);
     let instructions = Counter::new(1);
     let counted = cycles.0.is_some() && instructions.0.is_some();
-    let mut reference: Option<Vec<Output>> = None;
     let mut mismatches = 0usize;
-    for (label, single_node) in runs {
+    {
+        let label = "group";
         // Complete frames: the whole tick.
-        let mut host = compile(single_node)?;
+        let mut host = compile()?;
         let mut ticks = Vec::with_capacity(frames_n);
         let mut outputs = Vec::with_capacity(frames_n);
         let (mut whole_cycles, mut whole_instructions) = (Vec::new(), Vec::new());
@@ -399,7 +385,7 @@ fn main() -> Result<(), BoxError> {
             outputs.push(output);
         }
         // Sliced frames, on a fresh graph (same tracks from the start).
-        let mut host = compile(single_node)?;
+        let mut host = compile()?;
         let mut after_last = Vec::with_capacity(frames_n);
         let (mut sliced_cycles, mut sliced_instructions) = (Vec::new(), Vec::new());
         for (index, (frame, level, frame_bytes, level_bytes)) in frames.iter().enumerate() {
@@ -446,16 +432,6 @@ fn main() -> Result<(), BoxError> {
             // starts from an idle writer.
             spin_until(last_at + Duration::from_micros(200));
         }
-        match &reference {
-            Some(reference) => {
-                mismatches += reference
-                    .iter()
-                    .zip(&outputs)
-                    .filter(|(a, b)| a != b)
-                    .count();
-            }
-            None => reference = Some(outputs),
-        }
         println!("{label}:");
         percentiles(label, "after last row", &after_last);
         percentiles(label, "tick (complete)", &ticks);
@@ -477,9 +453,7 @@ fn main() -> Result<(), BoxError> {
     drop(jobs);
     writer.join().map_err(|_| "writer panicked")??;
     if mismatches > 0 {
-        return Err(
-            format!("{mismatches} frames differ (sliced vs complete, or between graphs)").into(),
-        );
+        return Err(format!("{mismatches} frames differ (sliced vs complete)").into());
     }
     println!("detections identical");
     Ok(())

@@ -286,7 +286,10 @@ fn main() -> Result<(), BoxError> {
     let mut builder = registry
         .graph_builder()?
         .input_typed::<FrameLease>(ports::FRAME)?
-        .try_node_id("eidos:detectors.tracked_detect", "detector")?
+        .try_node_id(
+            eidos_daedalus::aruco::APRILTAG_TRACKED_DETECTOR_GROUP_ID,
+            "detector",
+        )?
         .try_connect(ports::FRAME, &node("detector", "frame"))?
         .try_node_id("eidos:mapping.live_map", "map")?
         .try_connect(ports::FRAME, &node("map", "frame"))?

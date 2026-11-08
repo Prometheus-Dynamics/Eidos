@@ -20,8 +20,8 @@ use eidos_core::FrameLease;
 use eidos_daedalus::aruco::{
     APRILTAG_DETECTOR_GROUP_ID, APRILTAG_TRACKED_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID,
     ARUCO_TRACKED_DETECTOR_GROUP_ID, DecodeConfig, MaskPrepConfig, MultiTagPoseConfig, PoseConfig,
-    QuadConfig, RefineConfig, TrackedGroupConfig, ValidateConfig, detector_group_ports, ids,
-    tracked_group_ports,
+    QuadConfig, RefineConfig, TRACK_STATE_TYPE_KEY, TrackedGroupConfig, ValidateConfig,
+    detector_group_ports, ids, tracked_group_ports,
 };
 use eidos_daedalus::types;
 
@@ -352,11 +352,8 @@ fn tracked_groups_expose_the_group_ports_and_the_tracking_ports() {
             Some(Value::Int(1))
         );
     }
-    let node = decl(&registry, ids::TRACKED_DETECT);
-    assert_eq!(
-        port_key(&node.outputs, "detections"),
-        types::DETECTIONS_TYPE_KEY
-    );
+    let node = decl(&registry, ids::TRACK_PLAN);
+    assert_eq!(port_key(&node.outputs, "track"), TRACK_STATE_TYPE_KEY);
 }
 
 /// The pose inputs and outputs inspect as structured values, the host
@@ -512,7 +509,7 @@ fn main_nodes_declare_their_display_metadata() {
         }
         node
     };
-    let tracked = check(ids::TRACKED_DETECT, TrackedGroupConfig::port_names());
+    let tracked = check(ids::TRACK_PLAN, TrackedGroupConfig::port_names());
     assert_eq!(
         text(&tracked, "inputs.radius.group").as_deref(),
         Some("Mask prep")
@@ -548,7 +545,7 @@ fn metre_and_pixel_ports_step_finely_and_enums_expose_their_options() {
     assert_eq!(step("eidos:calibration.pnp_square", "side"), 0.0001);
     assert_eq!(step("eidos:dense.map", "min_depth_m"), 0.01);
     assert_eq!(step("eidos:dense.map", "max_depth_m"), 0.1);
-    assert_eq!(step("eidos:detectors.tracked_detect", "roi_margin"), 1.0);
+    assert_eq!(step("eidos:detectors.track_plan", "roi_margin"), 1.0);
 
     // Every enum-typed port names a registered enum whose variants are listed.
     let caps = registry

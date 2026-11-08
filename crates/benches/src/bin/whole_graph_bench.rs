@@ -6,7 +6,7 @@
 //!
 //! ```text
 //! whole_graph_bench RAW[,RAW...] WIDTH HEIGHT --tag-size M --calibration JSON
-//!     [--frames N] [--frame-ns NS] [--metrics off|detailed] [--single-node 1]
+//!     [--frames N] [--frame-ns NS] [--metrics off|detailed]
 //!     [--ticks CSV]
 //! ```
 //!
@@ -68,7 +68,6 @@ struct Args {
     frames: usize,
     frame_ns: u64,
     detailed: bool,
-    single_node: bool,
     ticks: Option<String>,
 }
 
@@ -87,7 +86,6 @@ fn parse_args() -> Result<Args, BoxError> {
         frames: usize::MAX,
         frame_ns: 8_333_333,
         detailed: false,
-        single_node: false,
         ticks: None,
     };
     while let Some(flag) = argv.next() {
@@ -104,7 +102,6 @@ fn parse_args() -> Result<Args, BoxError> {
                     other => return Err(format!("--metrics off|detailed, not {other}").into()),
                 }
             }
-            "--single-node" => args.single_node = value == "1",
             "--ticks" => args.ticks = Some(value),
             other => return Err(format!("unknown flag {other}").into()),
         }
@@ -220,7 +217,6 @@ fn main() -> Result<(), BoxError> {
         })
         .with_dense_map(DenseConfig::default());
     template.camera = StructuredInput::Constant(calibration);
-    template.single_node = args.single_node;
     let graph = tracked_detector_graph(&registry, &template)?;
     let level = if args.detailed {
         MetricsLevel::Detailed

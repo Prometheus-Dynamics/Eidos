@@ -23,8 +23,6 @@
 //! (`--track-every N`, full search at least every N frames, 8 by default):
 //!
 //! - `bare`: `TrackedTagDetector` called directly;
-//! - `tracked_node`: `eidos:detectors.tracked_detect`, the detector in one
-//!   node;
 //! - `tracked_stages`: the tracked group (`eidos:detectors.*_tracked`), which
 //!   the planner expands into the tracked stage nodes (`detectors.track_plan`,
 //!   `track_windows`, the ArUco stages, `track_loss`, a second pass,
@@ -128,7 +126,7 @@ struct Args {
     runs: usize,
     group: bool,
     template: bool,
-    /// Tracked detection: the single node against the stage nodes.
+    /// Tracked detection: the library detector against the stage nodes.
     tracked: bool,
     track_every: u32,
     companion: bool,
@@ -391,33 +389,6 @@ impl TrackedBare {
     }
 }
 
-/// `eidos:detectors.tracked_detect` alone between the frame and the outputs.
-fn tracked_node_graph(
-    registry: &PluginRegistry,
-    config: &TrackedGroupConfig,
-) -> BoxResult<daedalus::planner::Graph> {
-    use daedalus::data::model::Value;
-    use daedalus::runtime::handles::PortHandle;
-    let node = |port: &str| PortHandle::new("detector", port);
-    Ok(registry
-        .graph_builder()?
-        .input_typed::<FrameLease>(ports::FRAME)?
-        .try_node_id(eidos_daedalus::aruco::ids::TRACKED_DETECT, "detector")?
-        .try_connect(ports::FRAME, &node("frame"))?
-        .try_connect(&node("detections"), ports::DETECTIONS)?
-        .try_connect(&node("rejected"), ports::REJECTED)?
-        .try_connect(&node("refined_corners"), ports::REFINED_CORNERS)?
-        .const_input(
-            &node("dictionary"),
-            Some(Value::String(config.dictionary.name().into())),
-        )
-        .const_input(
-            &node("full_search_every"),
-            Some(Value::Int(i64::from(config.full_search_every))),
-        )
-        .build())
-}
-
 /// One graph and its per-frame series.
 struct GraphRun {
     name: &'static str,
@@ -625,15 +596,6 @@ fn main() -> BoxResult<()> {
         ..TrackedGroupConfig::default()
     };
     if args.tracked {
-        graphs.push(GraphRun::new(
-            "tracked_node",
-            compile(
-                &registry,
-                tracked_node_graph(&registry, &tracked_config)?,
-                args.metrics,
-            )?,
-            window,
-        ));
         graphs.push(GraphRun::new(
             "tracked_stages",
             compile(

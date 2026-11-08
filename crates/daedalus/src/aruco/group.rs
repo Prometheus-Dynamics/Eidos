@@ -244,7 +244,7 @@ fn tracked_stages() -> Vec<TrackedStage> {
 /// exposing: decode's own validation off, sub-pixel quads on, and the level
 /// searches' component floor (`min_side`) at the tracked detector's
 /// [`LEVEL_MIN_COMPONENT_SIDE`], so the full and window searches trace the
-/// components `detectors.tracked_detect` traces.
+/// components `TrackedTagDetector` traces.
 fn tracked_fixed_ports() -> [(&'static str, Value); 3] {
     [
         ("validate", Value::Bool(false)),
@@ -263,7 +263,7 @@ pub fn tracked_group_stages() -> Vec<(&'static str, &'static str)> {
 }
 
 /// A tracked group: the stage nodes of `tracked_stages.rs` behind the
-/// ports of `detectors.tracked_detect`, so a graph holding the group sees
+/// ports of [`TrackedGroupConfig`], so a graph holding the group sees
 /// one node and the planner expands it into the stages.
 fn register_tracked_group(
     registry: &mut PluginRegistry,

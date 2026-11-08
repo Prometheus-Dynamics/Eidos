@@ -600,7 +600,6 @@ daedalus_data::model::write_canonical_name
 <eidos_daedalus::aruco::pose::MultiTagPoseNode>::boundary_contracts_in
 <daedalus_transport::boundary_contract::BoundaryTypeContract>::for_schema::<eidos_daedalus::types::KnownTagPoses, daedalus_transport::ids::TypeKey, alloc::string::String>
 <daedalus_transport::boundary_contract::BoundaryTypeContract>::for_schema::<eidos_daedalus::types::CameraExtrinsics, daedalus_transport::ids::TypeKey, alloc::string::String>
-<eidos_daedalus::aruco::tracked::TrackedDetectNode>::boundary_contracts_in
 <eidos_daedalus::aruco::tracked_stages::TrackPlanNode>::boundary_contracts_in
 <daedalus_data::typing::TypeRegistry>::type_expr::<alloc::sync::Arc<eidos_daedalus::aruco::tracked_stages::TrackWindows>>
 <daedalus_transport::boundary_contract::BoundaryTypeContract>::for_schema::<alloc::sync::Arc<eidos_daedalus::aruco::tracked_stages::TrackWindows>, daedalus_transport::ids::TypeKey, alloc::string::String>
@@ -715,7 +714,6 @@ daedalus_runtime::const_coerce::register_default_const_coercer::<eidos_daedalus:
 <eidos_daedalus::aruco::pose::MultiTagPoseConfig as daedalus_runtime::config::NodeConfig>::register_const_coercers
 daedalus_runtime::const_coerce::register_default_const_coercer::<eidos_daedalus::types::KnownTagPoses>
 daedalus_runtime::const_coerce::register_default_const_coercer::<eidos_daedalus::types::CameraExtrinsics>
-<eidos_daedalus::aruco::tracked::TrackedDetectNode as daedalus_runtime::plugins::NodeInstall>::register
 <eidos_daedalus::aruco::tracked_config::TrackedGroupConfig as daedalus_runtime::config::NodeConfig>::ports
 <eidos_daedalus::aruco::tracked_config::TrackedGroupConfig as daedalus_runtime::config::NodeConfig>::metadata
 <eidos_daedalus::aruco::tracked_config::TrackedGroupConfig as daedalus_runtime::config::NodeConfig>::register_const_coercers

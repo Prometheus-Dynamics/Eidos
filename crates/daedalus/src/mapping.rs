@@ -11,8 +11,8 @@
 //! `docs/map-format.md`) starts the mapper from a saved map, with the camera
 //! the map holds (no self-calibration runs); `save` (`bool`) written `true`
 //! on a tick saves the map as it stands after that tick, on its rising edge. `detections`, `rejected` and
-//! `refined_corners` are the outputs of an ArUco detector (`detectors.tracked_detect`
-//! or the detector group): they are taken together, the mapper's own detector
+//! `refined_corners` are the outputs of an ArUco detector (a tracked detector
+//! group or the detector group): they are taken together, the mapper's own detector
 //! runs when none is connected, and `detections` is required when either of the
 //! other two is connected (`rejected` and `refined_corners` may be left out
 //! then, and count as none).

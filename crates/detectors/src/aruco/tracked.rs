@@ -1461,7 +1461,6 @@ impl TrackedTagDetector {
         }
     }
 
-
     /// Every detection of a full-resolution search of the whole frame, at
     /// the mask offset and at the window offset, into `out` (each search
     /// decoded, validated and refined on its own as tracked frames do, the

@@ -1,8 +1,7 @@
 //! The tracked groups, now stage nodes (`detectors.track_plan`,
 //! `detectors.track_windows`, the ArUco stages, `detectors.track_loss`,
 //! `detectors.track_update`), report exactly what
-//! the tracked detector in one node (`detectors.tracked_detect`) and
-//! `TrackedTagDetector` called directly report: every detection, sub-pixel
+//! `TrackedTagDetector` called directly reports: every detection, sub-pixel
 //! corner, refined corner and rejection, bit for bit and in order, frame by
 //! frame, on every loss policy.
 
@@ -107,7 +106,7 @@ fn constants(config: &TrackedGroupConfig) -> Vec<(&'static str, Value)> {
     ]
 }
 
-/// One node `id` (the tracked group, or `detectors.tracked_detect`) between
+/// One node `id` (the tracked group) between
 /// the frame input and the three outputs, with `config`'s ports set.
 fn graph(
     registry: &PluginRegistry,
@@ -154,52 +153,51 @@ struct Coverage {
     fine_added: usize,
 }
 
-/// Runs `frames` through the staged group, the single node and (with
-/// `direct`) `TrackedTagDetector`, asserting identical reports.
+/// Runs `frames` through the staged group and `TrackedTagDetector` (on
+/// `references`, the same frames with their half-size level, when `frames`
+/// have none), asserting identical reports.
 fn check(
     registry: &PluginRegistry,
     config: &TrackedGroupConfig,
     frames: &[Arc<FrameLease>],
-    direct: bool,
+    references: &[Arc<FrameLease>],
     what: &str,
     coverage: &mut Coverage,
 ) {
     let mut staged = graph(registry, group_id(config.dictionary), config);
-    let mut single = graph(registry, ids::TRACKED_DETECT, config);
     let mut detector = config.detector();
     let mut out = TrackedTagOutput::default();
-    for (index, frame) in frames.iter().enumerate() {
-        let expected = run(&mut single, frame);
+    assert_eq!(frames.len(), references.len());
+    for (index, (frame, reference)) in frames.iter().zip(references).enumerate() {
         let actual = run(&mut staged, frame);
+        let level = reference.pyramid_level(1).expect("half level");
+        let report = detector
+            .apply_into(
+                TrackedTagArgs {
+                    frame: reference,
+                    level,
+                },
+                &mut out,
+            )
+            .expect("direct");
         assert_eq!(
-            actual, expected,
-            "{what}: frame {index}, staged vs single node"
+            actual,
+            Frame::of(&out),
+            "{what}: frame {index}, staged vs TrackedTagDetector"
         );
-        if direct {
-            let level = frame.pyramid_level(1).expect("half level");
-            let report = detector
-                .apply_into(TrackedTagArgs { frame, level }, &mut out)
-                .expect("direct");
-            assert_eq!(
-                actual,
-                Frame::of(&out),
-                "{what}: frame {index}, staged vs TrackedTagDetector"
-            );
-            coverage.frames += 1;
-            coverage.full += usize::from(report.plan.full_search.is_some());
-            coverage.tracked += usize::from(report.tracked_pass);
-            coverage.recovery_passes += usize::from(report.recovery_pass);
-            coverage.recovered += report.recovered;
-            coverage.same_frame += usize::from(
-                report.tracked_pass && report.plan.full_search == Some(FullSearchReason::TrackLost),
-            );
-            coverage.loss_full += usize::from(
-                !report.tracked_pass
-                    && report.plan.full_search == Some(FullSearchReason::TrackLost),
-            );
-            coverage.fine_bands += usize::from(report.fine_band.is_some());
-            coverage.fine_added += report.fine_added;
-        }
+        coverage.frames += 1;
+        coverage.full += usize::from(report.plan.full_search.is_some());
+        coverage.tracked += usize::from(report.tracked_pass);
+        coverage.recovery_passes += usize::from(report.recovery_pass);
+        coverage.recovered += report.recovered;
+        coverage.same_frame += usize::from(
+            report.tracked_pass && report.plan.full_search == Some(FullSearchReason::TrackLost),
+        );
+        coverage.loss_full += usize::from(
+            !report.tracked_pass && report.plan.full_search == Some(FullSearchReason::TrackLost),
+        );
+        coverage.fine_bands += usize::from(report.fine_band.is_some());
+        coverage.fine_added += report.fine_added;
         coverage.detections += actual.detections.len();
     }
 }
@@ -281,7 +279,7 @@ fn cases(dictionary: Dictionary) -> Vec<(String, TrackedGroupConfig)> {
 }
 
 #[test]
-fn staged_tracked_groups_report_what_the_single_node_reports() {
+fn staged_tracked_groups_report_what_the_library_detector_reports() {
     let registry = registry();
     let mut coverage = Coverage::default();
     for (kind, dictionary, ids) in [
@@ -302,21 +300,21 @@ fn staged_tracked_groups_report_what_the_single_node_reports() {
                 &registry,
                 &config,
                 &frames,
-                true,
+                &frames,
                 &format!("{dictionary:?} {name}"),
                 &mut coverage,
             );
         }
         // No companion: the nodes downscale the level themselves.
-        let frames = drifting_frames(kind, ids, false);
+        let plain = drifting_frames(kind, ids, false);
         check(
             &registry,
             &TrackedGroupConfig {
                 dictionary,
                 ..TrackedGroupConfig::default()
             },
+            &plain,
             &frames,
-            false,
             &format!("{dictionary:?} without a companion"),
             &mut coverage,
         );
@@ -381,7 +379,7 @@ fn staged_tracked_group_matches_on_the_webcam_stills() {
                     &registry,
                     &config,
                     frames,
-                    true,
+                    frames,
                     &format!("webcam stills {loss_search:?} change {change_threshold}"),
                     &mut coverage,
                 );
@@ -401,9 +399,7 @@ fn plan_ports_match_the_group_ports() {
     use daedalus::runtime::config::NodeConfig;
     let group = TrackedGroupConfig::ports(&types);
     assert_eq!(tracked_group_ports().len(), group.len());
-    // The group runs the stage nodes, not the single node.
     let stages = tracked_group_stages();
-    assert!(stages.iter().all(|(_, id)| *id != ids::TRACKED_DETECT));
     assert_eq!(stages.first().map(|stage| stage.1), Some(ids::TRACK_PLAN));
     assert_eq!(stages.last().map(|stage| stage.1), Some(ids::TRACK_UPDATE));
 }
@@ -437,12 +433,7 @@ fn shareable_marks_follow_the_node_state() {
     ] {
         assert!(shareable(id), "{id} should be shareable");
     }
-    for id in [
-        ids::TRACK_PLAN,
-        ids::TRACK_LOSS,
-        ids::TRACK_UPDATE,
-        ids::TRACKED_DETECT,
-    ] {
+    for id in [ids::TRACK_PLAN, ids::TRACK_LOSS, ids::TRACK_UPDATE] {
         assert!(!shareable(id), "{id} keeps state across frames");
     }
 }
@@ -819,7 +810,7 @@ fn template_tracking_overrides_cover_the_tracking_ports_and_apply() {
 /// A tag too thin for the half-size level: the full-resolution band finds
 /// it, the full-resolution windows (`detectors.track_fine_windows`) and
 /// bands (`detectors.track_fine_band`) of the staged group report what the
-/// single node and the detector report.
+/// detector reports.
 #[test]
 fn staged_tracked_group_matches_on_a_tag_too_thin_for_the_level() {
     let registry = registry();
@@ -832,7 +823,7 @@ fn staged_tracked_group_matches_on_a_tag_too_thin_for_the_level() {
             &registry,
             &config,
             &frames,
-            true,
+            &frames,
             &format!("thin tag, {name}"),
             &mut coverage,
         );

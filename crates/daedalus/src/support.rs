@@ -15,7 +15,7 @@ pub(crate) const FRAME_WAIT: Duration = Duration::from_millis(500);
 /// were still being written (a sliced frame, [`FrameLease::progress`]);
 /// returns at once for any other frame. Every node reading a frame's pixels
 /// calls it first, so no node reads rows that are not final; only
-/// `detectors.tracked_detect` starts on a sliced frame's first rows. A frame
+/// `detectors.track_plan` starts on a sliced frame's first rows. A frame
 /// that fails, or does not complete within [`FRAME_WAIT`], is an error.
 pub(crate) fn wait_complete(frame: &FrameLease) -> Result<(), NodeError> {
     let Some(progress) = frame.progress() else {

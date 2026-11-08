@@ -96,8 +96,8 @@ cargo doc --workspace --no-deps
     demand, windows around predicted tags in between), which expand into
     stage nodes: `eidos:detectors.track_plan` (the tracker and its plan),
     `.track_windows` (the window search), the ArUco stages, `.track_loss`
-    and `.track_update`, reporting exactly what the detector in one node,
-    `eidos:detectors.tracked_detect`, reports. The ArUco stages and the
+    and `.track_update`, reporting exactly what `TrackedTagDetector`
+    reports. The ArUco stages and the
     window search are `shareable` (Daedalus's structural sharing of flat
     graphs in an `ExecutionDomain`); the tracker's stages are not. Run a
     tracked group as its own graph: Daedalus schedules repeated node ids by

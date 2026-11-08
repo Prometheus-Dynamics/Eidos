@@ -82,7 +82,7 @@ impl CatalogOp for DetectorOp {
     }
 }
 
-/// Parameters of `detectors.tracked_detect` and `detectors.aruco_tracked`
+/// Parameters of `detectors.aruco_tracked`
 /// ([`TrackedTagDetector`]: the staged chain with its separate validation
 /// at the default gates and default refinement, and the tracking schedule).
 #[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
@@ -226,16 +226,6 @@ const OPERATIONS: &[OpDescriptor] = &[
                 op: ArucoDetector::new(DetectorParams::from_params(params).config()),
             })
         },
-    },
-    OpDescriptor {
-        id: CvOperationId::DetectorTrackedTags,
-        name: "detectors.tracked_detect",
-        summary: "ArUco/AprilTag detection with tag tracking: full search on a schedule, windows around predicted tags in between.",
-        inputs: &[OpPort::new("frame", IoKind::Frame)],
-        outputs: &[OpPort::new("detections", IoKind::Detections)],
-        params: TrackedDetectorParams::PARAMS,
-        paths: no_paths,
-        instantiate: tracked_detector,
     },
     OpDescriptor {
         id: CvOperationId::DetectorTrackedTags,

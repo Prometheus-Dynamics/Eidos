@@ -92,8 +92,8 @@ use aruco::{
     TrackCoarseNodeHandle, TrackFineBandNode, TrackFineBandNodeHandle, TrackFineWindowsNode,
     TrackFineWindowsNodeHandle, TrackLossNode, TrackLossNodeHandle, TrackPlanNode,
     TrackPlanNodeHandle, TrackProbationNode, TrackProbationNodeHandle, TrackState, TrackUpdateNode,
-    TrackUpdateNodeHandle, TrackWindows, TrackWindowsNode, TrackWindowsNodeHandle,
-    TrackedDetectNode, TrackedDetectNodeHandle, ValidateNode, ValidateNodeHandle,
+    TrackUpdateNodeHandle, TrackWindows, TrackWindowsNode, TrackWindowsNodeHandle, ValidateNode,
+    ValidateNodeHandle,
 };
 use types::{
     Bytes, CameraCalibration, CameraExtrinsics, Detections, DrawPrimitives, FeatureTracks,
@@ -229,7 +229,6 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         refine,
         pose,
         multi_tag_pose,
-        tracked_detect,
         track_plan,
         track_windows,
         track_loss,

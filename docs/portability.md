@@ -220,7 +220,7 @@ memcpy otherwise), keeping the source's stride, and hands back the frame
 itself for every other access, with no copy. For a frame still being
 written (`FrameLease::progress`), `begin` and `copy_rows` copy the rows as
 they become final. The live nodes stage what they read many times:
-`detectors.tracked_detect` and `calibration.camera` the searched level (L1),
+the tracked group's stages and `calibration.camera` the searched level (L1),
 `mapping.live_map` the frame and its pyramid levels. `dense.map` reads the
 frame once, halving it into its own buffer, so it reads in place. On x86 the
 copy of a 1280x800 frame takes about 23 us and the check on a cached frame

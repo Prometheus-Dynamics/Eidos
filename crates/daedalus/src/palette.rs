@@ -79,11 +79,6 @@ const ENTRIES: &[Entry] = &[
         "AprilTag detector (tracked)",
         "fiducials",
     ),
-    node(
-        "detectors.tracked_detect",
-        "Tracked tag detector",
-        "fiducials",
-    ),
     node("aruco.mask_prep", "Mask prep", "fiducials"),
     node("aruco.mask_prep_runs", "Mask prep (runs)", "fiducials"),
     node("aruco.quads", "Candidate quads", "fiducials"),
