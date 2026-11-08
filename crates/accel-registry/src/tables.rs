@@ -161,9 +161,9 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.contour.link_runs_ccomp_boundaries", "boundary tracing (Suzuki-Abe, run linking) and the raster boundary scan", "crates/contour/src/find_contours/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/find_contours/api/apply/mod.rs", "self.trace_link_runs_external_boundaries(")]),
     Op::new("eidos.contour.connected_component_boundaries", "boundary tracing (Suzuki-Abe, run linking) and the raster boundary scan", "crates/contour/src/find_contours/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/find_contours/api/apply/mod.rs", "self.trace_connected_component_boundaries_u8(")]),
     Op::new("eidos.contour.connected_component_external_boundaries", "boundary tracing (Suzuki-Abe, run linking) and the raster boundary scan", "crates/contour/src/find_contours/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/find_contours/api/apply/mod.rs", "self.trace_external_component_boundaries(")]),
-    Op::new("eidos.contour.approximate_douglas_peucker", "contour geometry: Douglas-Peucker farthest point, path length, area, hull", "crates/contour/src/analysis/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::open_path_length"), CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::farthest_from_line")]),
-    Op::new("eidos.contour.contour_perimeter", "contour geometry: Douglas-Peucker farthest point, path length, area, hull", "crates/contour/src/analysis/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::open_path_length"), CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::farthest_from_line")]),
-    Op::new("eidos.contour.contour_area_and_hull", "contour geometry: Douglas-Peucker farthest point, path length, area, hull", "crates/contour/src/analysis/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::open_path_length"), CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::farthest_from_line")]),
+    Op::new("eidos.contour.approximate_douglas_peucker", "contour geometry: Douglas-Peucker farthest point, path length, area, hull", "crates/contour/src/analysis/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::farthest_from_line"), CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::open_path_length")]),
+    Op::new("eidos.contour.contour_perimeter", "contour geometry: Douglas-Peucker farthest point, path length, area, hull", "crates/contour/src/analysis/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::farthest_from_line"), CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::open_path_length")]),
+    Op::new("eidos.contour.contour_area_and_hull", "contour geometry: Douglas-Peucker farthest point, path length, area, hull", "crates/contour/src/analysis/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::farthest_from_line"), CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::open_path_length")]),
     Op::new("eidos.draw.overlay_frame", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs"),
     Op::new("eidos.draw.overlay_frame_additive", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "pixels::packed_vector_route")]),
     Op::new("eidos.draw.overlay_frame_replace", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "write_frame_overlay_row(")]),
@@ -309,19 +309,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-rga",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.luma_threshold_rows",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/frame/src/pixels/x86_impl/luma_fill_threshold.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/pixels/x86_impl/luma_fill_threshold.rs",
+        "eidos_frame::pixels::x86::x86_threshold_rows_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.luma_threshold_rows",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/frame/src/pixels/x86_impl/luma_fill_threshold.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/pixels/x86_impl/luma_fill_threshold.rs",
+        "eidos_frame::pixels::x86::x86_threshold_rows_match_scalar",
     ),
     Kernel::missing(
         "eidos.frame.luma_threshold_rows",
@@ -365,19 +363,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.luma_difference_rows",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/frame/src/pixels/x86_impl/luma_difference_mask.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/pixels/x86_impl/luma_difference_mask.rs",
+        "eidos_frame::pixels::x86::x86_packed_luma_differences_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.luma_difference_rows",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/frame/src/pixels/x86_impl/luma_difference_mask.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/pixels/x86_impl/luma_difference_mask.rs",
+        "eidos_frame::pixels::x86::x86_packed_luma_differences_match_scalar",
     ),
     Kernel::missing(
         "eidos.frame.luma_difference_rows",
@@ -421,19 +417,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D 2.5D GPU cells: daedalus-vglite (Daedalus 5a1404c); Image 2D (AI2D) cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: daedalus-rga, styx-pisp, daedalus-k230",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.packed_pixel_io_rows",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/frame/src/pixels/x86_impl/ssse3_downscale_highlight.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/pixels/x86_impl/ssse3_downscale_highlight.rs",
+        "eidos_frame::pixels::x86::x86_fill_rows_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.packed_pixel_io_rows",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/frame/src/pixels/x86_impl/ssse3_downscale_highlight.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/pixels/x86_impl/ssse3_downscale_highlight.rs",
+        "eidos_frame::pixels::x86::x86_fill_rows_match_scalar",
     ),
     Kernel::missing(
         "eidos.frame.packed_pixel_io_rows",
@@ -477,19 +471,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D 2.5D GPU cells: daedalus-vglite (Daedalus 5a1404c); Image 2D (AI2D) cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-rga, daedalus-k230",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.color_downscale_rows",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/frame/src/pixels/x86_impl/color_downscale_highlight.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/pixels/x86_impl/color_downscale_highlight.rs",
+        "eidos_frame::pixels::x86::x86_downscale_rows_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.color_downscale_rows",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/frame/src/pixels/x86_impl/color_downscale_highlight.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/pixels/x86_impl/color_downscale_highlight.rs",
+        "eidos_frame::pixels::x86::x86_downscale_rows_match_scalar",
     ),
     Kernel::missing(
         "eidos.frame.color_downscale_rows",
@@ -533,19 +525,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D 2.5D GPU cells: daedalus-vglite (Daedalus 5a1404c); Image 2D (AI2D) cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: daedalus-rga, styx-pisp, daedalus-k230",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.packed_luma_alpha_rows",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/frame/src/pixels/x86_impl/ssse3_downscale_highlight.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/pixels/x86_impl/ssse3_downscale_highlight.rs",
+        "eidos_frame::pixels::x86::x86_packed_luma_difference_masks_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.packed_luma_alpha_rows",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/frame/src/pixels/x86_impl/ssse3_downscale_highlight.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/pixels/x86_impl/ssse3_downscale_highlight.rs",
+        "eidos_frame::pixels::x86::x86_packed_luma_difference_masks_match_scalar",
     ),
     Kernel::missing(
         "eidos.frame.packed_luma_alpha_rows",
@@ -755,19 +745,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "K230D ISP histogram and AE statistics (1-D histograms); the histogram-derived result is a gap only if the ISP accepts a memory-fed frame, which the datasheet does not document; owner: styx-isp",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.source_stats",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/frame/src/pixels/x86_impl/ssse3_downscale_highlight.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/pixels/x86_impl/ssse3_downscale_highlight.rs",
+        "eidos_frame::pixels::x86::x86_sum_abs_diff_rows_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.source_stats",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/frame/src/pixels/x86_impl/ssse3_downscale_highlight.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/pixels/x86_impl/ssse3_downscale_highlight.rs",
+        "eidos_frame::pixels::x86::x86_sum_abs_diff_rows_match_scalar",
     ),
     Kernel::missing(
         "eidos.frame.source_stats",
@@ -7879,19 +7867,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.connected_components",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/components/x86.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/components/x86.rs",
+        "eidos_mask::components::x86::x86_foreground_runs_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.connected_components",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/components/x86.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/components/x86.rs",
+        "eidos_mask::components::x86::x86_foreground_runs_match_scalar",
     ),
     Kernel::missing(
         "eidos.mask.connected_components",
@@ -7933,19 +7919,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.component_stats_run_length",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/components/x86.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/components/x86.rs",
+        "eidos_mask::components::x86::x86_foreground_runs_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.component_stats_run_length",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/components/x86.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/components/x86.rs",
+        "eidos_mask::components::x86::x86_foreground_runs_match_scalar",
     ),
     Kernel::missing(
         "eidos.mask.component_stats_run_length",
@@ -7988,19 +7972,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.component_stats_run_length_release_workspace",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/components/x86.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/components/x86.rs",
+        "eidos_mask::components::x86::x86_foreground_runs_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.component_stats_run_length_release_workspace",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/components/x86.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/components/x86.rs",
+        "eidos_mask::components::x86::x86_foreground_runs_match_scalar",
     ),
     Kernel::missing(
         "eidos.mask.component_stats_run_length_release_workspace",
@@ -8043,25 +8025,28 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.component_stats_block2x2_run_length",
         Backend::X86Avx2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/mask/src/components/x86.rs",
+        "eidos_mask::components::x86::x86_foreground_runs_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.component_stats_block2x2_run_length",
         Backend::X86Sse2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/mask/src/components/x86.rs",
+        "eidos_mask::components::x86::x86_foreground_runs_match_scalar",
     ),
     Kernel::missing(
         "eidos.mask.component_stats_block2x2_run_length",
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.component_stats_block2x2_run_length",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/mask/src/components/neon.rs",
+        "eidos_mask::components::neon::neon_foreground_runs_match_scalar",
     ),
     Kernel::missing(
         "eidos.mask.component_stats_block2x2_run_length",
@@ -8092,19 +8077,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.component_stats_quad_like_candidates",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/components/x86.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/components/x86.rs",
+        "eidos_mask::components::x86::x86_foreground_runs_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.component_stats_quad_like_candidates",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/components/x86.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/components/x86.rs",
+        "eidos_mask::components::x86::x86_foreground_runs_match_scalar",
     ),
     Kernel::missing(
         "eidos.mask.component_stats_quad_like_candidates",
@@ -8621,15 +8604,16 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.approximate_douglas_peucker",
         Backend::X86Avx2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/contour/src/analysis/baseline/geometry_metrics/x86.rs",
+        "eidos_contour::analysis::baseline::geometry_metrics::x86::x86_farthest_matches_the_scalar_scan",
     ),
     Kernel::missing(
         "eidos.contour.approximate_douglas_peucker",
         Backend::X86Sse2,
-        Status::Gap("no kernel on this backend yet"),
+        Status::Gap("no X86Sse2 form of the x86 kernel"),
     ),
     Kernel::missing(
         "eidos.contour.approximate_douglas_peucker",
@@ -8674,15 +8658,16 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.contour_perimeter",
         Backend::X86Avx2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/contour/src/analysis/baseline/geometry_metrics/x86.rs",
+        "eidos_contour::analysis::baseline::geometry_metrics::x86::x86_path_length_matches_the_ordered_scalar_sum",
     ),
     Kernel::missing(
         "eidos.contour.contour_perimeter",
         Backend::X86Sse2,
-        Status::Gap("no kernel on this backend yet"),
+        Status::Gap("no X86Sse2 form of the x86 kernel"),
     ),
     Kernel::missing(
         "eidos.contour.contour_perimeter",
@@ -8727,15 +8712,16 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.contour_area_and_hull",
         Backend::X86Avx2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/contour/src/analysis/baseline/geometry_metrics/x86.rs",
+        "eidos_contour::analysis::geometry::x86::x86_extreme_indices_match_the_scalar_passes",
     ),
     Kernel::missing(
         "eidos.contour.contour_area_and_hull",
         Backend::X86Sse2,
-        Status::Gap("no kernel on this backend yet"),
+        Status::Gap("no X86Sse2 form of the x86 kernel"),
     ),
     Kernel::missing(
         "eidos.contour.contour_area_and_hull",
@@ -8780,19 +8766,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D alpha blending (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230; lowers onto daedalus.image.blend (librga, vglite): Daedalus 5a1404c, written, untested on board",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.draw.overlay_frame",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/draw/src/pixels/vector.rs) but no test checks it against scalar",
-        ),
+        "crates/draw/src/pixels/vector.rs",
+        "eidos_frame::pixels::x86::x86_packed4_overlay_rows_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.draw.overlay_frame",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/draw/src/pixels/vector.rs) but no test checks it against scalar",
-        ),
+        "crates/draw/src/pixels/vector.rs",
+        "eidos_frame::pixels::x86::x86_packed4_overlay_rows_match_scalar",
     ),
     Kernel::missing(
         "eidos.draw.overlay_frame",
@@ -8939,19 +8923,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D alpha blending (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230; lowers onto daedalus.image.blend (librga, vglite), SRC_OVER: Daedalus 5a1404c, written, untested on board",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.draw.overlay_frame_source_over",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/draw/src/pixels/vector.rs) but no test checks it against scalar",
-        ),
+        "crates/draw/src/pixels/vector.rs",
+        "eidos_frame::pixels::x86::x86_packed4_overlay_rows_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.draw.overlay_frame_source_over",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/draw/src/pixels/vector.rs) but no test checks it against scalar",
-        ),
+        "crates/draw/src/pixels/vector.rs",
+        "eidos_frame::pixels::x86::x86_packed4_overlay_rows_match_scalar",
     ),
     Kernel::missing(
         "eidos.draw.overlay_frame_source_over",
@@ -10001,19 +9983,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D alpha blending (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.heat_map_fade",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/motion/src/lanes/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/motion/src/lanes/mod.rs",
+        "eidos_frame::pixels::x86::x86_saturating_heat_rows_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.heat_map_fade",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/motion/src/lanes/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/motion/src/lanes/mod.rs",
+        "eidos_frame::pixels::x86::x86_saturating_heat_rows_match_scalar",
     ),
     Kernel::implemented(
         "eidos.motion.heat_map_fade",
@@ -10057,19 +10037,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D alpha blending (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.trail_motion",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/motion/src/lanes/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/motion/src/lanes/mod.rs",
+        "eidos_frame::pixels::x86::x86_saturating_heat_rows_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.trail_motion",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/motion/src/lanes/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/motion/src/lanes/mod.rs",
+        "eidos_frame::pixels::x86::x86_saturating_heat_rows_match_scalar",
     ),
     Kernel::implemented(
         "eidos.motion.trail_motion",
@@ -10171,12 +10149,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::X86Avx2,
         Status::Gap("no X86Avx2 form of the x86 kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.sparse_lucas_kanade",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/motion/src/flow/lucas_kanade/x86.rs) but no test checks it against scalar",
-        ),
+        "crates/motion/src/flow/lucas_kanade/x86.rs",
+        "eidos_motion::flow::lucas_kanade::x86::window_kernels_match_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.motion.sparse_lucas_kanade",
@@ -10635,15 +10612,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D 2.5D GPU cells: daedalus-vglite (Daedalus 5a1404c); Image 2D (AI2D) cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: daedalus-rga, styx-pisp, daedalus-k230",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.extract_patch",
         Backend::X86Avx2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/sampling/src/luma_sampling/patch_rows.rs",
+        "eidos_sampling::luma_sampling::patch_rows::x86_patch_rows_copy_exactly",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.extract_patch",
         Backend::X86Sse2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/sampling/src/luma_sampling/patch_rows.rs",
+        "eidos_sampling::luma_sampling::patch_rows::x86_patch_rows_copy_exactly",
     ),
     Kernel::missing(
         "eidos.sampling.extract_patch",
@@ -11006,19 +10985,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.response_box_sums",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/features/src/response/x86.rs) but no test checks it against scalar",
-        ),
+        "crates/features/src/response/x86.rs",
+        "eidos_features::response::x86_sums::x86_differences_match_scalar_bit_for_bit",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.response_box_sums",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/features/src/response/x86.rs) but no test checks it against scalar",
-        ),
+        "crates/features/src/response/x86.rs",
+        "eidos_features::response::x86_sums::x86_differences_match_scalar_bit_for_bit",
     ),
     Kernel::missing(
         "eidos.features.response_box_sums",
@@ -11062,19 +11039,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.response_reach_scan",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/features/src/response/x86.rs) but no test checks it against scalar",
-        ),
+        "crates/features/src/response/x86.rs",
+        "eidos_features::response::x86_sums::x86_reach_rows_match_scalar_with_subnormals",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.response_reach_scan",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/features/src/response/x86.rs) but no test checks it against scalar",
-        ),
+        "crates/features/src/response/x86.rs",
+        "eidos_features::response::x86_sums::x86_reach_rows_match_scalar_with_subnormals",
     ),
     Kernel::missing(
         "eidos.features.response_reach_scan",
@@ -12048,15 +12023,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mapping.guided_template_build",
         Backend::X86Avx2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/mapping/src/guided/x86.rs",
+        "eidos_mapping::guided::x86::x86_template_samples_match_scalar_exactly",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mapping.guided_template_build",
         Backend::X86Sse2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/mapping/src/guided/x86.rs",
+        "eidos_mapping::guided::x86::x86_template_samples_match_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.mapping.guided_template_build",
@@ -12098,15 +12075,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mapping.guided_template_align",
         Backend::X86Avx2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/mapping/src/guided/x86.rs",
+        "eidos_mapping::guided::x86::x86_window_and_step_sums_match_scalar_exactly",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mapping.guided_template_align",
         Backend::X86Sse2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/mapping/src/guided/x86.rs",
+        "eidos_mapping::guided::x86::x86_window_and_step_sums_match_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.mapping.guided_template_align",
@@ -12246,15 +12225,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.aruco.aruco_decode",
         Backend::X86Avx2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/aruco/src/detect/luma_plane/x86.rs",
+        "eidos_aruco::detect::luma_plane::x86::x86_grids_match_scalar_exactly",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.aruco.aruco_decode",
         Backend::X86Sse2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/aruco/src/detect/luma_plane/x86.rs",
+        "eidos_aruco::detect::luma_plane::x86::x86_grids_match_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.aruco.aruco_decode",
@@ -12296,15 +12277,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.aruco.aruco_corner_refine",
         Backend::X86Avx2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/aruco/src/detect/corner_refine/x86.rs",
+        "eidos_aruco::detect::corner_refine::x86::x86_lobe_groups_match_scalar_exactly",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.aruco.aruco_corner_refine",
         Backend::X86Sse2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/aruco/src/detect/corner_refine/x86.rs",
+        "eidos_aruco::detect::corner_refine::x86::x86_lobe_groups_match_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.aruco.aruco_corner_refine",
@@ -12691,6 +12674,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
         reason: "dispatch or helper code of contour.analysis; its kernels are registered under the family's ops",
     },
     Exempt {
+        path: "crates/contour/src/analysis/geometry/x86.rs",
+        reason: "dispatch or helper code of contour.analysis; its kernels are registered under the family's ops",
+    },
+    Exempt {
         path: "crates/daedalus/src/gpu/device.rs",
         reason: "backend plumbing (GPU device, readback and the dense node's GPU dispatch (host side of the kernels above))",
     },
@@ -12787,6 +12774,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
         reason: "dispatch or helper code of reconstruction.tsdf; its kernels are registered under the family's ops",
     },
     Exempt {
+        path: "crates/features/src/response/x86_sums.rs",
+        reason: "dispatch or helper code of features.detect; its kernels are registered under the family's ops",
+    },
+    Exempt {
         path: "crates/frame/src/arm_core.rs",
         reason: "backend plumbing (backend runtime support: armv7 NEON detection and asm shim, RVV hwcap detection, Arm core (MIDR) and dotprod detection)",
     },
@@ -12807,19 +12798,7 @@ pub(crate) static EXEMPT: &[Exempt] = &[
         reason: "dispatch or helper code of frame.row_kernels; its kernels are registered under the family's ops",
     },
     Exempt {
-        path: "crates/frame/src/pixels/x86_impl/color_downscale_highlight.rs",
-        reason: "dispatch or helper code of frame.row_kernels; its kernels are registered under the family's ops",
-    },
-    Exempt {
         path: "crates/frame/src/pixels/x86_impl/luma_difference.rs",
-        reason: "dispatch or helper code of frame.row_kernels; its kernels are registered under the family's ops",
-    },
-    Exempt {
-        path: "crates/frame/src/pixels/x86_impl/luma_difference_mask.rs",
-        reason: "dispatch or helper code of frame.row_kernels; its kernels are registered under the family's ops",
-    },
-    Exempt {
-        path: "crates/frame/src/pixels/x86_impl/luma_fill_threshold.rs",
         reason: "dispatch or helper code of frame.row_kernels; its kernels are registered under the family's ops",
     },
     Exempt {
@@ -12851,10 +12830,6 @@ pub(crate) static EXEMPT: &[Exempt] = &[
         reason: "dispatch or helper code of mask.ops; its kernels are registered under the family's ops",
     },
     Exempt {
-        path: "crates/mask/src/components/x86.rs",
-        reason: "dispatch or helper code of mask.components; its kernels are registered under the family's ops",
-    },
-    Exempt {
         path: "crates/mask/src/row_threshold_runs.rs",
         reason: "dispatch or helper code of mask.threshold; its kernels are registered under the family's ops",
     },
@@ -12880,10 +12855,6 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     },
     Exempt {
         path: "crates/motion/src/flow/lucas_kanade/mod.rs",
-        reason: "dispatch or helper code of motion.flow; its kernels are registered under the family's ops",
-    },
-    Exempt {
-        path: "crates/motion/src/flow/lucas_kanade/x86.rs",
         reason: "dispatch or helper code of motion.flow; its kernels are registered under the family's ops",
     },
     Exempt {
