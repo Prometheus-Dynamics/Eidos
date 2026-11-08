@@ -45,6 +45,11 @@ use eidos_reconstruction::{
 };
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 
+#[path = "conformance/mask.rs"]
+mod mask;
+#[path = "conformance/mask_filters.rs"]
+mod mask_filters;
+
 /// How close a backend's output must be to the reference.
 #[derive(Clone, Copy, Debug)]
 enum Tolerance {
@@ -2650,6 +2655,258 @@ const SWEEP_STEP: f64 = (1.0 / 0.3 - 1.0 / 8.0) / 95.0;
 /// The ops with more than one backend.
 const CASES: &[Case] = &[
     Case {
+        op: "mask.combine",
+        tolerance: Tolerance::Exact,
+        inputs: mask::mask_inputs,
+        reference: mask::combine_cpu,
+        cpu: mask::combine_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", mask::combine_gpu)],
+    },
+    Case {
+        op: "mask.fill_copy",
+        tolerance: Tolerance::Exact,
+        inputs: mask::mask_inputs,
+        reference: mask::fill_copy_cpu,
+        cpu: mask::fill_copy_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", mask::fill_copy_gpu)],
+    },
+    Case {
+        op: "mask.apply_luma_arithmetic",
+        tolerance: Tolerance::Exact,
+        inputs: mask::mask_inputs,
+        reference: mask::arithmetic_cpu,
+        cpu: mask::arithmetic_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", mask::arithmetic_gpu)],
+    },
+    Case {
+        op: "mask.morphology",
+        tolerance: Tolerance::Exact,
+        inputs: mask::mask_inputs,
+        reference: mask::morphology_cpu,
+        cpu: mask::morphology_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", mask::morphology_gpu)],
+    },
+    Case {
+        op: "mask.hit_or_miss",
+        tolerance: Tolerance::Exact,
+        inputs: mask::mask_inputs,
+        reference: mask::hit_or_miss_cpu,
+        cpu: mask::hit_or_miss_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", mask::hit_or_miss_gpu)],
+    },
+    Case {
+        op: "mask.reconstruct_morphology",
+        tolerance: Tolerance::Exact,
+        inputs: mask::mask_inputs,
+        reference: mask::reconstruct_cpu,
+        cpu: mask::reconstruct_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", mask::reconstruct_gpu)],
+    },
+    Case {
+        op: "mask.distance_transform",
+        tolerance: Tolerance::Exact,
+        inputs: mask::mask_inputs,
+        reference: mask_filters::distance_cpu,
+        cpu: mask_filters::distance_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", mask_filters::distance_gpu)],
+    },
+    Case {
+        op: "mask.prepare_watershed",
+        tolerance: Tolerance::Exact,
+        inputs: mask::mask_inputs,
+        reference: mask_filters::watershed_cpu,
+        cpu: mask_filters::watershed_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", mask_filters::watershed_gpu)],
+    },
+    Case {
+        op: "mask.skeletonize",
+        tolerance: Tolerance::Exact,
+        inputs: mask::mask_inputs,
+        reference: mask_filters::skeleton_morphology_cpu,
+        cpu: mask_filters::skeleton_morphology_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", mask_filters::skeleton_morphology_gpu)],
+    },
+    Case {
+        op: "mask.skeletonize_zhang_suen",
+        tolerance: Tolerance::Exact,
+        inputs: mask::mask_inputs,
+        reference: mask_filters::skeleton_zhang_suen_cpu,
+        cpu: mask_filters::skeleton_zhang_suen_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", mask_filters::skeleton_zhang_suen_gpu)],
+    },
+    Case {
+        op: "mask.fill_holes_clear_border",
+        tolerance: Tolerance::Exact,
+        inputs: mask::mask_inputs,
+        reference: mask_filters::holes_border_cpu,
+        cpu: mask_filters::holes_border_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", mask_filters::holes_border_gpu)],
+    },
+    Case {
+        op: "mask.flood_fill",
+        tolerance: Tolerance::Exact,
+        inputs: mask::mask_inputs,
+        reference: mask_filters::flood_cpu,
+        cpu: mask_filters::flood_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", mask_filters::flood_gpu)],
+    },
+    Case {
+        op: "mask.majority_prune",
+        tolerance: Tolerance::Exact,
+        inputs: mask::mask_inputs,
+        reference: mask_filters::windows_cpu,
+        cpu: mask_filters::windows_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", mask_filters::windows_gpu)],
+    },
+    Case {
+        op: "mask.gate_by_gradient",
+        tolerance: Tolerance::Exact,
+        inputs: mask::mask_inputs,
+        reference: mask_filters::gradient_gate_cpu,
+        cpu: mask_filters::gradient_gate_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", mask_filters::gradient_gate_gpu)],
+    },
+    Case {
+        op: "mask.downscale_apply_sparse",
+        tolerance: Tolerance::Exact,
+        inputs: mask::mask_inputs,
+        reference: mask_filters::downscale_sparse_cpu,
+        cpu: mask_filters::downscale_sparse_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", mask_filters::downscale_sparse_gpu)],
+    },
+    Case {
+        op: "gpu.wide_arithmetic",
+        tolerance: Tolerance::Exact,
+        inputs: mask::wide_inputs,
+        reference: mask::wide_cpu,
+        cpu: mask::wide_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", mask::wide_gpu)],
+    },
+    Case {
+        op: "mask.threshold",
+        tolerance: Tolerance::Exact,
+        inputs: mask::mask_inputs,
+        reference: mask::fixed_cpu,
+        cpu: mask::fixed_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", mask::fixed_gpu)],
+    },
+    Case {
+        op: "mask.threshold_adaptive_mean",
+        tolerance: Tolerance::Exact,
+        inputs: mask::mask_inputs,
+        reference: mask::adaptive_mean_cpu,
+        cpu: mask::adaptive_mean_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", mask::adaptive_mean_gpu)],
+    },
+    Case {
+        op: "mask.threshold_adaptive_gaussian",
+        tolerance: Tolerance::Exact,
+        inputs: mask::mask_inputs,
+        reference: mask::gaussian_cpu,
+        cpu: mask::gaussian_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", mask::gaussian_gpu)],
+    },
+    Case {
+        op: "mask.threshold_bradley_roth",
+        tolerance: Tolerance::Exact,
+        inputs: mask::mask_inputs,
+        reference: mask::bradley_cpu,
+        cpu: mask::bradley_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", mask::bradley_gpu)],
+    },
+    Case {
+        op: "mask.threshold_sauvola",
+        tolerance: Tolerance::Exact,
+        inputs: mask::mask_inputs,
+        reference: mask::sauvola_cpu,
+        cpu: mask::sauvola_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", mask::sauvola_gpu)],
+    },
+    Case {
+        op: "mask.threshold_niblack",
+        tolerance: Tolerance::Exact,
+        inputs: mask::mask_inputs,
+        reference: mask::niblack_cpu,
+        cpu: mask::niblack_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", mask::niblack_gpu)],
+    },
+    Case {
+        op: "mask.threshold_integral_sauvola",
+        tolerance: Tolerance::Exact,
+        inputs: mask::mask_inputs,
+        reference: mask::integral_sauvola_cpu,
+        cpu: mask::integral_sauvola_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", mask::sauvola_gpu)],
+    },
+    Case {
+        op: "mask.threshold_integral_niblack",
+        tolerance: Tolerance::Exact,
+        inputs: mask::mask_inputs,
+        reference: mask::integral_niblack_cpu,
+        cpu: mask::integral_niblack_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", mask::niblack_gpu)],
+    },
+    Case {
+        op: "mask.threshold_mean_sauvola_cascade",
+        tolerance: Tolerance::Exact,
+        inputs: mask::mask_inputs,
+        reference: mask::cascade_cpu,
+        cpu: mask::cascade_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", mask::cascade_gpu)],
+    },
+    Case {
+        op: "mask.threshold_otsu",
+        tolerance: Tolerance::Exact,
+        inputs: mask::mask_inputs,
+        reference: mask::otsu_cpu,
+        cpu: mask::otsu_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", mask::otsu_gpu)],
+    },
+    Case {
+        op: "mask.threshold_triangle",
+        tolerance: Tolerance::Exact,
+        inputs: mask::mask_inputs,
+        reference: mask::triangle_cpu,
+        cpu: mask::triangle_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", mask::triangle_gpu)],
+    },
+    Case {
+        op: "mask.threshold_hysteresis",
+        tolerance: Tolerance::Exact,
+        inputs: mask::mask_inputs,
+        reference: mask::hysteresis_cpu,
+        cpu: mask::hysteresis_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", mask::hysteresis_gpu)],
+    },
+    Case {
         op: "depth.consistency",
         // f32 projection against the CPU's f64: a pixel at a limit flips
         // (its count by one, its depth kept or not).
@@ -3110,6 +3367,50 @@ const CASES: &[Case] = &[
 fn inventory_ops(case_op: &str) -> &'static [&'static str] {
     match case_op {
         "gpu.invert" => &["eidos.mask.invert"],
+        "mask.combine" => &["eidos.mask.combine"],
+        "mask.fill_copy" => &["eidos.mask.fill", "eidos.mask.copy"],
+        "mask.apply_luma_arithmetic" => &["eidos.mask.apply_luma_arithmetic"],
+        "mask.morphology" => &[
+            "eidos.mask.morphology",
+            "eidos.mask.morphology_dilate_rect_radius2",
+            "eidos.mask.morphology_erode_rect_radius2",
+        ],
+        "mask.hit_or_miss" => &["eidos.mask.hit_or_miss"],
+        "mask.distance_transform" => &[
+            "eidos.mask.distance_transform",
+            "eidos.mask.distance_transform_chessboard",
+            "eidos.mask.distance_transform_cityblock",
+            "eidos.mask.distance_transform_l2",
+            "eidos.mask.distance_transform_signed_l2_bias128",
+        ],
+        "mask.prepare_watershed" => &["eidos.mask.prepare_watershed"],
+        "mask.skeletonize" => &["eidos.mask.skeletonize"],
+        "mask.skeletonize_zhang_suen" => &["eidos.mask.skeletonize_zhang_suen"],
+        "mask.fill_holes_clear_border" => &["eidos.mask.fill_holes", "eidos.mask.clear_border"],
+        "mask.flood_fill" => &[
+            "eidos.mask.flood_fill_seeded",
+            "eidos.mask.flood_fill_luma_tolerance",
+        ],
+        "mask.majority_prune" => &["eidos.mask.filter_majority", "eidos.mask.prune_sparse"],
+        "mask.gate_by_gradient" => &["eidos.mask.gate_by_gradient"],
+        "mask.downscale_apply_sparse" => &["eidos.mask.downscale", "eidos.mask.apply_sparse"],
+        "mask.reconstruct_morphology" => &["eidos.mask.reconstruct_morphology"],
+        "mask.threshold" => &["eidos.mask.threshold"],
+        "mask.threshold_adaptive_mean" => &[
+            "eidos.mask.threshold_adaptive_mean",
+            "eidos.mask.threshold_adaptive_mean_radius5",
+            "eidos.mask.threshold_adaptive_mean_radius8",
+        ],
+        "mask.threshold_adaptive_gaussian" => &["eidos.mask.threshold_adaptive_gaussian"],
+        "mask.threshold_bradley_roth" => &["eidos.mask.threshold_bradley_roth"],
+        "mask.threshold_sauvola" => &["eidos.mask.threshold_sauvola"],
+        "mask.threshold_niblack" => &["eidos.mask.threshold_niblack"],
+        "mask.threshold_integral_sauvola" => &["eidos.mask.threshold_integral_sauvola"],
+        "mask.threshold_integral_niblack" => &["eidos.mask.threshold_integral_niblack"],
+        "mask.threshold_mean_sauvola_cascade" => &["eidos.mask.threshold_mean_sauvola_cascade"],
+        "mask.threshold_otsu" => &["eidos.mask.threshold_otsu"],
+        "mask.threshold_triangle" => &["eidos.mask.threshold_triangle"],
+        "mask.threshold_hysteresis" => &["eidos.mask.threshold_hysteresis"],
         "depth.consistency" => &["eidos.depth.depth_consistency"],
         "depth.temporal_filter" => &["eidos.depth.depth_temporal_filter"],
         "depth.fill_planes" => &["eidos.depth.fill_planes"],

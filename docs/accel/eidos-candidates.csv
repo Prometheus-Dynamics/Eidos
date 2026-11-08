@@ -341,114 +341,114 @@ eidos.mask.threshold,extension,x86,bmi2 pext/pdep and tzcnt,2,desktop and server
 eidos.mask.threshold,extension,x86,avx512bw,2,desktop and server x86 (runtime-detected),window sums and byte-to-bit packing
 eidos.mask.threshold,extension,rvv,zbb ctz/clz/cpop,2,K230D (C908),bitmask runs
 eidos.mask.threshold,extension,rvv,zbs,2,K230D (C908),bit sets
-eidos.mask.threshold,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.mask.threshold,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.mask.threshold_otsu,extension,neon,dotprod,2,"CM5, RK3588S (A76); RK3566 (A55)",udot for the adaptive window column sums
 eidos.mask.threshold_otsu,extension,x86,bmi2 pext/pdep and tzcnt,2,desktop and server x86 (runtime-detected),bitmask run extraction
 eidos.mask.threshold_otsu,extension,x86,avx512bw,2,desktop and server x86 (runtime-detected),window sums and byte-to-bit packing
 eidos.mask.threshold_otsu,extension,rvv,zbb ctz/clz/cpop,2,K230D (C908),bitmask runs
 eidos.mask.threshold_otsu,extension,rvv,zbs,2,K230D (C908),bit sets
-eidos.mask.threshold_otsu,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.mask.threshold_otsu,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.mask.threshold_triangle,extension,neon,dotprod,2,"CM5, RK3588S (A76); RK3566 (A55)",udot for the adaptive window column sums
 eidos.mask.threshold_triangle,extension,x86,bmi2 pext/pdep and tzcnt,2,desktop and server x86 (runtime-detected),bitmask run extraction
 eidos.mask.threshold_triangle,extension,x86,avx512bw,2,desktop and server x86 (runtime-detected),window sums and byte-to-bit packing
 eidos.mask.threshold_triangle,extension,rvv,zbb ctz/clz/cpop,2,K230D (C908),bitmask runs
 eidos.mask.threshold_triangle,extension,rvv,zbs,2,K230D (C908),bit sets
-eidos.mask.threshold_triangle,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.mask.threshold_triangle,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.mask.threshold_adaptive_mean,extension,neon,dotprod,2,"CM5, RK3588S (A76); RK3566 (A55)",udot for the adaptive window column sums
 eidos.mask.threshold_adaptive_mean,extension,x86,bmi2 pext/pdep and tzcnt,2,desktop and server x86 (runtime-detected),bitmask run extraction
 eidos.mask.threshold_adaptive_mean,extension,x86,avx512bw,2,desktop and server x86 (runtime-detected),window sums and byte-to-bit packing
 eidos.mask.threshold_adaptive_mean,extension,rvv,zbb ctz/clz/cpop,2,K230D (C908),bitmask runs
 eidos.mask.threshold_adaptive_mean,extension,rvv,zbs,2,K230D (C908),bit sets
-eidos.mask.threshold_adaptive_mean,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.mask.threshold_adaptive_mean,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.mask.threshold_adaptive_mean_radius5,extension,neon,dotprod,2,"CM5, RK3588S (A76); RK3566 (A55)",udot for the adaptive window column sums
 eidos.mask.threshold_adaptive_mean_radius5,extension,x86,bmi2 pext/pdep and tzcnt,2,desktop and server x86 (runtime-detected),bitmask run extraction
 eidos.mask.threshold_adaptive_mean_radius5,extension,x86,avx512bw,2,desktop and server x86 (runtime-detected),window sums and byte-to-bit packing
 eidos.mask.threshold_adaptive_mean_radius5,extension,rvv,zbb ctz/clz/cpop,2,K230D (C908),bitmask runs
 eidos.mask.threshold_adaptive_mean_radius5,extension,rvv,zbs,2,K230D (C908),bit sets
-eidos.mask.threshold_adaptive_mean_radius5,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.mask.threshold_adaptive_mean_radius5,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.mask.threshold_adaptive_mean_radius8,extension,neon,dotprod,2,"CM5, RK3588S (A76); RK3566 (A55)",udot for the adaptive window column sums
 eidos.mask.threshold_adaptive_mean_radius8,extension,x86,bmi2 pext/pdep and tzcnt,2,desktop and server x86 (runtime-detected),bitmask run extraction
 eidos.mask.threshold_adaptive_mean_radius8,extension,x86,avx512bw,2,desktop and server x86 (runtime-detected),window sums and byte-to-bit packing
 eidos.mask.threshold_adaptive_mean_radius8,extension,rvv,zbb ctz/clz/cpop,2,K230D (C908),bitmask runs
 eidos.mask.threshold_adaptive_mean_radius8,extension,rvv,zbs,2,K230D (C908),bit sets
-eidos.mask.threshold_adaptive_mean_radius8,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.mask.threshold_adaptive_mean_radius8,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.mask.threshold_adaptive_gaussian,extension,neon,dotprod,2,"CM5, RK3588S (A76); RK3566 (A55)",udot for the adaptive window column sums
 eidos.mask.threshold_adaptive_gaussian,extension,x86,bmi2 pext/pdep and tzcnt,2,desktop and server x86 (runtime-detected),bitmask run extraction
 eidos.mask.threshold_adaptive_gaussian,extension,x86,avx512bw,2,desktop and server x86 (runtime-detected),window sums and byte-to-bit packing
 eidos.mask.threshold_adaptive_gaussian,extension,rvv,zbb ctz/clz/cpop,2,K230D (C908),bitmask runs
 eidos.mask.threshold_adaptive_gaussian,extension,rvv,zbs,2,K230D (C908),bit sets
-eidos.mask.threshold_adaptive_gaussian,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.mask.threshold_adaptive_gaussian,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.mask.threshold_bradley_roth,extension,neon,dotprod,2,"CM5, RK3588S (A76); RK3566 (A55)",udot for the adaptive window column sums
 eidos.mask.threshold_bradley_roth,extension,x86,bmi2 pext/pdep and tzcnt,2,desktop and server x86 (runtime-detected),bitmask run extraction
 eidos.mask.threshold_bradley_roth,extension,x86,avx512bw,2,desktop and server x86 (runtime-detected),window sums and byte-to-bit packing
 eidos.mask.threshold_bradley_roth,extension,rvv,zbb ctz/clz/cpop,2,K230D (C908),bitmask runs
 eidos.mask.threshold_bradley_roth,extension,rvv,zbs,2,K230D (C908),bit sets
-eidos.mask.threshold_bradley_roth,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.mask.threshold_bradley_roth,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.mask.threshold_sauvola,extension,neon,dotprod,2,"CM5, RK3588S (A76); RK3566 (A55)",udot for the adaptive window column sums
 eidos.mask.threshold_sauvola,extension,x86,bmi2 pext/pdep and tzcnt,2,desktop and server x86 (runtime-detected),bitmask run extraction
 eidos.mask.threshold_sauvola,extension,x86,avx512bw,2,desktop and server x86 (runtime-detected),window sums and byte-to-bit packing
 eidos.mask.threshold_sauvola,extension,rvv,zbb ctz/clz/cpop,2,K230D (C908),bitmask runs
 eidos.mask.threshold_sauvola,extension,rvv,zbs,2,K230D (C908),bit sets
-eidos.mask.threshold_sauvola,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.mask.threshold_sauvola,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.mask.threshold_niblack,extension,neon,dotprod,2,"CM5, RK3588S (A76); RK3566 (A55)",udot for the adaptive window column sums
 eidos.mask.threshold_niblack,extension,x86,bmi2 pext/pdep and tzcnt,2,desktop and server x86 (runtime-detected),bitmask run extraction
 eidos.mask.threshold_niblack,extension,x86,avx512bw,2,desktop and server x86 (runtime-detected),window sums and byte-to-bit packing
 eidos.mask.threshold_niblack,extension,rvv,zbb ctz/clz/cpop,2,K230D (C908),bitmask runs
 eidos.mask.threshold_niblack,extension,rvv,zbs,2,K230D (C908),bit sets
-eidos.mask.threshold_niblack,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.mask.threshold_niblack,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.mask.threshold_integral_sauvola,extension,neon,dotprod,2,"CM5, RK3588S (A76); RK3566 (A55)",udot for the adaptive window column sums
 eidos.mask.threshold_integral_sauvola,extension,x86,bmi2 pext/pdep and tzcnt,2,desktop and server x86 (runtime-detected),bitmask run extraction
 eidos.mask.threshold_integral_sauvola,extension,x86,avx512bw,2,desktop and server x86 (runtime-detected),window sums and byte-to-bit packing
 eidos.mask.threshold_integral_sauvola,extension,rvv,zbb ctz/clz/cpop,2,K230D (C908),bitmask runs
 eidos.mask.threshold_integral_sauvola,extension,rvv,zbs,2,K230D (C908),bit sets
-eidos.mask.threshold_integral_sauvola,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.mask.threshold_integral_sauvola,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.mask.threshold_integral_niblack,extension,neon,dotprod,2,"CM5, RK3588S (A76); RK3566 (A55)",udot for the adaptive window column sums
 eidos.mask.threshold_integral_niblack,extension,x86,bmi2 pext/pdep and tzcnt,2,desktop and server x86 (runtime-detected),bitmask run extraction
 eidos.mask.threshold_integral_niblack,extension,x86,avx512bw,2,desktop and server x86 (runtime-detected),window sums and byte-to-bit packing
 eidos.mask.threshold_integral_niblack,extension,rvv,zbb ctz/clz/cpop,2,K230D (C908),bitmask runs
 eidos.mask.threshold_integral_niblack,extension,rvv,zbs,2,K230D (C908),bit sets
-eidos.mask.threshold_integral_niblack,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.mask.threshold_integral_niblack,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.mask.threshold_mean_sauvola_cascade,extension,neon,dotprod,2,"CM5, RK3588S (A76); RK3566 (A55)",udot for the adaptive window column sums
 eidos.mask.threshold_mean_sauvola_cascade,extension,x86,bmi2 pext/pdep and tzcnt,2,desktop and server x86 (runtime-detected),bitmask run extraction
 eidos.mask.threshold_mean_sauvola_cascade,extension,x86,avx512bw,2,desktop and server x86 (runtime-detected),window sums and byte-to-bit packing
 eidos.mask.threshold_mean_sauvola_cascade,extension,rvv,zbb ctz/clz/cpop,2,K230D (C908),bitmask runs
 eidos.mask.threshold_mean_sauvola_cascade,extension,rvv,zbs,2,K230D (C908),bit sets
-eidos.mask.threshold_mean_sauvola_cascade,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.mask.threshold_mean_sauvola_cascade,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.mask.threshold_hysteresis,extension,neon,dotprod,2,"CM5, RK3588S (A76); RK3566 (A55)",udot for the adaptive window column sums
 eidos.mask.threshold_hysteresis,extension,x86,bmi2 pext/pdep and tzcnt,2,desktop and server x86 (runtime-detected),bitmask run extraction
 eidos.mask.threshold_hysteresis,extension,x86,avx512bw,2,desktop and server x86 (runtime-detected),window sums and byte-to-bit packing
 eidos.mask.threshold_hysteresis,extension,rvv,zbb ctz/clz/cpop,2,K230D (C908),bitmask runs
 eidos.mask.threshold_hysteresis,extension,rvv,zbs,2,K230D (C908),bit sets
-eidos.mask.threshold_hysteresis,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.mask.threshold_hysteresis,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.mask.invert,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
-eidos.mask.combine,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.mask.fill,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.mask.copy,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.mask.apply_luma_arithmetic,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.mask.morphology,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.mask.morphology_dilate_rect_radius2,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.mask.morphology_erode_rect_radius2,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.mask.hit_or_miss,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.mask.reconstruct_morphology,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.mask.distance_transform,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.mask.distance_transform_chessboard,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.mask.distance_transform_cityblock,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.mask.distance_transform_l2,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.mask.distance_transform_signed_l2_bias128,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.mask.prepare_watershed,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.mask.skeletonize,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.mask.skeletonize_zhang_suen,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.mask.fill_holes,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.mask.combine,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.mask.fill,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.mask.copy,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.mask.apply_luma_arithmetic,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.mask.morphology,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.mask.morphology_dilate_rect_radius2,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.mask.morphology_erode_rect_radius2,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.mask.hit_or_miss,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.mask.reconstruct_morphology,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.mask.distance_transform,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.mask.distance_transform_chessboard,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.mask.distance_transform_cityblock,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.mask.distance_transform_l2,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.mask.distance_transform_signed_l2_bias128,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.mask.prepare_watershed,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.mask.skeletonize,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.mask.skeletonize_zhang_suen,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.mask.fill_holes,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.mask.remove_small_holes,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
 eidos.mask.remove_small_noise,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.mask.clear_border,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.mask.filter_majority,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.mask.gate_by_gradient,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.mask.downscale,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.mask.flood_fill_seeded,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.mask.flood_fill_luma_tolerance,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.mask.apply_sparse,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.mask.prune_sparse,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.mask.clear_border,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.mask.filter_majority,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.mask.gate_by_gradient,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.mask.downscale,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.mask.flood_fill_seeded,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.mask.flood_fill_luma_tolerance,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.mask.apply_sparse,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.mask.prune_sparse,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.mask.connected_components,extension,x86,bmi1/bmi2 tzcnt/lzcnt/pext,4,desktop and server x86 (runtime-detected),run starts and ends from bitmasks
 eidos.mask.connected_components,extension,rvv,zbb ctz/clz,4,K230D (C908),run starts and ends
 eidos.mask.connected_components,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass

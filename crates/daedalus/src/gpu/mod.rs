@@ -26,6 +26,9 @@ pub(crate) mod invert;
 mod kernel;
 mod lanes;
 mod lucas_kanade;
+mod mask_filters;
+mod mask_ops;
+mod mask_threshold;
 mod matcher;
 mod mesh;
 pub mod probe;
@@ -38,6 +41,7 @@ mod subpix;
 mod sweep;
 mod temporal;
 mod tsdf;
+mod wide;
 
 pub(crate) use audit::mark_warm;
 pub use audit::{copy_report, creates, creates_after_warm, reset as reset_audit};
@@ -51,6 +55,9 @@ pub use image::GpuDownsampleRemap;
 pub use invert::GpuInvert;
 pub use lanes::{EXACT_WGSL, GpuLaneCheck, LANE_BYTE_OPS, LANE_FLOAT_OPS, LANES_WGSL, LaneRows};
 pub use lucas_kanade::{GPU_LK_MAX_RADIUS, GpuSparseLucasKanade};
+pub use mask_filters::GpuMaskFilters;
+pub use mask_ops::{GpuMaskOps, MaskRegion};
+pub use mask_threshold::{GPU_GAUSSIAN_MAX_RADIUS, GlobalLevel, GpuMaskThreshold, WindowThreshold};
 pub use matcher::{GPU_KNN_MAX, GpuMatcher};
 pub use mesh::GpuMeshExtractor;
 pub use pyramid::GpuPyramid;
@@ -62,6 +69,7 @@ pub use subpix::{GPU_SUBPIX_MAX_HALF_WINDOW, GpuCornerSubPix};
 pub use sweep::{BoxKernel, GpuSweep, MAX_GPU_PLANES, MAX_GPU_VIEWS, SgmKernel, SweepForm};
 pub use temporal::GpuDepthFilter;
 pub use tsdf::{BLOCK_BYTES, GATHER_MAX_BLOCKS, GpuTsdf, TSDF_PAGE_BLOCKS};
+pub use wide::{GpuWideCheck, WIDE_CHECK_OPS, WIDE_WGSL};
 
 /// Times this process took a device for Eidos ([`GpuDevice::open`],
 /// [`GpuDevice::from_context`]) or ran the backend probe ([`probe::probe`]).

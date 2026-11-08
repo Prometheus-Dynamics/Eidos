@@ -417,6 +417,15 @@ ops = [
   "threshold_integral_niblack", "threshold_mean_sauvola_cascade", "threshold_hysteresis",
 ]
 rvv_ops = ["threshold_adaptive_mean", "threshold_adaptive_mean_radius5", "threshold_hysteresis"]
+# GPU: daedalus/src/gpu/mask_threshold.rs, every op of the family over whole images.
+gpu_claims = ["daedalus/src/gpu/mask_threshold.rs", "daedalus/src/gpu/shaders/mask_threshold.wgsl"]
+gpu_ops = [
+  "threshold", "threshold_otsu", "threshold_triangle", "threshold_adaptive_mean",
+  "threshold_adaptive_mean_radius5", "threshold_adaptive_mean_radius8", "threshold_adaptive_gaussian", "threshold_bradley_roth",
+  "threshold_sauvola", "threshold_niblack", "threshold_integral_sauvola",
+  "threshold_integral_niblack", "threshold_mean_sauvola_cascade", "threshold_hysteresis",
+]
+named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 wired_ops.threshold_adaptive_mean = [["crates/mask/src/threshold/baseline/adaptive_mean/impl_parts/radius3_radius5_row_runs.rs", "neon::adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_u16"], ["crates/mask/src/threshold/baseline/adaptive_mean/impl_parts/radius3_radius5_row_runs.rs", "x86::adaptive_mean_radius3_offset_threshold_row_compact_runs_u16"]]
 wired_ops.threshold_adaptive_mean_radius5 = [["crates/mask/src/threshold/baseline/adaptive_mean/impl_parts/radius3_radius5_row_runs.rs", "neon::adaptive_mean_box_offset_threshold_row_compact_runs_shrn_u16"], ["crates/mask/src/threshold/baseline/adaptive_mean/impl_parts/radius3_radius5_row_runs.rs", "x86::adaptive_mean_box_offset_threshold_row_compact_runs_u16"]]
 wired_ops.threshold_adaptive_mean_radius8 = [["crates/mask/src/threshold/adaptive/adaptive_mean.rs", "luma_vector::native_lanes"]]
@@ -449,8 +458,15 @@ rvv_via.fill = ["frame.row_kernels"]
 plan_ops.copy = { armv7 = "@memcpy", rvv = "@memcpy" }
 platform_ops.copy = { x86 = "@platform_memcpy", neon = "@platform_memcpy" }
 platform_calls.copy = [["crates/mask/src/byte_mask_frame_copy.rs", "copy_from_slice(&args.mask[start..start + args.width])"]]
-gpu_claims = ["daedalus/src/gpu/invert.rs", "daedalus/src/gpu_invert.rs", "daedalus/src/gpu/shaders/invert.wgsl"]
-gpu_ops = ["invert"]
+gpu_claims = [
+  "daedalus/src/gpu/invert.rs", "daedalus/src/gpu_invert.rs", "daedalus/src/gpu/shaders/invert.wgsl",
+  "daedalus/src/gpu/mask_ops.rs", "daedalus/src/gpu/shaders/mask_ops.wgsl",
+]
+gpu_ops = [
+  "invert", "combine", "fill", "copy", "apply_luma_arithmetic", "morphology",
+  "morphology_dilate_rect_radius2", "morphology_erode_rect_radius2", "hit_or_miss",
+  "reconstruct_morphology",
+]
 named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 wired_ops.apply_luma_arithmetic = [["crates/mask/src/ops/baseline/grayscale_arithmetic/mod.rs", "map_pair("]]
 wired_ops.combine = [["crates/frame/src/pixels/fallback/grayscale_difference.rs", "neon::combine_binary_mask_row"], ["crates/frame/src/pixels/fallback/grayscale_difference.rs", "x86::combine_binary_mask_row"]]
@@ -472,9 +488,20 @@ ops = [
   "remove_small_noise", "clear_border", "filter_majority", "gate_by_gradient", "downscale",
   "flood_fill_seeded", "flood_fill_luma_tolerance", "apply_sparse", "prune_sparse",
 ]
+# GPU: daedalus/src/gpu/mask_filters.rs over whole images; the area cleanups
+# wait on the GPU connected-component labelling (mask.components).
+gpu_claims = ["daedalus/src/gpu/mask_filters.rs", "daedalus/src/gpu/shaders/mask_filters.wgsl"]
+gpu_ops = [
+  "distance_transform", "distance_transform_chessboard", "distance_transform_cityblock",
+  "distance_transform_l2", "distance_transform_signed_l2_bias128", "prepare_watershed",
+  "skeletonize", "skeletonize_zhang_suen", "fill_holes", "clear_border", "filter_majority",
+  "gate_by_gradient", "downscale", "flood_fill_seeded", "flood_fill_luma_tolerance",
+  "apply_sparse", "prune_sparse",
+]
+named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 rvv_wide_ops.remove_small_noise = "the noise removal is connected-component labelling with no vector-layer step; its x86/NEON cells come from the shared filter rows: give the labelling scan a vector form"
-plan_ops.flood_fill_seeded = { x86 = "@flood_cpu", neon = "@flood_cpu", armv7 = "@flood_cpu", rvv = "@flood_cpu", gpu = "@flood_gpu" }
-plan_ops.flood_fill_luma_tolerance = { x86 = "@flood_cpu", neon = "@flood_cpu", armv7 = "@flood_cpu", rvv = "@flood_cpu", gpu = "@flood_gpu" }
+plan_ops.flood_fill_seeded = { x86 = "@flood_cpu", neon = "@flood_cpu", armv7 = "@flood_cpu", rvv = "@flood_cpu" }
+plan_ops.flood_fill_luma_tolerance = { x86 = "@flood_cpu", neon = "@flood_cpu", armv7 = "@flood_cpu", rvv = "@flood_cpu" }
 wired_ops.apply_sparse = [["crates/mask/src/ops/baseline/basic/mod.rs", "sparse_apply_row("]]
 wired_ops.downscale = [["crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "neon::downscale_2x2_u8_row"], ["crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "x86::downscale_2x2_u8_row"]]
 wired_ops.fill_holes = [["crates/mask/src/filters/baseline/cleanup_integral/mod.rs", "eidos_frame::first_nonzero_u8"], ["crates/mask/src/filters/baseline/cleanup_integral/mod.rs", "eidos_frame::last_nonzero_u8"]]
@@ -976,6 +1003,8 @@ claims = [
   "daedalus/src/gpu/mod.rs", "daedalus/src/gpu/device.rs", "daedalus/src/gpu/readback.rs",
   "daedalus/src/gpu/audit.rs", "daedalus/src/gpu/probe.rs", "daedalus/src/gpu/kernel.rs",
   "daedalus/src/gpu/shaders/camera.wgsl",
+  "daedalus/src/gpu/wide.rs", "daedalus/src/gpu/shaders/wide*.wgsl",
+  "daedalus/src/gpu/shaders/propagate.wgsl",
   "daedalus/src/lib.rs", "daedalus/src/backend.rs", "daedalus/src/dense.rs",
 ]
 infrastructure = true
