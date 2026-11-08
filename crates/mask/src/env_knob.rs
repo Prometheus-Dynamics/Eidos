@@ -22,19 +22,3 @@ pub(crate) fn truthy(name: &str) -> Option<bool> {
         None
     }
 }
-
-/// Knob `name` parsed as a `T`, or `None` when it is unset, not UTF-8 or
-/// does not parse.
-pub(crate) fn parse<T: core::str::FromStr>(name: &str) -> Option<T> {
-    #[cfg(feature = "std")]
-    {
-        std::env::var(name)
-            .ok()
-            .and_then(|value| value.parse::<T>().ok())
-    }
-    #[cfg(not(feature = "std"))]
-    {
-        let _ = name;
-        None
-    }
-}

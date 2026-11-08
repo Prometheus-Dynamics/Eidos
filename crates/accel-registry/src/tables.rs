@@ -5748,7 +5748,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.threshold",
         Backend::PortableSimd,
         "crates/mask/src/threshold/baseline/window_vector.rs",
-        "eidos_mask::row_threshold_runs::counts_threshold_rect_exactly_without_minimum",
+        "eidos_mask::threshold::adaptive::vector_tests::cascade_window_matches_the_scalar_rows",
     ),
     Kernel::implemented(
         "eidos.mask.threshold",
@@ -5803,7 +5803,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.threshold_otsu",
         Backend::PortableSimd,
         "crates/mask/src/threshold/baseline/window_vector.rs",
-        "eidos_mask::row_threshold_runs::counts_threshold_rect_exactly_without_minimum",
+        "eidos_mask::threshold::adaptive::vector_tests::cascade_window_matches_the_scalar_rows",
     ),
     Kernel::implemented(
         "eidos.mask.threshold_otsu",
@@ -5858,7 +5858,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.threshold_triangle",
         Backend::PortableSimd,
         "crates/mask/src/threshold/baseline/window_vector.rs",
-        "eidos_mask::row_threshold_runs::counts_threshold_rect_exactly_without_minimum",
+        "eidos_mask::threshold::adaptive::vector_tests::cascade_window_matches_the_scalar_rows",
     ),
     Kernel::implemented(
         "eidos.mask.threshold_triangle",
@@ -6131,7 +6131,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.threshold_bradley_roth",
         Backend::PortableSimd,
         "crates/mask/src/threshold/baseline/window_vector.rs",
-        "eidos_mask::row_threshold_runs::counts_threshold_rect_exactly_without_minimum",
+        "eidos_mask::threshold::adaptive::vector_tests::cascade_window_matches_the_scalar_rows",
     ),
     Kernel::implemented(
         "eidos.mask.threshold_bradley_roth",
@@ -6461,7 +6461,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.threshold_hysteresis",
         Backend::PortableSimd,
         "crates/mask/src/threshold/baseline/window_vector.rs",
-        "eidos_mask::row_threshold_runs::counts_threshold_rect_exactly_without_minimum",
+        "eidos_mask::threshold::adaptive::vector_tests::cascade_window_matches_the_scalar_rows",
     ),
     Kernel::missing(
         "eidos.mask.threshold_hysteresis",
@@ -8098,7 +8098,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.mask.connected_components",
         Backend::Neon32,
-        "crates/mask/src/mask_candidates.rs",
+        "crates/mask/src/components/foreground.rs",
         "eidos_mask::components::neon::neon_foreground_runs_match_scalar",
     ),
     Kernel::implemented(
@@ -8152,7 +8152,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.mask.component_stats_run_length",
         Backend::Neon32,
-        "crates/mask/src/mask_candidates.rs",
+        "crates/mask/src/components/foreground.rs",
         "eidos_mask::components::neon::neon_foreground_runs_match_scalar",
     ),
     Kernel::implemented(
@@ -8206,7 +8206,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.mask.component_stats_run_length_release_workspace",
         Backend::Neon32,
-        "crates/mask/src/mask_candidates.rs",
+        "crates/mask/src/components/foreground.rs",
         "eidos_mask::components::neon::neon_foreground_runs_match_scalar",
     ),
     Kernel::implemented(
@@ -8313,7 +8313,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.mask.component_stats_quad_like_candidates",
         Backend::Neon32,
-        "crates/mask/src/mask_candidates.rs",
+        "crates/mask/src/components/foreground.rs",
         "eidos_mask::components::neon::neon_foreground_runs_match_scalar",
     ),
     Kernel::implemented(
@@ -14479,8 +14479,8 @@ pub(crate) static EXEMPT: &[Exempt] = &[
         reason: "dispatch or helper code of mask.ops; its kernels are registered under the family's ops",
     },
     Exempt {
-        path: "crates/mask/src/row_threshold_runs.rs",
-        reason: "dispatch or helper code of mask.threshold; its kernels are registered under the family's ops",
+        path: "crates/mask/src/mask_candidates.rs",
+        reason: "dispatch or helper code of mask.components; its kernels are registered under the family's ops",
     },
     Exempt {
         path: "crates/mask/src/threshold/baseline/armv7.rs",

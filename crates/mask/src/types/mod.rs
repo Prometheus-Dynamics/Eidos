@@ -11,27 +11,17 @@ mod runs;
 
 pub use bitmask::BitMaskImage;
 pub use components::{
-    BinaryRepresentation, CclBandBoundaryRun, CclBandComponent, CclBandPlan, CclBandRange,
-    CclBoundaryMerge, CclWorkspace, Component, ComponentFeature, ComponentFeatures,
-    ComponentFilterArgs, ComponentFilterConfig, ComponentMoments, ComponentNormalizedMoments,
-    ComponentRunSpan, Components, ConnectedComponents, ConnectedComponentsAlgorithm,
-    ConnectedComponentsArgs, ConnectedComponentsDiagnostics, ConnectedComponentsRoiArgs,
-    Connectivity, LabelImage, LabelImageFormat, LabelStorage,
+    CclBandBoundaryRun, CclBandComponent, CclBandPlan, CclBandRange, Component, ComponentFeature,
+    ComponentFeatures, ComponentFilterArgs, ComponentFilterConfig, ComponentMoments,
+    ComponentNormalizedMoments, ComponentRunSpan, Components, ConnectedComponents,
+    ConnectedComponentsAlgorithm, ConnectedComponentsArgs, ConnectedComponentsDiagnostics,
+    ConnectedComponentsRoiArgs, Connectivity, LabelImage, LabelImageFormat, LabelStorage,
 };
 pub(crate) use components::{CompactComponentRun, ComponentRun, ProvisionalComponent};
-pub use run_records::{
-    BinaryTraceRun, ComponentRowRunRecord, ComponentRunRecord, PackedComponentRun,
-};
+pub use run_records::{ComponentRunRecord, PackedComponentRun};
 pub(crate) use runs::append_bit_runs;
 pub(crate) use runs::append_mask_row_compact_runs;
 pub use runs::{BinaryRun, CompactRunImage, RowRun, RunImage};
-
-/// Reusable local-stat threshold workspace.
-///
-/// This is intentionally an alias over the shared scratch arena so callers can
-/// name and retain local threshold working memory without coupling to a specific
-/// local-stat algorithm variant.
-pub type LocalStatsWorkspace = Scratch;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::ParamEnum)]
 pub enum MorphologyOp {
@@ -99,12 +89,6 @@ pub struct BradleyRothThresholdConfig {
     /// Foreground when brighter than the local mean less this fraction, in thousandths.
     #[param(default = 150, range(0, 1000))]
     pub sensitivity_milli: u16,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BoxLocalHighPassThresholdConfig {
-    pub radius: usize,
-    pub dark_contrast: i16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
@@ -904,11 +888,6 @@ pub struct BradleyRothThreshold {
     pub(crate) column_planes: Vec<u8>,
     pub(crate) parallel: crate::threshold::ParallelWindow,
     pub(crate) metrics: CvMetricsState,
-}
-
-pub struct BoxLocalHighPassThreshold {
-    pub(crate) config: BoxLocalHighPassThresholdConfig,
-    pub(crate) threshold: AdaptiveMeanThreshold,
 }
 
 pub struct MeanSauvolaCascadeThreshold {

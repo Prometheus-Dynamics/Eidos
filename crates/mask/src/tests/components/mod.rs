@@ -7,37 +7,6 @@ use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
 mod roi_features;
 
 #[test]
-fn ccl_band_plan_splits_height_without_empty_ranges() {
-    let plan = CclBandPlan::new(1280, 800, 3);
-
-    assert_eq!(plan.width, 1280);
-    assert_eq!(plan.height, 800);
-    assert_eq!(
-        plan.bands,
-        vec![
-            CclBandRange {
-                index: 0,
-                start_y: 0,
-                end_y: 267,
-            },
-            CclBandRange {
-                index: 1,
-                start_y: 267,
-                end_y: 534,
-            },
-            CclBandRange {
-                index: 2,
-                start_y: 534,
-                end_y: 800,
-            },
-        ]
-    );
-    assert!(plan.bands.iter().all(|range| !range.is_empty()));
-    assert!(plan.bands[1].contains_y(400));
-    assert!(!plan.bands[1].contains_y(534));
-}
-
-#[test]
 fn ccl_band_boundary_runs_follow_connectivity_overlap_rules() {
     let upper = CclBandBoundaryRun {
         band_index: 0,

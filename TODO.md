@@ -25,7 +25,6 @@ Owners of the open work, 2026-11-06. An item owned by a lane names it as **[lane
 
 Every old local branch is landed or archived under a pushed `archive/<branch>-2026-11-06` tag (`/` in the name becomes `-`). Two pieces of archived work are still open:
 - `archive/wip-gpu-2026-11-02-2026-11-06` (fe87630c): `SgmKernel::LinePairs` (left+right, then down+up, sums in two halves) and `LineQuads` (all four paths in one dispatch, sums in four quarters), and the probe tries every kernel. It builds, and eidos-daedalus's `--features gpu` tests pass on its old base (3a09181c), but it has no conformance cells and no measurement, and dense_map_replay doesn't know the kernels. [lane: coverage]
-- `archive/wip-mask-slim-2026-11-06` (a38f994a, on a 3-week-old base): deletes eidos-mask's unused experiments (`mask_candidates`, `run_complement`, `signedoff_dim_mask`, `run_morphology`, `byte_run_components` and nine more modules, about 25k lines) and their benches (`mask_candidate_suite`, `signedoff_mask_dump_all78`). These modules are still on dev and have had armv7 work since, so the slimming has to be redone fresh: check each module's callers on dev, then delete. Rule: no modes, no junk.
 
 ## Alpha (Raze)
 

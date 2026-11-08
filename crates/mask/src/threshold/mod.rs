@@ -1,13 +1,13 @@
 use crate::telemetry::MeasureNoted as _;
 use crate::{
     AdaptiveGaussianThreshold, AdaptiveMeanThreshold, AdaptiveMeanThresholdDiagnostics,
-    AdaptiveThresholdConfig, BinaryRun, BoxLocalHighPassThreshold, BoxLocalHighPassThresholdConfig,
-    BradleyRothThreshold, BradleyRothThresholdConfig, CompactRunImage, EidosResult,
-    HysteresisThreshold, HysteresisThresholdConfig, HysteresisThresholdDiagnostics,
-    IntegralNiblackThreshold, IntegralSauvolaThreshold, LocalThresholdConfig, MaskOutput,
-    MaskOutputResult, MaskSpec, MeanSauvolaCascadeThreshold, MeanSauvolaCascadeThresholdConfig,
-    NiblackThreshold, OtsuThresholdArgs, RoiThresholdArgs, RowRun, RunImage, SauvolaThreshold,
-    ThresholdArgs, ThresholdConfig, ThresholdLuma, ThresholdOutputArgs, TriangleThreshold,
+    AdaptiveThresholdConfig, BinaryRun, BradleyRothThreshold, BradleyRothThresholdConfig,
+    CompactRunImage, EidosResult, HysteresisThreshold, HysteresisThresholdConfig,
+    HysteresisThresholdDiagnostics, IntegralNiblackThreshold, IntegralSauvolaThreshold,
+    LocalThresholdConfig, MaskOutput, MaskOutputResult, MaskSpec, MeanSauvolaCascadeThreshold,
+    MeanSauvolaCascadeThresholdConfig, NiblackThreshold, OtsuThresholdArgs, RoiThresholdArgs,
+    RowRun, RunImage, SauvolaThreshold, ThresholdArgs, ThresholdConfig, ThresholdLuma,
+    ThresholdOutputArgs, TriangleThreshold,
 };
 #[cfg(all(test, feature = "rayon"))]
 pub(crate) use baseline::FIXED_THRESHOLD_WORK_HINT;
