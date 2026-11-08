@@ -221,7 +221,11 @@ mod tests {
                 state ^= state << 17;
                 if state % 16 >= density {
                     // A zero, or with labels a right-flagged zero low value.
-                    if labels && state.is_multiple_of(7) { 0x80 } else { 0 }
+                    if labels && state.is_multiple_of(7) {
+                        0x80
+                    } else {
+                        0
+                    }
                 } else if labels {
                     if state.is_multiple_of(5) {
                         (state >> 8) as u8

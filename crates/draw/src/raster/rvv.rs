@@ -215,7 +215,13 @@ pub(crate) fn rect_outline(
 /// Paints the `n` pixels of `pixels` (`n * bpp` bytes).
 fn paint_pixels(pixels: &mut [u8], paint: Paint, n: usize) {
     let painted = eidos_frame::rvv::paint_run(
-        pixels, n, paint.bpp, paint.mode, paint.k, paint.inv, paint.alpha,
+        pixels,
+        n,
+        paint.bpp,
+        paint.mode,
+        paint.k,
+        paint.inv,
+        paint.alpha,
     );
     assert!(painted, "V is present (`ready`)");
 }
