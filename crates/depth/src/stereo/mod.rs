@@ -8,6 +8,8 @@ use alloc::vec::Vec;
 
 mod bm;
 mod rectified;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
 mod sgbm;
 
 pub use bm::{BmPreFilter, StereoBm, StereoBmConfig};
