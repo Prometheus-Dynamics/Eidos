@@ -697,6 +697,11 @@ fn column_response(
             CvBackendKind::Neon,
         ),
         #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+        Route::Armv7 if armv7::available() => (
+            armv7::column_response([&mut *s0, &mut *s1, &mut *s2], added, removed, measure, dst),
+            CvBackendKind::NeonArmv7,
+        ),
+        #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
         Route::Armv7 => {
             return column_response(
                 [s0, s1, s2],

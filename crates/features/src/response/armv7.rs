@@ -491,6 +491,126 @@ pub(super) fn cov_row(rows: [&[u8]; 3], scale: f32, outputs: [&mut [f32]; 3]) ->
     1 + 8 * blocks
 }
 
+/// Pixels a [`column_response`] pass takes through its `f32` scratch.
+const COLUMN_CHUNK: usize = 64;
+
+/// `super::column_response` on the VFP (flush-to-zero off, the scalar
+/// code's arithmetic, so no guard): per chunk of pixels, each column sum
+/// gains its row sum, gives the `f32` value and loses the removed row sum;
+/// then the response `respond` of the three values, its square root by
+/// `vsqrt.f32` (correctly rounded, as `f32::sqrt`). Returns the pixels
+/// done: all of `dst`, or 0 when the kernel is off.
+pub(super) fn column_response(
+    sums: [&mut [f64]; 3],
+    added: [&[f64]; 3],
+    removed: [&[f64]; 3],
+    measure: super::CornerMeasure,
+    dst: &mut [f32],
+) -> usize {
+    let n = dst.len();
+    if !available()
+        || sums.iter().any(|v| v.len() < n)
+        || added.iter().chain(&removed).any(|v| v.len() < n)
+    {
+        return 0;
+    }
+    let [sxx, sxy, syy] = sums;
+    let mut values = [[0f32; COLUMN_CHUNK]; 3];
+    let mut x = 0;
+    while x < n {
+        let k = (n - x).min(COLUMN_CHUNK);
+        for (ch, sum) in [&mut *sxx, &mut *sxy, &mut *syy].into_iter().enumerate() {
+            // SAFETY: `x + k <= n` for the sums, row sums and `values[ch]`
+            // (`k <= COLUMN_CHUNK`).
+            unsafe {
+                asm!(
+                    ".fpu neon",
+                    "2:",
+                    "vldr d0, [{s}]",
+                    "vldmia {ad}!, {{d1}}",
+                    "vldmia {rm}!, {{d2}}",
+                    "vadd.f64 d0, d0, d1",
+                    "vcvt.f32.f64 s6, d0",
+                    "vsub.f64 d0, d0, d2",
+                    "vstmia {o}!, {{s6}}",
+                    "vstmia {s}!, {{d0}}",
+                    "subs {k}, {k}, #1",
+                    "bne 2b",
+                    s = inout(reg) sum.as_mut_ptr().add(x) => _,
+                    ad = inout(reg) added[ch].as_ptr().add(x) => _,
+                    rm = inout(reg) removed[ch].as_ptr().add(x) => _,
+                    o = inout(reg) values[ch].as_mut_ptr() => _,
+                    k = inout(reg) k => _,
+                    out("d0") _, out("d1") _, out("d2") _, out("d3") _,
+                    options(nostack),
+                );
+            }
+        }
+        let [va, vb, vc] = &values;
+        // SAFETY: `k` values in each scratch row, `x + k <= n` outputs.
+        unsafe {
+            match measure {
+                super::CornerMeasure::MinEigenValue => asm!(
+                    ".fpu neon",
+                    "vmov.f32 s15, #0.5",
+                    "2:",
+                    "vldmia {a}!, {{s0}}",
+                    "vldmia {b}!, {{s1}}",
+                    "vldmia {c}!, {{s2}}",
+                    "vmul.f32 s0, s0, s15",
+                    "vmul.f32 s2, s2, s15",
+                    "vsub.f32 s3, s0, s2",
+                    "vmul.f32 s3, s3, s3",
+                    "vmul.f32 s4, s1, s1",
+                    "vadd.f32 s3, s3, s4",
+                    "vsqrt.f32 s3, s3",
+                    "vadd.f32 s5, s0, s2",
+                    "vsub.f32 s5, s5, s3",
+                    "vstmia {d}!, {{s5}}",
+                    "subs {k}, {k}, #1",
+                    "bne 2b",
+                    a = inout(reg) va.as_ptr() => _,
+                    b = inout(reg) vb.as_ptr() => _,
+                    c = inout(reg) vc.as_ptr() => _,
+                    d = inout(reg) dst.as_mut_ptr().add(x) => _,
+                    k = inout(reg) k => _,
+                    out("d0") _, out("d1") _, out("d2") _, out("d7") _,
+                    options(nostack),
+                ),
+                super::CornerMeasure::Harris { k: kh } => asm!(
+                    ".fpu neon",
+                    "vmov s14, {kh}",
+                    "2:",
+                    "vldmia {a}!, {{s0}}",
+                    "vldmia {b}!, {{s1}}",
+                    "vldmia {c}!, {{s2}}",
+                    // (a c - b b) - (k (a + c)) (a + c).
+                    "vadd.f32 s3, s0, s2",
+                    "vmul.f32 s4, s0, s2",
+                    "vmul.f32 s5, s1, s1",
+                    "vsub.f32 s4, s4, s5",
+                    "vmul.f32 s5, s14, s3",
+                    "vmul.f32 s5, s5, s3",
+                    "vsub.f32 s4, s4, s5",
+                    "vstmia {d}!, {{s4}}",
+                    "subs {k}, {k}, #1",
+                    "bne 2b",
+                    kh = in(reg) kh.to_bits(),
+                    a = inout(reg) va.as_ptr() => _,
+                    b = inout(reg) vb.as_ptr() => _,
+                    c = inout(reg) vc.as_ptr() => _,
+                    d = inout(reg) dst.as_mut_ptr().add(x) => _,
+                    k = inout(reg) k => _,
+                    out("d0") _, out("d1") _, out("d2") _, out("d7") _,
+                    options(nostack),
+                ),
+            }
+        }
+        x += k;
+    }
+    n
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -742,6 +862,94 @@ mod tests {
                     }
                 }
                 assert_eq!(covered > 0, available(), "columns covered: {covered}");
+            },
+        );
+    }
+
+    /// The column response equals `column_response_scalar` bit for bit
+    /// (outputs and the updated sums), both measures, every width up to
+    /// 150, on sums from 0 to 2^40 with tiny, subnormal-producing and equal
+    /// `a`, `c`.
+    #[test]
+    fn armv7_good_features_matches_scalar_column_response() {
+        use super::super::{CornerMeasure, column_response_scalar};
+        crate::accel::conform(
+            "eidos.features.good_features",
+            daedalus_accel::Backend::Neon32,
+            || {
+                let mut state = 0x5851_f42d_4c95_7f2du64;
+                let mut next = move || {
+                    state ^= state << 13;
+                    state ^= state >> 7;
+                    state ^= state << 17;
+                    state
+                };
+                let mut ran = 0;
+                for width in 0..=150usize {
+                    for (m, measure) in [
+                        CornerMeasure::MinEigenValue,
+                        CornerMeasure::Harris { k: 0.04 },
+                        CornerMeasure::Harris { k: 1e-30 },
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        let mut value = |i: usize| -> f64 {
+                            let r = next();
+                            match (r % 7, m + i % 3) {
+                                (0, _) => 0.0,
+                                (1, _) => 1e-39 * (r >> 40) as f64,
+                                (2, _) => (r >> 24) as f64,
+                                (3, 1) => -((r >> 30) as f64) * 1e-3,
+                                (4, _) => 2f64.powi(-(((r >> 8) % 140) as i32)),
+                                _ => (r >> 34) as f64 / 7.0,
+                            }
+                        };
+                        let fill = |value: &mut dyn FnMut(usize) -> f64| -> [Vec<f64>; 3] {
+                            core::array::from_fn(|c| (0..width).map(|_| value(c)).collect())
+                        };
+                        let sums = fill(&mut value);
+                        let mut added = fill(&mut value);
+                        let removed = fill(&mut value);
+                        // Equal a and c (t = 0) on some pixels.
+                        for x in (0..width).step_by(5) {
+                            added[2][x] = sums[0][x] + added[0][x] - sums[2][x];
+                        }
+                        let mut want_sums = sums.clone();
+                        let mut want = vec![0f32; width];
+                        column_response_scalar(
+                            want_sums.each_mut().map(|v| &mut v[..]),
+                            added.each_ref().map(|v| &v[..]),
+                            removed.each_ref().map(|v| &v[..]),
+                            measure,
+                            &mut want,
+                            0,
+                        );
+                        let mut got_sums = sums.clone();
+                        let mut got = vec![f32::NAN; width];
+                        let done = column_response(
+                            got_sums.each_mut().map(|v| &mut v[..]),
+                            added.each_ref().map(|v| &v[..]),
+                            removed.each_ref().map(|v| &v[..]),
+                            measure,
+                            &mut got,
+                        );
+                        if !available() {
+                            assert_eq!(done, 0);
+                            continue;
+                        }
+                        assert_eq!(done, width);
+                        ran += width;
+                        let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+                        assert_eq!(bits(&got), bits(&want), "width {width} measure {m}");
+                        for c in 0..3 {
+                            let bits =
+                                |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+                            assert_eq!(bits(&got_sums[c]), bits(&want_sums[c]), "sums {c}");
+                        }
+                    }
+                }
+                assert_eq!(ran > 0, available(), "pixels on the kernel: {ran}");
             },
         );
     }

@@ -4,7 +4,8 @@
 //! The sub-pixel refiner's patch rows (`getRectSubPix`'s incremental
 //! bilinear form, `subpix.rs`) on 32-bit ARM NEON (inline assembly, `.fpu
 //! neon`; NEON detected at run time by `eidos_frame::armv7`), four outputs
-//! a step. Written, untested on board.
+//! a step, and its window gradient sums on the VFP. Written, untested on
+//! board.
 //!
 //! The taps `t = a12 row + a22 next` and the outputs `prev + t` run in
 //! `f32` lanes, each lane's carried part `(f64(t) s) as f32` on the VFP,
@@ -112,6 +113,96 @@ pub(super) fn sub_pix_row(
     true
 }
 
+/// The window gradient sums `[a, b, c, bb1, bb2]` of `refine_corners`
+/// (`subpix.rs`) on the VFP's f64 unit with all 32 D registers (present
+/// with NEON), the whole window in one loop: the f32 differences on the
+/// VFP (flush-to-zero off, as in the scalar code), then the scalar
+/// operations in their order (`vmla` is the chained, not the fused,
+/// multiply-add). `None` when the kernel is off.
+pub(super) fn gradient_sums(
+    patch: &[f32],
+    weights: &[f32],
+    (win_w, win_h): (usize, usize),
+    (hw, hh): (usize, usize),
+) -> Option<[f64; 5]> {
+    if !available() || win_w == 0 || win_h == 0 {
+        return None;
+    }
+    let pw = win_w + 2;
+    assert!(patch.len() >= pw * (win_h + 2) && weights.len() >= win_w * win_h);
+    // a, b, c, bb1, bb2, then the first px and py.
+    let mut state = [0.0, 0.0, 0.0, 0.0, 0.0, -(hw as f64), -(hh as f64)];
+    // SAFETY: NEON (so D32) is present; row `i` reads `patch` rows `i`,
+    // `i + 1` and `i + 2` at `0..win_w + 2` (inside `pw * (win_h + 2)`) and
+    // `weights[i * win_w..(i + 1) * win_w]`; `state` holds seven f64.
+    unsafe {
+        asm!(
+            ".fpu neon",
+            "vldmia {st}, {{d16-d22}}",
+            "vmov.f64 d3, d21",
+            "vmov.f64 d23, #1.0",
+            "2:",
+            "mov {k}, {ww}",
+            "vmov.f64 d21, d3",
+            "3:",
+            "vldmia {r}!, {{s1}}",
+            "vldr s0, [{r}, #4]",
+            "vldmia {bl}!, {{s2}}",
+            "vldmia {ab}!, {{s3}}",
+            "vldmia {w}!, {{s4}}",
+            // tgx, tgy in f32, then widened with m.
+            "vsub.f32 s0, s0, s1",
+            "vsub.f32 s2, s2, s3",
+            "vcvt.f64.f32 d24, s0",
+            "vcvt.f64.f32 d25, s2",
+            "vcvt.f64.f32 d26, s4",
+            // gxx, gxy, gyy = (tg tg) m.
+            "vmul.f64 d27, d24, d24",
+            "vmul.f64 d28, d24, d25",
+            "vmul.f64 d29, d25, d25",
+            "vmul.f64 d27, d27, d26",
+            "vmul.f64 d28, d28, d26",
+            "vmul.f64 d29, d29, d26",
+            "vadd.f64 d16, d16, d27",
+            "vadd.f64 d17, d17, d28",
+            "vadd.f64 d18, d18, d29",
+            // bb1 += gxx px + gxy py; bb2 += gxy px + gyy py (vmla is the
+            // chained form: the product rounded, then the sum).
+            "vmul.f64 d30, d27, d21",
+            "vmul.f64 d24, d28, d21",
+            "vmla.f64 d30, d28, d22",
+            "vmla.f64 d24, d29, d22",
+            "vadd.f64 d19, d19, d30",
+            "vadd.f64 d20, d20, d24",
+            "vadd.f64 d21, d21, d23",
+            "subs {k}, {k}, #1",
+            "bne 3b",
+            // Next row: skip the two border columns; py += 1.
+            "add {r}, {r}, #8",
+            "add {bl}, {bl}, #8",
+            "add {ab}, {ab}, #8",
+            "vadd.f64 d22, d22, d23",
+            "subs {rows}, {rows}, #1",
+            "bne 2b",
+            "vstmia {st}, {{d16-d20}}",
+            st = in(reg) state.as_mut_ptr(),
+            r = inout(reg) patch.as_ptr().add(pw) => _,
+            ab = inout(reg) patch.as_ptr().add(1) => _,
+            bl = inout(reg) patch.as_ptr().add(2 * pw + 1) => _,
+            w = inout(reg) weights.as_ptr() => _,
+            k = out(reg) _,
+            ww = in(reg) win_w,
+            rows = inout(reg) win_h => _,
+            out("d0") _, out("d1") _, out("d2") _, out("d3") _,
+            out("d16") _, out("d17") _, out("d18") _, out("d19") _, out("d20") _,
+            out("d21") _, out("d22") _, out("d23") _, out("d24") _, out("d25") _,
+            out("d26") _, out("d27") _, out("d28") _, out("d29") _, out("d30") _,
+            options(nostack),
+        );
+    }
+    Some([state[0], state[1], state[2], state[3], state[4]])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,6 +266,73 @@ mod tests {
                     }
                 }
                 assert_eq!(ran > 0, available(), "rows on the kernel: {ran}");
+            },
+        );
+    }
+
+    /// The gradient sums equal the scalar loop's bit for bit for windows
+    /// from 1x1 to 15x13 halves, on patches of smooth, random, tiny
+    /// (subnormal differences) and huge values, with zeroed weights.
+    #[test]
+    fn armv7_gradient_sums_match_scalar() {
+        crate::accel::conform(
+            "eidos.features.corner_subpix",
+            daedalus_accel::Backend::Neon32,
+            || {
+                let mut state = 0x2545_f491_4f6c_dd1du64;
+                let mut next_u64 = move || {
+                    state ^= state << 13;
+                    state ^= state >> 7;
+                    state ^= state << 17;
+                    state
+                };
+                let mut ran = 0;
+                for hw in 1..=15usize {
+                    for hh in [1usize, 2, 3, 5, 8, 13] {
+                        for kind in 0..4 {
+                            let (win_w, win_h) = (2 * hw + 1, 2 * hh + 1);
+                            let pw = win_w + 2;
+                            let patch: Vec<f32> = (0..pw * (win_h + 2))
+                                .map(|k| {
+                                    let r = next_u64();
+                                    match kind {
+                                        0 => (r % 25_600) as f32 / 100.0,
+                                        1 => {
+                                            f32::from_bits((r as u32 % 0x437f_0000) & !0x8000_0000)
+                                        }
+                                        2 => {
+                                            f32::from_bits((r % 0x0100_0000) as u32)
+                                                * (k % 3) as f32
+                                        }
+                                        _ => 255.0 - (r % 7) as f32 * 1e-5,
+                                    }
+                                })
+                                .collect();
+                            let weights: Vec<f32> = (0..win_w * win_h)
+                                .map(|k| {
+                                    if k % 11 == 5 {
+                                        0.0
+                                    } else {
+                                        (-((next_u64() % 1000) as f32) / 300.0).exp()
+                                    }
+                                })
+                                .collect();
+                            let want =
+                                scalar::gradient_sums(&patch, &weights, (win_w, win_h), (hw, hh));
+                            if let Some(got) =
+                                gradient_sums(&patch, &weights, (win_w, win_h), (hw, hh))
+                            {
+                                ran += 1;
+                                assert_eq!(
+                                    got.map(f64::to_bits),
+                                    want.map(f64::to_bits),
+                                    "hw {hw} hh {hh} kind {kind}"
+                                );
+                            }
+                        }
+                    }
+                }
+                assert_eq!(ran > 0, available(), "windows on the kernel: {ran}");
             },
         );
     }

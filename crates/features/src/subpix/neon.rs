@@ -241,38 +241,6 @@ mod tests {
         );
     }
 
-    /// The refiner's scalar loop (`refine_corners`, built without `neon`).
-    fn scalar_sums(
-        patch: &[f32],
-        weights: &[f32],
-        (win_w, win_h): (usize, usize),
-        (hw, hh): (usize, usize),
-    ) -> [f64; 5] {
-        let pw = win_w + 2;
-        let (mut a, mut b, mut c, mut bb1, mut bb2) = (0.0f64, 0.0, 0.0, 0.0, 0.0);
-        for i in 0..win_h {
-            let py = i as f64 - hh as f64;
-            let row = &patch[(i + 1) * pw..(i + 2) * pw];
-            let above = &patch[i * pw..(i + 1) * pw];
-            let below = &patch[(i + 2) * pw..(i + 3) * pw];
-            for j in 0..win_w {
-                let m = f64::from(weights[i * win_w + j]);
-                let tgx = f64::from(row[j + 2] - row[j]);
-                let tgy = f64::from(below[j + 1] - above[j + 1]);
-                let gxx = tgx * tgx * m;
-                let gxy = tgx * tgy * m;
-                let gyy = tgy * tgy * m;
-                let px = j as f64 - hw as f64;
-                a += gxx;
-                b += gxy;
-                c += gyy;
-                bb1 += gxx * px + gxy * py;
-                bb2 += gxy * px + gyy * py;
-            }
-        }
-        [a, b, c, bb1, bb2]
-    }
-
     /// The NEON gradient sums equal the scalar loop's bit for bit over
     /// random patches and weights, every window width's tail included.
     #[test]
@@ -297,7 +265,8 @@ mod tests {
                         let weights: Vec<f32> = (0..win_w * win_h)
                             .map(|_| (next() % 10_000) as f32 / 10_000.0)
                             .collect();
-                        let want = scalar_sums(&patch, &weights, (win_w, win_h), (hw, hh));
+                        let want =
+                            scalar::gradient_sums(&patch, &weights, (win_w, win_h), (hw, hh));
                         let got = super::gradient_sums(&patch, &weights, (win_w, win_h), (hw, hh));
                         assert_eq!(
                             got.map(f64::to_bits),

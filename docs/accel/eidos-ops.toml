@@ -1359,7 +1359,7 @@ scalar = ["features/src/tests/repeatability.rs::brief_is_unrotated_orb"]
 x86 = ["features/src/orb/x86.rs::avx2_brief_matches_scalar_words"]
 
 [op_tests."eidos.features.corner_subpix"]
-armv7 = ["features/src/subpix/armv7.rs::armv7_patch_rows_match_scalar"]
+armv7 = ["features/src/subpix/armv7.rs::armv7_patch_rows_match_scalar", "features/src/subpix/armv7.rs::armv7_gradient_sums_match_scalar"]
 neon = ["features/src/subpix/neon.rs::neon_patch_rows_match_scalar", "features/src/subpix/neon.rs::neon_gradient_sums_match_scalar"]
 scalar = ["features/src/tests/corners.rs::corner_subpix_matches_opencv"]
 
@@ -1378,7 +1378,7 @@ scalar = ["features/src/tests/orb.rs::pyramid_resize_matches_opencv_linear_exact
 x86 = ["features/src/pyramid/x86.rs::avx2_feature_pyramid_matches_scalar_blur_row", "features/src/pyramid/x86.rs::sse2_feature_pyramid_matches_scalar_blur_row", "features/src/pyramid/x86.rs::avx2_feature_pyramid_matches_scalar_blur_column", "features/src/pyramid/x86.rs::sse2_feature_pyramid_matches_scalar_blur_column", "features/src/pyramid/x86.rs::avx2_feature_pyramid_matches_scalar_resize_levels"]
 
 [op_tests."eidos.features.good_features"]
-armv7 = ["features/src/response/armv7.rs::armv7_good_features_matches_scalar_cov_row"]
+armv7 = ["features/src/response/armv7.rs::armv7_good_features_matches_scalar_cov_row", "features/src/response/armv7.rs::armv7_good_features_matches_scalar_column_response"]
 neon = ["features/src/response/neon.rs::neon_good_features_matches_scalar_cov_row", "features/src/response/neon.rs::neon_good_features_matches_scalar_column_response"]
 rvv = ["features/src/response/rvv.rs::rvv_good_features_matches_scalar_cov_row", "features/src/response/rvv.rs::rvv_good_features_matches_scalar_column_response"]
 scalar = ["features/src/tests/corners.rs::good_features_match_opencv"]

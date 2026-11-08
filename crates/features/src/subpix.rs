@@ -182,35 +182,7 @@ fn refine_corners(
         let mut iteration = 0;
         loop {
             rect_sub_pix(image, current, pw, ph, patch);
-            #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-            let [a, b, c, bb1, bb2] = neon::gradient_sums(patch, weights, (win_w, win_h), (hw, hh));
-            // The loop stays inline here: as a function it took 0.5 M more
-            // qemu-aarch64 instructions on the scalar build's refiner bench.
-            #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
-            let [a, b, c, bb1, bb2] = {
-                let (mut a, mut b, mut c, mut bb1, mut bb2) = (0.0f64, 0.0, 0.0, 0.0, 0.0);
-                for i in 0..win_h {
-                    let py = i as f64 - hh as f64;
-                    let row = &patch[(i + 1) * pw..(i + 2) * pw];
-                    let above = &patch[i * pw..(i + 1) * pw];
-                    let below = &patch[(i + 2) * pw..(i + 3) * pw];
-                    for j in 0..win_w {
-                        let m = f64::from(weights[i * win_w + j]);
-                        let tgx = f64::from(row[j + 2] - row[j]);
-                        let tgy = f64::from(below[j + 1] - above[j + 1]);
-                        let gxx = tgx * tgx * m;
-                        let gxy = tgx * tgy * m;
-                        let gyy = tgy * tgy * m;
-                        let px = j as f64 - hw as f64;
-                        a += gxx;
-                        b += gxy;
-                        c += gyy;
-                        bb1 += gxx * px + gxy * py;
-                        bb2 += gxy * px + gyy * py;
-                    }
-                }
-                [a, b, c, bb1, bb2]
-            };
+            let [a, b, c, bb1, bb2] = gradient_sums(patch, weights, (win_w, win_h), (hw, hh));
             let det = a * c - b * b;
             if det.abs() <= f64::EPSILON * f64::EPSILON {
                 break;
@@ -297,6 +269,29 @@ pub(crate) fn rect_sub_pix(
     }
 }
 
+/// The gradient sums `[a, b, c, bb1, bb2]` of one window over `patch`
+/// (`window` plus a one-pixel border), each backend's or the scalar loop.
+#[inline(always)]
+fn gradient_sums(
+    patch: &[f32],
+    weights: &[f32],
+    window: (usize, usize),
+    half: (usize, usize),
+) -> [f64; 5] {
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    if let Some(sums) = armv7::gradient_sums(patch, weights, window, half) {
+        return sums;
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        neon::gradient_sums(patch, weights, window, half)
+    }
+    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+    {
+        scalar::gradient_sums(patch, weights, window, half)
+    }
+}
+
 /// One interior patch row of [`rect_sub_pix`]: `out[j] = prev + t[j]` with
 /// the tap `t[j] = a12 row[j + 1] + a22 next[j + 1]` and `prev` the last
 /// tap's carried part `t s` (`first` before the first).
@@ -318,6 +313,41 @@ fn sub_pix_row(row: &[u8], next: &[u8], weights: (f32, f32, f64), first: f32, ou
     allow(dead_code)
 )]
 mod scalar {
+    /// The window's gradient sums in plain Rust. Always inlined: as a
+    /// plain function it took 0.5 M more qemu-aarch64 instructions on the
+    /// scalar build's refiner bench.
+    #[inline(always)]
+    pub(super) fn gradient_sums(
+        patch: &[f32],
+        weights: &[f32],
+        (win_w, win_h): (usize, usize),
+        (hw, hh): (usize, usize),
+    ) -> [f64; 5] {
+        let pw = win_w + 2;
+        let (mut a, mut b, mut c, mut bb1, mut bb2) = (0.0f64, 0.0, 0.0, 0.0, 0.0);
+        for i in 0..win_h {
+            let py = i as f64 - hh as f64;
+            let row = &patch[(i + 1) * pw..(i + 2) * pw];
+            let above = &patch[i * pw..(i + 1) * pw];
+            let below = &patch[(i + 2) * pw..(i + 3) * pw];
+            for j in 0..win_w {
+                let m = f64::from(weights[i * win_w + j]);
+                let tgx = f64::from(row[j + 2] - row[j]);
+                let tgy = f64::from(below[j + 1] - above[j + 1]);
+                let gxx = tgx * tgx * m;
+                let gxy = tgx * tgy * m;
+                let gyy = tgy * tgy * m;
+                let px = j as f64 - hw as f64;
+                a += gxx;
+                b += gxy;
+                c += gyy;
+                bb1 += gxx * px + gxy * py;
+                bb2 += gxy * px + gyy * py;
+            }
+        }
+        [a, b, c, bb1, bb2]
+    }
+
     /// [`super::sub_pix_row`] from output `start` on, `prev` the carried
     /// part before it.
     pub(super) fn sub_pix_row_from(
