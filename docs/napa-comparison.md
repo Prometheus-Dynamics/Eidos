@@ -2959,9 +2959,10 @@ What the trace shows:
 - **The first read admits most misreads, not the retries.** The decoder's perspective
   re-read never runs here. The tracked detector decodes with the decoder's own validation off
   (validation is its next stage), so a bilinear read within 12 bits of any code is passed on
-  as read. The validator's perspective retry then re-checks the same id. This is an open
-  item: the tracked path is the live path, and the next round measures it on its own
-  (FlyingArUco in frame order, the recording, a steep synth sequence).
+  as read. The validator's perspective retry then re-checks the same id. The decoder's own
+  re-read stays off there, an open item. The two rules below do run on the tracked path,
+  since they sit in the shared decode loop, the validator and the merge ("Tracked path" at
+  the end of this section).
 - **The wrong IDs are of two kinds:**
   - about 420 are quads inside a tag, 0.2-0.9 of its side: a dark payload region framed like
     a border, read as noise;
@@ -3061,6 +3062,43 @@ One slice at row 640 or 600 is enough. More points before it change nothing at p
 repay. The stages take whatever `FrameLease::progress` reports.
 
 Raw files: `$S/sliced-staged/board/` (`asg1.log`, `asg2.log`, `ago1.log`, `ago2.log`).
+
+The same A/B again at landing (Raze #2, dev.993, CPU 3, 6 interleaved rounds, medians of
+rounds; dev a8030b9c against ac94a777, the two commits on it):
+
+| Input | p50 ms | p99 ms | Mean of per-frame medians ms | Frames over 1 ms |
+| --- | ---: | ---: | ---: | ---: |
+| NAPA corpus 1920x1080, full | 1.626 -> 1.629 | 6.040 -> 6.147 | 2.434 -> 2.450 (+0.65%) | 928 -> 925 |
+| FlyingArUco v2, full | 0.902 -> 0.979 | 1.776 -> 1.976 | 0.932 -> 1.014 (+8.78%) | 887 -> 1168 |
+| Recording 1280x800, tracked | 0.576 -> 0.578 | 1.088 -> 1.068 | 0.5939 -> 0.5944 (+0.08%) | 54 -> 53 |
+
+The recording's detections are the same (3681). FlyingArUco pays for its second reads: it
+has the most quads spending 4-10 bits, and they buy the 617 tags.
+
+### Decode 1, tracked path
+
+Both rules are in code the tracked detector runs: the re-read in the decode loop (it takes
+the default allowance when the decoder's validation is off), the nesting rule in the
+validator and in `merge_new_detections`. So no further change was needed. Measured
+(dev 6afac23e, base against the two commits; found / wrong IDs / false positives):
+
+| Input, tracked | Base | With the rules | Lost / gained |
+| --- | ---: | ---: | ---: |
+| FlyingArUco v2 (12970 tags) | 8524 / 413 / 1577 | 9141 / 120 / 1574 | 1 / 618 |
+| `synth_scene --scene turnaway --supersample 3` (840 frames, 36h11) | 503 / 0 / 0 of 664 | 503 / 0 / 0 of 664 | 0 / 0 |
+| Recording 1280x800, all 12 sweep starts | same sightings | same sightings | 0 / 0 |
+| r1 tag-16 frames | id 16 on 60 of 60 | id 16 on 60 of 60 | 0 / 0 |
+
+Worst corner on FlyingArUco tracked: 0.596 / 1.146 -> 0.602 / 1.228 px, overall (the added
+tags are steep views). On `turnaway`, unchanged at 0.2175 / 0.3002 px.
+
+What these do and do not show:
+- FlyingArUco's frames are independent images, not a sequence, so its tracked run tests the
+  tracked detector's decode and merge paths and not tracking across frames. The lost tag is
+  frame 1292 id 236, as on the full path.
+- `turnaway` is 36h11 (3 allowed bits), which has no wrong IDs before or after, so it shows
+  no loss on a steep sequence and cannot show the wrong-ID gain. The render is at
+  /mnt/ssd-samsung/eidos-targets/retryid/turnaway-ss3 and is not in this repo.
 
 ## Notes
 
