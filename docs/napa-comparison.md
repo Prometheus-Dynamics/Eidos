@@ -8,6 +8,10 @@ core with a Python package), upstream AprilTag 3.4.5 and OpenCV ArUco. It covers
 - agreement with the labels of a public real-image set;
 - sightings on a 2042-frame recording.
 
+For a plain-language account of what Eidos's full search does stage by stage, with each
+stage's CM5 time at 1920x1080 and 3840x2160, see [The full search, stage by
+stage](full-search-stages.md).
+
 Every number is from the harness in `benches/napa-compare/`, which contains no NAPA code: it
 clones NAPA at a pinned revision and compiles its C core next to our runner. Raw files are
 under `/mnt/ssd-samsung/napa-bench/results` (named per section below).
