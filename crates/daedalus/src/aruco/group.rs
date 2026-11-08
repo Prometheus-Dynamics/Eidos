@@ -22,8 +22,8 @@ use styx_core::daedalus::FRAME_TYPE_KEY;
 
 use super::ids;
 use super::{
-    DecodeConfig, Dictionary, MaskPrepConfig, QuadConfig, RefineConfig, TrackPlanConfig,
-    TrackedDetectConfig, ValidateConfig,
+    DecodeConfig, Dictionary, MaskPrepConfig, QuadConfig, RefineConfig, TrackedDetectConfig,
+    ValidateConfig,
 };
 
 /// The ArUco detector group: frame in, validated detections, rejections
@@ -215,11 +215,9 @@ fn tracked_stages() -> Vec<TrackedStage> {
         ports: ports.clone(),
     };
     vec![
-        stage(
-            "plan",
-            ids::TRACK_PLAN,
-            &port_names::<TrackPlanConfig>(&types),
-        ),
+        // The plan's detector runs the searches a sliced frame starts as its
+        // rows arrive, so the plan has all of the group's settings.
+        stage("plan", ids::TRACK_PLAN, &coarse),
         stage("full_mask_prep", ids::MASK_PREP_RUNS, &mask),
         stage("full_quads", ids::QUADS_FROM_RUNS, &quads),
         stage("windows", ids::TRACK_WINDOWS, &windows),
@@ -309,12 +307,16 @@ fn register_tracked_group(
         };
         edge("host", "frame", "plan", "frame")?;
         // Full search.
-        edge("plan", "full_frame", "full_mask_prep", "frame")?;
+        edge("plan", "search_frame", "full_mask_prep", "frame")?;
         edge("full_mask_prep", "runs", "full_quads", "runs")?;
         // Window search, or the full search's quads passed on.
         edge("host", "frame", "windows", "frame")?;
         edge("plan", "windows", "windows", "windows")?;
         edge("full_quads", "quads", "windows", "full_quads")?;
+        // A sliced frame: the full search the plan ran as the rows arrived,
+        // and the searches it began that the windows take.
+        edge("plan", "sliced_quads", "windows", "sliced_quads")?;
+        edge("plan", "track", "windows", "track")?;
         for (prefix, quads) in [("", "windows"), ("second_", "second_windows")] {
             let decode = format!("{prefix}decode");
             let validate = format!("{prefix}validate");
@@ -356,6 +358,7 @@ fn register_tracked_group(
         // turned-away quads, handed on by the plan on the tracked frames.
         edge("host", "frame", "probation", "frame")?;
         edge("plan", "probation", "probation", "probation")?;
+        edge("plan", "track", "probation", "track")?;
         edge("plan", "full_frame", "update", "full_frame")?;
         edge("validate", "rejected", "update", "full_rejected")?;
         edge("probation", "detections", "loss", "probation_detections")?;

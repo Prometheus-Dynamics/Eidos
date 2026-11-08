@@ -258,6 +258,8 @@ pub struct TrackedTagSlices {
     /// The coarse pass the planned frame runs, searched early.
     coarse: CoarseSlices,
     cue_on: bool,
+    /// The change cue's threshold of the tracker the frame began with.
+    change_threshold: f32,
     /// Scratch windows, level or frame pixels.
     rois: Vec<FrameRoi>,
     started: bool,
@@ -544,10 +546,38 @@ impl TrackedTagDetector {
         args: TrackedTagArgs<'_>,
         slices: &mut TrackedTagSlices,
     ) -> EidosResult<()> {
+        self.begin_frame_from(None, args, slices)
+    }
+
+    /// [`Self::begin_frame`] for the stage nodes, which hold the tracker
+    /// apart: the frame's speculative plan comes from `tracker`, and the
+    /// coarse pass is due when `coarse_due` is. The searches begun are this
+    /// detector's; the frame is finished piece by piece by the
+    /// stage nodes: [`Self::finish_change`], [`Self::finish_full_search`],
+    /// [`TrackWindowSearch::apply_windows_sliced_into`],
+    /// [`Self::coarse_detections_sliced_into`], [`Self::fine_band_into`] and
+    /// [`Self::fine_tracked_into`], each with the same result as on the
+    /// complete frame. The tracker is not changed.
+    pub fn begin_frame_with(
+        &mut self,
+        tracker: &TagTracker,
+        coarse_due: bool,
+        args: TrackedTagArgs<'_>,
+        slices: &mut TrackedTagSlices,
+    ) -> EidosResult<()> {
+        self.begin_frame_from(Some((tracker, coarse_due)), args, slices)
+    }
+
+    fn begin_frame_from(
+        &mut self,
+        planner: Option<(&TagTracker, bool)>,
+        args: TrackedTagArgs<'_>,
+        slices: &mut TrackedTagSlices,
+    ) -> EidosResult<()> {
         // A new frame: slices begun before it are stale from now on.
         self.slice_generation = self.slice_generation.wrapping_add(1);
         slices.started = false;
-        match self.begin_frame_state(args, slices) {
+        match self.begin_frame_state(planner, args, slices) {
             Ok(()) => {
                 slices.started = true;
                 slices.generation = self.slice_generation;
@@ -570,9 +600,11 @@ impl TrackedTagDetector {
     /// plan and the searches it starts.
     fn begin_frame_state(
         &mut self,
+        planner: Option<(&TagTracker, bool)>,
         args: TrackedTagArgs<'_>,
         slices: &mut TrackedTagSlices,
     ) -> EidosResult<()> {
+        let (tracker, coarse_due) = planner.unwrap_or((&self.tracker, self.coarse_due));
         let frame_size = size_of_frame(args.frame);
         let level_size = size_of_frame(args.level);
         if level_size.0 > frame_size.0 || level_size.1 > frame_size.1 {
@@ -582,11 +614,12 @@ impl TrackedTagDetector {
         }
         // A full search due without the change measure is due whatever it
         // is, so its level search can start on the first rows.
-        slices.full = self.tracker.full_search_due(None);
+        slices.full = tracker.full_search_due(None);
         slices.windows.clear();
         slices.fine.clear();
         CoarseSearch::stop_slices(&mut slices.coarse);
-        slices.cue_on = self.tracker.config().change_threshold > 0.0;
+        slices.change_threshold = tracker.config().change_threshold;
+        slices.cue_on = slices.change_threshold > 0.0;
         if slices.cue_on {
             let rows = eidos_frame::luma_source(args.level, eidos_frame::LumaPolicy::PreferNative)?
                 .rows()?;
@@ -600,8 +633,8 @@ impl TrackedTagDetector {
             // The plan the frame gets unless its change measure makes it a
             // full search (the windows do not depend on the measure), and
             // its tracked pass's level windows, searched as rows land.
-            let planned = slices.planned.get_or_insert_with(|| self.tracker.clone());
-            planned.clone_from(&self.tracker);
+            let planned = slices.planned.get_or_insert_with(|| tracker.clone());
+            planned.clone_from(tracker);
             planned.plan_frame(frame_size.0, frame_size.1, None);
             slices.level_windows.clear();
             let fine = self.fine.is_some();
@@ -622,8 +655,7 @@ impl TrackedTagDetector {
             // The coarse pass runs on the first tracked frame with room for
             // it after a full search (and no recovery pass, known only at
             // the end).
-            let coarse_planned =
-                self.coarse_due && coarse_fits(planned.rois(), frame_size, level_size);
+            let coarse_planned = coarse_due && coarse_fits(planned.rois(), frame_size, level_size);
             if let (Some(coarse), true) = (self.coarse.as_mut(), coarse_planned) {
                 coarse.begin_slices(args.frame, args.level, &mut slices.coarse)?;
             }
@@ -695,7 +727,7 @@ impl TrackedTagDetector {
             let rows = eidos_frame::luma_source(args.level, eidos_frame::LumaPolicy::PreferNative)?
                 .rows()?;
             self.cue.advance_slices(rows, level_rows, &mut slices.cue)?;
-            let threshold = self.tracker.config().change_threshold;
+            let threshold = slices.change_threshold;
             if !slices.full && self.cue.exceeds_so_far(&slices.cue, threshold) {
                 // The frame changed enough to be a full search whatever its
                 // remaining rows hold: its level search starts now.
@@ -810,19 +842,9 @@ impl TrackedTagDetector {
         let plan_stage = StageScope::enter("tag.plan");
         let change = match slices.as_deref_mut() {
             // Measured as the level's rows arrived.
-            Some(slices) if slices.cue_on => {
-                let rows =
-                    eidos_frame::luma_source(args.level, eidos_frame::LumaPolicy::PreferNative)?
-                        .rows()?;
-                self.cue.finish_slices(rows, &mut slices.cue)?
-            }
-            _ if tracking.change_threshold > 0.0 => {
-                let rows =
-                    eidos_frame::luma_source(args.level, eidos_frame::LumaPolicy::PreferNative)?
-                        .rows()?;
-                self.cue.measure(rows)?
-            }
-            _ => None,
+            Some(slices) => self.finish_change(args.level, slices)?,
+            None if tracking.change_threshold > 0.0 => self.measure_change(args.level)?,
+            None => None,
         };
         let plan = self.tracker.plan_frame(frame_size.0, frame_size.1, change);
         drop(plan_stage);
@@ -880,12 +902,17 @@ impl TrackedTagDetector {
             report.candidate_quads = self.level_quads.items.len();
         } else {
             eidos_core::dataflow::set_pass(eidos_core::dataflow::P_FULL);
-            report.level_pixels = match slices.as_deref_mut().filter(|slices| slices.full) {
-                Some(slices) => self.search.finish_full_slices(
-                    args.level,
-                    &mut slices.level,
-                    &mut self.level_quads,
-                )?,
+            let early = match slices.as_deref_mut() {
+                Some(slices) => {
+                    let mut quads = core::mem::take(&mut self.level_quads);
+                    let result = self.finish_full_search(args.level, slices, &mut quads);
+                    self.level_quads = quads;
+                    result?
+                }
+                None => None,
+            };
+            report.level_pixels = match early {
+                Some(pixels) => pixels,
                 None => self
                     .search
                     .apply_full_into(args.level, &mut self.level_quads)?,
@@ -1004,6 +1031,52 @@ impl TrackedTagDetector {
         Ok(report)
     }
 
+    /// The change measure ([`FrameChangeCue::measure`]) of the complete
+    /// `level` against the last one measured; `None` on the first.
+    pub fn measure_change(&mut self, level: &FrameLease) -> EidosResult<Option<f32>> {
+        let rows =
+            eidos_frame::luma_source(level, eidos_frame::LumaPolicy::PreferNative)?.rows()?;
+        self.cue.measure(rows)
+    }
+
+    /// The change measure of the sliced frame `slices` began, taken as the
+    /// level's rows arrived, on the complete `level`: what
+    /// [`Self::measure_change`] gives for it. `None` when the tracker the
+    /// frame began with runs no change cue.
+    pub fn finish_change(
+        &mut self,
+        level: &FrameLease,
+        slices: &mut TrackedTagSlices,
+    ) -> EidosResult<Option<f32>> {
+        if !slices.cue_on {
+            return Ok(None);
+        }
+        let rows =
+            eidos_frame::luma_source(level, eidos_frame::LumaPolicy::PreferNative)?.rows()?;
+        self.cue.finish_slices(rows, &mut slices.cue)
+    }
+
+    /// The full search of the complete `level` of a sliced frame whose
+    /// level search started as its rows arrived (the frame was due a full
+    /// search, or its change measure made it one before the last row):
+    /// `quads` gets the level quads [`TrackWindowSearch::apply_full_into`]
+    /// gives, and the level pixels are returned. `None`, `quads` untouched,
+    /// when no level search started.
+    pub fn finish_full_search(
+        &mut self,
+        level: &FrameLease,
+        slices: &mut TrackedTagSlices,
+        quads: &mut ArucoQuads,
+    ) -> EidosResult<Option<u64>> {
+        if !slices.full {
+            return Ok(None);
+        }
+        slices.full = false;
+        self.search
+            .finish_full_slices(level, &mut slices.level, quads)
+            .map(Some)
+    }
+
     /// Detects the tags of a single image (a still, not a stream) into `out`:
     /// [`Self::reset`], [`Self::apply_into`] (a full search), then the coarse
     /// pass on the same image, which a stream runs on its next frame instead.
@@ -1035,16 +1108,48 @@ impl TrackedTagDetector {
         args: TrackedTagArgs<'_>,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<u64> {
+        self.coarse_detections_from(args, None, out)
+    }
+
+    /// [`Self::coarse_detections_into`] on the complete frame of a sliced
+    /// frame [`Self::begin_frame_with`] began on this detector: the coarse
+    /// level built and searched as its rows arrived is finished instead of
+    /// searched again (searched whole when the frame began none). The same
+    /// detections and return value.
+    pub fn coarse_detections_sliced_into(
+        &mut self,
+        args: TrackedTagArgs<'_>,
+        slices: &mut TrackedTagSlices,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<u64> {
+        self.coarse_detections_from(args, Some(&mut slices.coarse), out)
+    }
+
+    fn coarse_detections_from(
+        &mut self,
+        args: TrackedTagArgs<'_>,
+        early: Option<&mut CoarseSlices>,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<u64> {
         let Some(coarse) = self.coarse.as_mut() else {
             *out = TrackedTagOutput::default();
             return Ok(0);
         };
-        let pixels = coarse.apply_into(
-            args.frame,
-            args.level,
-            self.edge_offset,
-            &mut self.window_subpixel,
-        )?;
+        let pixels = match early {
+            Some(early) => coarse.finish_slices_into(
+                args.frame,
+                args.level,
+                self.edge_offset,
+                &mut self.window_subpixel,
+                early,
+            )?,
+            None => coarse.apply_into(
+                args.frame,
+                args.level,
+                self.edge_offset,
+                &mut self.window_subpixel,
+            )?,
+        };
         core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
         let result = self.decode_subpixel(args.frame, out);
         core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
@@ -1286,11 +1391,17 @@ impl TrackedTagDetector {
     /// tracker apart; nothing with [`TrackedTagConfig::fine_pass`] off.
     /// Returns the frame pixels and the level pixels thresholded and the
     /// detections added (the last ones of `out`).
+    ///
+    /// With `slices`, a sliced frame begun by [`Self::begin_frame_with`] (on
+    /// any detector of these settings): the frame windows it already
+    /// searched as their rows arrived are taken from it when they are this
+    /// pass's, with the same result.
     pub fn fine_tracked_into(
         &mut self,
         args: TrackedTagArgs<'_>,
         tracker: &TagTracker,
         full_mask: bool,
+        slices: Option<&mut TrackedTagSlices>,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<(u64, u64, usize)> {
         let Some(fine) = self.fine.as_mut() else {
@@ -1305,7 +1416,7 @@ impl TrackedTagDetector {
             tracker,
             args,
             full_mask,
-            None,
+            slices.map(|slices| &mut slices.fine),
             out,
         )?;
         Ok((
@@ -1320,17 +1431,36 @@ impl TrackedTagDetector {
     /// it; the band after it is due next. For the stage nodes; `out` is
     /// empty with [`TrackedTagConfig::fine_pass`] off. Returns the band and
     /// the frame pixels thresholded.
+    ///
+    /// With `slices`, a sliced frame begun by [`Self::begin_frame_with`] (on
+    /// any detector of these settings): the band it already searched as its
+    /// rows arrived is taken from it when it is the band due, with the same
+    /// result.
     pub fn fine_band_into(
         &mut self,
         frame: &FrameLease,
+        slices: Option<&mut TrackedTagSlices>,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<(usize, u64)> {
         let Some(fine) = self.fine.as_mut() else {
             *out = TrackedTagOutput::default();
             return Ok((0, 0));
         };
-        fine.band(&mut self.stages, self.edge_offset, frame, out)
+        let frame_size = size_of_frame(frame);
+        let due = fine.band_due(frame_size);
+        let early = slices
+            .map(|slices| &mut slices.fine)
+            .filter(|early| early.band_pixels.is_some() && early.band == Some(due));
+        match early {
+            Some(early) => {
+                core::mem::swap(out, &mut early.band_found);
+                let pixels = early.band_pixels.take().unwrap_or(0);
+                Ok((fine.take_band(frame_size), pixels))
+            }
+            None => fine.band(&mut self.stages, self.edge_offset, frame, out),
+        }
     }
+
 
     /// Every detection of a full-resolution search of the whole frame, at
     /// the mask offset and at the window offset, into `out` (each search
@@ -2453,6 +2583,30 @@ impl TrackWindowSearch {
         }
         self.rois = rois;
         result.map(|()| pixels)
+    }
+
+    /// [`Self::apply_windows_mask_into`] at the window offset (`full_mask`
+    /// false) on the complete frame of a sliced frame `slices`: the
+    /// windows the frame's tracked pass searched as their rows arrived (on
+    /// any search of these settings, [`TrackedTagDetector::begin_frame_with`])
+    /// are taken from it when they are these windows, the others searched.
+    /// The same quads and return value.
+    pub fn apply_windows_sliced_into(
+        &mut self,
+        level: &FrameLease,
+        windows: &[TrackRoi],
+        frame_size: (u32, u32),
+        quads: &mut ArucoQuads,
+        slices: &TrackedTagSlices,
+    ) -> EidosResult<u64> {
+        self.apply_windows_mask_with(
+            level,
+            windows,
+            frame_size,
+            false,
+            quads,
+            Some(&slices.windows),
+        )
     }
 
     /// Searches the windows of `early` that rows `0..level_rows` of `level`

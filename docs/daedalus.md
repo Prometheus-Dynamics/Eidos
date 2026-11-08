@@ -474,13 +474,13 @@ track_plan --full_frame?--> mask_prep_runs --> quads_from_runs --full_quads--+
 Every stage that reads pixels also reads the group's `frame` input.
 
 
-- **`detectors.track_plan`** (`TrackPlanConfig`: the tracking ports and
-  `pyramid_level`, `downscale_missing`) runs the change cue and
+- **`detectors.track_plan`** (the group's config: its detector is the
+  group's one `TrackedTagDetector`) runs the change cue and
   `TagTracker::plan_frame`. The cue reads native rows as slices (same
   samples and change values as before; about 20 us a frame less on the host,
   see `docs/stage-timing.md`). On a full search it outputs the frame
-  (`full_frame`), which runs `aruco.mask_prep_runs` and
-  `aruco.quads_from_runs` on the whole level; on a tracked frame it outputs
+  (`full_frame`, and `search_frame`, which runs `aruco.mask_prep_runs` and
+  `aruco.quads_from_runs` on the whole level); on a tracked frame it outputs
   the track windows (`windows`). It owns the tracker and hands it to the
   later stages on `track` (`eidos:track_state`, one shared value per group
   instance). Daedalus graphs are acyclic, so the update cannot hand the
@@ -552,24 +552,29 @@ zero-allocation test covers both forms).
 **Sliced frames.** A host may hand a graph a frame while its rows are still
 being written: a Styx sliced frame, whose `FrameLease::progress` counts the
 rows final so far, and whose half-size companion fills with it under its own
-count. `eidos:detectors.tracked_detect` starts on such a frame at once. The
-rows final when it runs start the work they allow, each later slice the
-work it allows (`TrackedTagDetector::begin_frame`, `rows_ready`), and only
-the rest is left once the frame completes (`finish`). Its detections are
-exactly those of the complete frame. A frame that fails is an error and
-leaves the tracks as they were; so is one whose rows stop arriving for half
-a second. A sliced frame without the level companion is read once complete.
-Every other Eidos node that reads a frame waits for it to complete first,
-the catalog nodes and the tracked group's stages included, so a graph never
-reads rows that are not final. The group gains nothing from a sliced frame:
-its plan needs the whole level before the stages after it run. Measured on a
-Cortex-A76 (aarch64 board) over 100 recorded 1280x800 frames of 16h5 tags with their
-half level, delivered as a camera service does (552 of 800 rows, then the
-rest 0.92 ms later), the single node's result comes 0.16 ms after the frame
-completes at the median and 0.48 ms at worst. The group's comes 0.55 ms
-after (p99 1.10 ms). `TrackedDetectorTemplate::single_node` builds the
-tracked template around the one node (`tests/sliced_frames.rs` checks it
-against the group on frames that start as garbage and fill slice by slice).
+count. The tracked groups (`eidos:detectors.aruco_tracked`,
+`eidos:detectors.apriltag_tracked`, through their first stage
+`eidos:detectors.track_plan`) and `eidos:detectors.tracked_detect` start on
+such a frame at once. The rows final when the node runs start the work they
+allow, each later slice the work it allows (`TrackedTagDetector::begin_frame`
+or `begin_frame_with`, `rows_ready`, for any number of slices), and only the
+rest is left once the frame completes. In the group the plan drives this, on
+the group's one detector in the track state: it measures the change cue and
+runs the searches the frame's speculative plan allows (the full search when
+one is due or the change so far forces it, else the windows, the coarse
+level, the band, the frame windows), and makes the plan once the frame is
+complete. A full search begun that way is finished in the plan and its quads
+go to `detectors.track_windows` (`sliced_quads`, in place of `search_frame`);
+the window, coarse and full-resolution stages take what was searched from the
+track state instead of searching it again. The detections are exactly those
+of the complete frame (`tests/sliced_frames.rs`, on frames that start as
+garbage and fill slice by slice). A frame that fails is an error and leaves
+the tracks as they were; so is one whose rows stop arriving for half a
+second. A sliced frame without the level companion is read once complete.
+Every other Eidos node that reads a frame waits for it to complete first, so
+a graph never reads rows that are not final. An engine listing the nodes that
+can start on a first slice lists `eidos:detectors.track_plan` for an expanded
+graph, and the two group ids for a graph that holds the group as one node.
 
 **Graphs with several groups.** Daedalus `dev` c927136 schedules node
 instances along the edges and keeps each instance's state apart, so any

@@ -20,8 +20,7 @@ use eidos_aruco::{ArucoDetection2d, ArucoDictionaryKind, RefinedQuad, RejectedMa
 use eidos_core::FrameLease;
 use eidos_daedalus::aruco::{
     APRILTAG_TRACKED_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID, ARUCO_TRACKED_DETECTOR_GROUP_ID,
-    Dictionary, LossSearch, TrackPlanConfig, TrackedDetectConfig, ids, tracked_group_ports,
-    tracked_group_stages,
+    Dictionary, LossSearch, TrackedDetectConfig, ids, tracked_group_ports, tracked_group_stages,
 };
 use eidos_daedalus::templates::ports;
 use eidos_daedalus::types::{Detections, RefinedCorners, RejectedMarkers};
@@ -394,30 +393,13 @@ fn staged_tracked_group_matches_on_the_webcam_stills() {
     assert!(coverage.detections > names.len(), "{coverage:?}");
 }
 
-/// The plan node's tracking ports are the tracked groups' ports of the same
-/// name: same type, default, range and description.
+/// The plan node runs on the tracked groups' settings (its detector starts
+/// a sliced frame's searches), and the group runs the stage nodes.
 #[test]
 fn plan_ports_match_the_group_ports() {
     let types = daedalus::data::typing::TypeRegistry::new();
     use daedalus::runtime::config::NodeConfig;
     let group = TrackedDetectConfig::ports(&types);
-    let group_meta = TrackedDetectConfig::metadata();
-    let plan_meta = TrackPlanConfig::metadata();
-    for port in TrackPlanConfig::ports(&types) {
-        let twin = group
-            .iter()
-            .find(|candidate| candidate.name == port.name)
-            .unwrap_or_else(|| panic!("group port {}", port.name));
-        assert_eq!(format!("{port:?}"), format!("{twin:?}"), "{}", port.name);
-        let prefix = format!("inputs.{}.", port.name);
-        for (key, value) in plan_meta.iter().filter(|(key, _)| key.starts_with(&prefix)) {
-            assert_eq!(group_meta.get(key), Some(value), "{key}");
-        }
-    }
-    let config = TrackedDetectConfig::default();
-    let plan = TrackPlanConfig::default();
-    assert_eq!(plan.tracker(), config.tracking().tracking);
-    assert_eq!(plan.change_step, config.tracking().change_step);
     assert_eq!(tracked_group_ports().len(), group.len());
     // The group runs the stage nodes, not the single node.
     let stages = tracked_group_stages();
@@ -746,9 +728,16 @@ fn template_tracking_overrides_cover_the_tracking_ports_and_apply() {
     use eidos_daedalus::templates::{
         TrackedDetectorTemplate, TrackingOverrides, tracked_detector_graph,
     };
-    let mut expected: Vec<&str> = TrackPlanConfig::port_names()
+    // The tracking ports: the mask level's two and those from
+    // `full_search_every` on.
+    let names = TrackedDetectConfig::port_names();
+    let first = names
         .iter()
-        .copied()
+        .position(|name| *name == "full_search_every")
+        .expect("tracking ports");
+    let mut expected: Vec<&str> = ["pyramid_level", "downscale_missing"]
+        .into_iter()
+        .chain(names[first..].iter().copied())
         .filter(|name| !matches!(*name, "full_search_every" | "full_search"))
         .collect();
     let mut covered = TrackingOverrides::PORTS.to_vec();

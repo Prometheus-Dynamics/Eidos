@@ -1,9 +1,10 @@
 //! Frames handed to a graph while their rows are still being written
-//! (sliced frames, `FrameLease::progress`). The tracked detector in one node
-//! (`TrackedDetectorTemplate::single_node`) starts on the first rows and
-//! reports exactly what it reports for the complete frames; a frame that
-//! fails is an error and leaves the tracks as they were; a catalog node
-//! reads a sliced frame once it is complete.
+//! (sliced frames, `FrameLease::progress`). The tracked group and the
+//! tracked detector in one node (`TrackedDetectorTemplate::single_node`)
+//! start on the first rows (they read rows before the last one is
+//! written) and report exactly what they report for the complete frames;
+//! a frame that fails is an error and leaves the tracks as they were; the
+//! untracked group reads a sliced frame once it is complete.
 //!
 //! The sliced frames start as garbage and a writer thread fills them a
 //! slice at a time, publishing each slice's rows once written, so a node
@@ -14,16 +15,18 @@ mod common;
 
 use std::cell::UnsafeCell;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use common::{Output, compile, registry, run_graph, testing_pgm, with_half_level};
+use common::{compile, registry, run_graph, testing_pgm, with_half_level};
 use daedalus::engine::HostGraph;
 use daedalus::runtime::handler_registry::HandlerRegistry;
 use eidos_core::FrameLease;
 use eidos_daedalus::aruco::Dictionary;
 use eidos_daedalus::templates::{
-    TrackedDetectorTemplate, TrackingOverrides, ports, tracked_detector_graph,
+    DetectorTemplate, TrackedDetectorTemplate, TrackingOverrides, detector_graph, ports,
+    tracked_detector_graph,
 };
 use styx_core::buffer::{
     CompanionKind, CpuAccess, ExternalBacking, FrameProgress, FrameProgressRef,
@@ -39,6 +42,8 @@ struct GrowingPlane {
     bytes: Box<[UnsafeCell<u8>]>,
     progress: Arc<FrameProgress>,
     output: usize,
+    /// Times a reader took the plane's bytes.
+    reads: AtomicUsize,
 }
 
 // SAFETY: the writer only writes rows not yet published, and readers only
@@ -55,6 +60,7 @@ impl GrowingPlane {
                 .collect(),
             progress: Arc::clone(progress),
             output,
+            reads: AtomicUsize::new(0),
         })
     }
 
@@ -74,6 +80,7 @@ struct SlicedBacking(Arc<GrowingPlane>, CpuAccess);
 impl ExternalBacking for SlicedBacking {
     fn plane_data(&self, index: usize) -> Option<&[u8]> {
         (index == 0).then(|| {
+            self.0.reads.fetch_add(1, Ordering::Relaxed);
             // SAFETY: see `GrowingPlane`'s `Sync` impl.
             unsafe { core::slice::from_raw_parts(self.0.bytes.as_ptr().cast(), self.0.bytes.len()) }
         })
@@ -113,6 +120,20 @@ fn sliced(
     fail: bool,
     access: CpuAccess,
 ) -> (Arc<FrameLease>, thread::JoinHandle<()>) {
+    let (frame, writer) = sliced_gated(complete, pause, fail, access, None);
+    (frame, thread::spawn(move || drop(writer.join())))
+}
+
+/// [`sliced`], holding the last slice back until a reader has read the
+/// frame's or the level's bytes or `gate` has passed: the writer returns
+/// how many reads came before the last row was written.
+fn sliced_gated(
+    complete: &FrameLease,
+    pause: Duration,
+    fail: bool,
+    access: CpuAccess,
+    gate: Option<Duration>,
+) -> (Arc<FrameLease>, thread::JoinHandle<usize>) {
     let level = complete.pyramid_level(1).expect("half level");
     let (frame_bytes, level_bytes) = (bytes(complete), bytes(level));
     let stride = complete.layouts()[0].stride;
@@ -124,6 +145,9 @@ fn sliced(
     let progress = Arc::new(FrameProgress::new([0, 0]));
     let frame_plane = GrowingPlane::new(frame_bytes.len(), &progress, 0);
     let level_plane = GrowingPlane::new(level_bytes.len(), &progress, 1);
+    let planes = (Arc::clone(&frame_plane), Arc::clone(&level_plane));
+    let reads =
+        move || planes.0.reads.load(Ordering::Relaxed) + planes.1.reads.load(Ordering::Relaxed);
     let sliced = lease(complete, &frame_plane, access)
         .with_companion(
             CompanionKind::Pyramid { level: 1 },
@@ -156,15 +180,27 @@ fn sliced(
             thread::sleep(pause);
             if fail && rows >= heights.0 / 2 {
                 publish(rows, rows).1.fail();
-                return;
+                return reads();
+            }
+            let last = rows + SLICE_ROWS >= heights.0;
+            let mut early = 0;
+            if let (true, Some(gate)) = (last, gate) {
+                let start = Instant::now();
+                while reads() == 0 && start.elapsed() < gate {
+                    thread::sleep(Duration::from_micros(200));
+                }
+            }
+            if last {
+                early = reads();
             }
             let (next, progress) = publish(rows, rows + SLICE_ROWS);
             if next == heights.0 {
                 progress.complete([heights.0 as u32, heights.1 as u32]);
-                return;
+                return early;
             }
             rows = next;
         }
+        0
     });
     (Arc::new(sliced), writer)
 }
@@ -276,16 +312,117 @@ fn drain(graph: &mut HostGraph<HandlerRegistry>) {
     }
 }
 
+/// The tracked group on sliced frames reports exactly what it and the
+/// single node report for the complete frames, sliced at every phase of
+/// the full-search schedule (full searches, tracked frames, the coarse and
+/// band passes).
 #[test]
-fn the_group_reads_a_sliced_frame_once_it_is_complete() {
+fn the_group_on_sliced_frames_reports_what_it_reports_for_complete_ones() {
     let mut whole = graph(false);
+    let mut single = graph(true);
     let mut sliced_graph = graph(false);
-    for index in 0..4 {
+    let mut found = 0;
+    for index in 0..20 {
         let complete = Arc::new(scene(index));
-        let expected: Output = run_graph(&mut whole, &complete);
+        let expected = run_graph(&mut whole, &complete);
+        assert_eq!(
+            run_graph(&mut single, &complete),
+            expected,
+            "single, frame {index}"
+        );
         let (frame, writer) = sliced(
             &complete,
-            Duration::from_micros(500),
+            Duration::from_micros(300),
+            false,
+            CpuAccess::Cached,
+        );
+        let actual = run_graph(&mut sliced_graph, &frame);
+        writer.join().expect("writer");
+        assert_eq!(actual, expected, "frame {index}");
+        found += actual.detections.items.len();
+    }
+    assert_eq!(found, 3 * 20);
+}
+
+/// The tracked group and the single node start on a sliced frame's first
+/// rows: they read its bytes before the last row is written (the writer
+/// holds the last slice back until they do, up to a second). The untracked
+/// group waits for the complete frame and reads nothing before.
+#[test]
+fn the_tracked_graphs_start_before_the_last_row() {
+    for single_node in [false, true] {
+        let mut sliced_graph = graph(single_node);
+        for index in 0..10 {
+            let complete = Arc::new(scene(index));
+            let (frame, writer) = sliced_gated(
+                &complete,
+                Duration::from_micros(100),
+                false,
+                CpuAccess::Cached,
+                Some(Duration::from_secs(1)),
+            );
+            run_graph(&mut sliced_graph, &frame);
+            let early = writer.join().expect("writer");
+            assert!(
+                early > 0,
+                "single node {single_node}, frame {index}: no read before the last row"
+            );
+        }
+    }
+    let registry = registry();
+    let mut untracked = compile(
+        &registry,
+        detector_graph(
+            &registry,
+            &DetectorTemplate::aruco(Dictionary::AprilTag16h5),
+        )
+        .expect("detector graph"),
+    );
+    for index in 0..2 {
+        let complete = Arc::new(scene(index));
+        let (frame, writer) = sliced_gated(
+            &complete,
+            Duration::from_micros(100),
+            false,
+            CpuAccess::Cached,
+            Some(Duration::from_millis(200)),
+        );
+        untracked.push_payload(ports::FRAME, shared_frame_payload(frame));
+        untracked.tick().expect("tick");
+        drain(&mut untracked);
+        assert_eq!(
+            writer.join().expect("writer"),
+            0,
+            "untracked, frame {index}"
+        );
+    }
+}
+
+/// A failed sliced frame is an error for the group too, and the next
+/// frames report what the complete frames report.
+#[test]
+fn a_sliced_frame_that_fails_is_an_error_for_the_group_and_the_next_frames_go_on() {
+    let mut whole = graph(false);
+    let mut sliced_graph = graph(false);
+    for index in 0..10 {
+        let complete = Arc::new(scene(index));
+        if index == 3 || index == 8 {
+            let (frame, writer) = sliced(
+                &complete,
+                Duration::from_micros(200),
+                true,
+                CpuAccess::Cached,
+            );
+            sliced_graph.push_payload(ports::FRAME, shared_frame_payload(frame));
+            assert!(sliced_graph.tick().is_err(), "frame {index} failed");
+            writer.join().expect("writer");
+            drain(&mut sliced_graph);
+            continue;
+        }
+        let expected = run_graph(&mut whole, &complete);
+        let (frame, writer) = sliced(
+            &complete,
+            Duration::from_micros(200),
             false,
             CpuAccess::Cached,
         );
@@ -296,14 +433,14 @@ fn the_group_reads_a_sliced_frame_once_it_is_complete() {
 }
 
 /// Uncached frames (an ISP's buffers mapped write-combined): the single node
-/// copies the level's rows into host memory as they become final and reads
-/// the copy, and reports what it reports for complete host frames; the
-/// group, and the single node on complete uncached frames, read them once
-/// complete and report the same.
+/// and the group copy the level's rows into host memory as they become
+/// final and read the copy, and report what they report for complete host
+/// frames; on complete uncached frames they report the same.
 #[test]
 fn uncached_frames_report_what_host_frames_report() {
     let mut whole = graph(false);
     let mut sliced_graph = graph(true);
+    let mut sliced_group = graph(false);
     let mut complete_graph = graph(true);
     let mut group = graph(false);
     let mut found = 0;
@@ -319,6 +456,18 @@ fn uncached_frames_report_what_host_frames_report() {
         let actual = run_graph(&mut sliced_graph, &frame);
         writer.join().expect("writer");
         assert_eq!(actual, expected, "sliced frame {index}");
+        let (frame, writer) = sliced(
+            &complete,
+            Duration::from_micros(300),
+            false,
+            CpuAccess::Uncached,
+        );
+        assert_eq!(
+            run_graph(&mut sliced_group, &frame),
+            expected,
+            "sliced group, frame {index}"
+        );
+        writer.join().expect("writer");
         let uncached = Arc::new(common::uncached(&complete));
         assert_eq!(
             run_graph(&mut complete_graph, &uncached),

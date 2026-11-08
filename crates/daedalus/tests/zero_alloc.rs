@@ -29,8 +29,7 @@ use eidos_aruco::ArucoDictionaryKind;
 use eidos_core::FrameLease;
 use eidos_daedalus::aruco::{
     DecodeConfig, Dictionary, Lens, LossSearch, MaskPrepConfig, MultiTagPoseConfig, PoseConfig,
-    QuadConfig, RefineConfig, Sampler, TrackPlanConfig, TrackWindows, TrackedDetectConfig,
-    ValidateConfig,
+    QuadConfig, RefineConfig, Sampler, TrackWindows, TrackedDetectConfig, ValidateConfig,
 };
 use eidos_daedalus::templates::{
     CameraInput, DetectorTemplate, MaskRoute, MultiTagPoseTemplate, StructuredInput,
@@ -330,14 +329,21 @@ struct ShadowTrackPlanState {
 
 #[node(
     id = "detectors.track_plan",
-    inputs("frame", config = TrackPlanConfig),
-    outputs("track", "full_frame", "windows", "probation"),
+    inputs("frame", config = TrackedDetectConfig),
+    outputs(
+        "track",
+        "full_frame",
+        "windows",
+        "probation",
+        "search_frame",
+        "sliced_quads"
+    ),
     state(ShadowTrackPlanState)
 )]
 #[allow(clippy::type_complexity)]
 fn shadow_track_plan(
     frame: Arc<FrameLease>,
-    _config: TrackPlanConfig,
+    _config: TrackedDetectConfig,
     state: &mut ShadowTrackPlanState,
 ) -> Result<
     (
@@ -345,19 +351,30 @@ fn shadow_track_plan(
         Option<Arc<FrameLease>>,
         Option<Arc<TrackWindows>>,
         Option<Arc<TrackWindows>>,
+        Option<Arc<FrameLease>>,
+        Option<Arc<Quads>>,
     ),
     NodeError,
 > {
     let plan = scheduled(true);
     let track = state.track.get(ShadowTrackState::default);
     if plan.full {
-        Ok((track, Some(frame), None, None))
+        Ok((
+            track,
+            Some(Arc::clone(&frame)),
+            None,
+            None,
+            Some(frame),
+            None,
+        ))
     } else {
         Ok((
             track,
             None,
             Some(state.windows.get(TrackWindows::default)),
             Some(state.probation.get(TrackWindows::default)),
+            None,
+            None,
         ))
     }
 }
@@ -368,16 +385,21 @@ fn shadow_track_plan(
         "frame",
         "windows",
         "full_quads",
+        "sliced_quads",
+        "track",
         config = MaskPrepConfig,
         config = QuadConfig
     ),
     outputs("quads"),
     state(SlotQuads)
 )]
+#[allow(clippy::too_many_arguments)]
 fn shadow_track_windows(
     _frame: &FrameLease,
     windows: Option<&TrackWindows>,
     full_quads: Option<Arc<Quads>>,
+    _sliced_quads: Option<Arc<Quads>>,
+    _track: Option<&ShadowTrackState>,
     _mask: MaskPrepConfig,
     _quads: QuadConfig,
     state: &mut SlotQuads,
@@ -395,12 +417,13 @@ struct ShadowTrackLossState {
 
 #[node(
     id = "detectors.track_probation",
-    inputs("frame", "probation", config = TrackedDetectConfig),
+    inputs("frame", "track", "probation", config = TrackedDetectConfig),
     outputs("detections", "rejected", "refined_corners")
 )]
 #[allow(clippy::type_complexity)]
 fn shadow_track_probation(
     _frame: &FrameLease,
+    _track: &ShadowTrackState,
     _probation: &TrackWindows,
     _config: TrackedDetectConfig,
 ) -> Result<

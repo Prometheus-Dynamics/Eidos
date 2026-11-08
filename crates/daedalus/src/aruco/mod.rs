@@ -45,6 +45,7 @@ pub(crate) use mask::{LevelSource, shared_level};
 mod params;
 mod pose;
 mod quads;
+mod sliced;
 mod telemetry;
 mod tracked;
 mod tracked_stages;
@@ -79,10 +80,10 @@ pub use tracked_stages::{
     PassOutputs, TRACK_STATE_TYPE_KEY, TRACK_WINDOWS_TYPE_KEY, TrackCoarseNode,
     TrackCoarseNodeHandle, TrackCoarseState, TrackFineBandNode, TrackFineBandNodeHandle,
     TrackFineBandState, TrackFineWindowsNode, TrackFineWindowsNodeHandle, TrackFineWindowsState,
-    TrackLossNode, TrackLossNodeHandle, TrackLossState, TrackPlanConfig, TrackPlanNode,
-    TrackPlanNodeHandle, TrackPlanState, TrackProbationNode, TrackProbationNodeHandle,
-    TrackProbationState, TrackState, TrackUpdateNode, TrackUpdateNodeHandle, TrackUpdateState,
-    TrackWindows, TrackWindowsNode, TrackWindowsNodeHandle, TrackWindowsState,
+    TrackLossNode, TrackLossNodeHandle, TrackLossState, TrackPlanNode, TrackPlanNodeHandle,
+    TrackPlanState, TrackProbationNode, TrackProbationNodeHandle, TrackProbationState, TrackState,
+    TrackUpdateNode, TrackUpdateNodeHandle, TrackUpdateState, TrackWindows, TrackWindowsNode,
+    TrackWindowsNodeHandle, TrackWindowsState,
 };
 
 /// Full node ids of the ArUco stage nodes.

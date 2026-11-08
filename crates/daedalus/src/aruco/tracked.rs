@@ -26,12 +26,10 @@ use eidos_temporal::PredictionMode;
 
 use super::mask::LevelSource;
 use super::params::{Dictionary, LossSearch, Sampler};
+use super::sliced::{drive_slices, sliced_level};
 use super::{DecodeConfig, MaskPrepConfig, QuadConfig, RefineConfig, ValidateConfig};
-use crate::support::{
-    FRAME_WAIT, OutputPool, frame_failed, frame_size, frame_stalled, node_error, wait_complete,
-};
+use crate::support::{OutputPool, frame_size, node_error, wait_complete};
 use crate::types::{Detections, RefinedCorners, RejectedMarkers};
-use styx_core::buffer::ProgressWait;
 
 /// Every parameter of the tracked detector: the stage ports of the
 /// detector group (same names, defaults and meaning) and the tracking
@@ -812,18 +810,19 @@ pub fn tracked_detect(
     if config.full_search {
         detector.request_full_search();
     }
-    let sliced = frame
-        .progress()
-        .is_some_and(|progress| !progress.is_complete());
-    let (frame_width, frame_height) = match frame.pyramid_level(config.pyramid_level) {
-        Some(level) if sliced => {
-            *report = detect_sliced(
+    let (frame_width, frame_height) = match sliced_level(frame, config.pyramid_level) {
+        Some(level) => {
+            drive_slices(
                 detector,
                 TrackedTagArgs { frame, level },
                 slices,
                 resident,
-                out,
+                |detector, args, slices| detector.begin_frame(args, slices),
             )?;
+            let level = resident.get(0, level);
+            *report = detector
+                .finish(TrackedTagArgs { frame, level }, slices, out)
+                .map_err(node_error)?;
             frame_size(frame)
         }
         _ => {
@@ -877,86 +876,4 @@ pub fn tracked_detect(
         },
     )?;
     Ok((kept, rejected, refined))
-}
-
-/// `args.frame` and its level while their rows are still being written:
-/// the detector begins on the frame, takes each slice's rows as they become
-/// final, and finishes once the frame is complete. A frame that fails or
-/// stalls is abandoned. An uncached level is copied into host memory as its
-/// rows become final, and the detector reads the copy.
-fn detect_sliced(
-    detector: &mut TrackedTagDetector,
-    args: TrackedTagArgs<'_>,
-    slices: &mut TrackedTagSlices,
-    resident: &mut ResidentLuma,
-    out: &mut TrackedTagOutput,
-) -> Result<TrackedFrameReport, NodeError> {
-    let Some(progress) = args.frame.progress() else {
-        let level = resident.resident(0, args.level).map_err(node_error)?;
-        let args = TrackedTagArgs { level, ..args };
-        return detector.apply_into(args, out).map_err(node_error);
-    };
-    let heights = (frame_size(args.frame).1, frame_size(args.level).1);
-    // Rows final so far, within each buffer (a level without progress of
-    // its own is complete).
-    let final_rows = || {
-        (
-            progress.rows().min(heights.0),
-            args.level
-                .progress()
-                .map_or(heights.1, |level| level.rows().min(heights.1)),
-        )
-    };
-    // The level the detector reads: its copy when uncached (filled to the
-    // rows final so far), else the level itself.
-    resident.begin(0, args.level).map_err(node_error)?;
-    fn read<'a>(args: TrackedTagArgs<'a>, resident: &'a ResidentLuma) -> TrackedTagArgs<'a> {
-        TrackedTagArgs {
-            level: resident.get(0, args.level),
-            ..args
-        }
-    }
-    detector
-        .begin_frame(read(args, resident), slices)
-        .map_err(node_error)?;
-    let mut ready = (0, 0);
-    loop {
-        let rows = final_rows();
-        if rows != ready {
-            ready = rows;
-            if let Err(error) = resident
-                .copy_rows(0, args.level, ready.1 as usize)
-                .and_then(|()| {
-                    detector.rows_ready(
-                        read(args, resident),
-                        ready.0 as usize,
-                        ready.1 as usize,
-                        slices,
-                    )
-                })
-            {
-                detector.abandon(slices);
-                return Err(node_error(error));
-            }
-        }
-        match progress.wait(ready.0 + 1, FRAME_WAIT) {
-            ProgressWait::Rows(_) => {}
-            ProgressWait::Complete => break,
-            ProgressWait::Failed => {
-                detector.abandon(slices);
-                return Err(frame_failed());
-            }
-            ProgressWait::TimedOut => {
-                detector.abandon(slices);
-                return Err(frame_stalled());
-            }
-        }
-    }
-    if let Err(error) = resident.copy_rows(0, args.level, usize::MAX) {
-        detector.abandon(slices);
-        return Err(node_error(error));
-    }
-    detector
-        .finish(read(args, resident), slices, out)
-        .map_err(node_error)
 }

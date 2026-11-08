@@ -36,6 +36,11 @@ name = "aruco_quads_replay"
 path = "src/bin/aruco_quads_replay.rs"
 
 [[bin]]
+name = "aruco_slice_graph"
+path = "src/bin/aruco_slice_graph.rs"
+required-features = ["graph"]
+
+[[bin]]
 name = "aruco_slice_check"
 path = "src/bin/aruco_slice_check.rs"
 
@@ -166,8 +171,9 @@ styx-core = { workspace = true, features = ["std"] }
 # executor metrics (`MetricsLevel::Detailed`).
 daedalus = { workspace = true, features = ["engine", "plugins", "metrics"], optional = true }
 eidos-daedalus = { workspace = true, optional = true }
-# `gpu` and `stage-metrics` only, bench tooling (no library crate depends on
-# it; already in the lockfile). `stage-metrics`: the perf_event_open calls of
+# `graph`, `gpu` and `stage-metrics` only, bench tooling (no library crate
+# depends on it; already in the lockfile). `graph`: `aruco_slice_graph` pins
+# its threads. `stage-metrics`: the perf_event_open calls of
 # `stage_metrics::perf_counters`. `gpu`: `dense_map_node_bench --dmabuf 1` allocates its frames from the
 # system dma-heap (`memfd`-free dmabufs) to feed the frame import, and
 # `tests/gpu_frame_import.rs` checks the import with them.
@@ -179,7 +185,7 @@ default = []
 # `dataflow` module), off in every other build.
 dataflow-counters = ["eidos-core/dataflow-counters"]
 # `aruco_graph_overhead`: the ArUco stages in a Daedalus host graph.
-graph = ["dep:daedalus", "dep:eidos-daedalus"]
+graph = ["dep:daedalus", "dep:eidos-daedalus", "dep:libc"]
 # The live path's finer stages (see eidos-mapping's `stage-trace`).
 stage-trace = ["eidos-mapping/stage-trace"]
 # The GPU paths of the graph nodes (`eidos-daedalus/gpu`, wgpu): `gpu_probe`,
