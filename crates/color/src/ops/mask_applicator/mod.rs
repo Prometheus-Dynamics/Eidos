@@ -64,7 +64,7 @@ impl MaskApplicator {
                         let policy = if bpp == 4 {
                             eidos_frame::row_execution::auto_policy_with_min_bytes(
                                 plane.len(),
-                                1920 * 1024,
+                                crate::ops::ROW_PARALLEL_MIN_BYTES,
                             )
                         } else {
                             eidos_frame::row_execution::RowExecutionPolicy::Auto

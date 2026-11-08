@@ -240,6 +240,9 @@ fn finish_color_row_operation(
     result.map(|_| ())
 }
 
+/// Below this many bytes of pixel work a row loop stays on the calling thread.
+pub(crate) const ROW_PARALLEL_MIN_BYTES: usize = 1_966_080;
+
 mod adjust;
 mod alpha;
 mod baseline;

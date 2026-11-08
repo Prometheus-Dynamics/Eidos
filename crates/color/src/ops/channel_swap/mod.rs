@@ -182,7 +182,7 @@ impl InPlaceChannelSwap {
                         width * bpp,
                         eidos_frame::row_execution::auto_policy_with_min_bytes(
                             width * height * bpp,
-                            1920 * 1024,
+                            crate::ops::ROW_PARALLEL_MIN_BYTES,
                         ),
                         eidos_frame::row_execution::RowExecutionWorkHint::Balanced,
                         |band, rows| swap(band.len() * width, rows),

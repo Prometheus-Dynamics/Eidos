@@ -18,6 +18,9 @@ pub(crate) use eidos_frame::{
     overlay_packed_row_with_backend, packed_color_source, validate_writable,
 };
 
+/// Below this many bytes of pixel work a row loop stays on the calling thread.
+const ROW_PARALLEL_MIN_BYTES: usize = 1_966_080;
+
 /// Overlay and colorization rows are light blends that memory bandwidth
 /// bounds: on the 4-core CM5, Rayon measured 1.0-1.3x slower than serial
 /// rows at 1080p, so on AArch64 they take the bandwidth-bound gate.
@@ -284,7 +287,7 @@ fn overlay_frame(
                 let policy = if src_bpp == 3 {
                     eidos_frame::row_execution::auto_policy_with_min_bytes(
                         dst_plane.len(),
-                        1920 * 1024,
+                        ROW_PARALLEL_MIN_BYTES,
                     )
                 } else {
                     eidos_frame::row_execution::RowExecutionPolicy::Auto

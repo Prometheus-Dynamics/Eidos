@@ -1,6 +1,9 @@
 use super::*;
 use crate::difference::baseline::validate_heatmap_r8;
 
+/// Below this many bytes of pixel work a row loop stays on the calling thread.
+const ROW_PARALLEL_MIN_BYTES: usize = 1_966_080;
+
 const HEAT_MAP_FADE_PATHS: &[CvPathDeclaration] = &[
     CvPathDeclaration::new(
         CvOperationId::MotionHeatMapFade,
@@ -62,7 +65,10 @@ impl HeatMapFade {
                 plane,
                 height,
                 width,
-                eidos_frame::row_execution::auto_policy_with_min_bytes(width * height, 1920 * 1024),
+                eidos_frame::row_execution::auto_policy_with_min_bytes(
+                    width * height,
+                    ROW_PARALLEL_MIN_BYTES,
+                ),
                 eidos_frame::row_execution::RowExecutionWorkHint::Balanced,
                 |_, band| {
                     eidos_frame::saturating_sub_constant_u8_row(band.len(), band, decay);

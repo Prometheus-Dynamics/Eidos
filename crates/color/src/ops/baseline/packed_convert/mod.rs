@@ -51,7 +51,7 @@ pub(crate) fn channel_swap_frame(
             // them at 640x480 and wins 1.5x from 720p.
             let policy = eidos_frame::row_execution::auto_policy_with_min_bytes(
                 dst_plane.len(),
-                1920 * 1024,
+                crate::ops::ROW_PARALLEL_MIN_BYTES,
             );
             let rows = eidos_frame::row_execution::for_each_tight_band_mut(
                 dst_plane,
