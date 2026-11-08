@@ -736,19 +736,14 @@ fn a_borrowed_frame_maps_as_a_copied_one() {
             let copied = copying
                 .process(FrameInput::copied(t_ns, view).with_tags(&tags))
                 .expect("a valid frame")
-                .pose
-                .clone();
+                .pose;
             let current = frame_of(&pixels, k, &pool);
             let input = FrameInput::new(t_ns, &current).with_tags(&tags);
             let input = match &previous {
                 Some(previous) => input.with_previous(previous),
                 None => input,
             };
-            let borrowed = borrowing
-                .process(input)
-                .expect("a valid frame")
-                .pose
-                .clone();
+            let borrowed = borrowing.process(input).expect("a valid frame").pose;
             assert_eq!(copied, borrowed, "frame {k}, budget {budget:?}");
             previous = Some(current);
         }

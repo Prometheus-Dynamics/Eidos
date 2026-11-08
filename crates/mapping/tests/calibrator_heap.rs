@@ -82,22 +82,19 @@ fn calibrator_with_supplied_detections_holds_no_frame_buffers() {
     assert!(held < (W * H) as i64, "after 8 frames holds {held} bytes");
 }
 
-/// The mapper reading borrowed frames holds no frame of its own: its only
-/// frame-sized buffers are a half-size level per tick, returned to its pool.
-#[test]
+/// The mapper's live heap at setup and after 20 borrowed frames of
+/// `width` x `height`.
 #[allow(clippy::print_stderr)]
-fn mapper_with_borrowed_frames_holds_no_frame_buffers() {
-    const W: usize = 1280;
-    const H: usize = 800;
-    let pool = BufferPool::lazy(W * H, 3);
+fn mapper_heap(width: usize, height: usize) -> (i64, i64) {
+    let pool = BufferPool::lazy(width * height, 3);
     let frame_of = |k: u64| {
-        let buffer = pool.lease_sized(W * H);
+        let buffer = pool.lease_sized(width * height);
         let format = MediaFormat::new(
             FourCc::GREY,
-            Resolution::new(W as u32, H as u32).expect("size"),
+            Resolution::new(width as u32, height as u32).expect("size"),
             ColorSpace::Unknown,
         );
-        FrameLease::single_plane(FrameMeta::new(format, k), buffer, W * H, W)
+        FrameLease::single_plane(FrameMeta::new(format, k), buffer, width * height, width)
     };
     // The caller's two frames, made before the count starts.
     let frames = [frame_of(0), frame_of(1)];
@@ -105,8 +102,8 @@ fn mapper_with_borrowed_frames_holds_no_frame_buffers() {
         intrinsics: CameraIntrinsics {
             fx: 600.0,
             fy: 600.0,
-            cx: 640.0,
-            cy: 400.0,
+            cx: width as f64 / 2.0,
+            cy: height as f64 / 2.0,
             skew: 0.0,
         },
         distortion: DistortionCoefficients::default(),
@@ -116,7 +113,7 @@ fn mapper_with_borrowed_frames_holds_no_frame_buffers() {
     let tags = TrackedTagOutput::default();
     let before = live();
     let mut mapper = LiveMapper::new(
-        MapperConfig::new(0.1651, W, H),
+        MapperConfig::new(0.1651, width, height),
         CameraSetup::Known(calibration),
     );
     let setup = live() - before;
@@ -133,7 +130,28 @@ fn mapper_with_borrowed_frames_holds_no_frame_buffers() {
     }
     let held = live() - before;
     drop(mapper);
-    eprintln!("mapper live heap: setup {setup} B, after 20 frames {held} B, last tick {buffers} B");
-    assert!(setup < (W * H) as i64, "setup holds {setup} bytes");
-    assert!(held < (W * H) as i64, "after 20 frames holds {held} bytes");
+    eprintln!(
+        "mapper live heap at {width}x{height}: setup {setup} B, after 20 frames {held} B, last tick {buffers} B"
+    );
+    (setup, held)
+}
+
+/// The mapper reading borrowed frames holds no frame of its own: its only
+/// frame-sized buffers are a half-size level per tick, returned to its pool.
+/// Its setup-sized storage depends on the map's capacity, not on the frame
+/// size, so a held frame shows as the heap growing with the frame: from
+/// 640x400 to 1280x800 a held full frame would add 768,000 bytes.
+#[test]
+fn mapper_with_borrowed_frames_holds_no_frame_buffers() {
+    let (small_setup, small_held) = mapper_heap(640, 400);
+    let (setup, held) = mapper_heap(1280, 800);
+    const FRAME_GROWTH: i64 = 1280 * 800 - 640 * 400;
+    assert!(
+        setup - small_setup < FRAME_GROWTH / 2,
+        "setup grows {small_setup} -> {setup} bytes with the frame"
+    );
+    assert!(
+        held - small_held < FRAME_GROWTH / 2,
+        "after 20 frames the heap grows {small_held} -> {held} bytes with the frame"
+    );
 }

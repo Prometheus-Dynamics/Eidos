@@ -9,9 +9,8 @@ pub(crate) struct Sighting {
 use crate::api::{
     AlignmentState, CalibrationInfo, CameraSetup, FrameInput, FrameOutput, FrameSource, HalfLevel,
     Hypothesis, KeyframeMove, LoopCorrection, MapDelta, MapError, MapSizes, MapSnapshot,
-    MapperConfig, ObservedTag, PointRecord, PoseEstimate, PosePrior, PosedFrame,
-    RigPose, Status, TagRecord, TrackingState, TrajectoryCorrection, TrajectoryDelta,
-    TrajectoryPose, WeakPose,
+    MapperConfig, ObservedTag, PointRecord, PoseEstimate, PosePrior, PosedFrame, RigPose, Status,
+    TagRecord, TrackingState, TrajectoryCorrection, TrajectoryDelta, TrajectoryPose, WeakPose,
 };
 use crate::calibrate::{MIN_VIEW_SIDE_PX, VIEW_GAP_S, tag_geometry};
 use crate::guided;

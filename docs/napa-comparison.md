@@ -3137,8 +3137,12 @@ the graph, base dev 1a8c8c0b, three interleaved rounds each):
 | Posed frames | 1979 | 1979 |
 | Points in the last snapshot | 1997 | 1742 |
 
-Max RSS rises about 3 MB on the board against about 1 MB on x86. The 672 KB of setup pools are
-part of it; the rest is not attributed yet. The smaller last snapshot is the admission and budget
+Max RSS rises about 3 MB on the board against about 1 MB on x86. The mapper's setup heap, whole
+series, goes 409,431 -> 2,112,831 bytes (1280x800, `calibrator_heap`; the same at 640x400, so it
+does not scale with the frame), of which the budget cells and refit views are 672 KB; the rest of
+the rise is not attributed yet. These board numbers were taken before the mapper borrowed its
+frame, with the series' frame shares still in it (since removed; replay output is the same
+without them). The smaller last snapshot is the admission and budget
 join change (A + B above), which passed gate v2.
 
 ## Notes
