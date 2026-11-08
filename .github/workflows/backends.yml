@@ -1,0 +1,187 @@
+name: Backends
+# The emulated backend lanes: aarch64 NEON, ARMv7 NEON and RISC-V RVV tests
+# under qemu-user, GPU tests on a software Vulkan adapter, and the acceleration
+# inventory. They run the commands of the local targeted lanes through
+# scripts/ci-backend-lanes.sh (see the lane list there). Kept apart from ci.yml
+# so they also run on pushes to dev. The toolchain is pinned in
+# rust-toolchain.toml; keep the version below equal to it.
+
+on:
+  push:
+    branches:
+      - main
+      - master
+      - dev
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  pull_request:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  workflow_dispatch:
+
+concurrency:
+  group: backends-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Same test profile as ci.yml: opt-level 1, no debug info, no local LTO.
+  CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+  CARGO_PROFILE_TEST_DEBUG: "false"
+  CARGO_PROFILE_DEV_DEBUG: "false"
+  CARGO_PROFILE_TEST_LTO: "off"
+  # The toolchain below, not rust-toolchain.toml: that file lists every
+  # target and rustup would install them all on the first cargo call.
+  RUSTUP_TOOLCHAIN: "1.99.0"
+
+jobs:
+  accel-inventory:
+    # Python only: no toolchain, no build.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Check the acceleration inventory
+        run: python3 scripts/accel_inventory.py check
+
+  aarch64-neon:
+    # std,neon,simd tests on aarch64-unknown-linux-musl under qemu-aarch64:
+    # tools/ci/aarch64-native.sh with EIDOS_AARCH64_RUNNER=qemu, which is what
+    # the local lane runs without a test board. The launcher the script stages
+    # on a board (tools/ci/runpin.rs) is not used here.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.99.0
+        with:
+          targets: aarch64-unknown-linux-musl
+
+      - name: Install qemu-user
+        run: sudo apt-get update && sudo apt-get install -y qemu-user-static bc
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: aarch64-neon-${{ matrix.shard }}
+          cache-on-failure: true
+
+      - name: Run the aarch64 NEON tests under qemu
+        run: scripts/ci-backend-lanes.sh aarch64 ${{ matrix.shard }} 3
+
+  armv7-neon:
+    # Clippy, then the tests on a Cortex-A7 with NEON on and with
+    # EIDOS_ARMV7_NEON=0 (the scalar fallback), under qemu-arm.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.99.0
+        with:
+          components: clippy
+          targets: armv7-unknown-linux-musleabihf
+
+      - name: Install qemu-user
+        run: sudo apt-get update && sudo apt-get install -y qemu-user-static
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: armv7-neon-${{ matrix.shard }}
+          cache-on-failure: true
+
+      - name: Run the ARMv7 NEON tests under qemu
+        run: scripts/ci-backend-lanes.sh armv7 ${{ matrix.shard }} 2
+
+  rvv:
+    # Clippy, then the tests with the V extension at VLEN 128, 256 and 512 and
+    # with V off, under qemu-riscv64. rust-lld cannot link the riscv64 musl
+    # startup objects, so the linker is zig cc (from the ziglang wheel).
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.99.0
+        with:
+          components: clippy
+          targets: riscv64gc-unknown-linux-musl
+
+      - name: Install qemu-user and zig
+        run: |
+          sudo apt-get update && sudo apt-get install -y qemu-user-static python3-venv
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install ziglang==0.15.2
+          echo "ZIG_PYTHON=$RUNNER_TEMP/zig/bin/python" >> "$GITHUB_ENV"
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rvv-${{ matrix.shard }}
+          cache-on-failure: true
+
+      - name: Run the RVV tests under qemu
+        run: scripts/ci-backend-lanes.sh rvv ${{ matrix.shard }} 4
+
+  gpu-lavapipe:
+    # The gpu feature on lavapipe, Mesa's CPU Vulkan driver: the backend
+    # conformance test, devices opened from many threads, and the frame import
+    # (which skips without a dma-heap). The job fails if no adapter was found,
+    # where the local lane only notes a skip.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ACCEL_TARGET: x86_64-unknown-linux-gnu
+      ACCEL_RUNNER: native
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.99.0
+
+      - name: Install the software Vulkan driver
+        run: |
+          sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1 vulkan-tools
+          icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
+          echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          echo "ACCEL_RESULTS_DIR=$RUNNER_TEMP/accel" >> "$GITHUB_ENV"
+          VK_ICD_FILENAMES=$icd vulkaninfo --summary | grep -i devicename
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Run the GPU tests on lavapipe
+        run: |
+          set -o pipefail
+          cargo test --locked -p eidos-daedalus --features gpu --test backend_conformance -- --nocapture | tee "$RUNNER_TEMP/gpu.log"
+          cargo test --locked -p eidos-daedalus --features gpu --test gpu_concurrent_open -- --nocapture
+          cargo test --locked -p eidos-benches --features gpu --test gpu_frame_import -- --nocapture
+          # The conformance test passes without an adapter; this job must not.
+          grep -q '^conformance gpu adapter' "$RUNNER_TEMP/gpu.log"
