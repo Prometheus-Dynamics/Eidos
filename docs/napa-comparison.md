@@ -41,7 +41,7 @@ Earlier summaries were from Raze #1 (dev.931 and dev.934), so their timing is no
 comparable with these: the boards and images differ. Rounds, "Full rerun 2026-11-07", lists
 what moved.
 
-| Detector | Recording 1280x800 p50 / p99 ms | Sightings | Consensus found | Corpus 1920x1080 p50 / p99 ms | Live path (ISP companion) p50 / p99 ms: box2 companion, timing only | Corpus found | Worst corner median / p95 px | All found from |
+| Detector | Recording 1280x800 p50 / p99 ms | Sightings | Consensus found | Corpus 1920x1080 p50 / p99 ms | Live path (ISP companion) p50 / p99 ms: box2 companion (the PiSP level: same recall) | Corpus found | Worst corner median / p95 px | All found from |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Eidos tracked (shipping default) | 0.548 / 1.026 | 3684.5 (3670-3703) | 95.28% | n/a (stills) | recording 0.451 / 0.934 | n/a | n/a | n/a |
 | Eidos full | 1.212 / 1.474 | 3626 | 94.43% | 1.693 / 6.311 | 1920x1080 1.339 / 5.806 | 99.44% | 0.019 / 0.067 | 20 px |
@@ -67,10 +67,11 @@ How the columns are made:
   that almost every detector reports). The dev.931 run had 2 false positives.
 
 The live-path column is Eidos on the live camera path. There the camera ISP supplies the
-half-size level as a companion of the frame, so the level costs no CPU. Until there are
-tagged frames with a real PiSP level, the column uses a prebuilt box2 companion, attached
+half-size level as a companion of the frame, the Daedalus nodes take it when the frame
+carries one, and the level costs no CPU. The column uses a prebuilt box2 companion, attached
 before the timer. It measures timing only, and the detections are byte-identical to the CPU
-level.
+level. A tagged recording with the PiSP's own level ("Live path, round 1" in Rounds) gives
+the same recall and corners as box2, so the column stands for the PiSP path.
 
 It was measured in this session with `tag_compare_bench --companion on|off`, 3 alternating
 rounds, as the median of the rounds. Against the CPU level in the same slot:
@@ -79,6 +80,13 @@ rounds, as the median of the rounds. Against the CPU level in the same slot:
 | --- | ---: | ---: | ---: |
 | Recording tracked, all 2042 frames, p50 / p99 | 0.549 / 1.042 | 0.451 / 0.934 | -18% / -10% |
 | Corpus 1920x1080, all 1000 frames, full, p50 / p99 | 1.626 / 6.135 | 1.339 / 5.806 | -18% / -5% |
+
+The companion here was built just before the timer, so it is still in cache. On the camera
+the frame and the PiSP level arrive from DRAM. On that tagged PiSP recording, with the caches
+flushed before each frame, the tracked detector takes 0.690 / 0.986 ms p50 / p99 on the PiSP
+level, 0.12 ms more p50 than the same frames in cache, and 0.31 ms less than building the
+level on the CPU from the same cold frame (1.003 / 1.460). The other detectors take no level
+input, hence n/a.
 
 The dev.934 measurement used the corpus's first 300 frames. This one uses all 1000, like the
 corpus column. A PiSP level arrives from DRAM, not from cache: on Raze #1 Styx measured its
@@ -2309,8 +2317,8 @@ components to trace, which cost 0.026 ms per full search but produced no extra c
 Styx now configures the PiSP's half-size output as a 2x2 box (`NativeHalfFilter::Box`, the
 default from Styx 7cff38cc). With it, the counts and times match box2 within noise. The
 remaining differences are one grey level, because the back end rounds after averaging.
-Recall on PiSP levels waits for a tagged recording, so the live-path column above keeps its
-"box2 companion, timing only" label.
+Recall on PiSP levels is checked on a tagged recording in "Live path, round 1": the same
+frames found and the same corners as box2.
 
 ### Recall 3: why more correct tags make a worse map (2026-11-06)
 
@@ -3133,3 +3141,58 @@ the wait is not CPU time; `compute` is the number to compare with the stage node
 timers start once the frame is complete. Raze #2's live path confirms it: every frame there
 arrives cached and row-progressive with either L1, the copy never runs, and the longer handler
 time with the ISP's L1 is row wait (same CPU per frame).
+
+### Live path, round 1: a tagged PiSP recording (2026-11-06)
+
+A 36h11 tag (id 16, 216-284 px a side) stood still in front of Raze #1's camera. Styx
+recorded 1200 live frames at 1280x800, 30 fps (`Frames::gray().size(1280, 800).fps(30)
+.pyramid(1)`): each frame's luma and the PiSP's half-size output (the companion, a cached
+`pispbe` dma-buf, 2x2 box filter as Styx 7cff38cc sets it). The ISP skipped 9 frames, and
+every recorded frame has its level. The PiSP level against a box2 of the same luma: 88.95%
+of pixels identical, the rest 1 grey level off, max 2 (the back end averages before
+rounding). Only that half-size level came from the ISP: the coarse pass's quarter-size level
+was built on the CPU from it, here and on the board. So the Lanczos L2 and L3 on output 0 in
+Styx e756892 (fixed in d471bd2b) do not touch these numbers. A run on that Styx's hardware
+L2 or L3 would be suspect.
+
+`tag_compare_bench --level` attaches each recorded level as the frame's companion; without it
+the bench builds the CPU box2 level. Recall and corners, x86 (the board gives the same frames
+and ids, corners within 0.0002 px):
+
+| Mode | Found id 16, PiSP level | Found id 16, CPU box2 | Corners PiSP vs box2, median / p95 / max px | Frames with identical corners |
+| --- | ---: | ---: | ---: | ---: |
+| Tracked (stream path) | 1197 / 1200 | 1197 / 1200 | 0.0000 / 0.0001 / 0.173 | 1136 / 1197 |
+| Search (every frame a full search) | 1197 / 1200 | 1197 / 1200 | 0.0000 / 0.0000 / 0.032 | 1183 / 1197 |
+
+Both paths miss the same three frames: frames 0-2, where the exposure was still settling. No
+other id was reported. The corners are refined on the full-size luma, so the level only
+changes which candidates reach the refinement, and the corners agree. The tracked path's
+0.173 px is one frame whose window came from a slightly different previous fix.
+
+Corner stability on the static tag, per corner over the 1197 frames: the standard deviation
+of x and y is 0.010-0.023 px (mean radial 0.021 px), the same on the PiSP level and on box2
+to the fourth decimal. Half the frame-to-frame difference, which ignores slow drift, is
+0.004-0.012 px per axis (mean radial 0.010 px).
+
+Timing on the live path: Raze #1, image dev.934+599c63cd, `tag_compare_bench` from dev
+f0030ee8 with `--level` and `--cold`, CPU 3, one session under the board lock, 6 alternating
+rounds of all twelve runs, all 1200 frames, warmup 1. `--cold on` writes through 16 MB before
+each frame's timer, so the frame and the level are read from DRAM as a camera's are. Medians
+over the rounds of each run's p50 / p99, ms:
+
+| Level | Tracked p50 / p99 | Search p50 / p99 |
+| --- | ---: | ---: |
+| CPU box2, built in the timed region, frame in cache | 0.655 / 0.870 | 0.797 / 0.903 |
+| Box2 companion, in cache (the column above) | 0.559 / 0.759 | 0.703 / 0.795 |
+| PiSP level, in cache | 0.569 / 0.771 | 0.717 / 0.804 |
+| CPU box2 built from a cold frame | 1.003 / 1.460 | 1.158 / 1.609 |
+| PiSP level and frame cold (the live path) | 0.690 / 0.986 | 0.839 / 1.123 |
+
+Per-round p50 differences, tracked: PiSP cold minus CPU cold -0.218 to -0.338 (6/6); PiSP
+cold minus PiSP in cache +0.098 to +0.133; PiSP minus box2 companion, both in cache, +0.008
+to +0.017 (6/6; search +0.013 to +0.016), so the PiSP's one-grey-level differences cost the
+detector about 0.01 ms. Each run's detections were identical across rounds. (A cold box2
+companion is not listed: the bench builds it after the flush, which warms the frame again.)
+
+On the live path the PiSP level saves about 0.31 ms p50 per tracked frame over building the
+level on the CPU, at the same recall and the same corners.

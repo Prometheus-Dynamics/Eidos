@@ -35,6 +35,17 @@
 //! records the level's build, untimed. The level is the same box level, so
 //! the detections are those of `--companion off` (the default).
 //!
+//! `--level LEVEL` attaches a recorded half-size level instead (headerless
+//! grey, `--height / 2` rows of `--width / 2` bytes per frame, in step with
+//! `--raw`): a camera ISP's own level, such as a recording of the PiSP's
+//! half-size output with its luma. The timed region is the detector call
+//! alone and `level_ms` is 0.
+//!
+//! `--cold on` writes through a buffer larger than the caches before each
+//! frame's timer starts (untimed), so the frame and its level are read from
+//! DRAM, as a camera's frame arrives, rather than from the cache the copy
+//! into the frame warmed.
+//!
 //! `--frames 0` (or none) reads every frame.
 //!
 //! `--fine-start B` starts the tracked detector's full-resolution band
@@ -60,13 +71,16 @@
 
 use std::{
     fs,
+    hint::black_box,
     io::{BufWriter, Read, Seek, SeekFrom, Write},
     path::PathBuf,
     time::Instant,
 };
 
 use eidos_core::stage_probe::StageScope;
-use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
+use eidos_core::{
+    BufferPool, ColorSpace, CompanionKind, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution,
+};
 use eidos_daedalus::aruco::{Dictionary, TrackedGroupConfig};
 use eidos_detectors::aruco::{TrackedTagArgs, TrackedTagDetector, TrackedTagOutput};
 
@@ -92,6 +106,8 @@ struct Args {
     frames: Option<usize>,
     warmup: usize,
     companion: bool,
+    level: Option<PathBuf>,
+    cold: bool,
     jsonl: PathBuf,
     ms_csv: PathBuf,
     fine_start: usize,
@@ -100,13 +116,13 @@ struct Args {
 }
 
 const USAGE: &str = "tag_compare_bench --raw RAW --width W --height H --mode full|search|tracked \
-[--frames N] [--warmup N] [--companion on|off] [--fine-start B] [--dictionary NAME] \
-[--stage-metrics OUT.csv] --jsonl OUT.jsonl --ms-csv OUT.csv";
+[--frames N] [--warmup N] [--companion on|off] [--level LEVEL] [--cold on|off] \
+[--fine-start B] [--dictionary NAME] [--stage-metrics OUT.csv] --jsonl OUT.jsonl --ms-csv OUT.csv";
 
 fn parse_args() -> BoxResult<Args> {
     let (mut raw, mut width, mut height, mut mode) = (None, None, None, None);
     let (mut frames, mut warmup, mut jsonl, mut ms_csv) = (None, 0, None, None);
-    let mut companion = false;
+    let (mut companion, mut level, mut cold) = (false, None, false);
     let mut fine_start = 0;
     let mut dictionary = Dictionary::AprilTag36h11;
     let mut stage_metrics = None;
@@ -134,6 +150,14 @@ fn parse_args() -> BoxResult<Args> {
                     "on" => true,
                     "off" => false,
                     other => return Err(format!("--companion takes on|off, not {other}").into()),
+                }
+            }
+            "--level" => level = Some(PathBuf::from(value()?)),
+            "--cold" => {
+                cold = match value()?.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    other => return Err(format!("--cold takes on|off, not {other}").into()),
                 }
             }
             "--jsonl" => jsonl = Some(PathBuf::from(value()?)),
@@ -166,6 +190,8 @@ fn parse_args() -> BoxResult<Args> {
         frames,
         warmup,
         companion,
+        level,
+        cold,
         jsonl: jsonl.ok_or_else(|| missing("--jsonl"))?,
         ms_csv: ms_csv.ok_or_else(|| missing("--ms-csv"))?,
         fine_start,
@@ -201,21 +227,46 @@ struct Runner {
     out: TrackedTagOutput,
     mode: Mode,
     companion: bool,
+    /// The level's format, with `--level`.
+    level_format: Option<MediaFormat>,
+    /// Written through before each frame with `--cold` (empty otherwise).
+    evict: Vec<u8>,
 }
 
+/// Larger than the CM5's caches (512 KB L2 per core, 2 MB L3).
+const EVICT_BYTES: usize = 16 << 20;
+
 impl Runner {
-    /// Copies `pixels` into a pooled frame (untimed), then times the level
-    /// and the detector call, or with `companion` the detector call alone.
-    /// Returns (timed ms, level ms).
-    fn frame(&mut self, index: usize, pixels: &[u8]) -> BoxResult<(f64, f64)> {
+    /// Copies `pixels` (and `level`, the recorded level) into pooled frames
+    /// (untimed), then times the level and the detector call, or with
+    /// `companion` or a recorded level the detector call alone. Returns
+    /// (timed ms, level ms).
+    fn frame(&mut self, index: usize, pixels: &[u8], level: &[u8]) -> BoxResult<(f64, f64)> {
         let mut buffer = self.pool.lease();
         buffer.resize(pixels.len());
         buffer.as_mut_slice().copy_from_slice(pixels);
         let meta = FrameMeta::new(self.format, index as u64);
-        let frame = FrameLease::single_plane(meta, buffer, pixels.len(), self.width);
+        let mut frame = FrameLease::single_plane(meta, buffer, pixels.len(), self.width);
+        if let Some(format) = self.level_format {
+            let mut buffer = self.level_pool.lease();
+            buffer.resize(level.len());
+            buffer.as_mut_slice().copy_from_slice(level);
+            let width = format.resolution.width.get() as usize;
+            let plane = FrameLease::single_plane(
+                FrameMeta::new(format, index as u64),
+                buffer,
+                level.len(),
+                width,
+            );
+            frame = frame.with_companion(CompanionKind::Pyramid { level: 1 }, plane)?;
+        }
+        for byte in self.evict.iter_mut().step_by(64) {
+            *byte = byte.wrapping_add(1);
+        }
+        black_box(&mut self.evict);
         let _frame_stage = StageScope::enter("tag.frame");
         let t0 = Instant::now();
-        if matches!(self.mode, Mode::Full) && !self.companion {
+        if matches!(self.mode, Mode::Full) && !self.companion && self.level_format.is_none() {
             // Raw grey in: the detector builds its levels as it thresholds them.
             let _detect_stage = StageScope::enter("tag.detect");
             self.detector
@@ -223,7 +274,11 @@ impl Runner {
             return Ok((t0.elapsed().as_secs_f64() * 1e3, 0.0));
         }
         let level_stage = StageScope::enter("tag.level");
-        let frame = frame.with_box_pyramid_in(1, 1, &self.level_pool)?;
+        let frame = if self.level_format.is_some() {
+            frame
+        } else {
+            frame.with_box_pyramid_in(1, 1, &self.level_pool)?
+        };
         drop(level_stage);
         let t1 = Instant::now();
         let level = frame.pyramid_level(1).ok_or("frame has no pyramid level")?;
@@ -258,7 +313,11 @@ impl Runner {
         }
         #[cfg(not(all(feature = "stage-metrics", target_os = "linux")))]
         let _ = report;
-        let start = if self.companion { t1 } else { t0 };
+        let start = if self.companion || self.level_format.is_some() {
+            t1
+        } else {
+            t0
+        };
         Ok((
             (t2 - start).as_secs_f64() * 1e3,
             (t1 - t0).as_secs_f64() * 1e3,
@@ -271,6 +330,21 @@ fn main() -> BoxResult<()> {
     let frame_bytes = args.width * args.height;
     let resolution =
         Resolution::new(args.width as u32, args.height as u32).ok_or("invalid resolution")?;
+    let (level_width, level_height) = (args.width / 2, args.height / 2);
+    let level_bytes = if args.level.is_some() {
+        level_width * level_height
+    } else {
+        0
+    };
+    let level_format = match args.level {
+        Some(_) => Some(MediaFormat::new(
+            FourCc::GREY,
+            Resolution::new(level_width as u32, level_height as u32)
+                .ok_or("invalid level resolution")?,
+            ColorSpace::Unknown,
+        )),
+        None => None,
+    };
     let mut runner = Runner {
         pool: BufferPool::with_limits(2, frame_bytes, 2),
         level_pool: BufferPool::lazy(0, 2),
@@ -280,6 +354,12 @@ fn main() -> BoxResult<()> {
         out: TrackedTagOutput::default(),
         mode: args.mode,
         companion: args.companion,
+        level_format,
+        evict: if args.cold {
+            vec![0; EVICT_BYTES]
+        } else {
+            Vec::new()
+        },
     };
     runner.detector.start_fine_sweep_at(args.fine_start);
     // Frames are read one at a time (untimed), so a long recording never has
@@ -289,14 +369,31 @@ fn main() -> BoxResult<()> {
     if let Some(limit) = args.frames.filter(|&limit| limit > 0) {
         count = count.min(limit);
     }
+    let mut levels = match &args.level {
+        Some(path) => {
+            let levels = fs::File::open(path)?;
+            if levels.metadata()?.len() < (count * level_bytes) as u64 {
+                return Err(format!("{} holds fewer levels than frames", path.display()).into());
+            }
+            Some(levels)
+        }
+        None => None,
+    };
     let mut pixels = vec![0u8; frame_bytes];
+    let mut level = vec![0u8; level_bytes];
     for index in 0..args.warmup.min(count) {
         file.read_exact(&mut pixels)?;
-        runner.frame(index, &pixels)?;
+        if let Some(levels) = &mut levels {
+            levels.read_exact(&mut level)?;
+        }
+        runner.frame(index, &pixels, &level)?;
     }
     runner.detector.reset();
     runner.detector.start_fine_sweep_at(args.fine_start);
     file.seek(SeekFrom::Start(0))?;
+    if let Some(levels) = &mut levels {
+        levels.seek(SeekFrom::Start(0))?;
+    }
 
     let mut jsonl = BufWriter::new(fs::File::create(&args.jsonl)?);
     let mut csv = BufWriter::new(fs::File::create(&args.ms_csv)?);
@@ -310,7 +407,10 @@ fn main() -> BoxResult<()> {
     }
     for index in 0..count {
         file.read_exact(&mut pixels)?;
-        let (ms, level_ms) = runner.frame(index, &pixels)?;
+        if let Some(levels) = &mut levels {
+            levels.read_exact(&mut level)?;
+        }
+        let (ms, level_ms) = runner.frame(index, &pixels, &level)?;
         #[cfg(all(feature = "stage-metrics", target_os = "linux"))]
         eidos_benches::stage_metrics::frame_done();
         times.push(ms);
@@ -347,13 +447,19 @@ fn main() -> BoxResult<()> {
     }
     times.sort_by(f64::total_cmp);
     println!(
-        "frames {count} mode {} companion {} p50 {:.4} p99 {:.4} max {:.4} detections {total}",
+        "frames {count} mode {} companion {}{}{} p50 {:.4} p99 {:.4} max {:.4} detections {total}",
         match args.mode {
             Mode::Full => "full",
             Mode::Search => "search",
             Mode::Tracked => "tracked",
         },
         if args.companion { "on" } else { "off" },
+        if args.level.is_some() {
+            " level recorded"
+        } else {
+            ""
+        },
+        if args.cold { " cold" } else { "" },
         percentile(&times, 0.50),
         percentile(&times, 0.99),
         times.last().copied().unwrap_or(0.0),
