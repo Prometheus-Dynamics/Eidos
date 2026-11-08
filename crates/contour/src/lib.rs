@@ -12,24 +12,6 @@ pub use eidos_geometry::{PointF, PointI, Quad, RectI, RotatedRect, SizeF};
 
 pub type EidosResult<T> = Result<T, EidosError>;
 
-/// Reads a boolean tuning knob from the environment: `Some(true)` for `1`
-/// or `true` (any case), `Some(false)` for any other value, `None` when it
-/// is unset or not Unicode. Without `std` there is no environment, so every
-/// knob takes its default.
-pub(crate) fn env_flag(name: &str) -> Option<bool> {
-    #[cfg(feature = "std")]
-    {
-        std::env::var(name)
-            .ok()
-            .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
-    }
-    #[cfg(not(feature = "std"))]
-    {
-        let _ = name;
-        None
-    }
-}
-
 #[cfg(test)]
 mod accel;
 mod analysis;

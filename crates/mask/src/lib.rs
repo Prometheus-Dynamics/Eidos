@@ -31,7 +31,6 @@ mod compact_run_roi;
 mod components;
 pub use components::BitmaskCclRetireBoundary;
 mod derived_luma_vector;
-mod env_knob;
 mod filters;
 mod labeled_rowrun_range;
 mod luma_vector;
@@ -96,19 +95,15 @@ pub(crate) use run_label::{
     ComponentRootRunSpan, ComponentRunEntrySplitBoundaryMergeArgs,
     ComponentRunEntrySplitBoundaryMergeConfig, ComponentRunEntrySplitBoundaryMergeReport,
     ComponentRunEntrySplitBoundaryMergeScratch, ComponentRunEntrySplitBoundaryMerger,
-    ComponentRunLabelEventSink, ComponentRunLabelRunEvent, ComponentRunLabelUnionEvent,
     ComponentRunRootChainAppendScratch, ComponentRunRootChainBuildScratch,
     ComponentRunSplitBoundaryMergeConfig, ComponentRunSplitBoundaryMergeReport,
-    ComponentRunSplitBoundaryMergeScratch, TraceComponentLabelCompressAllArgs,
-    TraceComponentLabelCompressAllReport, TraceComponentLabelCompressArgs,
-    TraceComponentLabelResolveConfig, TraceComponentLabelResolveReport,
-    TraceComponentLabelResolveScratch, TraceComponentLabelResolver,
-    TraceComponentRootRunSpanChainAppendScratch, TraceComponentRunRelabelBoundsRunCollectScratch,
+    ComponentRunSplitBoundaryMergeScratch, TraceComponentRootRunSpanChainAppendScratch,
+    TraceComponentRunRelabelBoundsRunCollectScratch,
     TraceComponentRunRelabelBoundsSpanCollectScratch, TraceComponentRunRootRelabelBoundsArgs,
     TraceComponentRunRootRelabelScratch, TraceComponentRunSplitBoundaryMergeArgs,
     TraceComponentRunSplitBoundaryMergeConfig, TraceComponentRunSplitBoundaryMergeReport,
     TraceComponentRunSplitBoundaryMergeScratch, TraceComponentRunSplitBoundaryMerger,
-    component_label_find_compress, component_label_find_readonly, component_label_union_min_root,
+    component_label_find_compress, component_label_union_min_root,
     component_label_union_min_root_with_stats,
 };
 pub use threshold::OtsuThreshold;

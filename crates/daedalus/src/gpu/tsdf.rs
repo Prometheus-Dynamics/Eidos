@@ -108,8 +108,8 @@ pub struct GpuTsdf {
     gather_seams: Option<wgpu::ComputePipeline>,
     params: wgpu::Buffer,
     gathered: Option<GpuStorage>,
-    /// The packed reads in host-cached memory the CPU reads in place (see
-    /// [`super::mapped_reads`]), sized for a whole piece, and the ticket of
+    /// The packed reads in host-cached memory the CPU reads in place,
+    /// sized for a whole piece, and the ticket of
     /// the packing written into it.
     gathered_cached: Option<std::sync::Arc<GpuStorage>>,
     gather_ticket: Option<std::sync::Arc<GpuTicket>>,
@@ -257,16 +257,10 @@ impl GpuTsdf {
         // The mesher's reads: their buffer (a piece's size) and a first
         // readback (its staging), so the first mesh makes neither.
         if self.gathered.is_none() {
-            // A piece at its most when there is no host-cached buffer.
-            let size = if super::mapped_reads() {
-                WARM_GATHER
-            } else {
-                GATHER_MAX
-            };
-            grow(&gpu, &mut self.gathered, "eidos.tsdf.gathered", size)?;
+            grow(&gpu, &mut self.gathered, "eidos.tsdf.gathered", WARM_GATHER)?;
             return Ok(true);
         }
-        if super::mapped_reads() && self.gathered_cached.is_none() {
+        if self.gathered_cached.is_none() {
             let bytes = GATHER_MAX as u64;
             if let Ok(storage) = super::audit::create(
                 &gpu,
@@ -840,27 +834,20 @@ impl GpuTsdf {
                         .map_err(|e| format!("GPU TSDF scratch: {e}"))?,
                     );
                 }
-                // A page's draws a unit: encoded on later polls (one each)
-                // with `split_submit`, all here otherwise.
+                // A page's draws a unit: encoded on later polls, one each.
                 self.page_queue.clear();
                 for (index, &(first, count)) in ranges.iter().enumerate() {
                     if count > 0 {
                         self.page_queue.push_back((index, first, count));
                     }
                 }
-                if super::split_submit() {
-                    let next = gpu
-                        .device
-                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                            label: Some("eidos.tsdf"),
-                        });
-                    self.encoded
-                        .push_back(std::mem::replace(&mut encoder, next).finish());
-                } else {
-                    while let Some((index, first, count)) = self.page_queue.pop_front() {
-                        self.encode_page(&mut encoder, index, first, count)?;
-                    }
-                }
+                let next = gpu
+                    .device
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("eidos.tsdf"),
+                    });
+                self.encoded
+                    .push_back(std::mem::replace(&mut encoder, next).finish());
             }
             None => {
                 let pipeline = self.pipeline.as_ref().ok_or("GPU TSDF kernel not built")?;
@@ -911,12 +898,8 @@ impl GpuTsdf {
         super::trace(&"tsdf submit part: pages and encode", part_tick);
         let part_tick = Instant::now();
         let commands = encoder.finish();
-        if super::split_submit() {
-            // The queue's submissions on the next polls, one each.
-            self.encoded.push_back(commands);
-        } else {
-            self.queue_submit(commands);
-        }
+        // The queue's submissions on the next polls, one each.
+        self.encoded.push_back(commands);
         super::trace(&"tsdf submit part: submit", part_tick);
         Ok(())
     }
@@ -1319,7 +1302,7 @@ impl GpuTsdf {
 /// A storage buffer of at least `bytes`, grown (not kept) as needed.
 /// [`grow`] for a buffer the CPU writes and the GPU reads: host-mapped where
 /// the device allows it (written in place, no staging copy and no queue
-/// copy; see [`super::mapped_uploads`]), a device buffer otherwise. Grown
+/// copy), a device buffer otherwise. Grown
 /// to the largest size asked for.
 fn grow_upload<'a>(
     gpu: &GpuDevice,
@@ -1328,10 +1311,9 @@ fn grow_upload<'a>(
     bytes: usize,
 ) -> Result<&'a GpuStorage, String> {
     let need = (bytes as u64).max(16).next_multiple_of(16);
-    if super::mapped_uploads()
-        && slot
-            .as_ref()
-            .is_none_or(|s| !s.is_host_mapped() || s.size() < need)
+    if slot
+        .as_ref()
+        .is_none_or(|s| !s.is_host_mapped() || s.size() < need)
     {
         let made = super::audit::create(gpu, "storage (host-mapped)", label, need, || {
             GpuStorage::new_host_mapped(&gpu.context, need, Some(label))

@@ -152,20 +152,12 @@ impl ContourFinder {
         }
         self.suzuki_u8_row_states.resize(height, SUZUKI_ROW_EMPTY);
         self.suzuki_u8_row_states.fill(SUZUKI_ROW_EMPTY);
-        static COMPACT_SPARSE_CLEAR: eidos_core::sync::OnceLock<bool> =
-            eidos_core::sync::OnceLock::new();
-        let sparse_clear = *COMPACT_SPARSE_CLEAR
-            .get_or_init(|| crate::env_flag("CONTOUR_COMPACT_SPARSE_CLEAR").unwrap_or(true));
-        if sparse_clear {
-            self.suzuki_labels_u8[..padded_width].fill(0);
-            self.suzuki_labels_u8[(padded_height - 1) * padded_width..padded_pixels].fill(0);
-            for y in 0..height {
-                let row_base = (y + 1) * padded_width;
-                self.suzuki_labels_u8[row_base] = 0;
-                self.suzuki_labels_u8[row_base + width + 1] = 0;
-            }
-        } else {
-            self.suzuki_labels_u8[..padded_pixels].fill(0);
+        self.suzuki_labels_u8[..padded_width].fill(0);
+        self.suzuki_labels_u8[(padded_height - 1) * padded_width..padded_pixels].fill(0);
+        for y in 0..height {
+            let row_base = (y + 1) * padded_width;
+            self.suzuki_labels_u8[row_base] = 0;
+            self.suzuki_labels_u8[row_base + width + 1] = 0;
         }
 
         let roi_x0 = roi.x as usize;
@@ -194,10 +186,7 @@ impl ContourFinder {
                 let first = row_runs.partition_point(|run| run.end_x as usize <= roi_x0);
                 let last = first
                     + row_runs[first..].partition_point(|run| (run.start_x as usize) < roi_x1);
-                if sparse_clear
-                    && first < last
-                    && self.suzuki_u8_row_states[dst_y] == SUZUKI_ROW_EMPTY
-                {
+                if first < last && self.suzuki_u8_row_states[dst_y] == SUZUKI_ROW_EMPTY {
                     self.suzuki_labels_u8[row_base..row_base + width].fill(0);
                 }
                 for run in &row_runs[first..last] {
@@ -229,19 +218,16 @@ impl ContourFinder {
                 self.suzuki_u8_row_states[dst_y] = new_state;
             }
         }
-        if sparse_clear {
-            for y in 0..height {
-                if self.suzuki_u8_row_states[y] != SUZUKI_ROW_EMPTY {
-                    continue;
-                }
-                let previous_nonempty =
-                    y > 0 && self.suzuki_u8_row_states[y - 1] != SUZUKI_ROW_EMPTY;
-                let next_nonempty =
-                    y + 1 < height && self.suzuki_u8_row_states[y + 1] != SUZUKI_ROW_EMPTY;
-                if previous_nonempty || next_nonempty {
-                    let row_base = (y + 1) * padded_width + 1;
-                    self.suzuki_labels_u8[row_base..row_base + width].fill(0);
-                }
+        for y in 0..height {
+            if self.suzuki_u8_row_states[y] != SUZUKI_ROW_EMPTY {
+                continue;
+            }
+            let previous_nonempty = y > 0 && self.suzuki_u8_row_states[y - 1] != SUZUKI_ROW_EMPTY;
+            let next_nonempty =
+                y + 1 < height && self.suzuki_u8_row_states[y + 1] != SUZUKI_ROW_EMPTY;
+            if previous_nonempty || next_nonempty {
+                let row_base = (y + 1) * padded_width + 1;
+                self.suzuki_labels_u8[row_base..row_base + width].fill(0);
             }
         }
 

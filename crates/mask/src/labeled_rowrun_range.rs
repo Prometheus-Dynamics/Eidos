@@ -1,14 +1,10 @@
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
-use crate::run_label::{
-    ComponentRunLabelEventSink, ComponentRunLabelRunEvent, component_label_find_compress,
-    component_label_find_readonly, component_run_label_geometry_events_enabled,
-};
+use crate::run_label::component_label_find_compress;
 use crate::{
     ComponentRunEntrySplitBoundaryMergeArgs, ComponentRunEntrySplitBoundaryMerger,
-    ComponentRunRecord, ComponentRunSpanEntry, EidosResult, TraceComponentLabelCompressAllArgs,
-    TraceComponentLabelResolveScratch, TraceComponentLabelResolver,
+    ComponentRunRecord, ComponentRunSpanEntry, EidosResult,
     TraceComponentRunSplitBoundaryMergeArgs, TraceComponentRunSplitBoundaryMergeConfig,
     TraceComponentRunSplitBoundaryMergeScratch, TraceComponentRunSplitBoundaryMerger,
 };
@@ -61,7 +57,6 @@ pub type TraceLabeledRowrunTwoRangeJoinCleanReport = TraceLabeledRowrunTwoRangeJ
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TraceLabeledRowrunTwoRangeJoinScratch {
     boundary_merge: TraceComponentRunSplitBoundaryMergeScratch,
-    label_resolve: TraceComponentLabelResolveScratch,
 }
 
 pub type TraceLabeledRowrunTwoRangeJoinCleanScratch = TraceLabeledRowrunTwoRangeJoinScratch;
@@ -263,119 +258,6 @@ impl TraceLabeledRowrunTwoRangeJoiner {
             compressed_label_count,
         })
     }
-
-    pub fn join_with_events<S>(
-        &self,
-        args: TraceLabeledRowrunTwoRangeJoinArgs<'_>,
-        scratch: &mut TraceLabeledRowrunTwoRangeJoinScratch,
-        sink: &mut S,
-    ) -> EidosResult<TraceLabeledRowrunTwoRangeJoinReport>
-    where
-        S: ComponentRunLabelEventSink,
-    {
-        if !component_run_label_geometry_events_enabled() {
-            return self.join(args, scratch);
-        }
-
-        let _ = self.config;
-        let top_run_len = args.top_runs.len();
-        let top_label_len = args.top_parent.len();
-        let bottom_run_count = args.bottom_runs.len();
-        let bottom_label_count = args.bottom_parent.len();
-        let current_label_offset = if args.defer_bottom_label_offset {
-            top_label_len
-        } else {
-            0
-        };
-
-        if !args.defer_bottom_label_offset {
-            for run in args.bottom_runs.iter_mut() {
-                run.label = (run.label as usize).saturating_add(top_label_len) as u16;
-            }
-        }
-
-        args.top_runs.reserve(args.bottom_runs.len());
-        args.top_runs.append(args.bottom_runs);
-        append_joined_bottom_row_offsets(
-            args.top_row_offsets,
-            args.split_y,
-            args.height,
-            top_run_len,
-            bottom_run_count,
-            args.bottom_row_offsets,
-        );
-
-        args.top_parent.reserve(args.bottom_parent.len());
-        for parent in args.bottom_parent.iter().copied() {
-            args.top_parent.push(parent.saturating_add(top_label_len));
-        }
-
-        if args.build_bounds {
-            args.top_x0.append(args.bottom_x0);
-            args.top_y0.append(args.bottom_y0);
-            args.top_x1.append(args.bottom_x1);
-            args.top_y1.append(args.bottom_y1);
-            args.top_pixels.append(args.bottom_pixels);
-        }
-
-        for (offset, run) in args.top_runs[top_run_len..].iter().copied().enumerate() {
-            let label = run.component_label().saturating_add(current_label_offset);
-            sink.run(ComponentRunLabelRunEvent {
-                run_index: top_run_len + offset,
-                y: run.component_y(),
-                x0: run.component_x0(),
-                x1: run.component_x1(),
-                label,
-                root: component_label_find_readonly(args.top_parent.as_slice(), label),
-            });
-        }
-
-        let boundary_report =
-            TraceComponentRunSplitBoundaryMerger::new(TraceComponentRunSplitBoundaryMergeConfig {
-                merge_bounds: args.build_bounds,
-            })
-            .merge_with_events(
-                TraceComponentRunSplitBoundaryMergeArgs {
-                    split_y: args.split_y,
-                    current_label_offset,
-                    runs: args.top_runs.as_slice(),
-                    row_offsets: args.top_row_offsets.as_slice(),
-                    parent: args.top_parent,
-                    x0: args.build_bounds.then_some(args.top_x0),
-                    y0: args.build_bounds.then_some(args.top_y0),
-                    x1: args.build_bounds.then_some(args.top_x1),
-                    y1: args.build_bounds.then_some(args.top_y1),
-                    pixels: args.build_bounds.then_some(args.top_pixels),
-                },
-                &mut scratch.boundary_merge,
-                sink,
-            )?;
-
-        let mut compressed_label_count = 0usize;
-        if args.compress_labels {
-            let label_count = args.top_parent.len();
-            compressed_label_count = TraceComponentLabelResolver::default()
-                .compress_all(
-                    TraceComponentLabelCompressAllArgs {
-                        parent: args.top_parent,
-                        label_count,
-                    },
-                    &mut scratch.label_resolve,
-                )
-                .label_count;
-        }
-
-        Ok(TraceLabeledRowrunTwoRangeJoinReport {
-            top_run_len_before_join: top_run_len,
-            top_label_len_before_join: top_label_len,
-            run_count: args.top_runs.len(),
-            label_count: args.top_parent.len(),
-            bottom_run_count,
-            bottom_label_count,
-            boundary_union_count: boundary_report.union_count,
-            compressed_label_count,
-        })
-    }
 }
 
 fn compress_flat_two_range_boundary_parents<R: ComponentRunSpanEntry>(
@@ -563,18 +445,6 @@ impl TraceLabeledRowrunTwoRangeJoinCleaner {
             survivor_roots,
         )
     }
-
-    pub fn join_with_events<S>(
-        &self,
-        args: TraceLabeledRowrunTwoRangeJoinCleanArgs<'_>,
-        scratch: &mut TraceLabeledRowrunTwoRangeJoinCleanScratch,
-        sink: &mut S,
-    ) -> EidosResult<TraceLabeledRowrunTwoRangeJoinCleanReport>
-    where
-        S: ComponentRunLabelEventSink,
-    {
-        self.joiner.join_with_events(args, scratch, sink)
-    }
 }
 
 impl Default for TraceLabeledRowrunTwoRangeJoinCleaner {
@@ -614,13 +484,9 @@ mod tests {
         let mut generic = vec![0usize, 1, 1, 2, 2, 4, 4, 6, 8];
         let mut specialized = generic.clone();
         let label_count = generic.len();
-        TraceComponentLabelResolver::default().compress_all(
-            TraceComponentLabelCompressAllArgs {
-                parent: generic.as_mut_slice(),
-                label_count,
-            },
-            &mut TraceComponentLabelResolveScratch,
-        );
+        for label in 0..label_count {
+            generic[label] = component_label_find_compress(generic.as_mut_slice(), label);
+        }
 
         let compressed = compress_flat_two_range_boundary_parents(
             runs.as_slice(),

@@ -171,25 +171,8 @@ fn stage_trace(label: &dyn std::fmt::Display, since: std::time::Instant) {
     }
 }
 
-/// Whether a mesh job's GPU load sizes its pieces by their cost on arrival
-/// (`EIDOS_DENSE_LOAD_PIECE=fixed`: 64 blocks a piece, as before; adaptive by
-/// default).
-#[cfg(feature = "gpu")]
-fn load_adaptive() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("EIDOS_DENSE_LOAD_PIECE").map_or(true, |v| v != "fixed"))
-}
-
 /// Blocks whose read-back voxels a push drops (see `voxels_to_drop`).
 const DROP_BLOCKS: usize = 512;
-
-/// Whether a keyframe's sweep and fill run while a mesh job's GPU load is
-/// in flight (`EIDOS_DENSE_LOAD_OVERLAP=0` makes keyframes wait for the
-/// whole mesh job, as before; on by default).
-fn load_overlap() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("EIDOS_DENSE_LOAD_OVERLAP").map_or(true, |v| v != "0"))
-}
 const MAX_PENDING: u32 = 16;
 const ADAPTIVE_SPACING: bool = true;
 
@@ -2049,10 +2032,8 @@ impl DenseMapper {
                 // The volume's GPU state on the next call: one set of
                 // pipelines built a tick.
                 self.gpu_tsdf_due = self.gpu_tsdf.is_none() && self.volume.block_count() == 0;
-                if crate::gpu::setup_blocking() {
-                    // The setup builds it all on this tick.
-                    self.set_gpu(Some(device));
-                }
+                // The setup builds it all on this tick.
+                self.set_gpu(Some(device));
             }
             Some(device) => {
                 // The volume moves to the GPU while it is empty: one already
@@ -2466,10 +2447,7 @@ impl DenseMapper {
                     // While the GPU packs and copies a piece of the mesh's
                     // load, the next keyframe's sweep and fill go on (they
                     // do not touch the volume); its integration waits.
-                    if self.mesh_waiting
-                        && load_overlap()
-                        && deadline.is_some_and(|d| !d.passed(self.steps))
-                    {
+                    if self.mesh_waiting && deadline.is_some_and(|d| !d.passed(self.steps)) {
                         if self.active.is_none()
                             && finished < KEYFRAMES_PER_TICK
                             && let Some(job) = self.ready.pop_front()
@@ -2521,7 +2499,7 @@ impl DenseMapper {
             // only while the time left exceeds the last piece's (a step each
             // with a step budget).
             let mut last = std::time::Duration::ZERO;
-            if self.gpu.is_some() && !self.gpu_warm && crate::gpu::setup_blocking() {
+            if self.gpu.is_some() && !self.gpu_warm {
                 self.gpu_setup(&mut report)?;
             }
             while self.gpu.is_some() && !self.gpu_warm {
@@ -2606,15 +2584,13 @@ impl DenseMapper {
         // Done once the sweep and the volume (made on the second tick) have
         // nothing left to build.
         self.gpu_warm = !did && self.gpu.is_some() && !self.gpu_tsdf_due;
-        if self.gpu_warm && !crate::gpu::setup_blocking() {
-            crate::gpu::mark_warm();
-        }
         report.sweep_ms += tick.elapsed().as_secs_f64() * 1e3;
         Ok(())
     }
 
-    /// The GPU setup (see `gpu::setup_blocking`): the warm-up's pieces all
-    /// at once, then the volume's page pool and nothing left to make later.
+    /// The GPU setup, on the node's first tick so no later tick makes GPU
+    /// state: the warm-up's pieces all at once, then the volume's page pool
+    /// for the map's whole block budget.
     #[cfg(feature = "gpu")]
     fn gpu_setup(&mut self, report: &mut PushReport) -> Result<(), String> {
         let tick = std::time::Instant::now();
@@ -2627,7 +2603,7 @@ impl DenseMapper {
         }
         self.volume.reserve_blocks(MAX_BLOCKS as usize);
         if let Some(tsdf) = self.gpu_tsdf.as_mut() {
-            match tsdf.reserve_pool(crate::gpu::pool_blocks(MAX_BLOCKS as usize)) {
+            match tsdf.reserve_pool(MAX_BLOCKS as usize) {
                 Ok(pages) => {
                     crate::gpu::trace(&format_args!("setup: {pages} volume pages"), tick);
                 }
@@ -3465,7 +3441,7 @@ impl DenseMapper {
         // step's, on its own tick: about a millisecond whatever the size on
         // the CM5, so counting it here shrank the pieces to nothing.
         let took = step_start.elapsed().as_secs_f64() * 1e3;
-        if took > 0.0 && load_adaptive() {
+        if took > 0.0 {
             let last = if load.piece == 0 {
                 LOAD_PIECE
             } else {

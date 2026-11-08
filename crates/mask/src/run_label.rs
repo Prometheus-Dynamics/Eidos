@@ -208,57 +208,6 @@ pub enum ComponentBoundsPrepareMode {
     LazyResetTouched,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ComponentRunLabelRunEvent {
-    pub run_index: usize,
-    pub y: usize,
-    pub x0: usize,
-    pub x1: usize,
-    pub label: usize,
-    pub root: usize,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ComponentRunLabelUnionEvent {
-    pub run_index: usize,
-    pub previous_run_index: usize,
-    pub current_label: usize,
-    pub previous_label: usize,
-    pub keep: usize,
-    pub drop: usize,
-}
-
-pub trait ComponentRunLabelEventSink {
-    fn run(&mut self, _event: ComponentRunLabelRunEvent) {}
-    fn union(&mut self, _event: ComponentRunLabelUnionEvent) {}
-}
-
-impl ComponentRunLabelEventSink for () {}
-
-impl<RunFn, UnionFn> ComponentRunLabelEventSink for (RunFn, UnionFn)
-where
-    RunFn: FnMut(ComponentRunLabelRunEvent),
-    UnionFn: FnMut(ComponentRunLabelUnionEvent),
-{
-    fn run(&mut self, event: ComponentRunLabelRunEvent) {
-        (self.0)(event);
-    }
-
-    fn union(&mut self, event: ComponentRunLabelUnionEvent) {
-        (self.1)(event);
-    }
-}
-
-pub(crate) fn component_run_label_geometry_events_enabled() -> bool {
-    env_bool_run_label("EIDOS_MASK_ROW_LABEL_GEOMETRY_EVENTS")
-        || env_bool_run_label("FASTEDGE_DIRECT_ONLINE_GEOM_SIDECAR")
-        || env_bool_run_label("FASTEDGE_DIRECT_EXACT_ONLINE_GEOM_SIDECAR")
-}
-
-fn env_bool_run_label(name: &str) -> bool {
-    crate::env_knob::truthy(name).unwrap_or(false)
-}
-
 impl ComponentRunEntrySplitBoundaryMerger {
     pub fn new(config: ComponentRunEntrySplitBoundaryMergeConfig) -> Self {
         Self { config }
@@ -312,50 +261,6 @@ impl ComponentRunEntrySplitBoundaryMerger {
             root_areas,
         )
     }
-
-    pub fn merge_with_events<R, S>(
-        &self,
-        args: ComponentRunEntrySplitBoundaryMergeArgs<'_, R>,
-        _scratch: &mut ComponentRunEntrySplitBoundaryMergeScratch,
-        sink: &mut S,
-    ) -> EidosResult<ComponentRunEntrySplitBoundaryMergeReport>
-    where
-        R: ComponentRunSpanEntry,
-        S: ComponentRunLabelEventSink,
-    {
-        if !component_run_label_geometry_events_enabled() {
-            return self.merge(args, _scratch);
-        }
-
-        if self.config.merge_bounds {
-            let (Some(x0), Some(y0), Some(x1), Some(y1), Some(pixels)) =
-                (args.x0, args.y0, args.x1, args.y1, args.pixels)
-            else {
-                return Err(EidosError::InvalidFrameDescriptor {
-                    reason: "component run entry split boundary bounds merge requires bounds arrays",
-                });
-            };
-            merge_component_run_entry_split_boundary_impl_with_events(
-                args.split_y,
-                args.current_label_offset,
-                args.runs,
-                args.row_offsets,
-                args.parent,
-                Some((x0, y0, x1, y1, pixels)),
-                sink,
-            )
-        } else {
-            merge_component_run_entry_split_boundary_impl_with_events(
-                args.split_y,
-                args.current_label_offset,
-                args.runs,
-                args.row_offsets,
-                args.parent,
-                None,
-                sink,
-            )
-        }
-    }
 }
 
 impl Default for ComponentRunEntrySplitBoundaryMerger {
@@ -375,23 +280,6 @@ impl TraceComponentRunSplitBoundaryMerger {
         scratch: &mut TraceComponentRunSplitBoundaryMergeScratch,
     ) -> EidosResult<TraceComponentRunSplitBoundaryMergeReport> {
         ComponentRunEntrySplitBoundaryMerger::new(self.config).merge(args, &mut scratch.merge)
-    }
-
-    pub fn merge_with_events<R, S>(
-        &self,
-        args: TraceComponentRunSplitBoundaryMergeArgs<'_, R>,
-        scratch: &mut TraceComponentRunSplitBoundaryMergeScratch,
-        sink: &mut S,
-    ) -> EidosResult<TraceComponentRunSplitBoundaryMergeReport>
-    where
-        R: ComponentRunSpanEntry,
-        S: ComponentRunLabelEventSink,
-    {
-        ComponentRunEntrySplitBoundaryMerger::new(self.config).merge_with_events(
-            args,
-            &mut scratch.merge,
-            sink,
-        )
     }
 }
 
@@ -523,177 +411,9 @@ fn merge_component_run_entry_split_boundary_root_areas_impl<R: ComponentRunSpanE
     Ok(report)
 }
 
-fn merge_component_run_entry_split_boundary_impl_with_events<
-    R: ComponentRunSpanEntry,
-    S: ComponentRunLabelEventSink,
->(
-    split_y: usize,
-    current_label_offset: usize,
-    runs: &[R],
-    row_offsets: &[usize],
-    parent: &mut [usize],
-    mut bounds: Option<ComponentBoundsSlices<'_>>,
-    sink: &mut S,
-) -> EidosResult<ComponentRunSplitBoundaryMergeReport> {
-    let prev_start = row_offsets[split_y - 1].min(runs.len());
-    let prev_end = row_offsets[split_y].min(runs.len());
-    let curr_start = prev_end;
-    let curr_end = row_offsets[split_y + 1].min(runs.len());
-    if prev_start > prev_end || curr_start > curr_end {
-        return Err(EidosError::InvalidFrameDescriptor {
-            reason: "component run split boundary row offsets are not monotonic",
-        });
-    }
-
-    let mut report = ComponentRunSplitBoundaryMergeReport {
-        current_run_count: curr_end.saturating_sub(curr_start),
-        ..ComponentRunSplitBoundaryMergeReport::default()
-    };
-    let mut prev_start_index = prev_start;
-    for (current_offset, run) in runs[curr_start..curr_end].iter().copied().enumerate() {
-        while prev_start_index < prev_end
-            && runs[prev_start_index].component_x1() < run.component_x0()
-        {
-            prev_start_index += 1;
-            report.previous_scan_count = report.previous_scan_count.saturating_add(1);
-        }
-        let mut prev_index = prev_start_index;
-        let current_label = run.component_label().saturating_add(current_label_offset);
-        while prev_index < prev_end && runs[prev_index].component_x0() <= run.component_x1() {
-            let prev = runs[prev_index];
-            let previous_label = prev.component_label();
-            let current_root = cc_find(parent, current_label);
-            let previous_root = cc_find(parent, previous_label);
-            if current_root != previous_root {
-                let (keep, drop) = if current_root < previous_root {
-                    (current_root, previous_root)
-                } else {
-                    (previous_root, current_root)
-                };
-                sink.union(ComponentRunLabelUnionEvent {
-                    run_index: curr_start + current_offset,
-                    previous_run_index: prev_index,
-                    current_label,
-                    previous_label,
-                    keep,
-                    drop,
-                });
-            }
-            if let Some((ref mut x0, ref mut y0, ref mut x1, ref mut y1, ref mut pixels)) = bounds {
-                component_label_union_min_root_with_stats_from_roots(
-                    parent,
-                    x0,
-                    y0,
-                    x1,
-                    y1,
-                    pixels,
-                    current_root,
-                    previous_root,
-                );
-            } else {
-                component_label_union_min_root_from_roots(parent, current_root, previous_root);
-            }
-            report.union_count = report.union_count.saturating_add(1);
-            prev_index += 1;
-            report.previous_scan_count = report.previous_scan_count.saturating_add(1);
-        }
-    }
-    Ok(report)
-}
-
-#[inline]
-pub fn component_label_find_readonly(parent: &[usize], mut index: usize) -> usize {
-    if index >= parent.len() {
-        return index;
-    }
-    while parent[index] != index {
-        index = parent[index];
-        if index >= parent.len() {
-            return index;
-        }
-    }
-    index
-}
-
 #[inline]
 pub fn component_label_find_compress(parent: &mut [usize], index: usize) -> usize {
     cc_find(parent, index)
-}
-
-#[derive(Debug)]
-pub struct TraceComponentLabelCompressArgs<'a> {
-    pub parent: &'a mut [usize],
-    pub label: usize,
-}
-
-#[derive(Debug)]
-pub struct TraceComponentLabelCompressAllArgs<'a> {
-    pub parent: &'a mut [usize],
-    pub label_count: usize,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TraceComponentLabelResolveConfig;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TraceComponentLabelResolveReport {
-    pub root: usize,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TraceComponentLabelCompressAllReport {
-    pub label_count: usize,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct TraceComponentLabelResolveScratch;
-
-pub struct TraceComponentLabelResolver {
-    config: TraceComponentLabelResolveConfig,
-}
-
-impl TraceComponentLabelResolver {
-    pub fn new(config: TraceComponentLabelResolveConfig) -> Self {
-        Self { config }
-    }
-
-    pub fn find_compress(
-        &self,
-        args: TraceComponentLabelCompressArgs<'_>,
-        _scratch: &mut TraceComponentLabelResolveScratch,
-    ) -> TraceComponentLabelResolveReport {
-        let _ = self.config;
-        TraceComponentLabelResolveReport {
-            root: component_label_find_compress(args.parent, args.label),
-        }
-    }
-
-    pub fn compress_all(
-        &self,
-        args: TraceComponentLabelCompressAllArgs<'_>,
-        scratch: &mut TraceComponentLabelResolveScratch,
-    ) -> TraceComponentLabelCompressAllReport {
-        let label_count = args.label_count.min(args.parent.len());
-        for label in 0..label_count {
-            let root = self
-                .find_compress(
-                    TraceComponentLabelCompressArgs {
-                        parent: args.parent,
-                        label,
-                    },
-                    scratch,
-                )
-                .root;
-            args.parent[label] = root;
-        }
-        TraceComponentLabelCompressAllReport { label_count }
-    }
-}
-
-impl Default for TraceComponentLabelResolver {
-    fn default() -> Self {
-        Self::new(TraceComponentLabelResolveConfig)
-    }
 }
 
 #[inline]
@@ -818,26 +538,6 @@ mod tests {
         assert_eq!(report.union_count, 1);
         assert_eq!(parent, [0, 0]);
         assert_eq!(root_areas, [600, 0]);
-    }
-
-    #[test]
-    fn trace_component_label_resolver_compresses_parent_prefix() {
-        let mut parent = vec![1, 2, 2, 4, 4];
-        let mut scratch = TraceComponentLabelResolveScratch;
-
-        let report = TraceComponentLabelResolver::default().compress_all(
-            TraceComponentLabelCompressAllArgs {
-                parent: &mut parent,
-                label_count: 3,
-            },
-            &mut scratch,
-        );
-
-        assert_eq!(
-            report,
-            TraceComponentLabelCompressAllReport { label_count: 3 }
-        );
-        assert_eq!(parent, vec![2, 2, 2, 4, 4]);
     }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]

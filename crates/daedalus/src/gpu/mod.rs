@@ -146,49 +146,6 @@ pub(crate) fn engine_gpu(
     ctx.gpu()
 }
 
-/// Whether the GPU node builds its whole GPU state on its first tick, before
-/// any keyframe: every pipeline, buffer and texture of the sweep, the volume's
-/// pages for the map's whole block budget and the update's scratch, so no
-/// later tick makes one (`EIDOS_GPU_SETUP=0`: a piece per idle tick instead,
-/// as before; on by default). The first tick is then the setup's, long.
-pub(crate) fn setup_blocking() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("EIDOS_GPU_SETUP").map_or(true, |v| v != "0"))
-}
-
-/// The volume's blocks the setup makes pages for (`EIDOS_GPU_POOL_BLOCKS`,
-/// the map's budget by default).
-pub(crate) fn pool_blocks(budget: usize) -> usize {
-    std::env::var("EIDOS_GPU_POOL_BLOCKS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(budget)
-}
-
-/// Whether the volume update's per-keyframe inputs (the depth image, greys,
-/// visits, bounds, the mesher's read lists) are host-mapped buffers written in
-/// place (`EIDOS_GPU_MAPPED_UPLOADS=0`: device buffers written through the
-/// queue; mapped by default where the device has host-mapped memory).
-pub(crate) fn mapped_uploads() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("EIDOS_GPU_MAPPED_UPLOADS").map_or(true, |v| v != "0"))
-}
-
-/// Whether the mesher's volume reads land in a host-cached buffer the CPU
-/// reads in place (`EIDOS_GPU_MAPPED_READS=0`: a device buffer read through
-/// a staging copy and a map; in place by default where the device has it).
-pub(crate) fn mapped_reads() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("EIDOS_GPU_MAPPED_READS").map_or(true, |v| v != "0"))
-}
-
-/// Whether a volume update is encoded on one step and given to the queue on
-/// the next (`EIDOS_GPU_SPLIT_SUBMIT=0`: both in one step; split by default).
-pub(crate) fn split_submit() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("EIDOS_GPU_SPLIT_SUBMIT").map_or(true, |v| v != "0"))
-}
-
 /// Diagnostics (`EIDOS_GPU_TRACE=1`): a GPU-path step or call over
 /// 1.5 ms, with its label, on stderr; for locating a board's long ticks.
 pub(crate) fn trace(label: &dyn std::fmt::Display, since: std::time::Instant) {

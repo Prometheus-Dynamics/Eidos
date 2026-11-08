@@ -679,7 +679,7 @@ struct FragmentLevel {
     near: Vec<Option<FragmentRects>>,
     own: Vec<Option<FragmentRects>>,
     /// Per family: the grid's host-mapped staging (rows 256-byte aligned,
-    /// written in place; see [`super::mapped_uploads`]) and the rows written
+    /// written in place) and the rows written
     /// there that the next encode copies into the grid texture (0: none).
     grid_up: Vec<Option<GpuStorage>>,
     grid_rows: Vec<u32>,
@@ -1700,9 +1700,7 @@ impl GpuSweep {
                     return Ok(true);
                 }
                 let staging = (grid_pitch(grid.0) * grid.1) as u64;
-                if super::mapped_uploads()
-                    && fl.grid_up[f].as_ref().is_none_or(|s| s.size() < staging)
-                {
+                if fl.grid_up[f].as_ref().is_none_or(|s| s.size() < staging) {
                     fl.grid_up[f] = super::audit::create(
                         &gpu,
                         "storage (host-mapped)",
