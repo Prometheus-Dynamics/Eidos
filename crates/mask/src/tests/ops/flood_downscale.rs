@@ -398,6 +398,85 @@ fn flood_fill_copy_paths_use_bitset_visited_scratch() {
     );
 }
 
+/// Native grey input, mask output, takes the luma span route; the filled set is the
+/// 4-connected region of a breadth-first search.
+#[test]
+fn tolerance_luma_flood_fill_on_grey_frames_matches_a_breadth_first_search() {
+    for (width, height, seed_x, seed_y) in [(23usize, 7usize, 11usize, 3usize), (67, 19, 30, 9)] {
+        let frame = FrameFixture::new(FixtureSize {
+            width: width as u32,
+            height: height as u32,
+        })
+        .format(FixtureFormat::Grey)
+        .deterministic_noise(width as u32 * 13, 100, 112)
+        .build()
+        .expect("frame");
+        let rows = frame.visible_rows(0).unwrap();
+        let luma: Vec<u8> = (0..height)
+            .flat_map(|y| rows.row(y).unwrap().data()[..width].to_vec())
+            .collect();
+        let tolerance = 5u8;
+        let seed = luma[seed_y * width + seed_x];
+        let inside = |v: u8| v.abs_diff(seed) <= tolerance;
+        let mut want = vec![0u8; width * height];
+        let mut queue = vec![(seed_x, seed_y)];
+        want[seed_y * width + seed_x] = seed;
+        while let Some((x, y)) = queue.pop() {
+            let mut visit = |nx: usize, ny: usize| {
+                let at = ny * width + nx;
+                if want[at] == 0 && inside(luma[at]) {
+                    want[at] = luma[at];
+                    queue.push((nx, ny));
+                }
+            };
+            if x > 0 {
+                visit(x - 1, y);
+            }
+            if x + 1 < width {
+                visit(x + 1, y);
+            }
+            if y > 0 {
+                visit(x, y - 1);
+            }
+            if y + 1 < height {
+                visit(x, y + 1);
+            }
+        }
+        for mode in [FloodFillOutputMode::Copy, FloodFillOutputMode::Mask] {
+            let mut dst = FrameFixture::new(FixtureSize {
+                width: width as u32,
+                height: height as u32,
+            })
+            .build_mask()
+            .expect("dst");
+            let mut flood = ToleranceLumaFloodFill::new(LumaFloodFillConfig {
+                tolerance,
+                output: mode,
+            });
+            let filled = flood
+                .apply(LumaFloodFillArgs {
+                    src: &frame,
+                    dst: &mut dst,
+                    seed_x: seed_x as u32,
+                    seed_y: seed_y as u32,
+                })
+                .expect("luma flood");
+            assert_eq!(filled as usize, want.iter().filter(|&&v| v != 0).count());
+            let out = dst.as_frame().visible_rows(0).unwrap();
+            for y in 0..height {
+                let row: Vec<u8> = want[y * width..(y + 1) * width]
+                    .iter()
+                    .map(|&v| match mode {
+                        FloodFillOutputMode::Mask => u8::from(v != 0) * 255,
+                        _ => v,
+                    })
+                    .collect();
+                assert_eq!(&out.row(y).unwrap().data()[..width], &row[..], "row {y}");
+            }
+        }
+    }
+}
+
 #[test]
 fn tolerance_luma_flood_fill_uses_frame_luma_policy() {
     crate::accel::conform_scalar(&["eidos.mask.flood_fill_luma_tolerance"], || {

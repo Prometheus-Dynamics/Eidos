@@ -493,6 +493,66 @@ fn flow_vector_drawer_can_show_rejected_observations() {
     );
 }
 
+/// A sloped vector takes the backend stroke runs: the Bresenham pixels are
+/// the tracked colour and every other pixel is untouched.
+#[test]
+fn flow_vector_drawer_draws_sloped_vectors() {
+    let (width, height) = (9usize, 5usize);
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    })
+    .format(FixtureFormat::Rgb3)
+    .build()
+    .expect("frame");
+    let observations = [SparseFlowObservation {
+        flow: FlowVector {
+            start: MotionPoint { x: 0.0, y: 0.0 },
+            end: MotionPoint { x: 8.0, y: 4.0 },
+            dx: 8.0,
+            dy: 4.0,
+        },
+        status: SparseFlowStatus::Tracked,
+        error: 0.0,
+    }];
+    let style = FlowVectorStyle {
+        head_len: 0,
+        ..FlowVectorStyle::default()
+    };
+    FlowVectorDrawer::new(style, DrawConfig::default())
+        .apply(FlowVectorDrawArgs {
+            frame: &mut frame,
+            observations: &observations,
+        })
+        .expect("flow");
+    let plane = frame.planes().pop().expect("plane");
+    let c = style.tracked_color;
+    // The Bresenham walk from (0, 0) to (8, 4).
+    let (mut px, mut py, dx, dy) = (0i32, 0i32, 8i32, -4i32);
+    let mut err = dx + dy;
+    let mut line = vec![(0, 0)];
+    while (px, py) != (8, 4) {
+        let e2 = 2 * err;
+        if e2 >= dy {
+            err += dy;
+            px += 1;
+        }
+        if e2 <= dx {
+            err += dx;
+            py += 1;
+        }
+        line.push((px, py));
+    }
+    for y in 0..height {
+        for x in 0..width {
+            let on_line = line.contains(&(x as i32, y as i32));
+            let at = y * plane.stride() + x * 3;
+            let want = if on_line { [c.r, c.g, c.b] } else { [0, 0, 0] };
+            assert_eq!(&plane.data()[at..at + 3], &want, "({x}, {y})");
+        }
+    }
+}
+
 #[test]
 fn flow_vector_drawer_draws_tracked_vectors() {
     crate::accel::conform_scalar(&["eidos.draw.draw_flow_vectors"], || {

@@ -227,6 +227,46 @@ fn distance_transform_metrics_match_full_mask_oracles() {
     );
 }
 
+/// A tight destination takes the byte-distance route (the backend passes);
+/// its output is the oracle's on widths past every lane.
+#[test]
+fn distance_transform_metrics_on_tight_frames_match_full_mask_oracles() {
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    for (width, height) in [(17usize, 9usize), (37, 13), (67, 23)] {
+        let source: Vec<u8> = (0..width * height)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                if state.is_multiple_of(11) { 0 } else { 255 }
+            })
+            .collect();
+        let src = mask_frame(width as u32, height as u32, 0, &source);
+        let mut distance = DistanceTransform::new();
+        for metric in [
+            DistanceMetric::L1,
+            DistanceMetric::Chessboard,
+            DistanceMetric::L2,
+        ] {
+            let mut dst = mask_frame(width as u32, height as u32, 0, &vec![0; width * height]);
+            distance
+                .apply_metric(
+                    metric,
+                    DistanceTransformArgs {
+                        src: &src,
+                        dst: &mut dst,
+                    },
+                )
+                .expect("distance transform");
+            assert_eq!(
+                visible_mask_bytes(&dst, width, height),
+                distance_transform_oracle(&source, width, height, metric),
+                "metric {metric:?} width {width}"
+            );
+        }
+    }
+}
+
 #[test]
 fn distance_transform_l2_rounds_exact_euclidean_distances() {
     let mut src = FrameFixture::new(FixtureSize {
