@@ -9745,10 +9745,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/motion/src/lanes/mod.rs",
         "eidos_motion::lanes::tests::pair_rows_match_scalar_for_every_layout_pair_width_and_edge_threshold",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.absolute_difference",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/motion.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.motion.difference",
@@ -9799,10 +9800,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/motion/src/lanes/mod.rs",
         "eidos_motion::lanes::tests::pair_rows_match_scalar_for_every_layout_pair_width_and_edge_threshold",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.difference",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/motion.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.motion.threshold_difference",
@@ -9853,10 +9855,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/motion/src/lanes/mod.rs",
         "eidos_motion::lanes::tests::pair_rows_match_scalar_for_every_layout_pair_width_and_edge_threshold",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.threshold_difference",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/motion.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.motion.running_average_background",
@@ -9907,10 +9910,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/motion/src/lanes/mod.rs",
         "eidos_motion::background::baseline::average_variance::vector::model_rows_match_the_scalar_updates_bit_for_bit",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.running_average_background",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/motion.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.motion.running_variance_background",
@@ -9961,10 +9965,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/motion/src/lanes/mod.rs",
         "eidos_motion::background::baseline::average_variance::vector::model_rows_match_the_scalar_updates_bit_for_bit",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.running_variance_background",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/motion.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.motion.scene_change",
@@ -10015,10 +10020,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/motion/src/lanes/mod.rs",
         "eidos_motion::lanes::tests::sum_abs_diff_rows_match_scalar_across_accumulator_flushes",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.scene_change",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/motion.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.motion.highlight_motion",
@@ -10068,10 +10074,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/motion/src/lanes/mod.rs",
         "eidos_motion::highlight::lanes::lane_highlight_matches_packed_plans_for_every_layout_blend_and_width",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.highlight_motion",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/motion.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.motion.heat_map_fade",
@@ -10122,10 +10129,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/frame/src/pixels/rvv.rs",
         "eidos_frame::pixels::rvv::rvv_saturating_heat_rows_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.heat_map_fade",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/motion.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.motion.trail_motion",
@@ -10176,10 +10184,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/frame/src/pixels/rvv.rs",
         "eidos_frame::pixels::rvv::rvv_saturating_heat_rows_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.trail_motion",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/motion.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.motion.extract_regions",
@@ -10229,10 +10238,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/motion/src/summary/runs.rs",
         "eidos_motion::summary::runs::rvv_row_runs_match_the_byte_scan",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.extract_regions",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/motion.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.motion.sparse_lucas_kanade",
@@ -12871,6 +12881,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/mesh.wgsl",
         reason: "dispatch or helper code of reconstruction.tsdf; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/daedalus/src/gpu/shaders/motion.wgsl",
+        reason: "dispatch or helper code of motion.pixels; its kernels are registered under the family's ops",
     },
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/propagate.wgsl",

@@ -49,6 +49,8 @@ use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 mod mask;
 #[path = "conformance/mask_filters.rs"]
 mod mask_filters;
+#[path = "conformance/motion.rs"]
+mod motion;
 
 /// How close a backend's output must be to the reference.
 #[derive(Clone, Copy, Debug)]
@@ -3359,6 +3361,96 @@ const CASES: &[Case] = &[
             }),
         ],
     },
+    Case {
+        op: "motion.absolute_difference",
+        tolerance: Tolerance::Exact,
+        inputs: motion::motion_inputs,
+        reference: motion::absolute_cpu,
+        cpu: motion::absolute_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", motion::absolute_gpu)],
+    },
+    Case {
+        op: "motion.difference",
+        tolerance: Tolerance::Exact,
+        inputs: motion::motion_inputs,
+        reference: motion::difference_cpu,
+        cpu: motion::difference_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", motion::difference_gpu)],
+    },
+    Case {
+        op: "motion.threshold_difference",
+        tolerance: Tolerance::Exact,
+        inputs: motion::motion_inputs,
+        reference: motion::threshold_cpu,
+        cpu: motion::threshold_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", motion::threshold_gpu)],
+    },
+    Case {
+        op: "motion.running_average_background",
+        tolerance: Tolerance::Exact,
+        inputs: motion::motion_inputs,
+        reference: motion::average_cpu,
+        cpu: motion::average_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", motion::average_gpu)],
+    },
+    Case {
+        op: "motion.running_variance_background",
+        tolerance: Tolerance::Exact,
+        inputs: motion::motion_inputs,
+        reference: motion::variance_cpu,
+        cpu: motion::variance_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", motion::variance_gpu)],
+    },
+    Case {
+        op: "motion.scene_change",
+        tolerance: Tolerance::Exact,
+        inputs: motion::motion_inputs,
+        reference: motion::scene_cpu,
+        cpu: motion::scene_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", motion::scene_gpu)],
+    },
+    Case {
+        op: "motion.highlight_motion",
+        tolerance: Tolerance::Exact,
+        inputs: motion::motion_inputs,
+        reference: motion::highlight_cpu,
+        cpu: motion::highlight_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", motion::highlight_gpu)],
+    },
+    Case {
+        op: "motion.heat_map_fade",
+        tolerance: Tolerance::Exact,
+        inputs: motion::motion_inputs,
+        reference: motion::fade_cpu,
+        cpu: motion::fade_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", motion::fade_gpu)],
+    },
+    Case {
+        op: "motion.trail_motion",
+        tolerance: Tolerance::Exact,
+        inputs: motion::motion_inputs,
+        reference: motion::trail_cpu,
+        cpu: motion::trail_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", motion::trail_gpu)],
+    },
+    Case {
+        op: "motion.extract_regions",
+        tolerance: Tolerance::Exact,
+        inputs: motion::motion_inputs,
+        reference: motion::regions_cpu,
+        cpu: motion::regions_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", motion::regions_gpu)],
+    },
 ];
 
 /// The acceleration-inventory ops (eidos-accel-registry) a case checks: the
@@ -3449,6 +3541,16 @@ fn inventory_ops(case_op: &str) -> &'static [&'static str] {
             "eidos.depth.sgm_aggregate",
         ],
         "reconstruction.integrate" => &["eidos.reconstruction.tsdf_integrate"],
+        "motion.absolute_difference" => &["eidos.motion.absolute_difference"],
+        "motion.difference" => &["eidos.motion.difference"],
+        "motion.threshold_difference" => &["eidos.motion.threshold_difference"],
+        "motion.running_average_background" => &["eidos.motion.running_average_background"],
+        "motion.running_variance_background" => &["eidos.motion.running_variance_background"],
+        "motion.scene_change" => &["eidos.motion.scene_change"],
+        "motion.highlight_motion" => &["eidos.motion.highlight_motion"],
+        "motion.heat_map_fade" => &["eidos.motion.heat_map_fade"],
+        "motion.trail_motion" => &["eidos.motion.trail_motion"],
+        "motion.extract_regions" => &["eidos.motion.extract_regions"],
         _ => &[],
     }
 }

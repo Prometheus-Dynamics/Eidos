@@ -749,6 +749,17 @@ x86_ops = [
   "trail_motion", "extract_regions",
 ]
 op_dirs = { extract_regions = "summary/runs" }
+# GPU: daedalus/src/gpu/motion.rs over whole images on every luma layout: the
+# luma pair ops, both background models (exact f32, kept in GPU buffers), the
+# scene statistics, the highlight, the heat maps and the connected regions
+# (min-label tile propagation; the area and bounds table folded on the host).
+gpu_claims = ["daedalus/src/gpu/motion.rs", "daedalus/src/gpu/shaders/motion.wgsl"]
+gpu_ops = [
+  "absolute_difference", "difference", "threshold_difference", "running_average_background",
+  "running_variance_background", "scene_change", "highlight_motion", "heat_map_fade",
+  "trail_motion", "extract_regions",
+]
+named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 [[family]]
 id = "motion.flow"

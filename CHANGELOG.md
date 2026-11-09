@@ -5,6 +5,8 @@ All notable changes to this workspace should be documented in this file.
 The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
+- **Motion: GPU kernels for every `motion.pixels` op (`GpuMotion`, `GpuRunningAverage`, `GpuRunningVariance`).** On any luma layout and pair of layouts, with the region of interest: absolute difference, the mode difference with its cleanup, the hysteresis difference, both background models (exact f32, models in GPU buffers), the scene-change statistics, the highlight, the heat map fade and trail, and the connected regions (per-tile min-label propagation to a fixed point; the area and bounds table is folded on the host from the labels). `backend_conformance` holds each to the CPU op byte for byte on lavapipe; Mali, BXM and other board GPUs are written, untested on board.
+- **Estimation, motion, depth: the Schur complement's rank-3 block rows, the dense block matching's SAD and the depth image halving and bilinear remap on AArch64 NEON (same output; written, untested on board).** `eidos-estimation` gains a `neon` feature, forwarded by the crates that forward its `rvv`. The sparse Lucas-Kanade driver's border gathers, already NEON, are now recorded in the inventory.
 
 - Reconstruction: `marching_cubes` block decode and the `tsdf_raycast` trilinear lookup on AArch64 NEON (bit-exact under qemu; written, untested on board).
 - Depth: the rigid transform of `depth_consistency` and `depth_temporal_filter`, and the zero-mean NCC of `semidense_depth`, on AArch64 NEON; the lens projections stay scalar (bit-exact under qemu; written, untested on board).
