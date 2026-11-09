@@ -83,7 +83,7 @@ fn packed_layout(channels: PackedChannels) -> [u32; 4] {
 
 /// A luma layout as the shader reads it: bytes per pixel, then the red,
 /// green and blue offsets, or the luma offset alone with green [`NONE`].
-fn luma_layout(kind: LumaSourceKind) -> [u32; 4] {
+pub(super) fn luma_layout(kind: LumaSourceKind) -> [u32; 4] {
     match kind {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => [1, 0, NONE, 0],
         LumaSourceKind::Yuyv => [2, 0, NONE, 0],

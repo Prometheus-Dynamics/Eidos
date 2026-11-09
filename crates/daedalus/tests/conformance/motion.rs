@@ -43,7 +43,7 @@ const SIZES: [(usize, usize); 8] = [
     (211, 97),
 ];
 
-fn xorshift(seed: &mut u64) -> u64 {
+pub(super) fn xorshift(seed: &mut u64) -> u64 {
     *seed ^= *seed << 13;
     *seed ^= *seed >> 7;
     *seed ^= *seed << 17;
@@ -89,7 +89,7 @@ pub(super) fn motion_inputs() -> Vec<Input> {
 
 /// A frame layout of the CPU's luma sources.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Layout {
+pub(super) enum Layout {
     R8,
     Grey,
     Rgb,
@@ -102,7 +102,7 @@ enum Layout {
 }
 
 impl Layout {
-    fn fixture(self) -> FixtureFormat {
+    pub(super) fn fixture(self) -> FixtureFormat {
         match self {
             Self::R8 => FixtureFormat::R8,
             Self::Grey => FixtureFormat::Grey,
@@ -117,7 +117,7 @@ impl Layout {
     }
 
     #[cfg(feature = "gpu")]
-    fn kind(self) -> LumaSourceKind {
+    pub(super) fn kind(self) -> LumaSourceKind {
         match self {
             Self::R8 | Self::Grey => LumaSourceKind::Native,
             Self::Rgb => LumaSourceKind::PackedColor(PackedChannels::Rgb),
@@ -131,7 +131,7 @@ impl Layout {
     }
 
     /// Bytes per pixel of plane 0.
-    fn bpp(self) -> usize {
+    pub(super) fn bpp(self) -> usize {
         match self {
             Self::R8 | Self::Grey | Self::Nv12 => 1,
             Self::Yuyv | Self::Uyvy => 2,
@@ -141,7 +141,7 @@ impl Layout {
     }
 
     /// The size this layout's frames are built at, for an input `w` x `h`.
-    fn size(self, w: usize, h: usize) -> (usize, usize) {
+    pub(super) fn size(self, w: usize, h: usize) -> (usize, usize) {
         match self {
             Self::Yuyv | Self::Uyvy => (w.next_multiple_of(2), h),
             Self::Nv12 => (w.next_multiple_of(2), h.next_multiple_of(2)),
@@ -152,7 +152,7 @@ impl Layout {
 
 /// A frame of `layout` with plane 0 rows taken from tight `bytes` and
 /// `pad` bytes of stride padding.
-fn frame_of(layout: Layout, w: usize, h: usize, bytes: &[u8], pad: usize) -> FrameLease {
+pub(super) fn frame_of(layout: Layout, w: usize, h: usize, bytes: &[u8], pad: usize) -> FrameLease {
     let mut frame = FrameFixture::new(FixtureSize {
         width: w as u32,
         height: h as u32,
@@ -172,7 +172,7 @@ fn frame_of(layout: Layout, w: usize, h: usize, bytes: &[u8], pad: usize) -> Fra
 }
 
 /// Plane 0 of `frame` tight.
-fn tight_bytes(frame: &FrameLease, row: usize, h: usize) -> Vec<u8> {
+pub(super) fn tight_bytes(frame: &FrameLease, row: usize, h: usize) -> Vec<u8> {
     let rows = frame.visible_rows(0).expect("rows");
     let mut out = Vec::with_capacity(row * h);
     for y in 0..h {
@@ -181,7 +181,7 @@ fn tight_bytes(frame: &FrameLease, row: usize, h: usize) -> Vec<u8> {
     out
 }
 
-fn grey_of(bytes: &[u8], w: usize, h: usize, pad: usize) -> FrameLease {
+pub(super) fn grey_of(bytes: &[u8], w: usize, h: usize, pad: usize) -> FrameLease {
     frame_of(Layout::Grey, w, h, bytes, pad)
 }
 
@@ -217,7 +217,7 @@ const PAIR_LAYOUTS: [(Layout, Layout); 14] = [
 ];
 
 /// Tight plane-0 bytes of `layout`, noise.
-fn layout_bytes(layout: Layout, w: usize, h: usize, seed: &mut u64) -> Vec<u8> {
+pub(super) fn layout_bytes(layout: Layout, w: usize, h: usize, seed: &mut u64) -> Vec<u8> {
     (0..w * h * layout.bpp())
         .map(|_| (xorshift(seed) >> 8) as u8)
         .collect()
@@ -287,7 +287,7 @@ fn rois(w: usize, h: usize) -> Vec<Option<FrameRoi>> {
 }
 
 /// Both CPU routes: a tight frame and a strided one, which must agree.
-fn both_routes(run: impl Fn(usize) -> Vec<u8>) -> Vec<u8> {
+pub(super) fn both_routes(run: impl Fn(usize) -> Vec<u8>) -> Vec<u8> {
     let tight = run(0);
     let strided = run(3);
     assert_eq!(tight, strided, "the tight and strided CPU routes differ");

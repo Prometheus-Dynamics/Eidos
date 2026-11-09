@@ -292,6 +292,12 @@ ops = [
   "compute_gradient", "sobel_edges", "scharr_edges", "prewitt_edges", "canny",
   "laplacian_of_gaussian", "difference_of_gaussians", "edge_luma", "non_max_suppression",
 ]
+gpu_claims = ["daedalus/src/gpu/filter_edges.rs", "daedalus/src/gpu/shaders/filter_edges.wgsl"]
+gpu_ops = [
+  "compute_gradient", "sobel_edges", "scharr_edges", "prewitt_edges", "canny",
+  "laplacian_of_gaussian", "difference_of_gaussians", "edge_luma", "non_max_suppression",
+]
+named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 wired_ops.canny = [["crates/filter/src/edges/canny/mod.rs", "backend::note_vector_row"]]
 wired_ops.compute_gradient = [["crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "neon::gradient_3x3_magnitude_u8_clamp_row"], ["crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "x86::gradient_3x3_magnitude_u8_clamp_row"]]
 wired_ops.difference_of_gaussians = [["crates/filter/src/edges/dog/mod.rs", "dog_combine_1_2_clamp_row("], ["crates/filter/src/edges/dog/mod.rs", "eidos_frame::abs_diff_u8_row"]]
@@ -313,6 +319,9 @@ crate = "filter"
 summary = "integer and f32 convolution"
 claims = ["filter/src/convolution/**"]
 ops = ["convolve_luma", "convolve_luma_f32"]
+gpu_claims = ["daedalus/src/gpu/filter_convolution.rs", "daedalus/src/gpu/shaders/filter_convolution.wgsl"]
+gpu_ops = ["convolve_luma", "convolve_luma_f32"]
+named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 [[family]]
 id = "filter.adjustments"
@@ -352,6 +361,9 @@ crate = "filter"
 summary = "Gaussian/Laplacian pyramid build and fusion"
 claims = ["filter/src/pyramid/**"]
 ops = ["build_pyramid"]
+gpu_claims = ["daedalus/src/gpu/filter_pyramid.rs", "daedalus/src/gpu/shaders/filter_pyramid.wgsl"]
+gpu_ops = ["build_pyramid"]
+named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 # ---------------------------------------------------------------- geometry
 
@@ -1096,6 +1108,7 @@ claims = [
   "daedalus/src/gpu/shaders/camera.wgsl",
   "daedalus/src/gpu/wide.rs", "daedalus/src/gpu/shaders/wide*.wgsl",
   "daedalus/src/gpu/shaders/propagate.wgsl",
+  "daedalus/src/gpu/filter_common.rs", "daedalus/src/gpu/shaders/luma_source.wgsl",
   "daedalus/src/lib.rs", "daedalus/src/backend.rs", "daedalus/src/dense.rs",
 ]
 infrastructure = true

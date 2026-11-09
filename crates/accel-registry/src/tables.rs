@@ -2915,10 +2915,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/edges/canny/mod.rs",
         "eidos_filter::tests::edges::edge_vector_route_matches_oracle_across_widths_and_workers",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.compute_gradient",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/filter_edges.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.filter.sobel_edges",
@@ -2969,10 +2970,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/edges/canny/mod.rs",
         "eidos_filter::tests::edges::edge_vector_route_matches_oracle_across_widths_and_workers",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.sobel_edges",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/filter_edges.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.filter.scharr_edges",
@@ -3023,10 +3025,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/edges/canny/mod.rs",
         "eidos_filter::tests::edges::edge_vector_route_matches_oracle_across_widths_and_workers",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.scharr_edges",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/filter_edges.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.filter.prewitt_edges",
@@ -3077,10 +3080,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/edges/canny/mod.rs",
         "eidos_filter::tests::edges::edge_vector_route_matches_oracle_across_widths_and_workers",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.prewitt_edges",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/filter_edges.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.filter.canny",
@@ -3131,10 +3135,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/edges/canny/mod.rs",
         "eidos_filter::tests::edges::edge_vector_route_matches_oracle_across_widths_and_workers",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.canny",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/filter_edges.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.filter.laplacian_of_gaussian",
@@ -3185,10 +3190,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/edges/canny/mod.rs",
         "eidos_filter::tests::edges::log_radius1_rows_match_oracle_across_formats_and_widths",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.laplacian_of_gaussian",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/filter_edges.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.filter.difference_of_gaussians",
@@ -3239,10 +3245,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/edges/canny/mod.rs",
         "eidos_filter::tests::dog_vector::dog_1_2_matches_oracle_for_every_layout_and_tail_width",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.difference_of_gaussians",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/filter_edges.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.filter.edge_luma",
@@ -3293,10 +3300,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/edges/canny/mod.rs",
         "eidos_filter::tests::edges::edge_vector_route_matches_oracle_across_widths_and_workers",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.edge_luma",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/filter_edges.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.filter.non_max_suppression",
@@ -3347,10 +3355,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/edges/canny/mod.rs",
         "eidos_filter::tests::dog_nms::non_max_suppression_matches_oracle_for_every_width_orientation_and_threshold",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.non_max_suppression",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/filter_edges.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.filter.convolve_luma",
@@ -3401,10 +3410,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/convolution/f32_vector.rs",
         "eidos_filter::convolution::int3x3_vector::native_interiors_match_the_scalar_rows_for_every_tail_and_kernel",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.convolve_luma",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/shaders/filter_convolution.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.filter.convolve_luma_f32",
@@ -3455,10 +3465,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/convolution/f32_vector.rs",
         "eidos_filter::convolution::f32_vector::vector_interiors_match_the_scalar_f32_sum_for_every_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.convolve_luma_f32",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/shaders/filter_convolution.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.filter.apply_lut",
@@ -4359,10 +4370,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/pyramid/vector.rs",
         "eidos_filter::pyramid::tests::every_level_matches_area_oracle_and_reports_reducing_backend",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.build_pyramid",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/filter_pyramid.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.geometry.resize_nearest",
@@ -12851,6 +12863,14 @@ pub(crate) static EXEMPT: &[Exempt] = &[
         reason: "dispatch or helper code of frame.vector_layer; its kernels are registered under the family's ops",
     },
     Exempt {
+        path: "crates/daedalus/src/gpu/shaders/filter_edges.wgsl",
+        reason: "dispatch or helper code of filter.edges; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/daedalus/src/gpu/shaders/filter_pyramid.wgsl",
+        reason: "dispatch or helper code of filter.pyramid; its kernels are registered under the family's ops",
+    },
+    Exempt {
         path: "crates/daedalus/src/gpu/shaders/frame_rows.wgsl",
         reason: "dispatch or helper code of frame.row_kernels; its kernels are registered under the family's ops",
     },
@@ -12869,6 +12889,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/lanes_check.wgsl",
         reason: "dispatch or helper code of frame.vector_layer; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/daedalus/src/gpu/shaders/luma_source.wgsl",
+        reason: "backend plumbing (GPU device, readback and the dense node's GPU dispatch (host side of the kernels above))",
     },
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/mask_ops.wgsl",

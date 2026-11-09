@@ -45,6 +45,8 @@ use eidos_reconstruction::{
 };
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 
+#[path = "conformance/filter_ops.rs"]
+mod filter_ops;
 #[path = "conformance/mask.rs"]
 mod mask;
 #[path = "conformance/mask_filters.rs"]
@@ -3451,6 +3453,114 @@ const CASES: &[Case] = &[
         #[cfg(feature = "gpu")]
         gpu: &[("gpu", motion::regions_gpu)],
     },
+    Case {
+        op: "filter.convolve_luma",
+        tolerance: Tolerance::Exact,
+        inputs: filter_ops::filter_inputs,
+        reference: filter_ops::convolve_int_cpu,
+        cpu: filter_ops::convolve_int_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_ops::convolve_int_gpu)],
+    },
+    Case {
+        op: "filter.convolve_luma_f32",
+        tolerance: Tolerance::Exact,
+        inputs: filter_ops::filter_inputs,
+        reference: filter_ops::convolve_f32_cpu,
+        cpu: filter_ops::convolve_f32_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_ops::convolve_f32_gpu)],
+    },
+    Case {
+        op: "filter.compute_gradient",
+        tolerance: Tolerance::Exact,
+        inputs: filter_ops::filter_inputs,
+        reference: filter_ops::gradient_cpu,
+        cpu: filter_ops::gradient_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_ops::gradient_gpu)],
+    },
+    Case {
+        op: "filter.sobel_edges",
+        tolerance: Tolerance::Exact,
+        inputs: filter_ops::filter_inputs,
+        reference: filter_ops::sobel_edges_cpu,
+        cpu: filter_ops::sobel_edges_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_ops::sobel_edges_gpu)],
+    },
+    Case {
+        op: "filter.scharr_edges",
+        tolerance: Tolerance::Exact,
+        inputs: filter_ops::filter_inputs,
+        reference: filter_ops::scharr_edges_cpu,
+        cpu: filter_ops::scharr_edges_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_ops::scharr_edges_gpu)],
+    },
+    Case {
+        op: "filter.prewitt_edges",
+        tolerance: Tolerance::Exact,
+        inputs: filter_ops::filter_inputs,
+        reference: filter_ops::prewitt_edges_cpu,
+        cpu: filter_ops::prewitt_edges_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_ops::prewitt_edges_gpu)],
+    },
+    Case {
+        op: "filter.canny",
+        tolerance: Tolerance::Exact,
+        inputs: filter_ops::filter_inputs,
+        reference: filter_ops::canny_cpu,
+        cpu: filter_ops::canny_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_ops::canny_gpu)],
+    },
+    Case {
+        op: "filter.laplacian_of_gaussian",
+        tolerance: Tolerance::Exact,
+        inputs: filter_ops::filter_inputs,
+        reference: filter_ops::log_cpu,
+        cpu: filter_ops::log_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_ops::log_gpu)],
+    },
+    Case {
+        op: "filter.difference_of_gaussians",
+        tolerance: Tolerance::Exact,
+        inputs: filter_ops::filter_inputs,
+        reference: filter_ops::dog_cpu,
+        cpu: filter_ops::dog_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_ops::dog_gpu)],
+    },
+    Case {
+        op: "filter.edge_luma",
+        tolerance: Tolerance::Exact,
+        inputs: filter_ops::filter_inputs,
+        reference: filter_ops::edge_luma_cpu,
+        cpu: filter_ops::edge_luma_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_ops::edge_luma_gpu)],
+    },
+    Case {
+        op: "filter.non_max_suppression",
+        tolerance: Tolerance::Exact,
+        inputs: filter_ops::filter_inputs,
+        reference: filter_ops::nms_cpu,
+        cpu: filter_ops::nms_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_ops::nms_gpu)],
+    },
+    Case {
+        op: "filter.build_pyramid",
+        tolerance: Tolerance::Exact,
+        inputs: filter_ops::filter_inputs,
+        reference: filter_ops::pyramid_cpu,
+        cpu: filter_ops::pyramid_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_ops::pyramid_gpu)],
+    },
 ];
 
 /// The acceleration-inventory ops (eidos-accel-registry) a case checks: the
@@ -3551,6 +3661,18 @@ fn inventory_ops(case_op: &str) -> &'static [&'static str] {
         "motion.heat_map_fade" => &["eidos.motion.heat_map_fade"],
         "motion.trail_motion" => &["eidos.motion.trail_motion"],
         "motion.extract_regions" => &["eidos.motion.extract_regions"],
+        "filter.convolve_luma" => &["eidos.filter.convolve_luma"],
+        "filter.convolve_luma_f32" => &["eidos.filter.convolve_luma_f32"],
+        "filter.compute_gradient" => &["eidos.filter.compute_gradient"],
+        "filter.sobel_edges" => &["eidos.filter.sobel_edges"],
+        "filter.scharr_edges" => &["eidos.filter.scharr_edges"],
+        "filter.prewitt_edges" => &["eidos.filter.prewitt_edges"],
+        "filter.canny" => &["eidos.filter.canny"],
+        "filter.laplacian_of_gaussian" => &["eidos.filter.laplacian_of_gaussian"],
+        "filter.difference_of_gaussians" => &["eidos.filter.difference_of_gaussians"],
+        "filter.edge_luma" => &["eidos.filter.edge_luma"],
+        "filter.non_max_suppression" => &["eidos.filter.non_max_suppression"],
+        "filter.build_pyramid" => &["eidos.filter.build_pyramid"],
         _ => &[],
     }
 }
