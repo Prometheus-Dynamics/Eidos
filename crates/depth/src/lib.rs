@@ -34,6 +34,8 @@ mod census;
 mod consistency;
 mod depth_map;
 mod image;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod points_rvv;
 mod prior;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod rigid_neon;

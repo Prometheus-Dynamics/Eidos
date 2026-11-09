@@ -30,6 +30,8 @@ use crate::EidosResult;
 use crate::depth_map::{DepthMap, Rays};
 use eidos_frame::BorrowedLuma;
 
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
 #[cfg(test)]
 mod tests;
 
@@ -618,6 +620,10 @@ impl SemiDenseFilter {
         // Both means over the pattern's points only: the arrays' unused
         // tail would pull them toward 0 and break the zero-mean.
         let n = pattern.len();
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if eidos_frame::rvv::available() {
+            return rvv::zncc(&reference[..n], &values[..n]);
+        }
         zncc(&reference[..n], &values[..n])
     }
 

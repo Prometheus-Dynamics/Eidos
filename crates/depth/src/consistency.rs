@@ -108,6 +108,10 @@ impl ConsistencyFilter {
         agreeing.clear();
         agreeing.resize(width * height, 0);
         let (max_x, max_y) = ((width - 1) as f64, (height - 1) as f64);
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if let Some(kept) = self.apply_lanes(calibration, map, others, agreeing) {
+            return Ok(kept);
+        }
         let mut kept = 0;
         for y in 0..height {
             for x in 0..width {
@@ -171,3 +175,6 @@ impl ConsistencyFilter {
         Ok(kept)
     }
 }
+
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;

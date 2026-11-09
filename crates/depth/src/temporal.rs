@@ -256,6 +256,11 @@ impl DepthFilter {
         self.scratch.clear();
         self.scratch.resize(width * height, Seed::default());
         let (max_x, max_y) = ((width - 1) as f64, (height - 1) as f64);
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if self.carry_lanes(calibration, &next_from_previous) {
+            core::mem::swap(&mut self.seeds, &mut self.scratch);
+            return;
+        }
         for (i, seed) in self.seeds.iter().enumerate() {
             if seed.mu <= 0.0 {
                 continue;
@@ -296,6 +301,9 @@ impl DepthFilter {
         core::mem::swap(&mut self.seeds, &mut self.scratch);
     }
 }
+
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
 
 #[cfg(test)]
 mod tests {
