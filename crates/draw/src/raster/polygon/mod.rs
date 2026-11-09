@@ -177,6 +177,19 @@ pub(crate) fn draw_line(
     )? {
         return Ok(());
     }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if crate::raster::neon::line(
+        rows,
+        Some(channels),
+        width,
+        height,
+        start,
+        end,
+        color,
+        config.blend,
+    )? {
+        return Ok(());
+    }
 
     let mut x0 = start.x;
     let mut y0 = start.y;

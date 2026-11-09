@@ -6,6 +6,7 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- Draw: one-pixel stroke runs (`draw_component_labels`, `draw_detections`, `draw_flow_vectors`) and the layout-converting `overlay_frame_replace` on AArch64 NEON (bit-exact under qemu; written, untested on board).
 - Sampling: `sample_remap` nearest rows on AArch64 NEON (bit-exact under qemu; written, untested on board).
 - Filter: `clahe` and `clahe_64bin` tile mapping on AArch64 NEON as four-register table lookups (bit-exact under qemu; written, untested on board).
 - Contour: `run_quad_tracer` neighbour codes on AArch64 NEON, taken on the in-order cores (A53/A55) (bit-exact under qemu; written, untested on board).

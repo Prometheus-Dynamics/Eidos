@@ -165,18 +165,18 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.contour.contour_perimeter", "contour geometry: Douglas-Peucker farthest point, path length, area, hull", "crates/contour/src/analysis/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::farthest_from_line"), CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::open_path_length")]),
     Op::new("eidos.contour.contour_area_and_hull", "contour geometry: Douglas-Peucker farthest point, path length, area, hull", "crates/contour/src/analysis/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::farthest_from_line"), CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::open_path_length")]),
     Op::new("eidos.draw.overlay_frame", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs"),
-    Op::new("eidos.draw.overlay_frame_additive", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "pixels::packed_vector_route"), CallSite::new("crates/draw/src/primitives/luma/mod.rs", "rvv::line")]),
+    Op::new("eidos.draw.overlay_frame_additive", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "pixels::packed_vector_route"), CallSite::new("crates/draw/src/primitives/luma/mod.rs", "neon::line")]),
     Op::new("eidos.draw.overlay_frame_replace", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "write_frame_overlay_row(")]),
     Op::new("eidos.draw.overlay_frame_source_over", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs"),
-    Op::new("eidos.draw.overlay_mask", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "masked_pattern_row("), CallSite::new("crates/draw/src/primitives/luma/mod.rs", "rvv::line")]),
-    Op::new("eidos.draw.overlay_mask_additive", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "masked_pattern_row("), CallSite::new("crates/draw/src/primitives/luma/mod.rs", "rvv::line")]),
-    Op::new("eidos.draw.overlay_mask_replace", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "masked_pattern_row("), CallSite::new("crates/draw/src/primitives/luma/mod.rs", "rvv::line")]),
-    Op::new("eidos.draw.overlay_mask_source_over", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "masked_pattern_row("), CallSite::new("crates/draw/src/primitives/luma/mod.rs", "rvv::line")]),
-    Op::new("eidos.draw.draw_heat_map", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/heatmap_label/mod.rs", "pixels::packed_vector_route"), CallSite::new("crates/draw/src/primitives/luma/mod.rs", "rvv::line")]),
-    Op::new("eidos.draw.draw_label_map", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/heatmap_label/mod.rs", "pixels::packed_vector_route"), CallSite::new("crates/draw/src/primitives/luma/mod.rs", "rvv::line")]),
-    Op::new("eidos.draw.draw_contours", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "pixels::packed_vector_route"), CallSite::new("crates/draw/src/primitives/luma/mod.rs", "rvv::line")]),
-    Op::new("eidos.draw.draw_primitives", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "pixels::packed_vector_route"), CallSite::new("crates/draw/src/primitives/luma/mod.rs", "rvv::line")]),
-    Op::new("eidos.draw.draw_pose_axes", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "pixels::packed_vector_route"), CallSite::new("crates/draw/src/primitives/luma/mod.rs", "rvv::line")]),
+    Op::new("eidos.draw.overlay_mask", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "masked_pattern_row("), CallSite::new("crates/draw/src/primitives/luma/mod.rs", "neon::line")]),
+    Op::new("eidos.draw.overlay_mask_additive", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "masked_pattern_row("), CallSite::new("crates/draw/src/primitives/luma/mod.rs", "neon::line")]),
+    Op::new("eidos.draw.overlay_mask_replace", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "masked_pattern_row("), CallSite::new("crates/draw/src/primitives/luma/mod.rs", "neon::line")]),
+    Op::new("eidos.draw.overlay_mask_source_over", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "masked_pattern_row("), CallSite::new("crates/draw/src/primitives/luma/mod.rs", "neon::line")]),
+    Op::new("eidos.draw.draw_heat_map", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/heatmap_label/mod.rs", "pixels::packed_vector_route"), CallSite::new("crates/draw/src/primitives/luma/mod.rs", "neon::line")]),
+    Op::new("eidos.draw.draw_label_map", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/heatmap_label/mod.rs", "pixels::packed_vector_route"), CallSite::new("crates/draw/src/primitives/luma/mod.rs", "neon::line")]),
+    Op::new("eidos.draw.draw_contours", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "pixels::packed_vector_route"), CallSite::new("crates/draw/src/primitives/luma/mod.rs", "neon::line")]),
+    Op::new("eidos.draw.draw_primitives", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "pixels::packed_vector_route"), CallSite::new("crates/draw/src/primitives/luma/mod.rs", "neon::line")]),
+    Op::new("eidos.draw.draw_pose_axes", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "pixels::packed_vector_route"), CallSite::new("crates/draw/src/primitives/luma/mod.rs", "neon::line")]),
     Op::new("eidos.draw.draw_component_labels", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/adapters/mod.rs", "self.draw_bounds(args")]),
     Op::new("eidos.draw.draw_detections", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/adapters/mod.rs", "draw_detection_edges(")]),
     Op::new("eidos.draw.draw_flow_vectors", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/adapters/mod.rs", "flow_observation_arrow(*observation")]),
@@ -8882,7 +8882,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.draw.overlay_frame",
         Backend::Neon64,
         Status::Gap(
-            "kernel exists (crates/draw/src/pixels/vector.rs) but no test checks it against scalar",
+            "kernel exists (crates/draw/src/raster/neon.rs) but no test checks it against scalar",
         ),
     ),
     Kernel::missing(
@@ -8937,7 +8937,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.draw.overlay_frame_additive",
         Backend::Neon64,
-        "crates/draw/src/pixels/vector.rs",
+        "crates/draw/src/raster/neon.rs",
         "eidos_draw::tests::vector::saturating_add_rows_match_scalar_additive_overlay_rows",
     ),
     Kernel::implemented(
@@ -8985,10 +8985,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.draw.overlay_frame_replace",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/frame/src/pixels/neon_impl/overlay_median.rs",
+        "eidos_frame::pixels::neon_draw::neon_replace_overlay_rows_match_scalar",
     ),
     Kernel::missing(
         "eidos.draw.overlay_frame_replace",
@@ -9040,7 +9041,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.draw.overlay_frame_source_over",
         Backend::Neon64,
         Status::Gap(
-            "kernel exists (crates/draw/src/pixels/vector.rs) but no test checks it against scalar",
+            "kernel exists (crates/draw/src/raster/neon.rs) but no test checks it against scalar",
         ),
     ),
     Kernel::missing(
@@ -9095,7 +9096,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.draw.overlay_mask",
         Backend::Neon64,
-        "crates/draw/src/pixels/vector.rs",
+        "crates/draw/src/raster/neon.rs",
         "eidos_draw::tests::vector::masked_patterns_match_scalar_mask_kernels",
     ),
     Kernel::implemented(
@@ -9149,7 +9150,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.draw.overlay_mask_additive",
         Backend::Neon64,
-        "crates/draw/src/pixels/vector.rs",
+        "crates/draw/src/raster/neon.rs",
         "eidos_draw::tests::vector::saturating_add_rows_match_scalar_additive_overlay_rows",
     ),
     Kernel::implemented(
@@ -9203,7 +9204,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.draw.overlay_mask_replace",
         Backend::Neon64,
-        "crates/draw/src/pixels/vector.rs",
+        "crates/draw/src/raster/neon.rs",
         "eidos_draw::tests::vector::masked_patterns_match_scalar_mask_kernels",
     ),
     Kernel::implemented(
@@ -9257,7 +9258,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.draw.overlay_mask_source_over",
         Backend::Neon64,
-        "crates/draw/src/pixels/vector.rs",
+        "crates/draw/src/raster/neon.rs",
         "eidos_draw::tests::vector::masked_patterns_match_scalar_mask_kernels",
     ),
     Kernel::implemented(
@@ -9311,7 +9312,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.draw.draw_heat_map",
         Backend::Neon64,
-        "crates/draw/src/pixels/vector.rs",
+        "crates/draw/src/raster/neon.rs",
         "eidos_draw::tests::vector::heat_and_label_maps_match_scalar_pixel_writes",
     ),
     Kernel::implemented(
@@ -9365,7 +9366,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.draw.draw_label_map",
         Backend::Neon64,
-        "crates/draw/src/pixels/vector.rs",
+        "crates/draw/src/raster/neon.rs",
         "eidos_draw::tests::vector::heat_and_label_maps_match_scalar_pixel_writes",
     ),
     Kernel::implemented(
@@ -9418,7 +9419,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.draw.draw_contours",
         Backend::Neon64,
-        "crates/draw/src/pixels/vector.rs",
+        "crates/draw/src/raster/neon.rs",
         "eidos_draw::tests::vector::pattern_spans_match_scalar_span_kernels",
     ),
     Kernel::implemented(
@@ -9471,7 +9472,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.draw.draw_primitives",
         Backend::Neon64,
-        "crates/draw/src/pixels/vector.rs",
+        "crates/draw/src/raster/neon.rs",
         "eidos_draw::tests::vector::pattern_spans_match_scalar_span_kernels",
     ),
     Kernel::implemented(
@@ -9525,7 +9526,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.draw.draw_pose_axes",
         Backend::Neon64,
-        "crates/draw/src/pixels/vector.rs",
+        "crates/draw/src/raster/neon.rs",
         "eidos_draw::tests::vector::pattern_spans_match_scalar_span_kernels",
     ),
     Kernel::implemented(
@@ -9573,10 +9574,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.draw.draw_component_labels",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/draw/src/raster/neon.rs",
+        "eidos_draw::raster::neon::neon_strokes_match_scalar",
     ),
     Kernel::missing(
         "eidos.draw.draw_component_labels",
@@ -9622,10 +9624,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.draw.draw_detections",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/draw/src/raster/neon.rs",
+        "eidos_draw::raster::neon::neon_strokes_match_scalar",
     ),
     Kernel::missing(
         "eidos.draw.draw_detections",
@@ -9671,10 +9674,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.draw.draw_flow_vectors",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/draw/src/raster/neon.rs",
+        "eidos_draw::raster::neon::neon_strokes_match_scalar",
     ),
     Kernel::missing(
         "eidos.draw.draw_flow_vectors",
@@ -12935,6 +12939,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     },
     Exempt {
         path: "crates/frame/src/pixels/neon.rs",
+        reason: "dispatch or helper code of frame.row_kernels; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/frame/src/pixels/neon_draw.rs",
         reason: "dispatch or helper code of frame.row_kernels; its kernels are registered under the family's ops",
     },
     Exempt {

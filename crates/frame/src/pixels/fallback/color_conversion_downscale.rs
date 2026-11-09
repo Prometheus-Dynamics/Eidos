@@ -632,6 +632,12 @@ pub fn overlay_packed_row_with_backend(
     {
         return Ok(eidos_core::CvBackendKind::Rvv);
     }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if blend == PackedOverlayBlendMode::Replace
+        && neon_draw::replace_packed_row(src_channels, dst_channels, width, src, dst)
+    {
+        return Ok(eidos_core::CvBackendKind::Neon);
+    }
     match blend {
         PackedOverlayBlendMode::Replace => {
             replace_overlay_row(src_layout, dst_layout, width, src, dst)

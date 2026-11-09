@@ -46,6 +46,18 @@ pub(crate) fn draw_rect(
         )? {
             return Ok(());
         }
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        if crate::raster::neon::rect_outline(
+            rows,
+            channels,
+            width,
+            height,
+            rect,
+            color,
+            config.blend,
+        )? {
+            return Ok(());
+        }
         for x in x0..=x1 {
             draw_point(
                 rows,

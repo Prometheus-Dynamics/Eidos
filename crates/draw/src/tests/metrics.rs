@@ -91,7 +91,16 @@ fn filled_rect_reports_the_span_fill_backend() {
             CvBackendKind::ScalarSpecialized
         }
     );
-    #[cfg(not(all(feature = "rvv", target_arch = "riscv64")))]
+    // So does the NEON stroke writer on AArch64.
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    assert_eq!(
+        draw_backend(FixtureFormat::R8, DrawConfig::default()),
+        CvBackendKind::Neon
+    );
+    #[cfg(not(any(
+        all(feature = "rvv", target_arch = "riscv64"),
+        all(feature = "neon", target_arch = "aarch64")
+    )))]
     assert_eq!(
         draw_backend(FixtureFormat::R8, DrawConfig::default()),
         CvBackendKind::ScalarSpecialized

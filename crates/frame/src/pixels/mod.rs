@@ -12,7 +12,11 @@ use eidos_core::{EidosError, PixelValue, Rgb8, Rgba8, VisibleRows};
 ))]
 mod neon;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod neon_draw;
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon_sad;
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+pub use neon_draw::paint_run;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 mod rvv;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]

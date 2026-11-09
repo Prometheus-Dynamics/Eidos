@@ -693,6 +693,13 @@ ops = [
   "draw_component_labels", "draw_detections", "draw_flow_vectors",
 ]
 # The stroke runs' asm is eidos_frame::rvv::paint_run (draw forbids unsafe).
+# NEON: the stroke runs and the layout-converting replace live in
+# eidos_frame::pixels (neon_draw.rs); draw forbids unsafe.
+neon_via.draw_component_labels = ["frame.row_kernels"]
+neon_via.draw_detections = ["frame.row_kernels"]
+neon_via.draw_flow_vectors = ["frame.row_kernels"]
+neon_via.overlay_frame_replace = ["frame.row_kernels"]
+neon_own_ops = ["draw_component_labels", "draw_detections", "draw_flow_vectors", "overlay_frame_replace"]
 rvv_via.draw_component_labels = ["frame.row_kernels"]
 rvv_via.draw_detections = ["frame.row_kernels"]
 rvv_via.draw_flow_vectors = ["frame.row_kernels"]
@@ -1473,6 +1480,7 @@ rvv = ["depth/src/stereo/rvv.rs::rvv_sgbm_rows_match_scalar"]
 scalar = ["depth/src/tests/stereo.rs::sgbm_depth_of_a_rendered_pair"]
 
 [op_tests."eidos.draw.draw_component_labels"]
+neon = ["draw/src/raster/neon.rs::neon_strokes_match_scalar"]
 rvv = ["draw/src/raster/rvv.rs::rvv_strokes_match_scalar"]
 scalar = ["draw/src/tests/adapters/mod.rs::component_label_drawer_draws_bounds_and_returns_labels"]
 
@@ -1483,10 +1491,12 @@ rvv = ["draw/src/tests/vector.rs::pattern_spans_match_scalar_span_kernels"]
 x86 = ["draw/src/tests/vector.rs::pattern_spans_match_scalar_span_kernels"]
 
 [op_tests."eidos.draw.draw_detections"]
+neon = ["draw/src/raster/neon.rs::neon_strokes_match_scalar"]
 rvv = ["draw/src/raster/rvv.rs::rvv_strokes_match_scalar"]
 scalar = ["draw/src/tests/adapters/mod.rs::detection_drawer_draws_full_quad_edges_without_filling_center"]
 
 [op_tests."eidos.draw.draw_flow_vectors"]
+neon = ["draw/src/raster/neon.rs::neon_strokes_match_scalar"]
 rvv = ["draw/src/raster/rvv.rs::rvv_strokes_match_scalar"]
 scalar = ["draw/src/tests/adapters/mod.rs::flow_vector_drawer_draws_tracked_vectors"]
 
@@ -1526,6 +1536,7 @@ rvv = ["draw/src/tests/vector.rs::saturating_add_rows_match_scalar_additive_over
 x86 = ["draw/src/tests/vector.rs::saturating_add_rows_match_scalar_additive_overlay_rows"]
 
 [op_tests."eidos.draw.overlay_frame_replace"]
+neon = ["frame/src/pixels/neon_draw.rs::neon_replace_overlay_rows_match_scalar"]
 rvv = ["frame/src/pixels/rvv.rs::rvv_replace_overlay_rows_match_scalar"]
 scalar = ["draw/src/tests/overlays/mod.rs::frame_overlay_blend_modes_match_expected_mixed_layouts"]
 
