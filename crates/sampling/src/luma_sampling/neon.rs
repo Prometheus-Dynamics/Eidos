@@ -131,14 +131,13 @@ unsafe fn four(xs: [f32; 4], ys: [f32; 4], plane: Plane, clamp: bool, fill: u8) 
 
 #[target_feature(enable = "neon")]
 unsafe fn remap_lanes(map: &[RemapPoint], plane: Plane, clamp: bool, fill: u8, dst: &mut [u8]) {
-    let mut points = map.chunks_exact(4);
-    let mut out = dst.chunks_exact_mut(4);
-    for (p, o) in (&mut points).zip(&mut out) {
+    let (points, rest) = map.as_chunks::<4>();
+    let (out, tail) = dst.as_chunks_mut::<4>();
+    for (p, o) in points.iter().zip(out) {
         let xs = [p[0].x, p[1].x, p[2].x, p[3].x];
         let ys = [p[0].y, p[1].y, p[2].y, p[3].y];
-        o.copy_from_slice(&four(xs, ys, plane, clamp, fill));
+        *o = four(xs, ys, plane, clamp, fill);
     }
-    let rest = points.remainder();
     if let Some(&last) = rest.last() {
         // The tail, padded with its last point to one full lane set.
         let at = |i: usize| rest.get(i).copied().unwrap_or(last);
@@ -147,9 +146,8 @@ unsafe fn remap_lanes(map: &[RemapPoint], plane: Plane, clamp: bool, fill: u8, d
             core::array::from_fn(|i| at(i).y),
         );
         let got = four(xs, ys, plane, clamp, fill);
-        let o = out.into_remainder();
-        let k = o.len();
-        o.copy_from_slice(&got[..k]);
+        let k = tail.len();
+        tail.copy_from_slice(&got[..k]);
     }
 }
 

@@ -346,6 +346,22 @@ pub(crate) fn flood_luma_region_to_output(
                 (left, right) = (l, r);
                 filled = filled.saturating_add(n);
             }
+            #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+            if matches!(
+                src_row.kind(),
+                eidos_frame::LumaSourceKind::Native | eidos_frame::LumaSourceKind::Nv12
+            ) && let Some((l, r, n)) = crate::filters::neon::luma_span(
+                src_row.data(),
+                dst_row,
+                left,
+                right,
+                width,
+                matcher.seed_value,
+                matcher.tolerance,
+            ) {
+                (left, right) = (l, r);
+                filled = filled.saturating_add(n);
+            }
             while left > 0 {
                 let next = left - 1;
                 if output_marked_row(dst_row, next) {
