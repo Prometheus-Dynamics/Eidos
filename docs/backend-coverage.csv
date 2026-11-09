@@ -3645,19 +3645,19 @@ filter,canny,YUYV,R8,derived-luma,neon,covered,
 filter,canny,YUYV,R8,derived-luma,rayon,inapplicable,hysteresis is a frame-wide flood fill from the strong pixels; the gradient and suppression rows stream through three-row rings ahead of it
 filter,clahe,GREY,GREY,native,portable-simd,inapplicable,per-tile equalization tables dominate (each 8x8 tile builds its own table); the lookup256 tile map tied the scalar map on AVX2 (0.99-1.06x) and wide's lookup256 is portable
 filter,clahe,GREY,GREY,native,x86,inapplicable,per-tile equalization tables dominate (each 8x8 tile builds its own table): gathering tile rows for U8x::lookup256 measured 0.99-1.06x of the scalar tile map on AVX2 (640x480-1080p)
-filter,clahe,GREY,GREY,native,neon,inapplicable,per-tile equalization tables dominate (each 8x8 tile builds its own table); the lookup256 tile map tied the scalar map on AVX2 (0.99-1.06x) so it was not ported
+filter,clahe,GREY,GREY,native,neon,covered,"tile mapping as four-register tbl/tbx lookups (filter/src/clahe/neon.rs); written, untested on board"
 filter,clahe,GREY,GREY,native,rayon,covered,
 filter,clahe,R8,R8,native,portable-simd,inapplicable,per-tile equalization tables dominate (each 8x8 tile builds its own table); the lookup256 tile map tied the scalar map on AVX2 (0.99-1.06x) and wide's lookup256 is portable
 filter,clahe,R8,R8,native,x86,inapplicable,per-tile equalization tables dominate (each 8x8 tile builds its own table): gathering tile rows for U8x::lookup256 measured 0.99-1.06x of the scalar tile map on AVX2 (640x480-1080p)
-filter,clahe,R8,R8,native,neon,inapplicable,per-tile equalization tables dominate (each 8x8 tile builds its own table); the lookup256 tile map tied the scalar map on AVX2 (0.99-1.06x) so it was not ported
+filter,clahe,R8,R8,native,neon,covered,"tile mapping as four-register tbl/tbx lookups (filter/src/clahe/neon.rs); written, untested on board"
 filter,clahe,R8,R8,native,rayon,covered,
 filter,clahe_64bin,GREY,GREY,native,portable-simd,inapplicable,per-tile equalization tables dominate (each 8x8 tile builds its own table); the lookup256 tile map measured 0.94-0.97x of the scalar map on AVX2 and wide's lookup256 is portable
 filter,clahe_64bin,GREY,GREY,native,x86,inapplicable,per-tile equalization tables dominate (each 8x8 tile builds its own table): gathering tile rows for U8x::lookup256 measured 0.94-0.97x of the scalar tile map on AVX2 (640x480-1080p)
-filter,clahe_64bin,GREY,GREY,native,neon,inapplicable,per-tile equalization tables dominate (each 8x8 tile builds its own table); the lookup256 tile map measured 0.94-0.97x of the scalar map on AVX2 so it was not ported
+filter,clahe_64bin,GREY,GREY,native,neon,covered,"tile mapping as four-register tbl/tbx lookups (filter/src/clahe/neon.rs); written, untested on board"
 filter,clahe_64bin,GREY,GREY,native,rayon,covered,
 filter,clahe_64bin,R8,R8,native,portable-simd,inapplicable,per-tile equalization tables dominate (each 8x8 tile builds its own table); the lookup256 tile map measured 0.94-0.97x of the scalar map on AVX2 and wide's lookup256 is portable
 filter,clahe_64bin,R8,R8,native,x86,inapplicable,per-tile equalization tables dominate (each 8x8 tile builds its own table): gathering tile rows for U8x::lookup256 measured 0.94-0.97x of the scalar tile map on AVX2 (640x480-1080p)
-filter,clahe_64bin,R8,R8,native,neon,inapplicable,per-tile equalization tables dominate (each 8x8 tile builds its own table); the lookup256 tile map measured 0.94-0.97x of the scalar map on AVX2 so it was not ported
+filter,clahe_64bin,R8,R8,native,neon,covered,"tile mapping as four-register tbl/tbx lookups (filter/src/clahe/neon.rs); written, untested on board"
 filter,clahe_64bin,R8,R8,native,rayon,covered,
 filter,compute_gradient,BG24,GREY,derived-luma,portable-simd,covered,
 filter,compute_gradient,BG24,GREY,derived-luma,x86,covered,
@@ -7761,7 +7761,7 @@ sampling,sample_homography_grid_direct,R8,R8,native,neon,covered,
 sampling,sample_homography_grid_direct,R8,R8,native,rayon,inapplicable,about a thousand point samples or one small patch; too little output to split
 sampling,sample_remap,R8,R8,native,portable-simd,inapplicable,identity point maps are detected and copied row by row (memcpy); no per-pixel work
 sampling,sample_remap,R8,R8,native,x86,inapplicable,identity point maps are detected and copied row by row (memcpy); no per-pixel work
-sampling,sample_remap,R8,R8,native,neon,inapplicable,identity point maps are detected and copied row by row (memcpy); no per-pixel work
+sampling,sample_remap,R8,R8,native,neon,covered,"four-point rounding lanes, bytes read per lane (sampling/src/luma_sampling/neon.rs); written, untested on board"
 sampling,sample_remap,R8,R8,native,rayon,covered,
 sampling,sample_remap_linear,R8,R8,native,portable-simd,covered,
 sampling,sample_remap_linear,R8,R8,native,x86,covered,

@@ -74,10 +74,10 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.filter.unsharp_mask", "LUT, gamma, stretch, normalisation, tile gain maps, sharpening, histogram equalisation, CLAHE", "crates/filter/src/adjustments/mod.rs").wired_at(&[CallSite::new("crates/filter/src/adjustments/unsharp/mod.rs", "blend_vector::blend_gaussian_3x3_clamp_vector_in_place"), CallSite::new("crates/filter/src/adjustments/unsharp/mod.rs", "blend_vector::vector_blend")]),
     Op::new("eidos.filter.integral_mean_stddev_normalize", "LUT, gamma, stretch, normalisation, tile gain maps, sharpening, histogram equalisation, CLAHE", "crates/filter/src/adjustments/mod.rs").wired_at(&[CallSite::new("crates/frame/src/window_stats.rs", "dispatch(Interior {")]),
     Op::new("eidos.filter.row_ring_mean_stddev_normalize", "LUT, gamma, stretch, normalisation, tile gain maps, sharpening, histogram equalisation, CLAHE", "crates/filter/src/adjustments/mod.rs").wired_at(&[CallSite::new("crates/frame/src/window_stats.rs", "dispatch(Interior {")]),
-    Op::new("eidos.filter.tile_mean_gain_map_correction", "LUT, gamma, stretch, normalisation, tile gain maps, sharpening, histogram equalisation, CLAHE", "crates/filter/src/adjustments/mod.rs").wired_at(&[CallSite::new("crates/filter/src/adjustments/tile_gain_map.rs", "map_tiles_row("), CallSite::new("crates/filter/src/clahe/kernel.rs", "rvv::map_row")]),
-    Op::new("eidos.filter.tile_mean_stddev_fixed_point_normalize", "LUT, gamma, stretch, normalisation, tile gain maps, sharpening, histogram equalisation, CLAHE", "crates/filter/src/adjustments/mod.rs").wired_at(&[CallSite::new("crates/filter/src/adjustments/tile_mean_stddev.rs", "map_tiles_row("), CallSite::new("crates/filter/src/clahe/kernel.rs", "rvv::map_row")]),
-    Op::new("eidos.filter.tile_mean_stddev_normalize", "LUT, gamma, stretch, normalisation, tile gain maps, sharpening, histogram equalisation, CLAHE", "crates/filter/src/adjustments/mod.rs").wired_at(&[CallSite::new("crates/filter/src/adjustments/tile_mean_stddev.rs", "map_tiles_row("), CallSite::new("crates/filter/src/clahe/kernel.rs", "rvv::map_row")]),
-    Op::new("eidos.filter.tile_percentile_contrast_stretch", "LUT, gamma, stretch, normalisation, tile gain maps, sharpening, histogram equalisation, CLAHE", "crates/filter/src/adjustments/mod.rs").wired_at(&[CallSite::new("crates/filter/src/adjustments/tile_percentile.rs", "map_tiles_row("), CallSite::new("crates/filter/src/clahe/kernel.rs", "rvv::map_row")]),
+    Op::new("eidos.filter.tile_mean_gain_map_correction", "LUT, gamma, stretch, normalisation, tile gain maps, sharpening, histogram equalisation, CLAHE", "crates/filter/src/adjustments/mod.rs").wired_at(&[CallSite::new("crates/filter/src/adjustments/tile_gain_map.rs", "map_tiles_row("), CallSite::new("crates/filter/src/clahe/kernel.rs", "neon::map_row")]),
+    Op::new("eidos.filter.tile_mean_stddev_fixed_point_normalize", "LUT, gamma, stretch, normalisation, tile gain maps, sharpening, histogram equalisation, CLAHE", "crates/filter/src/adjustments/mod.rs").wired_at(&[CallSite::new("crates/filter/src/adjustments/tile_mean_stddev.rs", "map_tiles_row("), CallSite::new("crates/filter/src/clahe/kernel.rs", "neon::map_row")]),
+    Op::new("eidos.filter.tile_mean_stddev_normalize", "LUT, gamma, stretch, normalisation, tile gain maps, sharpening, histogram equalisation, CLAHE", "crates/filter/src/adjustments/mod.rs").wired_at(&[CallSite::new("crates/filter/src/adjustments/tile_mean_stddev.rs", "map_tiles_row("), CallSite::new("crates/filter/src/clahe/kernel.rs", "neon::map_row")]),
+    Op::new("eidos.filter.tile_percentile_contrast_stretch", "LUT, gamma, stretch, normalisation, tile gain maps, sharpening, histogram equalisation, CLAHE", "crates/filter/src/adjustments/mod.rs").wired_at(&[CallSite::new("crates/filter/src/adjustments/tile_percentile.rs", "map_tiles_row("), CallSite::new("crates/filter/src/clahe/kernel.rs", "neon::map_row")]),
     Op::new("eidos.filter.clahe", "LUT, gamma, stretch, normalisation, tile gain maps, sharpening, histogram equalisation, CLAHE", "crates/filter/src/adjustments/mod.rs").wired_at(&[CallSite::new("crates/filter/src/clahe/mod.rs", "clahe_band(")]),
     Op::new("eidos.filter.clahe_64bin", "LUT, gamma, stretch, normalisation, tile gain maps, sharpening, histogram equalisation, CLAHE", "crates/filter/src/adjustments/mod.rs").wired_at(&[CallSite::new("crates/filter/src/clahe/mod.rs", "clahe_64_band(")]),
     Op::new("eidos.filter.build_pyramid", "Gaussian/Laplacian pyramid build and fusion", "crates/filter/src/pyramid/mod.rs").wired_at(&[CallSite::new("crates/filter/src/pyramid/mod.rs", "vector::downsample_pairs_row")]),
@@ -193,12 +193,12 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.motion.sparse_lucas_kanade", "sparse Lucas-Kanade (patch interpolation, gradient sums, residuals) and dense block matching", "crates/motion/src/flow/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/motion/src/flow/lucas_kanade/inorder.rs", "scalar::abs_sum")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
     Op::new("eidos.motion.dense_block_matching", "sparse Lucas-Kanade (patch interpolation, gradient sums, residuals) and dense block matching", "crates/motion/src/flow/mod.rs").wired_at(&[CallSite::new("crates/motion/src/flow/block_matching/mod.rs", "apply_into(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
     Op::new("eidos.motion.lucas_kanade_driver", "sparse Lucas-Kanade (patch interpolation, gradient sums, residuals) and dense block matching", "crates/motion/src/flow/mod.rs").wired_at(&[CallSite::new("crates/motion/src/flow/lucas_kanade/mod.rs", "fill_difference("), CallSite::new("crates/motion/src/flow/lucas_kanade/mod.rs", "kernel::gather_row_u8(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
-    Op::new("eidos.sampling.sample_grid", "grid, homography-grid, cell-mean and remap sampling", "crates/sampling/src/lib.rs").wired_at(&[CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "vector::sample_bilinear_clamp_points"), CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "rvv::plane")]),
-    Op::new("eidos.sampling.sample_grid_direct", "grid, homography-grid, cell-mean and remap sampling", "crates/sampling/src/lib.rs").wired_at(&[CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "vector::sample_bilinear_clamp_points"), CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "rvv::plane")]),
-    Op::new("eidos.sampling.sample_cell_grid_direct", "grid, homography-grid, cell-mean and remap sampling", "crates/sampling/src/lib.rs").wired_at(&[CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "vector::sample_bilinear_clamp_points"), CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "rvv::plane")]),
-    Op::new("eidos.sampling.sample_homography_grid_direct", "grid, homography-grid, cell-mean and remap sampling", "crates/sampling/src/lib.rs").wired_at(&[CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "vector::sample_bilinear_clamp_points"), CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "rvv::plane")]),
+    Op::new("eidos.sampling.sample_grid", "grid, homography-grid, cell-mean and remap sampling", "crates/sampling/src/lib.rs").wired_at(&[CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "vector::sample_bilinear_clamp_points"), CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "neon::plane")]),
+    Op::new("eidos.sampling.sample_grid_direct", "grid, homography-grid, cell-mean and remap sampling", "crates/sampling/src/lib.rs").wired_at(&[CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "vector::sample_bilinear_clamp_points"), CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "neon::plane")]),
+    Op::new("eidos.sampling.sample_cell_grid_direct", "grid, homography-grid, cell-mean and remap sampling", "crates/sampling/src/lib.rs").wired_at(&[CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "vector::sample_bilinear_clamp_points"), CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "neon::plane")]),
+    Op::new("eidos.sampling.sample_homography_grid_direct", "grid, homography-grid, cell-mean and remap sampling", "crates/sampling/src/lib.rs").wired_at(&[CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "vector::sample_bilinear_clamp_points"), CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "neon::plane")]),
     Op::new("eidos.sampling.sample_remap", "grid, homography-grid, cell-mean and remap sampling", "crates/sampling/src/lib.rs").wired_at(&[CallSite::new("crates/sampling/src/ops/mod.rs", "fill_luma_remap_nearest_routed(")]),
-    Op::new("eidos.sampling.sample_remap_linear", "grid, homography-grid, cell-mean and remap sampling", "crates/sampling/src/lib.rs").wired_at(&[CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "vector::sample_bilinear_clamp_points"), CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "rvv::remap_nearest_row")]),
+    Op::new("eidos.sampling.sample_remap_linear", "grid, homography-grid, cell-mean and remap sampling", "crates/sampling/src/lib.rs").wired_at(&[CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "vector::sample_bilinear_clamp_points"), CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "neon::remap_nearest_row")]),
     Op::new("eidos.sampling.extract_patch", "grid, homography-grid, cell-mean and remap sampling", "crates/sampling/src/lib.rs").wired_at(&[CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "fill_luma_patch(border")]),
     Op::new("eidos.features.fast", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/fast/mod.rs", "armv7::row_candidates")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.features.good_features", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/response/mod.rs", "armv7::column_response")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
@@ -3493,7 +3493,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.filter.apply_lut",
         Backend::Neon64,
-        "crates/filter/src/adjustments/tile_vector.rs",
+        "crates/filter/src/clahe/neon.rs",
         "eidos_filter::adjustments::lut_vector::vector_lookup_matches_the_table_for_every_value_and_tail",
     ),
     Kernel::implemented(
@@ -3546,7 +3546,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.filter.gamma_correction",
         Backend::Neon64,
-        "crates/filter/src/adjustments/tile_vector.rs",
+        "crates/filter/src/clahe/neon.rs",
         "eidos_filter::adjustments::lut_vector::vector_lookup_matches_the_table_for_every_value_and_tail",
     ),
     Kernel::implemented(
@@ -3599,7 +3599,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.filter.log_intensity_correction",
         Backend::Neon64,
-        "crates/filter/src/adjustments/tile_vector.rs",
+        "crates/filter/src/clahe/neon.rs",
         "eidos_filter::adjustments::lut_vector::vector_lookup_matches_the_table_for_every_value_and_tail",
     ),
     Kernel::implemented(
@@ -3652,7 +3652,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.filter.contrast_stretch",
         Backend::Neon64,
-        "crates/filter/src/adjustments/tile_vector.rs",
+        "crates/filter/src/clahe/neon.rs",
         "eidos_filter::adjustments::baseline::stretch_equalize::selected_stretch_route_matches_frozen_scalar_for_all_ranges_and_values",
     ),
     Kernel::implemented(
@@ -3705,7 +3705,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.filter.min_max_normalize",
         Backend::Neon64,
-        "crates/filter/src/adjustments/tile_vector.rs",
+        "crates/filter/src/clahe/neon.rs",
         "eidos_filter::adjustments::baseline::min_max::vector_min_max_matches_the_scalar_scan_at_every_length",
     ),
     Kernel::implemented(
@@ -3758,7 +3758,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.filter.equalize_histogram",
         Backend::Neon64,
-        "crates/filter/src/adjustments/tile_vector.rs",
+        "crates/filter/src/clahe/neon.rs",
         "eidos_filter::adjustments::lut_vector::vector_lookup_matches_the_table_for_every_value_and_tail",
     ),
     Kernel::implemented(
@@ -3812,7 +3812,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.filter.high_boost_sharpen",
         Backend::Neon64,
-        "crates/filter/src/adjustments/tile_vector.rs",
+        "crates/filter/src/clahe/neon.rs",
         "eidos_filter::adjustments::blend_vector::vector_blend_rows_match_the_scalar_rules_for_every_tail_and_edge_value",
     ),
     Kernel::implemented(
@@ -3866,7 +3866,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.filter.unsharp_mask",
         Backend::Neon64,
-        "crates/filter/src/adjustments/tile_vector.rs",
+        "crates/filter/src/clahe/neon.rs",
         "eidos_filter::adjustments::blend_vector::vector_blend_rows_match_the_scalar_rules_for_every_tail_and_edge_value",
     ),
     Kernel::implemented(
@@ -3920,7 +3920,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.filter.integral_mean_stddev_normalize",
         Backend::Neon64,
-        "crates/filter/src/adjustments/tile_vector.rs",
+        "crates/filter/src/clahe/neon.rs",
         "eidos_filter::tests::window_normalize::integral_normalize_matches_the_window_formula",
     ),
     Kernel::implemented(
@@ -3974,7 +3974,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.filter.row_ring_mean_stddev_normalize",
         Backend::Neon64,
-        "crates/filter/src/adjustments/tile_vector.rs",
+        "crates/filter/src/clahe/neon.rs",
         "eidos_filter::tests::window_normalize::row_ring_normalize_matches_the_window_formula_for_every_layout",
     ),
     Kernel::implemented(
@@ -4028,7 +4028,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.filter.tile_mean_gain_map_correction",
         Backend::Neon64,
-        "crates/filter/src/adjustments/tile_vector.rs",
+        "crates/filter/src/clahe/neon.rs",
         "eidos_filter::adjustments::tile_vector::maps_match_their_scalar_forms_on_every_value",
     ),
     Kernel::implemented(
@@ -4082,7 +4082,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.filter.tile_mean_stddev_fixed_point_normalize",
         Backend::Neon64,
-        "crates/filter/src/adjustments/tile_vector.rs",
+        "crates/filter/src/clahe/neon.rs",
         "eidos_filter::adjustments::tile_vector::maps_match_their_scalar_forms_on_every_value",
     ),
     Kernel::implemented(
@@ -4136,7 +4136,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.filter.tile_mean_stddev_normalize",
         Backend::Neon64,
-        "crates/filter/src/adjustments/tile_vector.rs",
+        "crates/filter/src/clahe/neon.rs",
         "eidos_filter::adjustments::tile_vector::f32_division_truncates_exactly_over_both_domains",
     ),
     Kernel::implemented(
@@ -4190,7 +4190,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.filter.tile_percentile_contrast_stretch",
         Backend::Neon64,
-        "crates/filter/src/adjustments/tile_vector.rs",
+        "crates/filter/src/clahe/neon.rs",
         "eidos_filter::adjustments::tile_vector::maps_match_their_scalar_forms_on_every_value",
     ),
     Kernel::implemented(
@@ -4238,10 +4238,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.clahe",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/filter/src/clahe/neon.rs",
+        "eidos_filter::clahe::neon::neon_tile_rows_match_scalar",
     ),
     Kernel::missing(
         "eidos.filter.clahe",
@@ -4287,10 +4288,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.clahe_64bin",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/filter/src/clahe/neon.rs",
+        "eidos_filter::clahe::neon::neon_tile_rows_match_scalar",
     ),
     Kernel::missing(
         "eidos.filter.clahe_64bin",
@@ -10415,7 +10417,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.sampling.sample_grid",
         Backend::Neon64,
-        "crates/sampling/src/luma_sampling/vector.rs",
+        "crates/sampling/src/luma_sampling/neon.rs",
         "eidos_sampling::tests::clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes",
     ),
     Kernel::implemented(
@@ -10469,7 +10471,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.sampling.sample_grid_direct",
         Backend::Neon64,
-        "crates/sampling/src/luma_sampling/vector.rs",
+        "crates/sampling/src/luma_sampling/neon.rs",
         "eidos_sampling::tests::clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes",
     ),
     Kernel::implemented(
@@ -10523,7 +10525,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.sampling.sample_cell_grid_direct",
         Backend::Neon64,
-        "crates/sampling/src/luma_sampling/vector.rs",
+        "crates/sampling/src/luma_sampling/neon.rs",
         "eidos_sampling::grid::cell_mean::column_sums_match_per_cell_means",
     ),
     Kernel::implemented(
@@ -10577,7 +10579,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.sampling.sample_homography_grid_direct",
         Backend::Neon64,
-        "crates/sampling/src/luma_sampling/vector.rs",
+        "crates/sampling/src/luma_sampling/neon.rs",
         "eidos_sampling::tests::clamp_bilinear_homography_grids_match_the_per_point_route_at_every_tail",
     ),
     Kernel::implemented(
@@ -10625,10 +10627,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.sample_remap",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/sampling/src/luma_sampling/neon.rs",
+        "eidos_sampling::luma_sampling::neon::neon_remap_rows_match_scalar",
     ),
     Kernel::missing(
         "eidos.sampling.sample_remap",
@@ -10680,7 +10683,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.sampling.sample_remap_linear",
         Backend::Neon64,
-        "crates/sampling/src/luma_sampling/vector.rs",
+        "crates/sampling/src/luma_sampling/neon.rs",
         "eidos_sampling::luma_sampling::vector::bilinear_rows_match_the_scalar_row_at_every_tail",
     ),
     Kernel::implemented(

@@ -4,6 +4,8 @@ use eidos_core::CvBackendKind;
 use eidos_core::prelude::*;
 use eidos_frame::LumaSourceKind;
 
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod neon;
 mod patch_rows;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 mod rvv;
@@ -268,6 +270,8 @@ pub(crate) fn fill_luma_remap_nearest_routed(
 ) -> EidosResult<RemapRun> {
     #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
     let plane = rvv::plane(src, source);
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let plane = neon::plane(src, source);
     for_each_remap_row(map, dst, |y, map_row, dst_row| {
         if border == BorderMode::Clamp
             && y < source.height
@@ -283,6 +287,12 @@ pub(crate) fn fill_luma_remap_nearest_routed(
             && rvv::remap_nearest_row(plane, border, map_row, dst_row)
         {
             return Ok(CvBackendKind::Rvv);
+        }
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        if let Some(plane) = plane
+            && neon::remap_nearest_row(plane, border, map_row, dst_row)
+        {
+            return Ok(CvBackendKind::Neon);
         }
         for (point, out) in map_row.iter().zip(dst_row.iter_mut()) {
             if !point.x.is_finite() || !point.y.is_finite() {

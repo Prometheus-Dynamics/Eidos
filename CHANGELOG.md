@@ -6,6 +6,8 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- Sampling: `sample_remap` nearest rows on AArch64 NEON (bit-exact under qemu; written, untested on board).
+- Filter: `clahe` and `clahe_64bin` tile mapping on AArch64 NEON as four-register table lookups (bit-exact under qemu; written, untested on board).
 - Contour: `run_quad_tracer` neighbour codes on AArch64 NEON, taken on the in-order cores (A53/A55) (bit-exact under qemu; written, untested on board).
 - Mask: distance transforms, `prepare_watershed`, `remove_small_holes`, `clear_border` and the flood fills on AArch64 NEON (bit-exact under qemu; written, untested on board).
 - Mask: `reconstruct_morphology` on AArch64 NEON as a scanline fill over 16-byte run scans (bit-exact under qemu; written, untested on board).- **Estimation, motion, depth: the Schur complement's rank-3 block rows, the dense block matching's SAD and the depth image halving and bilinear remap on AArch64 NEON (same output; written, untested on board).** `eidos-estimation` gains a `neon` feature, forwarded by the crates that forward its `rvv`. The sparse Lucas-Kanade driver's border gathers, already NEON, are now recorded in the inventory.

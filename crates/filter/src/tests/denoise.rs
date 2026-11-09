@@ -841,7 +841,7 @@ fn median_blur_radius_two_wide_rows_match_clamp_oracle() {
     crate::accel::conform_scalar_and_neon(&["eidos.filter.blur_median_radius2"], || {
         for (width, height) in [(16usize, 4usize), (37, 9), (64, 5), (97, 7)] {
             let source: Vec<u8> = (0..width * height)
-                .map(|i| ((i * 2_654_435_761) >> 11) as u8)
+                .map(|i| ((i as u64 * 2_654_435_761) >> 11) as u8)
                 .collect();
             let src = luma_src(width as u32, height as u32, 1, &source);
             let mut dst = luma_dst(width as u32, height as u32, 2);

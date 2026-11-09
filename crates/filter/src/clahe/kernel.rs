@@ -219,6 +219,10 @@ pub(super) fn apply_tile_table_64(
         if super::rvv::map_row(row, table, 2) {
             continue;
         }
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        if super::neon::map_row(row, table, 2) {
+            continue;
+        }
         for value in row {
             *value = table[(*value >> 2) as usize];
         }
@@ -249,6 +253,14 @@ pub(super) fn apply_tile_table_64_8x8(
         for y in tile.y0..tile.y0 + 8 {
             let start = tile.row_start(y, stride);
             super::rvv::map_row(&mut data[start..start + 8], table, 2);
+        }
+        return Ok(());
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if super::neon::available() {
+        for y in tile.y0..tile.y0 + 8 {
+            let start = tile.row_start(y, stride);
+            super::neon::map_row(&mut data[start..start + 8], table, 2);
         }
         return Ok(());
     }
@@ -690,6 +702,10 @@ pub(super) fn apply_tile_table(
         if super::rvv::map_row(row, table, 0) {
             continue;
         }
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        if super::neon::map_row(row, table, 0) {
+            continue;
+        }
         for value in row {
             *value = table[*value as usize];
         }
@@ -720,6 +736,14 @@ pub(super) fn apply_tile_table_8x8(
         for y in tile.y0..tile.y0 + 8 {
             let start = tile.row_start(y, stride);
             super::rvv::map_row(&mut data[start..start + 8], table, 0);
+        }
+        return Ok(());
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if super::neon::available() {
+        for y in tile.y0..tile.y0 + 8 {
+            let start = tile.row_start(y, stride);
+            super::neon::map_row(&mut data[start..start + 8], table, 0);
         }
         return Ok(());
     }

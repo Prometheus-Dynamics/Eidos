@@ -339,6 +339,8 @@ wired_ops.unsharp_mask = [["crates/filter/src/adjustments/unsharp/mod.rs", "blen
 # The call site of these ops is a helper every op of the family routes through.
 wired_shared = ["equalize_histogram", "gamma_correction", "integral_mean_stddev_normalize", "log_intensity_correction", "row_ring_mean_stddev_normalize"]
 wired_ops.clahe = [["crates/filter/src/clahe/mod.rs", "clahe_band("]]
+# NEON (filter/src/clahe/neon.rs): the tile mapping as four-register tbl/tbx lookups.
+neon_own_ops = ["clahe", "clahe_64bin"]
 # RVV (filter/src/clahe/rvv.rs): the tile mapping as vluxei8 table gathers; the
 # histograms and clip-limit tables stay scalar.
 rvv_ops = ["clahe", "clahe_64bin"]
@@ -793,6 +795,7 @@ ops = [
 # 713 -> 409, 831 -> 531, 1082 -> 676, 1616 -> 1006, 2783 -> 1772, 1293 -> 1170. A 16-byte loop lost
 # (LLVM turned it back into a memcpy call: 921 at 16, 1783 at 32).
 neon_ops = [
+  "sample_remap",
   "sample_grid", "sample_grid_direct", "sample_cell_grid_direct",
   "sample_homography_grid_direct", "sample_remap_linear", "extract_patch",
 ]
@@ -806,6 +809,7 @@ op_dirs = { extract_patch = "patch_rows" }
 # RVV (sampling/src/luma_sampling/rvv.rs): the nearest dense remap rows (strided map
 # loads, RMM rounding, Clamp / Constant borders, vluxei32 gathers).
 rvv_ops = ["sample_remap"]
+neon_own_ops = ["sample_remap"]
 
 # ---------------------------------------------------------------- features
 wired_ops.extract_patch = [["crates/sampling/src/luma_sampling/mod.rs", "fill_luma_patch(border"]]
@@ -1646,10 +1650,12 @@ rvv = ["filter/src/tests/edges.rs::edge_vector_route_matches_oracle_across_width
 x86 = ["filter/src/tests/edges.rs::edge_vector_route_matches_oracle_across_widths_and_workers", "filter/src/tests/gradient_output.rs::gradient_output_matches_oracles_for_every_layout_and_width", "filter/src/tests/dog_nms.rs::non_max_suppression_matches_oracle_for_every_width_orientation_and_threshold"]
 
 [op_tests."eidos.filter.clahe"]
+neon = ["filter/src/clahe/neon.rs::neon_tile_rows_match_scalar"]
 rvv = ["filter/src/clahe/rvv.rs::rvv_tile_rows_match_scalar"]
 scalar = ["filter/src/tests/clahe.rs::clahe_matches_oracle_across_bench_fixture_patterns"]
 
 [op_tests."eidos.filter.clahe_64bin"]
+neon = ["filter/src/clahe/neon.rs::neon_tile_rows_match_scalar"]
 rvv = ["filter/src/clahe/rvv.rs::rvv_tile_rows_match_scalar"]
 scalar = ["filter/src/tests/clahe.rs::clahe_64bin_equalizes_quantized_luma_tiles_in_place"]
 
@@ -2408,6 +2414,7 @@ rvv = ["sampling/src/tests/mod.rs::clamp_bilinear_homography_grids_match_the_per
 x86 = ["sampling/src/tests/mod.rs::clamp_bilinear_homography_grids_match_the_per_point_route_at_every_tail"]
 
 [op_tests."eidos.sampling.sample_remap"]
+neon = ["sampling/src/luma_sampling/neon.rs::neon_remap_rows_match_scalar"]
 rvv = ["sampling/src/luma_sampling/rvv.rs::rvv_remap_rows_match_scalar"]
 scalar = ["sampling/src/tests/mod.rs::copied_remap_and_patch_rows_match_per_sample_luma"]
 
