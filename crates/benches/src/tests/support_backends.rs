@@ -83,11 +83,18 @@ fn color_packed_support_reports_expected_backend_labels() {
         expected_specialized_ssse3
     };
     // HSV and unpremultiplication run vector lanes where
-    // channels split natively (AVX2, NEON); Lab stays on scalar tables.
+    // channels split natively (AVX2, NEON).
     let expected_fast_split = if eidos_frame::vector::fast_channel_split() {
         expected_dispatch_backend()
     } else {
         "scalar-specialized"
+    };
+    // Lab has its own lanes on AVX2 and NEON, for every layout pair; the
+    // other backends keep the scalar tables.
+    let expected_lab = match vector_backend() {
+        eidos_core::CvBackendKind::X86Avx2 => "x86-avx2",
+        eidos_core::CvBackendKind::Neon => "neon",
+        _ => "scalar-specialized",
     };
     // The affine adjustment lanes run four-byte rows on every native
     // backend; `wide` and the portable arrays keep the scalar table there.
@@ -139,27 +146,8 @@ fn color_packed_support_reports_expected_backend_labels() {
             FourCc::RGBA,
             expected_fast_split,
         ),
-        // Lab runs its lanes on AVX2 only, for every layout pair.
-        (
-            "rgb_to_lab",
-            FourCc::RGBA,
-            FourCc::RGB3,
-            if vector_backend() == eidos_core::CvBackendKind::X86Avx2 {
-                "x86-avx2"
-            } else {
-                "scalar-specialized"
-            },
-        ),
-        (
-            "lab_to_rgb",
-            FourCc::RGB3,
-            FourCc::RGBA,
-            if vector_backend() == eidos_core::CvBackendKind::X86Avx2 {
-                "x86-avx2"
-            } else {
-                "scalar-specialized"
-            },
-        ),
+        ("rgb_to_lab", FourCc::RGBA, FourCc::RGB3, expected_lab),
+        ("lab_to_rgb", FourCc::RGB3, FourCc::RGBA, expected_lab),
     ];
 
     for (operation, input_format, output_format, expected_backend) in cases {
@@ -791,7 +779,13 @@ fn draw_motion_filter_sampling_support_reports_expected_backend_labels() {
             "draw_primitives",
             FourCc::RGBA,
             FourCc::RGBA,
-            "scalar-specialized",
+            // Stroke runs have NEON lanes; elsewhere the small row stays
+            // on the specialized scalar spans.
+            if vector_backend() == eidos_core::CvBackendKind::Neon {
+                "neon"
+            } else {
+                "scalar-specialized"
+            },
         ),
         (
             "draw",
