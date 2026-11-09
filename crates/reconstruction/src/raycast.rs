@@ -120,6 +120,24 @@ impl Raycaster {
             return Ok(());
         };
 
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if rvv::render_lanes(
+            rays,
+            &pose,
+            config,
+            (lo, hi),
+            &rvv::Walk {
+                volume,
+                block,
+                truncation,
+                min_step,
+                min_weight,
+            },
+            &mut lookup,
+            view,
+        ) {
+            return Ok(());
+        }
         for (pixel, ray) in rays.iter().enumerate() {
             if !ray.is_valid() {
                 continue;
@@ -191,6 +209,9 @@ impl Raycaster {
         Ok(())
     }
 }
+
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
 
 /// The first positive-to-negative crossing along `origin + s direction`
 /// (unit direction) for `s` in `[start, end]`, visiting the block grid
