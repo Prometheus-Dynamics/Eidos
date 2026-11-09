@@ -243,99 +243,99 @@ eidos.filter.build_pyramid,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU
 eidos.geometry.resize_nearest,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",fixed-point 2- and 4-tap sums
 eidos.geometry.resize_nearest,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","bilinear weights, if the gate allows"
 eidos.geometry.resize_nearest,extension,x86,avx512,3,desktop and server x86 (runtime-detected),gathers for remaps
-eidos.geometry.resize_nearest,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.geometry.resize_nearest,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.geometry.resize_linear,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",fixed-point 2- and 4-tap sums
 eidos.geometry.resize_linear,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","bilinear weights, if the gate allows"
 eidos.geometry.resize_linear,extension,x86,avx512,3,desktop and server x86 (runtime-detected),gathers for remaps
-eidos.geometry.resize_linear,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.geometry.resize_linear,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.geometry.resize_area,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",fixed-point 2- and 4-tap sums
 eidos.geometry.resize_area,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","bilinear weights, if the gate allows"
 eidos.geometry.resize_area,extension,x86,avx512,3,desktop and server x86 (runtime-detected),gathers for remaps
-eidos.geometry.resize_area,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.geometry.resize_area,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.geometry.resize_cubic,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",fixed-point 2- and 4-tap sums
 eidos.geometry.resize_cubic,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","bilinear weights, if the gate allows"
 eidos.geometry.resize_cubic,extension,x86,avx512,3,desktop and server x86 (runtime-detected),gathers for remaps
-eidos.geometry.resize_cubic,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.geometry.resize_cubic,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.geometry.resize_lanczos3,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",fixed-point 2- and 4-tap sums
 eidos.geometry.resize_lanczos3,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","bilinear weights, if the gate allows"
 eidos.geometry.resize_lanczos3,extension,x86,avx512,3,desktop and server x86 (runtime-detected),gathers for remaps
-eidos.geometry.resize_lanczos3,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.geometry.resize_lanczos3,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.geometry.remap,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",fixed-point 2- and 4-tap sums
 eidos.geometry.remap,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","bilinear weights, if the gate allows"
 eidos.geometry.remap,extension,x86,avx512,3,desktop and server x86 (runtime-detected),gathers for remaps
-eidos.geometry.remap,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.geometry.remap,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.geometry.remap_linear,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",fixed-point 2- and 4-tap sums
 eidos.geometry.remap_linear,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","bilinear weights, if the gate allows"
 eidos.geometry.remap_linear,extension,x86,avx512,3,desktop and server x86 (runtime-detected),gathers for remaps
-eidos.geometry.remap_linear,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.geometry.remap_linear,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.geometry.remap_cubic,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",fixed-point 2- and 4-tap sums
 eidos.geometry.remap_cubic,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","bilinear weights, if the gate allows"
 eidos.geometry.remap_cubic,extension,x86,avx512,3,desktop and server x86 (runtime-detected),gathers for remaps
-eidos.geometry.remap_cubic,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.geometry.remap_cubic,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.geometry.remap_lanczos3,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",fixed-point 2- and 4-tap sums
 eidos.geometry.remap_lanczos3,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","bilinear weights, if the gate allows"
 eidos.geometry.remap_lanczos3,extension,x86,avx512,3,desktop and server x86 (runtime-detected),gathers for remaps
-eidos.geometry.remap_lanczos3,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.geometry.remap_lanczos3,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.geometry.remap_general_nearest,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",fixed-point 2- and 4-tap sums
 eidos.geometry.remap_general_nearest,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","bilinear weights, if the gate allows"
 eidos.geometry.remap_general_nearest,extension,x86,avx512,3,desktop and server x86 (runtime-detected),gathers for remaps
-eidos.geometry.remap_general_nearest,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.geometry.remap_general_nearest,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.geometry.remap_prepared_fixed_point_linear,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",fixed-point 2- and 4-tap sums
 eidos.geometry.remap_prepared_fixed_point_linear,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","bilinear weights, if the gate allows"
 eidos.geometry.remap_prepared_fixed_point_linear,extension,x86,avx512,3,desktop and server x86 (runtime-detected),gathers for remaps
-eidos.geometry.remap_prepared_fixed_point_linear,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.geometry.remap_prepared_fixed_point_linear,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.geometry.remap_prepared_compact_fixed_point_linear,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",fixed-point 2- and 4-tap sums
 eidos.geometry.remap_prepared_compact_fixed_point_linear,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","bilinear weights, if the gate allows"
 eidos.geometry.remap_prepared_compact_fixed_point_linear,extension,x86,avx512,3,desktop and server x86 (runtime-detected),gathers for remaps
-eidos.geometry.remap_prepared_compact_fixed_point_linear,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.geometry.remap_prepared_compact_fixed_point_linear,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.geometry.remap_prepared_translation_nearest,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",fixed-point 2- and 4-tap sums
 eidos.geometry.remap_prepared_translation_nearest,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","bilinear weights, if the gate allows"
 eidos.geometry.remap_prepared_translation_nearest,extension,x86,avx512,3,desktop and server x86 (runtime-detected),gathers for remaps
-eidos.geometry.remap_prepared_translation_nearest,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.geometry.remap_prepared_translation_nearest,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.geometry.warp_affine_linear,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",fixed-point 2- and 4-tap sums
 eidos.geometry.warp_affine_linear,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","bilinear weights, if the gate allows"
 eidos.geometry.warp_affine_linear,extension,x86,avx512,3,desktop and server x86 (runtime-detected),gathers for remaps
-eidos.geometry.warp_affine_linear,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.geometry.warp_affine_linear,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.geometry.warp_affine_cubic,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",fixed-point 2- and 4-tap sums
 eidos.geometry.warp_affine_cubic,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","bilinear weights, if the gate allows"
 eidos.geometry.warp_affine_cubic,extension,x86,avx512,3,desktop and server x86 (runtime-detected),gathers for remaps
-eidos.geometry.warp_affine_cubic,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.geometry.warp_affine_cubic,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.geometry.warp_affine_lanczos3,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",fixed-point 2- and 4-tap sums
 eidos.geometry.warp_affine_lanczos3,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","bilinear weights, if the gate allows"
 eidos.geometry.warp_affine_lanczos3,extension,x86,avx512,3,desktop and server x86 (runtime-detected),gathers for remaps
-eidos.geometry.warp_affine_lanczos3,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.geometry.warp_affine_lanczos3,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.geometry.warp_affine_identity_copy,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",fixed-point 2- and 4-tap sums
 eidos.geometry.warp_affine_identity_copy,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","bilinear weights, if the gate allows"
 eidos.geometry.warp_affine_identity_copy,extension,x86,avx512,3,desktop and server x86 (runtime-detected),gathers for remaps
-eidos.geometry.warp_affine_identity_copy,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.geometry.warp_affine_identity_copy,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.geometry.warp_affine_translation_nearest,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",fixed-point 2- and 4-tap sums
 eidos.geometry.warp_affine_translation_nearest,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","bilinear weights, if the gate allows"
 eidos.geometry.warp_affine_translation_nearest,extension,x86,avx512,3,desktop and server x86 (runtime-detected),gathers for remaps
-eidos.geometry.warp_affine_translation_nearest,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.geometry.warp_affine_translation_nearest,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.geometry.warp_perspective_linear,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",fixed-point 2- and 4-tap sums
 eidos.geometry.warp_perspective_linear,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","bilinear weights, if the gate allows"
 eidos.geometry.warp_perspective_linear,extension,x86,avx512,3,desktop and server x86 (runtime-detected),gathers for remaps
-eidos.geometry.warp_perspective_linear,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.geometry.warp_perspective_linear,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.geometry.warp_perspective_cubic,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",fixed-point 2- and 4-tap sums
 eidos.geometry.warp_perspective_cubic,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","bilinear weights, if the gate allows"
 eidos.geometry.warp_perspective_cubic,extension,x86,avx512,3,desktop and server x86 (runtime-detected),gathers for remaps
-eidos.geometry.warp_perspective_cubic,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.geometry.warp_perspective_cubic,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.geometry.warp_perspective_lanczos3,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",fixed-point 2- and 4-tap sums
 eidos.geometry.warp_perspective_lanczos3,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","bilinear weights, if the gate allows"
 eidos.geometry.warp_perspective_lanczos3,extension,x86,avx512,3,desktop and server x86 (runtime-detected),gathers for remaps
-eidos.geometry.warp_perspective_lanczos3,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.geometry.warp_perspective_lanczos3,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.geometry.flip,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",fixed-point 2- and 4-tap sums
 eidos.geometry.flip,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","bilinear weights, if the gate allows"
 eidos.geometry.flip,extension,x86,avx512,3,desktop and server x86 (runtime-detected),gathers for remaps
-eidos.geometry.flip,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.geometry.flip,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.geometry.rotate,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",fixed-point 2- and 4-tap sums
 eidos.geometry.rotate,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","bilinear weights, if the gate allows"
 eidos.geometry.rotate,extension,x86,avx512,3,desktop and server x86 (runtime-detected),gathers for remaps
-eidos.geometry.rotate,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.geometry.rotate,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.geometry.crop,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",fixed-point 2- and 4-tap sums
 eidos.geometry.crop,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","bilinear weights, if the gate allows"
 eidos.geometry.crop,extension,x86,avx512,3,desktop and server x86 (runtime-detected),gathers for remaps
-eidos.geometry.crop,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.geometry.crop,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.mask.threshold,extension,neon,dotprod,2,"CM5, RK3588S (A76); RK3566 (A55)",udot for the adaptive window column sums
 eidos.mask.threshold,extension,x86,bmi2 pext/pdep and tzcnt,2,desktop and server x86 (runtime-detected),bitmask run extraction
 eidos.mask.threshold,extension,x86,avx512bw,2,desktop and server x86 (runtime-detected),window sums and byte-to-bit packing

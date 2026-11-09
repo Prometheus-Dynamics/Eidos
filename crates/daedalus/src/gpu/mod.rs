@@ -26,6 +26,7 @@ mod filter_pyramid;
 #[cfg(target_os = "linux")]
 mod frame_ref;
 mod frame_rows;
+mod geometry;
 mod image;
 pub(crate) mod invert;
 mod kernel;
@@ -61,6 +62,7 @@ pub use filter_convolution::GpuConvolution;
 pub use filter_edges::{GpuEdges, GradientImages};
 pub use filter_pyramid::GpuImagePyramid;
 pub use frame_rows::{GpuFrameRows, WindowStatsPlanes};
+pub use geometry::{GeometryImage, GpuGeometry};
 pub use image::GpuDownsampleRemap;
 pub use invert::GpuInvert;
 pub use lanes::{EXACT_WGSL, GpuLaneCheck, LANE_BYTE_OPS, LANE_FLOAT_OPS, LANES_WGSL, LaneRows};

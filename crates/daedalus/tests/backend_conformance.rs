@@ -49,6 +49,8 @@ use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 mod filter_blur;
 #[path = "conformance/filter_ops.rs"]
 mod filter_ops;
+#[path = "conformance/geometry.rs"]
+mod geometry;
 #[path = "conformance/mask.rs"]
 mod mask;
 #[path = "conformance/mask_filters.rs"]
@@ -2796,6 +2798,222 @@ const CASES: &[Case] = &[
         gpu: &[("gpu", mask_filters::downscale_sparse_gpu)],
     },
     Case {
+        op: "geometry.flip",
+        tolerance: Tolerance::Exact,
+        inputs: geometry::geometry_inputs,
+        reference: geometry::flip_cpu,
+        cpu: geometry::flip_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", geometry::flip_gpu)],
+    },
+    Case {
+        op: "geometry.rotate",
+        tolerance: Tolerance::Exact,
+        inputs: geometry::geometry_inputs,
+        reference: geometry::rotate_cpu,
+        cpu: geometry::rotate_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", geometry::rotate_gpu)],
+    },
+    Case {
+        op: "geometry.crop",
+        tolerance: Tolerance::Exact,
+        inputs: geometry::geometry_inputs,
+        reference: geometry::crop_cpu,
+        cpu: geometry::crop_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", geometry::crop_gpu)],
+    },
+    Case {
+        op: "geometry.resize_nearest",
+        tolerance: Tolerance::Exact,
+        inputs: geometry::geometry_inputs,
+        reference: geometry::resize_nearest_cpu,
+        cpu: geometry::resize_nearest_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", geometry::resize_nearest_gpu)],
+    },
+    Case {
+        op: "geometry.resize_linear",
+        tolerance: Tolerance::Exact,
+        inputs: geometry::geometry_inputs,
+        reference: geometry::resize_linear_cpu,
+        cpu: geometry::resize_linear_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", geometry::resize_linear_gpu)],
+    },
+    Case {
+        op: "geometry.resize_area",
+        tolerance: Tolerance::Exact,
+        inputs: geometry::geometry_inputs,
+        reference: geometry::resize_area_cpu,
+        cpu: geometry::resize_area_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", geometry::resize_area_gpu)],
+    },
+    Case {
+        op: "geometry.resize_cubic",
+        tolerance: Tolerance::Exact,
+        inputs: geometry::geometry_inputs,
+        reference: geometry::resize_cubic_cpu,
+        cpu: geometry::resize_cubic_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", geometry::resize_cubic_gpu)],
+    },
+    Case {
+        op: "geometry.resize_lanczos3",
+        tolerance: Tolerance::Exact,
+        inputs: geometry::geometry_inputs,
+        reference: geometry::resize_lanczos_cpu,
+        cpu: geometry::resize_lanczos_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", geometry::resize_lanczos_gpu)],
+    },
+    Case {
+        op: "geometry.remap",
+        tolerance: Tolerance::Exact,
+        inputs: geometry::geometry_inputs,
+        reference: geometry::remap_cpu,
+        cpu: geometry::remap_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", geometry::remap_gpu)],
+    },
+    Case {
+        op: "geometry.remap_linear",
+        tolerance: Tolerance::Exact,
+        inputs: geometry::geometry_inputs,
+        reference: geometry::remap_linear_cpu,
+        cpu: geometry::remap_linear_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", geometry::remap_linear_gpu)],
+    },
+    Case {
+        op: "geometry.remap_cubic",
+        tolerance: Tolerance::Exact,
+        inputs: geometry::geometry_inputs,
+        reference: geometry::remap_cubic_cpu,
+        cpu: geometry::remap_cubic_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", geometry::remap_cubic_gpu)],
+    },
+    Case {
+        op: "geometry.remap_lanczos3",
+        tolerance: Tolerance::Exact,
+        inputs: geometry::geometry_inputs,
+        reference: geometry::remap_lanczos_cpu,
+        cpu: geometry::remap_lanczos_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", geometry::remap_lanczos_gpu)],
+    },
+    Case {
+        op: "geometry.remap_general_nearest",
+        tolerance: Tolerance::Exact,
+        inputs: geometry::geometry_inputs,
+        reference: geometry::remap_general_nearest_cpu,
+        cpu: geometry::remap_general_nearest_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", geometry::remap_general_nearest_gpu)],
+    },
+    Case {
+        op: "geometry.remap_prepared_fixed_point_linear",
+        tolerance: Tolerance::Exact,
+        inputs: geometry::geometry_inputs,
+        reference: geometry::prepared_fixed_cpu,
+        cpu: geometry::prepared_fixed_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", geometry::prepared_fixed_gpu)],
+    },
+    Case {
+        op: "geometry.remap_prepared_compact_fixed_point_linear",
+        tolerance: Tolerance::Exact,
+        inputs: geometry::geometry_inputs,
+        reference: geometry::prepared_compact_cpu,
+        cpu: geometry::prepared_compact_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", geometry::prepared_compact_gpu)],
+    },
+    Case {
+        op: "geometry.remap_prepared_translation_nearest",
+        tolerance: Tolerance::Exact,
+        inputs: geometry::geometry_inputs,
+        reference: geometry::prepared_translation_cpu,
+        cpu: geometry::prepared_translation_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", geometry::prepared_translation_gpu)],
+    },
+    Case {
+        op: "geometry.warp_affine_identity_copy",
+        tolerance: Tolerance::Exact,
+        inputs: geometry::geometry_inputs,
+        reference: geometry::identity_copy_cpu,
+        cpu: geometry::identity_copy_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", geometry::identity_copy_gpu)],
+    },
+    Case {
+        op: "geometry.warp_affine_translation_nearest",
+        tolerance: Tolerance::Exact,
+        inputs: geometry::geometry_inputs,
+        reference: geometry::translation_nearest_cpu,
+        cpu: geometry::translation_nearest_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", geometry::translation_nearest_gpu)],
+    },
+    Case {
+        op: "geometry.warp_affine_linear",
+        tolerance: Tolerance::Exact,
+        inputs: geometry::geometry_inputs,
+        reference: geometry::affine_linear_cpu,
+        cpu: geometry::affine_linear_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", geometry::affine_linear_gpu)],
+    },
+    Case {
+        op: "geometry.warp_affine_cubic",
+        tolerance: Tolerance::Exact,
+        inputs: geometry::geometry_inputs,
+        reference: geometry::affine_cubic_cpu,
+        cpu: geometry::affine_cubic_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", geometry::affine_cubic_gpu)],
+    },
+    Case {
+        op: "geometry.warp_affine_lanczos3",
+        tolerance: Tolerance::Exact,
+        inputs: geometry::geometry_inputs,
+        reference: geometry::affine_lanczos_cpu,
+        cpu: geometry::affine_lanczos_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", geometry::affine_lanczos_gpu)],
+    },
+    Case {
+        op: "geometry.warp_perspective_linear",
+        tolerance: Tolerance::Exact,
+        inputs: geometry::geometry_inputs,
+        reference: geometry::perspective_linear_cpu,
+        cpu: geometry::perspective_linear_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", geometry::perspective_linear_gpu)],
+    },
+    Case {
+        op: "geometry.warp_perspective_cubic",
+        tolerance: Tolerance::Exact,
+        inputs: geometry::geometry_inputs,
+        reference: geometry::perspective_cubic_cpu,
+        cpu: geometry::perspective_cubic_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", geometry::perspective_cubic_gpu)],
+    },
+    Case {
+        op: "geometry.warp_perspective_lanczos3",
+        tolerance: Tolerance::Exact,
+        inputs: geometry::geometry_inputs,
+        reference: geometry::perspective_lanczos_cpu,
+        cpu: geometry::perspective_lanczos_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", geometry::perspective_lanczos_gpu)],
+    },
+    Case {
         op: "gpu.wide_arithmetic",
         tolerance: Tolerance::Exact,
         inputs: mask::wide_inputs,
@@ -3660,6 +3878,38 @@ fn inventory_ops(case_op: &str) -> &'static [&'static str] {
         ],
         "mask.majority_prune" => &["eidos.mask.filter_majority", "eidos.mask.prune_sparse"],
         "mask.gate_by_gradient" => &["eidos.mask.gate_by_gradient"],
+        "geometry.flip" => &["eidos.geometry.flip"],
+        "geometry.rotate" => &["eidos.geometry.rotate"],
+        "geometry.crop" => &["eidos.geometry.crop"],
+        "geometry.resize_nearest" => &["eidos.geometry.resize_nearest"],
+        "geometry.resize_linear" => &["eidos.geometry.resize_linear"],
+        "geometry.resize_area" => &["eidos.geometry.resize_area"],
+        "geometry.resize_cubic" => &["eidos.geometry.resize_cubic"],
+        "geometry.resize_lanczos3" => &["eidos.geometry.resize_lanczos3"],
+        "geometry.remap" => &["eidos.geometry.remap"],
+        "geometry.remap_linear" => &["eidos.geometry.remap_linear"],
+        "geometry.remap_cubic" => &["eidos.geometry.remap_cubic"],
+        "geometry.remap_lanczos3" => &["eidos.geometry.remap_lanczos3"],
+        "geometry.remap_general_nearest" => &["eidos.geometry.remap_general_nearest"],
+        "geometry.remap_prepared_fixed_point_linear" => {
+            &["eidos.geometry.remap_prepared_fixed_point_linear"]
+        }
+        "geometry.remap_prepared_compact_fixed_point_linear" => {
+            &["eidos.geometry.remap_prepared_compact_fixed_point_linear"]
+        }
+        "geometry.remap_prepared_translation_nearest" => {
+            &["eidos.geometry.remap_prepared_translation_nearest"]
+        }
+        "geometry.warp_affine_identity_copy" => &["eidos.geometry.warp_affine_identity_copy"],
+        "geometry.warp_affine_translation_nearest" => {
+            &["eidos.geometry.warp_affine_translation_nearest"]
+        }
+        "geometry.warp_affine_linear" => &["eidos.geometry.warp_affine_linear"],
+        "geometry.warp_affine_cubic" => &["eidos.geometry.warp_affine_cubic"],
+        "geometry.warp_affine_lanczos3" => &["eidos.geometry.warp_affine_lanczos3"],
+        "geometry.warp_perspective_linear" => &["eidos.geometry.warp_perspective_linear"],
+        "geometry.warp_perspective_cubic" => &["eidos.geometry.warp_perspective_cubic"],
+        "geometry.warp_perspective_lanczos3" => &["eidos.geometry.warp_perspective_lanczos3"],
         "mask.downscale_apply_sparse" => &["eidos.mask.downscale", "eidos.mask.apply_sparse"],
         "mask.reconstruct_morphology" => &["eidos.mask.reconstruct_morphology"],
         "mask.threshold" => &["eidos.mask.threshold"],

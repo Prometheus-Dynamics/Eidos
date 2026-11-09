@@ -4434,10 +4434,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/geometry/src/resize/kernel/rvv.rs",
         "eidos_geometry::resize::fast_paths::vector::nearest_half_rows_match_even_pixels",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.resize_nearest",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/geometry.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.geometry.resize_linear",
@@ -4488,10 +4489,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/geometry/src/resize/kernel/rvv.rs",
         "eidos_geometry::resize::fast_paths::vector::linear_double_pairs_match_the_opencv_quarter_weights",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.resize_linear",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/geometry.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.geometry.resize_area",
@@ -4542,10 +4544,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/geometry/src/resize/kernel/rvv.rs",
         "eidos_geometry::resize::fast_paths::vector::area_half_rows_match_rounded_block_means",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.resize_area",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/geometry.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.geometry.resize_cubic",
@@ -4592,10 +4595,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/geometry/src/resize/kernel/rvv.rs",
         "eidos_geometry::resize::kernel::rvv::rvv_resize_rows_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.resize_cubic",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/geometry.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.geometry.resize_lanczos3",
@@ -4642,10 +4646,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/geometry/src/resize/kernel/rvv.rs",
         "eidos_geometry::resize::kernel::rvv::rvv_resize_rows_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.resize_lanczos3",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/geometry.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.geometry.remap",
@@ -4693,10 +4698,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/geometry/src/warp/rvv.rs",
         "eidos_geometry::warp::rvv::rvv_linear_rows_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.remap",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/geometry.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.geometry.remap_linear",
@@ -4747,10 +4753,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/geometry/src/warp/rvv.rs",
         "eidos_geometry::warp::linear_clamp::lane_samples_match_the_row_sampler_for_every_layout_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.remap_linear",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/geometry.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.geometry.remap_cubic",
@@ -4797,10 +4804,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/geometry/src/warp/rvv.rs",
         "eidos_geometry::warp::rvv::rvv_kernel_rows_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.remap_cubic",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/geometry.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.geometry.remap_lanczos3",
@@ -4847,10 +4855,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/geometry/src/warp/rvv.rs",
         "eidos_geometry::warp::rvv::rvv_kernel_rows_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.remap_lanczos3",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/geometry.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.geometry.remap_general_nearest",
@@ -4901,10 +4910,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/geometry/src/warp/rvv.rs",
         "eidos_geometry::warp::nearest_clamp::generated_lane_rows_match_the_point_sampler_for_every_bpp_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.remap_general_nearest",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/geometry.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.geometry.remap_prepared_fixed_point_linear",
@@ -4955,10 +4965,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/geometry/src/warp/rvv.rs",
         "eidos_geometry::warp::linear_clamp::lane_samples_match_the_row_sampler_for_every_layout_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.remap_prepared_fixed_point_linear",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/geometry.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.geometry.remap_prepared_compact_fixed_point_linear",
@@ -5009,10 +5020,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/geometry/src/warp/rvv.rs",
         "eidos_geometry::warp::linear_clamp::lane_samples_match_the_row_sampler_for_every_layout_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.remap_prepared_compact_fixed_point_linear",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/geometry.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.geometry.remap_prepared_translation_nearest",
@@ -5060,10 +5072,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/geometry/src/warp/rvv.rs",
         "eidos_geometry::warp::rvv::rvv_copy_rows_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.remap_prepared_translation_nearest",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/geometry.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.geometry.warp_affine_linear",
@@ -5114,10 +5127,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/geometry/src/warp/rvv.rs",
         "eidos_geometry::warp::linear_clamp::lane_samples_match_the_row_sampler_for_every_layout_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.warp_affine_linear",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/geometry.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.geometry.warp_affine_cubic",
@@ -5164,10 +5178,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/geometry/src/warp/rvv.rs",
         "eidos_geometry::warp::rvv::rvv_kernel_rows_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.warp_affine_cubic",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/geometry.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.geometry.warp_affine_lanczos3",
@@ -5214,10 +5229,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/geometry/src/warp/rvv.rs",
         "eidos_geometry::warp::rvv::rvv_kernel_rows_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.warp_affine_lanczos3",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/geometry.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.geometry.warp_affine_identity_copy",
@@ -5271,10 +5287,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/geometry/src/warp/rvv.rs",
         "eidos_geometry::warp::rvv::rvv_copy_rows_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.warp_affine_identity_copy",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/geometry.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.geometry.warp_affine_translation_nearest",
@@ -5322,10 +5339,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/geometry/src/warp/rvv.rs",
         "eidos_geometry::warp::rvv::rvv_copy_rows_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.warp_affine_translation_nearest",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/geometry.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.geometry.warp_perspective_linear",
@@ -5375,10 +5393,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/geometry/src/warp/rvv.rs",
         "eidos_geometry::warp::linear_clamp::lane_samples_match_the_row_sampler_for_every_layout_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.warp_perspective_linear",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/geometry.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.geometry.warp_perspective_cubic",
@@ -5425,10 +5444,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/geometry/src/warp/rvv.rs",
         "eidos_geometry::warp::rvv::rvv_kernel_rows_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.warp_perspective_cubic",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/geometry.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.geometry.warp_perspective_lanczos3",
@@ -5475,10 +5495,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/geometry/src/warp/rvv.rs",
         "eidos_geometry::warp::rvv::rvv_kernel_rows_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.warp_perspective_lanczos3",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/geometry.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.geometry.flip",
@@ -5529,10 +5550,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/geometry/src/warp/rvv.rs",
         "eidos_geometry::tests::transform::vector_routes::horizontal_flip_and_rotate_180_match_pixel_reversal_at_every_register_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.flip",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/geometry.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.geometry.rotate",
@@ -5583,10 +5605,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/geometry/src/warp/rvv.rs",
         "eidos_geometry::tests::transform::vector_routes::quarter_turns_match_pixel_transposition_at_every_tile_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.rotate",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/geometry.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.geometry.crop",
@@ -5640,10 +5663,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/frame/src/pixels/rvv.rs",
         "eidos_frame::row_kernels::rvv::rvv_window_copies_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.crop",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/geometry.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.mask.threshold",
@@ -12876,6 +12900,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
         reason: "dispatch or helper code of frame.vector_layer; its kernels are registered under the family's ops",
     },
     Exempt {
+        path: "crates/daedalus/src/gpu/shaders/exact_fma.wgsl",
+        reason: "backend plumbing (GPU device, readback and the dense node's GPU dispatch (host side of the kernels above))",
+    },
+    Exempt {
         path: "crates/daedalus/src/gpu/shaders/filter_blur.wgsl",
         reason: "dispatch or helper code of filter.blur; its kernels are registered under the family's ops",
     },
@@ -12890,6 +12918,14 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/frame_rows.wgsl",
         reason: "dispatch or helper code of frame.row_kernels; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/daedalus/src/gpu/shaders/geometry.wgsl",
+        reason: "dispatch or helper code of geometry.resample; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/daedalus/src/gpu/shaders/geometry_lanczos.wgsl",
+        reason: "dispatch or helper code of geometry.resample; its kernels are registered under the family's ops",
     },
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/grey_buffer.wgsl",

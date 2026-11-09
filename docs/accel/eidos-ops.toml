@@ -381,6 +381,16 @@ extension_gain = 3
 crate = "geometry"
 summary = "resize, remap, affine and perspective warps, flip, rotate, crop"
 claims = ["geometry/src/**"]
+gpu_claims = ["daedalus/src/gpu/geometry.rs", "daedalus/src/gpu/shaders/geometry.wgsl", "daedalus/src/gpu/shaders/geometry_lanczos.wgsl"]
+gpu_ops = [
+  "resize_nearest", "resize_linear", "resize_area", "resize_cubic",
+  "resize_lanczos3", "remap", "remap_linear", "remap_cubic",
+  "remap_lanczos3", "remap_general_nearest", "remap_prepared_fixed_point_linear", "remap_prepared_compact_fixed_point_linear",
+  "remap_prepared_translation_nearest", "warp_affine_linear", "warp_affine_cubic", "warp_affine_lanczos3",
+  "warp_affine_identity_copy", "warp_affine_translation_nearest", "warp_perspective_linear", "warp_perspective_cubic",
+  "warp_perspective_lanczos3", "flip", "rotate", "crop",
+]
+named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 ops = [
   "resize_nearest", "resize_linear", "resize_area", "resize_cubic", "resize_lanczos3",
   "remap", "remap_linear", "remap_cubic", "remap_lanczos3", "remap_general_nearest",
@@ -1114,6 +1124,7 @@ claims = [
   "daedalus/src/gpu/shaders/camera.wgsl",
   "daedalus/src/gpu/wide.rs", "daedalus/src/gpu/shaders/wide*.wgsl",
   "daedalus/src/gpu/shaders/propagate.wgsl",
+  "daedalus/src/gpu/shaders/exact_fma.wgsl",
   "daedalus/src/gpu/filter_common.rs", "daedalus/src/gpu/shaders/luma_source.wgsl",
   "daedalus/src/lib.rs", "daedalus/src/backend.rs", "daedalus/src/dense.rs",
 ]
