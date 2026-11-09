@@ -33,6 +33,8 @@
 //! every buffer is reused, so repeated solves of a problem of the same
 //! shape allocate nothing.
 
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod neon;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 mod rvv;
 
@@ -1642,6 +1644,19 @@ impl Solver {
                     self.system.values_mut()
                 };
                 let t = &mut values[slot.offset..slot.offset + 36];
+                #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+                if neon::available() {
+                    // The same rows in lanes (see `neon`).
+                    if slot.transposed && ea != eb {
+                        let (yat, hb) = (&self.landmark_yt[ea - start], &self.edge_h[eb]);
+                        neon::rank3_block(t, yat, hb, sign, false);
+                    } else {
+                        let (ya, hbt) =
+                            (&self.landmark_y[ea - start], &self.landmark_ht[eb - start]);
+                        neon::rank3_block(t, hbt, ya, sign, ea == eb);
+                    }
+                    continue;
+                }
                 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
                 if rvv::available() {
                     // The same rows in lanes (see `rvv`).

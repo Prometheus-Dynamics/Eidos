@@ -115,6 +115,7 @@ simd = [
 ]
 neon = [
     "eidos-reconstruction/neon",
+    "eidos-estimation/neon",
     "eidos-depth/neon",
     "eidos-color/neon",
     "eidos-contour/neon",

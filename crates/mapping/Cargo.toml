@@ -42,6 +42,7 @@ neon = [
     "eidos-features/neon",
     "eidos-motion/neon",
     "eidos-calibration/neon",
+    "eidos-estimation/neon",
 ]
 rvv = [
     "eidos-estimation/rvv",

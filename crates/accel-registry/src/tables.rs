@@ -10308,10 +10308,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.dense_block_matching",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/motion/src/flow/block_matching/neon.rs",
+        "eidos_motion::flow::block_matching::neon::span_sad_matches_the_byte_sum_at_every_tail",
     ),
     Kernel::missing(
         "eidos.motion.dense_block_matching",
@@ -10357,10 +10358,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.lucas_kanade_driver",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/motion/src/flow/lucas_kanade/neon.rs",
+        "eidos_motion::flow::lucas_kanade::neon::border_gathers_match_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.motion.lucas_kanade_driver",
@@ -11769,10 +11771,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.depth_downsample_remap",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/depth/src/image/neon.rs",
+        "eidos_depth::image::neon::neon_downsample_and_remap_match_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.depth.depth_downsample_remap",
@@ -12095,10 +12098,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.estimation.schur_eliminate",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/estimation/src/solver/neon.rs",
+        "eidos_estimation::solver::neon::neon_rank3_block_matches_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.estimation.schur_eliminate",

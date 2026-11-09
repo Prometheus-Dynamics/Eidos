@@ -24,6 +24,7 @@ default = ["std"]
 std = ["eidos-calibration/std", "eidos-core/std"]
 serde = ["std", "dep:serde", "eidos-calibration/serde"]
 # RVV 1.0 lanes for the solver's Schur complement (riscv64; scalar without V).
+neon = ["eidos-calibration/neon"]
 rvv = ["dep:eidos-frame", "eidos-frame/rvv", "eidos-calibration/rvv"]
 
 [lints.rust]

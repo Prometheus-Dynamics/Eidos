@@ -103,6 +103,7 @@ neon = [
     "eidos-motion/neon",
     "eidos-reconstruction/neon",
     "eidos-sampling/neon",
+    "eidos-estimation/neon",
 ]
 rvv = [
     "eidos-estimation/rvv",

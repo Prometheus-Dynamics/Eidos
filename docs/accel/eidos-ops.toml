@@ -746,7 +746,8 @@ ops = ["sparse_lucas_kanade", "dense_block_matching", "lucas_kanade_driver"]
 rvv_ops = ["sparse_lucas_kanade", "dense_block_matching", "lucas_kanade_driver"]
 wired_ops.lucas_kanade_driver = [["crates/motion/src/flow/lucas_kanade/mod.rs", "fill_difference("], ["crates/motion/src/flow/lucas_kanade/mod.rs", "kernel::gather_row_u8("]]
 x86_ops = ["sparse_lucas_kanade"]
-neon_ops = ["sparse_lucas_kanade"]
+neon_ops = ["sparse_lucas_kanade", "lucas_kanade_driver", "dense_block_matching"]
+neon_own_ops = ["dense_block_matching"]
 gpu_claims = ["daedalus/src/gpu/lucas_kanade.rs", "daedalus/src/gpu/shaders/lucas_kanade.wgsl"]
 gpu_ops = ["sparse_lucas_kanade", "lucas_kanade_driver"]
 named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
@@ -1010,6 +1011,8 @@ claims = [
 tests = ["depth/src/tests/**"]
 ops = ["depth_consistency", "depth_temporal_filter", "semidense_depth", "stereo_block_matching", "stereo_sgbm", "depth_downsample_remap"]
 rvv_ops = ["depth_downsample_remap", "stereo_block_matching", "stereo_sgbm"]
+neon_ops = ["depth_downsample_remap"]
+neon_own_ops = ["depth_downsample_remap"]
 gpu_claims = ["daedalus/src/gpu/consistency.rs", "daedalus/src/gpu/shaders/consistency.wgsl", "daedalus/src/gpu/temporal.rs", "daedalus/src/gpu/shaders/temporal.wgsl", "daedalus/src/gpu/image.rs", "daedalus/src/gpu/shaders/image.wgsl", "daedalus/src/gpu/semidense.rs", "daedalus/src/gpu/shaders/semidense.wgsl", "daedalus/src/gpu/stereo.rs", "daedalus/src/gpu/shaders/stereo*.wgsl"]
 gpu_ops = ["depth_consistency", "depth_temporal_filter", "depth_downsample_remap", "semidense_depth", "stereo_block_matching", "stereo_sgbm"]
 named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
@@ -1099,6 +1102,8 @@ summary = "the sparse least-squares solver: the Schur complement that eliminates
 claims = ["estimation/src/solver.rs", "estimation/src/solver/**"]
 ops = ["schur_eliminate"]
 rvv_ops = ["schur_eliminate"]
+neon_ops = ["schur_eliminate"]
+neon_own_ops = ["schur_eliminate"]
 wired_ops.schur_eliminate = [["crates/estimation/src/solver.rs", "self.eliminate(l, lambda, true, 1.0, false)"]]
 
 [[family]]
@@ -1407,6 +1412,7 @@ x86 = ["depth/src/vector.rs::census_distances_match_scalar"]
 scalar = ["depth/src/tests/consistency.rs::consistent_depths_survive_and_wrong_ones_go"]
 
 [op_tests."eidos.depth.depth_downsample_remap"]
+neon = ["depth/src/image/neon.rs::neon_downsample_and_remap_match_scalar_exactly"]
 rvv = ["depth/src/image/rvv.rs::rvv_downsample_and_remap_match_scalar_exactly"]
 scalar = ["depth/src/tests/stereo.rs::rectified_fisheye_pair_gives_depth"]
 
@@ -2260,6 +2266,7 @@ x86 = ["motion/src/lanes/tests.rs::pair_rows_match_scalar_for_every_layout_pair_
 
 [op_tests."eidos.motion.dense_block_matching"]
 rvv = ["motion/src/flow/block_matching/rvv.rs::rvv_block_search_matches_scalar"]
+neon = ["motion/src/flow/block_matching/neon.rs::span_sad_matches_the_byte_sum_at_every_tail"]
 scalar = ["motion/src/tests/flow/tracking.rs::block_matching_recovers_an_integer_translation"]
 
 [op_tests."eidos.motion.difference"]
@@ -2386,6 +2393,7 @@ rvv = ["scratch/src/rvv.rs::rvv_row_scans_match_the_bit_oracle"]
 scalar = ["scratch/src/tests/mod.rs::bitset_frame_row_occupancy_handles_vector_tail_widths"]
 
 [op_tests."eidos.estimation.schur_eliminate"]
+neon = ["estimation/src/solver/neon.rs::neon_rank3_block_matches_scalar_exactly"]
 rvv = ["estimation/src/solver/rvv.rs::rvv_rank3_block_matches_scalar_exactly"]
 scalar = ["estimation/src/tests/bundle.rs::stereo_rig_bundle_adjustment_recovers_the_scene"]
 

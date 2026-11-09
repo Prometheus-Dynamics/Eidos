@@ -9,6 +9,8 @@ use eidos_core::EidosError;
 use eidos_core::prelude::*;
 use eidos_frame::BorrowedLuma;
 
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod neon;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 mod rvv;
 
@@ -26,6 +28,11 @@ pub fn downsample_half(src: BorrowedLuma<'_>, dst: &mut Vec<u8>) -> EidosResult<
     dst.resize(width * height, 0);
     for (y, out) in dst.chunks_exact_mut(width).enumerate() {
         let (a, b) = (src.line(2 * y), src.line(2 * y + 1));
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        if neon::available() {
+            neon::half_row(a, b, out);
+            continue;
+        }
         #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
         if rvv::available() {
             rvv::half_row(a, b, out);
@@ -84,6 +91,12 @@ pub fn half_calibration(calibration: &CameraCalibration) -> CameraCalibration {
 /// [`eidos_calibration::stereo_rectify_maps`] to rectify a stereo pair.
 pub fn remap_bilinear(src: BorrowedLuma<'_>, map: &UndistortRemap, border: u8, dst: &mut Vec<u8>) {
     dst.clear();
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if neon::available() {
+        dst.resize(map.points.len(), 0);
+        neon::remap_bilinear(src, &map.points, border, dst);
+        return;
+    }
     #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
     if rvv::available() {
         dst.resize(map.points.len(), 0);

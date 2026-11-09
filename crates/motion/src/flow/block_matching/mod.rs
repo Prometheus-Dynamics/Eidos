@@ -17,6 +17,9 @@ use eidos_core::{
 use eidos_frame::LumaRows;
 
 use super::planning::{DENSE_BLOCK_MATCHING_PATHS, validate_dense_block_matching_config};
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod neon;
 use crate::luma_pair::{luma_pair_path, luma_pair_rows};
 
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
@@ -108,7 +111,11 @@ impl DenseBlockMatcher {
                 }
                 let mut run = CvRun::new(
                     luma_pair_path(prev_rows.kind(), current_rows.kind()),
-                    CvBackendKind::Scalar,
+                    if cfg!(all(feature = "neon", target_arch = "aarch64")) {
+                        CvBackendKind::Neon
+                    } else {
+                        CvBackendKind::Scalar
+                    },
                 );
                 run.input_pixels = 2 * (width * height) as u64;
                 run.output_pixels = field.vectors.len() as u64;
@@ -162,11 +169,22 @@ fn best_match(
                     let prev = ((y + by) * width + x - block) as usize;
                     let current = ((y + by + dy) * width + x + dx - block) as usize;
                     let span = (2 * block + 1) as usize;
-                    sad += image.prev[prev..prev + span]
-                        .iter()
-                        .zip(&image.current[current..current + span])
-                        .map(|(&a, &b)| a.abs_diff(b) as u32)
-                        .sum::<u32>();
+                    let (a, b) = (
+                        &image.prev[prev..prev + span],
+                        &image.current[current..current + span],
+                    );
+                    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+                    {
+                        sad += neon::span_sad(a, b);
+                    }
+                    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+                    {
+                        sad += a
+                            .iter()
+                            .zip(b)
+                            .map(|(&a, &b)| a.abs_diff(b) as u32)
+                            .sum::<u32>();
+                    }
                 } else {
                     for bx in -block..=block {
                         let a = clamped(image.prev, width, height, x + bx, y + by);

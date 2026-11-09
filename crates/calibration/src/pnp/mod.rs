@@ -796,6 +796,10 @@ fn robust_cost_neon(
 }
 
 /// [`robust_cost`] point by point in scalar code.
+#[cfg_attr(
+    all(feature = "neon", target_arch = "aarch64", not(test)),
+    allow(dead_code)
+)]
 fn robust_cost_scalar(
     object: &[Point3],
     image: &[PixelCoordinate],
