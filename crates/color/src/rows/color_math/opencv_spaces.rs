@@ -196,6 +196,8 @@ pub(crate) mod luv_rvv_parts {
             7.787 * y + 16.0 / 116.0
         }
     }
+}
+
 /// What the lane kernels of the Luv conversions read: the sRGB decode of
 /// the 256 byte values, as bit patterns, and the white point's `u'`, `v'`.
 pub(crate) struct LuvLaneTables {

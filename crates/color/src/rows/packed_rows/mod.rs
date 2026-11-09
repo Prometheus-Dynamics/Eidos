@@ -717,7 +717,6 @@ pub(crate) fn lab_lanes() -> bool {
     if lane_backend() == CvBackendKind::Rvv {
         return true;
     }
-    lane_backend() == CvBackendKind::X86Avx2
     matches!(lane_backend(), CvBackendKind::X86Avx2 | CvBackendKind::Neon)
 }
 
