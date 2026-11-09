@@ -45,6 +45,8 @@ use eidos_reconstruction::{
 };
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 
+#[path = "conformance/draw.rs"]
+mod draw;
 #[path = "conformance/filter_adjust.rs"]
 mod filter_adjust;
 #[path = "conformance/filter_blur.rs"]
@@ -2665,6 +2667,96 @@ const SWEEP_STEP: f64 = (1.0 / 0.3 - 1.0 / 8.0) / 95.0;
 /// The ops with more than one backend.
 const CASES: &[Case] = &[
     Case {
+        op: "draw.overlay_frame",
+        tolerance: Tolerance::Exact,
+        inputs: draw::draw_inputs,
+        reference: draw::overlay_frame_cpu,
+        cpu: draw::overlay_frame_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", draw::overlay_frame_gpu)],
+    },
+    Case {
+        op: "draw.overlay_mask",
+        tolerance: Tolerance::Exact,
+        inputs: draw::draw_inputs,
+        reference: draw::overlay_mask_cpu,
+        cpu: draw::overlay_mask_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", draw::overlay_mask_gpu)],
+    },
+    Case {
+        op: "draw.heat_map",
+        tolerance: Tolerance::Exact,
+        inputs: draw::draw_inputs,
+        reference: draw::heat_map_cpu,
+        cpu: draw::heat_map_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", draw::heat_map_gpu)],
+    },
+    Case {
+        op: "draw.label_map",
+        tolerance: Tolerance::Exact,
+        inputs: draw::draw_inputs,
+        reference: draw::label_map_cpu,
+        cpu: draw::label_map_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", draw::label_map_gpu)],
+    },
+    Case {
+        op: "draw.primitives",
+        tolerance: Tolerance::Exact,
+        inputs: draw::draw_inputs,
+        reference: draw::primitives_cpu,
+        cpu: draw::primitives_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", draw::primitives_gpu)],
+    },
+    Case {
+        op: "draw.contours",
+        tolerance: Tolerance::Exact,
+        inputs: draw::draw_inputs,
+        reference: draw::contours_cpu,
+        cpu: draw::contours_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", draw::contours_gpu)],
+    },
+    Case {
+        op: "draw.detections",
+        tolerance: Tolerance::Exact,
+        inputs: draw::draw_inputs,
+        reference: draw::detections_cpu,
+        cpu: draw::detections_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", draw::detections_gpu)],
+    },
+    Case {
+        op: "draw.component_labels",
+        tolerance: Tolerance::Exact,
+        inputs: draw::draw_inputs,
+        reference: draw::component_labels_cpu,
+        cpu: draw::component_labels_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", draw::component_labels_gpu)],
+    },
+    Case {
+        op: "draw.flow_vectors",
+        tolerance: Tolerance::Exact,
+        inputs: draw::draw_inputs,
+        reference: draw::flow_vectors_cpu,
+        cpu: draw::flow_vectors_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", draw::flow_vectors_gpu)],
+    },
+    Case {
+        op: "draw.pose_axes",
+        tolerance: Tolerance::Exact,
+        inputs: draw::draw_inputs,
+        reference: draw::pose_axes_cpu,
+        cpu: draw::pose_axes_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", draw::pose_axes_gpu)],
+    },
+    Case {
         op: "mask.combine",
         tolerance: Tolerance::Exact,
         inputs: mask::mask_inputs,
@@ -3998,6 +4090,26 @@ const CASES: &[Case] = &[
 fn inventory_ops(case_op: &str) -> &'static [&'static str] {
     match case_op {
         "gpu.invert" => &["eidos.mask.invert"],
+        "draw.overlay_frame" => &[
+            "eidos.draw.overlay_frame",
+            "eidos.draw.overlay_frame_additive",
+            "eidos.draw.overlay_frame_replace",
+            "eidos.draw.overlay_frame_source_over",
+        ],
+        "draw.overlay_mask" => &[
+            "eidos.draw.overlay_mask",
+            "eidos.draw.overlay_mask_additive",
+            "eidos.draw.overlay_mask_replace",
+            "eidos.draw.overlay_mask_source_over",
+        ],
+        "draw.heat_map" => &["eidos.draw.draw_heat_map"],
+        "draw.label_map" => &["eidos.draw.draw_label_map"],
+        "draw.primitives" => &["eidos.draw.draw_primitives"],
+        "draw.contours" => &["eidos.draw.draw_contours"],
+        "draw.detections" => &["eidos.draw.draw_detections"],
+        "draw.component_labels" => &["eidos.draw.draw_component_labels"],
+        "draw.flow_vectors" => &["eidos.draw.draw_flow_vectors"],
+        "draw.pose_axes" => &["eidos.draw.draw_pose_axes"],
         "mask.combine" => &["eidos.mask.combine"],
         "mask.fill_copy" => &["eidos.mask.fill", "eidos.mask.copy"],
         "mask.apply_luma_arithmetic" => &["eidos.mask.apply_luma_arithmetic"],

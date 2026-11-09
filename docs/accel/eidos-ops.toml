@@ -743,6 +743,18 @@ rvv_via.draw_flow_vectors = ["frame.row_kernels"]
 rvv_via.overlay_frame = ["frame.row_kernels"]
 rvv_via.overlay_frame_source_over = ["frame.row_kernels"]
 rvv_via.overlay_frame_replace = ["frame.row_kernels"]
+# GPU: daedalus/src/gpu/draw.rs. The frame is decoded to a canvas of one RGBA
+# word a pixel; overlays and colourised maps run per pixel. Serial drawing keeps
+# the CPU's order: primitives lower to commands (the CPU's own pixel writes),
+# and one invocation per 32x32 tile walks them in order over its own pixels.
+gpu_claims = ["daedalus/src/gpu/draw.rs", "daedalus/src/gpu/shaders/draw.wgsl"]
+gpu_ops = [
+  "overlay_frame", "overlay_frame_additive", "overlay_frame_replace", "overlay_frame_source_over",
+  "overlay_mask", "overlay_mask_additive", "overlay_mask_replace", "overlay_mask_source_over",
+  "draw_heat_map", "draw_label_map", "draw_contours", "draw_primitives", "draw_pose_axes",
+  "draw_component_labels", "draw_detections", "draw_flow_vectors",
+]
+named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 # ---------------------------------------------------------------- motion
 wired_ops.draw_component_labels = [["crates/draw/src/adapters/mod.rs", "self.draw_bounds(args"]]
