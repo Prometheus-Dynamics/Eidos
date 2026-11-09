@@ -218,7 +218,8 @@ ops = [
   "histogram_color", "joint_histogram", "measure_color_percentiles", "measure_color_stats",
 ]
 # Lab on the vector layer's RVV lanes (native gathers), as on AVX2.
-rvv_ops = ["rgb_to_hls", "hls_to_rgb"]
+rvv_ops = ["rgb_to_hls", "hls_to_rgb", "rgb_to_luv", "luv_to_rgb", "histogram_color", "joint_histogram", "measure_color_percentiles"]
+rvv_via.bayer_to_luma = ["frame.row_kernels"]
 rvv_via.rgb_to_lab = ["frame.vector_layer"]
 rvv_via.lab_to_rgb = ["frame.vector_layer"]
 
@@ -384,7 +385,7 @@ platform_calls.warp_affine_identity_copy = [["crates/geometry/src/warp/fast_path
 rvv_ops = [
   "warp_affine_identity_copy", "warp_affine_translation_nearest", "remap_prepared_translation_nearest",
   "remap_cubic", "remap_lanczos3", "warp_affine_cubic", "warp_affine_lanczos3", "warp_perspective_cubic", "warp_perspective_lanczos3",
-  "resize_cubic", "resize_lanczos3",
+  "resize_cubic", "resize_lanczos3", "remap",
 ]
 rvv_via.crop = ["frame.row_kernels"]
 
@@ -1199,6 +1200,7 @@ rvv = ["color/src/tests/baseline/mod.rs::bayer_demosaic_rows_match_the_oracle_at
 x86 = ["color/src/tests/baseline/mod.rs::bayer_demosaic_rows_match_the_oracle_at_every_width_and_tail"]
 
 [op_tests."eidos.color.bayer_to_luma"]
+rvv = ["frame/src/row_kernels/rvv.rs::rvv_byte_copies_match_scalar"]
 scalar = ["color/src/tests/baseline/mod.rs::bayer_to_luma_and_demosaic_are_owned_by_color"]
 
 [op_tests."eidos.color.channel_swap"]
@@ -1214,6 +1216,7 @@ rvv = ["color/src/rows/packed_rows/pixel_vector.rs::vector_luma_rows_match_the_s
 x86 = ["color/src/rows/packed_rows/pixel_vector.rs::vector_luma_rows_match_the_scalar_formulas_for_every_layout_and_tail"]
 
 [op_tests."eidos.color.histogram_color"]
+rvv = ["color/src/ops/rvv_counts.rs::rvv_channel_counts_match_scalar"]
 scalar = ["color/src/tests/adjust/histogram.rs::color_histogram_stats_and_percentiles_match_full_frame_oracles"]
 
 [op_tests."eidos.color.hls_to_rgb"]
@@ -1233,6 +1236,7 @@ rvv = ["color/src/rows/packed_rows/channel_order.rs::scalar_channel_order_rows_m
 x86 = ["color/src/rows/packed_rows/channel_order.rs::scalar_channel_order_rows_match_oracle_at_every_block_tail_and_slice_limit"]
 
 [op_tests."eidos.color.joint_histogram"]
+rvv = ["color/src/ops/rvv_counts.rs::rvv_joint_counts_match_scalar"]
 scalar = ["color/src/tests/adjust/histogram.rs::joint_histogram_preserves_logical_rgb_semantics_for_every_packed_layout"]
 
 [op_tests."eidos.color.lab_to_rgb"]
@@ -1240,9 +1244,11 @@ rvv = ["color/src/rows/packed_rows/lab_vector.rs::rvv_lab_rows_match_the_scalar_
 x86 = ["color/src/rows/packed_rows/lab_vector.rs::vector_lab_covers_every_24_bit_value"]
 
 [op_tests."eidos.color.luv_to_rgb"]
+rvv = ["color/src/rows/packed_rows/spaces_rvv.rs::rvv_luv_rows_match_scalar"]
 scalar = ["color/src/tests/opencv_spaces/mod.rs::hls_and_xyz_match_opencv_exactly_and_luv_within_a_level"]
 
 [op_tests."eidos.color.measure_color_percentiles"]
+rvv = ["color/src/ops/rvv_counts.rs::rvv_channel_counts_match_scalar"]
 scalar = ["color/src/tests/adjust/histogram.rs::color_histogram_stats_and_percentiles_match_full_frame_oracles"]
 
 [op_tests."eidos.color.measure_color_stats"]
@@ -1272,6 +1278,7 @@ rvv = ["color/src/rows/packed_rows/lab_vector.rs::rvv_lab_rows_match_the_scalar_
 x86 = ["color/src/rows/packed_rows/lab_vector.rs::vector_lab_covers_every_24_bit_value"]
 
 [op_tests."eidos.color.rgb_to_luv"]
+rvv = ["color/src/rows/packed_rows/spaces_rvv.rs::rvv_luv_rows_match_scalar"]
 scalar = ["color/src/tests/opencv_spaces/mod.rs::hls_and_xyz_match_opencv_exactly_and_luv_within_a_level"]
 
 [op_tests."eidos.color.rgb_to_xyz"]
@@ -1845,6 +1852,7 @@ rvv = ["geometry/src/tests/transform/vector_routes.rs::horizontal_flip_and_rotat
 x86 = ["geometry/src/tests/transform/vector_routes.rs::horizontal_flip_and_rotate_180_match_pixel_reversal_at_every_register_tail"]
 
 [op_tests."eidos.geometry.remap"]
+rvv = ["geometry/src/warp/rvv.rs::rvv_linear_rows_match_scalar"]
 scalar = ["geometry/src/tests/transform/remap_apply.rs::remap_linear_matches_coordinate_oracle_with_constant_border"]
 
 [op_tests."eidos.geometry.remap_cubic"]
