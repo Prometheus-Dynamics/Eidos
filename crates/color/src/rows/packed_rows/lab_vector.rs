@@ -274,6 +274,8 @@ mod tests {
     fn vector_lab_covers_every_24_bit_value() {
         crate::accel::conform_all(
             &[
+                ("eidos.color.lab_to_rgb", daedalus_accel::Backend::Neon64),
+                ("eidos.color.rgb_to_lab", daedalus_accel::Backend::Neon64),
                 ("eidos.color.lab_to_rgb", daedalus_accel::Backend::X86Avx2),
                 ("eidos.color.lab_to_rgb", daedalus_accel::Backend::X86Sse2),
                 ("eidos.color.rgb_to_lab", daedalus_accel::Backend::X86Avx2),

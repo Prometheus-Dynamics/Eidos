@@ -17,6 +17,7 @@
 use crate::Rgb8;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
+use eidos_core::sync::OnceLock;
 
 #[inline]
 fn saturate_f32(value: f32) -> u8 {
@@ -133,12 +134,12 @@ pub(crate) fn xyz8_to_rgb(xyz: Rgb8) -> Rgb8 {
     Rgb8 { r, g, b }
 }
 
-const RGB_TO_XYZ: [[f32; 3]; 3] = [
+pub(crate) const LUV_RGB_TO_XYZ: [[f32; 3]; 3] = [
     [0.412_453, 0.357_580, 0.180_423],
     [0.212_671, 0.715_160, 0.072_169],
     [0.019_334, 0.119_193, 0.950_227],
 ];
-const XYZ_TO_RGB: [[f32; 3]; 3] = [
+pub(crate) const LUV_XYZ_TO_RGB: [[f32; 3]; 3] = [
     [3.240_479, -1.537_15, -0.498_535],
     [-0.969_256, 1.875_991, 0.041_556],
     [0.055_648, -0.204_043, 1.057_311],
@@ -159,7 +160,7 @@ fn srgb_decode(value: f32) -> f32 {
     }
 }
 
-fn srgb_encode(value: f32) -> f32 {
+pub(crate) fn srgb_encode(value: f32) -> f32 {
     if value <= 0.003_130_8 {
         value * 12.92
     } else {
@@ -195,13 +196,31 @@ pub(crate) mod luv_rvv_parts {
             7.787 * y + 16.0 / 116.0
         }
     }
+/// What the lane kernels of the Luv conversions read: the sRGB decode of
+/// the 256 byte values, as bit patterns, and the white point's `u'`, `v'`.
+pub(crate) struct LuvLaneTables {
+    pub(crate) linear: [u32; 256],
+    pub(crate) un: f32,
+    pub(crate) vn: f32,
+}
+
+pub(crate) fn luv_lane_tables() -> &'static LuvLaneTables {
+    static TABLES: OnceLock<LuvLaneTables> = OnceLock::new();
+    TABLES.get_or_init(|| {
+        let (un, vn) = white_uv();
+        let mut linear = [0u32; 256];
+        for (value, bits) in linear.iter_mut().enumerate() {
+            *bits = srgb_decode(value as f32 * (1.0 / 255.0)).to_bits();
+        }
+        LuvLaneTables { linear, un, vn }
+    })
 }
 
 /// OpenCV's `RGB2Luv_f` with its 8-bit encoding (`RGB2Luv_b`).
 pub(crate) fn rgb_to_encoded_luv(rgb: Rgb8) -> Rgb8 {
     let linear = [rgb.r, rgb.g, rgb.b].map(|v| srgb_decode(f32::from(v) * (1.0 / 255.0)));
     let [x, y, z] =
-        RGB_TO_XYZ.map(|row| row[0] * linear[0] + row[1] * linear[1] + row[2] * linear[2]);
+        LUV_RGB_TO_XYZ.map(|row| row[0] * linear[0] + row[1] * linear[1] + row[2] * linear[2]);
     let fy = if y > 0.008_856 {
         y.cbrt()
     } else {
@@ -237,7 +256,7 @@ pub(crate) fn encoded_luv_to_rgb(l: u8, u: u8, v: u8) -> Rgb8 {
     // point) before the matrix.
     let x = (3.0 * up * vp * y).clamp(0.0, 2.0);
     let z = (y * (((12.0 * 13.0) * l - up) * vp - 5.0)).clamp(0.0, 2.0);
-    let rgb = XYZ_TO_RGB.map(|row| row[0] * x + row[1] * y + row[2] * z);
+    let rgb = LUV_XYZ_TO_RGB.map(|row| row[0] * x + row[1] * y + row[2] * z);
     let [r, g, b] = rgb.map(|value| saturate_f32(srgb_encode(value.clamp(0.0, 1.0)) * 255.0));
     Rgb8 { r, g, b }
 }

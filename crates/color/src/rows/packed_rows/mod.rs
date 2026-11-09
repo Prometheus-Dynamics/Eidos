@@ -16,6 +16,7 @@ mod adjust_vector;
 mod channel_order;
 mod decoded_hsv_rows;
 mod encoded_hsv_rows;
+mod hls_luv_vector;
 mod hsv_mask_vector;
 mod hsv_vector;
 mod lab_vector;
@@ -707,8 +708,9 @@ fn packed_rgb_bpp4_layout_row<
 /// Whether the Lab kernels run on lanes: on AVX2 only, whose native
 /// 32-bit gather feeds them. Elsewhere the gathers are per-lane loops and
 /// the lanes lost to the scalar tables (Myra cells against the scalar rows,
-/// x86-64): 0.22x on the portable arrays, 0.69x on `wide`. NEON has no
-/// gather either and keeps the scalar tables untimed.
+/// x86-64): 0.22x on the portable arrays, 0.69x on `wide`. NEON's gathers
+/// are lane by lane; it runs the lanes for the rest of the arithmetic
+/// (written, untested on board).
 pub(crate) fn lab_lanes() -> bool {
     // RVV gathers natively (`vluxei32`, `vluxei8`), as AVX2 does.
     #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
@@ -716,6 +718,7 @@ pub(crate) fn lab_lanes() -> bool {
         return true;
     }
     lane_backend() == CvBackendKind::X86Avx2
+    matches!(lane_backend(), CvBackendKind::X86Avx2 | CvBackendKind::Neon)
 }
 
 /// RGB to encoded Lab for one row.

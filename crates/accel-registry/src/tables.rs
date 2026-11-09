@@ -874,7 +874,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.color.adjust_color",
         Backend::Neon64,
-        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "crates/color/src/ops/histogram/neon.rs",
         "eidos_color::rows::packed_rows::adjust_vector::affine_rows_match_the_scalar_form_for_every_byte_and_tail",
     ),
     Kernel::implemented(
@@ -928,7 +928,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.color.alpha_premultiply",
         Backend::Neon64,
-        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "crates/color/src/ops/histogram/neon.rs",
         "eidos_color::rows::packed_rows::pixel_vector::vector_premultiply_matches_the_scalar_rounding_for_every_color_and_alpha",
     ),
     Kernel::implemented(
@@ -981,7 +981,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.color.alpha_unpremultiply",
         Backend::Neon64,
-        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "crates/color/src/ops/histogram/neon.rs",
         "eidos_color::rows::packed_rows::pixel_vector::vector_unpremultiply_matches_the_scalar_table_for_every_color_and_alpha",
     ),
     Kernel::implemented(
@@ -1034,7 +1034,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.color.apply_mask",
         Backend::Neon64,
-        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "crates/color/src/ops/histogram/neon.rs",
         "eidos_color::rows::packed_rows::hsv_mask_vector::hsv_range_rows_match_the_scalar_test_for_every_layout_width_and_range",
     ),
     Kernel::implemented(
@@ -1088,7 +1088,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.color.bayer_demosaic_bilinear_3x3_to_rgb",
         Backend::Neon64,
-        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "crates/color/src/ops/histogram/neon.rs",
         "eidos_color::tests::baseline::bayer_demosaic_rows_match_the_oracle_at_every_width_and_tail",
     ),
     Kernel::implemented(
@@ -1142,7 +1142,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.color.bayer_demosaic_to_rgb",
         Backend::Neon64,
-        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "crates/color/src/ops/histogram/neon.rs",
         "eidos_color::tests::baseline::bayer_demosaic_rows_match_the_oracle_at_every_width_and_tail",
     ),
     Kernel::implemented(
@@ -1178,12 +1178,16 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.color.bayer_to_luma",
         Backend::X86Avx2,
-        Status::Gap("no kernel on this backend yet"),
+        Status::Gap(
+            "uses the platform memcpy: every row is one `copy_from_slice`, which is the C library's memcpy, already vectorised for the CPU it runs on; a kernel here would reimplement it",
+        ),
     ),
     Kernel::missing(
         "eidos.color.bayer_to_luma",
         Backend::X86Sse2,
-        Status::Gap("no kernel on this backend yet"),
+        Status::Gap(
+            "uses the platform memcpy: every row is one `copy_from_slice`, which is the C library's memcpy, already vectorised for the CPU it runs on; a kernel here would reimplement it",
+        ),
     ),
     Kernel::missing(
         "eidos.color.bayer_to_luma",
@@ -1193,7 +1197,9 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.color.bayer_to_luma",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        Status::Gap(
+            "uses the platform memcpy: every row is one `copy_from_slice`, which is the C library's memcpy, already vectorised for the CPU it runs on; a kernel here would reimplement it",
+        ),
     ),
     Kernel::missing(
         "eidos.color.bayer_to_luma",
@@ -1244,7 +1250,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.color.channel_swap",
         Backend::Neon64,
-        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "crates/color/src/ops/histogram/neon.rs",
         "eidos_color::rows::packed_rows::channel_order::scalar_channel_order_rows_match_oracle_at_every_block_tail_and_slice_limit",
     ),
     Kernel::implemented(
@@ -1298,7 +1304,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.color.in_place_channel_swap",
         Backend::Neon64,
-        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "crates/color/src/ops/histogram/neon.rs",
         "eidos_color::rows::packed_rows::channel_order::scalar_channel_order_rows_match_oracle_at_every_block_tail_and_slice_limit",
     ),
     Kernel::implemented(
@@ -1352,7 +1358,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.color.convert_to_luma",
         Backend::Neon64,
-        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "crates/color/src/ops/histogram/neon.rs",
         "eidos_color::rows::packed_rows::pixel_vector::vector_luma_rows_match_the_scalar_formulas_for_every_layout_and_tail",
     ),
     Kernel::implemented(
@@ -1406,7 +1412,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.color.rgb_to_hsv",
         Backend::Neon64,
-        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "crates/color/src/ops/histogram/neon.rs",
         "eidos_color::rows::packed_rows::hsv_vector::vector_hsv_covers_every_24_bit_value",
     ),
     Kernel::implemented(
@@ -1460,7 +1466,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.color.hsv_to_rgb",
         Backend::Neon64,
-        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "crates/color/src/ops/histogram/neon.rs",
         "eidos_color::rows::packed_rows::hsv_vector::vector_hsv_covers_every_24_bit_value",
     ),
     Kernel::implemented(
@@ -1493,25 +1499,28 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no unit divides per pixel or converts hue by sector: RGA, PiSP (CCM, LUT, sharpen, false colour, SAT) and the K230D Image 2D and 2.5D have no per-pixel max, min or divide, so HSV and HLS hue sectors and alpha unpremultiply cannot run",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.rgb_to_hls",
         Backend::X86Avx2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::hls_luv_vector::hls_lanes_cover_every_24_bit_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.rgb_to_hls",
         Backend::X86Sse2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::hls_luv_vector::hls_lanes_cover_every_24_bit_value",
     ),
     Kernel::missing(
         "eidos.color.rgb_to_hls",
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.rgb_to_hls",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::rows::packed_rows::hls_luv_vector::hls_lanes_cover_every_24_bit_value",
     ),
     Kernel::missing(
         "eidos.color.rgb_to_hls",
@@ -1542,25 +1551,28 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no unit divides per pixel or converts hue by sector: RGA, PiSP (CCM, LUT, sharpen, false colour, SAT) and the K230D Image 2D and 2.5D have no per-pixel max, min or divide, so HSV and HLS hue sectors and alpha unpremultiply cannot run",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.hls_to_rgb",
         Backend::X86Avx2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::hls_luv_vector::hls_lanes_cover_every_24_bit_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.hls_to_rgb",
         Backend::X86Sse2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::hls_luv_vector::hls_lanes_cover_every_24_bit_value",
     ),
     Kernel::missing(
         "eidos.color.hls_to_rgb",
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.hls_to_rgb",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::rows::packed_rows::hls_luv_vector::hls_lanes_cover_every_24_bit_value",
     ),
     Kernel::missing(
         "eidos.color.hls_to_rgb",
@@ -1608,10 +1620,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.rgb_to_lab",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::rows::packed_rows::lab_vector::vector_lab_covers_every_24_bit_value",
     ),
     Kernel::missing(
         "eidos.color.rgb_to_lab",
@@ -1659,10 +1672,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.lab_to_rgb",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::rows::packed_rows::lab_vector::vector_lab_covers_every_24_bit_value",
     ),
     Kernel::missing(
         "eidos.color.lab_to_rgb",
@@ -1693,25 +1707,28 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "PiSP linearising LUT, colour correction matrix and cube-root LUT in chained back-end passes (CM5); RGA colour conversion has only the fixed BT matrices, so RK35xx cannot do an arbitrary 3x3 or cube root; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.rgb_to_luv",
         Backend::X86Avx2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::hls_luv_vector::luv_lanes_match_the_scalar_rows_on_a_dense_grid",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.rgb_to_luv",
         Backend::X86Sse2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::hls_luv_vector::luv_lanes_match_the_scalar_rows_on_a_dense_grid",
     ),
     Kernel::missing(
         "eidos.color.rgb_to_luv",
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.rgb_to_luv",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::rows::packed_rows::hls_luv_vector::luv_lanes_match_the_scalar_rows_on_a_dense_grid",
     ),
     Kernel::missing(
         "eidos.color.rgb_to_luv",
@@ -1742,25 +1759,28 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "PiSP linearising LUT, colour correction matrix and cube-root LUT in chained back-end passes (CM5); RGA colour conversion has only the fixed BT matrices, so RK35xx cannot do an arbitrary 3x3 or cube root; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.luv_to_rgb",
         Backend::X86Avx2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::hls_luv_vector::luv_lanes_match_the_scalar_rows_on_a_dense_grid",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.luv_to_rgb",
         Backend::X86Sse2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::hls_luv_vector::luv_lanes_match_the_scalar_rows_on_a_dense_grid",
     ),
     Kernel::missing(
         "eidos.color.luv_to_rgb",
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.luv_to_rgb",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::rows::packed_rows::hls_luv_vector::luv_lanes_match_the_scalar_rows_on_a_dense_grid",
     ),
     Kernel::missing(
         "eidos.color.luv_to_rgb",
@@ -1811,7 +1831,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.color.rgb_to_xyz",
         Backend::Neon64,
-        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "crates/color/src/ops/histogram/neon.rs",
         "eidos_color::rows::packed_rows::xyz_vector::vector_xyz_rows_match_the_scalar_rule_for_every_value_and_layout",
     ),
     Kernel::implemented(
@@ -1864,7 +1884,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.color.xyz_to_rgb",
         Backend::Neon64,
-        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "crates/color/src/ops/histogram/neon.rs",
         "eidos_color::rows::packed_rows::xyz_vector::vector_xyz_rows_match_the_scalar_rule_for_every_value_and_layout",
     ),
     Kernel::implemented(
@@ -1918,7 +1938,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.color.rgb_to_ycbcr",
         Backend::Neon64,
-        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "crates/color/src/ops/histogram/neon.rs",
         "eidos_color::rows::packed_rows::ycbcr_vector::vector_ycbcr_covers_every_rgb_value",
     ),
     Kernel::implemented(
@@ -1972,7 +1992,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.color.ycbcr_to_rgb",
         Backend::Neon64,
-        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "crates/color/src/ops/histogram/neon.rs",
         "eidos_color::rows::packed_rows::ycbcr_vector::vector_ycbcr_covers_every_rgb_value",
     ),
     Kernel::implemented(
@@ -2025,7 +2045,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.color.yuv_to_rgb",
         Backend::Neon64,
-        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "crates/color/src/ops/histogram/neon.rs",
         "eidos_color::ops::yuv::vector::vector_yuv_rows_match_the_scalar_rule_for_every_value_layout_and_width",
     ),
     Kernel::implemented(
@@ -2079,7 +2099,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.color.threshold_color",
         Backend::Neon64,
-        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "crates/color/src/ops/histogram/neon.rs",
         "eidos_color::rows::packed_rows::pixel_vector::vector_luma_rows_match_the_scalar_formulas_for_every_layout_and_tail",
     ),
     Kernel::implemented(
@@ -2133,7 +2153,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.color.merge_masks",
         Backend::Neon64,
-        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "crates/color/src/ops/histogram/neon.rs",
         "eidos_color::rows::packed_rows::pixel_vector::vector_mask_or_rows_match_scalar_or_at_every_tail",
     ),
     Kernel::implemented(
@@ -2181,10 +2201,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.histogram_color",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::ops::histogram::neon::packed_counts_match_the_pixel_counts_at_every_tail",
     ),
     Kernel::missing(
         "eidos.color.histogram_color",
@@ -2230,10 +2251,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.joint_histogram",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::ops::histogram::neon::joint_counts_match_the_pixel_counts_for_every_bin_size",
     ),
     Kernel::missing(
         "eidos.color.joint_histogram",
@@ -2279,10 +2301,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.measure_color_percentiles",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::ops::histogram::neon::packed_counts_match_the_pixel_counts_at_every_tail",
     ),
     Kernel::missing(
         "eidos.color.measure_color_percentiles",
@@ -2334,7 +2357,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.color.measure_color_stats",
         Backend::Neon64,
-        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "crates/color/src/ops/histogram/neon.rs",
         "eidos_color::rows::packed_rows::stats_vector::vector_channel_sums_match_the_scalar_totals_for_every_layout_and_tail",
     ),
     Kernel::implemented(

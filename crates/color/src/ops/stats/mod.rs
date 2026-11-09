@@ -120,6 +120,7 @@ impl PercentileAccumulator {
         }
     }
 
+    #[cfg_attr(all(feature = "neon", target_arch = "aarch64"), allow(dead_code))]
     #[inline(always)]
     fn add_rgb(&mut self, r: u8, g: u8, b: u8) {
         self.count = self.count.saturating_add(1);
@@ -128,6 +129,7 @@ impl PercentileAccumulator {
         increment_histogram_bin(&mut self.histograms[2], b);
     }
 
+    #[cfg_attr(all(feature = "neon", target_arch = "aarch64"), allow(dead_code))]
     #[inline(always)]
     fn add_rgba(&mut self, r: u8, g: u8, b: u8, a: u8) {
         self.add_rgb(r, g, b);
@@ -358,6 +360,21 @@ fn calculate_full_percentiles(
                 accumulator.count = accumulator.count.saturating_add(pixels);
                 return Ok(());
             }
+            #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+            {
+                let pixels = width.min(row.len() / bytes_per_pixel);
+                let order = [offsets.r, offsets.g, offsets.b, offsets.a.unwrap_or(0)];
+                crate::ops::histogram::neon::count_packed_row(
+                    &mut accumulator.histograms,
+                    row,
+                    width,
+                    order,
+                    bytes_per_pixel,
+                );
+                accumulator.count = accumulator.count.saturating_add(pixels as u64);
+                return Ok(());
+            }
+            #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
             if let Some(alpha) = offsets.a {
                 for pixel in row.chunks_exact(bytes_per_pixel).take(width) {
                     accumulator.add_rgba(
@@ -372,6 +389,7 @@ fn calculate_full_percentiles(
                     accumulator.add_rgb(pixel[offsets.r], pixel[offsets.g], pixel[offsets.b]);
                 }
             }
+            #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
             Ok(())
         },
         |left, right| {
@@ -405,6 +423,7 @@ fn packed_channels(format_class: FrameFormatClass, fourcc: FourCc) -> EidosResul
     }
 }
 
+#[cfg_attr(all(feature = "neon", target_arch = "aarch64"), allow(dead_code))]
 #[inline(always)]
 fn increment_histogram_bin(histogram: &mut [u32; 256], value: u8) {
     histogram[value as usize] = histogram[value as usize].saturating_add(1);

@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+pub(crate) mod neon;
 use crate::ops::baseline::{histogram_roi, validate_roi};
 use crate::types::{ColorHistogramView, JointHistogramView};
 #[allow(unused_imports)]
@@ -184,6 +186,13 @@ fn calculate_color_histogram(
             ) {
                 return Ok(());
             }
+            #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+            {
+                let order = [offsets.r, offsets.g, offsets.b, offsets.a.unwrap_or(0)];
+                neon::count_packed_row(histogram, row, width, order, bytes_per_pixel);
+                return Ok(());
+            }
+            #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
             if let Some(alpha) = offsets.a {
                 for pixel in row.chunks_exact(bytes_per_pixel).take(width) {
                     increment_histogram_bin(&mut histogram[0], pixel[offsets.r]);
@@ -198,6 +207,7 @@ fn calculate_color_histogram(
                     increment_histogram_bin(&mut histogram[2], pixel[offsets.b]);
                 }
             }
+            #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
             Ok(())
         },
         |left, right| {
@@ -213,6 +223,7 @@ fn calculate_color_histogram(
     Ok((offsets.channel_count, execution))
 }
 
+#[cfg_attr(all(feature = "neon", target_arch = "aarch64"), allow(dead_code))]
 #[inline(always)]
 fn increment_histogram_bin(histogram: &mut [u32; 256], value: u8) {
     histogram[value as usize] = histogram[value as usize].saturating_add(1);
@@ -485,6 +496,20 @@ fn calculate_joint_histogram(
         ) {
             return Ok(());
         }
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        {
+            let order = [offsets.r, offsets.g];
+            neon::count_joint_row(
+                histogram,
+                row,
+                shape.width,
+                order,
+                bytes_per_pixel,
+                bins_per_channel,
+            );
+            return Ok(());
+        }
+        #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
         if bins_per_channel == 256 {
             for pixel in row.chunks_exact(bytes_per_pixel).take(shape.width) {
                 let index = usize::from(pixel[offsets.r]) * 256 + usize::from(pixel[offsets.g]);
@@ -498,6 +523,7 @@ fn calculate_joint_histogram(
                 histogram[index] = histogram[index].saturating_add(1);
             }
         }
+        #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
         Ok(())
     };
     let visible_bytes = shape.row_bytes.saturating_mul(shape.height);

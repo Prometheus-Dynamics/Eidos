@@ -222,6 +222,9 @@ rvv_ops = ["rgb_to_hls", "hls_to_rgb", "rgb_to_luv", "luv_to_rgb", "histogram_co
 rvv_via.bayer_to_luma = ["frame.row_kernels"]
 rvv_via.rgb_to_lab = ["frame.vector_layer"]
 rvv_via.lab_to_rgb = ["frame.vector_layer"]
+neon_own_ops = ["rgb_to_lab", "lab_to_rgb", "rgb_to_hls", "hls_to_rgb", "rgb_to_luv", "luv_to_rgb", "histogram_color", "joint_histogram", "measure_color_percentiles"]
+platform_ops.bayer_to_luma = { neon = "@platform_memcpy", x86 = "@platform_memcpy" }
+platform_calls.bayer_to_luma = [["crates/color/src/ops/baseline/luma/mod.rs", "dst.copy_from_slice("]]
 
 # ---------------------------------------------------------------- filter
 wired_ops.adjust_color = [["crates/color/src/rows/packed_rows/mod.rs", "adjust_vector::affine_bytes_row"]]
@@ -1219,8 +1222,12 @@ x86 = ["color/src/rows/packed_rows/pixel_vector.rs::vector_luma_rows_match_the_s
 rvv = ["color/src/ops/rvv_counts.rs::rvv_channel_counts_match_scalar"]
 scalar = ["color/src/tests/adjust/histogram.rs::color_histogram_stats_and_percentiles_match_full_frame_oracles"]
 
+neon = ["color/src/ops/histogram/neon.rs::packed_counts_match_the_pixel_counts_at_every_tail"]
+
 [op_tests."eidos.color.hls_to_rgb"]
 rvv = ["color/src/rows/packed_rows/spaces_rvv.rs::rvv_hls_rows_match_scalar"]
+neon = ["color/src/rows/packed_rows/hls_luv_vector.rs::hls_lanes_cover_every_24_bit_value", "color/src/rows/packed_rows/hls_luv_vector.rs::hls_luv_lanes_match_the_scalar_rows_for_every_layout_pair_and_tail"]
+x86 = ["color/src/rows/packed_rows/hls_luv_vector.rs::hls_lanes_cover_every_24_bit_value", "color/src/rows/packed_rows/hls_luv_vector.rs::hls_luv_lanes_match_the_scalar_rows_for_every_layout_pair_and_tail"]
 scalar = ["color/src/tests/opencv_spaces/mod.rs::hls_and_xyz_match_opencv_exactly_and_luv_within_a_level"]
 
 [op_tests."eidos.color.hsv_to_rgb"]
@@ -1239,16 +1246,24 @@ x86 = ["color/src/rows/packed_rows/channel_order.rs::scalar_channel_order_rows_m
 rvv = ["color/src/ops/rvv_counts.rs::rvv_joint_counts_match_scalar"]
 scalar = ["color/src/tests/adjust/histogram.rs::joint_histogram_preserves_logical_rgb_semantics_for_every_packed_layout"]
 
+neon = ["color/src/ops/histogram/neon.rs::joint_counts_match_the_pixel_counts_for_every_bin_size"]
+
 [op_tests."eidos.color.lab_to_rgb"]
 rvv = ["color/src/rows/packed_rows/lab_vector.rs::rvv_lab_rows_match_the_scalar_rows"]
 x86 = ["color/src/rows/packed_rows/lab_vector.rs::vector_lab_covers_every_24_bit_value"]
+
+neon = ["color/src/rows/packed_rows/lab_vector.rs::vector_lab_covers_every_24_bit_value"]
 
 [op_tests."eidos.color.luv_to_rgb"]
 rvv = ["color/src/rows/packed_rows/spaces_rvv.rs::rvv_luv_rows_match_scalar"]
 scalar = ["color/src/tests/opencv_spaces/mod.rs::hls_and_xyz_match_opencv_exactly_and_luv_within_a_level"]
 
+neon = ["color/src/rows/packed_rows/hls_luv_vector.rs::luv_lanes_match_the_scalar_rows_on_a_dense_grid", "color/src/rows/packed_rows/hls_luv_vector.rs::hls_luv_lanes_match_the_scalar_rows_for_every_layout_pair_and_tail"]
+x86 = ["color/src/rows/packed_rows/hls_luv_vector.rs::luv_lanes_match_the_scalar_rows_on_a_dense_grid", "color/src/rows/packed_rows/hls_luv_vector.rs::hls_luv_lanes_match_the_scalar_rows_for_every_layout_pair_and_tail"]
+
 [op_tests."eidos.color.measure_color_percentiles"]
 rvv = ["color/src/ops/rvv_counts.rs::rvv_channel_counts_match_scalar"]
+neon = ["color/src/ops/histogram/neon.rs::packed_counts_match_the_pixel_counts_at_every_tail"]
 scalar = ["color/src/tests/adjust/histogram.rs::color_histogram_stats_and_percentiles_match_full_frame_oracles"]
 
 [op_tests."eidos.color.measure_color_stats"]
@@ -1265,6 +1280,8 @@ x86 = ["color/src/rows/packed_rows/pixel_vector.rs::vector_mask_or_rows_match_sc
 
 [op_tests."eidos.color.rgb_to_hls"]
 rvv = ["color/src/rows/packed_rows/spaces_rvv.rs::rvv_hls_rows_match_scalar"]
+neon = ["color/src/rows/packed_rows/hls_luv_vector.rs::hls_lanes_cover_every_24_bit_value", "color/src/rows/packed_rows/hls_luv_vector.rs::hls_luv_lanes_match_the_scalar_rows_for_every_layout_pair_and_tail"]
+x86 = ["color/src/rows/packed_rows/hls_luv_vector.rs::hls_lanes_cover_every_24_bit_value", "color/src/rows/packed_rows/hls_luv_vector.rs::hls_luv_lanes_match_the_scalar_rows_for_every_layout_pair_and_tail"]
 scalar = ["color/src/tests/opencv_spaces/mod.rs::hls_and_xyz_match_opencv_exactly_and_luv_within_a_level"]
 
 [op_tests."eidos.color.rgb_to_hsv"]
@@ -1277,8 +1294,12 @@ x86 = ["color/src/rows/packed_rows/hsv_vector.rs::vector_hsv_covers_every_24_bit
 rvv = ["color/src/rows/packed_rows/lab_vector.rs::rvv_lab_rows_match_the_scalar_rows"]
 x86 = ["color/src/rows/packed_rows/lab_vector.rs::vector_lab_covers_every_24_bit_value"]
 
+neon = ["color/src/rows/packed_rows/lab_vector.rs::vector_lab_covers_every_24_bit_value"]
+
 [op_tests."eidos.color.rgb_to_luv"]
 rvv = ["color/src/rows/packed_rows/spaces_rvv.rs::rvv_luv_rows_match_scalar"]
+neon = ["color/src/rows/packed_rows/hls_luv_vector.rs::luv_lanes_match_the_scalar_rows_on_a_dense_grid", "color/src/rows/packed_rows/hls_luv_vector.rs::hls_luv_lanes_match_the_scalar_rows_for_every_layout_pair_and_tail"]
+x86 = ["color/src/rows/packed_rows/hls_luv_vector.rs::luv_lanes_match_the_scalar_rows_on_a_dense_grid", "color/src/rows/packed_rows/hls_luv_vector.rs::hls_luv_lanes_match_the_scalar_rows_for_every_layout_pair_and_tail"]
 scalar = ["color/src/tests/opencv_spaces/mod.rs::hls_and_xyz_match_opencv_exactly_and_luv_within_a_level"]
 
 [op_tests."eidos.color.rgb_to_xyz"]

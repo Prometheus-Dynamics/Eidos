@@ -8,8 +8,9 @@ mod opencv_spaces;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 pub(crate) use opencv_spaces::luv_rvv_parts;
 pub(crate) use opencv_spaces::{
-    RGB_TO_XYZ_FIXED, XYZ_TO_RGB_FIXED, encoded_hls_to_rgb, encoded_luv_to_rgb, rgb_to_encoded_hls,
-    rgb_to_encoded_luv, rgb_to_xyz8, xyz8_to_rgb,
+    LUV_RGB_TO_XYZ, LUV_XYZ_TO_RGB, LuvLaneTables, RGB_TO_XYZ_FIXED, XYZ_TO_RGB_FIXED,
+    encoded_hls_to_rgb, encoded_luv_to_rgb, luv_lane_tables, rgb_to_encoded_hls,
+    rgb_to_encoded_luv, rgb_to_xyz8, srgb_encode, xyz8_to_rgb,
 };
 
 pub fn rgb_to_hsv(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
