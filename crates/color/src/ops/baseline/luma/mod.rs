@@ -144,6 +144,13 @@ pub(crate) fn copy_single_plane_to_luma(
             eidos_frame::row_execution::auto_policy_with_min_bytes(src_data.len(), 3 * 1024 * 1024),
             eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
             |band, dst| {
+                #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+                if eidos_frame::rvv::copy_bytes(
+                    &src_data[band.start * shape.row_bytes..band.end * shape.row_bytes],
+                    dst,
+                ) {
+                    return Ok(());
+                }
                 dst.copy_from_slice(
                     &src_data[band.start * shape.row_bytes..band.end * shape.row_bytes],
                 );

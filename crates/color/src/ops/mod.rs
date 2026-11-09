@@ -251,6 +251,8 @@ mod mask;
 mod mask_applicator;
 mod merge_masks;
 mod policies;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv_counts;
 mod stats;
 mod to_luma;
 mod yuv;

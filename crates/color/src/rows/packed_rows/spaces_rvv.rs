@@ -11,10 +11,14 @@
 //! do), every operation is the scalar one in its order (unfused products
 //! and sums, IEEE division), the branches become compares and merges, and
 //! the results round half to even (`vfcvt` under the default rounding mode)
-//! and saturate, so every pixel is the scalar pixel. L*u*v* stays scalar
-//! (`cbrt`).
+//! and saturate, so every pixel is the scalar pixel. The L*u*v* rows run
+//! the same way in batches, with the libm steps (`cbrt`, `powf`) done per
+//! pixel by the scalar functions, and the 8-bit sRGB decode from a table
+//! that the scalar function fills.
 
+use crate::rows::color_math::luv_rvv_parts;
 use core::arch::asm;
+use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use eidos_core::CvBackendKind;
 use eidos_frame::PackedChannels;
 
@@ -78,26 +82,180 @@ pub(super) fn hls_to_rgb_row(
     run(src_channels, dst_channels, width, src, dst, false)
 }
 
-/// `rgb_to_luv_row`: scalar (`cbrt`).
-pub(super) fn rgb_to_luv_row(
-    _: PackedChannels,
-    _: PackedChannels,
-    _: usize,
-    _: &[u8],
-    _: &mut [u8],
-) -> Option<CvBackendKind> {
-    None
+/// Pixels per L*u*v* batch: the lanes' results wait here for the scalar
+/// `cbrt` and `powf` steps.
+const LUV_BATCH: usize = 32;
+
+/// The batch as four columns of `LUV_BATCH` values, the asm's layout.
+#[repr(C, align(4))]
+struct LuvColumns([f32; 4 * LUV_BATCH]);
+
+static DECODE: [AtomicU32; 256] = [const { AtomicU32::new(0) }; 256];
+/// 0 empty, 1 being filled, 2 ready.
+static DECODE_STATE: AtomicU8 = AtomicU8::new(0);
+
+/// The 8-bit sRGB decode table (once filled; `None` while another thread
+/// fills it: that thread's rows and this one stay scalar).
+fn decode_table() -> Option<*const u32> {
+    if DECODE_STATE.load(Ordering::Acquire) != 2 {
+        if DECODE_STATE
+            .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return None;
+        }
+        for (value, slot) in DECODE.iter().enumerate() {
+            slot.store(
+                luv_rvv_parts::decode_byte(value as u8).to_bits(),
+                Ordering::Relaxed,
+            );
+        }
+        DECODE_STATE.store(2, Ordering::Release);
+    }
+    Some(DECODE.as_ptr().cast())
 }
 
-/// `luv_to_rgb_row`: scalar.
-pub(super) fn luv_to_rgb_row(
-    _: PackedChannels,
-    _: PackedChannels,
-    _: usize,
-    _: &[u8],
-    _: &mut [u8],
+fn luv_flags(src_channels: PackedChannels, dst_channels: PackedChannels) -> usize {
+    usize::from(src_channels.bytes_per_pixel() == 4)
+        | usize::from(dst_channels.bytes_per_pixel() == 4) << 1
+        | usize::from(!red_first(src_channels)) << 2
+        | usize::from(!red_first(dst_channels)) << 3
+}
+
+/// `rgb_to_luv_row`: lanes for the decode, the matrix and the encoding, the
+/// scalar `cbrt` per pixel between them. `None` without V.
+pub(super) fn rgb_to_luv_row(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
 ) -> Option<CvBackendKind> {
-    None
+    if !eidos_frame::rvv::available() {
+        return None;
+    }
+    let table = decode_table()?;
+    let (sbpp, dbpp) = (
+        src_channels.bytes_per_pixel(),
+        dst_channels.bytes_per_pixel(),
+    );
+    let n = width.min(src.len() / sbpp).min(dst.len() / dbpp);
+    let flags = luv_flags(src_channels, dst_channels);
+    let m = luv_rvv_parts::RGB_TO_XYZ;
+    let matrix = [
+        m[0][0], m[0][1], m[0][2], m[1][0], m[1][1], m[1][2], m[2][0], m[2][1], m[2][2],
+    ];
+    let (un, vn) = luv_rvv_parts::white_uv();
+    let k: [f32; 14] = [
+        116.0,
+        16.0,
+        4.0 * 13.0,
+        15.0,
+        3.0,
+        f32::EPSILON,
+        13.0 * un,
+        13.0 * vn,
+        9.0 * 0.25,
+        2.55,
+        0.720_339,
+        96.525_42,
+        0.973_282_44,
+        136.259_54,
+    ];
+    let mut done = 0;
+    while done < n {
+        let count = (n - done).min(LUV_BATCH);
+        let mut columns = LuvColumns([0.0; 4 * LUV_BATCH]);
+        let p = columns.0.as_mut_ptr();
+        let s = src[done * sbpp..].as_ptr();
+        // SAFETY: V is present; `count` pixels lie inside the row and fit the columns.
+        unsafe { rgb_to_xyz_loop(s, count, flags, table, matrix.as_ptr(), p) };
+        for i in 0..count {
+            columns.0[3 * LUV_BATCH + i] = luv_rvv_parts::fy(columns.0[LUV_BATCH + i]);
+        }
+        let d = dst[done * dbpp..].as_mut_ptr();
+        // SAFETY: as above, and `count` destination pixels lie inside `dst`.
+        unsafe { xyz_to_luv_loop(s, d, count, flags, columns.0.as_ptr(), k.as_ptr()) };
+        done += count;
+    }
+    Some(CvBackendKind::Rvv)
+}
+
+/// `luv_to_rgb_row`: lanes up to the linear channels, the scalar sRGB
+/// `powf` per channel after them. `None` without V.
+pub(super) fn luv_to_rgb_row(
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> Option<CvBackendKind> {
+    if !eidos_frame::rvv::available() {
+        return None;
+    }
+    let (sbpp, dbpp) = (
+        src_channels.bytes_per_pixel(),
+        dst_channels.bytes_per_pixel(),
+    );
+    let n = width.min(src.len() / sbpp).min(dst.len() / dbpp);
+    let flags = luv_flags(src_channels, dst_channels);
+    let (un, vn) = luv_rvv_parts::white_uv();
+    let m = luv_rvv_parts::XYZ_TO_RGB;
+    let k: [f32; 29] = [
+        100.0 / 255.0,
+        1.388_235_3,
+        134.0,
+        1.027_451,
+        140.0,
+        16.0,
+        1.0 / 116.0,
+        1.0 / 903.3,
+        8.0,
+        13.0,
+        un,
+        vn,
+        3.0,
+        0.25,
+        -0.25,
+        12.0 * 13.0,
+        5.0,
+        2.0,
+        0.0,
+        1.0,
+        m[0][0],
+        m[0][1],
+        m[0][2],
+        m[1][0],
+        m[1][1],
+        m[1][2],
+        m[2][0],
+        m[2][1],
+        m[2][2],
+    ];
+    let red = if red_first(dst_channels) { 0 } else { 2 };
+    let mut done = 0;
+    while done < n {
+        let count = (n - done).min(LUV_BATCH);
+        let mut columns = LuvColumns([0.0; 4 * LUV_BATCH]);
+        let s = src[done * sbpp..].as_ptr();
+        // SAFETY: V is present; `count` pixels lie inside the row and fit the columns.
+        unsafe { luv_to_linear_loop(s, count, flags, k.as_ptr(), columns.0.as_mut_ptr()) };
+        for i in 0..count {
+            let q = &mut dst[(done + i) * dbpp..(done + i + 1) * dbpp];
+            q[red] = luv_rvv_parts::encode_unit(columns.0[i]);
+            q[1] = luv_rvv_parts::encode_unit(columns.0[LUV_BATCH + i]);
+            q[2 - red] = luv_rvv_parts::encode_unit(columns.0[2 * LUV_BATCH + i]);
+            if dbpp == 4 {
+                q[3] = if sbpp == 4 {
+                    src[(done + i) * 4 + 3]
+                } else {
+                    255
+                };
+            }
+        }
+        done += count;
+    }
+    Some(CvBackendKind::Rvv)
 }
 
 // The shared strip prologue and epilogue: load the three channels into
@@ -386,11 +544,349 @@ unsafe fn from_hls_loop(src: *const u8, dst: *mut u8, n: usize, flags: usize) {
     );
 }
 
+// `strip_load!` for f32 lanes at LMUL 2 (bytes at mf2): the same layouts.
+macro_rules! strip_load2 {
+    () => {
+        concat!(
+            "vsetvli {vl}, {n}, e8, mf2, ta, mu\n",
+            "andi {t}, {flags}, 1\n",
+            "bnez {t}, 31f\n",
+            "vlseg3e8.v v1, ({src})\n",
+            "vmv.v.x v4, {c255}\n",
+            "mul {t}, {vl}, {three}\n",
+            "j 32f\n",
+            "31:\n",
+            "vlseg4e8.v v1, ({src})\n",
+            "slli {t}, {vl}, 2\n",
+            "32:\n",
+            "add {src}, {src}, {t}\n",
+            "andi {t}, {flags}, 4\n",
+            "beqz {t}, 33f\n",
+            "vmv1r.v v5, v1\n",
+            "vmv1r.v v1, v3\n",
+            "vmv1r.v v3, v5\n",
+            "33:\n",
+        )
+    };
+}
+
+// The XYZ columns of `count` pixels: the table decode and the unfused matrix.
+#[inline(never)]
+unsafe fn rgb_to_xyz_loop(
+    src: *const u8,
+    n: usize,
+    flags: usize,
+    table: *const u32,
+    matrix: *const f32,
+    columns: *mut f32,
+) {
+    asm!(
+        ".option push",
+        ".option arch, +v",
+        "2:",
+        strip_load2!(),
+        "vsetvli zero, {vl}, e32, m2, ta, mu",
+        "vzext.vf4 v8, v1",
+        "vzext.vf4 v10, v2",
+        "vzext.vf4 v12, v3",
+        "vsll.vi v8, v8, 2",
+        "vsll.vi v10, v10, 2",
+        "vsll.vi v12, v12, 2",
+        "vluxei32.v v14, ({table}), v8",
+        "vluxei32.v v16, ({table}), v10",
+        "vluxei32.v v18, ({table}), v12",
+        // Three rows of (m0 r + m1 g) + m2 b.
+        "li {row}, 0",
+        "3:",
+        "slli {t}, {row}, 1",
+        "add {t}, {t}, {row}",
+        "slli {t}, {t}, 2",
+        "add {t}, {t}, {matrix}",
+        "flw {f}, 0({t})",
+        "vfmul.vf v20, v14, {f}",
+        "flw {f}, 4({t})",
+        "vfmul.vf v22, v16, {f}",
+        "vfadd.vv v20, v20, v22",
+        "flw {f}, 8({t})",
+        "vfmul.vf v22, v18, {f}",
+        "vfadd.vv v20, v20, v22",
+        "slli {t}, {row}, 7",
+        "add {t}, {t}, {p}",
+        "vse32.v v20, ({t})",
+        "addi {row}, {row}, 1",
+        "bltu {row}, {three}, 3b",
+        "slli {t}, {vl}, 2",
+        "add {p}, {p}, {t}",
+        "sub {n}, {n}, {vl}",
+        "bnez {n}, 2b",
+        ".option pop",
+        vl = out(reg) _,
+        t = out(reg) _,
+        row = out(reg) _,
+        f = out(freg) _,
+        n = inout(reg) n => _,
+        src = inout(reg) src => _,
+        p = inout(reg) columns => _,
+        flags = in(reg) flags,
+        table = in(reg) table,
+        matrix = in(reg) matrix,
+        three = in(reg) 3usize,
+        c255 = in(reg) 255usize,
+        options(nostack),
+    );
+}
+
+// L, u, v from the X, Y, Z and fy columns, saturated and stored; alpha from
+// the source, or 255. `k` is `rgb_to_luv_row`'s table.
+#[inline(never)]
+unsafe fn xyz_to_luv_loop(
+    src: *const u8,
+    dst: *mut u8,
+    n: usize,
+    flags: usize,
+    columns: *const f32,
+    k: *const f32,
+) {
+    asm!(
+        ".option push",
+        ".option arch, +v",
+        "2:",
+        strip_load2!(),
+        "vsetvli zero, {vl}, e32, m2, ta, mu",
+        "vle32.v v8, ({p})",
+        "addi {t}, {p}, 128",
+        "vle32.v v10, ({t})",
+        "addi {t}, {p}, 256",
+        "vle32.v v12, ({t})",
+        "addi {t}, {p}, 384",
+        "vle32.v v14, ({t})",
+        "slli {t}, {vl}, 2",
+        "add {p}, {p}, {t}",
+        // l v16 = 116 fy - 16.
+        "flw {f}, 0({k})",
+        "vfmul.vf v16, v14, {f}",
+        "flw {f}, 4({k})",
+        "vfsub.vf v16, v16, {f}",
+        // d v18 = 52 / max((x + 15 y) + 3 z, eps).
+        "flw {f}, 12({k})",
+        "vfmul.vf v18, v10, {f}",
+        "vfadd.vv v18, v8, v18",
+        "flw {f}, 16({k})",
+        "vfmul.vf v20, v12, {f}",
+        "vfadd.vv v18, v18, v20",
+        "flw {f}, 20({k})",
+        "vfmax.vf v18, v18, {f}",
+        "flw {f}, 8({k})",
+        "vfrdiv.vf v18, v18, {f}",
+        // u v20 = l (x d - 13 un).
+        "vfmul.vv v20, v8, v18",
+        "flw {f}, 24({k})",
+        "vfsub.vf v20, v20, {f}",
+        "vfmul.vv v20, v16, v20",
+        // v v22 = l (2.25 y d - 13 vn).
+        "flw {f}, 32({k})",
+        "vfmul.vf v22, v10, {f}",
+        "vfmul.vv v22, v22, v18",
+        "flw {f}, 28({k})",
+        "vfsub.vf v22, v22, {f}",
+        "vfmul.vv v22, v16, v22",
+        // The encoding.
+        "flw {f}, 36({k})",
+        "vfmul.vf v8, v16, {f}",
+        "flw {f}, 40({k})",
+        "vfmul.vf v10, v20, {f}",
+        "flw {f}, 44({k})",
+        "vfadd.vf v10, v10, {f}",
+        "flw {f}, 48({k})",
+        "vfmul.vf v12, v22, {f}",
+        "flw {f}, 52({k})",
+        "vfadd.vf v12, v12, {f}",
+        // Round half to even, saturate, narrow to bytes.
+        "vfcvt.x.f.v v8, v8",
+        "vfcvt.x.f.v v10, v10",
+        "vfcvt.x.f.v v12, v12",
+        "vmax.vx v8, v8, zero",
+        "vmax.vx v10, v10, zero",
+        "vmax.vx v12, v12, zero",
+        "vmin.vx v8, v8, {c255}",
+        "vmin.vx v10, v10, {c255}",
+        "vmin.vx v12, v12, {c255}",
+        "vsetvli zero, {vl}, e16, m1, ta, mu",
+        "vnsrl.wi v8, v8, 0",
+        "vnsrl.wi v10, v10, 0",
+        "vnsrl.wi v12, v12, 0",
+        "vsetvli zero, {vl}, e8, mf2, ta, mu",
+        "vnsrl.wi v1, v8, 0",
+        "vnsrl.wi v2, v10, 0",
+        "vnsrl.wi v3, v12, 0",
+        "andi {t}, {flags}, 8",
+        "beqz {t}, 34f",
+        "vmv1r.v v5, v1",
+        "vmv1r.v v1, v3",
+        "vmv1r.v v3, v5",
+        "34:",
+        "andi {t}, {flags}, 2",
+        "bnez {t}, 35f",
+        "vsseg3e8.v v1, ({dst})",
+        "mul {t}, {vl}, {three}",
+        "j 36f",
+        "35:",
+        "vsseg4e8.v v1, ({dst})",
+        "slli {t}, {vl}, 2",
+        "36:",
+        "add {dst}, {dst}, {t}",
+        "sub {n}, {n}, {vl}",
+        "bnez {n}, 2b",
+        ".option pop",
+        vl = out(reg) _,
+        t = out(reg) _,
+        f = out(freg) _,
+        n = inout(reg) n => _,
+        src = inout(reg) src => _,
+        dst = inout(reg) dst => _,
+        p = inout(reg) columns => _,
+        flags = in(reg) flags,
+        k = in(reg) k,
+        three = in(reg) 3usize,
+        c255 = in(reg) 255usize,
+        options(nostack),
+    );
+}
+
+// The clamped linear R, G, B columns of `count` L*u*v* pixels, in the scalar
+// operation order. `k` is `luv_to_rgb_row`'s table.
+#[inline(never)]
+unsafe fn luv_to_linear_loop(
+    src: *const u8,
+    n: usize,
+    flags: usize,
+    k: *const f32,
+    columns: *mut f32,
+) {
+    asm!(
+        ".option push",
+        ".option arch, +v",
+        "2:",
+        strip_load2!(),
+        "vsetvli zero, {vl}, e32, m2, ta, mu",
+        "vzext.vf4 v8, v1",
+        "vzext.vf4 v10, v2",
+        "vzext.vf4 v12, v3",
+        "vfcvt.f.xu.v v8, v8",
+        "vfcvt.f.xu.v v10, v10",
+        "vfcvt.f.xu.v v12, v12",
+        // l v8, u v10, v v12.
+        "flw {f}, 0({k})",
+        "vfmul.vf v8, v8, {f}",
+        "flw {f}, 4({k})",
+        "vfmul.vf v10, v10, {f}",
+        "flw {f}, 8({k})",
+        "vfsub.vf v10, v10, {f}",
+        "flw {f}, 12({k})",
+        "vfmul.vf v12, v12, {f}",
+        "flw {f}, 16({k})",
+        "vfsub.vf v12, v12, {f}",
+        // y v14: l >= 8 ? t t t : l / 903.3.
+        "flw {f}, 20({k})",
+        "vfadd.vf v14, v8, {f}",
+        "flw {f}, 24({k})",
+        "vfmul.vf v14, v14, {f}",
+        "vfmul.vv v16, v14, v14",
+        "vfmul.vv v16, v16, v14",
+        "flw {f}, 28({k})",
+        "vfmul.vf v18, v8, {f}",
+        "flw {f}, 32({k})",
+        "vmfge.vf v0, v8, {f}",
+        "vmerge.vvm v14, v18, v16, v0",
+        // l 13 v16; up v18 = 3 (u + l 13 un).
+        "flw {f}, 36({k})",
+        "vfmul.vf v16, v8, {f}",
+        "flw {f}, 40({k})",
+        "vfmul.vf v18, v16, {f}",
+        "vfadd.vv v18, v10, v18",
+        "flw {f}, 48({k})",
+        "vfmul.vf v18, v18, {f}",
+        // vp v20 = clamp(0.25 / (v + l 13 vn), -0.25, 0.25).
+        "flw {f}, 44({k})",
+        "vfmul.vf v20, v16, {f}",
+        "vfadd.vv v20, v12, v20",
+        "flw {f}, 52({k})",
+        "vfrdiv.vf v20, v20, {f}",
+        "vfmin.vf v20, v20, {f}",
+        "flw {f}, 56({k})",
+        "vfmax.vf v20, v20, {f}",
+        // x v22 = clamp(3 up vp y, 0, 2).
+        "flw {f}, 48({k})",
+        "vfmul.vf v22, v18, {f}",
+        "vfmul.vv v22, v22, v20",
+        "vfmul.vv v22, v22, v14",
+        "flw {f}, 72({k})",
+        "vfmax.vf v22, v22, {f}",
+        "flw {f}, 68({k})",
+        "vfmin.vf v22, v22, {f}",
+        // z v24 = clamp(y ((156 l - up) vp - 5), 0, 2).
+        "flw {f}, 60({k})",
+        "vfmul.vf v24, v8, {f}",
+        "vfsub.vv v24, v24, v18",
+        "vfmul.vv v24, v24, v20",
+        "flw {f}, 64({k})",
+        "vfsub.vf v24, v24, {f}",
+        "vfmul.vv v24, v14, v24",
+        "flw {f}, 72({k})",
+        "vfmax.vf v24, v24, {f}",
+        "flw {f}, 68({k})",
+        "vfmin.vf v24, v24, {f}",
+        // Three rows of (m0 x + m1 y) + m2 z, clamped to 0..=1.
+        "li {row}, 0",
+        "3:",
+        "slli {t}, {row}, 1",
+        "add {t}, {t}, {row}",
+        "slli {t}, {t}, 2",
+        "add {t}, {t}, {k}",
+        "flw {f}, 80({t})",
+        "vfmul.vf v26, v22, {f}",
+        "flw {f}, 84({t})",
+        "vfmul.vf v28, v14, {f}",
+        "vfadd.vv v26, v26, v28",
+        "flw {f}, 88({t})",
+        "vfmul.vf v28, v24, {f}",
+        "vfadd.vv v26, v26, v28",
+        "flw {f}, 72({k})",
+        "vfmax.vf v26, v26, {f}",
+        "flw {f}, 76({k})",
+        "vfmin.vf v26, v26, {f}",
+        "slli {t}, {row}, 7",
+        "add {t}, {t}, {p}",
+        "vse32.v v26, ({t})",
+        "addi {row}, {row}, 1",
+        "bltu {row}, {three}, 3b",
+        "slli {t}, {vl}, 2",
+        "add {p}, {p}, {t}",
+        "sub {n}, {n}, {vl}",
+        "bnez {n}, 2b",
+        ".option pop",
+        vl = out(reg) _,
+        t = out(reg) _,
+        row = out(reg) _,
+        f = out(freg) _,
+        n = inout(reg) n => _,
+        src = inout(reg) src => _,
+        p = inout(reg) columns => _,
+        flags = in(reg) flags,
+        k = in(reg) k,
+        three = in(reg) 3usize,
+        c255 = in(reg) 255usize,
+        options(nostack),
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Rgb8;
-    use crate::rows::color_math::{encoded_hls_to_rgb, rgb_to_encoded_hls};
+    use crate::rows::color_math::{
+        encoded_hls_to_rgb, encoded_luv_to_rgb, rgb_to_encoded_hls, rgb_to_encoded_luv,
+    };
     use std::vec::Vec;
 
     const LAYOUTS: [PackedChannels; 4] = [
@@ -507,6 +1003,89 @@ mod tests {
                                 let mut got = base.clone();
                                 assert!(run(from, to, n, &src, &mut got, to_hls).is_some());
                                 assert_eq!(got, want, "{from:?} -> {to:?} n {n} to_hls {to_hls}");
+                            }
+                        }
+                    }
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn rvv_luv_rows_match_scalar() {
+        crate::accel::conform_all(
+            &[
+                ("eidos.color.rgb_to_luv", daedalus_accel::Backend::Rvv),
+                ("eidos.color.luv_to_rgb", daedalus_accel::Backend::Rvv),
+            ],
+            || {
+                if !eidos_frame::rvv::available() {
+                    return;
+                }
+                // Each batch-sized grid of colours, then every layout pair
+                // at every width up to 70 and odd sizes, both directions.
+                let grid: Vec<u8> = (0u32..1 << 24)
+                    .step_by(211)
+                    .flat_map(|v| [(v >> 16) as u8, (v >> 8) as u8, v as u8])
+                    .collect();
+                let count = grid.len() / 3;
+                for to_luv in [true, false] {
+                    let f = |p: Rgb8| {
+                        if to_luv {
+                            rgb_to_encoded_luv(p)
+                        } else {
+                            encoded_luv_to_rgb(p.r, p.g, p.b)
+                        }
+                    };
+                    let row = if to_luv {
+                        rgb_to_luv_row
+                    } else {
+                        luv_to_rgb_row
+                    };
+                    let mut want = std::vec![0u8; grid.len()];
+                    scalar(
+                        PackedChannels::Rgb,
+                        PackedChannels::Rgb,
+                        count,
+                        &grid,
+                        &mut want,
+                        f,
+                    );
+                    let mut got = std::vec![0u8; grid.len()];
+                    assert!(
+                        row(
+                            PackedChannels::Rgb,
+                            PackedChannels::Rgb,
+                            count,
+                            &grid,
+                            &mut got
+                        )
+                        .is_some()
+                    );
+                    if let Some(i) =
+                        (0..count).find(|&i| got[3 * i..3 * i + 3] != want[3 * i..3 * i + 3])
+                    {
+                        panic!(
+                            "to_luv {to_luv} pixel {:?}: {:?} != {:?}",
+                            &grid[3 * i..3 * i + 3],
+                            &got[3 * i..3 * i + 3],
+                            &want[3 * i..3 * i + 3]
+                        );
+                    }
+                    for from in LAYOUTS {
+                        for to in LAYOUTS {
+                            for n in (0..=70).chain([95, 127, 128, 129, 257, 1283]) {
+                                let src: Vec<u8> = (0..n * from.bytes_per_pixel())
+                                    .map(|i| (i * 97 + n) as u8)
+                                    .collect();
+                                let base: Vec<u8> = (0..n * to.bytes_per_pixel() + 3)
+                                    .map(|i| (i * 13) as u8)
+                                    .collect();
+                                let mut want = base.clone();
+                                scalar(from, to, n, &src, &mut want, f);
+                                let mut got = base.clone();
+                                assert!(row(from, to, n, &src, &mut got).is_some());
+                                assert_eq!(got, want, "{from:?} -> {to:?} n {n} to_luv {to_luv}");
                             }
                         }
                     }

@@ -5,6 +5,8 @@ use eidos_core::sync::OnceLock;
 #[cfg(test)]
 mod lab_lane_tests;
 mod opencv_spaces;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+pub(crate) use opencv_spaces::luv_rvv_parts;
 pub(crate) use opencv_spaces::{
     RGB_TO_XYZ_FIXED, XYZ_TO_RGB_FIXED, encoded_hls_to_rgb, encoded_luv_to_rgb, rgb_to_encoded_hls,
     rgb_to_encoded_luv, rgb_to_xyz8, xyz8_to_rgb,

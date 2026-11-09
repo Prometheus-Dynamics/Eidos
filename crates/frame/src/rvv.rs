@@ -11,6 +11,7 @@
 use core::sync::atomic::{AtomicU8, Ordering};
 
 pub use crate::pixels::paint_run;
+pub use crate::row_kernels::rvv::copy_bytes;
 
 const UNKNOWN: u8 = 0;
 const ABSENT: u8 = 1;

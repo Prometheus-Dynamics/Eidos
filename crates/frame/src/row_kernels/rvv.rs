@@ -263,7 +263,7 @@ pub unsafe fn median_5x5_row_pair(
 /// strided window copies (`crate::row_execution`): the platform `memcpy`
 /// (musl's on riscv64) moves a word at a time. `false` without V or for
 /// slices of different lengths (the scalar copy reports them).
-pub(crate) fn copy_bytes(src: &[u8], dst: &mut [u8]) -> bool {
+pub fn copy_bytes(src: &[u8], dst: &mut [u8]) -> bool {
     if !crate::rvv::available() || src.len() != dst.len() {
         return false;
     }
@@ -331,6 +331,28 @@ pub(crate) fn copy_window_rows(
 mod tests {
     use super::*;
     use alloc::vec::Vec;
+
+    #[test]
+    fn rvv_byte_copies_match_scalar() {
+        crate::accel::conform(
+            "eidos.color.bayer_to_luma",
+            daedalus_accel::Backend::Rvv,
+            || {
+                if !crate::rvv::available() {
+                    return;
+                }
+                for n in (0..=70).chain([95, 127, 128, 129, 257, 1283]) {
+                    let src: Vec<u8> = (0..n).map(|i| (i * 31 + i / 9) as u8).collect();
+                    let mut got: Vec<u8> = (0..n + 3).map(|i| (i * 7) as u8 ^ 0x5a).collect();
+                    let mut want = got.clone();
+                    want[..n].copy_from_slice(&src);
+                    assert!(copy_bytes(&src, &mut got[..n]));
+                    assert_eq!(got, want, "n {n}");
+                    assert!(!copy_bytes(&src, &mut got[..n + 1]));
+                }
+            },
+        );
+    }
 
     #[test]
     fn rvv_window_copies_match_scalar() {

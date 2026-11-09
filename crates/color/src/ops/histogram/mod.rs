@@ -174,6 +174,16 @@ fn calculate_color_histogram(
         0,
         || [[0u32; 256]; 4],
         |histogram, _, row| {
+            #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+            if crate::ops::rvv_counts::count_channels(
+                row,
+                bytes_per_pixel,
+                width,
+                &[offsets.r, offsets.g, offsets.b, offsets.a.unwrap_or(0)][..offsets.channel_count],
+                histogram,
+            ) {
+                return Ok(());
+            }
             if let Some(alpha) = offsets.a {
                 for pixel in row.chunks_exact(bytes_per_pixel).take(width) {
                     increment_histogram_bin(&mut histogram[0], pixel[offsets.r]);
@@ -463,6 +473,18 @@ fn calculate_joint_histogram(
     let bin_count = bins_per_channel.saturating_mul(bins_per_channel);
     let pixels = shape.width.saturating_mul(shape.height);
     let accumulate = |histogram: &mut [u32], _: usize, row: &[u8]| {
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if crate::ops::rvv_counts::count_joint(
+            row,
+            bytes_per_pixel,
+            shape.width,
+            offsets.r,
+            offsets.g,
+            bins_per_channel,
+            histogram,
+        ) {
+            return Ok(());
+        }
         if bins_per_channel == 256 {
             for pixel in row.chunks_exact(bytes_per_pixel).take(shape.width) {
                 let index = usize::from(pixel[offsets.r]) * 256 + usize::from(pixel[offsets.g]);

@@ -185,6 +185,10 @@ pub fn copy_u8_row(width: usize, src: &[u8], dst: &mut [u8]) -> EidosResult<usiz
         width,
         "u8 copy destination row is shorter than visible width",
     )?;
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if crate::row_kernels::rvv::copy_bytes(src, dst) {
+        return Ok(width);
+    }
     dst.copy_from_slice(src);
     Ok(width)
 }

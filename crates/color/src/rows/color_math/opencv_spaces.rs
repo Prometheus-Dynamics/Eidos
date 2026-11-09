@@ -167,6 +167,36 @@ fn srgb_encode(value: f32) -> f32 {
     }
 }
 
+/// The private pieces of the L*u*v* conversions, for the RVV rows.
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+pub(crate) mod luv_rvv_parts {
+    pub(crate) const RGB_TO_XYZ: [[f32; 3]; 3] = super::RGB_TO_XYZ;
+    pub(crate) const XYZ_TO_RGB: [[f32; 3]; 3] = super::XYZ_TO_RGB;
+
+    pub(crate) fn white_uv() -> (f32, f32) {
+        super::white_uv()
+    }
+
+    /// The linear value of an 8-bit sRGB channel.
+    pub(crate) fn decode_byte(value: u8) -> f32 {
+        super::srgb_decode(f32::from(value) * (1.0 / 255.0))
+    }
+
+    /// The 8-bit sRGB channel of a linear value in `0.0..=1.0`.
+    pub(crate) fn encode_unit(value: f32) -> u8 {
+        super::saturate_f32(super::srgb_encode(value) * 255.0)
+    }
+
+    /// `rgb_to_encoded_luv`'s `fy`.
+    pub(crate) fn fy(y: f32) -> f32 {
+        if y > 0.008_856 {
+            y.cbrt()
+        } else {
+            7.787 * y + 16.0 / 116.0
+        }
+    }
+}
+
 /// OpenCV's `RGB2Luv_f` with its 8-bit encoding (`RGB2Luv_b`).
 pub(crate) fn rgb_to_encoded_luv(rgb: Rgb8) -> Rgb8 {
     let linear = [rgb.r, rgb.g, rgb.b].map(|v| srgb_decode(f32::from(v) * (1.0 / 255.0)));

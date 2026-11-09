@@ -346,6 +346,18 @@ fn calculate_full_percentiles(
         0,
         PercentileAccumulator::new,
         |accumulator, _, row| {
+            #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+            if crate::ops::rvv_counts::count_channels(
+                row,
+                bytes_per_pixel,
+                width,
+                &[offsets.r, offsets.g, offsets.b, offsets.a.unwrap_or(0)][..offsets.channel_count],
+                &mut accumulator.histograms,
+            ) {
+                let pixels = (row.len() / bytes_per_pixel).min(width) as u64;
+                accumulator.count = accumulator.count.saturating_add(pixels);
+                return Ok(());
+            }
             if let Some(alpha) = offsets.a {
                 for pixel in row.chunks_exact(bytes_per_pixel).take(width) {
                     accumulator.add_rgba(
