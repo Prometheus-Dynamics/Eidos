@@ -278,6 +278,12 @@ ops = [
   "blur_box", "blur_gaussian", "blur_median", "blur_median_radius2", "denoise_speckles",
   "filter_bilateral", "filter_fast_guided", "filter_local", "filter_local_range_radius2",
 ]
+gpu_claims = ["daedalus/src/gpu/filter_blur.rs", "daedalus/src/gpu/shaders/filter_blur.wgsl", "daedalus/src/gpu/shaders/filter_guided.wgsl"]
+gpu_ops = [
+  "blur_box", "blur_gaussian", "blur_median", "blur_median_radius2", "denoise_speckles",
+  "filter_bilateral", "filter_fast_guided", "filter_local", "filter_local_range_radius2",
+]
+named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 wired_ops.filter_bilateral = [["crates/filter/src/blur/baseline/bilateral/mod.rs", "bilateral_3x3_interior_row_vector("]]
 wired_ops.filter_fast_guided = [["crates/filter/src/blur/guided.rs", "backend::note_vector_row"]]
 wired_ops.filter_local = [["crates/filter/src/blur/baseline/median_speckle/mod.rs", "median_3x3_vector_route("], ["crates/filter/src/blur/baseline/local_filters/mod.rs", "eidos_frame::fill_u8_row"]]

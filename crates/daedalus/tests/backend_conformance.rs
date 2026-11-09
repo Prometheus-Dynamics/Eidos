@@ -45,6 +45,8 @@ use eidos_reconstruction::{
 };
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 
+#[path = "conformance/filter_blur.rs"]
+mod filter_blur;
 #[path = "conformance/filter_ops.rs"]
 mod filter_ops;
 #[path = "conformance/mask.rs"]
@@ -3561,6 +3563,69 @@ const CASES: &[Case] = &[
         #[cfg(feature = "gpu")]
         gpu: &[("gpu", filter_ops::pyramid_gpu)],
     },
+    Case {
+        op: "filter.blur_box",
+        tolerance: Tolerance::Exact,
+        inputs: filter_blur::blur_inputs,
+        reference: filter_blur::box_blur_cpu,
+        cpu: filter_blur::box_blur_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_blur::box_blur_gpu)],
+    },
+    Case {
+        op: "filter.blur_gaussian",
+        tolerance: Tolerance::Exact,
+        inputs: filter_blur::blur_inputs,
+        reference: filter_blur::gaussian_blur_cpu,
+        cpu: filter_blur::gaussian_blur_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_blur::gaussian_blur_gpu)],
+    },
+    Case {
+        op: "filter.blur_median",
+        tolerance: Tolerance::Exact,
+        inputs: filter_blur::blur_inputs,
+        reference: filter_blur::median_blur_cpu,
+        cpu: filter_blur::median_blur_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_blur::median_blur_gpu)],
+    },
+    Case {
+        op: "filter.denoise_speckles",
+        tolerance: Tolerance::Exact,
+        inputs: filter_blur::blur_inputs,
+        reference: filter_blur::speckle_cpu,
+        cpu: filter_blur::speckle_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_blur::speckle_gpu)],
+    },
+    Case {
+        op: "filter.filter_bilateral",
+        tolerance: Tolerance::Exact,
+        inputs: filter_blur::blur_inputs,
+        reference: filter_blur::bilateral_cpu,
+        cpu: filter_blur::bilateral_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_blur::bilateral_gpu)],
+    },
+    Case {
+        op: "filter.filter_fast_guided",
+        tolerance: Tolerance::Exact,
+        inputs: filter_blur::blur_inputs,
+        reference: filter_blur::fast_guided_cpu,
+        cpu: filter_blur::fast_guided_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_blur::fast_guided_gpu)],
+    },
+    Case {
+        op: "filter.filter_local",
+        tolerance: Tolerance::Exact,
+        inputs: filter_blur::blur_inputs,
+        reference: filter_blur::local_filter_cpu,
+        cpu: filter_blur::local_filter_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_blur::local_filter_gpu)],
+    },
 ];
 
 /// The acceleration-inventory ops (eidos-accel-registry) a case checks: the
@@ -3673,6 +3738,19 @@ fn inventory_ops(case_op: &str) -> &'static [&'static str] {
         "filter.edge_luma" => &["eidos.filter.edge_luma"],
         "filter.non_max_suppression" => &["eidos.filter.non_max_suppression"],
         "filter.build_pyramid" => &["eidos.filter.build_pyramid"],
+        "filter.blur_box" => &["eidos.filter.blur_box"],
+        "filter.blur_gaussian" => &["eidos.filter.blur_gaussian"],
+        "filter.blur_median" => &[
+            "eidos.filter.blur_median",
+            "eidos.filter.blur_median_radius2",
+        ],
+        "filter.denoise_speckles" => &["eidos.filter.denoise_speckles"],
+        "filter.filter_bilateral" => &["eidos.filter.filter_bilateral"],
+        "filter.filter_fast_guided" => &["eidos.filter.filter_fast_guided"],
+        "filter.filter_local" => &[
+            "eidos.filter.filter_local",
+            "eidos.filter.filter_local_range_radius2",
+        ],
         _ => &[],
     }
 }

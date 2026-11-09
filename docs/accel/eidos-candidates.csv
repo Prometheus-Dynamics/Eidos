@@ -163,47 +163,47 @@ eidos.filter.blur_box,extension,neon,dotprod,2,"CM5, RK3588S (A76); RK3566 (A55)
 eidos.filter.blur_box,extension,neon,fp16,2,"CM5, RK3588S (A76); RK3566 (A55)","bilateral and guided weights, if the gate allows"
 eidos.filter.blur_box,extension,x86,avx512bw,2,desktop and server x86 (runtime-detected),byte window sums
 eidos.filter.blur_box,extension,rvv,zba,2,K230D (C908),row address arithmetic
-eidos.filter.blur_box,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.filter.blur_box,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.filter.blur_gaussian,extension,neon,dotprod,2,"CM5, RK3588S (A76); RK3566 (A55)",udot for u8 box and binomial window sums
 eidos.filter.blur_gaussian,extension,neon,fp16,2,"CM5, RK3588S (A76); RK3566 (A55)","bilateral and guided weights, if the gate allows"
 eidos.filter.blur_gaussian,extension,x86,avx512bw,2,desktop and server x86 (runtime-detected),byte window sums
 eidos.filter.blur_gaussian,extension,rvv,zba,2,K230D (C908),row address arithmetic
-eidos.filter.blur_gaussian,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.filter.blur_gaussian,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.filter.blur_median,extension,neon,dotprod,2,"CM5, RK3588S (A76); RK3566 (A55)",udot for u8 box and binomial window sums
 eidos.filter.blur_median,extension,neon,fp16,2,"CM5, RK3588S (A76); RK3566 (A55)","bilateral and guided weights, if the gate allows"
 eidos.filter.blur_median,extension,x86,avx512bw,2,desktop and server x86 (runtime-detected),byte window sums
 eidos.filter.blur_median,extension,rvv,zba,2,K230D (C908),row address arithmetic
-eidos.filter.blur_median,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.filter.blur_median,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.filter.blur_median_radius2,extension,neon,dotprod,2,"CM5, RK3588S (A76); RK3566 (A55)",udot for u8 box and binomial window sums
 eidos.filter.blur_median_radius2,extension,neon,fp16,2,"CM5, RK3588S (A76); RK3566 (A55)","bilateral and guided weights, if the gate allows"
 eidos.filter.blur_median_radius2,extension,x86,avx512bw,2,desktop and server x86 (runtime-detected),byte window sums
 eidos.filter.blur_median_radius2,extension,rvv,zba,2,K230D (C908),row address arithmetic
-eidos.filter.blur_median_radius2,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.filter.blur_median_radius2,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.filter.denoise_speckles,extension,neon,dotprod,2,"CM5, RK3588S (A76); RK3566 (A55)",udot for u8 box and binomial window sums
 eidos.filter.denoise_speckles,extension,neon,fp16,2,"CM5, RK3588S (A76); RK3566 (A55)","bilateral and guided weights, if the gate allows"
 eidos.filter.denoise_speckles,extension,x86,avx512bw,2,desktop and server x86 (runtime-detected),byte window sums
 eidos.filter.denoise_speckles,extension,rvv,zba,2,K230D (C908),row address arithmetic
-eidos.filter.denoise_speckles,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.filter.denoise_speckles,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.filter.filter_bilateral,extension,neon,dotprod,2,"CM5, RK3588S (A76); RK3566 (A55)",udot for u8 box and binomial window sums
 eidos.filter.filter_bilateral,extension,neon,fp16,2,"CM5, RK3588S (A76); RK3566 (A55)","bilateral and guided weights, if the gate allows"
 eidos.filter.filter_bilateral,extension,x86,avx512bw,2,desktop and server x86 (runtime-detected),byte window sums
 eidos.filter.filter_bilateral,extension,rvv,zba,2,K230D (C908),row address arithmetic
-eidos.filter.filter_bilateral,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.filter.filter_bilateral,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.filter.filter_fast_guided,extension,neon,dotprod,2,"CM5, RK3588S (A76); RK3566 (A55)",udot for u8 box and binomial window sums
 eidos.filter.filter_fast_guided,extension,neon,fp16,2,"CM5, RK3588S (A76); RK3566 (A55)","bilateral and guided weights, if the gate allows"
 eidos.filter.filter_fast_guided,extension,x86,avx512bw,2,desktop and server x86 (runtime-detected),byte window sums
 eidos.filter.filter_fast_guided,extension,rvv,zba,2,K230D (C908),row address arithmetic
-eidos.filter.filter_fast_guided,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.filter.filter_fast_guided,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.filter.filter_local,extension,neon,dotprod,2,"CM5, RK3588S (A76); RK3566 (A55)",udot for u8 box and binomial window sums
 eidos.filter.filter_local,extension,neon,fp16,2,"CM5, RK3588S (A76); RK3566 (A55)","bilateral and guided weights, if the gate allows"
 eidos.filter.filter_local,extension,x86,avx512bw,2,desktop and server x86 (runtime-detected),byte window sums
 eidos.filter.filter_local,extension,rvv,zba,2,K230D (C908),row address arithmetic
-eidos.filter.filter_local,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.filter.filter_local,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.filter.filter_local_range_radius2,extension,neon,dotprod,2,"CM5, RK3588S (A76); RK3566 (A55)",udot for u8 box and binomial window sums
 eidos.filter.filter_local_range_radius2,extension,neon,fp16,2,"CM5, RK3588S (A76); RK3566 (A55)","bilateral and guided weights, if the gate allows"
 eidos.filter.filter_local_range_radius2,extension,x86,avx512bw,2,desktop and server x86 (runtime-detected),byte window sums
 eidos.filter.filter_local_range_radius2,extension,rvv,zba,2,K230D (C908),row address arithmetic
-eidos.filter.filter_local_range_radius2,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.filter.filter_local_range_radius2,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.filter.compute_gradient,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.filter.sobel_edges,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.filter.scharr_edges,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet

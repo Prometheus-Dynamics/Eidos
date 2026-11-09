@@ -96,12 +96,12 @@ pub(super) fn filter_inputs() -> Vec<Input> {
 
 /// A frame of an input: its own grey image, or a noise frame of a layout at
 /// the size that layout exists.
-struct Variant {
-    layout: Layout,
-    w: usize,
-    h: usize,
-    bytes: Vec<u8>,
-    full: bool,
+pub(super) struct Variant {
+    pub(super) layout: Layout,
+    pub(super) w: usize,
+    pub(super) h: usize,
+    pub(super) bytes: Vec<u8>,
+    pub(super) full: bool,
 }
 
 const LAYOUTS: [Layout; 8] = [
@@ -115,7 +115,7 @@ const LAYOUTS: [Layout; 8] = [
     Layout::R8,
 ];
 
-fn variants(input: &Input) -> Vec<Variant> {
+pub(super) fn variants(input: &Input) -> Vec<Variant> {
     let mut out = vec![Variant {
         layout: Layout::Grey,
         w: input.width,
@@ -141,16 +141,16 @@ fn variants(input: &Input) -> Vec<Variant> {
 
 /// The parameters of an input's variant: all of them for its own image,
 /// the first two for a layout variant.
-fn cases<P: Clone>(variant: &Variant, params: &[P]) -> Vec<P> {
+pub(super) fn cases<P: Clone>(variant: &Variant, params: &[P]) -> Vec<P> {
     let take = if variant.full { params.len() } else { 2 };
     params[..take.min(params.len())].to_vec()
 }
 
-fn frame_for(variant: &Variant, pad: usize) -> FrameLease {
+pub(super) fn frame_for(variant: &Variant, pad: usize) -> FrameLease {
     frame_of(variant.layout, variant.w, variant.h, &variant.bytes, pad)
 }
 
-fn outcome(result: Result<Vec<u8>, impl core::fmt::Debug>) -> Vec<u8> {
+pub(super) fn outcome(result: Result<Vec<u8>, impl core::fmt::Debug>) -> Vec<u8> {
     result.unwrap_or_else(|_| vec![REFUSED])
 }
 
@@ -158,12 +158,12 @@ fn edge_dst(w: usize, h: usize, pad: usize) -> EdgeFrame {
     EdgeFrame::from_frame_unchecked(grey_of(&vec![0; w * h], w, h, pad))
 }
 
-fn luma_dst(w: usize, h: usize, pad: usize) -> LumaFrame {
+pub(super) fn luma_dst(w: usize, h: usize, pad: usize) -> LumaFrame {
     LumaFrame::from_frame_unchecked(grey_of(&vec![0; w * h], w, h, pad))
 }
 
 #[cfg(feature = "gpu")]
-fn luma_image(variant: &Variant) -> LumaImage<'_> {
+pub(super) fn luma_image(variant: &Variant) -> LumaImage<'_> {
     LumaImage {
         kind: variant.layout.kind(),
         data: &variant.bytes,

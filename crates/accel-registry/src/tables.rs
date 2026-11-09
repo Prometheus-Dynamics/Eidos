@@ -2426,10 +2426,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/blur/baseline/box_blur/vector.rs",
         "eidos_filter::blur::baseline::box_blur::vector::ring_rows_match_the_scalar_rows_at_every_width_and_extreme",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.blur_box",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/filter_blur.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.filter.blur_gaussian",
@@ -2480,10 +2481,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/blur/baseline/box_blur/vector.rs",
         "eidos_filter::blur::baseline::gaussian::binomial::horizontal_rows_match_the_scalar_rows_at_every_width",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.blur_gaussian",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/filter_blur.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.filter.blur_median",
@@ -2534,10 +2536,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/blur/baseline/box_blur/vector.rs",
         "eidos_filter::blur::baseline::median_speckle::median3_vector::median_rows_and_frames_match_the_sorting_oracle",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.blur_median",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/filter_blur.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.filter.blur_median_radius2",
@@ -2590,10 +2593,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/frame/src/pixels/rvv.rs",
         "eidos_filter::tests::median5_routes::rvv_median_5x5_pairs_match_oracle",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.blur_median_radius2",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/filter_blur.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.filter.denoise_speckles",
@@ -2646,10 +2650,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/frame/src/pixels/rvv.rs",
         "eidos_filter::tests::denoise::rvv_speckle_row_pairs_match_oracle",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.denoise_speckles",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/filter_blur.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.filter.filter_bilateral",
@@ -2699,10 +2704,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/blur/baseline/box_blur/vector.rs",
         "eidos_filter::blur::baseline::bilateral::vector::interior_row_matches_scalar_rows_for_every_support_and_width",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.filter_bilateral",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/filter_blur.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.filter.filter_fast_guided",
@@ -2753,10 +2759,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/blur/baseline/box_blur/vector.rs",
         "eidos_filter::blur::guided_output::output_row_matches_scalar_pass_at_boundaries_and_tails",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.filter_fast_guided",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/shaders/filter_guided.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.filter.filter_local",
@@ -2807,10 +2814,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/blur/baseline/box_blur/vector.rs",
         "eidos_filter::tests::local_filters::local_filters_match_full_frame_clamp_oracles",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.filter_local",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/filter_blur.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.filter.filter_local_range_radius2",
@@ -2861,10 +2869,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/blur/baseline/box_blur/vector.rs",
         "eidos_filter::tests::local_filters::local_filters_match_full_frame_clamp_oracles",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.filter_local_range_radius2",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/filter_blur.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.filter.compute_gradient",
@@ -12865,6 +12874,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/exact.wgsl",
         reason: "dispatch or helper code of frame.vector_layer; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/daedalus/src/gpu/shaders/filter_blur.wgsl",
+        reason: "dispatch or helper code of filter.blur; its kernels are registered under the family's ops",
     },
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/filter_edges.wgsl",
