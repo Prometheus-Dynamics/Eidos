@@ -102,6 +102,84 @@ fn dictionary_max_correction_bits_stay_unambiguous() {
     }
 }
 
+/// The indexed correction search returns what the linear scan returns,
+/// whenever the best code is within `max_correction_bits + 1` bits.
+#[test]
+fn indexed_correction_search_matches_the_linear_scan() {
+    for (kind, max) in [
+        (ArucoDictionaryKind::AprilTag36h11, 5),
+        (ArucoDictionaryKind::AprilTag36h11, 3),
+        (ArucoDictionaryKind::Aruco6x6_250, 5),
+        (ArucoDictionaryKind::Aruco6x6_1000, 4),
+    ] {
+        let dict = dictionary(kind);
+        let decoder = QuadDecoder::new(dict).max_correction_bits(max);
+        let byte_count = crate::dictionary::packed_marker_bytes(dict.marker_size);
+        let bits = u32::from(dict.marker_size) * u32::from(dict.marker_size);
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let markers: Vec<_> = dict.marker_iter().collect();
+        let (mut decoded, mut near_misses) = (0, 0);
+        for trial in 0..1500 {
+            // Half the keys are codes with a few flipped bits, half random.
+            let mut bytes = if trial % 2 == 0 {
+                let marker = markers[(next() as usize) % markers.len()];
+                let mut bytes = marker.rotations[(next() % 4) as usize];
+                for _ in 0..(next() % (u64::from(max) + 3)) {
+                    let bit = (next() % u64::from(bits)) as usize;
+                    bytes[bit / 8] ^= 1 << (7 - bit % 8);
+                }
+                bytes
+            } else {
+                let mut bytes = [0u8; 7];
+                for bit in 0..bits as usize {
+                    if next() & 1 == 1 {
+                        bytes[bit / 8] |= 1 << (7 - bit % 8);
+                    }
+                }
+                bytes
+            };
+            bytes[byte_count..].fill(0);
+            let key = bytes[..byte_count]
+                .iter()
+                .fold(0u64, |key, byte| (key << 8) | u64::from(*byte));
+            let linear = crate::decode_packed_bytes(dict, max, bytes);
+            let indexed = decoder.decode_packed_key(key);
+            match (linear, indexed) {
+                (Ok(a), Ok(b)) => {
+                    assert_eq!(a, b, "{kind:?} key {key:#x}");
+                    decoded += 1;
+                }
+                (
+                    Err(DecodeReject::TooManyCorrections {
+                        best_distance: a, ..
+                    }),
+                    Err(DecodeReject::TooManyCorrections {
+                        best_distance: b, ..
+                    }),
+                ) => {
+                    if a <= max + 1 {
+                        assert_eq!(a, b, "{kind:?} key {key:#x}");
+                        near_misses += 1;
+                    } else {
+                        assert!(b > max + 1 && b <= a, "{kind:?} key {key:#x}: {a} vs {b}");
+                    }
+                }
+                (a, b) => panic!("{kind:?} key {key:#x}: {a:?} vs {b:?}"),
+            }
+        }
+        assert!(
+            decoded > 400 && near_misses > 20,
+            "{kind:?}: {decoded} {near_misses}"
+        );
+    }
+}
+
 #[test]
 fn dictionary_validation_lookup_metadata_and_boundaries_are_explicit() {
     let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
@@ -158,6 +236,28 @@ fn decoder_accepts_all_marker_rotations() {
         assert_eq!(decoded.rotation, rotation);
         assert_eq!(decoded.hamming_distance, 0);
     }
+}
+
+#[test]
+fn decoder_supports_allocation_free_packed_byte_decode() {
+    let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
+    let grid = BitGrid::from_marker(dict, 9, 1).expect("grid");
+    let bytes = grid.packed_bytes();
+
+    let decoded = decode_packed_bytes(dict, 0, bytes).expect("decode");
+
+    assert_eq!(
+        decoded,
+        DecodedMarker {
+            id: 9,
+            rotation: 1,
+            hamming_distance: 0,
+        }
+    );
+    assert_eq!(
+        QuadDecoder::new(dict).decode_packed_bytes(bytes),
+        Ok(decoded)
+    );
 }
 
 #[test]

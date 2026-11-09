@@ -196,6 +196,15 @@ fn correction_index(
     )
 }
 
+pub fn decode_packed_bytes(
+    dictionary: &ArucoDictionary,
+    max_correction_bits: u8,
+    candidate: [u8; 7],
+) -> Result<DecodedMarker, DecodeReject> {
+    let exact_lookup = build_exact_lookup(dictionary);
+    decode_packed_bytes_with_lookup(dictionary, max_correction_bits, &exact_lookup, candidate)
+}
+
 fn decode_packed_bytes_with_lookup(
     dictionary: &ArucoDictionary,
     max_correction_bits: u8,
