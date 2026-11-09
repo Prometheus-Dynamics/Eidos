@@ -6,6 +6,7 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- Contour: `run_quad_tracer` neighbour codes on AArch64 NEON, taken on the in-order cores (A53/A55) (bit-exact under qemu; written, untested on board).
 - Mask: distance transforms, `prepare_watershed`, `remove_small_holes`, `clear_border` and the flood fills on AArch64 NEON (bit-exact under qemu; written, untested on board).
 - Mask: `reconstruct_morphology` on AArch64 NEON as a scanline fill over 16-byte run scans (bit-exact under qemu; written, untested on board).- **Estimation, motion, depth: the Schur complement's rank-3 block rows, the dense block matching's SAD and the depth image halving and bilinear remap on AArch64 NEON (same output; written, untested on board).** `eidos-estimation` gains a `neon` feature, forwarded by the crates that forward its `rvv`. The sparse Lucas-Kanade driver's border gathers, already NEON, are now recorded in the inventory.
 - **Color: Lab, HLS and Luv on the AArch64 vector lanes, HLS and Luv on AVX2, and the histogram row counts on NEON (same output; AArch64 written, untested on board).** The HLS and Luv rows are new vector-layer kernels with the scalar's operations in its order; the cube root and output gamma run lane by lane, the input gamma is a table. `histogram_color`, `joint_histogram` and the percentile histogram split channels and compute joint bins sixteen pixels a step; each bin still counts in its own store. `bayer_to_luma` is recorded as a platform cell: it is a copy.

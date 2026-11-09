@@ -630,6 +630,9 @@ ops = [
   "link_runs_external_boundaries", "link_runs_ccomp_boundaries",
   "connected_component_boundaries", "connected_component_external_boundaries",
 ]
+# NEON (contour/src/find_contours/neon.rs): the same row scans in 16-byte lanes.
+neon_ops = ["raster_boundary_scan", "suzuki_abe_external_border_following", "suzuki_abe_ccomp_border_following", "suzuki_abe_ccomp_border_following_release_scratch", "link_runs_external_boundaries", "link_runs_ccomp_boundaries", "connected_component_boundaries", "connected_component_external_boundaries"]
+neon_own_ops = ["suzuki_abe_external_border_following", "suzuki_abe_ccomp_border_following", "suzuki_abe_ccomp_border_following_release_scratch", "link_runs_external_boundaries", "link_runs_ccomp_boundaries", "connected_component_boundaries", "connected_component_external_boundaries"]
 # RVV (contour/src/find_contours/rvv.rs): the Suzuki-Abe label rows and the
 # border-start run scans (lnbd walk included), and the run scans of the run
 # linker and the component tracers; the border walks stay serial.
@@ -1135,6 +1138,8 @@ ops = ["tracked_window_masks"]
 # mean lanes and the run quad tracer's; the cell's evidence is its output
 # against the scalar build's (a pinned digest).
 rvv_via.tracked_window_masks = ["mask.threshold", "contour.runs"]
+neon_via.tracked_window_masks = ["mask.threshold", "contour.runs"]
+neon_own_ops = ["tracked_window_masks"]
 wired_ops.tracked_window_masks = [["crates/detectors/src/aruco/tracked.rs", "apply_windows_mask_into("]]
 
 [[family]]
@@ -1143,7 +1148,9 @@ crate = "contour"
 summary = "the tag quad tracer: outer contours traced on compact runs, then candidate quads"
 claims = ["contour/src/run_outer_contours.rs", "contour/src/run_outer_contours/**", "contour/src/candidate_quads.rs"]
 ops = ["run_quad_tracer"]
-# neon64 open: the RVV lanes' neighbour codes ported to NEON lost to the scalar 3x3 windows
+# NEON (contour/src/run_outer_contours/neon.rs): the codes run on the in-order cores (A53/A55);
+# the out-of-order cores keep the scalar windows, which the numbers below favoured:
+# the RVV lanes' neighbour codes ported to NEON lost to the scalar 3x3 windows
 # (2026-11-02, qemu-aarch64 instructions per trace on testing/ webcam tag frames, scalar first):
 # codes over the whole painted rows 1.36/0.85/0.22 M -> 1.60/1.18/0.41 M (c1, c3, wall); codes
 # only inside the kept components' boxes 1.37/0.848/0.217/0.309 M -> 1.43/0.856/0.230/0.317 M
@@ -1154,6 +1161,8 @@ ops = ["run_quad_tracer"]
 # append_nibble_mask_compact_runs). What remains is the run join over runs (~25% of a c1 trace)
 # and the 3x3 border steps (~15%).
 rvv_ops = ["run_quad_tracer"]
+neon_ops = ["run_quad_tracer"]
+neon_own_ops = ["run_quad_tracer"]
 # x86_64 (2026-11-08): the neighbour codes in AVX2, 32 pixels a step (the RVV lanes' form).
 x86_ops = ["run_quad_tracer"]
 wired_ops.run_quad_tracer = [["crates/contour/src/candidate_quads.rs", "trace_run_outer_contours("]]
@@ -1359,10 +1368,12 @@ x86 = ["contour/src/analysis/baseline/geometry_metrics/x86.rs::x86_farthest_matc
 
 [op_tests."eidos.contour.connected_component_boundaries"]
 rvv = ["contour/src/find_contours/rvv.rs::rvv_tracer_row_scans_match_scalar"]
+neon = ["contour/src/find_contours/neon.rs::neon_tracer_row_scans_match_scalar"]
 scalar = ["contour/src/tests/find_contours/external.rs::connected_component_boundary_reports_exact_non_rectangular_boundary_points"]
 
 [op_tests."eidos.contour.connected_component_external_boundaries"]
 rvv = ["contour/src/find_contours/rvv.rs::rvv_tracer_row_scans_match_scalar"]
+neon = ["contour/src/find_contours/neon.rs::neon_tracer_row_scans_match_scalar"]
 scalar = ["contour/src/tests/find_contours/basic.rs::link_runs_external_boundaries_match_component_bounds_with_lower_scratch"]
 
 [op_tests."eidos.contour.contour_area_and_hull"]
@@ -1381,10 +1392,12 @@ x86 = ["contour/src/analysis/baseline/geometry_metrics/x86.rs::x86_path_length_m
 
 [op_tests."eidos.contour.link_runs_ccomp_boundaries"]
 rvv = ["contour/src/find_contours/rvv.rs::rvv_tracer_row_scans_match_scalar"]
+neon = ["contour/src/find_contours/neon.rs::neon_tracer_row_scans_match_scalar"]
 scalar = ["contour/src/tests/find_contours/basic.rs::link_runs_external_boundaries_match_component_bounds_with_lower_scratch"]
 
 [op_tests."eidos.contour.link_runs_external_boundaries"]
 rvv = ["contour/src/find_contours/rvv.rs::rvv_tracer_row_scans_match_scalar"]
+neon = ["contour/src/find_contours/neon.rs::neon_tracer_row_scans_match_scalar"]
 scalar = ["contour/src/tests/find_contours/basic.rs::link_runs_external_boundaries_match_component_bounds_with_lower_scratch"]
 
 [op_tests."eidos.contour.raster_boundary_scan"]
@@ -1395,14 +1408,17 @@ x86 = ["contour/src/find_contours/api/raster_boundary/rows.rs::flags_match_scala
 
 [op_tests."eidos.contour.suzuki_abe_ccomp_border_following"]
 rvv = ["contour/src/find_contours/rvv.rs::rvv_tracer_row_scans_match_scalar"]
+neon = ["contour/src/find_contours/neon.rs::neon_tracer_row_scans_match_scalar"]
 scalar = ["contour/src/tests/find_contours/ccomp.rs::suzuki_abe_ccomp_border_following_reports_hole_hierarchy"]
 
 [op_tests."eidos.contour.suzuki_abe_ccomp_border_following_release_scratch"]
 rvv = ["contour/src/find_contours/rvv.rs::rvv_tracer_row_scans_match_scalar"]
+neon = ["contour/src/find_contours/neon.rs::neon_tracer_row_scans_match_scalar"]
 scalar = ["contour/src/tests/find_contours/ccomp.rs::suzuki_abe_ccomp_border_following_reuses_scratch_with_stale_empty_rows"]
 
 [op_tests."eidos.contour.suzuki_abe_external_border_following"]
 rvv = ["contour/src/find_contours/rvv.rs::rvv_tracer_row_scans_match_scalar"]
+neon = ["contour/src/find_contours/neon.rs::neon_tracer_row_scans_match_scalar"]
 scalar = ["contour/src/tests/find_contours/external.rs::suzuki_abe_external_border_following_reports_multiple_external_components"]
 
 [op_tests."eidos.depth.census_transform"]
@@ -2436,11 +2452,13 @@ rvv = ["calibration/src/pnp/rvv.rs::robust_cost_matches_scalar_exactly"]
 scalar = ["calibration/src/tests/pnp_synthetic.rs::refinement_in_the_distorted_image_beats_the_undistorted_solve"]
 
 [op_tests."eidos.contour.run_quad_tracer"]
+neon = ["contour/src/tests/run_candidate_quads.rs::neon_run_quad_tracer_matches_scalar_exactly", "contour/src/run_outer_contours/neon.rs::neon_neighbour_codes_are_the_scalar_bits"]
 rvv = ["contour/src/tests/run_candidate_quads.rs::rvv_run_quad_tracer_matches_scalar_exactly"]
 scalar = ["contour/src/tests/run_candidate_quads.rs::run_outer_contours_match_mask_suzuki_external_contours"]
 x86 = ["contour/src/tests/run_candidate_quads.rs::x86_run_quad_tracer_matches_scalar_exactly", "contour/src/run_outer_contours/x86.rs::x86_neighbour_codes_are_the_scalar_bits"]
 
 [op_tests."eidos.detectors.tracked_window_masks"]
+neon = ["detectors/tests/tracked_tag_detector.rs::window_masks_match_the_scalar_build"]
 rvv = ["detectors/tests/tracked_tag_detector.rs::window_masks_match_the_scalar_build"]
 scalar = ["detectors/tests/tracked_tag_detector.rs::window_masks_match_the_scalar_build", "detectors/tests/tracked_tag_detector.rs::tracked_frames_report_what_full_search_reports_without_allocating"]
 

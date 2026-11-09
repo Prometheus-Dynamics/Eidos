@@ -739,7 +739,7 @@ def build() -> tuple[list[Cell], list[dict], list[str], dict[str, SourceFile]]:
                     errors.append(f"{fam['id']}: named test {spec} not found")
         fam_evidence = evidence
         for op in fam["ops"]:
-            # Per op: an `rvv_via` op adds other families' files to its own
+            # Per op: an `rvv_via` / `neon_via` op adds other families' files to its own
             # evidence only, not to the ops after it.
             evidence = dict(fam_evidence)
             op_id = f"{REPO}.{crate}.{op}"
@@ -749,20 +749,20 @@ def build() -> tuple[list[Cell], list[dict], list[str], dict[str, SourceFile]]:
             impl: dict[str, bool] = {}
             for b in BACKENDS[1:]:
                 listed = fam.get(f"{b}_ops")
-                via = fam.get("rvv_via", {}).get(op) if b == "rvv" else None
+                via = fam.get(f"{b}_via", {}).get(op) if b in ("rvv", "neon") else None
                 if via:
                     # An op with no kernel of its own whose work runs on other
-                    # families' RVV kernels (`rvv_via.<op>`: their ids).
+                    # families' kernels (`rvv_via.<op>` / `neon_via.<op>`: their ids).
                     fams = {f["id"]: f for f in manifest["family"]}
                     via_files = []
                     for fid in via:
                         if fid not in fams:
-                            errors.append(f"{op_id}: rvv_via names unknown family {fid}")
+                            errors.append(f"{op_id}: {b}_via names unknown family {fid}")
                             continue
                         via_src = [sf for sf in family_files(fams[fid], files, "claims") if not sf.is_test]
-                        found = [sf for sf in via_src if "rvv" in kernel_backends(sf)]
+                        found = [sf for sf in via_src if b in kernel_backends(sf)]
                         if not found:
-                            errors.append(f"{op_id}: rvv_via family {fid} has no rvv kernel file")
+                            errors.append(f"{op_id}: {b}_via family {fid} has no {b} kernel file")
                         via_files += found
                     evidence[b] = evidence[b] + [sf for sf in via_files if sf not in evidence[b]]
                     impl[b] = bool(via_files)

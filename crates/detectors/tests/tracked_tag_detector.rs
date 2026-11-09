@@ -450,7 +450,7 @@ const WINDOW_MASKS_DIGEST: u64 = 0x5d0b_93d1_ace8_c806;
 /// The window search (the adaptive mean masks and the run quad tracer
 /// over each window) gives the scalar build's output, bit for bit, on
 /// whatever backend this build runs: the scalar lane records it for the
-/// scalar backend, an rvv build with V for RVV.
+/// scalar backend, an rvv build with V for RVV, a neon build for NEON.
 #[test]
 fn window_masks_match_the_scalar_build() {
     let check = || {
@@ -465,6 +465,8 @@ fn window_masks_match_the_scalar_build() {
         Some(daedalus_accel::Backend::Scalar)
     } else if cfg!(all(feature = "rvv", target_arch = "riscv64")) && rvv_available() {
         Some(daedalus_accel::Backend::Rvv)
+    } else if cfg!(all(feature = "neon", target_arch = "aarch64")) {
+        Some(daedalus_accel::Backend::Neon64)
     } else {
         None
     };

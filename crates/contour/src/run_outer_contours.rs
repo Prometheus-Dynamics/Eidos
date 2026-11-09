@@ -15,6 +15,8 @@ use crate::{Contour, ContourMeasurement, PointI, RectI, RunQuadsSubstageNs};
 use eidos_core::prelude::*;
 use eidos_mask::{CompactRunImage, RowRun};
 
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod neon;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 mod rvv;
 #[cfg(all(feature = "x86", target_arch = "x86_64"))]
@@ -179,7 +181,8 @@ impl RunOuterContourScratch {
         test,
         any(
             all(feature = "rvv", target_arch = "riscv64"),
-            all(feature = "x86", target_arch = "x86_64")
+            all(feature = "x86", target_arch = "x86_64"),
+            all(feature = "neon", target_arch = "aarch64")
         )
     ))]
     pub(crate) fn set_lanes_off(&mut self, off: bool) {
@@ -931,6 +934,16 @@ impl BitPlanes {
                 &mut self.code_bytes,
             );
         }
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        if self.codes_on && rows.start < rows.end {
+            neon::neighbour_codes(
+                &self.foreground,
+                self.words_per_row * 64,
+                rows.start + 1..rows.end + 1,
+                &mut self.codes,
+                &mut self.code_bytes,
+            );
+        }
         #[cfg(not(all(feature = "rvv", target_arch = "riscv64")))]
         let _ = rows;
     }
@@ -1282,11 +1295,15 @@ fn window_of_code(code: u8) -> usize {
 }
 
 /// The neighbour-code lanes run here: the feature is on and the CPU has V
-/// (RVV) or AVX2 (x86).
+/// (RVV), AVX2 (x86) or is an in-order Arm core (NEON).
 #[inline(always)]
 fn lanes_available() -> bool {
     #[cfg(all(feature = "x86", target_arch = "x86_64"))]
     if x86::available() {
+        return true;
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if neon::available() {
         return true;
     }
     #[cfg(all(feature = "rvv", target_arch = "riscv64"))]

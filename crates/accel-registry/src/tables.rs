@@ -153,7 +153,7 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.mask.component_stats_run_length_release_workspace", "connected components and component statistics (run labelling, quad candidates)", "crates/mask/src/components/mod.rs").wired_at(&[CallSite::new("crates/mask/src/components/run_label.rs", "x86::best_next_foreground_run"), CallSite::new("crates/mask/src/components/foreground.rs", "rvv::next_foreground_run(")]).could_use(&[(Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.mask.component_stats_block2x2_run_length", "connected components and component statistics (run labelling, quad candidates)", "crates/mask/src/components/mod.rs").wired_at(&[CallSite::new("crates/mask/src/components/api.rs", "apply_block2x2_run_length_rows("), CallSite::new("crates/mask/src/components/run_label.rs", "rvv::next_foreground_run(")]).could_use(&[(Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.mask.component_stats_quad_like_candidates", "connected components and component statistics (run labelling, quad candidates)", "crates/mask/src/components/mod.rs").wired_at(&[CallSite::new("crates/mask/src/components/run_label.rs", "x86::best_next_foreground_run"), CallSite::new("crates/mask/src/components/foreground.rs", "rvv::next_foreground_run(")]).could_use(&[(Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
-    Op::new("eidos.contour.raster_boundary_scan", "boundary tracing (Suzuki-Abe, run linking) and the raster boundary scan", "crates/contour/src/find_contours/mod.rs").wired_at(&[CallSite::new("crates/contour/src/find_contours/api/raster_boundary/mod.rs", "rows::boundary_flags"), CallSite::new("crates/contour/src/find_contours/api/connected_components/mod.rs", "rvv::skip_zero")]),
+    Op::new("eidos.contour.raster_boundary_scan", "boundary tracing (Suzuki-Abe, run linking) and the raster boundary scan", "crates/contour/src/find_contours/mod.rs").wired_at(&[CallSite::new("crates/contour/src/find_contours/api/raster_boundary/mod.rs", "rows::boundary_flags"), CallSite::new("crates/contour/src/find_contours/api/connected_components/mod.rs", "neon::skip_zero")]),
     Op::new("eidos.contour.suzuki_abe_external_border_following", "boundary tracing (Suzuki-Abe, run linking) and the raster boundary scan", "crates/contour/src/find_contours/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/find_contours/api/apply/mod.rs", "self.trace_suzuki_abe_external_borders(")]),
     Op::new("eidos.contour.suzuki_abe_ccomp_border_following", "boundary tracing (Suzuki-Abe, run linking) and the raster boundary scan", "crates/contour/src/find_contours/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/find_contours/api/apply/mod.rs", "self.trace_suzuki_abe_ccomp_borders(")]),
     Op::new("eidos.contour.suzuki_abe_ccomp_border_following_release_scratch", "boundary tracing (Suzuki-Abe, run linking) and the raster boundary scan", "crates/contour/src/find_contours/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/find_contours/api/apply/mod.rs", "self.trace_suzuki_abe_ccomp_borders(")]),
@@ -8258,7 +8258,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.contour.raster_boundary_scan",
         Backend::Neon64,
-        "crates/contour/src/find_contours/api/raster_boundary/rows.rs",
+        "crates/contour/src/find_contours/neon.rs",
         "eidos_contour::find_contours::api::raster_boundary::rows::flags_match_scalar_boundary_test",
     ),
     Kernel::implemented(
@@ -8310,12 +8310,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.suzuki_abe_external_border_following",
         Backend::Neon64,
-        Status::Gap(
-            "hint, serial chain: SIMD the 8-neighbour probe of each step (the neighbourhood code in one register, a table for the next direction) and the row scans that find border starts",
-        ),
+        "crates/contour/src/find_contours/neon.rs",
+        "eidos_contour::find_contours::neon::neon_tracer_row_scans_match_scalar",
     ),
     Kernel::missing(
         "eidos.contour.suzuki_abe_external_border_following",
@@ -8369,12 +8368,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.suzuki_abe_ccomp_border_following",
         Backend::Neon64,
-        Status::Gap(
-            "hint, serial chain: SIMD the 8-neighbour probe of each step (the neighbourhood code in one register, a table for the next direction) and the row scans that find border starts",
-        ),
+        "crates/contour/src/find_contours/neon.rs",
+        "eidos_contour::find_contours::neon::neon_tracer_row_scans_match_scalar",
     ),
     Kernel::missing(
         "eidos.contour.suzuki_abe_ccomp_border_following",
@@ -8428,12 +8426,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.suzuki_abe_ccomp_border_following_release_scratch",
         Backend::Neon64,
-        Status::Gap(
-            "hint, serial chain: SIMD the 8-neighbour probe of each step (the neighbourhood code in one register, a table for the next direction) and the row scans that find border starts",
-        ),
+        "crates/contour/src/find_contours/neon.rs",
+        "eidos_contour::find_contours::neon::neon_tracer_row_scans_match_scalar",
     ),
     Kernel::missing(
         "eidos.contour.suzuki_abe_ccomp_border_following_release_scratch",
@@ -8487,12 +8484,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.link_runs_external_boundaries",
         Backend::Neon64,
-        Status::Gap(
-            "hint, serial chain: SIMD the 8-neighbour probe of each step (the neighbourhood code in one register, a table for the next direction) and the row scans that find border starts",
-        ),
+        "crates/contour/src/find_contours/neon.rs",
+        "eidos_contour::find_contours::neon::neon_tracer_row_scans_match_scalar",
     ),
     Kernel::missing(
         "eidos.contour.link_runs_external_boundaries",
@@ -8546,12 +8542,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.link_runs_ccomp_boundaries",
         Backend::Neon64,
-        Status::Gap(
-            "hint, serial chain: SIMD the 8-neighbour probe of each step (the neighbourhood code in one register, a table for the next direction) and the row scans that find border starts",
-        ),
+        "crates/contour/src/find_contours/neon.rs",
+        "eidos_contour::find_contours::neon::neon_tracer_row_scans_match_scalar",
     ),
     Kernel::missing(
         "eidos.contour.link_runs_ccomp_boundaries",
@@ -8605,12 +8600,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.connected_component_boundaries",
         Backend::Neon64,
-        Status::Gap(
-            "hint, serial chain: SIMD the 8-neighbour probe of each step (the neighbourhood code in one register, a table for the next direction) and the row scans that find border starts",
-        ),
+        "crates/contour/src/find_contours/neon.rs",
+        "eidos_contour::find_contours::neon::neon_tracer_row_scans_match_scalar",
     ),
     Kernel::missing(
         "eidos.contour.connected_component_boundaries",
@@ -8664,12 +8658,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.connected_component_external_boundaries",
         Backend::Neon64,
-        Status::Gap(
-            "hint, serial chain: SIMD the 8-neighbour probe of each step (the neighbourhood code in one register, a table for the next direction) and the row scans that find border starts",
-        ),
+        "crates/contour/src/find_contours/neon.rs",
+        "eidos_contour::find_contours::neon::neon_tracer_row_scans_match_scalar",
     ),
     Kernel::missing(
         "eidos.contour.connected_component_external_boundaries",
@@ -12259,10 +12252,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.detectors.tracked_window_masks",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs",
+        "eidos_detectors::tests/tracked_tag_detector.rs::window_masks_match_the_scalar_build",
     ),
     Kernel::missing(
         "eidos.detectors.tracked_window_masks",
@@ -12309,10 +12303,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.run_quad_tracer",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/contour/src/run_outer_contours/neon.rs",
+        "eidos_contour::tests::run_candidate_quads::neon_run_quad_tracer_matches_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.contour.run_quad_tracer",

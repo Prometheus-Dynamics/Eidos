@@ -218,7 +218,8 @@ fn run_candidate_quads_handle_empty_and_full_frames() {
 /// (RVV) both sides run the scalar code.
 #[cfg(any(
     all(feature = "rvv", target_arch = "riscv64"),
-    all(feature = "x86", target_arch = "x86_64")
+    all(feature = "x86", target_arch = "x86_64"),
+    all(feature = "neon", target_arch = "aarch64")
 ))]
 fn run_quad_tracer_lanes_match_scalar_exactly(
     backend: daedalus_accel::Backend,
@@ -300,6 +301,20 @@ fn x86_run_quad_tracer_matches_scalar_exactly() {
         "the x86 lane runs on AVX2 hosts"
     );
     run_quad_tracer_lanes_match_scalar_exactly(daedalus_accel::Backend::X86Avx2, |case, rng| {
+        if case < 72 {
+            case + 1
+        } else {
+            1 + rng.below(300) as usize
+        }
+    });
+}
+
+/// Every width to 72 first (each tail of the padded plane words), then
+/// random ones.
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[test]
+fn neon_run_quad_tracer_matches_scalar_exactly() {
+    run_quad_tracer_lanes_match_scalar_exactly(daedalus_accel::Backend::Neon64, |case, rng| {
         if case < 72 {
             case + 1
         } else {

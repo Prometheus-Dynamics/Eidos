@@ -44,6 +44,10 @@ impl ContourFinder {
                 if let Some(next) = crate::find_contours::rvv::skip_zero(row, x, width) {
                     x = next;
                 }
+                #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+                if let Some(next) = crate::find_contours::neon::skip_zero(row, x, width) {
+                    x = next;
+                }
                 while x < width && row[x] == 0 {
                     x += 1;
                 }
@@ -63,6 +67,10 @@ impl ContourFinder {
                 }
                 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
                 if let Some(next) = crate::find_contours::rvv::skip_nonzero(row, x, width) {
+                    x = next;
+                }
+                #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+                if let Some(next) = crate::find_contours::neon::skip_nonzero(row, x, width) {
                     x = next;
                 }
                 while x < width && row[x] != 0 {
