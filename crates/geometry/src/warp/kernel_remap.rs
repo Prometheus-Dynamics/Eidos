@@ -15,7 +15,28 @@ use crate::interp_weights::{MAX_TAPS, SeparableKernel};
 use eidos_core::prelude::*;
 
 /// One output pixel: the first `bpp` bytes of the result.
+#[inline]
 pub(crate) fn sample_kernel(
+    rows: eidos_core::VisibleRows<'_>,
+    width: usize,
+    height: usize,
+    bpp: usize,
+    border: BorderMode,
+    point: PointF,
+    kernel: SeparableKernel,
+) -> EidosResult<[u8; 4]> {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if let Some(sample) =
+        crate::kernel_neon::sample_interior(rows, width, height, bpp, point, kernel)?
+    {
+        return Ok(sample);
+    }
+    sample_kernel_scalar(rows, width, height, bpp, border, point, kernel)
+}
+
+/// [`sample_kernel`] on the portable path: the only path for a pixel whose
+/// taps leave the source, and the reference for the lane kernels.
+pub(crate) fn sample_kernel_scalar(
     rows: eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,

@@ -17,6 +17,8 @@ mod accel;
 pub mod catalog;
 mod helpers;
 mod interp_weights;
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod kernel_neon;
 mod pixel;
 mod resize;
 mod transform;

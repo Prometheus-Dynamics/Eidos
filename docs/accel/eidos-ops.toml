@@ -359,8 +359,16 @@ ops = [
   "warp_perspective_linear", "warp_perspective_cubic", "warp_perspective_lanczos3",
   "flip", "rotate", "crop",
 ]
+neon_ops = ["resize_nearest", "resize_linear", "resize_area", "resize_cubic", "resize_lanczos3", "remap_linear", "remap_cubic", "remap_lanczos3", "remap_general_nearest", "remap_prepared_fixed_point_linear", "remap_prepared_compact_fixed_point_linear", "warp_affine_linear", "warp_affine_cubic", "warp_affine_lanczos3", "warp_perspective_linear", "warp_perspective_cubic", "warp_perspective_lanczos3", "flip", "rotate"]
+neon_own_ops = ["resize_cubic", "resize_lanczos3", "remap_cubic", "remap_lanczos3", "warp_affine_cubic", "warp_affine_lanczos3", "warp_perspective_cubic", "warp_perspective_lanczos3"]
 plan_ops.crop = { armv7 = "@memcpy", rvv = "@memcpy" }
 plan_ops.warp_affine_identity_copy = { armv7 = "@memcpy", rvv = "@memcpy" }
+platform_ops.remap = { neon = "@platform_memcpy" }
+platform_calls.remap = [["crates/geometry/src/warp/api/mod.rs", "execute_copy_first_plane(args.src, args.dst)"]]
+platform_ops.remap_prepared_translation_nearest = { neon = "@platform_memcpy" }
+platform_calls.remap_prepared_translation_nearest = [["crates/geometry/src/warp/fast_paths/axis_aligned.rs", "dst[dst_start..dst_start + byte_len].copy_from_slice"]]
+platform_ops.warp_affine_translation_nearest = { neon = "@platform_memcpy" }
+platform_calls.warp_affine_translation_nearest = [["crates/geometry/src/warp/fast_paths/axis_aligned.rs", "dst[dst_start..dst_start + byte_len].copy_from_slice"]]
 platform_ops.crop = { x86 = "@platform_memcpy", neon = "@platform_memcpy" }
 platform_calls.crop = [["crates/geometry/src/transform/crop/mod.rs", "copy_from_slice(src_row)"], ["crates/frame/src/row_execution.rs", "copy_from_slice"]]
 platform_ops.warp_affine_identity_copy = { x86 = "@platform_memcpy", neon = "@platform_memcpy" }
@@ -1774,6 +1782,7 @@ x86 = ["geometry/src/tests/transform/vector_routes.rs::horizontal_flip_and_rotat
 scalar = ["geometry/src/tests/transform/remap_apply.rs::remap_linear_matches_coordinate_oracle_with_constant_border"]
 
 [op_tests."eidos.geometry.remap_cubic"]
+neon = ["geometry/src/kernel_neon.rs::interior_samples_match_the_scalar_kernels_exactly"]
 scalar = ["geometry/src/tests/transform/kernel_interp.rs::kernel_remap_and_windows_match_reference"]
 
 [op_tests."eidos.geometry.remap_general_nearest"]
@@ -1783,6 +1792,7 @@ rvv = ["geometry/src/warp/nearest_clamp.rs::generated_lane_rows_match_the_point_
 x86 = ["geometry/src/warp/nearest_clamp.rs::generated_lane_rows_match_the_point_sampler_for_every_bpp_and_tail", "geometry/src/warp/nearest_clamp.rs::dense_row_matches_point_sampler_for_every_bpp_and_edge_value"]
 
 [op_tests."eidos.geometry.remap_lanczos3"]
+neon = ["geometry/src/kernel_neon.rs::interior_samples_match_the_scalar_kernels_exactly"]
 scalar = ["geometry/src/tests/transform/kernel_interp.rs::kernel_remap_and_windows_match_reference"]
 
 [op_tests."eidos.geometry.remap_linear"]
@@ -1813,9 +1823,11 @@ rvv = ["geometry/src/resize/fast_paths/vector.rs::area_half_rows_match_rounded_b
 x86 = ["geometry/src/resize/fast_paths/vector.rs::area_half_rows_match_rounded_block_means"]
 
 [op_tests."eidos.geometry.resize_cubic"]
+neon = ["geometry/src/kernel_neon.rs::resize_sums_match_the_scalar_sums_exactly"]
 scalar = ["geometry/src/tests/transform/kernel_interp.rs::kernel_resize_matches_reference_for_whole_frames_and_rois"]
 
 [op_tests."eidos.geometry.resize_lanczos3"]
+neon = ["geometry/src/kernel_neon.rs::resize_sums_match_the_scalar_sums_exactly"]
 scalar = ["geometry/src/tests/transform/kernel_interp.rs::kernel_resize_matches_reference_for_whole_frames_and_rois"]
 
 [op_tests."eidos.geometry.resize_linear"]
@@ -1837,12 +1849,14 @@ rvv = ["geometry/src/tests/transform/vector_routes.rs::quarter_turns_match_pixel
 x86 = ["geometry/src/tests/transform/vector_routes.rs::quarter_turns_match_pixel_transposition_at_every_tile_tail", "geometry/src/tests/transform/vector_routes.rs::horizontal_flip_and_rotate_180_match_pixel_reversal_at_every_register_tail"]
 
 [op_tests."eidos.geometry.warp_affine_cubic"]
+neon = ["geometry/src/kernel_neon.rs::interior_samples_match_the_scalar_kernels_exactly"]
 scalar = ["geometry/src/tests/transform/kernel_interp.rs::kernel_warp_affine_and_perspective_match_reference"]
 
 [op_tests."eidos.geometry.warp_affine_identity_copy"]
 scalar = ["geometry/src/tests/transform/affine.rs::warp_affine_identity_nearest_clamp_copies_every_layout_and_keeps_padding"]
 
 [op_tests."eidos.geometry.warp_affine_lanczos3"]
+neon = ["geometry/src/kernel_neon.rs::interior_samples_match_the_scalar_kernels_exactly"]
 scalar = ["geometry/src/tests/transform/kernel_interp.rs::kernel_warp_affine_and_perspective_match_reference"]
 
 [op_tests."eidos.geometry.warp_affine_linear"]
@@ -1855,9 +1869,11 @@ x86 = ["geometry/src/warp/fast_paths/x86.rs::x86_linear_fixed_luma_row_matches_s
 scalar = ["geometry/src/tests/transform/affine.rs::warp_affine_integer_translation_clamps_with_direct_row_copy"]
 
 [op_tests."eidos.geometry.warp_perspective_cubic"]
+neon = ["geometry/src/kernel_neon.rs::interior_samples_match_the_scalar_kernels_exactly"]
 scalar = ["geometry/src/tests/transform/kernel_interp.rs::kernel_warp_affine_and_perspective_match_reference"]
 
 [op_tests."eidos.geometry.warp_perspective_lanczos3"]
+neon = ["geometry/src/kernel_neon.rs::interior_samples_match_the_scalar_kernels_exactly"]
 scalar = ["geometry/src/tests/transform/kernel_interp.rs::kernel_warp_affine_and_perspective_match_reference"]
 
 [op_tests."eidos.geometry.warp_perspective_linear"]

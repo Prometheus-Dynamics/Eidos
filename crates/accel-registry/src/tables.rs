@@ -4517,10 +4517,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.resize_cubic",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/geometry/src/resize/fast_paths/neon.rs",
+        "eidos_geometry::kernel_neon::resize_sums_match_the_scalar_sums_exactly",
     ),
     Kernel::missing(
         "eidos.geometry.resize_cubic",
@@ -4565,10 +4566,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.resize_lanczos3",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/geometry/src/resize/fast_paths/neon.rs",
+        "eidos_geometry::kernel_neon::resize_sums_match_the_scalar_sums_exactly",
     ),
     Kernel::missing(
         "eidos.geometry.resize_lanczos3",
@@ -4616,7 +4618,9 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.geometry.remap",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        Status::Gap(
+            "uses the platform memcpy: every row is one `copy_from_slice`, which is the C library's memcpy, already vectorised for the CPU it runs on; a kernel here would reimplement it",
+        ),
     ),
     Kernel::missing(
         "eidos.geometry.remap",
@@ -4715,10 +4719,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.remap_cubic",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/geometry/src/warp/fast_paths/neon.rs",
+        "eidos_geometry::kernel_neon::interior_samples_match_the_scalar_kernels_exactly",
     ),
     Kernel::missing(
         "eidos.geometry.remap_cubic",
@@ -4763,10 +4768,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.remap_lanczos3",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/geometry/src/warp/fast_paths/neon.rs",
+        "eidos_geometry::kernel_neon::interior_samples_match_the_scalar_kernels_exactly",
     ),
     Kernel::missing(
         "eidos.geometry.remap_lanczos3",
@@ -4976,7 +4982,9 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.geometry.remap_prepared_translation_nearest",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        Status::Gap(
+            "uses the platform memcpy: every row is one `copy_from_slice`, which is the C library's memcpy, already vectorised for the CPU it runs on; a kernel here would reimplement it",
+        ),
     ),
     Kernel::missing(
         "eidos.geometry.remap_prepared_translation_nearest",
@@ -5075,10 +5083,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.warp_affine_cubic",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/geometry/src/warp/fast_paths/neon.rs",
+        "eidos_geometry::kernel_neon::interior_samples_match_the_scalar_kernels_exactly",
     ),
     Kernel::missing(
         "eidos.geometry.warp_affine_cubic",
@@ -5123,10 +5132,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.warp_affine_lanczos3",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/geometry/src/warp/fast_paths/neon.rs",
+        "eidos_geometry::kernel_neon::interior_samples_match_the_scalar_kernels_exactly",
     ),
     Kernel::missing(
         "eidos.geometry.warp_affine_lanczos3",
@@ -5232,7 +5242,9 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.geometry.warp_affine_translation_nearest",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        Status::Gap(
+            "uses the platform memcpy: every row is one `copy_from_slice`, which is the C library's memcpy, already vectorised for the CPU it runs on; a kernel here would reimplement it",
+        ),
     ),
     Kernel::missing(
         "eidos.geometry.warp_affine_translation_nearest",
@@ -5330,10 +5342,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.warp_perspective_cubic",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/geometry/src/warp/fast_paths/neon.rs",
+        "eidos_geometry::kernel_neon::interior_samples_match_the_scalar_kernels_exactly",
     ),
     Kernel::missing(
         "eidos.geometry.warp_perspective_cubic",
@@ -5378,10 +5391,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.warp_perspective_lanczos3",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/geometry/src/warp/fast_paths/neon.rs",
+        "eidos_geometry::kernel_neon::interior_samples_match_the_scalar_kernels_exactly",
     ),
     Kernel::missing(
         "eidos.geometry.warp_perspective_lanczos3",
@@ -12880,6 +12894,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     Exempt {
         path: "crates/frame/src/rvv.rs",
         reason: "backend plumbing (backend runtime support: the AT_HWCAP reader, armv7 NEON detection and asm shim, RVV hwcap detection, Arm core (MIDR) and dotprod detection)",
+    },
+    Exempt {
+        path: "crates/geometry/src/kernel_neon.rs",
+        reason: "dispatch or helper code of geometry.resample; its kernels are registered under the family's ops",
     },
     Exempt {
         path: "crates/mask/src/byte_mask_pixel_count.rs",

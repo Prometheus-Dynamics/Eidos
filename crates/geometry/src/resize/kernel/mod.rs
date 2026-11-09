@@ -68,6 +68,30 @@ fn build_axis(
     }
 }
 
+/// The separable sum of one output channel, before its rounding shift.
+#[cfg_attr(
+    all(feature = "neon", target_arch = "aarch64", not(test)),
+    allow(dead_code)
+)]
+pub(crate) fn resize_channel_sum_scalar(
+    rows: &[&[u8]],
+    y_coef: &[i16],
+    x_index: &[u32],
+    x_coef: &[i16],
+    bpp: usize,
+    channel: usize,
+) -> i64 {
+    let mut sum = 0i64;
+    for (row, &beta) in rows.iter().zip(y_coef) {
+        let mut horizontal = 0i32;
+        for (&x, &alpha) in x_index.iter().zip(x_coef) {
+            horizontal += i32::from(row[x as usize * bpp + channel]) * i32::from(alpha);
+        }
+        sum += i64::from(horizontal) * i64::from(beta);
+    }
+    sum
+}
+
 /// Resizes the `roi` of the source into the whole destination.
 pub(crate) fn resize_kernel(
     tables: &mut ResizeKernelTables,
@@ -117,14 +141,18 @@ pub(crate) fn resize_kernel(
             let x_index = &tables.x.index[dx * taps..dx * taps + taps];
             let x_coef = &tables.x.coef[dx * taps..dx * taps + taps];
             for (channel, out) in dst_pixel.iter_mut().enumerate() {
-                let mut sum = 0i64;
-                for (row, &beta) in rows.iter().zip(y_coef) {
-                    let mut horizontal = 0i32;
-                    for (&x, &alpha) in x_index.iter().zip(x_coef) {
-                        horizontal += i32::from(row[x as usize * bpp + channel]) * i32::from(alpha);
-                    }
-                    sum += i64::from(horizontal) * i64::from(beta);
-                }
+                #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+                let sum = crate::kernel_neon::resize_channel_sum(
+                    &rows[..taps],
+                    y_coef,
+                    x_index,
+                    x_coef,
+                    bpp,
+                    channel,
+                );
+                #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+                let sum =
+                    resize_channel_sum_scalar(&rows[..taps], y_coef, x_index, x_coef, bpp, channel);
                 *out = ((sum + (1 << (ROUND_SHIFT - 1))) >> ROUND_SHIFT).clamp(0, 255) as u8;
             }
         }
