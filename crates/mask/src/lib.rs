@@ -147,8 +147,7 @@ pub use types::{
     ThresholdPolarity, ToleranceLumaFloodFill, TriangleThreshold, WatershedPrep,
     WatershedPrepConfig,
 };
-#[allow(unused_imports)]
-pub(crate) use types::{
+pub use types::{
     BitMaskImage, CclBandBoundaryRun, CclBandComponent, CclBandPlan, CclBandRange,
     ComponentFeature, ComponentMoments, ComponentNormalizedMoments, ConnectedComponentsDiagnostics,
     ConnectedComponentsRoiArgs, DistanceLabelPolicy, FloodFillDiagnostics,
