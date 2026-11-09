@@ -26,12 +26,14 @@ mod accel;
 mod byte_mask_pixel_count;
 mod byte_morphology;
 mod byte_roi_cleanup;
+mod byte_span_fill;
 pub mod catalog;
 mod compact_run_roi;
 mod components;
 pub use components::BitmaskCclRetireBoundary;
 mod derived_luma_vector;
 mod filters;
+mod grid_smooth;
 mod labeled_rowrun_range;
 mod luma_vector;
 mod mask_candidates;
@@ -54,6 +56,11 @@ pub use byte_morphology::{
 };
 #[allow(unused_imports)]
 pub(crate) use byte_roi_cleanup::{ByteMaskRoi, ByteMaskRoiBounds};
+pub use byte_span_fill::{
+    ByteMaskHorizontalGapFill, ByteMaskHorizontalGapFillArgs, ByteMaskHorizontalGapFillConfig,
+    ByteMaskHorizontalGapFillReport, ByteMaskHorizontalGapFillScratch, ByteMaskSpanFill,
+    ByteMaskSpanFillArgs, ByteMaskSpanFillConfig, ByteMaskSpanFillReport, ByteMaskSpanFillScratch,
+};
 pub use compact_run_roi::{
     CompactRunForegroundRoiArgs, CompactRunForegroundRoiFinder, CompactRunForegroundRoiScratch,
     CompactRunRoiTraceSelectArgs, CompactRunRoiTraceSelectConfig, CompactRunRoiTraceSelectScratch,
@@ -66,6 +73,10 @@ pub(crate) use compact_run_roi::{
     CompactRunRoiMinPixelsScratch, CompactRunRoiStatsArgs, CompactRunRoiStatsCollector,
     CompactRunRoiStatsConfig, CompactRunRoiStatsReport, CompactRunRoiStatsScratch,
     CompactRunRoiTraceSelectReport,
+};
+pub use grid_smooth::{
+    GridMeanSmoothArgs, GridMeanSmoothConfig, GridMeanSmoothReport, GridMeanSmoothScratch,
+    GridMeanSmoother,
 };
 pub use labeled_rowrun_range::TraceLabeledRowrunTwoRangeJoinCleaner;
 #[allow(unused_imports)]
