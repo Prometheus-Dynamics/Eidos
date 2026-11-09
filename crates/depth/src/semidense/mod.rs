@@ -744,13 +744,19 @@ fn zncc(a: &[f32], b: &[f32]) -> Option<f32> {
     let n = a.len().min(b.len()) as f32;
     let mean_a = a.iter().sum::<f32>() / n;
     let mean_b = b.iter().sum::<f32>() / n;
-    let (mut sab, mut saa, mut sbb) = (0.0f32, 0.0f32, 0.0f32);
-    for (&x, &y) in a.iter().zip(b.iter()) {
-        let (dx, dy) = (x - mean_a, y - mean_b);
-        sab += dx * dy;
-        saa += dx * dx;
-        sbb += dy * dy;
-    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let (sab, saa, sbb) = crate::rigid_neon::zncc_sums(a, b, mean_a, mean_b);
+    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+    let (sab, saa, sbb) = {
+        let (mut sab, mut saa, mut sbb) = (0.0f32, 0.0f32, 0.0f32);
+        for (&x, &y) in a.iter().zip(b.iter()) {
+            let (dx, dy) = (x - mean_a, y - mean_b);
+            sab += dx * dy;
+            saa += dx * dx;
+            sbb += dy * dy;
+        }
+        (sab, saa, sbb)
+    };
     let den = (saa * sbb).sqrt();
     (den > 1e-6).then(|| sab / den)
 }
@@ -759,6 +765,10 @@ fn zncc(a: &[f32], b: &[f32]) -> Option<f32> {
 fn transform(motion: &Motion, p: Point3) -> Point3 {
     let r = &motion.r;
     let t = &motion.t;
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if cfg!(target_feature = "neon") {
+        return crate::rigid_neon::rigid(r, *t, p);
+    }
     Point3 {
         x: r[0][0] * p.x + r[0][1] * p.y + r[0][2] * p.z + t[0],
         y: r[1][0] * p.x + r[1][1] * p.y + r[1][2] * p.z + t[1],

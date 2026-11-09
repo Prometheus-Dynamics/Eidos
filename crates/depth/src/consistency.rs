@@ -22,7 +22,7 @@ use eidos_core::prelude::*;
 
 use crate::EidosResult;
 use crate::depth_map::{DepthMap, Rays};
-use crate::sweep::transform;
+use crate::sweep::transform_lanes as transform;
 
 /// Settings of [`ConsistencyFilter`].
 #[derive(Clone, Copy, Debug, PartialEq)]

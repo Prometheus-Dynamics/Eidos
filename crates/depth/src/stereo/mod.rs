@@ -7,6 +7,8 @@
 use alloc::vec::Vec;
 
 mod bm;
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod neon;
 mod rectified;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 mod rvv;

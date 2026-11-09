@@ -755,6 +755,10 @@ impl<'a> VoxelLookup<'a> {
             *value = decode_tsdf(self.volume.tsdf[index]);
         }
         let [fx, fy, fz] = frac;
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        if crate::blocks::neon::available() {
+            return Some(crate::blocks::neon::trilinear(&values, frac));
+        }
         let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
         let y0 = lerp(
             lerp(values[0], values[1], fx),

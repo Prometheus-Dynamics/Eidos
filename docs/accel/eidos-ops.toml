@@ -1024,13 +1024,13 @@ crate = "depth"
 summary = "depth consistency, temporal depth filter, semi-dense depth, stereo block matching and SGBM"
 claims = [
   "depth/src/consistency.rs", "depth/src/temporal.rs", "depth/src/semidense/**",
-  "depth/src/stereo/**", "depth/src/image.rs", "depth/src/image/**",
+  "depth/src/stereo/**", "depth/src/image.rs", "depth/src/image/**", "depth/src/rigid_neon.rs",
 ]
 tests = ["depth/src/tests/**"]
 ops = ["depth_consistency", "depth_temporal_filter", "semidense_depth", "stereo_block_matching", "stereo_sgbm", "depth_downsample_remap"]
 rvv_ops = ["depth_downsample_remap", "stereo_block_matching", "stereo_sgbm"]
-neon_ops = ["depth_downsample_remap"]
-neon_own_ops = ["depth_downsample_remap"]
+neon_ops = ["depth_downsample_remap", "stereo_block_matching", "stereo_sgbm", "depth_consistency", "depth_temporal_filter", "semidense_depth"]
+neon_own_ops = ["depth_downsample_remap", "stereo_block_matching", "stereo_sgbm", "depth_consistency", "depth_temporal_filter", "semidense_depth"]
 gpu_claims = ["daedalus/src/gpu/consistency.rs", "daedalus/src/gpu/shaders/consistency.wgsl", "daedalus/src/gpu/temporal.rs", "daedalus/src/gpu/shaders/temporal.wgsl", "daedalus/src/gpu/image.rs", "daedalus/src/gpu/shaders/image.wgsl", "daedalus/src/gpu/semidense.rs", "daedalus/src/gpu/shaders/semidense.wgsl", "daedalus/src/gpu/stereo.rs", "daedalus/src/gpu/shaders/stereo*.wgsl"]
 gpu_ops = ["depth_consistency", "depth_temporal_filter", "depth_downsample_remap", "semidense_depth", "stereo_block_matching", "stereo_sgbm"]
 named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
@@ -1061,7 +1061,9 @@ claims = [
 tests = ["reconstruction/src/tests/**"]
 ops = ["tsdf_integrate", "marching_cubes", "tsdf_raycast"]
 x86_ops = ["tsdf_integrate"]
-neon_ops = ["tsdf_integrate"]
+# NEON (reconstruction/src/blocks/neon.rs): the block decode and the march's trilinear lookup.
+neon_ops = ["tsdf_integrate", "marching_cubes", "tsdf_raycast"]
+neon_own_ops = ["marching_cubes", "tsdf_raycast"]
 armv7_ops = ["tsdf_integrate"]
 rvv_ops = ["marching_cubes"]
 gpu_claims = ["daedalus/src/gpu/tsdf.rs", "daedalus/src/gpu/shaders/tsdf*.wgsl", "daedalus/src/gpu/raycast.rs", "daedalus/src/gpu/shaders/raycast.wgsl", "daedalus/src/gpu/mesh.rs", "daedalus/src/gpu/shaders/mesh.wgsl"]
@@ -1440,6 +1442,7 @@ scalar = ["depth/src/census.rs::span_box_sums_match_the_clamped_window"]
 x86 = ["depth/src/vector.rs::census_distances_match_scalar"]
 
 [op_tests."eidos.depth.depth_consistency"]
+neon = ["depth/src/rigid_neon.rs::neon_rigid_matches_scalar_exactly"]
 scalar = ["depth/src/tests/consistency.rs::consistent_depths_survive_and_wrong_ones_go"]
 
 [op_tests."eidos.depth.depth_downsample_remap"]
@@ -1448,6 +1451,7 @@ rvv = ["depth/src/image/rvv.rs::rvv_downsample_and_remap_match_scalar_exactly"]
 scalar = ["depth/src/tests/stereo.rs::rectified_fisheye_pair_gives_depth"]
 
 [op_tests."eidos.depth.depth_temporal_filter"]
+neon = ["depth/src/rigid_neon.rs::neon_rigid_matches_scalar_exactly"]
 scalar = ["depth/src/temporal.rs::converges_on_a_steady_depth_and_ignores_one_outlier"]
 
 [op_tests."eidos.depth.fill_planes"]
@@ -1463,6 +1467,7 @@ rvv = ["depth/src/vector.rs::merge_matches_scalar", "depth/src/sgm.rs::vector_ba
 x86 = ["depth/src/vector.rs::merge_matches_scalar", "depth/src/sgm.rs::vector_bands_match_the_scalar_bands"]
 
 [op_tests."eidos.depth.semidense_depth"]
+neon = ["depth/src/rigid_neon.rs::neon_zncc_sums_match_scalar_exactly"]
 scalar = ["depth/src/semidense/tests.rs::converges_to_the_depth_of_a_textured_plane"]
 
 [op_tests."eidos.depth.sgm_aggregate"]
@@ -1472,10 +1477,12 @@ rvv = ["depth/src/sgm.rs::vector_bands_match_the_scalar_bands"]
 x86 = ["depth/src/sgm.rs::vector_bands_match_the_scalar_bands"]
 
 [op_tests."eidos.depth.stereo_block_matching"]
+neon = ["depth/src/stereo/neon.rs::neon_block_matching_rows_match_scalar"]
 rvv = ["depth/src/stereo/rvv.rs::rvv_block_matching_rows_match_scalar"]
 scalar = ["depth/src/tests/stereo.rs::bm_depth_of_a_rendered_pair"]
 
 [op_tests."eidos.depth.stereo_sgbm"]
+neon = ["depth/src/stereo/neon.rs::neon_sgbm_rows_match_scalar"]
 rvv = ["depth/src/stereo/rvv.rs::rvv_sgbm_rows_match_scalar"]
 scalar = ["depth/src/tests/stereo.rs::sgbm_depth_of_a_rendered_pair"]
 
@@ -2381,6 +2388,7 @@ scalar = ["motion/src/tests/difference/mod.rs::motion_trail_accepts_every_nonzer
 x86 = ["frame/src/pixels/x86.rs::x86_saturating_heat_rows_match_scalar"]
 
 [op_tests."eidos.reconstruction.marching_cubes"]
+neon = ["reconstruction/src/blocks/neon.rs::neon_pad_runs_match_scalar_exactly"]
 rvv = ["reconstruction/src/blocks/rvv.rs::rvv_pad_runs_match_scalar_exactly"]
 scalar = ["reconstruction/src/tests/surface.rs::block_kernels_match_the_previous_revision_on_random_volumes"]
 
@@ -2391,6 +2399,7 @@ rvv = ["reconstruction/src/integrate.rs::fisheye_block_matches_f64_projection_an
 x86 = ["reconstruction/src/integrate.rs::fisheye_block_matches_f64_projection_and_scalar"]
 
 [op_tests."eidos.reconstruction.tsdf_raycast"]
+neon = ["reconstruction/src/blocks/neon.rs::neon_trilinear_matches_scalar_exactly"]
 scalar = ["reconstruction/tests/shapes.rs::raycasting_from_a_new_pose_matches_the_scene"]
 
 [op_tests."eidos.sampling.extract_patch"]

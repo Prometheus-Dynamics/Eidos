@@ -28,13 +28,15 @@ use eidos_core::EidosError;
 
 pub type EidosResult<T> = Result<T, EidosError>;
 
-#[cfg(test)]
 mod accel;
 mod census;
 mod consistency;
 mod depth_map;
 mod image;
 mod prior;
+#[cfg(test)]
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod rigid_neon;
 mod semidense;
 mod sgm;
 mod stereo;

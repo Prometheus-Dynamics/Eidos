@@ -10,6 +10,8 @@ use crate::volume::{
     BLOCK_SIDE, BLOCK_VOXELS, NO_BLOCK, TsdfVolume, decode_grey, decode_tsdf, neighbour_slot,
 };
 
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+pub(crate) mod neon;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 mod rvv;
 
@@ -88,6 +90,8 @@ impl Pad {
         let weight_scale = volume.weight_scale();
         #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
         let lanes = rvv::available();
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        let lanes = neon::available();
         for pz in 0..PAD {
             let (dz, sz) = split(pz);
             for py in 0..PAD {
@@ -120,6 +124,25 @@ impl Pad {
                         neg_row |= neg << px;
                         if has_grey {
                             rvv::decode_grey_run(
+                                &volume.grey[src..src + len],
+                                &mut self.grey[dst..dst + len],
+                            );
+                        }
+                        continue;
+                    }
+                    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+                    if lanes {
+                        let (obs, neg) = neon::decode_run(
+                            weights,
+                            values,
+                            weight_scale,
+                            min_weight,
+                            &mut self.tsdf[dst..dst + len],
+                        );
+                        obs_row |= obs << px;
+                        neg_row |= neg << px;
+                        if has_grey {
+                            neon::decode_grey_run(
                                 &volume.grey[src..src + len],
                                 &mut self.grey[dst..dst + len],
                             );

@@ -6,6 +6,9 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- Reconstruction: `marching_cubes` block decode and the `tsdf_raycast` trilinear lookup on AArch64 NEON (bit-exact under qemu; written, untested on board).
+- Depth: the rigid transform of `depth_consistency` and `depth_temporal_filter`, and the zero-mean NCC of `semidense_depth`, on AArch64 NEON; the lens projections stay scalar (bit-exact under qemu; written, untested on board).
+- Depth: `stereo_block_matching` and `stereo_sgbm` row kernels on AArch64 NEON (bit-exact under qemu; written, untested on board).
 - Draw: one-pixel stroke runs (`draw_component_labels`, `draw_detections`, `draw_flow_vectors`) and the layout-converting `overlay_frame_replace` on AArch64 NEON (bit-exact under qemu; written, untested on board).
 - Sampling: `sample_remap` nearest rows on AArch64 NEON (bit-exact under qemu; written, untested on board).
 - Filter: `clahe` and `clahe_64bin` tile mapping on AArch64 NEON as four-register table lookups (bit-exact under qemu; written, untested on board).

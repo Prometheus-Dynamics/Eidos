@@ -2188,6 +2188,19 @@ fn halve(
 
 /// `pose * point`.
 #[inline]
+pub(crate) fn transform_lanes(pose: &Se3Transform, point: Point3) -> Point3 {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        let t = &pose.translation;
+        crate::rigid_neon::rigid(&pose.rotation.m, [t.x, t.y, t.z], point)
+    }
+    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+    {
+        transform(pose, point)
+    }
+}
+
+/// `R p + t` for one point.
 pub(crate) fn transform(pose: &Se3Transform, point: Point3) -> Point3 {
     let m = &pose.rotation.m;
     let t = &pose.translation;

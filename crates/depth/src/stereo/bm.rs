@@ -232,6 +232,24 @@ impl StereoBm {
                 add_row(columns, texture, y, sign);
             }
         };
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        let add_row = |columns: &mut [u32], texture: &mut [u32], y: usize, sign: bool| {
+            let rows = (
+                &l[y * width..(y + 1) * width],
+                &reversed[y * width..(y + 1) * width],
+            );
+            if !super::neon::column_row(
+                columns,
+                texture,
+                rows.0,
+                rows.1,
+                (x0, cols, ndisp),
+                (width, min_d, cap),
+                sign,
+            ) {
+                add_row(columns, texture, y, sign);
+            }
+        };
         for y in y_min - half..=y_min + half {
             add_row(&mut self.columns, &mut self.texture_columns, y, true);
         }
@@ -388,6 +406,10 @@ fn clip(v: i32, cap: i32) -> u8 {
 fn prefilter_xsobel(image: BorrowedLuma<'_>, cap: i32, out: &mut Vec<u8>) {
     #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
     if super::rvv::prefilter_xsobel(image, cap, out) {
+        return;
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if super::neon::prefilter_xsobel(image, cap, out) {
         return;
     }
     let (width, height) = (image.width(), image.height());

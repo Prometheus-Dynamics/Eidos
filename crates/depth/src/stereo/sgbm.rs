@@ -330,6 +330,20 @@ impl StereoSgbm {
                 }
                 continue;
             }
+            #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+            if super::neon::available() {
+                let add = &self.hsum[add_at..add_at + row_len];
+                if y == 0 {
+                    let scale = if k == 0 { sh2 as u16 + 1 } else { 1 };
+                    super::neon::axpy_u16(&mut self.costs[c_at..c_at + row_len], add, scale);
+                } else {
+                    let sub_at = (y.saturating_sub(sh2 + 1) % ring) * row_len;
+                    let prev_at = if hh { c_at - row_len } else { 0 };
+                    let sub = &self.hsum[sub_at..sub_at + row_len];
+                    super::neon::add_sub_u16_at(&mut self.costs, c_at, prev_at, add, sub, row_len);
+                }
+                continue;
+            }
             if y == 0 {
                 let scale = if k == 0 { sh2 as u16 + 1 } else { 1 };
                 let (costs, hsum) = (&mut self.costs, &self.hsum);
@@ -445,6 +459,10 @@ impl StereoSgbm {
                 if super::rvv::bt_costs(costs, v, v0, v1, (u, u0, u1), shift) {
                     continue;
                 }
+                #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+                if super::neon::bt_costs(costs, v, v0, v1, (u, u0, u1), shift) {
+                    continue;
+                }
                 for k in 0..labels {
                     let (v, v0, v1) = (i32::from(v[k]), i32::from(v0[k]), i32::from(v1[k]));
                     let c0 = (u - v1).max(v0 - u).max(0);
@@ -461,6 +479,10 @@ impl StereoSgbm {
 fn horizontal_sums(pixel: &[u16], hsum: &mut [u16], width1: usize, labels: usize, half: usize) {
     #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
     if super::rvv::horizontal_sums(pixel, hsum, width1, labels, half) {
+        return;
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if super::neon::horizontal_sums(pixel, hsum, width1, labels, half) {
         return;
     }
     let first = &pixel[..labels];

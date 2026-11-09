@@ -11531,10 +11531,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.depth_consistency",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/depth/src/stereo/neon.rs",
+        "eidos_depth::rigid_neon::neon_rigid_matches_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.depth.depth_consistency",
@@ -11580,10 +11581,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.depth_temporal_filter",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/depth/src/stereo/neon.rs",
+        "eidos_depth::rigid_neon::neon_rigid_matches_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.depth.depth_temporal_filter",
@@ -11604,7 +11606,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.depth.semidense_depth",
         Backend::Scalar,
-        "crates/depth/src/semidense/mod.rs",
+        "crates/depth/src/temporal.rs",
         "eidos_depth::semidense::tests::converges_to_the_depth_of_a_textured_plane",
     ),
     Kernel::missing(
@@ -11629,10 +11631,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.semidense_depth",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/depth/src/stereo/neon.rs",
+        "eidos_depth::rigid_neon::neon_zncc_sums_match_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.depth.semidense_depth",
@@ -11678,10 +11681,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.stereo_block_matching",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/depth/src/stereo/neon.rs",
+        "eidos_depth::stereo::neon::neon_block_matching_rows_match_scalar",
     ),
     Kernel::missing(
         "eidos.depth.stereo_block_matching",
@@ -11728,10 +11732,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.stereo_sgbm",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/depth/src/stereo/neon.rs",
+        "eidos_depth::stereo::neon::neon_sgbm_rows_match_scalar",
     ),
     Kernel::missing(
         "eidos.depth.stereo_sgbm",
@@ -11753,7 +11758,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.depth.depth_downsample_remap",
         Backend::Scalar,
-        "crates/depth/src/semidense/mod.rs",
+        "crates/depth/src/temporal.rs",
         "eidos_depth::tests::stereo::rectified_fisheye_pair_gives_depth",
     ),
     Kernel::missing(
@@ -11781,7 +11786,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.depth.depth_downsample_remap",
         Backend::Neon64,
-        "crates/depth/src/image/neon.rs",
+        "crates/depth/src/stereo/neon.rs",
         "eidos_depth::image::neon::neon_downsample_and_remap_match_scalar_exactly",
     ),
     Kernel::missing(
@@ -11804,7 +11809,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.reconstruction.tsdf_integrate",
         Backend::Scalar,
-        "crates/reconstruction/src/volume.rs",
+        "crates/reconstruction/src/mesh.rs",
         "eidos_reconstruction::integrate::fisheye_block_matches_f64_projection_and_scalar",
     ),
     Kernel::missing(
@@ -11834,7 +11839,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.reconstruction.tsdf_integrate",
         Backend::Neon64,
-        "crates/reconstruction/src/integrate.rs",
+        "crates/reconstruction/src/blocks/neon.rs",
         "eidos_reconstruction::integrate::fisheye_block_matches_f64_projection_and_scalar",
     ),
     Kernel::implemented(
@@ -11880,7 +11885,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.reconstruction.marching_cubes",
         Backend::Scalar,
-        "crates/reconstruction/src/volume.rs",
+        "crates/reconstruction/src/mesh.rs",
         "eidos_reconstruction::tests::surface::block_kernels_match_the_previous_revision_on_random_volumes",
     ),
     Kernel::missing(
@@ -11905,10 +11910,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.reconstruction.marching_cubes",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/reconstruction/src/blocks/neon.rs",
+        "eidos_reconstruction::blocks::neon::neon_pad_runs_match_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.reconstruction.marching_cubes",
@@ -11955,10 +11961,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.reconstruction.tsdf_raycast",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/reconstruction/src/blocks/neon.rs",
+        "eidos_reconstruction::blocks::neon::neon_trilinear_matches_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.reconstruction.tsdf_raycast",
@@ -12918,7 +12925,15 @@ pub(crate) static EXEMPT: &[Exempt] = &[
         reason: "backend plumbing (GPU device, readback and the dense node's GPU dispatch (host side of the kernels above))",
     },
     Exempt {
+        path: "crates/depth/src/image/neon.rs",
+        reason: "dispatch or helper code of depth.filters; its kernels are registered under the family's ops",
+    },
+    Exempt {
         path: "crates/depth/src/image/rvv.rs",
+        reason: "dispatch or helper code of depth.filters; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/depth/src/rigid_neon.rs",
         reason: "dispatch or helper code of depth.filters; its kernels are registered under the family's ops",
     },
     Exempt {
