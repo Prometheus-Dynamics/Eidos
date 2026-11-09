@@ -7,6 +7,8 @@
 use super::super::color_math::{
     LUV_RGB_TO_XYZ, LUV_XYZ_TO_RGB, LuvLaneTables, luv_lane_tables, srgb_encode,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::vector::{F32Of, F32x, I32Of, I32x, Map3I32, U8x};
 
 #[derive(Clone, Copy)]

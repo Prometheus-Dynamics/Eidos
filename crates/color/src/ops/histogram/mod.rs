@@ -190,7 +190,6 @@ fn calculate_color_histogram(
             {
                 let order = [offsets.r, offsets.g, offsets.b, offsets.a.unwrap_or(0)];
                 neon::count_packed_row(histogram, row, width, order, bytes_per_pixel);
-                return Ok(());
             }
             #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
             if let Some(alpha) = offsets.a {
@@ -207,7 +206,6 @@ fn calculate_color_histogram(
                     increment_histogram_bin(&mut histogram[2], pixel[offsets.b]);
                 }
             }
-            #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
             Ok(())
         },
         |left, right| {
@@ -507,7 +505,6 @@ fn calculate_joint_histogram(
                 bytes_per_pixel,
                 bins_per_channel,
             );
-            return Ok(());
         }
         #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
         if bins_per_channel == 256 {
@@ -523,7 +520,6 @@ fn calculate_joint_histogram(
                 histogram[index] = histogram[index].saturating_add(1);
             }
         }
-        #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
         Ok(())
     };
     let visible_bytes = shape.row_bytes.saturating_mul(shape.height);

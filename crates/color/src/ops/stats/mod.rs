@@ -372,7 +372,6 @@ fn calculate_full_percentiles(
                     bytes_per_pixel,
                 );
                 accumulator.count = accumulator.count.saturating_add(pixels as u64);
-                return Ok(());
             }
             #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
             if let Some(alpha) = offsets.a {
@@ -389,7 +388,6 @@ fn calculate_full_percentiles(
                     accumulator.add_rgb(pixel[offsets.r], pixel[offsets.g], pixel[offsets.b]);
                 }
             }
-            #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
             Ok(())
         },
         |left, right| {
