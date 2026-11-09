@@ -374,6 +374,208 @@ unsafe fn kernel_loop(
     );
 }
 
+/// One destination row of the bilinear float remap under a non-Clamp border
+/// (`execute_linear_remap_rows`): inside pixels in batches of lanes, the
+/// others through `sample_linear`, in row order. `Ok(false)`, with nothing
+/// written, without V or for a source or destination the scalar row must
+/// report.
+pub(crate) fn linear_row<F>(
+    rows: eidos_core::VisibleRows<'_>,
+    (width, height, bpp): (usize, usize, usize),
+    border: BorderMode,
+    map: &F,
+    (dy, x_start, x_end): (usize, usize, usize),
+    dst_row: &mut [u8],
+) -> EidosResult<bool>
+where
+    F: Fn(usize, usize) -> PointF + Sync,
+{
+    if !eidos_frame::rvv::available() || !(1..=4).contains(&bpp) || width == 0 || height == 0 {
+        return Ok(false);
+    }
+    let stride = rows.stride();
+    let last = (height - 1)
+        .checked_mul(stride)
+        .and_then(|v| v.checked_add(width * bpp));
+    if rows.len() < height
+        || rows.row_bytes() < width * bpp
+        || last.is_none_or(|v| v > u32::MAX as usize)
+        || dst_row.len() < x_end * bpp
+    {
+        return Ok(false);
+    }
+    let Some(row0) = rows.row(0) else {
+        return Ok(false);
+    };
+    let base = row0.data().as_ptr();
+    let mut batch = LinearBatch {
+        offsets: [0; BATCH],
+        wx: [0.0; BATCH],
+        wy: [0.0; BATCH],
+        first: x_start,
+        len: 0,
+    };
+    for dx in x_start..x_end {
+        let point = map(dx, dy);
+        let lanes = point.x.is_finite() && point.y.is_finite() && {
+            let x0 = point.x.floor();
+            let y0 = point.y.floor();
+            let (xi, yi) = (x0 as i32, y0 as i32);
+            let inside = xi >= 0
+                && yi >= 0
+                && (xi as usize).saturating_add(1) < width
+                && (yi as usize).saturating_add(1) < height;
+            if inside {
+                if batch.len == 0 {
+                    batch.first = dx;
+                }
+                let i = batch.len;
+                batch.wx[i] = point.x - x0;
+                batch.wy[i] = point.y - y0;
+                batch.offsets[i] = (yi as usize * stride + xi as usize * bpp) as u32;
+                batch.len += 1;
+                if batch.len == BATCH {
+                    flush_linear(&mut batch, base, stride, bpp, dst_row);
+                }
+            }
+            inside
+        };
+        if !lanes {
+            flush_linear(&mut batch, base, stride, bpp, dst_row);
+            let sample =
+                super::remap_sampling::sample_linear(rows, width, height, bpp, border, point)?;
+            dst_row[dx * bpp..(dx + 1) * bpp].copy_from_slice(&sample[..bpp]);
+        }
+    }
+    flush_linear(&mut batch, base, stride, bpp, dst_row);
+    Ok(true)
+}
+
+/// `linear_row`'s batch: per pixel the offset of its top-left sample and the
+/// two fractions.
+struct LinearBatch {
+    offsets: [u32; BATCH],
+    wx: [f32; BATCH],
+    wy: [f32; BATCH],
+    first: usize,
+    len: usize,
+}
+
+fn flush_linear(
+    batch: &mut LinearBatch,
+    base: *const u8,
+    stride: usize,
+    bpp: usize,
+    dst_row: &mut [u8],
+) {
+    let n = batch.len;
+    if n == 0 {
+        return;
+    }
+    let out = &mut dst_row[batch.first * bpp..(batch.first + n) * bpp];
+    for c in 0..bpp {
+        // SAFETY: V is present (`linear_row`); each lane's four samples lie
+        // inside the source plane (the inside test against `width`, `height`
+        // and the checked stride), the arrays hold `BATCH >= n` lanes, and
+        // the strided store writes byte `c` of the `n` pixels in `out`.
+        unsafe {
+            linear_loop(
+                base,
+                [
+                    batch.offsets.as_ptr(),
+                    batch.wx.as_ptr().cast(),
+                    batch.wy.as_ptr().cast(),
+                ],
+                (n, c, bpp, stride),
+                out.as_mut_ptr().add(c),
+            )
+        };
+    }
+    batch.len = 0;
+}
+
+// `sample_linear` per lane: the two `mul_add` rows, then the `mul_add` between
+// them, with the scalar operand order, and `round` (half away from zero).
+#[inline(never)]
+unsafe fn linear_loop(
+    base: *const u8,
+    [offsets, wx, wy]: [*const u32; 3],
+    (n, c, bpp, stride): (usize, usize, usize, usize),
+    out: *mut u8,
+) {
+    asm!(
+        ".option push",
+        ".option arch, +v",
+        "2:",
+        "vsetvli {vl}, {n}, e32, m2, ta, ma",
+        "vle32.v v8, ({off})",
+        "vadd.vx v8, v8, {c}",
+        "vle32.v v10, ({wx})",
+        "vle32.v v12, ({wy})",
+        "vfrsub.vf v14, v10, {one}",
+        "vfrsub.vf v30, v12, {one}",
+        "vadd.vx v16, v8, {bpp}",
+        "vadd.vx v18, v8, {stride}",
+        "vadd.vx v20, v16, {stride}",
+        "vsetvli zero, {vl}, e8, mf2, ta, ma",
+        "vluxei32.v v1, ({base}), v8",
+        "vluxei32.v v2, ({base}), v16",
+        "vluxei32.v v3, ({base}), v18",
+        "vluxei32.v v4, ({base}), v20",
+        "vsetvli zero, {vl}, e32, m2, ta, ma",
+        "vzext.vf4 v16, v1",
+        "vzext.vf4 v18, v2",
+        "vzext.vf4 v20, v3",
+        "vzext.vf4 v22, v4",
+        "vfcvt.f.xu.v v16, v16",
+        "vfcvt.f.xu.v v18, v18",
+        "vfcvt.f.xu.v v20, v20",
+        "vfcvt.f.xu.v v22, v22",
+        // top v24 = p00 (1 - wx) + (p10 wx), fused; bottom v26 likewise.
+        "vfmul.vv v24, v18, v10",
+        "vfmacc.vv v24, v16, v14",
+        "vfmul.vv v26, v22, v10",
+        "vfmacc.vv v26, v20, v14",
+        // v28 = top (1 - wy) + (bottom wy), fused.
+        "vfmul.vv v28, v26, v12",
+        "vfmacc.vv v28, v24, v30",
+        "fsrmi {frm}, 4",
+        "vfcvt.x.f.v v28, v28",
+        "fsrm {frm}",
+        "vmax.vx v28, v28, zero",
+        "vmin.vx v28, v28, {c255}",
+        "vsetvli zero, {vl}, e16, m1, ta, ma",
+        "vnsrl.wi v1, v28, 0",
+        "vsetvli zero, {vl}, e8, mf2, ta, ma",
+        "vnsrl.wi v1, v1, 0",
+        "vsse8.v v1, ({out}), {bpp}",
+        "slli {t}, {vl}, 2",
+        "add {off}, {off}, {t}",
+        "add {wx}, {wx}, {t}",
+        "add {wy}, {wy}, {t}",
+        "mul {t}, {vl}, {bpp}",
+        "add {out}, {out}, {t}",
+        "sub {n}, {n}, {vl}",
+        "bnez {n}, 2b",
+        ".option pop",
+        vl = out(reg) _,
+        t = out(reg) _,
+        frm = out(reg) _,
+        n = inout(reg) n => _,
+        off = inout(reg) offsets => _,
+        wx = inout(reg) wx => _,
+        wy = inout(reg) wy => _,
+        out = inout(reg) out => _,
+        base = in(reg) base,
+        c = in(reg) c,
+        bpp = in(reg) bpp,
+        stride = in(reg) stride,
+        c255 = in(reg) 255usize,
+        one = in(freg) 1.0f32,
+        options(nostack),
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -564,5 +766,80 @@ mod tests {
                 }
             },
         );
+    }
+
+    #[test]
+    fn rvv_linear_rows_match_scalar() {
+        use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
+        crate::accel::conform("eidos.geometry.remap", daedalus_accel::Backend::Rvv, || {
+            if !eidos_frame::rvv::available() {
+                return;
+            }
+            let (w, h) = (37usize, 29usize);
+            for (format, bpp) in [
+                (FixtureFormat::Grey, 1usize),
+                (FixtureFormat::Bgr3, 3),
+                (FixtureFormat::Rgba, 4),
+            ] {
+                let src = FrameFixture::new(FixtureSize {
+                    width: w as u32,
+                    height: h as u32,
+                })
+                .format(format)
+                .stride_padding(5)
+                .deterministic_noise(23 + bpp as u32, 0, 255)
+                .build()
+                .expect("src");
+                let rows = src.visible_rows(0).expect("rows");
+                for border in [
+                    BorderMode::Constant(40),
+                    BorderMode::Transparent,
+                    BorderMode::Clamp,
+                    BorderMode::Mirror,
+                    BorderMode::Repeat,
+                    BorderMode::Reflect101,
+                ] {
+                    let nan = matches!(border, BorderMode::Constant(_) | BorderMode::Transparent);
+                    let map = |dx: usize, dy: usize| {
+                        if nan && dx == 33 && dy == 1 {
+                            return PointF {
+                                x: f32::NAN,
+                                y: 3.0,
+                            };
+                        }
+                        let (x, y) = (dx as f32, dy as f32);
+                        PointF {
+                            x: 0.37 * x + 0.21 * y - 1.7 + (dx % 7) as f32 * 0.093,
+                            y: 0.11 * x + 0.17 * y + 0.4 - (dy % 3) as f32 * 1.3,
+                        }
+                    };
+                    for (dy, n) in
+                        (0..=70)
+                            .map(|n| (n % 6, n))
+                            .chain([(2usize, 95usize), (1, 129), (9, 257)])
+                    {
+                        let mut want = std::vec![0x5au8; n * bpp + 2];
+                        for dx in 0..n {
+                            let sample = crate::warp::remap_sampling::sample_linear(
+                                rows,
+                                w,
+                                h,
+                                bpp,
+                                border,
+                                map(dx, dy),
+                            )
+                            .expect("sample");
+                            want[dx * bpp..(dx + 1) * bpp].copy_from_slice(&sample[..bpp]);
+                        }
+                        let mut got = std::vec![0x5au8; n * bpp + 2];
+                        assert!(
+                            linear_row(rows, (w, h, bpp), border, &map, (dy, 0, n), &mut got)
+                                .expect("row")
+                        );
+                        assert_eq!(got, want, "{border:?} bpp {bpp} dy {dy} n {n}");
+                    }
+                }
+            }
+        });
     }
 }

@@ -551,6 +551,19 @@ where
     }
     let rows =
         crate::helpers::for_each_work_row(dst, crate::helpers::RowWork::Kernel, |dy, dst_row| {
+            #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+            if math == LinearMath::Float
+                && crate::warp::rvv::linear_row(
+                    src_rows,
+                    (src_width, src_height, bpp),
+                    border,
+                    map,
+                    (dy, 0, dst_width),
+                    dst_row,
+                )?
+            {
+                return Ok(());
+            }
             for dx in 0..dst_width {
                 let point = map(dx, dy);
                 let sample =
@@ -679,6 +692,19 @@ where
     let rows =
         crate::helpers::for_each_work_row(dst, crate::helpers::RowWork::Kernel, |dy, dst_row| {
             if dy < window.y as usize || dy >= window.bottom() as usize {
+                return Ok(());
+            }
+            #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+            if math == LinearMath::Float
+                && crate::warp::rvv::linear_row(
+                    src_rows,
+                    (src_width, src_height, bpp),
+                    border,
+                    map,
+                    (dy, window.x as usize, window.right() as usize),
+                    dst_row,
+                )?
+            {
                 return Ok(());
             }
             for dx in window.x as usize..window.right() as usize {
