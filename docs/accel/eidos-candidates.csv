@@ -18,147 +18,147 @@ eidos.color.adjust_color,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A
 eidos.color.adjust_color,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.adjust_color,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums
 eidos.color.adjust_color,extension,x86,avx512vbmi,3,desktop and server x86 (runtime-detected),byte permutes for channel order
-eidos.color.adjust_color,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.color.adjust_color,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.color.alpha_premultiply,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)","udot for weighted channel sums (RGB to luma, YCbCr)"
 eidos.color.alpha_premultiply,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.alpha_premultiply,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums
 eidos.color.alpha_premultiply,extension,x86,avx512vbmi,3,desktop and server x86 (runtime-detected),byte permutes for channel order
-eidos.color.alpha_premultiply,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.color.alpha_premultiply,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.color.alpha_unpremultiply,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)","udot for weighted channel sums (RGB to luma, YCbCr)"
 eidos.color.alpha_unpremultiply,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.alpha_unpremultiply,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums
 eidos.color.alpha_unpremultiply,extension,x86,avx512vbmi,3,desktop and server x86 (runtime-detected),byte permutes for channel order
-eidos.color.alpha_unpremultiply,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.color.alpha_unpremultiply,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.color.apply_mask,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)","udot for weighted channel sums (RGB to luma, YCbCr)"
 eidos.color.apply_mask,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.apply_mask,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums
 eidos.color.apply_mask,extension,x86,avx512vbmi,3,desktop and server x86 (runtime-detected),byte permutes for channel order
-eidos.color.apply_mask,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.color.apply_mask,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.color.bayer_demosaic_bilinear_3x3_to_rgb,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)","udot for weighted channel sums (RGB to luma, YCbCr)"
 eidos.color.bayer_demosaic_bilinear_3x3_to_rgb,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.bayer_demosaic_bilinear_3x3_to_rgb,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums
 eidos.color.bayer_demosaic_bilinear_3x3_to_rgb,extension,x86,avx512vbmi,3,desktop and server x86 (runtime-detected),byte permutes for channel order
-eidos.color.bayer_demosaic_bilinear_3x3_to_rgb,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.color.bayer_demosaic_bilinear_3x3_to_rgb,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.color.bayer_demosaic_to_rgb,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)","udot for weighted channel sums (RGB to luma, YCbCr)"
 eidos.color.bayer_demosaic_to_rgb,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.bayer_demosaic_to_rgb,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums
 eidos.color.bayer_demosaic_to_rgb,extension,x86,avx512vbmi,3,desktop and server x86 (runtime-detected),byte permutes for channel order
-eidos.color.bayer_demosaic_to_rgb,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.color.bayer_demosaic_to_rgb,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.color.bayer_to_luma,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)","udot for weighted channel sums (RGB to luma, YCbCr)"
 eidos.color.bayer_to_luma,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.bayer_to_luma,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums
 eidos.color.bayer_to_luma,extension,x86,avx512vbmi,3,desktop and server x86 (runtime-detected),byte permutes for channel order
-eidos.color.bayer_to_luma,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.color.bayer_to_luma,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.color.channel_swap,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)","udot for weighted channel sums (RGB to luma, YCbCr)"
 eidos.color.channel_swap,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.channel_swap,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums
 eidos.color.channel_swap,extension,x86,avx512vbmi,3,desktop and server x86 (runtime-detected),byte permutes for channel order
-eidos.color.channel_swap,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.color.channel_swap,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.color.in_place_channel_swap,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)","udot for weighted channel sums (RGB to luma, YCbCr)"
 eidos.color.in_place_channel_swap,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.in_place_channel_swap,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums
 eidos.color.in_place_channel_swap,extension,x86,avx512vbmi,3,desktop and server x86 (runtime-detected),byte permutes for channel order
-eidos.color.in_place_channel_swap,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.color.in_place_channel_swap,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.color.convert_to_luma,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)","udot for weighted channel sums (RGB to luma, YCbCr)"
 eidos.color.convert_to_luma,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.convert_to_luma,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums
 eidos.color.convert_to_luma,extension,x86,avx512vbmi,3,desktop and server x86 (runtime-detected),byte permutes for channel order
-eidos.color.convert_to_luma,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.color.convert_to_luma,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.color.rgb_to_hsv,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)","udot for weighted channel sums (RGB to luma, YCbCr)"
 eidos.color.rgb_to_hsv,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.rgb_to_hsv,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums
 eidos.color.rgb_to_hsv,extension,x86,avx512vbmi,3,desktop and server x86 (runtime-detected),byte permutes for channel order
-eidos.color.rgb_to_hsv,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.color.rgb_to_hsv,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.color.hsv_to_rgb,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)","udot for weighted channel sums (RGB to luma, YCbCr)"
 eidos.color.hsv_to_rgb,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.hsv_to_rgb,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums
 eidos.color.hsv_to_rgb,extension,x86,avx512vbmi,3,desktop and server x86 (runtime-detected),byte permutes for channel order
-eidos.color.hsv_to_rgb,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.color.hsv_to_rgb,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.color.rgb_to_hls,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)","udot for weighted channel sums (RGB to luma, YCbCr)"
 eidos.color.rgb_to_hls,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.rgb_to_hls,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums
 eidos.color.rgb_to_hls,extension,x86,avx512vbmi,3,desktop and server x86 (runtime-detected),byte permutes for channel order
-eidos.color.rgb_to_hls,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.color.rgb_to_hls,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.color.hls_to_rgb,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)","udot for weighted channel sums (RGB to luma, YCbCr)"
 eidos.color.hls_to_rgb,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.hls_to_rgb,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums
 eidos.color.hls_to_rgb,extension,x86,avx512vbmi,3,desktop and server x86 (runtime-detected),byte permutes for channel order
-eidos.color.hls_to_rgb,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.color.hls_to_rgb,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.color.rgb_to_lab,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)","udot for weighted channel sums (RGB to luma, YCbCr)"
 eidos.color.rgb_to_lab,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.rgb_to_lab,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums
 eidos.color.rgb_to_lab,extension,x86,avx512vbmi,3,desktop and server x86 (runtime-detected),byte permutes for channel order
-eidos.color.rgb_to_lab,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.color.rgb_to_lab,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.color.lab_to_rgb,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)","udot for weighted channel sums (RGB to luma, YCbCr)"
 eidos.color.lab_to_rgb,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.lab_to_rgb,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums
 eidos.color.lab_to_rgb,extension,x86,avx512vbmi,3,desktop and server x86 (runtime-detected),byte permutes for channel order
-eidos.color.lab_to_rgb,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.color.lab_to_rgb,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.color.rgb_to_luv,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)","udot for weighted channel sums (RGB to luma, YCbCr)"
 eidos.color.rgb_to_luv,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.rgb_to_luv,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums
 eidos.color.rgb_to_luv,extension,x86,avx512vbmi,3,desktop and server x86 (runtime-detected),byte permutes for channel order
-eidos.color.rgb_to_luv,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.color.rgb_to_luv,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.color.luv_to_rgb,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)","udot for weighted channel sums (RGB to luma, YCbCr)"
 eidos.color.luv_to_rgb,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.luv_to_rgb,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums
 eidos.color.luv_to_rgb,extension,x86,avx512vbmi,3,desktop and server x86 (runtime-detected),byte permutes for channel order
-eidos.color.luv_to_rgb,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.color.luv_to_rgb,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.color.rgb_to_xyz,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)","udot for weighted channel sums (RGB to luma, YCbCr)"
 eidos.color.rgb_to_xyz,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.rgb_to_xyz,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums
 eidos.color.rgb_to_xyz,extension,x86,avx512vbmi,3,desktop and server x86 (runtime-detected),byte permutes for channel order
-eidos.color.rgb_to_xyz,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.color.rgb_to_xyz,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.color.xyz_to_rgb,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)","udot for weighted channel sums (RGB to luma, YCbCr)"
 eidos.color.xyz_to_rgb,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.xyz_to_rgb,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums
 eidos.color.xyz_to_rgb,extension,x86,avx512vbmi,3,desktop and server x86 (runtime-detected),byte permutes for channel order
-eidos.color.xyz_to_rgb,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.color.xyz_to_rgb,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.color.rgb_to_ycbcr,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)","udot for weighted channel sums (RGB to luma, YCbCr)"
 eidos.color.rgb_to_ycbcr,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.rgb_to_ycbcr,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums
 eidos.color.rgb_to_ycbcr,extension,x86,avx512vbmi,3,desktop and server x86 (runtime-detected),byte permutes for channel order
-eidos.color.rgb_to_ycbcr,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.color.rgb_to_ycbcr,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.color.ycbcr_to_rgb,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)","udot for weighted channel sums (RGB to luma, YCbCr)"
 eidos.color.ycbcr_to_rgb,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.ycbcr_to_rgb,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums
 eidos.color.ycbcr_to_rgb,extension,x86,avx512vbmi,3,desktop and server x86 (runtime-detected),byte permutes for channel order
-eidos.color.ycbcr_to_rgb,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.color.ycbcr_to_rgb,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.color.yuv_to_rgb,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)","udot for weighted channel sums (RGB to luma, YCbCr)"
 eidos.color.yuv_to_rgb,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.yuv_to_rgb,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums
 eidos.color.yuv_to_rgb,extension,x86,avx512vbmi,3,desktop and server x86 (runtime-detected),byte permutes for channel order
-eidos.color.yuv_to_rgb,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.color.yuv_to_rgb,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.color.threshold_color,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)","udot for weighted channel sums (RGB to luma, YCbCr)"
 eidos.color.threshold_color,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.threshold_color,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums
 eidos.color.threshold_color,extension,x86,avx512vbmi,3,desktop and server x86 (runtime-detected),byte permutes for channel order
-eidos.color.threshold_color,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.color.threshold_color,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.color.merge_masks,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)","udot for weighted channel sums (RGB to luma, YCbCr)"
 eidos.color.merge_masks,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.merge_masks,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums
 eidos.color.merge_masks,extension,x86,avx512vbmi,3,desktop and server x86 (runtime-detected),byte permutes for channel order
-eidos.color.merge_masks,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.color.merge_masks,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.color.histogram_color,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)","udot for weighted channel sums (RGB to luma, YCbCr)"
 eidos.color.histogram_color,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.histogram_color,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums
 eidos.color.histogram_color,extension,x86,avx512vbmi,3,desktop and server x86 (runtime-detected),byte permutes for channel order
-eidos.color.histogram_color,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.color.histogram_color,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.color.joint_histogram,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)","udot for weighted channel sums (RGB to luma, YCbCr)"
 eidos.color.joint_histogram,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.joint_histogram,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums
 eidos.color.joint_histogram,extension,x86,avx512vbmi,3,desktop and server x86 (runtime-detected),byte permutes for channel order
-eidos.color.joint_histogram,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.color.joint_histogram,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.color.measure_color_percentiles,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)","udot for weighted channel sums (RGB to luma, YCbCr)"
 eidos.color.measure_color_percentiles,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.measure_color_percentiles,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums
 eidos.color.measure_color_percentiles,extension,x86,avx512vbmi,3,desktop and server x86 (runtime-detected),byte permutes for channel order
-eidos.color.measure_color_percentiles,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.color.measure_color_percentiles,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.color.measure_color_stats,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)","udot for weighted channel sums (RGB to luma, YCbCr)"
 eidos.color.measure_color_stats,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.measure_color_stats,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums
 eidos.color.measure_color_stats,extension,x86,avx512vbmi,3,desktop and server x86 (runtime-detected),byte permutes for channel order
-eidos.color.measure_color_stats,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.color.measure_color_stats,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.filter.blur_box,extension,neon,dotprod,2,"CM5, RK3588S (A76); RK3566 (A55)",udot for u8 box and binomial window sums
 eidos.filter.blur_box,extension,neon,fp16,2,"CM5, RK3588S (A76); RK3566 (A55)","bilateral and guided weights, if the gate allows"
 eidos.filter.blur_box,extension,x86,avx512bw,2,desktop and server x86 (runtime-detected),byte window sums

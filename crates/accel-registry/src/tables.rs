@@ -889,10 +889,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/mod.rs",
         "eidos_color::rows::packed_rows::adjust_vector::affine_rows_match_the_scalar_form_for_every_byte_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.adjust_color",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/color.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.color.alpha_premultiply",
@@ -943,10 +944,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/mod.rs",
         "eidos_color::rows::packed_rows::pixel_vector::vector_premultiply_matches_the_scalar_rounding_for_every_color_and_alpha",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.alpha_premultiply",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/color.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.color.alpha_unpremultiply",
@@ -996,10 +998,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/mod.rs",
         "eidos_color::rows::packed_rows::pixel_vector::vector_unpremultiply_matches_the_scalar_table_for_every_color_and_alpha",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.alpha_unpremultiply",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/color.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.color.apply_mask",
@@ -1049,10 +1052,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/mod.rs",
         "eidos_color::rows::packed_rows::hsv_mask_vector::hsv_range_rows_match_the_scalar_test_for_every_layout_width_and_range",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.apply_mask",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/color.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.color.bayer_demosaic_bilinear_3x3_to_rgb",
@@ -1103,10 +1107,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/mod.rs",
         "eidos_color::tests::baseline::bayer_demosaic_rows_match_the_oracle_at_every_width_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.bayer_demosaic_bilinear_3x3_to_rgb",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/color.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.color.bayer_demosaic_to_rgb",
@@ -1157,10 +1162,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/mod.rs",
         "eidos_color::tests::baseline::bayer_demosaic_rows_match_the_oracle_at_every_width_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.bayer_demosaic_to_rgb",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/color.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.color.bayer_to_luma",
@@ -1212,10 +1218,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/frame/src/pixels/rvv.rs",
         "eidos_frame::row_kernels::rvv::rvv_byte_copies_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.bayer_to_luma",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/color.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.color.channel_swap",
@@ -1265,10 +1272,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/mod.rs",
         "eidos_color::rows::packed_rows::channel_order::scalar_channel_order_rows_match_oracle_at_every_block_tail_and_slice_limit",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.channel_swap",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/color.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.color.in_place_channel_swap",
@@ -1319,10 +1327,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/mod.rs",
         "eidos_color::rows::packed_rows::channel_order::scalar_channel_order_rows_match_oracle_at_every_block_tail_and_slice_limit",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.in_place_channel_swap",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/color.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.color.convert_to_luma",
@@ -1373,10 +1382,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/mod.rs",
         "eidos_color::rows::packed_rows::pixel_vector::vector_luma_rows_match_the_scalar_formulas_for_every_layout_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.convert_to_luma",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/color.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.color.rgb_to_hsv",
@@ -1427,10 +1437,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/mod.rs",
         "eidos_color::rows::packed_rows::hsv_vector::vector_hsv_covers_every_24_bit_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.rgb_to_hsv",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/color.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.color.hsv_to_rgb",
@@ -1481,10 +1492,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/mod.rs",
         "eidos_color::rows::packed_rows::hsv_vector::vector_hsv_covers_every_24_bit_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.hsv_to_rgb",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/color.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.color.rgb_to_hls",
@@ -1533,10 +1545,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/mod.rs",
         "eidos_color::rows::packed_rows::spaces_rvv::rvv_hls_rows_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.rgb_to_hls",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/color.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.color.hls_to_rgb",
@@ -1585,10 +1598,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/mod.rs",
         "eidos_color::rows::packed_rows::spaces_rvv::rvv_hls_rows_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.hls_to_rgb",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/color.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.color.rgb_to_lab",
@@ -1637,10 +1651,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/frame/src/vector/rvv.rs",
         "eidos_color::rows::packed_rows::lab_vector::rvv_lab_rows_match_the_scalar_rows",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.rgb_to_lab",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/color.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.color.lab_to_rgb",
@@ -1689,10 +1704,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/frame/src/vector/rvv.rs",
         "eidos_color::rows::packed_rows::lab_vector::rvv_lab_rows_match_the_scalar_rows",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.lab_to_rgb",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/color.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.color.rgb_to_luv",
@@ -1741,10 +1757,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/mod.rs",
         "eidos_color::rows::packed_rows::spaces_rvv::rvv_luv_rows_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.rgb_to_luv",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/color.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.color.luv_to_rgb",
@@ -1793,10 +1810,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/mod.rs",
         "eidos_color::rows::packed_rows::spaces_rvv::rvv_luv_rows_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.luv_to_rgb",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/color.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.color.rgb_to_xyz",
@@ -1846,10 +1864,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/mod.rs",
         "eidos_color::rows::packed_rows::xyz_vector::vector_xyz_rows_match_the_scalar_rule_for_every_value_and_layout",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.rgb_to_xyz",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/color.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.color.xyz_to_rgb",
@@ -1899,10 +1918,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/mod.rs",
         "eidos_color::rows::packed_rows::xyz_vector::vector_xyz_rows_match_the_scalar_rule_for_every_value_and_layout",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.xyz_to_rgb",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/color.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.color.rgb_to_ycbcr",
@@ -1953,10 +1973,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/mod.rs",
         "eidos_color::rows::packed_rows::ycbcr_vector::vector_ycbcr_covers_every_rgb_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.rgb_to_ycbcr",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/color.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.color.ycbcr_to_rgb",
@@ -2007,10 +2028,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/mod.rs",
         "eidos_color::rows::packed_rows::ycbcr_vector::vector_ycbcr_covers_every_rgb_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.ycbcr_to_rgb",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/color.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.color.yuv_to_rgb",
@@ -2060,10 +2082,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/mod.rs",
         "eidos_color::ops::yuv::vector::vector_yuv_rows_match_the_scalar_rule_for_every_value_layout_and_width",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.yuv_to_rgb",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/color.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.color.threshold_color",
@@ -2114,10 +2137,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/mod.rs",
         "eidos_color::rows::packed_rows::pixel_vector::vector_luma_rows_match_the_scalar_formulas_for_every_layout_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.threshold_color",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/color.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.color.merge_masks",
@@ -2168,10 +2192,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/mod.rs",
         "eidos_color::rows::packed_rows::pixel_vector::vector_mask_or_rows_match_scalar_or_at_every_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.merge_masks",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/color.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.color.histogram_color",
@@ -2218,10 +2243,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/mod.rs",
         "eidos_color::ops::rvv_counts::rvv_channel_counts_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.histogram_color",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/color.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.color.joint_histogram",
@@ -2268,10 +2294,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/mod.rs",
         "eidos_color::ops::rvv_counts::rvv_joint_counts_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.joint_histogram",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/color.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.color.measure_color_percentiles",
@@ -2318,10 +2345,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/mod.rs",
         "eidos_color::ops::rvv_counts::rvv_channel_counts_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.measure_color_percentiles",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/color.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.color.measure_color_stats",
@@ -2372,10 +2400,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/mod.rs",
         "eidos_color::rows::packed_rows::stats_vector::vector_channel_sums_match_the_scalar_totals_for_every_layout_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.measure_color_stats",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/color.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.filter.blur_box",
@@ -12922,6 +12951,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/camera.wgsl",
         reason: "backend plumbing (GPU device, readback and the dense node's GPU dispatch (host side of the kernels above))",
+    },
+    Exempt {
+        path: "crates/daedalus/src/gpu/shaders/color.wgsl",
+        reason: "dispatch or helper code of color.conversions; its kernels are registered under the family's ops",
     },
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/consistency.wgsl",

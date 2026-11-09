@@ -45,6 +45,8 @@ use eidos_reconstruction::{
 };
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 
+#[path = "conformance/color.rs"]
+mod color;
 #[path = "conformance/draw.rs"]
 mod draw;
 #[path = "conformance/filter_adjust.rs"]
@@ -2811,6 +2813,267 @@ const CASES: &[Case] = &[
         gpu: &[("gpu", mask::reconstruct_gpu)],
     },
     Case {
+        op: "color.rgb_to_hsv",
+        tolerance: Tolerance::Exact,
+        inputs: color::color_inputs,
+        reference: color::rgb_to_hsv_cpu,
+        cpu: color::rgb_to_hsv_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", color::rgb_to_hsv_gpu)],
+    },
+    Case {
+        op: "color.hsv_to_rgb",
+        tolerance: Tolerance::Exact,
+        inputs: color::color_inputs,
+        reference: color::hsv_to_rgb_cpu,
+        cpu: color::hsv_to_rgb_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", color::hsv_to_rgb_gpu)],
+    },
+    Case {
+        op: "color.rgb_to_hls",
+        tolerance: Tolerance::Exact,
+        inputs: color::color_inputs,
+        reference: color::rgb_to_hls_cpu,
+        cpu: color::rgb_to_hls_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", color::rgb_to_hls_gpu)],
+    },
+    Case {
+        op: "color.hls_to_rgb",
+        tolerance: Tolerance::Exact,
+        inputs: color::color_inputs,
+        reference: color::hls_to_rgb_cpu,
+        cpu: color::hls_to_rgb_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", color::hls_to_rgb_gpu)],
+    },
+    Case {
+        op: "color.rgb_to_lab",
+        tolerance: Tolerance::Exact,
+        inputs: color::color_inputs,
+        reference: color::rgb_to_lab_cpu,
+        cpu: color::rgb_to_lab_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", color::rgb_to_lab_gpu)],
+    },
+    Case {
+        op: "color.lab_to_rgb",
+        tolerance: Tolerance::Exact,
+        inputs: color::color_inputs,
+        reference: color::lab_to_rgb_cpu,
+        cpu: color::lab_to_rgb_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", color::lab_to_rgb_gpu)],
+    },
+    Case {
+        op: "color.rgb_to_luv",
+        tolerance: Tolerance::Exact,
+        inputs: color::color_inputs,
+        reference: color::rgb_to_luv_cpu,
+        cpu: color::rgb_to_luv_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", color::rgb_to_luv_gpu)],
+    },
+    Case {
+        op: "color.luv_to_rgb",
+        tolerance: Tolerance::Exact,
+        inputs: color::color_inputs,
+        reference: color::luv_to_rgb_cpu,
+        cpu: color::luv_to_rgb_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", color::luv_to_rgb_gpu)],
+    },
+    Case {
+        op: "color.rgb_to_xyz",
+        tolerance: Tolerance::Exact,
+        inputs: color::color_inputs,
+        reference: color::rgb_to_xyz_cpu,
+        cpu: color::rgb_to_xyz_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", color::rgb_to_xyz_gpu)],
+    },
+    Case {
+        op: "color.xyz_to_rgb",
+        tolerance: Tolerance::Exact,
+        inputs: color::color_inputs,
+        reference: color::xyz_to_rgb_cpu,
+        cpu: color::xyz_to_rgb_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", color::xyz_to_rgb_gpu)],
+    },
+    Case {
+        op: "color.rgb_to_ycbcr",
+        tolerance: Tolerance::Exact,
+        inputs: color::color_inputs,
+        reference: color::rgb_to_ycbcr_cpu,
+        cpu: color::rgb_to_ycbcr_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", color::rgb_to_ycbcr_gpu)],
+    },
+    Case {
+        op: "color.ycbcr_to_rgb",
+        tolerance: Tolerance::Exact,
+        inputs: color::color_inputs,
+        reference: color::ycbcr_to_rgb_cpu,
+        cpu: color::ycbcr_to_rgb_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", color::ycbcr_to_rgb_gpu)],
+    },
+    Case {
+        op: "color.channel_swap",
+        tolerance: Tolerance::Exact,
+        inputs: color::color_inputs,
+        reference: color::channel_swap_cpu,
+        cpu: color::channel_swap_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", color::channel_swap_gpu)],
+    },
+    Case {
+        op: "color.in_place_channel_swap",
+        tolerance: Tolerance::Exact,
+        inputs: color::color_inputs,
+        reference: color::in_place_swap_cpu,
+        cpu: color::in_place_swap_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", color::in_place_swap_gpu)],
+    },
+    Case {
+        op: "color.alpha_premultiply",
+        tolerance: Tolerance::Exact,
+        inputs: color::color_inputs,
+        reference: color::premultiply_cpu,
+        cpu: color::premultiply_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", color::premultiply_gpu)],
+    },
+    Case {
+        op: "color.alpha_unpremultiply",
+        tolerance: Tolerance::Exact,
+        inputs: color::color_inputs,
+        reference: color::unpremultiply_cpu,
+        cpu: color::unpremultiply_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", color::unpremultiply_gpu)],
+    },
+    Case {
+        op: "color.adjust_color",
+        tolerance: Tolerance::Exact,
+        inputs: color::color_inputs,
+        reference: color::adjust_cpu,
+        cpu: color::adjust_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", color::adjust_gpu)],
+    },
+    Case {
+        op: "color.apply_mask",
+        tolerance: Tolerance::Exact,
+        inputs: color::color_inputs,
+        reference: color::apply_mask_cpu,
+        cpu: color::apply_mask_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", color::apply_mask_gpu)],
+    },
+    Case {
+        op: "color.bayer_demosaic_bilinear_3x3_to_rgb",
+        tolerance: Tolerance::Exact,
+        inputs: color::color_inputs,
+        reference: color::demosaic_bilinear_cpu,
+        cpu: color::demosaic_bilinear_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", color::demosaic_bilinear_gpu)],
+    },
+    Case {
+        op: "color.bayer_demosaic_to_rgb",
+        tolerance: Tolerance::Exact,
+        inputs: color::color_inputs,
+        reference: color::demosaic_default_cpu,
+        cpu: color::demosaic_default_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", color::demosaic_default_gpu)],
+    },
+    Case {
+        op: "color.bayer_to_luma",
+        tolerance: Tolerance::Exact,
+        inputs: color::color_inputs,
+        reference: color::bayer_to_luma_cpu,
+        cpu: color::bayer_to_luma_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", color::bayer_to_luma_gpu)],
+    },
+    Case {
+        op: "color.convert_to_luma",
+        tolerance: Tolerance::Exact,
+        inputs: color::color_inputs,
+        reference: color::to_luma_cpu,
+        cpu: color::to_luma_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", color::to_luma_gpu)],
+    },
+    Case {
+        op: "color.yuv_to_rgb",
+        tolerance: Tolerance::Exact,
+        inputs: color::color_inputs,
+        reference: color::yuv_cpu,
+        cpu: color::yuv_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", color::yuv_gpu)],
+    },
+    Case {
+        op: "color.threshold_color",
+        tolerance: Tolerance::Exact,
+        inputs: color::color_inputs,
+        reference: color::color_mask_cpu,
+        cpu: color::color_mask_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", color::color_mask_gpu)],
+    },
+    Case {
+        op: "color.merge_masks",
+        tolerance: Tolerance::Exact,
+        inputs: color::color_inputs,
+        reference: color::merge_cpu,
+        cpu: color::merge_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", color::merge_gpu)],
+    },
+    Case {
+        op: "color.histogram_color",
+        tolerance: Tolerance::Exact,
+        inputs: color::color_inputs,
+        reference: color::histogram_cpu,
+        cpu: color::histogram_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", color::histogram_gpu)],
+    },
+    Case {
+        op: "color.joint_histogram",
+        tolerance: Tolerance::Exact,
+        inputs: color::color_inputs,
+        reference: color::joint_cpu,
+        cpu: color::joint_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", color::joint_gpu)],
+    },
+    Case {
+        op: "color.measure_color_percentiles",
+        tolerance: Tolerance::Exact,
+        inputs: color::color_inputs,
+        reference: color::percentiles_cpu,
+        cpu: color::percentiles_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", color::percentiles_gpu)],
+    },
+    Case {
+        op: "color.measure_color_stats",
+        tolerance: Tolerance::Exact,
+        inputs: color::color_inputs,
+        reference: color::stats_cpu,
+        cpu: color::stats_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", color::stats_gpu)],
+    },
+    Case {
         op: "mask.distance_transform",
         tolerance: Tolerance::Exact,
         inputs: mask::mask_inputs,
@@ -4090,6 +4353,37 @@ const CASES: &[Case] = &[
 fn inventory_ops(case_op: &str) -> &'static [&'static str] {
     match case_op {
         "gpu.invert" => &["eidos.mask.invert"],
+        "color.rgb_to_hsv" => &["eidos.color.rgb_to_hsv"],
+        "color.hsv_to_rgb" => &["eidos.color.hsv_to_rgb"],
+        "color.rgb_to_hls" => &["eidos.color.rgb_to_hls"],
+        "color.hls_to_rgb" => &["eidos.color.hls_to_rgb"],
+        "color.rgb_to_lab" => &["eidos.color.rgb_to_lab"],
+        "color.lab_to_rgb" => &["eidos.color.lab_to_rgb"],
+        "color.rgb_to_luv" => &["eidos.color.rgb_to_luv"],
+        "color.luv_to_rgb" => &["eidos.color.luv_to_rgb"],
+        "color.rgb_to_xyz" => &["eidos.color.rgb_to_xyz"],
+        "color.xyz_to_rgb" => &["eidos.color.xyz_to_rgb"],
+        "color.rgb_to_ycbcr" => &["eidos.color.rgb_to_ycbcr"],
+        "color.ycbcr_to_rgb" => &["eidos.color.ycbcr_to_rgb"],
+        "color.channel_swap" => &["eidos.color.channel_swap"],
+        "color.in_place_channel_swap" => &["eidos.color.in_place_channel_swap"],
+        "color.alpha_premultiply" => &["eidos.color.alpha_premultiply"],
+        "color.alpha_unpremultiply" => &["eidos.color.alpha_unpremultiply"],
+        "color.adjust_color" => &["eidos.color.adjust_color"],
+        "color.apply_mask" => &["eidos.color.apply_mask"],
+        "color.bayer_demosaic_bilinear_3x3_to_rgb" => {
+            &["eidos.color.bayer_demosaic_bilinear_3x3_to_rgb"]
+        }
+        "color.bayer_demosaic_to_rgb" => &["eidos.color.bayer_demosaic_to_rgb"],
+        "color.bayer_to_luma" => &["eidos.color.bayer_to_luma"],
+        "color.convert_to_luma" => &["eidos.color.convert_to_luma"],
+        "color.yuv_to_rgb" => &["eidos.color.yuv_to_rgb"],
+        "color.threshold_color" => &["eidos.color.threshold_color"],
+        "color.merge_masks" => &["eidos.color.merge_masks"],
+        "color.histogram_color" => &["eidos.color.histogram_color"],
+        "color.joint_histogram" => &["eidos.color.joint_histogram"],
+        "color.measure_color_percentiles" => &["eidos.color.measure_color_percentiles"],
+        "color.measure_color_stats" => &["eidos.color.measure_color_stats"],
         "draw.overlay_frame" => &[
             "eidos.draw.overlay_frame",
             "eidos.draw.overlay_frame_additive",

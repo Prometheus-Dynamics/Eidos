@@ -217,6 +217,9 @@ ops = [
   "yuv_to_rgb", "threshold_color", "merge_masks",
   "histogram_color", "joint_histogram", "measure_color_percentiles", "measure_color_stats",
 ]
+gpu_claims = ["daedalus/src/gpu/color.rs", "daedalus/src/gpu/shaders/color.wgsl"]
+gpu_ops = ["adjust_color", "alpha_premultiply", "alpha_unpremultiply", "apply_mask", "bayer_demosaic_bilinear_3x3_to_rgb", "bayer_demosaic_to_rgb", "bayer_to_luma", "channel_swap", "in_place_channel_swap", "convert_to_luma", "rgb_to_hsv", "hsv_to_rgb", "rgb_to_hls", "hls_to_rgb", "rgb_to_lab", "lab_to_rgb", "rgb_to_luv", "luv_to_rgb", "rgb_to_xyz", "xyz_to_rgb", "rgb_to_ycbcr", "ycbcr_to_rgb", "yuv_to_rgb", "threshold_color", "merge_masks", "histogram_color", "joint_histogram", "measure_color_percentiles", "measure_color_stats"]
+named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 # Lab on the vector layer's RVV lanes (native gathers), as on AVX2.
 rvv_ops = ["rgb_to_hls", "hls_to_rgb", "rgb_to_luv", "luv_to_rgb", "histogram_color", "joint_histogram", "measure_color_percentiles"]
 rvv_via.bayer_to_luma = ["frame.row_kernels"]

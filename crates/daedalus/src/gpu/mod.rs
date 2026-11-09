@@ -14,6 +14,7 @@
 
 mod audit;
 mod bitset;
+mod color;
 mod consistency;
 mod device;
 mod draw;
@@ -55,6 +56,7 @@ mod wide;
 pub(crate) use audit::mark_warm;
 pub use audit::{copy_report, creates, creates_after_warm, reset as reset_audit};
 pub use bitset::{BITSET_WGSL, GpuBitsetCheck, RowScan};
+pub use color::{ColorImage, ColorMaskSource, GpuColor, MaskImage, YuvImage, YuvLayout};
 pub use consistency::{CONSISTENCY_MAX_OTHERS, GpuConsistency};
 pub use device::{GpuClass, GpuDevice};
 pub use draw::{DrawImage, DrawSurface, GpuDraw};
