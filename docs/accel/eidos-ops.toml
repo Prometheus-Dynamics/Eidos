@@ -360,6 +360,15 @@ neon_own_ops = ["clahe", "clahe_64bin"]
 # histograms and clip-limit tables stay scalar.
 rvv_ops = ["clahe", "clahe_64bin"]
 wired_ops.clahe_64bin = [["crates/filter/src/clahe/mod.rs", "clahe_64_band("]]
+gpu_claims = ["daedalus/src/gpu/filter_adjust.rs", "daedalus/src/gpu/shaders/filter_adjust.wgsl", "daedalus/src/gpu/shaders/filter_sharpen.wgsl", "daedalus/src/gpu/shaders/filter_window_norm.wgsl"]
+gpu_ops = [
+  "apply_lut", "gamma_correction", "log_intensity_correction", "contrast_stretch",
+  "min_max_normalize", "equalize_histogram", "high_boost_sharpen", "unsharp_mask",
+  "integral_mean_stddev_normalize", "row_ring_mean_stddev_normalize",
+  "tile_mean_gain_map_correction", "tile_mean_stddev_fixed_point_normalize",
+  "tile_mean_stddev_normalize", "tile_percentile_contrast_stretch", "clahe", "clahe_64bin",
+]
+named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 [[family]]
 id = "filter.pyramid"

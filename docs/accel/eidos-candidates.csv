@@ -223,22 +223,22 @@ eidos.filter.convolve_luma_f32,extension,neon,i8mm,2,none of the targets (newer 
 eidos.filter.convolve_luma_f32,extension,neon,fp16,2,"CM5, RK3588S (A76); RK3566 (A55)","the f32 convolution, if the gate allows"
 eidos.filter.convolve_luma_f32,extension,x86,avx512bw/vnni,2,desktop and server x86 (runtime-detected),vpdpbusd for u8 x s8 kernels
 eidos.filter.convolve_luma_f32,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
-eidos.filter.apply_lut,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.filter.gamma_correction,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.filter.log_intensity_correction,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.filter.contrast_stretch,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.filter.min_max_normalize,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.filter.equalize_histogram,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.filter.high_boost_sharpen,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.filter.unsharp_mask,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.filter.integral_mean_stddev_normalize,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.filter.row_ring_mean_stddev_normalize,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.filter.tile_mean_gain_map_correction,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.filter.tile_mean_stddev_fixed_point_normalize,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.filter.tile_mean_stddev_normalize,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.filter.tile_percentile_contrast_stretch,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.filter.clahe,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.filter.clahe_64bin,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.filter.apply_lut,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.filter.gamma_correction,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.filter.log_intensity_correction,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.filter.contrast_stretch,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.filter.min_max_normalize,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.filter.equalize_histogram,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.filter.high_boost_sharpen,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.filter.unsharp_mask,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.filter.integral_mean_stddev_normalize,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.filter.row_ring_mean_stddev_normalize,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.filter.tile_mean_gain_map_correction,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.filter.tile_mean_stddev_fixed_point_normalize,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.filter.tile_mean_stddev_normalize,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.filter.tile_percentile_contrast_stretch,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.filter.clahe,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.filter.clahe_64bin,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.filter.build_pyramid,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.geometry.resize_nearest,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",fixed-point 2- and 4-tap sums
 eidos.geometry.resize_nearest,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","bilinear weights, if the gate allows"

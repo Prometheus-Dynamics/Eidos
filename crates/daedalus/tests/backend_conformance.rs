@@ -45,6 +45,8 @@ use eidos_reconstruction::{
 };
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 
+#[path = "conformance/filter_adjust.rs"]
+mod filter_adjust;
 #[path = "conformance/filter_blur.rs"]
 mod filter_blur;
 #[path = "conformance/filter_ops.rs"]
@@ -3844,6 +3846,150 @@ const CASES: &[Case] = &[
         #[cfg(feature = "gpu")]
         gpu: &[("gpu", filter_blur::local_filter_gpu)],
     },
+    Case {
+        op: "filter.apply_lut",
+        tolerance: Tolerance::Exact,
+        inputs: filter_adjust::adjust_inputs,
+        reference: filter_adjust::apply_lut_cpu,
+        cpu: filter_adjust::apply_lut_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_adjust::apply_lut_gpu)],
+    },
+    Case {
+        op: "filter.gamma_correction",
+        tolerance: Tolerance::Exact,
+        inputs: filter_adjust::adjust_inputs,
+        reference: filter_adjust::gamma_cpu,
+        cpu: filter_adjust::gamma_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_adjust::gamma_gpu)],
+    },
+    Case {
+        op: "filter.log_intensity_correction",
+        tolerance: Tolerance::Exact,
+        inputs: filter_adjust::adjust_inputs,
+        reference: filter_adjust::log_intensity_cpu,
+        cpu: filter_adjust::log_intensity_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_adjust::log_intensity_gpu)],
+    },
+    Case {
+        op: "filter.contrast_stretch",
+        tolerance: Tolerance::Exact,
+        inputs: filter_adjust::adjust_inputs,
+        reference: filter_adjust::contrast_cpu,
+        cpu: filter_adjust::contrast_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_adjust::contrast_gpu)],
+    },
+    Case {
+        op: "filter.min_max_normalize",
+        tolerance: Tolerance::Exact,
+        inputs: filter_adjust::adjust_inputs,
+        reference: filter_adjust::min_max_cpu,
+        cpu: filter_adjust::min_max_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_adjust::min_max_gpu)],
+    },
+    Case {
+        op: "filter.equalize_histogram",
+        tolerance: Tolerance::Exact,
+        inputs: filter_adjust::adjust_inputs,
+        reference: filter_adjust::equalize_cpu,
+        cpu: filter_adjust::equalize_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_adjust::equalize_gpu)],
+    },
+    Case {
+        op: "filter.high_boost_sharpen",
+        tolerance: Tolerance::Exact,
+        inputs: filter_adjust::adjust_inputs,
+        reference: filter_adjust::high_boost_cpu,
+        cpu: filter_adjust::high_boost_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_adjust::high_boost_gpu)],
+    },
+    Case {
+        op: "filter.unsharp_mask",
+        tolerance: Tolerance::Exact,
+        inputs: filter_adjust::adjust_inputs,
+        reference: filter_adjust::unsharp_cpu,
+        cpu: filter_adjust::unsharp_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_adjust::unsharp_gpu)],
+    },
+    Case {
+        op: "filter.integral_mean_stddev_normalize",
+        tolerance: Tolerance::Exact,
+        inputs: filter_adjust::adjust_inputs,
+        reference: filter_adjust::integral_norm_cpu,
+        cpu: filter_adjust::integral_norm_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_adjust::integral_norm_gpu)],
+    },
+    Case {
+        op: "filter.row_ring_mean_stddev_normalize",
+        tolerance: Tolerance::Exact,
+        inputs: filter_adjust::adjust_inputs,
+        reference: filter_adjust::row_ring_cpu,
+        cpu: filter_adjust::row_ring_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_adjust::row_ring_gpu)],
+    },
+    Case {
+        op: "filter.tile_mean_gain_map_correction",
+        tolerance: Tolerance::Exact,
+        inputs: filter_adjust::adjust_inputs,
+        reference: filter_adjust::tile_gain_cpu,
+        cpu: filter_adjust::tile_gain_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_adjust::tile_gain_gpu)],
+    },
+    Case {
+        op: "filter.tile_mean_stddev_fixed_point_normalize",
+        tolerance: Tolerance::Exact,
+        inputs: filter_adjust::adjust_inputs,
+        reference: filter_adjust::tile_stddev_q16_cpu,
+        cpu: filter_adjust::tile_stddev_q16_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_adjust::tile_stddev_q16_gpu)],
+    },
+    Case {
+        op: "filter.tile_mean_stddev_normalize",
+        tolerance: Tolerance::Exact,
+        inputs: filter_adjust::adjust_inputs,
+        reference: filter_adjust::tile_stddev_cpu,
+        cpu: filter_adjust::tile_stddev_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_adjust::tile_stddev_gpu)],
+    },
+    Case {
+        op: "filter.tile_percentile_contrast_stretch",
+        tolerance: Tolerance::Exact,
+        inputs: filter_adjust::adjust_inputs,
+        reference: filter_adjust::tile_percentile_cpu,
+        cpu: filter_adjust::tile_percentile_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_adjust::tile_percentile_gpu)],
+    },
+    Case {
+        op: "filter.clahe",
+        tolerance: Tolerance::Exact,
+        inputs: filter_adjust::adjust_inputs,
+        reference: filter_adjust::clahe_cpu,
+        cpu: filter_adjust::clahe_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_adjust::clahe_gpu)],
+    },
+    Case {
+        op: "filter.clahe_64bin",
+        tolerance: Tolerance::Exact,
+        inputs: filter_adjust::adjust_inputs,
+        reference: filter_adjust::clahe_64_cpu,
+        cpu: filter_adjust::clahe_64_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", filter_adjust::clahe_64_gpu)],
+    },
 ];
 
 /// The acceleration-inventory ops (eidos-accel-registry) a case checks: the
@@ -4001,6 +4147,26 @@ fn inventory_ops(case_op: &str) -> &'static [&'static str] {
             "eidos.filter.filter_local",
             "eidos.filter.filter_local_range_radius2",
         ],
+        "filter.apply_lut" => &["eidos.filter.apply_lut"],
+        "filter.gamma_correction" => &["eidos.filter.gamma_correction"],
+        "filter.log_intensity_correction" => &["eidos.filter.log_intensity_correction"],
+        "filter.contrast_stretch" => &["eidos.filter.contrast_stretch"],
+        "filter.min_max_normalize" => &["eidos.filter.min_max_normalize"],
+        "filter.equalize_histogram" => &["eidos.filter.equalize_histogram"],
+        "filter.high_boost_sharpen" => &["eidos.filter.high_boost_sharpen"],
+        "filter.unsharp_mask" => &["eidos.filter.unsharp_mask"],
+        "filter.integral_mean_stddev_normalize" => &["eidos.filter.integral_mean_stddev_normalize"],
+        "filter.row_ring_mean_stddev_normalize" => &["eidos.filter.row_ring_mean_stddev_normalize"],
+        "filter.tile_mean_gain_map_correction" => &["eidos.filter.tile_mean_gain_map_correction"],
+        "filter.tile_mean_stddev_fixed_point_normalize" => {
+            &["eidos.filter.tile_mean_stddev_fixed_point_normalize"]
+        }
+        "filter.tile_mean_stddev_normalize" => &["eidos.filter.tile_mean_stddev_normalize"],
+        "filter.tile_percentile_contrast_stretch" => {
+            &["eidos.filter.tile_percentile_contrast_stretch"]
+        }
+        "filter.clahe" => &["eidos.filter.clahe"],
+        "filter.clahe_64bin" => &["eidos.filter.clahe_64bin"],
         _ => &[],
     }
 }

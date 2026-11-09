@@ -362,7 +362,7 @@ impl GpuBlur {
 
 /// The CPU's integer Gaussian weights: row `2 * radius` of Pascal's triangle
 /// with its saturating arithmetic.
-fn binomial_taps(radius: usize) -> Vec<u32> {
+pub(super) fn binomial_taps(radius: usize) -> Vec<u32> {
     if radius == 0 {
         return vec![1];
     }
