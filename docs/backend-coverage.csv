@@ -5765,11 +5765,11 @@ mask,apply_sparse,R8,R8,native,neon,covered,
 mask,apply_sparse,R8,R8,native,rayon,covered,
 mask,clear_border,GREY,GREY,native,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,clear_border,GREY,GREY,native,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
-mask,clear_border,GREY,GREY,native,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,clear_border,GREY,GREY,native,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,clear_border,GREY,GREY,native,rayon,inapplicable,in-place scanline flood from the border; visit order follows connectivity
 mask,clear_border,R8,R8,native,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,clear_border,R8,R8,native,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
-mask,clear_border,R8,R8,native,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,clear_border,R8,R8,native,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,clear_border,R8,R8,native,rayon,inapplicable,in-place scanline flood from the border; visit order follows connectivity
 mask,combine,GREY,GREY,native,portable-simd,inapplicable,measured slower on wide (Ryzen 9 5900X): the combine rows ran 0.83-0.91x of the eidos-frame word rows (2160x2880)
 mask,combine,GREY,GREY,native,x86,covered,
@@ -5837,43 +5837,43 @@ mask,copy,R8,R8,native,neon,inapplicable,whole-row copy through the platform mem
 mask,copy,R8,R8,native,rayon,covered,
 mask,distance_transform,GREY,GREY,native,portable-simd,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
 mask,distance_transform,GREY,GREY,native,x86,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
-mask,distance_transform,GREY,GREY,native,neon,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
+mask,distance_transform,GREY,GREY,native,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,distance_transform,GREY,GREY,native,rayon,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
 mask,distance_transform,R8,R8,native,portable-simd,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
 mask,distance_transform,R8,R8,native,x86,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
-mask,distance_transform,R8,R8,native,neon,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
+mask,distance_transform,R8,R8,native,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,distance_transform,R8,R8,native,rayon,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
 mask,distance_transform_chessboard,GREY,GREY,native,portable-simd,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
 mask,distance_transform_chessboard,GREY,GREY,native,x86,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
-mask,distance_transform_chessboard,GREY,GREY,native,neon,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
+mask,distance_transform_chessboard,GREY,GREY,native,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,distance_transform_chessboard,GREY,GREY,native,rayon,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
 mask,distance_transform_chessboard,R8,R8,native,portable-simd,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
 mask,distance_transform_chessboard,R8,R8,native,x86,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
-mask,distance_transform_chessboard,R8,R8,native,neon,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
+mask,distance_transform_chessboard,R8,R8,native,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,distance_transform_chessboard,R8,R8,native,rayon,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
 mask,distance_transform_cityblock,GREY,GREY,native,portable-simd,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
 mask,distance_transform_cityblock,GREY,GREY,native,x86,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
-mask,distance_transform_cityblock,GREY,GREY,native,neon,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
+mask,distance_transform_cityblock,GREY,GREY,native,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,distance_transform_cityblock,GREY,GREY,native,rayon,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
 mask,distance_transform_cityblock,R8,R8,native,portable-simd,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
 mask,distance_transform_cityblock,R8,R8,native,x86,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
-mask,distance_transform_cityblock,R8,R8,native,neon,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
+mask,distance_transform_cityblock,R8,R8,native,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,distance_transform_cityblock,R8,R8,native,rayon,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
 mask,distance_transform_l2,GREY,GREY,native,portable-simd,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
 mask,distance_transform_l2,GREY,GREY,native,x86,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
-mask,distance_transform_l2,GREY,GREY,native,neon,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
+mask,distance_transform_l2,GREY,GREY,native,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,distance_transform_l2,GREY,GREY,native,rayon,covered,
 mask,distance_transform_l2,R8,R8,native,portable-simd,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
 mask,distance_transform_l2,R8,R8,native,x86,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
-mask,distance_transform_l2,R8,R8,native,neon,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
+mask,distance_transform_l2,R8,R8,native,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,distance_transform_l2,R8,R8,native,rayon,covered,
 mask,distance_transform_signed_l2_bias128,GREY,GREY,native,portable-simd,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
 mask,distance_transform_signed_l2_bias128,GREY,GREY,native,x86,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
-mask,distance_transform_signed_l2_bias128,GREY,GREY,native,neon,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
+mask,distance_transform_signed_l2_bias128,GREY,GREY,native,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,distance_transform_signed_l2_bias128,GREY,GREY,native,rayon,covered,
 mask,distance_transform_signed_l2_bias128,R8,R8,native,portable-simd,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
 mask,distance_transform_signed_l2_bias128,R8,R8,native,x86,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
-mask,distance_transform_signed_l2_bias128,R8,R8,native,neon,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
+mask,distance_transform_signed_l2_bias128,R8,R8,native,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,distance_transform_signed_l2_bias128,R8,R8,native,rayon,covered,
 mask,downscale,GREY,GREY,native,portable-simd,covered,
 mask,downscale,GREY,GREY,native,x86,covered,
@@ -5909,91 +5909,91 @@ mask,filter_majority,R8,R8,native,neon,covered,
 mask,filter_majority,R8,R8,native,rayon,covered,
 mask,flood_fill_luma_tolerance,BG24,GREY,derived-luma,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,BG24,GREY,derived-luma,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
-mask,flood_fill_luma_tolerance,BG24,GREY,derived-luma,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,BG24,GREY,derived-luma,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,flood_fill_luma_tolerance,BG24,GREY,derived-luma,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
 mask,flood_fill_luma_tolerance,BG24,R8,derived-luma,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,BG24,R8,derived-luma,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
-mask,flood_fill_luma_tolerance,BG24,R8,derived-luma,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,BG24,R8,derived-luma,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,flood_fill_luma_tolerance,BG24,R8,derived-luma,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
 mask,flood_fill_luma_tolerance,BGR3,GREY,derived-luma,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,BGR3,GREY,derived-luma,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
-mask,flood_fill_luma_tolerance,BGR3,GREY,derived-luma,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,BGR3,GREY,derived-luma,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,flood_fill_luma_tolerance,BGR3,GREY,derived-luma,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
 mask,flood_fill_luma_tolerance,BGR3,R8,derived-luma,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,BGR3,R8,derived-luma,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
-mask,flood_fill_luma_tolerance,BGR3,R8,derived-luma,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,BGR3,R8,derived-luma,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,flood_fill_luma_tolerance,BGR3,R8,derived-luma,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
 mask,flood_fill_luma_tolerance,BGRA,GREY,derived-luma,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,BGRA,GREY,derived-luma,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
-mask,flood_fill_luma_tolerance,BGRA,GREY,derived-luma,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,BGRA,GREY,derived-luma,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,flood_fill_luma_tolerance,BGRA,GREY,derived-luma,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
 mask,flood_fill_luma_tolerance,BGRA,R8,derived-luma,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,BGRA,R8,derived-luma,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
-mask,flood_fill_luma_tolerance,BGRA,R8,derived-luma,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,BGRA,R8,derived-luma,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,flood_fill_luma_tolerance,BGRA,R8,derived-luma,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
 mask,flood_fill_luma_tolerance,GREY,GREY,native,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,GREY,GREY,native,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
-mask,flood_fill_luma_tolerance,GREY,GREY,native,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,GREY,GREY,native,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,flood_fill_luma_tolerance,GREY,GREY,native,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
 mask,flood_fill_luma_tolerance,GREY,R8,native,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,GREY,R8,native,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
-mask,flood_fill_luma_tolerance,GREY,R8,native,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,GREY,R8,native,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,flood_fill_luma_tolerance,GREY,R8,native,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
 mask,flood_fill_luma_tolerance,NV12,GREY,native,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,NV12,GREY,native,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
-mask,flood_fill_luma_tolerance,NV12,GREY,native,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,NV12,GREY,native,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,flood_fill_luma_tolerance,NV12,GREY,native,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
 mask,flood_fill_luma_tolerance,NV12,R8,native,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,NV12,R8,native,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
-mask,flood_fill_luma_tolerance,NV12,R8,native,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,NV12,R8,native,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,flood_fill_luma_tolerance,NV12,R8,native,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
 mask,flood_fill_luma_tolerance,R8,GREY,native,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,R8,GREY,native,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
-mask,flood_fill_luma_tolerance,R8,GREY,native,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,R8,GREY,native,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,flood_fill_luma_tolerance,R8,GREY,native,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
 mask,flood_fill_luma_tolerance,R8,R8,native,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,R8,R8,native,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
-mask,flood_fill_luma_tolerance,R8,R8,native,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,R8,R8,native,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,flood_fill_luma_tolerance,R8,R8,native,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
 mask,flood_fill_luma_tolerance,RG24,GREY,derived-luma,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,RG24,GREY,derived-luma,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
-mask,flood_fill_luma_tolerance,RG24,GREY,derived-luma,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,RG24,GREY,derived-luma,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,flood_fill_luma_tolerance,RG24,GREY,derived-luma,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
 mask,flood_fill_luma_tolerance,RG24,R8,derived-luma,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,RG24,R8,derived-luma,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
-mask,flood_fill_luma_tolerance,RG24,R8,derived-luma,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,RG24,R8,derived-luma,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,flood_fill_luma_tolerance,RG24,R8,derived-luma,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
 mask,flood_fill_luma_tolerance,RGB3,GREY,derived-luma,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,RGB3,GREY,derived-luma,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
-mask,flood_fill_luma_tolerance,RGB3,GREY,derived-luma,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,RGB3,GREY,derived-luma,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,flood_fill_luma_tolerance,RGB3,GREY,derived-luma,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
 mask,flood_fill_luma_tolerance,RGB3,R8,derived-luma,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,RGB3,R8,derived-luma,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
-mask,flood_fill_luma_tolerance,RGB3,R8,derived-luma,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,RGB3,R8,derived-luma,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,flood_fill_luma_tolerance,RGB3,R8,derived-luma,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
 mask,flood_fill_luma_tolerance,RGBA,GREY,derived-luma,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,RGBA,GREY,derived-luma,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
-mask,flood_fill_luma_tolerance,RGBA,GREY,derived-luma,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,RGBA,GREY,derived-luma,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,flood_fill_luma_tolerance,RGBA,GREY,derived-luma,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
 mask,flood_fill_luma_tolerance,RGBA,R8,derived-luma,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,RGBA,R8,derived-luma,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
-mask,flood_fill_luma_tolerance,RGBA,R8,derived-luma,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,RGBA,R8,derived-luma,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,flood_fill_luma_tolerance,RGBA,R8,derived-luma,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
 mask,flood_fill_luma_tolerance,YUYV,GREY,derived-luma,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,YUYV,GREY,derived-luma,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
-mask,flood_fill_luma_tolerance,YUYV,GREY,derived-luma,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,YUYV,GREY,derived-luma,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,flood_fill_luma_tolerance,YUYV,GREY,derived-luma,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
 mask,flood_fill_luma_tolerance,YUYV,R8,derived-luma,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,YUYV,R8,derived-luma,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
-mask,flood_fill_luma_tolerance,YUYV,R8,derived-luma,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,YUYV,R8,derived-luma,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,flood_fill_luma_tolerance,YUYV,R8,derived-luma,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
 mask,flood_fill_seeded,GREY,GREY,native,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_seeded,GREY,GREY,native,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
-mask,flood_fill_seeded,GREY,GREY,native,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_seeded,GREY,GREY,native,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,flood_fill_seeded,GREY,GREY,native,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
 mask,flood_fill_seeded,R8,R8,native,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_seeded,R8,R8,native,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
-mask,flood_fill_seeded,R8,R8,native,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_seeded,R8,R8,native,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,flood_fill_seeded,R8,R8,native,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
 mask,gate_by_gradient,GREY,GREY,native,portable-simd,inapplicable,the radius-1 gate clears row interiors through the platform memset which is already vectorized (as mask fill)
 mask,gate_by_gradient,GREY,GREY,native,x86,covered,
@@ -6069,11 +6069,11 @@ mask,morphology_erode_rect_radius2,R8,R8,native,neon,covered,
 mask,morphology_erode_rect_radius2,R8,R8,native,rayon,covered,
 mask,prepare_watershed,GREY,GREY,native,portable-simd,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
 mask,prepare_watershed,GREY,GREY,native,x86,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
-mask,prepare_watershed,GREY,GREY,native,neon,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
+mask,prepare_watershed,GREY,GREY,native,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,prepare_watershed,GREY,GREY,native,rayon,covered,
 mask,prepare_watershed,R8,R8,native,portable-simd,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
 mask,prepare_watershed,R8,R8,native,x86,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
-mask,prepare_watershed,R8,R8,native,neon,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
+mask,prepare_watershed,R8,R8,native,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,prepare_watershed,R8,R8,native,rayon,covered,
 mask,prune_sparse,GREY,GREY,native,portable-simd,covered,
 mask,prune_sparse,GREY,GREY,native,x86,covered,
@@ -6085,19 +6085,19 @@ mask,prune_sparse,R8,R8,native,neon,covered,
 mask,prune_sparse,R8,R8,native,rayon,covered,
 mask,reconstruct_morphology,GREY,GREY,native,portable-simd,missing,no kernel yet: raster and anti-raster sweeps with the vertical min/max in lanes before the queue (hybrid reconstruction)
 mask,reconstruct_morphology,GREY,GREY,native,x86,missing,no kernel yet: raster and anti-raster sweeps with the vertical min/max in lanes before the queue (hybrid reconstruction)
-mask,reconstruct_morphology,GREY,GREY,native,neon,missing,no kernel yet: raster and anti-raster sweeps with the vertical min/max in lanes before the queue (hybrid reconstruction)
+mask,reconstruct_morphology,GREY,GREY,native,neon,covered,"scanline fill over 16-byte run scans (mask/src/ops/neon.rs); written, untested on board"
 mask,reconstruct_morphology,GREY,GREY,native,rayon,inapplicable,geodesic reconstruction by queue propagation from the marker until stable
 mask,reconstruct_morphology,R8,R8,native,portable-simd,missing,no kernel yet: raster and anti-raster sweeps with the vertical min/max in lanes before the queue (hybrid reconstruction)
 mask,reconstruct_morphology,R8,R8,native,x86,missing,no kernel yet: raster and anti-raster sweeps with the vertical min/max in lanes before the queue (hybrid reconstruction)
-mask,reconstruct_morphology,R8,R8,native,neon,missing,no kernel yet: raster and anti-raster sweeps with the vertical min/max in lanes before the queue (hybrid reconstruction)
+mask,reconstruct_morphology,R8,R8,native,neon,covered,"scanline fill over 16-byte run scans (mask/src/ops/neon.rs); written, untested on board"
 mask,reconstruct_morphology,R8,R8,native,rayon,inapplicable,geodesic reconstruction by queue propagation from the marker until stable
 mask,remove_small_holes,GREY,GREY,native,portable-simd,inapplicable,component labeling plus per-component area
 mask,remove_small_holes,GREY,GREY,native,x86,inapplicable,component labeling plus per-component area
-mask,remove_small_holes,GREY,GREY,native,neon,inapplicable,component labeling plus per-component area
+mask,remove_small_holes,GREY,GREY,native,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,remove_small_holes,GREY,GREY,native,rayon,inapplicable,component labeling plus per-component area
 mask,remove_small_holes,R8,R8,native,portable-simd,inapplicable,component labeling plus per-component area
 mask,remove_small_holes,R8,R8,native,x86,inapplicable,component labeling plus per-component area
-mask,remove_small_holes,R8,R8,native,neon,inapplicable,component labeling plus per-component area
+mask,remove_small_holes,R8,R8,native,neon,covered,"raster passes, distance rows and flood runs in 16-byte lanes (mask/src/filters/neon.rs); written, untested on board"
 mask,remove_small_holes,R8,R8,native,rayon,inapplicable,component labeling plus per-component area
 mask,remove_small_noise,GREY,GREY,native,portable-simd,inapplicable,component labeling plus per-component area
 mask,remove_small_noise,GREY,GREY,native,x86,covered,

@@ -194,6 +194,10 @@ pub(crate) fn span_fill_in_place(
 /// its half-open extent; long runs are filled eight bytes at a time.
 #[inline]
 fn fill_run_in_place(row: &mut [u8], x: usize, target_on: bool, fill_value: u8) -> (usize, usize) {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if let Some(span) = crate::filters::neon::fill_run(row, x, target_on, fill_value) {
+        return span;
+    }
     #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
     if let Some(span) = crate::filters::rvv::fill_run(row, x, target_on, fill_value) {
         return span;
@@ -242,6 +246,10 @@ fn fillable_high_bits(src: &[u8], dst: &[u8], x: usize, target_on: bool) -> u64 
 /// and returns its half-open extent.
 #[inline]
 fn mark_run_around(src: &[u8], dst: &mut [u8], x: usize, target_on: bool) -> (usize, usize) {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if let Some(span) = crate::filters::neon::mark_run_around(src, dst, x, target_on) {
+        return span;
+    }
     #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
     if let Some(span) = crate::filters::rvv::mark_run_around(src, dst, x, target_on) {
         return span;
@@ -274,6 +282,10 @@ fn mark_matching_forward(
     end: usize,
     target_on: bool,
 ) -> usize {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if let Some(stop) = crate::filters::neon::mark_forward(src, dst, x, end, target_on) {
+        return stop;
+    }
     #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
     if let Some(stop) = crate::filters::rvv::mark_forward(src, dst, x, end, target_on) {
         return stop;

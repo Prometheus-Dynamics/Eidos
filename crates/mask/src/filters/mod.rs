@@ -34,6 +34,8 @@ mod flood_fill;
 mod gradient_gate;
 mod hole_fill;
 mod majority;
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+pub(crate) mod neon;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 pub(crate) mod rvv;
 mod skeletonize;

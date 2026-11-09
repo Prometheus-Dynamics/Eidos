@@ -124,21 +124,21 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.mask.fill", "mask logic, morphology, hit-or-miss, grayscale arithmetic, reconstruction", "crates/mask/src/byte_mask_pixel_count.rs").wired_at(&[CallSite::new("crates/mask/src/row_threshold_runs.rs", "fill_neon_aarch64("), CallSite::new("crates/mask/src/ops/basic/mod.rs", "luma_vector::map_in_place")]),
     Op::new("eidos.mask.copy", "mask logic, morphology, hit-or-miss, grayscale arithmetic, reconstruction", "crates/mask/src/byte_mask_pixel_count.rs").wired_at(&[CallSite::new("crates/mask/src/byte_mask_frame_copy.rs", "copy_from_slice(&args.mask")]),
     Op::new("eidos.mask.apply_luma_arithmetic", "mask logic, morphology, hit-or-miss, grayscale arithmetic, reconstruction", "crates/mask/src/byte_mask_pixel_count.rs").wired_at(&[CallSite::new("crates/mask/src/ops/baseline/grayscale_arithmetic/mod.rs", "map_pair(")]),
-    Op::new("eidos.mask.morphology", "mask logic, morphology, hit-or-miss, grayscale arithmetic, reconstruction", "crates/mask/src/byte_mask_pixel_count.rs").wired_at(&[CallSite::new("crates/mask/src/ops/morphology/mod.rs", "grayscale_morphology_rect3x3("), CallSite::new("crates/mask/src/ops/baseline/basic/mod.rs", "rvv::copy_mask_rows")]),
-    Op::new("eidos.mask.morphology_dilate_rect_radius2", "mask logic, morphology, hit-or-miss, grayscale arithmetic, reconstruction", "crates/mask/src/byte_mask_pixel_count.rs").wired_at(&[CallSite::new("crates/mask/src/ops/morphology/mod.rs", "grayscale_morphology_rect3x3("), CallSite::new("crates/mask/src/ops/baseline/basic/mod.rs", "rvv::copy_mask_rows")]),
-    Op::new("eidos.mask.morphology_erode_rect_radius2", "mask logic, morphology, hit-or-miss, grayscale arithmetic, reconstruction", "crates/mask/src/byte_mask_pixel_count.rs").wired_at(&[CallSite::new("crates/mask/src/ops/morphology/mod.rs", "grayscale_morphology_rect3x3("), CallSite::new("crates/mask/src/ops/baseline/basic/mod.rs", "rvv::copy_mask_rows")]),
+    Op::new("eidos.mask.morphology", "mask logic, morphology, hit-or-miss, grayscale arithmetic, reconstruction", "crates/mask/src/byte_mask_pixel_count.rs").wired_at(&[CallSite::new("crates/mask/src/ops/morphology/mod.rs", "grayscale_morphology_rect3x3("), CallSite::new("crates/mask/src/ops/baseline/reconstruction/mod.rs", "neon::reconstruct"), CallSite::new("crates/mask/src/ops/baseline/basic/mod.rs", "rvv::copy_mask_rows")]),
+    Op::new("eidos.mask.morphology_dilate_rect_radius2", "mask logic, morphology, hit-or-miss, grayscale arithmetic, reconstruction", "crates/mask/src/byte_mask_pixel_count.rs").wired_at(&[CallSite::new("crates/mask/src/ops/morphology/mod.rs", "grayscale_morphology_rect3x3("), CallSite::new("crates/mask/src/ops/baseline/reconstruction/mod.rs", "neon::reconstruct"), CallSite::new("crates/mask/src/ops/baseline/basic/mod.rs", "rvv::copy_mask_rows")]),
+    Op::new("eidos.mask.morphology_erode_rect_radius2", "mask logic, morphology, hit-or-miss, grayscale arithmetic, reconstruction", "crates/mask/src/byte_mask_pixel_count.rs").wired_at(&[CallSite::new("crates/mask/src/ops/morphology/mod.rs", "grayscale_morphology_rect3x3("), CallSite::new("crates/mask/src/ops/baseline/reconstruction/mod.rs", "neon::reconstruct"), CallSite::new("crates/mask/src/ops/baseline/basic/mod.rs", "rvv::copy_mask_rows")]),
     Op::new("eidos.mask.hit_or_miss", "mask logic, morphology, hit-or-miss, grayscale arithmetic, reconstruction", "crates/mask/src/byte_mask_pixel_count.rs").wired_at(&[CallSite::new("crates/mask/src/ops/baseline/hit_or_miss/mod.rs", "dispatch(Row {")]),
     Op::new("eidos.mask.reconstruct_morphology", "mask logic, morphology, hit-or-miss, grayscale arithmetic, reconstruction", "crates/mask/src/byte_mask_pixel_count.rs").wired_at(&[CallSite::new("crates/mask/src/ops/reconstruction/mod.rs", "reconstruct_mask_rows(")]),
     Op::new("eidos.mask.distance_transform", "distance transforms, skeletons, hole fill, border clear, majority, gradient gate, downscale, watershed prep, flood fill", "crates/mask/src/filters/mod.rs").wired_at(&[CallSite::new("crates/mask/src/filters/distance_transform/mod.rs", "distance_transform_l1("), CallSite::new("crates/mask/src/filters/distance_transform/mod.rs", "distance_transform_chessboard("), CallSite::new("crates/mask/src/filters/distance_transform/mod.rs", "distance_transform_l2(")]),
-    Op::new("eidos.mask.distance_transform_chessboard", "distance transforms, skeletons, hole fill, border clear, majority, gradient gate, downscale, watershed prep, flood fill", "crates/mask/src/filters/mod.rs").wired_at(&[CallSite::new("crates/mask/src/filters/baseline/distance_transform/helpers.rs", "rvv::squared_distance_row")]),
+    Op::new("eidos.mask.distance_transform_chessboard", "distance transforms, skeletons, hole fill, border clear, majority, gradient gate, downscale, watershed prep, flood fill", "crates/mask/src/filters/mod.rs").wired_at(&[CallSite::new("crates/mask/src/filters/baseline/distance_transform/helpers.rs", "neon::squared_distance_row")]),
     Op::new("eidos.mask.distance_transform_cityblock", "distance transforms, skeletons, hole fill, border clear, majority, gradient gate, downscale, watershed prep, flood fill", "crates/mask/src/filters/mod.rs").wired_at(&[CallSite::new("crates/mask/src/filters/distance_transform/mod.rs", "distance_transform_l1(")]),
-    Op::new("eidos.mask.distance_transform_l2", "distance transforms, skeletons, hole fill, border clear, majority, gradient gate, downscale, watershed prep, flood fill", "crates/mask/src/filters/mod.rs").wired_at(&[CallSite::new("crates/mask/src/filters/baseline/distance_transform/helpers.rs", "rvv::squared_distance_row")]),
+    Op::new("eidos.mask.distance_transform_l2", "distance transforms, skeletons, hole fill, border clear, majority, gradient gate, downscale, watershed prep, flood fill", "crates/mask/src/filters/mod.rs").wired_at(&[CallSite::new("crates/mask/src/filters/baseline/distance_transform/helpers.rs", "neon::squared_distance_row")]),
     Op::new("eidos.mask.distance_transform_signed_l2_bias128", "distance transforms, skeletons, hole fill, border clear, majority, gradient gate, downscale, watershed prep, flood fill", "crates/mask/src/filters/mod.rs").wired_at(&[CallSite::new("crates/mask/src/filters/distance_transform/mod.rs", "signed_l2_bias128(args")]),
     Op::new("eidos.mask.prepare_watershed", "distance transforms, skeletons, hole fill, border clear, majority, gradient gate, downscale, watershed prep, flood fill", "crates/mask/src/filters/mod.rs").wired_at(&[CallSite::new("crates/mask/src/filters/watershed/mod.rs", "l2_distance_threshold_seeds(")]),
     Op::new("eidos.mask.skeletonize", "distance transforms, skeletons, hole fill, border clear, majority, gradient gate, downscale, watershed prep, flood fill", "crates/mask/src/filters/mod.rs").wired_at(&[CallSite::new("crates/mask/src/filters/baseline/skeletonize_zhang_suen/mod.rs", "eidos_frame::binary_morphology_3x3_inner_row"), CallSite::new("crates/mask/src/filters/baseline/skeletonize_zhang_suen/mod.rs", "eidos_frame::first_nonzero_u8")]),
     Op::new("eidos.mask.skeletonize_zhang_suen", "distance transforms, skeletons, hole fill, border clear, majority, gradient gate, downscale, watershed prep, flood fill", "crates/mask/src/filters/mod.rs").wired_at(&[CallSite::new("crates/mask/src/filters/baseline/skeletonize_zhang_suen/mod.rs", "eidos_frame::binary_morphology_3x3_inner_row"), CallSite::new("crates/mask/src/filters/baseline/skeletonize_zhang_suen/mod.rs", "eidos_frame::first_nonzero_u8")]),
     Op::new("eidos.mask.fill_holes", "distance transforms, skeletons, hole fill, border clear, majority, gradient gate, downscale, watershed prep, flood fill", "crates/mask/src/filters/mod.rs").wired_at(&[CallSite::new("crates/mask/src/filters/baseline/cleanup_integral/mod.rs", "eidos_frame::first_nonzero_u8"), CallSite::new("crates/mask/src/filters/baseline/cleanup_integral/mod.rs", "eidos_frame::last_nonzero_u8")]),
-    Op::new("eidos.mask.remove_small_holes", "distance transforms, skeletons, hole fill, border clear, majority, gradient gate, downscale, watershed prep, flood fill", "crates/mask/src/filters/mod.rs").wired_at(&[CallSite::new("crates/mask/src/filters/baseline/cleanup_integral/mod.rs", "rvv::neighbor_runs_in_place")]),
+    Op::new("eidos.mask.remove_small_holes", "distance transforms, skeletons, hole fill, border clear, majority, gradient gate, downscale, watershed prep, flood fill", "crates/mask/src/filters/mod.rs").wired_at(&[CallSite::new("crates/mask/src/filters/baseline/cleanup_integral/mod.rs", "neon::neighbor_runs_in_place")]),
     Op::new("eidos.mask.remove_small_noise", "distance transforms, skeletons, hole fill, border clear, majority, gradient gate, downscale, watershed prep, flood fill", "crates/mask/src/filters/mod.rs").wired_at(&[CallSite::new("crates/mask/src/components/run_label.rs", "x86::best_next_foreground_run")]),
     Op::new("eidos.mask.clear_border", "distance transforms, skeletons, hole fill, border clear, majority, gradient gate, downscale, watershed prep, flood fill", "crates/mask/src/filters/mod.rs").wired_at(&[CallSite::new("crates/mask/src/filters/border_clear/mod.rs", "clear_border_components(")]),
     Op::new("eidos.mask.filter_majority", "distance transforms, skeletons, hole fill, border clear, majority, gradient gate, downscale, watershed prep, flood fill", "crates/mask/src/filters/mod.rs").wired_at(&[CallSite::new("crates/mask/src/filters/baseline/holes_border/mod.rs", "dispatch(Neighborhood::")]),
@@ -6426,7 +6426,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.mask.invert",
         Backend::Neon64,
-        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "crates/mask/src/ops/neon.rs",
         "eidos_mask::tests::ops::basic::invert_rows_match_the_mask_rule_at_every_width_and_tail",
     ),
     Kernel::implemented(
@@ -6480,7 +6480,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.mask.combine",
         Backend::Neon64,
-        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "crates/mask/src/ops/neon.rs",
         "eidos_mask::ops::baseline::combine::combine_rows_match_the_scalar_rule_for_every_op_and_tail",
     ),
     Kernel::implemented(
@@ -6537,7 +6537,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.fill",
         Backend::Neon64,
         Status::Gap(
-            "kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar",
+            "kernel exists (crates/mask/src/ops/neon.rs) but no test checks it against scalar",
         ),
     ),
     Kernel::missing(
@@ -6651,7 +6651,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.mask.apply_luma_arithmetic",
         Backend::Neon64,
-        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "crates/mask/src/ops/neon.rs",
         "eidos_mask::ops::baseline::grayscale_arithmetic::vector_rows_match_the_frame_rows",
     ),
     Kernel::implemented(
@@ -6706,7 +6706,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.mask.morphology",
         Backend::Neon64,
-        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "crates/mask/src/ops/neon.rs",
         "eidos_mask::ops::baseline::morphology::separable_bytes::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail",
     ),
     Kernel::implemented(
@@ -6761,7 +6761,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.mask.morphology_dilate_rect_radius2",
         Backend::Neon64,
-        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "crates/mask/src/ops/neon.rs",
         "eidos_mask::ops::baseline::morphology::separable_bytes::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail",
     ),
     Kernel::implemented(
@@ -6816,7 +6816,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.mask.morphology_erode_rect_radius2",
         Backend::Neon64,
-        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "crates/mask/src/ops/neon.rs",
         "eidos_mask::ops::baseline::morphology::separable_bytes::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail",
     ),
     Kernel::implemented(
@@ -6871,7 +6871,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.mask.hit_or_miss",
         Backend::Neon64,
-        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "crates/mask/src/ops/neon.rs",
         "eidos_mask::ops::baseline::hit_or_miss::interior_rows_match_the_scalar_rule_for_every_kernel_and_tail",
     ),
     Kernel::implemented(
@@ -6920,10 +6920,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.reconstruct_morphology",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/mask/src/ops/neon.rs",
+        "eidos_mask::ops::neon::neon_reconstruction_matches_scalar",
     ),
     Kernel::missing(
         "eidos.mask.reconstruct_morphology",
@@ -6970,10 +6971,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.distance_transform",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/mask/src/filters/neon.rs",
+        "eidos_mask::filters::neon::neon_distance_passes_match_scalar",
     ),
     Kernel::missing(
         "eidos.mask.distance_transform",
@@ -7020,10 +7022,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.distance_transform_chessboard",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/mask/src/filters/neon.rs",
+        "eidos_mask::filters::neon::neon_distance_passes_match_scalar",
     ),
     Kernel::missing(
         "eidos.mask.distance_transform_chessboard",
@@ -7070,10 +7073,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.distance_transform_cityblock",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/mask/src/filters/neon.rs",
+        "eidos_mask::filters::neon::neon_distance_passes_match_scalar",
     ),
     Kernel::missing(
         "eidos.mask.distance_transform_cityblock",
@@ -7120,10 +7124,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.distance_transform_l2",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/mask/src/filters/neon.rs",
+        "eidos_mask::filters::neon::neon_distance_rows_match_scalar",
     ),
     Kernel::missing(
         "eidos.mask.distance_transform_l2",
@@ -7170,10 +7175,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.distance_transform_signed_l2_bias128",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/mask/src/filters/neon.rs",
+        "eidos_mask::filters::neon::neon_distance_rows_match_scalar",
     ),
     Kernel::missing(
         "eidos.mask.distance_transform_signed_l2_bias128",
@@ -7220,10 +7226,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.prepare_watershed",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/mask/src/filters/neon.rs",
+        "eidos_mask::filters::neon::neon_distance_rows_match_scalar",
     ),
     Kernel::missing(
         "eidos.mask.prepare_watershed",
@@ -7276,7 +7283,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.mask.skeletonize",
         Backend::Neon64,
-        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "crates/mask/src/filters/neon.rs",
         "eidos_mask::filters::baseline::skeletonize_zhang_suen::eroded_minus_opened_rows_match_the_pixel_rule_at_every_tail",
     ),
     Kernel::implemented(
@@ -7331,7 +7338,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.mask.skeletonize_zhang_suen",
         Backend::Neon64,
-        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "crates/mask/src/filters/neon.rs",
         "eidos_mask::filters::baseline::skeletonize_zhang_suen::thinning::delete_marks_match_the_one_lane_rule_at_every_tail",
     ),
     Kernel::implemented(
@@ -7386,7 +7393,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.mask.fill_holes",
         Backend::Neon64,
-        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "crates/mask/src/filters/neon.rs",
         "eidos_mask::tests::ops::topology::border_clear_and_hole_fill_match_four_connected_oracles_on_random_masks",
     ),
     Kernel::implemented(
@@ -7435,10 +7442,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.remove_small_holes",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/mask/src/filters/neon.rs",
+        "eidos_mask::filters::neon::neon_flood_spans_match_scalar",
     ),
     Kernel::missing(
         "eidos.mask.remove_small_holes",
@@ -7492,7 +7500,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.remove_small_noise",
         Backend::Neon64,
         Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
+            "kernel exists (crates/mask/src/filters/neon.rs) but no test checks it against scalar",
         ),
     ),
     Kernel::missing(
@@ -7541,10 +7549,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.clear_border",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/mask/src/filters/neon.rs",
+        "eidos_mask::filters::neon::neon_flood_runs_match_scalar",
     ),
     Kernel::missing(
         "eidos.mask.clear_border",
@@ -7597,7 +7606,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.mask.filter_majority",
         Backend::Neon64,
-        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "crates/mask/src/filters/neon.rs",
         "eidos_mask::filters::baseline::holes_border::radius1_rows_match_the_window_rule_for_every_edge_threshold_and_tail",
     ),
     Kernel::implemented(
@@ -7651,7 +7660,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.mask.gate_by_gradient",
         Backend::Neon64,
-        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "crates/mask/src/filters/neon.rs",
         "eidos_mask::ops::baseline::morphology::separable_bytes::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail",
     ),
     Kernel::implemented(
@@ -7706,7 +7715,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.mask.downscale",
         Backend::Neon64,
-        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "crates/mask/src/filters/neon.rs",
         "eidos_mask::filters::downscale_kernel::vector_blocks_match_the_frame_row_for_every_tail_and_edge_value",
     ),
     Kernel::implemented(
@@ -7759,12 +7768,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.flood_fill_seeded",
         Backend::Neon64,
-        Status::Gap(
-            "hint, serial frontier: scanline SIMD flood (span extension by vector compares, the next rows' seeds from span masks)",
-        ),
+        "crates/mask/src/filters/neon.rs",
+        "eidos_mask::filters::neon::neon_flood_spans_match_scalar",
     ),
     Kernel::missing(
         "eidos.mask.flood_fill_seeded",
@@ -7817,12 +7825,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.flood_fill_luma_tolerance",
         Backend::Neon64,
-        Status::Gap(
-            "hint, serial frontier: scanline SIMD flood (span extension by vector compares, the next rows' seeds from span masks)",
-        ),
+        "crates/mask/src/filters/neon.rs",
+        "eidos_mask::filters::neon::neon_flood_spans_match_scalar",
     ),
     Kernel::missing(
         "eidos.mask.flood_fill_luma_tolerance",
@@ -7877,7 +7884,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.mask.apply_sparse",
         Backend::Neon64,
-        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "crates/mask/src/filters/neon.rs",
         "eidos_mask::ops::baseline::basic::sparse_apply_rows_match_the_scalar_rule_and_count",
     ),
     Kernel::implemented(
@@ -7932,7 +7939,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.mask.prune_sparse",
         Backend::Neon64,
-        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "crates/mask/src/filters/neon.rs",
         "eidos_mask::filters::baseline::holes_border::radius1_rows_match_the_window_rule_for_every_edge_threshold_and_tail",
     ),
     Kernel::implemented(

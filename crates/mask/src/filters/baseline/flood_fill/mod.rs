@@ -110,6 +110,19 @@ pub(crate) fn seeded_flood_fill_roi(
 
         // The run grows by vector compares; the byte loops below then stop
         // at their first pixel.
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        if let Some((l, r, n)) = crate::filters::neon::extend_in_place(
+            &mut data[y * stride..y * stride + x_end],
+            left,
+            right,
+            x_min,
+            x_end,
+            target_on,
+            fill_value,
+        ) {
+            (left, right) = (l, r);
+            filled = filled.saturating_add(n);
+        }
         #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
         if let Some((l, r, n)) = crate::filters::rvv::extend_in_place(
             &mut data[y * stride..y * stride + x_end],

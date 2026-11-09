@@ -23,6 +23,8 @@ mod combine;
 mod grayscale_arithmetic;
 mod hit_or_miss;
 mod morphology;
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod neon;
 mod reconstruction;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 mod rvv;

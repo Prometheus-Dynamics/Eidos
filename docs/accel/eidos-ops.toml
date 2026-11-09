@@ -480,6 +480,8 @@ ops = [
   "morphology_dilate_rect_radius2", "morphology_erode_rect_radius2", "hit_or_miss",
   "reconstruct_morphology",
 ]
+# NEON (mask/src/ops/neon.rs): the reconstruction as a scanline fill over 16-byte run scans.
+neon_own_ops = ["reconstruct_morphology"]
 rvv_via.fill = ["frame.row_kernels"]
 plan_ops.copy = { armv7 = "@memcpy", rvv = "@memcpy" }
 platform_ops.copy = { x86 = "@platform_memcpy", neon = "@platform_memcpy" }
@@ -517,6 +519,8 @@ ops = [
   "remove_small_noise", "clear_border", "filter_majority", "gate_by_gradient", "downscale",
   "flood_fill_seeded", "flood_fill_luma_tolerance", "apply_sparse", "prune_sparse",
 ]
+# NEON (mask/src/filters/neon.rs): the raster passes, the distance rows and the flood runs in 16-byte lanes.
+neon_own_ops = ["clear_border", "distance_transform", "distance_transform_chessboard", "distance_transform_cityblock", "distance_transform_l2", "distance_transform_signed_l2_bias128", "flood_fill_luma_tolerance", "flood_fill_seeded", "prepare_watershed", "remove_small_holes"]
 # GPU: daedalus/src/gpu/mask_filters.rs over whole images; the area cleanups
 # wait on the GPU connected-component labelling (mask.components).
 gpu_claims = ["daedalus/src/gpu/mask_filters.rs", "daedalus/src/gpu/shaders/mask_filters.wgsl"]
@@ -2007,6 +2011,7 @@ rvv = ["mask/src/ops/baseline/basic/mod.rs::sparse_apply_rows_match_the_scalar_r
 x86 = ["mask/src/ops/baseline/basic/mod.rs::sparse_apply_rows_match_the_scalar_rule_and_count"]
 
 [op_tests."eidos.mask.clear_border"]
+neon = ["mask/src/filters/neon.rs::neon_flood_runs_match_scalar"]
 rvv = ["mask/src/filters/rvv.rs::rvv_flood_runs_match_scalar"]
 scalar = ["mask/src/tests/ops/topology.rs::border_clear_matches_full_mask_four_connected_oracle"]
 
@@ -2055,22 +2060,27 @@ rvv = ["mask/src/ops/rvv.rs::rvv_copy_rows_match_scalar"]
 scalar = ["mask/src/tests/ops/basic.rs::mask_copy_fill_and_sparse_apply_support_roi_workflows"]
 
 [op_tests."eidos.mask.distance_transform"]
+neon = ["mask/src/filters/neon.rs::neon_distance_passes_match_scalar"]
 rvv = ["mask/src/filters/rvv.rs::rvv_distance_passes_match_scalar"]
 scalar = ["mask/src/tests/ops/distance.rs::distance_transform_metrics_match_full_mask_oracles"]
 
 [op_tests."eidos.mask.distance_transform_chessboard"]
+neon = ["mask/src/filters/neon.rs::neon_distance_passes_match_scalar"]
 rvv = ["mask/src/filters/rvv.rs::rvv_distance_passes_match_scalar"]
 scalar = ["mask/src/tests/ops/distance.rs::distance_transform_metrics_match_full_mask_oracles"]
 
 [op_tests."eidos.mask.distance_transform_cityblock"]
+neon = ["mask/src/filters/neon.rs::neon_distance_passes_match_scalar"]
 rvv = ["mask/src/filters/rvv.rs::rvv_distance_passes_match_scalar"]
 scalar = ["mask/src/tests/ops/distance.rs::distance_transform_metrics_match_full_mask_oracles"]
 
 [op_tests."eidos.mask.distance_transform_l2"]
+neon = ["mask/src/filters/neon.rs::neon_distance_rows_match_scalar"]
 rvv = ["mask/src/filters/rvv.rs::rvv_distance_rows_match_scalar"]
 scalar = ["mask/src/tests/ops/distance.rs::distance_transform_metrics_match_full_mask_oracles"]
 
 [op_tests."eidos.mask.distance_transform_signed_l2_bias128"]
+neon = ["mask/src/filters/neon.rs::neon_distance_rows_match_scalar"]
 rvv = ["mask/src/filters/rvv.rs::rvv_distance_rows_match_scalar"]
 scalar = ["mask/src/tests/ops/distance.rs::signed_distance_transform_l2_bias128_encodes_inside_and_outside"]
 
@@ -2097,10 +2107,12 @@ rvv = ["mask/src/filters/baseline/holes_border/mod.rs::radius1_rows_match_the_wi
 x86 = ["mask/src/filters/baseline/holes_border/mod.rs::radius1_rows_match_the_window_rule_for_every_edge_threshold_and_tail"]
 
 [op_tests."eidos.mask.flood_fill_luma_tolerance"]
+neon = ["mask/src/filters/neon.rs::neon_flood_spans_match_scalar"]
 rvv = ["mask/src/filters/rvv.rs::rvv_flood_spans_match_scalar"]
 scalar = ["mask/src/tests/ops/flood_downscale.rs::tolerance_luma_flood_fill_uses_frame_luma_policy"]
 
 [op_tests."eidos.mask.flood_fill_seeded"]
+neon = ["mask/src/filters/neon.rs::neon_flood_spans_match_scalar"]
 rvv = ["mask/src/filters/rvv.rs::rvv_flood_spans_match_scalar"]
 scalar = ["mask/src/tests/ops/flood_downscale.rs::seeded_flood_fill_matches_full_mask_four_connected_oracle"]
 
@@ -2141,6 +2153,7 @@ rvv = ["mask/src/ops/baseline/morphology/separable_bytes.rs::fused_rows_match_th
 x86 = ["mask/src/ops/baseline/morphology/separable_bytes.rs::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail"]
 
 [op_tests."eidos.mask.prepare_watershed"]
+neon = ["mask/src/filters/neon.rs::neon_distance_rows_match_scalar"]
 rvv = ["mask/src/filters/rvv.rs::rvv_distance_rows_match_scalar"]
 scalar = ["mask/src/tests/ops/cleanup_watershed.rs::watershed_prep_matches_l2_threshold_oracle_for_mixed_masks"]
 
@@ -2151,10 +2164,12 @@ rvv = ["mask/src/filters/baseline/holes_border/mod.rs::radius1_rows_match_the_wi
 x86 = ["mask/src/filters/baseline/holes_border/mod.rs::radius1_rows_match_the_window_rule_for_every_edge_threshold_and_tail"]
 
 [op_tests."eidos.mask.reconstruct_morphology"]
+neon = ["mask/src/ops/neon.rs::neon_reconstruction_matches_scalar"]
 rvv = ["mask/src/ops/rvv.rs::rvv_reconstruction_matches_scalar"]
 scalar = ["mask/src/tests/ops/topology.rs::morphological_reconstruction_identical_marker_mask_uses_zero_scratch_copy"]
 
 [op_tests."eidos.mask.remove_small_holes"]
+neon = ["mask/src/filters/neon.rs::neon_flood_spans_match_scalar"]
 rvv = ["mask/src/filters/rvv.rs::rvv_flood_spans_match_scalar"]
 scalar = ["mask/src/tests/ops/cleanup_watershed.rs::cleanup_area_thresholds_match_full_mask_component_oracles"]
 
