@@ -11528,7 +11528,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.depth.depth_consistency",
         Backend::Scalar,
-        "crates/depth/src/consistency.rs",
+        "crates/depth/src/stereo/rectified.rs",
         "eidos_depth::tests::consistency::consistent_depths_survive_and_wrong_ones_go",
     ),
     Kernel::missing(
@@ -11564,10 +11564,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Neon32,
         Status::Gap("no kernel on this backend yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.depth_consistency",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/depth/src/consistency/rvv.rs",
+        "eidos_depth::consistency::rvv::rvv_consistency_matches_scalar",
     ),
     Kernel::implemented(
         "eidos.depth.depth_consistency",
@@ -11578,7 +11579,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.depth.depth_temporal_filter",
         Backend::Scalar,
-        "crates/depth/src/temporal.rs",
+        "crates/depth/src/stereo/rectified.rs",
         "eidos_depth::temporal::converges_on_a_steady_depth_and_ignores_one_outlier",
     ),
     Kernel::missing(
@@ -11614,10 +11615,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Neon32,
         Status::Gap("no kernel on this backend yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.depth_temporal_filter",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/depth/src/temporal/rvv.rs",
+        "eidos_depth::temporal::rvv::rvv_carried_seeds_match_scalar",
     ),
     Kernel::implemented(
         "eidos.depth.depth_temporal_filter",
@@ -11628,7 +11630,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.depth.semidense_depth",
         Backend::Scalar,
-        "crates/depth/src/temporal.rs",
+        "crates/depth/src/stereo/rectified.rs",
         "eidos_depth::semidense::tests::converges_to_the_depth_of_a_textured_plane",
     ),
     Kernel::missing(
@@ -11664,10 +11666,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Neon32,
         Status::Gap("no kernel on this backend yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.semidense_depth",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/depth/src/semidense/rvv.rs",
+        "eidos_depth::semidense::rvv::rvv_zncc_matches_scalar",
     ),
     Kernel::implemented(
         "eidos.depth.semidense_depth",
@@ -11780,7 +11783,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.depth.depth_downsample_remap",
         Backend::Scalar,
-        "crates/depth/src/temporal.rs",
+        "crates/depth/src/stereo/rectified.rs",
         "eidos_depth::tests::stereo::rectified_fisheye_pair_gives_depth",
     ),
     Kernel::missing(
@@ -11873,7 +11876,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.reconstruction.tsdf_integrate",
         Backend::Rvv,
-        "crates/reconstruction/src/blocks/rvv.rs",
+        "crates/reconstruction/src/raycast/rvv.rs",
         "eidos_reconstruction::integrate::fisheye_block_matches_f64_projection_and_scalar",
     ),
     Kernel::implemented(
@@ -11946,7 +11949,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.reconstruction.marching_cubes",
         Backend::Rvv,
-        "crates/reconstruction/src/blocks/rvv.rs",
+        "crates/reconstruction/src/raycast/rvv.rs",
         "eidos_reconstruction::blocks::rvv::rvv_pad_runs_match_scalar_exactly",
     ),
     Kernel::implemented(
@@ -11958,7 +11961,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.reconstruction.tsdf_raycast",
         Backend::Scalar,
-        "crates/reconstruction/src/raycast.rs",
+        "crates/reconstruction/src/mesh.rs",
         "eidos_reconstruction::tests/shapes.rs::raycasting_from_a_new_pose_matches_the_scene",
     ),
     Kernel::missing(
@@ -11994,10 +11997,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Neon32,
         Status::Gap("no kernel on this backend yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.reconstruction.tsdf_raycast",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/reconstruction/src/raycast/rvv.rs",
+        "eidos_reconstruction::raycast::rvv::rvv_ray_spans_match_scalar",
     ),
     Kernel::implemented(
         "eidos.reconstruction.tsdf_raycast",
@@ -12971,6 +12975,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
         reason: "dispatch or helper code of depth.filters; its kernels are registered under the family's ops",
     },
     Exempt {
+        path: "crates/depth/src/points_rvv.rs",
+        reason: "dispatch or helper code of depth.filters; its kernels are registered under the family's ops",
+    },
+    Exempt {
         path: "crates/depth/src/rigid_neon.rs",
         reason: "dispatch or helper code of depth.filters; its kernels are registered under the family's ops",
     },
@@ -13065,6 +13073,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     Exempt {
         path: "crates/motion/src/flow/lucas_kanade/mod.rs",
         reason: "dispatch or helper code of motion.flow; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/reconstruction/src/blocks/rvv.rs",
+        reason: "dispatch or helper code of reconstruction.tsdf; its kernels are registered under the family's ops",
     },
     Exempt {
         path: "crates/scratch/src/x86.rs",
