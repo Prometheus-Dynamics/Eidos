@@ -12022,10 +12022,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.calibration.pnp_robust_cost",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/calibration/src/pnp/neon.rs",
+        "eidos_calibration::pnp::neon::robust_cost_matches_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.calibration.pnp_robust_cost",

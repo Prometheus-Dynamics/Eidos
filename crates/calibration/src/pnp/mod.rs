@@ -750,7 +750,49 @@ fn robust_cost(
     if rvv::available() {
         return robust_cost_rvv(object, image, calibration, pose, loss, weights);
     }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    return robust_cost_neon(object, image, calibration, pose, loss, weights);
+    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
     robust_cost_scalar(object, image, calibration, pose, loss, weights)
+}
+
+/// [`robust_cost`] with the points projected two at a time in NEON lanes
+/// ([`neon::project_pair`]); the loss and the sums run point by point in
+/// the scalar order, so the result is the scalar one bit for bit.
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+fn robust_cost_neon(
+    object: &[Point3],
+    image: &[PixelCoordinate],
+    calibration: &CameraCalibration,
+    pose: &Se3Transform,
+    loss: RobustLoss,
+    weights: Option<&[f64]>,
+) -> Option<(f64, f64)> {
+    let mut sum = 0.0;
+    let mut sum_sq = 0.0;
+    let count = object.len().min(image.len());
+    let mut n = 0;
+    while n + 2 <= count {
+        let pair = neon::project_pair(&object[n..n + 2], &image[n..n + 2], calibration, pose);
+        for k in 0..2 {
+            let squared = pair.squared(k)?;
+            let w = weights.map_or(1.0, |w| w[n + k]);
+            sum += w * robust_rho(squared, loss);
+            sum_sq += squared;
+        }
+        n += 2;
+    }
+    if n < count {
+        let projected =
+            project_camera_point_checked(transform_point(pose, object[n]), calibration)?;
+        let du = projected.u - image[n].u;
+        let dv = projected.v - image[n].v;
+        let squared = du * du + dv * dv;
+        let w = weights.map_or(1.0, |w| w[n]);
+        sum += w * robust_rho(squared, loss);
+        sum_sq += squared;
+    }
+    Some((sum, sum_sq))
 }
 
 /// [`robust_cost`] point by point in scalar code.
