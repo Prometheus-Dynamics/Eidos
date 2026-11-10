@@ -7,7 +7,8 @@ mod exact;
 use eidos_core::sync::{AtomicU64, Ordering};
 use eidos_core::time::Instant;
 pub(crate) use exact::{
-    GAUSSIAN_MAX_RADIUS, GAUSSIAN_U32_MAX_RADIUS, GaussianExactScratch, gaussian_blur_rows_exact,
+    GAUSSIAN_MAX_RADIUS, GAUSSIAN_U32_MAX_RADIUS, GaussianExactScratch, gaussian_blur_exact_into,
+    gaussian_blur_rows_exact,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

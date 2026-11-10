@@ -52,8 +52,8 @@ const GAUSS_V: usize = 7;
 
 /// The largest Gaussian radius the u32 sums hold on every image, and the
 /// largest the op documents (`eidos-filter` refuses one above it).
-const GAUSSIAN_U32_MAX_RADIUS: u32 = 6;
-const GAUSSIAN_MAX_RADIUS: u32 = 63;
+pub(super) const GAUSSIAN_U32_MAX_RADIUS: u32 = 6;
+pub(super) const GAUSSIAN_MAX_RADIUS: u32 = 63;
 
 const LOCAL_MIN: u32 = 0;
 const LOCAL_MAX: u32 = 1;
@@ -436,7 +436,7 @@ pub(super) fn binomial_taps(radius: usize) -> Vec<u32> {
 
 /// Row `2 * radius` of Pascal's triangle, exact, four u32 limbs a weight
 /// (`C(126, 63) < 2^123`).
-fn binomial_limbs(radius: usize) -> Vec<u8> {
+pub(super) fn binomial_limbs(radius: usize) -> Vec<u8> {
     let mut row = vec![1u128];
     for _ in 0..radius * 2 {
         let mut next = vec![1u128; row.len() + 1];

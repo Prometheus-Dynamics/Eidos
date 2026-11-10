@@ -19,7 +19,9 @@ use eidos_filter::{
 };
 use eidos_frame::LumaSourceKind;
 
-use super::filter_blur::binomial_taps;
+use super::filter_blur::{
+    GAUSSIAN_MAX_RADIUS, GAUSSIAN_U32_MAX_RADIUS, binomial_limbs, binomial_taps,
+};
 use super::filter_common::{LUMA, PARAMS_LEN, Params, SRC, groups, upload_luma};
 use super::kernel::{ComputeKernel, Dispatch};
 use super::{GpuDevice, LumaImage};
@@ -522,8 +524,8 @@ const SHARP_DECODE: usize = 0;
 const BLUR_H: usize = 1;
 const BLUR_V: usize = 2;
 const SHARPEN_BLEND: usize = 3;
-const BLUR_H_WIDE: usize = 4;
-const BLUR_V_WIDE: usize = 5;
+const GAUSS_H: usize = 4;
+const GAUSS_V: usize = 5;
 
 /// The two sharpening ops: their kernel and blend table, kept across calls.
 pub struct GpuSharpen {
@@ -544,8 +546,8 @@ impl GpuSharpen {
                     ("blur_horizontal", &[LUMA, SUMS, WEIGHTS]),
                     ("blur_vertical", &[SHARP_DST, SUMS, WEIGHTS]),
                     ("sharpen_blend", &[LUMA, SHARP_DST, SHARPENED, BLEND]),
-                    ("sharpen_horizontal_wide", &[LUMA, SUMS, WEIGHTS]),
-                    ("sharpen_vertical_wide", &[SHARP_DST, SUMS, WEIGHTS]),
+                    ("gauss_horizontal", &[LUMA, SUMS, WEIGHTS]),
+                    ("gauss_vertical", &[SHARP_DST, SUMS, WEIGHTS]),
                 ],
                 PARAMS_LEN,
                 9,
@@ -624,6 +626,9 @@ impl GpuSharpen {
         height: usize,
     ) -> Result<Vec<u8>, String> {
         require_luma(src)?;
+        if radius > GAUSSIAN_MAX_RADIUS {
+            return Err("sharpen: radius is above 63".to_string());
+        }
         let n = width * height;
         if n == 0 {
             return Ok(Vec::new());
@@ -631,38 +636,42 @@ impl GpuSharpen {
         if border == BorderMode::Skip && radius > 0 {
             return Err("sharpen: sample skipped by border policy".to_string());
         }
-        let taps = binomial_taps(radius as usize);
-        // The CPU's exact sums: u32 while 255 * area fits it (the shared
-        // blur passes, which cannot saturate there), else the wide passes.
-        let kernel_sum = taps.iter().map(|&tap| u128::from(tap)).sum::<u128>().max(1);
-        let area = kernel_sum * kernel_sum;
-        let wide = area * 255 > u128::from(u32::MAX);
-        let fill = match border {
-            BorderMode::Constant(value) => u128::from(value),
-            _ => 0,
-        };
-        let fill_sum = fill * kernel_sum;
         let mut params = Params::new(width, height, border);
         params.args[0] = radius;
-        let mut bytes: Vec<u8> = taps.iter().flat_map(|v| v.to_le_bytes()).collect();
-        if wide {
-            bytes.extend(&(fill_sum as u64).to_le_bytes());
-            bytes.extend(&area.to_le_bytes());
-            bytes.extend(&(area / 2).to_le_bytes());
+        // Past radius 6 the CPU blurs with the Gaussian's exact route: the
+        // multi-word kernels of filter_blur.wgsl. Up to 6 the u32 passes are
+        // exact.
+        let exact = radius > GAUSSIAN_U32_MAX_RADIUS;
+        let sums_words = if exact {
+            let r = radius as usize;
+            let limbs = |bits: usize| bits.div_ceil(32) as u32;
+            let (hl, vl) = (limbs(2 * r + 8), limbs(4 * r + 9));
+            params.extra[2] = hl;
+            params.extra[3] = vl;
+            upload_luma(&mut self.kernel, gpu, &mut params, src, width, height)?;
+            self.kernel.write(gpu, WEIGHTS, &binomial_limbs(r))?;
+            u64::from(hl)
         } else {
-            params.extra[0] = fill_sum as u32;
-            params.extra[1] = area as u32;
-        }
-        upload_luma(&mut self.kernel, gpu, &mut params, src, width, height)?;
-        self.kernel.write(gpu, WEIGHTS, &bytes)?;
+            let taps = binomial_taps(radius as usize);
+            let kernel_sum = taps.iter().sum::<u32>().max(1);
+            let fill = match border {
+                BorderMode::Constant(value) => u32::from(value),
+                _ => 0,
+            };
+            params.extra[0] = fill * kernel_sum;
+            params.extra[1] = kernel_sum * kernel_sum;
+            upload_luma(&mut self.kernel, gpu, &mut params, src, width, height)?;
+            let bytes: Vec<u8> = taps.iter().flat_map(|v| v.to_le_bytes()).collect();
+            self.kernel.write(gpu, WEIGHTS, &bytes)?;
+            1
+        };
         let words = n.div_ceil(4);
         self.kernel.reserve(gpu, LUMA, 4 * words as u64)?;
         self.kernel.reserve(gpu, SHARP_DST, 4 * words as u64)?;
-        self.kernel
-            .reserve(gpu, SUMS, if wide { 8 } else { 4 } * n as u64)?;
+        self.kernel.reserve(gpu, SUMS, 4 * sums_words * n as u64)?;
         self.kernel.reserve(gpu, SHARPENED, 4 * words as u64)?;
-        let (blur_h, blur_v) = if wide {
-            (BLUR_H_WIDE, BLUR_V_WIDE)
+        let (blur_h, blur_v) = if exact {
+            (GAUSS_H, GAUSS_V)
         } else {
             (BLUR_H, BLUR_V)
         };

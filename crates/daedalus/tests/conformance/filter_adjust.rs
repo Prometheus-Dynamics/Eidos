@@ -444,8 +444,8 @@ pub(super) fn tile_stddev_q16_gpu(device: &Device, input: &Input) -> Output {
 }
 
 /// `(radius, factor, border, refused)`: the sharpening routes. From radius 7
-/// on a bright image's sums pass u32 (the wide sums); the long radii run on
-/// every small image.
+/// the blur is the Gaussian's exact route (u32 sums would overflow on bright
+/// images); the long radii run on every small image.
 fn sharpen_jobs(input: &Input, factors: [f32; 3]) -> Vec<Job<(u32, f32, BorderMode)>> {
     use BorderMode::{Clamp, Constant, Mirror, Reflect101, Repeat, Skip, Transparent};
     let [low, fixed, other] = factors;
@@ -471,7 +471,12 @@ fn sharpen_jobs(input: &Input, factors: [f32; 3]) -> Vec<Job<(u32, f32, BorderMo
         out.push(((8, other, Constant(250)), false));
         out.push(((11, low, Transparent), false));
         out.push(((15, fixed, Clamp), false));
+        out.push(((16, other, Mirror), false));
+        out.push(((31, fixed, Constant(9)), false));
+        out.push(((63, low, Clamp), false));
     }
+    // Past the exact Gaussian's radius: refused, as GaussianBlur is.
+    out.push(((64, fixed, Clamp), true));
     out
 }
 

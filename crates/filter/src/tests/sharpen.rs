@@ -509,8 +509,16 @@ fn expected_gaussian_sharpen_backend(width: usize) -> CvBackendKind {
 
 /// The binomial Gaussian over exact (u128) sums, clamped at the edges.
 fn wide_gaussian_clamp_oracle(src: &[u8], width: usize, height: usize, radius: usize) -> Vec<u8> {
-    let kernel = gaussian_kernel_oracle(radius);
-    let kernel_sum: u128 = kernel.iter().map(|&w| u128::from(w)).sum();
+    // Row 2r of Pascal's triangle, exact.
+    let mut kernel = vec![1u128];
+    for _ in 0..2 * radius {
+        let mut next = vec![1u128; kernel.len() + 1];
+        for k in 1..kernel.len() {
+            next[k] = kernel[k - 1] + kernel[k];
+        }
+        kernel = next;
+    }
+    let kernel_sum: u128 = kernel.iter().sum();
     let area = kernel_sum * kernel_sum;
     let mut out = vec![0; width * height];
     for y in 0..height {
@@ -522,7 +530,7 @@ fn wide_gaussian_clamp_oracle(src: &[u8], width: usize, height: usize, radius: u
                         .clamp(0, height as isize - 1) as usize;
                     let xx = (x as isize + kx as isize - radius as isize)
                         .clamp(0, width as isize - 1) as usize;
-                    sum += u128::from(src[yy * width + xx]) * u128::from(wy) * u128::from(wx);
+                    sum += u128::from(src[yy * width + xx]) * wy * wx;
                 }
             }
             out[y * width + x] = ((sum + area / 2) / area).min(255) as u8;
@@ -532,7 +540,7 @@ fn wide_gaussian_clamp_oracle(src: &[u8], width: usize, height: usize, radius: u
 }
 
 /// Radius 7 and up on bright images: the 2D sum passes u32 (and from 8 the
-/// kernel's area does too).
+/// kernel's area does too; from 16 the u32 binomials themselves).
 #[test]
 fn sharpening_with_long_radii_on_bright_images_matches_exact_sums() {
     let (width, height) = (23usize, 19usize);
@@ -545,7 +553,7 @@ fn sharpening_with_long_radii_on_bright_images_matches_exact_sums() {
         .collect();
     let flat = vec![255u8; width * height];
     for source in [&bright, &flat] {
-        for radius in [7usize, 8, 11, 15] {
+        for radius in [6usize, 7, 8, 11, 15, 16, 24] {
             let blurred = wide_gaussian_clamp_oracle(source, width, height, radius);
             let mut frame = luma_frame(width as u32, height as u32, 2, source);
             UnsharpMask::new(UnsharpMaskConfig {

@@ -879,6 +879,8 @@ pub struct UnsharpMask {
     pub(crate) config: UnsharpMaskConfig,
     pub(crate) blurred: Vec<u8>,
     pub(crate) kernel: Vec<u32>,
+    /// The exact Gaussian's scratch, for radii past 6.
+    pub(crate) exact: crate::blur::baseline::GaussianExactScratch,
     pub(crate) horizontal_sums: Vec<u16>,
     /// Source rows the vector blend reads while it overwrites them.
     pub(crate) source_rows: Vec<u8>,
@@ -891,6 +893,8 @@ pub struct HighBoostSharpen {
     pub(crate) config: HighBoostConfig,
     pub(crate) blurred: Vec<u8>,
     pub(crate) kernel: Vec<u32>,
+    /// The exact Gaussian's scratch, for radii past 6.
+    pub(crate) exact: crate::blur::baseline::GaussianExactScratch,
     pub(crate) horizontal_sums: Vec<u16>,
     /// Source rows the vector blend reads while it overwrites them.
     pub(crate) source_rows: Vec<u8>,

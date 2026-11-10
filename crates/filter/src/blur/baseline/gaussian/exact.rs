@@ -171,12 +171,68 @@ impl GaussianExactScratch {
     }
 }
 
+/// Where the exact rows go: a frame's visible rows, or a tight buffer.
+trait ExactRows {
+    fn each_row(&mut self, row: &mut dyn FnMut(usize, &mut [u8])) -> EidosResult<()>;
+}
+
+impl ExactRows for &mut eidos_core::FrameLease {
+    fn each_row(&mut self, row: &mut dyn FnMut(usize, &mut [u8])) -> EidosResult<()> {
+        let mut dst = self.visible_rows_mut(0)?;
+        dst.for_each_row_mut(|y, mut dst_row| row(y, dst_row.data()));
+        Ok(())
+    }
+}
+
+/// A tight `width`-byte-row buffer.
+struct TightRows<'a> {
+    data: &'a mut [u8],
+    width: usize,
+}
+
+impl ExactRows for TightRows<'_> {
+    fn each_row(&mut self, row: &mut dyn FnMut(usize, &mut [u8])) -> EidosResult<()> {
+        for (y, out) in self.data.chunks_exact_mut(self.width.max(1)).enumerate() {
+            row(y, out);
+        }
+        Ok(())
+    }
+}
+
 /// The Gaussian blur for a radius from `GAUSSIAN_U32_MAX_RADIUS + 1` to
 /// [`GAUSSIAN_MAX_RADIUS`], exact on every image.
 pub(crate) fn gaussian_blur_rows_exact(
     config: BlurConfig,
     src: LumaRows<'_>,
     dst_frame: &mut eidos_core::FrameLease,
+    scratch: &mut GaussianExactScratch,
+    timings: &mut GaussianStageTimings,
+) -> EidosResult<()> {
+    exact_blur(config, src, dst_frame, scratch, timings)
+}
+
+/// [`gaussian_blur_rows_exact`] into a tight buffer of `src`'s size (the
+/// sharpening ops' blurred copy).
+pub(crate) fn gaussian_blur_exact_into(
+    config: BlurConfig,
+    src: LumaRows<'_>,
+    out: &mut [u8],
+    scratch: &mut GaussianExactScratch,
+) -> EidosResult<()> {
+    let width = src.width();
+    exact_blur(
+        config,
+        src,
+        TightRows { data: out, width },
+        scratch,
+        &mut GaussianStageTimings::default(),
+    )
+}
+
+fn exact_blur(
+    config: BlurConfig,
+    src: LumaRows<'_>,
+    dst_frame: impl ExactRows,
     scratch: &mut GaussianExactScratch,
     timings: &mut GaussianStageTimings,
 ) -> EidosResult<()> {
@@ -221,7 +277,7 @@ pub(crate) fn gaussian_blur_rows_exact(
 fn exact_rows<A: GaussianSum>(
     config: BlurConfig,
     src: LumaRows<'_>,
-    dst_frame: &mut eidos_core::FrameLease,
+    mut dst_frame: impl ExactRows,
     kernel: &[u128],
     ring: &mut Vec<A>,
     vertical: &mut Vec<A>,
@@ -240,9 +296,8 @@ fn exact_rows<A: GaussianSum>(
     vertical.resize(width, A::default());
     ring_tags.clear();
     ring_tags.resize(taps, usize::MAX);
-    let mut dst = dst_frame.visible_rows_mut(0)?;
     let mut result = Ok(());
-    dst.for_each_row_mut(|y, mut dst_row| {
+    dst_frame.each_row(&mut |y, dst_row| {
         if result.is_err() {
             return;
         }
@@ -303,11 +358,11 @@ fn exact_rows<A: GaussianSum>(
             }
         }
         let stage = timings.start();
-        for (dst, sum) in dst_row.data().iter_mut().zip(vertical.iter()).take(width) {
+        for (dst, sum) in dst_row.iter_mut().zip(vertical.iter()).take(width) {
             *dst = sum.rounded_shift(shift);
         }
         timings.add_vertical_output(stage);
-    });
+    })?;
     result
 }
 
