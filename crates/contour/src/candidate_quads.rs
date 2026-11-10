@@ -266,6 +266,21 @@ pub struct CompactRunRoiQuadTracer {
     config: CompactRunRoiQuadTraceConfig,
 }
 
+/// The settings of [`ContourCandidateQuadFinder::apply_runs_quads_into`]'s
+/// route, for a backend that runs it elsewhere: the contour settings whose
+/// byte-mask trace of the kept components gives the run tracer's contours,
+/// the quad extraction, and the component gate.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RunQuadRoute {
+    pub contours: ContourFinderConfig,
+    pub quads: ContourQuadExtractionConfig,
+    pub min_width: u32,
+    pub min_height: u32,
+    pub solid_max_side: u32,
+    pub min_side: u32,
+}
+
 /// A [`ContourCandidateQuadFinder::apply_runs_quads_into`] pass over a run
 /// image whose rows arrive top to bottom: the components joined so far and
 /// the tracing scratch, owned apart from the finder's own so the finder can
@@ -382,6 +397,22 @@ impl ContourCandidateQuadFinder {
         let report = self.runs_quads_with(runs, &mut scratch, dst);
         self.run_scratch = scratch;
         report
+    }
+
+    /// The settings of [`Self::apply_runs_quads_into`]'s route, `None` when
+    /// this finder cannot take it (not the external-only Suzuki-Abe CCOMP
+    /// trace).
+    #[doc(hidden)]
+    pub fn run_quad_route(&self) -> Option<RunQuadRoute> {
+        let gate = self.run_trace.gate;
+        self.run_trace.supported.then_some(RunQuadRoute {
+            contours: self.contours.config,
+            quads: self.extractor.config(),
+            min_width: gate.min_width,
+            min_height: gate.min_height,
+            solid_max_side: gate.solid_max_side,
+            min_side: gate.min_side,
+        })
     }
 
     /// Starts [`Self::apply_runs_quads_into`] over a run image whose rows

@@ -77,6 +77,8 @@ mod mask_filters;
 mod motion;
 #[path = "conformance/pnp.rs"]
 mod pnp;
+#[path = "conformance/run_quads.rs"]
+mod run_quads;
 #[path = "conformance/sampling.rs"]
 mod sampling;
 #[path = "conformance/schur.rs"]
@@ -3955,6 +3957,15 @@ const CASES: &[Case] = &[
         gpu: &[("gpu", contour_analysis::dp_gpu)],
     },
     Case {
+        op: "contour.run_quad_tracer",
+        tolerance: Tolerance::Exact,
+        inputs: run_quads::run_quad_inputs,
+        reference: run_quads::run_quads_cpu,
+        cpu: run_quads::run_quads_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", run_quads::run_quads_gpu)],
+    },
+    Case {
         op: "calibration.pnp_normal_equations",
         tolerance: Tolerance::Exact,
         inputs: pnp::pnp_inputs,
@@ -4856,6 +4867,7 @@ fn inventory_ops(case_op: &str) -> &'static [&'static str] {
         ],
         "contour.convex_hull" => &["eidos.contour.contour_area_and_hull"],
         "contour.douglas_peucker" => &["eidos.contour.approximate_douglas_peucker"],
+        "contour.run_quad_tracer" => &["eidos.contour.run_quad_tracer"],
         "calibration.pnp_normal_equations" => &["eidos.calibration.pnp_normal_equations"],
         "calibration.pnp_robust_cost" => &["eidos.calibration.pnp_robust_cost"],
         "estimation.schur_eliminate" => &["eidos.estimation.schur_eliminate"],

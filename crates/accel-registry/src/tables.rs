@@ -12468,10 +12468,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/contour/src/run_outer_contours/rvv.rs",
         "eidos_contour::tests::run_candidate_quads::rvv_run_quad_tracer_matches_scalar_exactly",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.run_quad_tracer",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/run_quads.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.aruco.aruco_decode",
@@ -13069,6 +13070,14 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/raycast.wgsl",
         reason: "dispatch or helper code of reconstruction.tsdf; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/daedalus/src/gpu/shaders/run_mask.wgsl",
+        reason: "dispatch or helper code of contour.runs; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/daedalus/src/gpu/shaders/run_quads.wgsl",
+        reason: "dispatch or helper code of contour.runs; its kernels are registered under the family's ops",
     },
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/sampling.wgsl",
