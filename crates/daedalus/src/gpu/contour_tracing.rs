@@ -76,11 +76,6 @@ const SIDE: usize = 16;
 const PASSES: usize = 8;
 /// The largest mask the walks' step bounds hold.
 pub const GPU_CONTOUR_MAX_PIXELS: usize = 1 << 28;
-/// The most borders the CPU's 8-bit Suzuki-Abe labels number (2..=127)
-/// before it restarts with 16-bit labels; only that route gates CCOMP
-/// contours by the output filter.
-const SUZUKI_U8_BORDERS: usize = 126;
-
 /// The uniform block (the shader's `Params`).
 #[derive(Clone, Copy, Default)]
 struct Params {
@@ -357,10 +352,11 @@ impl GpuContourTracing {
         }
 
         let mut output = match algo {
-            ALGO_SUZUKI_CCOMP if !frame => assemble_ccomp(config, width, &records, &indices),
-            ALGO_SUZUKI_CCOMP | ALGO_SUZUKI_EXTERNAL | ALGO_RASTER => {
-                assemble_plain(config, width, &records, &indices)
+            ALGO_SUZUKI_CCOMP | ALGO_SUZUKI_EXTERNAL if frame => {
+                assemble_frame(config, width, height, &records, &indices)
             }
+            ALGO_SUZUKI_CCOMP => assemble_ccomp(config, width, &records, &indices),
+            ALGO_SUZUKI_EXTERNAL | ALGO_RASTER => assemble_plain(config, width, &records, &indices),
             _ => assemble_with_holes(config, width, n, &records, &indices),
         };
         self.finish(config, &mut output);
@@ -463,6 +459,58 @@ fn assemble_plain(
     }
 }
 
+/// `trace_all_foreground_frame_contour`: the frame border the kernel walked,
+/// there and back on a one-row or one-column CCOMP frame, only its turns
+/// under ChainApproxSimple, and gated on a CCOMP external-only call.
+fn assemble_frame(
+    config: ContourFinderConfig,
+    width: usize,
+    height: usize,
+    records: &[Record],
+    indices: &[u32],
+) -> ContourFinderOutput {
+    let ccomp = config.algorithm == ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing;
+    let mut output = assemble_plain(config, width, records, indices);
+    for contour in &mut output.contours.items {
+        let points = &mut contour.points;
+        if ccomp && (width == 1) != (height == 1) {
+            for index in (1..points.len() - 1).rev() {
+                points.push(points[index]);
+            }
+        }
+        if config.approximation == ContourApproximationMode::ChainApproxSimple {
+            let mut kept: Vec<PointI> = Vec::with_capacity(points.len());
+            let mut emitted = None;
+            for (index, &point) in points.iter().enumerate() {
+                let step = index.checked_sub(1).map(|previous| {
+                    let p = points[previous];
+                    ((point.x - p.x).signum(), (point.y - p.y).signum())
+                });
+                if kept.len() >= 2 && step.is_some() && emitted == step {
+                    *kept.last_mut().unwrap() = point;
+                    continue;
+                }
+                if !kept.is_empty() {
+                    emitted = step;
+                }
+                kept.push(point);
+            }
+            *points = kept;
+        }
+    }
+    if ccomp
+        && config.external_only
+        && let Some(gate) = config.output_filter
+    {
+        output
+            .contours
+            .items
+            .retain(|contour| gate.accepts(measure(&contour.points)));
+        output.hierarchy.truncate(output.contours.items.len());
+    }
+    output
+}
+
 /// `first_child` and `next_sibling` as the CPU links them: each new child
 /// goes first in its parent's list.
 fn push_child(hierarchy: &mut Vec<ContourHierarchyEntry>, parent: Option<usize>, is_hole: bool) {
@@ -514,11 +562,9 @@ fn assemble_with_holes(
 /// Suzuki-Abe CCOMP: borders keyed `2 start + hole`; an outer border's
 /// parent is the hole border of the background region left of its start
 /// (`a`, 0 outside), a hole's the outer border of its component (`b`).
-/// Points take the offsets of the CPU's route: the foreground's bounding box
-/// is cropped first, and the 8-bit labels (at most 126 borders, and every
-/// external-only trace) shift the padded coordinate, while the wider labels
-/// add the offset to the cropped one. Only the 8-bit route gates hierarchy
-/// contours by the output filter; external-only contours are always gated.
+/// Points take the CPU's offsets: the foreground's bounding box is cropped
+/// first, then the offset saturates onto the cropped coordinate. Only
+/// external-only calls gate contours by the output filter.
 fn assemble_ccomp(
     config: ContourFinderConfig,
     width: usize,
@@ -540,20 +586,12 @@ fn assemble_ccomp(
         x: roi.x.saturating_add(left as i32),
         y: roi.y.saturating_add(top as i32),
     };
-    let narrow = config.external_only || records.len() <= SUZUKI_U8_BORDERS;
-    let gate = config.output_filter.filter(|_| narrow);
+    let gate = config.output_filter.filter(|_| config.external_only);
     let point = |i: u32| {
         let (x, y) = (i as usize % width - left, i as usize / width - top);
-        if narrow {
-            PointI {
-                x: ((x + 1) as i32).saturating_add(off.x.saturating_sub(1)),
-                y: ((y + 1) as i32).saturating_add(off.y.saturating_sub(1)),
-            }
-        } else {
-            PointI {
-                x: (x as i32).saturating_add(off.x),
-                y: (y as i32).saturating_add(off.y),
-            }
+        PointI {
+            x: (x as i32).saturating_add(off.x),
+            y: (y as i32).saturating_add(off.y),
         }
     };
     let mut items = Vec::with_capacity(records.len());

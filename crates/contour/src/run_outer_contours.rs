@@ -9,7 +9,7 @@
 //! path emits. Any foreground 8-neighbour of a traced pixel belongs to the
 //! same component, so painting only the surviving components is enough.
 
-use crate::find_contours::push_frame_boundary_points;
+use crate::find_contours::push_traced_frame_points;
 use crate::{Contour, ContourMeasurement, PointI, RectI, RunQuadsSubstageNs};
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
@@ -473,16 +473,18 @@ where
         return report;
     }
     if is_all_foreground(all_runs, width, height) {
-        // The byte-mask path emits every frame-border pixel for a full mask.
+        // The byte-mask path traces the frame border for a full mask.
         report.components = 1;
         if width as u32 >= gate.min_width && height as u32 >= gate.min_height {
             report.kept_components = 1;
             scratch.contour.points.clear();
-            push_frame_boundary_points(
+            push_traced_frame_points(
                 &mut scratch.contour.points,
                 PointI { x: 0, y: 0 },
                 width,
                 height,
+                true,
+                chain_approx_simple,
             );
             report.contours = 1;
             let measurement = measure_points(&scratch.contour.points);

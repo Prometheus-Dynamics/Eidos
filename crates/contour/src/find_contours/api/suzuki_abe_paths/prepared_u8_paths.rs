@@ -186,15 +186,36 @@ impl ContourFinder {
         false
     }
 
+    /// The frame's border, as the algorithm's tracer would follow it: CCOMP
+    /// walks a one-row or one-column frame there and back, the external
+    /// tracer once; ChainApproxSimple keeps the turns, and a CCOMP
+    /// external-only call applies the output gate.
     pub(crate) fn trace_all_foreground_frame_contour(&mut self, width: usize, height: usize) {
         let mut points = self.point_buffers.pop().unwrap_or_default();
         points.clear();
         if width == 0 || height == 0 {
+            self.point_buffers.push(points);
             return;
         }
-        push_frame_boundary_points(&mut points, self.config.roi_offset, width, height);
-        self.push_contour(Contour { points });
-        self.hierarchy.push(ContourHierarchyEntry::default());
+        let ccomp = self.config.algorithm == ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing;
+        push_traced_frame_points(
+            &mut points,
+            self.config.roi_offset,
+            width,
+            height,
+            ccomp,
+            self.config.approximation == ContourApproximationMode::ChainApproxSimple,
+        );
+        let contour = Contour { points };
+        let kept = if ccomp && self.config.external_only {
+            self.push_external_contour_if_accepted(contour).is_some()
+        } else {
+            self.push_contour(contour);
+            true
+        };
+        if kept {
+            self.hierarchy.push(ContourHierarchyEntry::default());
+        }
     }
 
     pub(crate) fn trace_suzuki_abe_full_u8_row(
@@ -429,22 +450,20 @@ impl ContourFinder {
             if contour.points.is_empty() {
                 None
             } else {
-                let contour_index = self.push_external_contour_if_accepted(contour);
-                if let Some(contour_index) = contour_index {
-                    let next_sibling = parent
-                        .and_then(|parent_index| self.hierarchy.get(parent_index))
-                        .and_then(|entry| entry.first_child);
-                    self.hierarchy.push(ContourHierarchyEntry {
-                        parent,
-                        first_child: None,
-                        next_sibling,
-                        is_hole,
-                    });
-                    if let Some(parent_index) = parent {
-                        self.hierarchy[parent_index].first_child = Some(contour_index);
-                    }
+                let contour_index = self.push_contour(contour);
+                let next_sibling = parent
+                    .and_then(|parent_index| self.hierarchy.get(parent_index))
+                    .and_then(|entry| entry.first_child);
+                self.hierarchy.push(ContourHierarchyEntry {
+                    parent,
+                    first_child: None,
+                    next_sibling,
+                    is_hole,
+                });
+                if let Some(parent_index) = parent {
+                    self.hierarchy[parent_index].first_child = Some(contour_index);
                 }
-                contour_index
+                Some(contour_index)
             }
         } else if !is_hole {
             if contour.points.is_empty() {

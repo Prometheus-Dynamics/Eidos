@@ -86,8 +86,8 @@ pub(crate) fn trace_suzuki_abe_border_u8<
 ) -> Contour {
     let mut points = point_buffers.pop().unwrap_or_default();
     points.clear();
-    let point_offset_x = roi_offset.x.saturating_sub(1);
-    let point_offset_y = roi_offset.y.saturating_sub(1);
+    // Padded coordinates: one less is the mask's, then the offset saturates
+    // as on the 16- and 32-bit routes.
 
     let start_index = start_y * padded_width + start_x;
     let direction_offsets = suzuki_u8_direction_offsets(padded_width);
@@ -107,8 +107,8 @@ pub(crate) fn trace_suzuki_abe_border_u8<
         push_contour_point::<CHAIN_APPROX_SIMPLE>(
             &mut points,
             PointI {
-                x: (start_x as i32).saturating_add(point_offset_x),
-                y: (start_y as i32).saturating_add(point_offset_y),
+                x: (start_x as i32 - 1).saturating_add(roi_offset.x),
+                y: (start_y as i32 - 1).saturating_add(roi_offset.y),
             },
         );
         return Contour { points };
@@ -134,8 +134,8 @@ pub(crate) fn trace_suzuki_abe_border_u8<
         push_contour_point_with_known_direction::<CHAIN_APPROX_SIMPLE>(
             &mut points,
             PointI {
-                x: (current_x as i32).saturating_add(point_offset_x),
-                y: (current_y as i32).saturating_add(point_offset_y),
+                x: (current_x as i32 - 1).saturating_add(roi_offset.x),
+                y: (current_y as i32 - 1).saturating_add(roi_offset.y),
             },
             incoming_direction,
             &mut emitted_direction,

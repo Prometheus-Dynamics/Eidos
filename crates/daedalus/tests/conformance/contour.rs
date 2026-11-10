@@ -5,9 +5,11 @@
 //!
 //! The jobs walk the CPU's routes: each trace algorithm with 4- and
 //! 8-connected components, with and without holes, the chain approximations
-//! (none, simple, both Teh-Chin curvatures), the output gate, ROI offsets
-//! (one near the i32 limits, where the Suzuki-Abe label widths round their
-//! saturating offsets differently), the all-foreground frame contour, the
+//! (none, simple, both Teh-Chin curvatures), the output gate (on hierarchy
+//! calls, where it does not apply, and external-only ones), ROI offsets (at
+//! and near the i32 limits, which every label width saturates alike), the
+//! all-foreground frame contour (one-row and one-column frames there and
+//! back, ChainApproxSimple, gated), the
 //! cropped CCOMP trace and its 8-, 16- and 32-bit label routes (the dot grid
 //! has more than 32766 borders). No job is one the CPU refuses: every mask
 //! is valid, so both sides must trace it.
@@ -206,7 +208,12 @@ fn raster_jobs() -> Vec<ContourFinderConfig> {
 
 fn suzuki_external_jobs() -> Vec<ContourFinderConfig> {
     let c = |approx| config(SuzukiAbeExternalBorderFollowing, Four, false, approx);
-    vec![c(Plain), offset(c(ChainApproxSimple), -2, 9), c(Tc89L1)]
+    vec![
+        c(Plain),
+        offset(c(ChainApproxSimple), -2, 9),
+        c(Tc89L1),
+        offset(c(Plain), i32::MIN, i32::MIN),
+    ]
 }
 
 fn suzuki_ccomp_jobs() -> Vec<ContourFinderConfig> {
@@ -221,6 +228,8 @@ fn suzuki_ccomp_jobs() -> Vec<ContourFinderConfig> {
         c(true, Plain),
         offset(gated(c(true, ChainApproxSimple), 3, 3), -1, 1),
         offset(c(true, Plain), i32::MAX - 1, i32::MIN + 1),
+        offset(c(true, ChainApproxSimple), i32::MIN, i32::MIN),
+        gated(c(true, Plain), 6, 2),
     ]
 }
 

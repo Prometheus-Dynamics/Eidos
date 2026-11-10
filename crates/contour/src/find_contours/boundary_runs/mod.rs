@@ -123,6 +123,53 @@ pub(crate) fn push_frame_boundary_points(
     }
 }
 
+/// A full frame's border as a tracer follows it: [`push_frame_boundary_points`],
+/// a one-row or one-column frame walked there and back when
+/// `there_and_back` (the CCOMP tracers), and only the turns when
+/// `chain_approx_simple`.
+pub(crate) fn push_traced_frame_points(
+    points: &mut Vec<PointI>,
+    roi_offset: PointI,
+    width: usize,
+    height: usize,
+    there_and_back: bool,
+    chain_approx_simple: bool,
+) {
+    let first = points.len();
+    push_frame_boundary_points(points, roi_offset, width, height);
+    if there_and_back && (width == 1) != (height == 1) {
+        for index in (first + 1..points.len() - 1).rev() {
+            points.push(points[index]);
+        }
+    }
+    if chain_approx_simple {
+        keep_chain_turns(points, first);
+    }
+}
+
+/// ChainApproxSimple over a traced chain, the tracers' rule: a point that
+/// continues the last emitted point's step replaces it.
+fn keep_chain_turns(points: &mut Vec<PointI>, first: usize) {
+    let mut kept = first;
+    let mut emitted = None;
+    let mut previous = None;
+    for index in first..points.len() {
+        let point = points[index];
+        let step = previous.map(|p: PointI| ((point.x - p.x).signum(), (point.y - p.y).signum()));
+        previous = Some(point);
+        if kept >= first + 2 && step.is_some() && emitted == step {
+            points[kept - 1] = point;
+            continue;
+        }
+        if kept > first {
+            emitted = step;
+        }
+        points[kept] = point;
+        kept += 1;
+    }
+    points.truncate(kept);
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct BorderPoint {
     pub(crate) x: isize,
