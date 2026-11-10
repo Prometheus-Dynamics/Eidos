@@ -1263,6 +1263,11 @@ neon_ops = ["guided_template_build", "guided_template_align"]
 x86_ops = ["guided_template_build", "guided_template_align"]
 wired_ops.guided_template_build = [["crates/mapping/src/guided.rs", "Template::build(&patch.levels[0], inverse)"]]
 wired_ops.guided_template_align = [["crates/mapping/src/guided.rs", "align_level("]]
+# GPU (daedalus/src/gpu/guided.rs): one invocation per job, the CPU's f32 arithmetic unfused in
+# its order (taps, sums, step rule, clamp, early stop, correlation).
+gpu_claims = ["daedalus/src/gpu/guided.rs", "daedalus/src/gpu/shaders/guided.wgsl"]
+gpu_ops = ["guided_template_build", "guided_template_align"]
+named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 [[family]]
 id = "detectors.tracked"

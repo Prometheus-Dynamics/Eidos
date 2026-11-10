@@ -12313,10 +12313,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mapping/src/guided/rvv.rs",
         "eidos_mapping::guided::rvv::template_samples_match_scalar_exactly",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mapping.guided_template_build",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/shaders/guided.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.mapping.guided_template_align",
@@ -12365,10 +12366,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mapping/src/guided/rvv.rs",
         "eidos_mapping::guided::rvv::window_and_step_sums_match_scalar_exactly",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mapping.guided_template_align",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/shaders/guided.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.detectors.tracked_window_masks",

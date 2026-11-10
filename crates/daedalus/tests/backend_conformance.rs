@@ -67,6 +67,8 @@ mod filter_blur;
 mod filter_ops;
 #[path = "conformance/geometry.rs"]
 mod geometry;
+#[path = "conformance/guided.rs"]
+mod guided;
 #[path = "conformance/mask.rs"]
 mod mask;
 #[path = "conformance/mask_filters.rs"]
@@ -3980,6 +3982,24 @@ const CASES: &[Case] = &[
         gpu: &[("gpu", schur::schur_gpu)],
     },
     Case {
+        op: "mapping.guided_template_build",
+        tolerance: Tolerance::Exact,
+        inputs: guided::guided_inputs,
+        reference: guided::template_cpu,
+        cpu: guided::template_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", guided::template_gpu)],
+    },
+    Case {
+        op: "mapping.guided_template_align",
+        tolerance: Tolerance::Exact,
+        inputs: guided::guided_inputs,
+        reference: guided::align_cpu,
+        cpu: guided::align_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", guided::align_gpu)],
+    },
+    Case {
         op: "features.response_map",
         tolerance: Tolerance::Exact,
         inputs: features_detect::detect_inputs,
@@ -4839,6 +4859,8 @@ fn inventory_ops(case_op: &str) -> &'static [&'static str] {
         "calibration.pnp_normal_equations" => &["eidos.calibration.pnp_normal_equations"],
         "calibration.pnp_robust_cost" => &["eidos.calibration.pnp_robust_cost"],
         "estimation.schur_eliminate" => &["eidos.estimation.schur_eliminate"],
+        "mapping.guided_template_build" => &["eidos.mapping.guided_template_build"],
+        "mapping.guided_template_align" => &["eidos.mapping.guided_template_align"],
         "features.response_map" => &["eidos.features.response_box_sums"],
         "features.good_features" => &["eidos.features.good_features"],
         "features.good_features_region" => &["eidos.features.response_reach_scan"],

@@ -597,6 +597,82 @@ pub(crate) fn align(
     Some(Aligned { x, y, zncc })
 }
 
+/// A guided-tracking reference level as plain parts: the `20 x 20` grey
+/// samples around the rounded reference pixel and the pixel's position on
+/// that grid.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug)]
+pub struct GuidedReference {
+    pub px: [u8; REF_SIDE * REF_SIDE],
+    pub x: f32,
+    pub y: f32,
+}
+
+/// A template from plain parts ([`guided_template`]): the warped reference
+/// on the 8x8 window (zero mean), its gradients, the inverse of their
+/// Hessian and the window's sum of squares.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GuidedTemplate {
+    pub value: [f32; SIDE * SIDE],
+    pub gx: [f32; SIDE * SIDE],
+    pub gy: [f32; SIDE * SIDE],
+    pub hinv: [f32; 4],
+    pub norm: f32,
+}
+
+/// The template of `reference` warped by `inverse` (reference offsets per
+/// current offset), or `None` where it leaves the grid or has no texture:
+/// the `mapping.guided` op `guided_template_build` the backends are held to
+/// (the GPU kernel's conformance case calls it).
+#[doc(hidden)]
+pub fn guided_template(reference: &GuidedReference, inverse: [f32; 4]) -> Option<GuidedTemplate> {
+    let level = RefLevel {
+        px: reference.px,
+        x: reference.x,
+        y: reference.y,
+    };
+    let t = Template::build(&level, inverse)?;
+    Some(GuidedTemplate {
+        value: t.value,
+        gx: t.gx,
+        gy: t.gy,
+        hinv: t.hinv,
+        norm: t.norm,
+    })
+}
+
+/// One guided alignment from plain parts: a reference (levels 0 and 1)
+/// aligned in the frame with levels `l0` and `l1` from the projection at
+/// (`x`, `y`) with warp `warp` (row-major, current offsets per reference
+/// offset), as the tracker runs it: the level-0 position and correlation,
+/// or `None`, and whether the warp asks for a new reference. The
+/// `mapping.guided` op `guided_template_align` the backends are held to
+/// (the GPU kernel's conformance case calls it).
+#[doc(hidden)]
+pub fn guided_align(
+    levels: &[GuidedReference; 2],
+    x: f32,
+    y: f32,
+    warp: [f32; 4],
+    l0: BorrowedLuma<'_>,
+    l1: BorrowedLuma<'_>,
+) -> (Option<(f32, f32, f32)>, bool) {
+    let level = |r: &GuidedReference| RefLevel {
+        px: r.px,
+        x: r.x,
+        y: r.y,
+    };
+    let mut patch = RefPatch {
+        levels: [level(&levels[0]), level(&levels[1])],
+        du: [0.0; 3],
+        dv: [0.0; 3],
+        stale: false,
+    };
+    let aligned = align(&mut patch, Projected { x, y, warp }, l0, l1);
+    (aligned.map(|a| (a.x, a.y, a.zncc)), patch.stale)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
