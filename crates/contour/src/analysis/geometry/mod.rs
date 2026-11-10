@@ -40,11 +40,13 @@ pub fn polygon_area(points: &[PointI]) -> f32 {
     if points.len() < 3 {
         return 0.0;
     }
-    let mut sum = 0i64;
+    // In `i128`: a term reaches 2^63 and the sum of `n` terms `n` times
+    // that, past `i64`; every sum `i64` holds is unchanged.
+    let mut sum = 0i128;
     for i in 0..points.len() {
         let a = points[i];
         let b = points[(i + 1) % points.len()];
-        sum += a.x as i64 * b.y as i64 - b.x as i64 * a.y as i64;
+        sum += i128::from(a.x) * i128::from(b.y) - i128::from(b.x) * i128::from(a.y);
     }
     sum.unsigned_abs() as f32 * 0.5
 }
@@ -772,9 +774,10 @@ fn extreme_indices_scalar(points: &[PointI]) -> [u32; 8] {
     first
 }
 
-fn squared_distance(a: PointI, b: PointI) -> i64 {
-    let dx = (a.x - b.x) as i64;
-    let dy = (a.y - b.y) as i64;
+/// Exact for every `i32` pair: differences in `i64`, squares in `i128`.
+fn squared_distance(a: PointI, b: PointI) -> i128 {
+    let dx = i128::from(i64::from(a.x) - i64::from(b.x));
+    let dy = i128::from(i64::from(a.y) - i64::from(b.y));
     dx * dx + dy * dy
 }
 

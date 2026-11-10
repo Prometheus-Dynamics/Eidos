@@ -1,5 +1,6 @@
 use super::*;
 
+mod edge_coordinates;
 mod support;
 
 use support::*;

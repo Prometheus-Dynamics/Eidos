@@ -4,8 +4,9 @@
 // concatenated, each contour an (offset, length) pair).
 //
 // - `perimeter`, `area`: one invocation per contour, the CPU's sums in its
-//   order (unfused f32 edge lengths; wrapping i64 cross products, whose
-//   magnitude rounds to f32 and halves).
+//   order (unfused f32 edge lengths from the exact differences; exact
+//   cross products summed in i128, whose magnitude rounds to f32 and
+//   halves).
 // - The hull: `hull_keys` and `hull_pad` key every point (contour, x, y),
 //   `hull_sort` sorts them (bitonic), and `hull_chain` runs the CPU's
 //   monotone chain per contour over its sorted, deduplicated points.
@@ -89,11 +90,19 @@ fn i2f(v: i32) -> f32 {
     return select(f, -f, neg);
 }
 
-// The CPU's `distance`: `sqrt(dx * dx + dy * dy)` of the wrapped i32
+// `a - b` (exact in i64) as f32, to nearest, ties to even: its magnitude
+// is a u32 for any two i32s.
+fn diff_f32(a: i32, b: i32) -> f32 {
+    let neg = a < b;
+    let f = u32_to_f32(select(u32(a) - u32(b), u32(b) - u32(a), neg));
+    return select(f, -f, neg);
+}
+
+// The CPU's `distance`: `sqrt(dx * dx + dy * dy)` of the exact
 // differences as f32.
 fn edge(a: vec2<i32>, b: vec2<i32>) -> f32 {
-    let dx = i2f(a.x - b.x);
-    let dy = i2f(a.y - b.y);
+    let dx = diff_f32(a.x, b.x);
+    let dy = diff_f32(a.y, b.y);
     return exact_sqrt(exact_keep(exact_mul(dx, dx) + exact_mul(dy, dy)));
 }
 
@@ -136,11 +145,6 @@ fn i64_negative(v: vec2<u32>) -> bool {
     return (v.y & SIGN) != 0u;
 }
 
-// a > b for two's complement i64s.
-fn i64_gt(a: vec2<u32>, b: vec2<u32>) -> bool {
-    return u64_lt(vec2<u32>(b.x, b.y ^ SIGN), vec2<u32>(a.x, a.y ^ SIGN));
-}
-
 @compute @workgroup_size(64)
 fn area(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {
     let c = flat64(id, groups);
@@ -153,16 +157,38 @@ fn area(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) g
         results[c] = 0u;
         return;
     }
-    var sum = vec2<u32>(0u, 0u);
+    var sum = vec4<u32>(0u);
     for (var i = 0u; i < n; i++) {
         let a = pts[range.x + i];
         let b = pts[range.x + (i + 1u) % n];
-        sum = u64_add(sum, u64_sub(mul_i64(a.x, b.y), mul_i64(b.x, a.y)));
+        sum = u128_add(sum, i128_of(mul_i64(a.x, b.y)));
+        sum = u128_sub(sum, i128_of(mul_i64(b.x, a.y)));
     }
-    if (i64_negative(sum)) {
-        sum = u64_sub(vec2<u32>(0u, 0u), sum);
+    if ((sum.w & SIGN) != 0u) {
+        sum = u128_sub(vec4<u32>(0u), sum);
     }
-    results[c] = bitcast<u32>(u64_to_f32(sum) * 0.5);
+    results[c] = bitcast<u32>(u128_to_f32(sum) * 0.5);
+}
+
+// A two's complement i64 widened to i128.
+fn i128_of(v: vec2<u32>) -> vec4<u32> {
+    let fill = select(0u, 0xffffffffu, i64_negative(v));
+    return vec4<u32>(v.x, v.y, fill, fill);
+}
+
+// `a as f32` for a u128: to nearest, ties to even.
+fn u128_to_f32(a: vec4<u32>) -> f32 {
+    if ((a.z | a.w) == 0u) {
+        return u64_to_f32(vec2<u32>(a.x, a.y));
+    }
+    let lz = u128_clz(a);
+    let n = u128_shl(a, lz);
+    var m = n.w >> 8u;
+    let rest = n.w & 0xffu;
+    if (rest > 0x80u || (rest == 0x80u && ((n.x | n.y | n.z) != 0u || (m & 1u) == 1u))) {
+        m += 1u;
+    }
+    return f32(m) * pow2_f32(i32(104u - lz));
 }
 
 // ---------------------------------------------------------------- hull
@@ -221,11 +247,33 @@ fn key_point(k: vec4<u32>) -> vec2<i32> {
     return vec2<i32>(bitcast<i32>(k.y ^ SIGN), bitcast<i32>(k.z ^ SIGN));
 }
 
-// The CPU's `cross(a, b, c) <= 0` in wrapping i32 differences and i64
-// products.
+// `b - a` exact: whether it is negative, and its magnitude (a u32 for any
+// two i32s).
+fn signed_diff(b: i32, a: i32) -> vec2<u32> {
+    let neg = b < a;
+    return vec2<u32>(select(0u, 1u, neg), select(u32(b) - u32(a), u32(a) - u32(b), neg));
+}
+
+// The exact product of two signed differences: its sign (1 negative), and
+// its magnitude as a u64.
+fn diff_product(p: vec2<u32>, q: vec2<u32>) -> vec3<u32> {
+    let m = mul_wide(p.y, q.y);
+    let neg = (p.x ^ q.x) == 1u && !u64_is_zero(m);
+    return vec3<u32>(select(0u, 1u, neg), m.x, m.y);
+}
+
+// The CPU's `cross(a, b, c) <= 0`, exact: `(b - a).x (c - a).y <=
+// (b - a).y (c - a).x`.
 fn turns_not_left(a: vec2<i32>, b: vec2<i32>, c: vec2<i32>) -> bool {
-    let v = u64_sub(mul_i64(b.x - a.x, c.y - a.y), mul_i64(b.y - a.y, c.x - a.x));
-    return i64_negative(v) || u64_is_zero(v);
+    let l = diff_product(signed_diff(b.x, a.x), signed_diff(c.y, a.y));
+    let r = diff_product(signed_diff(b.y, a.y), signed_diff(c.x, a.x));
+    if (l.x != r.x) {
+        return l.x == 1u;
+    }
+    if (l.x == 1u) {
+        return u64_le(r.yz, l.yz);
+    }
+    return u64_le(l.yz, r.yz);
 }
 
 // Each contour's convex hull, the CPU's monotone chain: the lower chain
@@ -313,11 +361,22 @@ fn extremes_of(p: vec2<i32>) -> vec4<i32> {
     return vec4<i32>(p.x, p.y, sat_add(p.x, p.y), sat_sub(p.x, p.y));
 }
 
-// The CPU's `squared_distance` (wrapped i32 differences, i64 squares).
-fn sq_dist_i64(a: vec2<i32>, b: vec2<i32>) -> vec2<u32> {
-    let dx = a.x - b.x;
-    let dy = a.y - b.y;
-    return u64_add(mul_i64(dx, dx), mul_i64(dy, dy));
+// The CPU's `squared_distance`, exact: the differences' squares as u64s,
+// their sum as (low word, high word, carry).
+fn sq_dist(a: vec2<i32>, b: vec2<i32>) -> vec3<u32> {
+    let dx = signed_diff(a.x, b.x).y;
+    let dy = signed_diff(a.y, b.y).y;
+    let x = mul_wide(dx, dx);
+    let s = u64_add(x, mul_wide(dy, dy));
+    return vec3<u32>(s.x, s.y, select(0u, 1u, u64_lt(s, x)));
+}
+
+// a > b for two `sq_dist` values.
+fn sq_gt(a: vec3<u32>, b: vec3<u32>) -> bool {
+    if (a.z != b.z) {
+        return a.z > b.z;
+    }
+    return u64_lt(b.xy, a.xy);
 }
 
 // The CPU's `farthest_point_pair` of the first `n` points from `off`.
@@ -346,16 +405,17 @@ fn farthest_pair(off: u32, n: u32) -> vec2<u32> {
     }
     var best_start = 0u;
     var best_end = 1u;
-    var best = sq_dist_i64(pts[off], pts[off + 1u]);
+    var best = sq_dist(pts[off], pts[off + 1u]);
     for (var i = 0u; i < 8u; i++) {
         for (var j = i + 1u; j < 8u; j++) {
             let a = first[i];
             let b = first[j];
-            var d = vec2<u32>(NONE, NONE);
-            if (a != b) {
-                d = sq_dist_i64(pts[off + a], pts[off + b]);
+            // A pair of one point twice counts as -1, below any distance.
+            if (a == b) {
+                continue;
             }
-            if (i64_gt(d, best)) {
+            let d = sq_dist(pts[off + a], pts[off + b]);
+            if (sq_gt(d, best)) {
                 best_start = min(a, b);
                 best_end = max(a, b);
                 best = d;
@@ -457,16 +517,16 @@ fn dp_far(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups)
     let eps_sq = exact_mul(eps, eps);
     let a = pts[pos[s].x];
     let b = pts[pos[e].x];
-    let dx = i2f(b.x - a.x);
-    let dy = i2f(b.y - a.y);
+    let dx = diff_f32(b.x, a.x);
+    let dy = diff_f32(b.y, a.y);
     var best = 0.0;
     var index = NONE;
     var split = false;
     if (dx == 0.0 && dy == 0.0) {
         for (var q = s + 1u; q < e; q++) {
             let p = pts[pos[q].x];
-            let fx = i2f(p.x - a.x);
-            let fy = i2f(p.y - a.y);
+            let fx = diff_f32(p.x, a.x);
+            let fy = diff_f32(p.y, a.y);
             let d = exact_keep(exact_mul(fx, fx) + exact_mul(fy, fy));
             if (d > best) {
                 best = d;

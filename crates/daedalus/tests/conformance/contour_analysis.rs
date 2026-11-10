@@ -8,10 +8,12 @@
 //! pairs): degenerate ones (empty, one point, a point twice, a closing
 //! duplicate, collinear and repeated points), random walks, coarse grids
 //! (many repeated points and distance ties), a spiral, and walks far out
-//! where `x + y` and `x - y` saturate. The Douglas-Peucker jobs run open and
-//! closed with absolute epsilons (zero and negative, which copy; small; huge;
-//! infinite) and perimeter fractions. No job is one the CPU refuses or
-//! overflows on: no epsilon is NaN, and coordinate differences fit an i32.
+//! where `x + y` and `x - y` saturate, and contours across the whole i32
+//! range (differences, products and sums past i32 and i64, which the CPU
+//! takes exactly). The Douglas-Peucker jobs run open and closed with
+//! absolute epsilons (zero and negative, which copy; small; huge; infinite)
+//! and perimeter fractions. No job is one the CPU refuses: no epsilon is
+//! NaN.
 
 use eidos_contour::{
     Contour, ConvexHullScratch, DouglasPeuckerConfig, DouglasPeuckerEpsilonPolicy, PointI,
@@ -166,6 +168,46 @@ pub(super) fn analysis_inputs() -> Vec<Input> {
         .chain([tied, mirrored, low])
         .collect();
     out.push(input("far", far));
+    // Across the whole i32 range: differences, cross products, squared
+    // distances and shoelace sums past i32 and i64 (the CPU takes them
+    // exactly).
+    let (lo, hi) = (i32::MIN, i32::MAX);
+    let wide = (0..6)
+        .map(|k| {
+            let mut c: Vec<PointI> = (0..9 + k * 7)
+                .map(|_| {
+                    let r = xorshift(&mut seed);
+                    p(r as i32, (r >> 32) as i32)
+                })
+                .collect();
+            if k % 2 == 1 {
+                c.push(c[0]);
+            }
+            c
+        })
+        .chain([
+            vec![p(lo, lo), p(hi, lo), p(hi, hi), p(lo, hi)],
+            vec![p(lo, lo), p(hi, lo), p(hi, hi), p(lo, hi), p(lo, lo)],
+            vec![
+                p(lo, lo),
+                p(0, lo + 1),
+                p(hi, lo),
+                p(hi, hi),
+                p(0, 0),
+                p(lo, hi),
+            ],
+            vec![
+                p(lo, hi),
+                p(hi, lo),
+                p(0, 0),
+                p(-5, 7),
+                p(hi, hi),
+                p(lo, lo),
+                p(1, -1),
+            ],
+        ])
+        .collect();
+    out.push(input("i32 range", wide));
     out
 }
 

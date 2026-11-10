@@ -118,8 +118,8 @@ pub(crate) fn douglas_peucker(points: &[PointI], epsilon: f32, out: &mut Vec<Poi
     let last = points[points.len() - 1];
     let mut index = 0usize;
 
-    let dx = (last.x - first.x) as f32;
-    let dy = (last.y - first.y) as f32;
+    let dx = (i64::from(last.x) - i64::from(first.x)) as f32;
+    let dy = (i64::from(last.y) - i64::from(first.y)) as f32;
     let epsilon_sq = epsilon * epsilon;
     let should_split = if dx == 0.0 && dy == 0.0 {
         let mut max_distance_sq = 0.0f32;
@@ -234,14 +234,14 @@ fn farthest_from_line(points: &[PointI], dx: f32, dy: f32, line_term: f32) -> (f
 
 #[inline(always)]
 fn squared_distance_f32(a: PointI, b: PointI) -> f32 {
-    let dx = (a.x - b.x) as f32;
-    let dy = (a.y - b.y) as f32;
+    let dx = (i64::from(a.x) - i64::from(b.x)) as f32;
+    let dy = (i64::from(a.y) - i64::from(b.y)) as f32;
     dx * dx + dy * dy
 }
 
 pub(crate) fn perpendicular_distance(point: PointI, start: PointI, end: PointI) -> f32 {
-    let dx = (end.x - start.x) as f32;
-    let dy = (end.y - start.y) as f32;
+    let dx = (i64::from(end.x) - i64::from(start.x)) as f32;
+    let dy = (i64::from(end.y) - i64::from(start.y)) as f32;
     if dx == 0.0 && dy == 0.0 {
         return distance(point, start);
     }
@@ -251,12 +251,14 @@ pub(crate) fn perpendicular_distance(point: PointI, start: PointI, end: PointI) 
         / (dx * dx + dy * dy).sqrt()
 }
 
-pub(crate) fn cross(a: PointI, b: PointI, c: PointI) -> i64 {
-    let abx = (b.x - a.x) as i64;
-    let aby = (b.y - a.y) as i64;
-    let acx = (c.x - a.x) as i64;
-    let acy = (c.y - a.y) as i64;
-    abx * acy - aby * acx
+/// `(b - a) x (c - a)`, exact for every `i32` point: the differences are
+/// taken in `i64` and their products in `i128`.
+pub(crate) fn cross(a: PointI, b: PointI, c: PointI) -> i128 {
+    let abx = i64::from(b.x) - i64::from(a.x);
+    let aby = i64::from(b.y) - i64::from(a.y);
+    let acx = i64::from(c.x) - i64::from(a.x);
+    let acy = i64::from(c.y) - i64::from(a.y);
+    i128::from(abx) * i128::from(acy) - i128::from(aby) * i128::from(acx)
 }
 
 pub(crate) fn normalized_central(mu: f64, m00: f64, order: i32) -> f64 {
@@ -305,9 +307,11 @@ pub(crate) fn open_path_length(points: &[PointI]) -> f32 {
     sum
 }
 
+/// The edge length, from the exact `i64` differences rounded to `f32` (the
+/// vector kernels take the same values from the differences' magnitudes).
 pub(crate) fn distance(a: PointI, b: PointI) -> f32 {
-    let dx = (a.x - b.x) as f32;
-    let dy = (a.y - b.y) as f32;
+    let dx = (i64::from(a.x) - i64::from(b.x)) as f32;
+    let dy = (i64::from(a.y) - i64::from(b.y)) as f32;
     (dx * dx + dy * dy).sqrt()
 }
 

@@ -126,28 +126,48 @@ pub(super) fn open_path_length(points: &[PointI]) -> Option<f32> {
     }
     // SAFETY: AVX2 is present (checked above); the kernel reads only points
     // inside `points`.
-    Some(unsafe { path_scan(points) })
+    unsafe { path_scan(points) }
 }
 
+/// `None` when a difference leaves `i32` (the scalar loop then takes it
+/// in `i64`).
 #[target_feature(enable = "avx2")]
-unsafe fn path_scan(points: &[PointI]) -> f32 {
+unsafe fn path_scan(points: &[PointI]) -> Option<f32> {
     let edges = points.len().saturating_sub(1);
     let groups = edges / 8;
     let mut sum = 0.0f32;
     let mut roots = [0.0f32; 8];
     unsafe {
         let base = points.as_ptr().cast::<i32>();
+        let mut overflow = _mm256_setzero_si256();
         for group in 0..groups {
             // Points 8g..8g+8 against 8g+1..8g+9: edges 8g..8g+8, as
             // interleaved (dx, dy) pairs.
             let at = base.add(group * 16);
-            let d_low = _mm256_sub_epi32(
+            let (a_low, b_low) = (
                 _mm256_loadu_si256(at.cast()),
                 _mm256_loadu_si256(at.add(2).cast()),
             );
-            let d_high = _mm256_sub_epi32(
+            let (a_high, b_high) = (
                 _mm256_loadu_si256(at.add(8).cast()),
                 _mm256_loadu_si256(at.add(10).cast()),
+            );
+            let d_low = _mm256_sub_epi32(a_low, b_low);
+            let d_high = _mm256_sub_epi32(a_high, b_high);
+            // A difference wrapped where the operands' signs differ and the
+            // result's sign is not the minuend's.
+            overflow = _mm256_or_si256(
+                overflow,
+                _mm256_or_si256(
+                    _mm256_and_si256(
+                        _mm256_xor_si256(a_low, b_low),
+                        _mm256_xor_si256(a_low, d_low),
+                    ),
+                    _mm256_and_si256(
+                        _mm256_xor_si256(a_high, b_high),
+                        _mm256_xor_si256(a_high, d_high),
+                    ),
+                ),
             );
             let f_low = _mm256_cvtepi32_ps(d_low);
             let f_high = _mm256_cvtepi32_ps(d_high);
@@ -166,11 +186,14 @@ unsafe fn path_scan(points: &[PointI]) -> f32 {
             sum += roots[6];
             sum += roots[7];
         }
+        if _mm256_movemask_ps(_mm256_castsi256_ps(overflow)) != 0 {
+            return None;
+        }
     }
     for pair in points[groups * 8..].windows(2) {
         sum += super::distance(pair[0], pair[1]);
     }
-    sum
+    Some(sum)
 }
 
 #[cfg(test)]

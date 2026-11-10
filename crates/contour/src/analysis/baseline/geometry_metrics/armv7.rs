@@ -141,15 +141,13 @@ pub(crate) fn open_path_length(points: &[PointI]) -> Option<f32> {
         0.0
     };
     for pair in points[groups * 4..].windows(2) {
-        let dx = (pair[0].x - pair[1].x) as f32;
-        let dy = (pair[0].y - pair[1].y) as f32;
-        sum += (dx * dx + dy * dy).sqrt();
+        sum += super::distance(pair[0], pair[1]);
     }
     Some(sum)
 }
 
 /// Four edges per step: points `i..i + 4` against `i + 1..i + 5`, the
-/// squared lengths in NEON, then each lane's root and its addition to the
+/// squared lengths in NEON from the differences' magnitudes, then each lane's root and its addition to the
 /// running sum (`s8`) in VFP, lane 0 first. Returns the sum's bits.
 #[inline(never)]
 unsafe fn path_length_scan(points: *const u8, groups: usize) -> u32 {
@@ -161,10 +159,12 @@ unsafe fn path_length_scan(points: *const u8, groups: usize) -> u32 {
         "vld2.32 {{d0, d1, d2, d3}}, [{p}]",
         "add {t}, {p}, #8",
         "vld2.32 {{d16, d17, d18, d19}}, [{t}]",
-        "vsub.i32 q0, q0, q8",
-        "vsub.i32 q1, q1, q9",
-        "vcvt.f32.s32 q0, q0",
-        "vcvt.f32.s32 q1, q1",
+        // |dx| and |dy| as u32 (exact for any two i32s), then to f32:
+        // the squares of the scalar's rounded i64 differences.
+        "vabd.s32 q0, q0, q8",
+        "vabd.s32 q1, q1, q9",
+        "vcvt.f32.u32 q0, q0",
+        "vcvt.f32.u32 q1, q1",
         "vmul.f32 q0, q0, q0",
         "vmul.f32 q1, q1, q1",
         "vadd.f32 q0, q0, q1",

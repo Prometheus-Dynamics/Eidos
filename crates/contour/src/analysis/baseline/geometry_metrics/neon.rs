@@ -104,8 +104,10 @@ unsafe fn path_scan(points: &[PointI]) -> f32 {
             // Points 4g..4g+4 and 4g+1..4g+5: edges 4g..4g+4.
             let from = vld2q_s32(base.add(group * 8));
             let to = vld2q_s32(base.add(group * 8 + 2));
-            let dx = vcvtq_f32_s32(vsubq_s32(from.0, to.0));
-            let dy = vcvtq_f32_s32(vsubq_s32(from.1, to.1));
+            // |dx| and |dy| as u32 (exact for any two i32s), then to f32:
+            // the squares of the scalar's rounded i64 differences.
+            let dx = vcvtq_f32_u32(vreinterpretq_u32_s32(vabdq_s32(from.0, to.0)));
+            let dy = vcvtq_f32_u32(vreinterpretq_u32_s32(vabdq_s32(from.1, to.1)));
             let length = vsqrtq_f32(vaddq_f32(vmulq_f32(dx, dx), vmulq_f32(dy, dy)));
             sum += vgetq_lane_f32::<0>(length);
             sum += vgetq_lane_f32::<1>(length);

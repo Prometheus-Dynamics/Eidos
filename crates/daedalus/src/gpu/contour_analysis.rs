@@ -4,7 +4,7 @@
 //! [`eidos_contour::approximate_contour_douglas_peucker_into`].
 //!
 //! The perimeter and area are one invocation per contour in the CPU's
-//! summation order (unfused f32 edge lengths; wrapping i64 cross products).
+//! summation order (unfused f32 edge lengths; exact i128 shoelace sums).
 //! The hull sorts every point by (contour, x, y) and runs the CPU's
 //! monotone chain per contour. Douglas-Peucker runs its recursion as rounds
 //! over segments: each round gives every active segment its farthest
