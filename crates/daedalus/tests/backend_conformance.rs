@@ -63,6 +63,8 @@ mod mask;
 mod mask_filters;
 #[path = "conformance/motion.rs"]
 mod motion;
+#[path = "conformance/sampling.rs"]
+mod sampling;
 
 /// How close a backend's output must be to the reference.
 #[derive(Clone, Copy, Debug)]
@@ -2669,6 +2671,69 @@ const SWEEP_STEP: f64 = (1.0 / 0.3 - 1.0 / 8.0) / 95.0;
 /// The ops with more than one backend.
 const CASES: &[Case] = &[
     Case {
+        op: "sampling.sample_grid",
+        tolerance: Tolerance::Exact,
+        inputs: sampling::sampling_inputs,
+        reference: sampling::sample_grid_cpu,
+        cpu: sampling::sample_grid_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", sampling::sample_grid_gpu)],
+    },
+    Case {
+        op: "sampling.sample_grid_direct",
+        tolerance: Tolerance::Exact,
+        inputs: sampling::sampling_inputs,
+        reference: sampling::sample_grid_direct_cpu,
+        cpu: sampling::sample_grid_direct_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", sampling::sample_grid_direct_gpu)],
+    },
+    Case {
+        op: "sampling.sample_cell_grid_direct",
+        tolerance: Tolerance::Exact,
+        inputs: sampling::sampling_inputs,
+        reference: sampling::sample_cell_grid_cpu,
+        cpu: sampling::sample_cell_grid_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", sampling::sample_cell_grid_gpu)],
+    },
+    Case {
+        op: "sampling.sample_homography_grid_direct",
+        tolerance: Tolerance::Exact,
+        inputs: sampling::sampling_inputs,
+        reference: sampling::sample_homography_grid_cpu,
+        cpu: sampling::sample_homography_grid_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", sampling::sample_homography_grid_gpu)],
+    },
+    Case {
+        op: "sampling.sample_remap",
+        tolerance: Tolerance::Exact,
+        inputs: sampling::sampling_inputs,
+        reference: sampling::sample_remap_cpu,
+        cpu: sampling::sample_remap_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", sampling::sample_remap_gpu)],
+    },
+    Case {
+        op: "sampling.sample_remap_linear",
+        tolerance: Tolerance::Exact,
+        inputs: sampling::sampling_inputs,
+        reference: sampling::sample_remap_linear_cpu,
+        cpu: sampling::sample_remap_linear_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", sampling::sample_remap_linear_gpu)],
+    },
+    Case {
+        op: "sampling.extract_patch",
+        tolerance: Tolerance::Exact,
+        inputs: sampling::sampling_inputs,
+        reference: sampling::extract_patch_cpu,
+        cpu: sampling::extract_patch_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", sampling::extract_patch_gpu)],
+    },
+    Case {
         op: "draw.overlay_frame",
         tolerance: Tolerance::Exact,
         inputs: draw::draw_inputs,
@@ -4353,6 +4418,15 @@ const CASES: &[Case] = &[
 fn inventory_ops(case_op: &str) -> &'static [&'static str] {
     match case_op {
         "gpu.invert" => &["eidos.mask.invert"],
+        "sampling.sample_grid" => &["eidos.sampling.sample_grid"],
+        "sampling.sample_grid_direct" => &["eidos.sampling.sample_grid_direct"],
+        "sampling.sample_cell_grid_direct" => &["eidos.sampling.sample_cell_grid_direct"],
+        "sampling.sample_homography_grid_direct" => {
+            &["eidos.sampling.sample_homography_grid_direct"]
+        }
+        "sampling.sample_remap" => &["eidos.sampling.sample_remap"],
+        "sampling.sample_remap_linear" => &["eidos.sampling.sample_remap_linear"],
+        "sampling.extract_patch" => &["eidos.sampling.extract_patch"],
         "color.rgb_to_hsv" => &["eidos.color.rgb_to_hsv"],
         "color.hsv_to_rgb" => &["eidos.color.hsv_to_rgb"],
         "color.rgb_to_hls" => &["eidos.color.rgb_to_hls"],

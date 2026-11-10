@@ -513,13 +513,13 @@ eidos.motion.lucas_kanade_driver,extension,neon,dotprod,1,"CM5, RK3588S (A76); R
 eidos.motion.lucas_kanade_driver,extension,neon,fp16,1,"CM5, RK3588S (A76); RK3566 (A55)","LK gradients and residuals, if the mapper gate allows (it is chaotic: 20-seed gate)"
 eidos.motion.lucas_kanade_driver,extension,x86,avx512bw,1,desktop and server x86 (runtime-detected),SAD and patch sums
 eidos.motion.lucas_kanade_driver,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
-eidos.sampling.sample_grid,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.sampling.sample_grid_direct,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.sampling.sample_cell_grid_direct,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.sampling.sample_homography_grid_direct,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.sampling.sample_remap,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.sampling.sample_remap_linear,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.sampling.extract_patch,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.sampling.sample_grid,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.sampling.sample_grid_direct,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.sampling.sample_cell_grid_direct,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.sampling.sample_homography_grid_direct,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.sampling.sample_remap,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.sampling.sample_remap_linear,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.sampling.extract_patch,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.features.fast,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",ORB moment sums and rBRIEF pair compares
 eidos.features.fast,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","Harris/Shi-Tomasi response, if the feature gate allows"
 eidos.features.fast,extension,x86,avx512bw,3,desktop and server x86 (runtime-detected),FAST ring compares

@@ -10552,10 +10552,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/sampling/src/luma_sampling/rvv.rs",
         "eidos_sampling::tests::clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.sample_grid",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/sampling.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.sampling.sample_grid_direct",
@@ -10606,10 +10607,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/sampling/src/luma_sampling/rvv.rs",
         "eidos_sampling::tests::clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.sample_grid_direct",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/sampling.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.sampling.sample_cell_grid_direct",
@@ -10660,10 +10662,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/sampling/src/luma_sampling/rvv.rs",
         "eidos_sampling::grid::cell_mean::column_sums_match_per_cell_means",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.sample_cell_grid_direct",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/sampling.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.sampling.sample_homography_grid_direct",
@@ -10714,10 +10717,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/sampling/src/luma_sampling/rvv.rs",
         "eidos_sampling::tests::clamp_bilinear_homography_grids_match_the_per_point_route_at_every_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.sample_homography_grid_direct",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/sampling.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.sampling.sample_remap",
@@ -10764,10 +10768,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/sampling/src/luma_sampling/rvv.rs",
         "eidos_sampling::luma_sampling::rvv::rvv_remap_rows_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.sample_remap",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/sampling.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.sampling.sample_remap_linear",
@@ -10818,10 +10823,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/sampling/src/luma_sampling/rvv.rs",
         "eidos_sampling::luma_sampling::vector::bilinear_rows_match_the_scalar_row_at_every_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.sample_remap_linear",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/sampling.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.sampling.extract_patch",
@@ -10871,10 +10877,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/sampling/src/luma_sampling/patch_rows.rs",
         "eidos_sampling::luma_sampling::patch_rows::rvv_patch_rows_copy_exactly",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.extract_patch",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/sampling.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.features.fast",
@@ -13051,6 +13058,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/raycast.wgsl",
         reason: "dispatch or helper code of reconstruction.tsdf; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/daedalus/src/gpu/shaders/sampling.wgsl",
+        reason: "dispatch or helper code of sampling.grid; its kernels are registered under the family's ops",
     },
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/stereo_bm.wgsl",

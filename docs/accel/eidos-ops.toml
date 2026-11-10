@@ -876,6 +876,12 @@ x86_ops = [
   "sample_homography_grid_direct", "sample_remap_linear", "extract_patch",
 ]
 op_dirs = { extract_patch = "patch_rows" }
+gpu_claims = ["daedalus/src/gpu/sampling.rs", "daedalus/src/gpu/shaders/sampling.wgsl"]
+gpu_ops = [
+  "sample_grid", "sample_grid_direct", "sample_cell_grid_direct",
+  "sample_homography_grid_direct", "sample_remap", "sample_remap_linear", "extract_patch",
+]
+named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 # RVV (sampling/src/luma_sampling/rvv.rs): the nearest dense remap rows (strided map
 # loads, RMM rounding, Clamp / Constant borders, vluxei32 gathers).
 rvv_ops = ["sample_remap"]
