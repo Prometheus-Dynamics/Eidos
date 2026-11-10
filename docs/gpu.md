@@ -76,7 +76,22 @@ the `gpu` feature on the device the engine would open. Without an adapter it pri
 
 The Vulkan loader's `VK_DRIVER_FILES` picks the driver, e.g.
 `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json` for llvmpipe, which runs the GPU
-tests on any machine.
+tests on any machine. The GPU cases run one after another on one thread; a case that panics (a
+driver error, say) is reported as that case's `FAIL` and the cases after it still run.
+
+`scripts/gpu-conformance-adapters.sh [ICD_JSON...]` runs the list once per Vulkan driver (by
+default every driver of this machine with a device) and prints each adapter's `ok`, `FAIL` and
+`skipped` counts. It is the local gate for a GPU kernel change: llvmpipe alone hides real
+hardware's compiler (a fused or reassociated float expression, a shader the driver fails to
+compile), so a change is gated on every adapter at hand, each ending `FAIL=0 skipped=0`.
+
+Verified on 2026-11-10, the whole list (200 GPU results) on each of:
+
+| Adapter | Driver |
+|---|---|
+| llvmpipe (LLVM 22.1.8, 256 bits) | Mesa lavapipe |
+| AMD Radeon RX 6800 XT (NAVI21) | Mesa RADV |
+| NVIDIA GeForce RTX 4060 | NVIDIA proprietary |
 
 ## Exact f32 arithmetic
 
@@ -84,18 +99,22 @@ A float kernel can equal its CPU path bit for bit when it does the CPU's IEEE `f
 the CPU's order. Two things in WGSL get in the way, and `gpu::EXACT_WGSL` (`shaders/exact.wgsl`,
 prepended to a kernel's source) handles both:
 
-- **Contraction.** WGSL lets a driver fuse a multiply and a following add into one fused
-  multiply-add, which skips the product's rounding (radeon does, lavapipe does not). The CPU never
-  fuses (Eidos's CPU paths are unfused by policy). `exact_mul(a, b)` is `a * b + exact_zero`,
-  where `exact_zero` is a private copy of a uniform the host fills with 0.0. The compiler cannot
-  see that the value is zero, so the add stays. A driver may still fuse the product, but only into
-  that add, and a fused multiply-add of a zero rounds the product once, exactly as a multiply
-  does. Products that feed an add or a subtract go through `exact_mul`; a product by a power of
-  two is exact either way.
+- **Contraction and reassociation.** WGSL lets a driver fuse a multiply and a following add into
+  one fused multiply-add, which skips the product's rounding, and real compilers go further:
+  radeon's saw through an add of a zero inside larger kernels, and NVIDIA's reassociates a
+  chain of adds (`((1 - w0) - w1) - w2`) and distributes a constant factor over a sum
+  (`60 * (q + 4)` as `60 q + 240`). The CPU never fuses or reorders (Eidos's CPU paths are unfused
+  by policy). `exact_keep(x)` passes `x` through an integer OR with the bits of `exact_zero`, a
+  private copy of a uniform the host fills with 0.0. The compiler cannot see through it, so `x` is
+  rounded on its own and nothing is fused or reordered across it. `exact_mul(a, b)` keeps its
+  operands and its product. Products that feed an add or a subtract go through `exact_mul`, and a
+  chain of three or more plain adds goes through `exact_keep` between its steps; a product by a
+  power of two is exact either way. (An earlier form added `exact_zero` instead of the OR; radeon
+  and NVIDIA saw through it.)
 - **Division and square root.** WGSL allows 2.5 ulp for `a / b` and less for `sqrt`.
   `exact_div` and `exact_sqrt` take one correction from the residual: `a - q * b` comes from
   Dekker's exact product (`exact_product`, Veltkamp's split, only rounded adds and multiplies, each
-  behind `exact_zero`), and `q + r / b` rounds to the correctly rounded quotient (the square root
+  behind `exact_keep`), and `q + r / b` rounds to the correctly rounded quotient (the square root
   likewise).
 
 What it assumes: division and square root within the ulps WGSL allows, f32 adds and multiplies

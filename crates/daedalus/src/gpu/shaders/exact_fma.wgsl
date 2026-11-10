@@ -9,9 +9,9 @@
 // calls this sets `exact_zero` first (exact.wgsl).
 
 fn exact_two_sum(a: f32, b: f32) -> vec2<f32> {
-    let s = (a + b) + exact_zero;
-    let bb = (s - a) + exact_zero;
-    let e = ((a - ((s - bb) + exact_zero)) + exact_zero) + ((b - bb) + exact_zero);
+    let s = exact_keep(a + b);
+    let bb = exact_keep(s - a);
+    let e = exact_keep(exact_keep(a - exact_keep(s - bb)) + exact_keep(b - bb));
     return vec2<f32>(s, e);
 }
 
@@ -27,5 +27,5 @@ fn exact_fma(a: f32, b: f32, c: f32) -> f32 {
         let up = (r.y > 0.0) == (z > 0.0);
         z = bitcast<f32>(select(bits - 1u, bits + 1u, up));
     }
-    return (v.x + z) + exact_zero;
+    return exact_keep(v.x + z);
 }

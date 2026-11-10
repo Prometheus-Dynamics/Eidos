@@ -667,7 +667,10 @@ fn cubic_weights(x: f32) -> array<f32, 4> {
     let w1 = exact_mul(exact_mul(exact_mul(1.25, x) - 2.25, x), x) + 1.0;
     let u = 1.0 - x;
     let w2 = exact_mul(exact_mul(exact_mul(1.25, u) - 2.25, u), u) + 1.0;
-    return array<f32, 4>(w0, w1, w2, ((1.0 - w0) - w1) - w2);
+    // The chain keeps its order through `exact_keep`: NVIDIA's compiler
+    // reassociates a plain chain of adds (half of these weights came out an
+    // ulp off).
+    return array<f32, 4>(w0, w1, w2, exact_keep(exact_keep(1.0 - w0) - w1) - w2);
 }
 
 fn sample_cubic(p: vec2<f32>, ch: u32) -> u32 {

@@ -614,7 +614,8 @@ fn rgb_to_hls_pixel(p: vec4<u32>) -> vec3<u32> {
         if (l < 0.5) {
             s = exact_div(diff, vmax + vmin);
         } else {
-            s = exact_div(diff, (2.0 - vmax) - vmin);
+            // In order (NVIDIA's compiler reassociates a plain chain).
+            s = exact_div(diff, exact_keep(2.0 - vmax) - vmin);
         }
         diff = exact_div(60.0, diff);
         if (vmax == r) {

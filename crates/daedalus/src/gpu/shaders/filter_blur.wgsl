@@ -41,14 +41,12 @@ fn sat_add(a: u32, b: u32) -> u32 {
     return select(sum, MAX_U32, sum < a);
 }
 
+// The saturating product, from the exact 64-bit one (wide.wgsl). A
+// `MAX_U32 / b` overflow test here made NVIDIA's compiler fail the pipeline
+// (NVVM compilation failed, and the device lost).
 fn sat_mul(a: u32, b: u32) -> u32 {
-    if (a == 0u || b == 0u) {
-        return 0u;
-    }
-    if (a > MAX_U32 / b) {
-        return MAX_U32;
-    }
-    return a * b;
+    let p = mul_wide(a, b);
+    return select(p.x, MAX_U32, p.y != 0u);
 }
 
 @compute @workgroup_size(64)

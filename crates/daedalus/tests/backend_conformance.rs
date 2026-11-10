@@ -4886,6 +4886,24 @@ fn run_gpu(case: &Case, device: Option<&eidos_daedalus::gpu::GpuDevice>) -> GpuR
     worst_gpu
 }
 
+/// [`run_gpu`], with a panic (a driver validation error, say) caught and
+/// reported as that case's failure on every GPU backend, so one case cannot
+/// hide the verdicts of the cases after it.
+#[cfg(feature = "gpu")]
+fn run_gpu_caught(case: &Case, device: Option<&eidos_daedalus::gpu::GpuDevice>) -> GpuRun {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_gpu(case, device))).unwrap_or_else(
+        |panic| {
+            let message = panic
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| panic.downcast_ref::<&str>().copied())
+                .unwrap_or("a non-string panic");
+            let message = format!("panicked: {}", message.replace('\n', " "));
+            vec![Some(Err(message)); case.gpu.len()]
+        },
+    )
+}
+
 #[test]
 fn every_backend_matches_the_reference() {
     #[cfg(feature = "gpu")]
@@ -4916,7 +4934,7 @@ fn every_backend_matches_the_reference() {
         let gpu_thread = scope.spawn(|| {
             CASES
                 .iter()
-                .map(|case| run_gpu(case, device))
+                .map(|case| run_gpu_caught(case, device))
                 .collect::<Vec<_>>()
         });
         for _ in 0..workers.min(CASES.len()) {
