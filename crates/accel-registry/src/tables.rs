@@ -10448,10 +10448,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/motion/src/flow/block_matching/rvv.rs",
         "eidos_motion::flow::block_matching::rvv::rvv_block_search_matches_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.dense_block_matching",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/block_matching.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.motion.lucas_kanade_driver",
@@ -10986,10 +10987,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/features/src/response/rvv.rs",
         "eidos_features::response::rvv::rvv_good_features_matches_scalar_cov_row",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.good_features",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/shaders/good_features.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.features.orb",
@@ -11042,7 +11044,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.features.orb",
         Backend::Gpu,
-        "crates/daedalus/src/gpu/pyramid.rs",
+        "crates/daedalus/src/gpu/shaders/good_features.wgsl",
         "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
@@ -11096,7 +11098,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.features.brief",
         Backend::Gpu,
-        "crates/daedalus/src/gpu/pyramid.rs",
+        "crates/daedalus/src/gpu/shaders/good_features.wgsl",
         "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
@@ -11150,7 +11152,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.features.feature_pyramid",
         Backend::Gpu,
-        "crates/daedalus/src/gpu/pyramid.rs",
+        "crates/daedalus/src/gpu/shaders/good_features.wgsl",
         "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
@@ -11256,10 +11258,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/features/src/response/rvv.rs",
         "eidos_features::response::rvv::rvv_row_sum_differences_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.response_box_sums",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/shaders/good_features.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.features.response_reach_scan",
@@ -11310,10 +11313,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/features/src/response/rvv.rs",
         "eidos_features::response::rvv::rvv_reach_matches_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.response_reach_scan",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/shaders/good_features.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.features.match",
@@ -12955,6 +12959,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/bitset_check.wgsl",
         reason: "dispatch or helper code of scratch.bitset; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/daedalus/src/gpu/shaders/block_matching.wgsl",
+        reason: "dispatch or helper code of motion.flow; its kernels are registered under the family's ops",
     },
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/camera.wgsl",

@@ -854,8 +854,10 @@ wired_ops.lucas_kanade_driver = [["crates/motion/src/flow/lucas_kanade/mod.rs", 
 x86_ops = ["sparse_lucas_kanade"]
 neon_ops = ["sparse_lucas_kanade", "lucas_kanade_driver", "dense_block_matching"]
 neon_own_ops = ["dense_block_matching"]
-gpu_claims = ["daedalus/src/gpu/lucas_kanade.rs", "daedalus/src/gpu/shaders/lucas_kanade.wgsl"]
-gpu_ops = ["sparse_lucas_kanade", "lucas_kanade_driver"]
+# GPU dense block matching (daedalus/src/gpu/block_matching.rs): one invocation per grid point,
+# the CPU's search order, tie rule and early stop, on every luma layout of the pair.
+gpu_claims = ["daedalus/src/gpu/lucas_kanade.rs", "daedalus/src/gpu/shaders/lucas_kanade.wgsl", "daedalus/src/gpu/block_matching.rs", "daedalus/src/gpu/shaders/block_matching.wgsl"]
+gpu_ops = ["sparse_lucas_kanade", "lucas_kanade_driver", "dense_block_matching"]
 named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 
@@ -936,8 +938,12 @@ ops = ["fast", "good_features", "orb", "brief", "feature_pyramid", "corner_subpi
 # gradient sums stay scalar (their call site is an ungated cfg arm).
 rvv_ops = ["fast", "orb", "brief", "feature_pyramid", "good_features", "response_box_sums", "response_reach_scan", "corner_subpix"]
 # GPU: daedalus/src/gpu (one kernel file per op).
-gpu_claims = ["daedalus/src/gpu/fast.rs", "daedalus/src/gpu/shaders/fast.wgsl", "daedalus/src/gpu/pyramid.rs", "daedalus/src/gpu/shaders/pyramid.wgsl", "daedalus/src/gpu/subpix.rs", "daedalus/src/gpu/shaders/subpix.wgsl"]
-gpu_ops = ["fast", "feature_pyramid", "brief", "orb", "corner_subpix"]
+# GPU good features (daedalus/src/gpu/good_features.rs): the response maps' running box sums
+# in the CPU's f64 order (soft f64), the quality threshold, the 3x3 peaks, the bitonic
+# strongest-first order, the minimum-distance walk as a fixed point over the CPU's grid
+# cells, and the region search's reach bound with exact box sums.
+gpu_claims = ["daedalus/src/gpu/fast.rs", "daedalus/src/gpu/shaders/fast.wgsl", "daedalus/src/gpu/pyramid.rs", "daedalus/src/gpu/shaders/pyramid.wgsl", "daedalus/src/gpu/subpix.rs", "daedalus/src/gpu/shaders/subpix.wgsl", "daedalus/src/gpu/good_features.rs", "daedalus/src/gpu/shaders/good_features.wgsl"]
+gpu_ops = ["fast", "feature_pyramid", "brief", "orb", "corner_subpix", "good_features", "response_box_sums", "response_reach_scan"]
 named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 # Listed rather than read from the route ledger, which shows corner_subpix missing on neon until
 # the board profile runs again.

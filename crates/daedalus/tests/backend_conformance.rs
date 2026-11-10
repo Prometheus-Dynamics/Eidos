@@ -45,6 +45,8 @@ use eidos_reconstruction::{
 };
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 
+#[path = "conformance/block_matching.rs"]
+mod block_matching;
 #[path = "conformance/color.rs"]
 mod color;
 #[path = "conformance/components.rs"]
@@ -53,6 +55,8 @@ mod components;
 mod contour;
 #[path = "conformance/draw.rs"]
 mod draw;
+#[path = "conformance/features_detect.rs"]
+mod features_detect;
 #[path = "conformance/filter_adjust.rs"]
 mod filter_adjust;
 #[path = "conformance/filter_blur.rs"]
@@ -3916,6 +3920,42 @@ const CASES: &[Case] = &[
         gpu: &[("gpu", source_stats_gpu)],
     },
     Case {
+        op: "features.response_map",
+        tolerance: Tolerance::Exact,
+        inputs: features_detect::detect_inputs,
+        reference: features_detect::response_map_cpu,
+        cpu: features_detect::response_map_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", features_detect::response_map_gpu)],
+    },
+    Case {
+        op: "features.good_features",
+        tolerance: Tolerance::Exact,
+        inputs: features_detect::detect_inputs,
+        reference: features_detect::detect_cpu,
+        cpu: features_detect::detect_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", features_detect::detect_gpu)],
+    },
+    Case {
+        op: "features.good_features_region",
+        tolerance: Tolerance::Exact,
+        inputs: features_detect::detect_inputs,
+        reference: features_detect::region_cpu,
+        cpu: features_detect::region_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", features_detect::region_gpu)],
+    },
+    Case {
+        op: "motion.dense_block_matching",
+        tolerance: Tolerance::Exact,
+        inputs: block_matching::block_inputs,
+        reference: block_matching::block_matching_cpu,
+        cpu: block_matching::block_matching_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", block_matching::block_matching_gpu)],
+    },
+    Case {
         op: "features.fast",
         tolerance: Tolerance::Exact,
         inputs: grey_inputs,
@@ -4729,6 +4769,10 @@ fn inventory_ops(case_op: &str) -> &'static [&'static str] {
         "frame.vector_layer" => &["eidos.frame.vector_layer"],
         "scratch.bitset_row_scan" => &["eidos.scratch.bitset_row_scan"],
         "features.fast" => &["eidos.features.fast"],
+        "motion.dense_block_matching" => &["eidos.motion.dense_block_matching"],
+        "features.response_map" => &["eidos.features.response_box_sums"],
+        "features.good_features" => &["eidos.features.good_features"],
+        "features.good_features_region" => &["eidos.features.response_reach_scan"],
         "features.match" => &["eidos.features.match"],
         "features.corner_subpix" => &["eidos.features.corner_subpix"],
         "motion.sparse_lucas_kanade" => &[
