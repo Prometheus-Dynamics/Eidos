@@ -5,6 +5,7 @@ All notable changes to this workspace should be documented in this file.
 The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
+- **Tests: the backend conformance cases run in parallel.** The CPU halves of `every_backend_matches_the_reference` run on a thread pool and the GPU paths on one thread beside it; the output and its order are unchanged.
 - **Color: the RVV build compiles again.** The RVV L*u*v* rows use the renamed `LUV_RGB_TO_XYZ` and `LUV_XYZ_TO_RGB` matrices (same values).
 - **Sampling: GPU kernels for every `sampling.grid` op (`GpuSampling`).** Grid centres and points, cell means, majority, min, max and adaptive cells, homography grids (the CPU's i128 steps and f64 quotients in soft f64), nearest and bilinear dense remaps and patches, on every luma layout and border, byte for byte against the CPU op on lavapipe. Mali, BXM and other board GPUs are written, untested on board.
 - **Color: GPU kernels for every `color.conversions` op (`GpuColor`).** Packed colour spaces, channel orders, alpha, Bayer, YUV, luma, colour masks, histograms and statistics, byte for byte against the CPU op on lavapipe. Mali, BXM and other board GPUs are written, untested on board.

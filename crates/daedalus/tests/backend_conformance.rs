@@ -4679,6 +4679,49 @@ fn record_gpu(
     }
 }
 
+/// The CPU verdict of one case over all its inputs.
+fn run_cpu(case: &Case) -> Result<String, String> {
+    let inputs = (case.inputs)();
+    let mut worst = Ok(String::new());
+    for input in &inputs {
+        assert_eq!(input.grey.len(), input.width * input.height);
+        let reference = (case.reference)(input);
+        if let Err(e) = check(case.tolerance, &reference, &(case.cpu)(input)) {
+            worst = Err(format!("{}: {e}", input.name));
+        }
+    }
+    worst.map(|_| format!("{} inputs", inputs.len()))
+}
+
+/// One verdict per GPU path of a case (`None` where no adapter ran it).
+#[cfg(feature = "gpu")]
+type GpuRun = Vec<Option<Result<String, String>>>;
+
+/// The GPU verdicts of one case over all its inputs.
+#[cfg(feature = "gpu")]
+fn run_gpu(case: &Case, device: Option<&eidos_daedalus::gpu::GpuDevice>) -> GpuRun {
+    let mut worst_gpu: GpuRun = vec![None; case.gpu.len()];
+    let Some(device) = device else {
+        return worst_gpu;
+    };
+    if case.gpu.is_empty() {
+        return worst_gpu;
+    }
+    for input in &(case.inputs)() {
+        let reference = (case.reference)(input);
+        let name = &input.name;
+        for ((_, gpu), worst) in case.gpu.iter().zip(&mut worst_gpu) {
+            let result = check(case.tolerance, &reference, &gpu(device, input))
+                .map(|d| format!("{name}: {d}"))
+                .map_err(|e| format!("{name}: {e}"));
+            if worst.as_ref().is_none_or(|w| w.is_ok()) {
+                *worst = Some(result);
+            }
+        }
+    }
+    worst_gpu
+}
+
 #[test]
 fn every_backend_matches_the_reference() {
     #[cfg(feature = "gpu")]
@@ -4693,9 +4736,47 @@ fn every_backend_matches_the_reference() {
     }
     #[cfg(not(feature = "gpu"))]
     eprintln!("conformance gpu skipped: no GPU backend in this build (feature `gpu`)");
+    #[cfg(feature = "gpu")]
+    let device = device.as_ref();
+    // The cases are independent, so their CPU halves run on a pool of
+    // threads. The GPU paths share one device, so one more thread runs them
+    // in case order. Results are reported and recorded here, in case order.
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let done: Vec<std::sync::Mutex<Option<Result<String, String>>>> =
+        CASES.iter().map(|_| std::sync::Mutex::new(None)).collect();
+    #[cfg(feature = "gpu")]
+    let mut gpu_runs: Vec<GpuRun> = Vec::new();
+    std::thread::scope(|scope| {
+        #[cfg(feature = "gpu")]
+        let gpu_thread = scope.spawn(|| {
+            CASES
+                .iter()
+                .map(|case| run_gpu(case, device))
+                .collect::<Vec<_>>()
+        });
+        for _ in 0..workers.min(CASES.len()) {
+            scope.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(case) = CASES.get(i) else { break };
+                    *done[i].lock().expect("a case slot") = Some(run_cpu(case));
+                }
+            });
+        }
+        #[cfg(feature = "gpu")]
+        {
+            gpu_runs = gpu_thread.join().expect("the GPU cases");
+        }
+    });
     let mut failures = Vec::new();
-    for case in CASES {
-        let inputs = (case.inputs)();
+    #[cfg(feature = "gpu")]
+    let mut gpu_runs = gpu_runs.into_iter();
+    for (case, cpu) in CASES.iter().zip(done) {
+        let cpu = cpu
+            .into_inner()
+            .expect("a case slot")
+            .expect("every case ran");
         let mut report = |backend: &str, result: Result<String, String>| match result {
             Ok(detail) => eprintln!("conformance {} {backend} ok {detail}", case.op),
             Err(detail) => {
@@ -4703,34 +4784,16 @@ fn every_backend_matches_the_reference() {
                 failures.push(format!("{} on {backend}: {detail}", case.op));
             }
         };
-        let mut worst_cpu = Ok(String::new());
+        report("cpu", cpu);
         #[cfg(feature = "gpu")]
-        let mut worst_gpu: Vec<Option<Result<String, String>>> = vec![None; case.gpu.len()];
-        for input in &inputs {
-            assert_eq!(input.grey.len(), input.width * input.height);
-            let reference = (case.reference)(input);
-            let name = &input.name;
-            if let Err(e) = check(case.tolerance, &reference, &(case.cpu)(input)) {
-                worst_cpu = Err(format!("{name}: {e}"));
-            }
-            #[cfg(feature = "gpu")]
-            if let Some(device) = device.as_ref() {
-                for ((_, gpu), worst) in case.gpu.iter().zip(&mut worst_gpu) {
-                    let result = check(case.tolerance, &reference, &gpu(device, input))
-                        .map(|d| format!("{name}: {d}"))
-                        .map_err(|e| format!("{name}: {e}"));
-                    if worst.as_ref().is_none_or(|w| w.is_ok()) {
-                        *worst = Some(result);
-                    }
-                }
-            }
-        }
-        report("cpu", worst_cpu.map(|_| format!("{} inputs", inputs.len())));
-        #[cfg(feature = "gpu")]
-        for ((backend, _), worst) in case.gpu.iter().zip(worst_gpu) {
+        for ((backend, _), worst) in case
+            .gpu
+            .iter()
+            .zip(gpu_runs.next().expect("a GPU run per case"))
+        {
             match worst {
                 Some(result) => {
-                    record_gpu(case.op, backend, device.as_ref(), &result);
+                    record_gpu(case.op, backend, device, &result);
                     report(backend, result)
                 }
                 None => eprintln!("conformance {} {backend} skipped", case.op),
