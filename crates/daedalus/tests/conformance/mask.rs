@@ -22,9 +22,13 @@ pub(super) fn mask_inputs() -> Vec<Input> {
         let grey: Vec<u8> = (0..w * h)
             .map(|i| {
                 let (x, y) = ((i % w) as f64, (i / w) as f64);
-                let t = texture(x * 0.11, y * 0.11);
+                // `texture` is 0..255: scaled to 0..1, the blobs are where
+                // the coarse noise is over 0.55, and the fine noise moves
+                // each level by up to 20.
+                let t = texture(x * 0.11, y * 0.11) / 255.0;
                 let base = if t > 0.55 { 190.0 } else { 60.0 };
-                (base + 40.0 * (texture(x * 0.7, y * 0.7) - 0.5)).clamp(0.0, 255.0) as u8
+                let fine = texture(x * 0.7, y * 0.7) / 255.0;
+                (base + 40.0 * (fine - 0.5)).clamp(0.0, 255.0) as u8
             })
             .collect();
         out.push(Input::grey(format!("blobs {w}x{h}"), w, h, grey));
