@@ -439,8 +439,8 @@ eidos.mask.prepare_watershed,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",G
 eidos.mask.skeletonize,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.mask.skeletonize_zhang_suen,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.mask.fill_holes,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
-eidos.mask.remove_small_holes,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.mask.remove_small_noise,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.mask.remove_small_holes,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.mask.remove_small_noise,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.mask.clear_border,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.mask.filter_majority,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.mask.gate_by_gradient,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
@@ -451,19 +451,19 @@ eidos.mask.apply_sparse,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU ke
 eidos.mask.prune_sparse,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.mask.connected_components,extension,x86,bmi1/bmi2 tzcnt/lzcnt/pext,4,desktop and server x86 (runtime-detected),run starts and ends from bitmasks
 eidos.mask.connected_components,extension,rvv,zbb ctz/clz,4,K230D (C908),run starts and ends
-eidos.mask.connected_components,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.mask.connected_components,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.mask.component_stats_run_length,extension,x86,bmi1/bmi2 tzcnt/lzcnt/pext,4,desktop and server x86 (runtime-detected),run starts and ends from bitmasks
 eidos.mask.component_stats_run_length,extension,rvv,zbb ctz/clz,4,K230D (C908),run starts and ends
-eidos.mask.component_stats_run_length,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.mask.component_stats_run_length,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.mask.component_stats_run_length_release_workspace,extension,x86,bmi1/bmi2 tzcnt/lzcnt/pext,4,desktop and server x86 (runtime-detected),run starts and ends from bitmasks
 eidos.mask.component_stats_run_length_release_workspace,extension,rvv,zbb ctz/clz,4,K230D (C908),run starts and ends
-eidos.mask.component_stats_run_length_release_workspace,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.mask.component_stats_run_length_release_workspace,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.mask.component_stats_block2x2_run_length,extension,x86,bmi1/bmi2 tzcnt/lzcnt/pext,4,desktop and server x86 (runtime-detected),run starts and ends from bitmasks
 eidos.mask.component_stats_block2x2_run_length,extension,rvv,zbb ctz/clz,4,K230D (C908),run starts and ends
-eidos.mask.component_stats_block2x2_run_length,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.mask.component_stats_block2x2_run_length,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.mask.component_stats_quad_like_candidates,extension,x86,bmi1/bmi2 tzcnt/lzcnt/pext,4,desktop and server x86 (runtime-detected),run starts and ends from bitmasks
 eidos.mask.component_stats_quad_like_candidates,extension,rvv,zbb ctz/clz,4,K230D (C908),run starts and ends
-eidos.mask.component_stats_quad_like_candidates,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.mask.component_stats_quad_like_candidates,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.contour.raster_boundary_scan,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.contour.suzuki_abe_external_border_following,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.contour.suzuki_abe_ccomp_border_following,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet

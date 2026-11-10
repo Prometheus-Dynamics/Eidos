@@ -98,7 +98,7 @@ pub(super) fn contour_inputs() -> Vec<Input> {
     out
 }
 
-fn drawn(name: &str, w: usize, h: usize, on: impl Fn(i32, i32) -> bool) -> Input {
+pub(super) fn drawn(name: &str, w: usize, h: usize, on: impl Fn(i32, i32) -> bool) -> Input {
     let mask = (0..w * h)
         .map(|i| {
             if on((i % w) as i32, (i / w) as i32) {
@@ -112,7 +112,7 @@ fn drawn(name: &str, w: usize, h: usize, on: impl Fn(i32, i32) -> bool) -> Input
 }
 
 /// A one-pixel-wide square spiral: a long border and a slow propagation.
-fn spiral(w: usize, h: usize) -> Input {
+pub(super) fn spiral(w: usize, h: usize) -> Input {
     let mut mask = vec![0u8; w * h];
     let (mut x, mut y) = (1i32, 1i32);
     mask[w + 1] = 255;

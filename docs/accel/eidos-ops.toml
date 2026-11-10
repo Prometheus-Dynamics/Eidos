@@ -564,14 +564,18 @@ ops = [
 # NEON (mask/src/filters/neon.rs): the raster passes, the distance rows and the flood runs in 16-byte lanes.
 neon_own_ops = ["clear_border", "distance_transform", "distance_transform_chessboard", "distance_transform_cityblock", "distance_transform_l2", "distance_transform_signed_l2_bias128", "flood_fill_luma_tolerance", "flood_fill_seeded", "prepare_watershed", "remove_small_holes"]
 # GPU: daedalus/src/gpu/mask_filters.rs over whole images; the area cleanups
-# wait on the GPU connected-component labelling (mask.components).
-gpu_claims = ["daedalus/src/gpu/mask_filters.rs", "daedalus/src/gpu/shaders/mask_filters.wgsl"]
+# (remove_small_holes, remove_small_noise) on the GPU component labelling and
+# statistics of mask.components (daedalus/src/gpu/mask_components.rs).
+gpu_claims = [
+  "daedalus/src/gpu/mask_filters.rs", "daedalus/src/gpu/shaders/mask_filters.wgsl",
+  "daedalus/src/gpu/mask_components.rs", "daedalus/src/gpu/shaders/mask_components.wgsl",
+]
 gpu_ops = [
   "distance_transform", "distance_transform_chessboard", "distance_transform_cityblock",
   "distance_transform_l2", "distance_transform_signed_l2_bias128", "prepare_watershed",
-  "skeletonize", "skeletonize_zhang_suen", "fill_holes", "clear_border", "filter_majority",
-  "gate_by_gradient", "downscale", "flood_fill_seeded", "flood_fill_luma_tolerance",
-  "apply_sparse", "prune_sparse",
+  "skeletonize", "skeletonize_zhang_suen", "fill_holes", "remove_small_holes",
+  "remove_small_noise", "clear_border", "filter_majority", "gate_by_gradient", "downscale",
+  "flood_fill_seeded", "flood_fill_luma_tolerance", "apply_sparse", "prune_sparse",
 ]
 named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 plan_ops.flood_fill_seeded = { x86 = "@flood_cpu", neon = "@flood_cpu", armv7 = "@flood_cpu", rvv = "@flood_cpu" }
@@ -647,6 +651,17 @@ neon_ops = [
 ]
 # AArch64 only: the armv7 build keeps the pair skip for the block 2x2 scan.
 neon_own_ops = ["component_stats_block2x2_run_length"]
+# GPU (daedalus/src/gpu/mask_components.rs): labels by tile propagation and
+# pointer jumping to a fixed point, run indices and component ranks (raster
+# order of the first pixel) by prefix sums, the runs sorted by component
+# (bitonic) and summed per component by doubling; no atomics.
+gpu_claims = ["daedalus/src/gpu/mask_components.rs", "daedalus/src/gpu/shaders/mask_components.wgsl"]
+gpu_ops = [
+  "connected_components", "component_stats_run_length",
+  "component_stats_run_length_release_workspace", "component_stats_block2x2_run_length",
+  "component_stats_quad_like_candidates",
+]
+named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 [[family.variants]]
 # Zbb `orc.b` and `ctz` word scans for the foreground runs on riscv64 cores

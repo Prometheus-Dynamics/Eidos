@@ -7551,10 +7551,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/filters/rvv.rs",
         "eidos_mask::filters::rvv::rvv_flood_spans_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.remove_small_holes",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/shaders/mask_filters.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.mask.remove_small_noise",
@@ -7608,10 +7609,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/filters/rvv.rs",
         "eidos_mask::components::rvv::rvv_foreground_runs_match_the_scalar_scan",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.remove_small_noise",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/shaders/mask_filters.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.mask.clear_border",
@@ -8100,10 +8102,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/components/rvv.rs",
         "eidos_mask::components::rvv::rvv_foreground_runs_match_the_scalar_scan",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.connected_components",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/shaders/mask_components.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.mask.component_stats_run_length",
@@ -8153,10 +8156,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/components/rvv.rs",
         "eidos_mask::components::rvv::rvv_foreground_runs_match_the_scalar_scan",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.component_stats_run_length",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/shaders/mask_components.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.mask.component_stats_run_length_release_workspace",
@@ -8206,10 +8210,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/components/rvv.rs",
         "eidos_mask::components::rvv::rvv_foreground_runs_match_the_scalar_scan",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.component_stats_run_length_release_workspace",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/shaders/mask_components.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.mask.component_stats_block2x2_run_length",
@@ -8258,10 +8263,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/components/rvv.rs",
         "eidos_mask::components::rvv::rvv_foreground_runs_match_the_scalar_scan",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.component_stats_block2x2_run_length",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/shaders/mask_components.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.mask.component_stats_quad_like_candidates",
@@ -8311,10 +8317,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/components/rvv.rs",
         "eidos_mask::components::rvv::rvv_foreground_runs_match_the_scalar_scan",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.component_stats_quad_like_candidates",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/shaders/mask_components.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.contour.raster_boundary_scan",

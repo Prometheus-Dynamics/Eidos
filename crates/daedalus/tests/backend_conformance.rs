@@ -47,6 +47,8 @@ use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 
 #[path = "conformance/color.rs"]
 mod color;
+#[path = "conformance/components.rs"]
+mod components;
 #[path = "conformance/contour.rs"]
 mod contour;
 #[path = "conformance/draw.rs"]
@@ -2736,6 +2738,69 @@ const CASES: &[Case] = &[
         gpu: &[("gpu", sampling::extract_patch_gpu)],
     },
     Case {
+        op: "mask.connected_components",
+        tolerance: Tolerance::Exact,
+        inputs: components::component_inputs,
+        reference: components::labels_cpu,
+        cpu: components::labels_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", components::labels_gpu)],
+    },
+    Case {
+        op: "mask.component_stats_run_length",
+        tolerance: Tolerance::Exact,
+        inputs: components::component_inputs,
+        reference: components::stats_cpu,
+        cpu: components::stats_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", components::stats_gpu)],
+    },
+    Case {
+        op: "mask.component_stats_run_length_release_workspace",
+        tolerance: Tolerance::Exact,
+        inputs: components::component_inputs,
+        reference: components::release_cpu,
+        cpu: components::release_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", components::release_gpu)],
+    },
+    Case {
+        op: "mask.component_stats_block2x2_run_length",
+        tolerance: Tolerance::Exact,
+        inputs: components::component_inputs,
+        reference: components::block2x2_cpu,
+        cpu: components::block2x2_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", components::block2x2_gpu)],
+    },
+    Case {
+        op: "mask.component_stats_quad_like_candidates",
+        tolerance: Tolerance::Exact,
+        inputs: components::filter_inputs,
+        reference: components::filter_cpu,
+        cpu: components::filter_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", components::filter_gpu)],
+    },
+    Case {
+        op: "mask.remove_small_noise",
+        tolerance: Tolerance::Exact,
+        inputs: components::component_inputs,
+        reference: components::noise_cpu,
+        cpu: components::noise_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", components::noise_gpu)],
+    },
+    Case {
+        op: "mask.remove_small_holes",
+        tolerance: Tolerance::Exact,
+        inputs: components::component_inputs,
+        reference: components::holes_cpu,
+        cpu: components::holes_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", components::holes_gpu)],
+    },
+    Case {
         op: "contour.component_boundaries",
         tolerance: Tolerance::Exact,
         inputs: contour::contour_inputs,
@@ -4532,6 +4597,19 @@ fn inventory_ops(case_op: &str) -> &'static [&'static str] {
         "color.joint_histogram" => &["eidos.color.joint_histogram"],
         "color.measure_color_percentiles" => &["eidos.color.measure_color_percentiles"],
         "color.measure_color_stats" => &["eidos.color.measure_color_stats"],
+        "mask.connected_components" => &["eidos.mask.connected_components"],
+        "mask.component_stats_run_length" => &["eidos.mask.component_stats_run_length"],
+        "mask.component_stats_run_length_release_workspace" => {
+            &["eidos.mask.component_stats_run_length_release_workspace"]
+        }
+        "mask.component_stats_block2x2_run_length" => {
+            &["eidos.mask.component_stats_block2x2_run_length"]
+        }
+        "mask.component_stats_quad_like_candidates" => {
+            &["eidos.mask.component_stats_quad_like_candidates"]
+        }
+        "mask.remove_small_noise" => &["eidos.mask.remove_small_noise"],
+        "mask.remove_small_holes" => &["eidos.mask.remove_small_holes"],
         "contour.component_boundaries" => &["eidos.contour.connected_component_boundaries"],
         "contour.component_external_boundaries" => {
             &["eidos.contour.connected_component_external_boundaries"]
