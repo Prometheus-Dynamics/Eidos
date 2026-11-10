@@ -240,6 +240,57 @@ fn connected_components_filters_run_image_input_like_mask_input() {
     );
 }
 
+/// Past 65534 components the online filtered route falls back to 32-bit
+/// labels; the filter still applies there, numbering the kept components
+/// from 1 as the online route does.
+#[test]
+fn run_length_component_filter_holds_past_65534_components() {
+    let (w, h) = (520usize, 512usize);
+    let mut pixels = vec![0u8; w * h];
+    for y in (0..h).step_by(2) {
+        for x in (0..w).step_by(2) {
+            pixels[y * w + x] = 255;
+        }
+    }
+    for y in 100..104 {
+        for x in 100..105 {
+            pixels[y * w + x] = 255;
+        }
+    }
+    let mask = mask_frame(w as u32, h as u32, 0, &pixels);
+    let filter = ComponentFilterConfig {
+        min_area: Some(4),
+        ..ComponentFilterConfig::default()
+    };
+    let mut all = ConnectedComponents::with_algorithm(ConnectedComponentsAlgorithm::RunLength);
+    let all = all
+        .apply_without_label_image(ConnectedComponentsArgs { mask: &mask })
+        .expect("ccl")
+        .clone();
+    assert!(all.items.len() > 65534);
+    let expected: Vec<Component> = all
+        .items
+        .iter()
+        .filter(|c| c.area >= 4)
+        .enumerate()
+        .map(|(index, c)| Component {
+            label: index as u32 + 1,
+            ..*c
+        })
+        .collect();
+    assert_eq!(expected.len(), 1);
+
+    let mut filtered = ConnectedComponents::with_algorithm(ConnectedComponentsAlgorithm::RunLength);
+    let filtered = filtered
+        .apply_without_label_image_with_component_filter(
+            ConnectedComponentsArgs { mask: &mask },
+            filter,
+        )
+        .expect("filtered ccl")
+        .clone();
+    assert_eq!(filtered.items, expected);
+}
+
 fn mask_frame(width: u32, height: u32, stride_padding: usize, pixels: &[u8]) -> MaskFrame {
     let mut mask = FrameFixture::new(FixtureSize { width, height })
         .stride_padding(stride_padding)

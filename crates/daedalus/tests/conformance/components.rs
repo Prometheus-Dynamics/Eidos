@@ -9,7 +9,8 @@
 //! tree, flood fill); the run-length and block 2x2 statistics without a
 //! label image (the online 16-bit route, and its fallback to 32-bit labels
 //! on the 512 x 512 dot grid, whose 65536 components pass 65534); the workspace
-//! released between calls; the component filter at every bound; the
+//! released between calls; the component filter at every bound (the dot
+//! grid included); the
 //! cleanups at areas 0, 1, 4, 64 and u32::MAX. The CPU must refuse the
 //! 65536 x 1 mask on every run-length route (16-bit runs) and the GPU with
 //! it; the decision tree and the hole fill take it.
@@ -59,14 +60,11 @@ pub(super) fn component_inputs() -> Vec<Input> {
     out
 }
 
-/// The inputs of the filter case: the component inputs but the 65536-dot
-/// grid, on which the CPU drops the filter (its online route falls back to
-/// the 32-bit labels without it past 65534 components).
+/// The inputs of the filter case: the component inputs, the 65536-dot grid
+/// included (the CPU's online route falls back to the 32-bit labels past
+/// 65534 components and filters there).
 pub(super) fn filter_inputs() -> Vec<Input> {
     component_inputs()
-        .into_iter()
-        .filter(|input| input.name != "dots 512x512")
-        .collect()
 }
 
 /// A refused job's bytes.

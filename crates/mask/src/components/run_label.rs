@@ -343,9 +343,23 @@ impl ConnectedComponents {
                 x = end_exclusive;
                 let end_x = end_exclusive - 1;
                 if next_label > u16::MAX as u32 {
-                    return self.apply_run_length_rows_with_label_policy(
+                    // Past 16-bit labels: the 32-bit route, then the filter,
+                    // the kept components numbered from 1 as below.
+                    self.apply_run_length_rows_with_label_policy(
                         mask_rows, width, height, x_offset, y_offset, false,
-                    );
+                    )?;
+                    if let Some(filter) = filter {
+                        let mut label = 0u32;
+                        self.components.items.retain_mut(|component| {
+                            let kept = component_matches_filter(*component, filter);
+                            if kept {
+                                label += 1;
+                                component.label = label;
+                            }
+                            kept
+                        });
+                    }
+                    return Ok(&self.components);
                 }
                 let mut run = CompactComponentRun {
                     start_x: start_x as u16,
