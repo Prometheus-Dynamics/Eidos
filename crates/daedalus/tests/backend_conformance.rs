@@ -73,6 +73,8 @@ mod mask;
 mod mask_filters;
 #[path = "conformance/motion.rs"]
 mod motion;
+#[path = "conformance/pnp.rs"]
+mod pnp;
 #[path = "conformance/sampling.rs"]
 mod sampling;
 
@@ -3949,6 +3951,24 @@ const CASES: &[Case] = &[
         gpu: &[("gpu", contour_analysis::dp_gpu)],
     },
     Case {
+        op: "calibration.pnp_normal_equations",
+        tolerance: Tolerance::Exact,
+        inputs: pnp::pnp_inputs,
+        reference: pnp::normal_cpu,
+        cpu: pnp::normal_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", pnp::normal_gpu)],
+    },
+    Case {
+        op: "calibration.pnp_robust_cost",
+        tolerance: Tolerance::Exact,
+        inputs: pnp::pnp_inputs,
+        reference: pnp::cost_cpu,
+        cpu: pnp::cost_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", pnp::cost_gpu)],
+    },
+    Case {
         op: "features.response_map",
         tolerance: Tolerance::Exact,
         inputs: features_detect::detect_inputs,
@@ -4805,6 +4825,8 @@ fn inventory_ops(case_op: &str) -> &'static [&'static str] {
         ],
         "contour.convex_hull" => &["eidos.contour.contour_area_and_hull"],
         "contour.douglas_peucker" => &["eidos.contour.approximate_douglas_peucker"],
+        "calibration.pnp_normal_equations" => &["eidos.calibration.pnp_normal_equations"],
+        "calibration.pnp_robust_cost" => &["eidos.calibration.pnp_robust_cost"],
         "features.response_map" => &["eidos.features.response_box_sums"],
         "features.good_features" => &["eidos.features.good_features"],
         "features.good_features_region" => &["eidos.features.response_reach_scan"],

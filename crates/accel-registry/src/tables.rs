@@ -12158,10 +12158,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/calibration/src/pnp/rvv.rs",
         "eidos_calibration::pnp::rvv::normal_equations_match_scalar_exactly",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.calibration.pnp_normal_equations",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/shaders/pnp.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.calibration.pnp_robust_cost",
@@ -12208,10 +12209,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/calibration/src/pnp/rvv.rs",
         "eidos_calibration::pnp::rvv::robust_cost_matches_scalar_exactly",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.calibration.pnp_robust_cost",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/shaders/pnp.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.estimation.schur_eliminate",

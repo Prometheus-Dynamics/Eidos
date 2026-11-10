@@ -1224,6 +1224,13 @@ neon_ops = ["pnp_normal_equations", "pnp_robust_cost"]
 x86_ops = ["pnp_normal_equations"]
 wired_ops.pnp_normal_equations = [["crates/calibration/src/pnp/mod.rs", "normal_equations(object, image, calibration, &pose, config.loss, weights)"]]
 wired_ops.pnp_robust_cost = [["crates/calibration/src/pnp/mod.rs", "robust_cost(object, image, calibration, &pose, config.loss, weights)"]]
+# GPU (daedalus/src/gpu/pnp.rs), every f64 operation in soft f64 in the CPU's order: one invocation
+# per point (projection, Jacobian rows, robust weight or cost), one serial chain per sum over the
+# points; the fisheye atan and the Cauchy ln_1p from the host's libm between dispatches (the
+# CPU's own libm values).
+gpu_claims = ["daedalus/src/gpu/pnp.rs", "daedalus/src/gpu/shaders/pnp.wgsl"]
+gpu_ops = ["pnp_normal_equations", "pnp_robust_cost"]
+named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 [[family]]
 id = "estimation.solver"

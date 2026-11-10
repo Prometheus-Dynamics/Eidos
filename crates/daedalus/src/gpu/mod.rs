@@ -46,6 +46,7 @@ mod mask_threshold;
 mod matcher;
 mod mesh;
 mod motion;
+mod pnp;
 pub mod probe;
 mod pyramid;
 mod raycast;
@@ -90,6 +91,7 @@ pub use mask_threshold::{GPU_GAUSSIAN_MAX_RADIUS, GlobalLevel, GpuMaskThreshold,
 pub use matcher::{GPU_KNN_MAX, GpuMatcher};
 pub use mesh::GpuMeshExtractor;
 pub use motion::{GpuMotion, GpuRunningAverage, GpuRunningVariance, LumaImage};
+pub use pnp::{GPU_PNP_MAX_POINTS, GpuPnp, NormalEquations};
 pub use pyramid::GpuPyramid;
 pub use raycast::GpuRaycaster;
 pub use readback::{ReadState, Readback};

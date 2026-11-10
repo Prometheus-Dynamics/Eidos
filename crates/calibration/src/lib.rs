@@ -63,10 +63,10 @@ pub use pnp::{
     AMBIGUITY_ERROR_FLOOR_PX, DEFAULT_POINT_SIGMA_M, P3pSolutions, PnpMethod, PnpRansacConfig,
     PnpRansacResult, PnpRansacSample, PnpRefineConfig, PnpRefineResult, PnpSolver, PoseCandidate,
     PoseCovariance, PoseCovarianceOptions, PoseCovarianceScratch, SquarePoseSolution, epnp,
-    ippe_square, p3p, refine_pose_covariance, refine_pose_covariance_into,
-    refine_pose_covariance_with, refine_pose_lm, refine_pose_lm_weighted, reprojection_rms,
-    rotation_angle_between, solve_pnp, solve_pnp_ransac, solve_square_pnp, sqpnp,
-    square_object_corners, transform_point,
+    ippe_square, p3p, pnp_normal_equations, pnp_robust_cost, refine_pose_covariance,
+    refine_pose_covariance_into, refine_pose_covariance_with, refine_pose_lm,
+    refine_pose_lm_weighted, reprojection_rms, rotation_angle_between, solve_pnp, solve_pnp_ransac,
+    solve_square_pnp, sqpnp, square_object_corners, transform_point,
 };
 pub use pose::{
     device_pose_from_quaternion, estimate_planar_pnp, estimate_planar_pnp_ransac,

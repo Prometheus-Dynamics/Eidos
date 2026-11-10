@@ -854,6 +854,36 @@ fn robust_cost_rvv(
     Some((sum, sum_sq))
 }
 
+/// One pass of [`refine_pose_lm`] at `pose`: `J^T W J` and `J^T W r` of the
+/// pixel residuals over the rotation increment (first three) and the
+/// translation (last three), or `None` when a point does not project. The
+/// `calibration.pnp` op the backends are held to (the GPU kernel's
+/// conformance case calls it); the refinement runs it every iteration.
+pub fn pnp_normal_equations(
+    object: &[Point3],
+    image: &[PixelCoordinate],
+    calibration: &CameraCalibration,
+    pose: &Se3Transform,
+    loss: RobustLoss,
+    weights: Option<&[f64]>,
+) -> Option<([[f64; 6]; 6], [f64; 6])> {
+    normal_equations(object, image, calibration, pose, loss, weights)
+}
+
+/// The other pass of [`refine_pose_lm`] at `pose`: the robust cost summed
+/// over the points and the plain sum of squared pixel errors, or `None`
+/// when a point does not project (see [`pnp_normal_equations`]).
+pub fn pnp_robust_cost(
+    object: &[Point3],
+    image: &[PixelCoordinate],
+    calibration: &CameraCalibration,
+    pose: &Se3Transform,
+    loss: RobustLoss,
+    weights: Option<&[f64]>,
+) -> Option<(f64, f64)> {
+    robust_cost(object, image, calibration, pose, loss, weights)
+}
+
 fn robust_rho(squared: f64, loss: RobustLoss) -> f64 {
     loss.evaluate(squared)[0]
 }
