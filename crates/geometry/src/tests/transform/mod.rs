@@ -7,6 +7,7 @@ use eidos_sampling::{BorderMode, border_coord};
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 mod affine;
 mod call_overhead;
+mod edge_routes;
 mod fast_paths;
 mod kernel_interp;
 mod linear_fixed;

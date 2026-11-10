@@ -89,12 +89,34 @@ pub(crate) fn fixed_perspective_point(x_num: i64, y_num: i64, w_den: i64) -> Poi
     }
 }
 
+/// A 16.16 value rounded half away from zero and clamped to `i32`. The
+/// magnitude is rounded as a `u64`, so the saturated sums of the row walks
+/// (`i64::MAX`, `i64::MIN`) cannot overflow the bias.
 #[inline(always)]
 pub(crate) fn fixed_round_to_i32(value: i64) -> i32 {
-    let rounded = if value >= 0 {
-        (value + (1i64 << (AFFINE_FIXED_SHIFT - 1))) >> AFFINE_FIXED_SHIFT
-    } else {
-        -(((-value) + (1i64 << (AFFINE_FIXED_SHIFT - 1))) >> AFFINE_FIXED_SHIFT)
-    };
+    let magnitude =
+        ((value.unsigned_abs() + (1u64 << (AFFINE_FIXED_SHIFT - 1))) >> AFFINE_FIXED_SHIFT) as i64;
+    let rounded = if value >= 0 { magnitude } else { -magnitude };
     rounded.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixed_rounding_clamps_saturated_sums() {
+        let half = 1i64 << (AFFINE_FIXED_SHIFT - 1);
+        assert_eq!(fixed_round_to_i32(i64::MAX), i32::MAX);
+        assert_eq!(fixed_round_to_i32(i64::MAX - half), i32::MAX);
+        assert_eq!(fixed_round_to_i32(i64::MIN), i32::MIN);
+        assert_eq!(fixed_round_to_i32(i64::MIN + 1), i32::MIN);
+        assert_eq!(fixed_round_to_i32(0), 0);
+        assert_eq!(fixed_round_to_i32(half), 1);
+        assert_eq!(fixed_round_to_i32(half - 1), 0);
+        assert_eq!(fixed_round_to_i32(-half), -1);
+        assert_eq!(fixed_round_to_i32(-half + 1), 0);
+        assert_eq!(fixed_round_to_i32(3 << AFFINE_FIXED_SHIFT), 3);
+        assert_eq!(fixed_round_to_i32(-(3 << AFFINE_FIXED_SHIFT)), -3);
+    }
 }

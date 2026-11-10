@@ -272,11 +272,8 @@ fn fixed_perspective_point(x: i64, y: i64, w: i64) -> (f32, f32) {
 }
 
 fn fixed_round_to_i32(value: i64) -> f32 {
-    let rounded = if value >= 0 {
-        value.wrapping_add(1i64 << 15) >> 16
-    } else {
-        -((value.wrapping_neg().wrapping_add(1i64 << 15)) >> 16)
-    };
+    let magnitude = ((value.unsigned_abs() + (1u64 << 15)) >> 16) as i64;
+    let rounded = if value >= 0 { magnitude } else { -magnitude };
     rounded.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as f32
 }
 
@@ -797,8 +794,10 @@ impl GpuGeometry {
         if map.len() != ww * wh {
             return Err("geometry: the map must hold a point per pixel".to_string());
         }
-        // The CPU's identity route copies the first plane.
+        // The CPU's identity route copies the first plane between frames of
+        // one size.
         if window.is_none()
+            && (dst_w, dst_h) == (src.width, src.height)
             && interpolation == Interpolation::Nearest
             && border == BorderMode::Clamp
             && map.chunks_exact(dst_w).enumerate().all(|(y, row)| {
@@ -807,7 +806,7 @@ impl GpuGeometry {
                     .all(|(x, p)| p.x == x as f32 && p.y == y as f32)
             })
         {
-            return self.copy_first_plane(gpu, src, dst_w, dst_h);
+            return self.copy_first_plane(gpu, src);
         }
         let points: Vec<(f32, f32)> = map.iter().map(|p| (p.x, p.y)).collect();
         let sampler = sampler_of(interpolation)?;
@@ -823,30 +822,15 @@ impl GpuGeometry {
         )
     }
 
-    /// The CPU's `execute_copy_first_plane`: the source's rows, each at the
-    /// head of its output row. It refuses a destination narrower or taller
-    /// than the source, and leaves the bytes past a narrower source's rows
-    /// as they were (zero here).
+    /// The CPU's `execute_copy_first_plane`: the source's rows, for a
+    /// destination of the source's size (other sizes take the clamping
+    /// routes).
     fn copy_first_plane(
         &mut self,
         gpu: &GpuDevice,
         src: GeometryImage<'_>,
-        dst_w: usize,
-        dst_h: usize,
     ) -> Result<Vec<u8>, String> {
-        if dst_w < src.width || dst_h > src.height {
-            return Err("geometry: the identity copy needs the source's rows".to_string());
-        }
-        let rows = self.move_image(gpu, src, src.width, dst_h, [1, 0, 0], [0, 1, 0], false)?;
-        if dst_w == src.width {
-            return Ok(rows);
-        }
-        let (row, wide) = (src.width * src.bpp, dst_w * src.bpp);
-        let mut out = vec![0; wide * dst_h];
-        for (from, to) in rows.chunks_exact(row).zip(out.chunks_exact_mut(wide)) {
-            to[..row].copy_from_slice(from);
-        }
-        Ok(out)
+        self.move_image(gpu, src, src.width, src.height, [1, 0, 0], [0, 1, 0], false)
     }
 
     /// `Remapper::apply_fixed_point` and `apply_fixed_point_window`: `map`
@@ -994,16 +978,6 @@ impl GpuGeometry {
                 {
                     return self.translate_clamp(gpu, src, dst_w, dst_h, dx as i32, dy as i32);
                 }
-                // The CPU's linear translation row does not refuse these:
-                // its blend turns the NaN weights into zero bytes.
-                if window.is_none()
-                    && border == BorderMode::Clamp
-                    && interpolation == Interpolation::Linear
-                    && !(dx.is_finite() && dy.is_finite())
-                {
-                    src.validate()?;
-                    return Ok(vec![0; dst_w * dst_h * src.bpp]);
-                }
                 if window.is_none()
                     && border == BorderMode::Clamp
                     && interpolation == Interpolation::Linear
@@ -1069,8 +1043,8 @@ impl GpuGeometry {
         let float_math = interpolation == Interpolation::Linear;
         let plain_identity = transform == AffineTransform::IDENTITY;
         if window.is_none() && nearest && clamp {
-            if plain_identity {
-                return self.copy_first_plane(gpu, src, dst_w, dst_h);
+            if plain_identity && (dst_w, dst_h) == (src.width, src.height) {
+                return self.copy_first_plane(gpu, src);
             }
             if let Some((tx, ty)) = integer_translation(transform) {
                 return self.translate_clamp(gpu, src, dst_w, dst_h, tx, ty);

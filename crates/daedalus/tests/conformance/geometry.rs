@@ -778,13 +778,23 @@ fn remap_general_nearest_jobs(input: &Input) -> Vec<Job> {
             });
         }
     }
-    out.push(Job::Remap {
-        map: identity_map(w, h),
-        size: (w, h),
-        window: None,
-        interpolation: Nearest,
-        border: Clamp,
-    });
+    // The identity map into the source's size (the copy route) and into
+    // wider, taller and narrower destinations (the clamping route).
+    for size in [
+        (w, h),
+        (w + 3, h),
+        (w, h + 2),
+        ((w / 2).max(1), h),
+        (w + 1, h + 1),
+    ] {
+        out.push(Job::Remap {
+            map: identity_map(size.0, size.1),
+            size,
+            window: None,
+            interpolation: Nearest,
+            border: Clamp,
+        });
+    }
     out
 }
 
@@ -1105,12 +1115,6 @@ fn affine_jobs(
                 if is_large(input) {
                     continue;
                 }
-                // The CPU's fixed-point rounding overflows on a saturated
-                // coordinate (a panic in a debug build), so the Nearest
-                // window route is held to sums that stay inside i64.
-                if interpolation == Nearest && transform == SATURATING {
-                    continue;
-                }
                 out.push(Job::Affine {
                     transform,
                     size,
@@ -1148,7 +1152,14 @@ fn affine_jobs(
 fn identity_copy_jobs(input: &Input) -> Vec<Job> {
     let (w, h) = (input.width, input.height);
     let mut out = Vec::new();
-    for size in [(w, h), (w + 1, h), (w, h + 1), ((w / 2).max(1), h)] {
+    for size in [
+        (w, h),
+        (w + 1, h),
+        (w, h + 1),
+        ((w / 2).max(1), h),
+        (w + 3, h + 2),
+        (w, (h / 2).max(1)),
+    ] {
         out.push(Job::Affine {
             transform: IDENTITY_AFFINE,
             size,

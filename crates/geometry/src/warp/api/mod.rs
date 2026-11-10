@@ -217,6 +217,13 @@ impl Default for Remapper {
 
 eidos_core::impl_cv_instrumented_op!(Remapper, CvOperationId::GeometryRemapper);
 
+/// Whether the identity copy covers the destination: it copies the
+/// source's rows, so any other size takes the general (clamping) route.
+fn same_size(src: &eidos_core::FrameLease, dst: &eidos_core::FrameLease) -> bool {
+    let (src, dst) = (src.descriptor(), dst.descriptor());
+    src.width == dst.width && src.height == dst.height
+}
+
 fn remap_apply(args: RemapArgs<'_>) -> EidosResult<WarpOperationExecution> {
     validate_warp_frames(args.src, args.dst)?;
     let bpp = first_plane_bytes_per_pixel(validate_readable(args.src)?.format_class())?;
@@ -234,6 +241,7 @@ fn remap_apply(args: RemapArgs<'_>) -> EidosResult<WarpOperationExecution> {
     }
     let execution = if args.interpolation == Interpolation::Nearest
         && args.border == BorderMode::Clamp
+        && same_size(args.src, args.dst)
         && is_identity_remap(args.map, dst_width)
     {
         execute_copy_first_plane(args.src, args.dst)?
@@ -500,9 +508,13 @@ fn remap_apply_prepared(args: PreparedRemapArgs<'_>) -> EidosResult<WarpOperatio
                             args.src, args.dst, *dx as i32, *dy as i32,
                         )?
                     }
-                    Interpolation::Linear => execute_translate_linear_clamp_first_plane(
-                        args.src, args.dst, bpp, *dx, *dy,
-                    )?,
+                    // A non-finite offset falls through to the general
+                    // rows, which refuse it like every other route.
+                    Interpolation::Linear if dx.is_finite() && dy.is_finite() => {
+                        execute_translate_linear_clamp_first_plane(
+                            args.src, args.dst, bpp, *dx, *dy,
+                        )?
+                    }
                     _ => execute_remap_rows(
                         args.src,
                         args.dst,
@@ -779,6 +791,7 @@ fn warp_affine_apply(args: WarpAffineArgs<'_>) -> EidosResult<WarpOperationExecu
     let execution = if args.interpolation == Interpolation::Nearest
         && args.border == BorderMode::Clamp
         && args.dst_to_src == crate::AffineTransform::IDENTITY
+        && same_size(args.src, args.dst)
     {
         execute_copy_first_plane(args.src, args.dst)?
     } else if args.interpolation == Interpolation::Nearest && args.border == BorderMode::Clamp {
