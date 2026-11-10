@@ -171,8 +171,8 @@ pub(crate) fn srgb_encode(value: f32) -> f32 {
 /// The private pieces of the L*u*v* conversions, for the RVV rows.
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 pub(crate) mod luv_rvv_parts {
-    pub(crate) const RGB_TO_XYZ: [[f32; 3]; 3] = super::RGB_TO_XYZ;
-    pub(crate) const XYZ_TO_RGB: [[f32; 3]; 3] = super::XYZ_TO_RGB;
+    pub(crate) const RGB_TO_XYZ: [[f32; 3]; 3] = super::LUV_RGB_TO_XYZ;
+    pub(crate) const XYZ_TO_RGB: [[f32; 3]; 3] = super::LUV_XYZ_TO_RGB;
 
     pub(crate) fn white_uv() -> (f32, f32) {
         super::white_uv()

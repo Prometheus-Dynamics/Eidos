@@ -5,6 +5,7 @@ All notable changes to this workspace should be documented in this file.
 The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
+- **Color: the RVV build compiles again.** The RVV L*u*v* rows use the renamed `LUV_RGB_TO_XYZ` and `LUV_XYZ_TO_RGB` matrices (same values).
 - **Color: GPU kernels for every `color.conversions` op (`GpuColor`).** Packed colour spaces, channel orders, alpha, Bayer, YUV, luma, colour masks, histograms and statistics, byte for byte against the CPU op on lavapipe. Mali, BXM and other board GPUs are written, untested on board.
 - **Draw: GPU kernels for every `draw.overlays` op (`GpuDraw`).** Frame and mask overlays, heat and label maps per pixel; primitives, contours, detections, component boxes, pose axes and flow vectors with every stroke and blend, painted tile by tile in the CPU's draw order so later primitives cover earlier ones. Byte for byte against the CPU op on lavapipe. Mali, BXM and other board GPUs are written, untested on board.
 - **Filter: GPU kernels for every `filter.adjustments` op (`GpuAdjustments`, `GpuSharpen`, `GpuWindowNormalize`).** The lookup tables, histogram equalization, min/max normalize, CLAHE and its 64-bin variant, the tile percentile stretch, gain map and mean/stddev normalizations (f32 and fixed-point), unsharp mask, high-boost sharpening and the integral and row-ring window normalizers, on luma frames (row-ring on any layout), byte for byte against the CPU op on lavapipe. Mali, BXM and other board GPUs are written, untested on board.
