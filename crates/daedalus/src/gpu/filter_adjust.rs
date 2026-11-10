@@ -33,6 +33,7 @@ const TILE_SOURCE: &str = concat!(
 
 const SHARPEN_SOURCE: &str = concat!(
     include_str!("shaders/exact.wgsl"),
+    include_str!("shaders/wide.wgsl"),
     include_str!("shaders/luma_source.wgsl"),
     include_str!("shaders/filter_blur.wgsl"),
     include_str!("shaders/filter_sharpen.wgsl")

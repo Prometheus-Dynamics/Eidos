@@ -43,6 +43,16 @@ impl LocalFilter {
     }
 
     pub fn apply(&mut self, args: FrameToFrameArgs<'_>) -> EidosResult<()> {
+        // The rank is a percentile of the window; every route indexes the
+        // sorted window by it, so one past 100 would index outside.
+        if let LocalFilterMode::Rank { rank } = self.config.mode
+            && rank > crate::LOCAL_FILTER_MAX_RANK
+        {
+            return Err(EidosError::OperationFailed {
+                context: "eidos-filter::local_filter".to_owned(),
+                reason: "rank is a percentile, 0 to 100".to_owned(),
+            });
+        }
         if crate::border_pad::uses_padded_source(self.config.border) {
             let (border, pad) = (self.config.border, self.config.radius as usize);
             return crate::border_pad::apply_padded(border, pad, args, |args| {

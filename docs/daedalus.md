@@ -1301,7 +1301,7 @@ below.
 | `eidos:filter.bilateral` | `frame`: frame | `frame`: frame | `radius` (2, 1..=15), `spatial_sigma` (3, 0.01..=100), `range_sigma` (25, 0.01..=255), `border` (`reflect101` of clamp/mirror/repeat/reflect101), `spatial_support` (`disc` of square/disc) |
 | `eidos:filter.recursive_gaussian` | `frame`: frame | `frame`: frame | `sigma` (2, 0.1..=200), `border` (`clamp` of clamp/mirror/repeat/reflect101) |
 | `eidos:filter.fast_guided` | `frame`: frame | `frame`: frame | `radius` (4, 1..=63), `epsilon` (100, 0..=65025), `subsampling` (2, 1..=16) |
-| `eidos:filter.local` | `frame`: frame | `frame`: frame | `radius` (1, 1..=15), `statistic` (`median` of min/max/median/mean/range/rank), `rank` (0, 0..=255), `border` (`reflect101` of clamp/mirror/repeat/reflect101) |
+| `eidos:filter.local` | `frame`: frame | `frame`: frame | `radius` (1, 1..=15), `statistic` (`median` of min/max/median/mean/range/rank), `rank` (0, 0..=100), `border` (`reflect101` of clamp/mirror/repeat/reflect101) |
 | `eidos:filter.speckle_denoise` | `frame`: frame | `frame`: frame | `radius` (1, 1..=7), `threshold` (24, 0..=255), `border` (`reflect101` of clamp/mirror/repeat/reflect101) |
 | `eidos:filter.difference_of_gaussians` | `frame`: frame | `frame`: frame | `small_radius` (1, 1..=31), `large_radius` (3, 1..=31), `border` (`reflect101` of clamp/mirror/repeat/reflect101) |
 | `eidos:filter.convolve` | `frame`: frame | `frame`: frame | `kernel` (`gaussian` of identity/box/gaussian/sharpen/laplacian/emboss), `offset` (0, -255..=255), `border` (`reflect101` of clamp/mirror/repeat/reflect101) |

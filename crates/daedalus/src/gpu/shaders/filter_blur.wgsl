@@ -1,8 +1,13 @@
 // filter.blur on the GPU: the window filters of the tight luma
 // (luma_source.wgsl), every tap read through the border rule.
 //
-// - `blur_horizontal` then `blur_vertical`: the separable box and Gaussian
-//   sums with the CPU's u32 saturation, rounded by the window's area.
+// - `blur_horizontal` then `blur_vertical`: the separable box sums, and the
+//   Gaussian's through radius 6, in the CPU's u32, rounded by the window's
+//   area.
+// - `gauss_horizontal` then `gauss_vertical`: the Gaussian past radius 6,
+//   whose window sum (up to 255 * 16^r) outgrows u32, in exact multi-word
+//   integers (wide.wgsl's u32 products), as the CPU sums it in u64 or 320
+//   bits.
 // - `local_window`: minimum, maximum, mean, range, rank (and the median) of
 //   the window, and the speckle rule on top of the median.
 // - `bilateral_float` and `bilateral_fixed`: the CPU's float route (exact f32
@@ -10,9 +15,11 @@
 //
 // Slots: 2 the output bytes, 3 the horizontal sums (a u32 per pixel), 4 the
 // separable weights or the fixed-point weight table, 5 the bilateral spatial
-// weights, 6 its range weights.
+// weights, 6 its range weights. The exact Gaussian keeps `extra.z` limbs per
+// pixel in slot 3 and four limbs per weight in slot 4.
 // `args` holds the radius, the mode, the target rank and the speckle
-// threshold; `extra` the constant border row's sum and the area.
+// threshold; `extra` the constant border row's sum and the area, or for the
+// exact Gaussian the limbs of a horizontal sum (z) and of a window sum (w).
 
 @group(0) @binding(3) var<storage, read_write> dst: array<u32>;
 @group(0) @binding(4) var<storage, read_write> sums: array<u32>;
@@ -95,6 +102,144 @@ fn blur_vertical(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_work
         let i = word * 4u + k;
         if (i < n) {
             out |= blur_vertical_pixel(i % params.size.x, i32(i / params.size.x)) << (k * 8u);
+        }
+    }
+    dst[word] = out;
+}
+
+// ------------------------------------------------- exact Gaussian
+//
+// Multi-word unsigned integers, limb 0 lowest. A weight (a binomial of order
+// 2r) is below 2^(2r), a horizontal sum below 2^(2r + 8) and a window sum
+// plus its rounding half below 2^(4r + 9): 261 bits at radius 63.
+const GAUSS_LIMBS: u32 = 10u;
+
+// acc += a (first `la` limbs) * b, in `n` limbs.
+fn gauss_mac(acc: ptr<function, array<u32, 10>>, n: u32, a: array<u32, 10>, la: u32, b: u32) {
+    var carry = 0u;
+    for (var i = 0u; i < n; i++) {
+        var p = vec2<u32>(0u, 0u);
+        if (i < la) {
+            p = mul_wide(a[i], b);
+        }
+        let s = u64_add(u64_add(p, vec2<u32>((*acc)[i], 0u)), vec2<u32>(carry, 0u));
+        (*acc)[i] = s.x;
+        carry = s.y;
+    }
+}
+
+// acc += a (first `la` limbs) * weight `k` (four limbs), in `n` limbs.
+fn gauss_mac_weight(acc: ptr<function, array<u32, 10>>, n: u32, a: array<u32, 10>, la: u32, k: u32) {
+    for (var j = 0u; j < 4u; j++) {
+        let b = weights[4u * k + j];
+        if (b == 0u) {
+            continue;
+        }
+        var carry = 0u;
+        for (var i = 0u; i + j < n; i++) {
+            var p = vec2<u32>(0u, 0u);
+            if (i < la) {
+                p = mul_wide(a[i], b);
+            }
+            let s = u64_add(u64_add(p, vec2<u32>((*acc)[i + j], 0u)), vec2<u32>(carry, 0u));
+            (*acc)[i + j] = s.x;
+            carry = s.y;
+        }
+    }
+}
+
+@compute @workgroup_size(64)
+fn gauss_horizontal(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {
+    let i = flat(id, groups);
+    if (i >= pixels()) {
+        return;
+    }
+    let w = i32(params.size.x);
+    let h = i32(params.size.y);
+    let x = i32(i) % w;
+    let y = i32(i) / w;
+    let r = i32(params.args.x);
+    let hl = params.extra.z;
+    var acc: array<u32, 10>;
+    for (var dx = -r; dx <= r; dx++) {
+        var weight: array<u32, 10>;
+        let k = u32(dx + r);
+        for (var l = 0u; l < 4u; l++) {
+            weight[l] = weights[4u * k + l];
+        }
+        gauss_mac(&acc, hl, weight, 4u, border_luma(0u, x + dx, y, w, h));
+    }
+    for (var l = 0u; l < hl; l++) {
+        sums[i * hl + l] = acc[l];
+    }
+}
+
+fn gauss_vertical_pixel(x: u32, y: i32) -> u32 {
+    let w = params.size.x;
+    let h = i32(params.size.y);
+    let r = i32(params.args.x);
+    let hl = params.extra.z;
+    let vl = params.extra.w;
+    let constant = params.border.x == BORDER_CONSTANT;
+    let transparent = params.border.x == BORDER_TRANSPARENT;
+    var acc: array<u32, 10>;
+    for (var dy = -r; dy <= r; dy++) {
+        let yy = y + dy;
+        var row: array<u32, 10>;
+        if (yy < 0 || yy >= h) {
+            if (transparent) {
+                continue;
+            }
+        }
+        if ((yy < 0 || yy >= h) && constant) {
+            // A row of the constant: the value times the weights' total,
+            // 4^r.
+            let bit = 2u * u32(r);
+            let limb = bit / 32u;
+            let offset = bit % 32u;
+            row[limb] = params.border.y << offset;
+            if (offset > 24u) {
+                row[limb + 1u] = params.border.y >> (32u - offset);
+            }
+        } else {
+            let at = (u32(border_coord(yy, h)) * w + x) * hl;
+            for (var l = 0u; l < hl; l++) {
+                row[l] = sums[at + l];
+            }
+        }
+        gauss_mac_weight(&acc, vl, row, hl, u32(dy + r));
+    }
+    // (sum + 2^(4r - 1)) >> 4r: the weights of the window total 16^r.
+    let shift = 4u * u32(r);
+    var half: array<u32, 10>;
+    half[(shift - 1u) / 32u] = 1u << ((shift - 1u) % 32u);
+    var carry = 0u;
+    for (var l = 0u; l < GAUSS_LIMBS; l++) {
+        let s = u64_add(u64_add(vec2<u32>(acc[l], 0u), vec2<u32>(half[l], 0u)), vec2<u32>(carry, 0u));
+        acc[l] = s.x;
+        carry = s.y;
+    }
+    let limb = shift / 32u;
+    let offset = shift % 32u;
+    var out = acc[limb] >> offset;
+    if (offset != 0u) {
+        out |= acc[limb + 1u] << (32u - offset);
+    }
+    return out & 0xffu;
+}
+
+@compute @workgroup_size(64)
+fn gauss_vertical(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {
+    let word = flat(id, groups);
+    let n = pixels();
+    if (word * 4u >= n) {
+        return;
+    }
+    var out = 0u;
+    for (var k = 0u; k < 4u; k++) {
+        let i = word * 4u + k;
+        if (i < n) {
+            out |= gauss_vertical_pixel(i % params.size.x, i32(i / params.size.x)) << (k * 8u);
         }
     }
     dst[word] = out;

@@ -7,10 +7,9 @@
 //! `tests/backend_conformance.rs` holds every op to the eidos-filter op,
 //! byte for byte; written, untested on board.
 //!
-//! The Gaussian sums follow the CPU's u32 arithmetic, its saturation
-//! included; past radius 6 a bright image overflows that arithmetic, and
-//! this path computes what a release build of the CPU op computes (a debug
-//! build of the CPU op panics there).
+//! The Gaussian sums follow the CPU's: u32 through radius 6, and past it
+//! (a window sum reaches `255 * 16^r`) exact multi-word integers, which the
+//! CPU holds in u64 or 320 bits, up to the documented radius 63.
 
 use eidos_filter::{
     BilateralConfig, BilateralSpatialSupport, BlurConfig, BorderMode, FastGuidedFilterConfig,
@@ -24,6 +23,7 @@ use super::{GpuDevice, LumaImage};
 
 const SOURCE: &str = concat!(
     include_str!("shaders/exact.wgsl"),
+    include_str!("shaders/wide.wgsl"),
     include_str!("shaders/luma_source.wgsl"),
     include_str!("shaders/filter_blur.wgsl")
 );
@@ -47,6 +47,13 @@ const BLUR_V: usize = 2;
 const LOCAL: usize = 3;
 const BILATERAL_FLOAT: usize = 4;
 const BILATERAL_FIXED: usize = 5;
+const GAUSS_H: usize = 6;
+const GAUSS_V: usize = 7;
+
+/// The largest Gaussian radius the u32 sums hold on every image, and the
+/// largest the op documents (`eidos-filter` refuses one above it).
+const GAUSSIAN_U32_MAX_RADIUS: u32 = 6;
+const GAUSSIAN_MAX_RADIUS: u32 = 63;
 
 const LOCAL_MIN: u32 = 0;
 const LOCAL_MAX: u32 = 1;
@@ -80,6 +87,8 @@ impl GpuBlur {
                     ("local_window", &[LUMA, DST]),
                     ("bilateral_float", &[LUMA, DST, SPATIAL, RANGE]),
                     ("bilateral_fixed", &[LUMA, DST, WEIGHTS]),
+                    ("gauss_horizontal", &[LUMA, SUMS, WEIGHTS]),
+                    ("gauss_vertical", &[DST, SUMS, WEIGHTS]),
                 ],
                 PARAMS_LEN,
                 7,
@@ -180,6 +189,14 @@ impl GpuBlur {
         width: usize,
         height: usize,
     ) -> Result<Vec<u8>, String> {
+        if config.radius > GAUSSIAN_MAX_RADIUS {
+            return Err("gaussian_blur: radius is above 63".to_string());
+        }
+        if config.radius > GAUSSIAN_U32_MAX_RADIUS {
+            return self.gaussian_exact(gpu, config, src, width, height);
+        }
+        // Exact in u32 through radius 6: the taps total 4^r and the window
+        // sum plus its rounding half is at most 255 * 2^24 + 2^23.
         let taps = binomial_taps(config.radius as usize);
         let kernel_sum = taps
             .iter()
@@ -187,6 +204,46 @@ impl GpuBlur {
             .max(1);
         let area = kernel_sum.saturating_mul(kernel_sum).max(1);
         self.separable(gpu, config, &taps, area, src, width, height)
+    }
+
+    /// The Gaussian of radius 7 to 63 in multi-word integers.
+    fn gaussian_exact(
+        &mut self,
+        gpu: &GpuDevice,
+        config: BlurConfig,
+        src: LumaImage<'_>,
+        width: usize,
+        height: usize,
+    ) -> Result<Vec<u8>, String> {
+        let n = width * height;
+        if n == 0 {
+            return Ok(Vec::new());
+        }
+        if config.border == BorderMode::Skip {
+            return Err("blur: sample skipped by border policy".to_string());
+        }
+        let radius = config.radius as usize;
+        let limbs = |bits: usize| bits.div_ceil(32) as u32;
+        // A horizontal sum is below 2^(2r + 8); a window sum plus its
+        // rounding half is below 2^(4r + 9).
+        let (hl, vl) = (limbs(2 * radius + 8), limbs(4 * radius + 9));
+        let mut params = Params::new(width, height, config.border);
+        params.args[0] = config.radius;
+        params.extra[2] = hl;
+        params.extra[3] = vl;
+        upload_luma(&mut self.kernel, gpu, &mut params, src, width, height)?;
+        self.kernel.write(gpu, WEIGHTS, &binomial_limbs(radius))?;
+        self.kernel
+            .reserve(gpu, SUMS, 4 * u64::from(hl) * n as u64)?;
+        self.run(
+            gpu,
+            &params,
+            n,
+            &[
+                (GAUSS_H, groups(n, 64)),
+                (GAUSS_V, groups(n.div_ceil(4), 64)),
+            ],
+        )
     }
 
     /// `MedianBlur::apply`.
@@ -212,9 +269,8 @@ impl GpuBlur {
         )
     }
 
-    /// `LocalFilter::apply`. `Err` for a rank past 100, which is outside
-    /// the op's percentile contract (the CPU's routes disagree there and
-    /// its 3x3 route panics).
+    /// `LocalFilter::apply`. `Err` for a rank past 100, as on the CPU: the
+    /// rank is a percentile of the window.
     pub fn local_filter(
         &mut self,
         gpu: &GpuDevice,
@@ -360,8 +416,9 @@ impl GpuBlur {
     }
 }
 
-/// The CPU's integer Gaussian weights: row `2 * radius` of Pascal's triangle
-/// with its saturating arithmetic.
+/// The CPU's u32 Gaussian weights: row `2 * radius` of Pascal's triangle
+/// with its saturating arithmetic (exact through radius 15; the blur uses
+/// them through radius 6).
 pub(super) fn binomial_taps(radius: usize) -> Vec<u32> {
     if radius == 0 {
         return vec![1];
@@ -375,6 +432,22 @@ pub(super) fn binomial_taps(radius: usize) -> Vec<u32> {
         weights.push(value.max(1));
     }
     weights
+}
+
+/// Row `2 * radius` of Pascal's triangle, exact, four u32 limbs a weight
+/// (`C(126, 63) < 2^123`).
+fn binomial_limbs(radius: usize) -> Vec<u8> {
+    let mut row = vec![1u128];
+    for _ in 0..radius * 2 {
+        let mut next = vec![1u128; row.len() + 1];
+        for k in 1..row.len() {
+            next[k] = row[k - 1] + row[k];
+        }
+        row = next;
+    }
+    row.iter()
+        .flat_map(|w| (0..4).flat_map(move |l| ((*w >> (32 * l)) as u32).to_le_bytes()))
+        .collect()
 }
 
 fn fixed_weight(weight: f32) -> u32 {

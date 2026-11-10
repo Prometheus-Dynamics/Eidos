@@ -2464,7 +2464,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.filter.blur_gaussian",
         Backend::Scalar,
-        "crates/filter/src/blur/gaussian/mod.rs",
+        "crates/filter/src/blur/baseline/gaussian/exact.rs",
         "eidos_filter::blur::baseline::gaussian::binomial::horizontal_rows_match_the_scalar_rows_at_every_width",
     ),
     Kernel::missing(

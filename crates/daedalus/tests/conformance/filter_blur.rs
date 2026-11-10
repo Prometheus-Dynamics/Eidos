@@ -7,9 +7,10 @@
 //! (a read outside the image under `Skip`), which compare as the
 //! [`REFUSED`](super::filter_ops) marker, so nothing is skipped.
 //!
-//! The Gaussian's u32 arithmetic overflows past radius 6 on bright images
-//! (and panics in a debug build), so radius 7 runs only on images dim
-//! enough to fit, and radii 8 to 15 only on black ones.
+//! The Gaussian runs each width of its sums on every image, bright ones
+//! included: u32 through radius 6, u64 through 14 and 320 bits to the
+//! documented 63 (the largest on the small images only), and a radius above
+//! it, which both paths refuse.
 
 use eidos_filter::{
     BilateralConfig, BilateralFilter, BilateralSpatialSupport, BlurConfig, BorderMode, BoxBlur,
@@ -29,8 +30,8 @@ use eidos_daedalus::gpu::{GpuBlur, GpuFastGuided};
 #[cfg(feature = "gpu")]
 type Device = eidos_daedalus::gpu::GpuDevice;
 
-/// The filter inputs, plus dim and black frames for the Gaussian's long
-/// radii and the guided filter's zero-variance windows.
+/// The filter inputs, plus dim, black, flat and saturated frames: the
+/// guided filter's zero-variance windows and the Gaussian's largest sums.
 pub(super) fn blur_inputs() -> Vec<Input> {
     let mut out = filter_ops::filter_inputs();
     let mut seed = 0x8c14_3e05_77a1_f09du64;
@@ -44,15 +45,8 @@ pub(super) fn blur_inputs() -> Vec<Input> {
         out.push(Input::grey(format!("black {w}x{h}"), w, h, vec![0; w * h]));
     }
     out.push(Input::grey("flat 13x13".into(), 13, 13, vec![200; 13 * 13]));
+    out.push(Input::grey("white 11x9".into(), 11, 9, vec![255; 11 * 9]));
     out
-}
-
-fn is_black(input: &Input) -> bool {
-    input.grey.iter().all(|&v| v == 0)
-}
-
-fn is_dim(input: &Input) -> bool {
-    input.grey.iter().all(|&v| v <= 15)
 }
 
 fn config(radius: u32, border: BorderMode) -> BlurConfig {
@@ -83,19 +77,26 @@ fn window_configs() -> Vec<BlurConfig> {
 }
 
 fn gaussian_configs(input: &Input) -> Vec<BlurConfig> {
-    use BorderMode::{Clamp, Reflect101};
+    use BorderMode::{Clamp, Constant, Reflect101, Skip, Transparent};
     let mut out = window_configs();
-    // Radius 9 overflows the CPU's u32 sums on these images.
-    out.retain(|c| c.radius <= 6);
-    out.push(config(5, Clamp));
-    out.push(config(6, Clamp));
-    if is_dim(input) {
-        out.push(config(7, Clamp));
-        out.push(config(7, Reflect101));
-    }
-    if is_black(input) {
-        out.push(config(8, Clamp));
-        out.push(config(15, Clamp));
+    out.extend([
+        config(5, Clamp),
+        config(6, Clamp),
+        config(7, Clamp),
+        config(7, Reflect101),
+        config(8, Clamp),
+        config(14, Clamp),
+        config(15, Clamp),
+        config(16, Constant(255)),
+        config(17, Transparent),
+        config(31, Clamp),
+        config(9, Skip),
+        config(64, Clamp),
+    ]);
+    // The window of radius 63 is 127 taps a side: the small images only.
+    if input.grey.len() <= 1024 {
+        out.push(config(63, Clamp));
+        out.push(config(63, Constant(200)));
     }
     out
 }
@@ -419,6 +420,10 @@ fn local_configs() -> Vec<LocalFilterConfig> {
         cfg(0, Median, Clamp),
         cfg(1, Max, Skip),
         cfg(0, Range, Skip),
+        // A rank is a percentile: past 100 both paths refuse.
+        cfg(1, Rank { rank: 107 }, Clamp),
+        cfg(2, Rank { rank: 101 }, Reflect101),
+        cfg(0, Rank { rank: 255 }, Clamp),
     ]
 }
 

@@ -927,3 +927,287 @@ fn recursive_gaussian_matches_the_scalar_recursion_for_every_tail_and_sigma() {
         }
     }
 }
+
+/// Unsigned integers in base 2^32, for the large-radius oracle (a window sum
+/// reaches 2^260 at radius 63).
+fn big_mul(a: &[u32], b: &[u32]) -> Vec<u32> {
+    let mut out = vec![0u32; a.len() + b.len()];
+    for (i, &x) in a.iter().enumerate() {
+        let mut carry = 0u64;
+        for (j, &y) in b.iter().enumerate() {
+            let t = u64::from(x) * u64::from(y) + u64::from(out[i + j]) + carry;
+            out[i + j] = t as u32;
+            carry = t >> 32;
+        }
+        out[i + b.len()] = carry as u32;
+    }
+    out
+}
+
+fn big_add(acc: &mut Vec<u32>, value: &[u32]) {
+    if acc.len() < value.len() + 1 {
+        acc.resize(value.len() + 1, 0);
+    }
+    let mut carry = 0u64;
+    for (i, limb) in acc.iter_mut().enumerate() {
+        let t = u64::from(*limb) + u64::from(value.get(i).copied().unwrap_or(0)) + carry;
+        *limb = t as u32;
+        carry = t >> 32;
+    }
+    assert_eq!(carry, 0);
+}
+
+/// `(value + 2^(bits - 1)) >> bits`.
+fn big_rounded_shift(value: &[u32], bits: usize) -> u64 {
+    let mut sum = value.to_vec();
+    let mut half = vec![0u32; (bits - 1) / 32 + 1];
+    half[(bits - 1) / 32] = 1 << ((bits - 1) % 32);
+    big_add(&mut sum, &half);
+    let mut out = 0u64;
+    for bit in 0..40 {
+        let at = bits + bit;
+        if sum
+            .get(at / 32)
+            .is_some_and(|limb| limb >> (at % 32) & 1 == 1)
+        {
+            out |= 1 << bit;
+        }
+    }
+    assert!(sum.iter().skip((bits + 40) / 32 + 1).all(|&limb| limb == 0));
+    out
+}
+
+/// Row `2 * radius` of Pascal's triangle, by addition.
+fn big_binomial_row(radius: usize) -> Vec<Vec<u32>> {
+    let mut row = vec![vec![1u32]];
+    for _ in 0..radius * 2 {
+        let mut next = vec![vec![1u32]];
+        for k in 1..row.len() {
+            let mut sum = row[k - 1].clone();
+            big_add(&mut sum, &row[k]);
+            next.push(sum);
+        }
+        next.push(vec![1u32]);
+        row = next;
+    }
+    row
+}
+
+/// The binomial blur of `radius` under a clamped border: the whole window's
+/// sum in exact integers (rows first, each row summed once), rounded once.
+fn gaussian_clamp_big_oracle(source: &[u8], width: usize, height: usize, radius: usize) -> Vec<u8> {
+    let weights = big_binomial_row(radius);
+    let clamp =
+        |at: usize, offset: usize, len: usize| (at + offset).saturating_sub(radius).min(len - 1);
+    let horizontal: Vec<Vec<u32>> = (0..width * height)
+        .map(|i| {
+            let row = &source[i / width * width..][..width];
+            let mut sum = vec![0u32];
+            for (kx, wx) in weights.iter().enumerate() {
+                let value = u32::from(row[clamp(i % width, kx, width)]);
+                big_add(&mut sum, &big_mul(wx, &[value]));
+            }
+            sum
+        })
+        .collect();
+    let mut out = Vec::with_capacity(width * height);
+    for y in 0..height {
+        for x in 0..width {
+            let mut sum = vec![0u32];
+            for (ky, wy) in weights.iter().enumerate() {
+                let row_sum = &horizontal[clamp(y, ky, height) * width + x];
+                big_add(&mut sum, &big_mul(row_sum, wy));
+            }
+            let value = big_rounded_shift(&sum, 4 * radius);
+            assert!(
+                value <= 255,
+                "radius {radius}: the mean {value} is above 255"
+            );
+            out.push(value as u8);
+        }
+    }
+    out
+}
+
+fn gaussian_apply_bytes(
+    src: &FrameLease,
+    width: usize,
+    height: usize,
+    config: BlurConfig,
+) -> Vec<u8> {
+    let mut dst = luma_dst(width as u32, height as u32, 3);
+    let mut blur = GaussianBlur::new(config);
+    // Twice: the second run reuses the first one's scratch.
+    for _ in 0..2 {
+        blur.apply(FrameToFrameArgs { src, dst: &mut dst })
+            .expect("gaussian blur");
+    }
+    assert_luma_padding(dst.as_frame(), width, height, 0xA5);
+    visible_luma_bytes(dst.as_frame(), width, height)
+}
+
+/// Every documented radius on a saturated image: the `u32` sums overflowed
+/// from radius 7 (a debug build panicked, a release build wrote zeros).
+#[test]
+fn gaussian_blur_of_a_flat_image_is_flat_at_every_documented_radius() {
+    let (width, height) = (9usize, 7usize);
+    for value in [255u8, 254, 16, 1] {
+        let src = FrameFixture::new(FixtureSize {
+            width: width as u32,
+            height: height as u32,
+        })
+        .stride_padding(2)
+        .pattern(FixturePattern::Solid(value))
+        .build()
+        .expect("src");
+        for radius in 1..=63 {
+            let config = BlurConfig {
+                radius,
+                border: BorderMode::Clamp,
+            };
+            assert_eq!(
+                gaussian_apply_bytes(&src, width, height, config),
+                vec![value; width * height],
+                "value {value} radius {radius}"
+            );
+        }
+    }
+}
+
+#[test]
+fn gaussian_large_radii_match_the_exact_oracle_on_bright_images() {
+    let (width, height) = (9usize, 7usize);
+    let patterns = [
+        (
+            "bright_noise",
+            FixturePattern::DeterministicNoise {
+                seed: 0xB1A5_0007,
+                low: 200,
+                high: 255,
+            },
+        ),
+        (
+            "full_noise",
+            FixturePattern::DeterministicNoise {
+                seed: 0xB1A5_0008,
+                low: 0,
+                high: 255,
+            },
+        ),
+        (
+            "checker",
+            FixturePattern::Checkerboard {
+                tile: 2,
+                low: 0,
+                high: 255,
+            },
+        ),
+    ];
+    // Each side of every width boundary (u32 through 6, u64 through 14, 320
+    // bits past it), the radii the old sums first failed at (7, 8, 9, 16)
+    // and the largest.
+    for radius in [6usize, 7, 8, 9, 14, 15, 16, 17, 31, 63] {
+        for (name, pattern) in patterns {
+            let src = FrameFixture::new(FixtureSize {
+                width: width as u32,
+                height: height as u32,
+            })
+            .stride_padding(2)
+            .pattern(pattern)
+            .build()
+            .expect("src");
+            let source = visible_luma_bytes(&src, width, height);
+            let config = BlurConfig {
+                radius: radius as u32,
+                border: BorderMode::Clamp,
+            };
+            assert_eq!(
+                gaussian_apply_bytes(&src, width, height, config),
+                gaussian_clamp_big_oracle(&source, width, height, radius),
+                "radius {radius} {name}"
+            );
+        }
+    }
+}
+
+/// The padded borders at the wide radii: a constant frame of the image's own
+/// value keeps a flat image flat, and Transparent darkens it toward zero.
+#[test]
+fn gaussian_large_radii_hold_under_every_border() {
+    let (width, height) = (6usize, 4usize);
+    let src = FrameFixture::new(FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    })
+    .pattern(FixturePattern::Solid(255))
+    .build()
+    .expect("src");
+    for radius in [7u32, 15, 63] {
+        // The padded copy grows with the radius; the largest runs one border.
+        let borders: &[BorderMode] = if radius == 63 {
+            &[BorderMode::Reflect101]
+        } else {
+            &[
+                BorderMode::Constant(255),
+                BorderMode::Mirror,
+                BorderMode::Repeat,
+                BorderMode::Reflect101,
+            ]
+        };
+        for &border in borders {
+            assert_eq!(
+                gaussian_apply_bytes(&src, width, height, BlurConfig { radius, border }),
+                vec![255; width * height],
+                "radius {radius} {border:?}"
+            );
+        }
+        if radius == 63 {
+            continue;
+        }
+        let dark = gaussian_apply_bytes(
+            &src,
+            width,
+            height,
+            BlurConfig {
+                radius,
+                border: BorderMode::Constant(0),
+            },
+        );
+        assert!(
+            dark.iter().all(|&v| v > 0 && v < 255),
+            "radius {radius}: {dark:?}"
+        );
+        assert_eq!(
+            gaussian_apply_bytes(
+                &src,
+                width,
+                height,
+                BlurConfig {
+                    radius,
+                    border: BorderMode::Transparent,
+                },
+            ),
+            dark,
+            "radius {radius}"
+        );
+    }
+}
+
+#[test]
+fn gaussian_blur_rejects_a_radius_above_the_documented_range() {
+    let src = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 4,
+    })
+    .pattern(FixturePattern::Solid(9))
+    .build()
+    .expect("src");
+    let mut dst = luma_dst(4, 4, 0);
+    for border in [BorderMode::Clamp, BorderMode::Reflect101] {
+        let result = GaussianBlur::new(BlurConfig { radius: 64, border }).apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut dst,
+        });
+        assert!(result.is_err(), "{border:?}");
+    }
+}

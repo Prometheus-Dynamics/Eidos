@@ -978,3 +978,75 @@ fn local_5x5_derived_extrema_rayon_matches_serial_and_reports_worker_scratch() {
 fn expected_local_median_3x3_backend() -> CvBackendKind {
     crate::lanes::dispatched_lanes().1
 }
+
+/// A rank is a percentile. Past 100 the 3x3 Clamp route indexed outside its
+/// nine-value window (a panic from rank 107) and the other routes read a
+/// different order statistic each; every route now refuses it.
+#[test]
+fn local_filter_rejects_a_rank_above_100_on_every_route() {
+    let (width, height) = (12u32, 9u32);
+    for format in [FixtureFormat::R8, FixtureFormat::Yuyv, FixtureFormat::Rgb3] {
+        let src = FrameFixture::new(FixtureSize { width, height })
+            .format(format)
+            .pattern(FixturePattern::DeterministicNoise {
+                seed: 0x0107,
+                low: 0,
+                high: 255,
+            })
+            .build()
+            .expect("src");
+        for radius in [0u32, 1, 2, 3, 7] {
+            for border in [
+                BorderMode::Clamp,
+                BorderMode::Constant(3),
+                BorderMode::Reflect101,
+                BorderMode::Transparent,
+            ] {
+                for rank in [101u8, 106, 107, 200, 255] {
+                    let mut dst = luma_dst(width, height, 1);
+                    let result = LocalFilter::new(LocalFilterConfig {
+                        radius,
+                        mode: LocalFilterMode::Rank { rank },
+                        border,
+                    })
+                    .apply(FrameToFrameArgs {
+                        src: &src,
+                        dst: &mut dst,
+                    });
+                    assert!(
+                        matches!(result, Err(EidosError::OperationFailed { .. })),
+                        "{format:?} radius {radius} {border:?} rank {rank}: {result:?}"
+                    );
+                }
+                let mut top = luma_dst(width, height, 1);
+                let mut max = luma_dst(width, height, 1);
+                for (mode, dst) in [
+                    (
+                        LocalFilterMode::Rank {
+                            rank: eidos_filter_max_rank(),
+                        },
+                        &mut top,
+                    ),
+                    (LocalFilterMode::Max, &mut max),
+                ] {
+                    LocalFilter::new(LocalFilterConfig {
+                        radius,
+                        mode,
+                        border,
+                    })
+                    .apply(FrameToFrameArgs { src: &src, dst })
+                    .expect("local filter");
+                }
+                assert_eq!(
+                    visible_luma_bytes(top.as_frame(), width as usize, height as usize),
+                    visible_luma_bytes(max.as_frame(), width as usize, height as usize),
+                    "{format:?} radius {radius} {border:?}"
+                );
+            }
+        }
+    }
+}
+
+fn eidos_filter_max_rank() -> u8 {
+    crate::LOCAL_FILTER_MAX_RANK
+}

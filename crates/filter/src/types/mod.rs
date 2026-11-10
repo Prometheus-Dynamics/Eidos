@@ -468,8 +468,16 @@ pub enum LocalFilterMode {
     Median,
     Mean,
     Range,
-    Rank { rank: u8 },
+    /// The window's value at percentile `rank`, 0 the smallest and
+    /// [`LOCAL_FILTER_MAX_RANK`] the largest; a larger rank is an error.
+    Rank {
+        rank: u8,
+    },
 }
+
+/// The largest [`LocalFilterMode::Rank`]: the percentile of the window's
+/// largest value.
+pub const LOCAL_FILTER_MAX_RANK: u8 = 100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LocalFilterConfig {
@@ -763,6 +771,7 @@ pub struct GaussianBlur {
     pub(crate) luma_ring: Vec<u8>,
     pub(crate) luma_tags: Vec<usize>,
     pub(crate) kernel: Vec<u32>,
+    pub(crate) exact: crate::blur::baseline::GaussianExactScratch,
     pub(crate) derived_luma: eidos_frame::derived_luma::DerivedLumaPlane,
     pub(crate) band_pool:
         eidos_frame::worker_scratch::WorkerScratchPool<crate::blur::baseline::Gaussian3x3BandState>,

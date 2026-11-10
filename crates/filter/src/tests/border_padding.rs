@@ -150,6 +150,7 @@ fn gaussian_padded_borders_match_per_tap_route() {
                             &mut Vec::new(),
                             &mut Vec::new(),
                             &mut Vec::new(),
+                            &mut Default::default(),
                             &mut GaussianStageTimings::new(false),
                         )
                     },

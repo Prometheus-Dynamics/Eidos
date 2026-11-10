@@ -2,9 +2,13 @@ pub(crate) use super::*;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 mod binomial;
+mod exact;
 #[cfg(feature = "rayon")]
 use eidos_core::sync::{AtomicU64, Ordering};
 use eidos_core::time::Instant;
+pub(crate) use exact::{
+    GAUSSIAN_MAX_RADIUS, GAUSSIAN_U32_MAX_RADIUS, GaussianExactScratch, gaussian_blur_rows_exact,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct GaussianStageTimings {
@@ -62,8 +66,15 @@ pub(crate) fn gaussian_blur_rows(
     luma_ring: &mut Vec<u8>,
     luma_tags: &mut Vec<usize>,
     kernel: &mut Vec<u32>,
+    exact: &mut GaussianExactScratch,
     timings: &mut GaussianStageTimings,
 ) -> EidosResult<()> {
+    if config.radius > GAUSSIAN_MAX_RADIUS {
+        return Err(EidosError::OperationFailed {
+            context: "eidos-filter::gaussian_blur".to_owned(),
+            reason: "radius is above 63".to_owned(),
+        });
+    }
     if config.radius == 1 && config.border == BorderMode::Clamp {
         let scalar_blocks = cfg!(not(any(
             feature = "simd",
@@ -187,6 +198,16 @@ pub(crate) fn gaussian_blur_rows(
                 gaussian_7tap_vertical_row,
             ),
         );
+    }
+    // Past radius 6 a window sum (at most `255 * 16^r`) outgrows `u32`; those
+    // radii sum in `u64` or 320 bits. Up to 6 the `u32` rows below are exact:
+    // the weights total `4^r <= 2^12` and the sum plus its rounding half is
+    // at most `255 * 2^24 + 2^23`.
+    if config.radius > GAUSSIAN_U32_MAX_RADIUS {
+        kernel.clear();
+        vertical_sums.clear();
+        horizontal_sums.clear();
+        return gaussian_blur_rows_exact(config, src, dst_frame, exact, timings);
     }
     let radius = config.radius as i32;
     let width = src.width();

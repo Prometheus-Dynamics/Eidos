@@ -18,6 +18,7 @@ impl GaussianBlur {
             luma_ring: Vec::new(),
             luma_tags: Vec::new(),
             kernel: Vec::new(),
+            exact: Default::default(),
             derived_luma: eidos_frame::derived_luma::DerivedLumaPlane::new(),
             band_pool: eidos_frame::worker_scratch::WorkerScratchPool::new(),
             ring_pools: crate::blur::baseline::RingPools::default(),
@@ -57,6 +58,7 @@ impl GaussianBlur {
                     .capacity()
                     .saturating_mul(core::mem::size_of::<usize>()),
             )
+            .saturating_add(self.exact.capacity_bytes())
             .saturating_add(self.derived_luma.capacity_bytes())
             .saturating_add(self.ring_pools.capacity_bytes())
     }
@@ -164,6 +166,7 @@ impl GaussianBlur {
                         &mut self.luma_ring,
                         &mut self.luma_tags,
                         &mut self.kernel,
+                        &mut self.exact,
                         &mut stage_timings,
                     ),
                     None,

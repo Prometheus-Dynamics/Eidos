@@ -58,7 +58,7 @@ pub enum LocalStatistic {
     Mean,
     /// Max minus min.
     Range,
-    /// The `rank`-th smallest value.
+    /// The value at percentile `rank` of the window.
     Rank,
 }
 
@@ -72,8 +72,9 @@ pub struct LocalFilterParams {
     /// Window statistic.
     #[param(default = LocalStatistic::Median)]
     pub statistic: LocalStatistic,
-    /// Rank of the `rank` statistic, 0 the smallest; clamped to the window.
-    #[param(default = 0)]
+    /// Percentile of the `rank` statistic: 0 the smallest value of the
+    /// window, 100 the largest.
+    #[param(default = 0, range(0, 100))]
     pub rank: u8,
     /// Pixels outside the frame.
     #[param(default = BorderMode::Reflect101)]
