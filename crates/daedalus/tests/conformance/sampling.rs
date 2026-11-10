@@ -159,10 +159,12 @@ fn linear_refused(point: (f32, f32), (w, h): (usize, usize), border: BorderMode)
         || (border == Skip && (linear_outside(point.0, w) || linear_outside(point.1, h)))
 }
 
-/// Whether a nearest grid sample refuses: under `Skip`, a tap outside. A
-/// non-finite coordinate rounds to a saturated one.
+/// Whether a nearest grid sample refuses: a non-finite coordinate, or,
+/// under `Skip`, a tap outside.
 fn nearest_refused(point: (f32, f32), (w, h): (usize, usize), border: BorderMode) -> bool {
-    border == Skip && (nearest_outside(point.0, w) || nearest_outside(point.1, h))
+    !point.0.is_finite()
+        || !point.1.is_finite()
+        || (border == Skip && (nearest_outside(point.0, w) || nearest_outside(point.1, h)))
 }
 
 fn grid_centres(grid: GridSampler) -> Vec<(f32, f32)> {
@@ -354,20 +356,25 @@ fn cell_jobs(w: usize, h: usize) -> Vec<Job> {
             }
         }
     }
-    // Saturated origins: the Mean/Clamp native routes saturate the offsets.
+    // Saturated origins: every route saturates the offsets.
     for grid in [
         g(2_147_483_648.0, -2_147_483_648.0, 0.0, 0.0, 2, 2),
         g(-2_147_483_648.0, 2_147_483_648.0, 0.0, 0.0, 2, 2),
+        g(2_147_483_520.0, -2_147_483_648.0, 64.0, 0.0, 2, 2),
     ] {
-        out.push(Job {
-            op: Op::Cells {
-                mode: Mean,
-                grid,
-                cell: size(3, 3),
-            },
-            border: Clamp,
-            refused: false,
-        });
+        for mode in MODES {
+            for border in BORDERS {
+                out.push(Job {
+                    op: Op::Cells {
+                        mode,
+                        grid,
+                        cell: size(3, 3),
+                    },
+                    border,
+                    refused: cell_refused(grid, size(3, 3), (w, h), border),
+                });
+            }
+        }
     }
     for (grid, cell) in [
         (g(0.0, 0.0, 1.0, 1.0, 0, 2), size(2, 2)),
@@ -418,12 +425,20 @@ const MATRICES: [[[f32; 3]; 3]; 4] = [
 ];
 
 /// The points of a homography grid, the CPU's fixed-point arithmetic written
-/// out, or `None` when a denominator is zero.
+/// out, or `None` when the first centre is not finite or a denominator is
+/// zero.
 fn homography_points(matrix: [[f32; 3]; 3], grid: GridSampler) -> Option<Vec<(f32, f32)>> {
     let q = |v: f32| (v * 65536.0).round() as i64;
     let fixed = matrix.map(|row| row.map(q));
-    let start_x = q(grid.origin.x + 0.5 * grid.step_x);
-    let start_y = q(grid.origin.y + 0.5 * grid.step_y);
+    let (first_x, first_y) = (
+        grid.origin.x + 0.5 * grid.step_x,
+        grid.origin.y + 0.5 * grid.step_y,
+    );
+    if !first_x.is_finite() || !first_y.is_finite() {
+        return None;
+    }
+    let start_x = q(first_x);
+    let start_y = q(first_y);
     let step_x = q(grid.step_x);
     let step_y = q(grid.step_y);
     let mut out = Vec::with_capacity(grid.cells_x * grid.cells_y);
@@ -514,6 +529,9 @@ fn homography_jobs(w: usize, h: usize) -> Vec<Job> {
             g(0.0, 0.0, 1.0, 1.0, 3, 2),
             true,
         ),
+        (IDENTITY, g(f32::NAN, 0.0, 1.0, 1.0, 3, 2), true),
+        (IDENTITY, g(0.0, f32::NEG_INFINITY, 1.0, 1.0, 3, 2), true),
+        (IDENTITY, g(3.0e38, 0.0, 3.0e38, 1.0, 3, 2), true),
     ];
     // Crafted for the kernel's wide arithmetic (none refused):
     // - a negative numerator whose f64 quotient is an f32 tie that rounds

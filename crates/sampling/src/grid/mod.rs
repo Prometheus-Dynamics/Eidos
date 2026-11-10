@@ -68,14 +68,8 @@ pub(crate) fn sample_grid_luma_centers_routed(
                 let cy = grid.origin.y + (y as f32 + 0.5) * grid.step_y;
                 for x in 0..grid.cells_x {
                     let cx = grid.origin.x + (x as f32 + 0.5) * grid.step_x;
-                    dst[y * grid.cells_x + x] = sample_luma(
-                        border,
-                        src,
-                        source.width,
-                        source.height,
-                        cx.round() as i32,
-                        cy.round() as i32,
-                    )?;
+                    dst[y * grid.cells_x + x] =
+                        sample_luma_nearest(border, src, source, SamplePoint { x: cx, y: cy })?;
                 }
             }
             Ok(CvBackendKind::Scalar)
@@ -248,14 +242,7 @@ pub(crate) fn sample_homography_grid_luma_centers_routed(
                 let mut row = stepper.row(y);
                 for x in 0..grid.cells_x {
                     let point = row.next_point()?;
-                    dst[y * grid.cells_x + x] = sample_luma(
-                        border,
-                        src,
-                        source.width,
-                        source.height,
-                        point.x.round() as i32,
-                        point.y.round() as i32,
-                    )?;
+                    dst[y * grid.cells_x + x] = sample_luma_nearest(border, src, source, point)?;
                 }
             }
             Ok(CvBackendKind::Scalar)
@@ -411,8 +398,17 @@ impl FixedHomographyGridStepper {
                 fixed[y][x] = (value * HOMOGRAPHY_SCALE).round() as i64;
             }
         }
-        let start_x = ((grid.origin.x + 0.5 * grid.step_x) * HOMOGRAPHY_SCALE).round() as i64;
-        let start_y = ((grid.origin.y + 0.5 * grid.step_y) * HOMOGRAPHY_SCALE).round() as i64;
+        let (first_x, first_y) = (
+            grid.origin.x + 0.5 * grid.step_x,
+            grid.origin.y + 0.5 * grid.step_y,
+        );
+        if !first_x.is_finite() || !first_y.is_finite() {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "sample coordinates must be finite",
+            });
+        }
+        let start_x = (first_x * HOMOGRAPHY_SCALE).round() as i64;
+        let start_y = (first_y * HOMOGRAPHY_SCALE).round() as i64;
         let step_x = (grid.step_x * HOMOGRAPHY_SCALE).round() as i64;
         let step_y = (grid.step_y * HOMOGRAPHY_SCALE).round() as i64;
         Ok(Self {
@@ -475,6 +471,29 @@ impl FixedHomographyGridRow {
         self.denominator += self.step_w;
         Ok(point)
     }
+}
+
+/// The nearest tap of a point, refused like the bilinear sample when the
+/// point is not finite.
+fn sample_luma_nearest(
+    border: BorderMode,
+    src: LumaRows<'_>,
+    source: SampleSize,
+    point: SamplePoint,
+) -> EidosResult<u8> {
+    if !point.x.is_finite() || !point.y.is_finite() {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "sample coordinates must be finite",
+        });
+    }
+    sample_luma(
+        border,
+        src,
+        source.width,
+        source.height,
+        point.x.round() as i32,
+        point.y.round() as i32,
+    )
 }
 
 fn validate_grid_sampler(grid: GridSampler) -> EidosResult<()> {

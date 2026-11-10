@@ -12,7 +12,6 @@
 //! refuses). A source with no pixels is refused, and a grid too large for
 //! the GPU's 32-bit indexing is `Err`; neither has a frame on the CPU side.
 
-use eidos_frame::LumaSourceKind;
 use eidos_sampling::{
     BorderMode, CellSamplerMode, DenseRemapMap, GridSampler, InterpolationKernel, PatchOrigin,
     SamplePoint, SampleSize,
@@ -222,8 +221,15 @@ impl GpuSampling {
         }
         let sampler = sampler_of(interpolation, "sample_homography_centers")?;
         let scale = |v: f32| (v * HOMOGRAPHY_SCALE).round() as i64;
-        let start_x = scale(grid.origin.x + 0.5 * grid.step_x);
-        let start_y = scale(grid.origin.y + 0.5 * grid.step_y);
+        let (first_x, first_y) = (
+            grid.origin.x + 0.5 * grid.step_x,
+            grid.origin.y + 0.5 * grid.step_y,
+        );
+        if !first_x.is_finite() || !first_y.is_finite() {
+            return Err("sampling: sample coordinates must be finite".to_string());
+        }
+        let start_x = scale(first_x);
+        let start_y = scale(first_y);
         let step_x = scale(grid.step_x);
         let step_y = scale(grid.step_y);
         let mut table = Vec::with_capacity(48 * (1 + grid.cells_y));
@@ -286,14 +292,6 @@ impl GpuSampling {
         };
         let mut params = self.params(border, source, grid.cells_x, grid.cells_y, OP_CELL)?;
         params.extra = [cell.width as u32, cell.height as u32, code, argument];
-        // The specialized Mean/Clamp route on native luma saturates its
-        // offsets; every other cell route adds them plainly.
-        if mode == CellSamplerMode::Mean
-            && border == BorderMode::Clamp
-            && matches!(src.kind, LumaSourceKind::Native | LumaSourceKind::Nv12)
-        {
-            params.border[2] = 1;
-        }
         self.finish(gpu, params, src, source, &table)
     }
 

@@ -2,6 +2,7 @@ use super::*;
 use eidos_frame::{LumaPolicy, luma_source, packed_color_source};
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 mod color_patches;
+mod edge_coordinates;
 
 pub(super) fn luma_rows(pattern: FixturePattern) -> LumaRows<'static> {
     let frame = FrameFixture::new(FixtureSize {

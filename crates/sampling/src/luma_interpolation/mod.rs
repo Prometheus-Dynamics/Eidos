@@ -105,8 +105,8 @@ pub fn sample_cell_luma(
                 src,
                 source.width,
                 source.height,
-                origin.x + xx as i32,
-                origin.y + yy as i32,
+                origin.x.saturating_add(xx as i32),
+                origin.y.saturating_add(yy as i32),
             )?;
             sum += value as u32;
             if value >= threshold {

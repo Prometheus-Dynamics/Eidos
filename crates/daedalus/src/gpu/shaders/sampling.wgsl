@@ -8,8 +8,7 @@
 // centre (grid), bits of each point (remap), i32 origins of each column and row (cells), or
 // the three i128 x steps, then three i128 numerators per row (homography).
 //
-// `size.w` the op; `border.z` nonzero where the cell tap offsets saturate instead of wrapping;
-// `args` output width, height, words and the sampler; `extra` the patch origin as i32 bits, or
+// `size.w` the op; `args` output width, height, words and the sampler; `extra` the patch origin as i32 bits, or
 // the cell width, height, mode and threshold / offset.
 
 @group(0) @binding(3) var<storage, read_write> dst: array<u32>;
@@ -148,9 +147,13 @@ fn bilinear(xb: u32, yb: u32) -> u32 {
     return u32(clamp(round_away(v), 0.0, 255.0));
 }
 
-// The sample at a point: the rounded tap, or the bilinear one.
+// The sample at a point: the rounded tap, or the bilinear one; an error where a coordinate is
+// not finite.
 fn sample_at(xb: u32, yb: u32) -> u32 {
     if (params.args.w == SAMPLER_NEAREST) {
+        if (!finite_bits(xb) || !finite_bits(yb)) {
+            return REFUSE;
+        }
         return tap(nearest_coord(xb), nearest_coord(yb));
     }
     return bilinear(xb, yb);
@@ -162,12 +165,7 @@ fn grid_pixel(i: u32) -> u32 {
 }
 
 fn remap_pixel(i: u32) -> u32 {
-    let xb = coords[2u * i];
-    let yb = coords[2u * i + 1u];
-    if (params.args.w == SAMPLER_NEAREST && (!finite_bits(xb) || !finite_bits(yb))) {
-        return REFUSE;
-    }
-    return sample_at(xb, yb);
+    return sample_at(coords[2u * i], coords[2u * i + 1u]);
 }
 
 // ------------------------------------------------------------ homography
@@ -260,10 +258,7 @@ fn homography_pixel(i: u32) -> u32 {
 // ------------------------------------------------------------ cells and patches
 
 fn cell_tap(ox: i32, oy: i32, xx: i32, yy: i32) -> u32 {
-    if (params.border.z != 0u) {
-        return tap(sat_add(ox, xx), sat_add(oy, yy));
-    }
-    return tap(ox + xx, oy + yy);
+    return tap(sat_add(ox, xx), sat_add(oy, yy));
 }
 
 fn cell_pixel(i: u32) -> u32 {
