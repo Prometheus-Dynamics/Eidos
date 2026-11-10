@@ -208,7 +208,7 @@ fn heat_map(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroup
     }
     let e = params.extra;
     let value = src_byte(i);
-    let v = ((max(value, e.x) - e.x) * 255u / e.y) & 255u;
+    let v = min((max(value, e.x) - e.x) * 255u / e.y, 255u);
     var c: u32;
     if (e.z == 1u) {
         c = rgba(v, v, v, e.w);

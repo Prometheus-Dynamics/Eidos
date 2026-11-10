@@ -328,10 +328,11 @@ const LABEL_MAP_PATHS: [CvPathDeclaration; 6] =
     CvPathDeclaration::native_for(CvOperationId::DrawLabelMap, crate::PACKED_FORMATS, 2, 1);
 
 pub(crate) fn heatmap_color(value: u8, style: HeatMapStyle) -> Rgba8 {
-    let min = style.min_value;
-    let max = style.max_value.max(min.saturating_add(1));
-    let normalized = value.saturating_sub(min) as u16 * 255 / max.saturating_sub(min) as u16;
-    let v = normalized as u8;
+    // The range holds at least one step (so `min_value` 255 maps every value
+    // to 0), and values past its end saturate.
+    let min = u16::from(style.min_value);
+    let max = u16::from(style.max_value).max(min + 1);
+    let v = (u16::from(value).saturating_sub(min) * 255 / (max - min)).min(255) as u8;
     match style.color_map {
         HeatMapColorMap::Grayscale => Rgba8 {
             r: v,

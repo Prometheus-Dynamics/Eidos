@@ -1091,9 +1091,7 @@ impl GpuDraw {
         )
     }
 
-    /// `HeatMapDrawer`: `heat` colorized over `dst`. The CPU's normalization
-    /// divides by `max - min`, so a style with `min_value` 255 is refused
-    /// (the CPU panics dividing by zero).
+    /// `HeatMapDrawer`: `heat` colorized over `dst`.
     #[allow(clippy::too_many_arguments)]
     pub fn heat_map(
         &mut self,
@@ -1107,13 +1105,8 @@ impl GpuDraw {
     ) -> Result<Vec<u8>, String> {
         let n = width * height;
         require_len("the heat map", heat.len(), n)?;
-        let divisor = style
-            .max_value
-            .max(style.min_value.saturating_add(1))
-            .saturating_sub(style.min_value);
-        if divisor == 0 {
-            return Err("draw: the heat style's value range is empty".to_string());
-        }
+        let min = u16::from(style.min_value);
+        let divisor = u16::from(style.max_value).max(min + 1) - min;
         let map = u32::from(matches!(style.color_map, HeatMapColorMap::Grayscale));
         let mut params = Self::base_params(blend);
         params.extra = [

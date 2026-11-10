@@ -649,3 +649,34 @@ fn overlay_test_frame(format: FixtureFormat) -> eidos_core::FrameLease {
         });
     frame
 }
+
+#[test]
+fn heatmap_colors_saturate_at_the_ends_of_any_range() {
+    let gray = |min_value, max_value, value| {
+        HeatMapDrawer::new(
+            HeatMapStyle {
+                color_map: HeatMapColorMap::Grayscale,
+                min_value,
+                max_value,
+                alpha: 255,
+            },
+            DrawConfig::default(),
+        )
+        .color_for_value(value)
+        .r
+    };
+    // A range starting at 255 holds one value: everything maps to its start.
+    for value in [0, 1, 128, 254, 255] {
+        assert_eq!(gray(255, 255, value), 0, "min 255, value {value}");
+        assert_eq!(gray(255, 3, value), 0, "min 255 max 3, value {value}");
+    }
+    // Values past the range's end saturate instead of wrapping.
+    assert_eq!(gray(50, 60, 60), 255);
+    assert_eq!(gray(50, 60, 61), 255);
+    assert_eq!(gray(50, 60, 200), 255);
+    assert_eq!(gray(100, 101, 255), 255);
+    assert_eq!(gray(7, 7, 9), 255);
+    assert_eq!(gray(50, 60, 55), 127);
+    assert_eq!(gray(50, 60, 10), 0);
+    assert_eq!(gray(0, 255, 77), 77);
+}

@@ -847,12 +847,15 @@ fn heat_styles() -> Vec<HeatMapStyle> {
         // The full range (the CPU's vector route).
         style(HeatMapColorMap::BlueRed, 0, 255, 255),
         style(HeatMapColorMap::Grayscale, 0, 255, 90),
-        // Any other range normalizes per value; a narrow one wraps, as the
-        // CPU's cast does.
+        // Any other range normalizes per value and saturates past its end;
+        // one starting at 255 maps everything to 0.
         style(HeatMapColorMap::BlueRed, 50, 60, 200),
         style(HeatMapColorMap::Grayscale, 100, 101, 255),
         style(HeatMapColorMap::BlueRed, 7, 7, 128),
         style(HeatMapColorMap::Grayscale, 200, 10, 0),
+        style(HeatMapColorMap::Grayscale, 255, 255, 255),
+        style(HeatMapColorMap::BlueRed, 255, 0, 77),
+        style(HeatMapColorMap::BlueRed, 254, 255, 200),
     ]
 }
 
