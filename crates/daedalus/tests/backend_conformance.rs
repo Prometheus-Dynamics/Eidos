@@ -47,6 +47,8 @@ use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 
 #[path = "conformance/color.rs"]
 mod color;
+#[path = "conformance/contour.rs"]
+mod contour;
 #[path = "conformance/draw.rs"]
 mod draw;
 #[path = "conformance/filter_adjust.rs"]
@@ -2734,6 +2736,78 @@ const CASES: &[Case] = &[
         gpu: &[("gpu", sampling::extract_patch_gpu)],
     },
     Case {
+        op: "contour.component_boundaries",
+        tolerance: Tolerance::Exact,
+        inputs: contour::contour_inputs,
+        reference: contour::component_cpu,
+        cpu: contour::component_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", contour::component_gpu)],
+    },
+    Case {
+        op: "contour.component_external_boundaries",
+        tolerance: Tolerance::Exact,
+        inputs: contour::contour_inputs,
+        reference: contour::component_external_cpu,
+        cpu: contour::component_external_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", contour::component_external_gpu)],
+    },
+    Case {
+        op: "contour.link_runs_ccomp",
+        tolerance: Tolerance::Exact,
+        inputs: contour::contour_inputs,
+        reference: contour::link_ccomp_cpu,
+        cpu: contour::link_ccomp_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", contour::link_ccomp_gpu)],
+    },
+    Case {
+        op: "contour.link_runs_external",
+        tolerance: Tolerance::Exact,
+        inputs: contour::contour_inputs,
+        reference: contour::link_external_cpu,
+        cpu: contour::link_external_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", contour::link_external_gpu)],
+    },
+    Case {
+        op: "contour.raster_boundary_scan",
+        tolerance: Tolerance::Exact,
+        inputs: contour::contour_inputs,
+        reference: contour::raster_cpu,
+        cpu: contour::raster_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", contour::raster_gpu)],
+    },
+    Case {
+        op: "contour.suzuki_abe_external",
+        tolerance: Tolerance::Exact,
+        inputs: contour::contour_inputs,
+        reference: contour::suzuki_external_cpu,
+        cpu: contour::suzuki_external_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", contour::suzuki_external_gpu)],
+    },
+    Case {
+        op: "contour.suzuki_abe_ccomp",
+        tolerance: Tolerance::Exact,
+        inputs: contour::contour_inputs,
+        reference: contour::suzuki_ccomp_cpu,
+        cpu: contour::suzuki_ccomp_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", contour::suzuki_ccomp_gpu)],
+    },
+    Case {
+        op: "contour.suzuki_abe_ccomp_release_scratch",
+        tolerance: Tolerance::Exact,
+        inputs: contour::contour_inputs,
+        reference: contour::ccomp_reuse_cpu,
+        cpu: contour::ccomp_reuse_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", contour::ccomp_reuse_gpu)],
+    },
+    Case {
         op: "draw.overlay_frame",
         tolerance: Tolerance::Exact,
         inputs: draw::draw_inputs,
@@ -4458,6 +4532,18 @@ fn inventory_ops(case_op: &str) -> &'static [&'static str] {
         "color.joint_histogram" => &["eidos.color.joint_histogram"],
         "color.measure_color_percentiles" => &["eidos.color.measure_color_percentiles"],
         "color.measure_color_stats" => &["eidos.color.measure_color_stats"],
+        "contour.component_boundaries" => &["eidos.contour.connected_component_boundaries"],
+        "contour.component_external_boundaries" => {
+            &["eidos.contour.connected_component_external_boundaries"]
+        }
+        "contour.link_runs_ccomp" => &["eidos.contour.link_runs_ccomp_boundaries"],
+        "contour.link_runs_external" => &["eidos.contour.link_runs_external_boundaries"],
+        "contour.raster_boundary_scan" => &["eidos.contour.raster_boundary_scan"],
+        "contour.suzuki_abe_external" => &["eidos.contour.suzuki_abe_external_border_following"],
+        "contour.suzuki_abe_ccomp" => &["eidos.contour.suzuki_abe_ccomp_border_following"],
+        "contour.suzuki_abe_ccomp_release_scratch" => {
+            &["eidos.contour.suzuki_abe_ccomp_border_following_release_scratch"]
+        }
         "draw.overlay_frame" => &[
             "eidos.draw.overlay_frame",
             "eidos.draw.overlay_frame_additive",

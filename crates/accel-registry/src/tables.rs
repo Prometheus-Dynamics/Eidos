@@ -8365,10 +8365,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/contour/src/find_contours/rvv.rs",
         "eidos_contour::find_contours::api::raster_boundary::rows::flags_match_scalar_boundary_test",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.raster_boundary_scan",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/shaders/contour_tracing.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.contour.suzuki_abe_external_border_following",
@@ -8421,12 +8422,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/contour/src/find_contours/rvv.rs",
         "eidos_contour::find_contours::rvv::rvv_tracer_row_scans_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.suzuki_abe_external_border_following",
         Backend::Gpu,
-        Status::Gap(
-            "hint, serial chain: parallel contour extraction (boundary runs per row band, linked by a merge pass, or label propagation then per-label boundary marking)",
-        ),
+        "crates/daedalus/src/gpu/shaders/contour_tracing.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.contour.suzuki_abe_ccomp_border_following",
@@ -8479,12 +8479,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/contour/src/find_contours/rvv.rs",
         "eidos_contour::find_contours::rvv::rvv_tracer_row_scans_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.suzuki_abe_ccomp_border_following",
         Backend::Gpu,
-        Status::Gap(
-            "hint, serial chain: parallel contour extraction (boundary runs per row band, linked by a merge pass, or label propagation then per-label boundary marking)",
-        ),
+        "crates/daedalus/src/gpu/shaders/contour_tracing.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.contour.suzuki_abe_ccomp_border_following_release_scratch",
@@ -8537,12 +8536,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/contour/src/find_contours/rvv.rs",
         "eidos_contour::find_contours::rvv::rvv_tracer_row_scans_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.suzuki_abe_ccomp_border_following_release_scratch",
         Backend::Gpu,
-        Status::Gap(
-            "hint, serial chain: parallel contour extraction (boundary runs per row band, linked by a merge pass, or label propagation then per-label boundary marking)",
-        ),
+        "crates/daedalus/src/gpu/shaders/contour_tracing.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.contour.link_runs_external_boundaries",
@@ -8595,12 +8593,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/contour/src/find_contours/rvv.rs",
         "eidos_contour::find_contours::rvv::rvv_tracer_row_scans_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.link_runs_external_boundaries",
         Backend::Gpu,
-        Status::Gap(
-            "hint, serial chain: parallel contour extraction (boundary runs per row band, linked by a merge pass, or label propagation then per-label boundary marking)",
-        ),
+        "crates/daedalus/src/gpu/shaders/contour_tracing.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.contour.link_runs_ccomp_boundaries",
@@ -8653,12 +8650,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/contour/src/find_contours/rvv.rs",
         "eidos_contour::find_contours::rvv::rvv_tracer_row_scans_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.link_runs_ccomp_boundaries",
         Backend::Gpu,
-        Status::Gap(
-            "hint, serial chain: parallel contour extraction (boundary runs per row band, linked by a merge pass, or label propagation then per-label boundary marking)",
-        ),
+        "crates/daedalus/src/gpu/shaders/contour_tracing.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.contour.connected_component_boundaries",
@@ -8711,12 +8707,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/contour/src/find_contours/rvv.rs",
         "eidos_contour::find_contours::rvv::rvv_tracer_row_scans_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.connected_component_boundaries",
         Backend::Gpu,
-        Status::Gap(
-            "hint, serial chain: parallel contour extraction (boundary runs per row band, linked by a merge pass, or label propagation then per-label boundary marking)",
-        ),
+        "crates/daedalus/src/gpu/shaders/contour_tracing.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.contour.connected_component_external_boundaries",
@@ -8769,12 +8764,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/contour/src/find_contours/rvv.rs",
         "eidos_contour::find_contours::rvv::rvv_tracer_row_scans_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.connected_component_external_boundaries",
         Backend::Gpu,
-        Status::Gap(
-            "hint, serial chain: parallel contour extraction (boundary runs per row band, linked by a merge pass, or label propagation then per-label boundary marking)",
-        ),
+        "crates/daedalus/src/gpu/shaders/contour_tracing.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.contour.approximate_douglas_peucker",

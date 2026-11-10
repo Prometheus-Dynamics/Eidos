@@ -5,6 +5,7 @@ All notable changes to this workspace should be documented in this file.
 The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
+- **Contour: GPU kernels for every `contour.tracing` op (`GpuContourTracing`).** Component boundaries (4- and 8-connected, with or without holes), Suzuki-Abe external and CCOMP border following, the raster boundary scan and the run linker, every point in the CPU's order with its hierarchy: components and hole regions labelled by tile propagation, one invocation per component running the CPU's traversal of it, and prefix sums over start keys giving the CPU's contour order. Contour for contour against the CPU op on lavapipe. Mali, BXM and other board GPUs are written, untested on board.
 - **Tests: the backend conformance cases run in parallel.** The CPU halves of `every_backend_matches_the_reference` run on a thread pool and the GPU paths on one thread beside it; the output and its order are unchanged.
 - **Color: the RVV build compiles again.** The RVV L*u*v* rows use the renamed `LUV_RGB_TO_XYZ` and `LUV_XYZ_TO_RGB` matrices (same values).
 - **Sampling: GPU kernels for every `sampling.grid` op (`GpuSampling`).** Grid centres and points, cell means, majority, min, max and adaptive cells, homography grids (the CPU's i128 steps and f64 quotients in soft f64), nearest and bilinear dense remaps and patches, on every luma layout and border, byte for byte against the CPU op on lavapipe. Mali, BXM and other board GPUs are written, untested on board.

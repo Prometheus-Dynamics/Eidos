@@ -691,15 +691,27 @@ wired_ops.link_runs_external_boundaries = [["crates/contour/src/find_contours/ap
 wired_ops.suzuki_abe_ccomp_border_following = [["crates/contour/src/find_contours/api/apply/mod.rs", "self.trace_suzuki_abe_ccomp_borders("]]
 wired_ops.suzuki_abe_ccomp_border_following_release_scratch = [["crates/contour/src/find_contours/api/apply/mod.rs", "self.trace_suzuki_abe_ccomp_borders("]]
 wired_ops.suzuki_abe_external_border_following = [["crates/contour/src/find_contours/api/apply/mod.rs", "self.trace_suzuki_abe_external_borders("]]
+# GPU (daedalus/src/gpu/contour_tracing.rs): components and hole regions
+# labelled by tile propagation, then one invocation per component runs the
+# CPU's traversal of it (its marks stay inside it), each contour recorded at
+# its start key; prefix sums over the keys give the CPU's contour order and
+# point offsets. Every algorithm, point for point, on lavapipe.
+gpu_claims = ["daedalus/src/gpu/contour_tracing.rs", "daedalus/src/gpu/shaders/contour_tracing.wgsl"]
+gpu_ops = [
+  "raster_boundary_scan", "suzuki_abe_external_border_following",
+  "suzuki_abe_ccomp_border_following", "suzuki_abe_ccomp_border_following_release_scratch",
+  "link_runs_external_boundaries", "link_runs_ccomp_boundaries",
+  "connected_component_boundaries", "connected_component_external_boundaries",
+]
+named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 [family.plan]
 x86 = "@border_following_cpu"
 neon = "@border_following_cpu"
 armv7 = "@border_following_cpu"
 rvv = "@border_following_cpu"
-gpu = "@border_following_gpu"
 [family.plan_skip]
 # The raster scan is a per-row byte scan: a plain port, no plan needed.
-raster_boundary_scan = ["x86", "neon", "armv7", "rvv", "gpu"]
+raster_boundary_scan = ["x86", "neon", "armv7", "rvv"]
 
 [[family]]
 id = "contour.analysis"
