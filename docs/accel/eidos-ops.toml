@@ -1242,6 +1242,12 @@ rvv_ops = ["schur_eliminate"]
 neon_ops = ["schur_eliminate"]
 neon_own_ops = ["schur_eliminate"]
 wired_ops.schur_eliminate = [["crates/estimation/src/solver.rs", "self.eliminate(l, lambda, true, 1.0, false)"]]
+# GPU (daedalus/src/gpu/schur.rs), soft f64 in the CPU's order: one invocation per landmark
+# (damped Cholesky, pivot test, inverse), one per edge (Y), one serial chain per right-hand side
+# row and per touched system value over its terms in landmark order.
+gpu_claims = ["daedalus/src/gpu/schur.rs", "daedalus/src/gpu/shaders/schur.wgsl"]
+gpu_ops = ["schur_eliminate"]
+named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 [[family]]
 id = "mapping.guided"

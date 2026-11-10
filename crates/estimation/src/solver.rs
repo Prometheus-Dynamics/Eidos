@@ -1707,6 +1707,91 @@ impl Solver {
         true
     }
 
+    /// One step's Schur elimination at damping `lambda` (the
+    /// `estimation.solver` op the backends are held to; the GPU kernel's
+    /// conformance case calls it): from `graph` linearized at its values,
+    /// the damped system and right-hand side as [`Self::solve`] builds them
+    /// for the step, the parts the elimination reads, and what it leaves:
+    /// the system and right-hand side with every landmark eliminated in
+    /// order and each landmark's damped `H_ll^-1`, or `None` when a damped
+    /// landmark block is not positive definite. `None` overall when the
+    /// solve eliminates no landmarks.
+    #[doc(hidden)]
+    pub fn schur_conformance(
+        &mut self,
+        graph: &FactorGraph,
+        config: &SolverConfig,
+        lambda: f64,
+    ) -> Option<(SchurParts, Option<SchurOutput>)> {
+        self.begin(graph, config);
+        self.run = None;
+        if !self.schur {
+            return None;
+        }
+        self.linearize_all(graph);
+        self.system.restore();
+        if lambda > 0.0 {
+            for b in 0..self.dims.len() {
+                let offset = self.system.offset(b);
+                for k in 0..self.dims[b] {
+                    self.system
+                        .add_diagonal(b, k, lambda * self.scale[offset + k]);
+                }
+            }
+        }
+        for (r, g) in self.rhs.iter_mut().zip(&self.gradient) {
+            *r = -g;
+        }
+        let mut pair_slots = Vec::new();
+        for l in 0..self.landmarks {
+            let (start, end) = (self.lm_edge_ptr[l], self.lm_edge_ptr[l + 1]);
+            for ea in start..end {
+                let a = self.edge_pose[ea];
+                for eb in ea..end {
+                    let b = self.edge_pose[eb];
+                    // The target block as `eliminate` finds it.
+                    let slot = if !self.slot_table.is_empty() {
+                        let packed = self.slot_table[a * self.dims.len() + b];
+                        Slot {
+                            offset: (packed & !SLOT_TRANSPOSED) as usize,
+                            transposed: packed & SLOT_TRANSPOSED != 0,
+                        }
+                    } else if ea == eb {
+                        self.system.diag_slot(a)
+                    } else {
+                        self.system.slot(a, b)
+                    };
+                    pair_slots.push((slot.offset, slot.transposed));
+                }
+            }
+        }
+        let parts = SchurParts {
+            landmark_h: self.lm_h[..self.landmarks].to_vec(),
+            landmark_g: self.lm_g[..self.landmarks].to_vec(),
+            edge_ptr: self.lm_edge_ptr[..=self.landmarks].to_vec(),
+            edge_pose: self.edge_pose.clone(),
+            edge_h: self.edge_h.clone(),
+            block_offset: (0..self.dims.len())
+                .map(|b| self.system.offset(b))
+                .collect(),
+            pair_slots,
+            values: self.system.values_mut().to_vec(),
+            rhs: self.rhs.clone(),
+            lambda,
+        };
+        for l in 0..self.landmarks {
+            if !self.eliminate(l, lambda, true, 1.0, false) {
+                return Some((parts, None));
+            }
+        }
+        let output = SchurOutput {
+            values: self.system.values_mut().to_vec(),
+            rhs: self.rhs.clone(),
+            landmark_inverse: self.lm_inv[..self.landmarks].to_vec(),
+        };
+        Some((parts, Some(output)))
+    }
+
     /// The model's cost decrease `-g^T dx - 1/2 dx^T H dx`, which with
     /// `(H + lambda D) dx = -g` is `1/2 (-g^T dx + lambda dx^T D dx)`.
     fn predicted_decrease(&self, lambda: f64) -> f64 {
@@ -1766,6 +1851,39 @@ impl Solver {
         }
         (step2.sqrt(), state2.sqrt())
     }
+}
+
+/// What one step's Schur elimination reads ([`Solver::schur_conformance`]):
+/// every landmark's `H_ll` (3x3, row-major) and `g_l`; its edges
+/// `edge_ptr[l]..edge_ptr[l + 1]`, each a pose's system block and `H_pl`
+/// (6x3, row-major); each system block's scalar offset; for every edge pair
+/// `ea <= eb` of a landmark, in the elimination's order, the value offset of
+/// its target block `S_ab` and whether it is stored transposed; the damped
+/// system's values and the right-hand side; and the damping.
+#[doc(hidden)]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SchurParts {
+    pub landmark_h: Vec<[f64; 9]>,
+    pub landmark_g: Vec<[f64; 3]>,
+    pub edge_ptr: Vec<usize>,
+    pub edge_pose: Vec<usize>,
+    pub edge_h: Vec<[f64; 18]>,
+    pub block_offset: Vec<usize>,
+    pub pair_slots: Vec<(usize, bool)>,
+    pub values: Vec<f64>,
+    pub rhs: Vec<f64>,
+    pub lambda: f64,
+}
+
+/// What the elimination leaves ([`Solver::schur_conformance`]): the system
+/// values, the right-hand side and each landmark's damped `H_ll^-1` (3x3,
+/// row-major).
+#[doc(hidden)]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SchurOutput {
+    pub values: Vec<f64>,
+    pub rhs: Vec<f64>,
+    pub landmark_inverse: Vec<[f64; 9]>,
 }
 
 /// A 6x3 row-major block as 3x6 row-major.

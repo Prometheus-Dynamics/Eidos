@@ -77,6 +77,8 @@ mod motion;
 mod pnp;
 #[path = "conformance/sampling.rs"]
 mod sampling;
+#[path = "conformance/schur.rs"]
+mod schur;
 
 /// How close a backend's output must be to the reference.
 #[derive(Clone, Copy, Debug)]
@@ -3969,6 +3971,15 @@ const CASES: &[Case] = &[
         gpu: &[("gpu", pnp::cost_gpu)],
     },
     Case {
+        op: "estimation.schur_eliminate",
+        tolerance: Tolerance::Exact,
+        inputs: schur::schur_inputs,
+        reference: schur::schur_cpu,
+        cpu: schur::schur_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", schur::schur_gpu)],
+    },
+    Case {
         op: "features.response_map",
         tolerance: Tolerance::Exact,
         inputs: features_detect::detect_inputs,
@@ -4827,6 +4838,7 @@ fn inventory_ops(case_op: &str) -> &'static [&'static str] {
         "contour.douglas_peucker" => &["eidos.contour.approximate_douglas_peucker"],
         "calibration.pnp_normal_equations" => &["eidos.calibration.pnp_normal_equations"],
         "calibration.pnp_robust_cost" => &["eidos.calibration.pnp_robust_cost"],
+        "estimation.schur_eliminate" => &["eidos.estimation.schur_eliminate"],
         "features.response_map" => &["eidos.features.response_box_sums"],
         "features.good_features" => &["eidos.features.good_features"],
         "features.good_features_region" => &["eidos.features.response_reach_scan"],

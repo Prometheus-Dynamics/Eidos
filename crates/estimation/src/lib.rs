@@ -81,7 +81,8 @@ pub use loop_correction::{
 pub use pose_graph::PoseGraph;
 pub use sim3_graph::{MixtureChoice, Sim3Config, Sim3Error, Sim3NodeId, Sim3PoseGraph, Sim3Report};
 pub use solver::{
-    IterationRecord, LinearSolver, Method, SolveReport, Solver, SolverConfig, Termination,
+    IterationRecord, LinearSolver, Method, SchurOutput, SchurParts, SolveReport, Solver,
+    SolverConfig, Termination,
 };
 
 #[cfg(test)]

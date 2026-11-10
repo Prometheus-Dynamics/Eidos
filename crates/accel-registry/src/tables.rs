@@ -12260,10 +12260,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/estimation/src/solver/rvv.rs",
         "eidos_estimation::solver::rvv::rvv_rank3_block_matches_scalar_exactly",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.estimation.schur_eliminate",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/schur.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.mapping.guided_template_build",
@@ -13070,6 +13071,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/sampling.wgsl",
         reason: "dispatch or helper code of sampling.grid; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/daedalus/src/gpu/shaders/schur.wgsl",
+        reason: "dispatch or helper code of estimation.solver; its kernels are registered under the family's ops",
     },
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/stereo_bm.wgsl",
