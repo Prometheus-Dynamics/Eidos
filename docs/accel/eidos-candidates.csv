@@ -472,9 +472,9 @@ eidos.contour.link_runs_external_boundaries,v3d,gpu,possible,,"CM5 (Broadcom V3D
 eidos.contour.link_runs_ccomp_boundaries,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.contour.connected_component_boundaries,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.contour.connected_component_external_boundaries,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
-eidos.contour.approximate_douglas_peucker,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.contour.contour_perimeter,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.contour.contour_area_and_hull,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.contour.approximate_douglas_peucker,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.contour.contour_perimeter,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.contour.contour_area_and_hull,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.draw.overlay_frame,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.draw.overlay_frame_additive,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.draw.overlay_frame_replace,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet

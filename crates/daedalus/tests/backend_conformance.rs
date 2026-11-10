@@ -53,6 +53,8 @@ mod color;
 mod components;
 #[path = "conformance/contour.rs"]
 mod contour;
+#[path = "conformance/contour_analysis.rs"]
+mod contour_analysis;
 #[path = "conformance/draw.rs"]
 mod draw;
 #[path = "conformance/features_detect.rs"]
@@ -3920,6 +3922,33 @@ const CASES: &[Case] = &[
         gpu: &[("gpu", source_stats_gpu)],
     },
     Case {
+        op: "contour.perimeter_area",
+        tolerance: Tolerance::Exact,
+        inputs: contour_analysis::analysis_inputs,
+        reference: contour_analysis::measures_cpu,
+        cpu: contour_analysis::measures_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", contour_analysis::measures_gpu)],
+    },
+    Case {
+        op: "contour.convex_hull",
+        tolerance: Tolerance::Exact,
+        inputs: contour_analysis::analysis_inputs,
+        reference: contour_analysis::hull_cpu,
+        cpu: contour_analysis::hull_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", contour_analysis::hull_gpu)],
+    },
+    Case {
+        op: "contour.douglas_peucker",
+        tolerance: Tolerance::Exact,
+        inputs: contour_analysis::analysis_inputs,
+        reference: contour_analysis::dp_cpu,
+        cpu: contour_analysis::dp_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", contour_analysis::dp_gpu)],
+    },
+    Case {
         op: "features.response_map",
         tolerance: Tolerance::Exact,
         inputs: features_detect::detect_inputs,
@@ -4770,6 +4799,12 @@ fn inventory_ops(case_op: &str) -> &'static [&'static str] {
         "scratch.bitset_row_scan" => &["eidos.scratch.bitset_row_scan"],
         "features.fast" => &["eidos.features.fast"],
         "motion.dense_block_matching" => &["eidos.motion.dense_block_matching"],
+        "contour.perimeter_area" => &[
+            "eidos.contour.contour_perimeter",
+            "eidos.contour.contour_area_and_hull",
+        ],
+        "contour.convex_hull" => &["eidos.contour.contour_area_and_hull"],
+        "contour.douglas_peucker" => &["eidos.contour.approximate_douglas_peucker"],
         "features.response_map" => &["eidos.features.response_box_sums"],
         "features.good_features" => &["eidos.features.good_features"],
         "features.good_features_region" => &["eidos.features.response_reach_scan"],

@@ -8824,12 +8824,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/contour/src/analysis/baseline/geometry_metrics/rvv.rs",
         "eidos_contour::analysis::baseline::geometry_metrics::rvv::farthest_matches_the_scalar_scan",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.approximate_douglas_peucker",
         Backend::Gpu,
-        Status::Gap(
-            "hint, small inputs: a workgroup per contour, a parallel max reduction for the farthest point and prefix sums for length and area",
-        ),
+        "crates/daedalus/src/gpu/shaders/contour_analysis.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.contour.contour_perimeter",
@@ -8878,12 +8877,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/contour/src/analysis/baseline/geometry_metrics/rvv.rs",
         "eidos_contour::analysis::baseline::geometry_metrics::rvv::path_length_matches_the_ordered_scalar_sum",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.contour_perimeter",
         Backend::Gpu,
-        Status::Gap(
-            "hint, small inputs: a workgroup per contour, a parallel max reduction for the farthest point and prefix sums for length and area",
-        ),
+        "crates/daedalus/src/gpu/shaders/contour_analysis.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.contour.contour_area_and_hull",
@@ -8932,12 +8930,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/contour/src/analysis/baseline/geometry_metrics/rvv.rs",
         "eidos_contour::analysis::geometry::rvv::extreme_indices_match_the_scalar_passes",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.contour_area_and_hull",
         Backend::Gpu,
-        Status::Gap(
-            "hint, small inputs: a workgroup per contour, a parallel max reduction for the farthest point and prefix sums for length and area",
-        ),
+        "crates/daedalus/src/gpu/shaders/contour_analysis.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.draw.overlay_frame",

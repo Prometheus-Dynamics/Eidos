@@ -744,7 +744,13 @@ rvv_ops = ["approximate_douglas_peucker", "contour_perimeter", "contour_area_and
 # x86_64 AVX2 (2026-11-07): eight points a load (farthest point, hull extremes with
 # clamped 32-bit sums), eight edge roots a step; timings in the lane log.
 x86_ops = ["approximate_douglas_peucker", "contour_perimeter", "contour_area_and_hull"]
-plan.gpu = "hint, small inputs: a workgroup per contour, a parallel max reduction for the farthest point and prefix sums for length and area"
+# GPU (daedalus/src/gpu/contour_analysis.rs), a batch of contours a call: perimeter and area one
+# invocation per contour in the CPU's order; the hull a bitonic sort then the CPU's monotone chain
+# per contour; Douglas-Peucker as split rounds over segments (the CPU's f32 test and first
+# maximum), closed contours split at the CPU's extreme pair and joined on the host.
+gpu_claims = ["daedalus/src/gpu/contour_analysis.rs", "daedalus/src/gpu/shaders/contour_analysis.wgsl"]
+gpu_ops = ["approximate_douglas_peucker", "contour_perimeter", "contour_area_and_hull"]
+named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 # ---------------------------------------------------------------- draw
 
