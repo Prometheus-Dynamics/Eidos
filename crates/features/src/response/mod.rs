@@ -559,11 +559,13 @@ fn response_ring(
         scratch.column_sums[channel].clear();
         scratch.column_sums[channel].resize(width, 0.0);
     }
-    // Rows -radius .. bs - 1 - radius prime the column sums (OpenCV's
-    // `ColumnSum` adds the first `ksize - 1` rows before any output).
+    // Sequence index `i` is image row `i - radius` (OpenCV's anchor
+    // `ksize / 2`): rows -radius .. bs - 1 - radius prime the column sums
+    // (OpenCV's `ColumnSum` adds the first `ksize - 1` rows before any
+    // output).
     for i in 0..bs - 1 {
         let y = reflect101(i as isize - radius as isize, height);
-        sum_cov_row(y, i, width, radius, scratch, &mut products);
+        sum_cov_row(y, i, width, bs, radius, scratch, &mut products);
         for channel in 0..3 {
             let (sums, rows) = (
                 &mut scratch.column_sums[channel],
@@ -577,11 +579,12 @@ fn response_ring(
     let mut output_vector = 0usize;
     let mut output_backend = CvBackendKind::Scalar;
     for y in 0..height {
-        // The ring holds rows y - radius ..= y + radius; y + radius is new
-        // (sequence index y + bs - 1), y - radius (index y) leaves after.
+        // The ring holds rows y - radius ..= y + bs - 1 - radius; the last
+        // is new (sequence index y + bs - 1), y - radius (index y) leaves
+        // after.
         let slot = (y + bs - 1) % bs;
-        let cov_y = reflect101((y + radius) as isize, height);
-        sum_cov_row(cov_y, slot, width, radius, scratch, &mut products);
+        let cov_y = reflect101((y + bs - 1) as isize - radius as isize, height);
+        sum_cov_row(cov_y, slot, width, bs, radius, scratch, &mut products);
         let oldest = y % bs;
         let ResponseScratch {
             row_sums,
@@ -618,11 +621,12 @@ fn response_ring(
 }
 
 /// The products of image row `y` summed along the row into ring slot
-/// `slot`.
+/// `slot`: columns `x - radius ..= x - radius + bs - 1`, as the rows.
 fn sum_cov_row(
     y: usize,
     slot: usize,
     width: usize,
+    bs: usize,
     radius: usize,
     scratch: &mut ResponseScratch,
     products: &mut impl FnMut(usize, [&mut [f32]; 3]),
@@ -639,7 +643,6 @@ fn sum_cov_row(
             ],
         );
     }
-    let bs = 2 * radius + 1;
     for row in cov.iter_mut() {
         reflect_borders(row, width, radius);
     }

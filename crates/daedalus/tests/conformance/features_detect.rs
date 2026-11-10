@@ -4,7 +4,7 @@
 //! value for value.
 //!
 //! The jobs walk the CPU's routes: odd and even block sizes from 1 to 31
-//! (the even ones' ring of rows is offset), both measures, images of one
+//! (an even block's window is anchored at `block / 2`), both measures, images of one
 //! row or column (every border reflected onto itself), several bands of
 //! rows; the quality threshold (an infinite quality too), no minimum
 //! distance with and without a corner limit, distances whose grid cells are
@@ -13,8 +13,7 @@
 //! the reach bound, the image border rows and columns, an infinite negative
 //! threshold that lets every pixel through) and its sub-image route (other
 //! blocks, Harris), with rectangles inside, on the borders, empty and past
-//! the image. No job is one the CPU refuses; the GPU refuses a NaN region
-//! threshold, which no job uses.
+//! the image, and a NaN region threshold, which both refuse.
 
 use eidos_features::{
     CornerMeasure, GoodFeatures, GoodFeaturesConfig, KeyPoint, corner_harris, corner_min_eigen_val,
@@ -187,7 +186,14 @@ fn region_jobs(input: &Input) -> Vec<RegionJob> {
     jobs.push((bounded, (1, 1, w, h), f32::NEG_INFINITY));
     jobs.push((bounded, (0, 0, w, h), 0.0));
     jobs.push((bounded, (0, 0, w, h), f32::INFINITY));
+    jobs.push((bounded, (0, 0, w, h), f32::NAN));
+    jobs.push((config(0, 0.01, 1.0, 5, None), (5, 5, 5, 9), f32::NAN));
     jobs
+}
+
+/// A refused region search's output: one keypoint no search finds.
+fn refused() -> Vec<KeyPoint> {
+    vec![KeyPoint::new(-1.0, -1.0, -1.0)]
 }
 
 pub(super) fn region_cpu(input: &Input) -> Output {
@@ -196,10 +202,15 @@ pub(super) fn region_cpu(input: &Input) -> Output {
             .into_iter()
             .map(|(config, rect, threshold)| {
                 let mut points: Vec<KeyPoint> = Vec::new();
-                GoodFeatures::new(config)
-                    .detect_region(image(input), rect, threshold, &mut points)
-                    .expect("region");
-                points
+                match GoodFeatures::new(config).detect_region(
+                    image(input),
+                    rect,
+                    threshold,
+                    &mut points,
+                ) {
+                    Ok(()) => points,
+                    Err(_) => refused(),
+                }
             }),
     )
 }
@@ -212,10 +223,17 @@ pub(super) fn region_gpu(device: &Device, input: &Input) -> Output {
             .into_iter()
             .map(|(config, rect, threshold)| {
                 let mut points = Vec::new();
-                kernel
-                    .detect_region(device, image(input), config, rect, threshold, &mut points)
-                    .expect("region");
-                points
+                match kernel.detect_region(
+                    device,
+                    image(input),
+                    config,
+                    rect,
+                    threshold,
+                    &mut points,
+                ) {
+                    Ok(()) => points,
+                    Err(_) => refused(),
+                }
             }),
     )
 }

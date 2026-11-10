@@ -233,7 +233,8 @@ impl GoodFeatures {
     /// neighbourhood, one pixel in from the image border, as
     /// [`detect`](Self::detect) finds them. The threshold is absolute (a
     /// caller takes it from a full-frame detection, so every rectangle is
-    /// judged alike), and neither `max_corners` nor `min_distance` applies.
+    /// judged alike), and neither `max_corners` nor `min_distance` applies;
+    /// a NaN threshold is an error.
     /// Only a margin of four pixels around the rectangle is read, so each
     /// response is the full frame's. With the minimum eigenvalue at block
     /// size 3, a cheap `f32` bound first finds the last column and row
@@ -262,6 +263,11 @@ impl GoodFeatures {
     ) -> EidosResult<()> {
         const MARGIN: usize = 4;
         validate(self.config)?;
+        if threshold.is_nan() {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "good features region threshold must not be NaN",
+            });
+        }
         let (width, height) = (image.width(), image.height());
         let (x0, y0) = (rect.0, rect.1);
         let (x1, y1) = (rect.2.min(width), rect.3.min(height));

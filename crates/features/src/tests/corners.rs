@@ -246,6 +246,39 @@ fn region_corners_are_the_full_frames_inside_the_rectangle() {
     }
 }
 
+/// A NaN threshold is refused on every region route (the bounded block-3
+/// minimum eigenvalue, the other blocks, Harris) and for every rectangle,
+/// empty ones included, leaving `out` as it was.
+#[test]
+fn region_search_refuses_a_nan_threshold_on_every_route() {
+    let (w, h) = (64, 48);
+    let img = scene(w, h, 5);
+    let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
+    for (block_size, use_harris) in [(3, false), (5, false), (3, true), (4, true)] {
+        let mut gftt = GoodFeatures::new(GoodFeaturesConfig {
+            max_corners: 0,
+            quality_level: 1e-6,
+            min_distance: 0.0,
+            block_size,
+            use_harris,
+            ..GoodFeaturesConfig::default()
+        });
+        for rect in [
+            (8, 8, 40, 30),
+            (0, 0, w, h),
+            (10, 10, 10, 20),
+            (70, 0, 90, 10),
+        ] {
+            let mut out = Vec::new();
+            assert!(
+                gftt.detect_region(image, rect, f32::NAN, &mut out).is_err(),
+                "block {block_size} harris {use_harris} {rect:?}"
+            );
+            assert!(out.is_empty());
+        }
+    }
+}
+
 /// The bound that limits a region's map changes nothing: the same corners
 /// with the same responses as the whole rectangle's map, for rectangles
 /// and thresholds where it cuts the map short, skips it, or keeps it all.

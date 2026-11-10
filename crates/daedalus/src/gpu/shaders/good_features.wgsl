@@ -2,8 +2,8 @@
 // corner_harris) on the GPU, after exact.wgsl and wide.wgsl.
 //
 // 1. The response map, a band of rows at a time: `row_sums` gives each row
-//    sum of the band's sequence slots (OpenCV's `RowSum<float, double>`, as
-//    wide as the CPU's, `2 * radius + 1`:
+//    sum of the band's sequence slots (OpenCV's `RowSum<float, double>`,
+//    `block` wide from `x - radius`:
 //    one running f64 chain along the row of the derivative products, in
 //    the CPU's order, in soft f64), and `columns` runs each column's chain
 //    down the band (OpenCV's `ColumnSum`: add the newest row sum, respond,
@@ -219,16 +219,10 @@ fn respond(a: f32, b: f32, c: f32) -> f32 {
 
 // ---------------------------------------------------------------- response map
 
-// The image row of sequence index `i` (the CPU's ring: the first
-// `block - 1` indices prime the column sums from the rows above, the rest
-// are row `i - block + 1 + radius`; the same row for an odd block).
+// The image row of sequence index `i` (the CPU's ring: row `i - radius`,
+// the first `block - 1` indices priming the column sums).
 fn seq_row(i: u32) -> u32 {
-    let bs = i32(block());
-    let r = i32(radius());
-    if (i32(i) < bs - 1) {
-        return reflect(i32(i) - r, height());
-    }
-    return reflect(i32(i) - bs + 1 + r, height());
+    return reflect(i32(i) - i32(radius()), height());
 }
 
 // Each band slot's three row sums, one running chain along the row.
@@ -242,10 +236,7 @@ fn row_sums(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroup
     let row = seq_row(params.band.x + slot);
     let w = width();
     let r = i32(radius());
-    // The CPU's row window is `2 * radius + 1` wide for every block size
-    // (one wider than the block for an even block; the column window is
-    // the block).
-    let bs = 2u * radius() + 1u;
+    let bs = block();
     var s0 = D_ZERO;
     var s1 = D_ZERO;
     var s2 = D_ZERO;
