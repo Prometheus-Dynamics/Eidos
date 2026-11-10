@@ -60,6 +60,7 @@ mod stereo;
 mod subpix;
 mod sweep;
 mod temporal;
+mod tracked_windows;
 mod tsdf;
 mod wide;
 
@@ -107,6 +108,7 @@ pub use stereo::{GpuStereoBm, GpuStereoSgbm};
 pub use subpix::{GPU_SUBPIX_MAX_HALF_WINDOW, GpuCornerSubPix};
 pub use sweep::{BoxKernel, GpuSweep, MAX_GPU_PLANES, MAX_GPU_VIEWS, SgmKernel, SweepForm};
 pub use temporal::GpuDepthFilter;
+pub use tracked_windows::GpuTrackedWindows;
 pub use tsdf::{BLOCK_BYTES, GATHER_MAX_BLOCKS, GpuTsdf, TSDF_PAGE_BLOCKS};
 pub use wide::{GpuWideCheck, WIDE_CHECK_OPS, WIDE_WGSL};
 

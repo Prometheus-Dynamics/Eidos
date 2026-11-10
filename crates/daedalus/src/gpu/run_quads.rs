@@ -8,14 +8,16 @@
 //! Suzuki-Abe rules and extracts a quad from each contour. Here the runs are
 //! painted into a byte mask, [`GpuComponents`] labels it (8-connected), each
 //! run's links to the row above are summed per component (its holes), the
-//! CPU's gate runs per component and the kept components are painted;
+//! CPU's gate runs per component and the kept components are painted
+//! ([`GpuRunQuads::apply_mask`] starts from a byte mask, the image whose
+//! runs are its nonzero pixels);
 //! [`GpuContourTracing`] traces that mask with the finder's contour settings
 //! (the byte-mask route, whose contours the run tracer reproduces), and the
 //! quad stage takes the CPU's route per contour on lists
 //! [`GpuContourAnalysis`] builds (hulls, Douglas-Peucker approximations,
 //! their hulls and the hull quads in both windings). The host moves data
-//! between the stages and lists the structure (each run's row, the hull
-//! reversed); no value is computed on the host.
+//! between the stages and lists the structure (the hull reversed, whether
+//! one component covers the image); no value is computed on the host.
 //!
 //! The route comes from the finder (`run_quad_route`, `None` where the CPU
 //! refuses the run route too). Refused where the CPU runs: images of 2^28
@@ -46,7 +48,6 @@ const QUAD_SOURCE: &str = concat!(
 // Mask kernel slots.
 const RUNS: usize = 0;
 const OFFSETS: usize = 1;
-const RUN_ROWS: usize = 2;
 const MASK: usize = 3;
 const LABELS: usize = 4;
 const BOXES: usize = 5;
@@ -88,14 +89,21 @@ fn u32_bytes(values: impl IntoIterator<Item = u32>) -> Vec<u8> {
     values.into_iter().flat_map(u32::to_le_bytes).collect()
 }
 
-/// Whether `runs` covers every pixel of its image (the CPU's special case).
-fn all_foreground(runs: &CompactRunImage) -> bool {
-    let width = runs.width() as usize;
-    runs.runs().len() == runs.height() as usize
-        && runs
-            .runs()
-            .iter()
-            .all(|run| run.start_x == 0 && run.end_x as usize == width)
+/// The mask kernels' parameters before the components are known.
+fn mask_params(route: RunQuadRoute, width: usize, height: usize) -> [u32; 12] {
+    let mut params = [0u32; 12];
+    params[..3].copy_from_slice(&[
+        width as u32,
+        height as u32,
+        (width * height).div_ceil(4) as u32,
+    ]);
+    params[4..8].copy_from_slice(&[
+        route.min_width,
+        route.min_height,
+        route.solid_max_side,
+        route.min_side,
+    ]);
+    params
 }
 
 impl GpuRunQuads {
@@ -108,7 +116,7 @@ impl GpuRunQuads {
                 &[
                     ("paint_runs", &[RUNS, OFFSETS, MASK]),
                     ("clear_excess", &[EXCESS]),
-                    ("links", &[RUNS, OFFSETS, RUN_ROWS, LABELS, EXCESS]),
+                    ("links", &[MASK, LABELS, EXCESS]),
                     ("gate", &[BOXES, EXCESS, KEEP]),
                     ("paint_kept", &[MASK, LABELS, KEEP]),
                 ],
@@ -151,7 +159,6 @@ impl GpuRunQuads {
         if offsets[height] != all.len() || offsets.windows(2).any(|w| w[0] > w[1]) {
             return Err("run quads: row offsets that do not end at the run count".into());
         }
-        let mut run_rows = Vec::with_capacity(all.len());
         for y in 0..height {
             let row = &all[offsets[y]..offsets[y + 1]];
             for (i, run) in row.iter().enumerate() {
@@ -164,7 +171,6 @@ impl GpuRunQuads {
                             .into(),
                     );
                 }
-                run_rows.push(y as u32);
             }
         }
         let words = n.div_ceil(4);
@@ -172,18 +178,10 @@ impl GpuRunQuads {
             all.iter()
                 .map(|r| u32::from(r.start_x) | (u32::from(r.end_x) << 16)),
         );
-        let mut params = [0u32; 12];
-        params[..4].copy_from_slice(&[width as u32, height as u32, words as u32, all.len() as u32]);
-        params[4..8].copy_from_slice(&[
-            route.min_width,
-            route.min_height,
-            route.solid_max_side,
-            route.min_side,
-        ]);
+        let params = mask_params(route, width, height);
         let k = &mut self.mask;
         k.write(gpu, RUNS, &packed)?;
         k.write(gpu, OFFSETS, &u32_bytes(offsets.iter().map(|&o| o as u32)))?;
-        k.write(gpu, RUN_ROWS, &u32_bytes(run_rows))?;
         k.reserve(gpu, MASK, (words * 4) as u64)?;
         let read = k.run(
             gpu,
@@ -194,7 +192,47 @@ impl GpuRunQuads {
             }],
             &[(MASK, words * 4)],
         )?;
-        let mask = &read[0][..n];
+        self.traced(gpu, route, width, height, &read[0][..n])
+    }
+
+    /// `apply` on the run image of `mask` (`width` x `height`, tight): its
+    /// nonzero pixels.
+    pub fn apply_mask(
+        &mut self,
+        gpu: &GpuDevice,
+        route: RunQuadRoute,
+        width: usize,
+        height: usize,
+        mask: &[u8],
+    ) -> Result<Vec<QuadCandidate>, String> {
+        let n = width
+            .checked_mul(height)
+            .filter(|&n| n < GPU_RUN_QUADS_MAX_PIXELS)
+            .ok_or("run quads: an image of 2^28 pixels or more")?;
+        if mask.len() != n {
+            return Err("run quads: a mask of other than width x height bytes".into());
+        }
+        if n == 0 {
+            return Ok(Vec::new());
+        }
+        let mut padded = mask.to_vec();
+        padded.resize(n.div_ceil(4) * 4, 0);
+        self.mask.write(gpu, MASK, &padded)?;
+        self.traced(gpu, route, width, height, mask)
+    }
+
+    /// The candidates of `mask`, already in the mask slot.
+    fn traced(
+        &mut self,
+        gpu: &GpuDevice,
+        route: RunQuadRoute,
+        width: usize,
+        height: usize,
+        mask: &[u8],
+    ) -> Result<Vec<QuadCandidate>, String> {
+        let n = width * height;
+        let words = n.div_ceil(4);
+        let mut params = mask_params(route, width, height);
 
         // The components and their boxes.
         let (labels, components) = self.components.label(
@@ -214,8 +252,12 @@ impl GpuRunQuads {
                 .ok_or("run quads: a component label outside the components")?;
             boxes[at * 4..at * 4 + 4].copy_from_slice(&[c.min_x, c.min_y, c.max_x, c.max_y]);
         }
+        if count == 0 {
+            return Ok(Vec::new());
+        }
         params[8] = count as u32;
-        params[9] = u32::from(all_foreground(runs));
+        // One component covering the image: the CPU's all-foreground case.
+        params[9] = u32::from(count == 1 && components[0].area as usize == n);
         let k = &mut self.mask;
         k.write(gpu, LABELS, &u32_bytes(labels))?;
         k.write(gpu, BOXES, &u32_bytes(boxes))?;
@@ -231,7 +273,7 @@ impl GpuRunQuads {
                 },
                 Dispatch {
                     entry: LINKS,
-                    groups: groups(all.len(), 64),
+                    groups: groups(n, 64),
                 },
                 Dispatch {
                     entry: GATE,

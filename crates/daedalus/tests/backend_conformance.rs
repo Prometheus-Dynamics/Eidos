@@ -83,6 +83,8 @@ mod run_quads;
 mod sampling;
 #[path = "conformance/schur.rs"]
 mod schur;
+#[path = "conformance/tracked_windows.rs"]
+mod tracked_windows;
 
 /// How close a backend's output must be to the reference.
 #[derive(Clone, Copy, Debug)]
@@ -3966,6 +3968,15 @@ const CASES: &[Case] = &[
         gpu: &[("gpu", run_quads::run_quads_gpu)],
     },
     Case {
+        op: "detectors.tracked_window_masks",
+        tolerance: Tolerance::Exact,
+        inputs: tracked_windows::tracked_inputs,
+        reference: tracked_windows::tracked_cpu,
+        cpu: tracked_windows::tracked_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", tracked_windows::tracked_gpu)],
+    },
+    Case {
         op: "calibration.pnp_normal_equations",
         tolerance: Tolerance::Exact,
         inputs: pnp::pnp_inputs,
@@ -4868,6 +4879,7 @@ fn inventory_ops(case_op: &str) -> &'static [&'static str] {
         "contour.convex_hull" => &["eidos.contour.contour_area_and_hull"],
         "contour.douglas_peucker" => &["eidos.contour.approximate_douglas_peucker"],
         "contour.run_quad_tracer" => &["eidos.contour.run_quad_tracer"],
+        "detectors.tracked_window_masks" => &["eidos.detectors.tracked_window_masks"],
         "calibration.pnp_normal_equations" => &["eidos.calibration.pnp_normal_equations"],
         "calibration.pnp_robust_cost" => &["eidos.calibration.pnp_robust_cost"],
         "estimation.schur_eliminate" => &["eidos.estimation.schur_eliminate"],

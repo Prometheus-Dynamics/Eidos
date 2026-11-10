@@ -12,7 +12,7 @@
 //! solid gate and specks below the size gate; and shapes at the gates'
 //! edges (squares and rings at the size, side and solid limits, notched
 //! squares around the hull fallback's sides and fill, eight-vertex
-//! squares, triangles, trapezoids). The settings: the default
+//! squares, triangles, trapezoids, rings on the left edge). The settings: the default
 //! finder, every contour point kept, no solid gate (with and without the
 //! hull fallback), Douglas-Peucker off (the hull route) with a minimum
 //! side, and a loose finder (1 px sides, no Douglas-Peucker floor, a coarse
@@ -171,6 +171,18 @@ pub(super) fn run_quad_inputs() -> Vec<Input> {
         |x, y| texture(f64::from(x) * 0.07, f64::from(y) * 0.07) > 0.62,
     ));
     out.extend(shape_inputs());
+    // Rings on the left edge whose bottom band starts one column in: every
+    // ring row above it starts at column 0.
+    out.push(drawn("edge rings 40x40", 40, 40, |x, y| {
+        let ring = |x0: i32, y0: i32, side: i32| {
+            let (u, v) = (x - x0, y - y0);
+            (0..side).contains(&u)
+                && (0..side).contains(&v)
+                && (u < 2 || u >= side - 2 || v < 2 || v >= side - 2)
+                && !(u == 0 && v >= side - 2)
+        };
+        ring(0, 2, 14) || ring(0, 20, 18) || ring(20, 0, 13)
+    }));
     out
 }
 

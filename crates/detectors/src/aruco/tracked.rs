@@ -2523,6 +2523,23 @@ impl TrackWindowSearch {
         self.mask_prep.radius() as u32 + BAND_SLACK
     }
 
+    /// The settings of [`Self::apply_windows_mask_into`] with `full_mask`
+    /// (a GPU route's): the mask prep, the quad finder's run route and the
+    /// band; `None` where the finder refuses the run route.
+    #[doc(hidden)]
+    pub fn window_route(&self, full_mask: bool) -> Option<TrackWindowRoute> {
+        let mask = if full_mask {
+            &self.full_mask_prep
+        } else {
+            &self.mask_prep
+        };
+        Some(TrackWindowRoute {
+            mask: mask.config(),
+            quads: self.quad_finder.run_quad_route()?,
+            band: self.band(),
+        })
+    }
+
     /// Level windows of the last [`Self::apply_windows_into`] (after
     /// merging); empty after [`Self::apply_full_into`].
     pub fn rois(&self) -> &[FrameRoi] {
@@ -2984,6 +3001,16 @@ pub fn tracked_pairs<'a>(
 fn size_of_frame(frame: &FrameLease) -> (u32, u32) {
     let resolution = frame.meta().format.resolution;
     (resolution.width.get(), resolution.height.get())
+}
+
+/// The settings of [`TrackWindowSearch::apply_windows_mask_into`] a GPU
+/// route takes ([`TrackWindowSearch::window_route`]).
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrackWindowRoute {
+    pub mask: ArucoMaskPrepConfig,
+    pub quads: eidos_contour::RunQuadRoute,
+    pub band: u32,
 }
 
 /// The trusted interior of a window, window pixels: `band` in from every

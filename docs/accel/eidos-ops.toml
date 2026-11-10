@@ -1282,6 +1282,12 @@ rvv_via.tracked_window_masks = ["mask.threshold", "contour.runs"]
 neon_via.tracked_window_masks = ["mask.threshold", "contour.runs"]
 neon_own_ops = ["tracked_window_masks"]
 wired_ops.tracked_window_masks = [["crates/detectors/src/aruco/tracked.rs", "apply_windows_mask_into("]]
+# GPU (daedalus/src/gpu/tracked_windows.rs): each level window thresholded (GpuMaskThreshold's
+# adaptive mean), its candidates found by the run quad tracer from that mask (GpuRunQuads), and
+# one kernel rounding, filtering to the trusted interior and moving the quads of every window.
+gpu_claims = ["daedalus/src/gpu/tracked_windows.rs", "daedalus/src/gpu/shaders/tracked_windows.wgsl"]
+gpu_ops = ["tracked_window_masks"]
+named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 [[family]]
 id = "contour.runs"
@@ -1307,8 +1313,8 @@ neon_own_ops = ["run_quad_tracer"]
 # x86_64 (2026-11-08): the neighbour codes in AVX2, 32 pixels a step (the RVV lanes' form).
 x86_ops = ["run_quad_tracer"]
 wired_ops.run_quad_tracer = [["crates/contour/src/candidate_quads.rs", "trace_run_outer_contours("]]
-# GPU (daedalus/src/gpu/run_quads.rs): the runs painted, labelled (GpuComponents) and each
-# component's holes counted from its runs' links; the CPU's gate per component; the kept components
+# GPU (daedalus/src/gpu/run_quads.rs): the runs painted (or a byte mask taken), labelled
+# (GpuComponents) and each component's holes counted from its runs' links; the CPU's gate per component; the kept components
 # traced by the byte-mask route (GpuContourTracing), whose contours the run tracer reproduces; the
 # quad stage per contour on GpuContourAnalysis's hulls and Douglas-Peucker lists.
 gpu_claims = ["daedalus/src/gpu/run_quads.rs", "daedalus/src/gpu/shaders/run_mask.wgsl", "daedalus/src/gpu/shaders/run_quads.wgsl"]

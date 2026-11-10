@@ -5,8 +5,9 @@
 //
 // - `paint_runs`: one invocation per mask word (four pixels): a pixel is set
 //   when a run of its row covers it (binary search over the row's runs).
-// - `clear_excess`, `links`: per component the sum over its runs of the
-//   number of runs in the row above that touch it (8-connected) less one;
+// - `clear_excess`, `links`: per component the sum over its runs (read off
+//   the mask) of the number of runs in the row above that touch it
+//   (8-connected) less one;
 //   the component encloses `excess + 1` holes. Integer atomics: the sum does
 //   not depend on the order.
 // - `gate`: the CPU's gate per component (box sides, larger side, and with
@@ -16,7 +17,7 @@
 //   components.
 //
 // Slots (binding = slot + 1): 0 runs (start | end << 16), 1 row offsets
-// (height + 1), 2 run rows, 3 mask words, 4 labels (per pixel, 0
+// (height + 1), 2 unused, 3 mask words, 4 labels (per pixel, 0
 // background), 5 component boxes (min x, min y, max x, max y, by label - 1),
 // 6 excess (by label - 1), 7 keep (by label - 1).
 
@@ -32,7 +33,6 @@ struct Params {
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read> runs: array<u32>;
 @group(0) @binding(2) var<storage, read> offsets: array<u32>;
-@group(0) @binding(3) var<storage, read> run_rows: array<u32>;
 @group(0) @binding(4) var<storage, read_write> mask: array<u32>;
 @group(0) @binding(5) var<storage, read> labels: array<u32>;
 @group(0) @binding(6) var<storage, read> boxes: array<vec4<u32>>;
@@ -94,37 +94,42 @@ fn clear_excess(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workg
     atomicStore(&excess[c], 0);
 }
 
+fn is_set(p: u32) -> bool {
+    return ((mask[p / 4u] >> (8u * (p % 4u))) & 0xffu) != 0u;
+}
+
+// One invocation per pixel; a run's first pixel (set, its left neighbour
+// clear) adds to its component the number of runs of the row above that
+// touch it (8-connected: from the column left of its first pixel to the
+// column right of its last) less one.
 @compute @workgroup_size(64)
 fn links(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {
-    let r = flat64(id, groups);
-    if (r >= params.size.w) {
+    let p = flat64(id, groups);
+    let width = params.size.x;
+    if (p >= width * params.size.y) {
         return;
     }
-    let y = run_rows[r];
-    let start = run_start(r);
-    let end = run_end(r);
+    let x = p % width;
+    let y = p / width;
+    if (!is_set(p) || (x > 0u && is_set(p - 1u))) {
+        return;
+    }
+    var end = x;
+    while (end + 1u < width && is_set(p + end + 1u - x)) {
+        end += 1u;
+    }
     var count = 0;
     if (y > 0u) {
-        // The first run of the row above ending at or after `start` (its
-        // exclusive end reaches the column left of `start`), then every run
-        // from there starting at or before `end` (the column right of the
-        // run's last pixel).
-        var lo = offsets[y - 1u];
-        var hi = offsets[y];
-        while (lo < hi) {
-            let mid = lo + (hi - lo) / 2u;
-            if (run_end(mid) < start) {
-                lo = mid + 1u;
-            } else {
-                hi = mid;
+        let above = p - width - x;
+        let lo = select(0u, x - 1u, x > 0u);
+        let hi = min(end + 1u, width - 1u);
+        for (var a = lo; a <= hi; a++) {
+            if (is_set(above + a) && (a == lo || !is_set(above + a - 1u))) {
+                count += 1;
             }
         }
-        for (var a = lo; a < offsets[y] && run_start(a) <= end; a++) {
-            count += 1;
-        }
     }
-    let label = labels[y * params.size.x + start];
-    atomicAdd(&excess[label - 1u], count - 1);
+    atomicAdd(&excess[labels[p] - 1u], count - 1);
 }
 
 @compute @workgroup_size(64)

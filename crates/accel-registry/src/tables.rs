@@ -12417,10 +12417,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/threshold/baseline/rvv.rs",
         "eidos_detectors::tests/tracked_tag_detector.rs::window_masks_match_the_scalar_build",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.detectors.tracked_window_masks",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/tracked_windows.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.contour.run_quad_tracer",
@@ -13106,6 +13107,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/temporal.wgsl",
         reason: "dispatch or helper code of depth.filters; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/daedalus/src/gpu/shaders/tracked_windows.wgsl",
+        reason: "dispatch or helper code of detectors.tracked; its kernels are registered under the family's ops",
     },
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/tsdf.wgsl",

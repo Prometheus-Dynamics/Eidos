@@ -132,6 +132,15 @@ impl ArucoMaskPrep {
             .apply_compact_runs_roi_with_polarity(src, roi, dst, self.polarity())
     }
 
+    /// The threshold settings and polarity (a GPU route's).
+    #[doc(hidden)]
+    pub fn config(&self) -> ArucoMaskPrepConfig {
+        ArucoMaskPrepConfig {
+            adaptive: self.threshold.config(),
+            invert: self.invert,
+        }
+    }
+
     /// The threshold window radius in pixels: how far the window edge
     /// reaches into [`ArucoMaskPrep::apply_runs_roi_into`]'s output.
     pub fn radius(&self) -> usize {

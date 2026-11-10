@@ -98,6 +98,13 @@ impl CandidateQuadFinder {
         Ok(report)
     }
 
+    /// The settings of [`CandidateQuadFinder::apply_runs_into`]'s run route
+    /// (a GPU route's), `None` where it refuses the run route.
+    #[doc(hidden)]
+    pub fn run_quad_route(&self) -> Option<eidos_contour::RunQuadRoute> {
+        self.inner.run_quad_route()
+    }
+
     /// Starts [`CandidateQuadFinder::apply_runs_into`] over a run image
     /// whose rows arrive top to bottom ([`crate::ArucoMaskPrep::advance_runs_slices`]).
     pub fn begin_runs_slices(&mut self, slices: &mut RunQuadSlices) {
