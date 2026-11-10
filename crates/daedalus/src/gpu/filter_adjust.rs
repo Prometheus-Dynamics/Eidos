@@ -522,6 +522,8 @@ const SHARP_DECODE: usize = 0;
 const BLUR_H: usize = 1;
 const BLUR_V: usize = 2;
 const SHARPEN_BLEND: usize = 3;
+const BLUR_H_WIDE: usize = 4;
+const BLUR_V_WIDE: usize = 5;
 
 /// The two sharpening ops: their kernel and blend table, kept across calls.
 pub struct GpuSharpen {
@@ -542,6 +544,8 @@ impl GpuSharpen {
                     ("blur_horizontal", &[LUMA, SUMS, WEIGHTS]),
                     ("blur_vertical", &[SHARP_DST, SUMS, WEIGHTS]),
                     ("sharpen_blend", &[LUMA, SHARP_DST, SHARPENED, BLEND]),
+                    ("sharpen_horizontal_wide", &[LUMA, SUMS, WEIGHTS]),
+                    ("sharpen_vertical_wide", &[SHARP_DST, SUMS, WEIGHTS]),
                 ],
                 PARAMS_LEN,
                 9,
@@ -628,33 +632,44 @@ impl GpuSharpen {
             return Err("sharpen: sample skipped by border policy".to_string());
         }
         let taps = binomial_taps(radius as usize);
-        let kernel_sum = taps
-            .iter()
-            .fold(0u32, |sum, &tap| sum.wrapping_add(tap))
-            .max(1);
-        let area = kernel_sum.saturating_mul(kernel_sum).max(1);
+        // The CPU's exact sums: u32 while 255 * area fits it (the shared
+        // blur passes, which cannot saturate there), else the wide passes.
+        let kernel_sum = taps.iter().map(|&tap| u128::from(tap)).sum::<u128>().max(1);
+        let area = kernel_sum * kernel_sum;
+        let wide = area * 255 > u128::from(u32::MAX);
         let fill = match border {
-            BorderMode::Constant(value) => u32::from(value),
+            BorderMode::Constant(value) => u128::from(value),
             _ => 0,
         };
+        let fill_sum = fill * kernel_sum;
         let mut params = Params::new(width, height, border);
         params.args[0] = radius;
-        params.extra[0] = taps.iter().fold(0u32, |sum, &tap| {
-            sum.saturating_add(fill.saturating_mul(tap))
-        });
-        params.extra[1] = area;
+        let mut bytes: Vec<u8> = taps.iter().flat_map(|v| v.to_le_bytes()).collect();
+        if wide {
+            bytes.extend(&(fill_sum as u64).to_le_bytes());
+            bytes.extend(&area.to_le_bytes());
+            bytes.extend(&(area / 2).to_le_bytes());
+        } else {
+            params.extra[0] = fill_sum as u32;
+            params.extra[1] = area as u32;
+        }
         upload_luma(&mut self.kernel, gpu, &mut params, src, width, height)?;
-        let bytes: Vec<u8> = taps.iter().flat_map(|v| v.to_le_bytes()).collect();
         self.kernel.write(gpu, WEIGHTS, &bytes)?;
         let words = n.div_ceil(4);
         self.kernel.reserve(gpu, LUMA, 4 * words as u64)?;
         self.kernel.reserve(gpu, SHARP_DST, 4 * words as u64)?;
-        self.kernel.reserve(gpu, SUMS, 4 * n as u64)?;
+        self.kernel
+            .reserve(gpu, SUMS, if wide { 8 } else { 4 } * n as u64)?;
         self.kernel.reserve(gpu, SHARPENED, 4 * words as u64)?;
+        let (blur_h, blur_v) = if wide {
+            (BLUR_H_WIDE, BLUR_V_WIDE)
+        } else {
+            (BLUR_H, BLUR_V)
+        };
         let dispatches = [
             (SHARP_DECODE, groups(words, 64)),
-            (BLUR_H, groups(n, 64)),
-            (BLUR_V, groups(words, 64)),
+            (blur_h, groups(n, 64)),
+            (blur_v, groups(words, 64)),
             (SHARPEN_BLEND, groups(words, 64)),
         ]
         .map(|(entry, groups)| Dispatch { entry, groups });
@@ -668,6 +683,8 @@ impl GpuSharpen {
 const WINDOW_DST: usize = 2;
 const INTEGRAL: usize = 3;
 const SQUARES: usize = 4;
+const INTEGRAL_HI: usize = 5;
+const SQUARES_HI: usize = 6;
 
 const WINDOW_DECODE: usize = 0;
 const INTEGRAL_ROWS: usize = 1;
@@ -688,19 +705,27 @@ impl GpuWindowNormalize {
                 WINDOW_SOURCE,
                 &[
                     ("decode_luma", &[SRC, LUMA]),
-                    ("integral_rows", &[LUMA, INTEGRAL, SQUARES]),
-                    ("integral_columns", &[INTEGRAL, SQUARES]),
-                    ("normalize_window", &[LUMA, WINDOW_DST, INTEGRAL, SQUARES]),
+                    (
+                        "integral_rows",
+                        &[LUMA, INTEGRAL, SQUARES, INTEGRAL_HI, SQUARES_HI],
+                    ),
+                    (
+                        "integral_columns",
+                        &[INTEGRAL, SQUARES, INTEGRAL_HI, SQUARES_HI],
+                    ),
+                    (
+                        "normalize_window",
+                        &[LUMA, WINDOW_DST, INTEGRAL, SQUARES, INTEGRAL_HI, SQUARES_HI],
+                    ),
                 ],
                 PARAMS_LEN,
-                5,
+                7,
             )?,
         })
     }
 
     /// `IntegralMeanStddevNormalize::apply`. `Err` for a zero stddev, as on
-    /// the CPU, and past 2^32 / 255 pixels, where its saturating u32
-    /// integral no longer gives the window sums this path computes.
+    /// the CPU.
     pub fn integral_mean_stddev_normalize(
         &mut self,
         gpu: &GpuDevice,
@@ -713,9 +738,11 @@ impl GpuWindowNormalize {
         if config.target_stddev == 0 || config.min_stddev == 0 {
             return Err("integral mean/stddev: stddev values must be non-zero".to_string());
         }
-        if (width as u64) * (height as u64) * 255 > u64::from(u32::MAX) {
-            return Err("integral mean/stddev: the frame is too large to sum in u32".to_string());
-        }
+        // A wrapping u32 integral holds every window's sum while no window
+        // sums past u32; past that the integral is u64, as on the CPU.
+        let side = config.radius.saturating_mul(2).saturating_add(1) as u64;
+        let wide = side.min(width.max(1) as u64) * side.min(height.max(1) as u64) * 255
+            > u64::from(u32::MAX);
         self.run(
             gpu,
             config.radius,
@@ -723,6 +750,7 @@ impl GpuWindowNormalize {
             src,
             width,
             height,
+            wide,
         )
     }
 
@@ -750,9 +778,12 @@ impl GpuWindowNormalize {
             src,
             width,
             height,
+            false,
         )
     }
 
+    /// `wide`: the integral in u64, for windows that can sum past u32.
+    #[allow(clippy::too_many_arguments)]
     fn run(
         &mut self,
         gpu: &GpuDevice,
@@ -761,12 +792,14 @@ impl GpuWindowNormalize {
         src: LumaImage<'_>,
         width: usize,
         height: usize,
+        wide: bool,
     ) -> Result<Vec<u8>, String> {
         let n = width * height;
         if n == 0 {
             return Ok(Vec::new());
         }
         let mut params = Params::new(width, height, BorderMode::Clamp);
+        params.extra[0] = u32::from(wide);
         params.args = [
             radius.min(width.max(height)) as u32,
             u32::from(goal_mean),
@@ -779,7 +812,11 @@ impl GpuWindowNormalize {
         self.kernel.reserve(gpu, LUMA, 4 * words as u64)?;
         self.kernel.reserve(gpu, WINDOW_DST, 4 * words as u64)?;
         self.kernel.reserve(gpu, INTEGRAL, 4 * entries)?;
-        self.kernel.reserve(gpu, SQUARES, 8 * entries)?;
+        if wide {
+            self.kernel.reserve(gpu, INTEGRAL_HI, 4 * entries)?;
+        }
+        self.kernel.reserve(gpu, SQUARES, 4 * entries)?;
+        self.kernel.reserve(gpu, SQUARES_HI, 4 * entries)?;
         let dispatches = [
             (WINDOW_DECODE, groups(words, 64)),
             (INTEGRAL_ROWS, groups(height, 64)),

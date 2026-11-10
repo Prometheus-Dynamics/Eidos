@@ -319,6 +319,8 @@ pub struct IntegralMeanStddevNormalizeConfig {
 pub struct IntegralMeanStddevNormalize {
     pub(crate) config: IntegralMeanStddevNormalizeConfig,
     pub(crate) integral: Vec<u32>,
+    /// The integral when a window can sum past `u32`.
+    pub(crate) wide_integral: Vec<u64>,
     pub(crate) squared_integral: Vec<u64>,
     pub(crate) window: eidos_frame::window_stats::WindowStatsBuffers,
     pub(crate) parallel: eidos_frame::window_stats::ParallelWindowStats,

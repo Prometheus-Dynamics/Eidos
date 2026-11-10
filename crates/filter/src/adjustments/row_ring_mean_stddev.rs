@@ -210,7 +210,7 @@ fn row_ring_normalize(
                     }
                 }
             };
-            dst_data[x] = rule.value(value, window_sum, window_squared_sum, count);
+            dst_data[x] = rule.value(value, u64::from(window_sum), window_squared_sum, count);
         }
     });
     result.map(|()| (path, ExecutionSummary::serial()))

@@ -104,24 +104,77 @@ pub(crate) fn gaussian_blur_into_scratch(
         kernel.resize(width.saturating_mul(3), 0);
         return gaussian_blur_3x3_separable_clamp(rows, blurred, kernel).map(|()| width);
     }
-    let radius = radius as i32;
-    let kernel_sum = kernel.iter().copied().sum::<u32>().max(1);
-    let area = kernel_sum.saturating_mul(kernel_sum).max(1);
-    for y in 0..height {
-        for x in 0..width {
-            let mut sum = 0u32;
-            for yy in y as i32 - radius..=y as i32 + radius {
-                let wy = kernel[(yy - (y as i32 - radius)) as usize];
-                for xx in x as i32 - radius..=x as i32 + radius {
-                    let wx = kernel[(xx - (x as i32 - radius)) as usize];
-                    let value = sample_luma(border, rows, width, height, xx, yy)?;
-                    sum = sum.saturating_add((value as u32).saturating_mul(wx).saturating_mul(wy));
-                }
-            }
-            blurred[y * width + x] = ((sum + area / 2) / area).min(255) as u8;
-        }
+    let kernel_sum = kernel.iter().map(|&w| u128::from(w)).sum::<u128>().max(1);
+    let area = kernel_sum * kernel_sum;
+    // Every sum is at most 255 * area: the narrowest accumulator that holds
+    // it, so short radii keep their u32 loop.
+    let window = GaussianWindow {
+        rows,
+        border,
+        width,
+        height,
+        radius: radius as i32,
+        kernel,
+    };
+    if area * 255 <= u128::from(u32::MAX) {
+        window.blur::<u32>(area as u32, blurred)?;
+    } else if area * 255 <= u128::from(u64::MAX) {
+        window.blur::<u64>(area as u64, blurred)?;
+    } else {
+        window.blur::<u128>(area, blurred)?;
     }
     Ok(width)
+}
+
+struct GaussianWindow<'a, 'r> {
+    rows: eidos_frame::LumaRows<'a>,
+    border: crate::BorderMode,
+    width: usize,
+    height: usize,
+    radius: i32,
+    kernel: &'r [u32],
+}
+
+impl GaussianWindow<'_, '_> {
+    /// The 2D binomial sum of each pixel in `T`, which must hold
+    /// `255 * area`, rounded by the area.
+    fn blur<T>(&self, area: T, blurred: &mut [u8]) -> EidosResult<()>
+    where
+        T: Copy
+            + From<u8>
+            + From<u32>
+            + core::ops::Add<Output = T>
+            + core::ops::Mul<Output = T>
+            + core::ops::Div<Output = T>
+            + Ord
+            + TryInto<u8>,
+    {
+        let Self {
+            rows,
+            border,
+            width,
+            height,
+            radius,
+            kernel,
+        } = *self;
+        let half = area / T::from(2u32);
+        for y in 0..height {
+            for x in 0..width {
+                let mut sum = T::from(0u32);
+                for yy in y as i32 - radius..=y as i32 + radius {
+                    let wy = T::from(kernel[(yy - (y as i32 - radius)) as usize]);
+                    for xx in x as i32 - radius..=x as i32 + radius {
+                        let wx = T::from(kernel[(xx - (x as i32 - radius)) as usize]);
+                        let value = sample_luma(border, rows, width, height, xx, yy)?;
+                        sum = sum + T::from(value) * wx * wy;
+                    }
+                }
+                let value = ((sum + half) / area).min(T::from(255u32));
+                blurred[y * width + x] = value.try_into().unwrap_or(u8::MAX);
+            }
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn blend_gaussian_3x3_clamp_in_place(

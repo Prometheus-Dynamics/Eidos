@@ -150,11 +150,11 @@ pub(super) fn build_touched_equalize_table_64(
 
     let add_each = excess / 64;
     let remainder = excess % 64;
-    let cdf_min = if add_each > 0 || remainder > 0 {
-        add_each + u32::from(remainder > 0)
-    } else {
-        histogram[touched_bins[0] as usize]
-    };
+    // The redistributed CDF at the darkest occupied bin, so that bin maps
+    // to 0 with or without clipping.
+    let first = usize::from(touched_bins[0]);
+    let cdf_min = redistributed_cdf(add_each, remainder, 0, first + 1)
+        + clipped_count(histogram[first], clip_limit);
     if cdf_min == total {
         for bin in touched_bins.iter().copied() {
             write_clahe_64_table_bin_identity(table, bin);
@@ -426,17 +426,15 @@ pub(super) fn build_touched_equalize_table(
 
     let add_each = excess / 256;
     let remainder = excess % 256;
-    let cdf_min = if add_each > 0 || remainder > 0 {
-        add_each + u32::from(remainder > 0)
-    } else if scan_histogram {
-        histogram
-            .iter()
-            .copied()
-            .find(|count| *count != 0)
-            .unwrap_or(0)
+    // The redistributed CDF at the darkest occupied bin, so that bin maps
+    // to 0 with or without clipping.
+    let first = if scan_histogram {
+        histogram.iter().position(|count| *count != 0).unwrap_or(0)
     } else {
-        histogram[touched_bins[0] as usize]
+        usize::from(touched_bins[0])
     };
+    let cdf_min = redistributed_cdf(add_each, remainder, 0, first + 1)
+        + clipped_count(histogram[first], clip_limit);
     if let Some(stage) = stage {
         timings.clip_ns = timings.clip_ns.saturating_add(stage.elapsed().as_nanos());
     }
@@ -665,6 +663,15 @@ fn equalized_value(delta: u32, denominator: u32) -> u8 {
     let numerator = u64::from(delta) * 255;
     let denominator = u64::from(denominator);
     ((numerator + denominator / 2) / denominator).min(255) as u8
+}
+
+#[inline(always)]
+fn clipped_count(count: u32, clip_limit: u32) -> u32 {
+    if clip_limit == 0 {
+        count
+    } else {
+        count.min(clip_limit)
+    }
 }
 
 #[inline(always)]

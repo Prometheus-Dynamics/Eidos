@@ -368,15 +368,14 @@ fn clahe_table(total: u32, bins: u32) {
     }
     let add_each = excess / bins;
     let remainder = excess % bins;
+    // The redistributed CDF at the darkest occupied bin, so that bin maps to
+    // 0 with or without clipping.
     var cdf_min = 0u;
-    if (excess != 0u) {
-        cdf_min = add_each + select(0u, 1u, remainder > 0u);
-    } else {
-        for (var b = 0u; b < bins; b++) {
-            if (counts[b] != 0u) {
-                cdf_min = counts[b];
-                break;
-            }
+    for (var b = 0u; b < bins; b++) {
+        let clipped = select(min(counts[b], clip), counts[b], clip == 0u);
+        cdf_min += clipped + add_each + select(0u, 1u, b < remainder);
+        if (counts[b] != 0u) {
+            break;
         }
     }
     if (cdf_min == total) {

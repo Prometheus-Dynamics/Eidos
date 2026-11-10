@@ -49,14 +49,6 @@ fn luma_variants(input: &Input) -> Vec<Variant> {
         .collect()
 }
 
-fn is_black(input: &Input) -> bool {
-    input.grey.iter().all(|&v| v == 0)
-}
-
-fn is_dim(input: &Input) -> bool {
-    input.grey.iter().all(|&v| v <= 15)
-}
-
 /// Runs an in-place op over `input`'s luma frames, tight and strided.
 fn in_place<P: Clone>(
     input: &Input,
@@ -273,6 +265,9 @@ fn clahe_jobs() -> Vec<Job<ClaheConfig>> {
         (cfg(4, 7, 1), false),
         (cfg(64, 64, 40), false),
         (cfg(64, 64, 1), false),
+        // Clipping with the darkest occupied bin anywhere (it maps to 0).
+        (cfg(8, 8, 2), false),
+        (cfg(3, 5, 1), false),
         // A tile over 4096 pixels: the merged folds, the CPU's full scan.
         (cfg(100, 50, 10), false),
         (cfg(100, 50, 0), false),
@@ -448,9 +443,9 @@ pub(super) fn tile_stddev_q16_gpu(device: &Device, input: &Input) -> Output {
     )
 }
 
-/// `(radius, factor, border, refused)`: the sharpening routes. The long
-/// radii run only on images dim or black enough for the CPU's u32 sums, as
-/// the Gaussian's cases do.
+/// `(radius, factor, border, refused)`: the sharpening routes. From radius 7
+/// on a bright image's sums pass u32 (the wide sums); the long radii run on
+/// every small image.
 fn sharpen_jobs(input: &Input, factors: [f32; 3]) -> Vec<Job<(u32, f32, BorderMode)>> {
     use BorderMode::{Clamp, Constant, Mirror, Reflect101, Repeat, Skip, Transparent};
     let [low, fixed, other] = factors;
@@ -469,12 +464,12 @@ fn sharpen_jobs(input: &Input, factors: [f32; 3]) -> Vec<Job<(u32, f32, BorderMo
         ((2, fixed, Skip), true),
         ((0, fixed, Skip), false),
     ];
-    if is_dim(input) {
+    if input.width * input.height <= 4096 {
+        out.push(((6, fixed, Clamp), false));
         out.push(((7, fixed, Clamp), false));
         out.push(((7, other, Reflect101), false));
-    }
-    if is_black(input) {
-        out.push(((8, other, Clamp), false));
+        out.push(((8, other, Constant(250)), false));
+        out.push(((11, low, Transparent), false));
         out.push(((15, fixed, Clamp), false));
     }
     out
@@ -607,17 +602,60 @@ fn row_ring_config((radius, m, s, min): (usize, u8, u8, u8)) -> RowRingMeanStdde
     }
 }
 
+/// A frame past 2^32 / 255 pixels, run once (with the flat input): its u32
+/// integral wraps (a small window), or a window sums past u32 (one over the
+/// whole frame) and the integral is u64.
+const PAST_U32: (usize, usize) = (4200, 4100);
+
+fn past_u32_jobs(input: &Input) -> Vec<(usize, u8, u8, u8)> {
+    if input.name.starts_with("flat") {
+        vec![(1, 128, 48, 4), (5000, 100, 30, 1)]
+    } else {
+        Vec::new()
+    }
+}
+
+fn past_u32_frame() -> Vec<u8> {
+    let (w, h) = PAST_U32;
+    (0..w * h)
+        .map(|i| match (i % w * 7 + i / w * 13) % 5 {
+            0 => 0,
+            1 | 2 => 255,
+            _ => (i % 251) as u8,
+        })
+        .collect()
+}
+
+fn with_bytes(out: Output, more: Vec<u8>) -> Output {
+    match out {
+        Output::Bytes(mut bytes) => {
+            bytes.extend(more);
+            Output::Bytes(bytes)
+        }
+        floats => floats,
+    }
+}
+
 pub(super) fn integral_norm_cpu(input: &Input) -> Output {
-    in_place(input, &window_jobs(), |job, frame| {
+    let out = in_place(input, &window_jobs(), |job, frame| {
         IntegralMeanStddevNormalize::new(integral_config(*job))
             .apply(LumaInPlaceArgs { frame })
             .map(|_| Vec::new())
-    })
+    });
+    let mut more = Vec::new();
+    for job in past_u32_jobs(input) {
+        let (w, h) = PAST_U32;
+        let mut frame = LumaFrame::from_frame_unchecked(super::grey_frame(&past_u32_frame(), w, h));
+        let result = IntegralMeanStddevNormalize::new(integral_config(job))
+            .apply(LumaInPlaceArgs { frame: &mut frame });
+        more.extend(outcome(result.map(|_| tight_bytes(frame.as_frame(), w, h))));
+    }
+    with_bytes(out, more)
 }
 
 #[cfg(feature = "gpu")]
 pub(super) fn integral_norm_gpu(device: &Device, input: &Input) -> Output {
-    gpu_in_place(
+    let out = gpu_in_place(
         device,
         input,
         &window_jobs(),
@@ -625,7 +663,25 @@ pub(super) fn integral_norm_gpu(device: &Device, input: &Input) -> Output {
         |gpu, d, job, v| {
             gpu.integral_mean_stddev_normalize(d, integral_config(*job), luma_image(v), v.w, v.h)
         },
-    )
+    );
+    let mut more = Vec::new();
+    let mut gpu = GpuWindowNormalize::new(device).expect("kernel");
+    for job in past_u32_jobs(input) {
+        let (w, h) = PAST_U32;
+        let luma = past_u32_frame();
+        let image = eidos_daedalus::gpu::LumaImage {
+            kind: Layout::Grey.kind(),
+            data: &luma,
+        };
+        more.extend(outcome(gpu.integral_mean_stddev_normalize(
+            device,
+            integral_config(job),
+            image,
+            w,
+            h,
+        )));
+    }
+    with_bytes(out, more)
 }
 
 pub(super) fn row_ring_cpu(input: &Input) -> Output {

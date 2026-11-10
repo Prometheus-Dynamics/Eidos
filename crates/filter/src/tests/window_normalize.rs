@@ -250,3 +250,31 @@ fn round_to_u8_matches_round_then_clamp() {
         );
     }
 }
+
+/// Past 2^32 / 255 pixels a u32 integral of the frame no longer holds its
+/// sums, and past that many pixels in one window neither does the window's.
+/// A flat frame normalizes to the target mean everywhere.
+#[test]
+fn integral_normalize_holds_its_sums_past_a_u32_integral() {
+    let (width, height) = (4200u32, 4100u32);
+    assert!(u64::from(width) * u64::from(height) * 255 > u64::from(u32::MAX));
+    for radius in [1usize, 5000] {
+        let mut frame = LumaFrame::from_frame_unchecked(
+            FrameFixture::new(FixtureSize { width, height })
+                .pattern(FixturePattern::Solid(255))
+                .build()
+                .expect("frame"),
+        );
+        IntegralMeanStddevNormalize::new(IntegralMeanStddevNormalizeConfig {
+            radius,
+            target_mean: 100,
+            target_stddev: 48,
+            min_stddev: 4,
+        })
+        .apply(LumaInPlaceArgs { frame: &mut frame })
+        .expect("integral");
+        let luma = luma_of(frame.as_frame());
+        let wrong = luma.iter().flatten().filter(|value| **value != 100).count();
+        assert_eq!(wrong, 0, "r{radius}: {wrong} pixels off the target mean");
+    }
+}

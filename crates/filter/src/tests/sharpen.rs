@@ -506,3 +506,92 @@ fn expected_gaussian_sharpen_backend(width: usize) -> CvBackendKind {
         CvBackendKind::ScalarSpecialized
     }
 }
+
+/// The binomial Gaussian over exact (u128) sums, clamped at the edges.
+fn wide_gaussian_clamp_oracle(src: &[u8], width: usize, height: usize, radius: usize) -> Vec<u8> {
+    let kernel = gaussian_kernel_oracle(radius);
+    let kernel_sum: u128 = kernel.iter().map(|&w| u128::from(w)).sum();
+    let area = kernel_sum * kernel_sum;
+    let mut out = vec![0; width * height];
+    for y in 0..height {
+        for x in 0..width {
+            let mut sum = 0u128;
+            for (ky, &wy) in kernel.iter().enumerate() {
+                for (kx, &wx) in kernel.iter().enumerate() {
+                    let yy = (y as isize + ky as isize - radius as isize)
+                        .clamp(0, height as isize - 1) as usize;
+                    let xx = (x as isize + kx as isize - radius as isize)
+                        .clamp(0, width as isize - 1) as usize;
+                    sum += u128::from(src[yy * width + xx]) * u128::from(wy) * u128::from(wx);
+                }
+            }
+            out[y * width + x] = ((sum + area / 2) / area).min(255) as u8;
+        }
+    }
+    out
+}
+
+/// Radius 7 and up on bright images: the 2D sum passes u32 (and from 8 the
+/// kernel's area does too).
+#[test]
+fn sharpening_with_long_radii_on_bright_images_matches_exact_sums() {
+    let (width, height) = (23usize, 19usize);
+    let mut state = 0x5eed_u32;
+    let bright: Vec<u8> = (0..width * height)
+        .map(|_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            128 + (state >> 25) as u8
+        })
+        .collect();
+    let flat = vec![255u8; width * height];
+    for source in [&bright, &flat] {
+        for radius in [7usize, 8, 11, 15] {
+            let blurred = wide_gaussian_clamp_oracle(source, width, height, radius);
+            let mut frame = luma_frame(width as u32, height as u32, 2, source);
+            UnsharpMask::new(UnsharpMaskConfig {
+                radius: radius as u32,
+                amount: 1.0,
+                border: BorderMode::Clamp,
+            })
+            .apply(LumaInPlaceArgs { frame: &mut frame })
+            .expect("unsharp");
+            let expected: Vec<u8> = source
+                .iter()
+                .zip(&blurred)
+                .map(|(&o, &b)| {
+                    (f32::from(o) + (f32::from(o) - f32::from(b)))
+                        .round_ties_even()
+                        .clamp(0.0, 255.0) as u8
+                })
+                .collect();
+            assert_eq!(
+                visible_luma_bytes(frame.as_frame(), width, height),
+                expected,
+                "unsharp r{radius}"
+            );
+
+            let mut frame = luma_frame(width as u32, height as u32, 2, source);
+            HighBoostSharpen::new(HighBoostConfig {
+                radius: radius as u32,
+                boost: 1.5,
+                border: BorderMode::Clamp,
+            })
+            .apply(LumaInPlaceArgs { frame: &mut frame })
+            .expect("high boost");
+            let expected: Vec<u8> = source
+                .iter()
+                .zip(&blurred)
+                .map(|(&o, &b)| {
+                    (f32::from(o) * 1.5 - f32::from(b) * 0.5)
+                        .round_ties_even()
+                        .clamp(0.0, 255.0) as u8
+                })
+                .collect();
+            assert_eq!(
+                visible_luma_bytes(frame.as_frame(), width, height),
+                expected,
+                "high boost r{radius}"
+            );
+        }
+    }
+}

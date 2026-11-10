@@ -31,7 +31,7 @@ impl NormalizeRule {
 
     /// The scalar form, which the window routes and the scalar rows share.
     #[inline]
-    pub(super) fn value(self, value: u8, sum: u32, squares: u64, count: f32) -> u8 {
+    pub(super) fn value(self, value: u8, sum: u64, squares: u64, count: f32) -> u8 {
         let mean = sum as f32 / count;
         let variance = (squares as f32 / count - mean * mean).max(0.0);
         let stddev = variance.sqrt().max(self.min_stddev);
@@ -62,6 +62,6 @@ impl WindowRule for NormalizeRule {
     }
 
     fn scalar(self, value: u8, sum: u32, squares: u64, count: u32) -> u8 {
-        self.value(value, sum, squares, count.max(1) as f32)
+        self.value(value, u64::from(sum), squares, count.max(1) as f32)
     }
 }

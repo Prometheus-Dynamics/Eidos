@@ -4,14 +4,45 @@
 // image, in the CPU's unfused f32 order. Each integral pass walks a row or a
 // column serially; an invocation owns one.
 //
-// Slots: 2 the output bytes, 3 the integral (wrapping u32, (w + 1) x (h + 1)),
-// 4 the integral of squares (u64).
+// Slots: 2 the output bytes, 3 the integral ((w + 1) x (h + 1), wrapping
+// u32), 4 the integral of squares (u64, its low words), 5 the integral's high
+// words when a window can sum past u32, 6 the squares' high words. Split in
+// words, each buffer holds 4 bytes an entry under the storage binding limit.
 // `args` holds the radius, the goal mean, the goal stddev and the smallest
-// stddev.
+// stddev; `extra.x` is 1 for the u64 integral.
 
 @group(0) @binding(3) var<storage, read_write> dst: array<u32>;
 @group(0) @binding(4) var<storage, read_write> integral: array<u32>;
-@group(0) @binding(5) var<storage, read_write> squares: array<vec2<u32>>;
+@group(0) @binding(5) var<storage, read_write> squares_lo: array<u32>;
+@group(0) @binding(6) var<storage, read_write> integral_hi: array<u32>;
+@group(0) @binding(7) var<storage, read_write> squares_hi: array<u32>;
+
+fn squares_get(index: u32) -> vec2<u32> {
+    return vec2<u32>(squares_lo[index], squares_hi[index]);
+}
+
+fn squares_set(index: u32, value: vec2<u32>) {
+    squares_lo[index] = value.x;
+    squares_hi[index] = value.y;
+}
+
+fn wide_integral() -> bool {
+    return params.extra.x == 1u;
+}
+
+fn integral_get(index: u32) -> vec2<u32> {
+    if (wide_integral()) {
+        return vec2<u32>(integral[index], integral_hi[index]);
+    }
+    return vec2<u32>(integral[index], 0u);
+}
+
+fn integral_set(index: u32, value: vec2<u32>) {
+    integral[index] = value.x;
+    if (wide_integral()) {
+        integral_hi[index] = value.y;
+    }
+}
 
 // Each row's prefix sums, and the zero top row and left column (the buffers
 // keep their contents across calls).
@@ -25,21 +56,21 @@ fn integral_rows(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_work
     let stride = w + 1u;
     if (y == 0u) {
         for (var x = 0u; x <= w; x++) {
-            integral[x] = 0u;
-            squares[x] = vec2<u32>(0u, 0u);
+            integral_set(x, vec2<u32>(0u, 0u));
+            squares_set(x, vec2<u32>(0u, 0u));
         }
     }
-    var row_sum = 0u;
+    var row_sum = vec2<u32>(0u, 0u);
     var row_squares = vec2<u32>(0u, 0u);
-    integral[(y + 1u) * stride] = 0u;
-    squares[(y + 1u) * stride] = vec2<u32>(0u, 0u);
+    integral_set((y + 1u) * stride, vec2<u32>(0u, 0u));
+    squares_set((y + 1u) * stride, vec2<u32>(0u, 0u));
     for (var x = 0u; x < w; x++) {
         let value = luma_at(0u, x, y, w);
-        row_sum += value;
+        row_sum = u64_add(row_sum, u64_of(value));
         row_squares = u64_add(row_squares, u64_of(value * value));
         let index = (y + 1u) * stride + x + 1u;
-        integral[index] = row_sum;
-        squares[index] = row_squares;
+        integral_set(index, row_sum);
+        squares_set(index, row_squares);
     }
 }
 
@@ -52,8 +83,8 @@ fn integral_columns(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_w
     let stride = params.size.x + 1u;
     for (var y = 1u; y < params.size.y; y++) {
         let index = (y + 1u) * stride + x;
-        integral[index] += integral[y * stride + x];
-        squares[index] = u64_add(squares[index], squares[y * stride + x]);
+        integral_set(index, u64_add(integral_get(index), integral_get(y * stride + x)));
+        squares_set(index, u64_add(squares_get(index), squares_get(y * stride + x)));
     }
 }
 
@@ -82,13 +113,19 @@ fn window_pixel(value: u32, x: u32, y: u32) -> u32 {
     let y1 = min(y + radius + 1u, h);
     let stride = w + 1u;
     let count = u32_to_f32((x1 - x0) * (y1 - y0));
-    let sum = integral[y1 * stride + x1] + integral[y0 * stride + x0]
-        - integral[y0 * stride + x1] - integral[y1 * stride + x0];
-    let sq = u64_sub(
-        u64_sub(u64_add(squares[y1 * stride + x1], squares[y0 * stride + x0]), squares[y0 * stride + x1]),
-        squares[y1 * stride + x0],
+    var sum = u64_sub(
+        u64_sub(u64_add(integral_get(y1 * stride + x1), integral_get(y0 * stride + x0)), integral_get(y0 * stride + x1)),
+        integral_get(y1 * stride + x0),
     );
-    let mean = exact_div(u32_to_f32(sum), count);
+    if (!wide_integral()) {
+        // Wrapping u32: exact while the window's sum fits.
+        sum = vec2<u32>(sum.x, 0u);
+    }
+    let sq = u64_sub(
+        u64_sub(u64_add(squares_get(y1 * stride + x1), squares_get(y0 * stride + x0)), squares_get(y0 * stride + x1)),
+        squares_get(y1 * stride + x0),
+    );
+    let mean = exact_div(u64_to_f32(sum), count);
     let variance = (exact_div(u64_to_f32(sq), count) - exact_mul(mean, mean)) + exact_zero;
     let stddev = max(exact_sqrt(max(variance, 0.0)), min_stddev);
     let normalized = exact_mul((f32(value) - mean) + exact_zero, exact_div(goal_stddev, stddev)) + goal_mean;
