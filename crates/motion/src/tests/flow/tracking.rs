@@ -381,6 +381,38 @@ fn block_matching_reports_no_motion_on_flat_frames() {
     assert!(field.costs.iter().all(|&c| c == 0));
 }
 
+/// A block radius past `DENSE_BLOCK_MATCHING_MAX_BLOCK_RADIUS` is refused
+/// (its sum of absolute differences would pass `u32`), by the matcher and
+/// the plan alike.
+#[test]
+fn block_matching_refuses_a_block_whose_sad_can_pass_u32() {
+    let flat = rendered(4, 4, |_, _| (0.0, 0.0));
+    let config = DenseBlockMatchingConfig {
+        block_radius: DENSE_BLOCK_MATCHING_MAX_BLOCK_RADIUS + 5,
+        search_radius: 1,
+        stride: 4,
+        ..DenseBlockMatchingConfig::default()
+    };
+    let mut flow = Default::default();
+    assert!(
+        DenseBlockMatcher::new(config)
+            .apply_into(&flat, &flat, &mut flow)
+            .is_err()
+    );
+    assert!(
+        DenseBlockMatcher::new(DenseBlockMatchingConfig {
+            block_radius: DENSE_BLOCK_MATCHING_MAX_BLOCK_RADIUS + 1,
+            ..config
+        })
+        .apply_into(&flat, &flat, &mut flow)
+        .is_err()
+    );
+    assert!(
+        255u64 * (2 * u64::from(DENSE_BLOCK_MATCHING_MAX_BLOCK_RADIUS) + 1).pow(2)
+            <= u64::from(u32::MAX)
+    );
+}
+
 /// Tracks three frames with the pyramid companions attached (`levels` of them,
 /// `None` for none), and checks each step against `track_into` on the plain
 /// frames: a companion is read in place of the level it stands for, so the

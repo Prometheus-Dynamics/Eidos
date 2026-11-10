@@ -1,9 +1,9 @@
 use crate::luma_pair::{luma_pair_path, luma_pair_paths, luma_pair_rows};
 pub(crate) use crate::{
-    DenseBlockMatchingConfig, DenseBlockMatchingPlan, DenseBlockMatchingPlanner,
-    DenseBlockMatchingStep, EidosResult, FlowMagnitudeOrientation, FlowVector, MotionPoint,
-    PyramidalFlowBoundary, SparseLucasKanadeArgs, SparseLucasKanadeConfig, SparseLucasKanadePlan,
-    SparseLucasKanadePlanner, SparseLucasKanadeStep,
+    DENSE_BLOCK_MATCHING_MAX_BLOCK_RADIUS, DenseBlockMatchingConfig, DenseBlockMatchingPlan,
+    DenseBlockMatchingPlanner, DenseBlockMatchingStep, EidosResult, FlowMagnitudeOrientation,
+    FlowVector, MotionPoint, PyramidalFlowBoundary, SparseLucasKanadeArgs, SparseLucasKanadeConfig,
+    SparseLucasKanadePlan, SparseLucasKanadePlanner, SparseLucasKanadeStep,
 };
 pub(crate) use eidos_core::EidosError;
 #[allow(unused_imports)]
@@ -202,6 +202,11 @@ pub(crate) fn validate_dense_block_matching_config(
     if config.block_radius == 0 {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "dense block-matching block radius must be greater than zero",
+        });
+    }
+    if config.block_radius > DENSE_BLOCK_MATCHING_MAX_BLOCK_RADIUS {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "dense block-matching block radius is above 2047",
         });
     }
     if config.search_radius == 0 {

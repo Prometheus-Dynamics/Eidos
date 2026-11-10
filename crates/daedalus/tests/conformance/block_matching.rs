@@ -9,8 +9,8 @@
 //! short last grid cell, flat frames (every displacement ties, so the
 //! shortest wins), noise, and a textured frame moved by a whole-pixel shift;
 //! the packed, YUYV, UYVY and NV12 layouts and mixed pairs. No job is one
-//! the CPU refuses: every radius and stride is at least one, and no block
-//! radius reaches the GPU's limit (2047).
+//! a block radius past 2047 (its sum could pass the `u32` cost), which both
+//! refuse; every other radius and stride is at least one.
 
 use eidos_frame::LumaPolicy;
 use eidos_motion::{DenseBlockMatchingConfig, FlowVector, dense_block_matching};
@@ -85,7 +85,15 @@ fn jobs(input: &Input) -> Vec<Job> {
     if w * h > 1000 {
         return out;
     }
-    out.extend([config(1, 1, 1), config(1, 2, 2), config(3, 1, 5)].map(grey));
+    out.extend(
+        [
+            config(1, 1, 1),
+            config(1, 2, 2),
+            config(3, 1, 5),
+            config(2048, 1, 4),
+        ]
+        .map(grey),
+    );
     let mut seed = (w as u64) << 32 | h as u64 | 0x77;
     for (pl, cl) in [
         (Layout::Rgb, Layout::Rgb),
@@ -107,6 +115,9 @@ fn jobs(input: &Input) -> Vec<Job> {
     }
     out
 }
+
+/// A refused job's output.
+const REFUSED: f32 = -1.0;
 
 /// The grid (width, height, stride, grid width and height), then each
 /// vector with its cost.
@@ -133,10 +144,18 @@ pub(super) fn block_matching_cpu(input: &Input) -> Output {
         let run = |pad| {
             let prev = frame_of(job.layouts.0, job.w, job.h, &job.prev, pad);
             let cur = frame_of(job.layouts.1, job.w, job.h, &job.cur, pad);
-            dense_block_matching(&prev, &cur, job.config).expect("block matching")
+            dense_block_matching(&prev, &cur, job.config)
         };
-        let flow = run(0);
-        assert_eq!(flow, run(3), "the tight and strided CPU routes differ");
+        let Ok(flow) = run(0) else {
+            assert!(run(3).is_err(), "the tight and strided CPU routes differ");
+            out.push(REFUSED);
+            continue;
+        };
+        assert_eq!(
+            Some(&flow),
+            run(3).ok().as_ref(),
+            "the tight and strided CPU routes differ"
+        );
         let grid = [
             flow.width,
             flow.height,
@@ -156,23 +175,24 @@ pub(super) fn block_matching_gpu(device: &Device, input: &Input) -> Output {
     let mut out = Vec::new();
     for job in jobs(input) {
         let (mut vectors, mut costs) = (Vec::new(), Vec::new());
-        let (grid_width, grid_height) = kernel
-            .apply(
-                device,
-                job.config,
-                LumaImage {
-                    kind: job.layouts.0.kind(),
-                    data: &job.prev,
-                },
-                LumaImage {
-                    kind: job.layouts.1.kind(),
-                    data: &job.cur,
-                },
-                (job.w, job.h),
-                &mut vectors,
-                &mut costs,
-            )
-            .expect("block matching");
+        let Ok((grid_width, grid_height)) = kernel.apply(
+            device,
+            job.config,
+            LumaImage {
+                kind: job.layouts.0.kind(),
+                data: &job.prev,
+            },
+            LumaImage {
+                kind: job.layouts.1.kind(),
+                data: &job.cur,
+            },
+            (job.w, job.h),
+            &mut vectors,
+            &mut costs,
+        ) else {
+            out.push(REFUSED);
+            continue;
+        };
         let grid = [
             job.w,
             job.h,

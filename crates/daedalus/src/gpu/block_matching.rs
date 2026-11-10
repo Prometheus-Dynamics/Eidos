@@ -7,8 +7,8 @@
 //! read as the nearest edge pixel), one invocation per grid point, on any
 //! luma layout of the pair.
 //!
-//! Refused where the CPU runs: a block radius above 2047 (a block's sum no
-//! longer fits the CPU's `u32`, which overflows there) and a block plus
+//! A block radius above 2047 is refused as the CPU refuses it (a block's sum
+//! would pass the `u32` cost); refused where the CPU runs: a block plus
 //! search radius of 2^30 or more. `tests/backend_conformance.rs` holds the
 //! flow to the CPU's, vector for vector; written, untested on board.
 
@@ -27,8 +27,10 @@ const PREV_LUMA: usize = 2;
 const CUR_LUMA: usize = 3;
 const POINTS: usize = 4;
 
-/// The largest block radius whose sum of absolute differences fits a `u32`.
-pub const GPU_BLOCK_MATCHING_MAX_BLOCK_RADIUS: u32 = 2047;
+/// The largest block radius, the CPU's
+/// [`DENSE_BLOCK_MATCHING_MAX_BLOCK_RADIUS`](eidos_motion::DENSE_BLOCK_MATCHING_MAX_BLOCK_RADIUS).
+pub const GPU_BLOCK_MATCHING_MAX_BLOCK_RADIUS: u32 =
+    eidos_motion::DENSE_BLOCK_MATCHING_MAX_BLOCK_RADIUS;
 
 /// Dense block matching with its buffers, kept across calls.
 pub struct GpuBlockMatching {

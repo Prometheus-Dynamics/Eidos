@@ -622,8 +622,14 @@ pub struct SparseLucasKanadeStages {
     pub full_iterations: [u64; 16],
 }
 
+/// The largest [`DenseBlockMatchingConfig::block_radius`]: past it a
+/// block's sum of absolute differences (the `u32` cost) could overflow.
+pub const DENSE_BLOCK_MATCHING_MAX_BLOCK_RADIUS: u32 = 2047;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DenseBlockMatchingConfig {
+    /// Blocks are `2 * block_radius + 1` pixels square; 1 to
+    /// [`DENSE_BLOCK_MATCHING_MAX_BLOCK_RADIUS`], larger radii are refused.
     pub block_radius: u32,
     pub search_radius: u32,
     pub stride: u32,
