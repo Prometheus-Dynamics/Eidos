@@ -26,6 +26,8 @@
 # (RISCV64_MUSL_LINKER names another linker; ZIG_PYTHON a python with ziglang).
 # Exits non-zero if any step failed; every step runs even after a failure.
 set -uo pipefail
+# Emulated tests are slow unoptimised; opt-level 1 keeps debug and overflow checks.
+export CARGO_PROFILE_DEV_OPT_LEVEL=${CARGO_PROFILE_DEV_OPT_LEVEL:-1}
 
 lane=${1:?usage: ci-backend-lanes.sh aarch64|armv7|rvv SHARD NSHARDS}
 shard=${2:-0}
