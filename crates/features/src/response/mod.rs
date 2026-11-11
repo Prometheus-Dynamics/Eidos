@@ -130,8 +130,10 @@ const REACH_ABSOLUTE: f32 = 1.0 / 1_073_741_824.0;
 /// [`response_map`] (whose values at these pixels are its own `f64` sums,
 /// which a conservative margin covers), so every pixel right of the column
 /// or below the row has a response of at most `threshold` there.
-// The RVV reach kernel's reference (its conformance test); the region
-// search itself now runs `min_eigen_peaks`.
+// The reference of the RVV, ARMv7 and AVX2 reach-row kernels (their
+// conformance tests). Since 507d4c4c the region search runs
+// `min_eigen_peaks`, whose per-pixel marks (`reach_marks`) these kernels,
+// which return only the last passing column, do not compute.
 #[allow(dead_code)]
 pub(crate) fn min_eigen_reach(
     image: BorrowedLuma<'_>,
@@ -249,6 +251,25 @@ fn reach_pass(a: f32, b: f32, c: f32, level: f32) -> bool {
     (p > 0.0) & (q > 0.0) & (p * q * (1.0 + REACH_TRACE) >= b * b)
 }
 
+/// The reach bound of one row of the region search: `marks[i]` is 1 when
+/// the pixel whose column sums start at `column[..][i]` (each row of
+/// `column` holds `marks.len() + 2` vertical sums) can exceed
+/// `level + REACH_ABSOLUTE` (see [`reach_pass`]), else 0. The neon64 kernel
+/// of `eidos.features.response_reach_scan` is this loop as LLVM vectorizes
+/// it (`fadd`/`fmul`/`fcmgt`/`fcmge` on `.4s` lanes), kept out of line so
+/// the asm check finds it.
+#[inline(never)]
+fn reach_marks(column: [&[f32]; 3], level: f32, marks: &mut [f32]) {
+    let n = marks.len();
+    let [xx, xy, yy] = column.map(|v| (&v[..n], &v[1..][..n], &v[2..][..n]));
+    for i in 0..n {
+        let a = (xx.0[i] + xx.1[i]) + xx.2[i];
+        let b = (xy.0[i] + xy.1[i]) + xy.2[i];
+        let c = (yy.0[i] + yy.1[i]) + yy.2[i];
+        marks[i] = f32::from(u8::from(reach_pass(a, b, c, level)));
+    }
+}
+
 /// The 3x3 local maxima of the minimum-eigenvalue map (block size 3) of
 /// `image` inside `window` (`(x0, y0, x1, y1)`, ends exclusive, one pixel in
 /// from every border) whose response exceeds `threshold`, in row-major
@@ -344,17 +365,12 @@ pub(crate) fn min_eigen_peaks(
                 col[i] = (a[i] + m[i]) + b[i];
             }
         }
-        let [xx, xy, yy] = [0, 1, 2].map(|c| {
-            let v = &column[c][..];
-            (&v[..n], &v[1..][..n], &v[2..][..n])
-        });
         let marks = &mut bound[..n];
-        for i in 0..n {
-            let a = (xx.0[i] + xx.1[i]) + xx.2[i];
-            let b = (xy.0[i] + xy.1[i]) + xy.2[i];
-            let c = (yy.0[i] + yy.1[i]) + yy.2[i];
-            marks[i] = f32::from(u8::from(reach_pass(a, b, c, level)));
-        }
+        reach_marks(
+            [&column[0][..], &column[1][..], &column[2][..]],
+            level,
+            marks,
+        );
         for (i, &mark) in marks.iter().enumerate() {
             if mark != 0.0 {
                 out[bx0 + i - rx0] = exact(bx0 + i, y);

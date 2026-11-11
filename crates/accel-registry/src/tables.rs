@@ -207,7 +207,7 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.features.feature_pyramid", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/pyramid/mod.rs", "neon::plan_row"), CallSite::new("crates/features/src/pyramid/mod.rs", "blur_row(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.features.corner_subpix", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/features/src/subpix.rs", "refine_corners(image")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.features.response_box_sums", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/response/mod.rs", "row_sums3(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
-    Op::new("eidos.features.response_reach_scan", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/gftt.rs", "min_eigen_reach(sub")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
+    Op::new("eidos.features.response_reach_scan", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/response/mod.rs", "reach_marks([&column")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.features.match", "descriptor Hamming distance and brute-force matching", "crates/features/src/distance/mod.rs").wired_at(&[CallSite::new("crates/features/src/distance/mod.rs", "armv7::hamming_to_all")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::X86Avx2, &[Ext::Popcnt]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.depth.census_transform", "multi-view plane sweep: census, warped costs over planes, coarse band, SGM, pick", "crates/depth/src/lib.rs").wired_at(&[CallSite::new("crates/depth/src/census.rs", "vector::census_distances")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::X86Avx2, &[Ext::Popcnt]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zba])]),
     Op::new("eidos.depth.plane_sweep", "multi-view plane sweep: census, warped costs over planes, coarse band, SGM, pick", "crates/depth/src/lib.rs").wired_at(&[CallSite::new("crates/depth/src/sweep/mod.rs", "census_planes("), CallSite::new("crates/depth/src/sweep/mod.rs", "census_planes_rows(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::X86Avx2, &[Ext::Popcnt]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zba])]),
@@ -11279,17 +11279,19 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
-    Kernel::implemented(
+    Kernel::missing(
         "eidos.features.response_reach_scan",
         Backend::X86Avx2,
-        "crates/features/src/response/x86.rs",
-        "eidos_features::response::x86_sums::x86_reach_rows_match_scalar_with_subnormals",
+        Status::Gap(
+            "the AVX2 reach-row kernel (response/x86_sums.rs) returns the last passing column; the region search takes per-pixel marks since 507d4c4c, so it runs only in its conformance test",
+        ),
     ),
-    Kernel::implemented(
+    Kernel::missing(
         "eidos.features.response_reach_scan",
         Backend::X86Sse2,
-        "crates/features/src/response/x86.rs",
-        "eidos_features::response::x86_sums::x86_reach_rows_match_scalar_with_subnormals",
+        Status::Gap(
+            "the AVX2 reach-row kernel (response/x86_sums.rs) returns the last passing column; the region search takes per-pixel marks since 507d4c4c, so it runs only in its conformance test",
+        ),
     ),
     Kernel::missing(
         "eidos.features.response_reach_scan",
@@ -11302,18 +11304,20 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/features/src/response/mod.rs",
         "eidos_features::tests::corners::bounded_region_corners_match_the_whole_rectangles",
     )
-    .with_symbol("response::min_eigen_reach"),
-    Kernel::implemented(
+    .with_symbol("response::reach_marks"),
+    Kernel::missing(
         "eidos.features.response_reach_scan",
         Backend::Neon32,
-        "crates/features/src/response/armv7.rs",
-        "eidos_features::response::armv7::armv7_reach_rows_match_scalar_with_subnormals",
+        Status::Gap(
+            "the ARMv7 reach-row kernel (response/armv7.rs) returns the last passing column; the region search takes per-pixel marks since 507d4c4c, so it runs only in its conformance test",
+        ),
     ),
-    Kernel::implemented(
+    Kernel::missing(
         "eidos.features.response_reach_scan",
         Backend::Rvv,
-        "crates/features/src/response/rvv.rs",
-        "eidos_features::response::rvv::rvv_reach_matches_scalar",
+        Status::Gap(
+            "the RVV reach-row kernel (response/rvv.rs) returns the last passing column; the region search takes per-pixel marks since 507d4c4c, so it runs only in its conformance test",
+        ),
     ),
     Kernel::implemented(
         "eidos.features.response_reach_scan",

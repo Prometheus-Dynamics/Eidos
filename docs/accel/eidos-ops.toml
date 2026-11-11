@@ -963,7 +963,7 @@ claims = [
 ops = ["fast", "good_features", "orb", "brief", "feature_pyramid", "corner_subpix", "response_box_sums", "response_reach_scan"]
 # corner_subpix on RVV: the patch rows (features/src/subpix/rvv.rs); the f64 window
 # gradient sums stay scalar (their call site is an ungated cfg arm).
-rvv_ops = ["fast", "orb", "brief", "feature_pyramid", "good_features", "response_box_sums", "response_reach_scan", "corner_subpix"]
+rvv_ops = ["fast", "orb", "brief", "feature_pyramid", "good_features", "response_box_sums", "corner_subpix"]
 # GPU: daedalus/src/gpu (one kernel file per op).
 # GPU good features (daedalus/src/gpu/good_features.rs): the response maps' running box sums
 # in the CPU's f64 order (soft f64), the quality threshold, the 3x3 peaks, the bitonic
@@ -981,7 +981,7 @@ neon_ops = ["fast", "orb", "brief", "feature_pyramid", "good_features", "respons
 # In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): order fixed by exactness.
 inorder_shared = ["feature_pyramid", "brief", "corner_subpix", "fast", "good_features", "orb", "response_box_sums", "response_reach_scan"]
 # Listed for the same reason: corner_subpix's AVX2 forms (2026-11-08) are missing from the ledger.
-x86_ops = ["fast", "orb", "brief", "feature_pyramid", "good_features", "response_box_sums", "response_reach_scan", "corner_subpix"]
+x86_ops = ["fast", "orb", "brief", "feature_pyramid", "good_features", "response_box_sums", "corner_subpix"]
 op_dirs = { fast = "fast/", good_features = "response/", orb = "orb/", brief = "orb/", feature_pyramid = "pyramid/", corner_subpix = "subpix" }
 # The NEON64 kernels are AArch64 intrinsics, so they imply no ARMv7 form; the ARMv7 kernels
 # (inline assembly, own files) are listed in `armv7_ops` below.
@@ -989,7 +989,12 @@ neon_own_ops = ["good_features", "orb", "brief", "feature_pyramid", "corner_subp
 wired_ops.feature_pyramid = [["crates/features/src/pyramid/mod.rs", "neon::plan_row"], ["crates/features/src/pyramid/mod.rs", "blur_row("]]
 wired_ops.corner_subpix = [["crates/features/src/subpix.rs", "refine_corners(image"]]
 wired_ops.response_box_sums = [["crates/features/src/response/mod.rs", "row_sums3("]]
-wired_ops.response_reach_scan = [["crates/features/src/gftt.rs", "min_eigen_reach(sub"]]
+wired_ops.response_reach_scan = [["crates/features/src/response/mod.rs", "reach_marks([&column"]]
+# The reach scan's AVX2, RVV and ARMv7 reach-row kernels (response/x86_sums.rs, rvv.rs, armv7.rs)
+# return the last passing column of a row, which the region search used until 507d4c4c (2026-11-06).
+# It now takes per-pixel marks (`reach_marks` in `min_eigen_peaks`), so those kernels run only in
+# their conformance tests against `min_eigen_reach`: the cells are gaps until they write marks.
+plan_ops.response_reach_scan = { x86 = "the AVX2 reach-row kernel (response/x86_sums.rs) returns the last passing column; the region search takes per-pixel marks since 507d4c4c, so it runs only in its conformance test", rvv = "the RVV reach-row kernel (response/rvv.rs) returns the last passing column; the region search takes per-pixel marks since 507d4c4c, so it runs only in its conformance test", armv7 = "the ARMv7 reach-row kernel (response/armv7.rs) returns the last passing column; the region search takes per-pixel marks since 507d4c4c, so it runs only in its conformance test" }
 impossible_ext.rvv.zbb = "Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op has no bit count or scan (its arithmetic and min/max run in the RVV lanes, its descriptor bits are packed by vector mask stores)"
 # The neon64 kernels of the box sums and the reach scan are the scalar loops as LLVM vectorizes them
 # (fcvtl/fcvtl2 widening of the row sums; fadd/fmul/fcmgt/fcmge .4s lanes in the reach rows), checked
@@ -998,7 +1003,7 @@ impossible_ext.rvv.zbb = "Zbb adds scalar bit counts and scans (cpop, ctz, clz),
 # four- and two-lane tails; reach rows 5.28 M compiled against 5.74 M (last lane per step from a mask)
 # and 5.36 M (largest passing index in lanes).
 neon_compiler.response_box_sums = { symbol = "response::row_sums3", source = "crates/features/src/response/mod.rs" }
-neon_compiler.response_reach_scan = { symbol = "response::min_eigen_reach", source = "crates/features/src/response/mod.rs" }
+neon_compiler.response_reach_scan = { symbol = "response::reach_marks", source = "crates/features/src/response/mod.rs" }
 # ARMv7: the box sums run on the VFP's f64 unit in the scalar order (NEON has no f64 lanes, and
 # exact integer sums do not reproduce the f64 sums: the products are no multiples of one step and
 # span about 2^-60 to 2^-3); the reach scan runs on NEON f32 lanes with a guard against NEON's
@@ -1012,7 +1017,7 @@ neon_compiler.response_reach_scan = { symbol = "response::min_eigen_reach", sour
 # carried parts on the VFP, guard: weights, s and the first part zero or at least 2^-60); the window
 # gradient sums stay scalar (f64). The pyramid's Gaussian row and column passes run on NEON f32 lanes (no subnormal can arise:
 # products of normal taps with bytes or row outputs), rounding half to even through 2^23.
-armv7_ops = ["fast", "good_features", "orb", "brief", "feature_pyramid", "corner_subpix", "response_box_sums", "response_reach_scan"]
+armv7_ops = ["fast", "good_features", "orb", "brief", "feature_pyramid", "corner_subpix", "response_box_sums"]
 
 [[family.variants]]
 # Zbb `ctz` over the FAST strip masks (riscv64), picked by riscv_hwprobe.
