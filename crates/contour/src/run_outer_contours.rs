@@ -348,9 +348,7 @@ where
         slice.planes_ready = true;
     }
     let kept = &kept[..kept_runs];
-    for &(index, y) in kept {
-        planes.paint(all_runs[index as usize], y as usize);
-    }
+    planes.paint_runs(all_runs, kept);
     planes.refresh_codes(first_row as usize..rows_done);
     clock.lap(&mut report.substage_ns.paint);
     for &(index, y) in kept {
@@ -571,9 +569,10 @@ where
         let keep = &keep[..root_count];
         let kept = &mut kept[..run_count];
         for y in 0..height {
-            for index in offsets[y]..offsets[y + 1] {
+            let rows = offsets[y]..offsets[y + 1];
+            for (index, &set) in rows.clone().zip(&label[rows]) {
                 kept[kept_runs] = (index as u32, y as u32);
-                kept_runs += usize::from(keep[label[index] as usize]);
+                kept_runs += usize::from(keep[set as usize]);
             }
         }
     }
@@ -592,9 +591,7 @@ where
             (planes.foreground.len() + planes.visited.len() * 8) as u64,
         );
     }
-    for &(index, y) in kept {
-        planes.paint(all_runs[index as usize], y as usize);
-    }
+    planes.paint_runs(all_runs, kept);
     if let (Some(&(_, first)), Some(&(_, last))) = (kept.first(), kept.last()) {
         planes.refresh_codes(first as usize..last as usize + 1);
     }
@@ -663,42 +660,7 @@ fn join_all_components(
     let bounds = &mut bounds[..runs.len()];
     let mut root_count = 0usize;
     for y in 0..height {
-        let (above_start, above_end) = if y == 0 {
-            (0, 0)
-        } else {
-            (offsets[y - 1], offsets[y])
-        };
-        let mut first_above = above_start;
-        for current in offsets[y]..offsets[y + 1] {
-            let run = runs[current];
-            while first_above < above_end && runs[first_above].end_x < run.start_x {
-                first_above += 1;
-            }
-            let mut above = first_above;
-            if above < above_end && runs[above].start_x <= run.end_x {
-                let mut root = find_root(parent, label[above]);
-                above += 1;
-                while above < above_end && runs[above].start_x <= run.end_x {
-                    let other = find_root(parent, label[above]);
-                    if other != root {
-                        let (low, high) = (root.min(other), root.max(other));
-                        parent[high as usize] = low;
-                        let merged = bounds[high as usize];
-                        bounds[low as usize].merge(&merged);
-                        root = low;
-                    }
-                    above += 1;
-                }
-                label[current] = root;
-                let entry = &mut bounds[root as usize];
-                *entry = entry.with_run(run, y, above - first_above);
-            } else {
-                label[current] = root_count as u32;
-                parent[root_count] = root_count as u32;
-                bounds[root_count] = RunBounds::of_run(run, y);
-                root_count += 1;
-            }
-        }
+        root_count = join_row(runs, offsets, y, root_count, label, parent, bounds);
     }
     root_count
 }
@@ -746,41 +708,64 @@ fn join_components(
     let parent = &mut parent[..runs.len()];
     let bounds = &mut bounds[..runs.len()];
     for y in rows {
-        let (above_start, above_end) = if y == 0 {
-            (0, 0)
-        } else {
-            (offsets[y - 1], offsets[y])
-        };
-        let mut first_above = above_start;
-        for current in offsets[y]..offsets[y + 1] {
-            let run = runs[current];
-            while first_above < above_end && runs[first_above].end_x < run.start_x {
-                first_above += 1;
-            }
-            let mut above = first_above;
-            if above < above_end && runs[above].start_x <= run.end_x {
-                let mut root = find_root(parent, label[above]);
-                above += 1;
-                while above < above_end && runs[above].start_x <= run.end_x {
-                    let other = find_root(parent, label[above]);
-                    if other != root {
-                        let (low, high) = (root.min(other), root.max(other));
-                        parent[high as usize] = low;
-                        let merged = bounds[high as usize];
-                        bounds[low as usize].merge(&merged);
-                        root = low;
-                    }
-                    above += 1;
+        root_count = join_row(runs, offsets, y, root_count, label, parent, bounds);
+    }
+    root_count
+}
+
+/// One row `y` of [`join_components`] (and of [`join_all_components`]):
+/// the row above and this row are sliced once, the row above's labels split
+/// from this row's, so the run and label reads in the loops need no bounds
+/// checks. Returns the new set count.
+#[inline(always)]
+fn join_row(
+    runs: &[RowRun],
+    offsets: &[usize],
+    y: usize,
+    mut root_count: usize,
+    label: &mut [u32],
+    parent: &mut [u32],
+    bounds: &mut [RunBounds],
+) -> usize {
+    let row_start = offsets[y];
+    let (above_start, above_end) = if y == 0 {
+        (row_start, row_start)
+    } else {
+        (offsets[y - 1], row_start)
+    };
+    let row = &runs[row_start..offsets[y + 1]];
+    let above_runs = &runs[above_start..above_end];
+    let (done, row_labels) = label.split_at_mut(row_start);
+    let above_labels = &done[above_start..];
+    let row_labels = &mut row_labels[..row.len()];
+    let mut first_above = 0usize;
+    for (&run, row_label) in row.iter().zip(row_labels.iter_mut()) {
+        while first_above < above_runs.len() && above_runs[first_above].end_x < run.start_x {
+            first_above += 1;
+        }
+        let mut above = first_above;
+        if above < above_runs.len() && above_runs[above].start_x <= run.end_x {
+            let mut root = find_root(parent, above_labels[above]);
+            above += 1;
+            while above < above_runs.len() && above_runs[above].start_x <= run.end_x {
+                let other = find_root(parent, above_labels[above]);
+                if other != root {
+                    let (low, high) = (root.min(other), root.max(other));
+                    parent[high as usize] = low;
+                    let merged = bounds[high as usize];
+                    bounds[low as usize].merge(&merged);
+                    root = low;
                 }
-                label[current] = root;
-                let entry = &mut bounds[root as usize];
-                *entry = entry.with_run(run, y, above - first_above);
-            } else {
-                label[current] = root_count as u32;
-                parent[root_count] = root_count as u32;
-                bounds[root_count] = RunBounds::of_run(run, y);
-                root_count += 1;
+                above += 1;
             }
+            *row_label = root;
+            let entry = &mut bounds[root as usize];
+            *entry = entry.with_run(run, y, above - first_above);
+        } else {
+            *row_label = root_count as u32;
+            parent[root_count] = root_count as u32;
+            bounds[root_count] = RunBounds::of_run(run, y);
+            root_count += 1;
         }
     }
     root_count
@@ -957,36 +942,41 @@ impl BitPlanes {
         let _ = rows;
     }
 
-    /// Sets the bits of `run` on image row `y`.
+    /// Sets the bits of every run of `kept` (`(index into all_runs, image
+    /// row)`).
     ///
-    /// The row is painted as little-endian 64-bit words (bit `k` of a row
-    /// is bit `k % 64` of its word `k / 64`, the byte layout above). A run
-    /// within one word, or across two, ORs its masks into the first and
-    /// last word without a branch on which (the same word twice for one);
-    /// longer runs fill the words between them.
-    #[inline(always)]
-    fn paint(&mut self, run: RowRun, y: usize) {
-        let row = (y + 1) * self.words_per_row;
-        let (start, last) = (usize::from(run.start_x) + 1, usize::from(run.end_x));
-        let (first_word, last_word) = (row + start / 64, row + last / 64);
-        let low_mask = u64::MAX << (start % 64);
-        let high_mask = u64::MAX >> (63 - last % 64);
-        let one_word = first_word == last_word;
-        let low = low_mask & if one_word { high_mask } else { u64::MAX };
-        let high = high_mask & if one_word { low_mask } else { u64::MAX };
-        for word in first_word + 1..last_word {
-            self.or_word(word, u64::MAX);
+    /// A row is painted as little-endian 64-bit words (bit `k` of a row is
+    /// bit `k % 64` of its word `k / 64`, the byte layout above). A run
+    /// within one word, or across two, ORs its masks into the first and last
+    /// word without a branch on which (the same word twice for one); longer
+    /// runs fill the words between them. The plane and its pitch are locals:
+    /// the byte stores could otherwise alias `self`, which made every run
+    /// reload them.
+    fn paint_runs(&mut self, all_runs: &[RowRun], kept: &[(u32, u32)]) {
+        let words_per_row = self.words_per_row;
+        let foreground = self.foreground.as_mut_slice();
+        let mut or_word = |word: usize, bits: u64| {
+            let bytes: &mut [u8; 8] = (&mut foreground[word * 8..word * 8 + 8])
+                .try_into()
+                .expect("an eight-byte range is eight bytes");
+            *bytes = (u64::from_le_bytes(*bytes) | bits).to_le_bytes();
+        };
+        for &(index, y) in kept {
+            let run = all_runs[index as usize];
+            let row = (y as usize + 1) * words_per_row;
+            let (start, last) = (usize::from(run.start_x) + 1, usize::from(run.end_x));
+            let (first_word, last_word) = (row + start / 64, row + last / 64);
+            let low_mask = u64::MAX << (start % 64);
+            let high_mask = u64::MAX >> (63 - last % 64);
+            let one_word = first_word == last_word;
+            let low = low_mask & if one_word { high_mask } else { u64::MAX };
+            let high = high_mask & if one_word { low_mask } else { u64::MAX };
+            for word in first_word + 1..last_word {
+                or_word(word, u64::MAX);
+            }
+            or_word(first_word, low);
+            or_word(last_word, high);
         }
-        self.or_word(first_word, low);
-        self.or_word(last_word, high);
-    }
-
-    #[inline(always)]
-    fn or_word(&mut self, word: usize, bits: u64) {
-        let bytes: &mut [u8; 8] = (&mut self.foreground[word * 8..word * 8 + 8])
-            .try_into()
-            .expect("an eight-byte range is eight bytes");
-        *bytes = (u64::from_le_bytes(*bytes) | bits).to_le_bytes();
     }
 
     #[inline]
