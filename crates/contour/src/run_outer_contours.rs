@@ -1261,13 +1261,14 @@ impl BitPlanes {
 fn window_at(foreground: &[u8], pitch: usize, bit: usize) -> usize {
     let left = bit - 1;
     let (byte, shift) = (left >> 3, left & 7);
+    // The three rows' byte pairs as one block, checked once: its pairs sit
+    // at 0, `pitch` and `2 * pitch`, inside a block `2 * pitch + 2` long.
+    let block = &foreground[byte - pitch..][..2 * pitch + 2];
     let row = |at: usize| {
-        let pair: [u8; 2] = foreground[at..at + 2]
-            .try_into()
-            .expect("a two-byte range is two bytes");
+        let pair = [block[at], block[at + 1]];
         (usize::from(u16::from_le_bytes(pair)) >> shift) & 0b111
     };
-    row(byte - pitch) | (row(byte) << 3) | (row(byte + pitch) << 6)
+    row(0) | (row(pitch) << 3) | (row(2 * pitch) << 6)
 }
 
 /// Entries of [`NEXT_DIRECTION`] and of the planes' step table.
