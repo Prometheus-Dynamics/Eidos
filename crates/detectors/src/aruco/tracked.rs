@@ -855,8 +855,8 @@ impl TrackedTagDetector {
     /// `with_box_pyramid_in` and [`Self::apply_still_frame_into`] build it)
     /// is built only where the frame's passes read it. A full search or a
     /// coarse pass reads all of it; a tracked frame reads its windows
-    /// (grown by the band) and the change cue's samples, which are taken
-    /// from the frame's 2x2 blocks directly. Every pixel a pass reads is
+    /// (grown by the band) and the change cue's rows (every
+    /// [`FrameChangeCue::step`]-th). Every pixel a pass reads is
     /// the one a whole level holds, so the detections, tracks and report
     /// are those of building the level and calling [`Self::apply_into`].
     /// The level buffer is kept for the next frame of its size.
@@ -3155,8 +3155,8 @@ impl LevelInput<'_> {
         }
     }
 
-    /// The level with the change cue's samples, every `step` pixels of every
-    /// `step` rows, in place ([`FrameChangeCue::measure`] reads no others).
+    /// The level with the change cue's rows, every `step` rows, built
+    /// ([`FrameChangeCue::measure`] reads no others).
     fn cue_samples(&mut self, step: usize) -> EidosResult<&FrameLease> {
         match self {
             Self::Given(level) => Ok(level),
@@ -3299,11 +3299,18 @@ impl LazyLevel {
         Ok(())
     }
 
-    /// Writes the pixels at every `step` columns of every `step` rows, each
-    /// from its 2x2 block of `frame` (the others are left as they are).
+    /// Builds every `step`-th row whole (the change cue's sampled rows): a
+    /// vector box over the row reads the same frame lines as picking the
+    /// samples one by one, in fewer instructions.
     fn cue_samples(&mut self, frame: &FrameLease, step: usize) -> EidosResult<()> {
         let step = step.max(1);
-        if self.built.iter().all(|&built| built == u64::MAX) {
+        let all = tile_span(0, self.tiles());
+        if self
+            .built
+            .iter()
+            .step_by(step)
+            .all(|&built| built & all == all)
+        {
             return Ok(());
         }
         let _stage = StageScope::enter("tag.level");
@@ -3321,22 +3328,30 @@ impl LazyLevel {
         let stride = planes[0].stride();
         let data = planes[0].data();
         for y in (0..height).step_by(step) {
+            if self.built[y] & all == all {
+                continue;
+            }
             let (Some(top), Some(bottom)) = (source.row(2 * y), source.row(2 * y + 1)) else {
                 return Err(EidosError::InvalidFrameDescriptor {
                     reason: "tracked detector frame rows missing",
                 });
             };
-            let (top, bottom) = (top.data(), bottom.data());
-            let row = &mut data[y * stride..y * stride + width];
-            for x in (0..width).step_by(step) {
-                let sum = u16::from(top[2 * x])
-                    + u16::from(top[2 * x + 1])
-                    + u16::from(bottom[2 * x])
-                    + u16::from(bottom[2 * x + 1]);
-                row[x] = ((sum + 2) >> 2) as u8;
-            }
+            box2_row(
+                top.data(),
+                bottom.data(),
+                &mut data[y * stride..y * stride + width],
+                width,
+            );
+            self.built[y] = u64::MAX;
         }
         Ok(())
+    }
+
+    /// Column tiles of a level row (at most 64).
+    fn tiles(&self) -> usize {
+        self.level.as_ref().map_or(1, |level| {
+            (size_of_frame(level).0 as usize).div_ceil(self.tile).max(1)
+        })
     }
 }
 
