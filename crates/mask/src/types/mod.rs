@@ -18,7 +18,7 @@ pub use components::{
     ConnectedComponentsRoiArgs, Connectivity, LabelImage, LabelImageFormat, LabelStorage,
 };
 pub(crate) use components::{CompactComponentRun, ComponentRun, ProvisionalComponent};
-pub use run_records::{ComponentRunRecord, PackedComponentRun};
+pub use run_records::{ComponentRowRunRecord, ComponentRunRecord, PackedComponentRun};
 pub(crate) use runs::append_bit_runs;
 pub(crate) use runs::append_mask_row_compact_runs;
 pub use runs::{BinaryRun, CompactRunImage, RowRun, RunImage};

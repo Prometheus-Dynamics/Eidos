@@ -6,6 +6,7 @@ mod corner_accuracy;
 mod corner_order;
 mod corner_refine;
 mod decode_policy;
+mod dedup;
 mod grid_evidence;
 mod marker_validation;
 mod primitives;

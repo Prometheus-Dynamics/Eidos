@@ -45,6 +45,19 @@
 //! NV12 luma) in place, tight or strided. The `rayon` feature is optional;
 //! without it the crate does not link rayon.
 
+pub use detection_dedup::{
+    DetectionDedupMeta, LatticeExtrapolatedQuadConfig, QuadDedupConfig,
+    append_lattice_extrapolated_detection_quads, dedup_detection_metas_overlapping_any_id,
+    dedup_detection_metas_prefer_first, dedup_detection_metas_spatial_local,
+    dedup_detections_after_decode_cached, dedup_detections_after_decode_cached_with_scratch,
+    dedup_detections_prefer_first, dedup_detections_spatial_local,
+    dedup_overlapping_detections_prefer_first_any_id, dedup_quads_spatial_local,
+    detection_dedup_meta, detection_metas_likely_share_physical_tag,
+    detections_likely_share_physical_tag, filter_variant_detections_by_support,
+    filter_variant_quads_not_near_detections,
+    filter_variant_quads_not_near_detections_with_scratch, quad_bbox_iou, quad_bbox_iou_from_boxes,
+    variant_detections_support_each_other,
+};
 pub use eidos_calibration::{
     CalibrationStatus, CameraCalibration, CameraExtrinsics, CameraIntrinsics,
     DistortionCoefficients, KnownTag, KnownTagPoses, LensModel, MultiTagPose, MultiTagPoseConfig,
@@ -86,6 +99,7 @@ pub mod catalog;
 mod corner_order;
 #[path = "detect/mod.rs"]
 mod decode;
+mod detection_dedup;
 mod detections;
 mod dictionaries;
 mod dictionary;
