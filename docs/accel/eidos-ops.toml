@@ -93,6 +93,8 @@ summary = "eidos_frame::vector: U8x/I16x/I32x/F32x lane types that every vector-
 claims = ["frame/src/vector/**"]
 tests = ["frame/src/tests/vector.rs"]
 ops = ["vector_layer"]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): the two-step model ceiling is small.
+inorder_shared = ["vector_layer"]
 x86_ops = ["vector_layer"]
 neon_ops = ["vector_layer"]
 armv7_ops = ["vector_layer"]
@@ -156,7 +158,8 @@ wired_ops.source_stats = [["crates/frame/src/sources/stats.rs", "sum_abs_diff_na
 # vector accumulators (uabd + uadalp) and reduce once per row. Written as the in-order variant,
 # it beat the per-16-byte uaddlv default on Cortex-A55, A53 and A76 alike (llvm-mca, 2026-11-11),
 # so it became the one kernel; the udot form modelled no better and was removed.
-inorder_shared = ["luma_difference_rows"]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): the two-step model ceiling is small.
+inorder_shared = ["luma_difference_rows", "color_downscale_rows", "luma_threshold_rows", "median_rows", "packed_luma_alpha_rows", "packed_pixel_io_rows", "source_stats", "speckle_rows", "window_stats_rows"]
 
 
 
@@ -169,6 +172,8 @@ crate = "scratch"
 summary = "bitset row scans (any/all/first set) for scratch label and visit maps"
 claims = ["scratch/src/**"]
 ops = ["bitset_row_scan"]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): a recurrence or scalar control flow.
+inorder_shared = ["bitset_row_scan"]
 x86_ops = ["bitset_row_scan"]
 neon_ops = ["bitset_row_scan"]
 armv7_ops = ["bitset_row_scan"]
@@ -206,6 +211,8 @@ ops = [
   "yuv_to_rgb", "threshold_color", "merge_masks",
   "histogram_color", "joint_histogram", "measure_color_percentiles", "measure_color_stats",
 ]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): the two-step model ceiling is small.
+inorder_shared = ["adjust_color", "alpha_premultiply", "alpha_unpremultiply", "apply_mask", "bayer_demosaic_bilinear_3x3_to_rgb", "bayer_demosaic_to_rgb", "channel_swap", "convert_to_luma", "histogram_color", "hls_to_rgb", "hsv_to_rgb", "in_place_channel_swap", "joint_histogram", "lab_to_rgb", "luv_to_rgb", "measure_color_percentiles", "measure_color_stats", "merge_masks", "rgb_to_hls", "rgb_to_hsv", "rgb_to_lab", "rgb_to_luv", "rgb_to_xyz", "rgb_to_ycbcr", "threshold_color", "xyz_to_rgb", "ycbcr_to_rgb", "yuv_to_rgb"]
 gpu_claims = ["daedalus/src/gpu/color.rs", "daedalus/src/gpu/shaders/color.wgsl"]
 gpu_ops = ["adjust_color", "alpha_premultiply", "alpha_unpremultiply", "apply_mask", "bayer_demosaic_bilinear_3x3_to_rgb", "bayer_demosaic_to_rgb", "bayer_to_luma", "channel_swap", "in_place_channel_swap", "convert_to_luma", "rgb_to_hsv", "hsv_to_rgb", "rgb_to_hls", "hls_to_rgb", "rgb_to_lab", "lab_to_rgb", "rgb_to_luv", "luv_to_rgb", "rgb_to_xyz", "xyz_to_rgb", "rgb_to_ycbcr", "ycbcr_to_rgb", "yuv_to_rgb", "threshold_color", "merge_masks", "histogram_color", "joint_histogram", "measure_color_percentiles", "measure_color_stats"]
 named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
@@ -270,6 +277,8 @@ ops = [
   "blur_box", "blur_gaussian", "blur_median", "blur_median_radius2", "denoise_speckles",
   "filter_bilateral", "filter_fast_guided", "filter_local", "filter_local_range_radius2",
 ]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): a recurrence or scalar control flow.
+inorder_shared = ["blur_box", "blur_gaussian", "blur_median", "blur_median_radius2", "denoise_speckles", "filter_bilateral", "filter_fast_guided", "filter_local", "filter_local_range_radius2"]
 gpu_claims = ["daedalus/src/gpu/filter_blur.rs", "daedalus/src/gpu/shaders/filter_blur.wgsl", "daedalus/src/gpu/shaders/filter_guided.wgsl"]
 gpu_ops = [
   "blur_box", "blur_gaussian", "blur_median", "blur_median_radius2", "denoise_speckles",
@@ -290,6 +299,8 @@ ops = [
   "compute_gradient", "sobel_edges", "scharr_edges", "prewitt_edges", "canny",
   "laplacian_of_gaussian", "difference_of_gaussians", "edge_luma", "non_max_suppression",
 ]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): the two-step model ceiling is small.
+inorder_shared = ["canny", "compute_gradient", "difference_of_gaussians", "edge_luma", "laplacian_of_gaussian", "non_max_suppression", "prewitt_edges", "scharr_edges", "sobel_edges"]
 gpu_claims = ["daedalus/src/gpu/filter_edges.rs", "daedalus/src/gpu/shaders/filter_edges.wgsl"]
 gpu_ops = [
   "compute_gradient", "sobel_edges", "scharr_edges", "prewitt_edges", "canny",
@@ -317,6 +328,8 @@ crate = "filter"
 summary = "integer and f32 convolution"
 claims = ["filter/src/convolution/**"]
 ops = ["convolve_luma", "convolve_luma_f32"]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): order fixed by exactness.
+inorder_shared = ["convolve_luma", "convolve_luma_f32"]
 gpu_claims = ["daedalus/src/gpu/filter_convolution.rs", "daedalus/src/gpu/shaders/filter_convolution.wgsl"]
 gpu_ops = ["convolve_luma", "convolve_luma_f32"]
 named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
@@ -333,6 +346,8 @@ ops = [
   "tile_mean_gain_map_correction", "tile_mean_stddev_fixed_point_normalize",
   "tile_mean_stddev_normalize", "tile_percentile_contrast_stretch", "clahe", "clahe_64bin",
 ]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): the two-step model ceiling is small.
+inorder_shared = ["apply_lut", "clahe", "clahe_64bin", "contrast_stretch", "equalize_histogram", "gamma_correction", "high_boost_sharpen", "integral_mean_stddev_normalize", "log_intensity_correction", "min_max_normalize", "row_ring_mean_stddev_normalize", "tile_mean_gain_map_correction", "tile_mean_stddev_fixed_point_normalize", "tile_mean_stddev_normalize", "tile_percentile_contrast_stretch", "unsharp_mask"]
 wired_ops.apply_lut = [["crates/filter/src/adjustments/mod.rs", "lut_vector::lookup_row_in_place"]]
 wired_ops.contrast_stretch = [["crates/filter/src/adjustments/mod.rs", "backend::note_vector_row"], ["crates/filter/src/adjustments/mod.rs", "stretch_vector::stretch_row_in_place"]]
 wired_ops.equalize_histogram = [["crates/filter/src/adjustments/mod.rs", "lut_vector::lookup_row_in_place"]]
@@ -368,6 +383,8 @@ crate = "filter"
 summary = "Gaussian/Laplacian pyramid build and fusion"
 claims = ["filter/src/pyramid/**"]
 ops = ["build_pyramid"]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): the two-step model ceiling is small.
+inorder_shared = ["build_pyramid"]
 gpu_claims = ["daedalus/src/gpu/filter_pyramid.rs", "daedalus/src/gpu/shaders/filter_pyramid.wgsl"]
 gpu_ops = ["build_pyramid"]
 named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
@@ -402,6 +419,8 @@ ops = [
   "warp_perspective_linear", "warp_perspective_cubic", "warp_perspective_lanczos3",
   "flip", "rotate", "crop",
 ]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): the two-step model ceiling is small.
+inorder_shared = ["flip", "remap_cubic", "remap_general_nearest", "remap_lanczos3", "remap_linear", "remap_prepared_compact_fixed_point_linear", "remap_prepared_fixed_point_linear", "resize_area", "resize_cubic", "resize_lanczos3", "resize_linear", "resize_nearest", "rotate", "warp_affine_cubic", "warp_affine_lanczos3", "warp_affine_linear", "warp_perspective_cubic", "warp_perspective_lanczos3", "warp_perspective_linear"]
 neon_ops = ["resize_nearest", "resize_linear", "resize_area", "resize_cubic", "resize_lanczos3", "remap_linear", "remap_cubic", "remap_lanczos3", "remap_general_nearest", "remap_prepared_fixed_point_linear", "remap_prepared_compact_fixed_point_linear", "warp_affine_linear", "warp_affine_cubic", "warp_affine_lanczos3", "warp_perspective_linear", "warp_perspective_cubic", "warp_perspective_lanczos3", "flip", "rotate"]
 neon_own_ops = ["resize_cubic", "resize_lanczos3", "remap_cubic", "remap_lanczos3", "warp_affine_cubic", "warp_affine_lanczos3", "warp_perspective_cubic", "warp_perspective_lanczos3"]
 plan_ops.crop = { armv7 = "@memcpy", rvv = "@memcpy" }
@@ -473,6 +492,8 @@ ops = [
   "threshold_sauvola", "threshold_niblack", "threshold_integral_sauvola",
   "threshold_integral_niblack", "threshold_mean_sauvola_cascade", "threshold_hysteresis",
 ]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): already several steps a step with loads first.
+inorder_shared = ["threshold", "threshold_adaptive_gaussian", "threshold_adaptive_mean", "threshold_adaptive_mean_radius5", "threshold_adaptive_mean_radius8", "threshold_bradley_roth", "threshold_integral_niblack", "threshold_integral_sauvola", "threshold_mean_sauvola_cascade", "threshold_niblack", "threshold_otsu", "threshold_sauvola", "threshold_triangle"]
 rvv_ops = ["threshold_adaptive_mean", "threshold_adaptive_mean_radius5", "threshold_hysteresis"]
 # GPU: daedalus/src/gpu/mask_threshold.rs, every op of the family over whole images.
 gpu_claims = ["daedalus/src/gpu/mask_threshold.rs", "daedalus/src/gpu/shaders/mask_threshold.wgsl"]
@@ -511,6 +532,8 @@ ops = [
   "morphology_dilate_rect_radius2", "morphology_erode_rect_radius2", "hit_or_miss",
   "reconstruct_morphology",
 ]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): the two-step model ceiling is small.
+inorder_shared = ["apply_luma_arithmetic", "combine", "hit_or_miss", "invert", "morphology", "morphology_dilate_rect_radius2", "morphology_erode_rect_radius2", "reconstruct_morphology"]
 # NEON (mask/src/ops/neon.rs): the reconstruction as a scanline fill over 16-byte run scans.
 neon_own_ops = ["reconstruct_morphology"]
 rvv_via.fill = ["frame.row_kernels"]
@@ -550,6 +573,9 @@ ops = [
   "remove_small_noise", "clear_border", "filter_majority", "gate_by_gradient", "downscale",
   "flood_fill_seeded", "flood_fill_luma_tolerance", "apply_sparse", "prune_sparse",
 ]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): a recurrence or scalar control flow;
+# the distance transforms' raster scans were restructured for every class (two registers a step), so they share too.
+inorder_shared = ["apply_sparse", "clear_border", "distance_transform", "distance_transform_chessboard", "distance_transform_cityblock", "distance_transform_l2", "distance_transform_signed_l2_bias128", "downscale", "fill_holes", "filter_majority", "flood_fill_luma_tolerance", "flood_fill_seeded", "gate_by_gradient", "prepare_watershed", "prune_sparse", "remove_small_holes", "skeletonize", "skeletonize_zhang_suen"]
 # NEON (mask/src/filters/neon.rs): the raster passes, the distance rows and the flood runs in 16-byte lanes.
 neon_own_ops = ["clear_border", "distance_transform", "distance_transform_chessboard", "distance_transform_cityblock", "distance_transform_l2", "distance_transform_signed_l2_bias128", "flood_fill_luma_tolerance", "flood_fill_seeded", "prepare_watershed", "remove_small_holes"]
 # GPU: daedalus/src/gpu/mask_filters.rs over whole images; the area cleanups
@@ -613,6 +639,8 @@ ops = [
   "component_stats_run_length_release_workspace", "component_stats_block2x2_run_length",
   "component_stats_quad_like_candidates",
 ]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): a recurrence or scalar control flow.
+inorder_shared = ["component_stats_block2x2_run_length", "component_stats_quad_like_candidates", "component_stats_run_length", "component_stats_run_length_release_workspace", "connected_components"]
 
 # ---------------------------------------------------------------- contour
 wired_ops.component_stats_quad_like_candidates = [["crates/mask/src/components/run_label.rs", "x86::best_next_foreground_run"], ["crates/mask/src/components/foreground.rs", "rvv::next_foreground_run("]]
@@ -676,6 +704,8 @@ ops = [
   "link_runs_external_boundaries", "link_runs_ccomp_boundaries",
   "connected_component_boundaries", "connected_component_external_boundaries",
 ]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): a recurrence or scalar control flow.
+inorder_shared = ["connected_component_boundaries", "connected_component_external_boundaries", "link_runs_ccomp_boundaries", "link_runs_external_boundaries", "raster_boundary_scan", "suzuki_abe_ccomp_border_following", "suzuki_abe_ccomp_border_following_release_scratch", "suzuki_abe_external_border_following"]
 # NEON (contour/src/find_contours/neon.rs): the same row scans in 16-byte lanes.
 neon_ops = ["raster_boundary_scan", "suzuki_abe_external_border_following", "suzuki_abe_ccomp_border_following", "suzuki_abe_ccomp_border_following_release_scratch", "link_runs_external_boundaries", "link_runs_ccomp_boundaries", "connected_component_boundaries", "connected_component_external_boundaries"]
 neon_own_ops = ["suzuki_abe_external_border_following", "suzuki_abe_ccomp_border_following", "suzuki_abe_ccomp_border_following_release_scratch", "link_runs_external_boundaries", "link_runs_ccomp_boundaries", "connected_component_boundaries", "connected_component_external_boundaries"]
@@ -723,6 +753,8 @@ crate = "contour"
 summary = "contour geometry: Douglas-Peucker farthest point, path length, area, hull"
 claims = ["contour/src/analysis/**"]
 ops = ["approximate_douglas_peucker", "contour_perimeter", "contour_area_and_hull"]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): order fixed by exactness.
+inorder_shared = ["approximate_douglas_peucker", "contour_area_and_hull", "contour_perimeter"]
 armv7_ops = ["approximate_douglas_peucker", "contour_perimeter", "contour_area_and_hull"]
 # neon64 (2026-11-02), qemu-aarch64 instructions per call on random-walk contours of 64/256/1024
 # points, hand NEON against the compiled (auto-vectorised) scalar: farthest point 319/993/3688
@@ -754,6 +786,8 @@ ops = [
   "draw_heat_map", "draw_label_map", "draw_contours", "draw_primitives", "draw_pose_axes",
   "draw_component_labels", "draw_detections", "draw_flow_vectors",
 ]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): the two-step model ceiling is small.
+inorder_shared = ["draw_component_labels", "draw_contours", "draw_detections", "draw_flow_vectors", "draw_heat_map", "draw_label_map", "draw_pose_axes", "draw_primitives", "overlay_frame_additive", "overlay_frame_replace", "overlay_mask", "overlay_mask_additive", "overlay_mask_replace", "overlay_mask_source_over"]
 # The stroke runs' asm is eidos_frame::rvv::paint_run (draw forbids unsafe).
 # NEON: the stroke runs and the layout-converting replace live in
 # eidos_frame::pixels (neon_draw.rs); draw forbids unsafe.
@@ -801,6 +835,8 @@ ops = [
   "running_variance_background", "scene_change", "highlight_motion", "heat_map_fade",
   "trail_motion", "extract_regions",
 ]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): the two-step model ceiling is small.
+inorder_shared = ["absolute_difference", "difference", "extract_regions", "heat_map_fade", "highlight_motion", "running_average_background", "running_variance_background", "scene_change", "threshold_difference", "trail_motion"]
 rvv_via.trail_motion = ["frame.row_kernels"]
 rvv_via.heat_map_fade = ["frame.row_kernels"]
 wired_ops.extract_regions = [["crates/motion/src/summary/mod.rs", "motion_regions_into(mask"]]
@@ -852,7 +888,8 @@ neon_own_ops = ["dense_block_matching"]
 # In-order core class (docs/accel/core-classes.md): the LK window kernels (split tap chains, two
 # chunks a step, two accumulator sets) began as the in-order variant and beat the old default on
 # Cortex-A55, A53 and A76 alike (llvm-mca, 2026-11-11), so they are the one kernel.
-inorder_shared = ["sparse_lucas_kanade"]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): the two-step model ceiling is small.
+inorder_shared = ["sparse_lucas_kanade", "dense_block_matching", "lucas_kanade_driver"]
 # GPU dense block matching (daedalus/src/gpu/block_matching.rs): one invocation per grid point,
 # the CPU's search order, tie rule and early stop, on every luma layout of the pair.
 gpu_claims = ["daedalus/src/gpu/lucas_kanade.rs", "daedalus/src/gpu/shaders/lucas_kanade.wgsl", "daedalus/src/gpu/block_matching.rs", "daedalus/src/gpu/shaders/block_matching.wgsl"]
@@ -903,7 +940,8 @@ neon_own_ops = ["sample_remap"]
 # In-order core class (docs/accel/core-classes.md): the nearest remap rows take eight samples a
 # step (both lane sets' offsets before their byte reads), better on Cortex-A55, A53 and A76 alike
 # (llvm-mca, 2026-11-11), so the default kernel is the class's too.
-inorder_shared = ["sample_remap"]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): the two-step model ceiling is small.
+inorder_shared = ["sample_remap", "extract_patch", "sample_cell_grid_direct", "sample_grid", "sample_grid_direct", "sample_homography_grid_direct", "sample_remap_linear"]
 
 # ---------------------------------------------------------------- features
 wired_ops.extract_patch = [["crates/sampling/src/luma_sampling/mod.rs", "fill_luma_patch(border"]]
@@ -940,7 +978,8 @@ neon_ops = ["fast", "orb", "brief", "feature_pyramid", "good_features", "respons
 # In-order core class (docs/accel/core-classes.md): the pyramid's resize rows take two planned
 # blocks a step, better on Cortex-A55, A53 and A76 alike (llvm-mca, 2026-11-11), so the default
 # kernel is the class's too.
-inorder_shared = ["feature_pyramid"]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): order fixed by exactness.
+inorder_shared = ["feature_pyramid", "brief", "corner_subpix", "fast", "good_features", "orb", "response_box_sums", "response_reach_scan"]
 # Listed for the same reason: corner_subpix's AVX2 forms (2026-11-08) are missing from the ledger.
 x86_ops = ["fast", "orb", "brief", "feature_pyramid", "good_features", "response_box_sums", "response_reach_scan", "corner_subpix"]
 op_dirs = { fast = "fast/", good_features = "response/", orb = "orb/", brief = "orb/", feature_pyramid = "pyramid/", corner_subpix = "subpix" }
@@ -1062,6 +1101,8 @@ claims = [
 ]
 tests = ["depth/src/tests/**"]
 ops = ["census_transform", "plane_sweep", "sgm_aggregate"]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): a recurrence or scalar control flow.
+inorder_shared = ["census_transform", "plane_sweep", "sgm_aggregate"]
 x86_ops = ["census_transform", "plane_sweep", "sgm_aggregate"]
 neon_ops = ["census_transform", "plane_sweep", "sgm_aggregate"]
 armv7_ops = ["census_transform", "plane_sweep", "sgm_aggregate"]
@@ -1084,6 +1125,8 @@ summary = "plane fill of textureless regions: gradient and textureless rows, ban
 claims = ["depth/src/sweep/fill.rs", "depth/src/sweep/fill/**"]
 tests = ["depth/src/tests/**"]
 ops = ["fill_planes"]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): a recurrence or scalar control flow.
+inorder_shared = ["fill_planes"]
 neon_ops = ["fill_planes"]
 rvv_ops = ["fill_planes"]
 gpu_claims = ["daedalus/src/gpu/fill.rs", "daedalus/src/gpu/shaders/fill.wgsl"]
@@ -1113,6 +1156,8 @@ claims = [
 ]
 tests = ["depth/src/tests/**"]
 ops = ["depth_consistency", "depth_temporal_filter", "semidense_depth", "stereo_block_matching", "stereo_sgbm", "depth_downsample_remap"]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): the two-step model ceiling is small.
+inorder_shared = ["depth_consistency", "depth_downsample_remap", "depth_temporal_filter", "semidense_depth", "stereo_block_matching", "stereo_sgbm"]
 rvv_ops = ["depth_consistency", "depth_downsample_remap", "depth_temporal_filter", "semidense_depth", "stereo_block_matching", "stereo_sgbm"]
 neon_ops = ["depth_downsample_remap", "stereo_block_matching", "stereo_sgbm", "depth_consistency", "depth_temporal_filter", "semidense_depth"]
 neon_own_ops = ["depth_downsample_remap", "stereo_block_matching", "stereo_sgbm", "depth_consistency", "depth_temporal_filter", "semidense_depth"]
@@ -1145,6 +1190,8 @@ claims = [
 ]
 tests = ["reconstruction/src/tests/**"]
 ops = ["tsdf_integrate", "marching_cubes", "tsdf_raycast"]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): the two-step model ceiling is small.
+inorder_shared = ["marching_cubes", "tsdf_integrate", "tsdf_raycast"]
 x86_ops = ["tsdf_integrate"]
 # NEON (reconstruction/src/blocks/neon.rs): the block decode and the march's trilinear lookup.
 neon_ops = ["tsdf_integrate", "marching_cubes", "tsdf_raycast"]
@@ -1192,6 +1239,8 @@ crate = "calibration"
 summary = "PnP pose refinement: the robust normal equations and the robust cost over the points"
 claims = ["calibration/src/pnp/**"]
 ops = ["pnp_normal_equations", "pnp_robust_cost"]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): order fixed by exactness.
+inorder_shared = ["pnp_normal_equations", "pnp_robust_cost"]
 rvv_ops = ["pnp_normal_equations", "pnp_robust_cost"]
 # NEON (2026-11-02): the normal equations' sums two entries a register (qemu-aarch64, 500 passes over
 # 40 points with the projection: 4.86 M scalar, 4.35 M NEON; the sums kept in 18 registers 4.77 M,
@@ -1215,6 +1264,8 @@ crate = "estimation"
 summary = "the sparse least-squares solver: the Schur complement that eliminates landmarks from the pose system"
 claims = ["estimation/src/solver.rs", "estimation/src/solver/**"]
 ops = ["schur_eliminate"]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): order fixed by exactness.
+inorder_shared = ["schur_eliminate"]
 rvv_ops = ["schur_eliminate"]
 neon_ops = ["schur_eliminate"]
 neon_own_ops = ["schur_eliminate"]
@@ -1232,6 +1283,8 @@ crate = "mapping"
 summary = "guided template tracking: the reference template build and its inverse-compositional alignment per level"
 claims = ["mapping/src/guided.rs", "mapping/src/guided/rvv.rs", "mapping/src/guided/neon.rs", "mapping/src/guided/x86.rs"]
 ops = ["guided_template_build", "guided_template_align"]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): order fixed by exactness.
+inorder_shared = ["guided_template_align", "guided_template_build"]
 rvv_ops = ["guided_template_build", "guided_template_align"]
 # NEON (2026-11-02, qemu-aarch64 instructions, 200 template builds and 200 window and step sums):
 # 1.64 M scalar, 0.80 M NEON. The template taps loaded a byte at a time per lane lost (1.20 M).
@@ -1252,6 +1305,8 @@ crate = "detectors"
 summary = "the tracked tag detector's search windows: window masks over the level"
 claims = ["detectors/src/aruco/tracked.rs"]
 ops = ["tracked_window_masks"]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): already several steps a step with loads first.
+inorder_shared = ["tracked_window_masks"]
 # No kernel of its own: on RVV it runs the mask crate's radius-3 adaptive
 # mean lanes and the run quad tracer's; the cell's evidence is its output
 # against the scalar build's (a pinned digest).
@@ -1313,6 +1368,8 @@ crate = "aruco"
 summary = "marker decode (grid sampling and dictionary lookup) and corner refinement"
 claims = ["aruco/src/detect/decode_quad/**", "aruco/src/detect/corner_refine.rs", "aruco/src/detect/corner_refine/**", "aruco/src/detect/luma_plane.rs", "aruco/src/detect/luma_plane/**"]
 ops = ["aruco_decode", "aruco_corner_refine"]
+# In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): order fixed by exactness.
+inorder_shared = ["aruco_corner_refine", "aruco_decode"]
 # neon64 (2026-11-02), qemu-aarch64 instructions per call against the compiled scalar: an 8x8
 # decode grid 2975 -> 2056, a 24-sample refine profile 955 -> 569. Lost first: grid rows a call
 # with padded copies and stack-built lanes 3844, profiles with per-byte checks and lane arrays 1142.

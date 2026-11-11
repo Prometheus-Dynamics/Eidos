@@ -520,42 +520,61 @@ unsafe fn binarize_loop(src: *const u8, dst: *mut u8, n: usize) -> usize {
     zeros
 }
 
-/// The in-register prefix minimum of `v` with the bytes before it reduced
-/// to `carry`: lane `i` becomes the minimum over `k <= i` of `v[k] + i - k`,
-/// saturating, and of `carry + i + 1`.
+/// The in-register prefix minimum of `v` toward higher lanes: lane `i`
+/// becomes the minimum over `k <= i` of `v[k] + i - k`, saturating. It does
+/// not depend on the bytes before the register, so the scans below compute
+/// it for the next register while the carry of this one is still on its way.
 #[inline(always)]
-unsafe fn prefix_forward(v: uint8x16_t, carry: u8) -> uint8x16_t {
-    const RAMP: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+unsafe fn block_forward(v: uint8x16_t) -> uint8x16_t {
     let inf = vdupq_n_u8(255);
     let v = vminq_u8(v, vqaddq_u8(vextq_u8::<15>(inf, v), vdupq_n_u8(1)));
     let v = vminq_u8(v, vqaddq_u8(vextq_u8::<14>(inf, v), vdupq_n_u8(2)));
     let v = vminq_u8(v, vqaddq_u8(vextq_u8::<12>(inf, v), vdupq_n_u8(4)));
-    let v = vminq_u8(v, vqaddq_u8(vextq_u8::<8>(inf, v), vdupq_n_u8(8)));
-    vminq_u8(v, vqaddq_u8(vdupq_n_u8(carry), vld1q_u8(RAMP.as_ptr())))
+    vminq_u8(v, vqaddq_u8(vextq_u8::<8>(inf, v), vdupq_n_u8(8)))
 }
 
-/// [`prefix_forward`] toward lower lanes, `carry` coming from above lane 15.
+/// [`block_forward`] toward lower lanes.
 #[inline(always)]
-unsafe fn prefix_backward(v: uint8x16_t, carry: u8) -> uint8x16_t {
-    const RAMP: [u8; 16] = [16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1];
+unsafe fn block_backward(v: uint8x16_t) -> uint8x16_t {
     let inf = vdupq_n_u8(255);
     let v = vminq_u8(v, vqaddq_u8(vextq_u8::<1>(v, inf), vdupq_n_u8(1)));
     let v = vminq_u8(v, vqaddq_u8(vextq_u8::<2>(v, inf), vdupq_n_u8(2)));
     let v = vminq_u8(v, vqaddq_u8(vextq_u8::<4>(v, inf), vdupq_n_u8(4)));
-    let v = vminq_u8(v, vqaddq_u8(vextq_u8::<8>(v, inf), vdupq_n_u8(8)));
-    vminq_u8(v, vqaddq_u8(vdupq_n_u8(carry), vld1q_u8(RAMP.as_ptr())))
+    vminq_u8(v, vqaddq_u8(vextq_u8::<8>(v, inf), vdupq_n_u8(8)))
 }
 
 /// `p[x] = min(p[x], p[x - 1] + 1)` from the left, `carry` before `p[0]`.
+///
+/// Two registers a step: both in-register scans first (independent of the
+/// carry), then the carry, kept in a vector (`dup` from lane 15, no round
+/// trip through a general register), applied to each in turn as `carry +
+/// lane + 1`. The values are the one-register loop's. llvm-mca (2026-11-11,
+/// cycles per 16 bytes, forward / backward) against the one-register loop
+/// with its carry through a general register: Cortex-A55 45 / 44 -> 29 / 28,
+/// A53 89 / 92 -> 53.5 / 55, A76 20.2 / 45.0 -> 9.1 / 9.1.
 #[target_feature(enable = "neon")]
-unsafe fn scan_forward_loop(p: *mut u8, n: usize, mut carry: u8) {
+unsafe fn scan_forward_loop(p: *mut u8, n: usize, carry: u8) {
+    const RAMP: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+    let ramp = vld1q_u8(RAMP.as_ptr());
+    let mut carry = vdupq_n_u8(carry);
     let mut i = 0;
-    while i + 16 <= n {
-        let v = prefix_forward(vld1q_u8(p.add(i)), carry);
-        vst1q_u8(p.add(i), v);
-        carry = vgetq_lane_u8::<15>(v);
+    while i + 32 <= n {
+        let a = block_forward(vld1q_u8(p.add(i)));
+        let b = block_forward(vld1q_u8(p.add(i + 16)));
+        let a = vminq_u8(a, vqaddq_u8(carry, ramp));
+        vst1q_u8(p.add(i), a);
+        let b = vminq_u8(b, vqaddq_u8(vdupq_laneq_u8::<15>(a), ramp));
+        vst1q_u8(p.add(i + 16), b);
+        carry = vdupq_laneq_u8::<15>(b);
+        i += 32;
+    }
+    if i + 16 <= n {
+        let a = vminq_u8(block_forward(vld1q_u8(p.add(i))), vqaddq_u8(carry, ramp));
+        vst1q_u8(p.add(i), a);
+        carry = vdupq_laneq_u8::<15>(a);
         i += 16;
     }
+    let mut carry = vgetq_lane_u8::<0>(carry);
     while i < n {
         carry = (*p.add(i)).min(carry.saturating_add(1));
         *p.add(i) = carry;
@@ -563,16 +582,31 @@ unsafe fn scan_forward_loop(p: *mut u8, n: usize, mut carry: u8) {
     }
 }
 
-/// `p[x] = min(p[x], p[x + 1] + 1)` from the right, `carry` after the end.
+/// `p[x] = min(p[x], p[x + 1] + 1)` from the right, `carry` after the end;
+/// two registers a step as [`scan_forward_loop`].
 #[target_feature(enable = "neon")]
-unsafe fn scan_backward_loop(p: *mut u8, n: usize, mut carry: u8) {
+unsafe fn scan_backward_loop(p: *mut u8, n: usize, carry: u8) {
+    const RAMP: [u8; 16] = [16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1];
+    let ramp = vld1q_u8(RAMP.as_ptr());
+    let mut carry = vdupq_n_u8(carry);
     let mut i = n;
-    while i >= 16 {
-        i -= 16;
-        let v = prefix_backward(vld1q_u8(p.add(i)), carry);
-        vst1q_u8(p.add(i), v);
-        carry = vgetq_lane_u8::<0>(v);
+    while i >= 32 {
+        i -= 32;
+        let b = block_backward(vld1q_u8(p.add(i + 16)));
+        let a = block_backward(vld1q_u8(p.add(i)));
+        let b = vminq_u8(b, vqaddq_u8(carry, ramp));
+        vst1q_u8(p.add(i + 16), b);
+        let a = vminq_u8(a, vqaddq_u8(vdupq_laneq_u8::<0>(b), ramp));
+        vst1q_u8(p.add(i), a);
+        carry = vdupq_laneq_u8::<0>(a);
     }
+    if i >= 16 {
+        i -= 16;
+        let a = vminq_u8(block_backward(vld1q_u8(p.add(i))), vqaddq_u8(carry, ramp));
+        vst1q_u8(p.add(i), a);
+        carry = vdupq_laneq_u8::<0>(a);
+    }
+    let mut carry = vgetq_lane_u8::<0>(carry);
     while i > 0 {
         i -= 1;
         carry = (*p.add(i)).min(carry.saturating_add(1));

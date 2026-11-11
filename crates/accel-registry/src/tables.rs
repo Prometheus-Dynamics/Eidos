@@ -241,7 +241,10 @@ const EXT_REASON_2: &str = "Zbb adds scalar bit counts and scans (cpop, ctz, clz
 
 const EXT_REASON_3: &str = "Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op has no packed bit count: the census distances sum one byte per census bit across the vector lanes, SGM aggregation and the plane fill are adds, minima and compares already in the lanes (the word census Hamming of plane_sweep is the Zbb variant)";
 
-const IN_ORDER_GAP: &str = "no in-order class assessment yet: the default kernel's hot loop is not yet modelled on cortex-a55/a53 against cortex-a76 (docs/accel/core-classes.md)";
+/// The default kernel again, as the in-order core class's (`inorder_shared`).
+const fn in_order(kernel: Kernel) -> Kernel {
+    kernel.with_core("inorder")
+}
 
 pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
@@ -12694,1295 +12697,1290 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos_contour::tests::run_candidate_quads::neon_run_quad_tracer_matches_scalar_exactly",
     )
     .with_core("inorder"),
-    Kernel::missing(
+    in_order(Kernel::implemented(
         "eidos.aruco.aruco_corner_refine",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/aruco/src/detect/corner_refine/neon.rs",
+        "eidos_aruco::detect::corner_refine::neon::neon_lobe_groups_match_scalar_exactly",
+    )),
+    in_order(Kernel::implemented(
         "eidos.aruco.aruco_decode",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/aruco/src/detect/corner_refine/neon.rs",
+        "eidos_aruco::detect::luma_plane::neon::neon_grids_match_scalar_exactly",
+    )),
+    in_order(Kernel::implemented(
         "eidos.calibration.pnp_normal_equations",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/calibration/src/pnp/neon.rs",
+        "eidos_calibration::pnp::neon::normal_equations_match_scalar_exactly",
+    )),
+    in_order(Kernel::implemented(
         "eidos.calibration.pnp_robust_cost",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/calibration/src/pnp/neon.rs",
+        "eidos_calibration::pnp::neon::robust_cost_matches_scalar_exactly",
+    )),
+    in_order(Kernel::implemented(
         "eidos.color.adjust_color",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::rows::packed_rows::adjust_vector::affine_rows_match_the_scalar_form_for_every_byte_and_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.color.alpha_premultiply",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::rows::packed_rows::pixel_vector::vector_premultiply_matches_the_scalar_rounding_for_every_color_and_alpha",
+    )),
+    in_order(Kernel::implemented(
         "eidos.color.alpha_unpremultiply",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::rows::packed_rows::pixel_vector::vector_unpremultiply_matches_the_scalar_table_for_every_color_and_alpha",
+    )),
+    in_order(Kernel::implemented(
         "eidos.color.apply_mask",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::rows::packed_rows::hsv_mask_vector::hsv_range_rows_match_the_scalar_test_for_every_layout_width_and_range",
+    )),
+    in_order(Kernel::implemented(
         "eidos.color.bayer_demosaic_bilinear_3x3_to_rgb",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::tests::baseline::bayer_demosaic_rows_match_the_oracle_at_every_width_and_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.color.bayer_demosaic_to_rgb",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::tests::baseline::bayer_demosaic_rows_match_the_oracle_at_every_width_and_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.color.channel_swap",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::rows::packed_rows::channel_order::scalar_channel_order_rows_match_oracle_at_every_block_tail_and_slice_limit",
+    )),
+    in_order(Kernel::implemented(
         "eidos.color.convert_to_luma",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::rows::packed_rows::pixel_vector::vector_luma_rows_match_the_scalar_formulas_for_every_layout_and_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.color.histogram_color",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::ops::histogram::neon::packed_counts_match_the_pixel_counts_at_every_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.color.hls_to_rgb",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::rows::packed_rows::hls_luv_vector::hls_lanes_cover_every_24_bit_value",
+    )),
+    in_order(Kernel::implemented(
         "eidos.color.hsv_to_rgb",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::rows::packed_rows::hsv_vector::vector_hsv_covers_every_24_bit_value",
+    )),
+    in_order(Kernel::implemented(
         "eidos.color.in_place_channel_swap",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::rows::packed_rows::channel_order::scalar_channel_order_rows_match_oracle_at_every_block_tail_and_slice_limit",
+    )),
+    in_order(Kernel::implemented(
         "eidos.color.joint_histogram",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::ops::histogram::neon::joint_counts_match_the_pixel_counts_for_every_bin_size",
+    )),
+    in_order(Kernel::implemented(
         "eidos.color.lab_to_rgb",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::rows::packed_rows::lab_vector::vector_lab_covers_every_24_bit_value",
+    )),
+    in_order(Kernel::implemented(
         "eidos.color.luv_to_rgb",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::rows::packed_rows::hls_luv_vector::luv_lanes_match_the_scalar_rows_on_a_dense_grid",
+    )),
+    in_order(Kernel::implemented(
         "eidos.color.measure_color_percentiles",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::ops::histogram::neon::packed_counts_match_the_pixel_counts_at_every_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.color.measure_color_stats",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::rows::packed_rows::stats_vector::vector_channel_sums_match_the_scalar_totals_for_every_layout_and_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.color.merge_masks",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::rows::packed_rows::pixel_vector::vector_mask_or_rows_match_scalar_or_at_every_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.color.rgb_to_hls",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::rows::packed_rows::hls_luv_vector::hls_lanes_cover_every_24_bit_value",
+    )),
+    in_order(Kernel::implemented(
         "eidos.color.rgb_to_hsv",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::rows::packed_rows::hsv_vector::vector_hsv_covers_every_24_bit_value",
+    )),
+    in_order(Kernel::implemented(
         "eidos.color.rgb_to_lab",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::rows::packed_rows::lab_vector::vector_lab_covers_every_24_bit_value",
+    )),
+    in_order(Kernel::implemented(
         "eidos.color.rgb_to_luv",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::rows::packed_rows::hls_luv_vector::luv_lanes_match_the_scalar_rows_on_a_dense_grid",
+    )),
+    in_order(Kernel::implemented(
         "eidos.color.rgb_to_xyz",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::rows::packed_rows::xyz_vector::vector_xyz_rows_match_the_scalar_rule_for_every_value_and_layout",
+    )),
+    in_order(Kernel::implemented(
         "eidos.color.rgb_to_ycbcr",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::rows::packed_rows::ycbcr_vector::vector_ycbcr_covers_every_rgb_value",
+    )),
+    in_order(Kernel::implemented(
         "eidos.color.threshold_color",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::rows::packed_rows::pixel_vector::vector_luma_rows_match_the_scalar_formulas_for_every_layout_and_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.color.xyz_to_rgb",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::rows::packed_rows::xyz_vector::vector_xyz_rows_match_the_scalar_rule_for_every_value_and_layout",
+    )),
+    in_order(Kernel::implemented(
         "eidos.color.ycbcr_to_rgb",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::rows::packed_rows::ycbcr_vector::vector_ycbcr_covers_every_rgb_value",
+    )),
+    in_order(Kernel::implemented(
         "eidos.color.yuv_to_rgb",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/color/src/ops/histogram/neon.rs",
+        "eidos_color::ops::yuv::vector::vector_yuv_rows_match_the_scalar_rule_for_every_value_layout_and_width",
+    )),
+    in_order(Kernel::implemented(
         "eidos.contour.approximate_douglas_peucker",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/contour/src/analysis/baseline/geometry_metrics/neon.rs",
+        "eidos_contour::analysis::baseline::geometry_metrics::neon::neon_farthest_matches_the_scalar_scan",
+    )),
+    in_order(Kernel::implemented(
         "eidos.contour.connected_component_boundaries",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/contour/src/find_contours/neon.rs",
+        "eidos_contour::find_contours::neon::neon_tracer_row_scans_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.contour.connected_component_external_boundaries",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/contour/src/find_contours/neon.rs",
+        "eidos_contour::find_contours::neon::neon_tracer_row_scans_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.contour.contour_area_and_hull",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/contour/src/analysis/baseline/geometry_metrics/neon.rs",
+        "eidos_contour::analysis::geometry::neon::neon_extreme_indices_match_the_scalar_passes",
+    )),
+    in_order(Kernel::implemented(
         "eidos.contour.contour_perimeter",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/contour/src/analysis/baseline/geometry_metrics/neon.rs",
+        "eidos_contour::analysis::baseline::geometry_metrics::neon::neon_path_length_matches_the_ordered_scalar_sum",
+    )),
+    in_order(Kernel::implemented(
         "eidos.contour.link_runs_ccomp_boundaries",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/contour/src/find_contours/neon.rs",
+        "eidos_contour::find_contours::neon::neon_tracer_row_scans_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.contour.link_runs_external_boundaries",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/contour/src/find_contours/neon.rs",
+        "eidos_contour::find_contours::neon::neon_tracer_row_scans_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.contour.raster_boundary_scan",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/contour/src/find_contours/neon.rs",
+        "eidos_contour::find_contours::api::raster_boundary::rows::flags_match_scalar_boundary_test",
+    )),
+    in_order(Kernel::implemented(
         "eidos.contour.suzuki_abe_ccomp_border_following",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/contour/src/find_contours/neon.rs",
+        "eidos_contour::find_contours::neon::neon_tracer_row_scans_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.contour.suzuki_abe_ccomp_border_following_release_scratch",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/contour/src/find_contours/neon.rs",
+        "eidos_contour::find_contours::neon::neon_tracer_row_scans_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.contour.suzuki_abe_external_border_following",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/contour/src/find_contours/neon.rs",
+        "eidos_contour::find_contours::neon::neon_tracer_row_scans_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.depth.census_transform",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/depth/src/sweep/mod.rs",
+        "eidos_depth::vector::census_distances_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.depth.depth_consistency",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/depth/src/stereo/neon.rs",
+        "eidos_depth::rigid_neon::neon_rigid_matches_scalar_exactly",
+    )),
+    in_order(Kernel::implemented(
         "eidos.depth.depth_downsample_remap",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/depth/src/stereo/neon.rs",
+        "eidos_depth::image::neon::neon_downsample_and_remap_match_scalar_exactly",
+    )),
+    in_order(Kernel::implemented(
         "eidos.depth.depth_temporal_filter",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/depth/src/stereo/neon.rs",
+        "eidos_depth::rigid_neon::neon_rigid_matches_scalar_exactly",
+    )),
+    in_order(Kernel::implemented(
         "eidos.depth.fill_planes",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/depth/src/sweep/fill/neon.rs",
+        "eidos_depth::sweep::fill::neon::fill_rows_match_scalar_exactly",
+    )),
+    in_order(Kernel::implemented(
         "eidos.depth.plane_sweep",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/depth/src/sweep/mod.rs",
+        "eidos_depth::vector::merge_matches_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.depth.semidense_depth",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/depth/src/stereo/neon.rs",
+        "eidos_depth::rigid_neon::neon_zncc_sums_match_scalar_exactly",
+    )),
+    in_order(Kernel::implemented(
         "eidos.depth.sgm_aggregate",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/depth/src/sweep/mod.rs",
+        "eidos_depth::sgm::vector_bands_match_the_scalar_bands",
+    )),
+    in_order(Kernel::implemented(
         "eidos.depth.stereo_block_matching",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/depth/src/stereo/neon.rs",
+        "eidos_depth::stereo::neon::neon_block_matching_rows_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.depth.stereo_sgbm",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/depth/src/stereo/neon.rs",
+        "eidos_depth::stereo::neon::neon_sgbm_rows_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.detectors.tracked_window_masks",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs",
+        "eidos_detectors::tests/tracked_tag_detector.rs::window_masks_match_the_scalar_build",
+    )),
+    in_order(Kernel::implemented(
         "eidos.draw.draw_component_labels",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/draw/src/raster/neon.rs",
+        "eidos_draw::raster::neon::neon_strokes_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.draw.draw_contours",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/draw/src/raster/neon.rs",
+        "eidos_draw::tests::vector::pattern_spans_match_scalar_span_kernels",
+    )),
+    in_order(Kernel::implemented(
         "eidos.draw.draw_detections",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/draw/src/raster/neon.rs",
+        "eidos_draw::raster::neon::neon_strokes_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.draw.draw_flow_vectors",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/draw/src/raster/neon.rs",
+        "eidos_draw::raster::neon::neon_strokes_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.draw.draw_heat_map",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/draw/src/raster/neon.rs",
+        "eidos_draw::tests::vector::heat_and_label_maps_match_scalar_pixel_writes",
+    )),
+    in_order(Kernel::implemented(
         "eidos.draw.draw_label_map",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/draw/src/raster/neon.rs",
+        "eidos_draw::tests::vector::heat_and_label_maps_match_scalar_pixel_writes",
+    )),
+    in_order(Kernel::implemented(
         "eidos.draw.draw_pose_axes",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/draw/src/raster/neon.rs",
+        "eidos_draw::tests::vector::pattern_spans_match_scalar_span_kernels",
+    )),
+    in_order(Kernel::implemented(
         "eidos.draw.draw_primitives",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/draw/src/raster/neon.rs",
+        "eidos_draw::tests::vector::pattern_spans_match_scalar_span_kernels",
+    )),
+    in_order(Kernel::implemented(
         "eidos.draw.overlay_frame_additive",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/draw/src/raster/neon.rs",
+        "eidos_draw::tests::vector::saturating_add_rows_match_scalar_additive_overlay_rows",
+    )),
+    in_order(Kernel::implemented(
         "eidos.draw.overlay_frame_replace",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/frame/src/pixels/neon_impl/overlay_median.rs",
+        "eidos_frame::pixels::neon_draw::neon_replace_overlay_rows_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.draw.overlay_mask",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/draw/src/raster/neon.rs",
+        "eidos_draw::tests::vector::masked_patterns_match_scalar_mask_kernels",
+    )),
+    in_order(Kernel::implemented(
         "eidos.draw.overlay_mask_additive",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/draw/src/raster/neon.rs",
+        "eidos_draw::tests::vector::saturating_add_rows_match_scalar_additive_overlay_rows",
+    )),
+    in_order(Kernel::implemented(
         "eidos.draw.overlay_mask_replace",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/draw/src/raster/neon.rs",
+        "eidos_draw::tests::vector::masked_patterns_match_scalar_mask_kernels",
+    )),
+    in_order(Kernel::implemented(
         "eidos.draw.overlay_mask_source_over",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/draw/src/raster/neon.rs",
+        "eidos_draw::tests::vector::masked_patterns_match_scalar_mask_kernels",
+    )),
+    in_order(Kernel::implemented(
         "eidos.estimation.schur_eliminate",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/estimation/src/solver/neon.rs",
+        "eidos_estimation::solver::neon::neon_rank3_block_matches_scalar_exactly",
+    )),
+    in_order(Kernel::implemented(
         "eidos.features.brief",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/features/src/orb/neon.rs",
+        "eidos_features::orb::neon::neon_brief_matches_scalar_words",
+    )),
+    in_order(Kernel::implemented(
         "eidos.features.corner_subpix",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/features/src/subpix/neon.rs",
+        "eidos_features::subpix::neon::neon_patch_rows_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.features.fast",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::implemented(
+        "crates/features/src/fast/neon.rs",
+        "eidos_features::fast::neon::neon_fast_matches_scalar_corners_before_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.features.feature_pyramid",
         Backend::Neon64,
         "crates/features/src/pyramid/neon.rs",
         "eidos_features::pyramid::neon::neon_feature_pyramid_matches_scalar_blur_row",
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+    )),
+    in_order(Kernel::implemented(
         "eidos.features.good_features",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::implemented(
+        "crates/features/src/response/neon.rs",
+        "eidos_features::response::neon::neon_good_features_matches_scalar_cov_row",
+    )),
+    in_order(Kernel::implemented(
         "eidos.features.match",
         Backend::Neon64,
         "crates/features/src/distance/neon.rs",
         "eidos_features::distance::neon::hamming_matches_scalar",
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+    )),
+    in_order(Kernel::implemented(
         "eidos.features.orb",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/features/src/orb/neon.rs",
+        "eidos_features::orb::neon::neon_orb_matches_scalar_harris_sums",
+    )),
+    in_order(Kernel::implemented(
         "eidos.features.response_box_sums",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/features/src/response/mod.rs",
+        "eidos_features::tests::corners::response_maps_match_opencv",
+    )),
+    in_order(Kernel::implemented(
         "eidos.features.response_reach_scan",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/features/src/response/mod.rs",
+        "eidos_features::tests::corners::bounded_region_corners_match_the_whole_rectangles",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.apply_lut",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/clahe/neon.rs",
+        "eidos_filter::adjustments::lut_vector::vector_lookup_matches_the_table_for_every_value_and_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.blur_box",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/blur/baseline/neon.rs",
+        "eidos_filter::blur::baseline::neon::neon_box_3tap_horizontal_row_matches_scalar_tail_widths",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.blur_gaussian",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/blur/baseline/neon.rs",
+        "eidos_filter::blur::baseline::neon::neon_gaussian_3tap_vertical_row_matches_scalar_tail_widths",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.blur_median",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/blur/baseline/neon.rs",
+        "eidos_filter::blur::baseline::median_speckle::median3_vector::median_rows_and_frames_match_the_sorting_oracle",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.blur_median_radius2",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/blur/baseline/neon.rs",
+        "eidos_filter::tests::denoise::median_blur_radius_two_wide_rows_match_clamp_oracle",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.build_pyramid",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/pyramid/vector.rs",
+        "eidos_filter::pyramid::tests::every_level_matches_area_oracle_and_reports_reducing_backend",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.canny",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/edges/neon.rs",
+        "eidos_filter::tests::edges::edge_vector_route_matches_oracle_across_widths_and_workers",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.clahe",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/clahe/neon.rs",
+        "eidos_filter::clahe::neon::neon_tile_rows_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.clahe_64bin",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/clahe/neon.rs",
+        "eidos_filter::clahe::neon::neon_tile_rows_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.compute_gradient",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/edges/neon.rs",
+        "eidos_filter::tests::edges::edge_vector_route_matches_oracle_across_widths_and_workers",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.contrast_stretch",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/clahe/neon.rs",
+        "eidos_filter::adjustments::baseline::stretch_equalize::selected_stretch_route_matches_frozen_scalar_for_all_ranges_and_values",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.convolve_luma",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/convolution/samples/mod.rs",
+        "eidos_filter::convolution::int3x3_vector::native_interiors_match_the_scalar_rows_for_every_tail_and_kernel",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.convolve_luma_f32",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/convolution/samples/mod.rs",
+        "eidos_filter::convolution::f32_vector::vector_interiors_match_the_scalar_f32_sum_for_every_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.denoise_speckles",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/blur/baseline/neon.rs",
+        "eidos_filter::tests::denoise::speckle_3x3_row_pairs_match_oracle_for_exact_formats_tails_strides_and_aliases",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.difference_of_gaussians",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/edges/neon.rs",
+        "eidos_filter::edges::neon::neon_dog_combine_row_matches_scalar_tail_widths",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.edge_luma",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/edges/neon.rs",
+        "eidos_filter::tests::edges::edge_vector_route_matches_oracle_across_widths_and_workers",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.equalize_histogram",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/clahe/neon.rs",
+        "eidos_filter::adjustments::lut_vector::vector_lookup_matches_the_table_for_every_value_and_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.filter_bilateral",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/blur/baseline/neon.rs",
+        "eidos_filter::blur::baseline::bilateral::vector::interior_row_matches_scalar_rows_for_every_support_and_width",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.filter_fast_guided",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/blur/baseline/neon.rs",
+        "eidos_filter::blur::guided_output::output_row_matches_scalar_pass_at_boundaries_and_tails",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.filter_local",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/blur/baseline/neon.rs",
+        "eidos_filter::tests::local_filters::local_filters_match_full_frame_clamp_oracles",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.filter_local_range_radius2",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/blur/baseline/neon.rs",
+        "eidos_filter::tests::local_filters::local_filters_match_full_frame_clamp_oracles",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.gamma_correction",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/clahe/neon.rs",
+        "eidos_filter::adjustments::lut_vector::vector_lookup_matches_the_table_for_every_value_and_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.high_boost_sharpen",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/clahe/neon.rs",
+        "eidos_filter::adjustments::blend_vector::vector_blend_rows_match_the_scalar_rules_for_every_tail_and_edge_value",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.integral_mean_stddev_normalize",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/clahe/neon.rs",
+        "eidos_filter::tests::window_normalize::integral_normalize_matches_the_window_formula",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.laplacian_of_gaussian",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/edges/neon.rs",
+        "eidos_filter::tests::edges::log_radius1_rows_match_oracle_across_formats_and_widths",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.log_intensity_correction",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/clahe/neon.rs",
+        "eidos_filter::adjustments::lut_vector::vector_lookup_matches_the_table_for_every_value_and_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.min_max_normalize",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/clahe/neon.rs",
+        "eidos_filter::adjustments::baseline::min_max::vector_min_max_matches_the_scalar_scan_at_every_length",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.non_max_suppression",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/edges/neon.rs",
+        "eidos_filter::tests::dog_nms::non_max_suppression_matches_oracle_for_every_width_orientation_and_threshold",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.prewitt_edges",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/edges/neon.rs",
+        "eidos_filter::tests::edges::edge_vector_route_matches_oracle_across_widths_and_workers",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.row_ring_mean_stddev_normalize",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/clahe/neon.rs",
+        "eidos_filter::tests::window_normalize::row_ring_normalize_matches_the_window_formula_for_every_layout",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.scharr_edges",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/edges/neon.rs",
+        "eidos_filter::tests::edges::edge_vector_route_matches_oracle_across_widths_and_workers",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.sobel_edges",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/edges/neon.rs",
+        "eidos_filter::tests::edges::edge_vector_route_matches_oracle_across_widths_and_workers",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.tile_mean_gain_map_correction",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/clahe/neon.rs",
+        "eidos_filter::adjustments::tile_vector::maps_match_their_scalar_forms_on_every_value",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.tile_mean_stddev_fixed_point_normalize",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/clahe/neon.rs",
+        "eidos_filter::adjustments::tile_vector::maps_match_their_scalar_forms_on_every_value",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.tile_mean_stddev_normalize",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/clahe/neon.rs",
+        "eidos_filter::adjustments::tile_vector::f32_division_truncates_exactly_over_both_domains",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.tile_percentile_contrast_stretch",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/clahe/neon.rs",
+        "eidos_filter::adjustments::tile_vector::maps_match_their_scalar_forms_on_every_value",
+    )),
+    in_order(Kernel::implemented(
         "eidos.filter.unsharp_mask",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/filter/src/clahe/neon.rs",
+        "eidos_filter::adjustments::blend_vector::vector_blend_rows_match_the_scalar_rules_for_every_tail_and_edge_value",
+    )),
+    in_order(Kernel::implemented(
         "eidos.frame.color_downscale_rows",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::implemented(
+        "crates/frame/src/pixels/neon_impl/morphology_downscale.rs",
+        "eidos_frame::tests::neon_frame::downscale_2x2_u8_row_matches_scalar_oracle_for_tail_widths",
+    )),
+    in_order(Kernel::implemented(
         "eidos.frame.luma_difference_rows",
         Backend::Neon64,
         "crates/frame/src/pixels/neon_impl/packed_luma_difference.rs",
         "eidos_frame::pixels::neon_sad::native_sums_match_the_scalar_oracle",
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+    )),
+    in_order(Kernel::implemented(
         "eidos.frame.luma_threshold_rows",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/frame/src/pixels/neon_impl/luma_fill_threshold.rs",
+        "eidos_frame::tests::luma_motion::threshold_luma_native_row_matches_scalar_oracle_for_tail_widths",
+    )),
+    in_order(Kernel::implemented(
         "eidos.frame.median_rows",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/frame/src/row_kernels/median5_backend.rs",
+        "eidos_frame::row_kernels::median5_backend::neon_median5_pair_matches_oracle",
+    )),
+    in_order(Kernel::implemented(
         "eidos.frame.packed_luma_alpha_rows",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/frame/src/pixels/neon_impl/packed_luma_difference.rs",
+        "eidos_frame::tests::luma_motion::packed_luma_difference_mask_row_matches_scalar_oracle_for_layout_pairs",
+    )),
+    in_order(Kernel::implemented(
         "eidos.frame.packed_pixel_io_rows",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/frame/src/pixels/neon_impl/packed_luma_difference.rs",
+        "eidos_frame::tests::row_core::fill_rows_match_expected_values_for_tail_widths",
+    )),
+    in_order(Kernel::implemented(
         "eidos.frame.source_stats",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/frame/src/pixels/neon_impl/luma_fill_threshold.rs",
+        "eidos_frame::tests::sum_morph::sum_abs_diff_native_row_matches_scalar_oracle_for_tail_widths",
+    )),
+    in_order(Kernel::implemented(
         "eidos.frame.speckle_rows",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/frame/src/row_kernels/speckle.rs",
+        "eidos_frame::row_kernels::speckle::neon_speckle_pair_matches_oracle",
+    )),
+    in_order(Kernel::implemented(
         "eidos.frame.vector_layer",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/frame/src/vector/neon.rs",
+        "eidos_frame::tests::vector::neon_lanes_match_the_scalar_arrays",
+    )),
+    in_order(Kernel::implemented(
         "eidos.frame.window_stats_rows",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/frame/src/pixels/neon_impl/luma_fill_threshold.rs",
+        "eidos_frame::window_stats::window_interiors_match_the_scalar_rule_on_every_backend",
+    )),
+    in_order(Kernel::implemented(
         "eidos.geometry.flip",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/geometry/src/warp/fast_paths/neon.rs",
+        "eidos_geometry::tests::transform::vector_routes::horizontal_flip_and_rotate_180_match_pixel_reversal_at_every_register_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.geometry.remap_cubic",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/geometry/src/warp/fast_paths/neon.rs",
+        "eidos_geometry::kernel_neon::interior_samples_match_the_scalar_kernels_exactly",
+    )),
+    in_order(Kernel::implemented(
         "eidos.geometry.remap_general_nearest",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/geometry/src/warp/fast_paths/neon.rs",
+        "eidos_geometry::warp::nearest_clamp::generated_lane_rows_match_the_point_sampler_for_every_bpp_and_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.geometry.remap_lanczos3",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/geometry/src/warp/fast_paths/neon.rs",
+        "eidos_geometry::kernel_neon::interior_samples_match_the_scalar_kernels_exactly",
+    )),
+    in_order(Kernel::implemented(
         "eidos.geometry.remap_linear",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/geometry/src/warp/fast_paths/neon.rs",
+        "eidos_geometry::warp::fast_paths::neon::neon_linear_fixed_luma_row_matches_scalar_tail_widths",
+    )),
+    in_order(Kernel::implemented(
         "eidos.geometry.remap_prepared_compact_fixed_point_linear",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/geometry/src/warp/fast_paths/neon.rs",
+        "eidos_geometry::warp::linear_clamp::lane_samples_match_the_row_sampler_for_every_layout_and_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.geometry.remap_prepared_fixed_point_linear",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/geometry/src/warp/fast_paths/neon.rs",
+        "eidos_geometry::warp::linear_clamp::lane_samples_match_the_row_sampler_for_every_layout_and_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.geometry.resize_area",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/geometry/src/resize/fast_paths/neon.rs",
+        "eidos_geometry::resize::fast_paths::vector::area_half_rows_match_rounded_block_means",
+    )),
+    in_order(Kernel::implemented(
         "eidos.geometry.resize_cubic",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/geometry/src/resize/fast_paths/neon.rs",
+        "eidos_geometry::kernel_neon::resize_sums_match_the_scalar_sums_exactly",
+    )),
+    in_order(Kernel::implemented(
         "eidos.geometry.resize_lanczos3",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/geometry/src/resize/fast_paths/neon.rs",
+        "eidos_geometry::kernel_neon::resize_sums_match_the_scalar_sums_exactly",
+    )),
+    in_order(Kernel::implemented(
         "eidos.geometry.resize_linear",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/geometry/src/resize/fast_paths/neon.rs",
+        "eidos_geometry::resize::fast_paths::vector::linear_double_pairs_match_the_opencv_quarter_weights",
+    )),
+    in_order(Kernel::implemented(
         "eidos.geometry.resize_nearest",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/geometry/src/resize/fast_paths/neon.rs",
+        "eidos_geometry::resize::fast_paths::vector::nearest_half_rows_match_even_pixels",
+    )),
+    in_order(Kernel::implemented(
         "eidos.geometry.rotate",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/geometry/src/warp/fast_paths/neon.rs",
+        "eidos_geometry::tests::transform::vector_routes::quarter_turns_match_pixel_transposition_at_every_tile_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.geometry.warp_affine_cubic",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/geometry/src/warp/fast_paths/neon.rs",
+        "eidos_geometry::kernel_neon::interior_samples_match_the_scalar_kernels_exactly",
+    )),
+    in_order(Kernel::implemented(
         "eidos.geometry.warp_affine_lanczos3",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/geometry/src/warp/fast_paths/neon.rs",
+        "eidos_geometry::kernel_neon::interior_samples_match_the_scalar_kernels_exactly",
+    )),
+    in_order(Kernel::implemented(
         "eidos.geometry.warp_affine_linear",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/geometry/src/warp/fast_paths/neon.rs",
+        "eidos_geometry::warp::fast_paths::neon::neon_linear_fixed_luma_row_matches_scalar_tail_widths",
+    )),
+    in_order(Kernel::implemented(
         "eidos.geometry.warp_perspective_cubic",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/geometry/src/warp/fast_paths/neon.rs",
+        "eidos_geometry::kernel_neon::interior_samples_match_the_scalar_kernels_exactly",
+    )),
+    in_order(Kernel::implemented(
         "eidos.geometry.warp_perspective_lanczos3",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/geometry/src/warp/fast_paths/neon.rs",
+        "eidos_geometry::kernel_neon::interior_samples_match_the_scalar_kernels_exactly",
+    )),
+    in_order(Kernel::implemented(
         "eidos.geometry.warp_perspective_linear",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/geometry/src/warp/fast_paths/neon.rs",
+        "eidos_geometry::warp::fast_paths::neon::neon_linear_fixed_luma_row_matches_scalar_tail_widths",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mapping.guided_template_align",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mapping/src/guided/neon.rs",
+        "eidos_mapping::guided::neon::window_and_step_sums_match_scalar_exactly",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mapping.guided_template_build",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mapping/src/guided/neon.rs",
+        "eidos_mapping::guided::neon::template_samples_match_scalar_exactly",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.apply_luma_arithmetic",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/ops/neon.rs",
+        "eidos_mask::ops::baseline::grayscale_arithmetic::vector_rows_match_the_frame_rows",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.apply_sparse",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/filters/neon.rs",
+        "eidos_mask::ops::baseline::basic::sparse_apply_rows_match_the_scalar_rule_and_count",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.clear_border",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/filters/neon.rs",
+        "eidos_mask::filters::neon::neon_flood_runs_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.combine",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/ops/neon.rs",
+        "eidos_mask::ops::baseline::combine::combine_rows_match_the_scalar_rule_for_every_op_and_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.component_stats_block2x2_run_length",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/components/neon.rs",
+        "eidos_mask::components::neon::neon_foreground_runs_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.component_stats_quad_like_candidates",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/components/neon.rs",
+        "eidos_mask::components::neon::neon_foreground_runs_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.component_stats_run_length",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/components/neon.rs",
+        "eidos_mask::components::neon::neon_foreground_runs_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.component_stats_run_length_release_workspace",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/components/neon.rs",
+        "eidos_mask::components::neon::neon_foreground_runs_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.connected_components",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/components/neon.rs",
+        "eidos_mask::components::neon::neon_foreground_runs_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.distance_transform",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/filters/neon.rs",
+        "eidos_mask::filters::neon::neon_distance_passes_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.distance_transform_chessboard",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/filters/neon.rs",
+        "eidos_mask::filters::neon::neon_distance_passes_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.distance_transform_cityblock",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/filters/neon.rs",
+        "eidos_mask::filters::neon::neon_distance_passes_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.distance_transform_l2",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/filters/neon.rs",
+        "eidos_mask::filters::neon::neon_distance_rows_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.distance_transform_signed_l2_bias128",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/filters/neon.rs",
+        "eidos_mask::filters::neon::neon_distance_rows_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.downscale",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/filters/neon.rs",
+        "eidos_mask::filters::downscale_kernel::vector_blocks_match_the_frame_row_for_every_tail_and_edge_value",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.fill_holes",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/filters/neon.rs",
+        "eidos_mask::tests::ops::topology::border_clear_and_hole_fill_match_four_connected_oracles_on_random_masks",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.filter_majority",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/filters/neon.rs",
+        "eidos_mask::filters::baseline::holes_border::radius1_rows_match_the_window_rule_for_every_edge_threshold_and_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.flood_fill_luma_tolerance",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/filters/neon.rs",
+        "eidos_mask::filters::neon::neon_flood_spans_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.flood_fill_seeded",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/filters/neon.rs",
+        "eidos_mask::filters::neon::neon_flood_spans_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.gate_by_gradient",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/filters/neon.rs",
+        "eidos_mask::ops::baseline::morphology::separable_bytes::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.hit_or_miss",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/ops/neon.rs",
+        "eidos_mask::ops::baseline::hit_or_miss::interior_rows_match_the_scalar_rule_for_every_kernel_and_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.invert",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/ops/neon.rs",
+        "eidos_mask::tests::ops::basic::invert_rows_match_the_mask_rule_at_every_width_and_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.morphology",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/ops/neon.rs",
+        "eidos_mask::ops::baseline::morphology::separable_bytes::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.morphology_dilate_rect_radius2",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/ops/neon.rs",
+        "eidos_mask::ops::baseline::morphology::separable_bytes::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.morphology_erode_rect_radius2",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/ops/neon.rs",
+        "eidos_mask::ops::baseline::morphology::separable_bytes::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.prepare_watershed",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/filters/neon.rs",
+        "eidos_mask::filters::neon::neon_distance_rows_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.prune_sparse",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/filters/neon.rs",
+        "eidos_mask::filters::baseline::holes_border::radius1_rows_match_the_window_rule_for_every_edge_threshold_and_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.reconstruct_morphology",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/ops/neon.rs",
+        "eidos_mask::ops::neon::neon_reconstruction_matches_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.remove_small_holes",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/filters/neon.rs",
+        "eidos_mask::filters::neon::neon_flood_spans_match_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.skeletonize",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/filters/neon.rs",
+        "eidos_mask::filters::baseline::skeletonize_zhang_suen::eroded_minus_opened_rows_match_the_pixel_rule_at_every_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.skeletonize_zhang_suen",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/filters/neon.rs",
+        "eidos_mask::filters::baseline::skeletonize_zhang_suen::thinning::delete_marks_match_the_one_lane_rule_at_every_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.threshold",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs",
+        "eidos_mask::luma_vector::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.threshold_adaptive_gaussian",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/threshold/baseline/neon_impl/gaussian_hysteresis.rs",
+        "eidos_mask::threshold::baseline::neon_impl::hysteresis_sums::neon_adaptive_gaussian_radius3_row_matches_scalar_prefix",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.threshold_adaptive_mean",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/threshold/baseline/neon_impl/adaptive_mean_bitmask.rs",
+        "eidos_mask::threshold::baseline::neon_impl::hysteresis_sums::neon_adaptive_mean_radius3_row_matches_scalar_prefix",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.threshold_adaptive_mean_radius5",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/threshold/baseline/neon_impl/adaptive_mean_bitmask.rs",
+        "eidos_mask::threshold::baseline::adaptive_mean::radius5_compact_rows_match_the_pixel_rule_at_every_width_and_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.threshold_adaptive_mean_radius8",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/threshold/baseline/neon_impl/adaptive_mean_bitmask.rs",
+        "eidos_mask::threshold::baseline::window_vector::window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.threshold_bradley_roth",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs",
+        "eidos_mask::threshold::baseline::window_vector::window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.threshold_integral_niblack",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::sauvola_and_niblack_windows_match_the_scalar_rows",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.threshold_integral_sauvola",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::sauvola_and_niblack_windows_match_the_scalar_rows",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.threshold_mean_sauvola_cascade",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/threshold/baseline/neon_impl/adaptive_mean_bitmask.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::cascade_window_matches_the_scalar_rows",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.threshold_niblack",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::sauvola_and_niblack_windows_match_the_scalar_rows",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.threshold_otsu",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs",
+        "eidos_mask::luma_vector::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.threshold_sauvola",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::sauvola_and_niblack_windows_match_the_scalar_rows",
+    )),
+    in_order(Kernel::implemented(
         "eidos.mask.threshold_triangle",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs",
+        "eidos_mask::luma_vector::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value",
+    )),
+    in_order(Kernel::implemented(
         "eidos.motion.absolute_difference",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/motion/src/lanes/mod.rs",
+        "eidos_motion::lanes::tests::pair_rows_match_scalar_for_every_layout_pair_width_and_edge_threshold",
+    )),
+    in_order(Kernel::implemented(
         "eidos.motion.dense_block_matching",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/motion/src/flow/block_matching/neon.rs",
+        "eidos_motion::flow::block_matching::neon::span_sad_matches_the_byte_sum_at_every_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.motion.difference",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/motion/src/lanes/mod.rs",
+        "eidos_motion::lanes::tests::pair_rows_match_scalar_for_every_layout_pair_width_and_edge_threshold",
+    )),
+    in_order(Kernel::implemented(
         "eidos.motion.extract_regions",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/motion/src/summary/runs.rs",
+        "eidos_motion::summary::runs::neon_row_runs_match_the_byte_scan",
+    )),
+    in_order(Kernel::implemented(
         "eidos.motion.heat_map_fade",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/motion/src/lanes/mod.rs",
+        "eidos_motion::tests::difference::neon_fade_and_trail_rows_match_byte_oracles",
+    )),
+    in_order(Kernel::implemented(
         "eidos.motion.highlight_motion",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/motion/src/lanes/mod.rs",
+        "eidos_motion::highlight::lanes::lane_highlight_matches_packed_plans_for_every_layout_blend_and_width",
+    )),
+    in_order(Kernel::implemented(
         "eidos.motion.lucas_kanade_driver",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/motion/src/flow/lucas_kanade/neon.rs",
+        "eidos_motion::flow::lucas_kanade::neon::border_gathers_match_scalar_exactly",
+    )),
+    in_order(Kernel::implemented(
         "eidos.motion.running_average_background",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/motion/src/lanes/mod.rs",
+        "eidos_motion::background::baseline::average_variance::vector::model_rows_match_the_scalar_updates_bit_for_bit",
+    )),
+    in_order(Kernel::implemented(
         "eidos.motion.running_variance_background",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/motion/src/lanes/mod.rs",
+        "eidos_motion::background::baseline::average_variance::vector::model_rows_match_the_scalar_updates_bit_for_bit",
+    )),
+    in_order(Kernel::implemented(
         "eidos.motion.scene_change",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::implemented(
+        "crates/motion/src/lanes/mod.rs",
+        "eidos_motion::lanes::tests::sum_abs_diff_rows_match_scalar_across_accumulator_flushes",
+    )),
+    in_order(Kernel::implemented(
         "eidos.motion.sparse_lucas_kanade",
         Backend::Neon64,
         "crates/motion/src/flow/lucas_kanade/neon.rs",
         "eidos_motion::flow::lucas_kanade::neon::window_kernels_match_scalar_exactly",
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+    )),
+    in_order(Kernel::implemented(
         "eidos.motion.threshold_difference",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/motion/src/lanes/mod.rs",
+        "eidos_motion::lanes::tests::pair_rows_match_scalar_for_every_layout_pair_width_and_edge_threshold",
+    )),
+    in_order(Kernel::implemented(
         "eidos.motion.trail_motion",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/motion/src/lanes/mod.rs",
+        "eidos_motion::tests::difference::neon_fade_and_trail_rows_match_byte_oracles",
+    )),
+    in_order(Kernel::implemented(
         "eidos.reconstruction.marching_cubes",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/reconstruction/src/blocks/neon.rs",
+        "eidos_reconstruction::blocks::neon::neon_pad_runs_match_scalar_exactly",
+    )),
+    in_order(Kernel::implemented(
         "eidos.reconstruction.tsdf_integrate",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/reconstruction/src/blocks/neon.rs",
+        "eidos_reconstruction::integrate::fisheye_block_matches_f64_projection_and_scalar",
+    )),
+    in_order(Kernel::implemented(
         "eidos.reconstruction.tsdf_raycast",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/reconstruction/src/blocks/neon.rs",
+        "eidos_reconstruction::blocks::neon::neon_trilinear_matches_scalar_exactly",
+    )),
+    in_order(Kernel::implemented(
         "eidos.sampling.extract_patch",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/sampling/src/luma_sampling/patch_rows.rs",
+        "eidos_sampling::luma_sampling::patch_rows::neon_patch_rows_copy_exactly",
+    )),
+    in_order(Kernel::implemented(
         "eidos.sampling.sample_cell_grid_direct",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/sampling/src/luma_sampling/neon.rs",
+        "eidos_sampling::grid::cell_mean::column_sums_match_per_cell_means",
+    )),
+    in_order(Kernel::implemented(
         "eidos.sampling.sample_grid",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/sampling/src/luma_sampling/neon.rs",
+        "eidos_sampling::tests::clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes",
+    )),
+    in_order(Kernel::implemented(
         "eidos.sampling.sample_grid_direct",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/sampling/src/luma_sampling/neon.rs",
+        "eidos_sampling::tests::clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes",
+    )),
+    in_order(Kernel::implemented(
         "eidos.sampling.sample_homography_grid_direct",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::implemented(
+        "crates/sampling/src/luma_sampling/neon.rs",
+        "eidos_sampling::tests::clamp_bilinear_homography_grids_match_the_per_point_route_at_every_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.sampling.sample_remap",
         Backend::Neon64,
         "crates/sampling/src/luma_sampling/neon.rs",
         "eidos_sampling::luma_sampling::neon::neon_remap_rows_match_scalar",
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+    )),
+    in_order(Kernel::implemented(
         "eidos.sampling.sample_remap_linear",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
-    Kernel::missing(
+        "crates/sampling/src/luma_sampling/neon.rs",
+        "eidos_sampling::luma_sampling::vector::bilinear_rows_match_the_scalar_row_at_every_tail",
+    )),
+    in_order(Kernel::implemented(
         "eidos.scratch.bitset_row_scan",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
-    )
-    .with_core("inorder"),
+        "crates/scratch/src/neon.rs",
+        "eidos_scratch::neon::neon_bitset_row_queries_match_scalar_oracles_for_tail_widths",
+    )),
     Kernel::missing(
         "eidos.mask.threshold",
         Backend::Rvv,

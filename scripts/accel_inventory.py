@@ -1290,8 +1290,10 @@ def in_order_rows(neon_default: dict[str, tuple[str, str, str]], families: dict)
         if kind == "variant":
             continue
         if kind == "shared":
-            rows.append(f"    Kernel::implemented({rust_str(op)}, Backend::Neon64, {rust_str(source)}, "
-                        f"{rust_str(test)}).with_core(\"inorder\"),")
+            # `in_order(..)` rather than a `.with_core` chain: a chain with
+            # a long test path stops rustfmt formatting the whole table.
+            rows.append(f"    in_order(Kernel::implemented({rust_str(op)}, Backend::Neon64, {rust_str(source)}, "
+                        f"{rust_str(test)})),")
         else:
             rows.append(f"    Kernel::missing({rust_str(op)}, Backend::Neon64, Status::Gap(IN_ORDER_GAP))"
                         ".with_core(\"inorder\"),")
@@ -1405,7 +1407,11 @@ def render_tables(cells: list[Cell], ops: list[dict], files: dict[str, SourceFil
         "use daedalus_accel::{Backend, CallSite, Exempt, Ext, Kernel, Op, Status};\n\n"
         f"pub(crate) static OPS: &[Op] = &[\n" + "\n".join(op_lines) + "\n];\n\n"
         + "".join(f"const EXT_REASON_{i}: &str = {rust_str(r)};\n\n" for i, r in enumerate(EXT_REASONS))
-        + f"const IN_ORDER_GAP: &str = {rust_str(IN_ORDER_GAP)};\n\n"
+        + (f"const IN_ORDER_GAP: &str = {rust_str(IN_ORDER_GAP)};\n\n"
+           if any("IN_ORDER_GAP" in k for k in kernels) else "")
+        + ("/// The default kernel again, as the in-order core class's (`inorder_shared`).\n"
+           "const fn in_order(kernel: Kernel) -> Kernel {\n    kernel.with_core(\"inorder\")\n}\n\n"
+           if any("in_order(Kernel::" in k for k in kernels) else "")
         + f"pub(crate) static KERNELS: &[Kernel] = &[\n" + "\n".join(kernels) + "\n];\n\n"
         f"pub(crate) static EXEMPT: &[Exempt] = &[\n" + "\n".join(exempt) + "\n];\n"
     )

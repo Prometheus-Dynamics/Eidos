@@ -53,7 +53,9 @@ there (`scripts/accel_inventory.py totals` prints the row):
   `scripts/ci-accel.sh` (`a53`, `a55`: qemu with the core's MIDR, every
   crate's tests, `ACCEL_CORE_CLASS` tagging each NEON64 record as the
   `inorder` variant's);
-- **gap**: not assessed yet.
+- **gap**: not assessed yet. Since 2026-11-11 there are none: the one own
+  variant is the run quad tracer's, and every other op is `inorder_shared`
+  (see "Every remaining op").
 
 ## Assessment without a board
 
@@ -128,10 +130,11 @@ default kernel rather than an in-order variant.
 | `sampling.sample_remap` (nearest, Constant / Transparent) | the same, outside lanes by one select | 71-78 -> 49.5 | 99-108 -> 72.5 | 29-31.9 -> 23.2 | default (all classes) |
 | `motion` pair lanes (`absolute_difference` and the other pair ops) | two registers a step, both loads before either store | 134 -> 124 | 162 -> 150 | 44.2 -> 41.1 (per two registers) | no: 4-8% for a trait change |
 | `motion` pair lanes | two registers a step, each load-apply-store as before | no change | no change | no change | no: the second step's loads stayed behind the first store |
+| `mask` distance transforms (raster scans: `distance_transform`, `_cityblock`, `_chessboard`, the L2 forms' first dimension) | two registers a step: both in-register scans first, the carry kept in a vector (`dup` from a lane, not through a general register) | 45 / 44 -> 29 / 28 | 89 / 92 -> 53.5 / 55 | 20.2 / 45.0 -> 9.1 / 9.1 (forward / backward, per 16 bytes) | default (all classes) |
 
 Cycles are llvm-mca cycles per iteration of the hot loop, normalised to the
-old loop's work (8 pyramid outputs, 4 remap samples). Both kept changes are
-integer and bit-identical to scalar (the existing NEON-against-scalar tests
+old loop's work (8 pyramid outputs, 4 remap samples, 16 distance bytes). The
+kept changes are integer and bit-identical to scalar (the existing NEON-against-scalar tests
 cover every route and tail) and are written, untested on board.
 
 ### The first in-order variants, re-modelled (2026-11-11)
@@ -165,6 +168,64 @@ The Armv7 build keeps the old per-16-byte SAD form (its `vpadalq_u16` and
 `vaddvq_u32` are not in the Armv7 shim). `arm_core::in_order_dotprod()` lost
 its last callers with the `udot` forms and was removed. All are integer
 kernels, bit-identical to scalar, written, untested on board.
+
+### Every remaining op (2026-11-11)
+
+After the restructures above, every op with a default NEON kernel and no
+change of its own was assessed per family (`inorder_shared` in
+`docs/accel/eidos-ops.toml` names each op, with the reason as a comment).
+Method, on the same asm build as the ranking:
+
+- each innermost loop was modelled once as it is and once as two copies of
+  its body on fresh registers, interleaved instruction by instruction (what an
+  in-order schedule of two independent steps issues): llvm-mca cycles of the
+  pair over two against one body is the most a "two steps, loads first"
+  restructure could take back (`$S/core-class/interleave.py`; loops too large
+  to rename without spilling are left out). The **ceiling** below is
+  `1 - pair / (2 * one)` summed over a family's loops;
+- the model is optimistic. Against the three restructures measured in tree it
+  realised 0.63 (pyramid), 0.66 (remap) and 0.37 (motion pair lanes) of its
+  modelled gain, so a ceiling under about 15% is under 10% in practice, and
+  a streaming body (one load, a few lane ops, one store) realises the low
+  end: the pair lanes modelled 20% and gave 4-8%;
+- each family's top loops were then read: loops carried through ordered
+  float sums (fixed by the bit-exact contract), true recurrences and scalar
+  exit chains cannot be restructured; LLVM's vectorized scalar remainders
+  (the 16-lane `data[2 * x]` gathers after a NEON prefix, which never reach
+  16 elements) inflate several ceilings and were discounted.
+
+| Family | Shared ops | Ceiling A55 / A53 / A76 | Verdict | Why |
+| --- | ---: | --- | --- | --- |
+| `aruco.decode` | 2 | 20% / 19% / 17% | order fixed (exactness) | corner refinement's lobe sums are ordered float sums (fp-carried, fixed by the bit-exact contract); the decode's NEON bilinear cell loop is 13 cycles on the A55 model with a 3-cycle ceiling |
+| `calibration.pnp` | 2 | n/a | order fixed (exactness) | the normal equations and robust cost are ordered f64 sums checked bit-exact against scalar (`robust_cost_matches_scalar_exactly`) |
+| `color.conversions` | 28 | 3% / 14% / 4% | model ceiling small | two-step ceiling 3% A55 / 15% A53 / 6% A76 on the kernel loops: the per-pixel conversion bodies already carry enough independent lanes, and the stats folds are ordered |
+| `contour.analysis` | 3 | 18% / 27% / -9% | order fixed (exactness) | perimeter, area and Douglas-Peucker distances are ordered float sums (fp-carried) |
+| `contour.tracing` | 8 | n/a | recurrence / scalar control | border following is a walk: each step's neighbour scan starts from the previous step's position; the vector part is a neighbour code per step |
+| `depth.fill` | 1 | n/a | recurrence / scalar control | the plane fill advances along the scanline with each pixel's result feeding the next (A55 model 5.0 cycles per 16 bytes on the NEON loop, against 2.1 on the A76, with no independent step to interleave) |
+| `depth.filters` | 6 | 12% / 33% / 11% | model ceiling small | two-step ceiling 17% A55 / 8% A76 on the NEON loops (stereo block cost rows); realised fraction 0.4-0.7 puts it under 10% |
+| `depth.sweep` | 3 | 9% / 28% / 6% | recurrence / scalar control | SGM aggregation is a path recurrence (int-carried minimum along the scanline); census and the plane sweep cost rows have a 9% A55 ceiling |
+| `detectors.tracked` | 1 | 13% / 30% / 18% | already multi-step | the tracked window masks run the threshold compact cores, already four blocks a step with all loads first; ceiling 13% A55 |
+| `draw.overlays` | 14 | 24% / 30% / 8% | model ceiling small | kernel-loop ceiling 23% A55 / 21% A76, but its top loops are LLVM's vectorized scalar remainders of the stride-2 luma rows (under 16 elements, never run) and one-load-one-store streaming bodies, the shape whose two-step form realised 4-8% (motion pair lanes) |
+| `estimation.solver` | 1 | 11% / 23% / -1% | order fixed (exactness) | the Schur elimination accumulates ordered f64 sums; ceiling 11% A55 and -1% A76 |
+| `features.detect` | 8 | 21% / 31% / 6% | order fixed (exactness) | corner_subpix and the Shi-Tomasi/Harris column sums are ordered float sums; FAST, ORB and BRIEF kernel loops have a 20% A55 ceiling on short gather-bound bodies (realised under 10%) |
+| `filter.adjustments` | 16 | 21% / 34% / 19% | model ceiling small | ceiling 20% A55; the top loop (tile maps, contrast stretch) is bound by the exact `fdiv` per lane, which an in-order core cannot hide either, and the rest are streaming LUT and blend bodies |
+| `filter.blur` | 9 | 18% / 33% / 10% | recurrence / scalar control | box and median rows carry running column sums (int-carried) along the row; the remaining streaming rows have a 22% A55 / 4% A76 ceiling, the motion-pair-lane shape |
+| `filter.convolution` | 2 | 25% / 36% / 37% | order fixed (exactness) | the f32 convolution's taps are an ordered scalar sum per pixel (fp-carried, unfused for the bit-exact contract) |
+| `filter.edges` | 9 | 18% / 32% / 2% | model ceiling small | ceiling 19% A55 / 1% A76 on streaming gradient rows, the motion-pair-lane shape |
+| `filter.pyramid` | 1 | n/a | model ceiling small | the 2x2 downsample row is 10-13 cycles per 16 bytes on the A55 model against 2.8-5.7 on the A76, bound by its widening adds, not by a chain an extra step would hide |
+| `frame.row_kernels` | 8 | 24% / 30% / 8% | model ceiling small | kernel-loop ceiling 22% A55, inflated by LLVM's never-run stride-2 remainders; the NEON rows are one-load-one-store streaming bodies (the SAD rows were the exception and changed) |
+| `frame.vector_layer` | 1 | 18% / 23% / 5% | model ceiling small | the generic vector layer's own loops have an 18% A55 / 5% A76 ceiling; its users' loops are assessed with their families |
+| `geometry.resample` | 19 | 30% / 37% / 6% | model ceiling small | ceiling 30% A55, but the top loops are compiler-vectorized scalar gathers (the dynamic-factor nearest rows) and bounds-checked fall-through loops with stack reloads, not NEON kernels; the NEON half rows (`vld2`/`vld3` + store) are streaming |
+| `mapping.guided` | 2 | 23% / 28% / 22% | order fixed (exactness) | the template window sums and the alignment's normal equations are ordered float sums (fp-carried) |
+| `mask.components` | 5 | 1% / 22% / 20% | recurrence / scalar control | run-length labelling and component statistics follow run links (int-carried); ceiling 1% A55 |
+| `mask.filters` | 18 | 33% / 41% / 15% | recurrence / scalar control | flood fill, border clear, hole fill and skeleton steps are run-extent searches with an early exit per register (a scalar exit chain) or neighbour recurrences; the distance transforms' raster scans changed (Results above) |
+| `mask.ops` | 8 | 19% / 22% / 6% | model ceiling small | ceiling 19% A55 / 6% A76 on streaming arithmetic and morphology rows |
+| `mask.threshold` | 13 | 13% / 29% / 18% | already multi-step | the adaptive threshold cores (compact runs, bitmasks) already take four blocks a step with all loads first; ceiling 13% A55 |
+| `motion.flow` | 3 | 18% / 35% / 2% | model ceiling small | ceiling 12% A55 on the dense block matching and LK driver rows |
+| `motion.pixels` | 10 | 21% / 33% / 5% | model ceiling small | measured: the two-step pair lanes realised 134 -> 124 (A55), 4-8% (logged above) |
+| `reconstruction.tsdf` | 3 | 12% / 29% / 1% | model ceiling small | ceiling 12% A55 / 1% A76; integration and ray casting are per-voxel f32 bodies with branches |
+| `sampling.grid` | 7 | 25% / 34% / 5% | model ceiling small | with the nearest remap rows changed, the remaining grid samplers' loops have a ceiling under 25% A55 on bilinear bodies that already interleave four taps |
+| `scratch.bitset` | 1 | n/a | recurrence / scalar control | the bitset row scans stop at the first set word (a scalar exit chain); there is no step to overlap |
 
 ## Daedalus registry gaps (not changed here)
 
