@@ -1,5 +1,7 @@
-//! `aruco.decode` on the GPU (`shaders/aruco_decode.wgsl`): the marker
-//! decode of [`QuadDetectionDecoder`] (`apply_into` on integer quads,
+//! `aruco.decode` on the GPU: the corner refinement of [`CornerRefiner`]
+//! ([`GpuCornerRefine`], `shaders/aruco_refine.wgsl`; see its docs) and,
+//! in `shaders/aruco_decode.wgsl`, the marker decode of
+//! [`QuadDetectionDecoder`] (`apply_into` on integer quads,
 //! `apply_subpixel_into` on sub-pixel ones), one invocation per candidate
 //! quad in each of a chain of small stage entries (start, border read, grid
 //! read, corner retry, retry reads, payload read, cross read, validation;
@@ -33,8 +35,9 @@
 //! untested on board.
 
 use eidos_aruco::{
-    ArucoDetection2d, ArucoQuad, BitGridSampleMode, CornerRefinerConfig, DecodeQuadsReport,
-    MarkerValidationConfig, PointF, PointI, QuadDetectionDecoder, RefinedQuad,
+    ArucoDetection2d, ArucoQuad, BitGridSampleMode, CornerRefineReport, CornerRefiner,
+    CornerRefinerConfig, DecodeQuadsReport, MarkerValidationConfig, PointF, PointI,
+    QuadDetectionDecoder, RefinedQuad,
 };
 
 use super::GpuDevice;
@@ -480,5 +483,188 @@ impl GpuArucoDecode {
                 })
             })
             .collect())
+    }
+}
+
+// ---------------------------------------------------------------- refine
+
+const REFINE_SOURCE: &str = concat!(
+    include_str!("shaders/exact.wgsl"),
+    include_str!("shaders/exact_fma.wgsl"),
+    include_str!("shaders/wide.wgsl"),
+    include_str!("shaders/aruco_libm.wgsl"),
+    include_str!("shaders/aruco_plane.wgsl"),
+    include_str!("shaders/aruco_refine.wgsl"),
+);
+
+const REFINE_LUMA: usize = 0;
+const REFINE_QUADS: usize = 1;
+const REFINE_OUT: usize = 2;
+const REFINE_STATE: usize = 3;
+const REFINE_SLOTS: usize = 4;
+const REFINE_STATE_WORDS: usize = 33;
+// The stage entries in dispatch order: the wide pass, two centroid passes,
+// four lobe passes, the clipping correction and the output.
+const REFINE_STAGES: [usize; 9] = [0, 1, 1, 2, 2, 2, 2, 3, 4];
+const REFINE_PARAMS_LEN: u64 = 48;
+const REFINE_OUT_WORDS: usize = 10;
+const STATUS_REFINED: u32 = 1;
+const STATUS_POLISH_FALLBACK: u32 = 2;
+
+/// Quads of one corner refinement: integer corners
+/// ([`CornerRefiner::apply_quads_into`], or [`CornerRefiner::apply_into`]
+/// with the detections' quads) or sub-pixel ones
+/// ([`CornerRefiner::apply_corners_into`], with its clipping correction).
+#[derive(Clone, Copy, Debug)]
+pub enum GpuRefineQuads<'a> {
+    Integer(&'a [ArucoQuad]),
+    Corners(&'a [RefinedQuad]),
+}
+
+/// A refinement's result: one entry per input quad in order, and the
+/// report's counters (its timing counts stay zero).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GpuRefined {
+    pub corners: Vec<RefinedQuad>,
+    pub report: CornerRefineReport,
+}
+
+/// The corner refinement kernels with their buffers, kept across calls.
+pub struct GpuCornerRefine {
+    kernel: ComputeKernel,
+}
+
+impl GpuCornerRefine {
+    pub fn new(gpu: &GpuDevice) -> Result<Self, String> {
+        Ok(Self {
+            kernel: ComputeKernel::new(
+                gpu,
+                "eidos.aruco.corner_refine",
+                REFINE_SOURCE,
+                &[
+                    ("stage_wide", &[REFINE_QUADS, REFINE_LUMA, REFINE_STATE]),
+                    ("stage_centroid", &[REFINE_LUMA, REFINE_STATE]),
+                    ("stage_lobe", &[REFINE_LUMA, REFINE_STATE]),
+                    ("stage_clip", &[REFINE_LUMA, REFINE_STATE]),
+                    ("stage_output", &[REFINE_OUT, REFINE_STATE]),
+                ],
+                REFINE_PARAMS_LEN,
+                REFINE_SLOTS,
+            )?,
+        })
+    }
+
+    /// `refiner`'s refinement of `quads` on the `width` x `height` plane
+    /// `luma` (tight rows): what `apply_quads_into` (integer quads) or
+    /// `apply_corners_into` (sub-pixel ones) leaves, and its report.
+    pub fn refine(
+        &mut self,
+        gpu: &GpuDevice,
+        refiner: &CornerRefiner,
+        luma: &[u8],
+        width: usize,
+        height: usize,
+        quads: GpuRefineQuads<'_>,
+    ) -> Result<GpuRefined, String> {
+        if width == 0 || height == 0 || width > GPU_ARUCO_MAX_SIDE || height > GPU_ARUCO_MAX_SIDE {
+            return Err("corner refine: a frame side of 0 or over 16384".into());
+        }
+        if luma.len() != width * height {
+            return Err("corner refine: a plane of other than width x height bytes".into());
+        }
+        let config = refiner.config();
+        if config.min_radius.is_nan()
+            || config.max_radius.is_nan()
+            || config.min_radius > config.max_radius
+        {
+            return Err("corner refine: a radius range the CPU's clamp refuses".into());
+        }
+        let mut words: Vec<u32> = Vec::new();
+        let (count, cells) = match quads {
+            GpuRefineQuads::Integer(items) => {
+                for quad in items {
+                    let quad = RefinedQuad::unrefined(quad);
+                    for c in &quad.corners {
+                        if !coordinate_ok(c.x) || !coordinate_ok(c.y) {
+                            return Err("corner refine: a corner past 16383".into());
+                        }
+                        words.extend([c.x.to_bits(), c.y.to_bits()]);
+                    }
+                    words.push(0);
+                }
+                (items.len(), 0)
+            }
+            GpuRefineQuads::Corners(items) => {
+                for quad in items {
+                    for c in &quad.corners {
+                        if !coordinate_ok(c.x) || !coordinate_ok(c.y) {
+                            return Err("corner refine: a corner past 16383 or not finite".into());
+                        }
+                        words.extend([c.x.to_bits(), c.y.to_bits()]);
+                    }
+                    words.push(u32::from(quad.refined));
+                }
+                (items.len(), u32::from(refiner.marker_cells()))
+            }
+        };
+        let mut refined = GpuRefined {
+            report: CornerRefineReport {
+                input_count: count,
+                ..CornerRefineReport::default()
+            },
+            ..GpuRefined::default()
+        };
+        if count == 0 {
+            return Ok(refined);
+        }
+        let mut params = u32_bytes([
+            width as u32,
+            height as u32,
+            count as u32,
+            cells,
+            config.search_rate.to_bits(),
+            config.min_radius.to_bits(),
+            config.max_radius.to_bits(),
+            config.polish_radius.to_bits(),
+            config.min_step.to_bits(),
+            config.max_side_samples.min(64) as u32,
+            0.0f32.to_bits(),
+            0,
+        ]);
+        params.resize(REFINE_PARAMS_LEN as usize, 0);
+        let mut plane = luma.to_vec();
+        plane.resize(luma.len().div_ceil(4) * 4, 0);
+        let k = &mut self.kernel;
+        k.write(gpu, REFINE_LUMA, &plane)?;
+        k.write(gpu, REFINE_QUADS, &u32_bytes(words))?;
+        let out_bytes = count * REFINE_OUT_WORDS * 4;
+        k.reserve(gpu, REFINE_OUT, out_bytes as u64)?;
+        k.reserve(gpu, REFINE_STATE, (count * REFINE_STATE_WORDS * 4) as u64)?;
+        let g = groups(count, 64);
+        let dispatches: Vec<Dispatch> = REFINE_STAGES
+            .iter()
+            .map(|&entry| Dispatch { entry, groups: g })
+            .collect();
+        let read = k.run(gpu, &params, &dispatches, &[(REFINE_OUT, out_bytes)])?;
+        let out: Vec<u32> = bytes_u32(&read[0]).collect();
+        let report = &mut refined.report;
+        for w in out.as_chunks::<REFINE_OUT_WORDS>().0 {
+            match w[9] {
+                STATUS_REFINED => report.refined_count += 1,
+                STATUS_POLISH_FALLBACK => {
+                    report.refined_count += 1;
+                    report.polish_fallback_count += 1;
+                }
+                _ => report.unrefined_count += 1,
+            }
+            refined.corners.push(RefinedQuad {
+                corners: core::array::from_fn(|i| PointF {
+                    x: f32::from_bits(w[2 * i]),
+                    y: f32::from_bits(w[2 * i + 1]),
+                }),
+                refined: w[8] != 0,
+            });
+        }
+        Ok(refined)
     }
 }

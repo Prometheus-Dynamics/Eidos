@@ -214,6 +214,13 @@ impl CornerRefiner {
         self.config
     }
 
+    /// The clipping correction's cells ([`Self::with_marker_cells`]), 0
+    /// when it is off (a GPU route's setting).
+    #[doc(hidden)]
+    pub fn marker_cells(&self) -> u8 {
+        self.marker_cells
+    }
+
     pub fn last_report(&self) -> CornerRefineReport {
         self.last_report
     }

@@ -22,10 +22,10 @@
 
 use eidos_aruco::{
     ArucoDetections, ArucoDictionaryKind, ArucoQuad, ArucoQuads, BitGrid, BitGridSampleMode,
-    BitGridSamplerConfig, CornerRefineQuadsArgs, CornerRefiner, CornerRefinerConfig,
-    DecodeQuadsArgs, DecodeSubpixelQuadsArgs, MarkerValidationConfig, PointF, PointI,
-    QuadDecodePolicy, QuadDetectionDecoder, QuadDetectionDecoderConfig, RefinedCorners,
-    RefinedQuad, dictionary,
+    BitGridSamplerConfig, CornerRefineArgs, CornerRefineCornersArgs, CornerRefineQuadsArgs,
+    CornerRefineReport, CornerRefiner, CornerRefinerConfig, DecodeQuadsArgs,
+    DecodeSubpixelQuadsArgs, MarkerValidationConfig, PointF, PointI, QuadDecodePolicy,
+    QuadDetectionDecoder, QuadDetectionDecoderConfig, RefinedCorners, RefinedQuad, dictionary,
 };
 use eidos_detectors::aruco::{TrackRoi, TrackWindowSearch};
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
@@ -360,6 +360,75 @@ fn scenes() -> Vec<(String, usize, usize, Vec<Tag>, usize)> {
                 ),
             ],
             1,
+        ),
+        (
+            "large sharp 320x240".into(),
+            320,
+            240,
+            vec![
+                tag(
+                    K::Aruco4x4_50,
+                    9,
+                    0,
+                    tag_quad(95.0, 110.0, 150.0, 0.15, 0.0),
+                ),
+                tag(
+                    K::AprilTag36h11,
+                    77,
+                    1,
+                    tag_quad(240.0, 70.0, 90.0, -0.4, 0.3),
+                ),
+                tag(
+                    K::Aruco5x5_100,
+                    60,
+                    2,
+                    tag_quad(240.0, 180.0, 45.0, 0.7, 0.0),
+                ),
+                tag(K::Aruco4x4_50, 2, 3, tag_quad(190.0, 222.0, 20.0, 0.0, 0.0)),
+            ],
+            0,
+        ),
+        (
+            "large blurred 320x240".into(),
+            320,
+            240,
+            vec![
+                tag(K::Aruco4x4_50, 40, 1, tag_quad(70.0, 70.0, 60.0, 0.3, 0.0)),
+                tag(
+                    K::Aruco6x6_250,
+                    150,
+                    0,
+                    tag_quad(200.0, 130.0, 100.0, -0.2, 0.2),
+                ),
+                tag(
+                    K::AprilTag36h11,
+                    300,
+                    2,
+                    tag_quad(70.0, 180.0, 56.0, 0.0, 0.0),
+                ),
+            ],
+            6,
+        ),
+        (
+            "clipped 240x180".into(),
+            240,
+            180,
+            vec![
+                tag(K::Aruco4x4_50, 19, 0, tag_quad(55.0, 55.0, 70.0, 0.1, 0.0)),
+                tag(
+                    K::Aruco4x4_50,
+                    44,
+                    2,
+                    tag_quad(170.0, 95.0, 90.0, -0.25, 0.0),
+                ),
+                tag(
+                    K::AprilTag36h11,
+                    5,
+                    1,
+                    tag_quad(55.0, 135.0, 60.0, 0.05, 0.0),
+                ),
+            ],
+            0,
         ),
     ]
 }
@@ -879,7 +948,19 @@ const NEGATIVE: &[u8] =
 pub(super) fn aruco_inputs() -> Vec<Input> {
     let mut out: Vec<Input> = scenes()
         .into_iter()
-        .map(|(name, w, h, tags, blur)| Input::grey(name, w, h, render(w, h, &tags, blur)))
+        .map(|(name, w, h, tags, blur)| {
+            let mut grey = render(w, h, &tags, blur);
+            // Levels stretched past the byte range: a clipped white quiet
+            // zone and black border (the refiner's clipping correction).
+            if name.starts_with("clipped") {
+                for v in &mut grey {
+                    *v = ((f64::from(*v) - 35.0) * 255.0 / 180.0)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                }
+            }
+            Input::grey(name, w, h, grey)
+        })
         .collect();
     let (w, h, grey) = flat_image();
     out.push(Input::grey("flat levels 210x62".into(), w, h, grey));
@@ -889,6 +970,10 @@ pub(super) fn aruco_inputs() -> Vec<Input> {
     out.push(Input::grey("cross reads 690x175".into(), w, h, grey));
     let (w, h, grey) = stage_image();
     out.push(Input::grey("stage reads 110x75".into(), w, h, grey));
+    let (w, h, grey) = clip_probe_image();
+    out.push(Input::grey("clip probes 400x200".into(), w, h, grey));
+    let (w, h, grey) = acute_image();
+    out.push(Input::grey("acute 180x56".into(), w, h, grey));
     for (name, bytes) in [
         ("wall 16h5", WALL),
         ("steep 36h11", STEEP),
@@ -932,7 +1017,12 @@ fn subpixel_quads(input: &Input) -> Vec<RefinedQuad> {
     let mut out = Vec::new();
     let mut seed = 0x9e37_79b9_7f4a_7c15u64 ^ (input.width as u64) << 16 ^ input.height as u64;
     let mut unit = move || (xorshift(&mut seed) % 100_000) as f64 / 100_000.0;
-    let corners: Option<Vec<[(f64, f64); 4]>> = if input.name.starts_with("flat levels") {
+    if input.name.starts_with("clip probes") {
+        return clip_probe_quads();
+    }
+    let corners: Option<Vec<[(f64, f64); 4]>> = if input.name.starts_with("acute") {
+        Some(vec![ACUTE_QUAD])
+    } else if input.name.starts_with("flat levels") {
         Some(flat_corners())
     } else if input.name.starts_with("gates") {
         Some(GATE_QUADS.to_vec())
@@ -1609,6 +1699,334 @@ pub(super) fn retry_gpu(device: &Device, input: &Input) -> Output {
                 .expect("retry")
             {
                 push_retry(&mut out, refined);
+            }
+        }
+        Output::Bytes(out)
+    })
+}
+
+// ------------------------------------------------------------ refine probes
+
+/// The clip probes' squares: 60 px, at (20, 20) in each 100 px tile of a
+/// 4 x 2 grid.
+const CLIP_PROBE_SIDE: i32 = 60;
+
+/// Probe `probe`'s level `dx`, `dy` pixels from its square's first corner,
+/// from the side nearest (the outline at whole pixels, `s` pixels inward,
+/// negative outside). With the clipping correction's 6 cells (10 px, the
+/// edge profiles of radius 3 on whole pixels), and the input corners kept
+/// (the wide pass failing):
+/// 0. a border of 9 px between clipped whites: a 0.6 px shift, applied
+///    (also from an unrefined copy, which the CPU leaves);
+/// 1. a border from -2 to 11 px: a shift past 1.5 px, refused;
+/// 2. and 3. a 10 px border, the left side's inner edge at 200 or 100 (a
+///    shift of 0.48 or 0.23 px there, none elsewhere): refused by the
+///    sides' agreement, the second within 0.1 px of its slack;
+/// 4. a border from 1 px in, its first pixel 10, the quiet zone 200: the
+///    gradient below the peak at exactly the lobe's floor (5% of it);
+/// 5. an outer profile 0, 110, 40, 125, 120, 200, 200 from 3 px in, 240
+///    beyond: a lobe across the whole profile, the mid level 120 hit by a
+///    sample (the crossing nearest the centroid starts below the level);
+/// 6. an outer profile 5, 11, 31, 69, 54, 111, 166 from 3 px in, 133
+///    beyond: two crossings of the level at the same distance from the
+///    centroid (the first is kept);
+/// 7. a 9 px border and data cells all dark but one by the top side: three
+///    border width reads, one short of the correction's four.
+fn clip_probe_level(probe: usize, dx: i32, dy: i32) -> u8 {
+    let n = CLIP_PROBE_SIDE;
+    let (side, s) = [dy, n - dx, n - dy, dx]
+        .into_iter()
+        .enumerate()
+        .min_by_key(|&(_, s)| s)
+        .expect("four sides");
+    let ring = |quiet: u8, end: i32| match s {
+        s if s < 0 => quiet,
+        s if s < end => 0,
+        _ => 255,
+    };
+    match probe {
+        0 => ring(255, 9),
+        1 => match s {
+            s if s < -2 => 255,
+            s if s <= 11 => 0,
+            _ => 255,
+        },
+        2 | 3 if side == 3 && s == 9 => [200, 100][probe - 2],
+        2 | 3 => ring(255, 10),
+        4 => match s {
+            1 => 10,
+            s if s <= 0 => 200,
+            _ => ring(255, 9),
+        },
+        5 => match s {
+            3 => 0,
+            2 => 110,
+            1 => 40,
+            0 => 125,
+            -1 => 120,
+            -2 | -3 => 200,
+            s if s < -3 => 240,
+            _ => ring(255, 10),
+        },
+        6 => match s {
+            3 | 4 => 5,
+            2 => 11,
+            1 => 31,
+            0 => 69,
+            -1 => 54,
+            -2 => 111,
+            -3 => 166,
+            s if s < -3 => 133,
+            _ => ring(255, 10),
+        },
+        _ if s >= 9 => {
+            if (20..30).contains(&dx) && (9..20).contains(&dy) {
+                255
+            } else {
+                0
+            }
+        }
+        _ => ring(255, 9),
+    }
+}
+
+fn clip_probe_image() -> (usize, usize, Vec<u8>) {
+    let (w, h) = (400, 200);
+    let mut grey = vec![0u8; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let probe = x / 100 + 4 * (y / 100);
+            let (dx, dy) = ((x % 100) as i32 - 20, (y % 100) as i32 - 20);
+            grey[y * w + x] = clip_probe_level(probe, dx, dy);
+        }
+    }
+    (w, h, grey)
+}
+
+/// Each probe square's corners, refined, and the first one's unrefined.
+fn clip_probe_quads() -> Vec<RefinedQuad> {
+    let mut out = Vec::new();
+    for probe in 0..8 {
+        let (x0, y0) = ((probe % 4 * 100 + 20) as f32, (probe / 4 * 100 + 20) as f32);
+        let n = CLIP_PROBE_SIDE as f32;
+        let corners =
+            [(x0, y0), (x0 + n, y0), (x0 + n, y0 + n), (x0, y0 + n)].map(|(x, y)| PointF { x, y });
+        out.push(RefinedQuad {
+            corners,
+            refined: true,
+        });
+        if probe == 0 {
+            out.push(RefinedQuad {
+                corners,
+                refined: false,
+            });
+        }
+    }
+    out
+}
+
+/// A dark dart with a 15 degree corner, sides of 38 px and up: the
+/// centroid polish's acute-corner trim past its 0.3 cap (the widest
+/// polish radius).
+const ACUTE_QUAD: [(f64, f64); 4] = [(10.0, 40.0), (130.0, 8.0), (165.0, 24.0), (130.0, 40.0)];
+
+fn acute_image() -> (usize, usize, Vec<u8>) {
+    let (w, h) = (180, 56);
+    let q = ACUTE_QUAD;
+    let inside = |x: f64, y: f64| {
+        (0..4).all(|k| {
+            let (a, b) = (q[k], q[(k + 1) % 4]);
+            (b.0 - a.0) * (y - a.1) - (b.1 - a.1) * (x - a.0) >= 0.0
+        })
+    };
+    let mut grey = vec![0u8; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let mut sum = 0.0f64;
+            for s in 0..16 {
+                let px = x as f64 + (s % 4) as f64 * 0.25 - 0.375;
+                let py = y as f64 + (s / 4) as f64 * 0.25 - 0.375;
+                sum += if inside(px, py) { 35.0 } else { 215.0 };
+            }
+            grey[y * w + x] = (sum / 16.0).round() as u8;
+        }
+    }
+    (w, h, grey)
+}
+
+// ------------------------------------------------------------ corner refine
+
+/// The refiners every input runs: the default; no polish; the widest
+/// search with the largest polish and every side sample; the fewest side
+/// samples with no step floor; a step floor that loses most edges; a step
+/// floor no edge reaches (the wide pass fails, so the clipping correction
+/// reads the input corners). Each with the clipping correction off and for
+/// 6 and 8 cell markers.
+fn refiners() -> Vec<CornerRefiner> {
+    let base = CornerRefinerConfig::DEFAULT;
+    let configs = [
+        base,
+        CornerRefinerConfig {
+            polish_radius: 0.0,
+            ..base
+        },
+        CornerRefinerConfig {
+            search_rate: 0.2,
+            min_radius: 0.5,
+            max_radius: 15.75,
+            polish_radius: 15.75,
+            max_side_samples: 64,
+            ..base
+        },
+        CornerRefinerConfig {
+            max_side_samples: 4,
+            min_step: 0.0,
+            ..base
+        },
+        CornerRefinerConfig {
+            min_step: 40.0,
+            ..base
+        },
+        CornerRefinerConfig {
+            min_step: 1000.0,
+            ..base
+        },
+    ];
+    let mut out = Vec::new();
+    for config in configs {
+        for cells in [0, 6, 8] {
+            out.push(CornerRefiner::new(config).with_marker_cells(cells));
+        }
+    }
+    out
+}
+
+/// The detections the refiner's `apply_into` takes: the default 4x4 and
+/// 36h11 decodes of the integer quads.
+fn refine_detections(input: &Input, integer: &ArucoQuads) -> ArucoDetections {
+    let frame = tight_frame(&input.grey, input.width, input.height);
+    let mut all = ArucoDetections::default();
+    for kind in [K::Aruco4x4_50, K::AprilTag36h11] {
+        let d = dictionary(kind);
+        let mut found = ArucoDetections::default();
+        QuadDetectionDecoder::new(d, d.max_correction_bits)
+            .apply_into(
+                DecodeQuadsArgs {
+                    frame: &frame,
+                    quads: integer,
+                },
+                &mut found,
+            )
+            .expect("decode");
+        all.items.extend(found.items);
+    }
+    all
+}
+
+fn push_refine(out: &mut Vec<u8>, corners: &[RefinedQuad], report: CornerRefineReport) {
+    for v in [
+        report.input_count,
+        report.refined_count,
+        report.unrefined_count,
+        report.polish_fallback_count,
+    ] {
+        out.extend((v as u32).to_le_bytes());
+    }
+    out.extend((corners.len() as u32).to_le_bytes());
+    for q in corners {
+        out.push(u8::from(q.refined));
+        for c in &q.corners {
+            out.extend(c.x.to_bits().to_le_bytes());
+            out.extend(c.y.to_bits().to_le_bytes());
+        }
+    }
+}
+
+pub(super) fn refine_cpu(input: &Input) -> Output {
+    let frame = tight_frame(&input.grey, input.width, input.height);
+    let subpixel = RefinedCorners {
+        items: subpixel_quads(input),
+    };
+    let integer = ArucoQuads {
+        items: integer_quads(&subpixel.items),
+    };
+    let detections = refine_detections(input, &integer);
+    let mut out = Vec::new();
+    let mut refined = RefinedCorners::default();
+    for mut refiner in refiners() {
+        refiner
+            .apply_into(
+                CornerRefineArgs {
+                    frame: &frame,
+                    detections: &detections,
+                },
+                &mut refined,
+            )
+            .expect("refine");
+        push_refine(&mut out, &refined.items, refiner.last_report());
+        refiner
+            .apply_quads_into(
+                CornerRefineQuadsArgs {
+                    frame: &frame,
+                    quads: &integer,
+                },
+                &mut refined,
+            )
+            .expect("refine");
+        push_refine(&mut out, &refined.items, refiner.last_report());
+        refiner
+            .apply_corners_into(
+                CornerRefineCornersArgs {
+                    frame: &frame,
+                    corners: &subpixel,
+                },
+                &mut refined,
+            )
+            .expect("refine");
+        push_refine(&mut out, &refined.items, refiner.last_report());
+    }
+    Output::Bytes(out)
+}
+
+#[cfg(feature = "gpu")]
+pub(super) fn refine_gpu(device: &Device, input: &Input) -> Output {
+    use eidos_daedalus::gpu::{GpuCornerRefine, GpuRefineQuads};
+    use std::cell::RefCell;
+    thread_local! {
+        static KERNEL: core::mem::ManuallyDrop<RefCell<Option<GpuCornerRefine>>> =
+            const { core::mem::ManuallyDrop::new(RefCell::new(None)) };
+    }
+    KERNEL.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let kernel =
+            slot.get_or_insert_with(|| GpuCornerRefine::new(device).expect("the refine kernel"));
+        let subpixel = subpixel_quads(input);
+        let integer = integer_quads(&subpixel);
+        let detections = refine_detections(
+            input,
+            &ArucoQuads {
+                items: integer.clone(),
+            },
+        );
+        let detected: Vec<ArucoQuad> = detections.items.iter().map(|d| d.quad).collect();
+        let mut out = Vec::new();
+        for refiner in refiners() {
+            for quads in [
+                GpuRefineQuads::Integer(&detected),
+                GpuRefineQuads::Integer(&integer),
+                GpuRefineQuads::Corners(&subpixel),
+            ] {
+                let r = kernel
+                    .refine(
+                        device,
+                        &refiner,
+                        &input.grey,
+                        input.width,
+                        input.height,
+                        quads,
+                    )
+                    .expect("refine");
+                push_refine(&mut out, &r.corners, r.report);
             }
         }
         Output::Bytes(out)

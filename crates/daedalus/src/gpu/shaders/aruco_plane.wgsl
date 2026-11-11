@@ -204,11 +204,11 @@ const PASS_WIDE: u32 = 0u;
 const PASS_PEAK: u32 = 1u;
 const PASS_CENTROID: u32 = 2u;
 
-// The `n`-sample profile of `edge_offset` at `p` along `normal`, `radius`
-// either side, into `profile`.
-fn sample_profile(p: vec2<f32>, normal: vec2<f32>, radius: f32, n: u32) {
+// The `n`-sample profile of `edge_offset` (`step` 0.5) or `lobe_edge`
+// (`step` 1) at `p` along `normal`, `radius` either side, into `profile`.
+fn sample_profile(p: vec2<f32>, normal: vec2<f32>, radius: f32, n: u32, step_len: f32) {
     let start = vec2<f32>(exact_keep(p.x - exact_mul(normal.x, radius)), exact_keep(p.y - exact_mul(normal.y, radius)));
-    let step = vec2<f32>(exact_mul(normal.x, 0.5f), exact_mul(normal.y, 0.5f));
+    let step = vec2<f32>(exact_mul(normal.x, step_len), exact_mul(normal.y, step_len));
     let last = f32(n - 1u);
     let end = vec2<f32>(exact_keep(exact_mul(step.x, last) + start.x), exact_keep(exact_mul(step.y, last) + start.y));
     if (segment_is_interior(start, end)) {
@@ -233,14 +233,15 @@ fn gradient_at(g: u32) -> f32 {
     return exact_keep(profile[g + 2u] - profile[g]);
 }
 
-// `edge_offset` of the peak passes: the strongest step's sub-sample
-// offset along `normal` (x), or a miss (y = 0).
-fn edge_offset_peak(p: vec2<f32>, normal: vec2<f32>, radius: f32, min_step: f32) -> vec2<f32> {
+// `edge_offset`: the edge's offset along `normal` (x), its weight (y: the
+// gradient sum with `centroid`, else the peak), with `ramp` the profile's
+// contrast over its peak (z, else 0), and w 1 on a hit, 0 on a miss.
+fn edge_offset(p: vec2<f32>, normal: vec2<f32>, radius: f32, min_step: f32, centroid: bool, ramp: bool) -> vec4<f32> {
     let n = min(rs_usize(exact_div(exact_mul(2.0f, radius), 0.5f)) + 1u, 64u);
     if (n < 3u) {
-        return vec2<f32>(0.0f, 0.0f);
+        return vec4<f32>(0.0f);
     }
-    sample_profile(p, normal, radius, n);
+    sample_profile(p, normal, radius, n, 0.5f);
     let len = n - 2u;
     var best = 0u;
     var peak = gradient_at(0u);
@@ -252,7 +253,29 @@ fn edge_offset_peak(p: vec2<f32>, normal: vec2<f32>, radius: f32, min_step: f32)
         }
     }
     if (rs_is_nan(peak) || peak < min_step) {
-        return vec2<f32>(0.0f, 0.0f);
+        return vec4<f32>(0.0f);
+    }
+    var width = 0.0f;
+    if (ramp) {
+        var low = 3.4028235e38f;
+        var high = -3.4028235e38f;
+        for (var j = 0u; j < n; j++) {
+            low = rs_min(low, profile[j]);
+            high = rs_max(high, profile[j]);
+        }
+        width = exact_div(exact_keep(high - low), peak);
+    }
+    if (centroid) {
+        var sum = 0.0f;
+        var moment = 0.0f;
+        for (var g = 0u; g < len; g++) {
+            let value = gradient_at(g);
+            if (value > 0.0f) {
+                sum = exact_keep(sum + value);
+                moment = exact_keep(moment + exact_mul(value, f32(g + 1u)));
+            }
+        }
+        return vec4<f32>(exact_keep(rs_neg(radius) + exact_mul(exact_div(moment, sum), 0.5f)), sum, width, 1.0f);
     }
     var shift = 0.0f;
     if (best > 0u && best + 1u < len) {
@@ -264,7 +287,7 @@ fn edge_offset_peak(p: vec2<f32>, normal: vec2<f32>, radius: f32, min_step: f32)
         }
     }
     let at = exact_keep(rs_neg(radius) + exact_mul(f32(best + 1u), 0.5f));
-    return vec2<f32>(exact_keep(at + exact_mul(shift, 0.5f)), 1.0f);
+    return vec4<f32>(exact_keep(at + exact_mul(shift, 0.5f)), peak, width, 1.0f);
 }
 
 // A fitted line: a point on it (xy) and its unit direction (zw).
@@ -322,23 +345,54 @@ struct RefineConfig {
     max_side_samples: u32,
 }
 
-// `refine_pass` of a Wide (`density` edge points per pixel of side) or
-// Peak (`radius`) pass on `corners`: the refined corners, `ok` false where
-// the pass fails.
+// `refine_pass` of a Wide (`arg` edge points per pixel of side), Peak
+// (`arg` radius) or Centroid (`arg` largest radius) pass on `corners`: the
+// refined corners, `ok` false where the pass fails, and a Wide pass's mean
+// ramp width (`ramp`, else 0).
 struct Corners {
     c: array<vec2<f32>, 4>,
     ok: bool,
+    ramp: f32,
+}
+
+// `acute_trim`: the share of the side from `at` to `toward` (`length` px)
+// whose `radius` px profiles reach the side from `at` to `other`.
+fn acute_trim(at: vec2<f32>, other: vec2<f32>, toward: vec2<f32>, radius: f32, length: f32) -> f32 {
+    let ux = exact_keep(toward.x - at.x);
+    let uy = exact_keep(toward.y - at.y);
+    let vx = exact_keep(other.x - at.x);
+    let vy = exact_keep(other.y - at.y);
+    let dot = exact_keep(exact_mul(ux, vx) + exact_mul(uy, vy));
+    let uu = exact_keep(exact_mul(ux, ux) + exact_mul(uy, uy));
+    let vv = exact_keep(exact_mul(vx, vx) + exact_mul(vy, vy));
+    let cos = exact_div(dot, exact_sqrt(exact_mul(uu, vv)));
+    if (rs_is_nan(cos) || cos <= 0.0f) {
+        return 0.0f;
+    }
+    let tan = exact_div(exact_sqrt(rs_max(exact_keep(1.0f - exact_mul(cos, cos)), 1.1920929e-7f)), cos);
+    return rs_min(exact_div(exact_div(radius, tan), length), 0.3f);
 }
 
 fn refine_line_pass(corners: array<vec2<f32>, 4>, kind: u32, arg: f32, config: RefineConfig) -> Corners {
     var out: Corners;
     out.c = corners;
     out.ok = false;
+    out.ramp = 0.0f;
     let max_samples = clamp(config.max_side_samples, 4u, 64u);
     let cx = exact_mul(exact_keep(exact_keep(exact_keep(corners[0].x + corners[1].x) + corners[2].x) + corners[3].x), 0.25f);
     let cy = exact_mul(exact_keep(exact_keep(exact_keep(corners[0].y + corners[1].y) + corners[2].y) + corners[3].y), 0.25f);
     var max_radius = 0.0f;
     var lines: array<vec4<f32>, 4>;
+    let wide = kind == PASS_WIDE;
+    let centroid = kind == PASS_CENTROID;
+    var ramp_sum = 0.0f;
+    var ramp_n = 0u;
+    var trim_acute = centroid;
+    for (var i = 0u; i < 4u; i++) {
+        if (!(distance(corners[i], corners[(i + 1u) % 4u]) >= 32.0f)) {
+            trim_acute = false;
+        }
+    }
     for (var side = 0u; side < 4u; side++) {
         let a = corners[side];
         let b = corners[(side + 1u) % 4u];
@@ -356,27 +410,41 @@ fn refine_line_pass(corners: array<vec2<f32>, 4>, kind: u32, arg: f32, config: R
             normal = vec2<f32>(rs_neg(normal.x), rs_neg(normal.y));
         }
         var side_radius = arg;
-        if (kind == PASS_WIDE) {
+        if (wide) {
             side_radius = rs_clamp(exact_mul(config.search_rate, length), config.min_radius, config.max_radius);
+        } else if (centroid) {
+            let r = rs_clamp(exact_mul(0.1f, length), 1.5f, rs_max(arg, 1.5f));
+            side_radius = exact_mul(rs_round(exact_div(r, 0.5f)), 0.5f);
         }
         side_radius = rs_min(side_radius, 15.75f);
         max_radius = rs_max(max_radius, side_radius);
         var samples: u32;
-        if (kind == PASS_WIDE) {
+        var span = exact_keep(0.7f);
+        if (centroid) {
+            samples = clamp(rs_usize(exact_mul(length, 0.5f)), 8u, max(max_samples, 8u));
+            span = exact_keep(0.9f);
+        } else if (wide) {
             samples = clamp(rs_usize(exact_mul(length, arg)), 4u, max_samples);
         } else {
             samples = clamp(rs_usize(exact_div(length, 2.0f)), 4u, max_samples);
         }
-        let span = exact_keep(0.7f);
-        let first = exact_mul(exact_keep(1.0f - span), 0.5f);
+        var first = exact_mul(exact_keep(1.0f - span), 0.5f);
+        if (trim_acute) {
+            let start = rs_max(first, acute_trim(a, corners[(side + 3u) % 4u], b, side_radius, length));
+            let end = rs_min(exact_keep(1.0f - first), exact_keep(1.0f - acute_trim(b, corners[(side + 2u) % 4u], a, side_radius, length)));
+            first = start;
+            span = exact_keep(end - start);
+        }
         var count = 0u;
         for (var k = 0u; k < samples; k++) {
             let t = exact_keep(first + exact_div(exact_mul(span, f32(k)), f32(samples - 1u)));
             let p = vec2<f32>(exact_keep(exact_mul(bx, t) + a.x), exact_keep(exact_mul(by, t) + a.y));
-            let edge = edge_offset_peak(p, normal, side_radius, config.min_step);
-            if (edge.y != 0.0f) {
+            let edge = edge_offset(p, normal, side_radius, config.min_step, centroid, wide);
+            if (edge.w != 0.0f) {
+                ramp_sum = exact_keep(ramp_sum + edge.z);
+                ramp_n += 1u;
                 side_points[count] = vec2<f32>(exact_keep(exact_mul(normal.x, edge.x) + p.x), exact_keep(exact_mul(normal.y, edge.x) + p.y));
-                side_weights[count] = 1.0f;
+                side_weights[count] = select(1.0f, edge.y, centroid);
                 count += 1u;
             }
         }
@@ -398,6 +466,9 @@ fn refine_line_pass(corners: array<vec2<f32>, 4>, kind: u32, arg: f32, config: R
     }
     out.c = refined;
     out.ok = true;
+    if (ramp_n > 0u) {
+        out.ramp = exact_div(ramp_sum, f32(ramp_n));
+    }
     return out;
 }
 

@@ -1338,7 +1338,7 @@ x86_ops = ["aruco_decode", "aruco_corner_refine"]
 # gpu (2026-11-10): one invocation per quad, bit for bit the CPU on this machine's glibc
 # (atan2f, sinf, cosf, hypotf mirrored in shaders/aruco_libm.wgsl); llvmpipe, Radeon, NVIDIA.
 gpu_claims = ["daedalus/src/gpu/aruco.rs", "daedalus/src/gpu/shaders/aruco*.wgsl"]
-gpu_ops = ["aruco_decode"]
+gpu_ops = ["aruco_decode", "aruco_corner_refine"]
 named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 wired_ops.aruco_decode = [["crates/aruco/src/detect/decode_quad/detection.rs", "decode_quads_into("]]
 wired_ops.aruco_corner_refine = [["crates/aruco/src/detect/corner_refine.rs", "refine_pass_timed("]]

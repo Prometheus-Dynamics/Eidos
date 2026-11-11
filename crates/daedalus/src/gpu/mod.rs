@@ -66,7 +66,8 @@ mod tsdf;
 mod wide;
 
 pub use aruco::{
-    GPU_ARUCO_MAX_COORDINATE, GPU_ARUCO_MAX_SIDE, GpuArucoDecode, GpuDecodeQuads, GpuDecoded,
+    GPU_ARUCO_MAX_COORDINATE, GPU_ARUCO_MAX_SIDE, GpuArucoDecode, GpuCornerRefine, GpuDecodeQuads,
+    GpuDecoded, GpuRefineQuads, GpuRefined,
 };
 pub(crate) use audit::mark_warm;
 pub use audit::{copy_report, creates, creates_after_warm, reset as reset_audit};

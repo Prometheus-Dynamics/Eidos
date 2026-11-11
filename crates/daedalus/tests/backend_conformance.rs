@@ -4006,6 +4006,15 @@ const CASES: &[Case] = &[
         gpu: &[("gpu", aruco::libm_gpu)],
     },
     Case {
+        op: "aruco.corner_refine",
+        tolerance: Tolerance::Exact,
+        inputs: aruco::aruco_inputs,
+        reference: aruco::refine_cpu,
+        cpu: aruco::refine_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", aruco::refine_gpu)],
+    },
+    Case {
         op: "calibration.pnp_normal_equations",
         tolerance: Tolerance::Exact,
         inputs: pnp::pnp_inputs,
@@ -4911,6 +4920,7 @@ fn inventory_ops(case_op: &str) -> &'static [&'static str] {
         "aruco.decode" | "aruco.decode_libm" | "aruco.decode_retry" => {
             &["eidos.aruco.aruco_decode"]
         }
+        "aruco.corner_refine" => &["eidos.aruco.aruco_corner_refine"],
         "detectors.tracked_window_masks" => &["eidos.detectors.tracked_window_masks"],
         "calibration.pnp_normal_equations" => &["eidos.calibration.pnp_normal_equations"],
         "calibration.pnp_robust_cost" => &["eidos.calibration.pnp_robust_cost"],

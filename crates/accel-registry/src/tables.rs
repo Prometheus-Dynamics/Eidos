@@ -12575,10 +12575,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/aruco/src/detect/luma_plane/rvv.rs",
         "eidos_aruco::detect::luma_plane::rvv::rvv_profile_samples_match_scalar_exactly",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.aruco.aruco_corner_refine",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/shaders/aruco_refine.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.frame.luma_difference_rows",
