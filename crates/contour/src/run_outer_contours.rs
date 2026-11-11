@@ -639,6 +639,7 @@ fn is_all_foreground(runs: &[RowRun], width: usize, height: usize) -> bool {
 
 /// [`join_components`] over every row of a complete image at once (the
 /// whole-frame call's join, kept as its own loop).
+#[allow(unsafe_code)]
 fn join_all_components(
     runs: &[RowRun],
     offsets: &[usize],
@@ -656,11 +657,15 @@ fn join_all_components(
         bounds.resize(runs.len(), RunBounds::default());
     }
     let label = &mut label[..runs.len()];
-    let parent = &mut parent[..runs.len()];
-    let bounds = &mut bounds[..runs.len()];
+    let mut sets = SetTables::<true>::new(&mut parent[..runs.len()], &mut bounds[..runs.len()]);
     let mut root_count = 0usize;
     for y in 0..height {
-        root_count = join_row(runs, offsets, y, root_count, label, parent, bounds);
+        // SAFETY: `join_row`'s contract for row `y - 1`'s labels. This call
+        // starts with no sets (`root_count` 0) and joins rows `0..height` in
+        // order, so row `y - 1`'s labels, `label[offsets[y - 1]..offsets[y]]`,
+        // are exactly the slice the previous iteration wrote, each a set it
+        // created on `sets` or a root of one; row 0 reads no labels.
+        root_count = unsafe { join_row(runs, offsets, y, root_count, label, &mut sets) };
     }
     root_count
 }
@@ -687,6 +692,7 @@ fn join_all_components(
 /// later, so they are grown, never cleared. Parents always point to lower
 /// set numbers, so one pass in order (the caller's gate) points every set
 /// at its root.
+#[allow(unsafe_code)]
 fn join_components(
     runs: &[RowRun],
     offsets: &[usize],
@@ -705,27 +711,158 @@ fn join_components(
         bounds.resize(runs.len(), RunBounds::default());
     }
     let label = &mut label[..runs.len()];
-    let parent = &mut parent[..runs.len()];
-    let bounds = &mut bounds[..runs.len()];
+    let mut sets = SetTables::<false>::new(&mut parent[..runs.len()], &mut bounds[..runs.len()]);
     for y in rows {
-        root_count = join_row(runs, offsets, y, root_count, label, parent, bounds);
+        // SAFETY: `SetTables::<false>` checks every access, so `join_row`
+        // asks nothing here.
+        root_count = unsafe { join_row(runs, offsets, y, root_count, label, &mut sets) };
     }
     root_count
+}
+
+/// The per-set tables of a join, `parent` and `bounds`, indexed by set
+/// number and of one length.
+///
+/// With `KNOWN` the tables belong to one whole-frame join
+/// ([`join_all_components`]) and their reads and writes are unchecked: in
+/// that join a set number exists only after [`Self::create`] stored at it
+/// with checked indexing (so it is below the tables' length), and every
+/// other number the join holds is copied from one (a label is a created
+/// number or a root, a parent is the set itself or a merge's lower root).
+/// The accessors' `# Safety` sections ask exactly that of `set`. Without
+/// `KNOWN` (the row-slice join, whose row above was labelled by earlier
+/// calls) every access is checked.
+struct SetTables<'a, const KNOWN: bool> {
+    parent: &'a mut [u32],
+    bounds: &'a mut [RunBounds],
+}
+
+impl<'a, const KNOWN: bool> SetTables<'a, KNOWN> {
+    fn new(parent: &'a mut [u32], bounds: &'a mut [RunBounds]) -> Self {
+        assert_eq!(
+            parent.len(),
+            bounds.len(),
+            "one entry per set in each table"
+        );
+        Self { parent, bounds }
+    }
+
+    /// Starts set `set` as its own root with `run`'s box. Checked: a set
+    /// number below the tables' length exists only once this returns.
+    #[inline(always)]
+    fn create(&mut self, set: usize, run: RowRun, y: usize) {
+        self.parent[set] = set as u32;
+        self.bounds[set] = RunBounds::of_run(run, y);
+    }
+
+    /// `parent[set]`.
+    ///
+    /// # Safety
+    /// With `KNOWN`, `set` was created by [`Self::create`] on these tables
+    /// or copied from such a number.
+    #[inline(always)]
+    #[allow(unsafe_code)]
+    unsafe fn parent(&self, set: u32) -> u32 {
+        debug_assert!(
+            (set as usize) < self.parent.len(),
+            "set {set} never created"
+        );
+        if KNOWN {
+            // SAFETY: the caller's contract: `set` was created, and `create`
+            // stored at it with checked indexing, so it is in range.
+            unsafe { *self.parent.get_unchecked(set as usize) }
+        } else {
+            self.parent[set as usize]
+        }
+    }
+
+    /// `parent[set] = to`.
+    ///
+    /// # Safety
+    /// As [`Self::parent`], for `set` and for `to`.
+    #[inline(always)]
+    #[allow(unsafe_code)]
+    unsafe fn set_parent(&mut self, set: u32, to: u32) {
+        debug_assert!(
+            (set as usize) < self.parent.len(),
+            "set {set} never created"
+        );
+        debug_assert!((to as usize) < self.parent.len(), "set {to} never created");
+        if KNOWN {
+            // SAFETY: as `parent`: `set` was created, so it is in range.
+            unsafe { *self.parent.get_unchecked_mut(set as usize) = to }
+        } else {
+            self.parent[set as usize] = to;
+        }
+    }
+
+    /// `bounds[set]`.
+    ///
+    /// # Safety
+    /// As [`Self::parent`]; `bounds` has `parent`'s length (`new`).
+    #[inline(always)]
+    #[allow(unsafe_code)]
+    unsafe fn bounds_mut(&mut self, set: u32) -> &mut RunBounds {
+        debug_assert!(
+            (set as usize) < self.bounds.len(),
+            "set {set} never created"
+        );
+        if KNOWN {
+            // SAFETY: `set` was created, and `create` stored at
+            // `bounds[set]` with checked indexing, so it is in range.
+            unsafe { self.bounds.get_unchecked_mut(set as usize) }
+        } else {
+            &mut self.bounds[set as usize]
+        }
+    }
+
+    /// The root of `node`'s set. Most runs point at their root or one link
+    /// short of it, so two reads without a write settle it; longer paths
+    /// are halved as they are walked, which keeps them short.
+    ///
+    /// # Safety
+    /// As [`Self::parent`], for `node`. Every parent read on the way is a
+    /// created number too (a parent is the set itself or a merge's lower
+    /// root), so the walk stays in range.
+    #[inline(always)]
+    #[allow(unsafe_code)]
+    unsafe fn find_root(&mut self, node: u32) -> u32 {
+        // SAFETY (each call below): `node` is the caller's created number,
+        // and every parent read from a created set is a created set.
+        unsafe {
+            let up = self.parent(node);
+            let up2 = self.parent(up);
+            if up2 == up {
+                return up;
+            }
+            let mut node = up;
+            while self.parent(node) != node {
+                let grandparent = self.parent(self.parent(node));
+                self.set_parent(node, grandparent);
+                node = grandparent;
+            }
+            node
+        }
+    }
 }
 
 /// One row `y` of [`join_components`] (and of [`join_all_components`]):
 /// the row above and this row are sliced once, the row above's labels split
 /// from this row's, so the run and label reads in the loops need no bounds
 /// checks. Returns the new set count.
+///
+/// # Safety
+/// With `KNOWN`, every label of row `y - 1` (`label[offsets[y - 1]..offsets[y]]`)
+/// is a set created on `sets` (see [`SetTables`]).
 #[inline(always)]
-fn join_row(
+#[allow(unsafe_code)]
+unsafe fn join_row<const KNOWN: bool>(
     runs: &[RowRun],
     offsets: &[usize],
     y: usize,
     mut root_count: usize,
     label: &mut [u32],
-    parent: &mut [u32],
-    bounds: &mut [RunBounds],
+    sets: &mut SetTables<'_, KNOWN>,
 ) -> usize {
     let row_start = offsets[y];
     let (above_start, above_end) = if y == 0 {
@@ -745,26 +882,31 @@ fn join_row(
         }
         let mut above = first_above;
         if above < above_runs.len() && above_runs[above].start_x <= run.end_x {
-            let mut root = find_root(parent, above_labels[above]);
+            // SAFETY (this block): `above_labels[..]` are row `y - 1`'s
+            // labels, created sets by this function's contract; `root`,
+            // `other`, `low` and `high` are `find_root` results, so created
+            // sets too.
+            let mut root = unsafe { sets.find_root(above_labels[above]) };
             above += 1;
             while above < above_runs.len() && above_runs[above].start_x <= run.end_x {
-                let other = find_root(parent, above_labels[above]);
+                let other = unsafe { sets.find_root(above_labels[above]) };
                 if other != root {
                     let (low, high) = (root.min(other), root.max(other));
-                    parent[high as usize] = low;
-                    let merged = bounds[high as usize];
-                    bounds[low as usize].merge(&merged);
+                    unsafe {
+                        sets.set_parent(high, low);
+                        let merged = *sets.bounds_mut(high);
+                        sets.bounds_mut(low).merge(&merged);
+                    }
                     root = low;
                 }
                 above += 1;
             }
             *row_label = root;
-            let entry = &mut bounds[root as usize];
+            let entry = unsafe { sets.bounds_mut(root) };
             *entry = entry.with_run(run, y, above - first_above);
         } else {
+            sets.create(root_count, run, y);
             *row_label = root_count as u32;
-            parent[root_count] = root_count as u32;
-            bounds[root_count] = RunBounds::of_run(run, y);
             root_count += 1;
         }
     }
