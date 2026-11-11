@@ -646,7 +646,8 @@ def wired_sites(cells: list[Cell], ops: list[dict], files: dict[str, SourceFile]
     For every CPU SIMD backend with a kernel, the call of one of its kernel
     file's functions from the dispatch code (the family's files first, then
     the crate's); an op lists its sites only when every such backend has
-    one. An op with no SIMD kernel lists the call of its public scalar entry
+    one (a kernel of another crate that its dispatch reaches without a
+    call of the kernel file is left out). An op with no SIMD kernel lists the call of its public scalar entry
     (`fn <op>`) from outside its own file, anywhere in the workspace. The
     manifest's `wired_ops.<op>` (a family key, `[[path, call], ...]`)
     overrides the derivation."""
@@ -677,6 +678,11 @@ def wired_sites(cells: list[Cell], ops: list[dict], files: dict[str, SourceFile]
             defs = FN_DEF.findall(code_of(primary))
             site = (call_site(defs, primary, family, name, o["scalar"])
                     or call_site(defs, primary, in_crate, name, o["scalar"]))
+            if site is None and not primary.startswith(f"{crate}/"):
+                # A kernel of another crate (`rvv_via`) reached through that
+                # crate's own dispatch, not a call of its kernel file: the
+                # op's other backends' sites stand for it.
+                continue
             if site is None:
                 complete = False
                 break

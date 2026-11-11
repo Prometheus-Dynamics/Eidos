@@ -136,7 +136,7 @@ fn reach_lane(column: [&[f32]; 3], i: usize, level: f32, trace: f32) -> bool {
 /// One row of the reach scan (as `rvv::reach_row`): the vertical 3-sums of
 /// the product planes `cov` (rows `width` apart) at row `y`, columns
 /// `x0 - 1 ..= x0 + n`, into `column`, then the bound of each of the `n`
-/// pixels; the last pixel that passes, `None` when none does. `Err(())`
+/// pixels into `bound[..n]` (1 passes, 0 fails). `Err(())`
 /// when the kernel is off, or when an input of the row is subnormal or
 /// below `2^-100` (the scalar code runs).
 ///
@@ -159,7 +159,7 @@ pub(super) fn reach_row(
     trace: f32,
     column: [&mut [f32]; 3],
     bound: &mut [f32],
-) -> Result<Option<usize>, ()> {
+) -> Result<(), ()> {
     let trace_covered = trace == 0.0 || (TRACE_FLOOR..=1.0).contains(&trace);
     if n == 0 || !available() || below(level, PRODUCT_FLOOR) || !trace_covered {
         return Err(());
@@ -334,7 +334,7 @@ pub(super) fn reach_row(
             *v = f32::from(u8::from(reach_lane(column, i, level, trace)));
         }
     }
-    Ok(bound.iter().rposition(|&v| v != 0.0))
+    Ok(())
 }
 
 /// [`super::cov_row_scalar`]'s interior columns on NEON, eight a step from
@@ -687,29 +687,34 @@ mod tests {
         );
     }
 
-    /// The scalar reach row: vertical sums, then the bound per pixel.
+    /// The scalar reach row: vertical sums, then the bound per pixel (1
+    /// passes, 0 fails).
     fn reach_reference(
         cov: [&[f32]; 3],
         width: usize,
         n: usize,
         level: f32,
         trace: f32,
-    ) -> Option<usize> {
+    ) -> Vec<f32> {
         let column: [Vec<f32>; 3] = core::array::from_fn(|c| {
             (0..n + 2)
                 .map(|i| (cov[c][i] + cov[c][width + i]) + cov[c][2 * width + i])
                 .collect()
         });
-        (0..n).rev().find(|&i| {
-            let s = |c: usize| (column[c][i] + column[c][i + 1]) + column[c][i + 2];
-            let (a, b, c) = (s(0), s(1), s(2));
-            let t = level - (a + c) * trace;
-            let (p, q) = (a - t, c - t);
-            (p > 0.0) & (q > 0.0) & (p * q * (1.0 + trace) >= b * b)
-        })
+        (0..n)
+            .map(|i| {
+                let s = |c: usize| (column[c][i] + column[c][i + 1]) + column[c][i + 2];
+                let (a, b, c) = (s(0), s(1), s(2));
+                let t = level - (a + c) * trace;
+                let (p, q) = (a - t, c - t);
+                f32::from(u8::from(
+                    (p > 0.0) & (q > 0.0) & (p * q * (1.0 + trace) >= b * b),
+                ))
+            })
+            .collect()
     }
 
-    /// The NEON reach rows give the scalar flags on planes with subnormal
+    /// The NEON reach rows give the scalar marks, pixel by pixel, on planes with subnormal
     /// inputs, tiny normals where products and differences come out
     /// subnormal, zeros of both signs and ordinary products; rows the guard
     /// sends back return `Err`, and the NEON lanes run on most rows.
@@ -731,10 +736,13 @@ mod tests {
                 let mut column: [Vec<f32>; 3] = core::array::from_fn(|_| vec![0.0; w]);
                 let mut bound = vec![0.0; w];
                 let want = reach_reference(cov, w, n, 0.0, TRACE);
-                assert_eq!(want, None);
+                assert!(want.iter().all(|&v| v == 0.0));
                 let [c0, c1, c2] = &mut column;
-                let got = reach_row(cov, w, 1, 1, n, 0.0, TRACE, [c0, c1, c2], &mut bound);
-                assert_eq!(got, if available() { Ok(want) } else { Err(()) });
+                let got = reach_row(cov, w, 1, 1, n, 0.0, TRACE, [c0, c1, c2], &mut bound[..n]);
+                assert_eq!(got, if available() { Ok(()) } else { Err(()) });
+                if available() {
+                    assert_eq!(bound[..n], want[..]);
+                }
 
                 let mut state = 0x2545_f491_4f6c_dd1du64;
                 let mut next = move || {
@@ -783,11 +791,17 @@ mod tests {
                     let mut column: [Vec<f32>; 3] = core::array::from_fn(|_| vec![f32::NAN; w]);
                     let mut bound = vec![f32::NAN; w];
                     let [c0, c1, c2] = &mut column;
-                    let got = reach_row(cov, w, 1, 1, n, level, TRACE, [c0, c1, c2], &mut bound);
-                    if let Ok(got) = got {
-                        assert_eq!(got, want, "round {round} width {w} level {level:e}");
+                    let got =
+                        reach_row(cov, w, 1, 1, n, level, TRACE, [c0, c1, c2], &mut bound[..n]);
+                    if got.is_ok() {
+                        let bits = |s: &[f32]| s.iter().map(|f| f.to_bits()).collect::<Vec<_>>();
+                        assert_eq!(
+                            bits(&bound[..n]),
+                            bits(&want),
+                            "round {round} width {w} level {level:e}"
+                        );
                         ran += 1;
-                        found += usize::from(want.is_some());
+                        found += usize::from(want.contains(&1.0));
                     }
                 }
                 if available() {

@@ -305,8 +305,9 @@ pub(crate) fn widen_differences(leaving: &[f32], entering: &[f32], out: &mut [f6
 /// One row of the reach scan: the vertical 3-sums of the three product
 /// planes `cov` (rows `width` apart) at row `y`, columns `x0 - 1 ..= x0 +
 /// n`, into `column`, then the bound of each of the `n` pixels (the scalar
-/// code's test, `f32` in its order); the last pixel that passes, `None`
-/// when none does. `Err(())` without V (the scalar code runs).
+/// code's test, `f32` in its order) into `marks[..n]` (1 passes, 0 fails).
+/// `Err(())` without V (the scalar code runs). RVV keeps subnormals and
+/// rounds to nearest (set here), so every lane is the scalar value.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn reach_row(
     cov: [&[f32]; 3],
@@ -317,8 +318,9 @@ pub(crate) fn reach_row(
     level: f32,
     trace: f32,
     column: [&mut [f32]; 3],
-) -> Result<Option<usize>, ()> {
-    if n == 0 || !available() {
+    marks: &mut [f32],
+) -> Result<(), ()> {
+    if n == 0 || marks.len() < n || !available() {
         return Err(());
     }
     let mut sums: [*mut f32; 3] = [core::ptr::null_mut(); 3];
@@ -364,16 +366,14 @@ pub(crate) fn reach_row(
         }
         sums[c] = out.as_mut_ptr();
     }
-    let last: isize;
-    // SAFETY: V is present; each of `sums` points at `n + 2` values.
+    // SAFETY: V is present; each of `sums` points at `n + 2` values and
+    // `marks` holds `n`.
     unsafe {
         asm!(
             ".option push",
             ".option arch, +v",
             "frrm {rm}",
             "fsrmi 0",
-            "li {last}, -1",
-            "li {i}, 0",
             "1:",
             "vsetvli {vl}, {k}, e32, m2, ta, ma",
             // a, b, c: the 3-sums of the column sums along the row
@@ -413,29 +413,24 @@ pub(crate) fn reach_row(
             "vfmul.vv v6, v6, v6",
             "vmfge.vv v16, v12, v6",
             "vmand.mm v0, v1, v16",
-            "vcpop.m {t}, v0",
-            "beqz {t}, 2f",
-            "vid.v v18",
-            "vmv.s.x v20, zero",
-            "vredmaxu.vs v20, v18, v20, v0.t",
-            "vmv.x.s {t}, v20",
-            "add {last}, {i}, {t}",
-            "2:",
+            // 1.0 where the pixel passes, 0.0 where it fails
+            "vmv.v.i v18, 0",
+            "vfmerge.vfm v18, v18, {one}, v0",
+            "vse32.v v18, ({o})",
             "slli {t}, {vl}, 2",
             "add {xx}, {xx}, {t}",
             "add {xy}, {xy}, {t}",
             "add {yy}, {yy}, {t}",
-            "add {i}, {i}, {vl}",
+            "add {o}, {o}, {t}",
             "sub {k}, {k}, {vl}",
             "bnez {k}, 1b",
             "fsrm {rm}",
             ".option pop",
             vl = out(reg) _,
             t = out(reg) _,
-            i = out(reg) _,
             rm = out(reg) _,
-            last = out(reg) last,
             k = inout(reg) n => _,
+            o = inout(reg) marks.as_mut_ptr() => _,
             xx = inout(reg) sums[0] => _,
             xy = inout(reg) sums[1] => _,
             yy = inout(reg) sums[2] => _,
@@ -443,14 +438,15 @@ pub(crate) fn reach_row(
             trace = in(freg) trace,
             grow = in(freg) 1.0f32 + trace,
             zero = in(freg) 0.0f32,
+            one = in(freg) 1.0f32,
             out("v0") _, out("v1") _, out("v2") _, out("v3") _, out("v4") _, out("v5") _,
             out("v6") _, out("v7") _, out("v8") _, out("v9") _, out("v10") _, out("v11") _,
-            out("v12") _, out("v13") _, out("v14") _, out("v15") _, out("v16") _, out("v18") _,
-            out("v19") _, out("v20") _,
+            out("v12") _, out("v13") _, out("v14") _, out("v15") _, out("v16") _, out("v17") _,
+            out("v18") _, out("v19") _,
             options(nostack),
         );
     }
-    Ok((last >= 0).then_some(last as usize))
+    Ok(())
 }
 
 #[cfg(test)]
@@ -620,16 +616,114 @@ mod tests {
         );
     }
 
+    /// The RVV reach rows give the scalar marks and column sums bit for bit
+    /// at every row width to 72 and longer ones (several vector lengths a
+    /// row at each VLEN), levels around the responses so pixels pass and
+    /// fail, subnormal and signed-zero products included; and the region
+    /// search finds the same peaks with its values on the RVV route.
     #[test]
     fn rvv_reach_matches_scalar() {
-        use crate::response::{ReachScratch, min_eigen_reach};
+        use crate::response::{ReachScratch, min_eigen_peaks};
         use crate::route::Route;
         use eidos_frame::BorrowedLuma;
         crate::accel::conform(
             "eidos.features.response_reach_scan",
             daedalus_accel::Backend::Rvv,
             || {
-                let mut found = 0;
+                let mut state = 0x2545_f491_4f6c_dd1du64;
+                let mut next = move || {
+                    state ^= state << 13;
+                    state ^= state >> 7;
+                    state ^= state << 17;
+                    state
+                };
+                let trace = 1.0f32 / 65536.0;
+                let (mut passed, mut failed) = (0usize, 0usize);
+                for n in (1..=72).chain([95, 129, 300]) {
+                    for round in 0..12 {
+                        let width = n + 2 + (next() % 5) as usize;
+                        let x0 = 1 + (next() % (width - n - 1) as u64) as usize;
+                        let cov: [Vec<f32>; 3] = core::array::from_fn(|_| {
+                            (0..3 * width)
+                                .map(|_| {
+                                    let r = next();
+                                    let m = 1.0 + (r >> 40) as f32 / (1u64 << 24) as f32;
+                                    let v = match r % 11 {
+                                        0 => 0.0,
+                                        1 => -0.0,
+                                        2 => f32::from_bits((r >> 9) as u32 & 0x007f_ffff),
+                                        3 => m * 2f32.powi(-(64 + (r >> 20) as i32 % 40)),
+                                        _ => m * 2f32.powi(-(3 + (r >> 20) as i32 % 20)),
+                                    };
+                                    if r & 0x100 != 0 { -v } else { v }
+                                })
+                                .collect()
+                        });
+                        let level = match round % 3 {
+                            0 => -1.0e9,
+                            1 => 1.0e-40,
+                            _ => f32::from_bits((next() >> 40) as u32 % 0x3d00_0000),
+                        };
+                        let rows = [&cov[0][..], &cov[1][..], &cov[2][..]];
+                        let mut column: [Vec<f32>; 3] =
+                            core::array::from_fn(|_| vec![f32::NAN; width]);
+                        let mut marks = vec![f32::NAN; n];
+                        let [c0, c1, c2] = &mut column;
+                        let got = reach_row(
+                            rows,
+                            width,
+                            x0,
+                            1,
+                            n,
+                            level,
+                            trace,
+                            [c0, c1, c2],
+                            &mut marks,
+                        );
+                        if !available() {
+                            assert_eq!(got, Err(()));
+                            continue;
+                        }
+                        assert_eq!(got, Ok(()), "n {n} round {round}");
+                        let want_column: [Vec<f32>; 3] = core::array::from_fn(|c| {
+                            let at = |r: usize| &cov[c][r * width + x0 - 1..][..n + 2];
+                            let (a, m, b) = (at(0), at(1), at(2));
+                            (0..n + 2).map(|i| (a[i] + m[i]) + b[i]).collect()
+                        });
+                        let v = &want_column;
+                        let want: Vec<f32> = (0..n)
+                            .map(|i| {
+                                let a = (v[0][i] + v[0][i + 1]) + v[0][i + 2];
+                                let b = (v[1][i] + v[1][i + 1]) + v[1][i + 2];
+                                let c = (v[2][i] + v[2][i + 1]) + v[2][i + 2];
+                                let t = level - (a + c) * trace;
+                                let (p, q) = (a - t, c - t);
+                                let pass = (p > 0.0) & (q > 0.0) & (p * q * (1.0 + trace) >= b * b);
+                                f32::from(u8::from(pass))
+                            })
+                            .collect();
+                        let bits = |s: &[f32]| s.iter().map(|f| f.to_bits()).collect::<Vec<_>>();
+                        assert_eq!(bits(&marks), bits(&want), "n {n} round {round}");
+                        for c in 0..3 {
+                            assert_eq!(
+                                bits(&column[c][..n + 2]),
+                                bits(&want_column[c]),
+                                "n {n} round {round} column {c}"
+                            );
+                        }
+                        passed += want.iter().filter(|&&m| m != 0.0).count();
+                        failed += want.iter().filter(|&&m| m == 0.0).count();
+                    }
+                }
+                if available() {
+                    assert!(
+                        passed > 500 && failed > 500,
+                        "{passed} passing, {failed} failing"
+                    );
+                }
+
+                // The region search on the RVV route: the same peaks and values.
+                let mut peaks = 0;
                 for (w, h) in [(9usize, 7usize), (24, 17), (41, 33), (70, 21)] {
                     for seed in 0..12u64 {
                         let data = rows(w * h, seed * 31 + w as u64);
@@ -645,16 +739,30 @@ mod tests {
                         let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
                         let window = (1 + seed as usize % 3, 1, w - 1 - seed as usize % 2, h - 1);
                         for threshold in [0.0f32, 1e-4, 1e-3, 0.01, 0.05] {
-                            let (mut a, mut b) = (ReachScratch::default(), ReachScratch::default());
-                            let want =
-                                min_eigen_reach(image, window, threshold, &mut a, Route::Scalar);
-                            let got = min_eigen_reach(image, window, threshold, &mut b, Route::Rvv);
-                            assert_eq!(got, want, "{w}x{h} seed {seed} threshold {threshold}");
-                            found += usize::from(want.is_some());
+                            let run = |route| {
+                                let mut scratch = ReachScratch::default();
+                                let mut out = Vec::new();
+                                min_eigen_peaks(
+                                    image,
+                                    window,
+                                    threshold,
+                                    &mut scratch,
+                                    route,
+                                    |x, y, r| out.push((x, y, r.to_bits())),
+                                );
+                                out
+                            };
+                            let want = run(Route::Scalar);
+                            assert_eq!(
+                                run(Route::Rvv),
+                                want,
+                                "{w}x{h} seed {seed} threshold {threshold}"
+                            );
+                            peaks += want.len();
                         }
                     }
                 }
-                assert!(found > 20, "{found} windows with a reach");
+                assert!(peaks > 20, "{peaks} peaks");
             },
         );
     }

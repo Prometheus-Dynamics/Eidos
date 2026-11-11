@@ -65,7 +65,7 @@ pub(crate) struct ResponseScratch {
     column_sums: [Vec<f64>; 3],
 }
 
-/// Buffers of [`min_eigen_reach`]: the derivative products of the image's
+/// Buffers of [`min_eigen_peaks`]: the derivative products of the image's
 /// rows it computed, which [`min_eigen_map`] then reuses.
 #[derive(Debug, Default)]
 pub(crate) struct ReachScratch {
@@ -111,7 +111,7 @@ impl ReachScratch {
     }
 }
 
-/// The margin [`min_eigen_reach`] adds to its `f32` responses, as a
+/// The margin the reach bound ([`reach_pass`]) adds to its `f32` responses, as a
 /// fraction of the trace and as an absolute term. The `f32` box sums and
 /// eigenvalue differ from the exact path's (`f64` running sums rounded to
 /// `f32`, then the same eigenvalue) by under `16 * 2^-24` of the trace
@@ -122,128 +122,12 @@ impl ReachScratch {
 const REACH_TRACE: f32 = 1.0 / 65536.0;
 const REACH_ABSOLUTE: f32 = 1.0 / 1_073_741_824.0;
 
-/// The bottom-right extent of the pixels of `window` (`(x0, y0, x1, y1)`,
-/// ends exclusive, at least one pixel in from every border of `image`)
-/// whose 3x3 minimum-eigenvalue response can exceed `threshold`: the last
-/// such column and the last such row, or `None` when no pixel can. The
-/// responses are bounded in `f32` from the same derivative products as
-/// [`response_map`] (whose values at these pixels are its own `f64` sums,
-/// which a conservative margin covers), so every pixel right of the column
-/// or below the row has a response of at most `threshold` there.
-// The reference of the RVV, ARMv7 and AVX2 reach-row kernels (their
-// conformance tests). Since 507d4c4c the region search runs
-// `min_eigen_peaks`, whose per-pixel marks (`reach_marks`) these kernels,
-// which return only the last passing column, do not compute.
-#[allow(dead_code)]
-pub(crate) fn min_eigen_reach(
-    image: BorrowedLuma<'_>,
-    window: (usize, usize, usize, usize),
-    threshold: f32,
-    scratch: &mut ReachScratch,
-    route: Route,
-) -> Option<(usize, usize)> {
-    let (width, height) = (image.width(), image.height());
-    let (x0, y0, x1, y1) = window;
-    debug_assert!(x0 >= 1 && y0 >= 1 && x1 < width && y1 < height);
-    // Stale values past `done` are never read.
-    for row in scratch.cov.iter_mut() {
-        row.resize(width * height, 0.0);
-    }
-    scratch.done.clear();
-    scratch.done.resize(height, false);
-    if x0 >= x1 || y0 >= y1 {
-        return None;
-    }
-    for row in scratch.column.iter_mut() {
-        row.resize(width, 0.0);
-    }
-    scratch.bound.resize(width, 0.0);
-    scratch.products(image, y0 - 1, route);
-    scratch.products(image, y0, route);
-    let level = threshold - REACH_ABSOLUTE;
-    let n = x1 - x0;
-    let mut reach: Option<(usize, usize)> = None;
-    for y in y0..y1 {
-        scratch.products(image, y + 1, route);
-        let ReachScratch {
-            cov, column, bound, ..
-        } = &mut *scratch;
-        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
-        if matches!(route, Route::Rvv) {
-            let [c0, c1, c2] = column;
-            let rows = [&cov[0][..], &cov[1][..], &cov[2][..]];
-            let lanes = [&mut c0[..], &mut c1[..], &mut c2[..]];
-            if let Ok(last) = rvv::reach_row(rows, width, x0, y, n, level, REACH_TRACE, lanes) {
-                if let Some(last) = last {
-                    let column = x0 + last;
-                    reach = Some((reach.map_or(column, |r| r.0.max(column)), y));
-                }
-                continue;
-            }
-        }
-        #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
-        if matches!(route, Route::Armv7) {
-            let [c0, c1, c2] = column;
-            let rows = [&cov[0][..], &cov[1][..], &cov[2][..]];
-            let lanes = [&mut c0[..], &mut c1[..], &mut c2[..]];
-            if let Ok(last) =
-                armv7::reach_row(rows, width, x0, y, n, level, REACH_TRACE, lanes, bound)
-            {
-                if let Some(last) = last {
-                    let column = x0 + last;
-                    reach = Some((reach.map_or(column, |r| r.0.max(column)), y));
-                }
-                continue;
-            }
-        }
-        #[cfg(all(feature = "x86", target_arch = "x86_64"))]
-        if matches!(route, Route::X86) {
-            let [c0, c1, c2] = column;
-            let rows = [&cov[0][..], &cov[1][..], &cov[2][..]];
-            let lanes = [&mut c0[..], &mut c1[..], &mut c2[..]];
-            if let Ok(last) = x86_sums::reach_row(rows, width, x0, y, n, level, REACH_TRACE, lanes)
-            {
-                if let Some(last) = last {
-                    let column = x0 + last;
-                    reach = Some((reach.map_or(column, |r| r.0.max(column)), y));
-                }
-                continue;
-            }
-        }
-        // Vertical sums of the columns `x0 - 1 ..= x1`, at 0 ..= n + 1.
-        for c in 0..3 {
-            let out = &mut column[c][..n + 2];
-            let at = |r: usize| &cov[c][r * width + x0 - 1..][..n + 2];
-            let (a, m, b) = (at(y - 1), at(y), at(y + 1));
-            for i in 0..n + 2 {
-                out[i] = (a[i] + m[i]) + b[i];
-            }
-        }
-        let [xx, xy, yy] = [0, 1, 2].map(|c| {
-            let v = &column[c][..];
-            (&v[..n], &v[1..][..n], &v[2..][..n])
-        });
-        // The response `(a + c) / 2 - sqrt(((a - c) / 2)^2 + b^2)` exceeds
-        // `t` exactly when `a > t`, `c > t` and `(a - t)(c - t) > b^2` (the
-        // square root moved to the other side and squared); `t` is lowered
-        // by the margin and the product raised by it.
-        let out = &mut bound[..n];
-        for i in 0..n {
-            let a = (xx.0[i] + xx.1[i]) + xx.2[i];
-            let b = (xy.0[i] + xy.1[i]) + xy.2[i];
-            let c = (yy.0[i] + yy.1[i]) + yy.2[i];
-            out[i] = f32::from(u8::from(reach_pass(a, b, c, level)));
-        }
-        if let Some(last) = bound[..n].iter().rposition(|&v| v != 0.0) {
-            let column = x0 + last;
-            reach = Some((reach.map_or(column, |r| r.0.max(column)), y));
-        }
-    }
-    reach
-}
-
 /// Whether the response of a pixel with `f32` box sums `a`, `b`, `c` can
-/// exceed `level + REACH_ABSOLUTE` (see [`min_eigen_reach`]).
+/// exceed `level + REACH_ABSOLUTE`, `level` being the threshold less
+/// `REACH_ABSOLUTE`. The sums and the test are `f32` from the same
+/// derivative products as [`response_map`] (whose values are its own `f64`
+/// sums, which the margins cover), so a pixel that fails has a response of
+/// at most the threshold there.
 #[inline(always)]
 fn reach_pass(a: f32, b: f32, c: f32, level: f32) -> bool {
     let t = level - (a + c) * REACH_TRACE;
@@ -254,10 +138,11 @@ fn reach_pass(a: f32, b: f32, c: f32, level: f32) -> bool {
 /// The reach bound of one row of the region search: `marks[i]` is 1 when
 /// the pixel whose column sums start at `column[..][i]` (each row of
 /// `column` holds `marks.len() + 2` vertical sums) can exceed
-/// `level + REACH_ABSOLUTE` (see [`reach_pass`]), else 0. The neon64 kernel
-/// of `eidos.features.response_reach_scan` is this loop as LLVM vectorizes
-/// it (`fadd`/`fmul`/`fcmgt`/`fcmge` on `.4s` lanes), kept out of line so
-/// the asm check finds it.
+/// `level + REACH_ABSOLUTE` (see [`reach_pass`]), else 0. The scalar form of
+/// `eidos.features.response_reach_scan`, whose RVV, ARMv7 and AVX2 kernels
+/// (`reach_row`) give the same marks bit for bit; its neon64 kernel is this
+/// loop as LLVM vectorizes it (`fadd`/`fmul`/`fcmgt`/`fcmge` on `.4s`
+/// lanes), kept out of line so the asm check finds it.
 #[inline(never)]
 fn reach_marks(column: [&[f32]; 3], level: f32, marks: &mut [f32]) {
     let n = marks.len();
@@ -270,13 +155,49 @@ fn reach_marks(column: [&[f32]; 3], level: f32, marks: &mut [f32]) {
     }
 }
 
+/// The route's reach-row kernel: the vertical 3-sums of `cov` at row `y`,
+/// columns `x0 - 1 ..= x0 + n`, into `column`, and the [`reach_marks`] of
+/// the `n` pixels from `x0` into `marks`. False when the route has none or
+/// declines the row (the scalar loops run).
+#[allow(clippy::too_many_arguments, unused_variables)]
+fn reach_row(
+    route: Route,
+    cov: &[Vec<f32>; 3],
+    width: usize,
+    x0: usize,
+    y: usize,
+    n: usize,
+    level: f32,
+    column: &mut [Vec<f32>; 3],
+    marks: &mut [f32],
+) -> bool {
+    let rows = [&cov[0][..], &cov[1][..], &cov[2][..]];
+    let [c0, c1, c2] = column;
+    let lanes = [&mut c0[..], &mut c1[..], &mut c2[..]];
+    match route {
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        Route::Rvv => {
+            rvv::reach_row(rows, width, x0, y, n, level, REACH_TRACE, lanes, marks).is_ok()
+        }
+        #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+        Route::Armv7 => {
+            armv7::reach_row(rows, width, x0, y, n, level, REACH_TRACE, lanes, marks).is_ok()
+        }
+        #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+        Route::X86 => {
+            x86_sums::reach_row(rows, width, x0, y, n, level, REACH_TRACE, lanes, marks).is_ok()
+        }
+        _ => false,
+    }
+}
+
 /// The 3x3 local maxima of the minimum-eigenvalue map (block size 3) of
 /// `image` inside `window` (`(x0, y0, x1, y1)`, ends exclusive, one pixel in
 /// from every border) whose response exceeds `threshold`, in row-major
 /// order, as `emit(x, y, response)`: the pixels [`response_map`] and a 3x3
 /// peak test find, with its values.
 ///
-/// Only the pixels the [`min_eigen_reach`] bound lets through get their
+/// Only the pixels the bound ([`reach_pass`]) lets through get their
 /// exact response, the rest being at most `threshold` there: a pixel above
 /// the threshold is a peak exactly when no such pixel around it is larger,
 /// since every pixel the bound rules out is below it. The exact response
@@ -355,22 +276,24 @@ pub(crate) fn min_eigen_peaks(
             }
             continue;
         }
-        // Vertical sums of the columns `bx0 - 1 ..= bx1`, at 0 ..= n + 1.
         let n = bx1 - bx0;
-        for c in 0..3 {
-            let col = &mut column[c][..n + 2];
-            let at = |r: usize| &cov[c][r * width + bx0 - 1..][..n + 2];
-            let (a, m, b) = (at(y - 1), at(y), at(y + 1));
-            for i in 0..n + 2 {
-                col[i] = (a[i] + m[i]) + b[i];
-            }
-        }
         let marks = &mut bound[..n];
-        reach_marks(
-            [&column[0][..], &column[1][..], &column[2][..]],
-            level,
-            marks,
-        );
+        if !reach_row(route, cov, width, bx0, y, n, level, column, marks) {
+            // Vertical sums of the columns `bx0 - 1 ..= bx1`, at 0 ..= n + 1.
+            for c in 0..3 {
+                let col = &mut column[c][..n + 2];
+                let at = |r: usize| &cov[c][r * width + bx0 - 1..][..n + 2];
+                let (a, m, b) = (at(y - 1), at(y), at(y + 1));
+                for i in 0..n + 2 {
+                    col[i] = (a[i] + m[i]) + b[i];
+                }
+            }
+            reach_marks(
+                [&column[0][..], &column[1][..], &column[2][..]],
+                level,
+                marks,
+            );
+        }
         for (i, &mark) in marks.iter().enumerate() {
             if mark != 0.0 {
                 out[bx0 + i - rx0] = exact(bx0 + i, y);

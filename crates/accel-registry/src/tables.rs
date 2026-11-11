@@ -47,8 +47,8 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.filter.blur_box", "box, Gaussian, median, speckle, bilateral, guided, local min/max/range filters", "crates/filter/src/blur/mod.rs").wired_at(&[CallSite::new("crates/filter/src/blur/baseline/box_blur/mod.rs", "neon::box_3tap_horizontal_row_u16"), CallSite::new("crates/filter/src/blur/median/mod.rs", "baseline::median_blur_rows_5x5_clamp_scalar_columns_native_contiguous"), CallSite::new("crates/filter/src/blur/box_blur/mod.rs", "box_blur_rows_3x3_clamp_vector(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zba])]),
     Op::new("eidos.filter.blur_gaussian", "box, Gaussian, median, speckle, bilateral, guided, local min/max/range filters", "crates/filter/src/blur/mod.rs").wired_at(&[CallSite::new("crates/filter/src/blur/baseline/gaussian/mod.rs", "neon::gaussian_3tap_vertical_row_u16"), CallSite::new("crates/filter/src/blur/median/mod.rs", "baseline::median_blur_rows_5x5_clamp_scalar_columns_native_contiguous"), CallSite::new("crates/filter/src/blur/box_blur/mod.rs", "box_blur_rows_3x3_clamp_vector(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zba])]),
     Op::new("eidos.filter.blur_median", "box, Gaussian, median, speckle, bilateral, guided, local min/max/range filters", "crates/filter/src/blur/mod.rs").wired_at(&[CallSite::new("crates/filter/src/blur/baseline/box_blur/mod.rs", "neon::box_3tap_horizontal_row_u16"), CallSite::new("crates/filter/src/blur/median/mod.rs", "baseline::median_blur_rows_5x5_clamp_scalar_columns_native_contiguous"), CallSite::new("crates/filter/src/blur/box_blur/mod.rs", "box_blur_rows_3x3_clamp_vector(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zba])]),
-    Op::new("eidos.filter.blur_median_radius2", "box, Gaussian, median, speckle, bilateral, guided, local min/max/range filters", "crates/filter/src/blur/mod.rs").could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zba])]),
-    Op::new("eidos.filter.denoise_speckles", "box, Gaussian, median, speckle, bilateral, guided, local min/max/range filters", "crates/filter/src/blur/mod.rs").could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zba])]),
+    Op::new("eidos.filter.blur_median_radius2", "box, Gaussian, median, speckle, bilateral, guided, local min/max/range filters", "crates/filter/src/blur/mod.rs").wired_at(&[CallSite::new("crates/filter/src/blur/baseline/box_blur/mod.rs", "neon::box_3tap_horizontal_row_u16"), CallSite::new("crates/filter/src/blur/median/mod.rs", "baseline::median_blur_rows_5x5_clamp_scalar_columns_native_contiguous")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zba])]),
+    Op::new("eidos.filter.denoise_speckles", "box, Gaussian, median, speckle, bilateral, guided, local min/max/range filters", "crates/filter/src/blur/mod.rs").wired_at(&[CallSite::new("crates/filter/src/blur/baseline/box_blur/mod.rs", "neon::box_3tap_horizontal_row_u16"), CallSite::new("crates/filter/src/blur/median/mod.rs", "baseline::median_blur_rows_5x5_clamp_scalar_columns_native_contiguous")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zba])]),
     Op::new("eidos.filter.filter_bilateral", "box, Gaussian, median, speckle, bilateral, guided, local min/max/range filters", "crates/filter/src/blur/mod.rs").wired_at(&[CallSite::new("crates/filter/src/blur/baseline/bilateral/mod.rs", "bilateral_3x3_interior_row_vector(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zba])]),
     Op::new("eidos.filter.filter_fast_guided", "box, Gaussian, median, speckle, bilateral, guided, local min/max/range filters", "crates/filter/src/blur/mod.rs").wired_at(&[CallSite::new("crates/filter/src/blur/guided.rs", "backend::note_vector_row")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zba])]),
     Op::new("eidos.filter.filter_local", "box, Gaussian, median, speckle, bilateral, guided, local min/max/range filters", "crates/filter/src/blur/mod.rs").wired_at(&[CallSite::new("crates/filter/src/blur/baseline/median_speckle/mod.rs", "median_3x3_vector_route("), CallSite::new("crates/filter/src/blur/baseline/local_filters/mod.rs", "eidos_frame::fill_u8_row")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zba])]),
@@ -164,10 +164,10 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.contour.approximate_douglas_peucker", "contour geometry: Douglas-Peucker farthest point, path length, area, hull", "crates/contour/src/analysis/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::farthest_from_line"), CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::open_path_length")]),
     Op::new("eidos.contour.contour_perimeter", "contour geometry: Douglas-Peucker farthest point, path length, area, hull", "crates/contour/src/analysis/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::farthest_from_line"), CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::open_path_length")]),
     Op::new("eidos.contour.contour_area_and_hull", "contour geometry: Douglas-Peucker farthest point, path length, area, hull", "crates/contour/src/analysis/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::farthest_from_line"), CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::open_path_length")]),
-    Op::new("eidos.draw.overlay_frame", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs"),
+    Op::new("eidos.draw.overlay_frame", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "pixels::packed_vector_route"), CallSite::new("crates/draw/src/primitives/luma/mod.rs", "neon::line")]),
     Op::new("eidos.draw.overlay_frame_additive", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "pixels::packed_vector_route"), CallSite::new("crates/draw/src/primitives/luma/mod.rs", "neon::line")]),
     Op::new("eidos.draw.overlay_frame_replace", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "write_frame_overlay_row(")]),
-    Op::new("eidos.draw.overlay_frame_source_over", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs"),
+    Op::new("eidos.draw.overlay_frame_source_over", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "pixels::packed_vector_route"), CallSite::new("crates/draw/src/primitives/luma/mod.rs", "neon::line")]),
     Op::new("eidos.draw.overlay_mask", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "masked_pattern_row("), CallSite::new("crates/draw/src/primitives/luma/mod.rs", "neon::line")]),
     Op::new("eidos.draw.overlay_mask_additive", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "masked_pattern_row("), CallSite::new("crates/draw/src/primitives/luma/mod.rs", "neon::line")]),
     Op::new("eidos.draw.overlay_mask_replace", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "masked_pattern_row("), CallSite::new("crates/draw/src/primitives/luma/mod.rs", "neon::line")]),
@@ -207,7 +207,7 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.features.feature_pyramid", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/pyramid/mod.rs", "neon::plan_row"), CallSite::new("crates/features/src/pyramid/mod.rs", "blur_row(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.features.corner_subpix", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/features/src/subpix.rs", "refine_corners(image")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.features.response_box_sums", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/response/mod.rs", "row_sums3(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
-    Op::new("eidos.features.response_reach_scan", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/response/mod.rs", "reach_marks([&column")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
+    Op::new("eidos.features.response_reach_scan", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/response/mod.rs", "reach_row(route, cov")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.features.match", "descriptor Hamming distance and brute-force matching", "crates/features/src/distance/mod.rs").wired_at(&[CallSite::new("crates/features/src/distance/mod.rs", "armv7::hamming_to_all")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::X86Avx2, &[Ext::Popcnt]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.depth.census_transform", "multi-view plane sweep: census, warped costs over planes, coarse band, SGM, pick", "crates/depth/src/lib.rs").wired_at(&[CallSite::new("crates/depth/src/census.rs", "vector::census_distances")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::X86Avx2, &[Ext::Popcnt]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zba])]),
     Op::new("eidos.depth.plane_sweep", "multi-view plane sweep: census, warped costs over planes, coarse band, SGM, pick", "crates/depth/src/lib.rs").wired_at(&[CallSite::new("crates/depth/src/sweep/mod.rs", "census_planes("), CallSite::new("crates/depth/src/sweep/mod.rs", "census_planes_rows(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::X86Avx2, &[Ext::Popcnt]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zba])]),
@@ -218,7 +218,7 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.depth.semidense_depth", "depth consistency, temporal depth filter, semi-dense depth, stereo block matching and SGBM", "crates/depth/src/consistency.rs").wired_at(&[CallSite::new("crates/depth/src/semidense/mod.rs", "refine(")]),
     Op::new("eidos.depth.stereo_block_matching", "depth consistency, temporal depth filter, semi-dense depth, stereo block matching and SGBM", "crates/depth/src/consistency.rs").wired_at(&[CallSite::new("crates/depth/src/stereo/bm.rs", "prefilter_xsobel(")]),
     Op::new("eidos.depth.stereo_sgbm", "depth consistency, temporal depth filter, semi-dense depth, stereo block matching and SGBM", "crates/depth/src/consistency.rs").wired_at(&[CallSite::new("crates/depth/src/stereo/sgbm.rs", "block_costs(")]),
-    Op::new("eidos.depth.depth_downsample_remap", "depth consistency, temporal depth filter, semi-dense depth, stereo block matching and SGBM", "crates/depth/src/consistency.rs").wired_at(&[CallSite::new("crates/daedalus/src/dense.rs", "downsample_half("), CallSite::new("crates/depth/src/stereo/rectified.rs", "remap_bilinear(left"), CallSite::new("crates/depth/src/image.rs", "rvv::half_row("), CallSite::new("crates/depth/src/image.rs", "rvv::remap_bilinear(")]),
+    Op::new("eidos.depth.depth_downsample_remap", "depth consistency, temporal depth filter, semi-dense depth, stereo block matching and SGBM", "crates/depth/src/consistency.rs").wired_at(&[CallSite::new("crates/daedalus/src/dense.rs", "downsample_halvings(full"), CallSite::new("crates/depth/src/stereo/rectified.rs", "remap_bilinear(left"), CallSite::new("crates/depth/src/image.rs", "rvv::half_row("), CallSite::new("crates/depth/src/image.rs", "rvv::remap_bilinear(")]),
     Op::new("eidos.reconstruction.tsdf_integrate", "TSDF integration, marching cubes, raycast", "crates/reconstruction/src/blocks.rs").wired_at(&[CallSite::new("crates/reconstruction/src/integrate.rs", "atan_reduced_lanes(")]).could_use(&[(Backend::Neon64, &[Ext::Crc32]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::Rvv, &[Ext::Zba])]),
     Op::new("eidos.reconstruction.marching_cubes", "TSDF integration, marching cubes, raycast", "crates/reconstruction/src/blocks.rs").wired_at(&[CallSite::new("crates/daedalus/src/dense.rs", "self.extractor.begin("), CallSite::new("crates/reconstruction/src/blocks.rs", "rvv::decode_run(")]).could_use(&[(Backend::Neon64, &[Ext::Crc32]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::Rvv, &[Ext::Zba])]),
     Op::new("eidos.reconstruction.tsdf_raycast", "TSDF integration, marching cubes, raycast", "crates/reconstruction/src/blocks.rs").wired_at(&[CallSite::new("crates/reconstruction/src/raycast.rs", "march(")]).could_use(&[(Backend::Neon64, &[Ext::Crc32]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::Rvv, &[Ext::Zba])]),
@@ -11279,19 +11279,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.response_reach_scan",
         Backend::X86Avx2,
-        Status::Gap(
-            "the AVX2 reach-row kernel (response/x86_sums.rs) returns the last passing column; the region search takes per-pixel marks since 507d4c4c, so it runs only in its conformance test",
-        ),
+        "crates/features/src/response/x86.rs",
+        "eidos_features::response::x86_sums::x86_reach_rows_match_scalar_with_subnormals",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.response_reach_scan",
         Backend::X86Sse2,
-        Status::Gap(
-            "the AVX2 reach-row kernel (response/x86_sums.rs) returns the last passing column; the region search takes per-pixel marks since 507d4c4c, so it runs only in its conformance test",
-        ),
+        "crates/features/src/response/x86.rs",
+        "eidos_features::response::x86_sums::x86_reach_rows_match_scalar_with_subnormals",
     ),
     Kernel::missing(
         "eidos.features.response_reach_scan",
@@ -11305,19 +11303,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos_features::tests::corners::bounded_region_corners_match_the_whole_rectangles",
     )
     .with_symbol("response::reach_marks"),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.response_reach_scan",
         Backend::Neon32,
-        Status::Gap(
-            "the ARMv7 reach-row kernel (response/armv7.rs) returns the last passing column; the region search takes per-pixel marks since 507d4c4c, so it runs only in its conformance test",
-        ),
+        "crates/features/src/response/armv7.rs",
+        "eidos_features::response::armv7::armv7_reach_rows_match_scalar_with_subnormals",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.response_reach_scan",
         Backend::Rvv,
-        Status::Gap(
-            "the RVV reach-row kernel (response/rvv.rs) returns the last passing column; the region search takes per-pixel marks since 507d4c4c, so it runs only in its conformance test",
-        ),
+        "crates/features/src/response/rvv.rs",
+        "eidos_features::response::rvv::rvv_reach_matches_scalar",
     ),
     Kernel::implemented(
         "eidos.features.response_reach_scan",
