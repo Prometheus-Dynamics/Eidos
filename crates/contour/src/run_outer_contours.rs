@@ -126,7 +126,8 @@ pub(crate) struct RunOuterContourScratch {
     parent: Vec<u32>,
     /// Per set: its bounds while it is a root.
     bounds: Vec<RunBounds>,
-    /// Per set: the gate passed.
+    /// Per set: its component passed the gate (so a run's own set tells
+    /// whether it is traced, with one read).
     keep: Vec<bool>,
     /// The runs of the traced components, as `(run index, row)` in scan
     /// order: the first `kept_runs` entries are this call's.
@@ -515,19 +516,19 @@ where
     // Every set, root or not, with the gate evaluated without a branch:
     // which of them are still roots follows the image, so a branch on it
     // mispredicts often. A merged set's `bounds` entry is stale but always
-    // a valid box, and its `keep` is false. Sets merge into lower ones, so
-    // in order each set's parent already points at its root when the set
-    // is reached, and one step points the set there too.
+    // a valid box. Sets merge into lower ones, so in order each merged
+    // set's parent is reached before it and already holds its component's
+    // `keep`, which the set copies: the gather below then reads one byte
+    // per run, not the run's root and then the root's flag.
     let (mut components, mut kept_components) = (0usize, 0usize);
     {
-        let parent = &mut parent[..root_count];
+        let parent = &parent[..root_count];
         let bounds = &bounds[..root_count];
         let keep = &mut keep[..root_count];
         for set in 0..root_count {
             let bounds = bounds[set];
             let up = parent[set];
             let root = up == set as u32;
-            parent[set] = parent[up as usize];
             let (box_width, box_height) = bounds.size();
             let solid_too_large =
                 (gate.solid_max_side > 0) & (box_width.max(box_height) >= gate.solid_max_side);
@@ -536,7 +537,7 @@ where
                 & (box_width >= gate.min_width)
                 & (box_height >= gate.min_height)
                 & !(solid_too_large & !bounds.has_hole());
-            keep[set] = traced;
+            keep[set] = traced | (!root & keep[up as usize]);
             if traced {
                 eidos_core::dataflow::push_box(
                     u32::from(bounds.min_x),
@@ -560,22 +561,19 @@ where
 
     // The kept components' runs, in scan order, gathered without a branch
     // (every run is written, the count moves only for kept ones), so the
-    // paint and trace loops below visit only them. Every set now points at
-    // its root.
+    // paint and trace loops below visit only them.
     if kept.len() < run_count {
         kept.resize(run_count, (0, 0));
     }
     let mut kept_runs = 0usize;
     {
         let label = &label[..run_count];
-        let parent = &parent[..root_count];
         let keep = &keep[..root_count];
         let kept = &mut kept[..run_count];
         for y in 0..height {
             for index in offsets[y]..offsets[y + 1] {
-                let root = parent[label[index] as usize];
                 kept[kept_runs] = (index as u32, y as u32);
-                kept_runs += usize::from(keep[root as usize]);
+                kept_runs += usize::from(keep[label[index] as usize]);
             }
         }
     }
