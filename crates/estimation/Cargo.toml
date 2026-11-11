@@ -25,6 +25,9 @@ std = ["eidos-calibration/std", "eidos-core/std"]
 serde = ["std", "dep:serde", "eidos-calibration/serde"]
 # RVV 1.0 lanes for the solver's Schur complement (riscv64; scalar without V).
 neon = ["eidos-calibration/neon"]
+# Test lanes only: the EIDOS_ARMV7_NEON=0 override of the 32-bit ARM NEON
+# detection (see eidos-frame).
+backend-test-override = ["eidos-calibration/backend-test-override"]
 rvv = ["dep:eidos-frame", "eidos-frame/rvv", "eidos-calibration/rvv"]
 
 [lints.rust]

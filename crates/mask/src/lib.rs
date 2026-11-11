@@ -23,6 +23,7 @@ pub type EidosResult<T> = Result<T, EidosError>;
 
 #[cfg(test)]
 mod accel;
+mod byte_mask_frame_copy;
 mod byte_mask_pixel_count;
 mod byte_morphology;
 mod byte_roi_cleanup;
@@ -45,6 +46,20 @@ mod threshold;
 mod tile_mean;
 mod types;
 
+pub use byte_mask_frame_copy::{
+    ByteMaskFrameCopier, ByteMaskFrameCopyArgs, ByteMaskFrameCopyConfig, ByteMaskFrameCopyReport,
+    ByteMaskFrameCopyScratch, ByteMaskFrameEnsureArgs, ByteMaskFrameEnsureConfig,
+    ByteMaskFrameEnsureReport, ByteMaskFrameEnsureScratch, ByteMaskFrameEnsurer,
+    TraceByteMaskFrameCopier, TraceByteMaskFrameCopyArgs, TraceByteMaskFrameCopyCleanArgs,
+    TraceByteMaskFrameCopyCleanConfig, TraceByteMaskFrameCopyCleanReport,
+    TraceByteMaskFrameCopyCleanScratch, TraceByteMaskFrameCopyCleaner,
+    TraceByteMaskFrameCopyConfig, TraceByteMaskFrameCopyReport, TraceByteMaskFrameCopyScratch,
+    TraceByteMaskFrameEnsureArgs, TraceByteMaskFrameEnsureCleanArgs,
+    TraceByteMaskFrameEnsureCleanConfig, TraceByteMaskFrameEnsureCleanReport,
+    TraceByteMaskFrameEnsureCleanScratch, TraceByteMaskFrameEnsureCleaner,
+    TraceByteMaskFrameEnsureConfig, TraceByteMaskFrameEnsureReport,
+    TraceByteMaskFrameEnsureScratch, TraceByteMaskFrameEnsurer, byte_mask_frame,
+};
 pub use byte_mask_pixel_count::{
     ByteMaskPixelCountArgs, ByteMaskPixelCountConfig, ByteMaskPixelCountReport,
     ByteMaskPixelCountScratch, ByteMaskPixelCounter,
