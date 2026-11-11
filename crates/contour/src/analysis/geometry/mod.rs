@@ -228,8 +228,8 @@ fn hull_quad_into(
         return;
     }
     // The hull is counter-clockwise in (x, y); follow the contour's winding.
-    let contour_area: i64 = signed_area2(&contour.points);
-    let hull_area: i64 = signed_area2(&scratch.hull_points);
+    let contour_area = signed_area2(&contour.points);
+    let hull_area = signed_area2(&scratch.hull_points);
     if (contour_area < 0) != (hull_area < 0) {
         scratch.hull_points.reverse();
     }
@@ -300,15 +300,18 @@ fn fills_too_little(contour: &[PointI], quad: &[PointI]) -> bool {
     enclosed < SMALL_HULL_QUAD_MIN_FILL * polygon_area(quad)
 }
 
-fn signed_area2(points: &[PointI]) -> i64 {
-    let cross =
-        |a: PointI, b: PointI| i64::from(a.x) * i64::from(b.y) - i64::from(b.x) * i64::from(a.y);
+/// Twice the signed area in `i128`: a term reaches 2^63 and the sum of `n`
+/// terms `n` times that, past `i64`; every sum `i64` holds is unchanged.
+fn signed_area2(points: &[PointI]) -> i128 {
+    let cross = |a: PointI, b: PointI| {
+        i128::from(i64::from(a.x) * i64::from(b.y)) - i128::from(i64::from(b.x) * i64::from(a.y))
+    };
     let (Some(&first), Some(&last)) = (points.first(), points.last()) else {
         return 0;
     };
     // The closing edge last: the same integer sum as indexing `(i + 1) %
     // len`, without a division per point.
-    let mut sum = 0i64;
+    let mut sum = 0i128;
     for pair in points.windows(2) {
         sum += cross(pair[0], pair[1]);
     }
@@ -880,7 +883,10 @@ pub fn min_area_rect(contour: &Contour) -> Option<RotatedRect> {
     for i in 0..hull.points.len() {
         let a = hull.points[i];
         let b = hull.points[(i + 1) % hull.points.len()];
-        let angle = ((b.y - a.y) as f32).atan2((b.x - a.x) as f32);
+        // The exact differences (an `i32` difference can pass `i32`).
+        let dy = (i64::from(b.y) - i64::from(a.y)) as f32;
+        let dx = (i64::from(b.x) - i64::from(a.x)) as f32;
+        let angle = dy.atan2(dx);
         let cos = angle.cos();
         let sin = angle.sin();
         let mut min_x = f32::INFINITY;
@@ -1078,13 +1084,29 @@ mod tests {
         (best_start, best_end)
     }
 
-    fn signed_area2_reference(points: &[PointI]) -> i64 {
-        let mut sum = 0i64;
+    fn signed_area2_reference(points: &[PointI]) -> i128 {
+        let mut sum = 0i128;
         for (index, a) in points.iter().enumerate() {
             let b = points[(index + 1) % points.len()];
-            sum += i64::from(a.x) * i64::from(b.y) - i64::from(b.x) * i64::from(a.y);
+            sum += i128::from(a.x) * i128::from(b.y) - i128::from(b.x) * i128::from(a.y);
         }
         sum
+    }
+
+    /// Twice the signed area holds its sum when the terms pass `i64`.
+    #[test]
+    fn signed_area2_holds_its_sum_across_the_i32_range() {
+        let p = |x, y| PointI { x, y };
+        let square = [
+            p(i32::MIN, i32::MIN),
+            p(i32::MAX, i32::MIN),
+            p(i32::MAX, i32::MAX),
+            p(i32::MIN, i32::MAX),
+        ];
+        let side = i128::from(i32::MAX) - i128::from(i32::MIN);
+        assert_eq!(signed_area2(&square), 2 * side * side);
+        let reversed: Vec<PointI> = square.iter().rev().copied().collect();
+        assert_eq!(signed_area2(&reversed), -2 * side * side);
     }
 
     #[test]

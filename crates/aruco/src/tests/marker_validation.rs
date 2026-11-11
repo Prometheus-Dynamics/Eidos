@@ -435,3 +435,32 @@ fn a_smaller_noisier_reading_inside_a_marker_is_nested() {
         "the marker is not inside its cell"
     );
 }
+
+/// The geometry gate takes exact differences, cross products and squared
+/// sides: a convex quad spanning the `i32` range passes, and a bow tie
+/// across it is still not convex.
+#[test]
+fn geometry_gate_takes_exact_sides_across_the_i32_range() {
+    use crate::decode::validate::check_geometry;
+    let quad = |corners: [(i32, i32); 4]| ArucoQuad {
+        corners: corners.map(|(x, y)| PointI { x, y }),
+    };
+    let (lo, hi) = (i32::MIN, i32::MAX);
+    let config = MarkerValidationConfig::default();
+    assert_eq!(
+        check_geometry(
+            &quad([(lo, lo), (hi, lo), (hi, hi), (lo, hi)]),
+            (640, 480),
+            config
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        check_geometry(
+            &quad([(lo, lo), (hi, hi), (hi, lo), (lo, hi)]),
+            (640, 480),
+            config
+        ),
+        Err(MarkerRejectReason::NotConvex)
+    );
+}

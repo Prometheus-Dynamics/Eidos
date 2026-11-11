@@ -30,38 +30,55 @@ fn list(c: u32, k: u32) -> vec2<u32> {
     return contours[c * LISTS + k];
 }
 
-// The CPU's `cross(a, b, c)`: wrapped i32 differences, i64 products.
-fn cross_i64(a: vec2<i32>, b: vec2<i32>, c: vec2<i32>) -> vec2<u32> {
-    return u64_sub(mul_i64(b.x - a.x, c.y - a.y), mul_i64(b.y - a.y, c.x - a.x));
+// The sign of the CPU's `cross(a, b, c)` (exact differences, i128
+// products): -1, 0 or 1.
+fn cross_sign(a: vec2<i32>, b: vec2<i32>, c: vec2<i32>) -> i32 {
+    let l = diff_product(signed_diff(b.x, a.x), signed_diff(c.y, a.y));
+    let r = diff_product(signed_diff(b.y, a.y), signed_diff(c.x, a.x));
+    if (all(l == r)) {
+        return 0;
+    }
+    if (l.x != r.x) {
+        return select(1, -1, l.x == 1u);
+    }
+    // Same sign: the larger magnitude decides, flipped when negative.
+    let greater = !u64_le(l.yz, r.yz);
+    return select(-1, 1, greater != (l.x == 1u));
 }
 
-// `signed_area2` of a list: twice the signed area, wrapping i64 (the sum's
-// order does not matter).
-fn signed_area2(r: vec2<u32>) -> vec2<u32> {
-    var sum = vec2<u32>(0u, 0u);
+// Twice the signed area of the points of `r`, the CPU's `signed_area2`:
+// i64 terms summed in i128 (the sum's order does not matter).
+fn signed_area2(r: vec2<u32>) -> vec4<u32> {
+    var sum = vec4<u32>(0u);
     for (var i = 0u; i < r.y; i++) {
         let a = pts[r.x + i];
         let b = pts[r.x + (i + 1u) % r.y];
-        sum = u64_add(sum, u64_sub(mul_i64(a.x, b.y), mul_i64(b.x, a.y)));
+        sum = u128_add(sum, i128_of(mul_i64(a.x, b.y)));
+        sum = u128_sub(sum, i128_of(mul_i64(b.x, a.y)));
     }
     return sum;
 }
 
-fn abs_to_f32(v: vec2<u32>) -> f32 {
-    var m = v;
-    if (i64_negative(m)) {
-        m = u64_sub(vec2<u32>(0u, 0u), m);
-    }
-    return u64_to_f32(m);
+fn i128_negative(v: vec4<u32>) -> bool {
+    return (v.w & SIGN) != 0u;
 }
 
-// `polygon_area` of four points.
+fn abs_to_f32(v: vec4<u32>) -> f32 {
+    var m = v;
+    if (i128_negative(m)) {
+        m = u128_sub(vec4<u32>(0u), m);
+    }
+    return u128_to_f32(m);
+}
+
+// `polygon_area` of four points (an i128 sum).
 fn quad_area(q: array<vec2<i32>, 4>) -> f32 {
-    var sum = vec2<u32>(0u, 0u);
+    var sum = vec4<u32>(0u);
     for (var i = 0u; i < 4u; i++) {
         let a = q[i];
         let b = q[(i + 1u) % 4u];
-        sum = u64_add(sum, u64_sub(mul_i64(a.x, b.y), mul_i64(b.x, a.y)));
+        sum = u128_add(sum, i128_of(mul_i64(a.x, b.y)));
+        sum = u128_sub(sum, i128_of(mul_i64(b.x, a.y)));
     }
     return abs_to_f32(sum) * 0.5;
 }
@@ -70,11 +87,10 @@ fn quad_area(q: array<vec2<i32>, 4>) -> f32 {
 fn quad_convex(q: array<vec2<i32>, 4>) -> bool {
     var sign = 0;
     for (var i = 0u; i < 4u; i++) {
-        let v = cross_i64(q[i], q[(i + 1u) % 4u], q[(i + 2u) % 4u]);
-        if (v.x == 0u && v.y == 0u) {
+        let current = cross_sign(q[i], q[(i + 1u) % 4u], q[(i + 2u) % 4u]);
+        if (current == 0) {
             continue;
         }
-        let current = select(1, -1, i64_negative(v));
         if (sign == 0) {
             sign = current;
         } else if (sign != current) {
@@ -168,7 +184,7 @@ fn quads(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) 
         let hull = list(c, 3u);
         if (hull.y >= 4u) {
             // The hull is counter-clockwise; follow the contour's winding.
-            let reversed = i64_negative(signed_area2(contour)) != i64_negative(signed_area2(hull));
+            let reversed = i128_negative(signed_area2(contour)) != i128_negative(signed_area2(hull));
             let quad = list(c, select(4u, 5u, reversed));
             if (quad.y == 4u) {
                 let corners = four(quad);

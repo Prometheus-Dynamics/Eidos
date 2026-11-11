@@ -6728,8 +6728,8 @@ impl SliverDiagonalCompletionBuilder {
         for side in 0..4 {
             let a = args.corners[side];
             let b = args.corners[(side + 1) & 3];
-            let dx = (b.x - a.x) as f32;
-            let dy = (b.y - a.y) as f32;
+            let dx = (i64::from(b.x) - i64::from(a.x)) as f32;
+            let dy = (i64::from(b.y) - i64::from(a.y)) as f32;
             let len = (dx * dx + dy * dy).sqrt();
             if len > max_len {
                 max_len = len;
@@ -6952,9 +6952,9 @@ fn roi_box_quad_passes_basic_filters(quad: RoiBoxQuad) -> bool {
     for side in 0..4 {
         let a = quad.corners[side];
         let b = quad.corners[(side + 1) & 3];
-        let dx = (a.x - b.x) as i64;
-        let dy = (a.y - b.y) as i64;
-        if dx.saturating_mul(dx) + dy.saturating_mul(dy) < 16 {
+        let dx = i64::from(a.x) - i64::from(b.x);
+        let dy = i64::from(a.y) - i64::from(b.y);
+        if dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy)) < 16 {
             return false;
         }
     }
@@ -7903,6 +7903,26 @@ impl ComponentRunBoundaryPointCollector {
 #[cfg(test)]
 mod roi_box_quad_tests {
     use super::*;
+
+    /// The side-length check takes exact differences: opposite corners
+    /// `i32::MAX` apart are a long side, not a wrapped one-pixel side.
+    #[test]
+    fn basic_filters_take_exact_sides_across_the_i32_range() {
+        let p = |x, y| PointI { x, y };
+        let wide = RoiBoxQuad {
+            corners: [
+                p(i32::MAX, i32::MAX),
+                p(i32::MIN, i32::MAX),
+                p(i32::MIN, i32::MIN),
+                p(i32::MAX, i32::MIN),
+            ],
+        };
+        assert!(roi_box_quad_passes_basic_filters(wide));
+        let small = RoiBoxQuad {
+            corners: [p(3, 3), p(0, 3), p(0, 0), p(3, 0)],
+        };
+        assert!(!roi_box_quad_passes_basic_filters(small));
+    }
 
     #[test]
     fn builds_roi_box_quad_with_frame_clamp() {

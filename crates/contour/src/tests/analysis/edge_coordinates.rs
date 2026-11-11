@@ -101,3 +101,44 @@ fn hulls_and_convexity_hold_across_the_i32_range() {
     ];
     assert!(!polygon_is_convex(&dented));
 }
+
+/// `min_area_rect` takes each hull edge's angle from its exact difference.
+#[test]
+fn min_area_rect_takes_exact_edge_angles_across_the_i32_range() {
+    let square = Contour {
+        points: vec![
+            p(i32::MIN, i32::MIN),
+            p(i32::MAX, i32::MIN),
+            p(i32::MAX, i32::MAX),
+            p(i32::MIN, i32::MAX),
+        ],
+    };
+    let rect = crate::min_area_rect(&square).expect("rect");
+    let side = 4_294_967_296.0f32;
+    assert_eq!(rect.size.width, side);
+    assert_eq!(rect.size.height, side);
+    assert_eq!(rect.angle_degrees.rem_euclid(90.0), 0.0);
+}
+
+/// The sliver completion measures sides from exact differences: a side
+/// `i32::MAX` apart is the major side, not a wrapped one-pixel side.
+#[test]
+fn sliver_completion_measures_exact_sides_across_the_i32_range() {
+    let builder = crate::SliverDiagonalCompletionBuilder::default();
+    let mut out = Vec::new();
+    let report = builder.append_into(
+        crate::SliverDiagonalCompletionArgs {
+            corners: [
+                p(i32::MIN, 0),
+                p(i32::MAX, 0),
+                p(i32::MAX, 1),
+                p(i32::MIN, 1),
+            ],
+        },
+        &mut Default::default(),
+        &mut out,
+    );
+    assert_eq!(report.variants, 2);
+    assert_eq!(out[0].corners[1], p(i32::MAX, 0));
+    assert_eq!(out[0].corners[3], p(i32::MIN, 0));
+}

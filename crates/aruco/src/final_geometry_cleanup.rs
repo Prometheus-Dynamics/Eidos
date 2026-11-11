@@ -368,8 +368,8 @@ fn quad_side_aspect(quad: ArucoQuad) -> f32 {
     for index in 0..4 {
         let a = quad.corners[index];
         let b = quad.corners[(index + 1) & 3];
-        let dx = (a.x - b.x) as f32;
-        let dy = (a.y - b.y) as f32;
+        let dx = (i64::from(a.x) - i64::from(b.x)) as f32;
+        let dy = (i64::from(a.y) - i64::from(b.y)) as f32;
         let side = (dx.mul_add(dx, dy * dy)).sqrt();
         min_side = min_side.min(side);
         max_side = max_side.max(side);
@@ -382,8 +382,8 @@ fn point_in_quad_f32(point: (f32, f32), quad: ArucoQuad) -> bool {
     for index in 0..4 {
         let a = quad.corners[index];
         let b = quad.corners[(index + 1) & 3];
-        let cross = (b.x - a.x) as f32 * (point.1 - a.y as f32)
-            - (b.y - a.y) as f32 * (point.0 - a.x as f32);
+        let cross = (i64::from(b.x) - i64::from(a.x)) as f32 * (point.1 - a.y as f32)
+            - (i64::from(b.y) - i64::from(a.y)) as f32 * (point.0 - a.x as f32);
         if cross.abs() <= f32::EPSILON {
             continue;
         }

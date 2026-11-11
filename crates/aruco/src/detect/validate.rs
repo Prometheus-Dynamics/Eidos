@@ -626,11 +626,12 @@ pub(crate) fn check_geometry(
 ) -> Result<(), MarkerRejectReason> {
     let corners = quad.corners;
     if config.require_convex {
-        let mut sign = 0i64;
+        let mut sign = 0i128;
         for i in 0..4 {
             let (a, b, c) = (corners[i], corners[(i + 1) % 4], corners[(i + 2) % 4]);
-            let cross = i64::from(b.x - a.x) * i64::from(c.y - b.y)
-                - i64::from(b.y - a.y) * i64::from(c.x - b.x);
+            // Exact: `i64` differences, `i128` products.
+            let d = |p: i32, q: i32| i128::from(i64::from(p) - i64::from(q));
+            let cross = d(b.x, a.x) * d(c.y, b.y) - d(b.y, a.y) * d(c.x, b.x);
             if cross == 0 || (sign != 0 && cross.signum() != sign) {
                 return Err(MarkerRejectReason::NotConvex);
             }
@@ -638,10 +639,12 @@ pub(crate) fn check_geometry(
         }
     }
     let mut perimeter = 0.0f64;
-    let mut min_side_sq = i64::MAX;
+    let mut min_side_sq = i128::MAX;
     for i in 0..4 {
         let (a, b) = (corners[i], corners[(i + 1) % 4]);
-        let (dx, dy) = (i64::from(b.x - a.x), i64::from(b.y - a.y));
+        // Exact: a squared side reaches 2^65.
+        let dx = i128::from(i64::from(b.x) - i64::from(a.x));
+        let dy = i128::from(i64::from(b.y) - i64::from(a.y));
         let side_sq = dx * dx + dy * dy;
         min_side_sq = min_side_sq.min(side_sq);
         perimeter += (side_sq as f64).sqrt();

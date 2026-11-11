@@ -350,8 +350,8 @@ pub(crate) fn component_oriented_boxes(
     for side in 0..4 {
         let a = original.corners[side];
         let b = original.corners[(side + 1) & 3];
-        let dx = (b.x - a.x) as f32;
-        let dy = (b.y - a.y) as f32;
+        let dx = (i64::from(b.x) - i64::from(a.x)) as f32;
+        let dy = (i64::from(b.y) - i64::from(a.y)) as f32;
         let len = (dx * dx + dy * dy).sqrt();
         if len > 1.0 {
             axes.push((dx / len, dy / len));

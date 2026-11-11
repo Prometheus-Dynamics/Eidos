@@ -980,8 +980,8 @@ fn quad_opposite_side_ratio_x100(quad: ArucoQuad) -> usize {
     for (index, length) in lengths.iter_mut().enumerate() {
         let a = quad.corners[index];
         let b = quad.corners[(index + 1) & 3];
-        let dx = (b.x - a.x) as f32;
-        let dy = (b.y - a.y) as f32;
+        let dx = (i64::from(b.x) - i64::from(a.x)) as f32;
+        let dy = (i64::from(b.y) - i64::from(a.y)) as f32;
         *length = dx.hypot(dy);
     }
     let ratio = |a: f32, b: f32| {

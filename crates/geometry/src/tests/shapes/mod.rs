@@ -373,3 +373,26 @@ fn perspective_transform_applies_composes_and_inverts() {
             .is_none()
     );
 }
+
+/// The integer point helpers take exact differences: points `i32::MAX`
+/// apart measure that far, not a wrapped pixel.
+#[test]
+fn integer_point_helpers_take_exact_differences_across_the_i32_range() {
+    let p = |x, y| PointI { x, y };
+    let (lo, hi) = (p(i32::MIN, 0), p(i32::MAX, 0));
+    let span = 4_294_967_296.0f32;
+    assert_eq!(point_i_distance(lo, hi), span);
+    assert_eq!(point_i_side_angle(hi, lo), std::f32::consts::PI);
+    let quad = [lo, hi, p(i32::MAX, 1), p(i32::MIN, 1)];
+    let flipped = [hi, lo, p(i32::MIN, 1), p(i32::MAX, 1)];
+    assert_eq!(point_quad_i_avg_corner_dist2(quad, flipped), span * span);
+    assert_eq!(point_quad_i_min_cyclic_corner_dist2(quad, quad), 0.0);
+    assert_eq!(point_quad_i_min_cyclic_corner_dist2(quad, flipped), 0.0);
+    let wide = [
+        p(i32::MIN, i32::MIN),
+        p(i32::MAX, i32::MIN),
+        p(i32::MAX, i32::MAX),
+        p(i32::MIN, i32::MAX),
+    ];
+    assert!(point_quad_i_contains_f32(wide, PointF { x: 0.0, y: 0.0 }));
+}
