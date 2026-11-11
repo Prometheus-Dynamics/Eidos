@@ -6,9 +6,22 @@
 //! chunks; the last chunk of a row overlaps the one before (interpolations
 //! store the same values twice), and sums run over the flat buffers with
 //! their own tail.
+//!
+//! The window kernels serve every core class. A chunk's four taps go through
+//! two independent two-term multiply-accumulate chains joined by one add,
+//! two chunks a step with all their loads issued first, and the Gram, dot
+//! and absolute sums run two accumulator sets. They began as the in-order
+//! (Cortex-A53/A55) variants and replaced the one-chain, one-chunk defaults
+//! when llvm-mca (2026-11-11, cycles per chunk) found them as fast or
+//! faster on every class: pixel interpolation A55 28-35.5 -> 18.5-24.5, A76
+//! 9.6-12.1 -> 8.3-9.3; derivative interpolation A55 11-15 -> 6.1-9.25, A76
+//! 2.8-4.3 -> 2.3-2.6; residuals A55 19.7-22.3 -> 13.3-16.3, A76 6.7-8.1 ->
+//! 5.7-6.4; Gram A55 7.0 -> 6.25, A76 3.02 both; dot2 A55 5.0 -> 4.0, A76
+//! 1.68 -> 1.51; absolute sum A55 10.0 -> 6.5, A76 5.03 -> 2.03 (A53 tracks
+//! the A55; docs/accel/core-classes.md).
 
 use core::arch::aarch64::{
-    int16x4_t, int16x8_t, int32x4_t, uint32x4_t, vabsq_s16, vaddl_u8, vaddq_s16, vaddq_u8,
+    int16x4_t, int16x8_t, int32x4_t, vabsq_s16, vaddl_u8, vaddq_s16, vaddq_s32, vaddq_u8,
     vaddq_u16, vaddq_u32, vaddvq_s64, vaddvq_u32, vcombine_s16, vcombine_u8, vdup_n_s16,
     vdupq_n_s16, vdupq_n_s32, vdupq_n_s64, vdupq_n_u8, vdupq_n_u16, vdupq_n_u32, vget_high_s16,
     vget_high_u8, vget_low_s16, vget_low_u8, vld1_u8, vld1q_s16, vld1q_u8, vld1q_u8_x4, vld2q_u8,
@@ -52,82 +65,6 @@ impl Taps {
     }
 }
 
-/// The weighted sums of four tap vectors, as two halves of four 32-bit
-/// lanes.
-#[target_feature(enable = "neon")]
-#[inline]
-fn weighted(
-    a: int16x8_t,
-    b: int16x8_t,
-    c: int16x8_t,
-    d: int16x8_t,
-    t: &Taps,
-) -> (int32x4_t, int32x4_t) {
-    let lo = vmlal_s16(
-        vmlal_s16(
-            vmlal_s16(vmull_s16(vget_low_s16(a), t.w00), vget_low_s16(b), t.w01),
-            vget_low_s16(c),
-            t.w10,
-        ),
-        vget_low_s16(d),
-        t.w11,
-    );
-    let hi = vmlal_s16(
-        vmlal_s16(
-            vmlal_s16(vmull_s16(vget_high_s16(a), t.w00), vget_high_s16(b), t.w01),
-            vget_high_s16(c),
-            t.w10,
-        ),
-        vget_high_s16(d),
-        t.w11,
-    );
-    (lo, hi)
-}
-
-/// Eight bilinear pixel values from the taps at `p0` and `p1` (and one
-/// byte on), in [`super::VALUE_ONE`] units. Reads nine bytes from each.
-///
-/// # Safety
-///
-/// `p0` and `p1` must each be readable for nine bytes.
-#[target_feature(enable = "neon")]
-#[inline]
-unsafe fn pixel_lanes(p0: *const u8, p1: *const u8, t: &Taps) -> int16x8_t {
-    // SAFETY: the caller guarantees nine readable bytes from `p0` and `p1`.
-    let (a, b, c, d) = unsafe {
-        (
-            vreinterpretq_s16_u16(vmovl_u8(vld1_u8(p0))),
-            vreinterpretq_s16_u16(vmovl_u8(vld1_u8(p0.add(1)))),
-            vreinterpretq_s16_u16(vmovl_u8(vld1_u8(p1))),
-            vreinterpretq_s16_u16(vmovl_u8(vld1_u8(p1.add(1)))),
-        )
-    };
-    let (lo, hi) = weighted(a, b, c, d, t);
-    vcombine_s16(vrshrn_n_s32::<9>(lo), vrshrn_n_s32::<9>(hi))
-}
-
-/// Eight bilinear derivatives from the taps at `p0` and `p1` (and one
-/// element on), at the Scharr scale. Reads nine elements from each.
-///
-/// # Safety
-///
-/// `p0` and `p1` must each be readable for nine elements.
-#[target_feature(enable = "neon")]
-#[inline]
-unsafe fn plane_lanes(p0: *const i16, p1: *const i16, t: &Taps) -> int16x8_t {
-    // SAFETY: the caller guarantees nine readable elements from `p0` and `p1`.
-    let (a, b, c, d) = unsafe {
-        (
-            vld1q_s16(p0),
-            vld1q_s16(p0.add(1)),
-            vld1q_s16(p1),
-            vld1q_s16(p1.add(1)),
-        )
-    };
-    let (lo, hi) = weighted(a, b, c, d, t);
-    vcombine_s16(vrshrn_n_s32::<14>(lo), vrshrn_n_s32::<14>(hi))
-}
-
 /// The starts of the eight-lane chunks covering a row of `size >= LANES`:
 /// the last chunk ends at `size`, overlapping its predecessor when `size` is
 /// not a multiple of [`LANES`].
@@ -147,24 +84,93 @@ pub(super) fn check_window(src_len: usize, stride: usize, origin: usize, size: u
     );
 }
 
-/// The bilinear pixel values of a window, in [`super::VALUE_ONE`] units.
-pub(super) fn interp_window_pixels(
-    src: &[u8],
-    stride: usize,
-    origin: usize,
-    size: usize,
-    w: Bilinear,
-    out: &mut [i16],
-) {
-    if eidos_frame::arm_core::in_order() {
-        return super::inorder::interp_window_pixels(src, stride, origin, size, w, out);
-    }
-    interp_window_pixels_default(src, stride, origin, size, w, out)
+/// The four taps of a chunk, each widened to 16-bit lanes.
+type Tap4 = [int16x8_t; 4];
+
+/// The chunk's weighted sums as two halves of four 32-bit lanes: taps `a, b`
+/// and `c, d` accumulate in separate chains, added at the end.
+#[target_feature(enable = "neon")]
+#[inline]
+fn weighted(t4: &Tap4, t: &Taps) -> (int32x4_t, int32x4_t) {
+    let [a, b, c, d] = *t4;
+    let lo = vaddq_s32(
+        vmlal_s16(vmull_s16(vget_low_s16(a), t.w00), vget_low_s16(b), t.w01),
+        vmlal_s16(vmull_s16(vget_low_s16(c), t.w10), vget_low_s16(d), t.w11),
+    );
+    let hi = vaddq_s32(
+        vmlal_s16(vmull_s16(vget_high_s16(a), t.w00), vget_high_s16(b), t.w01),
+        vmlal_s16(vmull_s16(vget_high_s16(c), t.w10), vget_high_s16(d), t.w11),
+    );
+    (lo, hi)
 }
 
-/// The default NEON kernel of [`interp_window_pixels`], without the in-order choice (tests and
-/// the in-order variants' comparisons call it directly).
-fn interp_window_pixels_default(
+/// Loads the four pixel taps at `p0` and `p1` (and one byte on), widened.
+///
+/// # Safety
+///
+/// `p0` and `p1` must each be readable for nine bytes.
+#[target_feature(enable = "neon")]
+#[inline]
+unsafe fn load_pixels(p0: *const u8, p1: *const u8) -> Tap4 {
+    // SAFETY: the caller guarantees nine readable bytes from each.
+    unsafe {
+        [
+            vreinterpretq_s16_u16(vmovl_u8(vld1_u8(p0))),
+            vreinterpretq_s16_u16(vmovl_u8(vld1_u8(p0.add(1)))),
+            vreinterpretq_s16_u16(vmovl_u8(vld1_u8(p1))),
+            vreinterpretq_s16_u16(vmovl_u8(vld1_u8(p1.add(1)))),
+        ]
+    }
+}
+
+/// Loads the four derivative taps at `p0` and `p1` (and one element on).
+///
+/// # Safety
+///
+/// `p0` and `p1` must each be readable for nine elements.
+#[target_feature(enable = "neon")]
+#[inline]
+unsafe fn load_planes(p0: *const i16, p1: *const i16) -> Tap4 {
+    // SAFETY: the caller guarantees nine readable elements from each.
+    unsafe {
+        [
+            vld1q_s16(p0),
+            vld1q_s16(p0.add(1)),
+            vld1q_s16(p1),
+            vld1q_s16(p1.add(1)),
+        ]
+    }
+}
+
+#[target_feature(enable = "neon")]
+#[inline]
+fn narrow<const SHIFT: i32>(sums: (int32x4_t, int32x4_t)) -> int16x8_t {
+    vcombine_s16(vrshrn_n_s32::<SHIFT>(sums.0), vrshrn_n_s32::<SHIFT>(sums.1))
+}
+
+/// Runs `chunk` over the chunks of a row in pairs: both chunks' taps are
+/// loaded before either is computed. `load(x)` reads a chunk's taps and
+/// `store(x, taps)` finishes and stores one.
+macro_rules! row_pairs {
+    ($size:expr, $load:expr, $store:expr) => {{
+        let mut starts = chunk_starts($size);
+        while let Some(x0) = starts.next() {
+            match starts.next() {
+                Some(x1) => {
+                    let (l0, l1) = ($load(x0), $load(x1));
+                    $store(x0, l0);
+                    $store(x1, l1);
+                }
+                None => {
+                    let l0 = $load(x0);
+                    $store(x0, l0);
+                }
+            }
+        }
+    }};
+}
+
+pub(super) fn interp_window_pixels(
     src: &[u8],
     stride: usize,
     origin: usize,
@@ -195,39 +201,24 @@ unsafe fn interp_window_pixels_neon(
     for wy in 0..size {
         let top = origin + wy * stride;
         let row = &mut out[wy * size..][..size];
-        for x in chunk_starts(size) {
-            // SAFETY: the chunk reads nine taps from each of two rows that
-            // `check_window` keeps inside `src`, and writes `LANES` values.
-            unsafe {
-                let value = pixel_lanes(
-                    src.as_ptr().add(top + x),
-                    src.as_ptr().add(top + stride + x),
-                    &taps,
-                );
-                vst1q_s16(row.as_mut_ptr().add(x), value);
-            }
-        }
+        // SAFETY (both): as for `interp_window_pixels`.
+        let load = |x: usize| unsafe {
+            load_pixels(
+                src.as_ptr().add(top + x),
+                src.as_ptr().add(top + stride + x),
+            )
+        };
+        let mut store = |x: usize, taps4: Tap4| unsafe {
+            vst1q_s16(
+                row.as_mut_ptr().add(x),
+                narrow::<9>(weighted(&taps4, &taps)),
+            )
+        };
+        row_pairs!(size, load, store);
     }
 }
 
-/// The bilinear derivatives of a window, at the Scharr scale.
 pub(super) fn interp_window_planes(
-    src: &[i16],
-    stride: usize,
-    origin: usize,
-    size: usize,
-    w: Bilinear,
-    out: &mut [i16],
-) {
-    if eidos_frame::arm_core::in_order() {
-        return super::inorder::interp_window_planes(src, stride, origin, size, w, out);
-    }
-    interp_window_planes_default(src, stride, origin, size, w, out)
-}
-
-/// The default NEON kernel of [`interp_window_planes`], without the in-order choice (tests and
-/// the in-order variants' comparisons call it directly).
-fn interp_window_planes_default(
     src: &[i16],
     stride: usize,
     origin: usize,
@@ -257,40 +248,24 @@ unsafe fn interp_window_planes_neon(
     for wy in 0..size {
         let top = origin + wy * stride;
         let row = &mut out[wy * size..][..size];
-        for x in chunk_starts(size) {
-            // SAFETY: as for `interp_window_pixels_neon`.
-            unsafe {
-                let value = plane_lanes(
-                    src.as_ptr().add(top + x),
-                    src.as_ptr().add(top + stride + x),
-                    &taps,
-                );
-                vst1q_s16(row.as_mut_ptr().add(x), value);
-            }
-        }
+        // SAFETY (both): as for `interp_window_planes`.
+        let load = |x: usize| unsafe {
+            load_planes(
+                src.as_ptr().add(top + x),
+                src.as_ptr().add(top + stride + x),
+            )
+        };
+        let mut store = |x: usize, taps4: Tap4| unsafe {
+            vst1q_s16(
+                row.as_mut_ptr().add(x),
+                narrow::<14>(weighted(&taps4, &taps)),
+            )
+        };
+        row_pairs!(size, load, store);
     }
 }
 
-/// The residual of a window: its bilinear pixel values minus the previous
-/// patch's `values`, in [`super::VALUE_ONE`] units.
 pub(super) fn difference_window(
-    src: &[u8],
-    stride: usize,
-    origin: usize,
-    size: usize,
-    w: Bilinear,
-    values: &[i16],
-    out: &mut [i16],
-) {
-    if eidos_frame::arm_core::in_order() {
-        return super::inorder::difference_window(src, stride, origin, size, w, values, out);
-    }
-    difference_window_default(src, stride, origin, size, w, values, out)
-}
-
-/// The default NEON kernel of [`difference_window`], without the in-order choice (tests and
-/// the in-order variants' comparisons call it directly).
-fn difference_window_default(
     src: &[u8],
     stride: usize,
     origin: usize,
@@ -322,34 +297,27 @@ unsafe fn difference_window_neon(
     let taps = Taps::new(w);
     for wy in 0..size {
         let top = origin + wy * stride;
-        for x in chunk_starts(size) {
-            let index = wy * size + x;
-            // SAFETY: as for `interp_window_pixels_neon`; `index + LANES`
-            // stays inside the `size * size` window.
-            unsafe {
-                let value = pixel_lanes(
+        let base = wy * size;
+        // SAFETY (all): as for `difference_window`.
+        let load = |x: usize| unsafe {
+            (
+                load_pixels(
                     src.as_ptr().add(top + x),
                     src.as_ptr().add(top + stride + x),
-                    &taps,
-                );
-                let patch = vld1q_s16(values.as_ptr().add(index));
-                vst1q_s16(out.as_mut_ptr().add(index), vsubq_s16(value, patch));
-            }
-        }
+                ),
+                vld1q_s16(values.as_ptr().add(base + x)),
+            )
+        };
+        let mut store = |x: usize, (taps4, patch): (Tap4, int16x8_t)| unsafe {
+            let value = narrow::<9>(weighted(&taps4, &taps));
+            vst1q_s16(out.as_mut_ptr().add(base + x), vsubq_s16(value, patch));
+        };
+        row_pairs!(size, load, store);
     }
 }
 
 /// The Gram sums of two windows (see [`scalar::gram`]), one pass.
 pub(super) fn gram(a: &[i16], b: &[i16]) -> (i64, i64, i64) {
-    if eidos_frame::arm_core::in_order() {
-        return super::inorder::gram(a, b);
-    }
-    gram_default(a, b)
-}
-
-/// The default NEON kernel of [`gram`], without the in-order choice (tests and
-/// the in-order variants' comparisons call it directly).
-fn gram_default(a: &[i16], b: &[i16]) -> (i64, i64, i64) {
     let n = a.len().min(b.len());
     let full = n - n % LANES;
     // SAFETY: NEON is part of the AArch64 baseline; `full` elements of both
@@ -363,8 +331,9 @@ fn gram_default(a: &[i16], b: &[i16]) -> (i64, i64, i64) {
     (xx, xy, yy)
 }
 
-/// [`gram`] over whole chunks; products accumulate in 32-bit lanes, flushed to
-/// 64 bits every [`DOT_FLUSH_CHUNKS`] chunks, so the sums are exact.
+/// [`gram`] over whole chunks: two chunks a step into two accumulator sets
+/// (halving each accumulate chain), merged and flushed to 64 bits every
+/// [`DOT_FLUSH_CHUNKS`] chunks in all, so the 32-bit sums stay exact.
 #[target_feature(enable = "neon")]
 unsafe fn gram_neon(a: &[i16], b: &[i16]) -> (i64, i64, i64) {
     let chunks = a.len() / LANES;
@@ -373,25 +342,34 @@ unsafe fn gram_neon(a: &[i16], b: &[i16]) -> (i64, i64, i64) {
     let mut done = 0;
     while done < chunks {
         let block = (chunks - done).min(DOT_FLUSH_CHUNKS);
-        let (mut xx_lo, mut xx_hi) = (vdupq_n_s32(0), vdupq_n_s32(0));
-        let (mut xy_lo, mut xy_hi) = (vdupq_n_s32(0), vdupq_n_s32(0));
-        let (mut yy_lo, mut yy_hi) = (vdupq_n_s32(0), vdupq_n_s32(0));
-        for _ in 0..block {
-            // SAFETY: `i + LANES <= a.len() == b.len()`.
-            let (x, y) = unsafe { (vld1q_s16(a.as_ptr().add(i)), vld1q_s16(b.as_ptr().add(i))) };
+        // [low half, high half] of the (xx, xy, yy) sums, two sets.
+        let mut acc = [[[vdupq_n_s32(0); 2]; 3]; 2];
+        // SAFETY (all loads below): `i + 2 * LANES <= a.len() == b.len()` in
+        // the pair loop, `i + LANES <=` for the odd chunk.
+        let step = |s: &mut [[int32x4_t; 2]; 3], at: usize| unsafe {
+            let (x, y) = (vld1q_s16(a.as_ptr().add(at)), vld1q_s16(b.as_ptr().add(at)));
             let (xl, xh) = (vget_low_s16(x), vget_high_s16(x));
             let (yl, yh) = (vget_low_s16(y), vget_high_s16(y));
-            xx_lo = vmlal_s16(xx_lo, xl, xl);
-            xx_hi = vmlal_s16(xx_hi, xh, xh);
-            xy_lo = vmlal_s16(xy_lo, xl, yl);
-            xy_hi = vmlal_s16(xy_hi, xh, yh);
-            yy_lo = vmlal_s16(yy_lo, yl, yl);
-            yy_hi = vmlal_s16(yy_hi, yh, yh);
+            s[0][0] = vmlal_s16(s[0][0], xl, xl);
+            s[0][1] = vmlal_s16(s[0][1], xh, xh);
+            s[1][0] = vmlal_s16(s[1][0], xl, yl);
+            s[1][1] = vmlal_s16(s[1][1], xh, yh);
+            s[2][0] = vmlal_s16(s[2][0], yl, yl);
+            s[2][1] = vmlal_s16(s[2][1], yh, yh);
+        };
+        for _ in 0..block / 2 {
+            step(&mut acc[0], i);
+            step(&mut acc[1], i + LANES);
+            i += 2 * LANES;
+        }
+        if block % 2 == 1 {
+            step(&mut acc[0], i);
             i += LANES;
         }
-        txx = vpadalq_s32(vpadalq_s32(txx, xx_lo), xx_hi);
-        txy = vpadalq_s32(vpadalq_s32(txy, xy_lo), xy_hi);
-        tyy = vpadalq_s32(vpadalq_s32(tyy, yy_lo), yy_hi);
+        let sum = |p: usize, h: usize| vaddq_s32(acc[0][p][h], acc[1][p][h]);
+        txx = vpadalq_s32(vpadalq_s32(txx, sum(0, 0)), sum(0, 1));
+        txy = vpadalq_s32(vpadalq_s32(txy, sum(1, 0)), sum(1, 1));
+        tyy = vpadalq_s32(vpadalq_s32(tyy, sum(2, 0)), sum(2, 1));
         done += block;
     }
     (vaddvq_s64(txx), vaddvq_s64(txy), vaddvq_s64(tyy))
@@ -400,15 +378,6 @@ unsafe fn gram_neon(a: &[i16], b: &[i16]) -> (i64, i64, i64) {
 /// The sums `(a . x, a . y)` of one window against two others (see
 /// [`scalar::dot2`]), one pass over `a`.
 pub(super) fn dot2(a: &[i16], x: &[i16], y: &[i16]) -> (i64, i64) {
-    if eidos_frame::arm_core::in_order() {
-        return super::inorder::dot2(a, x, y);
-    }
-    dot2_default(a, x, y)
-}
-
-/// The default NEON kernel of [`dot2`], without the in-order choice (tests and
-/// the in-order variants' comparisons call it directly).
-fn dot2_default(a: &[i16], x: &[i16], y: &[i16]) -> (i64, i64) {
     let n = a.len().min(x.len()).min(y.len());
     let full = n - n % LANES;
     // SAFETY: NEON is part of the AArch64 baseline; `full` elements of each
@@ -421,7 +390,7 @@ fn dot2_default(a: &[i16], x: &[i16], y: &[i16]) -> (i64, i64) {
     (sx, sy)
 }
 
-/// [`dot2`] over whole chunks, flushed as [`gram_neon`] flushes.
+/// [`dot2`] over whole chunks, in two accumulator sets as [`gram_neon`].
 #[target_feature(enable = "neon")]
 unsafe fn dot2_neon(a: &[i16], x: &[i16], y: &[i16]) -> (i64, i64) {
     let chunks = a.len() / LANES;
@@ -430,26 +399,33 @@ unsafe fn dot2_neon(a: &[i16], x: &[i16], y: &[i16]) -> (i64, i64) {
     let mut done = 0;
     while done < chunks {
         let block = (chunks - done).min(DOT_FLUSH_CHUNKS);
-        let (mut x_lo, mut x_hi) = (vdupq_n_s32(0), vdupq_n_s32(0));
-        let (mut y_lo, mut y_hi) = (vdupq_n_s32(0), vdupq_n_s32(0));
-        for _ in 0..block {
-            // SAFETY: `i + LANES <= a.len() == x.len() == y.len()`.
-            let (va, vx, vy) = unsafe {
-                (
-                    vld1q_s16(a.as_ptr().add(i)),
-                    vld1q_s16(x.as_ptr().add(i)),
-                    vld1q_s16(y.as_ptr().add(i)),
-                )
-            };
+        // [low half, high half] of the (a . x, a . y) sums, two sets.
+        let mut acc = [[[vdupq_n_s32(0); 2]; 2]; 2];
+        // SAFETY (all loads below): as in `gram_neon`.
+        let step = |s: &mut [[int32x4_t; 2]; 2], at: usize| unsafe {
+            let (va, vx, vy) = (
+                vld1q_s16(a.as_ptr().add(at)),
+                vld1q_s16(x.as_ptr().add(at)),
+                vld1q_s16(y.as_ptr().add(at)),
+            );
             let (al, ah) = (vget_low_s16(va), vget_high_s16(va));
-            x_lo = vmlal_s16(x_lo, al, vget_low_s16(vx));
-            x_hi = vmlal_s16(x_hi, ah, vget_high_s16(vx));
-            y_lo = vmlal_s16(y_lo, al, vget_low_s16(vy));
-            y_hi = vmlal_s16(y_hi, ah, vget_high_s16(vy));
+            s[0][0] = vmlal_s16(s[0][0], al, vget_low_s16(vx));
+            s[0][1] = vmlal_s16(s[0][1], ah, vget_high_s16(vx));
+            s[1][0] = vmlal_s16(s[1][0], al, vget_low_s16(vy));
+            s[1][1] = vmlal_s16(s[1][1], ah, vget_high_s16(vy));
+        };
+        for _ in 0..block / 2 {
+            step(&mut acc[0], i);
+            step(&mut acc[1], i + LANES);
+            i += 2 * LANES;
+        }
+        if block % 2 == 1 {
+            step(&mut acc[0], i);
             i += LANES;
         }
-        tx = vpadalq_s32(vpadalq_s32(tx, x_lo), x_hi);
-        ty = vpadalq_s32(vpadalq_s32(ty, y_lo), y_hi);
+        let sum = |p: usize, h: usize| vaddq_s32(acc[0][p][h], acc[1][p][h]);
+        tx = vpadalq_s32(vpadalq_s32(tx, sum(0, 0)), sum(0, 1));
+        ty = vpadalq_s32(vpadalq_s32(ty, sum(1, 0)), sum(1, 1));
         done += block;
     }
     (vaddvq_s64(tx), vaddvq_s64(ty))
@@ -457,34 +433,36 @@ unsafe fn dot2_neon(a: &[i16], x: &[i16], y: &[i16]) -> (i64, i64) {
 
 /// The exact sum of absolute values.
 pub(super) fn abs_sum(a: &[i16]) -> i64 {
-    if eidos_frame::arm_core::in_order() {
-        return super::inorder::abs_sum(a);
-    }
-    abs_sum_default(a)
-}
-
-/// The default NEON kernel of [`abs_sum`], without the in-order choice (tests and
-/// the in-order variants' comparisons call it directly).
-fn abs_sum_default(a: &[i16]) -> i64 {
     let full = a.len() - a.len() % LANES;
     // SAFETY: NEON is part of the AArch64 baseline.
     let head = unsafe { abs_sum_neon(&a[..full]) };
     head as i64 + scalar::abs_sum(&a[full..])
 }
 
-/// Absolute values (at most 2^13) paired into 32-bit lanes and summed; a
-/// window's sum stays far below 2^32.
+/// Absolute values (at most 2^13) paired into 32-bit lanes and summed in two
+/// accumulators, two chunks a step; a window's sum stays far below 2^32.
 #[target_feature(enable = "neon")]
 unsafe fn abs_sum_neon(a: &[i16]) -> u64 {
-    let mut acc: uint32x4_t = vdupq_n_u32(0);
+    let (mut acc0, mut acc1) = (vdupq_n_u32(0), vdupq_n_u32(0));
     let mut i = 0;
-    while i < a.len() {
+    while i + 2 * LANES <= a.len() {
+        // SAFETY: `i + 2 * LANES <= a.len()`.
+        let (x, y) = unsafe {
+            (
+                vld1q_s16(a.as_ptr().add(i)),
+                vld1q_s16(a.as_ptr().add(i + LANES)),
+            )
+        };
+        acc0 = vaddq_u32(acc0, vpaddlq_u16(vreinterpretq_u16_s16(vabsq_s16(x))));
+        acc1 = vaddq_u32(acc1, vpaddlq_u16(vreinterpretq_u16_s16(vabsq_s16(y))));
+        i += 2 * LANES;
+    }
+    if i < a.len() {
         // SAFETY: `i + LANES <= a.len()`.
         let x = unsafe { vld1q_s16(a.as_ptr().add(i)) };
-        acc = vaddq_u32(acc, vpaddlq_u16(vreinterpretq_u16_s16(vabsq_s16(x))));
-        i += LANES;
+        acc0 = vaddq_u32(acc0, vpaddlq_u16(vreinterpretq_u16_s16(vabsq_s16(x))));
     }
-    vaddvq_u32(acc) as u64
+    vaddvq_u32(vaddq_u32(acc0, acc1)) as u64
 }
 
 /// One output row of the 2x2 area reduction, 16 outputs a step.
@@ -889,30 +867,28 @@ mod tests {
                         let (mut want, mut got) =
                             (vec![0i16; size * size], vec![0i16; size * size]);
                         scalar::interp_window_pixels(&pixels, stride, origin, size, w, &mut want);
-                        interp_window_pixels_default(&pixels, stride, origin, size, w, &mut got);
+                        interp_window_pixels(&pixels, stride, origin, size, w, &mut got);
                         assert_eq!(got, want, "interp_window_pixels size {size}");
 
                         scalar::interp_window_planes(&derivs_x, stride, origin, size, w, &mut want);
-                        interp_window_planes_default(&derivs_x, stride, origin, size, w, &mut got);
+                        interp_window_planes(&derivs_x, stride, origin, size, w, &mut got);
                         assert_eq!(got, want, "interp_window_planes size {size}");
 
                         scalar::difference_window(
                             &pixels, stride, origin, size, w, &values, &mut want,
                         );
-                        difference_window_default(
-                            &pixels, stride, origin, size, w, &values, &mut got,
-                        );
+                        difference_window(&pixels, stride, origin, size, w, &values, &mut got);
                         assert_eq!(got, want, "difference_window size {size}");
 
                         let (x, y) = (&derivs_x[..size * size], &derivs_y[..size * size]);
-                        assert_eq!(gram_default(x, y), scalar::gram(x, y), "gram size {size}");
+                        assert_eq!(gram(x, y), scalar::gram(x, y), "gram size {size}");
                         assert_eq!(
-                            dot2_default(&values, x, y),
+                            dot2(&values, x, y),
                             scalar::dot2(&values, x, y),
                             "dot2 size {size}"
                         );
                         assert_eq!(
-                            abs_sum_default(&want),
+                            abs_sum(&want),
                             scalar::abs_sum(&want),
                             "abs_sum size {size}"
                         );
@@ -928,16 +904,14 @@ mod tests {
             "eidos.motion.sparse_lucas_kanade",
             daedalus_accel::Backend::Neon64,
             || {
-                // Every product at the extreme 8160 * 8160, over several flush blocks.
-                for len in [8, 255, 256, 257, 441, 1000] {
+                // Every product at the extreme 8160 * 8160, over several flush
+                // blocks and odd chunk counts.
+                for len in [8, 16, 24, 255, 256, 257, 264, 441, 520, 1000] {
                     let a = vec![8160i16; len];
                     let b = vec![-8160i16; len];
-                    assert_eq!(gram_default(&a, &b), scalar::gram(&a, &b), "len {len}");
-                    assert_eq!(
-                        dot2_default(&a, &b, &b),
-                        scalar::dot2(&a, &b, &b),
-                        "len {len}"
-                    );
+                    assert_eq!(gram(&a, &b), scalar::gram(&a, &b), "len {len}");
+                    assert_eq!(dot2(&a, &b, &b), scalar::dot2(&a, &b, &b), "len {len}");
+                    assert_eq!(abs_sum(&b), scalar::abs_sum(&b), "len {len}");
                 }
             },
         );

@@ -14,8 +14,8 @@
 //! [`core_class`] is the class: read once from the CPU's MIDR
 //! ([`arm_core`]), then cached; an unknown core is
 //! [`CoreClass::OutOfOrder`], which runs the default kernels. Kernels ask
-//! [`in_order`] (and [`in_order_dotprod`] for a variant using `sdot`/`udot`,
-//! Armv8.2, present on the A55 but not on the A53 or A72). There is no knob:
+//! [`in_order`] (and [`dotprod`] for `sdot`/`udot`, Armv8.2, present on the
+//! A55 but not on the A53 or A72). There is no knob:
 //! the CPU decides. The one override is [`with_core_class`], for tests and
 //! benches: it forces a class (and can hide dot products) on the calling
 //! thread for the length of a closure, so both variants are measured and
@@ -207,13 +207,6 @@ pub fn core_class() -> CoreClass {
 #[inline]
 pub fn in_order() -> bool {
     core_class() == CoreClass::InOrder
-}
-
-/// Whether the in-order variants that use `sdot`/`udot` apply here: an
-/// in-order core with dot products, a Cortex-A55 (the A53 has none).
-#[inline]
-pub fn in_order_dotprod() -> bool {
-    in_order() && dotprod()
 }
 
 /// Runs `run` with the core class forced to `class` on the calling thread,
@@ -468,9 +461,8 @@ mod tests {
         with_core_class(CoreClass::InOrder, true, || {
             assert!(in_order());
             assert_eq!(dotprod(), dot, "never shows what the CPU lacks");
-            assert_eq!(in_order_dotprod(), dot);
             with_core_class(CoreClass::OutOfOrder, false, || {
-                assert!(!in_order() && !dotprod() && !in_order_dotprod());
+                assert!(!in_order() && !dotprod());
             });
             assert!(in_order());
             let other = std::thread::spawn(core_class).join().unwrap();
@@ -491,11 +483,11 @@ mod tests {
         match std::env::var("QEMU_CPU").as_deref() {
             Ok("cortex-a55") => {
                 assert_eq!(arm_core(), ArmCore::A55);
-                assert!(in_order() && in_order_dotprod());
+                assert!(in_order() && dotprod());
             }
             Ok("cortex-a53") => {
                 assert_eq!(arm_core(), ArmCore::A53);
-                assert!(in_order() && !in_order_dotprod());
+                assert!(in_order() && !dotprod());
             }
             Ok("cortex-a76") => {
                 assert_eq!(arm_core(), ArmCore::A76);

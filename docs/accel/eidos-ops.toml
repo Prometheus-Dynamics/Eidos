@@ -152,24 +152,13 @@ wired_ops.speckle_rows = [["crates/frame/src/row_kernels/speckle.rs", "neon::spe
 wired_ops.window_stats_rows = [["crates/frame/src/window_stats.rs", "dispatch(Interior {"]]
 wired_ops.packed_luma_alpha_rows = [["crates/frame/src/pixels/fallback/packed_luma_alpha.rs", "neon::packed_luma_difference_mask_row"], ["crates/frame/src/pixels/fallback/packed_luma_alpha.rs", "x86::packed_luma_difference_mask_row"], ["crates/frame/src/pixels/fallback/packed_luma_alpha.rs", "rvv::packed_luma_difference_mask_row"]]
 wired_ops.source_stats = [["crates/frame/src/sources/stats.rs", "sum_abs_diff_native_row("], ["crates/frame/src/pixels/fallback/grayscale_difference.rs", "rvv::sum_abs_diff_native_row"]]
+# In-order core class (docs/accel/core-classes.md): the row sums of absolute differences keep
+# vector accumulators (uabd + uadalp) and reduce once per row. Written as the in-order variant,
+# it beat the per-16-byte uaddlv default on Cortex-A55, A53 and A76 alike (llvm-mca, 2026-11-11),
+# so it became the one kernel; the udot form modelled no better and was removed.
+inorder_shared = ["luma_difference_rows"]
 
 
-[[family.variants]]
-# In-order core class (A53/A55) row sums of absolute differences (uabd + uadalp), picked by MIDR (eidos_frame::arm_core).
-backend = "neon"
-ops = ["luma_difference_rows"]
-variant = "inorder"
-source = "frame/src/pixels/neon_sad.rs"
-test = "frame/src/pixels/neon_sad.rs::native_sums_match_the_scalar_oracle"
-
-[[family.variants]]
-# The same with udot against ones (in-order cores with dot products: the A55).
-backend = "neon"
-ops = ["luma_difference_rows"]
-variant = "inorder"
-extensions = ["Dotprod"]
-source = "frame/src/pixels/neon_sad.rs"
-test = "frame/src/pixels/neon_sad.rs::native_sums_match_the_scalar_oracle"
 
 [[family]]
 id = "scratch.bitset"
@@ -860,6 +849,10 @@ wired_ops.lucas_kanade_driver = [["crates/motion/src/flow/lucas_kanade/mod.rs", 
 x86_ops = ["sparse_lucas_kanade"]
 neon_ops = ["sparse_lucas_kanade", "lucas_kanade_driver", "dense_block_matching"]
 neon_own_ops = ["dense_block_matching"]
+# In-order core class (docs/accel/core-classes.md): the LK window kernels (split tap chains, two
+# chunks a step, two accumulator sets) began as the in-order variant and beat the old default on
+# Cortex-A55, A53 and A76 alike (llvm-mca, 2026-11-11), so they are the one kernel.
+inorder_shared = ["sparse_lucas_kanade"]
 # GPU dense block matching (daedalus/src/gpu/block_matching.rs): one invocation per grid point,
 # the CPU's search order, tie rule and early stop, on every luma layout of the pair.
 gpu_claims = ["daedalus/src/gpu/lucas_kanade.rs", "daedalus/src/gpu/shaders/lucas_kanade.wgsl", "daedalus/src/gpu/block_matching.rs", "daedalus/src/gpu/shaders/block_matching.wgsl"]
@@ -871,13 +864,6 @@ named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches
 wired_ops.dense_block_matching = [["crates/motion/src/flow/block_matching/mod.rs", "apply_into("]]
 
 
-[[family.variants]]
-# In-order core class (A53/A55) LK window kernels, picked by MIDR (eidos_frame::arm_core).
-backend = "neon"
-ops = ["sparse_lucas_kanade"]
-variant = "inorder"
-source = "motion/src/flow/lucas_kanade/inorder.rs"
-test = "motion/src/flow/lucas_kanade/inorder.rs::window_kernels_match_scalar_exactly"
 [[family]]
 id = "sampling.grid"
 crate = "sampling"
@@ -1029,27 +1015,17 @@ ops = ["match"]
 rvv_ops = ["match"]
 gpu_claims = ["daedalus/src/gpu/matcher.rs", "daedalus/src/gpu/shaders/match.wgsl"]
 gpu_ops = ["match"]
+# In-order core class (docs/accel/core-classes.md): the Hamming kernels (eight rows a step, one
+# maxv a step in the top two, two byte accumulators) began as the in-order variant and beat the
+# four-row default on Cortex-A55, A53 and A76 alike (llvm-mca, 2026-11-11), so they are the one
+# kernel; the udot widening modelled the same as uadalp and was removed.
+inorder_shared = ["match"]
 named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 
 # ---------------------------------------------------------------- depth
 
 
-[[family.variants]]
-# In-order core class (A53/A55) Hamming kernels, picked by MIDR (eidos_frame::arm_core).
-backend = "neon"
-ops = ["match"]
-variant = "inorder"
-source = "features/src/distance/inorder.rs"
-test = "features/src/distance/inorder.rs::hamming_matches_scalar"
-
-[[family.variants]]
-backend = "neon"
-ops = ["match"]
-variant = "inorder"
-extensions = ["Dotprod"]
-source = "features/src/distance/inorder.rs"
-test = "features/src/distance/inorder.rs::hamming_matches_scalar"
 
 [[family.variants]]
 # Zbb `cpop` top-two scan on riscv64 (four-word descriptors), picked by riscv_hwprobe.
@@ -1772,7 +1748,7 @@ x86 = ["features/src/response/x86.rs::avx2_good_features_matches_scalar_cov_row"
 
 [op_tests."eidos.features.match"]
 armv7 = ["features/src/distance/armv7.rs::armv7_hamming_matches_scalar"]
-neon = ["features/src/distance/neon.rs::hamming_default_matches_scalar"]
+neon = ["features/src/distance/neon.rs::hamming_matches_scalar", "features/src/distance/neon.rs::top2_matches_a_full_scan"]
 rvv = ["features/src/distance/rvv.rs::rvv_hamming_matches_scalar"]
 scalar = ["features/src/tests/matching.rs::matching_matches_opencv"]
 x86 = ["features/src/matcher.rs::fused_two_nearest_matches_scalar"]

@@ -122,13 +122,8 @@ pub(super) fn sum_abs_diff_native_row(prev: &[u8], current: &[u8]) -> Option<u64
         return None;
     }
     #[cfg(target_arch = "aarch64")]
-    if crate::arm_core::in_order() {
-        return Some(super::neon_sad::sum_abs_diff_native_row(
-            prev,
-            current,
-            crate::arm_core::in_order_dotprod(),
-        ));
-    }
+    return Some(super::neon_sad::sum_abs_diff_native_row(prev, current));
+    #[cfg(target_arch = "arm")]
     Some(unsafe { sum_abs_diff_native_row_neon(prev, current) })
 }
 
@@ -145,14 +140,8 @@ pub(super) fn sum_abs_diff_luma_strided_row(
         return None;
     }
     #[cfg(target_arch = "aarch64")]
-    if crate::arm_core::in_order() {
-        return Some(super::neon_sad::sum_abs_diff_luma_strided2_row(
-            width,
-            prev,
-            current,
-            crate::arm_core::in_order_dotprod(),
-        ));
-    }
+    return Some(super::neon_sad::sum_abs_diff_luma_strided2_row(width, prev, current));
+    #[cfg(target_arch = "arm")]
     Some(unsafe { sum_abs_diff_luma_strided2_row_neon(width, prev, current) })
 }
 

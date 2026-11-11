@@ -15,8 +15,6 @@ use eidos_core::prelude::*;
 #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
 mod armv7;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-mod inorder;
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 mod rvv;

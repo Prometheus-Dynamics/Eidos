@@ -17,12 +17,12 @@ The NEON kernels distinguish two classes of Arm core, not individual chips
 - An unknown core takes the default kernels. There is no measure-at-setup
   selection and no knob: the CPU decides.
 - Dot products (`sdot`/`udot`, Armv8.2) are a separate runtime probe
-  (`dotprod()`): the A55 has them, the A53 and A72 do not. A variant that uses
-  them asks `in_order_dotprod()`.
-- Kernels branch on `in_order()` / `in_order_dotprod()` at their dispatch
-  point; the in-order variant lives next to the default (for example
-  `features/src/distance/inorder.rs`, `motion/src/flow/lucas_kanade/inorder.rs`,
-  `frame/src/pixels/neon_sad.rs`).
+  (`dotprod()`): the A55 has them, the A53 and A72 do not.
+- A kernel with an in-order variant branches on `in_order()` at its dispatch
+  point and keeps the variant next to the default. Today that is one op, the
+  run quad tracer's neighbour codes (`contour/src/run_outer_contours/neon.rs`,
+  in-order only: on the A76 model the scalar codes are as fast). Every other
+  in-order cell runs the default kernel.
 - On a big.LITTLE part (RK3588S, A733: A76 + A55) the class is the class of
   the core the first call ran on. Eidos runs on one pinned core, so that is
   the core it keeps.
@@ -33,9 +33,9 @@ The NEON kernels distinguish two classes of Arm core, not individual chips
 thread for the length of the closure, and hides dot products unless `dotprod`
 (it never shows dot products the CPU lacks). It nests and is undone on return
 and on a panic. Tests use it to run every class's kernels on one machine and
-check them against scalar (`crate::accel::conform_in_order(op, dotprod, check)`
-in frame, features, motion and contour records the result as the `inorder`
-variant); benches use it to time both variants on one core. Production code
+check them against scalar (contour's `crate::accel::conform_in_order(op,
+dotprod, check)` records the result as the `inorder` variant); benches use it
+to time both variants on one core. Production code
 never calls it.
 
 ## Matrix column
@@ -133,3 +133,50 @@ Cycles are llvm-mca cycles per iteration of the hot loop, normalised to the
 old loop's work (8 pyramid outputs, 4 remap samples). Both kept changes are
 integer and bit-identical to scalar (the existing NEON-against-scalar tests
 cover every route and tail) and are written, untested on board.
+
+### The first in-order variants, re-modelled (2026-11-11)
+
+The variants written before the models existed (LK windows, Hamming, the
+row SAD sums) were built with their kernels out of line and modelled against
+their defaults. Each was as fast or faster on all three models, so each
+became the one default kernel and its `in_order()` branch and the old
+default were deleted (the ops are now `inorder_shared`). Cycles per 16
+loaded bytes for Hamming and SAD, per eight-lane chunk for LK:
+
+| Op | Kernel | A55 default -> variant | A53 | A76 | Outcome |
+| --- | --- | --- | --- | --- | --- |
+| `features.match` | 32-byte rows (eight rows a step) | 9.25 -> 6.69 | 9.75 -> 6.06 | 2.26 -> 2.26 | variant is the default |
+| `features.match` | top two (one `maxv` per eight rows) | 8.75 -> 7.25 | 10.0 -> 7.0 | 2.02 -> 1.95 | variant is the default |
+| `features.match` | other widths (two byte accumulators, no byte-array copy) | 7.0 -> 5.25 | 13.0 -> 6.75 | 2.52 -> 1.77 | variant is the default |
+| `features.match` | other widths, `udot` widening (A55) | 5.25 -> 5.25 | n/a | n/a | deleted: the same loop as `uadalp` |
+| `motion.sparse_lucas_kanade` | pixel interpolation | 28-35.5 -> 18.5-24.5 | tracks A55 | 9.6-12.1 -> 8.3-9.3 | variant is the default |
+| `motion.sparse_lucas_kanade` | derivative interpolation | 11-15 -> 6.1-9.25 | tracks A55 | 2.8-4.3 -> 2.3-2.6 | variant is the default |
+| `motion.sparse_lucas_kanade` | residual window | 19.7-22.3 -> 13.3-16.3 | tracks A55 | 6.7-8.1 -> 5.7-6.4 | variant is the default |
+| `motion.sparse_lucas_kanade` | Gram sums | 7.0 -> 6.25 | tracks A55 | 3.02 -> 3.02 | variant is the default |
+| `motion.sparse_lucas_kanade` | two dot products | 5.0 -> 4.0 | tracks A55 | 1.68 -> 1.51 | variant is the default |
+| `motion.sparse_lucas_kanade` | absolute sum | 10.0 -> 6.5 | tracks A55 | 5.03 -> 2.03 | variant is the default |
+| `frame.luma_difference_rows` (row SAD, `luma_fill_threshold` dispatch) | contiguous rows (`uabd` + `uadalp`, one reduction a row) | 16.0 -> 4.75 | 25.0 -> 4.75 | 5.1 -> 1.51 | variant is the default |
+| `frame.luma_difference_rows` | two-byte pixel rows (even bytes) | 14.0 -> 4.38 | 16.5 -> 4.00 | 4.05 -> 1.63 | variant is the default |
+| `frame.luma_difference_rows` | `udot` against ones (A55) | 4.75 -> 4.75 | n/a | n/a | deleted: no gain over `uadalp` |
+
+The LK ranges span the window sizes' loop shapes. The SAD defaults' figures
+come from the lab copy of the old kernel (`$S/core-class/lab/src/sad.rs`).
+The Armv7 build keeps the old per-16-byte SAD form (its `vpadalq_u16` and
+`vaddvq_u32` are not in the Armv7 shim). `arm_core::in_order_dotprod()` lost
+its last callers with the `udot` forms and was removed. All are integer
+kernels, bit-identical to scalar, written, untested on board.
+
+## Daedalus registry gaps (not changed here)
+
+Two soft gaps in the pinned `daedalus_accel` (rev 5a1404c) shape the column;
+Daedalus is frozen for this lane, so they are noted rather than fixed:
+
+- `Op::could_use` cannot name a core column: it answers per backend and
+  extension set, so "this op could take an in-order variant" is not
+  expressible, and the in-order gaps are plain `Status::Gap` cells with a
+  shared reason (`IN_ORDER_GAP`).
+- There is no status for "this column runs the shared kernel". An
+  `inorder_shared` cell is emitted as `Kernel::implemented(...)
+  .with_core("inorder")` naming the default kernel's source and test, so it
+  needs evidence of its own: the `a53`/`a55` lanes of `scripts/ci-accel.sh`
+  run the default kernel's tests under the core's MIDR and tag the records.

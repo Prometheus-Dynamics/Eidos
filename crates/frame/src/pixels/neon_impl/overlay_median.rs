@@ -346,6 +346,8 @@ unsafe fn luma_strided2_row_neon(width: usize, src: &[u8], dst: &mut [u8]) {
     }
 }
 
+/// The Armv7 kernel; AArch64 takes `neon_sad` (every core class).
+#[cfg(target_arch = "arm")]
 unsafe fn sum_abs_diff_native_row_neon(prev: &[u8], current: &[u8]) -> u64 {
     let len = prev.len().min(current.len());
     let simd_len = len & !15;
@@ -364,6 +366,7 @@ unsafe fn sum_abs_diff_native_row_neon(prev: &[u8], current: &[u8]) -> u64 {
     sum
 }
 
+#[cfg(target_arch = "arm")]
 unsafe fn sum_abs_diff_luma_strided2_row_neon(width: usize, prev: &[u8], current: &[u8]) -> u64 {
     let len = width.min(prev.len() / 2).min(current.len() / 2);
     let simd_len = len & !15;

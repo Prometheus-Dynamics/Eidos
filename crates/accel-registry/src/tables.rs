@@ -190,7 +190,7 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.motion.heat_map_fade", "frame difference, background models, scene change, motion highlight and trails", "crates/motion/src/background/mod.rs").wired_at(&[CallSite::new("crates/motion/src/difference/baseline/pair_rows/mod.rs", "lanes::packed_lanes"), CallSite::new("crates/motion/src/difference/heatmap/mod.rs", "eidos_frame::saturating_sub_constant_u8_row")]),
     Op::new("eidos.motion.trail_motion", "frame difference, background models, scene change, motion highlight and trails", "crates/motion/src/background/mod.rs").wired_at(&[CallSite::new("crates/motion/src/difference/baseline/pair_rows/mod.rs", "lanes::packed_lanes"), CallSite::new("crates/motion/src/difference/trail/mod.rs", "eidos_frame::masked_saturating_add_else_sub_u8_row")]),
     Op::new("eidos.motion.extract_regions", "frame difference, background models, scene change, motion highlight and trails", "crates/motion/src/background/mod.rs").wired_at(&[CallSite::new("crates/motion/src/summary/mod.rs", "motion_regions_into(mask")]),
-    Op::new("eidos.motion.sparse_lucas_kanade", "sparse Lucas-Kanade (patch interpolation, gradient sums, residuals) and dense block matching", "crates/motion/src/flow/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/motion/src/flow/lucas_kanade/inorder.rs", "scalar::abs_sum")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
+    Op::new("eidos.motion.sparse_lucas_kanade", "sparse Lucas-Kanade (patch interpolation, gradient sums, residuals) and dense block matching", "crates/motion/src/flow/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/motion/src/flow/lucas_kanade/mod.rs", "kernel::abs_sum")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
     Op::new("eidos.motion.dense_block_matching", "sparse Lucas-Kanade (patch interpolation, gradient sums, residuals) and dense block matching", "crates/motion/src/flow/mod.rs").wired_at(&[CallSite::new("crates/motion/src/flow/block_matching/mod.rs", "apply_into(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
     Op::new("eidos.motion.lucas_kanade_driver", "sparse Lucas-Kanade (patch interpolation, gradient sums, residuals) and dense block matching", "crates/motion/src/flow/mod.rs").wired_at(&[CallSite::new("crates/motion/src/flow/lucas_kanade/mod.rs", "fill_difference("), CallSite::new("crates/motion/src/flow/lucas_kanade/mod.rs", "kernel::gather_row_u8(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
     Op::new("eidos.sampling.sample_grid", "grid, homography-grid, cell-mean and remap sampling", "crates/sampling/src/lib.rs").wired_at(&[CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "vector::sample_bilinear_clamp_points"), CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "neon::plane")]),
@@ -11351,7 +11351,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.features.match",
         Backend::Neon64,
         "crates/features/src/distance/neon.rs",
-        "eidos_features::distance::neon::hamming_default_matches_scalar",
+        "eidos_features::distance::neon::hamming_matches_scalar",
     ),
     Kernel::implemented(
         "eidos.features.match",
@@ -12584,21 +12584,6 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
-        "eidos.frame.luma_difference_rows",
-        Backend::Neon64,
-        "crates/frame/src/pixels/neon_sad.rs",
-        "eidos_frame::pixels::neon_sad::native_sums_match_the_scalar_oracle",
-    )
-    .with_core("inorder"),
-    Kernel::implemented(
-        "eidos.frame.luma_difference_rows",
-        Backend::Neon64,
-        "crates/frame/src/pixels/neon_sad.rs",
-        "eidos_frame::pixels::neon_sad::native_sums_match_the_scalar_oracle",
-    )
-    .with_core("inorder")
-    .with_extensions(&[Ext::Dotprod]),
-    Kernel::implemented(
         "eidos.scratch.bitset_row_scan",
         Backend::Rvv,
         "crates/scratch/src/rvv.rs",
@@ -12663,13 +12648,6 @@ pub(crate) static KERNELS: &[Kernel] = &[
     .with_variant("zbb")
     .with_extensions(&[Ext::Zbb]),
     Kernel::implemented(
-        "eidos.motion.sparse_lucas_kanade",
-        Backend::Neon64,
-        "crates/motion/src/flow/lucas_kanade/inorder.rs",
-        "eidos_motion::flow::lucas_kanade::inorder::window_kernels_match_scalar_exactly",
-    )
-    .with_core("inorder"),
-    Kernel::implemented(
         "eidos.features.fast",
         Backend::Rvv,
         "crates/features/src/fast/rvv.rs",
@@ -12693,21 +12671,6 @@ pub(crate) static KERNELS: &[Kernel] = &[
     )
     .with_variant("zbb")
     .with_extensions(&[Ext::Zbb]),
-    Kernel::implemented(
-        "eidos.features.match",
-        Backend::Neon64,
-        "crates/features/src/distance/inorder.rs",
-        "eidos_features::distance::inorder::hamming_matches_scalar",
-    )
-    .with_core("inorder"),
-    Kernel::implemented(
-        "eidos.features.match",
-        Backend::Neon64,
-        "crates/features/src/distance/inorder.rs",
-        "eidos_features::distance::inorder::hamming_matches_scalar",
-    )
-    .with_core("inorder")
-    .with_extensions(&[Ext::Dotprod]),
     Kernel::implemented(
         "eidos.features.match",
         Backend::Rvv,
@@ -13176,6 +13139,13 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Status::Gap(IN_ORDER_GAP),
     )
     .with_core("inorder"),
+    Kernel::implemented(
+        "eidos.features.match",
+        Backend::Neon64,
+        "crates/features/src/distance/neon.rs",
+        "eidos_features::distance::neon::hamming_matches_scalar",
+    )
+    .with_core("inorder"),
     Kernel::missing(
         "eidos.features.orb",
         Backend::Neon64,
@@ -13420,6 +13390,13 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.frame.color_downscale_rows",
         Backend::Neon64,
         Status::Gap(IN_ORDER_GAP),
+    )
+    .with_core("inorder"),
+    Kernel::implemented(
+        "eidos.frame.luma_difference_rows",
+        Backend::Neon64,
+        "crates/frame/src/pixels/neon_impl/packed_luma_difference.rs",
+        "eidos_frame::pixels::neon_sad::native_sums_match_the_scalar_oracle",
     )
     .with_core("inorder"),
     Kernel::missing(
@@ -13918,6 +13895,13 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.motion.scene_change",
         Backend::Neon64,
         Status::Gap(IN_ORDER_GAP),
+    )
+    .with_core("inorder"),
+    Kernel::implemented(
+        "eidos.motion.sparse_lucas_kanade",
+        Backend::Neon64,
+        "crates/motion/src/flow/lucas_kanade/neon.rs",
+        "eidos_motion::flow::lucas_kanade::neon::window_kernels_match_scalar_exactly",
     )
     .with_core("inorder"),
     Kernel::missing(
@@ -14450,6 +14434,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     },
     Exempt {
         path: "crates/frame/src/pixels/neon_draw.rs",
+        reason: "dispatch or helper code of frame.row_kernels; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/frame/src/pixels/neon_sad.rs",
         reason: "dispatch or helper code of frame.row_kernels; its kernels are registered under the family's ops",
     },
     Exempt {

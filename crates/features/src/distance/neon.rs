@@ -1,105 +1,162 @@
 #![allow(unsafe_code)]
 //! Descriptor distances on NEON: `vcnt` byte popcounts for Hamming, two
 //! 4-lane partials for L2 (separate multiplies and adds).
+//!
+//! The Hamming kernels serve every core class. They take eight rows a step
+//! (32-byte rows) so the across-lane reductions and the top-two branch are
+//! paid once per eight rows, load straight from the word slices, and keep
+//! two short byte-accumulator chains for longer rows. They began as the
+//! in-order (Cortex-A53/A55) variants and replaced the four-row defaults
+//! when llvm-mca (2026-11-11, cycles per 16 loaded bytes) found them as
+//! fast or faster on every class: 32-byte rows A55 9.25 -> 6.69, A53 9.75
+//! -> 6.06, A76 2.26 either way; top two A55 8.75 -> 7.25, A53 10.0 -> 7.0,
+//! A76 2.02 -> 1.95; other widths A55 7.0 -> 5.25, A53 13.0 -> 6.75, A76
+//! 2.52 -> 1.77. A `udot` widening of the long-row kernel modelled the same
+//! as `uadalp` and was removed (docs/accel/core-classes.md).
 
 use core::arch::aarch64::{
-    uint8x16_t, vaddlvq_u8, vaddq_f32, vaddq_u8, vaddvq_u16, vcltq_u32, vcntq_u8, vdupq_n_f32,
-    vdupq_n_u8, vdupq_n_u32, veorq_u8, vld1q_f32, vld1q_u8, vmaxvq_u32, vmulq_f32, vpaddlq_u8,
-    vpaddlq_u16, vpaddq_u8, vst1q_f32, vst1q_u32, vsubq_f32,
+    uint8x16_t, uint32x4_t, vaddlvq_u8, vaddq_f32, vaddq_u8, vaddvq_u32, vcltq_u32, vcntq_u8,
+    vdupq_n_f32, vdupq_n_u8, vdupq_n_u32, veorq_u8, vld1q_f32, vld1q_u8, vmaxvq_u32, vmulq_f32,
+    vorrq_u32, vpadalq_u16, vpaddlq_u8, vpaddlq_u16, vpaddq_u8, vst1q_f32, vst1q_u32, vsubq_f32,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
 use super::combine8;
 
-pub(crate) fn hamming_to_all(query: &[u64], train: &[u64], out: &mut [u32]) -> usize {
-    if eidos_frame::arm_core::in_order() {
-        return super::inorder::hamming_to_all(
-            query,
-            train,
-            out,
-            eidos_frame::arm_core::in_order_dotprod(),
-        );
+/// The byte popcounts of a row's two vectors against the query's, summed: at
+/// most 16 a byte.
+#[target_feature(enable = "neon")]
+#[inline]
+fn row_counts(q0: uint8x16_t, q1: uint8x16_t, t: *const u8) -> uint8x16_t {
+    // SAFETY: the callers pass 32 readable bytes.
+    unsafe {
+        vaddq_u8(
+            vcntq_u8(veorq_u8(q0, vld1q_u8(t))),
+            vcntq_u8(veorq_u8(q1, vld1q_u8(t.add(16)))),
+        )
     }
-    hamming_default(query, train, out)
 }
 
-/// The default NEON Hamming kernel, without the in-order choice (the tests
-/// call it directly).
-fn hamming_default(query: &[u64], train: &[u64], out: &mut [u32]) -> usize {
+/// Four rows' counts folded to one `u32` lane per row: pairwise byte adds
+/// across the four rows (at most 64 a byte), then widened twice.
+#[target_feature(enable = "neon")]
+#[inline]
+fn fold4(c: [uint8x16_t; 4]) -> uint32x4_t {
+    let pairs = vpaddq_u8(vpaddq_u8(c[0], c[1]), vpaddq_u8(c[2], c[3]));
+    vpaddlq_u16(vpaddlq_u8(pairs))
+}
+
+pub(crate) fn hamming_to_all(query: &[u64], train: &[u64], out: &mut [u32]) -> usize {
     if !query.len().is_multiple_of(2) {
         return 0;
     }
     if query.len() == 4 {
         // SAFETY: NEON is part of the AArch64 baseline.
-        return unsafe { hamming4_neon(query, train, out) };
+        return unsafe { hamming4(query, train, out) };
     }
     // SAFETY: NEON is part of the AArch64 baseline.
-    unsafe { hamming_neon(query, train, out) };
+    unsafe { hamming(query, train, out) };
     out.len()
 }
 
-/// 32-byte descriptors (ORB), four train rows a step: each row's 32 byte
-/// popcounts (`vcnt`, two vectors added: at most 16 a byte) are folded by
-/// pairwise adds across the four rows (at most 64 a byte), then widened
-/// twice to one `u32` lane per row. Returns the rows it counted (a multiple
-/// of four).
+/// 32-byte descriptors, eight train rows a step: all sixteen loads issued
+/// ahead of the arithmetic, two independent four-row folds. Returns the rows
+/// it counted (a multiple of four).
 #[target_feature(enable = "neon")]
-unsafe fn hamming4_neon(query: &[u64], train: &[u64], out: &mut [u32]) -> usize {
-    let load = |words: &[u64]| -> uint8x16_t {
-        debug_assert!(words.len() >= 2);
-        // SAFETY: two words are 16 bytes, and AArch64 is little-endian, so
-        // the bytes are each word's in order.
-        unsafe { vld1q_u8(words.as_ptr() as *const u8) }
-    };
-    let (q0, q1) = (load(&query[..2]), load(&query[2..4]));
-    let rows = out.len() / 4 * 4;
-    let count = |row: usize| {
-        let t = &train[row * 4..row * 4 + 4];
-        vaddq_u8(
-            vcntq_u8(veorq_u8(q0, load(&t[..2]))),
-            vcntq_u8(veorq_u8(q1, load(&t[2..]))),
+unsafe fn hamming4(query: &[u64], train: &[u64], out: &mut [u32]) -> usize {
+    assert!(query.len() == 4 && train.len() >= out.len() * 4);
+    // SAFETY: four words are 32 bytes; AArch64 is little-endian.
+    let (q0, q1) = unsafe {
+        (
+            vld1q_u8(query.as_ptr() as *const u8),
+            vld1q_u8(query.as_ptr().add(2) as *const u8),
         )
     };
-    for (block, distances) in out[..rows].chunks_exact_mut(4).enumerate() {
-        let row = block * 4;
-        let pairs = vpaddq_u8(
-            vpaddq_u8(count(row), count(row + 1)),
-            vpaddq_u8(count(row + 2), count(row + 3)),
-        );
-        let sums = vpaddlq_u16(vpaddlq_u8(pairs));
-        // SAFETY: `distances` holds 4 `u32`.
-        unsafe { vst1q_u32(distances.as_mut_ptr(), sums) };
+    let rows = out.len() / 4 * 4;
+    let mut row = 0;
+    while row + 8 <= rows {
+        let t = train[row * 4..].as_ptr() as *const u8;
+        // SAFETY: eight rows are 256 bytes inside `train` (asserted above);
+        // `out[row..row + 8]` holds eight `u32`.
+        unsafe {
+            let lo = fold4([0, 1, 2, 3].map(|i| row_counts(q0, q1, t.add(i * 32))));
+            let hi = fold4([4, 5, 6, 7].map(|i| row_counts(q0, q1, t.add(i * 32))));
+            vst1q_u32(out.as_mut_ptr().add(row), lo);
+            vst1q_u32(out.as_mut_ptr().add(row + 4), hi);
+        }
+        row += 8;
     }
-    rows
+    if row + 4 <= rows {
+        let t = train[row * 4..].as_ptr() as *const u8;
+        // SAFETY: as above, for four rows.
+        unsafe {
+            let sums = fold4([0, 1, 2, 3].map(|i| row_counts(q0, q1, t.add(i * 32))));
+            vst1q_u32(out.as_mut_ptr().add(row), sums);
+        }
+        row += 4;
+    }
+    row
 }
 
-/// 16 bytes of `words` (two words) as a byte vector.
-#[target_feature(enable = "neon")]
-fn bytes16(words: &[u64]) -> core::arch::aarch64::uint8x16_t {
-    let mut bytes = [0u8; 16];
-    bytes[..8].copy_from_slice(&words[0].to_le_bytes());
-    bytes[8..].copy_from_slice(&words[1].to_le_bytes());
-    // SAFETY: `bytes` holds 16 bytes.
-    unsafe { vld1q_u8(bytes.as_ptr()) }
-}
+/// Vectors a byte accumulator may take before it is widened: two
+/// accumulators of 15 popcount bytes (at most 8 each) sum to at most 240.
+const BLOCK: usize = 30;
 
+/// Any even word count, a row at a time: the row's vectors go to two byte
+/// accumulators (a short dependency chain each), widened and added into a
+/// `u32` lane vector every [`BLOCK`] vectors, and the lanes reduced once per
+/// row.
 #[target_feature(enable = "neon")]
-unsafe fn hamming_neon(query: &[u64], train: &[u64], out: &mut [u32]) {
+unsafe fn hamming(query: &[u64], train: &[u64], out: &mut [u32]) {
     let words = query.len();
+    let vectors = words / 2;
     for (row, distance) in out.iter_mut().enumerate() {
         let t = &train[row * words..(row + 1) * words];
-        let mut sum = 0u32;
-        // At most 8 pairs of words per byte accumulator (8 * 2 * 8 bits < 256).
-        for (qc, tc) in query.chunks(16).zip(t.chunks(16)) {
-            let mut counts = vdupq_n_u8(0);
-            for (q2, t2) in qc.chunks_exact(2).zip(tc.chunks_exact(2)) {
-                counts = vaddq_u8(counts, vcntq_u8(veorq_u8(bytes16(q2), bytes16(t2))));
+        let (qp, tp) = (query.as_ptr() as *const u8, t.as_ptr() as *const u8);
+        let mut total = vdupq_n_u32(0);
+        let mut v = 0;
+        while v < vectors {
+            let n = (vectors - v).min(BLOCK);
+            let (mut a, mut b) = (vdupq_n_u8(0), vdupq_n_u8(0));
+            let mut k = 0;
+            while k + 2 <= n {
+                // SAFETY: vector `v + k + 1` is inside both slices.
+                unsafe {
+                    let at = (v + k) * 16;
+                    a = vaddq_u8(
+                        a,
+                        vcntq_u8(veorq_u8(vld1q_u8(qp.add(at)), vld1q_u8(tp.add(at)))),
+                    );
+                    let at = at + 16;
+                    b = vaddq_u8(
+                        b,
+                        vcntq_u8(veorq_u8(vld1q_u8(qp.add(at)), vld1q_u8(tp.add(at)))),
+                    );
+                }
+                k += 2;
             }
-            sum += u32::from(vaddvq_u16(vpaddlq_u8(counts)));
+            if k < n {
+                // SAFETY: vector `v + k` is inside both slices.
+                unsafe {
+                    let at = (v + k) * 16;
+                    a = vaddq_u8(
+                        a,
+                        vcntq_u8(veorq_u8(vld1q_u8(qp.add(at)), vld1q_u8(tp.add(at)))),
+                    );
+                }
+            }
+            total = widen(total, vaddq_u8(a, b));
+            v += n;
         }
-        *distance = sum;
+        *distance = vaddvq_u32(total);
     }
+}
+
+#[target_feature(enable = "neon")]
+#[inline]
+fn widen(total: uint32x4_t, bytes: uint8x16_t) -> uint32x4_t {
+    vpadalq_u16(total, vpaddlq_u8(bytes))
 }
 
 pub(crate) fn l2_to_all(query: &[f32], train: &[f32], out: &mut [f32]) -> usize {
@@ -147,15 +204,9 @@ unsafe fn l2_neon(query: &[f32], train: &[f32], out: &mut [f32]) {
 /// The two nearest four-word rows of `train` to a four-word `query`, as
 /// `(distance, row)` pairs, nearest first, ties in row order: the same pairs
 /// as counting every distance and scanning them (see `x86::top2_words4`).
+/// Eight rows a step: their counts folded to two four-lane vectors, compared
+/// with the second nearest at once, one across-lane `maxv` and branch a step.
 pub(crate) fn top2_words4(query: &[u64], train: &[u64]) -> [(u32, u32); 2] {
-    if eidos_frame::arm_core::in_order() {
-        return super::inorder::top2_words4(query, train);
-    }
-    top2_words4_default(query, train)
-}
-
-/// The default (out-of-order core) kernel of [`top2_words4`].
-pub(crate) fn top2_words4_default(query: &[u64], train: &[u64]) -> [(u32, u32); 2] {
     // SAFETY: NEON is part of the AArch64 baseline.
     unsafe { top2_words4_neon(query, train) }
 }
@@ -163,18 +214,12 @@ pub(crate) fn top2_words4_default(query: &[u64], train: &[u64]) -> [(u32, u32); 
 #[target_feature(enable = "neon")]
 unsafe fn top2_words4_neon(query: &[u64], train: &[u64]) -> [(u32, u32); 2] {
     const NONE: (u32, u32) = (u32::MAX, u32::MAX);
-    let load = |words: &[u64]| -> uint8x16_t {
-        debug_assert!(words.len() >= 2);
-        // SAFETY: two words are 16 bytes, and AArch64 is little-endian, so
-        // the bytes are each word's in order.
-        unsafe { vld1q_u8(words.as_ptr() as *const u8) }
-    };
-    let (q0, q1) = (load(&query[..2]), load(&query[2..4]));
-    // Each byte of the sum is at most 16.
-    let counts = |t: &[u64]| {
-        vaddq_u8(
-            vcntq_u8(veorq_u8(q0, load(&t[..2]))),
-            vcntq_u8(veorq_u8(q1, load(&t[2..4]))),
+    assert!(query.len() >= 4);
+    // SAFETY: four words are 32 bytes; AArch64 is little-endian.
+    let (q0, q1) = unsafe {
+        (
+            vld1q_u8(query.as_ptr() as *const u8),
+            vld1q_u8(query.as_ptr().add(2) as *const u8),
         )
     };
     let mut top = [NONE, NONE];
@@ -188,30 +233,36 @@ unsafe fn top2_words4_neon(query: &[u64], train: &[u64]) -> [(u32, u32); 2] {
             }
         }
     };
-    // Four rows a step: their counts summed pairwise into one lane each (at
-    // most 64 per byte after two byte-pair sums, then widened), compared
-    // with the second nearest at once; only a step with a row below it
-    // updates the two, row by row in order as the one-row loop would.
-    let mut blocks = train.chunks_exact(16);
+    let mut blocks = train.chunks_exact(32);
     let mut row = 0;
     for block in &mut blocks {
-        let pairs = vpaddq_u8(
-            vpaddq_u8(counts(&block[..4]), counts(&block[4..8])),
-            vpaddq_u8(counts(&block[8..12]), counts(&block[12..])),
-        );
-        let sums = vpaddlq_u16(vpaddlq_u8(pairs));
-        if vmaxvq_u32(vcltq_u32(sums, vdupq_n_u32(top[1].0))) != 0 {
-            let mut lanes = [0u32; 4];
-            // SAFETY: `lanes` holds four `u32`.
-            unsafe { vst1q_u32(lanes.as_mut_ptr(), sums) };
+        let t = block.as_ptr() as *const u8;
+        // SAFETY: the block holds eight four-word rows (256 bytes).
+        let (lo, hi) = unsafe {
+            (
+                fold4([0, 1, 2, 3].map(|i| row_counts(q0, q1, t.add(i * 32)))),
+                fold4([4, 5, 6, 7].map(|i| row_counts(q0, q1, t.add(i * 32)))),
+            )
+        };
+        let limit = vdupq_n_u32(top[1].0);
+        let below = vorrq_u32(vcltq_u32(lo, limit), vcltq_u32(hi, limit));
+        if vmaxvq_u32(below) != 0 {
+            let mut lanes = [0u32; 8];
+            // SAFETY: `lanes` holds eight `u32`.
+            unsafe {
+                vst1q_u32(lanes.as_mut_ptr(), lo);
+                vst1q_u32(lanes.as_mut_ptr().add(4), hi);
+            }
             for (k, &d) in lanes.iter().enumerate() {
                 keep(&mut top, d, row + k);
             }
         }
-        row += 4;
+        row += 8;
     }
-    for t in blocks.remainder().chunks_exact(4) {
-        keep(&mut top, u32::from(vaddlvq_u8(counts(t))), row);
+    let mut rest = blocks.remainder().chunks_exact(4);
+    for t in &mut rest {
+        let c = row_counts(q0, q1, t.as_ptr() as *const u8);
+        keep(&mut top, u32::from(vaddlvq_u8(c)), row);
         row += 1;
     }
     top
@@ -234,10 +285,12 @@ mod tests {
             .collect()
     }
 
-    /// The default kernels (`hamming4_neon` for 32-byte rows, `hamming_neon`
-    /// otherwise) against the scalar count, on every row count and tail.
+    /// The kernels (`hamming4` for 32-byte rows, `hamming` otherwise; the
+    /// same on every core class) against the scalar count, on every row count
+    /// and tail. In the in-order lanes of scripts/ci-accel.sh this is the
+    /// `neon64[inorder]` evidence.
     #[test]
-    fn hamming_default_matches_scalar() {
+    fn hamming_matches_scalar() {
         crate::accel::conform(
             "eidos.features.match",
             daedalus_accel::Backend::Neon64,
@@ -257,12 +310,41 @@ mod tests {
                             .map(|r| hamming_scalar(&q, &t[r * w..(r + 1) * w]))
                             .collect();
                         let mut out = vec![u32::MAX; rows];
-                        let done = hamming_default(&q, &t, &mut out);
+                        let done = hamming_to_all(&q, &t, &mut out);
                         assert!(done <= rows && (w == 4 || done == rows));
                         assert_eq!(out[..done], expect[..done], "w {w} rows {rows}");
                     }
                 }
             },
         );
+    }
+
+    /// The top two against counting every distance and scanning in row order.
+    #[test]
+    fn top2_matches_a_full_scan() {
+        for rows in [1usize, 2, 7, 8, 9, 15, 16, 17, 100, 257] {
+            for seed in 1..6u64 {
+                let q = words(4, seed);
+                let mut t = words(4 * rows, seed * 31 + rows as u64);
+                if rows > 3 {
+                    // Ties: the same row twice, one and two bits off.
+                    t.copy_within(0..4, 12);
+                    t[0] ^= 1;
+                    t[13] ^= 2;
+                }
+                let mut top = [(u32::MAX, u32::MAX); 2];
+                for r in 0..rows {
+                    let d = hamming_scalar(&q, &t[r * 4..r * 4 + 4]);
+                    if d < top[1].0 {
+                        if d < top[0].0 {
+                            top = [(d, r as u32), top[0]];
+                        } else {
+                            top[1] = (d, r as u32);
+                        }
+                    }
+                }
+                assert_eq!(top2_words4(&q, &t), top, "rows {rows} seed {seed}");
+            }
+        }
     }
 }
