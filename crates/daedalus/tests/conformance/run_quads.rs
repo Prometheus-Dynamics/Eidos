@@ -3,8 +3,8 @@
 //! candidate for candidate and bit for bit, under several finder settings
 //! per input.
 //!
-//! The inputs are the contour cases' masks (noise, rings, a spiral, a
-//! checkerboard, all set, all clear, blobs, dot grids) and marker scenes:
+//! The inputs are the contour cases' masks (noise, rings, a spiral, holes
+//! touching the outer border, a checkerboard, all set, all clear, blobs, dot grids) and marker scenes:
 //! markers of six by six cells (a dark border and random cells) at sizes
 //! from 7 to 70 px, turned, at the image edges, touching each other and
 //! touching clutter (a line through a marker's corner: the hull fallback,

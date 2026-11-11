@@ -760,10 +760,9 @@ fn right_zero_examined(previous_direction: u32, next_direction: u32) -> bool {
 
 // `trace_suzuki_abe_border_u8`: the border from `start`, entered from its
 // neighbour in direction `start_direction`; marks pixels with `nbd` (and the
-// right flag, by the examined rule or, external-only, any zero on the
-// right) and emits its points unless `emit` is false (a mark-only trace).
+// right flag when the search examined the zero pixel on the right, on every
+// call) and emits its points unless `emit` is false (a mark-only trace).
 fn trace_suzuki(start: vec2<i32>, start_direction: u32, nbd: u32, emit: bool) {
-    let examined = !has_flag(FLAG_EXTERNAL_ONLY);
     let si = index_of(start.x, start.y);
     var first_direction = 8u;
     for (var k = 0u; k < 8u; k++) {
@@ -803,13 +802,7 @@ fn trace_suzuki(start: vec2<i32>, start_direction: u32, nbd: u32, emit: bool) {
             put_traced(current.x, current.y);
         }
         let ci = index_of(current.x, current.y);
-        var right_seen = false;
-        if (examined) {
-            right_seen = right_zero_examined(previous_direction, next_direction);
-        } else {
-            right_seen = !fg(current.x + 1, current.y);
-        }
-        if (right_seen) {
+        if (right_zero_examined(previous_direction, next_direction)) {
             work[ci] = nbd | SUZUKI_RIGHT;
         } else if (work[ci] == 0u) {
             work[ci] = nbd;

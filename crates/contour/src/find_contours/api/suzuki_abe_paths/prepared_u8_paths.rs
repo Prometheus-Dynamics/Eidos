@@ -336,10 +336,8 @@ impl ContourFinder {
             return;
         }
 
-        // External-only traces keep marking every pixel with a zero right
-        // neighbour; `trace_run_outer_contours` replays that rule.
         let contour = if self.config.approximation == ContourApproximationMode::ChainApproxSimple {
-            trace_suzuki_abe_border_u8::<true, false>(
+            trace_suzuki_abe_border_u8::<true>(
                 &mut self.suzuki_labels_u8,
                 &mut self.point_buffers,
                 self.config.roi_offset,
@@ -351,7 +349,7 @@ impl ContourFinder {
                 nbd,
             )
         } else {
-            trace_suzuki_abe_border_u8::<false, false>(
+            trace_suzuki_abe_border_u8::<false>(
                 &mut self.suzuki_labels_u8,
                 &mut self.point_buffers,
                 self.config.roi_offset,
@@ -420,11 +418,9 @@ impl ContourFinder {
             return;
         }
 
-        // The hierarchy needs the Suzuki-Abe right-neighbour rule; external-only
-        // traces keep the wider one that `trace_run_outer_contours` replays.
         macro_rules! trace_border {
-            ($simple:literal, $examined:literal) => {
-                trace_suzuki_abe_border_u8::<$simple, $examined>(
+            ($simple:literal) => {
+                trace_suzuki_abe_border_u8::<$simple>(
                     &mut self.suzuki_labels_u8,
                     &mut self.point_buffers,
                     self.config.roi_offset,
@@ -438,11 +434,10 @@ impl ContourFinder {
             };
         }
         let simple = self.config.approximation == ContourApproximationMode::ChainApproxSimple;
-        let contour = match (simple, self.config.external_only) {
-            (true, false) => trace_border!(true, true),
-            (true, true) => trace_border!(true, false),
-            (false, false) => trace_border!(false, true),
-            (false, true) => trace_border!(false, false),
+        let contour = if simple {
+            trace_border!(true)
+        } else {
+            trace_border!(false)
         };
         self.record_suzuki_border_trace(contour.points.len());
 

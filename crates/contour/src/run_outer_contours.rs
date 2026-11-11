@@ -376,7 +376,7 @@ where
             clock.lap(&mut report.substage_ns.extract);
         }
         let end = (i32::from(run.end_x) - 1, y as i32);
-        if !planes.is_visited(end) {
+        if !planes.is_right_examined(end) {
             planes.trace::<false, false>(end, EAST, &mut contour.points);
         }
     }
@@ -429,14 +429,10 @@ pub(crate) type PhaseClock = eidos_core::stage_timing::NoLapClock;
 /// `visit` also gets the phase clock and the phase times, to split its own
 /// work into phases; whatever it does not lap is counted as `extract`.
 ///
-/// The external-only byte-mask path is not plain Suzuki-Abe: it marks a
-/// border pixel as "right of a border" whenever its right neighbour is
-/// background, not only when the search examined it. A hole whose left edge
-/// pixel already lies on a traced border is then never started as a hole,
-/// and the first unvisited run start to its right starts an outer trace
-/// around it instead. This replays that scan per run: a run start not yet
-/// visited starts an emitted trace from the west, and a run end not yet
-/// visited starts a hole trace from the east that only marks pixels.
+/// The scan is the byte-mask path's per run: a run start not yet visited
+/// starts an emitted trace from the west, and a run end not yet marked as
+/// having its right neighbour examined by a trace (Suzuki-Abe's rule) starts
+/// a hole trace from the east that only marks pixels.
 pub(crate) fn trace_run_outer_contours<F>(
     runs: &CompactRunImage,
     gate: RunComponentGate,
@@ -625,7 +621,7 @@ where
             clock.lap(&mut report.substage_ns.extract);
         }
         let end = (i32::from(run.end_x) - 1, y as i32);
-        if !planes.is_visited(end) {
+        if !planes.is_right_examined(end) {
             planes.trace::<false, false>(end, EAST, &mut contour.points);
         }
     }
@@ -846,6 +842,9 @@ struct BitPlanes {
     words_per_row: usize,
     foreground: Vec<u8>,
     visited: Vec<u64>,
+    /// The pixels whose right neighbour a trace's search examined (a zero
+    /// pixel): a run end marked here starts no hole trace.
+    right: Vec<u64>,
     /// [`NEXT_DIRECTION`] with the step baked in for this row pitch:
     /// `bit delta * 8 + direction`, rebuilt when the pitch changes.
     steps: Vec<i32>,
@@ -876,13 +875,23 @@ impl BitPlanes {
         self.foreground.resize(words * 8 + 1, 0);
         self.visited.clear();
         self.visited.resize(words, 0);
+        self.right.clear();
+        self.right.resize(words, 0);
         let pitch = self.words_per_row * 64;
         if self.steps_pitch != pitch || self.steps.len() != NEXT_DIRECTION.len() {
             self.steps.clear();
-            self.steps.extend(NEXT_DIRECTION.iter().map(|&direction| {
-                let (dx, dy) = DIRECTIONS[usize::from(direction)];
-                (dx + dy * pitch as i32) * 8 + i32::from(direction)
-            }));
+            self.steps.extend(
+                NEXT_DIRECTION
+                    .iter()
+                    .enumerate()
+                    .map(|(index, &direction)| {
+                        let (dx, dy) = DIRECTIONS[usize::from(direction)];
+                        let examined = right_examined(index & 7, usize::from(direction));
+                        (dx + dy * pitch as i32) * 16
+                            + i32::from(examined) * 8
+                            + i32::from(direction)
+                    }),
+            );
             self.steps8.clear();
             self.steps8.extend(
                 (0..256usize)
@@ -997,11 +1006,17 @@ impl BitPlanes {
         (self.visited[word] >> bit) & 1 != 0
     }
 
+    #[inline]
+    fn is_right_examined(&self, point: (i32, i32)) -> bool {
+        let (word, bit) = self.bit_index(point);
+        (self.right[word] >> bit) & 1 != 0
+    }
+
     /// Suzuki-Abe border following from `start`, whose neighbour in
     /// direction `from` is background: find the first foreground neighbour
     /// clockwise from `from`, then repeatedly search counter-clockwise from
     /// the previous pixel until the walk returns to `start` from that first
-    /// neighbour. Every pixel on the walk is marked visited; with `EMIT` the
+    /// neighbour. Every pixel on the walk is marked visited, and right-examined when the search passed its right neighbour; with `EMIT` the
     /// walk is also pushed to `points`.
     ///
     /// The walk keeps the current pixel as a linear bit index into the
@@ -1023,6 +1038,8 @@ impl BitPlanes {
             .map(|step| (from + 8 - step) & 7)
             .find(|&direction| around & (1 << direction) != 0)
         else {
+            // A lone pixel: the search examined its right neighbour.
+            self.right[start_bit >> 6] |= 1 << (start_bit & 63);
             if EMIT {
                 points.push(point_i(start));
             }
@@ -1073,7 +1090,9 @@ impl BitPlanes {
             // `back` itself is foreground, so the search always succeeds.
             let step_code = self.steps[(window << 3) | back];
             let direction = (step_code & 7) as usize;
-            let next_bit = current_bit.wrapping_add_signed((step_code >> 3) as isize);
+            let next_bit = current_bit.wrapping_add_signed((step_code >> 4) as isize);
+            self.right[current_bit >> 6] |=
+                u64::from((step_code >> 3) as u8 & 1) << (current_bit & 63);
             if EMIT {
                 if CHAIN_APPROX_SIMPLE {
                     push_chain_point(points, point_i(current), incoming, &mut segment);
@@ -1127,6 +1146,7 @@ impl BitPlanes {
         let pitch = self.words_per_row * 8;
         let foreground = self.foreground.as_slice();
         let visited = self.visited.as_mut_slice();
+        let right = self.right.as_mut_slice();
         let steps = step_table(&self.steps);
         let codes = self.codes.as_slice();
         let steps8 = step8_table(&self.steps8, CODES);
@@ -1156,7 +1176,9 @@ impl BitPlanes {
                 *slot = PointI { x, y };
                 len = index + 1;
                 let direction = (step_code & 7) as usize;
-                let next_bit = current_bit.wrapping_add_signed((step_code >> 3) as isize);
+                let next_bit = current_bit.wrapping_add_signed((step_code >> 4) as isize);
+                right[current_bit >> 6] |=
+                    u64::from((step_code >> 3) as u8 & 1) << (current_bit & 63);
                 if next_bit == start_bit && current_bit == first_bit {
                     break 'walk;
                 }
@@ -1194,6 +1216,7 @@ impl BitPlanes {
         let pitch = self.words_per_row * 8;
         let foreground = self.foreground.as_slice();
         let visited = self.visited.as_mut_slice();
+        let right = self.right.as_mut_slice();
         let steps = step_table(&self.steps);
         let codes = self.codes.as_slice();
         let steps8 = step8_table(&self.steps8, CODES);
@@ -1205,7 +1228,8 @@ impl BitPlanes {
             } else {
                 steps[((window << 3) | back) & (STEP_TABLE_LEN - 1)]
             };
-            let next_bit = current_bit.wrapping_add_signed((step_code >> 3) as isize);
+            let next_bit = current_bit.wrapping_add_signed((step_code >> 4) as isize);
+            right[current_bit >> 6] |= u64::from((step_code >> 3) as u8 & 1) << (current_bit & 63);
             if next_bit == start_bit && current_bit == first_bit {
                 break;
             }
@@ -1342,6 +1366,15 @@ const fn next_direction_table() -> [u8; 512 * 8] {
         window += 1;
     }
     table
+}
+
+/// Whether the search from `back + 1` to `next` (exclusive) passed the
+/// right neighbour: Suzuki-Abe's "examined zero pixel on the right"
+/// (`suzuki_right_zero_examined`).
+const fn right_examined(back: usize, next: usize) -> bool {
+    let right_step = (7 + 8 - back) & 7;
+    let next_step = (next + 7 + 8 - back) & 7;
+    right_step < next_step
 }
 
 #[inline]

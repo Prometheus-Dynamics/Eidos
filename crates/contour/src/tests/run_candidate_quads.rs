@@ -358,3 +358,33 @@ fn run_candidate_quads_min_side_drops_small_components() {
     assert_eq!(quads_with(6), all[1..]);
     assert!(quads_with(7).is_empty());
 }
+
+/// A hole whose left pixel lies on the outer border is traced as a hole:
+/// the run tracer emits only the outer border.
+#[test]
+fn run_outer_contours_keep_a_hole_touching_the_outer_border_a_hole() {
+    let data: Vec<u8> = ".##.#.##.##....."
+        .bytes()
+        .map(|b| u8::from(b == b'#') * 255)
+        .collect();
+    let mask = mask_from_bytes(&data, 4, 4, 0);
+    let mut runs = CompactRunImage::default();
+    runs.rebuild_from_mask(&mask).expect("runs");
+    let no_gate = RunComponentGate {
+        min_width: 0,
+        min_height: 0,
+        solid_max_side: 0,
+        min_side: 0,
+    };
+    let contours = run_contours(
+        &runs,
+        no_gate,
+        false,
+        &mut RunOuterContourScratch::default(),
+    );
+    let p = |x, y| PointI { x, y };
+    assert_eq!(
+        contours,
+        vec![vec![p(1, 0), p(2, 0), p(3, 1), p(2, 2), p(1, 2), p(0, 1)]]
+    );
+}

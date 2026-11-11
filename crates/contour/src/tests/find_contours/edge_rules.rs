@@ -201,3 +201,74 @@ fn measure(points: &[PointI]) -> ContourMeasurement {
         point_count: points.len(),
     }
 }
+
+/// External-only CCOMP returns exactly the outer borders of the hierarchy
+/// call, in its order: a hole whose left pixel lies on a traced border is
+/// still traced as a hole, never emitted as an outer border.
+#[test]
+fn external_only_returns_exactly_the_hierarchy_outer_borders() {
+    let check = |mask: &eidos_core::MaskFrame, case: &str| {
+        for approximation in [
+            ContourApproximationMode::None,
+            ContourApproximationMode::ChainApproxSimple,
+        ] {
+            let mut finder = ContourFinder::new(ContourFinderConfig {
+                approximation,
+                ..ccomp(false)
+            });
+            let contours = finder
+                .apply(ContourFinderArgs { mask })
+                .expect("contours")
+                .clone();
+            let outers: Vec<Vec<PointI>> = contours
+                .items
+                .into_iter()
+                .zip(finder.hierarchy())
+                .filter(|(_, entry)| !entry.is_hole)
+                .map(|(contour, _)| contour.points)
+                .collect();
+            let external = trace(
+                ContourFinderConfig {
+                    approximation,
+                    ..ccomp(true)
+                },
+                mask,
+            );
+            assert_eq!(external, outers, "{case} {approximation:?}");
+        }
+    };
+    let ring = mask_from_rows(&[".##.", "#.##", ".##.", "...."]);
+    check(&ring, "ring");
+    assert_eq!(
+        trace(ccomp(true), &ring),
+        vec![vec![
+            PointI { x: 1, y: 0 },
+            PointI { x: 2, y: 0 },
+            PointI { x: 3, y: 1 },
+            PointI { x: 2, y: 2 },
+            PointI { x: 1, y: 2 },
+            PointI { x: 0, y: 1 },
+        ]]
+    );
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = |bound: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % bound
+    };
+    for case in 0..3000 {
+        let w = 1 + next(24) as usize;
+        let h = 1 + next(20) as usize;
+        let density = 30 + next(50);
+        let rows: Vec<String> = (0..h)
+            .map(|_| {
+                (0..w)
+                    .map(|_| if next(100) < density { '#' } else { '.' })
+                    .collect()
+            })
+            .collect();
+        let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+        check(&mask_from_rows(&rows), &format!("case {case} {rows:?}"));
+    }
+}

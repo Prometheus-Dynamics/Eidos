@@ -36,7 +36,8 @@ use ContourTraceAlgorithm::{
 
 /// Masks of every shape: noise at two densities (on pixels of assorted
 /// values), one row, one column, rings in rings with islands, a frame ring,
-/// a one-pixel spiral, a checkerboard, all set and all clear, texture blobs,
+/// a one-pixel spiral, holes touching the outer border (thin left walls),
+/// a checkerboard, all set and all clear, texture blobs,
 /// and a dot grid with more borders than 16-bit labels number.
 pub(super) fn contour_inputs() -> Vec<Input> {
     let mut seed = 0x6a09_e667_f3bc_c908u64;
@@ -83,6 +84,39 @@ pub(super) fn contour_inputs() -> Vec<Input> {
             || (x == 11 && y == 0)
     }));
     out.push(spiral(31, 27));
+    // Holes touching the outer border: a hole whose left pixel lies on the
+    // outer border, its right side inside the component (the 4x4 ring
+    // tiled, and squares with a one-pixel left wall and thicker others, at
+    // quad sizes, some turned diamonds).
+    out.push(drawn("ring tiles 24x16", 24, 16, |x, y| {
+        let (u, v) = (x % 4, y % 4);
+        matches!(
+            (u, v),
+            (1, 0) | (2, 0) | (0, 1) | (2, 1) | (3, 1) | (1, 2) | (2, 2)
+        )
+    }));
+    out.push(drawn("thin left walls 120x64", 120, 64, |x, y| {
+        [
+            (2, 2, 9),
+            (14, 3, 14),
+            (32, 4, 22),
+            (58, 2, 30),
+            (92, 6, 26),
+        ]
+        .iter()
+        .any(|&(x0, y0, side)| {
+            let (u, v) = (x - x0, y - y0);
+            let inside = (0..side).contains(&u) && (0..side).contains(&v);
+            let hole = (1..side - 2).contains(&u) && (2..side - 3).contains(&v);
+            inside && !hole
+        })
+    }));
+    out.push(drawn("thin left diamonds 64x40", 64, 40, |x, y| {
+        [(12, 12, 9), (40, 20, 15)].iter().any(|&(cx, cy, r)| {
+            let d = (x - cx).abs() + (y - cy).abs();
+            d <= r && !(d < r - 1 && x > cx - r + 1 && (x - cx) + (y - cy).abs() < r - 2)
+        })
+    }));
     out.push(drawn("checker 9x7", 9, 7, |x, y| (x + y) % 2 == 0));
     for &(w, h) in &[(64, 1), (211, 97)] {
         out.push(drawn(&format!("blobs {w}x{h}"), w, h, |x, y| {
