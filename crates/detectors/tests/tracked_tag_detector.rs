@@ -508,13 +508,13 @@ fn window_masks_match_the_scalar_build() {
     } else {
         None
     };
-    let recorded = backend.is_some_and(|backend| {
-        daedalus_accel::conform("eidos.detectors.tracked_window_masks", backend, || {
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(&check)).is_ok()
-        })
-    });
-    if !recorded {
-        check();
+    // eidos-accel-conform records a NEON64 check under the in-order core
+    // class in the a53/a55 lanes (`neon64[inorder]`).
+    match backend {
+        Some(backend) => {
+            eidos_accel_conform::conform("eidos.detectors.tracked_window_masks", backend, check)
+        }
+        None => check(),
     }
 }
 
