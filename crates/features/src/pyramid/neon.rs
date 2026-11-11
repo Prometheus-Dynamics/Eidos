@@ -4,11 +4,12 @@
 //! and adds, never `vfma`), and the vertical resize pass (integer, exact).
 
 use core::arch::aarch64::{
-    float32x4_t, uint8x16_t, uint8x16x2_t, vaddq_f32, vaddq_u16, vaddq_u32, vcombine_u16,
-    vcvtnq_s32_f32, vcvtq_f32_u32, vdupq_n_f32, vdupq_n_u16, vdupq_n_u32, vextq_f32, vget_high_u8,
-    vget_high_u16, vget_low_u8, vget_low_u16, vld1q_f32, vld1q_u8, vld2q_u16, vmlal_u16, vmovl_u8,
-    vmovl_u16, vmull_u16, vmulq_f32, vmulq_u16, vqmovn_u16, vqmovn_u32, vqmovun_s32, vqtbl2q_u8,
-    vreinterpretq_u16_u8, vshrq_n_u32, vst1_u8, vst1q_f32, vst1q_u16,
+    float32x4_t, uint8x8_t, uint8x16_t, uint8x16x2_t, uint16x8_t, uint16x8x2_t, vaddq_f32,
+    vaddq_u16, vaddq_u32, vcombine_u16, vcvtnq_s32_f32, vcvtq_f32_u32, vdupq_n_f32, vdupq_n_u16,
+    vdupq_n_u32, vextq_f32, vget_high_u8, vget_high_u16, vget_low_u8, vget_low_u16, vld1q_f32,
+    vld1q_u8, vld2q_u16, vmlal_u16, vmovl_u8, vmovl_u16, vmull_u16, vmulq_f32, vmulq_u16,
+    vqmovn_u16, vqmovn_u32, vqmovun_s32, vqtbl2q_u8, vreinterpretq_u16_u8, vshrq_n_u32, vst1_u8,
+    vst1q_f32, vst1q_u16,
 };
 
 use super::GAUSSIAN_7;
@@ -205,38 +206,47 @@ pub(crate) fn resize_row(
     unsafe { resize_row_neon(column, weights, plan, out) }
 }
 
-#[target_feature(enable = "neon")]
-fn resize_row_neon(
+/// One planned block's two source halfword vectors and its de-interleaved
+/// weights, or `None` where the run ends (an unplanned block, or the window,
+/// the outputs or the weights would run past their slices).
+#[inline(always)]
+fn load_block(
     column: &[u16],
     weights: &[[u16; 2]],
-    plan: &[RowBlock],
-    out: &mut [u8],
-) -> usize {
-    let round = vdupq_n_u32(1 << 15);
-    let mut x = 0;
-    for block in plan {
-        let base = block.base as usize;
-        if block.base == u32::MAX
-            || base + 16 > column.len()
-            || x + 8 > out.len()
-            || x + 8 > weights.len()
-        {
-            break;
-        }
-        let window = &column[base..base + 16];
-        let w = &weights[x..x + 8];
-        // SAFETY: `window` holds 16 halfwords (32 bytes), `w` 8 weight pairs
-        // and the plan's indices are below 32.
-        let (left, right, w) = unsafe {
-            let bytes = window.as_ptr() as *const u8;
-            let table = uint8x16x2_t(vld1q_u8(bytes), vld1q_u8(bytes.add(16)));
-            (
-                vreinterpretq_u16_u8(vqtbl2q_u8(table, vld1q_u8(block.left.as_ptr()))),
-                vreinterpretq_u16_u8(vqtbl2q_u8(table, vld1q_u8(block.right.as_ptr()))),
-                vld2q_u16(w.as_ptr() as *const u16),
-            )
-        };
-        // `w.0` the left weights, `w.1` the right ones (de-interleaved).
+    block: &RowBlock,
+    x: usize,
+    out_len: usize,
+) -> Option<(uint16x8_t, uint16x8_t, uint16x8x2_t)> {
+    let base = block.base as usize;
+    if block.base == u32::MAX
+        || base + 16 > column.len()
+        || x + 8 > out_len
+        || x + 8 > weights.len()
+    {
+        return None;
+    }
+    let window = &column[base..base + 16];
+    let w = &weights[x..x + 8];
+    // SAFETY: `window` holds 16 halfwords (32 bytes), `w` 8 weight pairs and
+    // the plan's indices are below 32; NEON is part of the AArch64 baseline.
+    unsafe {
+        let bytes = window.as_ptr() as *const u8;
+        let table = uint8x16x2_t(vld1q_u8(bytes), vld1q_u8(bytes.add(16)));
+        Some((
+            vreinterpretq_u16_u8(vqtbl2q_u8(table, vld1q_u8(block.left.as_ptr()))),
+            vreinterpretq_u16_u8(vqtbl2q_u8(table, vld1q_u8(block.right.as_ptr()))),
+            vld2q_u16(w.as_ptr() as *const u16),
+        ))
+    }
+}
+
+/// The 8 outputs of a loaded block: `w.0` the left weights, `w.1` the right
+/// ones (de-interleaved).
+#[inline(always)]
+fn finish_block((left, right, w): (uint16x8_t, uint16x8_t, uint16x8x2_t)) -> uint8x8_t {
+    // SAFETY: NEON is part of the AArch64 baseline; register-only intrinsics.
+    unsafe {
+        let round = vdupq_n_u32(1 << 15);
         let lo = vshrq_n_u32::<16>(vaddq_u32(
             vmlal_u16(
                 vmull_u16(vget_low_u16(w.0), vget_low_u16(left)),
@@ -253,11 +263,47 @@ fn resize_row_neon(
             ),
             round,
         ));
-        let bytes = vqmovn_u16(vcombine_u16(vqmovn_u32(lo), vqmovn_u32(hi)));
-        let dst = &mut out[x..x + 8];
-        // SAFETY: `dst` holds 8 bytes.
-        unsafe { vst1_u8(dst.as_mut_ptr(), bytes) };
+        vqmovn_u16(vcombine_u16(vqmovn_u32(lo), vqmovn_u32(hi)))
+    }
+}
+
+/// Two blocks a step: both blocks' loads (each a dependent chain from the
+/// planned base through the window to the table lookups) are issued before
+/// either block's arithmetic, so one block's load latency hides behind the
+/// other's work. That pays on every core class: llvm-mca cycles per 8
+/// outputs against one block a step, 2026-11-11: Cortex-A55 59 -> 50.5,
+/// A53 75 -> 57, A76 31.1 -> 16.5 (four blocks a step: 46, 46, 16.5; not
+/// kept). Written, untested on board.
+#[target_feature(enable = "neon")]
+fn resize_row_neon(
+    column: &[u16],
+    weights: &[[u16; 2]],
+    plan: &[RowBlock],
+    out: &mut [u8],
+) -> usize {
+    let (mut x, mut i) = (0, 0);
+    while i < plan.len() {
+        let Some(first) = load_block(column, weights, &plan[i], x, out.len()) else {
+            break;
+        };
+        if let Some(second) = plan
+            .get(i + 1)
+            .and_then(|block| load_block(column, weights, block, x + 8, out.len()))
+        {
+            let (a, b) = (finish_block(first), finish_block(second));
+            // SAFETY: `load_block` checked `x + 16 <= out.len()` (the second block's end).
+            unsafe {
+                vst1_u8(out.as_mut_ptr().add(x), a);
+                vst1_u8(out.as_mut_ptr().add(x + 8), b);
+            }
+            x += 16;
+            i += 2;
+            continue;
+        }
+        // SAFETY: `load_block` checked `x + 8 <= out.len()`.
+        unsafe { vst1_u8(out.as_mut_ptr().add(x), finish_block(first)) };
         x += 8;
+        break;
     }
     x
 }

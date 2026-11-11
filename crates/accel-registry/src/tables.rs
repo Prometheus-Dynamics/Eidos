@@ -13163,10 +13163,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Status::Gap(IN_ORDER_GAP),
     )
     .with_core("inorder"),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.feature_pyramid",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
+        "crates/features/src/pyramid/neon.rs",
+        "eidos_features::pyramid::neon::neon_feature_pyramid_matches_scalar_blur_row",
     )
     .with_core("inorder"),
     Kernel::missing(
@@ -13979,10 +13980,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Status::Gap(IN_ORDER_GAP),
     )
     .with_core("inorder"),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.sample_remap",
         Backend::Neon64,
-        Status::Gap(IN_ORDER_GAP),
+        "crates/sampling/src/luma_sampling/neon.rs",
+        "eidos_sampling::luma_sampling::neon::neon_remap_rows_match_scalar",
     )
     .with_core("inorder"),
     Kernel::missing(

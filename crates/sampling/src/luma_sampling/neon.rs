@@ -129,8 +129,83 @@ unsafe fn four(xs: [f32; 4], ys: [f32; 4], plane: Plane, clamp: bool, fill: u8) 
     out
 }
 
+/// The lane offsets `y * stride + x` of four points after the border, and
+/// the lanes inside the plane (all of them under Clamp; outside lanes
+/// address byte 0).
+#[inline(always)]
+unsafe fn offsets4(
+    xs: float32x4_t,
+    ys: float32x4_t,
+    plane: Plane,
+    clamp: bool,
+) -> (int32x4_t, uint32x4_t) {
+    let x = vcvtaq_s32_f32(xs);
+    let y = vcvtaq_s32_f32(ys);
+    let (wm1, hm1) = ((plane.width - 1) as i32, (plane.height - 1) as i32);
+    let stride = plane.stride as i32;
+    if clamp {
+        let zero = vdupq_n_s32(0);
+        let x = vminq_s32(vmaxq_s32(x, zero), vdupq_n_s32(wm1));
+        let y = vminq_s32(vmaxq_s32(y, zero), vdupq_n_s32(hm1));
+        return (vmlaq_n_s32(x, y, stride), vdupq_n_u32(u32::MAX));
+    }
+    let inside = vandq_u32(
+        vcleq_u32(vreinterpretq_u32_s32(x), vdupq_n_u32(wm1 as u32)),
+        vcleq_u32(vreinterpretq_u32_s32(y), vdupq_n_u32(hm1 as u32)),
+    );
+    let keep = vreinterpretq_s32_u32(inside);
+    (
+        vmlaq_n_s32(vandq_s32(x, keep), vandq_s32(y, keep), stride),
+        inside,
+    )
+}
+
+/// The bytes at four lane offsets, read from the lanes (no stack copy).
+#[inline(always)]
+unsafe fn gather4(base: *const u8, at: int32x4_t) -> [u8; 4] {
+    [
+        *base.add(vgetq_lane_s32::<0>(at) as usize),
+        *base.add(vgetq_lane_s32::<1>(at) as usize),
+        *base.add(vgetq_lane_s32::<2>(at) as usize),
+        *base.add(vgetq_lane_s32::<3>(at) as usize),
+    ]
+}
+
+/// Eight samples a step: both four-lane sets' offsets are formed before
+/// either set's byte reads, the offsets leave the lanes by lane moves
+/// instead of a stack copy, and outside lanes read byte 0 and are replaced
+/// by `fill` with one select. That pays on every core class: llvm-mca
+/// cycles per four samples against the four-lane step, 2026-11-11, Clamp:
+/// Cortex-A55 56 -> 42.5, A53 68 -> 58, A76 22.2 -> 20.6; Constant:
+/// A55 71-78 -> 49.5, A53 99-108 -> 72.5, A76 29-31.9 -> 23.2. Written,
+/// untested on board.
 #[target_feature(enable = "neon")]
 unsafe fn remap_lanes(map: &[RemapPoint], plane: Plane, clamp: bool, fill: u8, dst: &mut [u8]) {
+    let base = plane.base as *const u8;
+    let (points8, _) = map.as_chunks::<8>();
+    let (out8, _) = dst.as_chunks_mut::<8>();
+    let fills = vdup_n_u8(fill);
+    for (p, o) in points8.iter().zip(out8.iter_mut()) {
+        // `RemapPoint` is `repr(C)` (x, y): `vld2q` splits four points into
+        // their x and y lanes.
+        let first = vld2q_f32(p.as_ptr() as *const f32);
+        let second = vld2q_f32((p.as_ptr() as *const f32).add(8));
+        let (at0, in0) = offsets4(first.0, first.1, plane, clamp);
+        let (at1, in1) = offsets4(second.0, second.1, plane, clamp);
+        let (g0, g1) = (gather4(base, at0), gather4(base, at1));
+        let bytes = vcreate_u8(u64::from_le_bytes([
+            g0[0], g0[1], g0[2], g0[3], g1[0], g1[1], g1[2], g1[3],
+        ]));
+        let bytes = if clamp {
+            bytes
+        } else {
+            let inside = vmovn_u16(vcombine_u16(vmovn_u32(in0), vmovn_u32(in1)));
+            vbsl_u8(inside, bytes, fills)
+        };
+        vst1_u8(o.as_mut_ptr(), bytes);
+    }
+    let done = points8.len() * 8;
+    let (map, dst) = (&map[done..], &mut dst[done..]);
     let (points, rest) = map.as_chunks::<4>();
     let (out, tail) = dst.as_chunks_mut::<4>();
     for (p, o) in points.iter().zip(out) {

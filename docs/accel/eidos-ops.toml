@@ -914,6 +914,10 @@ named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches
 # loads, RMM rounding, Clamp / Constant borders, vluxei32 gathers).
 rvv_ops = ["sample_remap"]
 neon_own_ops = ["sample_remap"]
+# In-order core class (docs/accel/core-classes.md): the nearest remap rows take eight samples a
+# step (both lane sets' offsets before their byte reads), better on Cortex-A55, A53 and A76 alike
+# (llvm-mca, 2026-11-11), so the default kernel is the class's too.
+inorder_shared = ["sample_remap"]
 
 # ---------------------------------------------------------------- features
 wired_ops.extract_patch = [["crates/sampling/src/luma_sampling/mod.rs", "fill_luma_patch(border"]]
@@ -947,6 +951,10 @@ named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches
 # Listed rather than read from the route ledger, which shows corner_subpix missing on neon until
 # the board profile runs again.
 neon_ops = ["fast", "orb", "brief", "feature_pyramid", "good_features", "response_box_sums", "response_reach_scan", "corner_subpix"]
+# In-order core class (docs/accel/core-classes.md): the pyramid's resize rows take two planned
+# blocks a step, better on Cortex-A55, A53 and A76 alike (llvm-mca, 2026-11-11), so the default
+# kernel is the class's too.
+inorder_shared = ["feature_pyramid"]
 # Listed for the same reason: corner_subpix's AVX2 forms (2026-11-08) are missing from the ledger.
 x86_ops = ["fast", "orb", "brief", "feature_pyramid", "good_features", "response_box_sums", "response_reach_scan", "corner_subpix"]
 op_dirs = { fast = "fast/", good_features = "response/", orb = "orb/", brief = "orb/", feature_pyramid = "pyramid/", corner_subpix = "subpix" }
