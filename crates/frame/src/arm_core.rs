@@ -1,19 +1,30 @@
-//! Which Arm core class the process runs on, for the NEON kernels that have a
-//! variant tuned for an in-order core.
+//! Which class of Arm core the process runs on, for the NEON kernels that
+//! carry a variant for it.
 //!
-//! The NEON kernels were tuned on an out-of-order Cortex-A76, which hides
-//! load-use latency and long dependency chains. The in-order Cortex-A53 and
-//! A55 do not: they want more independent accumulators and the loads of the
-//! next step issued ahead of the arithmetic. [`arm_core`] names the class
-//! (read once from the CPU's MIDR, then cached) and the kernels that carry an
-//! in-order variant pick it for [`ArmCore::A53`] and [`ArmCore::A55`]; every
-//! other core, and every non-Arm target, keeps the one default. There is no
-//! knob. [`dotprod`] says whether the `sdot`/`udot` instructions (Armv8.2,
-//! present on the A55 but not on the A53 or A72) may be used.
+//! Two classes, not per-chip tuning ([`CoreClass`]): the small in-order
+//! cores (Cortex-A53, A55) and everything else, the wide out-of-order cores
+//! (A72, A76 and up) and every core this module does not know. The NEON
+//! kernels were tuned on an out-of-order Cortex-A76, which hides load-use
+//! latency and long dependency chains; the in-order cores do not, and want
+//! more independent accumulators and the next step's loads issued ahead of
+//! the arithmetic. A kernel carries an in-order variant only where that pays
+//! on the in-order cores' models; where one version is as good on both, it is
+//! the one kernel.
+//!
+//! [`core_class`] is the class: read once from the CPU's MIDR
+//! ([`arm_core`]), then cached; an unknown core is
+//! [`CoreClass::OutOfOrder`], which runs the default kernels. Kernels ask
+//! [`in_order`] (and [`in_order_dotprod`] for a variant using `sdot`/`udot`,
+//! Armv8.2, present on the A55 but not on the A53 or A72). There is no knob:
+//! the CPU decides. The one override is [`with_core_class`], for tests and
+//! benches: it forces a class (and can hide dot products) on the calling
+//! thread for the length of a closure, so both variants are measured and
+//! checked against scalar on one machine.
 //!
 //! Detection needs `std` (the auxiliary vector, `/proc/cpuinfo`, and the
-//! runtime feature probe); without it the class is [`ArmCore::Other`] and
-//! dot products follow the target's compile-time features.
+//! runtime feature probe); without it the class is
+//! [`CoreClass::OutOfOrder`] and dot products follow the target's
+//! compile-time features.
 
 #![allow(unsafe_code)]
 
@@ -53,17 +64,39 @@ impl ArmCore {
         Self::from_midr_fields(((midr >> 24) & 0xff) as u32, ((midr >> 4) & 0xfff) as u32)
     }
 
-    /// Whether the core issues in order, so the in-order variants apply.
-    pub const fn in_order(self) -> bool {
-        matches!(self, Self::A53 | Self::A55)
+    /// The class of this core: in order for the A53 and A55, out of order
+    /// for every other core, known or not.
+    pub const fn class(self) -> CoreClass {
+        match self {
+            Self::A53 | Self::A55 => CoreClass::InOrder,
+            Self::Other | Self::A72 | Self::A76 => CoreClass::OutOfOrder,
+        }
     }
 
-    /// The registry variant name of the tuned kernels for this class.
+    /// Whether the core issues in order, so the in-order variants apply.
+    pub const fn in_order(self) -> bool {
+        matches!(self.class(), CoreClass::InOrder)
+    }
+}
+
+/// The two classes of core the NEON kernels distinguish.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CoreClass {
+    /// Wide out-of-order cores (Cortex-A72, A76 and up), every core not
+    /// known here, and every non-Arm target: the default kernels.
+    OutOfOrder,
+    /// Small in-order dual-issue cores (Cortex-A53, A55): the in-order
+    /// variants where a kernel has one.
+    InOrder,
+}
+
+impl CoreClass {
+    /// The registry name of the class's kernel variants (their own matrix
+    /// column, `neon64[inorder]`); `None` for the default kernels.
     pub const fn variant(self) -> Option<&'static str> {
         match self {
-            Self::A53 => Some("a53"),
-            Self::A55 => Some("a55"),
-            _ => None,
+            Self::InOrder => Some("inorder"),
+            Self::OutOfOrder => None,
         }
     }
 }
@@ -158,24 +191,56 @@ impl CoreProbe {
     }
 }
 
-/// Whether the in-order variants of the NEON kernels apply here: a Cortex-A53
-/// or A55.
+/// The class of core this process runs on: the class of [`arm_core`], or
+/// the class [`with_core_class`] forces on this thread.
 #[inline]
-pub fn in_order() -> bool {
-    arm_core().in_order()
+pub fn core_class() -> CoreClass {
+    #[cfg(feature = "std")]
+    if let Some(class) = forced::class() {
+        return class;
+    }
+    arm_core().class()
 }
 
-/// Whether the in-order variants that use `sdot`/`udot` apply here: a
-/// Cortex-A55 (the A53 has no dot product).
+/// Whether the in-order variants of the NEON kernels apply here: a Cortex-A53
+/// or A55 (or the class is forced in order).
+#[inline]
+pub fn in_order() -> bool {
+    core_class() == CoreClass::InOrder
+}
+
+/// Whether the in-order variants that use `sdot`/`udot` apply here: an
+/// in-order core with dot products, a Cortex-A55 (the A53 has none).
 #[inline]
 pub fn in_order_dotprod() -> bool {
-    arm_core() == ArmCore::A55 && dotprod()
+    in_order() && dotprod()
+}
+
+/// Runs `run` with the core class forced to `class` on the calling thread,
+/// and dot products hidden unless `dotprod` (they never appear where the CPU
+/// lacks them), then restores what was in force before, also when `run`
+/// panics. For tests and benches only: it lets one machine run and check
+/// every class's variants (a Cortex-A76 the in-order kernels, any aarch64
+/// test host both). Production code never calls it; the CPU picks the class.
+#[cfg(feature = "std")]
+pub fn with_core_class<R>(class: CoreClass, dotprod: bool, run: impl FnOnce() -> R) -> R {
+    forced::with(class, dotprod, run)
 }
 
 /// Whether the `sdot`/`udot` instructions may run: probed at run time with
-/// `std` (cached by std), the target's compile-time features without it.
+/// `std` (cached by std), the target's compile-time features without it;
+/// never while [`with_core_class`] hides them.
 #[inline]
 pub fn dotprod() -> bool {
+    #[cfg(feature = "std")]
+    if forced::dotprod_hidden() {
+        return false;
+    }
+    detected_dotprod()
+}
+
+#[inline]
+fn detected_dotprod() -> bool {
     #[cfg(all(feature = "std", target_arch = "aarch64"))]
     {
         std::arch::is_aarch64_feature_detected!("dotprod")
@@ -187,6 +252,64 @@ pub fn dotprod() -> bool {
     #[cfg(not(target_arch = "aarch64"))]
     {
         false
+    }
+}
+
+/// The class (and dot product) override of [`with_core_class`], per thread.
+#[cfg(feature = "std")]
+mod forced {
+    use super::CoreClass;
+    use std::cell::Cell;
+
+    /// 0: nothing forced; else `CLASS_SET`, the class bit, and `DOT_HIDDEN`.
+    const CLASS_SET: u8 = 1;
+    const IN_ORDER: u8 = 2;
+    const DOT_HIDDEN: u8 = 4;
+
+    std::thread_local! {
+        static FORCED: Cell<u8> = const { Cell::new(0) };
+    }
+
+    #[inline]
+    fn state() -> u8 {
+        FORCED.try_with(Cell::get).unwrap_or(0)
+    }
+
+    #[inline]
+    pub(super) fn class() -> Option<CoreClass> {
+        let state = state();
+        if state & CLASS_SET == 0 {
+            return None;
+        }
+        Some(if state & IN_ORDER != 0 {
+            CoreClass::InOrder
+        } else {
+            CoreClass::OutOfOrder
+        })
+    }
+
+    #[inline]
+    pub(super) fn dotprod_hidden() -> bool {
+        state() & DOT_HIDDEN != 0
+    }
+
+    pub(super) fn with<R>(class: CoreClass, dotprod: bool, run: impl FnOnce() -> R) -> R {
+        /// Puts the previous state back, on return or unwind.
+        struct Restore(u8);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                FORCED.with(|f| f.set(self.0));
+            }
+        }
+        let mut state = CLASS_SET;
+        if class == CoreClass::InOrder {
+            state |= IN_ORDER;
+        }
+        if !dotprod {
+            state |= DOT_HIDDEN;
+        }
+        let _restore = Restore(FORCED.with(|f| f.replace(state)));
+        run()
     }
 }
 
@@ -330,8 +453,34 @@ mod tests {
         assert_eq!(ArmCore::from_midr(0x5100_d052), ArmCore::Other);
         assert!(ArmCore::A53.in_order() && ArmCore::A55.in_order());
         assert!(!ArmCore::A76.in_order() && !ArmCore::Other.in_order());
-        assert_eq!(ArmCore::A55.variant(), Some("a55"));
-        assert_eq!(ArmCore::A76.variant(), None);
+        assert_eq!(ArmCore::A72.class(), CoreClass::OutOfOrder);
+        assert_eq!(ArmCore::A55.class().variant(), Some("inorder"));
+        assert_eq!(ArmCore::A76.class().variant(), None);
+    }
+
+    /// The override forces the class and hides dot products on this thread
+    /// only, nests, never shows dot products the CPU lacks, and is undone
+    /// on return and on a panic.
+    #[cfg(feature = "std")]
+    #[test]
+    fn a_forced_class_holds_on_its_thread_until_it_returns() {
+        let (class, dot) = (core_class(), dotprod());
+        with_core_class(CoreClass::InOrder, true, || {
+            assert!(in_order());
+            assert_eq!(dotprod(), dot, "never shows what the CPU lacks");
+            assert_eq!(in_order_dotprod(), dot);
+            with_core_class(CoreClass::OutOfOrder, false, || {
+                assert!(!in_order() && !dotprod() && !in_order_dotprod());
+            });
+            assert!(in_order());
+            let other = std::thread::spawn(core_class).join().unwrap();
+            assert_eq!(other, class, "another thread keeps the CPU's class");
+        });
+        let unwound = std::panic::catch_unwind(|| {
+            with_core_class(CoreClass::InOrder, false, || panic!("inside"))
+        });
+        assert!(unwound.is_err());
+        assert_eq!((core_class(), dotprod()), (class, dot));
     }
 
     /// Under `QEMU_CPU=cortex-a55` (or `cortex-a53`) the class is read from
@@ -348,7 +497,10 @@ mod tests {
                 assert_eq!(arm_core(), ArmCore::A53);
                 assert!(in_order() && !in_order_dotprod());
             }
-            Ok("cortex-a76") => assert_eq!(arm_core(), ArmCore::A76),
+            Ok("cortex-a76") => {
+                assert_eq!(arm_core(), ArmCore::A76);
+                assert_eq!(core_class(), CoreClass::OutOfOrder);
+            }
             Ok("cortex-a72") => assert_eq!(arm_core(), ArmCore::A72),
             _ => {}
         }

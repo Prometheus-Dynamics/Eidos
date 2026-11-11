@@ -420,7 +420,7 @@ mod tests {
 
     #[test]
     fn window_kernels_match_scalar_exactly() {
-        crate::accel::conform_in_order("eidos.motion.sparse_lucas_kanade", &[], || {
+        crate::accel::conform_in_order("eidos.motion.sparse_lucas_kanade", false, || {
             let mut rng = Lcg(9);
             for size in (1..=30).chain([41, 64]) {
                 for _ in 0..30 {
@@ -468,7 +468,7 @@ mod tests {
 
     #[test]
     fn dots_stay_exact_at_the_flush_bound() {
-        crate::accel::conform_in_order("eidos.motion.sparse_lucas_kanade", &[], || {
+        crate::accel::conform_in_order("eidos.motion.sparse_lucas_kanade", false, || {
             // Every product at the extreme 8160 * 8160, over several flush blocks
             // and odd chunk counts.
             for len in [8, 16, 24, 255, 256, 257, 264, 441, 520, 1000] {

@@ -21,9 +21,12 @@
 #                 cannot see it there), and Eidos's kernels detect NEON at run
 #                 time (EIDOS_ARMV7_NEON=1)
 #   a53 a55       qemu-aarch64 -cpu cortex-a53 / cortex-a55, the in-order
-#                 variants (motion's LK and features' Hamming, filtered to
-#                 their `inorder` tests): the variant records come from the
-#                 arm core the process reads
+#                 core class (eidos_frame::arm_core::CoreClass, read from
+#                 the emulated MIDR): every crate's tests as in the aarch64
+#                 lane, with ACCEL_CORE_CLASS set so each NEON64 record is
+#                 the `inorder` variant's (`+dotprod` on the A55): the
+#                 neon64[inorder] column, for the in-order variants and the
+#                 default kernels the class shares (`inorder_shared`)
 #   rvv128 rvv256 rvv512
 #                 qemu-riscv64 -cpu rv64,v=true,vlen=N, std,rvv, built with +v
 #                 (crates with an `rvv` feature)
@@ -195,25 +198,26 @@ for line in sys.stdin:
     done
 }
 
-# The in-order A53/A55 variants (motion's LK, features' Hamming) run only
-# under their own -cpu, filtered to their `inorder` tests: the other tests
-# would route the default kernels through the variants on those cores.
+# The in-order core class: the cores' own MIDR picks the class, so every
+# NEON kernel the tests run here is the class's kernel and its record is the
+# `inorder` variant's (ACCEL_CORE_CLASS; dot products only on the A55).
 lane_in_order() {
-    local cpu="$1" lane="$2" t=aarch64-unknown-linux-musl
+    local cpu="$1" lane="$2" class="$3" t=aarch64-unknown-linux-musl
     if ! target_installed $t || ! command -v qemu-aarch64-static >/dev/null; then
         echo "LANE-SKIPPED $lane: $t or qemu-aarch64-static missing" | tee -a "$out/$lane.log"
         return
     fi
     export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
     export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER="qemu-aarch64-static -cpu $cpu"
-    export ACCEL_TARGET=$t ACCEL_RUNNER="qemu-aarch64 cpu=$cpu"
-    for c in motion features; do
-        run "$lane" "eidos-$c" test --target $t --no-default-features --features "$(features_of "eidos-$c" std neon simd)" -- inorder
+    export ACCEL_TARGET=$t ACCEL_RUNNER="qemu-aarch64 cpu=$cpu" ACCEL_CORE_CLASS=$class
+    for c in "${crates[@]}"; do
+        run "$lane" "$c" test --target $t --no-default-features --features "$(features_of "$c" std neon simd)"
     done
+    unset ACCEL_CORE_CLASS
 }
 
-lane_a53() { lane_in_order cortex-a53 a53; }
-lane_a55() { lane_in_order cortex-a55 a55; }
+lane_a53() { lane_in_order cortex-a53 a53 inorder; }
+lane_a55() { lane_in_order cortex-a55 a55 inorder+dotprod; }
 
 lane_armv7() {
     local t=armv7-unknown-linux-musleabihf

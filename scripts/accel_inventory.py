@@ -973,6 +973,14 @@ def cmd_totals(args: argparse.Namespace) -> int:
         print(f"| {b} | {len(rs)} | " + " | ".join(str(sum(r['cell'] == k for r in rs)) for k in kinds) + " |")
     rs = rows
     print(f"| all | {len(rs)} | " + " | ".join(str(sum(r['cell'] == k for r in rs)) for k in kinds) + " |")
+    # The in-order core class column (neon64[inorder]) over the ops with a NEON kernel.
+    families = {f["id"]: f for f in load_manifest()["family"]}
+    neon_ops = sorted(r["op"] for r in rows if r["backend"] == "neon" and r["cell"] in ("kernel+test", "pass"))
+    classes = {op: in_order_class(op, families) for op in neon_ops}
+    print("\n| Core class | NEON ops | own variant | default kernel (assessed) | gap |")
+    print("| --- | ---: | ---: | ---: | ---: |")
+    print(f"| neon[inorder] | {len(neon_ops)} | " + " | ".join(
+        str(sum(k == want for k in classes.values())) for want in ("variant", "shared", "gap")) + " |")
     # Gaps by crate, with the size of the NEON (else x86) reference.
     manifest = load_manifest()
     files = scan_crates()
@@ -999,6 +1007,14 @@ def cmd_totals(args: argparse.Namespace) -> int:
             ref = ref_lines.get(fam)
             ref_s = f"{ref[0]} ref {ref[1]} lines" if ref else "no SIMD reference"
             print(f"- {fam} ({len(opl)} ops; {ref_s}): {', '.join(opl)}")
+    gaps = defaultdict(list)
+    for op, kind in classes.items():
+        if kind == "gap":
+            gaps[fam_of[op]].append(op.split(".", 2)[2])
+    if gaps:
+        print(f"\n## neon[inorder] gaps ({sum(len(v) for v in gaps.values())})")
+        for fam, opl in sorted(gaps.items()):
+            print(f"- {fam} ({len(opl)} ops): {', '.join(opl)}")
     return 0
 
 
@@ -1010,8 +1026,13 @@ TABLES = REGISTRY_DIR / "src/tables.rs"
 # of these is a kernel's source or an exemption.
 MARKERS = ("core::arch::", "std::arch::", "#[target_feature", "asm!(", "multiversion!",
            "create_compute_pipeline", "create_render_pipeline", "FragmentPass::new(", "@compute")
-# CPU cores whose variants have their own matrix column (`Kernel::with_core`).
-CORE_VARIANTS = ("a53", "a55")
+# CPU core classes whose variants have their own matrix column
+# (`Kernel::with_core`): `inorder`, the in-order Cortex-A53/A55 class of
+# `eidos_frame::arm_core::CoreClass` (the base neon64 column is the default
+# kernels, which the out-of-order class and unknown cores run).
+CORE_VARIANTS = ("inorder",)
+IN_ORDER_GAP = ("no in-order class assessment yet: the default kernel's hot loop is not yet "
+                "modelled on cortex-a55/a53 against cortex-a76 (docs/accel/core-classes.md)")
 
 # GPU variants the conformance harness checks, per op.
 GPU_VARIANTS = {
@@ -1125,6 +1146,8 @@ def registry_rows(cells: list[Cell], files: dict[str, SourceFile]) -> tuple[list
         for op, spec in fam.get("neon_compiler", {}).items()
     }
     by_path = {f"crates/{p}": sf for p, sf in files.items()}
+    # op -> (family, source, test) of each implemented default NEON kernel.
+    neon_default: dict[str, tuple[str, str, str]] = {}
     ledger = load_ledger()
     families = {f["id"]: f for f in load_manifest()["family"]}
     for c in cells:
@@ -1166,6 +1189,8 @@ def registry_rows(cells: list[Cell], files: dict[str, SourceFile]) -> tuple[list
             spec = compiler.get(op) if c.backend == "neon" else None
             if spec:
                 source = spec["source"]
+            if c.backend == "neon":
+                neon_default[op] = (c.family, source, test)
             for v in variants:
                 k = f"Kernel::implemented({rust_str(op)}, {backend}, {rust_str(source)}, {rust_str(test)})"
                 if v:
@@ -1208,6 +1233,7 @@ def registry_rows(cells: list[Cell], files: dict[str, SourceFile]) -> tuple[list
                     k += ".with_extensions(&[" + ", ".join("Ext::" + e for e in v["extensions"]) + "])"
                 kernels.append(f"    {k},")
                 used.add("crates/" + spec)
+    kernels.extend(in_order_rows(neon_default, families))
     # Extension candidates no kernel can use (`impossible_ext` /
     # `impossible_ext_ops`): an impossible entry in that extension column.
     for fam in load_manifest()["family"]:
@@ -1229,6 +1255,47 @@ def registry_rows(cells: list[Cell], files: dict[str, SourceFile]) -> tuple[list
                 for ext, reason in exts.items():
                     kernels.append(impossible_ext_row(fam, opname, backend, ext, reason))
     return kernels, sorted(used)
+
+
+def in_order_class(op: str, families: dict) -> str:
+    """The op's `neon64[inorder]` cell kind: `variant` (an in-order kernel of
+    its own, `[[family.variants]]`), `shared` (`inorder_shared`: the default
+    kernel is the in-order class's too, the models found no variant that
+    pays) or `gap` (not assessed)."""
+    opname = op.split(".", 2)[2]
+    for fam in families.values():
+        if f"{REPO}.{fam['crate']}.{opname}" == op:
+            if any(v["backend"] == "neon" and v["variant"] == "inorder" and opname in v["ops"]
+                   for v in fam.get("variants", [])):
+                return "variant"
+            if opname in fam.get("inorder_shared", []):
+                return "shared"
+    return "gap"
+
+
+def in_order_rows(neon_default: dict[str, tuple[str, str, str]], families: dict) -> list[str]:
+    """The `neon64[inorder]` column for every op with a default NEON kernel
+    and no in-order variant: the default kernel again (`inorder_shared`;
+    its evidence comes from the in-order lanes of scripts/ci-accel.sh) or a
+    gap."""
+    for fam in families.values():
+        for opname in fam.get("inorder_shared", []):
+            if opname not in fam["ops"]:
+                raise SystemExit(f"{fam['id']}: inorder_shared names unknown op {opname}")
+            if f"{REPO}.{fam['crate']}.{opname}" not in neon_default:
+                raise SystemExit(f"{fam['id']}: inorder_shared op {opname} has no NEON kernel")
+    rows = []
+    for op, (_, source, test) in sorted(neon_default.items()):
+        kind = in_order_class(op, families)
+        if kind == "variant":
+            continue
+        if kind == "shared":
+            rows.append(f"    Kernel::implemented({rust_str(op)}, Backend::Neon64, {rust_str(source)}, "
+                        f"{rust_str(test)}).with_core(\"inorder\"),")
+        else:
+            rows.append(f"    Kernel::missing({rust_str(op)}, Backend::Neon64, Status::Gap(IN_ORDER_GAP))"
+                        ".with_core(\"inorder\"),")
+    return rows
 
 
 # The reasons of impossible extension cells, as constants: a chained call
@@ -1338,6 +1405,7 @@ def render_tables(cells: list[Cell], ops: list[dict], files: dict[str, SourceFil
         "use daedalus_accel::{Backend, CallSite, Exempt, Ext, Kernel, Op, Status};\n\n"
         f"pub(crate) static OPS: &[Op] = &[\n" + "\n".join(op_lines) + "\n];\n\n"
         + "".join(f"const EXT_REASON_{i}: &str = {rust_str(r)};\n\n" for i, r in enumerate(EXT_REASONS))
+        + f"const IN_ORDER_GAP: &str = {rust_str(IN_ORDER_GAP)};\n\n"
         + f"pub(crate) static KERNELS: &[Kernel] = &[\n" + "\n".join(kernels) + "\n];\n\n"
         f"pub(crate) static EXEMPT: &[Exempt] = &[\n" + "\n".join(exempt) + "\n];\n"
     )

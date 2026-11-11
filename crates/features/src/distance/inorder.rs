@@ -255,10 +255,11 @@ mod tests {
 
     #[test]
     fn hamming_matches_scalar() {
-        crate::accel::conform_in_order(
-            "eidos.features.match",
-            &[daedalus_accel::Ext::Dotprod],
-            || {
+        for dot in [false, true] {
+            crate::accel::conform_in_order("eidos.features.match", dot, || {
+                if dot && !frame_dotprod() {
+                    return;
+                }
                 for &w in &[2usize, 4, 6, 8, 32, 62, 64, 66, 130] {
                     for &rows in &[1usize, 3, 4, 5, 8, 9, 13, 31] {
                         let q = words(w, 11 + w as u64);
@@ -273,19 +274,18 @@ mod tests {
                         let expect: Vec<u32> = (0..rows)
                             .map(|r| hamming_scalar(&q, &t[r * w..(r + 1) * w]))
                             .collect();
-                        for dot in [false, true] {
-                            if dot && !frame_dotprod() {
-                                continue;
-                            }
-                            let mut out = vec![u32::MAX; rows];
-                            let done = hamming_to_all(&q, &t, &mut out, dot);
-                            assert!(done <= rows && (w == 4 || done == rows));
-                            assert_eq!(out[..done], expect[..done], "w {w} rows {rows} dot {dot}");
-                        }
+                        let mut out = vec![u32::MAX; rows];
+                        let done = hamming_to_all(&q, &t, &mut out, dot);
+                        assert!(done <= rows && (w == 4 || done == rows));
+                        assert_eq!(out[..done], expect[..done], "w {w} rows {rows} dot {dot}");
+                        // The dispatcher picks the in-order kernel under the forced class.
+                        let mut routed = vec![u32::MAX; rows];
+                        let done = crate::distance::neon::hamming_to_all(&q, &t, &mut routed);
+                        assert_eq!(routed[..done], expect[..done], "routed w {w} rows {rows}");
                     }
                 }
-            },
-        );
+            });
+        }
     }
 
     fn frame_dotprod() -> bool {

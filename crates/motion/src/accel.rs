@@ -4,13 +4,27 @@
 #[allow(unused_imports)]
 pub(crate) use eidos_accel_conform::*;
 
-/// [`eidos_accel_conform::conform_in_order`] on the core this process runs.
+/// Runs `check` with the core class forced in order on this thread (dot
+/// products shown when `dotprod` and the CPU has them;
+/// `eidos_frame::arm_core::with_core_class`) and, in an aarch64 `neon` build where the
+/// variant runs (the CPU has the dot products asked for), records it as the
+/// in-order variant of `op` on NEON64 (`neon64[inorder]`, or
+/// `neon64+dotprod[inorder]`). Elsewhere it runs as a plain test.
 #[allow(dead_code)]
-pub(crate) fn conform_in_order(op: &str, a55_extensions: &[daedalus_accel::Ext], check: impl Fn()) {
-    let core = match eidos_frame::arm_core::arm_core() {
-        eidos_frame::arm_core::ArmCore::A53 => Some(InOrderCore::A53),
-        eidos_frame::arm_core::ArmCore::A55 => Some(InOrderCore::A55),
-        _ => None,
-    };
-    eidos_accel_conform::conform_in_order(op, core, a55_extensions, check);
+pub(crate) fn conform_in_order(op: &str, dotprod: bool, check: impl Fn()) {
+    use daedalus_accel::{Backend, Ext};
+    let runs = cfg!(all(feature = "neon", target_arch = "aarch64"))
+        && (!dotprod || eidos_frame::arm_core::dotprod());
+    let extensions: &[Ext] = if dotprod { &[Ext::Dotprod] } else { &[] };
+    let record = || conform_variant(op, Backend::Neon64, IN_ORDER, extensions, runs, &check);
+    #[cfg(feature = "std")]
+    {
+        eidos_frame::arm_core::with_core_class(
+            eidos_frame::arm_core::CoreClass::InOrder,
+            dotprod,
+            record,
+        )
+    }
+    #[cfg(not(feature = "std"))]
+    record()
 }

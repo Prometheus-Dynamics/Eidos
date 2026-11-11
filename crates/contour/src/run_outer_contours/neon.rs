@@ -9,16 +9,17 @@
 //! window. As the RVV lanes (`rvv.rs`). The codes are integer and are the
 //! scalar window's neighbour bits, so the walk takes the same steps.
 //!
-//! Selected on the in-order cores (A53/A55) only: the out-of-order cores'
+//! Selected on the in-order core class (A53/A55) only: the out-of-order cores'
 //! scalar windows took fewer qemu-aarch64 instructions per trace (see the
 //! manifest's `contour.runs` note). Written, untested on board.
 
 use core::arch::aarch64::*;
 
-/// Whether this core takes the code lanes (tests always compare them).
+/// Whether this core takes the code lanes: the in-order core class (tests
+/// force it to compare them).
 #[inline]
 pub(super) fn available() -> bool {
-    cfg!(test) || eidos_frame::arm_core::in_order()
+    eidos_frame::arm_core::in_order()
 }
 
 /// One padded plane row expanded from its foreground bits (`bits`, `pitch`

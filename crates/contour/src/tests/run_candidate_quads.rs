@@ -310,16 +310,19 @@ fn x86_run_quad_tracer_matches_scalar_exactly() {
 }
 
 /// Every width to 72 first (each tail of the padded plane words), then
-/// random ones.
+/// random ones. The NEON codes run on the in-order core class only, so the
+/// class is forced in order: the check is the class's variant too.
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 #[test]
 fn neon_run_quad_tracer_matches_scalar_exactly() {
-    run_quad_tracer_lanes_match_scalar_exactly(daedalus_accel::Backend::Neon64, |case, rng| {
-        if case < 72 {
-            case + 1
-        } else {
-            1 + rng.below(300) as usize
-        }
+    crate::accel::conform_in_order("eidos.contour.run_quad_tracer", false, || {
+        run_quad_tracer_lanes_match_scalar_exactly(daedalus_accel::Backend::Neon64, |case, rng| {
+            if case < 72 {
+                case + 1
+            } else {
+                1 + rng.below(300) as usize
+            }
+        });
     });
 }
 

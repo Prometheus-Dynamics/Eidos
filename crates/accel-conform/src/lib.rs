@@ -16,6 +16,12 @@ use daedalus_accel::{Backend, Evidence, Ext};
 /// Runs `check` and, when this process runs `backend`, records the result
 /// for `op` (on the scalar backend in the scalar lane).
 pub fn conform(op: &str, backend: Backend, check: impl Fn()) {
+    if backend == Backend::Neon64
+        && !scalar_lane()
+        && let Some(extensions) = in_order_lane()
+    {
+        return record_variant(op, backend, IN_ORDER, extensions, check);
+    }
     let backend = if scalar_lane() {
         Backend::Scalar
     } else {
@@ -76,30 +82,21 @@ pub fn conform_x86(ops: &[&str], check: impl Fn()) {
     conform_pairs(&pairs, &check);
 }
 
-/// An in-order Arm core whose tuned variants record their own evidence.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum InOrderCore {
-    A53,
-    A55,
-}
+/// The registry variant of the in-order core class's kernels (their own
+/// matrix column, `neon64[inorder]`; `eidos_frame::arm_core::CoreClass`).
+pub const IN_ORDER: &str = "inorder";
 
-/// [`conform`] for an in-order Cortex-A53 or A55 variant: on `core` (the core
-/// this process's arm core detection found; `None` for any other) the check
-/// records variant `a53`, or `a55` with `a55_extensions`, on NEON64. The
-/// kernels run on any aarch64 core, so the records come from the `-cpu`
-/// lanes; on every other core it runs as a plain test.
-pub fn conform_in_order(
-    op: &str,
-    core: Option<InOrderCore>,
-    a55_extensions: &[Ext],
-    check: impl Fn(),
-) {
-    let (variant, extensions) = match core {
-        Some(InOrderCore::A53) => ("a53", &[][..]),
-        Some(InOrderCore::A55) => ("a55", a55_extensions),
-        None => return check(),
-    };
-    record_variant(op, Backend::Neon64, variant, extensions, check);
+/// The in-order lanes of `scripts/ci-accel.sh` (qemu `-cpu cortex-a53` /
+/// `cortex-a55`) set `ACCEL_CORE_CLASS` to `inorder` (`inorder+dotprod` on
+/// the A55): there every NEON kernel that runs is the in-order class's
+/// kernel, so [`conform`] records its NEON64 checks as that variant, with
+/// the dot product extension where the lane's core has it. `None` elsewhere.
+fn in_order_lane() -> Option<&'static [Ext]> {
+    match std::env::var("ACCEL_CORE_CLASS").ok()?.as_str() {
+        "inorder" => Some(&[]),
+        "inorder+dotprod" => Some(&[Ext::Dotprod]),
+        _ => None,
+    }
 }
 
 /// Runs `check` (a runtime-picked variant against the scalar code) and,

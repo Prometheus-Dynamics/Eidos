@@ -1,6 +1,6 @@
 #![allow(unsafe_code)]
-//! Row sums of absolute differences on NEON for the in-order Cortex-A53 and
-//! A55 (written from their pipeline rules, not yet run on a board).
+//! Row sums of absolute differences on NEON for the in-order core class
+//! (Cortex-A53 and A55; written from their pipeline rules, untested on board).
 //!
 //! The default kernels (`neon_impl/overlay_median.rs`) reduce every 16 bytes
 //! with `uaddlv` and add the result to a scalar: four instructions per 16
@@ -206,21 +206,19 @@ mod tests {
         Ok(())
     }
 
-    /// The `a53` (16-bit pairwise) and `a55` (`udot`) variants against the
-    /// scalar sum, recorded as conformance evidence for the inventory.
+    /// The in-order variants, 16-bit pairwise (no dot product, the A53) and
+    /// `udot` (the A55), against the scalar sum under the forced in-order
+    /// class, recorded as conformance evidence for the inventory.
     #[test]
     fn native_sums_match_the_scalar_oracle() {
-        use daedalus_accel::{Backend, Evidence, Ext, conform_with};
-        let a53 = Evidence::new("eidos.frame.luma_difference_rows", Backend::Neon64).variant("a53");
-        if !conform_with(a53, || check_native(false)) {
-            check_native(false).unwrap();
-        }
-        let a55 = Evidence::new("eidos.frame.luma_difference_rows", Backend::Neon64)
-            .variant("a55")
-            .extensions(&[Ext::Dotprod]);
-        if !conform_with(a55, || check_native(true)) {
-            // No dotprod in this process: the variant is not run.
-            assert!(!eidos_core_dot());
+        for dot in [false, true] {
+            crate::accel::conform_in_order("eidos.frame.luma_difference_rows", dot, || {
+                // Without dot products in this process the `udot` form is not run.
+                if dot && !eidos_core_dot() {
+                    return;
+                }
+                check_native(dot).unwrap();
+            });
         }
     }
 
