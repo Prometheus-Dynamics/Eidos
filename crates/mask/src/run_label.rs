@@ -209,6 +209,10 @@ pub enum ComponentBoundsPrepareMode {
 }
 
 impl ComponentRunEntrySplitBoundaryMerger {
+    pub fn config(&self) -> ComponentRunEntrySplitBoundaryMergeConfig {
+        self.config
+    }
+
     pub fn new(config: ComponentRunEntrySplitBoundaryMergeConfig) -> Self {
         Self { config }
     }
@@ -270,6 +274,10 @@ impl Default for ComponentRunEntrySplitBoundaryMerger {
 }
 
 impl TraceComponentRunSplitBoundaryMerger {
+    pub fn config(&self) -> TraceComponentRunSplitBoundaryMergeConfig {
+        self.config
+    }
+
     pub fn new(config: TraceComponentRunSplitBoundaryMergeConfig) -> Self {
         Self { config }
     }

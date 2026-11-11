@@ -410,6 +410,10 @@ impl ContourQuadExtractor {
         }
     }
 
+    pub fn config(&self) -> ContourQuadExtractionConfig {
+        self.config
+    }
+
     pub fn apply(&mut self, contours: &Contours) -> (&QuadCandidates, ContourQuadExtractionReport) {
         self.apply_with_measurement_iter(contours, contours.items.iter().map(measure_contour))
     }

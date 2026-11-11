@@ -35,7 +35,6 @@ pub use analysis::{
     select_top_n, select_top_n_by, select_top_n_by_into, select_top_n_into,
     subpixel_refinement_policy,
 };
-pub use candidate_quads::CompactRunRoiQuadTraceReport;
 pub use candidate_quads::{
     CompactRunFrameBoundsQuadTraceArgs, CompactRunIndexedRoiQuadTraceArgs,
     CompactRunRoiQuadTraceArgs, CompactRunRoiQuadTraceConfig, CompactRunRoiQuadTraceReport,
@@ -61,8 +60,7 @@ pub use types::{
     LargestContour, LargestContourMetric, QuadCandidate, QuadCandidates, ShapeMatchMetric,
     SimplifyConfig,
 };
-#[allow(unused_imports)]
-pub(crate) use types::{
+pub use types::{
     ContourConnectivity, ContourFinderMetricsOutput, ContourFinderOutput, ContourFinderRoiArgs,
     ContourHierarchyAudit, ContourHierarchyEntry, ContourMeasurement, ContourOutputFilterConfig,
     ContourQuadExtractionReport, ContourQuadExtractor, ContourRankings, ContourShapeMetrics,

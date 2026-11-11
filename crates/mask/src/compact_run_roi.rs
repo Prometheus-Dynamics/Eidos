@@ -23,7 +23,9 @@ pub struct CompactRunRoiStatsReport {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CompactRunRoiStatsScratch;
 
-pub struct CompactRunRoiStatsCollector;
+pub struct CompactRunRoiStatsCollector {
+    config: CompactRunRoiStatsConfig,
+}
 
 #[derive(Debug)]
 pub struct CompactRunForegroundRoiArgs<'a> {
@@ -79,8 +81,12 @@ pub struct CompactRunRoiTraceSelector {
 }
 
 impl CompactRunRoiStatsCollector {
-    pub fn new(_config: CompactRunRoiStatsConfig) -> Self {
-        Self
+    pub fn config(&self) -> CompactRunRoiStatsConfig {
+        self.config
+    }
+
+    pub fn new(config: CompactRunRoiStatsConfig) -> Self {
+        Self { config }
     }
 
     pub fn collect<R: ByteMaskRoiBounds>(
@@ -223,7 +229,7 @@ impl CompactRunRoiTraceSelector {
             y1: args.roi.y1(),
         };
         if self.config.crop_foreground {
-            let stats = CompactRunRoiStatsCollector.collect(
+            let stats = CompactRunRoiStatsCollector::default().collect(
                 CompactRunRoiStatsArgs {
                     runs: args.runs,
                     frame_width: args.frame_width,
@@ -247,7 +253,7 @@ impl CompactRunRoiTraceSelector {
         }
 
         if args.min_pixels > 0 {
-            let report = CompactRunRoiMinPixelsChecker.check(
+            let report = CompactRunRoiMinPixelsChecker::default().check(
                 CompactRunRoiMinPixelsArgs {
                     runs: args.runs,
                     frame_width: args.frame_width,
@@ -308,11 +314,17 @@ pub struct CompactRunRoiMinPixelsReport {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CompactRunRoiMinPixelsScratch;
 
-pub struct CompactRunRoiMinPixelsChecker;
+pub struct CompactRunRoiMinPixelsChecker {
+    config: CompactRunRoiMinPixelsConfig,
+}
 
 impl CompactRunRoiMinPixelsChecker {
-    pub fn new(_config: CompactRunRoiMinPixelsConfig) -> Self {
-        Self
+    pub fn config(&self) -> CompactRunRoiMinPixelsConfig {
+        self.config
+    }
+
+    pub fn new(config: CompactRunRoiMinPixelsConfig) -> Self {
+        Self { config }
     }
 
     pub fn check<R: ByteMaskRoiBounds>(
@@ -395,7 +407,7 @@ mod tests {
         runs.finish_rows();
         let mut scratch = CompactRunRoiStatsScratch;
 
-        let report = CompactRunRoiStatsCollector.collect(
+        let report = CompactRunRoiStatsCollector::default().collect(
             CompactRunRoiStatsArgs {
                 runs: &runs,
                 frame_width: 12,
@@ -439,7 +451,7 @@ mod tests {
         runs.finish_rows();
         let mut scratch = CompactRunRoiMinPixelsScratch;
 
-        let report = CompactRunRoiMinPixelsChecker.check(
+        let report = CompactRunRoiMinPixelsChecker::default().check(
             CompactRunRoiMinPixelsArgs {
                 runs: &runs,
                 frame_width: 8,

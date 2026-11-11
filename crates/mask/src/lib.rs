@@ -62,15 +62,24 @@ pub use byte_mask_frame_copy::{
 };
 pub use byte_mask_pixel_count::{
     ByteMaskPixelCountArgs, ByteMaskPixelCountConfig, ByteMaskPixelCountReport,
-    ByteMaskPixelCountScratch, ByteMaskPixelCounter,
+    ByteMaskPixelCountScratch, ByteMaskPixelCounter, ByteMaskRingSupportArgs,
+    ByteMaskRingSupportConfig, ByteMaskRingSupportCounter, ByteMaskRingSupportReport,
+    ByteMaskRingSupportScratch, TraceByteMaskPixelCountArgs, TraceByteMaskPixelCountCleanArgs,
+    TraceByteMaskPixelCountCleanConfig, TraceByteMaskPixelCountCleanReport,
+    TraceByteMaskPixelCountCleanScratch, TraceByteMaskPixelCountCleaner,
+    TraceByteMaskPixelCountConfig, TraceByteMaskPixelCountReport, TraceByteMaskPixelCountScratch,
+    TraceByteMaskPixelCounter, TraceByteMaskRingSupportArgs, TraceByteMaskRingSupportCleanArgs,
+    TraceByteMaskRingSupportCleanConfig, TraceByteMaskRingSupportCleanReport,
+    TraceByteMaskRingSupportCleanScratch, TraceByteMaskRingSupportCleaner,
+    TraceByteMaskRingSupportConfig, TraceByteMaskRingSupportReport,
+    TraceByteMaskRingSupportScratch,
 };
 pub use byte_morphology::{
     ByteMaskMorphology, ByteMaskMorphologyArgs, ByteMaskMorphologyConfig, ByteMaskMorphologyOp,
     ByteMaskMorphologyReport, ByteMaskMorphologyScratch, close_binary_mask_3x3,
     gaussian_blur3x3_u8, histogram_quantile_u8,
 };
-#[allow(unused_imports)]
-pub(crate) use byte_roi_cleanup::{ByteMaskRoi, ByteMaskRoiBounds};
+pub use byte_roi_cleanup::{ByteMaskRoi, ByteMaskRoiBounds};
 pub use byte_span_fill::{
     ByteMaskHorizontalGapFill, ByteMaskHorizontalGapFillArgs, ByteMaskHorizontalGapFillConfig,
     ByteMaskHorizontalGapFillReport, ByteMaskHorizontalGapFillScratch, ByteMaskSpanFill,
@@ -81,8 +90,7 @@ pub use compact_run_roi::{
     CompactRunRoiTraceSelectArgs, CompactRunRoiTraceSelectConfig, CompactRunRoiTraceSelectScratch,
     CompactRunRoiTraceSelector,
 };
-#[allow(unused_imports)]
-pub(crate) use compact_run_roi::{
+pub use compact_run_roi::{
     CompactRunForegroundRoiConfig, CompactRunForegroundRoiReport, CompactRunRoiMinPixelsArgs,
     CompactRunRoiMinPixelsChecker, CompactRunRoiMinPixelsConfig, CompactRunRoiMinPixelsReport,
     CompactRunRoiMinPixelsScratch, CompactRunRoiStatsArgs, CompactRunRoiStatsCollector,
@@ -94,8 +102,7 @@ pub use grid_smooth::{
     GridMeanSmoother,
 };
 pub use labeled_rowrun_range::TraceLabeledRowrunTwoRangeJoinCleaner;
-#[allow(unused_imports)]
-pub(crate) use labeled_rowrun_range::{
+pub use labeled_rowrun_range::{
     TraceLabeledRowrunTwoRangeJoinArgs, TraceLabeledRowrunTwoRangeJoinCleanArgs,
     TraceLabeledRowrunTwoRangeJoinCleanConfig, TraceLabeledRowrunTwoRangeJoinCleanReport,
     TraceLabeledRowrunTwoRangeJoinCleanScratch, TraceLabeledRowrunTwoRangeJoinConfig,
@@ -103,8 +110,7 @@ pub(crate) use labeled_rowrun_range::{
     TraceLabeledRowrunTwoRangeJoiner,
 };
 pub use ops::InvertMask;
-#[allow(unused_imports)]
-pub(crate) use row_threshold_runs::{
+pub use row_threshold_runs::{
     Tile8PairStatsCollector, Tile8PairStatsConfig, Tile8PairSumCollector, Tile8PairSumConfig,
     Tile8StatsCollector, Tile8StatsConfig, Tile8SumCollector, Tile8SumConfig,
     TileRectStatsCollector, TileRectStatsConfig,
@@ -116,8 +122,7 @@ pub use run_label::{
     TraceComponentRunRootRelabelBoundsCleanArgs, TraceComponentRunRootRelabelCleanScratch,
     TraceComponentRunRootScanSpan,
 };
-#[allow(unused_imports)]
-pub(crate) use run_label::{
+pub use run_label::{
     ComponentRootRunSpan, ComponentRunEntrySplitBoundaryMergeArgs,
     ComponentRunEntrySplitBoundaryMergeConfig, ComponentRunEntrySplitBoundaryMergeReport,
     ComponentRunEntrySplitBoundaryMergeScratch, ComponentRunEntrySplitBoundaryMerger,

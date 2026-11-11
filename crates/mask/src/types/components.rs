@@ -107,6 +107,14 @@ pub struct CclBandRange {
 }
 
 impl CclBandRange {
+    pub fn is_empty(self) -> bool {
+        self.start_y >= self.end_y
+    }
+
+    pub fn contains_y(self, y: u32) -> bool {
+        y >= self.start_y && y < self.end_y
+    }
+
     pub fn height(self) -> u32 {
         self.end_y.saturating_sub(self.start_y)
     }
@@ -120,6 +128,10 @@ pub struct CclBandPlan {
 }
 
 impl CclBandPlan {
+    pub fn is_empty(&self) -> bool {
+        self.bands.is_empty()
+    }
+
     pub fn new(width: u32, height: u32, requested_bands: usize) -> Self {
         if width == 0 || height == 0 || requested_bands == 0 {
             return Self {
