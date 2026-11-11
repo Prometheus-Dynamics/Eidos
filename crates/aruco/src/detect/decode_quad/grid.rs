@@ -47,8 +47,8 @@ impl<'a> GridSource<'a> {
                             *rows,
                             rows.width(),
                             rows.len(),
-                            sx + dx,
-                            sy + dy,
+                            sx.saturating_add(dx),
+                            sy.saturating_add(dy),
                         )?);
                     }
                 }

@@ -490,12 +490,12 @@ pub fn near_frame_partial_rejects_detection(
 pub fn mean3x3_clamped_u8(data: &[u8], width: usize, height: usize, sx: i32, sy: i32) -> u8 {
     let max_x = width.saturating_sub(1) as i32;
     let max_y = height.saturating_sub(1) as i32;
-    let x0 = (sx - 1).clamp(0, max_x) as usize;
+    let x0 = sx.saturating_sub(1).clamp(0, max_x) as usize;
     let x1 = sx.clamp(0, max_x) as usize;
-    let x2 = (sx + 1).clamp(0, max_x) as usize;
-    let y0 = (sy - 1).clamp(0, max_y) as usize * width;
+    let x2 = sx.saturating_add(1).clamp(0, max_x) as usize;
+    let y0 = sy.saturating_sub(1).clamp(0, max_y) as usize * width;
     let y1 = sy.clamp(0, max_y) as usize * width;
-    let y2 = (sy + 1).clamp(0, max_y) as usize * width;
+    let y2 = sy.saturating_add(1).clamp(0, max_y) as usize * width;
     let sum = u16::from(data[y0 + x0])
         + u16::from(data[y0 + x1])
         + u16::from(data[y0 + x2])

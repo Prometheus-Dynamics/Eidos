@@ -26,9 +26,8 @@
 //! a corner coordinate of magnitude over 16383 or not finite, a grid over
 //! 9x9 cells where a grid is read (the CPU refuses it once a quad reaches
 //! the grid) and a weak-refine radius range the CPU's clamp panics on. The
-//! plane is tight: the CPU reads a tight frame's payloads as here, a
-//! strided frame's perspective payloads ([`BitGridSampleMode::Mean3x3BestHammingPerspective`])
-//! bilinearly. `tests/backend_conformance.rs` holds the decode to the CPU,
+//! plane is tight; the CPU reads a strided frame's payloads as a tight
+//! one's. `tests/backend_conformance.rs` holds the decode to the CPU,
 //! detection for detection with the same report counters, and the retry
 //! ([`GpuArucoDecode::retry`] against [`eidos_aruco::weak_decode_retry`])
 //! and the libm ([`GpuArucoDecode::libm`]) to it on their own; written,

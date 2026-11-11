@@ -129,13 +129,22 @@ fn plane_clamped(x: i32, y: i32) -> u32 {
     return plane_byte(cx, cy);
 }
 
-// `StridedLuma::mean3x3`: the rounded 3x3 mean, edges clamped (the
-// interior and lane forms read the same value).
+// `x.saturating_add(d)` then clamped to the plane, for `d` in -1..=1: `x`
+// is brought within a pixel of the plane first, so the add cannot wrap.
+fn plane_clamped_near(x: i32, y: i32, dx: i32, dy: i32) -> u32 {
+    let size = plane();
+    let nx = clamp(x, -1i, i32(size.x)) + dx;
+    let ny = clamp(y, -1i, i32(size.y)) + dy;
+    return plane_clamped(nx, ny);
+}
+
+// `StridedLuma::mean3x3`: the rounded 3x3 mean, edges clamped, the offsets
+// saturating (the interior and lane forms read the same value).
 fn mean3x3(sx: i32, sy: i32) -> u32 {
     var sum = 0u;
     for (var dy = -1i; dy <= 1i; dy++) {
         for (var dx = -1i; dx <= 1i; dx++) {
-            sum += plane_clamped(sx + dx, sy + dy);
+            sum += plane_clamped_near(sx, sy, dx, dy);
         }
     }
     return (sum + 4u) / 9u;

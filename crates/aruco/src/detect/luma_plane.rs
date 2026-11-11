@@ -58,12 +58,12 @@ impl<'a> StridedLuma<'a> {
     pub(crate) fn mean3x3(&self, sx: i32, sy: i32) -> u8 {
         let max_x = self.width as i32 - 1;
         let max_y = self.height as i32 - 1;
-        let x0 = (sx - 1).clamp(0, max_x) as usize;
+        let x0 = sx.saturating_sub(1).clamp(0, max_x) as usize;
         let x1 = sx.clamp(0, max_x) as usize;
-        let x2 = (sx + 1).clamp(0, max_x) as usize;
-        let y0 = (sy - 1).clamp(0, max_y) as usize * self.stride;
+        let x2 = sx.saturating_add(1).clamp(0, max_x) as usize;
+        let y0 = sy.saturating_sub(1).clamp(0, max_y) as usize * self.stride;
         let y1 = sy.clamp(0, max_y) as usize * self.stride;
-        let y2 = (sy + 1).clamp(0, max_y) as usize * self.stride;
+        let y2 = sy.saturating_add(1).clamp(0, max_y) as usize * self.stride;
         let data = self.data;
         eidos_core::dataflow::add(eidos_core::dataflow::SAMPLES, 1);
         for row in [y0, y1, y2] {

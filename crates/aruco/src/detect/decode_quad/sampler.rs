@@ -146,8 +146,8 @@ impl BitGridSampler {
                         rows,
                         rows.width(),
                         rows.len(),
-                        sx + dx,
-                        sy + dy,
+                        sx.saturating_add(dx),
+                        sy.saturating_add(dy),
                     )?);
                 }
                 Ok(((sum + 2) / 5) as u8)
@@ -169,8 +169,8 @@ impl BitGridSampler {
                             rows,
                             rows.width(),
                             rows.len(),
-                            sx + dx,
-                            sy + dy,
+                            sx.saturating_add(dx),
+                            sy.saturating_add(dy),
                         )?);
                     }
                 }
@@ -295,6 +295,13 @@ impl BitGridSampler {
         let border_bits = self.config.border_bits as usize;
         let sample_size = marker_size + border_bits * 2;
         let quad = sample_quad_from_aruco(quad_arg);
+        // The perspective mode places its cells by the perspective map on a
+        // strided frame as on a tight one (bilinear when the map degenerates).
+        let map = if self.config.sample_mode == BitGridSampleMode::Mean3x3BestHammingPerspective {
+            PerspectiveQuadMap::from_quad(quad)
+        } else {
+            None
+        };
         let mut count = 0usize;
         for y in 0..marker_size {
             let sample_y = y + border_bits;
@@ -302,7 +309,10 @@ impl BitGridSampler {
             for x in 0..marker_size {
                 let sample_x = x + border_bits;
                 let u = (sample_x as f32 + 0.5) / sample_size as f32;
-                let sample = sample_quad_point(quad, u, v);
+                let sample = match &map {
+                    Some(map) => map.sample(u, v),
+                    None => sample_quad_point(quad, u, v),
+                };
                 values[count] =
                     self.sample_cell(rows, sample.x.round() as i32, sample.y.round() as i32)?;
                 count += 1;
@@ -574,12 +584,12 @@ fn mean3x3_clamped_contiguous(
     if sx > 0 && sx < max_x && sy > 0 && sy < max_y {
         return mean3x3_interior_contiguous(data, width, sx as usize, sy as usize);
     }
-    let x0 = (sx - 1).clamp(0, max_x) as usize;
+    let x0 = sx.saturating_sub(1).clamp(0, max_x) as usize;
     let x1 = sx.clamp(0, max_x) as usize;
-    let x2 = (sx + 1).clamp(0, max_x) as usize;
-    let y0 = (sy - 1).clamp(0, max_y) as usize * width;
+    let x2 = sx.saturating_add(1).clamp(0, max_x) as usize;
+    let y0 = sy.saturating_sub(1).clamp(0, max_y) as usize * width;
     let y1 = sy.clamp(0, max_y) as usize * width;
-    let y2 = (sy + 1).clamp(0, max_y) as usize * width;
+    let y2 = sy.saturating_add(1).clamp(0, max_y) as usize * width;
     eidos_core::dataflow::add(eidos_core::dataflow::SAMPLES, 1);
     for row in [y0, y1, y2] {
         eidos_core::dataflow::touch_at(data, row + x0, x2 - x0 + 1);

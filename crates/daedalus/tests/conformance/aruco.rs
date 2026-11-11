@@ -1108,24 +1108,20 @@ fn subpixel_quads(input: &Input) -> Vec<RefinedQuad> {
             .expect("refine");
         out.extend(refined.items);
     }
-    // Random quads, some past the frame, a degenerate and a bow tie.
+    // Random quads, some past the frame, a degenerate and a bow tie. On
+    // frames a few pixels across, a non-convex random quad sends the
+    // perspective sampler's centres to the ends of i32, where a cell's
+    // neighbours saturate: such frames take extra quads.
     let (w, h) = (input.width as f64, input.height as f64);
-    for k in 0..10 {
-        let reach = if k < 7 { 1.0 } else { 1.4 };
+    let small = input.width < 8 || input.height < 8;
+    for k in 0..if small { 40 } else { 10 } {
+        let reach = if k % 10 < 7 { 1.0 } else { 1.4 };
         let corners = [0; 4].map(|_| {
             point((
                 (unit() * reach - (reach - 1.0) / 2.0) * w,
                 (unit() * reach - (reach - 1.0) / 2.0) * h,
             ))
         });
-        // On frames a few pixels across, a non-convex random quad can send
-        // the perspective sampler's centres to i32::MIN, whose neighbour
-        // overflows on the CPU (a debug-build panic): such quads are kept
-        // to the larger frames.
-        let small = input.width < 8 || input.height < 8;
-        if small && !(convex(corners) && convex(corners.map(round))) {
-            continue;
-        }
         out.push(RefinedQuad {
             corners,
             refined: k % 2 == 0,
@@ -1141,23 +1137,6 @@ fn subpixel_quads(input: &Input) -> Vec<RefinedQuad> {
         refined: false,
     });
     out
-}
-
-fn round(p: PointF) -> PointF {
-    PointF {
-        x: p.x.round(),
-        y: p.y.round(),
-    }
-}
-
-/// Whether the four corners turn the same strict way at every corner.
-fn convex(c: [PointF; 4]) -> bool {
-    let turns = [0, 1, 2, 3].map(|k| {
-        let (a, b, d) = (c[k], c[(k + 1) % 4], c[(k + 2) % 4]);
-        (f64::from(b.x) - f64::from(a.x)) * (f64::from(d.y) - f64::from(b.y))
-            - (f64::from(b.y) - f64::from(a.y)) * (f64::from(d.x) - f64::from(b.x))
-    });
-    turns.iter().all(|&t| t > 0.0) || turns.iter().all(|&t| t < 0.0)
 }
 
 fn integer_quads(quads: &[RefinedQuad]) -> Vec<ArucoQuad> {

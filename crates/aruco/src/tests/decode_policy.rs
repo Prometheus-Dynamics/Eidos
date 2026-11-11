@@ -266,3 +266,103 @@ fn point_128_policy_matches_the_old_default_config() {
         decode(&mut config, &frame, quad)
     );
 }
+
+/// A frame of `width` x `height` textured pixels, with `stride_padding`
+/// bytes after each row.
+fn textured_frame(width: usize, height: usize, stride_padding: usize) -> FrameLease {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    })
+    .stride_padding(stride_padding)
+    .build()
+    .expect("frame");
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            for (x, value) in row.data().iter_mut().enumerate().take(width) {
+                *value = ((x * 37 + y * 101 + (x * y) % 7 * 23) % 251) as u8;
+            }
+        });
+    frame
+}
+
+/// The payload values of `quad` on `frame` with `mode`.
+fn payload_values(frame: &FrameLease, quad: &ArucoQuad, mode: BitGridSampleMode) -> Vec<u8> {
+    let rows = eidos_frame::luma_source(frame, eidos_frame::LumaPolicy::PreferNative)
+        .expect("source")
+        .rows()
+        .expect("rows");
+    let sampler = BitGridSampler::new(BitGridSamplerConfig {
+        marker_size: 6,
+        threshold: 128,
+        border_bits: 1,
+        sample_mode: mode,
+    });
+    let mut values = [0u8; 49];
+    let count = sampler
+        .sample_payload_values_from_rows(rows, quad, &mut values)
+        .expect("values");
+    values[..count].to_vec()
+}
+
+fn random_quads(seed: u64, count: usize, spread: i32, offset: i32) -> Vec<ArucoQuad> {
+    let mut state = seed;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % spread as u64) as i32 + offset
+    };
+    (0..count)
+        .map(|_| ArucoQuad {
+            corners: [(); 4].map(|_| PointI {
+                x: next(),
+                y: next(),
+            }),
+        })
+        .collect()
+}
+
+/// Every adaptive mean mode samples a strided frame like a tight one with
+/// the same pixels: the perspective mode places its cells by the
+/// perspective map on both, not by bilinear placement on a strided frame.
+#[test]
+fn strided_frames_sample_like_tight_ones_in_every_mean_mode() {
+    let tight = textured_frame(96, 72, 0);
+    let strided = textured_frame(96, 72, 13);
+    let quads = random_quads(0x2545_f491_4f6c_dd1d, 400, 120, -12);
+    for mode in [
+        BitGridSampleMode::Mean3x3BestHammingPerspective,
+        BitGridSampleMode::Mean3x3BestHamming,
+        BitGridSampleMode::Mean3x3MinMax,
+    ] {
+        for (k, quad) in quads.iter().enumerate() {
+            assert_eq!(
+                payload_values(&strided, quad, mode),
+                payload_values(&tight, quad, mode),
+                "{mode:?} quad {k} {quad:?}"
+            );
+        }
+    }
+}
+
+/// Non-convex quads on frames a few pixels across send the perspective
+/// map's cells far outside (to the `i32` ends once rounded): every route
+/// clamps them to the frame without overflowing, tight and strided alike.
+#[test]
+fn perspective_cells_far_outside_tiny_frames_clamp_to_the_frame() {
+    for (width, height) in [(1, 1), (3, 2), (4, 5)] {
+        let tight = textured_frame(width, height, 0);
+        let strided = textured_frame(width, height, 3);
+        for quad in random_quads(0x9e37_79b9_7f4a_7c15, 300, 9, -2) {
+            let mode = BitGridSampleMode::Mean3x3BestHammingPerspective;
+            assert_eq!(
+                payload_values(&strided, &quad, mode),
+                payload_values(&tight, &quad, mode),
+                "{width}x{height} {quad:?}"
+            );
+        }
+    }
+}

@@ -550,7 +550,7 @@ fn sample_cell(sx: i32, sy: i32) -> u32 {
         return plane_clamped(sx, sy);
     }
     if (mode == MODE_CROSS5) {
-        let sum = plane_clamped(sx, sy) + plane_clamped(sx - 1i, sy) + plane_clamped(sx + 1i, sy) + plane_clamped(sx, sy - 1i) + plane_clamped(sx, sy + 1i);
+        let sum = plane_clamped(sx, sy) + plane_clamped_near(sx, sy, -1i, 0i) + plane_clamped_near(sx, sy, 1i, 0i) + plane_clamped_near(sx, sy, 0i, -1i) + plane_clamped_near(sx, sy, 0i, 1i);
         return (sum + 2u) / 5u;
     }
     return mean3x3(sx, sy);
