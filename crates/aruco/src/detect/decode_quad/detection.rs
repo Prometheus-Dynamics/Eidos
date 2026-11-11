@@ -1562,15 +1562,8 @@ fn bright_border_percent_above(
     border_bits: usize,
     dark_level: u8,
 ) -> u32 {
-    let (mut cells, mut bright) = (0u32, 0u32);
-    for gy in 0..sample_size {
-        for gx in 0..sample_size {
-            if super::grid::is_border_cell(gx, gy, sample_size, border_bits) {
-                cells += 1;
-                bright += u32::from(grid[gy * sample_size + gx] > dark_level);
-            }
-        }
-    }
+    let (cells, bright) =
+        super::grid::border_bright_count(grid, sample_size, border_bits, dark_level);
     (bright * 100).checked_div(cells).unwrap_or(0)
 }
 
@@ -1586,14 +1579,7 @@ fn border_mostly_dark(
     let Some(dark_level) = otsu else {
         return false;
     };
-    let (mut cells, mut bright) = (0u32, 0u32);
-    for gy in 0..sample_size {
-        for gx in 0..sample_size {
-            if super::grid::is_border_cell(gx, gy, sample_size, border_bits) {
-                cells += 1;
-                bright += u32::from(grid[gy * sample_size + gx] > dark_level);
-            }
-        }
-    }
+    let (cells, bright) =
+        super::grid::border_bright_count(grid, sample_size, border_bits, dark_level);
     bright * 100 <= WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT * cells
 }

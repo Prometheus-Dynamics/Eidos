@@ -79,12 +79,7 @@ impl QuadDecoder {
 
     /// Smallest Hamming distance from `key` to any code and rotation.
     pub(crate) fn nearest_distance(&self, key: u64) -> u32 {
-        self.tables
-            .exact_keys
-            .iter()
-            .map(|&code| (code ^ key).count_ones())
-            .min()
-            .unwrap_or(u32::MAX)
+        min_distance(&self.tables.exact_keys, key)
     }
 
     pub fn max_correction_bits(mut self, max_correction_bits: u8) -> Self {
@@ -141,6 +136,21 @@ impl QuadDecoder {
         self.decode_packed_bytes(bits.packed_bytes())
     }
 }
+/// The smallest Hamming distance from `key` to any of `codes`, `u32::MAX`
+/// for none: sixteen codes a step on NEON lanes
+/// (`dictionary_neon::min_distance`), else one at a time.
+#[inline]
+fn min_distance(codes: &[u64], key: u64) -> u32 {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    return super::dictionary_neon::min_distance(codes, key);
+    #[allow(unreachable_code)]
+    codes
+        .iter()
+        .map(|&code| (code ^ key).count_ones())
+        .min()
+        .unwrap_or(u32::MAX)
+}
+
 /// Tables shared by the decoders of one dictionary (and, for the
 /// correction index, one `max_correction_bits`), each held weakly: the
 /// last decoder to drop them frees them.
@@ -573,12 +583,7 @@ impl CorrectionIndex {
         };
         let mut best_distance = u32::MAX;
         for chunk in 0..self.chunks.len() {
-            let distance = self.keys[bucket(chunk)]
-                .iter()
-                .map(|candidate| (key ^ candidate).count_ones())
-                .min()
-                .unwrap_or(u32::MAX);
-            best_distance = best_distance.min(distance);
+            best_distance = best_distance.min(min_distance(&self.keys[bucket(chunk)], key));
         }
         // Every code within `chunks.len() - 1` bits shares a chunk with the
         // key, so a farther best is only known to be at least that far.

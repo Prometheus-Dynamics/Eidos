@@ -6,7 +6,7 @@ use eidos_core::FrameLease;
 use eidos_frame::{LumaPolicy, LumaSourceKind, luma_source};
 
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-mod neon;
+pub(crate) mod neon;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 mod rvv;
 #[cfg(all(feature = "x86", target_arch = "x86_64"))]

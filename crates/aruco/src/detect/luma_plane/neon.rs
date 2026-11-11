@@ -22,6 +22,23 @@ use core::arch::aarch64::*;
 /// MEAN_SCALE) >> 16`.
 const MEAN_SCALE: u32 = 7282;
 
+/// `dst.copy_from_slice(src)` for at most 15 elements, as fixed-size
+/// copies of 8, 4, 2 and 1 (loads and stores in line): a variable-length
+/// `copy_from_slice` is a `memcpy` call, which costs more than these short
+/// copies themselves.
+#[inline(always)]
+pub(crate) fn copy_short<T: Copy>(dst: &mut [T], src: &[T]) {
+    let n = src.len();
+    assert!(n < 16 && dst.len() == n);
+    let mut at = 0;
+    for width in [8, 4, 2, 1] {
+        if n - at >= width {
+            dst[at..at + width].copy_from_slice(&src[at..at + width]);
+            at += width;
+        }
+    }
+}
+
 /// A whole decode grid: cell `(gx, gy)` of the `n x n` grid (`n` the
 /// position rows' length, at most 9) is the rounded 3x3 mean at the rounded
 /// point `lerp(lerp-row a, lerp-row b, (gy + 0.5) / n)` (x and y), into
@@ -50,7 +67,7 @@ pub(super) fn mean3x3_grid(
     // Lanes past `n` repeat cell 0, so every lane is a real window.
     let pad = |v: &[f32]| {
         let mut lanes = [v[0]; 12];
-        lanes[..n].copy_from_slice(v);
+        copy_short(&mut lanes[..n], v);
         lanes
     };
     let lanes = [pad(ax), pad(bx), pad(ay), pad(by)];
@@ -128,7 +145,7 @@ unsafe fn grid(
                 let bytes = vmovn_u16(vcombine_u16(vmovn_u32(mean), vdup_n_u16(0)));
                 let four = vget_lane_u32::<0>(vreinterpret_u32_u8(bytes)).to_le_bytes();
                 let cells = (n - at).min(4);
-                out[gy * n + at..gy * n + at + cells].copy_from_slice(&four[..cells]);
+                copy_short(&mut out[gy * n + at..gy * n + at + cells], &four[..cells]);
             }
         }
         true
@@ -233,7 +250,7 @@ unsafe fn cells(
             let bytes = vmovn_u16(vcombine_u16(vmovn_u32(mean), vdup_n_u16(0)));
             let four = vget_lane_u32::<0>(vreinterpret_u32_u8(bytes)).to_le_bytes();
             let count = (n - at).min(4);
-            out[at..at + count].copy_from_slice(&four[..count]);
+            copy_short(&mut out[at..at + count], &four[..count]);
         }
         true
     }

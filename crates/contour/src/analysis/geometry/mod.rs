@@ -704,29 +704,70 @@ fn farthest_point_pair(points: &[PointI]) -> (usize, usize) {
     let first = extreme_indices_scalar(points);
     let extrema = first.map(|index| index as usize);
 
-    // The farthest of the 28 pairs, the first in pair order on ties, with
-    // selects: which pair wins follows the contour, so branches on it
-    // mispredict, and on short contours this is most of the call. A pair of
-    // one point twice is skipped (its distance counts as -1, below any).
+    // Every point lies within the extremes' box, so when both of its sides
+    // fit in 31 bits every squared distance fits in `i64` (at most
+    // `2 (2^31 - 1)^2 < 2^63`) and equals the `i128` one: the same pairs win.
+    let span_x = i64::from(points[extrema[1]].x) - i64::from(points[extrema[0]].x);
+    let span_y = i64::from(points[extrema[3]].y) - i64::from(points[extrema[2]].y);
+    if span_x <= i64::from(i32::MAX) && span_y <= i64::from(i32::MAX) {
+        farthest_extreme_pair(points, extrema, squared_distance_i64)
+    } else {
+        farthest_extreme_pair(points, extrema, squared_distance)
+    }
+}
+
+/// The farthest of the 28 pairs of `extrema` by `distance`, the first in
+/// pair order on ties, with selects: which pair wins follows the contour,
+/// so branches on it mispredict, and on short contours this is most of the
+/// call. A pair of one point twice is skipped (its distance counts as -1,
+/// below any). The eight points are read once and the pairs unrolled.
+#[inline(always)]
+fn farthest_extreme_pair<D: Ord + From<i8> + Copy>(
+    points: &[PointI],
+    extrema: [usize; 8],
+    distance_of: impl Fn(PointI, PointI) -> D,
+) -> (usize, usize) {
+    const PAIRS: [(usize, usize); 28] = {
+        let mut pairs = [(0, 0); 28];
+        let (mut i, mut k) = (0, 0);
+        while i < 8 {
+            let mut j = i + 1;
+            while j < 8 {
+                pairs[k] = (i, j);
+                k += 1;
+                j += 1;
+            }
+            i += 1;
+        }
+        pairs
+    };
+    let corner = extrema.map(|index| points[index]);
     let mut best_start = 0usize;
     let mut best_end = 1usize;
-    let mut best_distance = squared_distance(points[0], points[1]);
-    for i in 0..extrema.len() {
-        for j in i + 1..extrema.len() {
-            let a = extrema[i];
-            let b = extrema[j];
-            let distance = if a == b {
-                -1
-            } else {
-                squared_distance(points[a], points[b])
-            };
-            let farther = distance > best_distance;
-            best_start = if farther { a.min(b) } else { best_start };
-            best_end = if farther { a.max(b) } else { best_end };
-            best_distance = if farther { distance } else { best_distance };
-        }
+    let mut best_distance = distance_of(points[0], points[1]);
+    for &(i, j) in &PAIRS {
+        let a = extrema[i];
+        let b = extrema[j];
+        let distance = if a == b {
+            D::from(-1)
+        } else {
+            distance_of(corner[i], corner[j])
+        };
+        let farther = distance > best_distance;
+        best_start = if farther { a.min(b) } else { best_start };
+        best_end = if farther { a.max(b) } else { best_end };
+        best_distance = if farther { distance } else { best_distance };
     }
     (best_start, best_end)
+}
+
+/// [`squared_distance`] for two points whose coordinates differ by at most
+/// `i32::MAX` on each axis, where it fits in `i64`.
+#[inline(always)]
+fn squared_distance_i64(a: PointI, b: PointI) -> i64 {
+    let dx = i64::from(a.x) - i64::from(b.x);
+    let dy = i64::from(a.y) - i64::from(b.y);
+    dx * dx + dy * dy
 }
 
 /// The two scalar passes of `farthest_point_pair`: the first index of each
@@ -1145,5 +1186,23 @@ mod tests {
             }
         }
         assert_eq!(signed_area2(&[]), 0);
+        // Boxes wider than 31 bits take the 128-bit distances.
+        for case in 0..2000 {
+            let len = 2 + next(40) as usize;
+            let points: Vec<PointI> = (0..len)
+                .map(|_| {
+                    let wide = |v: i32| (v - 500).saturating_mul(4_294_967 + case);
+                    PointI {
+                        x: wide(next(1000)),
+                        y: wide(next(1000)),
+                    }
+                })
+                .collect();
+            assert_eq!(
+                farthest_point_pair(&points),
+                farthest_point_pair_reference(&points),
+                "wide case {case} {points:?}"
+            );
+        }
     }
 }

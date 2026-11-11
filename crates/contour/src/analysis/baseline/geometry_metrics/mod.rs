@@ -151,6 +151,7 @@ pub(crate) fn douglas_peucker(points: &[PointI], epsilon: f32, out: &mut Vec<Poi
 }
 
 /// Lanes of [`farthest_from_line`].
+#[cfg_attr(all(feature = "neon", target_arch = "aarch64"), allow(dead_code))]
 const LINE_LANES: usize = 8;
 
 /// The largest squared line numerator `|dy * x - dx * y + line_term|^2`
@@ -186,15 +187,13 @@ fn farthest_from_line(points: &[PointI], dx: f32, dy: f32, line_term: f32) -> (f
         let numerator = ((dy * point.x as f32) - (dx * point.y as f32) + line_term).abs();
         numerator * numerator
     };
-    let chunks = points.chunks_exact(LINE_LANES);
-    let remainder = chunks.remainder();
+    // On AArch64 the lanes are merged on the vector unit too.
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    let (lane_max, lane_index) = {
-        let _ = chunks;
-        neon::farthest_lanes(points, dx, dy, line_term)
-    };
+    let (mut max, mut index, offset) = neon::farthest_lanes(points, dx, dy, line_term);
     #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
-    let (lane_max, lane_index) = {
+    let (mut max, mut index, offset) = {
+        let chunks = points.chunks_exact(LINE_LANES);
+        let offset = points.len() - chunks.remainder().len();
         let mut lane_max = [0.0f32; LINE_LANES];
         let mut lane_index = [0u32; LINE_LANES];
         for (chunk_index, chunk) in chunks.enumerate() {
@@ -210,19 +209,18 @@ fn farthest_from_line(points: &[PointI], dx: f32, dy: f32, line_term: f32) -> (f
                 };
             }
         }
-        (lane_max, lane_index)
-    };
-    let mut max = 0.0f32;
-    let mut index = 0usize;
-    for lane in 0..LINE_LANES {
-        let at = lane_index[lane] as usize;
-        if lane_max[lane] > max || (lane_max[lane] == max && max > 0.0 && at < index) {
-            max = lane_max[lane];
-            index = at;
+        let mut max = 0.0f32;
+        let mut index = 0usize;
+        for lane in 0..LINE_LANES {
+            let at = lane_index[lane] as usize;
+            if lane_max[lane] > max || (lane_max[lane] == max && max > 0.0 && at < index) {
+                max = lane_max[lane];
+                index = at;
+            }
         }
-    }
-    let offset = points.len() - remainder.len();
-    for (i, point) in remainder.iter().enumerate() {
+        (max, index, offset)
+    };
+    for (i, point) in points[offset..].iter().enumerate() {
         let value = numerator_sq(*point);
         if value > max {
             max = value;

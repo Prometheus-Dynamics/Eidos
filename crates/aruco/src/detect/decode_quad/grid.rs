@@ -476,6 +476,48 @@ pub(crate) fn is_border_cell(gx: usize, gy: usize, sample_size: usize, border_bi
         || gy >= sample_size.saturating_sub(border_bits)
 }
 
+/// Border-ring cells of an `n x n` grid ([`is_border_cell`]) and how many
+/// of them are brighter than `dark_level`, as `(cells, bright)`: the ring's
+/// rows are read whole and the other rows by their two ends, so no cell is
+/// tested for membership. `grid` holds at least `n * n` values.
+#[inline]
+pub(crate) fn border_bright_count(
+    grid: &[u8],
+    sample_size: usize,
+    border_bits: usize,
+    dark_level: u8,
+) -> (u32, u32) {
+    let n = sample_size;
+    let band = border_bits.min(n);
+    let grid = &grid[..n * n];
+    let mut bright = 0u32;
+    let mut add = |cells: &[u8]| {
+        for &value in cells {
+            bright += u32::from(value > dark_level);
+        }
+    };
+    if band * 2 >= n {
+        // Every cell is on the ring.
+        add(grid);
+        return ((n * n) as u32, bright);
+    }
+    add(&grid[..band * n]);
+    add(&grid[(n - band) * n..]);
+    let middle = &grid[band * n..(n - band) * n];
+    if band == 1 {
+        // The usual one-cell border: each middle row's first and last cell.
+        for row in middle.chunks_exact(n) {
+            bright += u32::from(row[0] > dark_level) + u32::from(row[n - 1] > dark_level);
+        }
+    } else {
+        for row in middle.chunks_exact(n) {
+            add(&row[..band]);
+            add(&row[n - band..]);
+        }
+    }
+    ((n * n - (n - 2 * band) * (n - 2 * band)) as u32, bright)
+}
+
 /// Otsu split of `values`: the largest level of the dark class. A value is
 /// bright when it is strictly greater than the returned level. `None` when
 /// every value is equal (no split exists) or `values` holds more than
@@ -627,6 +669,42 @@ mod tests {
             }
         }
         best_level
+    }
+
+    /// The ring count reads the same cells as testing every cell with
+    /// [`is_border_cell`], for every grid and border width.
+    #[test]
+    fn border_ring_count_matches_the_per_cell_test() {
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        for n in 0..=9usize {
+            for border in 0..=5usize {
+                for _ in 0..40 {
+                    let grid: Vec<u8> = (0..n * n)
+                        .map(|_| {
+                            state ^= state << 13;
+                            state ^= state >> 7;
+                            state ^= state << 17;
+                            state as u8
+                        })
+                        .collect();
+                    let level = grid.first().copied().unwrap_or(0);
+                    let (mut cells, mut bright) = (0u32, 0u32);
+                    for gy in 0..n {
+                        for gx in 0..n {
+                            if is_border_cell(gx, gy, n, border) {
+                                cells += 1;
+                                bright += u32::from(grid[gy * n + gx] > level);
+                            }
+                        }
+                    }
+                    assert_eq!(
+                        border_bright_count(&grid, n, border, level),
+                        (cells, bright),
+                        "n {n} border {border}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

@@ -23,21 +23,24 @@ pub(super) fn otsu_dark_level(values: &[u8]) -> Option<u8> {
     if count > MAX_GRID_CELLS {
         return None;
     }
-    let mut present = [0u64; 4];
     let mut counts = [0u8; 256];
-    let mut sum_all = 0u32;
     for value in values {
-        present[usize::from(*value >> 6)] |= 1 << (value & 63);
         counts[usize::from(*value)] += 1;
-        sum_all += u32::from(*value);
     }
+    // The distinct values as bits (`present[w]` bit `b` for value
+    // `64 w + b`) and the sum, on lanes: one pass over the 256 counts and
+    // one over the values, instead of two more updates per value.
+    // SAFETY: NEON is part of the AArch64 base ISA; the loads read whole
+    // vectors inside `counts` and `values`.
+    let (present, sum_all) = unsafe { present_and_sum(&counts, values) };
     // Split k (between distinct values k and k + 1 in ascending order):
-    // the dark class's size and sum, the bright class's sum, and the dark
-    // level. Unused lanes hold a split of zero variance (dark weight 1, both
-    // sums 0), which never beats a real split and leaves "no split" at 0.
-    let mut weight_dark = [1.0f32; LANES];
-    let mut sum_dark_f = [0.0f32; LANES];
-    let mut sum_bright_f = [0.0f32; LANES];
+    // the dark class's size and sum, as integers, and the dark level. The
+    // bright sum and every conversion to `f32` are taken on the lanes below
+    // (the same values as converting each integer on its own); lanes past
+    // the last split are masked to a variance of zero, which never beats a
+    // real split and leaves "no split" at 0.
+    let mut weight_dark = [0u32; LANES];
+    let mut sum_dark_at = [0u32; LANES];
     let mut level = [0u8; LANES];
     let mut splits = 0usize;
     let (mut split, mut sum_dark) = (0u32, 0u32);
@@ -47,10 +50,14 @@ pub(super) fn otsu_dark_level(values: &[u8]) -> Option<u8> {
             let value = (word_index * 64 + word.trailing_zeros() as usize) as u8;
             word &= word - 1;
             if let Some(prev) = previous {
-                weight_dark[splits] = split as f32;
-                sum_dark_f[splits] = sum_dark as f32;
-                sum_bright_f[splits] = (sum_all - sum_dark) as f32;
-                level[splits] = prev;
+                // SAFETY: a split lies between two of the at most
+                // `MAX_GRID_CELLS` values, so `splits < MAX_GRID_CELLS <=
+                // LANES`.
+                unsafe {
+                    *weight_dark.get_unchecked_mut(splits) = split;
+                    *sum_dark_at.get_unchecked_mut(splits) = sum_dark;
+                    *level.get_unchecked_mut(splits) = prev;
+                }
                 splits += 1;
             }
             let n = u32::from(counts[usize::from(value)]);
@@ -68,24 +75,34 @@ pub(super) fn otsu_dark_level(values: &[u8]) -> Option<u8> {
     // LANES` for every chunk below `splits.div_ceil(4)`).
     let best = unsafe {
         let total = vdupq_n_f32(count as f32);
+        let sum_all = vdupq_n_u32(sum_all);
+        let used = vdupq_n_u32(splits as u32);
+        const LANE: [u32; 4] = [0, 1, 2, 3];
+        let mut lane = vld1q_u32(LANE.as_ptr());
         let mut best = vdupq_n_f32(0.0);
         for chunk in 0..splits.div_ceil(4) {
             let at = chunk * 4;
-            let wd = vld1q_f32(weight_dark.as_ptr().add(at));
+            let dark = vld1q_u32(weight_dark.as_ptr().add(at));
+            let sum_dark = vld1q_u32(sum_dark_at.as_ptr().add(at));
+            let wd = vcvtq_f32_u32(dark);
             let wb = vsubq_f32(total, wd);
-            let mean_dark = vdivq_f32(vld1q_f32(sum_dark_f.as_ptr().add(at)), wd);
-            let mean_bright = vdivq_f32(vld1q_f32(sum_bright_f.as_ptr().add(at)), wb);
+            let mean_dark = vdivq_f32(vcvtq_f32_u32(sum_dark), wd);
+            let mean_bright = vdivq_f32(vcvtq_f32_u32(vsubq_u32(sum_all, sum_dark)), wb);
             let diff = vsubq_f32(mean_dark, mean_bright);
             let b = vmulq_f32(vmulq_f32(vmulq_f32(wd, wb), diff), diff);
+            // Lanes past the last split (zero weights, so not a number)
+            // count as zero.
+            let b =
+                vreinterpretq_f32_u32(vandq_u32(vcltq_u32(lane, used), vreinterpretq_u32_f32(b)));
             vst1q_f32(between.as_mut_ptr().add(at), b);
             best = vmaxq_f32(best, b);
+            lane = vaddq_u32(lane, vdupq_n_u32(4));
         }
         vmaxvq_f32(best)
     };
     // The scalar sweep keeps the first split whose variance beats every
     // earlier one (from 0): the first split holding the largest variance.
-    // No lane is NaN: a split has both classes non-empty, and two distinct
-    // values mean a padding lane's bright weight is at least one.
+    // No real split is NaN: both its classes are non-empty.
     if best <= 0.0 {
         return None;
     }
@@ -93,6 +110,38 @@ pub(super) fn otsu_dark_level(values: &[u8]) -> Option<u8> {
         .iter()
         .position(|&b| b == best)
         .map(|k| level[k])
+}
+
+/// The non-zero entries of `counts` as bits, 64 values a word in ascending
+/// order, and the sum of `values` (at most [`MAX_GRID_CELLS`] of them).
+#[target_feature(enable = "neon")]
+unsafe fn present_and_sum(counts: &[u8; 256], values: &[u8]) -> ([u64; 4], u32) {
+    unsafe {
+        // Byte k of a 16-byte block marks value bit k % 8 of its byte.
+        const WEIGHTS: [u8; 16] = [1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128];
+        let weights = vld1q_u8(WEIGHTS.as_ptr());
+        let mut present = [0u64; 4];
+        for (word, out) in present.iter_mut().enumerate() {
+            let block = |k: usize| {
+                let c = vld1q_u8(counts.as_ptr().add(word * 64 + k * 16));
+                vandq_u8(vtstq_u8(c, c), weights)
+            };
+            // Three pairwise adds fold each 8-byte half into one byte:
+            // bytes 0..7 of the result are the eight bytes of the word.
+            let pairs = vpaddq_u8(vpaddq_u8(block(0), block(1)), vpaddq_u8(block(2), block(3)));
+            let bytes = vpaddq_u8(pairs, pairs);
+            *out = vgetq_lane_u64::<0>(vreinterpretq_u64_u8(bytes));
+        }
+        let mut sum = 0u32;
+        let mut chunks = values.chunks_exact(16);
+        for chunk in &mut chunks {
+            sum += u32::from(vaddlvq_u8(vld1q_u8(chunk.as_ptr())));
+        }
+        for value in chunks.remainder() {
+            sum += u32::from(*value);
+        }
+        (present, sum)
+    }
 }
 
 /// [`super::grid::perspective_cell_centres`] four cells of a grid row a
@@ -162,8 +211,9 @@ pub(super) fn perspective_cell_centres(
                 vst1q_f32(row_y.as_mut_ptr().add(at), blend(y00, y10, y11, y01));
             }
             let base = gy * sample_size;
-            xs[base..base + sample_size].copy_from_slice(&row_x[..sample_size]);
-            ys[base..base + sample_size].copy_from_slice(&row_y[..sample_size]);
+            let copy = crate::decode::luma_plane::neon::copy_short::<f32>;
+            copy(&mut xs[base..base + sample_size], &row_x[..sample_size]);
+            copy(&mut ys[base..base + sample_size], &row_y[..sample_size]);
         }
     }
 }

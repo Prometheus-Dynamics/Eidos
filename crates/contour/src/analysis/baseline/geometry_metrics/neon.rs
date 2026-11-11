@@ -23,15 +23,25 @@ const _: () = assert!(
         && core::mem::offset_of!(PointI, y) == 4
 );
 
-/// Each of eight lanes' (point index modulo 8) largest squared numerator
-/// `|dy * x - dx * y + line_term|^2` over the first `points.len() / 8 * 8`
-/// points and its first index (0 while none is above zero).
+/// The largest squared numerator `|dy * x - dx * y + line_term|^2` and the
+/// first index reaching it (0 while none is above zero), over the points
+/// before the returned count; the caller scans the rest. Groups of
+/// eight go to lanes by index modulo 8; with four or more points the rest
+/// are read as four more lanes, the last of them overlapping points already
+/// read so the four end at the last point, and the count is every point.
+///
+/// Each lane sees its points in ascending index order and keeps the first
+/// of its maxima, so the lane holding the overall maximum's first index
+/// reports it and every other lane at that maximum reports a later index
+/// (a point read twice reports one index twice): the lowest index among
+/// the lanes at the maximum, as the lanes are merged here, is the scalar
+/// scan's.
 pub(super) fn farthest_lanes(
     points: &[PointI],
     dx: f32,
     dy: f32,
     line_term: f32,
-) -> ([f32; 8], [u32; 8]) {
+) -> (f32, usize, usize) {
     // SAFETY: NEON is part of the AArch64 base ISA; the kernel reads only
     // whole groups of eight points inside `points`.
     unsafe { farthest_scan(points, dx, dy, line_term) }
@@ -43,9 +53,9 @@ unsafe fn farthest_scan(
     dx: f32,
     dy: f32,
     line_term: f32,
-) -> ([f32; 8], [u32; 8]) {
-    let mut lane_max = [0.0f32; 8];
-    let mut lane_index = [0u32; 8];
+) -> (f32, usize, usize) {
+    let len = points.len();
+    let mut consumed = len / 8 * 8;
     unsafe {
         let (dx, dy, term) = (vdupq_n_f32(dx), vdupq_n_f32(dy), vdupq_n_f32(line_term));
         let numerator_sq = |at: *const i32| {
@@ -77,12 +87,38 @@ unsafe fn farthest_scan(
             at_low = vaddq_u32(at_low, step);
             at_high = vaddq_u32(at_high, step);
         }
-        vst1q_f32(lane_max.as_mut_ptr(), max_low);
-        vst1q_f32(lane_max.as_mut_ptr().add(4), max_high);
-        vst1q_u32(lane_index.as_mut_ptr(), index_low);
-        vst1q_u32(lane_index.as_mut_ptr().add(4), index_high);
+        // The rest, four lanes at a time on the low lanes: first the next
+        // four whole points, then the last four (overlapping), whose lane
+        // indices still rise past every index those lanes hold.
+        if len >= 4 && consumed < len {
+            let mut fold = |start: usize| {
+                let value = numerator_sq(base.add(start * 2));
+                let at = vaddq_u32(vld1q_u32(START.as_ptr()), vdupq_n_u32(start as u32));
+                let above = vcgtq_f32(value, max_low);
+                max_low = vbslq_f32(above, value, max_low);
+                index_low = vbslq_u32(above, at, index_low);
+            };
+            if len - consumed > 4 {
+                fold(consumed);
+            }
+            fold(len - 4);
+            consumed = len;
+        }
+        // The maximum over the lanes, then the lowest index among the lanes
+        // holding it; with no value above zero the index is 0.
+        let max = vmaxvq_f32(vmaxq_f32(max_low, max_high));
+        let at_max = vdupq_n_f32(max);
+        let none = vdupq_n_u32(u32::MAX);
+        let index = vminvq_u32(vminq_u32(
+            vbslq_u32(vceqq_f32(max_low, at_max), index_low, none),
+            vbslq_u32(vceqq_f32(max_high, at_max), index_high, none),
+        ));
+        if max > 0.0 {
+            (max, index as usize, consumed)
+        } else {
+            (0.0, 0, consumed)
+        }
     }
-    (lane_max, lane_index)
 }
 
 /// The sum of the edge lengths of an open polyline, added in order from
@@ -166,7 +202,7 @@ mod tests {
             daedalus_accel::Backend::Neon64,
             || {
                 let mut rng = Rng(0x4d59_5dd1_2f0b_7a13);
-                for len in [1usize, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 33, 100, 257, 1000] {
+                for len in (0usize..=27).chain([33, 100, 257, 1000]) {
                     for round in 0..40 {
                         // Coarse coordinates make ties common.
                         let span = if round % 2 == 0 { 6 } else { 4000 };
