@@ -45,6 +45,8 @@ impl DifferenceOfGaussians {
             packed_luma_ring: Vec::new(),
             packed_luma_tags: Vec::new(),
             kernel: Vec::new(),
+            small_exact: Default::default(),
+            large_exact: Default::default(),
             metrics: CvMetricsState::new(CvOperationId::FilterDifferenceOfGaussians),
         }
     }
@@ -69,6 +71,8 @@ impl DifferenceOfGaussians {
             + self.large_ring_tags.capacity() * core::mem::size_of::<usize>()
             + self.packed_luma_ring.capacity()
             + self.packed_luma_tags.capacity() * core::mem::size_of::<usize>()
+            + self.small_exact.capacity_bytes()
+            + self.large_exact.capacity_bytes()
     }
 
     pub fn retained_capacity_bytes(&self) -> usize {
@@ -196,68 +200,75 @@ impl DifferenceOfGaussians {
         }
         self.small.resize(width.saturating_mul(height), 0);
         self.large.resize(width.saturating_mul(height), 0);
-        if self.config.border == BorderMode::Clamp {
+        // The tight-plane Clamp route sums in u32, exact up to radius 6; a
+        // longer radius takes the exact Gaussian inside `gaussian_to_buffer`.
+        let u32_max = crate::blur::baseline::GAUSSIAN_U32_MAX_RADIUS;
+        let clamp = self.config.border == BorderMode::Clamp;
+        let small_tight = clamp && self.config.small_radius <= u32_max;
+        let large_tight = clamp && self.config.large_radius <= u32_max;
+        if small_tight || large_tight {
             let materialize_start = Instant::now();
             self.luma.resize(width.saturating_mul(height), 0);
             materialize_luma(rows, width, height, &mut self.luma)?;
             self.metrics
                 .record_stage_timing(2, materialize_start.elapsed().as_nanos());
-            let small_start = Instant::now();
-            gaussian_to_buffer_luma_clamp(
-                self.config.small_radius,
-                &self.luma,
-                width,
-                height,
-                &mut self.small,
-                &mut self.gaussian_sums,
-                &mut self.gaussian_vertical_sums,
-                &mut self.kernel,
-            );
-            self.metrics
-                .record_stage_timing(3, small_start.elapsed().as_nanos());
-            let large_start = Instant::now();
-            gaussian_to_buffer_luma_clamp(
-                self.config.large_radius,
-                &self.luma,
-                width,
-                height,
-                &mut self.large,
-                &mut self.gaussian_sums,
-                &mut self.gaussian_vertical_sums,
-                &mut self.kernel,
-            );
-            self.metrics
-                .record_stage_timing(4, large_start.elapsed().as_nanos());
-        } else {
-            let small_start = Instant::now();
-            gaussian_to_buffer(
-                self.config.small_radius,
-                self.config.border,
-                rows,
-                width,
-                height,
-                &mut self.small,
-                &mut self.gaussian_sums,
-                &mut self.gaussian_vertical_sums,
-                &mut self.kernel,
-            )?;
-            self.metrics
-                .record_stage_timing(3, small_start.elapsed().as_nanos());
-            let large_start = Instant::now();
-            gaussian_to_buffer(
-                self.config.large_radius,
-                self.config.border,
-                rows,
-                width,
-                height,
-                &mut self.large,
-                &mut self.gaussian_sums,
-                &mut self.gaussian_vertical_sums,
-                &mut self.kernel,
-            )?;
-            self.metrics
-                .record_stage_timing(4, large_start.elapsed().as_nanos());
         }
+        let small_start = Instant::now();
+        if small_tight {
+            gaussian_to_buffer_luma_clamp(
+                self.config.small_radius,
+                &self.luma,
+                width,
+                height,
+                &mut self.small,
+                &mut self.gaussian_sums,
+                &mut self.gaussian_vertical_sums,
+                &mut self.kernel,
+            );
+        } else {
+            gaussian_to_buffer(
+                self.config.small_radius,
+                self.config.border,
+                rows,
+                width,
+                height,
+                &mut self.small,
+                &mut self.gaussian_sums,
+                &mut self.gaussian_vertical_sums,
+                &mut self.kernel,
+                &mut self.small_exact,
+            )?;
+        }
+        self.metrics
+            .record_stage_timing(3, small_start.elapsed().as_nanos());
+        let large_start = Instant::now();
+        if large_tight {
+            gaussian_to_buffer_luma_clamp(
+                self.config.large_radius,
+                &self.luma,
+                width,
+                height,
+                &mut self.large,
+                &mut self.gaussian_sums,
+                &mut self.gaussian_vertical_sums,
+                &mut self.kernel,
+            );
+        } else {
+            gaussian_to_buffer(
+                self.config.large_radius,
+                self.config.border,
+                rows,
+                width,
+                height,
+                &mut self.large,
+                &mut self.gaussian_sums,
+                &mut self.gaussian_vertical_sums,
+                &mut self.kernel,
+                &mut self.large_exact,
+            )?;
+        }
+        self.metrics
+            .record_stage_timing(4, large_start.elapsed().as_nanos());
         let combine_start = Instant::now();
         let small = self.small.as_slice();
         let large = self.large.as_slice();

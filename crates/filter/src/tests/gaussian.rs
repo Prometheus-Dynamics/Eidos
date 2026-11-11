@@ -1211,3 +1211,175 @@ fn gaussian_blur_rejects_a_radius_above_the_documented_range() {
         assert!(result.is_err(), "{border:?}");
     }
 }
+
+fn bright_test_image(width: usize, height: usize, pattern: usize) -> Vec<u8> {
+    let mut state = 0x9e37_79b9_u32 ^ pattern as u32;
+    (0..width * height)
+        .map(|i| match pattern {
+            0 => 255,
+            1 => {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                160 + (state >> 26) as u8 + (state >> 27) as u8
+            }
+            _ => {
+                if (i % width + i / width).is_multiple_of(3) {
+                    255
+                } else {
+                    7
+                }
+            }
+        })
+        .collect()
+}
+
+/// DoG past radius 6 on bright images: each blurred plane is `GaussianBlur`'s
+/// (the u32 sums saturated there, and from radius 16 their kernel total
+/// overflowed), under every border and with one or both radii past 6.
+#[test]
+fn dog_with_long_radii_on_bright_images_is_the_difference_of_gaussian_blurs() {
+    let (width, height) = (9usize, 7usize);
+    let borders = [
+        BorderMode::Clamp,
+        BorderMode::Reflect101,
+        BorderMode::Mirror,
+        BorderMode::Repeat,
+        BorderMode::Constant(255),
+        BorderMode::Transparent,
+    ];
+    for pattern in 0..3 {
+        let source = bright_test_image(width, height, pattern);
+        let src = luma_src(width as u32, height as u32, 2, &source);
+        for (small_radius, large_radius) in [(2u32, 7u32), (6, 8), (7, 15), (14, 16), (16, 31)] {
+            for border in borders {
+                let blur = |radius| {
+                    gaussian_apply_bytes(&src, width, height, BlurConfig { radius, border })
+                };
+                let expected: Vec<u8> = blur(small_radius)
+                    .iter()
+                    .zip(blur(large_radius))
+                    .map(|(&s, l)| s.abs_diff(l))
+                    .collect();
+                let mut dog = DifferenceOfGaussians::new(DifferenceOfGaussiansConfig {
+                    small_radius,
+                    large_radius,
+                    border,
+                });
+                let mut dst = luma_dst(width as u32, height as u32, 3);
+                // Twice: the second run reuses the first one's scratch.
+                for _ in 0..2 {
+                    dog.apply(FrameToFrameArgs {
+                        src: &src,
+                        dst: &mut dst,
+                    })
+                    .expect("dog");
+                }
+                assert_eq!(
+                    visible_luma_bytes(dst.as_frame(), width, height),
+                    expected,
+                    "DoG {small_radius}/{large_radius} {border:?} pattern {pattern}"
+                );
+            }
+        }
+    }
+}
+
+/// LoG past radius 6 on bright images: the Laplacian of `GaussianBlur`'s
+/// image.
+#[test]
+fn log_with_long_radii_on_bright_images_is_the_laplacian_of_the_gaussian_blur() {
+    let (width, height) = (9usize, 7usize);
+    for pattern in 0..3 {
+        let source = bright_test_image(width, height, pattern);
+        let src = luma_src(width as u32, height as u32, 2, &source);
+        for radius in [6u32, 7, 8, 15, 16, 31] {
+            for border in [
+                BorderMode::Clamp,
+                BorderMode::Reflect101,
+                BorderMode::Constant(255),
+                BorderMode::Transparent,
+            ] {
+                let blurred =
+                    gaussian_apply_bytes(&src, width, height, BlurConfig { radius, border });
+                // The clamped 4-neighbour Laplacian of the blurred image.
+                let at = |x: usize, y: usize| i16::from(blurred[y * width + x]);
+                let mut expected = vec![0u8; width * height];
+                for y in 0..height {
+                    for x in 0..width {
+                        let response = 4 * at(x, y)
+                            - at(x, y.saturating_sub(1))
+                            - at(x, (y + 1).min(height - 1))
+                            - at(x.saturating_sub(1), y)
+                            - at((x + 1).min(width - 1), y);
+                        expected[y * width + x] = response.unsigned_abs().min(255) as u8;
+                    }
+                }
+                let mut log =
+                    LaplacianOfGaussian::new(LaplacianOfGaussianConfig { radius, border });
+                let mut dst = edge_dst(width as u32, height as u32, 3);
+                for _ in 0..2 {
+                    log.apply(EdgeArgs {
+                        src: &src,
+                        dst: &mut dst,
+                    })
+                    .expect("log");
+                }
+                assert_eq!(
+                    visible_luma_bytes(dst.as_frame(), width, height),
+                    expected,
+                    "LoG {radius} {border:?} pattern {pattern}"
+                );
+            }
+        }
+        // A saturated image has no edges at any radius.
+        if pattern == 0 {
+            for radius in [7u32, 16, 63] {
+                let mut dst = edge_dst(width as u32, height as u32, 3);
+                LaplacianOfGaussian::new(LaplacianOfGaussianConfig {
+                    radius,
+                    border: BorderMode::Clamp,
+                })
+                .apply(EdgeArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })
+                .expect("log");
+                assert_eq!(
+                    visible_luma_bytes(dst.as_frame(), width, height),
+                    vec![0u8; width * height],
+                    "LoG {radius} flat"
+                );
+            }
+        }
+    }
+}
+
+/// Past radius 63 both ops refuse, as `GaussianBlur` does.
+#[test]
+fn dog_and_log_refuse_a_radius_above_63() {
+    let src = luma_src(4, 3, 0, &[200; 12]);
+    let mut dst = luma_dst(4, 3, 0);
+    assert!(
+        DifferenceOfGaussians::new(DifferenceOfGaussiansConfig {
+            small_radius: 1,
+            large_radius: 64,
+            border: BorderMode::Clamp,
+        })
+        .apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .is_err()
+    );
+    let mut dst = edge_dst(4, 3, 0);
+    assert!(
+        LaplacianOfGaussian::new(LaplacianOfGaussianConfig {
+            radius: 64,
+            border: BorderMode::Reflect101,
+        })
+        .apply(EdgeArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .is_err()
+    );
+}

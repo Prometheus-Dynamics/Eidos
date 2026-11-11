@@ -6,6 +6,9 @@ pub(crate) use eidos_sampling::border_coord;
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;
 
+/// The Gaussian blur of `rows` into the tight `dst`, the blurred image of
+/// `GaussianBlur` at the same radius and border.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn gaussian_to_buffer(
     radius: u32,
     border: BorderMode,
@@ -16,7 +19,32 @@ pub(crate) fn gaussian_to_buffer(
     horizontal_sums: &mut Vec<u32>,
     vertical_sums: &mut Vec<u32>,
     kernel: &mut Vec<u32>,
+    exact: &mut crate::blur::baseline::GaussianExactScratch,
 ) -> EidosResult<()> {
+    // Past radius 6 the window sums (up to 255 * 16^r) outgrow u32: the
+    // Gaussian blur's exact route (u64 or 320-bit sums, exact binomial
+    // weights), which refuses a radius above 63 as `GaussianBlur` does.
+    if radius > crate::blur::baseline::GAUSSIAN_U32_MAX_RADIUS {
+        if radius > crate::blur::baseline::GAUSSIAN_MAX_RADIUS {
+            return Err(EidosError::OperationFailed {
+                context: "eidos-filter::gaussian_buffer".to_owned(),
+                reason: "radius is above 63".to_owned(),
+            });
+        }
+        horizontal_sums.clear();
+        vertical_sums.clear();
+        let Some(out) = dst.get_mut(..width.saturating_mul(height)) else {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "Gaussian blur buffer is smaller than the frame",
+            });
+        };
+        return crate::blur::baseline::gaussian_blur_exact_into(
+            crate::BlurConfig { radius, border },
+            rows,
+            out,
+            exact,
+        );
+    }
     crate::blur::baseline::prepare_gaussian_integer_kernel(radius as usize, kernel);
     let kernel: &[u32] = kernel;
     let radius = radius as i32;
@@ -106,6 +134,9 @@ pub(crate) fn gaussian_to_buffer(
     Ok(())
 }
 
+/// [`gaussian_to_buffer`] under Clamp on a tight luma plane, for a radius of
+/// at most 6 (where u32 sums are exact).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn gaussian_to_buffer_luma_clamp(
     radius: u32,
     src: &[u8],
@@ -118,6 +149,7 @@ pub(crate) fn gaussian_to_buffer_luma_clamp(
 ) {
     crate::blur::baseline::prepare_gaussian_integer_kernel(radius as usize, kernel);
     let kernel: &[u32] = kernel;
+    debug_assert!(radius <= crate::blur::baseline::GAUSSIAN_U32_MAX_RADIUS);
     let radius = radius as usize;
     let kernel_sum = kernel.iter().copied().sum::<u32>().max(1);
     let area = kernel_sum.saturating_mul(kernel_sum).max(1);

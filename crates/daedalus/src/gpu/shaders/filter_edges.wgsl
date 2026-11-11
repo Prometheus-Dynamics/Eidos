@@ -4,7 +4,7 @@
 // border where the CPU reads outside the image.
 //
 // Slots: 2 the output bytes, 3 the gradient pair or horizontal Gaussian sum
-// of each pixel (one word a pixel), 4 the orientation bytes, 5 the
+// of each pixel (one word a pixel, `extra.z` words for the exact Gaussian), 4 the orientation bytes, 5 the
 // propagation flags, 6 and 7 the Canny states (propagate.wgsl), 9 the
 // binomial weights, 10 and 11 the two blurred planes, 12 the orientation
 // tables.
@@ -371,6 +371,159 @@ fn gauss_vertical(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_wor
         let i = word * 4u + k;
         if (i < n) {
             out |= gauss_vertical_pixel(i) << (k * 8u);
+        }
+    }
+    if (params.extra.x == 0u) {
+        blur0[word] = out;
+    } else {
+        blur1[word] = out;
+    }
+}
+
+// ------------------------------------------------- exact Gaussian
+//
+// Past radius 6 a window sum (up to 255 * 16^r) outgrows u32, and the CPU
+// blurs with exact sums: multi-word unsigned integers here, limb 0 lowest. A
+// weight (a binomial of order 2r, four limbs each from `args.y`) is below
+// 2^(2r), a horizontal sum below 2^(2r + 8) (`extra.z` limbs a pixel in slot
+// 3) and a window sum plus its rounding half below 2^(4r + 9) (`extra.w`
+// limbs): 261 bits at radius 63.
+const EXACT_LIMBS: u32 = 10u;
+
+// acc += a (first `la` limbs) * b, in `n` limbs.
+fn exact_mac(acc: ptr<function, array<u32, 10>>, n: u32, a: array<u32, 10>, la: u32, b: u32) {
+    var carry = 0u;
+    for (var i = 0u; i < n; i++) {
+        var p = vec2<u32>(0u, 0u);
+        if (i < la) {
+            p = mul_wide(a[i], b);
+        }
+        let s = u64_add(u64_add(p, vec2<u32>((*acc)[i], 0u)), vec2<u32>(carry, 0u));
+        (*acc)[i] = s.x;
+        carry = s.y;
+    }
+}
+
+// acc += a (first `la` limbs) * the weight at word `at` (four limbs), in `n`
+// limbs.
+fn exact_mac_weight(acc: ptr<function, array<u32, 10>>, n: u32, a: array<u32, 10>, la: u32, at: u32) {
+    for (var j = 0u; j < 4u; j++) {
+        let b = weights[at + j];
+        if (b == 0u) {
+            continue;
+        }
+        var carry = 0u;
+        for (var i = 0u; i + j < n; i++) {
+            var p = vec2<u32>(0u, 0u);
+            if (i < la) {
+                p = mul_wide(a[i], b);
+            }
+            let s = u64_add(u64_add(p, vec2<u32>((*acc)[i + j], 0u)), vec2<u32>(carry, 0u));
+            (*acc)[i + j] = s.x;
+            carry = s.y;
+        }
+    }
+}
+
+// The exact horizontal pass: `args` x the radius and y the weights' offset.
+@compute @workgroup_size(64)
+fn gauss_horizontal_exact(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {
+    let i = flat(id, groups);
+    if (i >= pixels()) {
+        return;
+    }
+    let w = i32(params.size.x);
+    let h = i32(params.size.y);
+    let x = i32(i) % w;
+    let y = i32(i) / w;
+    let r = i32(params.args.x);
+    let hl = params.extra.z;
+    var acc: array<u32, 10>;
+    for (var dx = -r; dx <= r; dx++) {
+        var weight: array<u32, 10>;
+        let at = params.args.y + 4u * u32(dx + r);
+        for (var l = 0u; l < 4u; l++) {
+            weight[l] = weights[at + l];
+        }
+        exact_mac(&acc, hl, weight, 4u, border_luma(0u, x + dx, y, w, h));
+    }
+    for (var l = 0u; l < hl; l++) {
+        grad[u32(i) * hl + l] = acc[l];
+    }
+}
+
+fn gauss_vertical_exact_pixel(x: u32, y: i32) -> u32 {
+    let w = params.size.x;
+    let h = i32(params.size.y);
+    let r = i32(params.args.x);
+    let hl = params.extra.z;
+    let vl = params.extra.w;
+    let constant = params.border.x == BORDER_CONSTANT;
+    let transparent = params.border.x == BORDER_TRANSPARENT;
+    var acc: array<u32, 10>;
+    for (var dy = -r; dy <= r; dy++) {
+        let yy = y + dy;
+        var row: array<u32, 10>;
+        if (yy < 0 || yy >= h) {
+            if (transparent) {
+                continue;
+            }
+        }
+        if ((yy < 0 || yy >= h) && constant) {
+            // A row of the constant: the value times the weights' total,
+            // 4^r.
+            let bit = 2u * u32(r);
+            let limb = bit / 32u;
+            let offset = bit % 32u;
+            row[limb] = params.border.y << offset;
+            if (offset > 24u) {
+                row[limb + 1u] = params.border.y >> (32u - offset);
+            }
+        } else {
+            var mapped = yy;
+            if (yy < 0 || yy >= h) {
+                mapped = border_coord(yy, h);
+            }
+            let at = (u32(mapped) * w + x) * hl;
+            for (var l = 0u; l < hl; l++) {
+                row[l] = grad[at + l];
+            }
+        }
+        exact_mac_weight(&acc, vl, row, hl, params.args.y + 4u * u32(dy + r));
+    }
+    // (sum + 2^(4r - 1)) >> 4r: the weights of the window total 16^r.
+    let shift = 4u * u32(r);
+    var half: array<u32, 10>;
+    half[(shift - 1u) / 32u] = 1u << ((shift - 1u) % 32u);
+    var carry = 0u;
+    for (var l = 0u; l < EXACT_LIMBS; l++) {
+        let s = u64_add(u64_add(vec2<u32>(acc[l], 0u), vec2<u32>(half[l], 0u)), vec2<u32>(carry, 0u));
+        acc[l] = s.x;
+        carry = s.y;
+    }
+    let limb = shift / 32u;
+    let offset = shift % 32u;
+    var out = acc[limb] >> offset;
+    if (offset != 0u) {
+        out |= acc[limb + 1u] << (32u - offset);
+    }
+    return out & 0xffu;
+}
+
+// The exact vertical pass: `args` x the radius and y the weights' offset;
+// the output plane is `extra.x` (0 or 1).
+@compute @workgroup_size(64)
+fn gauss_vertical_exact(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {
+    let word = flat(id, groups);
+    let n = pixels();
+    if (word * 4u >= n) {
+        return;
+    }
+    var out = 0u;
+    for (var k = 0u; k < 4u; k++) {
+        let i = word * 4u + k;
+        if (i < n) {
+            out |= gauss_vertical_exact_pixel(i % params.size.x, i32(i / params.size.x)) << (k * 8u);
         }
     }
     if (params.extra.x == 0u) {

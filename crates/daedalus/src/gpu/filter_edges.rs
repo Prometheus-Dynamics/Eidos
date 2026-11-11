@@ -17,6 +17,7 @@ use eidos_filter::{
     LaplacianOfGaussianConfig,
 };
 
+use super::filter_blur::{GAUSSIAN_MAX_RADIUS, GAUSSIAN_U32_MAX_RADIUS, binomial_limbs};
 use super::filter_common::{LUMA, PARAMS_LEN, Params, SRC, groups, upload_luma};
 use super::kernel::{ComputeKernel, Dispatch};
 use super::mask_threshold::{PASSES, SIDE, propagate};
@@ -53,6 +54,8 @@ const GAUSS_V: usize = 8;
 const LOG_FINAL: usize = 9;
 const DOG_FINAL: usize = 10;
 const NMS: usize = 11;
+const GAUSS_H_EXACT: usize = 12;
+const GAUSS_V_EXACT: usize = 13;
 
 const KIND_SOBEL: u32 = 0;
 const KIND_PREWITT: u32 = 1;
@@ -70,20 +73,37 @@ const fn edge_kind(kernel: EdgeKernel) -> u32 {
     }
 }
 
-fn binomial_weights(radius: usize, out: &mut Vec<u32>) {
-    // `prepare_gaussian_integer_kernel`.
-    out.clear();
-    if radius == 0 {
-        out.push(1);
-        return;
+/// Appends the Gaussian weights of `radius` to `out` and returns their
+/// offset: one word a weight up to radius 6 (`prepare_gaussian_integer_kernel`,
+/// exact there), past it the exact binomials at four words a weight.
+fn push_binomial_weights(radius: usize, out: &mut Vec<u32>) -> u32 {
+    let base = out.len() as u32;
+    if radius > GAUSSIAN_U32_MAX_RADIUS as usize {
+        out.extend(
+            binomial_limbs(radius)
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|word| u32::from_le_bytes(*word)),
+        );
+        return base;
     }
-    let order = radius.saturating_mul(2);
     let mut value = 1u32;
     out.push(value);
-    for k in 1..=order {
-        let numerator = order.saturating_sub(k).saturating_add(1) as u32;
-        value = value.saturating_mul(numerator) / k as u32;
-        out.push(value.max(1));
+    for k in 1..=radius * 2 {
+        value = value * (radius * 2 - k + 1) as u32 / k as u32;
+        out.push(value);
+    }
+    base
+}
+
+/// The words of a horizontal sum at `radius`: one up to radius 6, past it
+/// the limbs of `2r + 8` bits.
+fn horizontal_sum_words(radius: usize) -> u64 {
+    if radius > GAUSSIAN_U32_MAX_RADIUS as usize {
+        (2 * radius + 8).div_ceil(32) as u64
+    } else {
+        1
     }
 }
 
@@ -123,6 +143,8 @@ impl GpuEdges {
                     ("log_final", &[DST, BLUR0]),
                     ("dog_final", &[DST, BLUR0, BLUR1]),
                     ("nms", &[SRC, LUMA, DST]),
+                    ("gauss_horizontal_exact", &[LUMA, GRAD, WEIGHTS]),
+                    ("gauss_vertical_exact", &[GRAD, WEIGHTS, BLUR0, BLUR1]),
                 ],
                 PARAMS_LEN,
                 13,
@@ -357,32 +379,36 @@ impl GpuEdges {
         blocks: &mut Vec<Vec<u8>>,
         dispatches: &mut Vec<Dispatch>,
     ) {
-        let start = base as usize;
-        let mut kernel_sum = self.weights[start..start + 2 * radius + 1]
-            .iter()
-            .fold(0u32, |sum, &w| sum.wrapping_add(w))
-            .max(1);
-        let area = kernel_sum.saturating_mul(kernel_sum).max(1);
-        kernel_sum = kernel_sum.max(1);
         let n = width * height;
         let mut h = Params::new(width, height, border);
-        h.args = [radius as u32, base, kernel_sum, area];
+        let exact = radius > GAUSSIAN_U32_MAX_RADIUS as usize;
+        if exact {
+            // The CPU's exact route: the limbs of a horizontal sum and of a
+            // window sum with its rounding half.
+            h.args = [radius as u32, base, 0, 0];
+            h.extra[2] = (2 * radius + 8).div_ceil(32) as u32;
+            h.extra[3] = (4 * radius + 9).div_ceil(32) as u32;
+        } else {
+            let start = base as usize;
+            let kernel_sum: u32 = self.weights[start..start + 2 * radius + 1].iter().sum();
+            h.args = [radius as u32, base, kernel_sum, kernel_sum * kernel_sum];
+        }
         blocks.push(h.bytes());
         dispatches.push(Dispatch {
-            entry: GAUSS_H,
+            entry: if exact { GAUSS_H_EXACT } else { GAUSS_H },
             groups: groups(n, 64),
         });
         let mut v = h;
         v.extra[0] = plane;
         blocks.push(v.bytes());
         dispatches.push(Dispatch {
-            entry: GAUSS_V,
+            entry: if exact { GAUSS_V_EXACT } else { GAUSS_V },
             groups: groups(n.div_ceil(4), 64),
         });
     }
 
     /// `LaplacianOfGaussian::apply`. `Err` under [`BorderMode::Skip`] with a
-    /// positive radius, as on the CPU.
+    /// positive radius and for a radius above 63, as on the CPU.
     pub fn laplacian_of_gaussian(
         &mut self,
         gpu: &GpuDevice,
@@ -398,10 +424,14 @@ impl GpuEdges {
         if config.border == BorderMode::Skip && config.radius > 0 {
             return Err("laplacian of gaussian: sample skipped by border policy".to_string());
         }
+        if config.radius > GAUSSIAN_MAX_RADIUS {
+            return Err("laplacian of gaussian: radius is above 63".to_string());
+        }
         let mut params = Params::new(width, height, config.border);
         upload_luma(&mut self.kernel, gpu, &mut params, src, width, height)?;
-        binomial_weights(config.radius as usize, &mut self.weights);
-        self.upload_weights(gpu, n)?;
+        self.weights.clear();
+        push_binomial_weights(config.radius as usize, &mut self.weights);
+        self.upload_weights(gpu, n, horizontal_sum_words(config.radius as usize))?;
         let words = n.div_ceil(4);
         let mut blocks = vec![params.bytes()];
         let mut dispatches = vec![Dispatch {
@@ -429,19 +459,21 @@ impl GpuEdges {
         Ok(read.into_iter().next().unwrap_or_default())
     }
 
-    fn upload_weights(&mut self, gpu: &GpuDevice, n: usize) -> Result<(), String> {
+    /// Uploads the weights and reserves the blur buffers, `sum_words` words
+    /// a pixel for the horizontal sums.
+    fn upload_weights(&mut self, gpu: &GpuDevice, n: usize, sum_words: u64) -> Result<(), String> {
         let bytes: Vec<u8> = self.weights.iter().flat_map(|v| v.to_le_bytes()).collect();
         self.kernel.write(gpu, WEIGHTS, &bytes)?;
         let words = n.div_ceil(4) as u64;
         self.prepare_luma_dst(gpu, n)?;
-        self.kernel.reserve(gpu, GRAD, 4 * n as u64)?;
+        self.kernel.reserve(gpu, GRAD, 4 * sum_words * n as u64)?;
         self.kernel.reserve(gpu, BLUR0, 4 * words)?;
         self.kernel.reserve(gpu, BLUR1, 4 * words)
     }
 
     /// `DifferenceOfGaussians::apply`. `Err` when the small radius is larger
-    /// than the large one, and under [`BorderMode::Skip`] unless both radii
-    /// are zero, as on the CPU.
+    /// than the large one, under [`BorderMode::Skip`] unless both radii are
+    /// zero, and for a radius above 63, as on the CPU.
     pub fn difference_of_gaussians(
         &mut self,
         gpu: &GpuDevice,
@@ -460,15 +492,16 @@ impl GpuEdges {
         if config.border == BorderMode::Skip && config.large_radius > 0 {
             return Err("difference of gaussians: sample skipped by border policy".to_string());
         }
+        if config.large_radius > GAUSSIAN_MAX_RADIUS {
+            return Err("difference of gaussians: radius is above 63".to_string());
+        }
         let mut params = Params::new(width, height, config.border);
         upload_luma(&mut self.kernel, gpu, &mut params, src, width, height)?;
         let (small, large) = (config.small_radius as usize, config.large_radius as usize);
-        binomial_weights(small, &mut self.weights);
-        let base_large = self.weights.len() as u32;
-        let mut large_weights = Vec::new();
-        binomial_weights(large, &mut large_weights);
-        self.weights.extend_from_slice(&large_weights);
-        self.upload_weights(gpu, n)?;
+        self.weights.clear();
+        push_binomial_weights(small, &mut self.weights);
+        let base_large = push_binomial_weights(large, &mut self.weights);
+        self.upload_weights(gpu, n, horizontal_sum_words(large))?;
         let words = n.div_ceil(4);
         let mut blocks = vec![params.bytes()];
         let mut dispatches = vec![Dispatch {

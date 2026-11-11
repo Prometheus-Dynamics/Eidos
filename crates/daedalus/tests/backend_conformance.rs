@@ -4442,7 +4442,7 @@ const CASES: &[Case] = &[
     Case {
         op: "filter.laplacian_of_gaussian",
         tolerance: Tolerance::Exact,
-        inputs: filter_ops::filter_inputs,
+        inputs: filter_ops::gaussian_edge_inputs,
         reference: filter_ops::log_cpu,
         cpu: filter_ops::log_cpu,
         #[cfg(feature = "gpu")]
@@ -4451,7 +4451,7 @@ const CASES: &[Case] = &[
     Case {
         op: "filter.difference_of_gaussians",
         tolerance: Tolerance::Exact,
-        inputs: filter_ops::filter_inputs,
+        inputs: filter_ops::gaussian_edge_inputs,
         reference: filter_ops::dog_cpu,
         cpu: filter_ops::dog_cpu,
         #[cfg(feature = "gpu")]

@@ -45,6 +45,14 @@ const SIZES: [(usize, usize); 10] = [
 const LARGE: [(usize, usize); 2] = [(211, 97), (320, 200)];
 
 /// Noise and a smooth scene at the small sizes, one of each large size.
+/// [`filter_inputs`] and a saturated image, where a Gaussian's sums are
+/// largest (the LoG and DoG cases).
+pub(super) fn gaussian_edge_inputs() -> Vec<Input> {
+    let mut out = filter_inputs();
+    out.push(Input::grey("white 11x9".into(), 11, 9, vec![255; 11 * 9]));
+    out
+}
+
 pub(super) fn filter_inputs() -> Vec<Input> {
     let mut seed = 0x51ed_270b_9d3a_4c71u64;
     let mut out = Vec::new();
@@ -796,6 +804,16 @@ fn log_cases() -> Vec<LaplacianOfGaussianConfig> {
         config(5, BorderMode::Transparent),
         config(6, BorderMode::Reflect101),
         config(2, BorderMode::Skip),
+        // Past radius 6 the blur is the Gaussian's exact route (u32 sums
+        // would overflow on bright images).
+        config(7, BorderMode::Clamp),
+        config(8, BorderMode::Reflect101),
+        config(15, BorderMode::Constant(255)),
+        config(16, BorderMode::Transparent),
+        config(31, BorderMode::Mirror),
+        config(9, BorderMode::Skip),
+        // Past the exact Gaussian's radius: refused, as GaussianBlur is.
+        config(64, BorderMode::Clamp),
     ]
 }
 
@@ -854,6 +872,16 @@ fn dog_cases() -> Vec<DifferenceOfGaussiansConfig> {
         config(1, 2, BorderMode::Transparent),
         config(3, 1, BorderMode::Clamp),
         config(1, 3, BorderMode::Skip),
+        // Past radius 6 a blur is the Gaussian's exact route, for one radius
+        // or both.
+        config(2, 7, BorderMode::Clamp),
+        config(6, 8, BorderMode::Reflect101),
+        config(7, 15, BorderMode::Constant(255)),
+        config(14, 16, BorderMode::Transparent),
+        config(16, 31, BorderMode::Repeat),
+        config(8, 9, BorderMode::Skip),
+        // Past the exact Gaussian's radius: refused, as GaussianBlur is.
+        config(1, 64, BorderMode::Clamp),
     ]
 }
 

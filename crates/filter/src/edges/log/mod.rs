@@ -17,6 +17,7 @@ impl LaplacianOfGaussian {
             bands: eidos_frame::worker_scratch::WorkerScratchPool::new(),
             derived_luma: eidos_frame::derived_luma::DerivedLumaPlane::new(),
             kernel: Vec::new(),
+            exact: Default::default(),
             metrics: CvMetricsState::new(CvOperationId::FilterLaplacianOfGaussian),
         }
     }
@@ -48,6 +49,7 @@ impl LaplacianOfGaussian {
                     .retained_bytes(crate::edges::LogBand::capacity_bytes),
             )
             .saturating_add(self.derived_luma.capacity_bytes())
+            .saturating_add(self.exact.capacity_bytes())
     }
 
     pub fn retained_capacity_bytes(&self) -> usize {
@@ -142,6 +144,7 @@ impl LaplacianOfGaussian {
             &mut self.gaussian_sums,
             &mut self.gaussian_vertical_sums,
             &mut self.kernel,
+            &mut self.exact,
         )?;
         self.metrics
             .record_stage_timing(2, blur_start.elapsed().as_nanos());

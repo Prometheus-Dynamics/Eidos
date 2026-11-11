@@ -551,6 +551,9 @@ pub struct DifferenceOfGaussians {
     pub(crate) packed_luma_tags: Vec<usize>,
     /// Gaussian weights, rebuilt in place per blur.
     pub(crate) kernel: Vec<u32>,
+    /// The exact Gaussian's scratch for each radius past 6.
+    pub(crate) small_exact: crate::blur::baseline::GaussianExactScratch,
+    pub(crate) large_exact: crate::blur::baseline::GaussianExactScratch,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -574,6 +577,8 @@ pub struct LaplacianOfGaussian {
     pub(crate) derived_luma: eidos_frame::derived_luma::DerivedLumaPlane,
     /// Gaussian weights, rebuilt in place per blur.
     pub(crate) kernel: Vec<u32>,
+    /// The exact Gaussian's scratch, for radii past 6.
+    pub(crate) exact: crate::blur::baseline::GaussianExactScratch,
     pub(crate) metrics: CvMetricsState,
 }
 
