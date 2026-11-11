@@ -93,6 +93,105 @@ unsafe fn scan(points: &[PointI]) -> [u32; 8] {
     }
 }
 
+/// Byte indices for `vqtbl2q_u8` over eight `u32`: four lanes, lane `l`
+/// reading word `w[l]`.
+const fn word_bytes(w: [u8; 4]) -> [u8; 16] {
+    let mut out = [0u8; 16];
+    let mut lane = 0;
+    while lane < 4 {
+        let mut byte = 0;
+        while byte < 4 {
+            out[lane * 4 + byte] = w[lane] * 4 + byte as u8;
+            byte += 1;
+        }
+        lane += 1;
+    }
+    out
+}
+
+/// The 28 pairs `(i, j)`, `i < j < 8`, in `farthest_extreme_pair` order, as
+/// seven groups of four: the first points' and the second points' byte
+/// indices.
+const PAIR_TABLES: ([[u8; 16]; 7], [[u8; 16]; 7]) = {
+    let mut first = [[0u8; 16]; 7];
+    let mut second = [[0u8; 16]; 7];
+    let (mut i, mut k) = (0u8, 0usize);
+    let mut a = [0u8; 28];
+    let mut b = [0u8; 28];
+    while i < 8 {
+        let mut j = i + 1;
+        while j < 8 {
+            a[k] = i;
+            b[k] = j;
+            k += 1;
+            j += 1;
+        }
+        i += 1;
+    }
+    let mut group = 0;
+    while group < 7 {
+        let at = group * 4;
+        first[group] = word_bytes([a[at], a[at + 1], a[at + 2], a[at + 3]]);
+        second[group] = word_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
+        group += 1;
+    }
+    (first, second)
+};
+
+/// For `farthest_extreme_pair` when the extremes' box has both sides at
+/// most `i16::MAX`: every squared distance is then at most
+/// `2 * 32767^2 < 2^31` and exact in 32-bit lanes. The 28 distances of the
+/// eight `corner` points, a pair of one index twice counting 0; returns the
+/// largest and the position (pair order) of the first pair reaching it.
+pub(super) fn extreme_pair_distances(corner: &[PointI; 8], extrema: &[u32; 8]) -> (u32, usize) {
+    // SAFETY: NEON is part of the AArch64 base ISA; the kernel reads the
+    // eight points and indices whole.
+    unsafe { pair_scan(corner, extrema) }
+}
+
+#[target_feature(enable = "neon")]
+unsafe fn pair_scan(corner: &[PointI; 8], extrema: &[u32; 8]) -> (u32, usize) {
+    unsafe {
+        let base = corner.as_ptr().cast::<u32>();
+        let low = vld2q_u32(base);
+        let high = vld2q_u32(base.add(8));
+        let xs = uint8x16x2_t(vreinterpretq_u8_u32(low.0), vreinterpretq_u8_u32(high.0));
+        let ys = uint8x16x2_t(vreinterpretq_u8_u32(low.1), vreinterpretq_u8_u32(high.1));
+        let ids = uint8x16x2_t(
+            vreinterpretq_u8_u32(vld1q_u32(extrema.as_ptr())),
+            vreinterpretq_u8_u32(vld1q_u32(extrema.as_ptr().add(4))),
+        );
+        let gather = |table: uint8x16x2_t, index: &[u8; 16]| {
+            vreinterpretq_u32_u8(vqtbl2q_u8(table, vld1q_u8(index.as_ptr())))
+        };
+        let mut distances = [vdupq_n_u32(0); 7];
+        for (group, distance) in distances.iter_mut().enumerate() {
+            let first = &PAIR_TABLES.0[group];
+            let second = &PAIR_TABLES.1[group];
+            let dx = vsubq_u32(gather(xs, first), gather(xs, second));
+            let dy = vsubq_u32(gather(ys, first), gather(ys, second));
+            // Wrapping u32 products equal the i32 ones; the sum is below 2^31.
+            let squared = vmlaq_u32(vmulq_u32(dx, dx), dy, dy);
+            let same = vceqq_u32(gather(ids, first), gather(ids, second));
+            *distance = vbicq_u32(squared, same);
+        }
+        let mut most = distances[0];
+        for distance in &distances[1..] {
+            most = vmaxq_u32(most, *distance);
+        }
+        let max = vmaxvq_u32(most);
+        let target = vdupq_n_u32(max);
+        let lane = vld1q_u32([0u32, 1, 2, 3].as_ptr());
+        let mut first = vdupq_n_u32(u32::MAX);
+        for (group, distance) in distances.iter().enumerate() {
+            let position = vaddq_u32(lane, vdupq_n_u32(group as u32 * 4));
+            let hit = vceqq_u32(*distance, target);
+            first = vminq_u32(first, vbslq_u32(hit, position, vdupq_n_u32(u32::MAX)));
+        }
+        (max, vminvq_u32(first) as usize)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::extreme_indices;

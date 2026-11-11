@@ -709,12 +709,44 @@ fn farthest_point_pair(points: &[PointI]) -> (usize, usize) {
     // `2 (2^31 - 1)^2 < 2^63`) and equals the `i128` one: the same pairs win.
     let span_x = i64::from(points[extrema[1]].x) - i64::from(points[extrema[0]].x);
     let span_y = i64::from(points[extrema[3]].y) - i64::from(points[extrema[2]].y);
+    // Spans of at most `i16::MAX` (every image below 32768 pixels a side):
+    // the 28 distances fit 32-bit lanes, all at once on AArch64 NEON.
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if span_x <= i64::from(i16::MAX) && span_y <= i64::from(i16::MAX) {
+        let corner = extrema.map(|index| points[index]);
+        let (max, pair) = neon::extreme_pair_distances(&corner, &first);
+        // As the scan: the first pair at the largest distance wins only
+        // when it is farther than the first two points (a pair of one index
+        // twice counts 0 here, -1 there: neither can be farther).
+        if i64::from(max) > squared_distance_i64(points[0], points[1]) {
+            let (i, j) = EXTREME_PAIRS[pair];
+            return (extrema[i].min(extrema[j]), extrema[i].max(extrema[j]));
+        }
+        return (0, 1);
+    }
     if span_x <= i64::from(i32::MAX) && span_y <= i64::from(i32::MAX) {
         farthest_extreme_pair(points, extrema, squared_distance_i64)
     } else {
         farthest_extreme_pair(points, extrema, squared_distance)
     }
 }
+
+/// The 28 pairs `(i, j)`, `i < j < 8`, of the eight extremes, in the order
+/// [`farthest_extreme_pair`] scans them.
+const EXTREME_PAIRS: [(usize, usize); 28] = {
+    let mut pairs = [(0, 0); 28];
+    let (mut i, mut k) = (0, 0);
+    while i < 8 {
+        let mut j = i + 1;
+        while j < 8 {
+            pairs[k] = (i, j);
+            k += 1;
+            j += 1;
+        }
+        i += 1;
+    }
+    pairs
+};
 
 /// The farthest of the 28 pairs of `extrema` by `distance`, the first in
 /// pair order on ties, with selects: which pair wins follows the contour,
@@ -727,25 +759,11 @@ fn farthest_extreme_pair<D: Ord + From<i8> + Copy>(
     extrema: [usize; 8],
     distance_of: impl Fn(PointI, PointI) -> D,
 ) -> (usize, usize) {
-    const PAIRS: [(usize, usize); 28] = {
-        let mut pairs = [(0, 0); 28];
-        let (mut i, mut k) = (0, 0);
-        while i < 8 {
-            let mut j = i + 1;
-            while j < 8 {
-                pairs[k] = (i, j);
-                k += 1;
-                j += 1;
-            }
-            i += 1;
-        }
-        pairs
-    };
     let corner = extrema.map(|index| points[index]);
     let mut best_start = 0usize;
     let mut best_end = 1usize;
     let mut best_distance = distance_of(points[0], points[1]);
-    for &(i, j) in &PAIRS {
+    for &(i, j) in &EXTREME_PAIRS {
         let a = extrema[i];
         let b = extrema[j];
         let distance = if a == b {
@@ -1161,8 +1179,10 @@ mod tests {
         };
         for case in 0..5000 {
             let len = 2 + next(90) as usize;
-            // Small spreads give many tied extremes and repeated points.
-            let spread: i32 = [3, 8, 64, 2000][case % 4];
+            // Small spreads give many tied extremes and repeated points; the
+            // last two put the box's side at 32767 and 32768, either side of
+            // the 32-bit lane distances.
+            let spread: i32 = [3, 8, 64, 2000, 32768, 32769][case % 6];
             let mut points: Vec<PointI> = (0..len)
                 .map(|_| PointI {
                     x: next(spread as u32) - spread / 2,
@@ -1172,8 +1192,8 @@ mod tests {
             if case % 97 == 0 {
                 // Near i32::MAX: x + y saturates, differences stay small.
                 for point in &mut points {
-                    point.x += i32::MAX - 4096;
-                    point.y += i32::MAX - 4096;
+                    point.x += i32::MAX - 4096 - spread;
+                    point.y += i32::MAX - 4096 - spread;
                 }
             }
             assert_eq!(
