@@ -88,13 +88,14 @@ pub const IN_ORDER: &str = "inorder";
 
 /// The in-order lanes of `scripts/ci-accel.sh` (qemu `-cpu cortex-a53` /
 /// `cortex-a55`) set `ACCEL_CORE_CLASS` to `inorder` (`inorder+dotprod` on
-/// the A55): there every NEON kernel that runs is the in-order class's
-/// kernel, so [`conform`] records its NEON64 checks as that variant, with
-/// the dot product extension where the lane's core has it. `None` elsewhere.
+/// the A55, whose core has dot products): there every NEON kernel that runs
+/// is the in-order class's kernel, so [`conform`] records its NEON64 checks
+/// as that variant, `neon64[inorder]`. The dot products are not added to the
+/// record: the shared default kernels do not use them, and a variant that
+/// does names them itself (`conform_variant`). `None` elsewhere.
 fn in_order_lane() -> Option<&'static [Ext]> {
     match std::env::var("ACCEL_CORE_CLASS").ok()?.as_str() {
-        "inorder" => Some(&[]),
-        "inorder+dotprod" => Some(&[Ext::Dotprod]),
+        "inorder" | "inorder+dotprod" => Some(&[]),
         _ => None,
     }
 }

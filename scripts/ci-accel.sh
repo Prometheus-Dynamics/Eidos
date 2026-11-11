@@ -24,7 +24,7 @@
 #                 core class (eidos_frame::arm_core::CoreClass, read from
 #                 the emulated MIDR): every crate's tests as in the aarch64
 #                 lane, with ACCEL_CORE_CLASS set so each NEON64 record is
-#                 the `inorder` variant's (`+dotprod` on the A55): the
+#                 the `inorder` variant's (on both cores): the
 #                 neon64[inorder] column, for the in-order variants and the
 #                 default kernels the class shares (`inorder_shared`)
 #   rvv128 rvv256 rvv512
@@ -200,7 +200,8 @@ for line in sys.stdin:
 
 # The in-order core class: the cores' own MIDR picks the class, so every
 # NEON kernel the tests run here is the class's kernel and its record is the
-# `inorder` variant's (ACCEL_CORE_CLASS; dot products only on the A55).
+# `inorder` variant's (ACCEL_CORE_CLASS; the A55 lane's core also has dot
+# products, which a variant that uses them records itself).
 lane_in_order() {
     local cpu="$1" lane="$2" class="$3" t=aarch64-unknown-linux-musl
     if ! target_installed $t || ! command -v qemu-aarch64-static >/dev/null; then
