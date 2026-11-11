@@ -23,7 +23,8 @@
 # SHARD in 0..NSHARDS-1 takes every NSHARDS-th crate of the list below (the
 # heavy crates first, so they land in different shards), so every crate runs in
 # exactly one shard (LANES_CRATES="eidos-a eidos-b" replaces the list; LANES_LIST_ONLY=1 prints it and exits). Needs qemu-user-static; the rvv lane links with zig cc
-# (RISCV64_MUSL_LINKER names another linker; ZIG_PYTHON a python with ziglang).
+# (`zig` on PATH, or python3's ziglang module; RISCV64_MUSL_LINKER names another linker;
+# ZIG_PYTHON a python with ziglang).
 # Exits non-zero if any step failed; every step runs even after a failure.
 set -uo pipefail
 # Emulated tests are slow unoptimised; opt-level 1 keeps debug and overflow checks.
@@ -107,9 +108,23 @@ lane_rvv() {
     local t=riscv64gc-unknown-linux-musl c lane cpu expect
     local linker=${RISCV64_MUSL_LINKER:-}
     if [ -z "$linker" ]; then
-        # rust-lld cannot link the musl startup objects for riscv64; zig cc can.
+        # rust-lld cannot link the musl startup objects for riscv64; zig cc can:
+        # ZIG_PYTHON's ziglang module when set, else a `zig` on PATH, else
+        # python3's ziglang module (pip install ziglang).
+        local zig
+        if [ -n "${ZIG_PYTHON:-}" ]; then
+            zig="$ZIG_PYTHON -m ziglang"
+        elif command -v zig >/dev/null; then
+            zig=$(command -v zig)
+        elif python3 -c 'import ziglang' 2>/dev/null; then
+            zig="python3 -m ziglang"
+        else
+            echo "FAILED: rvv lane: no zig (install zig, or pip install ziglang, or set RISCV64_MUSL_LINKER or ZIG_PYTHON)"
+            fail=$((fail + 1))
+            return
+        fi
         linker=$(mktemp -d)/riscv64-musl-cc
-        printf '#!/bin/sh\nexec %s -m ziglang cc -target riscv64-linux-musl "$@"\n' "${ZIG_PYTHON:-python3}" >"$linker"
+        printf '#!/bin/sh\nexec %s cc -target riscv64-linux-musl "$@"\n' "$zig" >"$linker"
         chmod +x "$linker"
     fi
     export CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_MUSL_LINKER=$linker
