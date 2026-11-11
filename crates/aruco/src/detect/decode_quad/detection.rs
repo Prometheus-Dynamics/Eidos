@@ -1449,6 +1449,18 @@ fn exact16_fast_probe_mode() -> Exact16FastProbeMode {
     })
 }
 
+/// [`exact16_fast_probe_mode`] as [`DecodeRoute::exact16_probe`] codes it.
+pub(super) fn exact16_probe_code() -> u8 {
+    match exact16_fast_probe_mode() {
+        Exact16FastProbeMode::Off => 0,
+        Exact16FastProbeMode::Fixed128 => 1,
+        Exact16FastProbeMode::MinMax => 2,
+        Exact16FastProbeMode::Fixed128ThenMinMax => 3,
+        Exact16FastProbeMode::ValueSweep => 4,
+        Exact16FastProbeMode::Fixed128ThenMinMaxThenValueSweep => 5,
+    }
+}
+
 #[inline(always)]
 fn exact16_lookup_fixed_threshold(
     decoder: &QuadDecoder,

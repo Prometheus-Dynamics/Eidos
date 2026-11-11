@@ -45,6 +45,8 @@ use eidos_reconstruction::{
 };
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 
+#[path = "conformance/aruco.rs"]
+mod aruco;
 #[path = "conformance/block_matching.rs"]
 mod block_matching;
 #[path = "conformance/color.rs"]
@@ -3977,6 +3979,33 @@ const CASES: &[Case] = &[
         gpu: &[("gpu", tracked_windows::tracked_gpu)],
     },
     Case {
+        op: "aruco.decode",
+        tolerance: Tolerance::Exact,
+        inputs: aruco::aruco_inputs,
+        reference: aruco::aruco_cpu,
+        cpu: aruco::aruco_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", aruco::aruco_gpu)],
+    },
+    Case {
+        op: "aruco.decode_retry",
+        tolerance: Tolerance::Exact,
+        inputs: aruco::retry_inputs,
+        reference: aruco::retry_cpu,
+        cpu: aruco::retry_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", aruco::retry_gpu)],
+    },
+    Case {
+        op: "aruco.decode_libm",
+        tolerance: Tolerance::Exact,
+        inputs: aruco::libm_inputs,
+        reference: aruco::libm_cpu,
+        cpu: aruco::libm_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", aruco::libm_gpu)],
+    },
+    Case {
         op: "calibration.pnp_normal_equations",
         tolerance: Tolerance::Exact,
         inputs: pnp::pnp_inputs,
@@ -4879,6 +4908,9 @@ fn inventory_ops(case_op: &str) -> &'static [&'static str] {
         "contour.convex_hull" => &["eidos.contour.contour_area_and_hull"],
         "contour.douglas_peucker" => &["eidos.contour.approximate_douglas_peucker"],
         "contour.run_quad_tracer" => &["eidos.contour.run_quad_tracer"],
+        "aruco.decode" | "aruco.decode_libm" | "aruco.decode_retry" => {
+            &["eidos.aruco.aruco_decode"]
+        }
         "detectors.tracked_window_masks" => &["eidos.detectors.tracked_window_masks"],
         "calibration.pnp_normal_equations" => &["eidos.calibration.pnp_normal_equations"],
         "calibration.pnp_robust_cost" => &["eidos.calibration.pnp_robust_cost"],

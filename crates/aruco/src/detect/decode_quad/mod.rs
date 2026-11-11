@@ -337,6 +337,61 @@ pub struct QuadDetectionDecoder {
     last_report: DecodeQuadsReport,
 }
 
+/// The settings and lookup tables of [`QuadDetectionDecoder`]'s decode
+/// (a GPU route's): what its `apply`, `apply_into` and
+/// `apply_subpixel_into` read besides the frame and the quads.
+#[doc(hidden)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct DecodeRoute {
+    pub sampler: BitGridSamplerConfig,
+    /// The decoder's correction limit.
+    pub max_correction_bits: u8,
+    /// The dictionary's own limit, which validation scales.
+    pub dictionary_max_correction_bits: u8,
+    pub marker_size: u8,
+    /// Markers in the dictionary.
+    pub marker_count: usize,
+    pub validation: Option<MarkerValidationConfig>,
+    pub weak_refine: Option<crate::CornerRefinerConfig>,
+    pub require_dark_border: bool,
+    /// Every code at every rotation as `(key, id, rotation)`, in the
+    /// lookup's order (ascending keys).
+    pub codes: Vec<(u64, u32, u8)>,
+    /// The farthest distance the correction index measures exactly
+    /// (its chunk count less one), `None` without an index.
+    pub index_exact_limit: Option<u32>,
+    /// The exact 4x4 threshold sweep's first probes: 0 none, 1 threshold
+    /// 128, 2 min-max midpoint, 3 both, 4 every value, 5 all three.
+    pub exact16_probe: u8,
+}
+
+impl QuadDetectionDecoder {
+    /// See [`DecodeRoute`].
+    #[doc(hidden)]
+    pub fn decode_route(&self) -> DecodeRoute {
+        let tables = &self.decoder.tables;
+        DecodeRoute {
+            sampler: self.sampler.config(),
+            max_correction_bits: self.decoder.max_correction_bits,
+            dictionary_max_correction_bits: self.decoder.dictionary.max_correction_bits,
+            marker_size: self.decoder.dictionary.marker_size,
+            marker_count: self.decoder.dictionary.marker_len(),
+            validation: self.validation,
+            weak_refine: self.weak_refine,
+            require_dark_border: self.require_dark_border,
+            codes: tables
+                .exact_lookup
+                .iter()
+                .map(|entry| (entry.key, entry.id, entry.rotation))
+                .collect(),
+            index_exact_limit: (*self.decoder.correction_index)
+                .as_ref()
+                .map(|index| index.chunks.len() as u32 - 1),
+            exact16_probe: detection::exact16_probe_code(),
+        }
+    }
+}
+
 mod border;
 mod detection;
 mod dictionary_decode;

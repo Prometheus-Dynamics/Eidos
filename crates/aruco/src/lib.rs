@@ -133,12 +133,12 @@ pub use decode::{
     BitGrid, BitGridSampleMode, BitGridSampler, BitGridSamplerArgs, BitGridSamplerConfig,
     CornerRefineArgs, CornerRefineCornersArgs, CornerRefineQuadsArgs, CornerRefineReport,
     CornerRefiner, CornerRefinerConfig, DecodeQuadsArgs, DecodeQuadsReport, DecodeReject,
-    DecodeSubpixelQuadsArgs, DecodedMarker, MAX_BRIGHT_BORDER_PERCENT, MarkerRejectReason,
-    MarkerValidateArgs, MarkerValidateSubpixelArgs, MarkerValidationConfig, MarkerValidator,
-    NESTED_MIN_SIDE_RATIO, NESTED_SIDE_RATIO, QuadDecodePolicy, QuadDecoder, QuadDetectionDecoder,
-    QuadDetectionDecoderConfig, RejectedMarker, ValidatedDetections,
+    DecodeRoute, DecodeSubpixelQuadsArgs, DecodedMarker, MAX_BRIGHT_BORDER_PERCENT,
+    MarkerRejectReason, MarkerValidateArgs, MarkerValidateSubpixelArgs, MarkerValidationConfig,
+    MarkerValidator, NESTED_MIN_SIDE_RATIO, NESTED_SIDE_RATIO, QuadDecodePolicy, QuadDecoder,
+    QuadDetectionDecoder, QuadDetectionDecoderConfig, RejectedMarker, ValidatedDetections,
     WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT, decode_packed_bytes, is_nested_read,
-    parse_bit_grid_sample_mode,
+    parse_bit_grid_sample_mode, weak_decode_retry,
 };
 pub use detection_dedup::{
     DetectionDedupMeta, LatticeExtrapolatedQuadConfig, QuadDedupConfig,

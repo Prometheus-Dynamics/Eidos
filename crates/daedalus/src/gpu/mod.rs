@@ -12,6 +12,7 @@
 //! one ([`Readback`]): the vision core never waits on the GPU inside a tick,
 //! except in the whole-keyframe mode that has no budget.
 
+mod aruco;
 mod audit;
 mod bitset;
 mod block_matching;
@@ -64,6 +65,9 @@ mod tracked_windows;
 mod tsdf;
 mod wide;
 
+pub use aruco::{
+    GPU_ARUCO_MAX_COORDINATE, GPU_ARUCO_MAX_SIDE, GpuArucoDecode, GpuDecodeQuads, GpuDecoded,
+};
 pub(crate) use audit::mark_warm;
 pub use audit::{copy_report, creates, creates_after_warm, reset as reset_audit};
 pub use bitset::{BITSET_WGSL, GpuBitsetCheck, RowScan};

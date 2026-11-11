@@ -53,6 +53,12 @@ Mali.
 - No subgroups, no 64-bit integers, no atomics (no float atomics), no `f16` storage.
 - At most 16 KiB of workgroup memory and 256 invocations per workgroup.
 - At most 8 storage buffers per stage (V3D's limit).
+- Small entry points. A large single-entry kernel was miscompiled on RADV (Mesa 26.2.4, RX
+  6800 XT): the aruco decode as one entry (591 KB of code, thousands of spilled registers)
+  read wrong values there and was exact with ACO's instruction scheduler off
+  (`ACO_DEBUG=nosched`). Split such work into a chain of entries over the same buffers, with
+  per-item state (grids, counters, stage) in storage buffers rather than function-local arrays,
+  as `shaders/aruco_decode.wgsl` does, and check `RADV_DEBUG=shaderstats` for spills.
 
 Persistent GPU state (pipelines, buffers, a TSDF volume) lives in the node's state, in
 Daedalus's `GpuStorage` buffers on the engine's device. A node submits its work on one tick and

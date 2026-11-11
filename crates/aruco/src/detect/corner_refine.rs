@@ -407,6 +407,25 @@ pub(crate) fn refine_corners(
     Some(first)
 }
 
+/// The decoder's weak-decode corner retry on its own, on the tight
+/// `width` x `height` plane `luma`: the refined corners, `None` where the
+/// retry fails; the outer `None` for a plane of other than
+/// `width` x `height` bytes. For the backends' conformance probes.
+#[doc(hidden)]
+pub fn weak_decode_retry(
+    luma: &[u8],
+    width: usize,
+    height: usize,
+    corners: [PointF; 4],
+    config: CornerRefinerConfig,
+) -> Option<Option<[PointF; 4]>> {
+    if luma.len() != width.checked_mul(height)? {
+        return None;
+    }
+    let plane = StridedLuma::new(luma, width, width, height)?;
+    Some(refine_corners(plane, corners, config))
+}
+
 /// One refinement pass: how far each profile reaches and how its edge
 /// point is found.
 #[derive(Clone, Copy)]

@@ -1335,6 +1335,11 @@ rvv_ops = ["aruco_decode", "aruco_corner_refine"]
 # x86_64 (2026-11-07): AVX2+FMA decode grids and cells (eight cells a vector, gathered
 # window rows), AVX2 profile samples, SSE4.1 lobe groups (the NEON group in SSE lanes).
 x86_ops = ["aruco_decode", "aruco_corner_refine"]
+# gpu (2026-11-10): one invocation per quad, bit for bit the CPU on this machine's glibc
+# (atan2f, sinf, cosf, hypotf mirrored in shaders/aruco_libm.wgsl); llvmpipe, Radeon, NVIDIA.
+gpu_claims = ["daedalus/src/gpu/aruco.rs", "daedalus/src/gpu/shaders/aruco*.wgsl"]
+gpu_ops = ["aruco_decode"]
+named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 wired_ops.aruco_decode = [["crates/aruco/src/detect/decode_quad/detection.rs", "decode_quads_into("]]
 wired_ops.aruco_corner_refine = [["crates/aruco/src/detect/corner_refine.rs", "refine_pass_timed("]]
 
