@@ -81,6 +81,15 @@ unsafe impl GlobalAlloc for CountingAlloc {
     }
 }
 
+/// Allocation calls and requested bytes since the process started, as
+/// counted by [`CountingAlloc`] (zero when it is not the global allocator).
+pub fn alloc_totals() -> (u64, u64) {
+    (
+        ALLOCS.load(Ordering::Relaxed),
+        ALLOC_BYTES.load(Ordering::Relaxed),
+    )
+}
+
 /// Everything measured over a span: wall time, the hardware metrics,
 /// allocations, and the analytic bytes the bench declared.
 #[derive(Clone, Copy, Debug, Default)]

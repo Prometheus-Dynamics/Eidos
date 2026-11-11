@@ -72,6 +72,28 @@ fn fill_visible_row(
                 }
             }
         },
+        _ => fill_byte_row(row, pattern, y),
+    }
+}
+
+/// One row of an 8-bit-per-sample plane: `pattern_value` for each byte, with
+/// the patterns that do not depend on `x` (or only through a wrapping
+/// product) hoisted out of the per-byte match, so the row is a fill or a
+/// vectorisable loop. The bytes are the same.
+fn fill_byte_row(row: &mut [u8], pattern: FixturePattern, y: usize) {
+    match pattern {
+        FixturePattern::Zero => row.fill(0),
+        FixturePattern::Solid(value) => row.fill(value),
+        FixturePattern::SubpixelGradient {
+            origin,
+            x_step,
+            y_step,
+        } => {
+            let base = origin.wrapping_add((y as u8).wrapping_mul(y_step));
+            for (x, byte) in row.iter_mut().enumerate() {
+                *byte = base.wrapping_add((x as u8).wrapping_mul(x_step));
+            }
+        }
         _ => {
             for (x, byte) in row.iter_mut().enumerate() {
                 *byte = pattern_value(pattern, x, y);

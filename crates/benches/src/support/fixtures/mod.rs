@@ -5,7 +5,35 @@ pub(crate) fn build_frame(
 ) -> Result<eidos_core::FrameLease, EidosError> {
     let format =
         fixture_format_for_fourcc(fourcc).ok_or(EidosError::UnsupportedFormat { fourcc })?;
-    deterministic_frame_fixture(size, format, 0).build()
+    if !crate::fixture_cache_enabled() {
+        return deterministic_frame_fixture(size, format, 0).build();
+    }
+    // `op_metrics` only: the patterns are generated once per key and every
+    // later frame is a copy of the bytes (the same frame, at memcpy cost),
+    // so the setup a qemu trace logs stays small next to the op.
+    let key = (
+        size.width,
+        size.height,
+        fourcc.to_u32(),
+        crate::current_input_fixture(),
+    );
+    FIXTURE_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(frame) = cache.iter().find(|(k, _)| *k == key).map(|(_, f)| f) {
+            return Ok(frame.materialize_owned());
+        }
+        let frame = deterministic_frame_fixture(size, format, 0).build()?;
+        let copy = frame.materialize_owned();
+        cache.push((key, frame));
+        Ok(copy)
+    })
+}
+
+type FixtureKey = (u32, u32, u32, BenchInputFixture);
+
+thread_local! {
+    static FIXTURE_CACHE: std::cell::RefCell<Vec<(FixtureKey, eidos_core::FrameLease)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 pub(crate) fn build_inverted_frame(

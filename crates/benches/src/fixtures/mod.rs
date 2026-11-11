@@ -7,6 +7,20 @@ thread_local! {
     static CURRENT_INPUT_FIXTURE: Cell<BenchInputFixture> = const { Cell::new(BenchInputFixture::Gradient) };
 }
 
+static FIXTURE_CACHE_ENABLED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Turns on the support runners' fixture cache: each input pattern is
+/// generated once and later frames are byte copies of it (`op_metrics`,
+/// whose qemu traces log every block the setup runs). Off by default.
+pub fn enable_fixture_cache() {
+    FIXTURE_CACHE_ENABLED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn fixture_cache_enabled() -> bool {
+    FIXTURE_CACHE_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn current_input_fixture() -> BenchInputFixture {
     CURRENT_INPUT_FIXTURE.with(Cell::get)
 }

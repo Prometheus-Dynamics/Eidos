@@ -196,6 +196,11 @@ gpu = ["graph", "eidos-daedalus/gpu", "dep:libc"]
 # (`eidos_core::stage_probe`): `--stage-metrics OUT.csv` of tag_compare_bench,
 # live_map_replay and dense_map_replay (docs/stage-metrics.md). Bench-only.
 stage-metrics = ["dep:libc", "eidos-core/stage-probe"]
+# Per-op work metrics (docs/op-metrics.md): `op_metrics` (hardware counters,
+# allocations and the region markers callgrind and `qemu_icount` count
+# between) and `qemu_icount` (deterministic guest instruction counts under
+# qemu-user). Bench-only.
+op-metrics = ["stage-metrics"]
 # `aruco_graph_overhead` with Daedalus's counting allocator installed: per
 # tick runtime, node and host allocations.
 alloc-probe = ["graph", "daedalus?/alloc-probe"]
@@ -342,6 +347,16 @@ path = "src/bin/stream_bandwidth.rs"
 name = "gpu_probe"
 path = "src/bin/gpu_probe.rs"
 required-features = ["gpu"]
+
+[[bin]]
+name = "op_metrics"
+path = "src/bin/op_metrics.rs"
+required-features = ["op-metrics"]
+
+[[bin]]
+name = "qemu_icount"
+path = "src/bin/qemu_icount.rs"
+required-features = ["op-metrics"]
 
 [[bin]]
 name = "mesh_post"

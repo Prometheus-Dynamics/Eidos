@@ -1,6 +1,7 @@
 pub use eidos_test_fixtures::{FixtureFormat, FixturePattern, FrameFixture};
 
 mod fixtures;
+pub mod op_metrics;
 mod operations;
 mod quality;
 mod reporting;

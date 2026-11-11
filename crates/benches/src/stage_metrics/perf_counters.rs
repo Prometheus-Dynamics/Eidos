@@ -45,10 +45,14 @@ pub enum Metric {
     L2WritebackLines = 5,
     /// Bus accesses beyond the core's own caches.
     BusAccesses = 6,
+    /// Retired branch instructions ([`EventSet::Branches`] only).
+    Branches = 7,
+    /// Mispredicted branches ([`EventSet::Branches`] only).
+    BranchMisses = 8,
 }
 
 /// Number of [`Metric`]s.
-pub const METRICS: usize = 7;
+pub const METRICS: usize = 9;
 
 /// Every metric, in index order.
 pub const ALL_METRICS: [Metric; METRICS] = [
@@ -59,6 +63,8 @@ pub const ALL_METRICS: [Metric; METRICS] = [
     Metric::DramReadLines,
     Metric::L2WritebackLines,
     Metric::BusAccesses,
+    Metric::Branches,
+    Metric::BranchMisses,
 ];
 
 impl Metric {
@@ -72,6 +78,8 @@ impl Metric {
             Self::DramReadLines => "dram_read_lines",
             Self::L2WritebackLines => "l2_wb_lines",
             Self::BusAccesses => "bus_accesses",
+            Self::Branches => "branches",
+            Self::BranchMisses => "branch_misses",
         }
     }
 }
@@ -90,6 +98,8 @@ const PERF_TYPE_HARDWARE: u32 = 0;
 const PERF_TYPE_RAW: u32 = 4;
 const PERF_COUNT_HW_CPU_CYCLES: u64 = 0;
 const PERF_COUNT_HW_INSTRUCTIONS: u64 = 1;
+const PERF_COUNT_HW_BRANCH_INSTRUCTIONS: u64 = 4;
+const PERF_COUNT_HW_BRANCH_MISSES: u64 = 5;
 const PERF_FORMAT_TOTAL_TIME_ENABLED: u64 = 1 << 0;
 const PERF_FORMAT_TOTAL_TIME_RUNNING: u64 = 1 << 1;
 const PERF_FORMAT_GROUP: u64 = 1 << 3;
@@ -154,9 +164,28 @@ const fn raw(config: u64, metric: Metric) -> Event {
     }
 }
 
-/// The events of this machine, most important first (the group is cut
-/// from the end when it does not fit).
-fn events() -> Vec<Event> {
+/// Which group of events to open: the PMU holds only a few at once, so the
+/// branch events are a group of their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EventSet {
+    /// Instructions, cycles and the cache-line and DRAM events (the stage
+    /// metrics' group).
+    Memory,
+    /// Instructions, cycles, retired branches and mispredicted branches.
+    Branches,
+}
+
+/// The events of a set on this machine, most important first (the group is
+/// cut from the end when it does not fit).
+fn events(set: EventSet) -> Vec<Event> {
+    if set == EventSet::Branches {
+        return vec![
+            hw(PERF_COUNT_HW_INSTRUCTIONS, Metric::Instructions),
+            hw(PERF_COUNT_HW_CPU_CYCLES, Metric::Cycles),
+            hw(PERF_COUNT_HW_BRANCH_MISSES, Metric::BranchMisses),
+            hw(PERF_COUNT_HW_BRANCH_INSTRUCTIONS, Metric::Branches),
+        ];
+    }
     let mut list = vec![
         hw(PERF_COUNT_HW_INSTRUCTIONS, Metric::Instructions),
         hw(PERF_COUNT_HW_CPU_CYCLES, Metric::Cycles),
@@ -206,7 +235,13 @@ impl HwCounters {
     /// Errors when not even the instruction counter opens (no PMU, or
     /// `perf_event_paranoid` above 2).
     pub fn open() -> Result<Self, String> {
-        let mut list = events();
+        Self::open_set(EventSet::Memory)
+    }
+
+    /// Opens and starts one [`EventSet`] on the calling thread (see
+    /// [`HwCounters::open`]).
+    pub fn open_set(set: EventSet) -> Result<Self, String> {
+        let mut list = events(set);
         loop {
             match Self::open_group(&list) {
                 Ok(counters) if counters.fits() => return Ok(counters),
