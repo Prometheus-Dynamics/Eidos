@@ -8,7 +8,9 @@
 //! (`with_box_pyramid_in`, which the other detectors don't need) plus the
 //! detector call; the level's share is written separately. In `--mode full`
 //! (raw grey in, `apply_still_frame_into`) the detector builds its levels as
-//! it thresholds them, so the whole call is timed and `level_ms` is 0.
+//! it thresholds them, and in `--mode tracked` (raw grey in,
+//! `apply_frame_into`) it builds the half level only where the frame's
+//! passes read it, so the whole call is timed and `level_ms` is 0.
 //!
 //! The detector is the tracked detector node's default
 //! (`eidos_daedalus::aruco::TrackedGroupConfig::default()`), reading tag36h11
@@ -271,6 +273,12 @@ impl Runner {
             let _detect_stage = StageScope::enter("tag.detect");
             self.detector
                 .apply_still_frame_into(&frame, &mut self.out)?;
+            return Ok((t0.elapsed().as_secs_f64() * 1e3, 0.0));
+        }
+        if matches!(self.mode, Mode::Tracked) && !self.companion && self.level_format.is_none() {
+            // Raw grey in: the detector builds the level where it reads it.
+            let _detect_stage = StageScope::enter("tag.detect");
+            self.detector.apply_frame_into(&frame, &mut self.out)?;
             return Ok((t0.elapsed().as_secs_f64() * 1e3, 0.0));
         }
         let level_stage = StageScope::enter("tag.level");

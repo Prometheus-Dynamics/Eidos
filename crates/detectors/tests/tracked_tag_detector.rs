@@ -264,6 +264,44 @@ fn still_frame_builds_its_levels_for_the_same_detections_without_allocating() {
 }
 
 #[test]
+fn frame_without_level_builds_it_where_read_for_the_same_frames_without_allocating() {
+    // A stream through `apply_frame_into` (half level built where the
+    // passes read it; debug builds fill the rest of the reused buffer with
+    // a poison value first) against the same stream with a whole level.
+    let pool = BufferPool::lazy(0, FRAMES);
+    let frames: Vec<FrameLease> = (0..FRAMES).map(|index| scene(index, &pool)).collect();
+    for every in [1, 8] {
+        let mut whole = detector(every);
+        let mut lazy = detector(every);
+        let (mut a, mut b) = (TrackedTagOutput::default(), TrackedTagOutput::default());
+        let mut found = 0;
+        let mut tracked = 0;
+        for (index, frame) in frames.iter().enumerate() {
+            let report_a = run(&mut whole, frame, &mut a);
+            let report_b = lazy.apply_frame_into(frame, &mut b).expect("lazy level");
+            assert_eq!(a, b, "every {every} frame {index}");
+            assert_eq!(report_a, report_b, "every {every} frame {index}");
+            found += b.validated.kept.items.len();
+            tracked += usize::from(report_b.tracked_pass);
+        }
+        assert!(found > 0, "the scenes hold tags");
+        assert_eq!(tracked > 0, every > 1, "tracked frames ran");
+    }
+    let mut lazy = detector(8);
+    let mut out = TrackedTagOutput::default();
+    for frame in &frames {
+        lazy.apply_frame_into(frame, &mut out).expect("warm");
+    }
+    lazy.reset();
+    let allocations = allocations_during(|| {
+        for frame in &frames {
+            lazy.apply_frame_into(frame, &mut out).expect("lazy level");
+        }
+    });
+    assert_eq!(allocations, 0, "allocations over {FRAMES} frames");
+}
+
+#[test]
 fn tracked_frames_report_what_full_search_reports_without_allocating() {
     // The scalar lane's evidence for detectors.tracked_window_masks.
     let check = || {
