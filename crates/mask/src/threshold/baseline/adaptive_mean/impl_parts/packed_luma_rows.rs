@@ -502,10 +502,7 @@ pub(crate) fn add_strided_row_u16<const STRIDE: usize>(
         all(feature = "rvv", target_arch = "riscv64")
     )))]
     let start = 0;
-    for (x, sum) in column_sums[start..len].iter_mut().enumerate() {
-        let x = start + x;
-        *sum += u16::from(data[x * STRIDE]);
-    }
+    column_tail_u16::<STRIDE, true, false>(&mut column_sums[..len], start, data, &[]);
 }
 
 #[inline]
@@ -539,11 +536,99 @@ pub(crate) fn add_sub_strided_rows_u16<const STRIDE: usize>(
         all(feature = "rvv", target_arch = "riscv64")
     )))]
     let start = 0;
-    for (x, sum) in column_sums[start..len].iter_mut().enumerate() {
-        let x = start + x;
-        *sum += u16::from(add_data[x * STRIDE]);
-        *sum -= u16::from(sub_data[x * STRIDE]);
+    column_tail_u16::<STRIDE, true, true>(&mut column_sums[..len], start, add_data, sub_data);
+}
+
+/// The column-sum update of `sums[start..]` that a backend kernel left (all
+/// of it without one): `sums[x] += add[x * STRIDE]` with `ADD`,
+/// `sums[x] -= sub[x * STRIDE]` with `SUB`.
+///
+/// With a backend kernel the rest is under 16 sums and keeps the plain
+/// indexed loop. Without one it is the whole row and takes
+/// [`column_rows_u16`], whose fixed blocks vectorise in every build: the
+/// indexed loop over a whole row vectorised in a plain release build but
+/// stayed scalar in a profile-guided one (`-Cprofile-use`), where it then
+/// retired more instructions than all the other stages together
+/// (docs/pgo.md).
+#[inline(always)]
+fn column_tail_u16<const STRIDE: usize, const ADD: bool, const SUB: bool>(
+    sums: &mut [u16],
+    start: usize,
+    add: &[u8],
+    sub: &[u8],
+) {
+    const BACKEND: bool = cfg!(any(
+        all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))),
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "rvv", target_arch = "riscv64")
+    ));
+    if BACKEND {
+        for (x, sum) in sums[start..].iter_mut().enumerate() {
+            let x = start + x;
+            if ADD {
+                *sum += u16::from(add[x * STRIDE]);
+            }
+            if SUB {
+                *sum -= u16::from(sub[x * STRIDE]);
+            }
+        }
+    } else if start < sums.len() {
+        let add = if ADD { &add[start * STRIDE..] } else { &[][..] };
+        let sub = if SUB { &sub[start * STRIDE..] } else { &[][..] };
+        column_rows_u16::<STRIDE, ADD, SUB>(&mut sums[start..], add, sub);
     }
+}
+
+/// `sums[x] += add[x * STRIDE]` (with `ADD`) and `sums[x] -= sub[x * STRIDE]`
+/// (with `SUB`) for every `x` of `sums`, in fixed blocks of 32 sums, then 8,
+/// then single sums, with one bounds check per block. That shape vectorises
+/// (SLP) however the build is optimised. A row too short for `sums` panics,
+/// as indexing it did.
+#[inline(always)]
+fn column_rows_u16<const STRIDE: usize, const ADD: bool, const SUB: bool>(
+    sums: &mut [u16],
+    add: &[u8],
+    sub: &[u8],
+) {
+    let wide = column_blocks_u16::<STRIDE, ADD, SUB, 32>(sums, add, sub);
+    let at = wide + column_blocks_u16::<STRIDE, ADD, SUB, 8>(
+        &mut sums[wide..],
+        add.get(wide * STRIDE..).unwrap_or(&[]),
+        sub.get(wide * STRIDE..).unwrap_or(&[]),
+    );
+    for (i, sum) in sums[at..].iter_mut().enumerate() {
+        if ADD {
+            *sum += u16::from(add[(at + i) * STRIDE]);
+        }
+        if SUB {
+            *sum -= u16::from(sub[(at + i) * STRIDE]);
+        }
+    }
+}
+
+/// The whole `LANES`-wide blocks of [`column_rows_u16`]; returns the sums done.
+#[inline(always)]
+fn column_blocks_u16<const STRIDE: usize, const ADD: bool, const SUB: bool, const LANES: usize>(
+    sums: &mut [u16],
+    add: &[u8],
+    sub: &[u8],
+) -> usize {
+    let span = (LANES - 1) * STRIDE + 1;
+    let blocks = sums.len() / LANES;
+    for (k, block) in sums[..blocks * LANES].chunks_exact_mut(LANES).enumerate() {
+        let at = k * LANES * STRIDE;
+        let a = if ADD { &add[at..at + span] } else { &[][..] };
+        let b = if SUB { &sub[at..at + span] } else { &[][..] };
+        for (i, sum) in block.iter_mut().enumerate() {
+            if ADD {
+                *sum += u16::from(a[i * STRIDE]);
+            }
+            if SUB {
+                *sum -= u16::from(b[i * STRIDE]);
+            }
+        }
+    }
+    blocks * LANES
 }
 
 #[inline]
@@ -569,10 +654,7 @@ pub(crate) fn subtract_strided_row_u16<const STRIDE: usize>(
         all(feature = "rvv", target_arch = "riscv64")
     )))]
     let start = 0;
-    for (x, sum) in column_sums[start..len].iter_mut().enumerate() {
-        let x = start + x;
-        *sum -= u16::from(data[x * STRIDE]);
-    }
+    column_tail_u16::<STRIDE, false, true>(&mut column_sums[..len], start, &[], data);
 }
 
 pub(crate) fn adaptive_mean_radius3_threshold_luma_row_u16(
