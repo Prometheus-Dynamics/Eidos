@@ -48,6 +48,9 @@ impl TilePercentileContrastStretch {
     }
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn percentile_stretch(
     config: TilePercentileContrastConfig,
     histogram: &mut [u32; 256],
@@ -111,7 +114,7 @@ fn percentile_stretch(
                 let row_start = y.saturating_mul(stride);
                 let row = data
                     .get(row_start..row_start.saturating_add(stride))
-                    .ok_or(EidosError::InvalidFrameDescriptor {
+                    .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                         reason: "tile percentile contrast source row is outside frame data",
                     })?;
                 for value in &row[x0..x1] {

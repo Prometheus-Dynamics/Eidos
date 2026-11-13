@@ -19,6 +19,9 @@ fn light_model_policy(
     }
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn update_model_rows(
     config: RunningAverageBackgroundConfig,
     source_rows: LumaRows<'_>,
@@ -37,11 +40,12 @@ pub(crate) fn update_model_rows(
         width,
         |y, dst_data, model_row| {
             let source_row = source_rows.row(y)?;
-            let dst_data = dst_data
-                .get_mut(..width)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "running-average destination row is shorter than visible width",
-                })?;
+            let dst_data =
+                dst_data
+                    .get_mut(..width)
+                    .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                        reason: "running-average destination row is shorter than visible width",
+                    })?;
             if config.update_policy == BackgroundUpdatePolicy::AdaptAlways
                 && config.shadow_policy == BackgroundShadowPolicy::Disabled
             {
@@ -64,6 +68,9 @@ pub(crate) fn update_model_rows(
     )
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn update_variance_rows(
     config: RunningVarianceBackgroundConfig,
     source_rows: LumaRows<'_>,
@@ -89,11 +96,12 @@ pub(crate) fn update_variance_rows(
         width,
         |y, dst_data, mean_row, variance_row| {
             let source_row = source_rows.row(y)?;
-            let dst_data = dst_data
-                .get_mut(..width)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "running-variance destination row is shorter than visible width",
-                })?;
+            let dst_data =
+                dst_data
+                    .get_mut(..width)
+                    .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                        reason: "running-variance destination row is shorter than visible width",
+                    })?;
             if config.update_policy == BackgroundUpdatePolicy::AdaptAlways
                 && config.shadow_policy == BackgroundShadowPolicy::Disabled
             {

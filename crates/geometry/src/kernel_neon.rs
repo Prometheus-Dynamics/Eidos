@@ -36,6 +36,9 @@ fn row_lanes(rows: &[&[u8]], index: usize) -> [u8; 4] {
 /// A cubic or Lanczos3 sample whose taps all lie inside the source, or
 /// `None` when the scalar path has to take the point.
 #[inline]
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn sample_interior(
     rows: eidos_core::VisibleRows<'_>,
     width: usize,
@@ -64,15 +67,15 @@ pub(crate) fn sample_interior(
     for (ky, pixel_row) in pixels.iter_mut().enumerate().take(taps) {
         let row = rows
             .row(y_first as usize + ky)
-            .ok_or(EidosError::InvalidFrameDescriptor {
+            .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                 reason: "warp source row is outside frame data",
             })?
             .data();
-        *pixel_row =
-            row.get(start..start + taps * bpp)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "warp source pixel is outside row data",
-                })?;
+        *pixel_row = row.get(start..start + taps * bpp).ok_or_else(|| {
+            EidosError::InvalidFrameDescriptor {
+                reason: "warp source pixel is outside row data",
+            }
+        })?;
     }
     let wx = kernel.weights(point.x - x_floor);
     let wy = kernel.weights(point.y - y_floor);

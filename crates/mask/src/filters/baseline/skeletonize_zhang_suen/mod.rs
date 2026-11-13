@@ -88,6 +88,9 @@ pub(crate) fn mask_foreground_bounds(mask: &MaskFrame) -> EidosResult<Option<Mas
 }
 
 /// A source row, or the shared out-of-data error.
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn mask_row<'a>(
     rows: eidos_core::VisibleRows<'a>,
     y: usize,
@@ -95,7 +98,7 @@ fn mask_row<'a>(
 ) -> EidosResult<&'a [u8]> {
     rows.row(y)
         .map(|row| row.data())
-        .ok_or(EidosError::InvalidFrameDescriptor { reason })
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor { reason })
 }
 
 /// A task's bounds of the eroded pixels, merged into the call's on drop.
@@ -438,6 +441,9 @@ fn accumulate_eroded_minus_dilated_interior(
     eidos_frame::backend_tally::note(backend, pixels);
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn skeleton_dilate3x3_value(
     rows: eidos_core::VisibleRows<'_>,
     width: usize,
@@ -450,9 +456,11 @@ pub(crate) fn skeleton_dilate3x3_value(
     let x_min = x.saturating_sub(1);
     let x_max = x.saturating_add(1).min(width.saturating_sub(1));
     for yy in y_min..=y_max {
-        let row = rows.row(yy).ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "skeleton dilation row is outside mask data",
-        })?;
+        let row = rows
+            .row(yy)
+            .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                reason: "skeleton dilation row is outside mask data",
+            })?;
         if row.data()[x_min..=x_max].iter().any(|value| *value != 0) {
             return Ok(true);
         }

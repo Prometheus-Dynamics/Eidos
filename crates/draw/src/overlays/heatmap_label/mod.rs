@@ -87,6 +87,9 @@ fn vector_colorize(
 /// Colorizes a heat map. A style that normalizes values to themselves runs
 /// on the vector layer; any other range needs a per-value table lookup,
 /// which the layer lacks, so it stays with per-pixel scalar writes.
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn draw_heat_map(
     args: HeatMapDrawArgs<'_>,
     style: HeatMapStyle,
@@ -119,7 +122,7 @@ fn draw_heat_map(
         heat_rows
             .row(y)
             .map(|row| row.data())
-            .ok_or(EidosError::InvalidFrameDescriptor {
+            .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                 reason: "heatmap visualization row is outside heatmap data",
             })
     };

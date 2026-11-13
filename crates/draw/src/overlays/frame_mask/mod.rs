@@ -65,6 +65,9 @@ impl MaskOverlay {
     }
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn overlay_mask(
     frame: &mut eidos_core::FrameLease,
     mask: &eidos_core::MaskFrame,
@@ -101,7 +104,7 @@ fn overlay_mask(
         mask_rows
             .row(y)
             .map(|row| row.data())
-            .ok_or(EidosError::InvalidFrameDescriptor {
+            .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                 reason: "mask overlay row is outside mask data",
             })
     };

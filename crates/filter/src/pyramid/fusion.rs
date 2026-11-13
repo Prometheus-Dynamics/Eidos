@@ -144,6 +144,9 @@ where
     band(0, zero, one)
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn fuse_native_pair(
     top: LumaRow<'_>,
     bottom: LumaRow<'_>,
@@ -155,13 +158,13 @@ fn fuse_native_pair(
     let top = top
         .data()
         .get(..width)
-        .ok_or(EidosError::InvalidFrameDescriptor {
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
             reason: "native luma row is shorter than pyramid level width",
         })?;
     let bottom = bottom
         .data()
         .get(..width)
-        .ok_or(EidosError::InvalidFrameDescriptor {
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
             reason: "native luma row is shorter than pyramid level width",
         })?;
     if vector_reduction() {

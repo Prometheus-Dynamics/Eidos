@@ -328,6 +328,9 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn execute_nearest_clamp_dense_rows_bpp<const BPP: usize, T, F>(
     src: &eidos_core::FrameLease,
     src_width: usize,
@@ -372,16 +375,16 @@ where
                     let local_y = map_y + (dy - y_start);
                     let point_start = local_y * map_width + map_x;
                     let point_end = point_start + point_count;
-                    let points = map.get(point_start..point_end).ok_or(
+                    let points = map.get(point_start..point_end).ok_or_else(|| {
                         EidosError::InvalidFrameDescriptor {
                             reason: "dense remap map row is outside map data",
-                        },
-                    )?;
-                    let dst_pixels = dst_row.get_mut(byte_start..byte_end).ok_or(
+                        }
+                    })?;
+                    let dst_pixels = dst_row.get_mut(byte_start..byte_end).ok_or_else(|| {
                         EidosError::InvalidFrameDescriptor {
                             reason: "warp destination pixel is outside row data",
-                        },
-                    )?;
+                        }
+                    })?;
                     let backend = source.write_dense_row::<BPP, T>(
                         points,
                         point,
@@ -1029,6 +1032,9 @@ pub(crate) fn validate_dst_window(
     Ok(window)
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn try_fill_linear_luma_translation_remap_row<F>(
     src_rows: eidos_core::VisibleRows<'_>,
     src_width: usize,
@@ -1066,12 +1072,16 @@ where
     }
     let y0 = clamp_i32_to_index(y0f as i32, src_height);
     let y1 = clamp_i32_to_index((y0f as i32).saturating_add(1), src_height);
-    let row0 = src_rows.row(y0).ok_or(EidosError::InvalidFrameDescriptor {
-        reason: "warp source row is outside frame data",
-    })?;
-    let row1 = src_rows.row(y1).ok_or(EidosError::InvalidFrameDescriptor {
-        reason: "warp source row is outside frame data",
-    })?;
+    let row0 = src_rows
+        .row(y0)
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+            reason: "warp source row is outside frame data",
+        })?;
+    let row1 = src_rows
+        .row(y1)
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+            reason: "warp source row is outside frame data",
+        })?;
     let Some(row0) = row0.data().get(..src_width) else {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "warp linear source row is shorter than visible width",
@@ -1308,6 +1318,9 @@ fn sample_linear_math(
     }
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn sample_integer(
     rows: eidos_core::VisibleRows<'_>,
     width: usize,
@@ -1320,20 +1333,22 @@ pub(crate) fn sample_integer(
     let Some((x, y)) = border_coord(border, width, height, x, y) else {
         return constant_or_invalid(border);
     };
-    let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-        reason: "warp source row is outside frame data",
-    })?;
+    let row = rows
+        .row(y)
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+            reason: "warp source row is outside frame data",
+        })?;
     let start = x
         .checked_mul(bpp)
-        .ok_or(EidosError::InvalidFrameDescriptor {
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
             reason: "warp source pixel byte offset overflowed",
         })?;
-    let pixel = row
-        .data()
-        .get(start..start + bpp)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "warp source pixel is outside row data",
-        })?;
+    let pixel =
+        row.data()
+            .get(start..start + bpp)
+            .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                reason: "warp source pixel is outside row data",
+            })?;
     let mut out = [0u8; 4];
     out[..bpp].copy_from_slice(pixel);
     Ok(out)

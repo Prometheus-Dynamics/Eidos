@@ -34,6 +34,9 @@ pub(crate) fn hit_or_miss_rows(
     })
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn hit_or_miss_3x3_rows(
     rows: eidos_core::VisibleRows<'_>,
     dst: &mut MaskFrame,
@@ -56,11 +59,11 @@ pub(crate) fn hit_or_miss_3x3_rows(
             return Ok(());
         }
         let row = |yy: usize| {
-            rows.row(yy)
-                .map(|row| &row.data()[..width])
-                .ok_or(EidosError::InvalidFrameDescriptor {
+            rows.row(yy).map(|row| &row.data()[..width]).ok_or_else(|| {
+                EidosError::InvalidFrameDescriptor {
                     reason: "hit-or-miss row is outside mask data",
-                })
+                }
+            })
         };
         let curr = row(y)?;
         let prev = if y > 0 { Some(row(y - 1)?) } else { None };
@@ -251,6 +254,9 @@ pub(crate) fn validate_hit_or_miss_kernel(kernel: &HitOrMissKernel) -> EidosResu
     Ok(())
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn hit_or_miss_value(
     rows: eidos_core::VisibleRows<'_>,
     width: usize,
@@ -269,9 +275,11 @@ pub(crate) fn hit_or_miss_value(
             let dy = ky as isize - kernel.anchor_y as isize;
             let sample_on = match offset_point(x, y, dx, dy, width, height) {
                 Some((xx, yy)) => {
-                    let row = rows.row(yy).ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "hit-or-miss row is outside mask data",
-                    })?;
+                    let row = rows
+                        .row(yy)
+                        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                            reason: "hit-or-miss row is outside mask data",
+                        })?;
                     row.data()[xx] != 0
                 }
                 None => false,

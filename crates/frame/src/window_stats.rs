@@ -377,14 +377,17 @@ impl LumaRing<'_> {
     }
 
     /// Row `y`, which [`LumaRing::load`] made current.
+    // Clippy's lazy-evaluation lint assumes building the error is free, but
+    // EidosError has drop glue: built eagerly, every call drops it again.
+    #[allow(clippy::unnecessary_lazy_evaluations)]
     fn row(&self, y: usize) -> EidosResult<&[u8]> {
         let width = self.src.width();
         if self.native() {
-            return self.src.row(y)?.data().get(..width).ok_or(
+            return self.src.row(y)?.data().get(..width).ok_or_else(|| {
                 eidos_core::EidosError::InvalidFrameDescriptor {
                     reason: "window statistics luma row is shorter than its width",
-                },
-            );
+                }
+            });
         }
         let slot = y % self.tags.len();
         Ok(&self.ring[slot * width..(slot + 1) * width])

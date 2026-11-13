@@ -11,6 +11,9 @@ use eidos_frame::vector::{U8Kernel, U8x, dispatch};
 /// Suppresses every row, returning the executor report and the backend that
 /// wrote most pixels. Frames narrower or shorter than three pixels, and the
 /// border rows and columns, run the scalar pixel rule.
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn non_max_suppression_rows_vector(
     magnitude: &crate::EdgeFrame,
     orientation: &crate::LumaFrame,
@@ -26,7 +29,7 @@ pub(crate) fn non_max_suppression_rows_vector(
             row_execution::for_each_visible_row_mut(dst.as_frame_mut(), 0, |y, dst| {
                 let ori = ori_rows
                     .row(y)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
+                    .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                         reason: "NMS orientation row is outside luma data",
                     })?
                     .data();
@@ -41,11 +44,12 @@ pub(crate) fn non_max_suppression_rows_vector(
                     return Ok(());
                 }
                 let row = |yy: usize| {
-                    mag_rows.row(yy).map(|row| &row.data()[..width]).ok_or(
-                        EidosError::InvalidFrameDescriptor {
+                    mag_rows
+                        .row(yy)
+                        .map(|row| &row.data()[..width])
+                        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                             reason: "NMS magnitude row is outside edge data",
-                        },
-                    )
+                        })
                 };
                 let (prev, curr, next) = (row(y - 1)?, row(y)?, row(y + 1)?);
                 let count = width - 2;

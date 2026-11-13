@@ -67,25 +67,28 @@ pub(crate) fn demosaic_row_triplet<'a>(
     })
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn demosaic_interior_row_triplet<'a>(
     rows: &'a eidos_core::VisibleRows<'_>,
     y: usize,
 ) -> EidosResult<BayerRows<'a>> {
     let top = rows
         .row(y - 1)
-        .ok_or(EidosError::InvalidFrameDescriptor {
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
             reason: "Bayer demosaic source row is outside frame data",
         })?
         .data();
     let center = rows
         .row(y)
-        .ok_or(EidosError::InvalidFrameDescriptor {
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
             reason: "Bayer demosaic source row is outside frame data",
         })?
         .data();
     let bottom = rows
         .row(y + 1)
-        .ok_or(EidosError::InvalidFrameDescriptor {
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
             reason: "Bayer demosaic source row is outside frame data",
         })?
         .data();

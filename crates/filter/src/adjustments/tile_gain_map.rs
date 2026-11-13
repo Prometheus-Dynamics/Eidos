@@ -164,6 +164,9 @@ eidos_core::impl_cv_instrumented_op!(
 const TILE_GAIN_MAP_PATHS: [CvPathDeclaration; 2] =
     in_place_luma_paths(CvOperationId::FilterTileMeanGainMapCorrection, 2, true);
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn gain_map_row<'a>(
     data: &'a [u8],
     stride: usize,
@@ -171,15 +174,14 @@ fn gain_map_row<'a>(
     phase: &'static str,
 ) -> EidosResult<&'a [u8]> {
     let row_start = y.saturating_mul(stride);
-    data.get(row_start..row_start.saturating_add(stride)).ok_or(
-        EidosError::InvalidFrameDescriptor {
+    data.get(row_start..row_start.saturating_add(stride))
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
             reason: if phase == "source" {
                 "tile mean gain-map correction source row is outside frame data"
             } else {
                 "tile mean gain-map correction row is outside frame data"
             },
-        },
-    )
+        })
 }
 
 fn gain_map_row_mut<'a>(

@@ -301,6 +301,9 @@ fn bilateral_3x3_clamp_cached_independent_row(
     bilateral_3x3_fixed_output_row(config, [a, b, c], weights, fixed_weights, dst_row)
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn bilateral_3x3_fixed_output_row(
     config: BilateralConfig,
     [a, b, c]: [&[u8]; 3],
@@ -311,7 +314,7 @@ fn bilateral_3x3_fixed_output_row(
     let width = b.len();
     let dst = dst_row
         .get_mut(..width)
-        .ok_or(EidosError::InvalidFrameDescriptor {
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
             reason: "bilateral destination row is shorter than visible width",
         })?;
     if width == 0 {

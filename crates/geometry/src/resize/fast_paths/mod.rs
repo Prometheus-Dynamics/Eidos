@@ -10,6 +10,9 @@ pub(crate) use vector::{HalfRow, half_lanes, linear_double_lanes};
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn resize_area_half_fast(
     src_rows: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::FrameLease,
@@ -38,16 +41,18 @@ pub(crate) fn resize_area_half_fast(
     let (result, backend) =
         eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
             crate::helpers::for_each_row(dst, parallel, |dy, dst_row| {
-                let row0 = src_rows
-                    .row(dy * 2)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "area resize source row is outside frame data",
-                    })?;
-                let row1 = src_rows
-                    .row(dy * 2 + 1)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "area resize source row is outside frame data",
-                    })?;
+                let row0 =
+                    src_rows
+                        .row(dy * 2)
+                        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                            reason: "area resize source row is outside frame data",
+                        })?;
+                let row1 =
+                    src_rows
+                        .row(dy * 2 + 1)
+                        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                            reason: "area resize source row is outside frame data",
+                        })?;
                 let src0 = row0.data();
                 let src1 = row1.data();
                 let src_row_bytes = src_width.saturating_mul(bpp);
@@ -952,6 +957,9 @@ fn resize_area_quarter_row<const BPP: usize>(rows: [&[u8]; 4], dst: &mut [u8]) {
     }
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn resize_nearest_integer_downscale_fast(
     src_rows: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::FrameLease,
@@ -986,12 +994,11 @@ pub(crate) fn resize_nearest_integer_downscale_fast(
     let (result, backend) =
         eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {
             crate::helpers::for_each_row(dst, parallel, |dy, dst_row| {
-                let src_row =
-                    src_rows
-                        .row(dy * factor_y)
-                        .ok_or(EidosError::InvalidFrameDescriptor {
-                            reason: "nearest integer downscale source row is outside frame data",
-                        })?;
+                let src_row = src_rows.row(dy * factor_y).ok_or_else(|| {
+                    EidosError::InvalidFrameDescriptor {
+                        reason: "nearest integer downscale source row is outside frame data",
+                    }
+                })?;
                 let src = src_row.data();
                 let needed_src = src_width.saturating_mul(bpp);
                 let needed_dst = dst_width.saturating_mul(bpp);

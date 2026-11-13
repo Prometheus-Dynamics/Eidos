@@ -215,6 +215,9 @@ pub(crate) fn initialize_distance_buffer(
     Ok(())
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn initialize_distance_buffer_u8(
     rows: eidos_core::VisibleRows<'_>,
     width: usize,
@@ -222,9 +225,11 @@ pub(crate) fn initialize_distance_buffer_u8(
     distances: &mut [u8],
 ) -> EidosResult<()> {
     for y in 0..height {
-        let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "distance transform source row is outside mask data",
-        })?;
+        let row = rows
+            .row(y)
+            .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                reason: "distance transform source row is outside mask data",
+            })?;
         let dst = &mut distances[y * width..(y + 1) * width];
         for (dst, &src) in dst.iter_mut().zip(row.data()[..width].iter()) {
             *dst = if src == 0 { 0 } else { 255 };

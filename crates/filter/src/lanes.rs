@@ -215,6 +215,9 @@ impl<const SLOTS: usize> crate::scratch_pool::Reusable for LumaRing<SLOTS> {
 /// clamped source luma rows `y - 1`, `y` and `y + 1`, each exactly `width`
 /// long, and `dst` is the output row cut to `width`. Native rows are
 /// borrowed; derived rows are decoded once into a worker-local [`LumaRing`].
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn for_each_clamped_row_triple<F>(
     src: eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
@@ -251,11 +254,11 @@ where
                     }
                 }
             };
-            let dst =
-                dst.get_mut(..width)
-                    .ok_or(eidos_core::EidosError::InvalidFrameDescriptor {
-                        reason: "destination row is shorter than visible width",
-                    })?;
+            let dst = dst.get_mut(..width).ok_or_else(|| {
+                eidos_core::EidosError::InvalidFrameDescriptor {
+                    reason: "destination row is shorter than visible width",
+                }
+            })?;
             row_fn(rows, dst);
             Ok(())
         },

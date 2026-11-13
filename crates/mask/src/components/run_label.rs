@@ -539,6 +539,9 @@ impl ConnectedComponents {
         Ok(())
     }
 
+    // Clippy's lazy-evaluation lint assumes building the error is free, but
+    // EidosError has drop glue: built eagerly, every call drops it again.
+    #[allow(clippy::unnecessary_lazy_evaluations)]
     pub(in crate::components) fn finalize_run_components(
         &mut self,
         width: usize,
@@ -574,7 +577,7 @@ impl ConnectedComponents {
                 .components
                 .items
                 .get_mut(final_label.saturating_sub(1) as usize)
-                .ok_or(EidosError::InvalidFrameDescriptor {
+                .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                     reason: "component RLE label index is outside component table",
                 })?;
             let run_area = (run.end_x as u32)

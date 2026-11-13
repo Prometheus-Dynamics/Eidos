@@ -36,6 +36,9 @@ pub(crate) fn sample_kernel(
 
 /// [`sample_kernel`] on the portable path: the only path for a pixel whose
 /// taps leave the source, and the reference for the lane kernels.
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn sample_kernel_scalar(
     rows: eidos_core::VisibleRows<'_>,
     width: usize,
@@ -66,16 +69,16 @@ pub(crate) fn sample_kernel_scalar(
         if inside {
             let row = rows
                 .row(y as usize)
-                .ok_or(EidosError::InvalidFrameDescriptor {
+                .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                     reason: "warp source row is outside frame data",
                 })?
                 .data();
             let start = x_first as usize * bpp;
-            let pixels =
-                row.get(start..start + taps * bpp)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "warp source pixel is outside row data",
-                    })?;
+            let pixels = row.get(start..start + taps * bpp).ok_or_else(|| {
+                EidosError::InvalidFrameDescriptor {
+                    reason: "warp source pixel is outside row data",
+                }
+            })?;
             for (pixel, weight) in pixels.chunks_exact(bpp).zip(wx) {
                 for (sum, &value) in horizontal.iter_mut().zip(pixel) {
                     *sum = f32::from(value).mul_add(weight, *sum);

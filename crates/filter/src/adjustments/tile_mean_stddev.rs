@@ -320,6 +320,9 @@ fn apply_fixed_point_normalize(value: u8, scale_q16: i64, offset_q16: i64) -> u8
     ((normalized_q16 + 32_768) >> 16).clamp(0, 255) as u8
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn tile_row<'a>(
     data: &'a [u8],
     stride: usize,
@@ -327,15 +330,14 @@ fn tile_row<'a>(
     phase: &'static str,
 ) -> EidosResult<&'a [u8]> {
     let row_start = y.saturating_mul(stride);
-    data.get(row_start..row_start.saturating_add(stride)).ok_or(
-        EidosError::InvalidFrameDescriptor {
+    data.get(row_start..row_start.saturating_add(stride))
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
             reason: if phase == "source" {
                 "tile mean/stddev normalize source row is outside frame data"
             } else {
                 "tile mean/stddev normalize row is outside frame data"
             },
-        },
-    )
+        })
 }
 
 fn tile_row_mut<'a>(

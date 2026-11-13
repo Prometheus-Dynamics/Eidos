@@ -1018,6 +1018,9 @@ impl Box3x3BandState {
     }
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn horizontal_box_sums_3_native_u16(
     src: LumaRows<'_>,
     width: usize,
@@ -1028,7 +1031,7 @@ fn horizontal_box_sums_3_native_u16(
     let data = row
         .data()
         .get(..width)
-        .ok_or(EidosError::InvalidFrameDescriptor {
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
             reason: "parallel box blur native row is shorter than its visible width",
         })?;
     #[cfg(all(
@@ -1325,24 +1328,30 @@ fn box_3tap_vertical_row(
     }
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn scratch_row_u16(horizontal_sums: &[u16], width: usize, slot: usize) -> EidosResult<&[u16]> {
     let start = slot
         .checked_mul(width)
-        .ok_or(EidosError::InvalidFrameDescriptor {
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
             reason: "box blur u16 scratch row offset overflowed",
         })?;
     let end = start
         .checked_add(width)
-        .ok_or(EidosError::InvalidFrameDescriptor {
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
             reason: "box blur u16 scratch row end overflowed",
         })?;
     horizontal_sums
         .get(start..end)
-        .ok_or(EidosError::InvalidFrameDescriptor {
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
             reason: "box blur u16 scratch row is outside buffer",
         })
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn scratch_row_u16_mut(
     horizontal_sums: &mut [u16],
     width: usize,
@@ -1350,17 +1359,17 @@ fn scratch_row_u16_mut(
 ) -> EidosResult<&mut [u16]> {
     let start = slot
         .checked_mul(width)
-        .ok_or(EidosError::InvalidFrameDescriptor {
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
             reason: "box blur u16 scratch row offset overflowed",
         })?;
     let end = start
         .checked_add(width)
-        .ok_or(EidosError::InvalidFrameDescriptor {
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
             reason: "box blur u16 scratch row end overflowed",
         })?;
     horizontal_sums
         .get_mut(start..end)
-        .ok_or(EidosError::InvalidFrameDescriptor {
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
             reason: "box blur u16 scratch row is outside buffer",
         })
 }

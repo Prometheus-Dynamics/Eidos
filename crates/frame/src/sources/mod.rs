@@ -641,22 +641,32 @@ impl<'a> LumaRows<'a> {
         self.kind
     }
 
+    // Clippy's lazy-evaluation lint assumes building the error is free, but
+    // EidosError has drop glue: built eagerly, every call drops it again.
+    // Out of line as before the lazy error: inlined into the decode grid
+    // loops it costs more instructions than the call (op-metrics
+    // head-to-head: aruco_decode -21% out of line, -17% inlined).
+    #[inline(never)]
+    #[allow(clippy::unnecessary_lazy_evaluations)]
     pub fn row(&self, index: usize) -> EidosResult<LumaRow<'a>> {
-        let outside = EidosError::InvalidFrameDescriptor {
+        let outside = || EidosError::InvalidFrameDescriptor {
             reason: "luma row is outside plane data",
         };
         if index >= self.rows {
-            return Err(outside);
+            return Err(outside());
         }
-        let row = self.visible.row(self.row_start + index).ok_or(outside)?;
+        let row = self
+            .visible
+            .row(self.row_start + index)
+            .ok_or_else(outside)?;
         let data = if self.windowed() {
             let bpp = self.source_bytes_per_pixel();
             let start = self.col_start * bpp;
-            row.data().get(start..start + self.width * bpp).ok_or(
-                EidosError::InvalidFrameDescriptor {
+            row.data()
+                .get(start..start + self.width * bpp)
+                .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                     reason: "luma window is outside the row",
-                },
-            )?
+                })?
         } else {
             row.data()
         };
@@ -731,16 +741,19 @@ impl<'a> LumaRow<'a> {
         self.kind
     }
 
+    // Clippy's lazy-evaluation lint assumes building the error is free, but
+    // EidosError has drop glue: built eagerly, every call drops it again.
+    #[allow(clippy::unnecessary_lazy_evaluations)]
     pub fn copy_luma_to(&self, dst: &mut [u8]) -> EidosResult<usize> {
         let len = self.width.min(dst.len());
         match self.kind {
             LumaSourceKind::Native | LumaSourceKind::Nv12 => {
-                let src = self
-                    .data
-                    .get(..len)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "native luma row is shorter than visible width",
-                    })?;
+                let src =
+                    self.data
+                        .get(..len)
+                        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                            reason: "native luma row is shorter than visible width",
+                        })?;
                 dst[..len].copy_from_slice(src);
             }
             LumaSourceKind::Yuyv => {
@@ -778,23 +791,25 @@ impl<'a> LumaRow<'a> {
             }
             LumaSourceKind::PackedColor(channels) => {
                 let bpp = channels.bytes_per_pixel();
-                let required = len
-                    .checked_mul(bpp)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "packed luma row byte count overflowed",
-                    })?;
-                let src = self
-                    .data
-                    .get(..required)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
+                let required =
+                    len.checked_mul(bpp)
+                        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                            reason: "packed luma row byte count overflowed",
+                        })?;
+                let src = self.data.get(..required).ok_or_else(|| {
+                    EidosError::InvalidFrameDescriptor {
                         reason: "packed color row is shorter than visible width",
-                    })?;
+                    }
+                })?;
                 packed_luma_row(channels, len, src, &mut dst[..len]);
             }
         }
         Ok(len)
     }
 
+    // Clippy's lazy-evaluation lint assumes building the error is free, but
+    // EidosError has drop glue: built eagerly, every call drops it again.
+    #[allow(clippy::unnecessary_lazy_evaluations)]
     pub fn value(&self, x: usize) -> EidosResult<u8> {
         if x >= self.width {
             return Err(EidosError::InvalidFrameDescriptor {
@@ -828,16 +843,16 @@ impl<'a> LumaRow<'a> {
             }
             LumaSourceKind::PackedColor(channels) => {
                 let bpp = channels.bytes_per_pixel();
-                let start = x
-                    .checked_mul(bpp)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "packed color byte offset overflowed",
-                    })?;
-                let pixel = self.data.get(start..start + bpp).ok_or(
+                let start =
+                    x.checked_mul(bpp)
+                        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                            reason: "packed color byte offset overflowed",
+                        })?;
+                let pixel = self.data.get(start..start + bpp).ok_or_else(|| {
                     EidosError::InvalidFrameDescriptor {
                         reason: "packed color pixel is outside row data",
-                    },
-                )?;
+                    }
+                })?;
                 Ok(packed_luma(pixel, channels))
             }
         }

@@ -146,6 +146,9 @@ const MOTION_REGION_PATHS: &[CvPathDeclaration] = &CvPathDeclaration::native_for
     0,
 );
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub fn motion_regions_into(
     mask: &MotionMask,
     output: &mut Components,
@@ -160,9 +163,11 @@ pub fn motion_regions_into(
     workspace.parents.push(0);
     let mut next_label = 1usize;
     for y in 0..height {
-        let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "motion region row is outside mask data",
-        })?;
+        let row = rows
+            .row(y)
+            .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                reason: "motion region row is outside mask data",
+            })?;
         workspace.current_row.clear();
         let data = &row.data()[..width];
         runs::for_each_run(data, |start_x, end_x| {
@@ -207,13 +212,11 @@ pub fn motion_regions_into(
         } else {
             workspace.root_to_component[root]
         };
-        let component =
-            output
-                .items
-                .get_mut(component_index)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "motion region component index is outside component table",
-                })?;
+        let component = output.items.get_mut(component_index).ok_or_else(|| {
+            EidosError::InvalidFrameDescriptor {
+                reason: "motion region component index is outside component table",
+            }
+        })?;
         let run_area = run.end_x.saturating_sub(run.start_x).saturating_add(1) as u32;
         component.area = component.area.saturating_add(run_area);
         component.min_x = component.min_x.min(run.start_x as u32);

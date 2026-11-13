@@ -1,5 +1,8 @@
 use super::*;
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn execute_copy_first_plane(
     src: &eidos_core::FrameLease,
     dst: &mut eidos_core::FrameLease,
@@ -14,22 +17,21 @@ pub(crate) fn execute_copy_first_plane(
     let src_rows = src.visible_rows(0)?;
     let rows =
         crate::helpers::for_each_work_row(dst, crate::helpers::RowWork::Copy, |y, dst_row| {
-            let src_row = src_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "warp copy source row is outside frame data",
+            let src_row = src_rows
+                .row(y)
+                .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                    reason: "warp copy source row is outside frame data",
+                })?;
+            let src_data = src_row.data().get(..width_bytes).ok_or_else(|| {
+                EidosError::InvalidFrameDescriptor {
+                    reason: "warp copy source row is shorter than visible width",
+                }
             })?;
-            let src_data =
-                src_row
-                    .data()
-                    .get(..width_bytes)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "warp copy source row is shorter than visible width",
-                    })?;
-            let dst_data =
-                dst_row
-                    .get_mut(..width_bytes)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "warp copy destination row is shorter than visible width",
-                    })?;
+            let dst_data = dst_row.get_mut(..width_bytes).ok_or_else(|| {
+                EidosError::InvalidFrameDescriptor {
+                    reason: "warp copy destination row is shorter than visible width",
+                }
+            })?;
             #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
             if crate::warp::rvv::copy(src_data, dst_data) {
                 return Ok(());

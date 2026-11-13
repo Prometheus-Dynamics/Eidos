@@ -1716,6 +1716,9 @@ where
     Ok(())
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn run_serial_row_pairs_with_state<State, F>(
     data: &mut [u8],
     rows: usize,
@@ -1743,18 +1746,16 @@ where
         let y = pair_index.saturating_mul(2);
         if y + 1 < rows {
             let (first_storage, second_storage) = storage_pair.split_at_mut(stride);
-            let first =
-                first_storage
-                    .get_mut(..row_bytes)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "paired mutable row execution encountered a short first row",
-                    })?;
-            let second =
-                second_storage
-                    .get_mut(..row_bytes)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "paired mutable row execution encountered a short second row",
-                    })?;
+            let first = first_storage.get_mut(..row_bytes).ok_or_else(|| {
+                EidosError::InvalidFrameDescriptor {
+                    reason: "paired mutable row execution encountered a short first row",
+                }
+            })?;
+            let second = second_storage.get_mut(..row_bytes).ok_or_else(|| {
+                EidosError::InvalidFrameDescriptor {
+                    reason: "paired mutable row execution encountered a short second row",
+                }
+            })?;
             row_pair_fn(state, y, first, Some(second))?;
         } else {
             let first =
@@ -1770,6 +1771,9 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn run_serial_rows_with_aux<T, F>(
     data: &mut [u8],
     rows: usize,
@@ -1794,7 +1798,7 @@ where
         let visible =
             storage_row
                 .get_mut(..row_bytes)
-                .ok_or(EidosError::InvalidFrameDescriptor {
+                .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                     reason: "auxiliary mutable row execution encountered a short frame row",
                 })?;
         row_fn(y, visible, auxiliary_row)?;
@@ -1803,6 +1807,9 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn run_serial_rows_with_two_aux<A, B, F>(
     data: &mut [u8],
     rows: usize,
@@ -1830,7 +1837,7 @@ where
         let visible =
             storage_row
                 .get_mut(..row_bytes)
-                .ok_or(EidosError::InvalidFrameDescriptor {
+                .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                     reason: "two-auxiliary mutable row execution encountered a short frame row",
                 })?;
         row_fn(y, visible, first_row, second_row)?;
@@ -1838,6 +1845,9 @@ where
     Ok(())
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 fn run_serial_fold<State, Fold>(
     data: &[u8],
     rows: usize,
@@ -1853,11 +1863,12 @@ where
         return Ok(());
     }
     for (y, storage_row) in data.chunks(stride).take(rows).enumerate() {
-        let visible = storage_row
-            .get(..row_bytes)
-            .ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "immutable row fold encountered a short row",
-            })?;
+        let visible =
+            storage_row
+                .get(..row_bytes)
+                .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                    reason: "immutable row fold encountered a short row",
+                })?;
         fold(state, y, visible)?;
     }
     Ok(())

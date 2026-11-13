@@ -36,6 +36,9 @@ pub(crate) fn flood_mask_spans_to_output(
 ///
 /// Seeds that do not match, or are already marked, are ignored. Returns the
 /// number of marked pixels.
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn span_fill_marks(
     rows: eidos_core::VisibleRows<'_>,
     width: usize,
@@ -49,7 +52,7 @@ pub(crate) fn span_fill_marks(
     let source_row = |y: usize| {
         rows.row(y)
             .map(|row| row.data())
-            .ok_or(EidosError::InvalidFrameDescriptor {
+            .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                 reason: "flood fill row is outside mask data",
             })
     };

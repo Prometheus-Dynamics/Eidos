@@ -5,6 +5,9 @@ use eidos_frame::vector::{I16x, Lane1, U8Kernel, U8x, dispatch};
 /// Downscales `src` into `dst` on the row executor and returns its report;
 /// the rows note their backend. The destination is `factor^2` times smaller
 /// than what the rows read, so Rayon is chosen from the source's size.
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(super) fn downscale_mask_rows(
     src: eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::FrameLease,
@@ -32,7 +35,7 @@ pub(super) fn downscale_mask_rows(
     let row = |y: usize| {
         src.row(y)
             .map(|row| row.data())
-            .ok_or(EidosError::InvalidFrameDescriptor {
+            .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                 reason: "downscale source row is outside mask data",
             })
     };

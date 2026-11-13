@@ -1,4 +1,7 @@
 use super::*;
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn gradient_clamp_strided_row(
     src: LumaRows<'_>,
     y: usize,
@@ -19,7 +22,7 @@ pub(crate) fn gradient_clamp_strided_row(
     }
     let dst = dst
         .get_mut(..width)
-        .ok_or(EidosError::InvalidFrameDescriptor {
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
             reason: "gradient destination row is shorter than visible width",
         })?;
     if width == 0 {

@@ -18,6 +18,9 @@ pub struct LumaRowPairDeltaHistogramStats {
     pub histogram: [usize; 16],
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub fn sum_abs_diff_luma_rows(prev: LumaRow<'_>, current: LumaRow<'_>) -> EidosResult<u64> {
     if prev.width() != current.width() {
         return Err(EidosError::InvalidFrameDescriptor {
@@ -30,17 +33,17 @@ pub fn sum_abs_diff_luma_rows(prev: LumaRow<'_>, current: LumaRow<'_>) -> EidosR
             LumaSourceKind::Native | LumaSourceKind::Nv12,
             LumaSourceKind::Native | LumaSourceKind::Nv12,
         ) => {
-            let prev = prev
-                .data()
-                .get(..width)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "previous native luma row is shorter than visible width",
-                })?;
+            let prev =
+                prev.data()
+                    .get(..width)
+                    .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                        reason: "previous native luma row is shorter than visible width",
+                    })?;
             let current =
                 current
                     .data()
                     .get(..width)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
+                    .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                         reason: "current native luma row is shorter than visible width",
                     })?;
             Ok(sum_abs_diff_native_row(prev, current))

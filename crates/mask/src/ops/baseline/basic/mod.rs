@@ -86,6 +86,9 @@ pub(crate) fn fill_mask_rows(
 
 /// Writes `value` where `src` is set on the row executor and returns the
 /// number of pixels written and the executor; the rows note their backend.
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn sparse_apply_mask_rows(
     src: &MaskFrame,
     dst: &mut MaskFrame,
@@ -100,9 +103,11 @@ pub(crate) fn sparse_apply_mask_rows(
         0,
         crate::MASK_PIXEL_WORK_HINT,
         |y, dst_row| {
-            let src_row = src_rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "sparse apply source row is outside data",
-            })?;
+            let src_row = src_rows
+                .row(y)
+                .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                    reason: "sparse apply source row is outside data",
+                })?;
             let (row_changed, _) =
                 sparse_apply_row(&src_row.data()[..width], &mut dst_row[..width], value);
             changed.fetch_add(u64::from(row_changed), eidos_core::sync::Ordering::Relaxed);
