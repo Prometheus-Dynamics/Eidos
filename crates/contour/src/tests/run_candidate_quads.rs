@@ -391,3 +391,67 @@ fn run_outer_contours_keep_a_hole_touching_the_outer_border_a_hole() {
         vec![vec![p(1, 0), p(2, 0), p(3, 1), p(2, 2), p(1, 2), p(0, 1)]]
     );
 }
+
+/// The row-slice join and tracer on the scalar path: each image cut into
+/// row slices gives the whole-frame call's contours (sorted by the run that
+/// emitted them), on one scratch shared by every image. Between images the
+/// join is also run once without its reset, on a taller image, so it joins
+/// rows under another image's labels: the tables' invariant keeps every
+/// such label in range (only the sets come out wrong), which the debug
+/// assertions and Miri check here.
+#[test]
+fn sliced_run_join_matches_the_whole_frame_and_stale_tables_stay_in_range() {
+    use crate::run_outer_contours::{join_run_rows, trace_closed_components};
+    let mut rng = Lcg(0x5eed_51ce);
+    let mut runs = CompactRunImage::default();
+    let mut scratch = RunOuterContourScratch::default();
+    let gate = RunComponentGate {
+        min_width: 2,
+        min_height: 2,
+        solid_max_side: 0,
+        min_side: 0,
+    };
+    let cases = if cfg!(miri) { 12 } else { 200 };
+    for case in 0..cases {
+        let width = 1 + rng.below(40) as usize;
+        let height = 1 + rng.below(30) as usize;
+        let data = random_mask_bytes(&mut rng, width, height);
+        let mask = mask_from_bytes(&data, width, height, case % 3);
+        runs.rebuild_from_mask(&mask).expect("runs");
+        if crate::run_outer_contours::is_all_foreground_image(&runs) {
+            continue;
+        }
+        let whole = run_contours(&runs, gate, true, &mut scratch);
+        let step = 1 + rng.below(7) as usize;
+        let mut sliced = Vec::new();
+        scratch.reset_join();
+        let mut rows = 0;
+        while rows < height {
+            rows = (rows + step).min(height);
+            trace_closed_components(
+                &runs,
+                rows,
+                gate,
+                true,
+                &mut scratch,
+                |index, contour, _, _, _| {
+                    sliced.push((index, contour.points.clone()));
+                },
+            );
+        }
+        sliced.sort_by_key(|&(index, _)| index);
+        let sliced: Vec<_> = sliced.into_iter().map(|(_, points)| points).collect();
+        assert_eq!(
+            sliced, whole,
+            "case {case} {width}x{height} sliced by {step}"
+        );
+
+        // No reset: a taller image joined from where this one stopped reads
+        // this image's labels for its row above.
+        let taller = height + 1 + rng.below(20) as usize;
+        let data = random_mask_bytes(&mut rng, width, taller);
+        let mask = mask_from_bytes(&data, width, taller, 0);
+        runs.rebuild_from_mask(&mask).expect("runs");
+        join_run_rows(&runs, taller, &mut scratch);
+    }
+}
