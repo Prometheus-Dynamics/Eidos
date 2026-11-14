@@ -340,9 +340,10 @@ fn ensure_reusable_mask_like(src: &MaskFrame, slot: &mut Option<MaskFrame>) -> E
         .as_ref()
         .map(|mask| {
             let descriptor = mask.as_frame().descriptor();
-            descriptor.width == src_descriptor.width
-                && descriptor.height == src_descriptor.height
-                && descriptor.fourcc == src_descriptor.fourcc
+            // The slot is always the R8 mask `allocate_mask_like` makes, so
+            // only the size can differ; comparing the fourcc too
+            // reallocated it on every call for any other mask format.
+            descriptor.width == src_descriptor.width && descriptor.height == src_descriptor.height
         })
         .unwrap_or(false);
     if !reuse {

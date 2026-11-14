@@ -135,9 +135,13 @@ impl Default for DistanceTransform {
 }
 
 fn ensure_reusable_mask_like(src: &MaskFrame, slot: &mut Option<MaskFrame>) -> EidosResult<()> {
-    let needs_alloc = slot
-        .as_ref()
-        .is_none_or(|mask| mask.as_frame().meta().format != src.as_frame().meta().format);
+    // The slot holds an R8 mask of the source's resolution (as
+    // `allocate_mask_like` makes it), so only the resolution can differ;
+    // comparing the whole format reallocated it on every call for any
+    // source that is not R8 with an unknown colour space.
+    let needs_alloc = slot.as_ref().is_none_or(|mask| {
+        mask.as_frame().meta().format.resolution != src.as_frame().meta().format.resolution
+    });
     if needs_alloc {
         *slot = Some(allocate_mask_like(eidos_frame::AllocateMaskLike {
             src: src.as_frame(),
