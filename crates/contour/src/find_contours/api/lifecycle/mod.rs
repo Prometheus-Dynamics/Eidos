@@ -119,7 +119,10 @@ impl ContourFinder {
 
     pub(crate) fn recycle_active_contour_points(&mut self) {
         self.point_buffers.reserve(self.contours.items.len());
-        for contour in self.contours.items.drain(..) {
+        // Reversed, so the pool hands contour `k` of the next call the buffer
+        // contour `k` filled this call: on a steady input each buffer
+        // already holds its contour's points and never grows.
+        for contour in self.contours.items.drain(..).rev() {
             self.point_buffers.push(contour.points);
         }
         self.contour_measurements.items.clear();
