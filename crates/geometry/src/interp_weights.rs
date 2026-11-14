@@ -16,6 +16,22 @@ use eidos_core::prelude::*;
 /// The most taps a kernel reads per axis.
 pub(crate) const MAX_TAPS: usize = 6;
 
+/// Whether the build has a native vector backend. On the portable arrays
+/// alone the per-pixel loops stay ahead for RGB and RGBA Lanczos3 (the
+/// lane routes took 0.6-13% more x86 instructions there), so the warp and
+/// resize lane routes leave those rows to them.
+pub(crate) const NATIVE_LANES: bool = cfg!(any(
+    all(
+        feature = "x86",
+        any(target_arch = "x86", target_arch = "x86_64")
+    ),
+    all(
+        feature = "neon",
+        any(target_arch = "aarch64", target_arch = "arm")
+    ),
+    all(feature = "rvv", target_arch = "riscv64"),
+));
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SeparableKernel {
     Cubic,

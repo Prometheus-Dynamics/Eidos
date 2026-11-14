@@ -281,6 +281,80 @@ fn kernel_resize_matches_reference_for_whole_frames_and_rois() {
     );
 }
 
+/// The vector-layer resize rows against the OpenCV-arithmetic reference,
+/// byte for byte: one, three and four channels, up- and downscales whose
+/// interior runs end at every register tail, and a 0/255 checkerboard
+/// whose sums reach both clamps.
+#[test]
+fn kernel_resize_lanes_match_the_reference_exactly() {
+    use daedalus_accel::Backend;
+    let mut pairs = Vec::new();
+    for op in [
+        "eidos.geometry.resize_cubic",
+        "eidos.geometry.resize_lanczos3",
+    ] {
+        for backend in [
+            Backend::Neon32,
+            Backend::Neon64,
+            Backend::Rvv,
+            Backend::X86Avx2,
+            Backend::X86Sse2,
+        ] {
+            pairs.push((op, backend));
+        }
+    }
+    crate::accel::conform_all(&pairs, || {
+        for interpolation in [Interpolation::Cubic, Interpolation::Lanczos3] {
+            for bpp in [1usize, 3, 4] {
+                for (sw, sh, dw, dh) in [
+                    (40, 9, 17, 5),
+                    (40, 9, 77, 6),
+                    (130, 7, 61, 4),
+                    (64, 8, 64, 8),
+                    (33, 5, 100, 5),
+                    (21, 6, 22, 4),
+                    (9, 6, 30, 3),
+                ] {
+                    let checker = (0..sw * sh * bpp)
+                        .map(|i| {
+                            if ((i / bpp) % sw + (i / bpp) / sw) % 2 == 0 {
+                                255
+                            } else {
+                                0
+                            }
+                        })
+                        .collect::<Vec<u8>>();
+                    for src in [pattern(sw, sh, bpp), checker] {
+                        let whole = RectI {
+                            x: 0,
+                            y: 0,
+                            width: sw as u32,
+                            height: sh as u32,
+                        };
+                        assert_eq!(
+                            run_resize(&src, sw, sh, None, dw, dh, bpp, interpolation),
+                            resize_reference(&src, sw, whole, dw, dh, bpp, interpolation),
+                            "{interpolation:?} bpp={bpp} {sw}x{sh}->{dw}x{dh}"
+                        );
+                    }
+                }
+                let src = pattern(90, 9, bpp);
+                let roi = RectI {
+                    x: 7,
+                    y: 2,
+                    width: 70,
+                    height: 6,
+                };
+                assert_eq!(
+                    run_resize(&src, 90, 9, Some(roi), 45, 5, bpp, interpolation),
+                    resize_reference(&src, 90, roi, 45, 5, bpp, interpolation),
+                    "{interpolation:?} ROI bpp={bpp}"
+                );
+            }
+        }
+    });
+}
+
 #[test]
 fn kernel_resize_keeps_flat_frames_flat() {
     for interpolation in [Interpolation::Cubic, Interpolation::Lanczos3] {

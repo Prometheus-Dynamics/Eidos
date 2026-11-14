@@ -15,7 +15,8 @@
 
 use super::*;
 use crate::interp_weights::{
-    LANCZOS3_COS_K, LANCZOS3_SIN_K, MAX_TAPS, SeparableKernel, lanczos3_near_tap, lanczos3_sines,
+    LANCZOS3_COS_K, LANCZOS3_SIN_K, MAX_TAPS, NATIVE_LANES, SeparableKernel, lanczos3_near_tap,
+    lanczos3_sines,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
@@ -91,21 +92,6 @@ impl Batch {
         self.len += 1;
     }
 }
-
-/// Whether the build has a native vector backend. On the portable arrays
-/// alone the per-pixel loop stays ahead for RGB and RGBA Lanczos3 (the
-/// lanes took 0.6% and 5% more x86 instructions), so those rows keep it.
-const NATIVE_LANES: bool = cfg!(any(
-    all(
-        feature = "x86",
-        any(target_arch = "x86", target_arch = "x86_64")
-    ),
-    all(
-        feature = "neon",
-        any(target_arch = "aarch64", target_arch = "arm")
-    ),
-    all(feature = "rvv", target_arch = "riscv64"),
-));
 
 /// Writes one destination row's `[x_start, x_end)` of a cubic or Lanczos3
 /// warp of one, three or four channels, `Ok(false)` when this route does not take the
