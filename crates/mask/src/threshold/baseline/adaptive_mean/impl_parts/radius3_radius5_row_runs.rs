@@ -511,9 +511,39 @@ pub(crate) fn radius3_row_bits_into_runs<const STRIDE: usize>(
         u8::from(thresholded != 0) ^ invert
     };
     if to - from <= 8 {
+        // A short span (the edge columns beside a vector kernel): the
+        // first pixel's clamped window is summed whole, and each next one
+        // slides it, adding the column entering on the right and removing
+        // the one leaving on the left when they exist. The sums and counts
+        // are those of `radius3_box_edge_window_u16`, term for term (a
+        // column past the end of `column_sums` adds nothing there too).
+        let last = width - 1;
+        let (x_min, x_max) = (from.saturating_sub(RADIUS), (from + RADIUS).min(last));
+        let present = column_sums.len().min(x_max + 1);
+        let mut window_sum: u32 = column_sums[x_min.min(present)..present]
+            .iter()
+            .map(|&v| u32::from(v))
+            .sum();
+        let mut horizontal = (x_max - x_min + 1) as u32;
         let mut bits = 0u64;
         for x in from..to {
-            bits |= u64::from(pixel(x)) << (x - from);
+            if x > from {
+                if x + RADIUS <= last {
+                    window_sum += column_sums.get(x + RADIUS).map_or(0, |&v| u32::from(v));
+                    horizontal += 1;
+                }
+                if x > RADIUS {
+                    window_sum -= column_sums.get(x - RADIUS - 1).map_or(0, |&v| u32::from(v));
+                    horizontal -= 1;
+                }
+            }
+            let thresholded = rounded_mean_threshold_value(
+                src_data[x * STRIDE],
+                window_sum,
+                horizontal.saturating_mul(vertical_count).max(1),
+                offset,
+            );
+            bits |= u64::from(u8::from(thresholded != 0) ^ invert) << (x - from);
         }
         crate::types::append_bit_runs(bits, to - from, from, run_start, runs);
         return;
