@@ -1158,3 +1158,79 @@ This host (`x86,simd` build, one pinned core of a shared machine): ns and instru
 | `stabilize_tracks` | 3840x2160 | 0.000 | 0.00 | 2.75 | 0.00 | 0.00 | 0.00 |
 
 <!-- end of generated tables -->
+
+## Ranked work-reduction targets
+
+Ranked by the instructions a fix can remove per call, from the 1280x800
+counts above (aarch64 Cortex-A76 qemu unless stated). Expected savings are
+instruction counts against a measured reference in the same tables, not
+times. Fixes keep the output byte-identical: conformance tests, the
+detector per-frame gate where a detector path is touched, and an op-metrics
+head-to-head over every op that keeps only the winners.
+
+### Landed
+
+| change | ops | instructions per call |
+|---|---|---|
+| Hot `ok_or(EidosError::..)` sites build the error only on failure (78 sites, `LumaRows::row` out of line) | 103 ops down, 118 unchanged | cubic warps and remap -23%, `aruco_decode` -21%, Lanczos3 -14%, tile normalizers -6 to -14%, `blur_box` -8% |
+| Row slices sliced once, no index checks: `IntegralRows::push_row`, bounded skeleton erosion, run boundary points, scanline neighbour runs | integral thresholds, normalize, skeletonize, contour boundaries | niblack/sauvola -29%, `integral_mean_stddev_normalize` -28%, `link_runs_external_boundaries` -20%, `skeletonize` -19%, `connected_component_boundaries` -16% |
+| L2 distance column envelope unchecked by a proven invariant | `distance_transform_l2`, `distance_transform_signed_l2_bias128` | -25% each |
+
+Landed by other lanes on the same findings: one-channel cubic and Lanczos3
+warps and remaps sum their taps on the vector layer (431a46e3:
+`remap_cubic` 607.6M -> 137.6M aarch64 instructions); gradient orientation
+from a 2 KB bucket table on every backend (5b33a110: `compute_gradient`
+113.7M -> 21.3M).
+
+Lost head to head, and not landed: `LumaRows::row` inlined into the decode
+grid (`aruco_decode` -17% against -21% out of line, and four other ops
+rose); the lazy error at `run_serial_rows`, `run_serial_rows_with_state` and
+`box_window_rows` (register pressure raised `alpha_unpremultiply` and
+`sauvola_cascade`). One accepted riser: `filter_fast_guided` +0.06%, a spill
+in code the error change does not touch.
+
+### Open, biggest first
+
+1. **Lanczos3 warps and remap: per-pixel f64 weights.** Before the
+   vector-layer taps, 169.5 ipx on NEON against 110.6 scalar and 18.0 on
+   RVV. The taps now sum in lanes but the weights stay per pixel (f64
+   sines); a per-row or per-phase weight table, as the separable resize
+   uses, takes the sines out of the pixel loop.
+2. **L2 distance transforms, the column pass.** After the envelope fix ~92
+   (`distance_transform_l2`) and ~179 (signed) ipx, against 4.2 to 5.0 for
+   L1 and chessboard. The column pass walks the frame `stride` apart: L1D
+   misses 66x (L2) and 143x (signed) the floor. Running the envelope over a
+   transposed tile of columns makes the reads sequential; the signed form
+   also runs the transform twice (inside and outside).
+3. **Luv conversions.** `luv_to_rgb` 263 ipx NEON, 209 x86; `rgb_to_luv` 421
+   scalar: a scalar cube root and power per pixel. The other colour spaces
+   run at 6 to 12 ipx; a vector cube root (polynomial plus one Newton step,
+   checked bit-exact against the scalar one) would bring Luv near them.
+4. **Skeletonize: 222 ipx, LL 52x the floor, 9 allocations (2 MB) per
+   call.** The bounded erosion still tests nine bytes per pixel with early
+   exits; the full-width route's vector erode, OR-ed into the destination
+   with a separate survivor scan for the bounds, removes the per-pixel
+   branch chain. The per-call planes belong in the op's scratch.
+5. **Hysteresis threshold: 91 ipx on every backend (vector/scalar 1.01).**
+   No backend speeds it up; the strong/weak classification is a byte
+   compare per pixel that vectorises like the other thresholds (~5 ipx),
+   leaving the connectivity walk.
+6. **RVV gaps (RVV ipx / NEON ipx).** `draw_heat_map` 76x, `blur_median_radius2`
+   39x, `canny` 34x, the mask overlays ~20x, `ycbcr`, `xyz` and `hsv`
+   conversions ~18x: no RVV kernel, the portable loop runs. Each has a NEON
+   route to port; the expected count is the NEON one scaled by vector width
+   (VLEN 128: the same lanes).
+7. **Per-call allocations.** `feature_pyramid` 31 per call (15 MB),
+   `suzuki_abe_ccomp_border_following` 153 (1.4 MB), `convexity_defects` 256,
+   `convex_hull` and `extract_quads` 192, `skeletonize` and
+   `distance_transform_signed_l2_bias128` 8 to 9 (2 MB each). Every op at the
+   summary metrics level also allocates 48 B per call: `CvMetricsState::reset`
+   drops its events vector instead of clearing it (the fix keeps the
+   capacity; it is in eidos-core, so it needs the full CI replica).
+8. **Remaining bounds-check-heavy ops** (compare and branch to a panic
+    block, share of instructions): `draw_heat_map` 28%, `joint_histogram` 25%,
+    `non_max_suppression` 24%, `suzuki_abe_ccomp_border_following` 19%,
+    `apply_mask` 19%, `prepare_watershed` 17%, `threshold_adaptive_mean_radius8`
+    14%, `brief` 13%, `threshold_hysteresis` 13%. The share is an upper bound:
+    a restructured loop removes the compare and branch, not the load. The
+    detector's border walk stays checked.
