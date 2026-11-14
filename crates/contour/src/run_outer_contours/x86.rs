@@ -15,14 +15,9 @@ use core::arch::x86_64::{
     _mm256_shuffle_epi8, _mm256_slli_epi16, _mm256_storeu_si256,
 };
 
+#[cfg(not(test))]
 #[inline]
 pub(super) fn available() -> bool {
-    // Test builds ask the host CPU: built without `std`, the crate sees
-    // only compile-time features and its x86 tests could not reach these
-    // kernels (`eidos_accel_conform::host_x86_avx2`).
-    #[cfg(test)]
-    return crate::accel::host_x86_avx2();
-    #[cfg(not(test))]
     eidos_core::x86_feature_detected!("avx2")
 }
 
@@ -154,6 +149,14 @@ pub(super) fn neighbour_codes(
             );
         }
     }
+}
+
+/// Test builds ask the host CPU: built without `std`, the crate sees only
+/// compile-time features and its x86 tests could not reach these kernels
+/// (`eidos_accel_conform::host_x86_avx2`).
+#[cfg(test)]
+pub(super) fn available() -> bool {
+    crate::accel::host_x86_avx2()
 }
 
 #[cfg(test)]

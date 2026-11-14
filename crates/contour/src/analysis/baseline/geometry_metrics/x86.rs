@@ -25,14 +25,9 @@ const _: () = assert!(
         && core::mem::offset_of!(PointI, y) == 4
 );
 
+#[cfg(not(test))]
 #[inline]
 fn avx2() -> bool {
-    // Test builds ask the host CPU: built without `std`, the crate sees
-    // only compile-time features and its x86 tests could not reach these
-    // kernels (`eidos_accel_conform::host_x86_avx2`).
-    #[cfg(test)]
-    return crate::accel::host_x86_avx2();
-    #[cfg(not(test))]
     eidos_core::x86_feature_detected!("avx2")
 }
 
@@ -200,6 +195,14 @@ unsafe fn path_scan(points: &[PointI]) -> Option<f32> {
         sum += super::distance(pair[0], pair[1]);
     }
     Some(sum)
+}
+
+/// Test builds ask the host CPU: built without `std`, the crate sees only
+/// compile-time features and its x86 tests could not reach these kernels
+/// (`eidos_accel_conform::host_x86_avx2`).
+#[cfg(test)]
+fn avx2() -> bool {
+    crate::accel::host_x86_avx2()
 }
 
 #[cfg(test)]

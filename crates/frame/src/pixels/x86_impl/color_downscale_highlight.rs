@@ -235,30 +235,21 @@ fn has_sse2() -> bool {
     eidos_core::detected_x86_features().supports(X86Feature::Sse2)
 }
 
+#[cfg(not(test))]
 #[inline]
 fn has_ssse3() -> bool {
-    // Test builds ask the host CPU (see `eidos_accel_conform::host_x86_avx2`).
-    #[cfg(test)]
-    return crate::accel::host_x86_ssse3();
-    #[cfg(not(test))]
     eidos_core::detected_x86_features().supports(X86Feature::Ssse3)
 }
 
+#[cfg(not(test))]
 #[inline]
 fn has_sse41() -> bool {
-    // Test builds ask the host CPU (see `eidos_accel_conform::host_x86_avx2`).
-    #[cfg(test)]
-    return crate::accel::host_x86_sse41() && crate::accel::host_x86_ssse3();
-    #[cfg(not(test))]
     eidos_core::detected_x86_features().supports(X86Feature::Sse41)
 }
 
+#[cfg(not(test))]
 #[inline]
 fn has_avx2() -> bool {
-    // Test builds ask the host CPU (see `eidos_accel_conform::host_x86_avx2`).
-    #[cfg(test)]
-    return crate::accel::host_x86_avx2();
-    #[cfg(not(test))]
     eidos_core::detected_x86_features().supports(X86Feature::Avx2)
 }
 
@@ -737,4 +728,22 @@ fn pack_i32x4_to_u8_array(value: __m128i) -> [u8; 4] {
 #[inline]
 fn bt601_i32_to_u8(value: i32) -> u8 {
     ((value + 32_768) >> 16).clamp(0, 255) as u8
+}
+
+/// Test builds ask the host CPU (see `eidos_accel_conform::host_x86_avx2`).
+#[cfg(test)]
+fn has_ssse3() -> bool {
+    crate::accel::host_x86_ssse3()
+}
+
+/// Test builds ask the host CPU (see `eidos_accel_conform::host_x86_avx2`).
+#[cfg(test)]
+fn has_sse41() -> bool {
+    crate::accel::host_x86_sse41() && crate::accel::host_x86_ssse3()
+}
+
+/// Test builds ask the host CPU (see `eidos_accel_conform::host_x86_avx2`).
+#[cfg(test)]
+fn has_avx2() -> bool {
+    crate::accel::host_x86_avx2()
 }

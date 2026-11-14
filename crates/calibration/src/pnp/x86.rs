@@ -17,14 +17,9 @@ use core::arch::x86_64::{
 pub(super) type Sums = [[f64; 8]; 6];
 
 /// The CPU has the lanes; without them the caller runs the scalar code.
+#[cfg(not(test))]
 #[inline]
 pub(super) fn available() -> bool {
-    // Test builds ask the host CPU: built without `std`, the crate sees
-    // only compile-time features and its x86 tests could not reach these
-    // kernels (`eidos_accel_conform::host_x86_avx2`).
-    #[cfg(test)]
-    return crate::accel::host_x86_avx2();
-    #[cfg(not(test))]
     eidos_core::x86_feature_detected!("avx2")
 }
 
@@ -62,6 +57,14 @@ fn accumulate_avx2(sums: &mut Sums, jac: &[[f64; 8]; 2], weight: f64) {
             b += 4;
         }
     }
+}
+
+/// Test builds ask the host CPU: built without `std`, the crate sees only
+/// compile-time features and its x86 tests could not reach these kernels
+/// (`eidos_accel_conform::host_x86_avx2`).
+#[cfg(test)]
+pub(super) fn available() -> bool {
+    crate::accel::host_x86_avx2()
 }
 
 #[cfg(test)]

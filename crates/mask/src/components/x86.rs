@@ -14,16 +14,16 @@ use core::arch::x86_64::{
     _mm256_cmpeq_epi8, _mm256_loadu_si256, _mm256_movemask_epi8, _mm256_setzero_si256,
 };
 
+#[cfg(not(test))]
+#[inline]
+fn avx2(features: eidos_core::X86FeatureSet) -> bool {
+    features.supports(eidos_core::X86Feature::Avx2)
+}
+
 /// Selects the run-scan kernel for this CPU and the backend it runs.
 pub(crate) fn best_next_foreground_run() -> (NextForegroundRunFn, eidos_core::CvBackendKind) {
     let features = eidos_core::detected_x86_features();
-    // Test builds ask the host CPU: built without `std`, the crate sees only
-    // compile-time features (`eidos_accel_conform::host_x86_avx2`).
-    #[cfg(test)]
-    let avx2 = crate::accel::host_x86_avx2();
-    #[cfg(not(test))]
-    let avx2 = features.supports(eidos_core::X86Feature::Avx2);
-    if avx2 {
+    if avx2(features) {
         return (
             next_foreground_run_avx2_checked,
             eidos_core::CvBackendKind::X86Avx2,
@@ -151,6 +151,14 @@ fn next_foreground_run_scalar(row: &[u8], mut x: usize, width: usize) -> Option<
         x += 1;
     }
     Some((start, x))
+}
+
+/// Test builds ask the host CPU: built without `std`, the crate sees only
+/// compile-time features and its x86 tests could not reach these kernels
+/// (`eidos_accel_conform::host_x86_avx2`).
+#[cfg(test)]
+fn avx2(_: eidos_core::X86FeatureSet) -> bool {
+    crate::accel::host_x86_avx2()
 }
 
 #[cfg(test)]
