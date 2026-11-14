@@ -297,7 +297,7 @@ fn rvv_run_quad_tracer_matches_scalar_exactly() {
 #[test]
 fn x86_run_quad_tracer_matches_scalar_exactly() {
     assert!(
-        eidos_core::x86_feature_detected!("avx2"),
+        crate::accel::host_x86_avx2(),
         "the x86 lane runs on AVX2 hosts"
     );
     run_quad_tracer_lanes_match_scalar_exactly(daedalus_accel::Backend::X86Avx2, |case, rng| {

@@ -247,8 +247,8 @@ fn accelerated_ycbcr_row_attempts_report_false_and_do_not_run_without_hardware_f
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 #[test]
 fn accelerated_ycbcr_row_attempts_report_x86_kernel_selection_exactly() {
-    let expected =
-        eidos_core::x86_feature_detected!("ssse3") && eidos_core::x86_feature_detected!("sse4.1");
+    // The host's features, as the kernels' own checks see them in tests.
+    let expected = crate::accel::host_x86_ssse3() && crate::accel::host_x86_sse41();
     let expected_backend = expected.then_some(eidos_core::CvBackendKind::X86Sse41);
     for src_channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
         for dst_channels in [PackedChannels::Rgba, PackedChannels::Bgra] {

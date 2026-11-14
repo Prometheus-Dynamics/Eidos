@@ -237,16 +237,28 @@ fn has_sse2() -> bool {
 
 #[inline]
 fn has_ssse3() -> bool {
+    // Test builds ask the host CPU (see `eidos_accel_conform::host_x86_avx2`).
+    #[cfg(test)]
+    return crate::accel::host_x86_ssse3();
+    #[cfg(not(test))]
     eidos_core::detected_x86_features().supports(X86Feature::Ssse3)
 }
 
 #[inline]
 fn has_sse41() -> bool {
+    // Test builds ask the host CPU (see `eidos_accel_conform::host_x86_avx2`).
+    #[cfg(test)]
+    return crate::accel::host_x86_sse41() && crate::accel::host_x86_ssse3();
+    #[cfg(not(test))]
     eidos_core::detected_x86_features().supports(X86Feature::Sse41)
 }
 
 #[inline]
 fn has_avx2() -> bool {
+    // Test builds ask the host CPU (see `eidos_accel_conform::host_x86_avx2`).
+    #[cfg(test)]
+    return crate::accel::host_x86_avx2();
+    #[cfg(not(test))]
     eidos_core::detected_x86_features().supports(X86Feature::Avx2)
 }
 

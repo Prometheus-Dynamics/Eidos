@@ -19,6 +19,12 @@ pub(super) type Sums = [[f64; 8]; 6];
 /// The CPU has the lanes; without them the caller runs the scalar code.
 #[inline]
 pub(super) fn available() -> bool {
+    // Test builds ask the host CPU: built without `std`, the crate sees
+    // only compile-time features and its x86 tests could not reach these
+    // kernels (`eidos_accel_conform::host_x86_avx2`).
+    #[cfg(test)]
+    return crate::accel::host_x86_avx2();
+    #[cfg(not(test))]
     eidos_core::x86_feature_detected!("avx2")
 }
 

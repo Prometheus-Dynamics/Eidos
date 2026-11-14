@@ -106,9 +106,8 @@ mod tests {
     /// also have the SSE2 and SSSE3 levels most kernels here use, so the
     /// kernel tests below cannot pass by falling back.
     fn assert_avx2() {
-        let features = eidos_core::detected_x86_features();
         assert!(
-            features.supports(X86Feature::Avx2),
+            crate::accel::host_x86_avx2(),
             "the x86 lane runs on AVX2 hosts"
         );
     }

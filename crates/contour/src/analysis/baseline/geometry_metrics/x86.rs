@@ -27,6 +27,12 @@ const _: () = assert!(
 
 #[inline]
 fn avx2() -> bool {
+    // Test builds ask the host CPU: built without `std`, the crate sees
+    // only compile-time features and its x86 tests could not reach these
+    // kernels (`eidos_accel_conform::host_x86_avx2`).
+    #[cfg(test)]
+    return crate::accel::host_x86_avx2();
+    #[cfg(not(test))]
     eidos_core::x86_feature_detected!("avx2")
 }
 

@@ -145,3 +145,26 @@ pub fn conform_pairs(pairs: &[(&str, Backend)], check: &dyn Fn()) {
         Some((&(op, backend), rest)) => conform(op, backend, || conform_pairs(rest, check)),
     }
 }
+
+/// Whether the host CPU has AVX2, detected at run time (this crate always
+/// has `std`). A crate built without `std` sees only the target's
+/// compile-time x86 features (`eidos_core::x86_feature_detected!`, see
+/// docs/portability.md), so its x86 kernel tests would never reach the AVX2
+/// kernels on a plain `x86_64` target; their test builds ask the host
+/// through this instead. With `std` both give the same answer.
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+pub fn host_x86_avx2() -> bool {
+    std::is_x86_feature_detected!("avx2")
+}
+
+/// [`host_x86_avx2`] for SSSE3.
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+pub fn host_x86_ssse3() -> bool {
+    std::is_x86_feature_detected!("ssse3")
+}
+
+/// [`host_x86_avx2`] for SSE4.1.
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+pub fn host_x86_sse41() -> bool {
+    std::is_x86_feature_detected!("sse4.1")
+}

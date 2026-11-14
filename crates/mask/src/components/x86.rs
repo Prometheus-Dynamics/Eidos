@@ -17,7 +17,13 @@ use core::arch::x86_64::{
 /// Selects the run-scan kernel for this CPU and the backend it runs.
 pub(crate) fn best_next_foreground_run() -> (NextForegroundRunFn, eidos_core::CvBackendKind) {
     let features = eidos_core::detected_x86_features();
-    if features.supports(eidos_core::X86Feature::Avx2) {
+    // Test builds ask the host CPU: built without `std`, the crate sees only
+    // compile-time features (`eidos_accel_conform::host_x86_avx2`).
+    #[cfg(test)]
+    let avx2 = crate::accel::host_x86_avx2();
+    #[cfg(not(test))]
+    let avx2 = features.supports(eidos_core::X86Feature::Avx2);
+    if avx2 {
         return (
             next_foreground_run_avx2_checked,
             eidos_core::CvBackendKind::X86Avx2,
@@ -159,9 +165,8 @@ mod tests {
     /// pixels to whole rows) at every width to 72 and longer odd ones.
     #[test]
     fn x86_foreground_runs_match_scalar() {
-        let features = eidos_core::detected_x86_features();
         assert!(
-            features.supports(eidos_core::X86Feature::Avx2),
+            crate::accel::host_x86_avx2(),
             "the x86 lane runs on AVX2 hosts"
         );
         let pairs = [

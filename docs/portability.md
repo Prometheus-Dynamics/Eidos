@@ -90,7 +90,11 @@ and its `with` closure must not reach the same key again.
 - Without `std`, the choice is made at compile time from the target's
   features (`cfg!(target_feature = "avx2")`, ...): build with
   `-C target-feature=+avx2` or `-C target-cpu=...` to get the AVX2 kernels.
-  `eidos_core::x86_feature_detected!` answers either way.
+  `eidos_core::x86_feature_detected!` answers either way. Test builds of
+  the crates with AVX2 kernel tests (frame, mask, contour, calibration) ask
+  the host CPU instead (`eidos_accel_conform::host_x86_avx2`, which has
+  `std`), so `scripts/check-nostd.sh host-x86-simd` runs those kernels on an
+  AVX2 host too; release builds keep the compile-time choice.
 - NEON is the AArch64 baseline, so `neon` selects the NEON kernels on every
   AArch64 target, with or without `std`.
 - On 32-bit ARM Linux (`armv7-unknown-linux-musleabihf`, Cortex-A7 class)
