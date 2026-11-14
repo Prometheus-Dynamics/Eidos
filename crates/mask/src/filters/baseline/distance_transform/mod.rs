@@ -159,16 +159,23 @@ pub(crate) fn distance_transform_l2(
         return Ok(ExecutionSummary::serial());
     }
 
-    for x in 0..width {
-        squared_distance_transform_strided_u8_to_u8(
-            dst_data,
-            dst_stride,
-            x,
-            height,
-            buffers.work(height),
-            OUTPUT_CAP,
-        );
-    }
+    l2_serial_strips(
+        &mut columns.strip,
+        dst_data,
+        dst_stride,
+        width,
+        height,
+        |strip, first, strip_stride| {
+            squared_distance_transform_strided_u8_to_u8(
+                strip,
+                strip_stride,
+                first,
+                height,
+                buffers.work(height),
+                OUTPUT_CAP,
+            );
+        },
+    );
     Ok(ExecutionSummary::serial())
 }
 
@@ -527,20 +534,27 @@ pub(crate) fn l2_distance_threshold_seeds(
         return Ok(ExecutionSummary::serial());
     }
 
-    for x in 0..width {
-        squared_distance_transform_strided_u8_to_threshold_mask(
-            dst_data,
-            dst_stride,
-            x,
-            height,
-            SquaredDistanceColumnWork {
-                envelope: &mut envelope[..height],
-                starts: &mut starts[..height.saturating_add(1)],
-                costs: &mut row_input[..height],
-            },
-            squared_cutoff,
-        );
-    }
+    l2_serial_strips(
+        &mut columns.strip,
+        dst_data,
+        dst_stride,
+        width,
+        height,
+        |strip, first, strip_stride| {
+            squared_distance_transform_strided_u8_to_threshold_mask(
+                strip,
+                strip_stride,
+                first,
+                height,
+                SquaredDistanceColumnWork {
+                    envelope: &mut envelope[..height],
+                    starts: &mut starts[..height.saturating_add(1)],
+                    costs: &mut row_input[..height],
+                },
+                squared_cutoff,
+            );
+        },
+    );
 
     Ok(ExecutionSummary::serial())
 }
@@ -624,7 +638,9 @@ pub(crate) struct SquaredDistanceColumnWork<'a> {
 /// so the output pass, whose rows stay below `i64::MAX`, never steps past
 /// the final `k`.
 // Unchecked for speed: L2 distance transforms -25% aarch64 instructions
-// (op-metrics head-to-head, Cortex-A76 qemu, 1280x800).
+// (op-metrics head-to-head, Cortex-A76 qemu, 1280x800). Out of line: inlined
+// into the strip pass, the envelope loop spilled (+6% instructions).
+#[inline(never)]
 #[allow(unsafe_code)]
 pub(crate) fn squared_distance_transform_strided_u8_to_u8(
     data: &mut [u8],
@@ -821,7 +837,14 @@ pub(crate) fn squared_distance_transform_strided_u8_to_threshold_mask(
 pub(crate) struct L2Columns {
     transposed: Option<FrameLease>,
     work: WorkerScratchPool<ColumnBuffers>,
+    /// The serial pass's strip of [`L2_STRIP_COLUMNS`] copied columns.
+    strip: Vec<u8>,
 }
+
+/// Columns the serial column pass copies out at once: one register-wide
+/// load per row, and a strip of a few hundred rows stays in the L1 data
+/// cache of in-order and wide cores alike.
+const L2_STRIP_COLUMNS: usize = 16;
 
 /// One task's lower-envelope buffers for columns of `height` rows.
 #[derive(Default)]
@@ -852,6 +875,7 @@ impl L2Columns {
             frame.planes().iter().map(|plane| plane.data().len()).sum()
         });
         plane
+            + self.strip.capacity()
             + self.work.retained_bytes(|buffers| {
                 buffers.envelope.capacity() * core::mem::size_of::<usize>()
                     + buffers.starts.capacity() * core::mem::size_of::<i64>()
@@ -970,6 +994,95 @@ impl L2Columns {
             },
         )?);
         Ok(executor)
+    }
+}
+
+/// Runs `column` over every column of the `width x height` plane `data`
+/// (rows `stride` apart) on this thread. Strips of [`L2_STRIP_COLUMNS`]
+/// columns are copied row by row into `strip` (rows `L2_STRIP_COLUMNS`
+/// apart, small enough to stay in the data cache), and `column(strip,
+/// first, strip_stride)` transforms the column starting at byte `first`
+/// there before the strip is copied back. The column pass walking the
+/// plane `stride` apart missed the data cache on nearly every row; a strip
+/// reads each cache line of its columns once. Each column's transform only
+/// reads its own column, so the result is the strided pass's.
+fn l2_serial_strips(
+    strip: &mut Vec<u8>,
+    data: &mut [u8],
+    stride: usize,
+    width: usize,
+    height: usize,
+    mut column: impl FnMut(&mut [u8], usize, usize),
+) {
+    strip.resize(L2_STRIP_COLUMNS * height, 0);
+    let strip = &mut strip[..];
+    for x0 in (0..width).step_by(L2_STRIP_COLUMNS) {
+        let count = (width - x0).min(L2_STRIP_COLUMNS);
+        // A whole strip copies a constant length (one register move per
+        // row, not a `memcpy` call); only the last strip may be narrower.
+        if count == L2_STRIP_COLUMNS {
+            copy_strip(data, stride, x0, height, strip, true);
+        } else {
+            copy_strip_tail(data, stride, x0, count, height, strip, true);
+        }
+        for c in 0..count {
+            column(strip, c, L2_STRIP_COLUMNS);
+        }
+        if count == L2_STRIP_COLUMNS {
+            copy_strip(data, stride, x0, height, strip, false);
+        } else {
+            copy_strip_tail(data, stride, x0, count, height, strip, false);
+        }
+    }
+}
+
+/// Copies the [`L2_STRIP_COLUMNS`] columns from `x0` of `height` rows of
+/// `data` (rows `stride` apart) into `strip` (rows `L2_STRIP_COLUMNS`
+/// apart) when `into_strip`, else back.
+#[inline(always)]
+fn copy_strip(
+    data: &mut [u8],
+    stride: usize,
+    x0: usize,
+    height: usize,
+    strip: &mut [u8],
+    into_strip: bool,
+) {
+    let strip = &mut strip[..height * L2_STRIP_COLUMNS];
+    let rows = data[x0..].chunks_mut(stride);
+    for (row, strip_row) in rows.zip(strip.chunks_exact_mut(L2_STRIP_COLUMNS)) {
+        let row: &mut [u8; L2_STRIP_COLUMNS] = (&mut row[..L2_STRIP_COLUMNS])
+            .try_into()
+            .expect("a slice of L2_STRIP_COLUMNS bytes");
+        let strip_row: &mut [u8; L2_STRIP_COLUMNS] = strip_row
+            .try_into()
+            .expect("chunks_exact yields L2_STRIP_COLUMNS bytes");
+        if into_strip {
+            *strip_row = *row;
+        } else {
+            *row = *strip_row;
+        }
+    }
+}
+
+/// [`copy_strip`] for the last, narrower strip of `count` columns.
+fn copy_strip_tail(
+    data: &mut [u8],
+    stride: usize,
+    x0: usize,
+    count: usize,
+    height: usize,
+    strip: &mut [u8],
+    into_strip: bool,
+) {
+    let strip = &mut strip[..height * L2_STRIP_COLUMNS];
+    for (y, strip_row) in strip.chunks_exact_mut(L2_STRIP_COLUMNS).enumerate() {
+        let row = &mut data[y * stride + x0..][..count];
+        if into_strip {
+            strip_row[..count].copy_from_slice(row);
+        } else {
+            row.copy_from_slice(&strip_row[..count]);
+        }
     }
 }
 

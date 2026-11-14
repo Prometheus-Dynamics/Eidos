@@ -336,3 +336,47 @@ fn watershed_prep_matches_l2_threshold_oracle_for_mixed_masks() {
         assert_eq!(visible_mask_bytes(&dst, width, height), expected);
     });
 }
+
+/// Widths spanning whole and partial column strips, with seed distances on
+/// both sides of the 8-bit squared cutoff, match the oracle.
+#[test]
+fn watershed_prep_matches_l2_threshold_oracle_across_column_strips() {
+    crate::accel::conform_scalar(&["eidos.mask.prepare_watershed"], || {
+        for (width, height) in [(17usize, 9usize), (37, 13), (67, 41)] {
+            let source: Vec<u8> = (0..width * height)
+                .map(|i| {
+                    if (i * 7 + i / width * 3) % 11 == 0 {
+                        0
+                    } else {
+                        255
+                    }
+                })
+                .collect();
+            let src = mask_frame(width as u32, height as u32, 0, &source);
+            let oracle = distance_transform_oracle(&source, width, height, DistanceMetric::L2);
+            for seed in [2u8, 3, 20] {
+                let mut dst = FrameFixture::new(FixtureSize {
+                    width: width as u32,
+                    height: height as u32,
+                })
+                .build_mask()
+                .expect("dst");
+                WatershedPrep::new(WatershedPrepConfig::exact_l2(seed))
+                    .apply(DistanceTransformArgs {
+                        src: &src,
+                        dst: &mut dst,
+                    })
+                    .expect("watershed prep");
+                let expected = oracle
+                    .iter()
+                    .map(|&distance| if distance >= seed { 255 } else { 0 })
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    visible_mask_bytes(&dst, width, height),
+                    expected,
+                    "width {width} seed {seed}"
+                );
+            }
+        }
+    });
+}
