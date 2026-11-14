@@ -400,6 +400,7 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_compact_runs_u16<const ST
                     polarity,
                     &mut run_start,
                     runs,
+                    RADIUS,
                 )
             } else {
                 RADIUS
@@ -445,6 +446,76 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_compact_runs_u16<const ST
             end_x: width as u16,
         });
     }
+}
+
+/// One steady-state radius-3 row with its column-sum update
+/// fused in (`column_sums += new_row - old_row`, then the row as
+/// [`adaptive_mean_radius3_threshold_luma_row_compact_runs_u16`] with a
+/// window of seven rows). Returns false, touching nothing, when the fused
+/// kernel does not apply.
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn adaptive_mean_radius3_fused_row_compact_runs_u16(
+    src_data: &[u8],
+    new_row: &[u8],
+    old_row: &[u8],
+    column_sums: &mut [u16],
+    width: usize,
+    offset: i16,
+    polarity: ThresholdPolarity,
+    runs: &mut CompactRunImage,
+) -> bool {
+    const NO_RUN: usize = usize::MAX;
+    const RADIUS: usize = 3;
+    if width < 80
+        || !matches!(offset, 2..=10)
+        || src_data.len() < width
+        || new_row.len() < width
+        || old_row.len() < width
+        || column_sums.len() < width
+        || !eidos_frame::neon_ready()
+    {
+        return false;
+    }
+    let mut run_start = NO_RUN;
+    let x = super::neon::r3_fused_row_u16(
+        src_data,
+        new_row,
+        old_row,
+        &mut column_sums[..width],
+        width,
+        offset,
+        polarity,
+        &mut run_start,
+        runs,
+        |sums, run_start, runs| {
+            radius3_row_bits_into_runs::<1>(
+                src_data, sums, width, 7, offset, polarity, 0, RADIUS, run_start, runs,
+            )
+        },
+    );
+    let column_sums = &column_sums[..width];
+    let x = super::neon::adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_u16(
+        src_data,
+        1,
+        column_sums,
+        width,
+        offset,
+        polarity,
+        &mut run_start,
+        runs,
+        x,
+    );
+    radius3_row_bits_into_runs::<1>(
+        src_data, column_sums, width, 7, offset, polarity, x, width, &mut run_start, runs,
+    );
+    if run_start != NO_RUN {
+        runs.push_run_reserved(RowRun {
+            start_x: run_start as u16,
+            end_x: width as u16,
+        });
+    }
+    true
 }
 
 /// Pixels `from..to` of a radius-3 threshold row, as foreground runs that

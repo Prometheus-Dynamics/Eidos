@@ -327,6 +327,40 @@ pub(crate) fn adaptive_mean_radius3_dark_bright_threshold_row_runs_shrn_u16(
     }
 }
 
+/// One steady-state radius-3 row with its column-sum update fused in; see
+/// [`r3_fused_row_compact_runs`]. The caller checks that NEON is ready,
+/// `width >= 80`, `offset` is in `2..=10` and every slice is at least
+/// `width` long.
+#[cfg(target_arch = "aarch64")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn r3_fused_row_u16(
+    src_data: &[u8],
+    new_row: &[u8],
+    old_row: &[u8],
+    column_sums: &mut [u16],
+    width: usize,
+    offset: i16,
+    polarity: ThresholdPolarity,
+    run_start: &mut usize,
+    runs: &mut CompactRunImage,
+    left_edge: impl FnOnce(&[u16], &mut usize, &mut CompactRunImage),
+) -> usize {
+    let offset = (offset + 1) as u16;
+    eidos_frame::backend_tally::note(eidos_frame::NEON_BACKEND, width);
+    // SAFETY: the caller checked NEON, `width >= 80`, `offset + 1` in
+    // `3..=11` and every slice at least `width` long, as the kernel needs.
+    unsafe {
+        match polarity {
+            ThresholdPolarity::Binary => r3_fused_row_compact_runs::<false>(
+                src_data, new_row, old_row, column_sums, width, offset, run_start, runs, left_edge,
+            ),
+            ThresholdPolarity::BinaryInv => r3_fused_row_compact_runs::<true>(
+                src_data, new_row, old_row, column_sums, width, offset, run_start, runs, left_edge,
+            ),
+        }
+    }
+}
+
 pub(crate) fn adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_u16(
     src_data: &[u8],
     src_stride: usize,
@@ -336,6 +370,7 @@ pub(crate) fn adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_u16(
     polarity: ThresholdPolarity,
     run_start: &mut usize,
     runs: &mut CompactRunImage,
+    start: usize,
 ) -> usize {
     if !eidos_frame::neon_ready() {
         return 3;
@@ -359,6 +394,7 @@ pub(crate) fn adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_u16(
                 polarity,
                 run_start,
                 runs,
+                start,
             ),
             2 => adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_stride2_neon(
                 src_data,
@@ -368,6 +404,7 @@ pub(crate) fn adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_u16(
                 polarity,
                 run_start,
                 runs,
+                start,
             ),
             _ => 3,
         }

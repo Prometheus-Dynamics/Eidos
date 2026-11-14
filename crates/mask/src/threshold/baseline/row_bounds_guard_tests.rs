@@ -771,6 +771,7 @@ mod neon_sweep {
                     c.polarity,
                     &mut rs,
                     &mut img,
+                    3,
                 );
                 (ret, fnv_debug(fnv_debug(FNV_OFFSET, &img), &rs))
             },

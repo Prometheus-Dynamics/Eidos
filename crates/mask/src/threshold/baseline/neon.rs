@@ -22,6 +22,9 @@ use neon_arch::{
     vsubq_s16, vsubq_u16, vsubq_u32, vuzp1q_u8,
 };
 
+#[cfg(target_arch = "aarch64")]
+use core::arch::aarch64::{vaddw_u8, vsubw_u8};
+
 include!("neon_impl/local_stats_rows.rs");
 include!("neon_impl/gaussian_hysteresis.rs");
 include!("neon_impl/adaptive_mean_bitmask.rs");

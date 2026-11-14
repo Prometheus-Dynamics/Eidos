@@ -492,6 +492,7 @@ unsafe fn adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_stride1_n
     polarity: ThresholdPolarity,
     run_start: &mut usize,
     runs: &mut CompactRunImage,
+    start: usize,
 ) -> usize {
     match polarity {
         ThresholdPolarity::Binary => {
@@ -502,6 +503,7 @@ unsafe fn adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_stride1_n
                 offset,
                 run_start,
                 runs,
+                start,
             )
         }
         ThresholdPolarity::BinaryInv => {
@@ -512,6 +514,7 @@ unsafe fn adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_stride1_n
                 offset,
                 run_start,
                 runs,
+                start,
             )
         }
     }
@@ -525,6 +528,7 @@ unsafe fn adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_stride2_n
     polarity: ThresholdPolarity,
     run_start: &mut usize,
     runs: &mut CompactRunImage,
+    start: usize,
 ) -> usize {
     match polarity {
         ThresholdPolarity::Binary => {
@@ -535,6 +539,7 @@ unsafe fn adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_stride2_n
                 offset,
                 run_start,
                 runs,
+                start,
             )
         }
         ThresholdPolarity::BinaryInv => {
@@ -545,6 +550,7 @@ unsafe fn adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_stride2_n
                 offset,
                 run_start,
                 runs,
+                start,
             )
         }
     }

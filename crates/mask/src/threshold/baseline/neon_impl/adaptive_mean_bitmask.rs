@@ -206,6 +206,111 @@ unsafe fn adaptive_mean_radius3_dark_bright_threshold_row_runs_shrn_core(
     x
 }
 
+
+/// One steady-state radius-3 row (window of seven rows, stride 1) with
+/// the column-sum update fused in: each column sum is loaded once, moved by
+/// `new_row - old_row`, stored, and its register feeds the 64-pixel window
+/// sums directly, built from pair sums and copies shifted by `k` lanes
+/// (`ext`, written `<<k`): `p + p<<2 + p<<4 + c<<6` with `p = c + c<<1`. This takes one column
+/// load per eight lanes instead of seven unaligned loads, and fewer adds.
+/// `left_edge` runs once columns `0..8` are updated. Returns the column
+/// where the plain kernel resumes; every column below `width` is updated on
+/// return.
+///
+/// # Safety
+///
+/// NEON must be available, `width >= 80`, `offset` in `3..=11`, and
+/// `src`, `new_row`, `old_row` and `column_sums` at least `width` long:
+/// the loop runs while `x + 69 <= width`, so its column loads and stores
+/// (columns `x - 3 ..= x + 68`) and its source loads (`x ..= x + 63`)
+/// stay below `width`, and the tail update stops at `width`.
+#[cfg(target_arch = "aarch64")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn r3_fused_row_compact_runs<const INVERT: bool>(
+    src: &[u8],
+    new_row: &[u8],
+    old_row: &[u8],
+    column_sums: &mut [u16],
+    width: usize,
+    offset: u16,
+    run_start: &mut usize,
+    runs: &mut CompactRunImage,
+    left_edge: impl FnOnce(&[u16], &mut usize, &mut CompactRunImage),
+) -> usize {
+    debug_assert!(width >= 80 && (3..=11).contains(&offset));
+    debug_assert!(src.len() >= width && new_row.len() >= width && old_row.len() >= width);
+    debug_assert!(column_sums.len() >= width);
+    let c = column_sums.as_mut_ptr();
+    let (n, o) = (new_row.as_ptr(), old_row.as_ptr());
+    let update8 = |j: usize| {
+        let v = vld1q_u16(c.add(j));
+        let v = vsubw_u8(vaddw_u8(v, vld1_u8(n.add(j))), vld1_u8(o.add(j)));
+        vst1q_u16(c.add(j), v);
+        v
+    };
+    let mut r0 = update8(0);
+    left_edge(core::slice::from_raw_parts(c, width), run_start, runs);
+    let Some(offset_term) = offset.saturating_mul(49).checked_sub(24) else {
+        unreachable!("callers pass offsets 3..=11")
+    };
+    let offset_term = vdupq_n_u16(offset_term);
+    const BIT_WEIGHTS: [u8; 16] = [1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128];
+    let bit_weights = vld1q_u8(BIT_WEIGHTS.as_ptr());
+    let mask_of = |x: usize, lo: uint16x8_t, hi: uint16x8_t| {
+        let px = vld1q_u8(src.as_ptr().add(x));
+        let src_lo = vmlaq_n_u16(offset_term, vmovl_u8(vget_low_u8(px)), 49);
+        let src_hi = vmlaq_n_u16(offset_term, vmovl_u8(vget_high_u8(px)), 49);
+        let (mask_lo, mask_hi) = if INVERT {
+            (vcgeq_u16(lo, src_lo), vcgeq_u16(hi, src_hi))
+        } else {
+            (vcgtq_u16(src_lo, lo), vcgtq_u16(src_hi, hi))
+        };
+        vandq_u8(
+            vuzp1q_u8(vreinterpretq_u8_u16(mask_lo), vreinterpretq_u8_u16(mask_hi)),
+            bit_weights,
+        )
+    };
+    let interior_end = width - 3;
+    let mut x = 3;
+    let mut flat = FlatRuns::begin(runs, *run_start, interior_end - x);
+    while x + 69 <= width {
+        let mut r = [r0; 9];
+        for (k, reg) in r.iter_mut().enumerate().skip(1) {
+            *reg = update8(x - 3 + 8 * k);
+        }
+        let p: [uint16x8_t; 9] = core::array::from_fn(|k| {
+            let next = if k == 8 { r[8] } else { r[k + 1] };
+            vaddq_u16(r[k], vextq_u16::<1>(r[k], next))
+        });
+        let w: [uint16x8_t; 8] = core::array::from_fn(|k| {
+            let (pk, pn) = (p[k], p[k + 1]);
+            vaddq_u16(
+                vaddq_u16(pk, vextq_u16::<2>(pk, pn)),
+                vaddq_u16(vextq_u16::<4>(pk, pn), vextq_u16::<6>(r[k], r[k + 1])),
+            )
+        });
+        let w0 = mask_of(x, w[0], w[1]);
+        let w1 = mask_of(x + 16, w[2], w[3]);
+        let w2 = mask_of(x + 32, w[4], w[5]);
+        let w3 = mask_of(x + 48, w[6], w[7]);
+        let pairs = vpaddq_u8(vpaddq_u8(w0, w1), vpaddq_u8(w2, w3));
+        let bits = vgetq_lane_u64::<0>(vreinterpretq_u64_u8(vpaddq_u8(pairs, pairs)));
+        flat.word(bits, x);
+        r0 = r[8];
+        x += 64;
+    }
+    flat.end(runs, run_start);
+    // Columns from `x + 5` on are not updated yet.
+    let mut j = x + 5;
+    while j + 8 <= width {
+        update8(j);
+        j += 8;
+    }
+    for j in j..width {
+        *c.add(j) = (*c.add(j)).wrapping_add(u16::from(*n.add(j))).wrapping_sub(u16::from(*o.add(j)));
+    }
+    x
+}
 unsafe fn adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_core<const INVERT: bool>(
     mut load_src: impl FnMut(usize) -> uint8x16_t,
     column_sums: &[u16],
@@ -213,6 +318,7 @@ unsafe fn adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_core<cons
     offset: u16,
     run_start: &mut usize,
     runs: &mut CompactRunImage,
+    start: usize,
 ) -> usize {
     const RADIUS: usize = 3;
     if width <= RADIUS * 2 {
@@ -255,7 +361,7 @@ unsafe fn adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_core<cons
         // Lanes are all ones or zeros, so their even bytes are the mask.
         vuzp1q_u8(vreinterpretq_u8_u16(mask_lo), vreinterpretq_u8_u16(mask_hi))
     };
-    let mut x = RADIUS;
+    let mut x = start.max(RADIUS);
     // Four blocks per emission: their masks go to one 64-bit word (bit `k`
     // is pixel `x + k`), whose flips go straight into the run buffer
     // ([`FlatRuns`]: the first eight without a branch each), instead of a

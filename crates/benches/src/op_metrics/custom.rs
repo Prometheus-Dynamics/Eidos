@@ -133,6 +133,14 @@ pub fn custom_cases() -> Vec<CustomCase> {
             stereo_sgbm,
         ),
         c(
+            "aruco.mask_runs",
+            "GREY tags half level",
+            "foreground runs",
+            1,
+            0,
+            aruco_mask_runs,
+        ),
+        c(
             "contour.run_quad_tracer",
             "half-level runs",
             "quads",
@@ -559,6 +567,31 @@ fn tag_runs(size: BenchFrameSize) -> Result<(Vec<u8>, CompactRunImage), String> 
     let mut runs = CompactRunImage::default();
     prep.apply_runs_into(&frame, &mut runs).map_err(err)?;
     Ok((level, runs))
+}
+
+/// The full search's mask stage: the tag scene's half-size level
+/// thresholded into foreground runs by the detector's mask prep.
+fn aruco_mask_runs(size: BenchFrameSize, iterations: u64) -> Result<u64, String> {
+    let (w, h) = (size.width as usize, size.height as usize);
+    let level = half(&image(Scene::Tags, size), w, h);
+    let frame = r8_frame(&level, w / 2, h / 2)?;
+    let mut prep = ArucoMaskPrep::new(ArucoMaskPrepConfig::default());
+    let mut runs = CompactRunImage::default();
+    let mut slices = eidos_mask::CompactRunSlices::default();
+    let mut sum = 0;
+    // The detector's route: the sliced pass, fed in strips of 16 rows (as the still path).
+    for _ in 0..iterations {
+        prep.begin_runs_slices(&frame, &mut runs, &mut slices)
+            .map_err(err)?;
+        let mut ready = 0;
+        while ready < h / 2 {
+            ready = (ready + 16).min(h / 2);
+            prep.advance_runs_slices(&frame, ready, &mut runs, &mut slices)
+                .map_err(err)?;
+        }
+        sum += runs.runs().len() as u64;
+    }
+    Ok(sum)
 }
 
 fn run_quad_tracer(size: BenchFrameSize, iterations: u64) -> Result<u64, String> {

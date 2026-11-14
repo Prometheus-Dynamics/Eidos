@@ -357,6 +357,35 @@ pub(crate) fn adaptive_mean_radius3_strided_compact_runs_advance_u16<const STRID
         dst.begin_row(y);
         let y_min = y.saturating_sub(RADIUS);
         let y_max = window_end(y);
+        // A steady-state row (the window slides down by one full row) fuses
+        // its column update into the NEON row kernel, which reads each
+        // column sum once; output and column sums are the same as below.
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        if STRIDE == 1
+            && summed_y_min + 1 == y_min
+            && summed_y_max + 1 == y_max
+            && y_max - y_min == 2 * RADIUS
+        {
+            let old_row = src.row(summed_y_min)?;
+            let new_row = src.row(y_max)?;
+            let src_row = src.row(y)?;
+            if adaptive_mean_radius3_fused_row_compact_runs_u16(
+                src_row.data(),
+                new_row.data(),
+                old_row.data(),
+                column_sums,
+                width,
+                config.offset,
+                polarity,
+                dst,
+            ) {
+                summed_y_min = y_min;
+                summed_y_max = y_max;
+                dst.end_row(y);
+                y += 1;
+                continue;
+            }
+        }
         #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
         let column_update_start = eidos_core::time::Instant::now();
         while summed_y_min < y_min && summed_y_max < y_max {
