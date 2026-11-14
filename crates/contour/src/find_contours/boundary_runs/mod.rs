@@ -46,10 +46,14 @@ pub(crate) fn push_scanline_run_boundary_points(
         return;
     }
 
-    let top = mask_rows[y - 1];
-    let bottom = mask_rows[y + 1];
-    for x in left + 1..right {
-        if top[x] == 0 || bottom[x] == 0 {
+    // The run's interior in the rows above and below, sliced once.
+    let interior = left + 1..right;
+    let (top, bottom) = (
+        &mask_rows[y - 1][interior.clone()],
+        &mask_rows[y + 1][interior.clone()],
+    );
+    for (x, (&top, &bottom)) in interior.zip(top.iter().zip(bottom)) {
+        if top == 0 || bottom == 0 {
             points.push(PointI {
                 x: (x as i32).saturating_add(roi_offset.x),
                 y: (y as i32).saturating_add(roi_offset.y),

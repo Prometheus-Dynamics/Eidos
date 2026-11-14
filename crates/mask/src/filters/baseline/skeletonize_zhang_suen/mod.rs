@@ -233,19 +233,27 @@ pub(crate) fn skeleton_erode_rect3x3_bounded(
                     shard.bounds.include(last + 1, y);
                 }
             } else {
-                for x in min_x..=max_x {
-                    let eroded = prev[x - 1] != 0
-                        && prev[x] != 0
-                        && prev[x + 1] != 0
-                        && curr[x - 1] != 0
-                        && curr[x] != 0
-                        && curr[x + 1] != 0
-                        && next[x - 1] != 0
-                        && next[x] != 0
-                        && next[x + 1] != 0;
+                // The span and its one-column margins, sliced once, so each
+                // pixel reads three fixed three-byte windows unchecked.
+                let span = &mut dst[min_x..=max_x];
+                let margins = min_x - 1..max_x + 2;
+                let windows = prev[margins.clone()]
+                    .windows(3)
+                    .zip(curr[margins.clone()].windows(3))
+                    .zip(next[margins].windows(3));
+                for (i, (pixel, ((prev, curr), next))) in span.iter_mut().zip(windows).enumerate() {
+                    let eroded = prev[0] != 0
+                        && prev[1] != 0
+                        && prev[2] != 0
+                        && curr[0] != 0
+                        && curr[1] != 0
+                        && curr[2] != 0
+                        && next[0] != 0
+                        && next[1] != 0
+                        && next[2] != 0;
                     if eroded {
-                        dst[x] = 255;
-                        shard.bounds.include(x, y);
+                        *pixel = 255;
+                        shard.bounds.include(min_x + i, y);
                     }
                 }
             }

@@ -160,20 +160,25 @@ pub(crate) fn enqueue_scanline_neighbor_runs_u8(
     left: usize,
     right: usize,
 ) {
-    let row = mask_rows[y];
+    if left > right {
+        return;
+    }
     let row_base = y * width;
-    let label_row = &labels[row_base..row_base + width];
-    let mut x = left;
-    while x <= right {
-        let index = row_base + x;
-        if row[x] == 0 || label_row[x] != 0 {
-            x += 1;
+    // The span in the mask and label rows, sliced once to one length, so
+    // the scan below reads both unchecked.
+    let label_row = &labels[row_base..row_base + width][left..=right];
+    let row = &mask_rows[y][left..][..label_row.len()];
+    let unlabelled = |i: usize| row[i] != 0 && label_row[i] == 0;
+    let mut i = 0;
+    while i < row.len() {
+        if !unlabelled(i) {
+            i += 1;
             continue;
         }
-        queue.push(index as u32);
-        x += 1;
-        while x <= right && row[x] != 0 && label_row[x] == 0 {
-            x += 1;
+        queue.push((row_base + left + i) as u32);
+        i += 1;
+        while i < row.len() && unlabelled(i) {
+            i += 1;
         }
     }
 }

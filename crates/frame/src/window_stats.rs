@@ -508,15 +508,26 @@ impl<'a> IntegralRows<'a> {
         let stride = self.width + 1;
         let (above, below) = self.sums.split_at_mut((y + 1) * stride);
         let (above_squares, below_squares) = self.squares.split_at_mut((y + 1) * stride);
-        let above = &above[y * stride..];
-        let above_squares = &above_squares[y * stride..];
+        // Column 0 of every integral row stays zero; columns 1..=width
+        // take the row's running sums. One slice of each length up front,
+        // so the loop runs without per-pixel index checks.
+        let above = &above[y * stride + 1..];
+        let above_squares = &above_squares[y * stride + 1..];
+        let below = &mut below[1..stride];
+        let below_squares = &mut below_squares[1..stride];
         let (mut sum, mut squares) = (0i32, 0i32);
-        for x in 0..self.width {
-            let value = i32::from(luma[x]);
+        for ((((&value, below), &above), below_squares), &above_squares) in luma[..self.width]
+            .iter()
+            .zip(below.iter_mut())
+            .zip(above)
+            .zip(below_squares.iter_mut())
+            .zip(above_squares)
+        {
+            let value = i32::from(value);
             sum = sum.wrapping_add(value);
             squares = squares.wrapping_add(value * value);
-            below[x + 1] = above[x + 1].wrapping_add(sum);
-            below_squares[x + 1] = above_squares[x + 1].wrapping_add(squares);
+            *below = above.wrapping_add(sum);
+            *below_squares = above_squares.wrapping_add(squares);
         }
     }
 
