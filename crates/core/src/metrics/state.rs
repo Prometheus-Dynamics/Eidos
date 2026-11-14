@@ -52,10 +52,19 @@ impl CvMetricsState {
         &self.metrics
     }
 
+    /// Clears the record for the next call. The event and stage-timing
+    /// buffers keep their capacity, so a steady-state call at a recording
+    /// level does not allocate.
     pub fn reset(&mut self) {
         let operation_id = self.metrics.operation_id;
+        let mut events = core::mem::take(&mut self.metrics.events);
+        let mut stage_timings = core::mem::take(&mut self.metrics.stage_timings);
+        events.clear();
+        stage_timings.clear();
         self.metrics = CvOperationMetrics {
             operation_id,
+            stage_timings,
+            events,
             ..CvOperationMetrics::default()
         };
     }

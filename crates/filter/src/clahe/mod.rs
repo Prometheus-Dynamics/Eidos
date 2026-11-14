@@ -451,6 +451,10 @@ impl Default for Clahe64Scratch {
 }
 
 /// [`clahe_band`] for the 64-bin variant.
+// Out of line, so the metrics code of the op's `apply` does not share
+// its register allocation: inlined, a change in eidos-core's metrics spilled
+// a loop constant here (op-metrics head-to-head).
+#[inline(never)]
 fn clahe_64_band(
     clip_limit: u32,
     data: &mut [u8],
