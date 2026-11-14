@@ -104,13 +104,18 @@ counts one steady-state call of each baseline op of those crates and of the
 crates that depend on them (dev-dependencies aside) at 1280x800 under
 `qemu -cpu cortex-a76`, and compares with `docs/op-icount-baseline.csv`.
 The baseline holds the ops of at most 40M instructions per call, so a check
-stays short under qemu; the heavier ones are counted by the full sweep. A
+stays short under qemu, plus the cubic `remap`, `resize`, `warp_affine` and
+`warp_perspective` (81M to 141M); the heavier ones are counted by the full
+sweep. A
 change that reaches no baseline op skips the build. A count more than 2% above its
 baseline fails (`TOL`); below it, the case prints `BETTER` and passes.
 `UPDATE=1` rewrites the baseline rows of the cases it ran, for an intended
 change. The counts are exact: the same commit gives the same numbers on any
 host, and a change in a count is a change in the code that runs (or in what
-LTO inlined around it, which the 2% absorbs). `ci-targeted.sh` runs it on the
+LTO inlined around it, which the 2% absorbs). Six ops vary between two runs
+of one binary by at most 0.05% (heap addresses steer a few branches):
+`draw_label_map`, `tile_percentile_contrast_stretch`, `histogram_color`,
+`convert_to_luma`, `sample_grid` and `sample_homography_grid_direct`. `ci-targeted.sh` runs it on the
 crates it tests (`EIDOS_OP_ICOUNT=0` skips it).
 
 ## Ops measured through another case
