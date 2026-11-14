@@ -599,12 +599,36 @@ fn kernel_remap_lanes_match_the_scalar_sampler_exactly() {
             let kernel = crate::interp_weights::SeparableKernel::from_interpolation(interpolation)
                 .expect("separable kernel");
             for dw in (1..=20).chain([63, 64, 65, 129, 200]) {
-                let dh = 3usize;
+                // Rows 0-2 rotate and scale; row 3 puts the fractions on and
+                // next to the integers, where a Lanczos3 tap sits on (or
+                // within 1e-8 of) zero and the lanes hand the pixel to the
+                // scalar weights.
+                let dh = 4usize;
                 let (angle, scale) = (0.3 + dw as f32 * 0.01, 0.31 + (dw % 7) as f32 * 0.05);
                 let (sin, cos) = angle.sin_cos();
+                const NEAR_INTEGER: [f32; 11] = [
+                    0.0,
+                    1e-12,
+                    1e-10,
+                    1e-9,
+                    5e-9,
+                    1e-8,
+                    2e-8,
+                    0.5,
+                    0.999_999_9,
+                    0.999_999_94,
+                    0.75,
+                ];
                 let map = (0..dh)
                     .flat_map(|y| {
                         (0..dw).map(move |x| {
+                            if y == 3 {
+                                let n = NEAR_INTEGER.len();
+                                return PointF {
+                                    x: 20.0 + (x % 7) as f32 + NEAR_INTEGER[x % n],
+                                    y: 15.0 + NEAR_INTEGER[(x / 2 + 3) % n],
+                                };
+                            }
                             let (u, v) = (x as f32 - dw as f32 * 0.4, y as f32 * 7.0 - 7.0);
                             PointF {
                                 x: 30.0 + scale * (cos * u - sin * v) + 0.37,

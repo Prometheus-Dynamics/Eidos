@@ -1,7 +1,7 @@
 //! Portable backends: a single lane for row tails, and 16-lane arrays that
 //! the compiler auto-vectorizes. Plain Rust, no intrinsics.
 
-use super::{F32x, I16x, I32x, U8x, sealed::Sealed};
+use super::{F32x, F64x, I16x, I32x, U8x, sealed::Sealed};
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
@@ -32,6 +32,14 @@ pub struct I32x4Array([i32; 4]);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct F32x4Array([f32; 4]);
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct F64Lane1(f64);
+
+/// Two double-precision lanes: the `f64` companion of every four-lane
+/// `f32` register without native `f64` lanes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct F64x2Array([f64; 2]);
+
 impl Sealed for Lane1 {}
 impl Sealed for I16Lane1 {}
 impl Sealed for I32Lane1 {}
@@ -40,6 +48,8 @@ impl Sealed for I16x8Array {}
 impl Sealed for I32x4Array {}
 impl Sealed for F32Lane1 {}
 impl Sealed for F32x4Array {}
+impl Sealed for F64Lane1 {}
+impl Sealed for F64x2Array {}
 
 fn mask(condition: bool) -> u8 {
     0u8.wrapping_sub(u8::from(condition))
@@ -384,9 +394,10 @@ macro_rules! impl_i32 {
 }
 
 macro_rules! impl_f32 {
-    ($kind:ident, $ty:ident, $i32:ident) => {
+    ($kind:ident, $ty:ident, $i32:ident, $f64:ident) => {
         impl F32x for $ty {
             type I32 = $i32;
+            type F64 = $f64;
             const LANES: usize = impl_f32!(@lanes $kind);
 
             #[inline(always)]
@@ -519,5 +530,63 @@ impl_i16!(one, I16Lane1, I32Lane1);
 impl_i16!(array, I16x8Array, I32x4Array);
 impl_i32!(one, I32Lane1, F32Lane1);
 impl_i32!(array, I32x4Array, F32x4Array);
-impl_f32!(one, F32Lane1, I32Lane1);
-impl_f32!(array, F32x4Array, I32x4Array);
+impl_f32!(one, F32Lane1, I32Lane1, F64Lane1);
+impl_f32!(array, F32x4Array, I32x4Array, F64x2Array);
+
+macro_rules! impl_f64 {
+    ($kind:ident, $ty:ident) => {
+        impl F64x for $ty {
+            const LANES: usize = impl_f64!(@lanes $kind);
+
+            #[inline(always)]
+            fn splat(value: f64) -> Self {
+                impl_f64!(@splat $kind, $ty, value)
+            }
+            #[inline(always)]
+            fn load(src: &[f64]) -> Self {
+                impl_f64!(@load $kind, $ty, src)
+            }
+            #[inline(always)]
+            fn store(self, dst: &mut [f64]) {
+                impl_f64!(@store $kind, self, dst)
+            }
+            #[inline(always)]
+            fn add(self, other: Self) -> Self {
+                lanewise!($kind $ty, self, other, |a: f64, b: f64| a + b)
+            }
+            #[inline(always)]
+            fn sub(self, other: Self) -> Self {
+                lanewise!($kind $ty, self, other, |a: f64, b: f64| a - b)
+            }
+            #[inline(always)]
+            fn mul(self, other: Self) -> Self {
+                lanewise!($kind $ty, self, other, |a: f64, b: f64| a * b)
+            }
+            #[inline(always)]
+            fn div(self, other: Self) -> Self {
+                lanewise!($kind $ty, self, other, |a: f64, b: f64| a / b)
+            }
+            #[inline(always)]
+            fn store_f32(self, dst: &mut [f32]) {
+                impl_f64!(@store_f32 $kind, self, dst)
+            }
+        }
+    };
+    (@lanes one) => { 1 };
+    (@lanes array) => { 2 };
+    (@splat one, $ty:ident, $v:expr) => { $ty($v) };
+    (@splat array, $ty:ident, $v:expr) => { $ty([$v; 2]) };
+    (@load one, $ty:ident, $src:expr) => { $ty($src[0]) };
+    (@load array, $ty:ident, $src:expr) => { $ty($src[..2].try_into().expect("2 values")) };
+    (@store one, $self:expr, $dst:expr) => { $dst[0] = $self.0 };
+    (@store array, $self:expr, $dst:expr) => { $dst[..2].copy_from_slice(&$self.0) };
+    (@store_f32 one, $self:expr, $dst:expr) => { $dst[0] = $self.0 as f32 };
+    (@store_f32 array, $self:expr, $dst:expr) => {{
+        let dst = &mut $dst[..2];
+        dst[0] = $self.0[0] as f32;
+        dst[1] = $self.0[1] as f32;
+    }};
+}
+
+impl_f64!(one, F64Lane1);
+impl_f64!(array, F64x2Array);

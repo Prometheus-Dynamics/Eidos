@@ -45,6 +45,11 @@
 //! | `transpose_quads` | `punpck*dq` / `punpck*qdq` + half permutes | `zip_quads` rounds | `zip_quads` rounds | `zip_quads` rounds | strided loads (`vlse32`) |
 //! | `I32x::load_bytes` / `store_bytes` | unaligned load / store | unaligned load / store | `ld1` / `st1` | portable | `vle8` / `vse8` |
 //!
+//! [`F64x`] (double-precision lanes, reached by [`F32x::F64`]) is native
+//! with four lanes on AVX2 and RVV and two on SSE2 and NEON (`vcvtpd2ps`,
+//! `cvtpd2ps`, `fcvtn` and `vfncvt` narrow in `store_f32`); 32-bit ARM NEON
+//! has no `f64` lanes and runs the two-lane portable arrays, like `wide`.
+//!
 //! The portable `store4` merge compiles to unpacks that matched or beat
 //! both two rounds of `zip` and AVX2 `pshufb`, except under `wide` on
 //! aarch64; there the `store3` uncascade also loses to the portable merge.
@@ -959,6 +964,8 @@ fn table_index(index: i32) -> usize {
 pub trait F32x: Copy + sealed::Sealed {
     /// The 32-bit integer lanes in the same positions (and mask type).
     type I32: I32x<F32 = Self>;
+    /// Double-precision lanes of the same backend, at most `LANES` of them.
+    type F64: F64x;
     const LANES: usize;
 
     fn splat(value: f32) -> Self;
@@ -1011,8 +1018,42 @@ pub trait F32x: Copy + sealed::Sealed {
     }
 }
 
+/// Double-precision lanes, reached by [`F32x::F64`].
+///
+/// Arithmetic is IEEE-754 binary64 on every backend and never fused, so a
+/// kernel matches scalar `f64` code operation for operation as long as it
+/// keeps the scalar order. 32-bit ARM NEON has no `f64` lanes; it runs the
+/// portable arrays.
+#[allow(clippy::return_self_not_must_use)]
+pub trait F64x: Copy + sealed::Sealed {
+    const LANES: usize;
+
+    fn splat(value: f64) -> Self;
+    /// Loads the first `LANES` values of `src`, in register order.
+    fn load(src: &[f64]) -> Self;
+    /// Stores to the first `LANES` values of `dst`, in register order.
+    fn store(self, dst: &mut [f64]);
+    fn add(self, other: Self) -> Self;
+    fn sub(self, other: Self) -> Self;
+    fn mul(self, other: Self) -> Self;
+    fn div(self, other: Self) -> Self;
+    /// Stores each lane rounded to the nearest `f32` (ties to even), exactly
+    /// like `as f32`, to the first `LANES` values of `dst`.
+    #[inline(always)]
+    fn store_f32(self, dst: &mut [f32]) {
+        let mut lanes = [0f64; 4];
+        self.store(&mut lanes);
+        for (out, lane) in dst[..Self::LANES].iter_mut().zip(lanes) {
+            *out = lane as f32;
+        }
+    }
+}
+
 /// The single-precision lane type reached from `V` by widening twice.
 pub type F32Of<V> = <I32Of<V> as I32x>::F32;
+
+/// The double-precision lane type of `V`'s backend.
+pub type F64Of<V> = <F32Of<V> as F32x>::F64;
 
 /// The signed 32-bit lane type reached from `V` by widening twice.
 pub type I32Of<V> = <<V as U8x>::I16 as I16x>::I32;

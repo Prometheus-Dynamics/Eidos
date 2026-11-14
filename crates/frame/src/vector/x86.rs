@@ -17,7 +17,9 @@ use core::arch::x86_64::*;
 
 use eidos_core::{CvBackendKind, X86Feature, detected_x86_features};
 
-use super::{F32Of, F32x, I16x, I32Of, I32x, TileRows, U8Kernel, U8x, sealed::Sealed, unzip4};
+use super::{
+    F32Of, F32x, F64x, I16x, I32Of, I32x, TileRows, U8Kernel, U8x, sealed::Sealed, unzip4,
+};
 
 /// The AVX2 backend also needs FMA for an exact [`F32x::mul_add`]. Every
 /// AVX2 processor has it (Haswell, Excavator, Zen and later); a machine
@@ -1683,6 +1685,7 @@ impl Sealed for Sse2F32 {}
 // matching `run_*` entry. Loads and stores check the slice length first.
 impl F32x for Sse2F32 {
     type I32 = Sse2I32;
+    type F64 = Sse2F64;
     const LANES: usize = 4;
 
     #[inline(always)]
@@ -1789,6 +1792,7 @@ impl Sealed for Avx2F32 {}
 // matching `run_*` entry. Loads and stores check the slice length first.
 impl F32x for Avx2F32 {
     type I32 = Avx2I32;
+    type F64 = Avx2F64;
     const LANES: usize = 8;
 
     #[inline(always)]
@@ -1874,5 +1878,106 @@ impl F32x for Avx2F32 {
     #[inline(always)]
     fn from_bits(bits: Avx2I32) -> Self {
         Self(cast_ps(bits.0))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Sse2F64(__m128d);
+
+impl Sealed for Sse2F64 {}
+
+// SAFETY (all methods): reached only from `Sse2F32`, inside the matching
+// `run_*` entry. Loads and stores check the slice length first.
+impl F64x for Sse2F64 {
+    const LANES: usize = 2;
+
+    #[inline(always)]
+    fn splat(value: f64) -> Self {
+        Self(unsafe { _mm_set1_pd(value) })
+    }
+    #[inline(always)]
+    fn load(src: &[f64]) -> Self {
+        assert!(src.len() >= 2);
+        Self(unsafe { _mm_loadu_pd(src.as_ptr()) })
+    }
+    #[inline(always)]
+    fn store(self, dst: &mut [f64]) {
+        assert!(dst.len() >= 2);
+        unsafe { _mm_storeu_pd(dst.as_mut_ptr(), self.0) }
+    }
+    #[inline(always)]
+    fn add(self, other: Self) -> Self {
+        Self(unsafe { _mm_add_pd(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn sub(self, other: Self) -> Self {
+        Self(unsafe { _mm_sub_pd(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn mul(self, other: Self) -> Self {
+        Self(unsafe { _mm_mul_pd(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn div(self, other: Self) -> Self {
+        Self(unsafe { _mm_div_pd(self.0, other.0) })
+    }
+    /// `cvtpd2ps` rounds with MXCSR's mode, round to nearest even.
+    #[inline(always)]
+    fn store_f32(self, dst: &mut [f32]) {
+        assert!(dst.len() >= 2);
+        unsafe {
+            _mm_storel_epi64(
+                dst.as_mut_ptr().cast::<__m128i>(),
+                _mm_castps_si128(_mm_cvtpd_ps(self.0)),
+            )
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Avx2F64(__m256d);
+
+impl Sealed for Avx2F64 {}
+
+// SAFETY (all methods): reached only from `Avx2F32`, inside the matching
+// `run_*` entry. Loads and stores check the slice length first.
+impl F64x for Avx2F64 {
+    const LANES: usize = 4;
+
+    #[inline(always)]
+    fn splat(value: f64) -> Self {
+        Self(unsafe { _mm256_set1_pd(value) })
+    }
+    #[inline(always)]
+    fn load(src: &[f64]) -> Self {
+        assert!(src.len() >= 4);
+        Self(unsafe { _mm256_loadu_pd(src.as_ptr()) })
+    }
+    #[inline(always)]
+    fn store(self, dst: &mut [f64]) {
+        assert!(dst.len() >= 4);
+        unsafe { _mm256_storeu_pd(dst.as_mut_ptr(), self.0) }
+    }
+    #[inline(always)]
+    fn add(self, other: Self) -> Self {
+        Self(unsafe { _mm256_add_pd(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn sub(self, other: Self) -> Self {
+        Self(unsafe { _mm256_sub_pd(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn mul(self, other: Self) -> Self {
+        Self(unsafe { _mm256_mul_pd(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn div(self, other: Self) -> Self {
+        Self(unsafe { _mm256_div_pd(self.0, other.0) })
+    }
+    /// `vcvtpd2ps` rounds with MXCSR's mode, round to nearest even.
+    #[inline(always)]
+    fn store_f32(self, dst: &mut [f32]) {
+        assert!(dst.len() >= 4);
+        unsafe { _mm_storeu_ps(dst.as_mut_ptr(), _mm256_cvtpd_ps(self.0)) }
     }
 }

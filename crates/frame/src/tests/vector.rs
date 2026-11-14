@@ -672,6 +672,126 @@ fn every_backend_matches_the_scalar_reference_for_f32_lanes() {
     }
 }
 
+use crate::vector::{F64Of, F64x};
+
+const F64_OPS: usize = 6;
+
+/// Scalar reference for every `F64x` operation, as bit patterns; the last
+/// row narrows to `f32` (stored widened back so every row is `u64`).
+fn f64_reference(a: f64, b: f64) -> [u64; F64_OPS] {
+    [
+        (a + b).to_bits(),
+        (a - b).to_bits(),
+        (a * b).to_bits(),
+        (a / b).to_bits(),
+        (a * 3.0 + b).to_bits(),
+        u64::from(((a / b) as f32).to_bits()),
+    ]
+}
+
+struct F64Job {
+    lhs: Vec<f64>,
+    rhs: Vec<f64>,
+}
+
+impl F64Job {
+    #[inline(always)]
+    fn op<F: F64x>(op: usize, a: F, b: F) -> [u64; 4] {
+        let mut out = [0u64; 4];
+        if op == 5 {
+            let mut narrow = [0f32; 4];
+            a.div(b).store_f32(&mut narrow);
+            for (out, value) in out.iter_mut().zip(narrow) {
+                *out = u64::from(value.to_bits());
+            }
+            return out;
+        }
+        let value = match op {
+            0 => a.add(b),
+            1 => a.sub(b),
+            2 => a.mul(b),
+            3 => a.div(b),
+            _ => a.mul(F::splat(3.0)).add(b),
+        };
+        let mut wide = [0f64; 4];
+        value.store(&mut wide);
+        for (out, value) in out.iter_mut().zip(wide) {
+            *out = value.to_bits();
+        }
+        out
+    }
+}
+
+impl U8Kernel for F64Job {
+    type Output = Vec<Vec<u64>>;
+    #[inline(always)]
+    fn run<V: U8x>(self) -> Self::Output {
+        let lanes = F64Of::<V>::LANES;
+        let mut results = Vec::new();
+        for op in 0..F64_OPS {
+            let mut row = Vec::new();
+            for (a, b) in self
+                .lhs
+                .chunks_exact(lanes)
+                .zip(self.rhs.chunks_exact(lanes))
+            {
+                let bits = F64Job::op(op, F64Of::<V>::load(a), F64Of::<V>::load(b));
+                row.extend_from_slice(&bits[..lanes]);
+            }
+            results.push(row);
+        }
+        results
+    }
+}
+
+/// `f64` lanes are IEEE binary64 and never fused on every backend, and
+/// `store_f32` narrows like `as f32`: ties to even, subnormals, overflow to
+/// infinity and signed zeros included.
+#[test]
+fn every_backend_matches_the_scalar_reference_for_f64_lanes() {
+    let len = 96;
+    let lhs: Vec<f64> = (0..len)
+        .map(|i| match i % 8 {
+            0 => (i as f64) * 1.75 - 60.0,
+            1 => -(i as f64) / 3.0,
+            2 => 1.0 + f64::EPSILON * i as f64,
+            3 => (i as f64).sqrt() * 1e300,
+            4 => -0.0,
+            5 => 1e-40 * i as f64,
+            6 => 1.0 + 2f64.powi(-24) * (1 + i % 3) as f64,
+            _ => core::f64::consts::PI * i as f64,
+        })
+        .collect();
+    let rhs: Vec<f64> = (0..len)
+        .map(|i| match i % 8 {
+            0 => (i as f64) * -0.5 + 3.0,
+            1 => -(i as f64) / 3.0 - 1.0,
+            2 => 3.0,
+            3 => 1e-10,
+            4 => -2.0,
+            5 => 1.0,
+            6 => 1.0,
+            _ => -7.0,
+        })
+        .collect();
+    let expected: Vec<Vec<u64>> = (0..F64_OPS)
+        .map(|op| {
+            lhs.iter()
+                .zip(&rhs)
+                .map(|(&a, &b)| f64_reference(a, b)[op])
+                .collect()
+        })
+        .collect();
+    for (backend, results) in for_each_backend(|| F64Job {
+        lhs: lhs.clone(),
+        rhs: rhs.clone(),
+    }) {
+        for (op, (got, want)) in results.iter().zip(&expected).enumerate() {
+            assert_eq!(got, want, "backend {backend:?}, f64 op {op}");
+        }
+    }
+}
+
 const TABLE: [u8; 16] = [
     9, 200, 31, 0, 77, 255, 1, 128, 64, 3, 250, 17, 99, 42, 180, 5,
 ];

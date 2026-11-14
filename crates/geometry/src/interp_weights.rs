@@ -71,6 +71,32 @@ pub(crate) fn cubic_weights(x: f32) -> [f32; 4] {
     [w0, w1, w2, 1.0 - w0 - w1 - w2]
 }
 
+/// cos and sin of `pi k / 3` for `k = 2, 1, 0, -1, -2, -3`: tap `i` of
+/// [`lanczos3_weights`] sits at distance `t = x + k` with `k = 2 - i`.
+pub(crate) const LANCZOS3_COS_K: [f64; MAX_TAPS] = [-0.5, 0.5, 1.0, 0.5, -0.5, -1.0];
+const ROOT3_2: f64 = 0.866_025_403_784_438_6;
+pub(crate) const LANCZOS3_SIN_K: [f64; MAX_TAPS] = [ROOT3_2, ROOT3_2, 0.0, -ROOT3_2, -ROOT3_2, 0.0];
+
+/// The `f64` inputs of [`lanczos3_weights`] at fraction `x`: `x` itself,
+/// `sin(pi x)`, and `sin` and `cos` of `pi x / 3`.
+#[inline]
+pub(crate) fn lanczos3_sines(x: f32) -> [f64; 4] {
+    use core::f64::consts::PI;
+    let x = f64::from(x);
+    let s1 = (PI * x).sin();
+    let (s3, c3) = (PI * x / 3.0).sin_cos();
+    [x, s1, s3, c3]
+}
+
+/// Whether a tap of [`lanczos3_weights`] at fraction `x` can sit within
+/// `1e-9` of zero, where the weight is 1 instead of the quotient: a superset
+/// test (taps sit at `x + 2 - i` for `x` in `[0, 1]`) that lane kernels use
+/// to hand such fractions to the scalar weights.
+#[inline]
+pub(crate) fn lanczos3_near_tap(x: f64) -> bool {
+    !(1e-8..=1.0 - 1e-8).contains(&x)
+}
+
 /// Normalized `sinc(t) * sinc(t / 3)` at the six tap distances
 /// `t = x + 2 - i`, evaluated in `f64`.
 ///
@@ -80,14 +106,7 @@ pub(crate) fn cubic_weights(x: f32) -> [f32; 4] {
 #[inline]
 pub(crate) fn lanczos3_weights(x: f32) -> [f32; MAX_TAPS] {
     use core::f64::consts::PI;
-    // cos and sin of pi k / 3 for k = 2, 1, 0, -1, -2, -3.
-    const HALF: f64 = 0.5;
-    const ROOT3_2: f64 = 0.866_025_403_784_438_6;
-    const COS_K: [f64; MAX_TAPS] = [-HALF, HALF, 1.0, HALF, -HALF, -1.0];
-    const SIN_K: [f64; MAX_TAPS] = [ROOT3_2, ROOT3_2, 0.0, -ROOT3_2, -ROOT3_2, 0.0];
-    let x = f64::from(x);
-    let s1 = (PI * x).sin();
-    let (s3, c3) = (PI * x / 3.0).sin_cos();
+    let [x, s1, s3, c3] = lanczos3_sines(x);
     let mut weights = [0.0f64; MAX_TAPS];
     let mut sum = 0.0f64;
     for (i, weight) in weights.iter_mut().enumerate() {
@@ -97,7 +116,7 @@ pub(crate) fn lanczos3_weights(x: f32) -> [f32; MAX_TAPS] {
         } else {
             // (-1)^k with k = 2 - i.
             let sin_pi_t = if i % 2 == 0 { s1 } else { -s1 };
-            let sin_pi_t3 = s3 * COS_K[i] + c3 * SIN_K[i];
+            let sin_pi_t3 = s3 * LANCZOS3_COS_K[i] + c3 * LANCZOS3_SIN_K[i];
             3.0 * sin_pi_t * sin_pi_t3 / (PI * PI * t * t)
         };
         sum += *weight;

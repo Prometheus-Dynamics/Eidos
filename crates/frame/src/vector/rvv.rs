@@ -32,7 +32,9 @@
 use core::arch::asm;
 use core::mem::MaybeUninit;
 
-use super::{F32x, I16x, I32x, MAX_LANES, TileRows, U8Kernel, U8x, sealed::Sealed, window_last};
+use super::{
+    F32x, F64x, I16x, I32x, MAX_LANES, TileRows, U8Kernel, U8x, sealed::Sealed, window_last,
+};
 
 /// `asm!` that declares every vector register clobbered. A compiler that
 /// may use them itself (`-C target-feature=+v`, as the acceleration lanes
@@ -69,10 +71,16 @@ pub(super) struct RvvI32([i32; 8]);
 #[repr(C, align(16))]
 pub(super) struct RvvF32([f32; 8]);
 
+/// Four double-precision lanes.
+#[derive(Clone, Copy)]
+#[repr(C, align(16))]
+pub(super) struct RvvF64([f64; 4]);
+
 impl Sealed for RvvU8 {}
 impl Sealed for RvvI16 {}
 impl Sealed for RvvI32 {}
 impl Sealed for RvvF32 {}
+impl Sealed for RvvF64 {}
 
 // SAFETY (every asm block below): `dispatch` selects these lane types only
 // when `crate::rvv::available()` found V. A block reads its operands through
@@ -296,6 +304,9 @@ impl RvvI32 {
 }
 impl RvvF32 {
     const N: usize = 8;
+}
+impl RvvF64 {
+    const N: usize = 4;
 }
 
 /// [`U8x::concat_shift`] by `k` lanes: `a` slid down by `k`, `b` slid up
@@ -1526,6 +1537,7 @@ macro_rules! float_mask {
 
 impl F32x for RvvF32 {
     type I32 = RvvI32;
+    type F64 = RvvF64;
     const LANES: usize = 8;
 
     #[inline(always)]
@@ -1637,5 +1649,85 @@ impl F32x for RvvF32 {
             o = in(reg) o,
             options(nostack),
         ))
+    }
+}
+
+impl F64x for RvvF64 {
+    const LANES: usize = 4;
+
+    #[inline(always)]
+    fn splat(value: f64) -> Self {
+        splat!(RvvF64, "64", value.to_bits())
+    }
+    #[inline(always)]
+    fn load(src: &[f64]) -> Self {
+        let src = &src[..Self::N];
+        load!(RvvF64, "64", src.as_ptr())
+    }
+    #[inline(always)]
+    fn store(self, dst: &mut [f64]) {
+        let dst = &mut dst[..Self::N];
+        store!(RvvF64, "64", self, dst.as_mut_ptr());
+    }
+    #[inline(always)]
+    fn add(self, other: Self) -> Self {
+        lanewise!(
+            RvvF64,
+            "64",
+            [self, other],
+            "v24",
+            ["vfadd.vv v24, v8, v16"]
+        )
+    }
+    #[inline(always)]
+    fn sub(self, other: Self) -> Self {
+        lanewise!(
+            RvvF64,
+            "64",
+            [self, other],
+            "v24",
+            ["vfsub.vv v24, v8, v16"]
+        )
+    }
+    #[inline(always)]
+    fn mul(self, other: Self) -> Self {
+        lanewise!(
+            RvvF64,
+            "64",
+            [self, other],
+            "v24",
+            ["vfmul.vv v24, v8, v16"]
+        )
+    }
+    #[inline(always)]
+    fn div(self, other: Self) -> Self {
+        lanewise!(
+            RvvF64,
+            "64",
+            [self, other],
+            "v24",
+            ["vfdiv.vv v24, v8, v16"]
+        )
+    }
+    /// `vfncvt.f.f.w` rounds with `frm`, round to nearest even.
+    #[inline(always)]
+    fn store_f32(self, dst: &mut [f32]) {
+        let dst = &mut dst[..Self::N];
+        unsafe {
+            vasm!(
+                ".option push",
+                ".option arch, +v",
+                "vsetvli zero, {n}, e64, m2, ta, ma",
+                "vle64.v v8, ({s})",
+                "vsetvli zero, {n}, e32, m1, ta, ma",
+                "vfncvt.f.f.w v24, v8",
+                "vse32.v v24, ({p})",
+                ".option pop",
+                n = in(reg) Self::N,
+                s = in(reg) &self as *const RvvF64,
+                p = in(reg) dst.as_mut_ptr(),
+                options(nostack),
+            );
+        }
     }
 }

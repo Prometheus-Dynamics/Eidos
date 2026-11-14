@@ -4,7 +4,7 @@
 
 use core::arch::aarch64::*;
 
-use super::{F32x, I16x, I32x, U8Kernel, U8x, sealed::Sealed, unzip4};
+use super::{F32x, F64x, I16x, I32x, U8Kernel, U8x, sealed::Sealed, unzip4};
 
 pub(super) fn run<K: U8Kernel>(kernel: K) -> K::Output {
     kernel.run::<NeonU8>()
@@ -572,6 +572,7 @@ impl Sealed for NeonF32 {}
 // stores check the slice length first.
 impl F32x for NeonF32 {
     type I32 = NeonI32;
+    type F64 = NeonF64;
     const LANES: usize = 4;
 
     #[inline(always)]
@@ -656,5 +657,53 @@ impl F32x for NeonF32 {
     #[inline(always)]
     fn round_half_away(self) -> NeonI32 {
         NeonI32(unsafe { vcvtaq_s32_f32(self.0) })
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct NeonF64(float64x2_t);
+
+impl Sealed for NeonF64 {}
+
+// SAFETY (all methods): NEON is part of the aarch64 baseline. Loads and
+// stores check the slice length first.
+impl F64x for NeonF64 {
+    const LANES: usize = 2;
+
+    #[inline(always)]
+    fn splat(value: f64) -> Self {
+        Self(unsafe { vdupq_n_f64(value) })
+    }
+    #[inline(always)]
+    fn load(src: &[f64]) -> Self {
+        assert!(src.len() >= 2);
+        Self(unsafe { vld1q_f64(src.as_ptr()) })
+    }
+    #[inline(always)]
+    fn store(self, dst: &mut [f64]) {
+        assert!(dst.len() >= 2);
+        unsafe { vst1q_f64(dst.as_mut_ptr(), self.0) }
+    }
+    #[inline(always)]
+    fn add(self, other: Self) -> Self {
+        Self(unsafe { vaddq_f64(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn sub(self, other: Self) -> Self {
+        Self(unsafe { vsubq_f64(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn mul(self, other: Self) -> Self {
+        Self(unsafe { vmulq_f64(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn div(self, other: Self) -> Self {
+        Self(unsafe { vdivq_f64(self.0, other.0) })
+    }
+    /// `fcvtn` rounds with the current mode, round to nearest even.
+    #[inline(always)]
+    fn store_f32(self, dst: &mut [f32]) {
+        assert!(dst.len() >= 2);
+        unsafe { vst1_f32(dst.as_mut_ptr(), vcvt_f32_f64(self.0)) }
     }
 }

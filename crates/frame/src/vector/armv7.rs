@@ -942,6 +942,8 @@ fn f32_mask(a: [f32; 4], b: [f32; 4], op: impl Fn(f32, f32) -> bool) -> ArmI32 {
 
 impl F32x for ArmF32 {
     type I32 = ArmI32;
+    // 32-bit NEON has no `f64` lanes.
+    type F64 = super::array::F64x2Array;
     const LANES: usize = 4;
 
     #[inline(always)]

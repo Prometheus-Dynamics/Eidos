@@ -13,30 +13,79 @@
 //! outside the source runs [`sample_kernel`] and ends the batch.
 
 use super::*;
-use crate::interp_weights::{MAX_TAPS, SeparableKernel};
+use crate::interp_weights::{
+    LANCZOS3_COS_K, LANCZOS3_SIN_K, MAX_TAPS, SeparableKernel, lanczos3_near_tap, lanczos3_sines,
+};
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
-use eidos_frame::vector::{F32x, I32Of, I32x, Lane1, U8Kernel, U8x, dispatch};
+use eidos_frame::vector::{F32x, F64Of, F64x, I32Of, I32x, Lane1, U8Kernel, U8x, dispatch};
 
 /// Pixels per batch; a multiple of every backend's `f32` lane count.
 const BATCH: usize = 64;
 
-/// One batch of interior pixels of a row.
+/// One batch of interior pixels of a row, in declaration order: the
+/// per-pixel arrays first, the 4 KB of Lanczos3 sines last (Rust ordering
+/// put them first, which cost the cubic rows 3-7% more aarch64 instructions).
+#[repr(C)]
 struct Batch {
-    /// Byte offset of each pixel's first tap in the source plane.
-    offsets: [i32; BATCH],
-    /// Cubic: the fractions of pixel `i`'s point, whose weights the lanes
-    /// compute.
-    fx: [f32; BATCH],
-    fy: [f32; BATCH],
-    /// Lanczos3: `wx[k][i]`, `wy[k][i]`, tap `k`'s weights of pixel `i`.
-    wx: [[f32; BATCH]; MAX_TAPS],
-    wy: [[f32; BATCH]; MAX_TAPS],
     /// Taps per axis (4 cubic, 6 Lanczos3).
     taps: usize,
     /// The destination column of the batch's first pixel.
     first: usize,
     len: usize,
+    /// Lanczos3: bit `i` marks a pixel whose fractions take the scalar
+    /// weights ([`lanczos3_near_tap`]).
+    scalar_weights: u64,
+    /// Byte offset of each pixel's first tap in the source plane.
+    offsets: [i32; BATCH],
+    /// The fractions of pixel `i`'s point; the lanes compute the cubic
+    /// weights from them.
+    fx: [f32; BATCH],
+    fy: [f32; BATCH],
+    /// Lanczos3: `wx[k][i]`, `wy[k][i]`, tap `k`'s weights of pixel `i`.
+    wx: [[f32; BATCH]; MAX_TAPS],
+    wy: [[f32; BATCH]; MAX_TAPS],
+    /// Lanczos3: `sines[axis][j][i]`, entry `j` of
+    /// [`lanczos3_sines`] of pixel `i`'s fraction on `axis` (x, then y).
+    sines: [[[f64; BATCH]; 4]; 2],
+}
+
+impl Batch {
+    fn new(taps: usize, first: usize) -> Self {
+        Self {
+            offsets: [0; BATCH],
+            fx: [0.0; BATCH],
+            fy: [0.0; BATCH],
+            sines: [[[0.0; BATCH]; 4]; 2],
+            scalar_weights: 0,
+            wx: [[0.0; BATCH]; MAX_TAPS],
+            wy: [[0.0; BATCH]; MAX_TAPS],
+            taps,
+            first,
+            len: 0,
+        }
+    }
+
+    /// Records pixel `len`'s fractions (and its Lanczos3 sines) and counts
+    /// it; the caller sets its offset.
+    #[inline(always)]
+    fn push_fractions(&mut self, kernel: SeparableKernel, fx: f32, fy: f32) {
+        let i = self.len;
+        self.fx[i] = fx;
+        self.fy[i] = fy;
+        if kernel == SeparableKernel::Lanczos3 {
+            for (axis, fraction) in [fx, fy].into_iter().enumerate() {
+                let sines = lanczos3_sines(fraction);
+                if lanczos3_near_tap(sines[0]) {
+                    self.scalar_weights |= 1 << i;
+                }
+                for (lanes, sine) in self.sines[axis].iter_mut().zip(sines) {
+                    lanes[i] = sine;
+                }
+            }
+        }
+        self.len += 1;
+    }
 }
 
 /// Writes one destination row's `[x_start, x_end)` of a single-channel
@@ -73,16 +122,7 @@ where
         return Ok(false);
     }
     let taps = kernel.taps();
-    let mut batch = Batch {
-        offsets: [0; BATCH],
-        fx: [0.0; BATCH],
-        fy: [0.0; BATCH],
-        wx: [[0.0; BATCH]; MAX_TAPS],
-        wy: [[0.0; BATCH]; MAX_TAPS],
-        taps,
-        first: x_start,
-        len: 0,
-    };
+    let mut batch = Batch::new(taps, x_start);
     let plane = Plane {
         data,
         stride: stride as i32,
@@ -90,10 +130,10 @@ where
     for dx in x_start..x_end {
         let point = map(dx, dy);
         let inside = point.x.is_finite() && point.y.is_finite() && {
-            let x_floor = point.x.floor();
-            let y_floor = point.y.floor();
-            let x_first = (x_floor as i32).saturating_sub(kernel.lead());
-            let y_first = (y_floor as i32).saturating_sub(kernel.lead());
+            let x_floor = floor_i32(point.x);
+            let y_floor = floor_i32(point.y);
+            let x_first = x_floor.saturating_sub(kernel.lead());
+            let y_first = y_floor.saturating_sub(kernel.lead());
             let inside = x_first >= 0
                 && y_first >= 0
                 && (x_first as usize).saturating_add(taps) <= width
@@ -102,21 +142,10 @@ where
                 if batch.len == 0 {
                     batch.first = dx;
                 }
-                let i = batch.len;
-                if kernel == SeparableKernel::Cubic {
-                    batch.fx[i] = point.x - x_floor;
-                    batch.fy[i] = point.y - y_floor;
-                } else {
-                    let wx = kernel.weights(point.x - x_floor);
-                    let wy = kernel.weights(point.y - y_floor);
-                    for k in 0..taps {
-                        batch.wx[k][i] = wx[k];
-                        batch.wy[k][i] = wy[k];
-                    }
-                }
                 // Inside the plane, which is at most `i32::MAX` bytes.
-                batch.offsets[i] = (y_first as usize * stride + x_first as usize) as i32;
-                batch.len += 1;
+                batch.offsets[batch.len] = (y_first as usize * stride + x_first as usize) as i32;
+                // Inside, so both floors are below `2^31` and exact as `f32`.
+                batch.push_fractions(kernel, point.x - x_floor as f32, point.y - y_floor as f32);
                 if batch.len == BATCH {
                     flush(&mut batch, plane, dst_row);
                 }
@@ -133,6 +162,27 @@ where
     Ok(true)
 }
 
+/// `x.floor() as i32` for finite `x` (saturating like `as i32`). aarch64
+/// floors in one instruction; elsewhere (x86 before SSE4.1, RISC-V
+/// without Zfa, 32-bit ARM) `floor` is a libm call, so truncation steps
+/// down for negative non-integers instead.
+#[inline(always)]
+fn floor_i32(x: f32) -> i32 {
+    #[cfg(target_arch = "aarch64")]
+    {
+        x.floor() as i32
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        let whole = x as i32;
+        if whole as f32 > x {
+            whole.saturating_sub(1)
+        } else {
+            whole
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Plane<'a> {
     data: &'a [u8],
@@ -145,24 +195,26 @@ fn flush(batch: &mut Batch, plane: Plane<'_>, dst_row: &mut [u8]) {
         return;
     }
     let dst = &mut dst_row[batch.first..batch.first + batch.len];
+    let len = batch.len;
     let (_, backend) = match batch.taps {
         4 => dispatch(Flush::<4> {
-            batch: &*batch,
+            batch: &mut *batch,
             plane,
             dst,
         }),
         _ => dispatch(Flush::<6> {
-            batch: &*batch,
+            batch: &mut *batch,
             plane,
             dst,
         }),
     };
-    eidos_frame::backend_tally::note(backend, batch.len);
+    eidos_frame::backend_tally::note(backend, len);
     batch.len = 0;
+    batch.scalar_weights = 0;
 }
 
 struct Flush<'a, const TAPS: usize> {
-    batch: &'a Batch,
+    batch: &'a mut Batch,
     plane: Plane<'a>,
     dst: &'a mut [u8],
 }
@@ -174,6 +226,9 @@ impl<const TAPS: usize> U8Kernel for Flush<'_, TAPS> {
     fn run<V: U8x>(self) {
         let lanes = <I32Of<V> as I32x>::LANES;
         let len = self.dst.len();
+        if TAPS == 6 {
+            lanczos3_lanes::<V>(self.batch, len);
+        }
         let mut i = 0;
         while i + lanes <= len {
             let out = sum_lanes::<I32Of<V>, TAPS>(self.batch, self.plane, i);
@@ -230,6 +285,72 @@ fn sum_lanes<W: I32x, const TAPS: usize>(batch: &Batch, plane: Plane<'_>, i: usi
     sums.round_half_away().max(W::splat(0)).min(W::splat(255))
 }
 
+/// The Lanczos3 weights of the batch's first `len` pixels, both axes:
+/// [`lanczos3_weights`](crate::interp_weights::lanczos3_weights) after its
+/// sines, in `f64` lanes in its order of operations, then the marked pixels
+/// again through the scalar weights.
+#[inline(always)]
+fn lanczos3_lanes<V: U8x>(batch: &mut Batch, len: usize) {
+    let lanes = <F64Of<V> as F64x>::LANES;
+    for axis in 0..2 {
+        let mut i = 0;
+        while i + lanes <= len {
+            lanczos3_axis::<F64Of<V>>(batch, axis, i);
+            i += lanes;
+        }
+        while i < len {
+            lanczos3_axis::<F64Of<Lane1>>(batch, axis, i);
+            i += 1;
+        }
+    }
+    let mut marked = batch.scalar_weights;
+    while marked != 0 {
+        let i = marked.trailing_zeros() as usize;
+        marked &= marked - 1;
+        let wx = SeparableKernel::Lanczos3.weights(batch.fx[i]);
+        let wy = SeparableKernel::Lanczos3.weights(batch.fy[i]);
+        for k in 0..6 {
+            batch.wx[k][i] = wx[k];
+            batch.wy[k][i] = wy[k];
+        }
+    }
+}
+
+/// One axis of [`lanczos3_lanes`] for pixels `i..i + D::LANES`. A lane whose
+/// tap sits on zero divides by zero here; the scalar pass overwrites it.
+#[inline(always)]
+fn lanczos3_axis<D: F64x>(batch: &mut Batch, axis: usize, i: usize) {
+    use core::f64::consts::PI;
+    let lanes = i..i + D::LANES;
+    let [x, s1, s3, c3] = batch.sines[axis]
+        .each_ref()
+        .map(|values| D::load(&values[lanes.clone()]));
+    // `-s1`, sign of zero included.
+    let minus_s1 = s1.mul(D::splat(-1.0));
+    let mut weights = [D::splat(0.0); MAX_TAPS];
+    let mut sum = D::splat(0.0);
+    for (k, weight) in weights.iter_mut().enumerate() {
+        let t = x.add(D::splat(2.0)).sub(D::splat(k as f64));
+        let sin_pi_t = if k % 2 == 0 { s1 } else { minus_s1 };
+        let sin_pi_t3 = s3
+            .mul(D::splat(LANCZOS3_COS_K[k]))
+            .add(c3.mul(D::splat(LANCZOS3_SIN_K[k])));
+        *weight = D::splat(3.0)
+            .mul(sin_pi_t)
+            .mul(sin_pi_t3)
+            .div(D::splat(PI * PI).mul(t).mul(t));
+        sum = sum.add(*weight);
+    }
+    let out = if axis == 0 {
+        &mut batch.wx
+    } else {
+        &mut batch.wy
+    };
+    for (row, weight) in out.iter_mut().zip(weights) {
+        weight.div(sum).store_f32(&mut row[lanes.clone()]);
+    }
+}
+
 /// [`cubic_weights`](crate::interp_weights::cubic_weights) per lane, in
 /// its order of unfused `f32` operations.
 #[inline(always)]
@@ -270,5 +391,129 @@ fn store_bytes<W: I32x>(values: W, dst: &mut [u8]) {
     values.store(&mut lanes[..W::LANES]);
     for (out, value) in dst.iter_mut().zip(lanes) {
         *out = value as u8;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::interp_weights::{cubic_weights, lanczos3_weights};
+    use eidos_frame::vector::F32Of;
+
+    /// Both kernels' lane weights for the batch's pixels.
+    struct LaneWeights<'a> {
+        batch: &'a mut Batch,
+        cubic: &'a mut [[f32; BATCH]; 4],
+    }
+
+    impl U8Kernel for LaneWeights<'_> {
+        type Output = ();
+
+        fn run<V: U8x>(self) {
+            let len = self.batch.len;
+            lanczos3_lanes::<V>(self.batch, len);
+            let lanes = <F32Of<V> as F32x>::LANES;
+            let mut i = 0;
+            while i + lanes <= len {
+                cubic_into::<F32Of<V>>(self.batch, self.cubic, i);
+                i += lanes;
+            }
+            while i < len {
+                cubic_into::<F32Of<Lane1>>(self.batch, self.cubic, i);
+                i += 1;
+            }
+        }
+    }
+
+    fn cubic_into<F: F32x>(batch: &Batch, out: &mut [[f32; BATCH]; 4], i: usize) {
+        let lanes = i..i + F::LANES;
+        let mut weights = [F::splat(0.0); MAX_TAPS];
+        cubic_lanes(F::load(&batch.fx[lanes.clone()]), &mut weights);
+        for (row, weight) in out.iter_mut().zip(weights) {
+            weight.store(&mut row[lanes.clone()]);
+        }
+    }
+
+    /// Every lane weight equals the scalar weight bit for bit: 2^16 even
+    /// fractions, fractions on and next to 0 and 1 (Lanczos3's scalar
+    /// hand-off), and batches of every length.
+    #[test]
+    fn lane_weights_match_the_scalar_weights_bit_for_bit() {
+        use daedalus_accel::Backend;
+        let mut pairs = Vec::new();
+        for op in [
+            "eidos.geometry.remap_cubic",
+            "eidos.geometry.remap_lanczos3",
+        ] {
+            for backend in [
+                Backend::Neon32,
+                Backend::Neon64,
+                Backend::Rvv,
+                Backend::X86Avx2,
+                Backend::X86Sse2,
+            ] {
+                pairs.push((op, backend));
+            }
+        }
+        crate::accel::conform_all(&pairs, || {
+            let near = [
+                0.0f32,
+                1e-30,
+                1e-12,
+                1e-10,
+                1e-9,
+                5e-9,
+                1e-8,
+                2e-8,
+                0.999_999_9,
+                0.999_999_94,
+                1.0,
+            ];
+            let fractions = (0..1u32 << 16)
+                .map(|k| k as f32 / 65536.0)
+                .chain(near)
+                .collect::<Vec<_>>();
+            let mut start = 0;
+            let mut len = 1;
+            while start < fractions.len() {
+                let chunk = &fractions[start..(start + len).min(fractions.len())];
+                start += chunk.len();
+                len = len % BATCH + 1;
+                let mut batch = Batch::new(6, 0);
+                for (i, &fx) in chunk.iter().enumerate() {
+                    let fy = chunk[chunk.len() - 1 - i];
+                    batch.push_fractions(SeparableKernel::Lanczos3, fx, fy);
+                }
+                let mut cubic = [[0.0; BATCH]; 4];
+                dispatch(LaneWeights {
+                    batch: &mut batch,
+                    cubic: &mut cubic,
+                });
+                for (i, &fx) in chunk.iter().enumerate() {
+                    let fy = chunk[chunk.len() - 1 - i];
+                    let (wx, wy) = (lanczos3_weights(fx), lanczos3_weights(fy));
+                    let cx = cubic_weights(fx);
+                    for k in 0..6 {
+                        assert_eq!(
+                            batch.wx[k][i].to_bits(),
+                            wx[k].to_bits(),
+                            "lanczos3 x={fx} tap {k}"
+                        );
+                        assert_eq!(
+                            batch.wy[k][i].to_bits(),
+                            wy[k].to_bits(),
+                            "lanczos3 y={fy} tap {k}"
+                        );
+                    }
+                    for k in 0..4 {
+                        assert_eq!(
+                            cubic[k][i].to_bits(),
+                            cx[k].to_bits(),
+                            "cubic x={fx} tap {k}"
+                        );
+                    }
+                }
+            }
+        });
     }
 }
