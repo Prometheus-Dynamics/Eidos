@@ -1,6 +1,9 @@
 pub(crate) use super::*;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
+mod orientation_buckets;
+use orientation_buckets::gradient_orientation_bucket;
+pub(crate) use orientation_buckets::{ORIENTATION_BUCKETS, ORIENTATION_RATIO_ONE};
 #[cfg(test)]
 mod orientation_table_tests;
 
@@ -954,103 +957,14 @@ pub(crate) fn gradient_orientation(gx: i16, gy: i16) -> u8 {
         return if gy > 0 { 191 } else { 64 };
     }
     if gx.unsigned_abs() <= GRADIENT_LUT_RADIUS && gy.unsigned_abs() <= GRADIENT_LUT_RADIUS {
-        return gradient_orientation_quadrant(gx, gy);
+        return gradient_orientation_bucket(gx, gy);
     }
     gradient_orientation_atan2(gx, gy)
 }
 
-/// Magnitude limit of the quadrant table on each axis. Sobel gradients of
-/// 8-bit luma stay inside it.
-const GRADIENT_LUT_RADIUS: u16 = 1020;
-const GRADIENT_LUT_SIDE: usize = GRADIENT_LUT_RADIUS as usize + 1;
-
-/// The orientation table for one quadrant. For magnitudes `(ax, ay)` with
-/// both at least 1, the four sign patterns of the gradient come from
-/// `theta = atan2(ay, ax)`: the negative-negative value is
-/// `round(theta * scale)`, and the positive-positive value is that plus 127
-/// or 128 (one carry bit). The positive-negative and negative-positive
-/// values are `255 - positive-positive` and `255 - negative-negative`
-/// except at a few entries where rounding breaks that identity; those are
-/// listed explicitly. The exhaustive test checks every entry against the
-/// direct per-quadrant evaluation. About 1.2 MB, against 4.2 MB for the
-/// four-quadrant table this replaces.
-struct GradientQuadrantTables {
-    negative_negative: Box<[u8]>,
-    positive_positive_carry: Box<[u64]>,
-    /// `(index, value)` of positive-negative entries that differ from
-    /// `255 - positive-positive`, sorted by index.
-    positive_negative_exceptions: Box<[(u32, u8)]>,
-    /// `(index, value)` of negative-positive entries that differ from
-    /// `255 - negative-negative`, sorted by index.
-    negative_positive_exceptions: Box<[(u32, u8)]>,
-}
-
-fn gradient_quadrant_tables() -> &'static GradientQuadrantTables {
-    static TABLES: OnceLock<GradientQuadrantTables> = OnceLock::new();
-    TABLES.get_or_init(|| {
-        let scale = 255.0 / (core::f32::consts::PI * 2.0);
-        let pi = core::f32::consts::PI;
-        let cells = GRADIENT_LUT_SIDE * GRADIENT_LUT_SIDE;
-        let mut negative_negative = vec![0u8; cells];
-        let mut carry = vec![0u64; cells.div_ceil(64)];
-        let mut positive_negative_exceptions = Vec::new();
-        let mut negative_positive_exceptions = Vec::new();
-        for ay in 1..=GRADIENT_LUT_RADIUS as usize {
-            for ax in 1..=GRADIENT_LUT_RADIUS as usize {
-                let theta = (ay as f32).atan2(ax as f32);
-                let index = ay * GRADIENT_LUT_SIDE + ax;
-                let positive_positive = ((theta + pi) * scale).round() as u8;
-                let positive_negative = ((pi - theta) * scale).round() as u8;
-                let negative_positive = ((pi * 2.0 - theta) * scale).round() as u8;
-                let nn = (theta * scale).round() as u8;
-                negative_negative[index] = nn;
-                if positive_positive == nn.wrapping_add(128) {
-                    carry[index / 64] |= 1 << (index % 64);
-                }
-                if positive_negative != 255 - positive_positive {
-                    positive_negative_exceptions.push((index as u32, positive_negative));
-                }
-                if negative_positive != 255 - nn {
-                    negative_positive_exceptions.push((index as u32, negative_positive));
-                }
-            }
-        }
-        GradientQuadrantTables {
-            negative_negative: negative_negative.into_boxed_slice(),
-            positive_positive_carry: carry.into_boxed_slice(),
-            positive_negative_exceptions: positive_negative_exceptions.into_boxed_slice(),
-            negative_positive_exceptions: negative_positive_exceptions.into_boxed_slice(),
-        }
-    })
-}
-
-fn quadrant_exception(exceptions: &[(u32, u8)], index: usize) -> Option<u8> {
-    let key = index as u32;
-    exceptions
-        .binary_search_by_key(&key, |&(entry, _)| entry)
-        .ok()
-        .map(|position| exceptions[position].1)
-}
-
-/// The orientation of a gradient whose components are both nonzero and
-/// within the quadrant table, read from the table and the sign pattern.
-fn gradient_orientation_quadrant(gx: i16, gy: i16) -> u8 {
-    let tables = gradient_quadrant_tables();
-    let index = gy.unsigned_abs() as usize * GRADIENT_LUT_SIDE + gx.unsigned_abs() as usize;
-    let nn = tables.negative_negative[index];
-    let carry = (tables.positive_positive_carry[index / 64] >> (index % 64)) & 1;
-    let pp = nn.wrapping_add(127).wrapping_add(carry as u8);
-    match (gx > 0, gy > 0) {
-        (true, true) => pp,
-        (true, false) => {
-            quadrant_exception(&tables.positive_negative_exceptions, index).unwrap_or(255 - pp)
-        }
-        (false, true) => {
-            quadrant_exception(&tables.negative_positive_exceptions, index).unwrap_or(255 - nn)
-        }
-        (false, false) => nn,
-    }
-}
+/// Magnitude limit of the bucket table on each axis. Sobel and Prewitt
+/// gradients of 8-bit luma stay inside it; Scharr can leave it.
+pub(crate) const GRADIENT_LUT_RADIUS: u16 = 1020;
 
 pub(crate) fn gradient_orientation_atan2(gx: i16, gy: i16) -> u8 {
     if gx == 0 && gy == 0 {

@@ -233,7 +233,7 @@ pub(crate) fn write_gradient_output_direct_row(
         GradientClampKind::Generic => unreachable!("generic gradient output uses row dispatch"),
     };
     // Magnitude is the primary output, so its kernel sets the label; the
-    // orientation row is secondary scalar output (see `crate::backend`).
+    // orientation row is secondary output (see `crate::backend`).
     let backend = if VECTOR_LAYER_GRADIENTS {
         gradient_clamp_row_vector(kernel, [a, b, c], width, magnitude)
     } else {
@@ -244,51 +244,8 @@ pub(crate) fn write_gradient_output_direct_row(
         };
         gradient_3x3_magnitude_u8_clamp_row(mode, a, b, c, width, magnitude)
     };
-    write_gradient_orientation_direct_row(a, b, c, width, kernel, orientation);
+    gradient_orientation_clamp_row_vector(kernel, [a, b, c], width, orientation);
     backend
-}
-
-pub(crate) fn write_gradient_orientation_direct_row(
-    a: &[u8],
-    b: &[u8],
-    c: &[u8],
-    width: usize,
-    kernel: SobelLikeKernel,
-    orientation: &mut [u8],
-) {
-    if width == 0 {
-        return;
-    }
-    orientation[0] = gradient_orientation_direct_pixel(a, b, c, (0, 0, width.min(2) - 1), kernel);
-    for (x, orientation_pixel) in orientation
-        .iter_mut()
-        .enumerate()
-        .take(width.saturating_sub(1))
-        .skip(1)
-    {
-        *orientation_pixel = gradient_orientation_direct_pixel(a, b, c, (x - 1, x, x + 1), kernel);
-    }
-    if width > 1 {
-        let x = width - 1;
-        orientation[x] = gradient_orientation_direct_pixel(a, b, c, (x - 1, x, x), kernel);
-    }
-}
-
-#[inline(always)]
-pub(crate) fn gradient_orientation_direct_pixel(
-    a: &[u8],
-    b: &[u8],
-    c: &[u8],
-    positions: (usize, usize, usize),
-    kernel: SobelLikeKernel,
-) -> u8 {
-    let (left, center, right) = positions;
-    let (gx, gy) = match kernel {
-        SobelLikeKernel::Sobel => sobel_components_strided(a, b, c, left, center, right, 1),
-        SobelLikeKernel::Prewitt => prewitt_components_strided(a, b, c, left, center, right, 1),
-        SobelLikeKernel::Scharr => scharr_components_strided(a, b, c, left, center, right, 1),
-    };
-    gradient_orientation(gx, gy)
 }
 
 #[derive(Clone, Copy)]

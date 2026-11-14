@@ -37,8 +37,45 @@ fn run_gradient(
     )
 }
 
-/// Magnitude matches the luma oracle for every layout and tail width, and
-/// derived layouts match the orientation of their materialized luma.
+/// The orientation of every pixel from `atan2` directly: per quadrant for
+/// gradients inside the bucket table (the formulas it was built from), on
+/// the signed components outside it and on the axes.
+fn orientation_oracle(src: &[u8], width: usize, height: usize, kernel: EdgeKernel) -> Vec<u8> {
+    let (kx, ky) = match kernel {
+        EdgeKernel::Sobel => (&SOBEL_X, &SOBEL_Y),
+        EdgeKernel::Prewitt => (&PREWITT_X, &PREWITT_Y),
+        EdgeKernel::Scharr => (&SCHARR_X, &SCHARR_Y),
+        _ => unreachable!("orientation needs a directional kernel"),
+    };
+    let pi = core::f32::consts::PI;
+    let scale = 255.0 / (pi * 2.0);
+    let mut out = vec![0; width * height];
+    for y in 0..height {
+        for x in 0..width {
+            let (gx, gy) = gradient_components_oracle(src, width, height, x, y, kx, ky);
+            let (gx, gy) = (gx as f32, gy as f32);
+            let inside = gx.abs().max(gy.abs()) <= 1020.0;
+            out[y * width + x] = if gx == 0.0 && gy == 0.0 {
+                0
+            } else if gx == 0.0 || gy == 0.0 || !inside {
+                ((gy.atan2(gx) + pi) * scale).round() as u8
+            } else {
+                let theta = gy.abs().atan2(gx.abs());
+                match (gx > 0.0, gy > 0.0) {
+                    (true, true) => ((theta + pi) * scale).round() as u8,
+                    (true, false) => ((pi - theta) * scale).round() as u8,
+                    (false, true) => ((pi * 2.0 - theta) * scale).round() as u8,
+                    (false, false) => (theta * scale).round() as u8,
+                }
+            };
+        }
+    }
+    out
+}
+
+/// Magnitude matches the luma oracle for every layout and tail width,
+/// native orientation matches the `atan2` oracle, and derived layouts match
+/// the orientation of their materialized luma.
 #[test]
 fn gradient_output_matches_oracles_for_every_layout_and_width() {
     crate::accel::conform_all(
@@ -111,6 +148,11 @@ fn gradient_output_matches_oracles_for_every_layout_and_width() {
                         let (_, native_orientation, _) =
                             run_gradient(&reference, config, width, height);
                         assert_eq!(orientation, native_orientation, "{context}");
+                        assert_eq!(
+                            native_orientation,
+                            orientation_oracle(&luma, width, height, config.kernel),
+                            "{context}"
+                        );
                         if crate::edges::vector_layer_gradients() {
                             assert_eq!(
                                 backend,
