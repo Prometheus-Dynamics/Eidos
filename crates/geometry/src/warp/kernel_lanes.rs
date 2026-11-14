@@ -1,15 +1,16 @@
 //! Cubic and Lanczos3 warps and remaps on the vector layer, one output pixel
-//! per `f32` lane.
+//! per `f32` lane, for one-channel, RGB and RGBA frames.
 //!
 //! A row is cut into batches of consecutive pixels whose taps all lie
-//! inside the source. Per pixel, the point, its tap origin and its
-//! fraction (cubic) or weights (Lanczos3, from `f64` sines) are computed
-//! exactly as [`sample_kernel_scalar`] computes them; the cubic weights
-//! then run in lanes (unfused `f32` operations in the scalar order), and so do
-//! the tap sums: a lane takes its taps from [`I32x::gather_pairs`]
-//! windows of the source plane and adds them with [`F32x::mul_add`] in the
-//! scalar order (each horizontal sum from zero, then the rows' sums into the
-//! total), so every backend writes the scalar bytes. A pixel with a tap
+//! inside the source. Per pixel, the point, its tap origin, its fraction
+//! and (Lanczos3) its libm sines are computed exactly as
+//! [`sample_kernel_scalar`] computes them; the weights then run in lanes
+//! (cubic in `f32`, Lanczos3 in `f64`, unfused, in the scalar order), and
+//! so do the tap sums: a lane takes a one-channel pixel's row of taps from
+//! one [`I32x::gather_pairs`] window and an RGB or RGBA pixel's taps two
+//! per window, and adds each channel's taps with [`F32x::mul_add`] in the
+//! scalar order (each horizontal sum from zero, then the rows' sums into
+//! the total), so every backend writes the scalar bytes. A pixel with a tap
 //! outside the source runs [`sample_kernel`] and ends the batch.
 
 use super::*;
@@ -30,6 +31,8 @@ const BATCH: usize = 64;
 struct Batch {
     /// Taps per axis (4 cubic, 6 Lanczos3).
     taps: usize,
+    /// Bytes per pixel, one per channel.
+    bpp: usize,
     /// The destination column of the batch's first pixel.
     first: usize,
     len: usize,
@@ -51,7 +54,7 @@ struct Batch {
 }
 
 impl Batch {
-    fn new(taps: usize, first: usize) -> Self {
+    fn new(taps: usize, bpp: usize, first: usize) -> Self {
         Self {
             offsets: [0; BATCH],
             fx: [0.0; BATCH],
@@ -61,6 +64,7 @@ impl Batch {
             wx: [[0.0; BATCH]; MAX_TAPS],
             wy: [[0.0; BATCH]; MAX_TAPS],
             taps,
+            bpp,
             first,
             len: 0,
         }
@@ -88,8 +92,23 @@ impl Batch {
     }
 }
 
-/// Writes one destination row's `[x_start, x_end)` of a single-channel
-/// cubic or Lanczos3 warp, `Ok(false)` when this route does not take the
+/// Whether the build has a native vector backend. On the portable arrays
+/// alone the per-pixel loop stays ahead for RGB and RGBA Lanczos3 (the
+/// lanes took 0.6% and 5% more x86 instructions), so those rows keep it.
+const NATIVE_LANES: bool = cfg!(any(
+    all(
+        feature = "x86",
+        any(target_arch = "x86", target_arch = "x86_64")
+    ),
+    all(
+        feature = "neon",
+        any(target_arch = "aarch64", target_arch = "arm")
+    ),
+    all(feature = "rvv", target_arch = "riscv64"),
+));
+
+/// Writes one destination row's `[x_start, x_end)` of a cubic or Lanczos3
+/// warp of one, three or four channels, `Ok(false)` when this route does not take the
 /// row (the caller's scalar loop does).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn kernel_row_lanes<F>(
@@ -104,25 +123,32 @@ pub(crate) fn kernel_row_lanes<F>(
 where
     F: Fn(usize, usize) -> PointF + Sync,
 {
-    if bpp != 1 || width == 0 || height == 0 || dst_row.len() < x_end {
+    // The warps take one-channel, RGB and RGBA frames, never two bytes.
+    if !matches!(bpp, 1 | 3 | 4)
+        || (bpp > 1 && kernel == SeparableKernel::Lanczos3 && !NATIVE_LANES)
+        || width == 0
+        || height == 0
+        || x_end.checked_mul(bpp).is_none_or(|end| dst_row.len() < end)
+    {
         return Ok(false);
     }
+    let row_bytes = width * bpp;
     let data = rows.as_bytes();
     let stride = rows.stride();
     // Offsets are `i32` lanes; the windows need eight readable bytes.
     if rows.len() < height
-        || rows.row_bytes() < width
+        || rows.row_bytes() < row_bytes
         || data.len() < 8
         || data.len() > i32::MAX as usize
         || (height - 1)
             .checked_mul(stride)
-            .and_then(|start| start.checked_add(width))
+            .and_then(|start| start.checked_add(row_bytes))
             .is_none_or(|end| end > data.len())
     {
         return Ok(false);
     }
     let taps = kernel.taps();
-    let mut batch = Batch::new(taps, x_start);
+    let mut batch = Batch::new(taps, bpp, x_start);
     let plane = Plane {
         data,
         stride: stride as i32,
@@ -143,7 +169,8 @@ where
                     batch.first = dx;
                 }
                 // Inside the plane, which is at most `i32::MAX` bytes.
-                batch.offsets[batch.len] = (y_first as usize * stride + x_first as usize) as i32;
+                batch.offsets[batch.len] =
+                    (y_first as usize * stride + x_first as usize * bpp) as i32;
                 // Inside, so both floors are below `2^31` and exact as `f32`.
                 batch.push_fractions(kernel, point.x - x_floor as f32, point.y - y_floor as f32);
                 if batch.len == BATCH {
@@ -155,7 +182,7 @@ where
         if !inside {
             flush(&mut batch, plane, dst_row);
             let sample = sample_kernel(rows, width, height, bpp, border, point, kernel)?;
-            dst_row[dx] = sample[0];
+            dst_row[dx * bpp..dx * bpp + bpp].copy_from_slice(&sample[..bpp]);
         }
     }
     flush(&mut batch, plane, dst_row);
@@ -194,62 +221,84 @@ fn flush(batch: &mut Batch, plane: Plane<'_>, dst_row: &mut [u8]) {
     if batch.len == 0 {
         return;
     }
-    let dst = &mut dst_row[batch.first..batch.first + batch.len];
+    let bpp = batch.bpp;
+    let dst = &mut dst_row[batch.first * bpp..(batch.first + batch.len) * bpp];
     let len = batch.len;
-    let (_, backend) = match batch.taps {
-        4 => dispatch(Flush::<4> {
-            batch: &mut *batch,
-            plane,
-            dst,
-        }),
-        _ => dispatch(Flush::<6> {
-            batch: &mut *batch,
-            plane,
-            dst,
-        }),
+    macro_rules! run {
+        ($taps:literal, $bpp:literal) => {
+            dispatch(Flush::<$taps, $bpp> {
+                batch: &mut *batch,
+                plane,
+                dst,
+            })
+        };
+    }
+    let (_, backend) = match (batch.taps, bpp) {
+        (4, 1) => run!(4, 1),
+        (4, 3) => run!(4, 3),
+        (4, _) => run!(4, 4),
+        (_, 1) => run!(6, 1),
+        (_, 3) => run!(6, 3),
+        (_, _) => run!(6, 4),
     };
     eidos_frame::backend_tally::note(backend, len);
     batch.len = 0;
     batch.scalar_weights = 0;
 }
 
-struct Flush<'a, const TAPS: usize> {
+struct Flush<'a, const TAPS: usize, const BPP: usize> {
     batch: &'a mut Batch,
     plane: Plane<'a>,
     dst: &'a mut [u8],
 }
 
-impl<const TAPS: usize> U8Kernel for Flush<'_, TAPS> {
+impl<const TAPS: usize, const BPP: usize> U8Kernel for Flush<'_, TAPS, BPP> {
     type Output = ();
 
     #[inline(always)]
     fn run<V: U8x>(self) {
         let lanes = <I32Of<V> as I32x>::LANES;
-        let len = self.dst.len();
+        let len = self.batch.len;
         if TAPS == 6 {
             lanczos3_lanes::<V>(self.batch, len);
         }
         let mut i = 0;
         while i + lanes <= len {
-            let out = sum_lanes::<I32Of<V>, TAPS>(self.batch, self.plane, i);
-            store_bytes::<I32Of<V>>(out, &mut self.dst[i..i + lanes]);
+            let out = sum_lanes::<I32Of<V>, TAPS, BPP>(self.batch, self.plane, i);
+            store_pixels::<I32Of<V>, BPP>(out, &mut self.dst[i * BPP..(i + lanes) * BPP]);
             i += lanes;
         }
         while i < len {
-            let out = sum_lanes::<I32Of<Lane1>, TAPS>(self.batch, self.plane, i);
-            store_bytes(out, &mut self.dst[i..i + 1]);
+            let out = sum_lanes::<I32Of<Lane1>, TAPS, BPP>(self.batch, self.plane, i);
+            store_pixels::<I32Of<Lane1>, BPP>(out, &mut self.dst[i * BPP..(i + 1) * BPP]);
             i += 1;
         }
     }
 }
 
-/// The rounded, saturated tap sums of the batch's pixels `i..i + W::LANES`.
+/// Channel `c` (`c < 4`) of a little-endian word of pixel bytes.
 #[inline(always)]
-fn sum_lanes<W: I32x, const TAPS: usize>(batch: &Batch, plane: Plane<'_>, i: usize) -> W {
+fn byte_of<W: I32x>(word: W, c: usize) -> W {
+    match c {
+        0 => word,
+        1 => word.shr::<8>(),
+        2 => word.shr::<16>(),
+        _ => word.shr::<24>(),
+    }
+    .and(W::splat(0xff))
+}
+
+/// The rounded, saturated tap sums of the batch's pixels `i..i + W::LANES`,
+/// per channel (entries past `BPP` are unused).
+#[inline(always)]
+fn sum_lanes<W: I32x, const TAPS: usize, const BPP: usize>(
+    batch: &Batch,
+    plane: Plane<'_>,
+    i: usize,
+) -> [W; 4] {
     let lanes = i..i + W::LANES;
     let mut offsets = W::load(&batch.offsets[lanes.clone()]);
     let row_step = W::splat(plane.stride);
-    let byte = W::splat(0xff);
     let zero = W::F32::splat(0.0);
     let mut wx = [zero; MAX_TAPS];
     let mut wy = [zero; MAX_TAPS];
@@ -262,27 +311,41 @@ fn sum_lanes<W: I32x, const TAPS: usize>(batch: &Batch, plane: Plane<'_>, i: usi
             wy[k] = W::F32::load(&batch.wy[k][lanes.clone()]);
         }
     }
-    let mut sums = zero;
+    let mut sums = [zero; 4];
     for ky in 0..TAPS {
-        // Bytes 0-3 of each window in `low`, bytes 4-7 in `high`.
-        let [low, high] = W::gather_pairs::<4>(plane.data, offsets);
-        let mut horizontal = zero;
-        for kx in 0..TAPS {
-            let word = if kx < 4 { low } else { high };
-            let tap = match kx % 4 {
-                0 => word,
-                1 => word.shr::<8>(),
-                2 => word.shr::<16>(),
-                _ => word.shr::<24>(),
+        let mut horizontal = [zero; 4];
+        if BPP == 1 {
+            // Bytes 0-3 of each window in `low`, bytes 4-7 in `high`.
+            let [low, high] = W::gather_pairs::<4>(plane.data, offsets);
+            for kx in 0..TAPS {
+                let word = if kx < 4 { low } else { high };
+                let tap = byte_of(word, kx % 4).to_f32();
+                horizontal[0] = tap.mul_add(wx[kx], horizontal[0]);
             }
-            .and(byte)
-            .to_f32();
-            horizontal = tap.mul_add(wx[kx], horizontal);
+        } else {
+            // Taps `2j` and `2j + 1` from one window: each word holds a
+            // pixel's channels in its low `BPP` bytes.
+            for pair in 0..TAPS / 2 {
+                let window = offsets.wrapping_add(W::splat((2 * pair * BPP) as i32));
+                let words = match BPP {
+                    3 => W::gather_pairs::<3>(plane.data, window),
+                    _ => W::gather_pairs::<4>(plane.data, window),
+                };
+                for (half, word) in words.into_iter().enumerate() {
+                    let kx = 2 * pair + half;
+                    for (c, sum) in horizontal.iter_mut().enumerate().take(BPP) {
+                        let tap = byte_of(word, c).to_f32();
+                        *sum = tap.mul_add(wx[kx], *sum);
+                    }
+                }
+            }
         }
-        sums = horizontal.mul_add(wy[ky], sums);
+        for (sum, value) in sums.iter_mut().zip(horizontal).take(BPP) {
+            *sum = value.mul_add(wy[ky], *sum);
+        }
         offsets = offsets.wrapping_add(row_step);
     }
-    sums.round_half_away().max(W::splat(0)).min(W::splat(255))
+    sums.map(|sum| sum.round_half_away().max(W::splat(0)).min(W::splat(255)))
 }
 
 /// The Lanczos3 weights of the batch's first `len` pixels, both axes:
@@ -385,12 +448,17 @@ fn cubic_lanes<F: F32x>(x: F, out: &mut [F; MAX_TAPS]) {
     out[3] = one.sub(w0).sub(w1).sub(w2);
 }
 
+/// Writes `W::LANES` pixels of `BPP` channels, interleaved.
 #[inline(always)]
-fn store_bytes<W: I32x>(values: W, dst: &mut [u8]) {
-    let mut lanes = [0i32; 8];
-    values.store(&mut lanes[..W::LANES]);
-    for (out, value) in dst.iter_mut().zip(lanes) {
-        *out = value as u8;
+fn store_pixels<W: I32x, const BPP: usize>(channels: [W; 4], dst: &mut [u8]) {
+    let mut lanes = [[0i32; 8]; 4];
+    for (values, lanes) in channels.into_iter().zip(&mut lanes).take(BPP) {
+        values.store(&mut lanes[..W::LANES]);
+    }
+    for (pixel, out) in dst.chunks_exact_mut(BPP).enumerate().take(W::LANES) {
+        for (c, out) in out.iter_mut().enumerate() {
+            *out = lanes[c][pixel] as u8;
+        }
     }
 }
 
@@ -479,7 +547,7 @@ mod tests {
                 let chunk = &fractions[start..(start + len).min(fractions.len())];
                 start += chunk.len();
                 len = len % BATCH + 1;
-                let mut batch = Batch::new(6, 0);
+                let mut batch = Batch::new(6, 1, 0);
                 for (i, &fx) in chunk.iter().enumerate() {
                     let fy = chunk[chunk.len() - 1 - i];
                     batch.push_fractions(SeparableKernel::Lanczos3, fx, fy);
