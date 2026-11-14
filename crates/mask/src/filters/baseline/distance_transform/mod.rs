@@ -611,6 +611,21 @@ pub(crate) struct SquaredDistanceColumnWork<'a> {
     costs: &'a mut [u32],
 }
 
+/// The squared distance down column `x` of `data` (rows `stride` apart):
+/// the lower envelope of the column's parabolas, then its rounded L2
+/// distance capped at `cap`.
+///
+/// The envelope reads and the column reads and writes are unchecked, on
+/// invariants the function establishes itself: the column's last index and
+/// the work buffers' lengths are checked once up front; the envelope count
+/// `k` grows by at most one per row after the first candidate, so at row
+/// `q` it is at most `q` (below `height`) and `starts[k + 1]` at most
+/// `starts[height]`; every change of `k` writes `starts[k + 1] = i64::MAX`,
+/// so the output pass, whose rows stay below `i64::MAX`, never steps past
+/// the final `k`.
+// Unchecked for speed: L2 distance transforms -25% aarch64 instructions
+// (op-metrics head-to-head, Cortex-A76 qemu, 1280x800).
+#[allow(unsafe_code)]
 pub(crate) fn squared_distance_transform_strided_u8_to_u8(
     data: &mut [u8],
     stride: usize,
@@ -622,42 +637,70 @@ pub(crate) fn squared_distance_transform_strided_u8_to_u8(
     if height == 0 {
         return;
     }
+    assert!(
+        (height - 1)
+            .checked_mul(stride)
+            .and_then(|offset| offset.checked_add(x))
+            .is_some_and(|last| last < data.len()),
+        "distance column runs past its plane"
+    );
+    let envelope = &mut work.envelope[..height];
+    let costs = &mut work.costs[..height];
+    let starts = &mut work.starts[..height + 1];
     let cap_u32 = cap as u32;
     let mut k = 0usize;
     let mut has_candidate = false;
 
     let mut index = x;
     for q in 0..height {
-        let cost = SQUARED_U8[data[index] as usize];
+        debug_assert!(index < data.len());
+        // SAFETY: `index = x + q * stride` with `q < height`, at most the
+        // last index, which the assert above put inside `data`.
+        let cost = SQUARED_U8[unsafe { *data.get_unchecked(index) } as usize];
         index += stride;
         if cost >= cap_u32 {
             continue;
         }
         if !has_candidate {
-            work.envelope[0] = q;
-            work.costs[0] = cost;
-            work.starts[0] = i64::MIN;
-            work.starts[1] = i64::MAX;
+            envelope[0] = q;
+            costs[0] = cost;
+            starts[0] = i64::MIN;
+            starts[1] = i64::MAX;
             has_candidate = true;
             continue;
         }
-        let mut s = distance_start_values(cost, q, work.costs[k], work.envelope[k]);
-        while k > 0 && s <= work.starts[k] {
-            k -= 1;
-            s = distance_start_values(cost, q, work.costs[k], work.envelope[k]);
-        }
-        if s <= work.starts[k] {
-            work.envelope[0] = q;
-            work.costs[0] = cost;
-            work.starts[0] = i64::MIN;
-            work.starts[1] = i64::MAX;
-            k = 0;
-        } else {
-            k += 1;
-            work.envelope[k] = q;
-            work.costs[k] = cost;
-            work.starts[k] = s;
-            work.starts[k + 1] = i64::MAX;
+        // `k` counts this row's earlier candidates less one, so `k < q`.
+        debug_assert!(k < q);
+        // SAFETY: `k < q < height`, the length of `envelope` and `costs`,
+        // and `starts` holds `height + 1`.
+        unsafe {
+            let mut s =
+                distance_start_values(cost, q, *costs.get_unchecked(k), *envelope.get_unchecked(k));
+            while k > 0 && s <= *starts.get_unchecked(k) {
+                k -= 1;
+                s = distance_start_values(
+                    cost,
+                    q,
+                    *costs.get_unchecked(k),
+                    *envelope.get_unchecked(k),
+                );
+            }
+            if s <= *starts.get_unchecked(k) {
+                envelope[0] = q;
+                costs[0] = cost;
+                starts[0] = i64::MIN;
+                starts[1] = i64::MAX;
+                k = 0;
+            } else {
+                // `k < q` before the step, so `k <= q < height` after it and
+                // `k + 1 <= height`.
+                k += 1;
+                debug_assert!(k < height);
+                *envelope.get_unchecked_mut(k) = q;
+                *costs.get_unchecked_mut(k) = cost;
+                *starts.get_unchecked_mut(k) = s;
+                *starts.get_unchecked_mut(k + 1) = i64::MAX;
+            }
         }
     }
 
@@ -668,23 +711,33 @@ pub(crate) fn squared_distance_transform_strided_u8_to_u8(
         return;
     }
 
+    let last = k;
     k = 0;
     let distance_table = rounded_l2_distance_table();
     let mut index = x;
     for q in 0..height {
-        while work.starts[k + 1] <= q as i64 {
-            k += 1;
+        // SAFETY: `starts[last + 1]` is `i64::MAX`, above every row, so `k`
+        // stops at `last` at most, and `last + 1 <= height`.
+        unsafe {
+            while *starts.get_unchecked(k + 1) <= q as i64 {
+                k += 1;
+            }
         }
-        let source = work.envelope[k];
+        debug_assert!(k <= last && index < data.len());
+        // SAFETY: `k <= last < height`.
+        let (source, cost) = unsafe { (*envelope.get_unchecked(k), *costs.get_unchecked(k)) };
         let delta = q.abs_diff(source) as u32;
-        let distance = work.costs[k]
+        let distance = cost
             .saturating_add(delta.saturating_mul(delta))
             .min(cap_u32);
-        data[index] = if distance >= MAX_U8_DISTANCE_SQUARED {
+        let value = if distance >= MAX_U8_DISTANCE_SQUARED {
             255
         } else {
             distance_table[distance as usize]
         };
+        // SAFETY: as in the first pass, `index` is at most the column's
+        // last index, checked against `data` up front.
+        unsafe { *data.get_unchecked_mut(index) = value };
         index += stride;
     }
 }
