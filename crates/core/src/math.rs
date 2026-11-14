@@ -55,7 +55,16 @@ mod tests {
         specials.into_iter().chain(sweep).chain(bits)
     }
 
+    /// Bit-identical, or both NaN: IEEE 754 leaves a NaN result's payload
+    /// open, and it differs by target (libm's software `sqrt` on armv7
+    /// returns the canonical NaN where the VFP `vsqrt` keeps the input's
+    /// payload).
     fn same_f32(a: f32, b: f32) -> bool {
+        a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())
+    }
+
+    /// [`same_f32`] for `f64`.
+    fn same_f64(a: f64, b: f64) -> bool {
         a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())
     }
 
@@ -107,12 +116,12 @@ mod tests {
                 assert!(same_f32(Float::powi(x, n), x.powi(n)), "powi {x} {n}");
             }
             let xd = f64::from(x);
-            assert_eq!(Float::sqrt(xd).to_bits(), xd.sqrt().to_bits());
-            assert_eq!(Float::round(xd).to_bits(), xd.round().to_bits());
-            assert_eq!(Float::floor(xd).to_bits(), xd.floor().to_bits());
-            assert_eq!(
-                Float::mul_add(xd, 1.5, -0.25).to_bits(),
-                xd.mul_add(1.5, -0.25).to_bits()
+            assert!(same_f64(Float::sqrt(xd), xd.sqrt()), "sqrt {xd}");
+            assert!(same_f64(Float::round(xd), xd.round()), "round {xd}");
+            assert!(same_f64(Float::floor(xd), xd.floor()), "floor {xd}");
+            assert!(
+                same_f64(Float::mul_add(xd, 1.5, -0.25), xd.mul_add(1.5, -0.25)),
+                "mul_add {xd}"
             );
         }
     }
