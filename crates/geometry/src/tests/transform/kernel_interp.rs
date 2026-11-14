@@ -563,3 +563,80 @@ fn kernel_warps_reproduce_integer_translations_and_skip_fails() {
         assert!(matches!(err, EidosError::InvalidFrameDescriptor { .. }));
     }
 }
+
+/// The vector-layer route against the scalar sampler, bit for bit: one
+/// channel, rotated and scaled maps that cross the source edges (so batches
+/// break around border pixels), destination widths around every register
+/// and batch tail, every border mode.
+#[test]
+fn kernel_remap_lanes_match_the_scalar_sampler_exactly() {
+    use daedalus_accel::Backend;
+    let mut pairs = Vec::new();
+    for op in [
+        "eidos.geometry.remap_cubic",
+        "eidos.geometry.remap_lanczos3",
+        "eidos.geometry.warp_affine_cubic",
+        "eidos.geometry.warp_affine_lanczos3",
+        "eidos.geometry.warp_perspective_cubic",
+        "eidos.geometry.warp_perspective_lanczos3",
+    ] {
+        for backend in [
+            Backend::Neon32,
+            Backend::Neon64,
+            Backend::Rvv,
+            Backend::X86Avx2,
+            Backend::X86Sse2,
+        ] {
+            pairs.push((op, backend));
+        }
+    }
+    crate::accel::conform_all(&pairs, || {
+        let (sw, sh) = (61usize, 37usize);
+        let src_bytes = pattern(sw, sh, 1);
+        let src = packed_frame(sw, sh, 1, &src_bytes);
+        let rows = src.visible_rows(0).expect("source rows");
+        for interpolation in [Interpolation::Cubic, Interpolation::Lanczos3] {
+            let kernel = crate::interp_weights::SeparableKernel::from_interpolation(interpolation)
+                .expect("separable kernel");
+            for dw in (1..=20).chain([63, 64, 65, 129, 200]) {
+                let dh = 3usize;
+                let (angle, scale) = (0.3 + dw as f32 * 0.01, 0.31 + (dw % 7) as f32 * 0.05);
+                let (sin, cos) = angle.sin_cos();
+                let map = (0..dh)
+                    .flat_map(|y| {
+                        (0..dw).map(move |x| {
+                            let (u, v) = (x as f32 - dw as f32 * 0.4, y as f32 * 7.0 - 7.0);
+                            PointF {
+                                x: 30.0 + scale * (cos * u - sin * v) + 0.37,
+                                y: 18.0 + scale * (sin * u + cos * v) - 0.21,
+                            }
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                for border in BORDERS {
+                    let mut dst = blank_frame(dw, dh, 1);
+                    Remapper::new()
+                        .apply(RemapArgs {
+                            src: &src,
+                            dst: &mut dst,
+                            map: &map,
+                            interpolation,
+                            border,
+                        })
+                        .expect("remap");
+                    let actual = visible_plane_bytes(&dst, dw, dh);
+                    for (i, point) in map.iter().enumerate() {
+                        let expected = crate::warp::sample_kernel_scalar(
+                            rows, sw, sh, 1, border, *point, kernel,
+                        )
+                        .expect("scalar sample")[0];
+                        assert_eq!(
+                            actual[i], expected,
+                            "{interpolation:?} {border:?} dw={dw} pixel {i} at {point:?}"
+                        );
+                    }
+                }
+            }
+        }
+    });
+}

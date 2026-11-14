@@ -141,6 +141,17 @@ where
             )? {
                 return Ok(());
             }
+            if super::kernel_lanes::kernel_row_lanes(
+                src_rows,
+                (src_width, src_height, bpp),
+                border,
+                map,
+                (dy, x_start, x_end),
+                kernel,
+                dst_row,
+            )? {
+                return Ok(());
+            }
             for dx in x_start..x_end {
                 let point = map(dx, dy);
                 let sample =
