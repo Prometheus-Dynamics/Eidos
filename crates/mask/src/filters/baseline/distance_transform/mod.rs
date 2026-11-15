@@ -7,7 +7,9 @@ use eidos_frame::row_execution::{self, ExecutionSummary};
 use eidos_frame::vector::{TileRows, U8Kernel, U8x, dispatch};
 use eidos_frame::worker_scratch::WorkerScratchPool;
 mod helpers;
+mod lanes;
 pub(crate) use helpers::*;
+use lanes::{LaneStacks, l2_lane_columns, lane_pass_available};
 
 pub(crate) fn distance_transform_l1(
     src: &MaskFrame,
@@ -159,21 +161,30 @@ pub(crate) fn distance_transform_l2(
         return Ok(ExecutionSummary::serial());
     }
 
+    let lanes = lane_pass_available();
+    let stacks = &mut columns.lane_stacks;
     l2_serial_strips(
         &mut columns.strip,
         dst_data,
         dst_stride,
         width,
         height,
-        |strip, first, strip_stride| {
-            squared_distance_transform_strided_u8_to_u8(
-                strip,
-                strip_stride,
-                first,
-                height,
-                buffers.work(height),
-                OUTPUT_CAP,
-            );
+        |strip, count, strip_stride| {
+            let done = if lanes {
+                l2_lane_columns(strip, strip_stride, count, height, stacks, OUTPUT_CAP)
+            } else {
+                0
+            };
+            for first in done..count {
+                squared_distance_transform_strided_u8_to_u8(
+                    strip,
+                    strip_stride,
+                    first,
+                    height,
+                    buffers.work(height),
+                    OUTPUT_CAP,
+                );
+            }
         },
     );
     Ok(ExecutionSummary::serial())
@@ -540,19 +551,21 @@ pub(crate) fn l2_distance_threshold_seeds(
         dst_stride,
         width,
         height,
-        |strip, first, strip_stride| {
-            squared_distance_transform_strided_u8_to_threshold_mask(
-                strip,
-                strip_stride,
-                first,
-                height,
-                SquaredDistanceColumnWork {
-                    envelope: &mut envelope[..height],
-                    starts: &mut starts[..height.saturating_add(1)],
-                    costs: &mut row_input[..height],
-                },
-                squared_cutoff,
-            );
+        |strip, count, strip_stride| {
+            for first in 0..count {
+                squared_distance_transform_strided_u8_to_threshold_mask(
+                    strip,
+                    strip_stride,
+                    first,
+                    height,
+                    SquaredDistanceColumnWork {
+                        envelope: &mut envelope[..height],
+                        starts: &mut starts[..height.saturating_add(1)],
+                        costs: &mut row_input[..height],
+                    },
+                    squared_cutoff,
+                );
+            }
         },
     );
 
@@ -839,6 +852,8 @@ pub(crate) struct L2Columns {
     work: WorkerScratchPool<ColumnBuffers>,
     /// The serial pass's strip of [`L2_STRIP_COLUMNS`] copied columns.
     strip: Vec<u8>,
+    /// The lane column pass's envelope stacks.
+    lane_stacks: LaneStacks,
 }
 
 /// Columns the serial column pass copies out at once: one register-wide
@@ -876,6 +891,7 @@ impl L2Columns {
         });
         plane
             + self.strip.capacity()
+            + self.lane_stacks.capacity_bytes()
             + self.work.retained_bytes(|buffers| {
                 buffers.envelope.capacity() * core::mem::size_of::<usize>()
                     + buffers.starts.capacity() * core::mem::size_of::<i64>()
@@ -1001,8 +1017,8 @@ impl L2Columns {
 /// (rows `stride` apart) on this thread. Strips of [`L2_STRIP_COLUMNS`]
 /// columns are copied row by row into `strip` (rows `L2_STRIP_COLUMNS`
 /// apart, small enough to stay in the data cache), and `column(strip,
-/// first, strip_stride)` transforms the column starting at byte `first`
-/// there before the strip is copied back. The column pass walking the
+/// count, strip_stride)` transforms its `count` columns there before the
+/// strip is copied back. The column pass walking the
 /// plane `stride` apart missed the data cache on nearly every row; a strip
 /// reads each cache line of its columns once. Each column's transform only
 /// reads its own column, so the result is the strided pass's.
@@ -1025,9 +1041,7 @@ fn l2_serial_strips(
         } else {
             copy_strip_tail(data, stride, x0, count, height, strip, true);
         }
-        for c in 0..count {
-            column(strip, c, L2_STRIP_COLUMNS);
-        }
+        column(strip, count, L2_STRIP_COLUMNS);
         if count == L2_STRIP_COLUMNS {
             copy_strip(data, stride, x0, height, strip, false);
         } else {

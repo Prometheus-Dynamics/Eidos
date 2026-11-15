@@ -7375,7 +7375,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.skeletonize",
         Backend::PortableSimd,
         "crates/mask/src/filters/baseline/skeletonize_zhang_suen/thinning.rs",
-        "eidos_mask::filters::downscale_kernel::vector_blocks_match_the_frame_row_for_every_tail_and_edge_value",
+        "eidos_mask::filters::baseline::distance_transform::lanes::lane_columns_match_the_scalar_column_pass",
     ),
     Kernel::implemented(
         "eidos.mask.skeletonize",
@@ -7430,7 +7430,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.skeletonize_zhang_suen",
         Backend::PortableSimd,
         "crates/mask/src/filters/baseline/skeletonize_zhang_suen/thinning.rs",
-        "eidos_mask::filters::downscale_kernel::vector_blocks_match_the_frame_row_for_every_tail_and_edge_value",
+        "eidos_mask::filters::baseline::distance_transform::lanes::lane_columns_match_the_scalar_column_pass",
     ),
     Kernel::implemented(
         "eidos.mask.skeletonize_zhang_suen",
@@ -7485,7 +7485,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.fill_holes",
         Backend::PortableSimd,
         "crates/mask/src/filters/baseline/holes_border/mod.rs",
-        "eidos_mask::filters::downscale_kernel::vector_blocks_match_the_frame_row_for_every_tail_and_edge_value",
+        "eidos_mask::filters::baseline::distance_transform::lanes::lane_columns_match_the_scalar_column_pass",
     ),
     Kernel::implemented(
         "eidos.mask.fill_holes",
@@ -7700,7 +7700,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.filter_majority",
         Backend::PortableSimd,
         "crates/mask/src/filters/baseline/distance_transform/mod.rs",
-        "eidos_mask::filters::downscale_kernel::vector_blocks_match_the_frame_row_for_every_tail_and_edge_value",
+        "eidos_mask::filters::baseline::distance_transform::lanes::lane_columns_match_the_scalar_column_pass",
     ),
     Kernel::implemented(
         "eidos.mask.filter_majority",
@@ -7978,7 +7978,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.apply_sparse",
         Backend::PortableSimd,
         "crates/mask/src/filters/baseline/distance_transform/mod.rs",
-        "eidos_mask::filters::downscale_kernel::vector_blocks_match_the_frame_row_for_every_tail_and_edge_value",
+        "eidos_mask::filters::baseline::distance_transform::lanes::lane_columns_match_the_scalar_column_pass",
     ),
     Kernel::implemented(
         "eidos.mask.apply_sparse",
@@ -8033,7 +8033,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.prune_sparse",
         Backend::PortableSimd,
         "crates/mask/src/filters/baseline/distance_transform/mod.rs",
-        "eidos_mask::filters::downscale_kernel::vector_blocks_match_the_frame_row_for_every_tail_and_edge_value",
+        "eidos_mask::filters::baseline::distance_transform::lanes::lane_columns_match_the_scalar_column_pass",
     ),
     Kernel::implemented(
         "eidos.mask.prune_sparse",
