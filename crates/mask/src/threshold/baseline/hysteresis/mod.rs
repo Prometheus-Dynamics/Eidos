@@ -101,14 +101,19 @@ fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
             &mut state[row_start..row_start + width],
             packed_classification,
         )?;
-        for value in &state[row_start..row_start + width] {
-            if *value == STRONG {
-                diagnostics.initial_strong_pixels =
-                    diagnostics.initial_strong_pixels.saturating_add(1);
-            } else if *value == WEAK {
-                diagnostics.initial_weak_pixels = diagnostics.initial_weak_pixels.saturating_add(1);
-            }
-        }
+        let classified = &state[row_start..row_start + width];
+        // Branch-free counts, so the compiler can vectorise them.
+        let strong = classified
+            .iter()
+            .map(|&v| usize::from(v == STRONG))
+            .sum::<usize>();
+        let weak = classified
+            .iter()
+            .map(|&v| usize::from(v == WEAK))
+            .sum::<usize>();
+        diagnostics.initial_strong_pixels =
+            diagnostics.initial_strong_pixels.saturating_add(strong);
+        diagnostics.initial_weak_pixels = diagnostics.initial_weak_pixels.saturating_add(weak);
     }
     diagnostics.classify_time_ns = classify_start.elapsed().as_nanos();
 
@@ -117,17 +122,17 @@ fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
     if stride == width {
         for y in 0..height {
             let row_start = y * width;
-            let mut next_x = 0usize;
-            while let Some(offset) =
-                next_hysteresis_strong(&state[row_start..row_start + width], next_x)
-            {
-                let x = next_x + offset;
-                let index = row_start + x;
+            for_each_hysteresis_strong_near_weak(state, width, width, height, y, |state, x| {
                 promote_weak_hysteresis_neighbors_contiguous_scan(
-                    state, queue, width, height, x, y, index,
+                    state,
+                    queue,
+                    width,
+                    height,
+                    x,
+                    y,
+                    row_start + x,
                 );
-                next_x = x + 1;
-            }
+            });
             drain_hysteresis_queue_contiguous_scan_if_large(
                 state,
                 queue,
@@ -141,12 +146,7 @@ fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
     } else {
         let strided_shape = StridedHysteresisShape::new(shape, stride);
         for y in 0..height {
-            let row_start = y * stride;
-            let mut next_x = 0usize;
-            while let Some(offset) =
-                next_hysteresis_strong(&state[row_start..row_start + width], next_x)
-            {
-                let x = next_x + offset;
+            for_each_hysteresis_strong_near_weak(state, stride, width, height, y, |state, x| {
                 promote_weak_hysteresis_neighbors_strided_scan(
                     state,
                     queue,
@@ -155,8 +155,7 @@ fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
                     y,
                     y * width + x,
                 );
-                next_x = x + 1;
-            }
+            });
             drain_hysteresis_queue_strided_scan_if_large(
                 state,
                 queue,
@@ -182,10 +181,53 @@ fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
     Ok(diagnostics)
 }
 
+/// Pixels per block of [`for_each_hysteresis_strong_near_weak`].
+const HYSTERESIS_BLOCK: usize = 32;
+
+/// Calls `promote(state, x)` for every strong pixel of row `y` from left to
+/// right, reading the state as it changes (a pixel `promote` turns strong
+/// ahead of `x` is visited too), except in blocks of
+/// [`HYSTERESIS_BLOCK`] pixels with no weak pixel in rows `y - 1..=y + 1`
+/// one column either side: there every promotion finds no weak neighbour
+/// and changes nothing, and none can appear, since promotion only turns
+/// weak pixels strong. The promotions and queue pushes are the full scan's,
+/// in its order.
 #[inline]
-fn next_hysteresis_strong(row: &[u8], start: usize) -> Option<usize> {
+fn for_each_hysteresis_strong_near_weak(
+    state: &mut [u8],
+    stride: usize,
+    width: usize,
+    height: usize,
+    y: usize,
+    mut promote: impl FnMut(&mut [u8], usize),
+) {
+    const WEAK: u8 = 1;
     const STRONG: u8 = 2;
-    row.get(start..)?.iter().position(|value| *value == STRONG)
+    let row_start = y * stride;
+    let first_row = y.saturating_sub(1);
+    let last_row = (y + 1).min(height - 1);
+    let mut x0 = 0usize;
+    while x0 < width {
+        let end = (x0 + HYSTERESIS_BLOCK).min(width);
+        let block = &state[row_start + x0..row_start + end];
+        let any_strong = block.iter().fold(false, |any, &v| any | (v == STRONG));
+        if any_strong {
+            let (left, right) = (x0.saturating_sub(1), (end + 1).min(width));
+            let any_weak = (first_row..=last_row).any(|yy| {
+                state[yy * stride + left..yy * stride + right]
+                    .iter()
+                    .fold(false, |any, &v| any | (v == WEAK))
+            });
+            if any_weak {
+                for x in x0..end {
+                    if state[row_start + x] == STRONG {
+                        promote(state, x);
+                    }
+                }
+            }
+        }
+        x0 = end;
+    }
 }
 
 pub(crate) fn classify_hysteresis_row(
