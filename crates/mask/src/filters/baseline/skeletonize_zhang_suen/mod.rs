@@ -233,28 +233,25 @@ pub(crate) fn skeleton_erode_rect3x3_bounded(
                     shard.bounds.include(last + 1, y);
                 }
             } else {
-                // The span and its one-column margins, sliced once, so each
-                // pixel reads three fixed three-byte windows unchecked.
-                let span = &mut dst[min_x..=max_x];
+                // The span with its one-column margins: the 3x3 erosion
+                // kernel writes the span (0 or 255) and leaves the margins.
+                // The span is clear (`clear_bounds`), so writing its zeros
+                // changes nothing; its first and last survivors give the
+                // bounds.
                 let margins = min_x - 1..max_x + 2;
-                let windows = prev[margins.clone()]
-                    .windows(3)
-                    .zip(curr[margins.clone()].windows(3))
-                    .zip(next[margins].windows(3));
-                for (i, (pixel, ((prev, curr), next))) in span.iter_mut().zip(windows).enumerate() {
-                    let eroded = prev[0] != 0
-                        && prev[1] != 0
-                        && prev[2] != 0
-                        && curr[0] != 0
-                        && curr[1] != 0
-                        && curr[2] != 0
-                        && next[0] != 0
-                        && next[1] != 0
-                        && next[2] != 0;
-                    if eroded {
-                        *pixel = 255;
-                        shard.bounds.include(min_x + i, y);
-                    }
+                eidos_frame::binary_morphology_3x3_inner_row(
+                    eidos_frame::BinaryMorphology3x3Mode::Erode,
+                    &prev[margins.clone()],
+                    &curr[margins.clone()],
+                    &next[margins.clone()],
+                    &mut dst[margins],
+                );
+                let span = &dst[min_x..=max_x];
+                if let Some(first) = eidos_frame::first_nonzero_u8(span) {
+                    let last = eidos_frame::last_nonzero_u8(span)
+                        .expect("bounded skeleton erosion span has a first foreground pixel");
+                    shard.bounds.include(min_x + first, y);
+                    shard.bounds.include(min_x + last, y);
                 }
             }
             Ok(())
