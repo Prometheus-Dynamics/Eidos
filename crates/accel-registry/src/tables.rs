@@ -14503,6 +14503,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
         reason: "dispatch or helper code of mask.threshold; its kernels are registered under the family's ops",
     },
     Exempt {
+        path: "crates/mask/src/threshold/baseline/x86_impl/radius3_fused.rs",
+        reason: "dispatch or helper code of mask.threshold; its kernels are registered under the family's ops",
+    },
+    Exempt {
         path: "crates/mask/src/tile_mean/tile_mean_neon.rs",
         reason: "dispatch or helper code of mask.threshold; its kernels are registered under the family's ops",
     },

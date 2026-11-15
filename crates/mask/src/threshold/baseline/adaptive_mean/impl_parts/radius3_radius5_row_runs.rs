@@ -518,6 +518,207 @@ pub(crate) fn adaptive_mean_radius3_fused_row_compact_runs_u16(
     true
 }
 
+/// One steady-state radius-3 row with its column-sum update fused into the
+/// SSE2 row kernel (`super::x86::r3_fused_row_u16`, used without AVX2): the same runs
+/// and column sums as the column update followed by
+/// [`adaptive_mean_radius3_threshold_luma_row_compact_runs_u16`] with a
+/// window of seven rows. Returns false, touching nothing, when it does not
+/// apply.
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn adaptive_mean_radius3_fused_row_compact_runs_x86(
+    src_data: &[u8],
+    new_row: &[u8],
+    old_row: &[u8],
+    column_sums: &mut [u16],
+    width: usize,
+    offset: i16,
+    polarity: ThresholdPolarity,
+    runs: &mut CompactRunImage,
+) -> bool {
+    const NO_RUN: usize = usize::MAX;
+    const RADIUS: usize = 3;
+    if width < 32
+        || !matches!(offset, 2..=10)
+        || src_data.len() < width
+        || new_row.len() < width
+        || old_row.len() < width
+        || column_sums.len() < width
+    {
+        return false;
+    }
+    let mut run_start = NO_RUN;
+    let Some(x) = super::x86::r3_fused_row_u16(
+        src_data,
+        new_row,
+        old_row,
+        &mut column_sums[..width],
+        width,
+        offset,
+        polarity,
+        &mut run_start,
+        runs,
+        |sums, run_start, runs| {
+            radius3_row_bits_into_runs::<1>(
+                src_data, sums, width, 7, offset, polarity, 0, RADIUS, run_start, runs,
+            )
+        },
+    ) else {
+        return false;
+    };
+    radius3_row_bits_into_runs::<1>(
+        src_data, &column_sums[..width], width, 7, offset, polarity, x, width, &mut run_start, runs,
+    );
+    if run_start != NO_RUN {
+        runs.push_run_reserved(RowRun {
+            start_x: run_start as u16,
+            end_x: width as u16,
+        });
+    }
+    true
+}
+
+/// One steady-state radius-3 row with its column-sum update fused into the
+/// interior kernel (RVV: [`super::rvv::radius3_fused_interior_bytes`];
+/// armv7 NEON: [`super::armv7::radius3_fused_interior_bytes`]): the same
+/// runs and column sums as the column update followed by
+/// [`adaptive_mean_radius3_threshold_luma_row_compact_runs_u16`] with a
+/// window of seven rows. Returns false, touching nothing, when it does not
+/// apply.
+#[cfg(any(
+    all(feature = "rvv", target_arch = "riscv64"),
+    all(feature = "neon", target_arch = "arm", target_os = "linux")
+))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn adaptive_mean_radius3_fused_row_compact_runs_bytes(
+    src_data: &[u8],
+    new_row: &[u8],
+    old_row: &[u8],
+    column_sums: &mut [u16],
+    width: usize,
+    offset: i16,
+    polarity: ThresholdPolarity,
+    runs: &mut CompactRunImage,
+) -> bool {
+    const NO_RUN: usize = usize::MAX;
+    const RADIUS: usize = 3;
+    const CHUNK: usize = 256;
+    #[cfg(target_arch = "riscv64")]
+    let (ready, backend) = (eidos_frame::rvv::available(), eidos_core::CvBackendKind::Rvv);
+    #[cfg(target_arch = "arm")]
+    let (ready, backend) = (eidos_frame::armv7::available(), eidos_core::CvBackendKind::NeonArmv7);
+    if width < 16
+        || !matches!(offset, 2..=10)
+        || src_data.len() < width
+        || new_row.len() < width
+        || old_row.len() < width
+        || column_sums.len() < width
+        || !ready
+    {
+        return false;
+    }
+    let column_sums = &mut column_sums[..width];
+    let update = |sums: &mut [u16], from: usize, to: usize| {
+        for j in from..to {
+            sums[j] = sums[j]
+                .wrapping_add(u16::from(new_row[j]))
+                .wrapping_sub(u16::from(old_row[j]));
+        }
+    };
+    // Columns `..updated` are updated: the left edge needs six, each chunk
+    // at least those left of its first pixel + 3 and at most those left of
+    // its first pixel + 5 (exactly + 3 for RVV), and leaves at least those
+    // left of its end + 3.
+    update(column_sums, 0, 2 * RADIUS);
+    let mut updated = 2 * RADIUS;
+    let mut run_start = NO_RUN;
+    radius3_row_bits_into_runs::<1>(
+        src_data, column_sums, width, 7, offset, polarity, 0, RADIUS, &mut run_start, runs,
+    );
+    eidos_frame::backend_tally::note(backend, width - 2 * RADIUS);
+    // As in `radius3_row_bits_into_runs`: count 49, half 24, and the row
+    // constant `(offset + 1) * 49` (positive for these offsets) raises the
+    // threshold.
+    let invert = u8::from(polarity == ThresholdPolarity::BinaryInv);
+    let raise = (offset as u16 + 1) * 49;
+    let interior_end = width - RADIUS;
+    let mut bytes = [0u8; CHUNK];
+    let mut x = RADIUS;
+    while x < interior_end {
+        let end = (x + CHUNK).min(interior_end);
+        let n = end - x;
+        #[cfg(target_arch = "riscv64")]
+        let done = {
+            let ok = super::rvv::radius3_fused_interior_bytes(
+                &src_data[x..],
+                &new_row[x + RADIUS..],
+                &old_row[x + RADIUS..],
+                &mut column_sums[x - RADIUS..],
+                49,
+                24,
+                raise,
+                0,
+                invert,
+                &mut bytes[..n],
+            );
+            debug_assert!(ok, "V was checked above");
+            debug_assert_eq!(updated, x + RADIUS);
+            updated = end + RADIUS;
+            n
+        };
+        #[cfg(target_arch = "arm")]
+        let done = {
+            // The kernel finds eight columns updated from `x - 3`.
+            let start = (x + RADIUS + 2).min(width);
+            update(column_sums, updated, start);
+            updated = updated.max(start);
+            let done = if updated == x + RADIUS + 2 && x + RADIUS + 2 + (n & !7) <= width {
+                super::armv7::radius3_fused_interior_bytes(
+                    &src_data[x..],
+                    &new_row[x + RADIUS + 2..],
+                    &old_row[x + RADIUS + 2..],
+                    &mut column_sums[x - RADIUS..],
+                    49,
+                    24,
+                    raise,
+                    invert,
+                    &mut bytes[..n],
+                )
+            } else {
+                0
+            };
+            updated += done;
+            update(column_sums, updated, end + RADIUS);
+            updated = updated.max(end + RADIUS);
+            done
+        };
+        for k in done..n {
+            let px = x + k;
+            let window: u16 = column_sums[px - RADIUS..=px + RADIUS].iter().sum::<u16>() + 24;
+            let threshold = (u16::from(src_data[px]) * 49).saturating_add(raise);
+            bytes[k] = u8::from(window < threshold) ^ invert;
+        }
+        let groups = n.div_ceil(64);
+        let mut words = [0u64; CHUNK / 64];
+        pack_groups(&bytes, groups, &mut words);
+        for (word, bits) in words[..groups].iter().enumerate() {
+            let base = x + word * 64;
+            crate::types::append_bit_runs(*bits, (end - base).min(64), base, &mut run_start, runs);
+        }
+        x = end;
+    }
+    radius3_row_bits_into_runs::<1>(
+        src_data, column_sums, width, 7, offset, polarity, interior_end, width, &mut run_start, runs,
+    );
+    if run_start != NO_RUN {
+        runs.push_run_reserved(RowRun {
+            start_x: run_start as u16,
+            end_x: width as u16,
+        });
+    }
+    true
+}
+
 /// Pixels `from..to` of a radius-3 threshold row, as foreground runs that
 /// continue the run open in `run_start`.
 ///

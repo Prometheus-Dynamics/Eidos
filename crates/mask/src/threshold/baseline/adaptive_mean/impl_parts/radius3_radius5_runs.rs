@@ -386,6 +386,61 @@ pub(crate) fn adaptive_mean_radius3_strided_compact_runs_advance_u16<const STRID
                 continue;
             }
         }
+        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        if STRIDE == 1
+            && summed_y_min + 1 == y_min
+            && summed_y_max + 1 == y_max
+            && y_max - y_min == 2 * RADIUS
+        {
+            let old_row = src.row(summed_y_min)?;
+            let new_row = src.row(y_max)?;
+            let src_row = src.row(y)?;
+            if adaptive_mean_radius3_fused_row_compact_runs_x86(
+                src_row.data(),
+                new_row.data(),
+                old_row.data(),
+                column_sums,
+                width,
+                config.offset,
+                polarity,
+                dst,
+            ) {
+                summed_y_min = y_min;
+                summed_y_max = y_max;
+                dst.end_row(y);
+                y += 1;
+                continue;
+            }
+        }
+        #[cfg(any(
+            all(feature = "rvv", target_arch = "riscv64"),
+            all(feature = "neon", target_arch = "arm", target_os = "linux")
+        ))]
+        if STRIDE == 1
+            && summed_y_min + 1 == y_min
+            && summed_y_max + 1 == y_max
+            && y_max - y_min == 2 * RADIUS
+        {
+            let old_row = src.row(summed_y_min)?;
+            let new_row = src.row(y_max)?;
+            let src_row = src.row(y)?;
+            if adaptive_mean_radius3_fused_row_compact_runs_bytes(
+                src_row.data(),
+                new_row.data(),
+                old_row.data(),
+                column_sums,
+                width,
+                config.offset,
+                polarity,
+                dst,
+            ) {
+                summed_y_min = y_min;
+                summed_y_max = y_max;
+                dst.end_row(y);
+                y += 1;
+                continue;
+            }
+        }
         #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
         let column_update_start = eidos_core::time::Instant::now();
         while summed_y_min < y_min && summed_y_max < y_max {

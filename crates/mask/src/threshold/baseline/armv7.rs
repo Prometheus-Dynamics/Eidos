@@ -285,6 +285,115 @@ unsafe fn subtract_u8_loop_s2(src: *const u8, sums: *mut u16, n: usize) {
     );
 }
 
+/// The radius-3 interior bytes of a steady-state row with its column-sum
+/// update fused in, 8 pixels per step (stride 1). `sums` starts at the
+/// column 3 left of pixel 0, whose first 8 entries are already updated;
+/// entries `8..` get `+= new[k] - old[k]` (wrapping) as the steps reach
+/// them (`new` and `old` start at the column of entry 8). The window
+/// registers come from the updated columns kept in registers: `R_a`
+/// (columns `-3..5` of the step) and `R_b` (`5..13`), pair sums
+/// `P = R + (R shifted one lane)` and `vext` shifts, instead of seven loads.
+/// `params` is `[count, half, raise, invert, 0, 0, 0, 0]`; the threshold
+/// `src * count + raise` has no lower clamp (callers keep `raise >= 0`).
+/// Returns the pixels done, the leading multiple of 8 of `out.len()`;
+/// columns past entry `done + 8` are not updated.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn radius3_fused_interior_bytes(
+    src: &[u8],
+    new: &[u8],
+    old: &[u8],
+    sums: &mut [u16],
+    count: u16,
+    half: u16,
+    raise: u16,
+    invert: u8,
+    out: &mut [u8],
+) -> usize {
+    let n = out.len() & !7;
+    if n == 0 || !available() {
+        return 0;
+    }
+    assert!(src.len() >= n && new.len() >= n && old.len() >= n && sums.len() >= n + 8);
+    let params = [count, half, raise, u16::from(invert), 0, 0, 0, 0];
+    // SAFETY: NEON is present; the step at pixel `k` reads `src[k..k + 8]`,
+    // `new`/`old[k..k + 8]` and reads and writes `sums[k + 8..k + 16]`, all
+    // inside the lengths checked above (`k + 8 <= n`).
+    unsafe {
+        radius3_fused_interior_loop(
+            src.as_ptr(),
+            new.as_ptr(),
+            old.as_ptr(),
+            sums.as_mut_ptr(),
+            out.as_mut_ptr(),
+            n,
+            params.as_ptr(),
+        )
+    };
+    n
+}
+
+#[inline(never)]
+unsafe fn radius3_fused_interior_loop(
+    src: *const u8,
+    new: *const u8,
+    old: *const u8,
+    sums: *mut u16,
+    out: *mut u8,
+    n: usize,
+    params: *const u16,
+) {
+    asm!(
+        ".fpu neon",
+        "vld1.16 {{d24, d25}}, [{params}]",
+        "vdup.16 q13, d24[1]",
+        "vdup.16 q14, d24[2]",
+        "vdup.8 d30, d24[6]",
+        "vdup.16 q12, d24[0]",
+        "vld1.16 {{d4, d5}}, [{sums}]!",
+        "2:",
+        "vld1.8 {{d0}}, [{new}]!",
+        "vld1.8 {{d1}}, [{old}]!",
+        "vld1.16 {{d6, d7}}, [{sums}]",
+        "vsubl.u8 q1, d0, d1",
+        "vadd.i16 q3, q3, q1",
+        "vst1.16 {{d6, d7}}, [{sums}]!",
+        "vext.16 q11, q2, q3, #1",
+        "vadd.i16 q8, q2, q11",
+        "vext.16 q11, q3, q3, #1",
+        "vadd.i16 q9, q3, q11",
+        "vext.16 q10, q8, q9, #2",
+        "vadd.i16 q10, q10, q8",
+        "vext.16 q11, q8, q9, #4",
+        "vadd.i16 q10, q10, q11",
+        "vext.16 q11, q2, q3, #6",
+        "vadd.i16 q10, q10, q11",
+        "vadd.i16 q10, q10, q13",
+        "vld1.8 {{d0}}, [{src}]!",
+        "vmovl.u8 q1, d0",
+        "vmul.i16 q1, q1, q12",
+        "vqadd.u16 q1, q1, q14",
+        "vcgt.u16 q10, q1, q10",
+        "vmovn.i16 d20, q10",
+        "vshr.u8 d20, d20, #7",
+        "veor d20, d20, d30",
+        "vst1.8 {{d20}}, [{out}]!",
+        "vmov q2, q3",
+        "subs {n}, {n}, #8",
+        "bne 2b",
+        n = inout(reg) n => _,
+        src = inout(reg) src => _,
+        new = inout(reg) new => _,
+        old = inout(reg) old => _,
+        sums = inout(reg) sums => _,
+        out = inout(reg) out => _,
+        params = in(reg) params,
+        out("d0") _, out("d1") _, out("d2") _, out("d3") _, out("d4") _, out("d5") _, out("d6") _, out("d7") _,
+        out("d16") _, out("d17") _, out("d18") _, out("d19") _, out("d20") _, out("d21") _, out("d22") _, out("d23") _,
+        out("d24") _, out("d25") _, out("d26") _, out("d27") _, out("d28") _, out("d29") _, out("d30") _,
+        options(nostack),
+    );
+}
+
 /// The radius-3 interior loop, 8 pixels per step. `params` is `[count,
 /// half, raise, lower, invert, 0, 0, 0]`. The seven column sums of a window
 /// are seven unaligned loads one column apart (post-increment by 2 bytes),

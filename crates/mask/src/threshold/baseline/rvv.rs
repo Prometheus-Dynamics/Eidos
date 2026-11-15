@@ -261,6 +261,152 @@ unsafe fn radius3_interior_loop(
     );
 }
 
+/// [`radius3_interior_bytes`] for a steady-state row with its column-sum
+/// update fused in: `sums` starts at the column 3 left of pixel 0, its
+/// first 6 entries are already updated, and entries `6..n + 6` get
+/// `+= new[k] - old[k]` (wrapping) as the strips reach them. Each updated
+/// strip `U` stays in the register group after the previous strip `U'`, so
+/// the e16/m4 group `U' U` holds the seven columns of every window: pair
+/// sums `Q = c + (c slid by 1)`, then `Q` slid by `a`, `a + 2`, `a + 4`
+/// and `U` itself (`a = VLMAX(e16, m2) - 6`), instead of seven loads.
+/// Returns false without V, and then nothing is touched.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn radius3_fused_interior_bytes(
+    src: &[u8],
+    new: &[u8],
+    old: &[u8],
+    sums: &mut [u16],
+    count: u16,
+    half: u16,
+    raise: u16,
+    lower: u16,
+    invert: u8,
+    out: &mut [u8],
+) -> bool {
+    let n = out.len();
+    if n == 0 || !available() {
+        return n == 0;
+    }
+    assert!(src.len() >= n && new.len() >= n && old.len() >= n && sums.len() >= n + 6);
+    // SAFETY: V is present; every pointer covers the `n` (or `n + 6`)
+    // entries the loop reads and writes, checked above.
+    unsafe {
+        radius3_fused_interior_loop(
+            src.as_ptr(),
+            new.as_ptr(),
+            old.as_ptr(),
+            sums.as_mut_ptr(),
+            out.as_mut_ptr(),
+            n,
+            count,
+            half,
+            raise,
+            lower,
+            invert,
+        )
+    };
+    true
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+unsafe fn radius3_fused_interior_loop(
+    src: *const u8,
+    new: *const u8,
+    old: *const u8,
+    sums: *mut u16,
+    out: *mut u8,
+    n: usize,
+    count: u16,
+    half: u16,
+    raise: u16,
+    lower: u16,
+    invert: u8,
+) {
+    asm!(
+        ".option push",
+        ".option arch, +v",
+        // VLMAX(e16, m2) is vlenb; U' gets the six updated columns in its
+        // top lanes.
+        "csrr {vm}, vlenb",
+        "addi {a}, {vm}, -6",
+        "vsetivli zero, 6, e16, m2, ta, ma",
+        "vle16.v v20, ({sums})",
+        "vsetvli zero, {vm}, e16, m2, ta, ma",
+        "vslideup.vx v8, v20, {a}",
+        "addi {sums}, {sums}, 12",
+        // Every strip but the last is a whole VLMAX, so U' always ends at
+        // lane VLMAX - 1 (an AVL at most VLMAX sets vl to it exactly).
+        "2:",
+        "mv {vl}, {n}",
+        "bleu {n}, {vm}, 3f",
+        "mv {vl}, {vm}",
+        "3:",
+        "vsetvli zero, {vl}, e8, m1, ta, ma",
+        "vle8.v v4, ({new})",
+        "vle8.v v5, ({old})",
+        "vwsubu.vv v6, v4, v5",
+        "vle8.v v4, ({src})",
+        "vsetvli zero, {vl}, e16, m2, ta, ma",
+        "vle16.v v10, ({sums})",
+        "vadd.vv v10, v10, v6",
+        "vse16.v v10, ({sums})",
+        // Pair sums over U' U.
+        "add {t}, {vm}, {vl}",
+        "vsetvli zero, {t}, e16, m4, ta, ma",
+        "vslidedown.vi v12, v8, 1",
+        "vadd.vv v12, v12, v8",
+        "vsetvli zero, {vl}, e16, m4, ta, ma",
+        "vslidedown.vx v16, v12, {a}",
+        "addi {t}, {a}, 2",
+        "vslidedown.vx v20, v12, {t}",
+        "vadd.vv v16, v16, v20",
+        "addi {t}, {a}, 4",
+        "vslidedown.vx v20, v12, {t}",
+        "vadd.vv v16, v16, v20",
+        "vsetvli zero, {vl}, e16, m2, ta, ma",
+        "vadd.vv v16, v16, v10",
+        "vadd.vx v16, v16, {half}",
+        "vzext.vf2 v6, v4",
+        "vmul.vx v6, v6, {count}",
+        "vsaddu.vx v6, v6, {raise}",
+        "vssubu.vx v6, v6, {lower}",
+        "vmsltu.vv v0, v16, v6",
+        "vmv.v.i v18, 0",
+        "vmerge.vim v18, v18, 1, v0",
+        "vxor.vx v18, v18, {inv}",
+        "vsetvli zero, {vl}, e8, m1, ta, ma",
+        "vnsrl.wi v4, v18, 0",
+        "vse8.v v4, ({out})",
+        "vmv2r.v v8, v10",
+        "add {src}, {src}, {vl}",
+        "add {new}, {new}, {vl}",
+        "add {old}, {old}, {vl}",
+        "add {out}, {out}, {vl}",
+        "slli {t}, {vl}, 1",
+        "add {sums}, {sums}, {t}",
+        "sub {n}, {n}, {vl}",
+        "bnez {n}, 2b",
+        ".option pop",
+        vl = out(reg) _,
+        vm = out(reg) _,
+        a = out(reg) _,
+        t = out(reg) _,
+        n = inout(reg) n => _,
+        src = inout(reg) src => _,
+        new = inout(reg) new => _,
+        old = inout(reg) old => _,
+        sums = inout(reg) sums => _,
+        out = inout(reg) out => _,
+        count = in(reg) u64::from(count),
+        half = in(reg) u64::from(half),
+        raise = in(reg) u64::from(raise),
+        lower = in(reg) u64::from(lower),
+        inv = in(reg) u64::from(invert),
+        options(nostack),
+    );
+}
+
 /// Interior threshold bytes of a radius-5 row: [`radius3_interior_bytes`]
 /// over an 11-column window, `window = sum of window_sums[k..k + 11] + half`.
 /// `window_sums` holds at least `out.len() + 10` entries; every window sum
