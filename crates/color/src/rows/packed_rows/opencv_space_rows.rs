@@ -57,7 +57,8 @@ pixel_rows! {
     luv_to_rgb_row, LuvToRgb::new() => |p: Rgb8| encoded_luv_to_rgb(p.r, p.g, p.b);
 }
 
-/// RGB to 8-bit XYZ: the vector rows where channels split natively (AVX2,
+/// RGB to 8-bit XYZ: on RVV a strip-mined row loop
+/// (`spaces_rvv::affine3_row`), else the vector rows where channels split natively (AVX2,
 /// NEON, RVV), else the scalar rows.
 pub(crate) fn rgb_to_xyz_row(
     src_channels: PackedChannels,
@@ -66,6 +67,17 @@ pub(crate) fn rgb_to_xyz_row(
     src: &[u8],
     dst: &mut [u8],
 ) -> EidosResult<CvBackendKind> {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if let Some(backend) = super::spaces_rvv::affine3_row(
+        &super::spaces_rvv::RGB_TO_XYZ,
+        src_channels,
+        dst_channels,
+        width,
+        src,
+        dst,
+    ) {
+        return Ok(backend);
+    }
     if packed_lanes(false) {
         return vector_pixels::map_rgb_row(
             Xyz3x3(&RGB_TO_XYZ_FIXED),
@@ -88,6 +100,17 @@ pub(crate) fn xyz_to_rgb_row(
     src: &[u8],
     dst: &mut [u8],
 ) -> EidosResult<CvBackendKind> {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if let Some(backend) = super::spaces_rvv::affine3_row(
+        &super::spaces_rvv::XYZ_TO_RGB,
+        src_channels,
+        dst_channels,
+        width,
+        src,
+        dst,
+    ) {
+        return Ok(backend);
+    }
     if packed_lanes(false) {
         return vector_pixels::map_rgb_row(
             Xyz3x3(&XYZ_TO_RGB_FIXED),

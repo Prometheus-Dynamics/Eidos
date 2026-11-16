@@ -1,7 +1,8 @@
 #![allow(unsafe_code)]
 #![allow(unsafe_op_in_unsafe_fn)]
 
-//! The HLS rows (`super::opencv_space_rows`) on riscv64 in RVV 1.0 (inline
+//! The HLS rows (`super::opencv_space_rows`), and the YCbCr and XYZ rows
+//! as one integer 3x3 loop ([`Affine3`]), on riscv64 in RVV 1.0 (inline
 //! assembly in `.option arch, +v`, the V bit read from `AT_HWCAP` by
 //! `eidos_frame::rvv`; without V the scalar rows run). Written, untested on
 //! board.
@@ -880,6 +881,239 @@ unsafe fn luv_to_linear_loop(
     );
 }
 
+/// A 3x3 integer matrix with a constant term per output row:
+/// `clamp((base + c0 * r + c1 * g + c2 * b) >> shift, 0, 255)` on wrapping
+/// 32-bit lanes, rows in output order (the R, G, B slots). Every scalar
+/// rule it stands for is that sum in wrapping `i32` arithmetic, so the lanes
+/// give the same 32-bit value before the arithmetic shift.
+pub(super) struct Affine3 {
+    rows: [[i32; 4]; 3],
+    shift: usize,
+}
+
+/// `rgb_to_ycbcr`: BT.601 full range, `bt601_i32_to_u8` rounding.
+pub(super) const RGB_TO_YCBCR: Affine3 = Affine3 {
+    rows: [
+        [32_768, 19_595, 38_470, 7_471],
+        [8_388_608 + 32_768, -11_059, -21_709, 32_768],
+        [8_388_608 + 32_768, 32_768, -27_439, -5_329],
+    ],
+    shift: 16,
+};
+
+/// `ycbcr_to_rgb`: `(y << 16) + 32768 + k * (c - 128)`, its offsets folded
+/// into the constant (the same value modulo 2^32).
+pub(super) const YCBCR_TO_RGB: Affine3 = Affine3 {
+    rows: [
+        [32_768 - 128 * 91_881, 65_536, 0, 91_881],
+        [
+            32_768 + 128 * 22_553 + 128 * 46_802,
+            65_536,
+            -22_553,
+            -46_802,
+        ],
+        [32_768 - 128 * 116_130, 65_536, 116_130, 0],
+    ],
+    shift: 16,
+};
+
+/// OpenCV's 12-bit fixed-point XYZ matrices, `(sum + 2^11) >> 12`.
+const fn xyz(m: &[[i32; 3]; 3]) -> Affine3 {
+    Affine3 {
+        rows: [
+            [1 << 11, m[0][0], m[0][1], m[0][2]],
+            [1 << 11, m[1][0], m[1][1], m[1][2]],
+            [1 << 11, m[2][0], m[2][1], m[2][2]],
+        ],
+        shift: 12,
+    }
+}
+
+pub(super) const RGB_TO_XYZ: Affine3 = xyz(&crate::rows::color_math::RGB_TO_XYZ_FIXED);
+pub(super) const XYZ_TO_RGB: Affine3 = xyz(&crate::rows::color_math::XYZ_TO_RGB_FIXED);
+
+/// One row through `affine`; `None` without V.
+pub(super) fn affine3_row(
+    affine: &Affine3,
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: &[u8],
+    dst: &mut [u8],
+) -> Option<CvBackendKind> {
+    if !eidos_frame::rvv::available() {
+        return None;
+    }
+    let (sbpp, dbpp) = (
+        src_channels.bytes_per_pixel(),
+        dst_channels.bytes_per_pixel(),
+    );
+    let n = width.min(src.len() / sbpp).min(dst.len() / dbpp);
+    if n != 0 {
+        // Coefficients in the source's memory order, rows in the
+        // destination's: the loop then never swaps a register.
+        let mut k = [0isize; 12];
+        for (slot, row) in k.chunks_exact_mut(4).enumerate() {
+            let out = if red_first(dst_channels) {
+                slot
+            } else {
+                2 - slot
+            };
+            let [base, cr, cg, cb] = affine.rows[out];
+            let [c0, c2] = if red_first(src_channels) {
+                [cr, cb]
+            } else {
+                [cb, cr]
+            };
+            row.copy_from_slice(&[base as isize, c0 as isize, cg as isize, c2 as isize]);
+        }
+        let flags = usize::from(sbpp == 4) | usize::from(dbpp == 4) << 1;
+        // SAFETY: V is present; `n` pixels of each layout lie inside the rows.
+        unsafe { affine3_loop(src.as_ptr(), dst.as_mut_ptr(), n, flags, affine.shift, &k) };
+    }
+    Some(CvBackendKind::Rvv)
+}
+
+/// [`affine3_row`] over every visible row; `None` without V.
+pub(super) fn affine3_rows(
+    affine: &Affine3,
+    src_channels: PackedChannels,
+    dst_channels: PackedChannels,
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> Option<crate::EidosResult<CvBackendKind>> {
+    if !eidos_frame::rvv::available() {
+        return None;
+    }
+    let mut result = Ok(CvBackendKind::Rvv);
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        match src.row(y) {
+            Some(src_row) => {
+                affine3_row(
+                    affine,
+                    src_channels,
+                    dst_channels,
+                    width,
+                    src_row.data(),
+                    dst_row.data(),
+                );
+            }
+            None => {
+                result = Err(eidos_core::EidosError::InvalidFrameDescriptor {
+                    reason: "packed color conversion source row is outside frame data",
+                })
+            }
+        }
+    });
+    Some(result)
+}
+
+/// Strips of `e8, m1` pixels: segment loads, the three sums at `e32, m4`
+/// (`vmacc` in the scalar order of terms; wrapping, so order is moot),
+/// arithmetic shift, `max(0)` and two unsigned saturating narrows (shift 0,
+/// so the rounding mode never applies): the scalar `clamp(0, 255)`. Alpha is
+/// the source's, else 255. `flags`: 1 four-byte source, 2 four-byte
+/// destination.
+#[inline(never)]
+unsafe fn affine3_loop(
+    src: *const u8,
+    dst: *mut u8,
+    n: usize,
+    flags: usize,
+    shift: usize,
+    k: &[isize; 12],
+) {
+    asm!(
+        ".option push",
+        ".option arch, +v",
+        "2:",
+        "vsetvli {vl}, {n}, e8, m1, ta, ma",
+        "andi {t}, {flags}, 1",
+        "bnez {t}, 31f",
+        "vlseg3e8.v v1, ({src})",
+        "slli {t}, {vl}, 1",
+        "add {t}, {t}, {vl}",
+        "j 32f",
+        "31:",
+        "vlseg4e8.v v1, ({src})",
+        "slli {t}, {vl}, 2",
+        "32:",
+        "add {src}, {src}, {t}",
+        "vsetvli zero, {vl}, e32, m4, ta, ma",
+        "vzext.vf4 v8, v1",
+        "vzext.vf4 v12, v2",
+        "vzext.vf4 v16, v3",
+        "vmv.v.x v20, {b0}",
+        "vmacc.vx v20, {a0}, v8",
+        "vmacc.vx v20, {g0}, v12",
+        "vmacc.vx v20, {c0}, v16",
+        "vmv.v.x v24, {b1}",
+        "vmacc.vx v24, {a1}, v8",
+        "vmacc.vx v24, {g1}, v12",
+        "vmacc.vx v24, {c1}, v16",
+        "vmv.v.x v28, {b2}",
+        "vmacc.vx v28, {a2}, v8",
+        "vmacc.vx v28, {g2}, v12",
+        "vmacc.vx v28, {c2}, v16",
+        "vsra.vx v20, v20, {shift}",
+        "vsra.vx v24, v24, {shift}",
+        "vsra.vx v28, v28, {shift}",
+        "vmax.vx v20, v20, zero",
+        "vmax.vx v24, v24, zero",
+        "vmax.vx v28, v28, zero",
+        "vsetvli zero, {vl}, e16, m2, ta, ma",
+        "vnclipu.wi v8, v20, 0",
+        "vnclipu.wi v10, v24, 0",
+        "vnclipu.wi v12, v28, 0",
+        "vsetvli zero, {vl}, e8, m1, ta, ma",
+        "vnclipu.wi v1, v8, 0",
+        "vnclipu.wi v2, v10, 0",
+        "vnclipu.wi v3, v12, 0",
+        "andi {t}, {flags}, 2",
+        "bnez {t}, 35f",
+        "vsseg3e8.v v1, ({dst})",
+        "slli {t}, {vl}, 1",
+        "add {t}, {t}, {vl}",
+        "j 36f",
+        "35:",
+        "andi {t}, {flags}, 1",
+        "bnez {t}, 37f",
+        "vmv.v.i v4, -1",
+        "37:",
+        "vsseg4e8.v v1, ({dst})",
+        "slli {t}, {vl}, 2",
+        "36:",
+        "add {dst}, {dst}, {t}",
+        "sub {n}, {n}, {vl}",
+        "bnez {n}, 2b",
+        ".option pop",
+        vl = out(reg) _,
+        t = out(reg) _,
+        n = inout(reg) n => _,
+        src = inout(reg) src => _,
+        dst = inout(reg) dst => _,
+        flags = in(reg) flags,
+        shift = in(reg) shift,
+        b0 = in(reg) k[0],
+        a0 = in(reg) k[1],
+        g0 = in(reg) k[2],
+        c0 = in(reg) k[3],
+        b1 = in(reg) k[4],
+        a1 = in(reg) k[5],
+        g1 = in(reg) k[6],
+        c1 = in(reg) k[7],
+        b2 = in(reg) k[8],
+        a2 = in(reg) k[9],
+        g2 = in(reg) k[10],
+        c2 = in(reg) k[11],
+        options(nostack),
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1003,6 +1237,78 @@ mod tests {
                                 let mut got = base.clone();
                                 assert!(run(from, to, n, &src, &mut got, to_hls).is_some());
                                 assert_eq!(got, want, "{from:?} -> {to:?} n {n} to_hls {to_hls}");
+                            }
+                        }
+                    }
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn rvv_affine_rows_match_scalar() {
+        use crate::rows::color_math::{rgb_to_xyz8, rgb_to_ycbcr, xyz8_to_rgb, ycbcr_to_rgb};
+        crate::accel::conform_all(
+            &[
+                ("eidos.color.rgb_to_ycbcr", daedalus_accel::Backend::Rvv),
+                ("eidos.color.ycbcr_to_rgb", daedalus_accel::Backend::Rvv),
+                ("eidos.color.rgb_to_xyz", daedalus_accel::Backend::Rvv),
+                ("eidos.color.xyz_to_rgb", daedalus_accel::Backend::Rvv),
+            ],
+            || {
+                if !eidos_frame::rvv::available() {
+                    return;
+                }
+                let every: Vec<u8> = (0u32..1 << 24)
+                    .flat_map(|v| [(v >> 16) as u8, (v >> 8) as u8, v as u8])
+                    .collect();
+                let n = 1 << 24;
+                type Convert = fn(Rgb8) -> Rgb8;
+                let cases: [(&Affine3, Convert); 4] = [
+                    (&RGB_TO_YCBCR, rgb_to_ycbcr),
+                    (&YCBCR_TO_RGB, ycbcr_to_rgb),
+                    (&RGB_TO_XYZ, rgb_to_xyz8),
+                    (&XYZ_TO_RGB, xyz8_to_rgb),
+                ];
+                for (case, (affine, f)) in cases.into_iter().enumerate() {
+                    // Every 24-bit value, RGB to RGB.
+                    let mut want = std::vec![0u8; every.len()];
+                    scalar(
+                        PackedChannels::Rgb,
+                        PackedChannels::Rgb,
+                        n,
+                        &every,
+                        &mut want,
+                        f,
+                    );
+                    let mut got = std::vec![0u8; every.len()];
+                    let rgb = PackedChannels::Rgb;
+                    assert!(affine3_row(affine, rgb, rgb, n, &every, &mut got).is_some());
+                    if let Some(i) =
+                        (0..n).find(|&i| got[3 * i..3 * i + 3] != want[3 * i..3 * i + 3])
+                    {
+                        panic!(
+                            "case {case} pixel {:?}: {:?} != {:?}",
+                            &every[3 * i..3 * i + 3],
+                            &got[3 * i..3 * i + 3],
+                            &want[3 * i..3 * i + 3]
+                        );
+                    }
+                    // Every layout pair at every width up to 70 and odd sizes.
+                    for from in LAYOUTS {
+                        for to in LAYOUTS {
+                            for n in (0..=70).chain([95, 127, 128, 129, 257, 1283]) {
+                                let src: Vec<u8> = (0..n * from.bytes_per_pixel())
+                                    .map(|i| (i * 97 + n) as u8)
+                                    .collect();
+                                let base: Vec<u8> = (0..n * to.bytes_per_pixel() + 3)
+                                    .map(|i| (i * 13) as u8)
+                                    .collect();
+                                let mut want = base.clone();
+                                scalar(from, to, n, &src, &mut want, f);
+                                let mut got = base.clone();
+                                assert!(affine3_row(affine, from, to, n, &src, &mut got).is_some());
+                                assert_eq!(got, want, "{from:?} -> {to:?} n {n} case {case}");
                             }
                         }
                     }

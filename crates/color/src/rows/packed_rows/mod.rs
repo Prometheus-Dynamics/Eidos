@@ -270,7 +270,8 @@ pub(crate) fn hsv_to_rgb_row(
     Ok(CvBackendKind::ScalarSpecialized)
 }
 
-/// Uses the vector kernel where the backend splits channels natively
+/// On RVV a strip-mined row loop (`spaces_rvv::affine3_row`). Otherwise
+/// uses the vector kernel where the backend splits channels natively
 /// (AVX2, NEON) and on `wide` per [`wide_rgb_to_ycbcr`]; elsewhere the
 /// scalar rows measured faster.
 pub(crate) fn rgb_to_ycbcr_rows(
@@ -280,6 +281,17 @@ pub(crate) fn rgb_to_ycbcr_rows(
     src: eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<CvBackendKind> {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if let Some(result) = spaces_rvv::affine3_rows(
+        &spaces_rvv::RGB_TO_YCBCR,
+        src_channels,
+        dst_channels,
+        width,
+        src,
+        dst,
+    ) {
+        return result;
+    }
     if !packed_lanes(wide_rgb_to_ycbcr(src_channels, dst_channels)) {
         return rgb_to_ycbcr_rows_scalar(src_channels, dst_channels, width, src, dst);
     }
@@ -327,6 +339,17 @@ pub(crate) fn rgb_to_ycbcr_row(
     src: &[u8],
     dst: &mut [u8],
 ) -> EidosResult<CvBackendKind> {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if let Some(backend) = spaces_rvv::affine3_row(
+        &spaces_rvv::RGB_TO_YCBCR,
+        src_channels,
+        dst_channels,
+        width,
+        src,
+        dst,
+    ) {
+        return Ok(backend);
+    }
     if packed_lanes(wide_rgb_to_ycbcr(src_channels, dst_channels)) {
         return vector_pixels::map_rgb_row(
             ycbcr_vector::RgbToYcbcr,
@@ -496,6 +519,17 @@ pub(crate) fn ycbcr_to_rgb_rows(
     src: eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<CvBackendKind> {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if let Some(result) = spaces_rvv::affine3_rows(
+        &spaces_rvv::YCBCR_TO_RGB,
+        src_channels,
+        dst_channels,
+        width,
+        src,
+        dst,
+    ) {
+        return result;
+    }
     if !packed_lanes(wide_ycbcr_to_rgb(src_channels, dst_channels)) {
         return ycbcr_to_rgb_rows_scalar(src_channels, dst_channels, width, src, dst);
     }
@@ -545,6 +579,17 @@ pub(crate) fn ycbcr_to_rgb_row(
     src: &[u8],
     dst: &mut [u8],
 ) -> EidosResult<CvBackendKind> {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if let Some(backend) = spaces_rvv::affine3_row(
+        &spaces_rvv::YCBCR_TO_RGB,
+        src_channels,
+        dst_channels,
+        width,
+        src,
+        dst,
+    ) {
+        return Ok(backend);
+    }
     if packed_lanes(wide_ycbcr_to_rgb(src_channels, dst_channels)) {
         return vector_pixels::map_rgb_row(
             ycbcr_vector::YcbcrToRgb,
