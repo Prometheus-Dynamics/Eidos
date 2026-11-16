@@ -168,6 +168,91 @@ pub(crate) fn srgb_encode(value: f32) -> f32 {
     }
 }
 
+/// The linear part of [`srgb_encode`] ends here.
+pub(crate) const SRGB_ENCODE_LINEAR_LIMIT: f32 = 0.003_130_8;
+
+/// [`srgb_encode`] of a value in `[0, 1]` times 255, rounded to a byte.
+pub(crate) fn srgb_encode_byte(value: f32) -> u8 {
+    saturate_f32(srgb_encode(value) * 255.0)
+}
+
+/// [`srgb_encode_byte`] over its power segment
+/// (`SRGB_ENCODE_LINEAR_LIMIT < x <= 1`) as a table: the values are cut
+/// into buckets of 256 per octave by their top bits (`bits >> 15`, from
+/// `2^-9`), the byte rises by at most one across a bucket (its slope in
+/// `ln x` is at most `255 / 2.4`, a bucket is `2^-8` wide), so
+/// `base[i] + (bits >= step[i])` is the byte: `base` the bucket's first
+/// value's byte, `step` the bit pattern where it rises (`i32::MAX` if it
+/// does not). Built from [`srgb_encode`] itself, so it is the scalar
+/// byte on every platform; `tests::srgb_encode_bytes_match_every_value`
+/// checks every `f32` of the segment.
+pub(crate) struct SrgbEncodeBytes {
+    pub(crate) base: [u8; SRGB_ENCODE_BUCKETS],
+    pub(crate) step: [u32; SRGB_ENCODE_BUCKETS],
+}
+
+/// `bits >> 15` of `2^-9`, the first bucket.
+pub(crate) const SRGB_ENCODE_FIRST_BUCKET: i32 = 118 << 8;
+/// Nine octaves up to `1.0`, whose own bucket is the last.
+pub(crate) const SRGB_ENCODE_BUCKETS: usize = 9 * 256 + 1;
+
+impl SrgbEncodeBytes {
+    /// The byte of `value` in the power segment.
+    #[inline]
+    fn byte(&self, value: f32) -> u8 {
+        let bits = value.to_bits();
+        let index = (bits >> 15) as usize - SRGB_ENCODE_FIRST_BUCKET as usize;
+        self.base[index] + u8::from(bits >= self.step[index])
+    }
+
+    /// [`srgb_encode_byte`] of `value` in `[0, 1]`: the linear part
+    /// computed, the power part from the table.
+    #[inline]
+    pub(crate) fn encode(&self, value: f32) -> u8 {
+        if value <= SRGB_ENCODE_LINEAR_LIMIT {
+            saturate_f32(srgb_encode(value) * 255.0)
+        } else {
+            self.byte(value)
+        }
+    }
+}
+
+pub(crate) fn srgb_encode_bytes() -> &'static SrgbEncodeBytes {
+    static TABLE: OnceLock<SrgbEncodeBytes> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let first = SRGB_ENCODE_LINEAR_LIMIT.to_bits() + 1;
+        let last = 1.0f32.to_bits();
+        let byte = |bits: u32| srgb_encode_byte(f32::from_bits(bits));
+        let mut table = SrgbEncodeBytes {
+            base: [0; SRGB_ENCODE_BUCKETS],
+            step: [i32::MAX as u32; SRGB_ENCODE_BUCKETS],
+        };
+        for (index, (base, step)) in table.base.iter_mut().zip(&mut table.step).enumerate() {
+            let low = ((SRGB_ENCODE_FIRST_BUCKET as u32 + index as u32) << 15).max(first);
+            let high = (((SRGB_ENCODE_FIRST_BUCKET as u32 + index as u32 + 1) << 15) - 1).min(last);
+            if low > high {
+                continue;
+            }
+            *base = byte(low);
+            if byte(high) == *base {
+                continue;
+            }
+            // The first value above the base byte.
+            let (mut below, mut above) = (low, high);
+            while above - below > 1 {
+                let middle = below + (above - below) / 2;
+                if byte(middle) > *base {
+                    above = middle;
+                } else {
+                    below = middle;
+                }
+            }
+            *step = above;
+        }
+        table
+    })
+}
+
 /// The private pieces of the L*u*v* conversions, for the RVV rows.
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 pub(crate) mod luv_rvv_parts {
@@ -259,6 +344,29 @@ pub(crate) fn encoded_luv_to_rgb(l: u8, u: u8, v: u8) -> Rgb8 {
     let x = (3.0 * up * vp * y).clamp(0.0, 2.0);
     let z = (y * (((12.0 * 13.0) * l - up) * vp - 5.0)).clamp(0.0, 2.0);
     let rgb = LUV_XYZ_TO_RGB.map(|row| row[0] * x + row[1] * y + row[2] * z);
-    let [r, g, b] = rgb.map(|value| saturate_f32(srgb_encode(value.clamp(0.0, 1.0)) * 255.0));
+    let bytes = srgb_encode_bytes();
+    let [r, g, b] = rgb.map(|value| bytes.encode(value.clamp(0.0, 1.0)));
     Rgb8 { r, g, b }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The table gives [`srgb_encode_byte`] for every `f32` of the power
+    /// segment (every 61st under emulation, where `powf` is slow).
+    #[test]
+    fn srgb_encode_bytes_match_every_value() {
+        let table = srgb_encode_bytes();
+        let step = if cfg!(target_arch = "x86_64") { 1 } else { 61 };
+        let first = SRGB_ENCODE_LINEAR_LIMIT.to_bits() + 1;
+        let last = 1.0f32.to_bits();
+        let mut bits = first;
+        while bits <= last {
+            let value = f32::from_bits(bits);
+            assert_eq!(table.byte(value), srgb_encode_byte(value), "{value:e}");
+            bits += step;
+        }
+        assert_eq!(table.byte(1.0), srgb_encode_byte(1.0));
+    }
 }

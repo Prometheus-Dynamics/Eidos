@@ -1,11 +1,13 @@
 //! Encoded HLS and L*u*v* <-> RGB on the shared vector lanes: the same
 //! `f32` operations as the scalar rows in the same order (IEEE-exact on
-//! every backend), so the results are the scalar ones. The cube root and the
-//! gamma curves of the Luv conversions have no exact lane form and run lane
-//! by lane; the input gamma is a table of the 256 byte values.
+//! every backend), so the results are the scalar ones. The cube root of the
+//! Luv conversion has no exact lane form and runs lane by lane; the input
+//! gamma is a table of the 256 byte values, and the output gamma, rounded to
+//! a byte, a table of where each byte begins (`SrgbEncodeBytes`).
 
 use super::super::color_math::{
-    LUV_RGB_TO_XYZ, LUV_XYZ_TO_RGB, LuvLaneTables, luv_lane_tables, srgb_encode,
+    LUV_RGB_TO_XYZ, LUV_XYZ_TO_RGB, LuvLaneTables, SRGB_ENCODE_BUCKETS, SRGB_ENCODE_FIRST_BUCKET,
+    SRGB_ENCODE_LINEAR_LIMIT, SrgbEncodeBytes, luv_lane_tables, srgb_encode_bytes,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
@@ -18,7 +20,7 @@ pub(super) struct HlsToRgb;
 #[derive(Clone, Copy)]
 pub(super) struct RgbToLuv(&'static LuvLaneTables);
 #[derive(Clone, Copy)]
-pub(super) struct LuvToRgb(&'static LuvLaneTables);
+pub(super) struct LuvToRgb(&'static LuvLaneTables, &'static SrgbEncodeBytes);
 
 impl RgbToLuv {
     pub(super) fn new() -> Self {
@@ -28,8 +30,29 @@ impl RgbToLuv {
 
 impl LuvToRgb {
     pub(super) fn new() -> Self {
-        Self(luv_lane_tables())
+        Self(luv_lane_tables(), srgb_encode_bytes())
     }
+}
+
+/// `srgb_encode(linear) * 255` rounded to a byte, for `linear` in
+/// `[0, 1]`: the linear part as the scalar code computes it, the power part
+/// from [`SrgbEncodeBytes`] (the same bytes, without a `powf` per lane).
+#[inline(always)]
+fn srgb_encode_byte_lanes<V: U8x>(linear: F32Of<V>, table: &SrgbEncodeBytes) -> I32Of<V> {
+    let f = F32Of::<V>::splat;
+    let k = I32Of::<V>::splat;
+    let low = round_even_byte::<V>(linear.mul(f(12.92)).mul(f(255.0)));
+    let bits = linear.to_bits();
+    let index = bits
+        .shr::<15>()
+        .wrapping_sub(k(SRGB_ENCODE_FIRST_BUCKET))
+        .max(k(0))
+        .min(k(SRGB_ENCODE_BUCKETS as i32 - 1));
+    let base = I32Of::<V>::gather_u8(&table.base, index);
+    let step = I32Of::<V>::gather_u32(&table.step, index);
+    // Masks are -1 where set: one more where `bits >= step`.
+    let high = base.wrapping_sub(bits.gt_mask(step.wrapping_sub(k(1))));
+    I32Of::<V>::select(linear.gt_mask(f(SRGB_ENCODE_LINEAR_LIMIT)), high, low)
 }
 
 /// `value.round_ties_even().clamp(0.0, 255.0)` as an integer. Clamping
@@ -227,7 +250,7 @@ impl Map3I32 for LuvToRgb {
             let linear = dot::<V>(&LUV_XYZ_TO_RGB[channel], xyz)
                 .max(f(0.0))
                 .min(f(1.0));
-            out[channel] = round_even_byte::<V>(each_lane::<V>(linear, srgb_encode).mul(f(255.0)));
+            out[channel] = srgb_encode_byte_lanes::<V>(linear, self.1);
             channel += 1;
         }
         out
