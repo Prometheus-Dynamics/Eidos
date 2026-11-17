@@ -401,6 +401,62 @@ fn approximate_quad_douglas_peucker_timed<C: eidos_core::stage_timing::StageLap>
 }
 
 impl ContourQuadExtractor {
+    /// The quad a run hull proposes (`hull` convex, in the traced contours'
+    /// winding, starting where the contour starts): the closed
+    /// Douglas-Peucker simplification with the extractor's tolerance, which
+    /// it returns, with the candidate and its corners when exactly four
+    /// vertices remain and they make a convex quad of positive area. The
+    /// simplification stops once it has split more than twice (more than
+    /// four vertices); below that its result is the full one.
+    pub(crate) fn run_hull_quad(
+        &mut self,
+        hull: &[PointI],
+    ) -> (f32, Option<(QuadCandidate, [PointI; 4])>) {
+        let Some(config) = self.config.douglas_peucker else {
+            return (0.0, None);
+        };
+        let eps = douglas_peucker_epsilon(hull, config);
+        if hull.len() < 4 || eps <= 0.0 {
+            return (eps, None);
+        }
+        let scratch = &mut self.approximation_scratch;
+        let output = &mut scratch.output;
+        output.clear();
+        let (start, end) = farthest_point_pair(hull);
+        let mut splits = 2u32;
+        if !douglas_peucker_budget(&hull[start..=end], eps, output, &mut splits) {
+            return (eps, None);
+        }
+        output.pop();
+        let work = &mut scratch.work;
+        work.clear();
+        work.extend_from_slice(&hull[end..]);
+        work.extend_from_slice(&hull[..=start]);
+        if !douglas_peucker_budget(work, eps, output, &mut splits) {
+            return (eps, None);
+        }
+        output.pop();
+        if let Some(first) = output.iter().position(|point| *point == hull[0]) {
+            output.rotate_left(first);
+        }
+        let output = &scratch.output;
+        if output.len() != 4 || polygon_area(output) <= f32::EPSILON || !polygon_is_convex(output) {
+            return (eps, None);
+        }
+        let corners = [output[0], output[1], output[2], output[3]];
+        (
+            eps,
+            quad_candidate_from_hull_points(output).map(|candidate| (candidate, corners)),
+        )
+    }
+
+    /// The hull-fallback size: run proposals are made for components whose
+    /// larger box side reaches it (0 turns them off, as it turns the
+    /// fallback off).
+    pub(crate) fn hull_fallback_min_side(&self) -> u32 {
+        self.config.hull_fallback_min_side
+    }
+
     pub fn new(config: ContourQuadExtractionConfig) -> Self {
         Self {
             config,

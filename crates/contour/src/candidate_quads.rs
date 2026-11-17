@@ -1,6 +1,6 @@
 use crate::run_outer_contours::{
-    RunComponentGate, RunOuterContourScratch, is_all_foreground_image, trace_closed_components,
-    trace_run_outer_contours,
+    ComponentSink, Decision, PhaseClock, RunComponent, RunComponentGate, RunOuterContourScratch,
+    is_all_foreground_image, trace_closed_components_with, trace_run_outer_contours_with,
 };
 use crate::{
     ContourApproximationMode, ContourFinder, ContourFinderArgs, ContourFinderConfig,
@@ -19,6 +19,137 @@ use eidos_mask::{
     CompactRunImage, CompactRunRoiTraceSelectArgs, CompactRunRoiTraceSelectConfig,
     CompactRunRoiTraceSelectScratch, CompactRunRoiTraceSelector,
 };
+
+/// Distance from `p` to the segment `a`-`b`.
+fn segment_distance(p: PointI, a: PointI, b: PointI) -> f32 {
+    let (px, py) = (p.x as f32, p.y as f32);
+    let (ax, ay, bx, by) = (a.x as f32, a.y as f32, b.x as f32, b.y as f32);
+    let (dx, dy) = (bx - ax, by - ay);
+    let l2 = dx * dx + dy * dy;
+    let t = if l2 > 0.0 {
+        (((px - ax) * dx + (py - ay) * dy) / l2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let (cx, cy) = (ax + t * dx - px, ay + t * dy - py);
+    (cx * cx + cy * cy).sqrt()
+}
+
+/// The quad sink of the run route: each large enough component is first
+/// judged from its runs ([`RunComponent`]), and only the undecided ones are
+/// walked and go through the extractor.
+struct QuadSink<'a, P> {
+    extractor: &'a mut ContourQuadExtractor,
+    push: P,
+}
+
+impl<P: FnMut(u32, QuadCandidate)> ComponentSink for QuadSink<'_, P> {
+    fn proposal_min_side(&self) -> u32 {
+        match self.extractor.hull_fallback_min_side() {
+            0 => u32::MAX,
+            side => side,
+        }
+    }
+
+    /// - The run hull has two vertices or fewer: dropped, no walk (proof
+    ///   below).
+    /// - The run hull simplified with the extractor's tolerance is four
+    ///   convex vertices and every row's first and last pixel lies within
+    ///   the tolerance of that quad's outline: that quad is the candidate,
+    ///   no walk. The rows see through a break in a thin border or a jagged
+    ///   step that defeats the walked outline's simplification.
+    /// - Anything else: walked, and the extractor judges its outline as
+    ///   before.
+    ///
+    /// So a component gives no candidate only when the walk gives none
+    /// either; where both give one they are the same outline, simplified
+    /// twice, so their corners agree to within the sum of the two
+    /// tolerances (`run_candidate_quads_cover_mask_candidate_quads`).
+    fn propose(&mut self, component: &RunComponent<'_>) -> Decision {
+        if component.hull.len() <= 2 {
+            // PROOF that the walk gives no candidate: every pixel of the
+            // component lies between its row's first and last pixel, so
+            // the hull of the row extremes is the hull of all its pixels;
+            // two vertices or fewer means every pixel lies on one line. The
+            // walked outline's points are pixels of the component, and
+            // every route of the extractor (`candidate_no_report_timed`:
+            // the four-point outline, the simplification, its hull
+            // fallback) ends in `quad_candidate_from_hull_points` or the
+            // area test before it, which reject an area of at most
+            // `f32::EPSILON`; four collinear points have area 0.
+            return Decision::Skip;
+        }
+        let (eps, quad) = self.extractor.run_hull_quad(component.hull);
+        let Some((candidate, q)) = quad else {
+            return Decision::Walk;
+        };
+        // Inside the convex quad the distance to the outline is the least
+        // distance to a side's line, minus the largest signed one; outside
+        // it the exact segment distance decides.
+        let area2: i64 = (0..4)
+            .map(|k| {
+                let (a, b) = (q[k], q[(k + 1) % 4]);
+                i64::from(a.x) * i64::from(b.y) - i64::from(b.x) * i64::from(a.y)
+            })
+            .sum();
+        let sign = if area2 >= 0 { 1.0f32 } else { -1.0 };
+        let mut lines = [(0f32, 0f32, 0f32); 4];
+        for (k, line) in lines.iter_mut().enumerate() {
+            let (a, b) = (q[k], q[(k + 1) % 4]);
+            let (dx, dy) = ((b.x - a.x) as f32, (b.y - a.y) as f32);
+            let inv = sign / (dx * dx + dy * dy).sqrt().max(f32::MIN_POSITIVE);
+            // The outward normal of a positive-area side is (dy, -dx).
+            let (nx, ny) = (dy * inv, -dx * inv);
+            *line = (nx, ny, -(nx * a.x as f32 + ny * a.y as f32));
+        }
+        let near = |p: PointI| {
+            let (px, py) = (p.x as f32, p.y as f32);
+            let mut d = f32::MIN;
+            for &(nx, ny, c) in &lines {
+                d = d.max(nx * px + ny * py + c);
+            }
+            if d <= 0.0 {
+                d >= -eps
+            } else {
+                d <= eps && (0..4).any(|k| segment_distance(p, q[k], q[(k + 1) % 4]) <= eps)
+            }
+        };
+        let supported = component.rows.iter().all(|row| {
+            near(PointI {
+                x: row[1],
+                y: row[0],
+            }) && near(PointI {
+                x: row[2],
+                y: row[0],
+            })
+        });
+        if supported {
+            Decision::Accept(candidate)
+        } else {
+            Decision::Walk
+        }
+    }
+
+    fn contour(
+        &mut self,
+        key: u32,
+        contour: &crate::Contour,
+        measurement: crate::ContourMeasurement,
+        clock: &mut PhaseClock,
+        phases: &mut RunQuadsSubstageNs,
+    ) {
+        if let Some(candidate) =
+            self.extractor
+                .candidate_no_report_timed(contour, measurement, clock, phases)
+        {
+            (self.push)(key, candidate);
+        }
+    }
+
+    fn accepted(&mut self, key: u32, candidate: QuadCandidate) {
+        (self.push)(key, candidate);
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct ContourCandidateQuadFinderConfig {
@@ -369,24 +500,37 @@ impl ContourCandidateQuadFinder {
 
     /// Appends the quad candidates of the foreground in `runs` to `dst`.
     ///
-    /// Returns the same candidates, in the same order, as
-    /// [`ContourCandidateQuadFinder::apply`] on a byte mask whose nonzero
-    /// pixels are exactly `runs`, without a mask or label map: runs are
-    /// joined into 8-connected components by union-find, components whose
-    /// bounding box is narrower than `min_width` or shorter than
-    /// `min_height` are dropped before tracing (the extractor would reject
-    /// their contours anyway), and the survivors are traced on a one-bit
-    /// plane with the Suzuki-Abe scan of the mask path, including the hole
-    /// borders that path emits.
+    /// Runs are joined into 8-connected components by union-find, without a
+    /// mask or label map; components whose bounding box is narrower than
+    /// `min_width` or shorter than `min_height` are dropped before tracing
+    /// (the extractor would reject their contours anyway), and with a
+    /// non-zero `solid_max_side` (the default) so are components without a
+    /// hole whose bounding box reaches that size.
+    ///
+    /// A component whose larger box side reaches `dp_hull_fallback_min_side`
+    /// is first judged from its runs: the convex hull of its rows' first and
+    /// last pixels, simplified with the extractor's tolerance. When that is
+    /// a convex quad and every row's first and last pixel lies within the
+    /// tolerance of its outline, the quad is the component's candidate and
+    /// its border is not walked; when the hull is a line the component can
+    /// give no candidate and is dropped. Every other component is traced on
+    /// a one-bit plane with the Suzuki-Abe scan of the mask path, including
+    /// the hole borders that path emits, and its outline goes through the
+    /// extractor.
+    ///
+    /// So the candidates cover those of [`ContourCandidateQuadFinder::apply`]
+    /// on a byte mask whose nonzero pixels are exactly `runs` (with
+    /// `solid_max_side` 0): each mask candidate has a run candidate of the
+    /// same outline, to within the sum of the two routes' simplification
+    /// tolerances (each simplifies the same boundary), and the runs
+    /// find more, whose walked outline the simplification loses (a thin
+    /// border with a break, a steep quad's short side). With
+    /// `dp_hull_fallback_min_side` 0 (no hull fallback, no proposals) and
+    /// `solid_max_side` 0 they are the mask candidates, in the same order.
     ///
     /// Needs the default `SuzukiAbeCcompBorderFollowing` algorithm with
     /// `external_only`. Scratch is kept in the finder, so steady state makes
     /// no heap allocations.
-    ///
-    /// With a non-zero `solid_max_side` (the default) components without a
-    /// hole whose bounding box reaches that size are skipped too, so the
-    /// candidates are a subset of the byte-mask path's; with 0 they are the
-    /// same.
     pub fn apply_runs_quads_into(
         &mut self,
         runs: &CompactRunImage,
@@ -443,18 +587,15 @@ impl ContourCandidateQuadFinder {
         let rows_done = rows_done.min((runs.height() as usize).saturating_sub(1));
         let extractor = &mut self.extractor;
         let candidates = &mut slices.candidates;
-        trace_closed_components(
+        trace_closed_components_with(
             runs,
             rows_done,
             self.run_trace.gate,
             self.run_trace.chain_approx_simple,
             &mut slices.scratch,
-            |key, contour, measurement, clock, phases| {
-                if let Some(candidate) =
-                    extractor.candidate_no_report_timed(contour, measurement, clock, phases)
-                {
-                    candidates.push((key, candidate));
-                }
+            &mut QuadSink {
+                extractor,
+                push: |key, candidate| candidates.push((key, candidate)),
             },
         );
         Ok(())
@@ -487,18 +628,15 @@ impl ContourCandidateQuadFinder {
         let start_len = dst.len();
         let extractor = &mut self.extractor;
         let candidates = &mut slices.candidates;
-        let trace = trace_closed_components(
+        let trace = trace_closed_components_with(
             runs,
             runs.height() as usize,
             self.run_trace.gate,
             self.run_trace.chain_approx_simple,
             &mut slices.scratch,
-            |key, contour, measurement, clock, phases| {
-                if let Some(candidate) =
-                    extractor.candidate_no_report_timed(contour, measurement, clock, phases)
-                {
-                    candidates.push((key, candidate));
-                }
+            &mut QuadSink {
+                extractor,
+                push: |key, candidate| candidates.push((key, candidate)),
             },
         );
         // Run indices are unique, so the order is total.
@@ -527,17 +665,14 @@ impl ContourCandidateQuadFinder {
         }
         let start_len = dst.len();
         let extractor = &mut self.extractor;
-        let trace = trace_run_outer_contours(
+        let trace = trace_run_outer_contours_with(
             runs,
             self.run_trace.gate,
             self.run_trace.chain_approx_simple,
             scratch,
-            |contour, measurement, clock, phases| {
-                if let Some(candidate) =
-                    extractor.candidate_no_report_timed(contour, measurement, clock, phases)
-                {
-                    dst.push(candidate);
-                }
+            &mut QuadSink {
+                extractor,
+                push: |_, candidate| dst.push(candidate),
             },
         );
         Ok(ContourCandidateQuadRunsReport {

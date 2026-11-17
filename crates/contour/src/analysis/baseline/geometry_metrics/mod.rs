@@ -114,6 +114,21 @@ pub(crate) fn douglas_peucker(points: &[PointI], epsilon: f32, out: &mut Vec<Poi
         out.extend_from_slice(points);
         return;
     }
+    if let Some(index) = douglas_peucker_split(points, epsilon) {
+        douglas_peucker(&points[..=index], epsilon, out);
+        out.pop();
+        douglas_peucker(&points[index..], epsilon, out);
+    } else {
+        out.push(points[0]);
+        out.push(points[points.len() - 1]);
+    }
+}
+
+/// Where [`douglas_peucker`] splits `points` (at least three): the first
+/// point farthest from the chord between the ends, when it is farther than
+/// `epsilon` (from the first point when the ends coincide).
+#[inline(always)]
+fn douglas_peucker_split(points: &[PointI], epsilon: f32) -> Option<usize> {
     let first = points[0];
     let last = points[points.len() - 1];
     let mut index = 0usize;
@@ -139,14 +154,36 @@ pub(crate) fn douglas_peucker(points: &[PointI], epsilon: f32, out: &mut Vec<Poi
         index = farthest + 1;
         max_numerator_sq > epsilon_sq * line_len_sq
     };
+    should_split.then_some(index)
+}
 
-    if should_split {
-        douglas_peucker(&points[..=index], epsilon, out);
+/// [`douglas_peucker`] that gives up (returns false, `out` unusable) once
+/// it would split more than `budget` times: the output is the same whenever
+/// it returns true.
+pub(crate) fn douglas_peucker_budget(
+    points: &[PointI],
+    epsilon: f32,
+    out: &mut Vec<PointI>,
+    budget: &mut u32,
+) -> bool {
+    if points.len() <= 2 {
+        out.extend_from_slice(points);
+        return true;
+    }
+    if let Some(index) = douglas_peucker_split(points, epsilon) {
+        if *budget == 0 {
+            return false;
+        }
+        *budget -= 1;
+        if !douglas_peucker_budget(&points[..=index], epsilon, out, budget) {
+            return false;
+        }
         out.pop();
-        douglas_peucker(&points[index..], epsilon, out);
+        douglas_peucker_budget(&points[index..], epsilon, out, budget)
     } else {
-        out.push(first);
-        out.push(last);
+        out.push(points[0]);
+        out.push(points[points.len() - 1]);
+        true
     }
 }
 

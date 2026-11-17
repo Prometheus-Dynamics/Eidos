@@ -15,6 +15,11 @@ use crate::{Contour, ContourMeasurement, PointI, RectI, RunQuadsSubstageNs};
 use eidos_core::prelude::*;
 use eidos_mask::{CompactRunImage, RowRun};
 
+mod proposal;
+#[cfg(test)]
+use proposal::WalkAll;
+pub(crate) use proposal::{ComponentSink, Decision, RunComponent};
+
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
@@ -113,7 +118,7 @@ impl RunBounds {
     }
 }
 
-/// Reusable scratch for [`trace_run_outer_contours`]; steady state makes no
+/// Reusable scratch for [`trace_run_outer_contours_with`]; steady state makes no
 /// heap allocations once it has seen the largest frame, run count and
 /// contour.
 #[derive(Clone, Debug, Default)]
@@ -121,9 +126,6 @@ pub(crate) struct RunOuterContourScratch {
     /// The join's per-run labels and per-set parents and bounds
     /// ([`join_tables::JoinTables`]).
     tables: join_tables::JoinTables,
-    /// Per set: its component passed the gate (so a run's own set tells
-    /// whether it is traced, with one read).
-    keep: Vec<bool>,
     /// The runs of the traced components, as `(run index, row)` in scan
     /// order: the first `kept_runs` entries are this call's.
     kept: Vec<(u32, u32)>,
@@ -131,11 +133,13 @@ pub(crate) struct RunOuterContourScratch {
     contour: Contour,
     /// Where the join of the current image stands ([`join_run_rows`]).
     join: JoinCursor,
-    /// Components traced as they close ([`trace_closed_components`]).
+    /// Components traced as they close ([`trace_closed_components_with`]).
     slice: SliceTrace,
+    /// Run proposals of the kept components.
+    proposal: proposal::ProposalScratch,
 }
 
-/// The state of [`trace_closed_components`] over one image: the roots not
+/// The state of [`trace_closed_components_with`] over one image: the roots not
 /// yet closed, the components closed but not yet traced, whether the plane
 /// was reset for the image, and the counts so far.
 #[derive(Clone, Debug, Default)]
@@ -192,11 +196,11 @@ impl RunOuterContourScratch {
 }
 
 /// Joins rows `joined_rows..rows_done` of `runs` into the components of
-/// [`trace_run_outer_contours`], where an earlier call stopped. Rows
+/// [`trace_run_outer_contours_with`], where an earlier call stopped. Rows
 /// `0..rows_done` of `runs` must be finished (their offsets written) and
 /// unchanged since the earlier calls; later rows are not read. The sets
 /// are those the whole-frame join builds for the whole image, so
-/// [`trace_closed_components`], which joins whatever rows remain, traces
+/// [`trace_closed_components_with`], which joins whatever rows remain, traces
 /// the whole-frame call's contours.
 pub(crate) fn join_run_rows(
     runs: &CompactRunImage,
@@ -225,31 +229,52 @@ pub(crate) fn join_run_rows(
     join.ns += ns;
 }
 
-/// Traces, as rows arrive, every component of `runs` that rows
-/// `0..rows_done` close: a set with no run on row `rows_done - 1` can gain
-/// no more runs, so its box, hole count and pixels are final. Joins the
-/// rows first ([`join_run_rows`]). Each component is gated, painted and
-/// traced as [`trace_run_outer_contours`] does it, and `visit` gets each
-/// emitted contour with the index of the run whose start emitted it: the
-/// whole-frame call emits its contours in that run order, so sorting by it
-/// gives that order (components never touch, so tracing one never changes
-/// another's contours). With `rows_done` at the height every component is
-/// closed. Returns the counts of the image so far.
-///
-/// The empty and all-foreground images are the whole-frame call's special
-/// cases: the caller handles them on the complete image (an all-foreground
-/// image closes only at its last row, so nothing was emitted before).
+/// [`trace_closed_components_with`] with a sink that walks every
+/// component and hands each contour to `visit`.
+#[cfg(test)]
 pub(crate) fn trace_closed_components<F>(
     runs: &CompactRunImage,
     rows_done: usize,
     gate: RunComponentGate,
     chain_approx_simple: bool,
     scratch: &mut RunOuterContourScratch,
-    mut visit: F,
+    visit: F,
 ) -> RunOuterContourReport
 where
     F: FnMut(u32, &Contour, ContourMeasurement, &mut PhaseClock, &mut RunQuadsSubstageNs),
 {
+    trace_closed_components_with(
+        runs,
+        rows_done,
+        gate,
+        chain_approx_simple,
+        scratch,
+        &mut WalkAll(visit),
+    )
+}
+
+/// Traces, as rows arrive, every component of `runs` that rows
+/// `0..rows_done` close: a set with no run on row `rows_done - 1` can gain
+/// no more runs, so its box, hole count and pixels are final. Joins the
+/// rows first ([`join_run_rows`]). Each component is gated, judged, painted and
+/// traced as [`trace_run_outer_contours_with`] does it, and `sink` gets
+/// each emitted contour or accepted candidate with the index of the
+/// component's first run: the whole-frame call emits them in that run
+/// order, so sorting by it gives that order (components never touch, so tracing one never changes
+/// another's contours). With `rows_done` at the height every component is
+/// closed. Returns the counts of the image so far.
+///
+/// The empty and all-foreground images are the whole-frame call's special
+/// cases: the caller handles them on the complete image (an all-foreground
+/// image closes only at its last row, so nothing was emitted before).
+pub(crate) fn trace_closed_components_with<S: ComponentSink>(
+    runs: &CompactRunImage,
+    rows_done: usize,
+    gate: RunComponentGate,
+    chain_approx_simple: bool,
+    scratch: &mut RunOuterContourScratch,
+    sink: &mut S,
+) -> RunOuterContourReport {
     let width = runs.width() as usize;
     let height = runs.height() as usize;
     let rows_done = rows_done.min(height);
@@ -262,6 +287,7 @@ where
         contour,
         join,
         slice,
+        proposal,
         ..
     } = scratch;
     let mut clock = PhaseClock::start();
@@ -286,6 +312,7 @@ where
     let (mut first_row, mut closed_kept) = (u32::MAX, 0usize);
     let closing = &mut slice.closing;
     let (parent, bounds) = (tables.parent(), tables.bounds());
+    proposal.begin(join.root_count, sink.proposal_min_side());
     slice.open.retain(|&start| {
         let index = start as usize;
         if parent[index] != start {
@@ -308,6 +335,7 @@ where
             closing[index] = true;
             closed_kept += 1;
             first_row = first_row.min(bounds.min_y);
+            proposal.add_root(start, bounds.min_y, bounds.max_y, (box_width, box_height));
         }
         false
     });
@@ -320,11 +348,15 @@ where
     if kept.len() < run_count {
         kept.resize(run_count, (0, 0));
     }
+    if proposal.roots.len() < run_count {
+        proposal.roots.resize(run_count, 0);
+    }
     let mut kept_runs = 0usize;
     for y in first_row as usize..rows_done {
         for index in offsets[y]..offsets[y + 1] {
             let root = tables.root_of_run(index);
             kept[kept_runs] = (index as u32, y as u32);
+            proposal.roots[kept_runs] = root;
             kept_runs += usize::from(closing[root as usize]);
         }
     }
@@ -333,10 +365,29 @@ where
         slice.planes_ready = true;
     }
     let kept = &kept[..kept_runs];
-    planes.paint_runs(all_runs, kept);
-    planes.refresh_codes(first_row as usize..rows_done);
+    proposal.fill(all_runs, kept);
+    {
+        let bounds = tables.bounds();
+        proposal.classify(
+            all_runs,
+            offsets,
+            kept,
+            |root| bounds[root as usize].size(),
+            sink,
+        );
+    }
+    let walk = proposal.walk(kept);
+    planes.paint_runs(all_runs, walk);
+    if !walk.is_empty() {
+        planes.refresh_codes(first_row as usize..rows_done);
+    }
     clock.lap(&mut report.substage_ns.paint);
-    for &(index, y) in kept {
+    // Accepted candidates are keyed by their first run: the order is the
+    // caller's sort.
+    for &(key, candidate) in &proposal.accepted {
+        sink.accepted(key, candidate);
+    }
+    for &(index, y) in walk {
         let run = all_runs[index as usize];
         let y = y as usize;
         let start = (i32::from(run.start_x), y as i32);
@@ -350,7 +401,7 @@ where
             report.contours += 1;
             let measurement = measure_points(&contour.points);
             clock.lap(&mut report.substage_ns.trace);
-            visit(
+            sink.contour(
                 index,
                 contour,
                 measurement,
@@ -365,8 +416,7 @@ where
         }
     }
     clock.lap(&mut report.substage_ns.trace);
-    for &(index, _) in kept {
-        let root = tables.root_of_run(index as usize);
+    for &root in &proposal.roots[..kept.len()] {
         closing[root as usize] = false;
     }
     *report
@@ -375,7 +425,7 @@ where
 impl RunOuterContourScratch {
     pub(crate) fn capacity_bytes(&self) -> usize {
         self.tables.capacity_bytes()
-            + self.keep.capacity()
+            + self.proposal.capacity_bytes()
             + self.kept.capacity() * size_of::<(u32, u32)>()
             + self.planes.foreground.capacity()
             + self.planes.visited.capacity() * size_of::<u64>()
@@ -388,7 +438,7 @@ impl RunOuterContourScratch {
     }
 }
 
-/// Counts from one [`trace_run_outer_contours`] call.
+/// Counts from one [`trace_run_outer_contours_with`] call.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RunOuterContourReport {
     pub(crate) components: usize,
@@ -404,17 +454,9 @@ pub(crate) type PhaseClock = eidos_core::stage_timing::LapClock;
 #[cfg(not(feature = "run-quads-substage-timing"))]
 pub(crate) type PhaseClock = eidos_core::stage_timing::NoLapClock;
 
-/// Calls `visit` with every contour the Suzuki-Abe `external_only`
-/// byte-mask path emits for the same foreground, in the same order, except
-/// those of components whose bounding box fails `gate` (their contours lie
-/// inside that box, so the quad extractor's size gate rejects them anyway).
-/// `visit` also gets the phase clock and the phase times, to split its own
-/// work into phases; whatever it does not lap is counted as `extract`.
-///
-/// The scan is the byte-mask path's per run: a run start not yet visited
-/// starts an emitted trace from the west, and a run end not yet marked as
-/// having its right neighbour examined by a trace (Suzuki-Abe's rule) starts
-/// a hole trace from the east that only marks pixels.
+/// [`trace_run_outer_contours_with`] with a sink that walks every
+/// component and hands each contour to `visit`.
+#[cfg(test)]
 pub(crate) fn trace_run_outer_contours<F>(
     runs: &CompactRunImage,
     gate: RunComponentGate,
@@ -425,6 +467,45 @@ pub(crate) fn trace_run_outer_contours<F>(
 where
     F: FnMut(&Contour, ContourMeasurement, &mut PhaseClock, &mut RunQuadsSubstageNs),
 {
+    trace_run_outer_contours_with(
+        runs,
+        gate,
+        chain_approx_simple,
+        scratch,
+        &mut WalkAll(
+            |_: u32,
+             c: &Contour,
+             m: ContourMeasurement,
+             k: &mut PhaseClock,
+             p: &mut RunQuadsSubstageNs| visit(c, m, k, p),
+        ),
+    )
+}
+
+/// Hands `sink` every contour the Suzuki-Abe `external_only` byte-mask
+/// path emits for the same foreground, in the same order, except those of
+/// components whose bounding box fails `gate` (their contours lie inside
+/// that box, so the quad extractor's size gate rejects them anyway) and
+/// those of components `sink` judges from their runs first: a component
+/// whose larger box side reaches [`ComponentSink::proposal_min_side`] is
+/// shown to [`ComponentSink::propose`] as a [`RunComponent`] and is walked
+/// only when that says so; a dropped one emits nothing, an accepted one its
+/// candidate (through [`ComponentSink::accepted`]) where its contour would
+/// have been. Contours and candidates are keyed by the component's first
+/// run. `sink` also gets the phase clock and the phase times, to split its
+/// own work into phases; whatever it does not lap is counted as `extract`.
+///
+/// The scan is the byte-mask path's per run: a run start not yet visited
+/// starts an emitted trace from the west, and a run end not yet marked as
+/// having its right neighbour examined by a trace (Suzuki-Abe's rule) starts
+/// a hole trace from the east that only marks pixels.
+pub(crate) fn trace_run_outer_contours_with<S: ComponentSink>(
+    runs: &CompactRunImage,
+    gate: RunComponentGate,
+    chain_approx_simple: bool,
+    scratch: &mut RunOuterContourScratch,
+    sink: &mut S,
+) -> RunOuterContourReport {
     let width = runs.width() as usize;
     let height = runs.height() as usize;
     let all_runs = runs.runs();
@@ -441,10 +522,10 @@ where
                 .map(|r| u64::from(r.end_x - r.start_x))
                 .sum()
         });
-        // parent, bounds, keep and kept, per run.
+        // parent, bounds, root and kept, per run.
         flow::add(
             flow::JOIN_BYTES,
-            (all_runs.len() * (size_of::<u32>() + size_of::<RunBounds>() + 1 + 8)) as u64,
+            (all_runs.len() * (size_of::<u32>() + size_of::<RunBounds>() + 4 + 8)) as u64,
         );
     }
     if all_runs.is_empty() || offsets.len() != height + 1 {
@@ -467,7 +548,8 @@ where
             report.contours = 1;
             let measurement = measure_points(&scratch.contour.points);
             let mut clock = PhaseClock::start();
-            visit(
+            sink.contour(
+                0,
                 &scratch.contour,
                 measurement,
                 &mut clock,
@@ -479,10 +561,10 @@ where
 
     let RunOuterContourScratch {
         tables,
-        keep,
         kept,
         planes,
         contour,
+        proposal,
         ..
     } = scratch;
     let mut clock = PhaseClock::start();
@@ -490,21 +572,21 @@ where
     let (label, parent, bounds) = (tables.label(), tables.parent(), tables.bounds());
     clock.lap(&mut report.substage_ns.join);
     let run_count = all_runs.len();
-    if keep.len() < root_count {
-        keep.resize(root_count, false);
-    }
     // Every set, root or not, with the gate evaluated without a branch:
     // which of them are still roots follows the image, so a branch on it
     // mispredicts often. A merged set's `bounds` entry is stale but always
     // a valid box. Sets merge into lower ones, so in order each merged
     // set's parent is reached before it and already holds its component's
-    // `keep`, which the set copies: the gather below then reads one byte
-    // per run, not the run's root and then the root's flag.
+    // traced root (or none), which the set copies: the gather below then
+    // reads one entry per run, not the run's root and then the root's flag.
     let (mut components, mut kept_components) = (0usize, 0usize);
     {
         let parent = &parent[..root_count];
         let bounds = &bounds[..root_count];
-        let keep = &mut keep[..root_count];
+        proposal.begin(root_count, sink.proposal_min_side());
+        if proposal.root_of_set.len() < root_count {
+            proposal.root_of_set.resize(root_count, 0);
+        }
         for set in 0..root_count {
             let bounds = bounds[set];
             let up = parent[set];
@@ -517,8 +599,21 @@ where
                 & (box_width >= gate.min_width)
                 & (box_height >= gate.min_height)
                 & !(solid_too_large & !bounds.has_hole());
-            keep[set] = traced | (!root & keep[up as usize]);
+            let set_root = if traced {
+                set as u32
+            } else if root {
+                u32::MAX
+            } else {
+                proposal.root_of_set[up as usize]
+            };
+            proposal.root_of_set[set] = set_root;
             if traced {
+                proposal.add_root(
+                    set as u32,
+                    bounds.min_y,
+                    bounds.max_y,
+                    (box_width, box_height),
+                );
                 eidos_core::dataflow::push_box(
                     u32::from(bounds.min_x),
                     bounds.min_y,
@@ -545,14 +640,26 @@ where
     if kept.len() < run_count {
         kept.resize(run_count, (0, 0));
     }
+    if proposal.roots.len() < run_count {
+        proposal.roots.resize(run_count, 0);
+    }
     let kept_runs = gather_kept_runs(
         offsets,
         height,
         &label[..run_count],
-        &keep[..root_count],
+        &proposal.root_of_set[..root_count],
         &mut kept[..run_count],
+        &mut proposal.roots[..run_count],
     );
     let kept = &kept[..kept_runs];
+    proposal.fill(all_runs, kept);
+    proposal.classify(
+        all_runs,
+        offsets,
+        kept,
+        |root| bounds[root as usize].size(),
+        sink,
+    );
     planes.reset(width, height);
     {
         use eidos_core::dataflow as flow;
@@ -567,12 +674,29 @@ where
             (planes.foreground.len() + planes.visited.len() * 8) as u64,
         );
     }
-    planes.paint_runs(all_runs, kept);
-    if let (Some(&(_, first)), Some(&(_, last))) = (kept.first(), kept.last()) {
+    let walk = proposal.walk(kept);
+    planes.paint_runs(all_runs, walk);
+    if let (Some(&(_, first)), Some(&(_, last))) = (walk.first(), walk.last()) {
         planes.refresh_codes(first as usize..last as usize + 1);
     }
     clock.lap(&mut report.substage_ns.paint);
-    for &(index, y) in kept {
+    // Walked contours and accepted candidates merge in first-run order.
+    let mut next_accepted = 0usize;
+    let mut next_key = proposal.accepted.first().map_or(u32::MAX, |&(key, _)| key);
+    for &(index, y) in walk {
+        if index > next_key {
+            while let Some(&(key, candidate)) = proposal.accepted.get(next_accepted) {
+                if key > index {
+                    break;
+                }
+                sink.accepted(key, candidate);
+                next_accepted += 1;
+            }
+            next_key = proposal
+                .accepted
+                .get(next_accepted)
+                .map_or(u32::MAX, |&(key, _)| key);
+        }
         let run = all_runs[index as usize];
         let y = y as usize;
         let start = (i32::from(run.start_x), y as i32);
@@ -588,7 +712,13 @@ where
             eidos_core::dataflow::add(eidos_core::dataflow::POINTS, contour.points.len() as u64);
             let measurement = measure_points(&contour.points);
             clock.lap(&mut report.substage_ns.trace);
-            visit(contour, measurement, &mut clock, &mut report.substage_ns);
+            sink.contour(
+                index,
+                contour,
+                measurement,
+                &mut clock,
+                &mut report.substage_ns,
+            );
             clock.lap(&mut report.substage_ns.extract);
         }
         let end = (i32::from(run.end_x) - 1, y as i32);
@@ -596,33 +726,40 @@ where
             planes.trace::<false, false>(end, EAST, &mut contour.points);
         }
     }
+    for &(key, candidate) in &proposal.accepted[next_accepted..] {
+        sink.accepted(key, candidate);
+    }
     clock.lap(&mut report.substage_ns.trace);
     report
 }
 
 /// The whole-frame call's kept runs as `(run index, row)` in scan order
-/// into `kept`, gathered without a branch (every run is written, the count
-/// moves only for kept ones); returns their count. `label` holds the
-/// labels of the frame's runs from its join (rows `0..height`, started with
-/// no sets) and `keep` one flag per set of that join.
+/// into `kept`, and each one's traced root into `roots` at the same place,
+/// gathered without a branch (every run is written, the count moves only
+/// for kept ones); returns their count. `label` holds the labels of the
+/// frame's runs from its join (rows `0..height`, started with no sets) and
+/// `root_of_set` per set of that join its component's traced root, or
+/// `u32::MAX` when the component is not traced.
 ///
 /// The offsets are checked once, up front, to run from 0 to `label.len()`
 /// without decreasing: the rows then tile `0..label.len()` once each, so
-/// the write position, at most the run index, stays below `kept.len()`
-/// (`label.len()`), and every label read was written by the frame's join,
-/// so is below its set count, `keep.len()`. The loop's reads and writes
-/// are unchecked on that argument.
+/// the write position, at most the run index, stays below `kept.len()` and
+/// `roots.len()` (both `label.len()`), and every label read was written by
+/// the frame's join, so is below its set count, `root_of_set.len()`. The
+/// loop's reads and writes are unchecked on that argument.
 #[allow(unsafe_code)]
 fn gather_kept_runs(
     offsets: &[usize],
     height: usize,
     label: &[u32],
-    keep: &[bool],
+    root_of_set: &[u32],
     kept: &mut [(u32, u32)],
+    roots: &mut [u32],
 ) -> usize {
     let run_count = label.len();
     assert!(
         kept.len() == run_count
+            && roots.len() == run_count
             && offsets.len() == height + 1
             && offsets[0] == 0
             && offsets[height] == run_count
@@ -636,19 +773,21 @@ fn gather_kept_runs(
         let rows = offsets[y]..offsets[y + 1];
         let row = unsafe { label.get_unchecked(rows.clone()) };
         for (index, &set) in rows.zip(row) {
-            debug_assert!(kept_runs <= index && index < kept.len());
+            debug_assert!(kept_runs <= index && index < kept.len() && index < roots.len());
             debug_assert!(
-                (set as usize) < keep.len(),
+                (set as usize) < root_of_set.len(),
                 "label {set} not a set of this join"
             );
             // SAFETY: the rows tile `0..run_count` in order (the check
             // above), so `kept_runs`, which grows at most once per run
-            // before it, is at most `index < run_count == kept.len()`; and
-            // `set`, a label the frame's join wrote, is one of its sets,
-            // below `keep.len()`.
+            // before it, is at most `index < run_count`, the length of
+            // `kept` and `roots`; and `set`, a label the frame's join wrote,
+            // is one of its sets, below `root_of_set.len()`.
             unsafe {
+                let root = *root_of_set.get_unchecked(set as usize);
                 *kept.get_unchecked_mut(kept_runs) = (index as u32, y as u32);
-                kept_runs += usize::from(*keep.get_unchecked(set as usize));
+                *roots.get_unchecked_mut(kept_runs) = root;
+                kept_runs += usize::from(root != u32::MAX);
             }
         }
     }

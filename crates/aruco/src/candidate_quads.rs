@@ -73,14 +73,20 @@ impl CandidateQuadFinder {
     /// Replaces `dst` with the candidate quads of the foreground runs
     /// `runs`, as produced by [`crate::ArucoMaskPrep::apply_runs_into`].
     ///
-    /// With `solid_max_side` 0 the quads are the ones
-    /// [`CandidateQuadFinder::apply`] returns for a byte mask holding the
-    /// same foreground, in the same order; no mask or label map is built.
-    /// Components whose bounding box is below the configured
-    /// `min_width`/`min_height` are dropped before tracing, and with a
-    /// non-zero `solid_max_side` (the default, 12) so are components without
-    /// a hole whose bounding box reaches that size: the quads are then a
-    /// subset of the byte-mask ones, in the same order. Needs
+    /// No mask or label map is built. Components whose bounding box is
+    /// below the configured `min_width`/`min_height` are dropped before
+    /// tracing, and with a non-zero `solid_max_side` (the default, 12) so
+    /// are components without a hole whose bounding box reaches that size.
+    /// Components at least `dp_hull_fallback_min_side` across are judged
+    /// from their runs first (run proposals,
+    /// `eidos_contour::ContourCandidateQuadFinder::apply_runs_quads_into`):
+    /// the quads then cover the ones [`CandidateQuadFinder::apply`] returns
+    /// for a byte mask holding the same foreground (each has a quad of the
+    /// same outline here, to within the sum of the two routes'
+    /// simplification tolerances) and may
+    /// add more. With `dp_hull_fallback_min_side` 0 and `solid_max_side` 0
+    /// they are exactly the byte-mask quads, in the same order; with a
+    /// non-zero `solid_max_side` a subset of them, in order. Needs
     /// the default external-only Suzuki-Abe contour algorithm. Scratch lives
     /// in the finder and `dst` is reused, so steady state makes no heap
     /// allocations.

@@ -142,12 +142,31 @@ fn run_outer_contours_match_mask_suzuki_external_contours() {
     });
 }
 
+/// The largest corner distance between `a` and `b`, over the cyclic
+/// shifts of `b`'s corners (the best one).
+fn corner_distance(a: &QuadCandidate, b: &QuadCandidate) -> f32 {
+    let (a, b) = (a.quad.corners, b.quad.corners);
+    (0..4)
+        .map(|shift| {
+            (0..4)
+                .map(|k| {
+                    let (p, q) = (a[k], b[(k + shift) % 4]);
+                    ((p.x - q.x).powi(2) + (p.y - q.y).powi(2)).sqrt()
+                })
+                .fold(0.0f32, f32::max)
+        })
+        .fold(f32::INFINITY, f32::min)
+}
+
+/// Run proposals off (the hull fallback off turns them off): the run route
+/// gives exactly the byte-mask route's candidates, in its order.
 #[test]
-fn run_candidate_quads_match_mask_candidate_quads() {
+fn run_candidate_quads_match_mask_candidate_quads_without_proposals() {
     let mut rng = Lcg(0xa5a5_0042);
     let mut runs = CompactRunImage::default();
     let config = ContourCandidateQuadFinderConfig {
         solid_max_side: 0,
+        dp_hull_fallback_min_side: 0,
         ..ContourCandidateQuadFinderConfig::default()
     };
     let mut mask_finder = ContourCandidateQuadFinder::new(config);
@@ -171,6 +190,88 @@ fn run_candidate_quads_match_mask_candidate_quads() {
         assert!(report.traced_component_count <= report.component_count);
         assert!(report.contour_count >= report.traced_component_count);
     }
+}
+
+/// Largest corner distance between a byte-mask candidate and the run
+/// route's candidate for the same component when both pick the same
+/// outline vertices up to a pixel step (a proposal's corners are run hull
+/// vertices, the mask route's walked outline vertices).
+const PROPOSAL_CORNER_TOLERANCE_PX: f32 = 2.0;
+
+/// Distance from `p` to the outline of `quad`.
+fn outline_distance(p: PointF, quad: &QuadCandidate) -> f32 {
+    let c = quad.quad.corners;
+    (0..4)
+        .map(|k| {
+            let (a, b) = (c[k], c[(k + 1) % 4]);
+            let (dx, dy) = (b.x - a.x, b.y - a.y);
+            let l2 = dx * dx + dy * dy;
+            let t = if l2 > 0.0 {
+                (((p.x - a.x) * dx + (p.y - a.y) * dy) / l2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            ((a.x + t * dx - p.x).powi(2) + (a.y + t * dy - p.y).powi(2)).sqrt()
+        })
+        .fold(f32::INFINITY, f32::min)
+}
+
+/// `got` stands for `want`: the same corners up to
+/// [`PROPOSAL_CORNER_TOLERANCE_PX`], or every corner of `want` within the
+/// two simplification tolerances (5% of each perimeter, at least 1 px, the
+/// finder's default) of `got`'s outline: the same boundary, simplified
+/// twice to other vertices.
+fn stands_for(got: &QuadCandidate, want: &QuadCandidate) -> bool {
+    let tolerance = (0.05 * got.perimeter).max(1.0) + (0.05 * want.perimeter).max(1.0);
+    corner_distance(want, got) <= PROPOSAL_CORNER_TOLERANCE_PX
+        || want
+            .quad
+            .corners
+            .iter()
+            .all(|&corner| outline_distance(corner, got) <= tolerance)
+}
+
+/// With the default settings (run proposals on) the run route covers the
+/// byte-mask route: every mask candidate has a run candidate that stands
+/// for it ([`stands_for`]), and the run route may have more (outlines the
+/// walk loses, such as a thin border with a break).
+#[test]
+fn run_candidate_quads_cover_mask_candidate_quads() {
+    let mut rng = Lcg(0xa5a5_0042);
+    let mut runs = CompactRunImage::default();
+    let config = ContourCandidateQuadFinderConfig {
+        solid_max_side: 0,
+        ..ContourCandidateQuadFinderConfig::default()
+    };
+    let mut mask_finder = ContourCandidateQuadFinder::new(config);
+    let mut run_finder = ContourCandidateQuadFinder::new(config);
+    let mut quads = Vec::new();
+    let (mut mask_total, mut run_total) = (0usize, 0usize);
+    for case in 0..800 {
+        let width = 4 + rng.below(90) as usize;
+        let height = 4 + rng.below(70) as usize;
+        let data = random_mask_bytes(&mut rng, width, height);
+        let mask = mask_from_bytes(&data, width, height, case % 2);
+        runs.rebuild_from_mask(&mask).expect("runs");
+        let (expected, _) = mask_finder
+            .apply(ContourCandidateQuadFinderArgs { mask: &mask })
+            .expect("mask quads");
+        quads.clear();
+        let report = run_finder
+            .apply_runs_quads_into(&runs, &mut quads)
+            .expect("run quads");
+        assert_eq!(report.accepted_count, quads.len());
+        for want in &expected.items {
+            assert!(
+                quads.iter().any(|got| stands_for(got, want)),
+                "case {case} {width}x{height}: no run candidate stands for mask candidate \
+                 {want:?}: {quads:?}"
+            );
+        }
+        mask_total += expected.items.len();
+        run_total += quads.len();
+    }
+    assert!(run_total >= mask_total, "{run_total} < {mask_total}");
 }
 
 #[test]
