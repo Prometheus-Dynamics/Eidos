@@ -26,6 +26,16 @@
 # (`zig` on PATH, or python3's ziglang module; RISCV64_MUSL_LINKER names another linker;
 # ZIG_PYTHON a python with ziglang).
 # Exits non-zero if any step failed; every step runs even after a failure.
+#
+# Runs: with cargo-nextest installed, each crate's test binaries are built once
+# (`cargo test --no-run`, the lane's features), then every qemu CPU of the lane
+# runs them through `cargo nextest run` (one process per test), with the
+# doctests through `cargo test --doc` where `cargo test` ran them (armv7, rvv),
+# side by side: at most LANES_RUNS (default 6) such runs at once, and at most
+# LANES_JOBS (default CARGO_BUILD_JOBS, else the CPU count) qemu processes at
+# once across them (a token pool, scripts/qemu-token.sh; EIDOS_QEMU_TOKENS
+# names a pool an outer script shares between lanes). Without nextest (or with
+# LANES_RUNNER=cargo) each CPU runs `cargo test` in turn, as before.
 set -uo pipefail
 # Emulated tests are slow unoptimised; opt-level 1 keeps debug and overflow checks.
 export CARGO_PROFILE_DEV_OPT_LEVEL=${CARGO_PROFILE_DEV_OPT_LEVEL:-1}
@@ -58,6 +68,96 @@ echo "lane $lane shard $shard/$nshards: ${crates[*]}"
 
 fail=0
 step() { echo "### $*"; local t=$SECONDS; "$@" || { echo "FAILED: $*"; fail=$((fail + 1)); }; echo "    $((SECONDS - t))s"; }
+
+# --- side-by-side runs (nextest) ----------------------------------------------
+runner=${LANES_RUNNER:-}
+if [ -z "$runner" ]; then
+    if cargo nextest --version >/dev/null 2>&1; then runner=nextest; else runner=cargo; fi
+fi
+case "$runner" in nextest | cargo) ;; *) echo "LANES_RUNNER is nextest or cargo, not $runner" >&2; exit 2 ;; esac
+echo "lane $lane: runner $runner"
+jobs_max=${LANES_JOBS:-${CARGO_BUILD_JOBS:-$(nproc)}}
+runs_max=${LANES_RUNS:-6}
+run_dir=""
+run_pids=()
+declare -A run_name run_log run_t0
+if [ "$runner" = nextest ]; then
+    run_dir=$(mktemp -d "${TMPDIR:-/tmp}/eidos-lane-$lane.XXXXXX")
+    if [ -z "${EIDOS_QEMU_TOKENS:-}" ]; then
+        # The qemu token pool: a FIFO holding LANES_JOBS tokens, kept open here.
+        mkfifo "$run_dir/tokens"
+        exec 7<>"$run_dir/tokens"
+        printf '+%.0s' $(seq 1 "$jobs_max") >&7
+        export EIDOS_QEMU_TOKENS=$run_dir/tokens
+    fi
+fi
+# Each run is its own session (setsid), so a run's processes go down with it.
+cleanup_runs() {
+    local p
+    for p in "${run_pids[@]}"; do kill -TERM -- "-$p" 2>/dev/null; done
+    [ -n "$run_dir" ] && rm -rf "$run_dir"
+}
+trap cleanup_runs EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+# One run finished: print its log and count a failure.
+run_done() {
+    local pid=$1 rc=$2 p keep=()
+    echo "### ${run_name[$pid]}"
+    cat "${run_log[$pid]}"
+    ((rc == 0)) || { echo "FAILED: ${run_name[$pid]} (exit $rc)"; fail=$((fail + 1)); }
+    echo "    $((SECONDS - run_t0[$pid]))s"
+    rm -f "${run_log[$pid]}"
+    for p in "${run_pids[@]}"; do [ "$p" = "$pid" ] || keep+=("$p"); done
+    run_pids=("${keep[@]}")
+}
+wait_one() {
+    local pid rc
+    wait -n -p pid "${run_pids[@]}"
+    rc=$?
+    run_done "$pid" "$rc"
+}
+# queue NAME ENV... -- CMD...: start CMD (with the VAR=value ENV) once a run slot is free.
+queue() {
+    local name=$1 envs=() log
+    shift
+    while [ "$1" != -- ]; do envs+=("$1"); shift; done
+    shift
+    while ((${#run_pids[@]} >= runs_max)); do wait_one; done
+    log=$(mktemp "$run_dir/run.XXXXXX")
+    setsid env "${envs[@]}" "$@" >"$log" 2>&1 </dev/null &
+    run_pids+=("$!")
+    run_name[$!]=$name
+    run_log[$!]=$log
+    run_t0[$!]=$SECONDS
+}
+drain() { while ((${#run_pids[@]})); do wait_one; done; }
+# build_tests TARGET CARGO ARGS...: the crate's test binaries, once for every CPU.
+build_tests() {
+    [ "$runner" = nextest ] || return 0
+    step cargo test -q --no-run --target "$@"
+}
+# tests NAME DOC TARGET ENV... -- CARGO ARGS...: the crate's tests on one qemu
+# CPU (the ENV), with its doctests when DOC is 1: queued side by side under
+# nextest, `cargo test` there and then under the cargo runner. A crate without
+# tests passes, as under `cargo test` (nextest warns).
+tests() {
+    local name=$1 doc=$2 t=$3 envs=()
+    shift 3
+    while [ "$1" != -- ]; do envs+=("$1"); shift; done
+    shift
+    if [ "$runner" = cargo ]; then
+        echo "### $name"
+        step env "${envs[@]}" cargo test -q --target "$t" "$@"
+        return 0
+    fi
+    queue "$name: cargo nextest run --target $t $*" "${envs[@]}" -- \
+        cargo nextest run --no-fail-fast --no-tests warn --color never --test-threads "$jobs_max" --target "$t" "$@"
+    if ((doc)); then
+        queue "$name: cargo test --doc --target $t $*" "${envs[@]}" -- cargo test -q --doc --target "$t" "$@"
+    fi
+    return 0
+}
 dir_of() { echo "crates/${1#eidos-}"; }
 # The crate's Cargo.toml declares feature $2 (a line starting with its name).
 declares() { grep -q "^$2" "$(dir_of "$1")/Cargo.toml" 2>/dev/null; }
@@ -67,7 +167,7 @@ join() { local IFS=,; echo "$*"; }
 lane_aarch64() {
     local c
     export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
-    export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER=qemu-aarch64-static
+    export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER="$PWD/scripts/qemu-token.sh qemu-aarch64-static"
     export EIDOS_AARCH64_RUNNER=qemu
     for c in "${crates[@]}"; do
         declares "$c" neon || continue
@@ -76,14 +176,21 @@ lane_aarch64() {
         has std && feats+=(std)
         feats+=(neon)
         has simd && feats+=(simd)
-        step tools/ci/aarch64-native.sh -q --no-default-features --features "$(join "${feats[@]}")" -p "$c"
+        if [ "$runner" = cargo ]; then
+            step tools/ci/aarch64-native.sh -q --no-default-features --features "$(join "${feats[@]}")" -p "$c"
+            continue
+        fi
+        # What tools/ci/aarch64-native.sh runs under qemu: the test binaries, no doctests.
+        build_tests aarch64-unknown-linux-musl --no-default-features --features "$(join "${feats[@]}")" -p "$c"
+        tests "qemu-aarch64" 0 aarch64-unknown-linux-musl -- --no-default-features --features "$(join "${feats[@]}")" -p "$c"
     done
+    drain
 }
 
 lane_armv7() {
     local t=armv7-unknown-linux-musleabihf c expect
     export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_RUSTFLAGS="-C linker=rust-lld -C linker-flavor=ld.lld"
-    export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_RUNNER="$PWD/scripts/qemu-arm.sh"
+    export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_RUNNER="$PWD/scripts/qemu-token.sh $PWD/scripts/qemu-arm.sh"
     for c in "${crates[@]}"; do
         # eidos-core's math::tests::exact_functions_match_std_bit_for_bit fails
         # on armv7 (a NaN payload differs from std's: 0x7FF8.. against 0x7FFB4781..):
@@ -93,15 +200,18 @@ lane_armv7() {
             local std
             std=$(std_of "$c")
             step cargo clippy --target $t --all-targets --no-default-features --features "${std}neon,backend-test-override" -p "$c" -- -D warnings
+            build_tests $t --no-default-features --features "${std}neon,backend-test-override" -p "$c"
             for expect in 1 0; do
-                echo "### qemu -cpu cortex-a7 (EIDOS_ARMV7_NEON=$expect ARM_EXPECT_NEON=$expect)"
-                ARM_QEMU_CPU=cortex-a7 EIDOS_ARMV7_NEON=$expect ARM_EXPECT_NEON=$expect \
-                    step cargo test -q --target $t --no-default-features --features "${std}neon,backend-test-override" -p "$c"
+                tests "qemu -cpu cortex-a7 (EIDOS_ARMV7_NEON=$expect ARM_EXPECT_NEON=$expect)" 1 $t \
+                    ARM_QEMU_CPU=cortex-a7 EIDOS_ARMV7_NEON=$expect ARM_EXPECT_NEON=$expect -- \
+                    --no-default-features --features "${std}neon,backend-test-override" -p "$c"
             done
         else
-            step cargo test -q --target $t -p "$c"
+            build_tests $t -p "$c"
+            tests "qemu" 1 $t -- -p "$c"
         fi
     done
+    drain
 }
 
 lane_rvv() {
@@ -123,28 +233,36 @@ lane_rvv() {
             fail=$((fail + 1))
             return
         fi
-        linker=$(mktemp -d)/riscv64-musl-cc
-        printf '#!/bin/sh\nexec %s cc -target riscv64-linux-musl "$@"\n' "$zig" >"$linker"
-        chmod +x "$linker"
+        # A fixed path in the target dir: cargo rebuilds everything when the
+        # linker's path changes, so a fresh temporary path made every run cold.
+        local tools=${CARGO_TARGET_DIR:-$PWD/target}/eidos-lane-tools wrapper
+        wrapper=$(printf '#!/bin/sh\nexec %s cc -target riscv64-linux-musl "$@"\n' "$zig")
+        linker=$tools/riscv64-musl-cc
+        if [ "$(cat "$linker" 2>/dev/null)" != "$wrapper" ]; then
+            mkdir -p "$tools"
+            printf '%s\n' "$wrapper" >"$linker.$$" && chmod +x "$linker.$$" && mv -f "$linker.$$" "$linker"
+        fi
     fi
     export CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_MUSL_LINKER=$linker
-    export CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_MUSL_RUNNER="$PWD/scripts/qemu-riscv64.sh"
+    export CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_MUSL_RUNNER="$PWD/scripts/qemu-token.sh $PWD/scripts/qemu-riscv64.sh"
     for c in "${crates[@]}"; do
         if declares "$c" rvv; then
             local std
             std=$(std_of "$c")
             step cargo clippy --target $t --all-targets --no-default-features --features "${std}rvv" -p "$c" -- -D warnings
+            build_tests $t --no-default-features --features "${std}rvv" -p "$c"
             for lane in "rv64,v=true,vlen=128:1" "rv64,v=true,vlen=256:1" "rv64,v=true,vlen=512:1" "rv64,v=false:0"; do
                 cpu=${lane%:*}
                 expect=${lane##*:}
-                echo "### qemu -cpu $cpu (RVV_EXPECT_V=$expect)"
-                RVV_QEMU_CPU=$cpu RVV_EXPECT_V=$expect \
-                    step cargo test -q --target $t --no-default-features --features "${std}rvv" -p "$c"
+                tests "qemu -cpu $cpu (RVV_EXPECT_V=$expect)" 1 $t RVV_QEMU_CPU=$cpu RVV_EXPECT_V=$expect -- \
+                    --no-default-features --features "${std}rvv" -p "$c"
             done
         else
-            step cargo test -q --target $t -p "$c"
+            build_tests $t -p "$c"
+            tests "qemu" 1 $t -- -p "$c"
         fi
     done
+    drain
 }
 
 case "$lane" in

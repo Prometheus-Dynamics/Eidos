@@ -223,8 +223,12 @@ fn wrapping_and_reading_a_plane_makes_no_allocation() {
     let (width, height, stride) = (32usize, 24usize, 40usize);
     let plane = vec![0x7fu8; (height - 1) * stride + width];
     let mut out = vec![0u8; width * height];
-    // Warm the thread (the first call may fault in its own state).
+    // Warm the thread (the first call may fault in its own state), and the
+    // kernel: its first call detects the backend once (on armv7 test builds
+    // that reads `EIDOS_ARMV7_NEON`, an allocation), which an earlier test
+    // in the same process may or may not have done.
     let _ = BorrowedLuma::new(FourCc::GREY, &plane, width as u32, height as u32, stride);
+    crate::threshold_luma_strided_row(100, stride, width, &plane[..width], &mut out[..width]);
     let (allocations, sum) = allocations_during(|| {
         let view = BorrowedLuma::new(FourCc::GREY, &plane, width as u32, height as u32, stride)
             .expect("view");
