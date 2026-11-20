@@ -49,8 +49,10 @@ ENV_PREFIXES = ("EIDOS_", "ACCEL_", "ARM_", "RVV_", "QEMU_", "CARGO_", "RUST", "
                 "VK_", "LD_", "RAYON_")
 # The gate's bookkeeping: where tokens and records live, and how many jobs build
 # (a build's output is keyed by content already).
-ENV_SKIP = {"EIDOS_QEMU_TOKENS", "EIDOS_GATE_RECORDS", "EIDOS_GATE_TREE", "CARGO_BUILD_JOBS",
-            "CARGO_MAKEFLAGS"}
+ENV_SKIP = {"EIDOS_QEMU_TOKENS", "CARGO_BUILD_JOBS", "CARGO_MAKEFLAGS"}
+# The gate's and the lanes' own settings (records, logs, upstream, target dirs,
+# selection): no test reads them.
+ENV_SKIP_PREFIXES = ("EIDOS_GATE_", "EIDOS_LANES_")
 
 
 def file_digest(path, cache):
@@ -116,7 +118,7 @@ def env_names():
             with open(os.path.join(ROOT, rel), "rb") as f:
                 names.update(m.group(1).decode() for m in pattern.finditer(f.read()))
     names.update(k for k in os.environ if k.startswith(ENV_PREFIXES))
-    return sorted(names - ENV_SKIP)
+    return sorted(n for n in names - ENV_SKIP if not n.startswith(ENV_SKIP_PREFIXES))
 
 
 def cmd_key(a):

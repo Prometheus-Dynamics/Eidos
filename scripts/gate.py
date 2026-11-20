@@ -463,6 +463,9 @@ def run_selection(selected, crates, tree, logdir):
         rc = runner.piece(f"lane-{lane}", ["scripts/ci-backend-lanes.sh", lane, "0", "1"], lenv)
         rows = [l.rstrip("\n").split("\t") for l in open(results) if l.strip()]
         any_fail = any(r[5] == "fail" for r in rows)
+        nokey = sum(1 for r in rows if r[1] != "*" and r[6] == "-")
+        if nokey:
+            print(f"==> gate: lane-{lane}: {nokey} of {len(rows)} runs had no content key (not reusable; see the lane log)")
         for v in variants:
             mine = [r[5] for r in rows if r[1] in (v, "*")]
             if "fail" in mine or (rc != 0 and not any_fail):
