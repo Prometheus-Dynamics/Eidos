@@ -36,6 +36,21 @@
 # once across them (a token pool, scripts/qemu-token.sh; EIDOS_QEMU_TOKENS
 # names a pool an outer script shares between lanes). Without nextest (or with
 # LANES_RUNNER=cargo) each CPU runs `cargo test` in turn, as before.
+#
+# Reuse: under nextest every run (a crate's tests or doctests on one qemu CPU)
+# gets a content key (scripts/gate_keys.py: the built artifacts, the runtime
+# inputs, the environment a test reads, the CPU, the arguments, the tools and
+# these scripts). A green run records its key in EIDOS_GATE_RECORDS (default
+# the target dir's eidos-gate-records); a run whose key is recorded green is
+# reported "REUSED" with the tree it ran on, and not run again. LANES_REUSE=0
+# runs everything (and still records). LANES_RESULT_FILE, when set, gets one
+# line per run: lane, variant, crate, kind, name, pass|fail|reused, key (a
+# failed step outside the runs, such as clippy, is a `*` variant fail line).
+#
+# Variants (LANES_VARIANTS, default all of the lane's): aarch64: a76; armv7:
+# neon1 (Cortex-A7, NEON on; crates without `neon` run here), neon0
+# (EIDOS_ARMV7_NEON=0); rvv: v128 (crates without `rvv` run here), v256, v512,
+# voff. A lane's clippy runs whenever any of its variants is selected.
 set -uo pipefail
 # Emulated tests are slow unoptimised; opt-level 1 keeps debug and overflow checks.
 export CARGO_PROFILE_DEV_OPT_LEVEL=${CARGO_PROFILE_DEV_OPT_LEVEL:-1}
@@ -67,7 +82,13 @@ echo "lane $lane shard $shard/$nshards: ${crates[*]}"
 [ -n "${LANES_LIST_ONLY:-}" ] && exit 0
 
 fail=0
-step() { echo "### $*"; local t=$SECONDS; "$@" || { echo "FAILED: $*"; fail=$((fail + 1)); }; echo "    $((SECONDS - t))s"; }
+step() {
+    echo "### $*"
+    local t=$SECONDS
+    # A failed step outside the runs (clippy, a build) fails every variant (`*`).
+    "$@" || { echo "FAILED: $*"; fail=$((fail + 1)); result "*" - step "$*" fail -; }
+    echo "    $((SECONDS - t))s"
+}
 
 # --- side-by-side runs (nextest) ----------------------------------------------
 runner=${LANES_RUNNER:-}
@@ -80,7 +101,41 @@ jobs_max=${LANES_JOBS:-${CARGO_BUILD_JOBS:-$(nproc)}}
 runs_max=${LANES_RUNS:-6}
 run_dir=""
 run_pids=()
-declare -A run_name run_log run_t0
+declare -A run_name run_log run_t0 run_key run_crate run_kind run_variant
+records=${EIDOS_GATE_RECORDS:-${CARGO_TARGET_DIR:-$PWD/target}/eidos-gate-records}
+reuse=${LANES_REUSE:-1}
+build_json=""
+build_crate=""
+key_static=()
+if [ "$runner" = nextest ]; then
+    # The tree the runs test, once (gate.sh passes its own).
+    EIDOS_GATE_TREE=${EIDOS_GATE_TREE:-$(python3 scripts/gate_keys.py tree)}
+    export EIDOS_GATE_TREE
+    case "$lane" in
+        aarch64) qemu=qemu-aarch64-static ;;
+        armv7) qemu=qemu-arm-static ;;
+        *) qemu=qemu-riscv64-static ;;
+    esac
+    key_static=(--part "lane $lane"
+        --part "nextest $(cargo nextest --version 2>&1 | head -1)"
+        --part "rustc $(rustc -vV 2>&1)"
+        --part "qemu $(sha256sum "$(command -v $qemu)" 2>&1)"
+        --part "host $(uname -srm) $(grep -m1 'model name' /proc/cpuinfo)"
+        --part "scripts $(cat scripts/ci-backend-lanes.sh scripts/qemu-token.sh scripts/qemu-arm.sh scripts/qemu-riscv64.sh scripts/gate_keys.py | sha256sum)")
+fi
+result() { [ -n "${LANES_RESULT_FILE:-}" ] && printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$lane" "$@" >>"$LANES_RESULT_FILE"; return 0; }
+case "$lane" in
+    aarch64) all_variants="a76" ;;
+    armv7) all_variants="neon1 neon0" ;;
+    rvv) all_variants="v128 v256 v512 voff" ;;
+    *) all_variants="" ;;
+esac
+variants=${LANES_VARIANTS:-$all_variants}
+for v in $variants; do
+    [[ " $all_variants " == *" $v "* ]] || { echo "lane $lane has no variant $v (variants: $all_variants)" >&2; exit 2; }
+done
+echo "lane $lane: variants $variants"
+want() { [[ " $variants " == *" $1 "* ]]; }
 if [ "$runner" = nextest ]; then
     run_dir=$(mktemp -d "${TMPDIR:-/tmp}/eidos-lane-$lane.XXXXXX")
     if [ -z "${EIDOS_QEMU_TOKENS:-}" ]; then
@@ -105,7 +160,15 @@ run_done() {
     local pid=$1 rc=$2 p keep=()
     echo "### ${run_name[$pid]}"
     cat "${run_log[$pid]}"
-    ((rc == 0)) || { echo "FAILED: ${run_name[$pid]} (exit $rc)"; fail=$((fail + 1)); }
+    if ((rc == 0)); then
+        [ -n "${run_key[$pid]}" ] && python3 scripts/gate_keys.py record --records "$records" \
+            "${run_key[$pid]}" "$lane" "${run_name[$pid]}" "${run_crate[$pid]}" "${run_kind[$pid]}"
+        result "${run_variant[$pid]}" "${run_crate[$pid]}" "${run_kind[$pid]}" "${run_name[$pid]}" pass "${run_key[$pid]:--}"
+    else
+        echo "FAILED: ${run_name[$pid]} (exit $rc)"
+        fail=$((fail + 1))
+        result "${run_variant[$pid]}" "${run_crate[$pid]}" "${run_kind[$pid]}" "${run_name[$pid]}" fail "${run_key[$pid]:--}"
+    fi
     echo "    $((SECONDS - run_t0[$pid]))s"
     rm -f "${run_log[$pid]}"
     for p in "${run_pids[@]}"; do [ "$p" = "$pid" ] || keep+=("$p"); done
@@ -117,10 +180,11 @@ wait_one() {
     rc=$?
     run_done "$pid" "$rc"
 }
-# queue NAME ENV... -- CMD...: start CMD (with the VAR=value ENV) once a run slot is free.
+# queue NAME KEY CRATE KIND VARIANT ENV... -- CMD...: start CMD (with the VAR=value ENV)
+# once a run slot is free; KEY (may be empty) is recorded when it passes.
 queue() {
-    local name=$1 envs=() log
-    shift
+    local name=$1 key=$2 crate=$3 kind=$4 variant=$5 envs=() log
+    shift 5
     while [ "$1" != -- ]; do envs+=("$1"); shift; done
     shift
     while ((${#run_pids[@]} >= runs_max)); do wait_one; done
@@ -130,31 +194,79 @@ queue() {
     run_name[$!]=$name
     run_log[$!]=$log
     run_t0[$!]=$SECONDS
+    run_key[$!]=$key
+    run_crate[$!]=$crate
+    run_kind[$!]=$kind
+    run_variant[$!]=$variant
 }
 drain() { while ((${#run_pids[@]})); do wait_one; done; }
 # build_tests TARGET CARGO ARGS...: the crate's test binaries, once for every CPU.
 build_tests() {
     [ "$runner" = nextest ] || return 0
-    step cargo test -q --no-run --target "$@"
+    local a prev=""
+    build_crate=""
+    for a in "$@"; do [ "$prev" = -p ] && build_crate=$a; prev=$a; done
+    build_json=$(mktemp "$run_dir/build.XXXXXX")
+    local before=$fail
+    step build_to "$build_json" cargo test -q --no-run --message-format=json-render-diagnostics --target "$@"
+    # A failed build keys nothing: its runs run (and fail) as before.
+    ((fail == before)) || build_json=""
 }
-# tests NAME DOC TARGET ENV... -- CARGO ARGS...: the crate's tests on one qemu
-# CPU (the ENV), with its doctests when DOC is 1: queued side by side under
-# nextest, `cargo test` there and then under the cargo runner. A crate without
-# tests passes, as under `cargo test` (nextest warns).
-tests() {
-    local name=$1 doc=$2 t=$3 envs=()
+# build_to FILE CMD...: CMD with its JSON stdout in FILE (diagnostics stay on stderr).
+build_to() { local f=$1; shift; "$@" >"$f"; }
+# run_key KIND ENV... -- CMD...: the content key of one run, or nothing (no reuse).
+run_key() {
+    [ -n "$build_json" ] && [ -s "$build_json" ] || return 0
+    local kind=$1 parts=()
+    shift
+    while [ "$1" != -- ]; do parts+=(--part "env $1"); shift; done
+    shift
+    python3 scripts/gate_keys.py key --build-json "$build_json" --crate-dir "$(dir_of "$build_crate")" \
+        "${key_static[@]}" "${parts[@]}" --part "kind $kind" --part "cmd $*" || true
+}
+# launch NAME KIND VARIANT ENV... -- CMD...: queue the run, unless a green run had its key.
+# The command's `{threads}` word becomes --test-threads LANES_JOBS, left out of
+# the key: nextest runs each test in its own process.
+launch() {
+    local name=$1 kind=$2 variant=$3 envs=() key="" seen w cmd=()
     shift 3
     while [ "$1" != -- ]; do envs+=("$1"); shift; done
     shift
+    key=$(run_key "$kind $variant" "${envs[@]}" -- "$@")
+    [ -n "$key" ] || [ -z "$build_json" ] || echo "### $name: no content key, it runs and is not recorded"
+    if [ -n "$key" ] && [ "$reuse" = 1 ]; then
+        seen=$(python3 scripts/gate_keys.py lookup --records "$records" "$key")
+        if [ -n "$seen" ]; then
+            echo "### $name"
+            echo "REUSED: green on tree ${seen% *} (commit ${seen#* }), key $key"
+            result "$variant" "$build_crate" "$kind" "$name" reused "$key"
+            return 0
+        fi
+    fi
+    for w in "$@"; do
+        if [ "$w" = "{threads}" ]; then cmd+=(--test-threads "$jobs_max"); else cmd+=("$w"); fi
+    done
+    queue "$name" "$key" "$build_crate" "$kind" "$variant" "${envs[@]}" -- "${cmd[@]}"
+}
+# tests NAME DOC TARGET VARIANT ENV... -- CARGO ARGS...: the crate's tests on one qemu
+# CPU (the ENV; skipped unless VARIANT is selected), with its doctests when DOC is 1: queued side by side under
+# nextest, `cargo test` there and then under the cargo runner. A crate without
+# tests passes, as under `cargo test` (nextest warns).
+tests() {
+    local name=$1 doc=$2 t=$3 variant=$4 envs=()
+    shift 4
+    while [ "$1" != -- ]; do envs+=("$1"); shift; done
+    shift
+    want "$variant" || return 0
     if [ "$runner" = cargo ]; then
         echo "### $name"
         step env "${envs[@]}" cargo test -q --target "$t" "$@"
         return 0
     fi
-    queue "$name: cargo nextest run --target $t $*" "${envs[@]}" -- \
-        cargo nextest run --no-fail-fast --no-tests warn --color never --test-threads "$jobs_max" --target "$t" "$@"
+    launch "$name: cargo nextest run --target $t $*" nextest "$variant" "${envs[@]}" -- \
+        cargo nextest run --no-fail-fast --no-tests warn --color never "{threads}" --target "$t" "$@"
     if ((doc)); then
-        queue "$name: cargo test --doc --target $t $*" "${envs[@]}" -- cargo test -q --doc --target "$t" "$@"
+        launch "$name: cargo test --doc --target $t $*" doc "$variant" "${envs[@]}" -- cargo test -q --doc --target "$t" "$@"
     fi
     return 0
 }
@@ -182,7 +294,7 @@ lane_aarch64() {
         fi
         # What tools/ci/aarch64-native.sh runs under qemu: the test binaries, no doctests.
         build_tests aarch64-unknown-linux-musl --no-default-features --features "$(join "${feats[@]}")" -p "$c"
-        tests "qemu-aarch64" 0 aarch64-unknown-linux-musl -- --no-default-features --features "$(join "${feats[@]}")" -p "$c"
+        tests "qemu-aarch64" 0 aarch64-unknown-linux-musl a76 -- --no-default-features --features "$(join "${feats[@]}")" -p "$c"
     done
     drain
 }
@@ -202,20 +314,21 @@ lane_armv7() {
             step cargo clippy --target $t --all-targets --no-default-features --features "${std}neon,backend-test-override" -p "$c" -- -D warnings
             build_tests $t --no-default-features --features "${std}neon,backend-test-override" -p "$c"
             for expect in 1 0; do
-                tests "qemu -cpu cortex-a7 (EIDOS_ARMV7_NEON=$expect ARM_EXPECT_NEON=$expect)" 1 $t \
+                tests "qemu -cpu cortex-a7 (EIDOS_ARMV7_NEON=$expect ARM_EXPECT_NEON=$expect)" 1 $t "neon$expect" \
                     ARM_QEMU_CPU=cortex-a7 EIDOS_ARMV7_NEON=$expect ARM_EXPECT_NEON=$expect -- \
                     --no-default-features --features "${std}neon,backend-test-override" -p "$c"
             done
         else
+            want neon1 || continue
             build_tests $t -p "$c"
-            tests "qemu" 1 $t -- -p "$c"
+            tests "qemu" 1 $t neon1 -- -p "$c"
         fi
     done
     drain
 }
 
 lane_rvv() {
-    local t=riscv64gc-unknown-linux-musl c lane cpu expect
+    local t=riscv64gc-unknown-linux-musl c run variant cpu expect
     local linker=${RISCV64_MUSL_LINKER:-}
     if [ -z "$linker" ]; then
         # rust-lld cannot link the musl startup objects for riscv64; zig cc can:
@@ -231,6 +344,7 @@ lane_rvv() {
         else
             echo "FAILED: rvv lane: no zig (install zig, or pip install ziglang, or set RISCV64_MUSL_LINKER or ZIG_PYTHON)"
             fail=$((fail + 1))
+            result "*" - step "no zig" fail -
             return
         fi
         # A fixed path in the target dir: cargo rebuilds everything when the
@@ -251,15 +365,18 @@ lane_rvv() {
             std=$(std_of "$c")
             step cargo clippy --target $t --all-targets --no-default-features --features "${std}rvv" -p "$c" -- -D warnings
             build_tests $t --no-default-features --features "${std}rvv" -p "$c"
-            for lane in "rv64,v=true,vlen=128:1" "rv64,v=true,vlen=256:1" "rv64,v=true,vlen=512:1" "rv64,v=false:0"; do
-                cpu=${lane%:*}
-                expect=${lane##*:}
-                tests "qemu -cpu $cpu (RVV_EXPECT_V=$expect)" 1 $t RVV_QEMU_CPU=$cpu RVV_EXPECT_V=$expect -- \
+            for run in "v128:rv64,v=true,vlen=128:1" "v256:rv64,v=true,vlen=256:1" "v512:rv64,v=true,vlen=512:1" "voff:rv64,v=false:0"; do
+                variant=${run%%:*}
+                cpu=${run#*:}
+                cpu=${cpu%:*}
+                expect=${run##*:}
+                tests "qemu -cpu $cpu (RVV_EXPECT_V=$expect)" 1 $t "$variant" RVV_QEMU_CPU=$cpu RVV_EXPECT_V=$expect -- \
                     --no-default-features --features "${std}rvv" -p "$c"
             done
         else
+            want v128 || continue
             build_tests $t -p "$c"
-            tests "qemu" 1 $t -- -p "$c"
+            tests "qemu" 1 $t v128 -- -p "$c"
         fi
     done
     drain

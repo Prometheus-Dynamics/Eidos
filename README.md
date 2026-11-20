@@ -235,4 +235,5 @@ frames and the proven targets.
 - [CHANGELOG.md](CHANGELOG.md): release history and notable workspace changes
 - [testing/README.md](testing/README.md): local and CI validation entry points
 - [scripts/ci.sh](scripts/ci.sh): shared local CI entry point
+- [docs/gate.md](docs/gate.md): the landing gate (`scripts/gate.sh`): lanes, default selection, reuse, records
 - [scripts/repo-clean.sh](scripts/repo-clean.sh): pre-commit cleanup and verification entry point

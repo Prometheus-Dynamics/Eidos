@@ -1,0 +1,36 @@
+# Which gate lanes a changed file selects (scripts/gate.py; first matching
+# pattern wins, `*` matches across directories). Lanes: all, host (all of
+# ci.sh and the host no_std tests), text (ci.sh's text checks only), bare,
+# aarch64, armv7, rvv, or LANE:VARIANT. Rust files no pattern matches are
+# classified by the architectures they name (scripts/gate.py); other files by
+# whether code or scripts name them (documentation nothing names: text).
+
+# What every lane builds or runs with.
+Cargo.toml                  all
+Cargo.lock                  all
+rust-toolchain.toml         all
+.cargo/*                    all
+crates/*/Cargo.toml         all
+crates/*/build.rs           all
+scripts/ci.sh               all
+scripts/ci-backend-lanes.sh all
+scripts/qemu-*.sh           all
+scripts/check-nostd.sh      all
+scripts/op-icount-check.sh  all
+scripts/gate*               all
+scripts/lanes-behind.sh     all
+scripts/release-check.sh    all
+tools/ci/*                  all
+# The instruction-count check (aarch64:a76 runs it).
+crates/benches/src/op_metrics/*      host aarch64
+crates/benches/src/bin/op_metrics.rs host aarch64
+crates/benches/src/bin/qemu_icount.rs host aarch64
+docs/op-icount-baseline.csv          aarch64
+# Test data any lane's tests may read (content keys rerun only the crates
+# whose runs read it).
+testing/*                   all
+fixtures/*                  all
+
+# The firmware and no_std smoke crates.
+crates/nostd-smoke/*        host bare
+crates/nostd-firmware/*     host bare

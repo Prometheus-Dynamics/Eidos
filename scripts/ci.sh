@@ -4,6 +4,14 @@ set -euo pipefail
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root_dir"
 
+# `scripts/ci.sh checks` runs only the text checks (formatting, file sizes,
+# names, the acceleration inventory): what a change to documentation alone
+# needs (scripts/gate.sh). With no argument everything runs.
+case "${1:-all}" in
+    all | checks) only=${1:-all} ;;
+    *) echo "usage: scripts/ci.sh [checks]" >&2; exit 2 ;;
+esac
+
 # Tests build the workspace crates at opt-level 1, as CI does (Cargo.toml keeps
 # 0 for local edit-build loops); opt-level 0 runs the image tests 5-15x slower.
 export CARGO_PROFILE_TEST_OPT_LEVEL="${CARGO_PROFILE_TEST_OPT_LEVEL:-1}"
@@ -27,6 +35,10 @@ echo "==> Checking for downstream names"
 
 echo "==> Checking the acceleration inventory (every SIMD/GPU kernel file has a row)"
 python3 "$root_dir/scripts/accel_inventory.py" check
+
+if [ "$only" = checks ]; then
+    exit 0
+fi
 
 echo "==> Running clippy"
 cargo clippy --workspace --all-targets --all-features -- -D warnings
