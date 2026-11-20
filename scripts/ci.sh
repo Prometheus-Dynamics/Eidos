@@ -36,6 +36,9 @@ echo "==> Checking for downstream names"
 echo "==> Checking the acceleration inventory (every SIMD/GPU kernel file has a row)"
 python3 "$root_dir/scripts/accel_inventory.py" check
 
+echo "==> Checking that no code reads the gate's own settings (EIDOS_GATE_*, EIDOS_LANES_*)"
+"$root_dir/scripts/check-gate-env.sh"
+
 if [ "$only" = checks ]; then
     exit 0
 fi
