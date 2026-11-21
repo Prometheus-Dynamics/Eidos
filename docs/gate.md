@@ -35,8 +35,52 @@ untracked included) pick the lanes:
   blocked variant the change touches, are always included and cannot be
   dropped.
 
+Every variant the change does not select, when crate code changed, gets a
+compile-only cross check: `cargo check --tests` with that lane's target,
+features and flags on the touched crates and every crate that depends on
+them (bare targets: `scripts/check-nostd.sh` with `NOSTD_CHECK_ONLY=1`, no
+lints, no firmware link). It catches a lane broken through a caller or a
+dependent crate, which the files' own cfgs do not show (a generic helper's
+signature changed under a NEON kernel; a 64-bit atomic in a crate the
+32-bit bare targets build). It is recorded as `compiled`: never `passed`,
+the lane stays behind for tests, and release-check does not accept it.
+
+Its limit: it does not run anything. A change that compiles everywhere but
+changes what a lane's code computes (a generic helper's result that only a
+NEON kernel uses, say) passes the check; only that lane's tests catch it,
+at its catch-up run (the variant is behind, so the catch-up rule runs it
+within 10 commits or 3 days, and bisects and blocks it when red). Add the
+lane with `--lanes` when you know a generic change reaches it.
+
 `--lanes LIST` adds lanes; `--drop LANE:REASON` drops a default lane and
 records it as not run with the reason; `--dry-run` prints the selection.
+
+## Two rules
+
+**Changing the measurer selects everything it measures.** A change to a
+check's own tool, case list, script or baseline selects every lane and every
+case it checks: the lane scripts, qemu wrappers, the no_std script, the gate
+scripts, `tools/ci/*` and a nextest config (`.config/*`) select every lane.
+`scripts/op-icount-check.sh` counts every op (`eidos-core` and its
+dependents) whenever its counting tool, case list or the code they share
+change: anything in `crates/benches` (`op_metrics`, `qemu_icount`, the
+cases), `scripts/op-metrics.py`, `scripts/op-icount-check.sh`,
+`docs/op-icount-baseline.csv`; also when `aarch64:a76` runs for a change
+that touches no crate. Otherwise it counts the ops of the touched crates and
+their dependents. `--dry-run` prints
+which crates it counts.
+
+**Zero items is a failure.** Every step that runs a filtered set says how many
+items it ran and fails on zero: `scripts/op-icount-check.sh` when its
+selection matches no case, a lane whose crate list is empty or whose selected
+variant ran no crate, a nextest run of zero tests (`--no-tests fail`), a
+no_std section whose target is not installed. The one exception is a
+selection that itself says there is nothing to run here: op-icount on crates
+with no op in the baseline (exit 3), a compile-only check on crates none of
+which build for that lane (exit 3), a crate with no tests of its own
+(`eidos-accel-conform`, built and not run). Those are recorded as not run with
+the reason, never as passed: `step:op-icount=not-run(...)` in `Gate-Lanes`,
+`not-run(nothing-to-check)` for the variant.
 
 ## Reuse
 

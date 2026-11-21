@@ -28,8 +28,16 @@ catch-up). `--lanes` adds lanes; `--drop LANE:REASON` removes a default lane
 and records it as not run with the reason (a blocked or drifted lane cannot be
 dropped). Unknown lane names fail.
 
+Compile-only cross check. Every variant not selected (when crate code
+changed) gets `cargo check --tests` with its lane's target, features and flags
+on the touched crates and their reverse dependencies (ci-backend-lanes.sh
+LANES_CHECK_ONLY; bare: check-nostd.sh NOSTD_CHECK_ONLY): a lane broken
+through a caller or a dependent crate fails the gate. It runs nothing, so a
+behaviour change that compiles is left to the lane's catch-up.
+
 Record. A run writes, per variant, passed (ran green), reused (every run of
-it reused a green run of equal content key), failed, or not-run (and why), to
+it reused a green run of equal content key), compiled (cross check only, still
+behind), failed, check-failed, or not-run (and why), to
 the records dir (EIDOS_GATE_RECORDS, default ~/.local/state/eidos-gate) as one
 line per gate in gates.tsv, keyed by the tested tree. `gate.sh --trailer`
 prints the commit trailers for the current tree's green record:
@@ -63,6 +71,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -387,34 +396,86 @@ def worktree_tree():
         return git("write-tree", env=env).strip()
 
 
+class Pool:
+    """One budget of N job slots for both tracks: a GNU make jobserver FIFO that every cargo
+    (MAKEFLAGS) and every emulated test run (EIDOS_QEMU_TOKENS, scripts/qemu-token.sh) takes
+    slots from; the gate takes slots for a piece's own processes (op-icount's qemu jobs)."""
+
+    def __init__(self, n, tmpdir):
+        self.n = n
+        self.path = os.path.join(tmpdir, "jobserver")
+        os.mkfifo(self.path)
+        self.fd = os.open(self.path, os.O_RDWR)
+        os.write(self.fd, b"+" * n)
+
+    def env(self, env):
+        env = dict(env)
+        env["MAKEFLAGS"] = f"-j{self.n} --jobserver-auth=fifo:{self.path}"
+        env.pop("CARGO_MAKEFLAGS", None)
+        env["EIDOS_QEMU_TOKENS"] = self.path
+        return env
+
+    def take(self, k):
+        got = b""
+        while len(got) < k:
+            got += os.read(self.fd, k - len(got))
+        return got
+
+    def give(self, tokens):
+        if tokens:
+            os.write(self.fd, tokens)
+
+
 class Runner:
-    def __init__(self, logdir):
+    def __init__(self, logdir, pool=None, parallel=False):
         self.logdir = logdir
         self.rows = []
+        self.pool = pool
+        self.parallel = parallel
+        self.lock = threading.Lock()
 
-    def piece(self, name, cmd, env=None):
-        """Run one gate step in its own process group; its output goes to the console and a log."""
+    def piece(self, name, cmd, env=None, slots=0):
+        """Run one gate step in its own process group, its output in a log. Serial: the output also
+        streams to the console; side by side: the log is printed when the step ends. SLOTS job
+        slots are held from the pool while it runs (for work the pool does not see by itself)."""
         log = os.path.join(self.logdir, name.replace(":", "_").replace("/", "_") + ".log")
-        print(f"==> gate: {name}: {shlex.join(cmd)}", flush=True)
-        r0 = resource.getrusage(resource.RUSAGE_CHILDREN)
+        with self.lock:
+            print(f"==> gate: {name}: {shlex.join(cmd)}", flush=True)
+        held = self.pool.take(slots) if (self.pool and slots) else b""
         t0 = time.monotonic()
-        with open(log, "w") as out:
-            p = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                 stdin=subprocess.DEVNULL, start_new_session=True)
-            try:
-                for line in iter(p.stdout.readline, b""):
-                    out.write(line.decode(errors="replace"))
-                    sys.stdout.write(line.decode(errors="replace"))
-                rc = p.wait()
-            except KeyboardInterrupt:
-                os.killpg(p.pid, signal.SIGTERM)
-                raise
+        try:
+            with open(log, "w") as out:
+                # time(1)'s CPU-s per piece: RUSAGE_CHILDREN mixes the two tracks' pieces.
+                timed = ["/usr/bin/time", "-o", log + ".time", "-f", "%U %S", *cmd]
+                p = subprocess.Popen(timed, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     stdin=subprocess.DEVNULL, start_new_session=True)
+                try:
+                    for line in iter(p.stdout.readline, b""):
+                        text = line.decode(errors="replace")
+                        out.write(text)
+                        if not self.parallel:
+                            sys.stdout.write(text)
+                    rc = p.wait()
+                except KeyboardInterrupt:
+                    os.killpg(p.pid, signal.SIGTERM)
+                    raise
+        finally:
+            if self.pool:
+                self.pool.give(held)
         wall = time.monotonic() - t0
-        r1 = resource.getrusage(resource.RUSAGE_CHILDREN)
-        cpu = (r1.ru_utime - r0.ru_utime) + (r1.ru_stime - r0.ru_stime)
-        self.rows.append((name, rc, wall, cpu))
-        print(f"==> gate: {name}: {'ok' if rc == 0 else f'FAILED (exit {rc})'} wall {wall:.0f}s cpu {cpu:.0f}s",
-              flush=True)
+        try:
+            u, s_ = open(log + ".time").read().split()[-2:]
+            cpu = float(u) + float(s_)
+        except (OSError, ValueError):
+            cpu = 0.0
+        with self.lock:
+            if self.parallel:
+                print(f"==> gate: {name}: output", flush=True)
+                with open(log) as f:
+                    sys.stdout.write(f.read())
+            self.rows.append((name, rc, wall, cpu))
+            print(f"==> gate: {name}: {'ok' if rc == 0 else f'FAILED (exit {rc})'} wall {wall:.0f}s cpu {cpu:.0f}s",
+                  flush=True)
         return rc
 
 
@@ -425,37 +486,115 @@ def gate_env():
     return env
 
 
-def run_selection(selected, crates, tree, logdir):
-    """Run the selected variants; returns {variant: status}."""
+def budget(env):
+    for k in ("LANES_JOBS", "CARGO_BUILD_JOBS"):
+        if env.get(k, "").isdigit():
+            return int(env[k])
+    return len(os.sched_getaffinity(0))
+
+
+def workspace_rdeps(crates):
+    """The workspace packages of the touched crate dirs and every workspace package that depends
+    on one of them (normal, dev or build dependencies, transitively)."""
+    meta = json.loads(subprocess.run(["cargo", "metadata", "--format-version", "1", "--no-deps", "--offline"],
+                                     cwd=ROOT, capture_output=True, text=True, check=True).stdout)
+    pkgs = {p["name"]: p for p in meta["packages"]}
+    by_dir = {os.path.basename(os.path.dirname(p["manifest_path"])): p["name"] for p in meta["packages"]}
+    users = {n: set() for n in pkgs}
+    for n, p in pkgs.items():
+        for d in p["dependencies"]:
+            if d["name"] in users:
+                users[d["name"]].add(n)
+    todo = [by_dir[c] for c in crates if c in by_dir]
+    seen = set(todo)
+    while todo:
+        for u in users[todo.pop()]:
+            if u not in seen:
+                seen.add(u)
+                todo.append(u)
+    return sorted(seen)
+
+
+def icount_crates(crates):
+    """The crates scripts/op-icount-check.sh counts the ops of (each and its dependents). Every
+    op (eidos-core and its dependents) when the counting tool, the case list or the shared code
+    they use may have changed: a change in crates/benches (op_metrics, qemu_icount, every case)
+    or outside the crates (scripts/op-metrics.py, op-icount-check.sh, the baseline CSV)."""
+    if not crates or "benches" in crates:
+        return ["eidos-core"]
+    icount = [f"eidos-{c}" if not c.startswith("eidos") else c for c in crates]
+    return [c for c in icount if os.path.isdir(os.path.join(ROOT, "crates", c.removeprefix("eidos-")))] \
+        or ["eidos-core"]
+
+
+def run_selection(selected, crates, tree, logdir, check=()):
+    """CHECK: variants not selected that get the compile-only cross check (status `compiled`)."""
+    """Run the selected variants; returns {variant: status}. Two tracks side by side under one
+    budget of job slots when EIDOS_GATE_PARALLEL=1 (until its proofs land, the default runs every
+    step one after another, as before):
+    the emulated rvv and armv7 lanes, and everything else."""
     env = gate_env()
     env["EIDOS_GATE_TREE"] = tree
     env.setdefault("EIDOS_GATE_RECORDS", records_dir())
     host_target = env.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target"))
     lanes_target = env.get("EIDOS_LANES_TARGET_DIR", host_target)
-    runner = Runner(logdir)
+    serial = env.get("EIDOS_GATE_PARALLEL") != "1"
+    pool = None
+    if not serial:
+        pool = Pool(budget(env), logdir)
+        env = pool.env(env)
+    runner = Runner(logdir, pool, parallel=not serial)
     status = {}
     sel = set(selected)
+    t_start = time.monotonic()
+    check = set(check)
+    check_crates = workspace_rdeps(crates) if check else []
 
     def mark(variants, rc):
         for v in variants:
             status[v] = "passed" if rc == 0 else "failed"
 
-    if "host:main" in sel:
-        rcs = [runner.piece("ci", ["scripts/ci.sh"], env)]
-        for section in ("host-scalar", "host-x86-simd", "smoke"):
-            rcs.append(runner.piece(f"nostd-{section}", ["scripts/check-nostd.sh", section], env))
-        mark(["host:main"], max(rcs))
-        mark(["host:checks"], rcs[0])  # ci.sh runs the checks first
-    elif "host:checks" in sel:
-        mark(["host:checks"], runner.piece("ci-checks", ["scripts/ci.sh", "checks"], env))
-    for v in LANES["bare"]:
-        if f"bare:{v}" in sel:
-            mark([f"bare:{v}"], runner.piece(f"nostd-{BARE_SECTION[v]}",
-                                             ["scripts/check-nostd.sh", BARE_SECTION[v]], env))
-    for lane in ("aarch64", "armv7", "rvv"):
+    def host_track():
+        if "host:main" in sel:
+            rcs = [runner.piece("ci", ["scripts/ci.sh"], env)]
+            for section in ("host-scalar", "host-x86-simd", "smoke"):
+                rcs.append(runner.piece(f"nostd-{section}", ["scripts/check-nostd.sh", section], env))
+            mark(["host:main"], max(rcs))
+            mark(["host:checks"], rcs[0])  # ci.sh runs the checks first
+        elif "host:checks" in sel:
+            mark(["host:checks"], runner.piece("ci-checks", ["scripts/ci.sh", "checks"], env))
+        for v in LANES["bare"]:
+            if f"bare:{v}" in sel:
+                mark([f"bare:{v}"], runner.piece(f"nostd-{BARE_SECTION[v]}",
+                                                 ["scripts/check-nostd.sh", BARE_SECTION[v]], env))
+        lane_piece("aarch64")
+        check_piece("aarch64")
+        for v in LANES["bare"]:
+            if f"bare:{v}" in check:
+                rc = runner.piece(f"check-nostd-{BARE_SECTION[v]}", ["scripts/check-nostd.sh", BARE_SECTION[v]],
+                                  dict(env, NOSTD_CHECK_ONLY="1"))
+                status[f"bare:{v}"] = "compiled" if rc == 0 else "check-failed"
+
+    def check_piece(lane):
+        """The compile-only cross check of a lane none of whose variants run (scripts/ci-backend-lanes.sh
+        LANES_CHECK_ONLY: the lane's target, features and flags, on the touched crates and their
+        reverse dependencies)."""
+        variants = [v for v in LANES[lane] if f"{lane}:{v}" in check]
+        if not variants or any(f"{lane}:{v}" in sel for v in LANES[lane]):
+            return
+        if not check_crates:
+            return
+        lenv = dict(env, CARGO_TARGET_DIR=lanes_target, LANES_CHECK_ONLY="1", LANES_CRATES=" ".join(check_crates))
+        rc = runner.piece(f"check-{lane}", ["scripts/ci-backend-lanes.sh", lane, "0", "1"], lenv)
+        for v in variants:
+            # Exit 3: no crate of the list builds for this lane (nothing to check): not run, never compiled.
+            status[f"{lane}:{v}"] = ("compiled" if rc == 0 else
+                                     "not-run(nothing-to-check)" if rc == 3 else "check-failed")
+
+    def lane_piece(lane):
         variants = [v for v in LANES[lane] if f"{lane}:{v}" in sel]
         if not variants:
-            continue
+            return
         results = os.path.join(logdir, f"lane-{lane}.tsv")
         lenv = dict(env, CARGO_TARGET_DIR=lanes_target, LANES_VARIANTS=" ".join(variants),
                     LANES_RESULT_FILE=results)
@@ -463,11 +602,16 @@ def run_selection(selected, crates, tree, logdir):
         rc = runner.piece(f"lane-{lane}", ["scripts/ci-backend-lanes.sh", lane, "0", "1"], lenv)
         rows = [l.rstrip("\n").split("\t") for l in open(results) if l.strip()]
         any_fail = any(r[5] == "fail" for r in rows)
-        nokey = sum(1 for r in rows if r[1] != "*" and r[6] == "-")
+        nokey = sum(1 for r in rows if r[1] != "*" and r[6] == "-" and r[5] != "not-run")
         if nokey:
             print(f"==> gate: lane-{lane}: {nokey} of {len(rows)} runs had no content key (not reusable; see the lane log)")
+        for v in LANES[lane]:
+            if v not in variants and f"{lane}:{v}" in check:
+                # The lane's build is the same for every variant: this one compiled, did not run.
+                status[f"{lane}:{v}"] = "compiled" if rc == 0 else "check-failed"
         for v in variants:
-            mine = [r[5] for r in rows if r[1] in (v, "*")]
+            # not-run rows: crates with no tests of their own (built, not run).
+            mine = [r[5] for r in rows if r[1] in (v, "*") and r[5] != "not-run"]
             if "fail" in mine or (rc != 0 and not any_fail):
                 # A failed step outside the runs (`*`), or a failure the lane
                 # did not attribute, fails every selected variant of the lane.
@@ -478,18 +622,49 @@ def run_selection(selected, crates, tree, logdir):
                 st = "passed"
             status[f"{lane}:{v}"] = st
         if lane == "aarch64":
-            icount = [f"eidos-{c}" if not c.startswith("eidos") else c for c in crates] or ["eidos-core"]
-            icount = [c for c in icount if os.path.isdir(os.path.join(ROOT, "crates", c.removeprefix("eidos-")))] \
-                or ["eidos-core"]
-            rc = runner.piece("op-icount", ["scripts/op-icount-check.sh", *icount], env)
-            if rc != 0:
+            icount = icount_crates(crates)
+            # op-icount runs JOBS (4) qemu cases at once outside the pool: it holds that many slots.
+            jobs = int(env.get("JOBS", "4"))
+            rc = runner.piece("op-icount", ["scripts/op-icount-check.sh", *icount], env,
+                              slots=min(jobs, pool.n) if pool else 0)
+            if rc == 3:
+                # No baseline op in these crates: the step did not run, and the record says so.
+                status["step:op-icount"] = "not-run(no-baseline-op-in-" + "-".join(icount) + ")"
+            elif rc != 0:
                 status["aarch64:a76"] = "failed"
+
+    def emulated_track():
+        lane_piece("rvv")
+        lane_piece("armv7")
+        check_piece("rvv")
+        check_piece("armv7")
+
+    if serial:
+        host_track()
+        emulated_track()
+    else:
+        errors = []
+
+        def guarded(fn):
+            try:
+                fn()
+            except BaseException as e:  # a crash in a track fails the gate, it is never lost
+                errors.append(e)
+
+        tracks = [threading.Thread(target=guarded, args=(fn,)) for fn in (emulated_track, host_track)]
+        for t in tracks:
+            t.start()
+        for t in tracks:
+            t.join()
+        if errors:
+            raise errors[0]
     with open(os.path.join(logdir, "pieces.tsv"), "w") as f:
         for name, rc, wall, cpu in runner.rows:
             f.write(f"{name}\t{rc}\t{wall:.0f}\t{cpu:.0f}\n")
-    wall = sum(r[2] for r in runner.rows)
+    wall = time.monotonic() - t_start
     cpu = sum(r[3] for r in runner.rows)
-    print(f"==> gate: pieces wall {wall:.0f}s cpu {cpu:.0f}s")
+    print(f"==> gate: {'serial' if serial else 'two tracks'}: wall {wall:.0f}s cpu {cpu:.0f}s"
+          f" (pieces summed wall {sum(r[2] for r in runner.rows):.0f}s)")
     return status
 
 
@@ -497,6 +672,8 @@ def trailer_of(status):
     toks = []
     for v in ALL:
         toks.append(f"{v}={status.get(v, 'not-run')}")
+    # Steps of a variant that did not run although the variant did (step:NAME=not-run(reason)).
+    toks += [f"{k}={v}" for k, v in sorted(status.items()) if k.startswith("step:")]
     return "Gate-Lanes: " + " ".join(toks)
 
 
@@ -579,19 +756,26 @@ def cmd_run(a):
             last, n, days = behind_now[v]
             print(f"  {v:20} not run  ({n} commits behind)")
     partial = len(selected) < len(ALL)
+    # Variants that do not run get the compile-only cross check when crate code changed
+    # (a caller or a dependent can break a lane the files do not name).
+    check = [] if a.catch_up or not crates else [v for v in ALL if v not in selected and v not in dropped]
+    if check:
+        print(f"  compile-only cross check (status `compiled`): {' '.join(check)}")
+    if "aarch64:a76" in selected:
+        print(f"  op-icount counts the ops of: {' '.join(icount_crates(crates))}")
     if a.dry_run:
         return 0
-    if not selected:
+    if not selected and not check:
         sys.exit("gate: nothing selected")
     tree = worktree_tree()
     logdir = tempfile.mkdtemp(prefix="eidos-gate.", dir=os.environ.get("EIDOS_GATE_LOGS"))
     print("gate: logs in", logdir)
-    status = run_selection(selected, crates, tree, logdir)
+    status = run_selection(selected, crates, tree, logdir, check=check)
     for v, reason in dropped.items():
         status[v] = "not-run(dropped:" + re.sub(r"[^A-Za-z0-9_.,/-]+", "_", reason) + ")"
     for v in ALL:
         status.setdefault(v, "not-run(behind)")
-    green = all(status[v] in STATUS_OK for v in selected)
+    green = all(status[v] in STATUS_OK for v in selected) and "check-failed" not in status.values()
     if a.catch_up:
         head = git("rev-parse", "HEAD").strip()
         with open(os.path.join(records_dir(), "catchup.tsv"), "a") as f:
@@ -608,7 +792,7 @@ def cmd_run(a):
                 clear_block(v)
     trailer = trailer_of(status)
     write_record(tree, base, trailer, green)
-    summary = ", ".join(f"{v} {status[v]}" for v in ALL)
+    summary = ", ".join(f"{v} {status[v]}" for v in [*ALL, *sorted(k for k in status if k.startswith("step:"))])
     print(f"GATE {'green' if green else 'RED'}{' (partial)' if partial and green else ''}: {summary}")
     if green and not a.catch_up:
         print("Commit with these trailers (scripts/gate.sh --trailer prints them again):")

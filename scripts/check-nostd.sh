@@ -53,38 +53,63 @@ selected() {
     [[ " ${sections[*]} " == *" $1 "* ]]
 }
 
+# NOSTD_CHECK_ONLY=1 (scripts/gate.sh, for bare targets a change does not select):
+# the bare-target sections compile only, `cargo check` with the clippy steps'
+# targets and features; no lints, no firmware link.
+lint() {
+    if [[ -n "${NOSTD_CHECK_ONLY:-}" ]]; then
+        cargo check "$@"
+    else
+        cargo clippy "$@" -- -D warnings
+    fi
+}
+
 installed_targets="$(rustup target list --installed 2>/dev/null || true)"
 have_target() {
     grep -qx "$1" <<<"$installed_targets"
+}
+# A selected section whose target is not installed checks nothing: that fails (zero items is
+# a failure); NOSTD_SKIP_MISSING_TARGETS=1 skips it instead, for a local run only.
+missing_target() {
+    if [[ -n "${NOSTD_SKIP_MISSING_TARGETS:-}" ]]; then
+        echo "==> SKIPPED $1: target not installed (rustup target add $1)"
+        return 0
+    fi
+    echo "FAILED: $1 is not installed (rustup target add $1); the section would check nothing" >&2
+    exit 1
 }
 
 for target in thumbv7em-none-eabihf aarch64-unknown-none; do
     selected "$target" || continue
     if ! have_target "$target"; then
-        echo "==> Skipping $target (rustup target add $target)"
+        missing_target "$target"
         continue
     fi
     for features in "" simd "simd,neon,x86"; do
         echo "==> clippy $target [${features:-scalar}]"
-        cargo clippy --locked --target "$target" --no-default-features \
-            --features "$features" "${package_args[@]}" -- -D warnings
+        lint --locked --target "$target" --no-default-features \
+            --features "$features" "${package_args[@]}"
     done
-    echo "==> firmware image $target"
-    cargo build --locked --release --target "$target" -p eidos-nostd-smoke \
-        --features firmware,simd,neon,x86
+    if [[ -z "${NOSTD_CHECK_ONLY:-}" ]]; then
+        echo "==> firmware image $target"
+        cargo build --locked --release --target "$target" -p eidos-nostd-smoke \
+            --features firmware,simd,neon,x86
+    fi
     # The sub-step timers read the platform clock without std.
     echo "==> clippy $target [stage-timing]"
-    cargo clippy --locked --target "$target" --no-default-features \
+    lint --locked --target "$target" --no-default-features \
         --features eidos-mask/stage-timing,eidos-contour/stage-timing \
-        -p eidos-core -p eidos-mask -p eidos-contour -- -D warnings
+        -p eidos-core -p eidos-mask -p eidos-contour
 done
 
 # Targets without compare-and-swap: atomics, Arc and the spin locks through
 # the platform's critical section.
-if selected riscv32imc-unknown-none-elf && have_target riscv32imc-unknown-none-elf; then
+if selected riscv32imc-unknown-none-elf && ! have_target riscv32imc-unknown-none-elf; then
+    missing_target riscv32imc-unknown-none-elf
+elif selected riscv32imc-unknown-none-elf; then
     echo "==> clippy riscv32imc-unknown-none-elf [critical-section]"
-    cargo clippy --locked --target riscv32imc-unknown-none-elf --no-default-features \
-        --features critical-section "${package_args[@]}" -- -D warnings
+    lint --locked --target riscv32imc-unknown-none-elf --no-default-features \
+        --features critical-section "${package_args[@]}"
 fi
 
 # The host runs the no_std paths (libm, spin locks, compile-time SIMD
@@ -111,14 +136,15 @@ for features in "" "x86,simd"; do
         echo "a no_std host test build turns std on (above)" >&2
         exit 1
     fi
-    cargo test --locked --no-default-features --features "$features" "${host_args[@]}" \
+    # One test thread (backend_tally is a global without std): one slot of the gate's budget.
+    scripts/pool-slots.sh 1 cargo test --locked --no-default-features --features "$features" "${host_args[@]}" \
         -- --test-threads=1
 done
 if selected smoke; then
     echo "==> smoke op set: no_std and std builds against the same digests"
     # These rebuild the op crates and run for well under a second: opt-level 0.
-    CARGO_PROFILE_TEST_OPT_LEVEL=0 cargo test --locked -p eidos-nostd-smoke
-    CARGO_PROFILE_TEST_OPT_LEVEL=0 cargo test --locked -p eidos-nostd-smoke --features x86,simd
-    CARGO_PROFILE_TEST_OPT_LEVEL=0 cargo test --locked -p eidos-nostd-smoke --features std
+    CARGO_PROFILE_TEST_OPT_LEVEL=0 scripts/pool-slots.sh 1 cargo test --locked -p eidos-nostd-smoke
+    CARGO_PROFILE_TEST_OPT_LEVEL=0 scripts/pool-slots.sh 1 cargo test --locked -p eidos-nostd-smoke --features x86,simd
+    CARGO_PROFILE_TEST_OPT_LEVEL=0 scripts/pool-slots.sh 1 cargo test --locked -p eidos-nostd-smoke --features std
 fi
 echo "no_std checks passed (${sections[*]})"

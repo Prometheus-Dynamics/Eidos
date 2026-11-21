@@ -108,7 +108,12 @@ fn main() -> Res<()> {
         }
         text
     });
-    let log = std::fs::File::open(&fifo)?;
+    let opened = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let watcher = unblock_open_if_child_exits(child.id(), fifo.clone(), opened.clone());
+    let log = std::fs::File::open(&fifo);
+    opened.store(true, std::sync::atomic::Ordering::Release);
+    let _ = watcher.join();
+    let log = log?;
     let _ = std::fs::remove_file(&fifo);
     grow_pipe(&log);
 
@@ -310,6 +315,50 @@ impl Parser {
             self.blocks.insert(pc, Block { insns, hex });
         }
     }
+}
+
+/// Opening the trace FIFO for reading waits for qemu to open it for writing. A
+/// qemu that exits first (bad arguments, a missing guest, a kill) never does,
+/// and the open would wait forever. This thread watches the child without
+/// reaping it and, once it has exited while the open still waits, opens the
+/// write end itself so the open returns; the reader then sees end of file and
+/// the caller reports the child's exit status.
+#[allow(unsafe_code)]
+fn unblock_open_if_child_exits(
+    pid: u32,
+    fifo: String,
+    opened: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> std::thread::JoinHandle<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::thread::spawn(move || {
+        while !opened.load(std::sync::atomic::Ordering::Acquire) {
+            // SAFETY: `waitid` writes only into `info`, a zeroed `siginfo_t`
+            // this frame owns; with `WNOWAIT` it reports the child's state
+            // without reaping it, so `Child::wait` still collects the status.
+            let exited = unsafe {
+                let mut info: libc::siginfo_t = std::mem::zeroed();
+                libc::waitid(
+                    libc::P_PID,
+                    pid as libc::id_t,
+                    &mut info,
+                    libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+                ) == 0
+                    && info.si_pid() != 0
+            };
+            // A non-blocking open of the write end succeeds once the reader
+            // waits in its open; before that it fails, and the loop retries.
+            if exited
+                && std::fs::OpenOptions::new()
+                    .write(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(&fifo)
+                    .is_ok()
+            {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    })
 }
 
 /// Raises the FIFO's buffer to 1 MiB (the unprivileged maximum), so qemu's

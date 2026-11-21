@@ -51,6 +51,11 @@
 # neon1 (Cortex-A7, NEON on; crates without `neon` run here), neon0
 # (EIDOS_ARMV7_NEON=0); rvv: v128 (crates without `rvv` run here), v256, v512,
 # voff. A lane's clippy runs whenever any of its variants is selected.
+#
+# LANES_CHECK_ONLY=1: compile only. Each crate gets `cargo check --tests` with the
+# lane's target, features and flags (what its real build uses), and nothing runs:
+# no clippy, no link, no qemu. scripts/gate.sh runs it for lanes the change does
+# not select, recorded as `compiled`.
 set -uo pipefail
 # Emulated tests are slow unoptimised; opt-level 1 keeps debug and overflow checks.
 export CARGO_PROFILE_DEV_OPT_LEVEL=${CARGO_PROFILE_DEV_OPT_LEVEL:-1}
@@ -80,8 +85,20 @@ done
 [ -n "${LANES_CRATES:-}" ] && read -r -a crates <<<"$LANES_CRATES"
 echo "lane $lane shard $shard/$nshards: ${crates[*]}"
 [ -n "${LANES_LIST_ONLY:-}" ] && exit 0
+# Zero items is a failure: a crate list (LANES_CRATES, a shard) that names nothing tests nothing.
+if ((${#crates[@]} == 0)); then
+    echo "FAILED: lane $lane shard $shard/$nshards: the crate list is empty (0 items)"
+    exit 1
+fi
+# Crates with no tests of their own (a library other crates' tests use): built for the
+# lane's target like every crate, recorded as not run, and not given to nextest, which
+# fails a run of zero tests.
+notests=" eidos-accel-conform "
+declare -A runs_of
+items=0
 
 fail=0
+check_only=${LANES_CHECK_ONLY:-}
 step() {
     echo "### $*"
     local t=$SECONDS
@@ -250,21 +267,29 @@ launch() {
 }
 # tests NAME DOC TARGET VARIANT ENV... -- CARGO ARGS...: the crate's tests on one qemu
 # CPU (the ENV; skipped unless VARIANT is selected), with its doctests when DOC is 1: queued side by side under
-# nextest, `cargo test` there and then under the cargo runner. A crate without
-# tests passes, as under `cargo test` (nextest warns).
+# nextest, `cargo test` there and then under the cargo runner. A run of zero tests
+# fails (nextest --no-tests fail); crates in `notests` are built and not run.
 tests() {
     local name=$1 doc=$2 t=$3 variant=$4 envs=()
     shift 4
     while [ "$1" != -- ]; do envs+=("$1"); shift; done
     shift
     want "$variant" || return 0
+    local crate="" a prev=""
+    for a in "$@"; do [ "$prev" = -p ] && crate=$a; prev=$a; done
+    if [[ "$notests" == *" $crate "* ]]; then
+        echo "### $name: $crate has no tests of its own: built, not run"
+        result "$variant" "$crate" nextest "$name" not-run -
+        return 0
+    fi
+    runs_of[$variant]=$((${runs_of[$variant]:-0} + 1))
     if [ "$runner" = cargo ]; then
         echo "### $name"
         step env "${envs[@]}" cargo test -q --target "$t" "$@"
         return 0
     fi
     launch "$name: cargo nextest run --target $t $*" nextest "$variant" "${envs[@]}" -- \
-        cargo nextest run --no-fail-fast --no-tests warn --color never "{threads}" --target "$t" "$@"
+        cargo nextest run --no-fail-fast --no-tests fail --color never "{threads}" --target "$t" "$@"
     if ((doc)); then
         launch "$name: cargo test --doc --target $t $*" doc "$variant" "${envs[@]}" -- cargo test -q --doc --target "$t" "$@"
     fi
@@ -288,6 +313,10 @@ lane_aarch64() {
         has std && feats+=(std)
         feats+=(neon)
         has simd && feats+=(simd)
+        if [ -n "$check_only" ]; then
+            items=$((items + 1)); step cargo check --tests --target aarch64-unknown-linux-musl --no-default-features --features "$(join "${feats[@]}")" -p "$c"
+            continue
+        fi
         if [ "$runner" = cargo ]; then
             step tools/ci/aarch64-native.sh -q --no-default-features --features "$(join "${feats[@]}")" -p "$c"
             continue
@@ -311,6 +340,10 @@ lane_armv7() {
         if declares "$c" neon; then
             local std
             std=$(std_of "$c")
+            if [ -n "$check_only" ]; then
+                items=$((items + 1)); step cargo check --tests --target $t --no-default-features --features "${std}neon,backend-test-override" -p "$c"
+                continue
+            fi
             step cargo clippy --target $t --all-targets --no-default-features --features "${std}neon,backend-test-override" -p "$c" -- -D warnings
             build_tests $t --no-default-features --features "${std}neon,backend-test-override" -p "$c"
             for expect in 1 0; do
@@ -319,6 +352,10 @@ lane_armv7() {
                     --no-default-features --features "${std}neon,backend-test-override" -p "$c"
             done
         else
+            if [ -n "$check_only" ]; then
+                items=$((items + 1)); step cargo check --tests --target $t -p "$c"
+                continue
+            fi
             want neon1 || continue
             build_tests $t -p "$c"
             tests "qemu" 1 $t neon1 -- -p "$c"
@@ -363,6 +400,10 @@ lane_rvv() {
         if declares "$c" rvv; then
             local std
             std=$(std_of "$c")
+            if [ -n "$check_only" ]; then
+                items=$((items + 1)); step cargo check --tests --target $t --no-default-features --features "${std}rvv" -p "$c"
+                continue
+            fi
             step cargo clippy --target $t --all-targets --no-default-features --features "${std}rvv" -p "$c" -- -D warnings
             build_tests $t --no-default-features --features "${std}rvv" -p "$c"
             for run in "v128:rv64,v=true,vlen=128:1" "v256:rv64,v=true,vlen=256:1" "v512:rv64,v=true,vlen=512:1" "voff:rv64,v=false:0"; do
@@ -374,6 +415,10 @@ lane_rvv() {
                     --no-default-features --features "${std}rvv" -p "$c"
             done
         else
+            if [ -n "$check_only" ]; then
+                items=$((items + 1)); step cargo check --tests --target $t -p "$c"
+                continue
+            fi
             want v128 || continue
             build_tests $t -p "$c"
             tests "qemu" 1 $t v128 -- -p "$c"
@@ -386,5 +431,21 @@ case "$lane" in
     aarch64 | armv7 | rvv) "lane_$lane" ;;
     *) echo "unknown lane $lane" >&2; exit 2 ;;
 esac
-echo "LANE_DONE $lane shard $shard/$nshards fail=$fail"
+if [ -n "$check_only" ]; then
+    echo "LANE_DONE $lane check-only: $items crates checked fail=$fail"
+    # No crate of the list builds for this lane: nothing to check (exit 3, recorded as not run).
+    ((fail == 0 && items == 0)) && { echo "LANE_NOTHING $lane: no crate of the list builds for this lane"; exit 3; }
+    exit $((fail > 0))
+fi
+counts=""
+for v in $variants; do
+    counts+=" $v=${runs_of[$v]:-0}"
+    # Zero items is a failure: a selected variant that ran (or reused) no crate tested nothing.
+    if ((${runs_of[$v]:-0} == 0)); then
+        echo "FAILED: lane $lane variant $v ran 0 crates (0 items)"
+        fail=$((fail + 1))
+        result "$v" - step "0 crates" fail -
+    fi
+done
+echo "LANE_DONE $lane shard $shard/$nshards runs per variant:$counts fail=$fail"
 exit $((fail > 0))

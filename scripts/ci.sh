@@ -62,7 +62,10 @@ echo "==> Checking that vector kernels inline their x86 intrinsics"
 ./scripts/check-inlined-intrinsics.sh
 
 echo "==> Running tests"
-cargo test --workspace
+# Under scripts/gate.sh the host test steps hold job slots of the gate's one budget
+# (scripts/pool-slots.sh: N slots, N test threads); run alone they are unchanged.
+"$root_dir/scripts/pool-slots.sh" "${EIDOS_HOST_TEST_SLOTS:-4}" cargo test --workspace
 
 echo "==> Running the row-parallel tests with Rayon"
-cargo test -p eidos-filter -p eidos-mask -p eidos-motion -p eidos-draw --features rayon
+"$root_dir/scripts/pool-slots.sh" "${EIDOS_RAYON_TEST_SLOTS:-4}" \
+    cargo test -p eidos-filter -p eidos-mask -p eidos-motion -p eidos-draw --features rayon

@@ -511,6 +511,11 @@ def cmd_check(a):
         if len(kept) < len(cases):
             print(f"SKIP  {len(cases) - len(kept)} cases not in the baseline")
         cases = kept
+    if not cases:
+        # A filter that matches no case counts nothing: that is a failure, never a pass
+        # (op-icount-check.sh says beforehand when a crate set has no baseline op).
+        print(f"OP_ICOUNT_DONE fail=1 cases=0 (the selection matched no case: crates={a.crates} ops={a.ops})")
+        sys.exit(1)
     tmp = os.environ.get("OPM_TMP") or str(Path(a.baseline).resolve().parent)
     if a.backend == "aarch64":
         jobs = [(a.icount, a.bin, "aarch64", a.cpu, "check", c["id"], a.size, None) for c in cases]

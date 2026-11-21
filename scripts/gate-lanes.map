@@ -21,11 +21,15 @@ scripts/gate*               all
 scripts/lanes-behind.sh     all
 scripts/release-check.sh    all
 tools/ci/*                  all
-# The instruction-count check (aarch64:a76 runs it).
-crates/benches/src/op_metrics/*      host aarch64
-crates/benches/src/bin/op_metrics.rs host aarch64
-crates/benches/src/bin/qemu_icount.rs host aarch64
-docs/op-icount-baseline.csv          aarch64
+scripts/pool-slots.sh       all
+.config/*                   all
+# The instruction-count check (aarch64:a76 runs it). Changing the measurer
+# selects everything it measures: the counting tools, the cases and the code
+# they share (all of crates/benches), the driver and the baseline; the gate
+# then counts every op (scripts/gate.py icount_crates).
+crates/benches/*            host aarch64
+scripts/op-metrics.py       host aarch64
+docs/op-icount-baseline.csv aarch64
 # Test data any lane's tests may read (content keys rerun only the crates
 # whose runs read it).
 testing/*                   all

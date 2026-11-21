@@ -8,6 +8,10 @@
 #   OPS=crate.op,... scripts/op-icount-check.sh  # these ops
 #   UPDATE=1 scripts/op-icount-check.sh CRATE... # rewrite their baseline rows
 #
+# Exit 3: none of the crates (or their dependents) has an op in the baseline,
+# so there is nothing to count (scripts/gate.sh records the step as not run).
+# A selection that reaches the counter but matches no case fails (exit 1).
+#
 # A case more than TOL (default 0.02, 2%) above its baseline fails; one
 # below it passes and says BETTER (refresh the baseline with UPDATE=1 when
 # that is the intended change). Cases missing from the baseline print NEW.
@@ -38,8 +42,9 @@ if [ -z "${OPS:-}" ] && [ -z "${UPDATE:-}" ] && [ -f docs/op-icount-baseline.csv
     reach=$(python3 -I scripts/op-metrics.py crates "$@")
     have=$(cut -d, -f2 docs/op-icount-baseline.csv | cut -d. -f1 | sort -u)
     if [ -z "$(comm -12 <(printf '%s\n' $reach | sort -u) <(printf '%s\n' "$have"))" ]; then
-        echo "OP_ICOUNT_DONE fail=0 cases=0 (no op of: $*)"
-        exit 0
+        # Nothing to count here: exit 3, which scripts/gate.sh records as not run (never passed).
+        echo "OP_ICOUNT_NOTHING cases=0 (no baseline op in: $*)"
+        exit 3
     fi
 fi
 export CARGO_PROFILE_RELEASE_STRIP=none
