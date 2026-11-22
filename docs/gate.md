@@ -82,6 +82,45 @@ which build for that lane (exit 3), a crate with no tests of its own
 the reason, never as passed: `step:op-icount=not-run(...)` in `Gate-Lanes`,
 `not-run(nothing-to-check)` for the variant.
 
+## Bounds
+
+Every gate step, every emulated test run (one crate's tests or doctests on
+one qemu CPU) and every counted op-icount case runs under
+`scripts/gate_case.py`, which bounds CPU time and progress, never wall time
+alone:
+
+- **CPU bound**: the user+sys CPU of the case's whole process tree (the
+  supervisor is a child subreaper, so a child that starts its own session or
+  loses its parent still counts) may not pass 3x the most a green run of the
+  same key used on this machine (`cases.tsv` in the gate records, appended
+  after every green run), with a floor per kind (step 3000 s, which covers a
+  cold build; run 120 s; case 60 s); a key with no green run yet gets its
+  kind's default. Over it: `slow`, the tree is killed, the gate goes red and
+  names the case.
+- **Stall**: no CPU gained for a while (step 600 s, run 300 s, case 120 s)
+  while no thread is runnable or stopped and none waits its turn (a qemu token,
+  a jobserver slot, cargo's build directory lock): `stalled`, killed, red,
+  with what each process blocks in (state, wchan, syscall, the fd's target).
+- **Wall backstop**, wide (step 24 h, run 6 h, case 2 h; `EIDOS_GATE_STEP_WALL`,
+  `EIDOS_GATE_RUN_WALL`): when it fires the case is classed `slow` (CPU near its
+  bound), `stalled` (CPU flat) or `starved` (runnable, not given the CPU). A
+  starved case reruns once, alone and without a backstop, and the gate output
+  names the rerun; the gate never goes red on wall time alone.
+
+A case's tree must be gone when it ends: leftovers are killed and named (a
+warning). Only processes of the case's own tree are ever signalled.
+
+The gate runs at idle CPU weight beside other work on the machine:
+
+```
+systemd-run --user --scope -q -p CPUWeight=1 -p MemoryMax=8G -p MemorySwapMax=0 \
+    taskset -c 6-31 nice -n 19 scripts/gate.sh
+```
+
+`nice` only orders processes within one cgroup and every scope is its own
+cgroup, so the scope's `CPUWeight=1` is what yields. Under it wall time means
+nothing; the bounds above use CPU time and progress only.
+
 ## Reuse
 
 Each emulated test run (one crate's tests or doctests on one qemu CPU) has a

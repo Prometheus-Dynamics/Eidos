@@ -441,8 +441,40 @@ class Runner:
         self.pool = pool
         self.parallel = parallel
         self.lock = threading.Lock()
+        # A starved step reruns alone: no other step starts, and it waits for the running ones.
+        self.cond = threading.Condition(self.lock)
+        self.running = 0
+        self.hold = False
 
     def piece(self, name, cmd, env=None, slots=0):
+        """One gate step under scripts/gate_case.py (CPU bound, stall detector, wide wall backstop:
+        docs/gate.md#bounds). A step the backstop finds starved (exit 75) reruns once, alone,
+        without a wall backstop, and the gate line says so."""
+        with self.cond:
+            while self.hold:
+                self.cond.wait()
+            self.running += 1
+        try:
+            rc = self._piece(name, cmd, env, slots, wall=float((env or os.environ).get("EIDOS_GATE_STEP_WALL", "86400")))
+            if rc == 75:
+                with self.cond:
+                    self.hold = True
+                    while self.running > 1:
+                        self.cond.wait()
+                print(f"==> gate: {name}: starved at the wall backstop: rerun alone, without it", flush=True)
+                try:
+                    rc = self._piece(name + " (rerun, starved)", cmd, env, slots, wall=0)
+                finally:
+                    with self.cond:
+                        self.hold = False
+                        self.cond.notify_all()
+            return rc
+        finally:
+            with self.cond:
+                self.running -= 1
+                self.cond.notify_all()
+
+    def _piece(self, name, cmd, env, slots, wall):
         """Run one gate step in its own process group, its output in a log. Serial: the output also
         streams to the console; side by side: the log is printed when the step ends. SLOTS job
         slots are held from the pool while it runs (for work the pool does not see by itself)."""
@@ -454,7 +486,10 @@ class Runner:
         try:
             with open(log, "w") as out:
                 # time(1)'s CPU-s per piece: RUSAGE_CHILDREN mixes the two tracks' pieces.
-                timed = ["/usr/bin/time", "-o", log + ".time", "-f", "%U %S", *cmd]
+                key = "step:" + name.split(" (rerun")[0]
+                bounded = [sys.executable, os.path.join(ROOT, "scripts", "gate_case.py"), "run", "--key", key,
+                           "--stall", "600", "--wall", f"{wall:.0f}", "--", *cmd]
+                timed = ["/usr/bin/time", "-o", log + ".time", "-f", "%U %S", *bounded]
                 p = subprocess.Popen(timed, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                      stdin=subprocess.DEVNULL, start_new_session=True)
                 try:
@@ -482,8 +517,9 @@ class Runner:
                 with open(log) as f:
                     sys.stdout.write(f.read())
             self.rows.append((name, rc, wall, cpu))
-            print(f"==> gate: {name}: {'ok' if rc == 0 else f'FAILED (exit {rc})'} wall {wall:.0f}s cpu {cpu:.0f}s",
-                  flush=True)
+            what = {124: "FAILED (slow: over its CPU bound)", 125: "FAILED (stalled)",
+                    75: "STARVED (wall backstop)"}.get(rc, f"FAILED (exit {rc})")
+            print(f"==> gate: {name}: {'ok' if rc == 0 else what} wall {wall:.0f}s cpu {cpu:.0f}s", flush=True)
         return rc
 
 
