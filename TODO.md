@@ -46,11 +46,12 @@ The other B asks go out with DO-3 and are tracked in section B. Sections E, F an
 
 Dependency order. The site counts come from the scope note.
 
-- [ ] **A0. Recheck the scope against today's heads**
+- [x] **A0. Recheck the scope against today's heads**
   - What: rerun the scope note's use and gap search against Styx 19a86551 and Daedalus bc8c8ca5, pinned by Styx at e556c523. Update the counts and the gap list.
   - Why: the note was taken at c6569b44 and 576790e6. Gaps may have closed, and new breaks may exist.
   - Done when: the scope note says which heads it was checked against, and every A and B line below agrees with it.
   - Blocked by: nothing.
+  - Done 2026-11-21: rechecked against Styx `19a86551` and Daedalus `bc8c8ca5` (pinned `e556c523`); zero changes in `styx-{format,frame,math,simd,daedalus}` or Daedalus CPU/node/loader crates; all A counts and B1–B10 asks still agree.
 
 - [ ] **A1. MV-PINS: pins and manifests**
   - What: drop the unused `styx` facade dependency. Replace `styx-core-rs` with the Styx `next` leaf crates (`styx-frame`, `styx-format`, `styx-math` and the rest). Replace `daedalus-rs` with `daedalus` at the rev Styx pins. Change the root and crate manifests and the feature wiring.
