@@ -192,6 +192,7 @@ Asks to send, not sent. Eidos doesn't copy dependency features. Each gap is aske
 - [ ] **B8 (G11), Styx:** a clock hook without std. It is needed by A5.8.
 - [ ] **B9 (G12), Styx:** a C-ABI form of the frame for loader plugins. It is needed by A7.
 - [ ] **B10 (G7), Daedalus:** a per-node custom metric for the stage records. It is needed by A6, for stage timing.
+  - Removed on next (2026-11-23): eidos-daedalus `stage-timing` and the NodeTelemetry bridge (was a no-op sink); wire back as its own commit when B10 lands; dev 66b14d66 has the original bridge (crates/daedalus/src/aruco/telemetry.rs).
 
 ## C. Gate work
 

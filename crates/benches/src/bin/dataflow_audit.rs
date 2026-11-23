@@ -242,8 +242,8 @@ fn main() -> BoxResult<()> {
         let (lines, any) = flow::lines_touched();
         line.push_str(&format!(",\"lines\":{lines:?},\"lines_any\":{any}"));
         if stats {
-            let (l1, lw, lh, _, _) = plane_bytes(level)?;
-            prep.apply_runs_into(level, &mut runs)?;
+            let (l1, lw, lh, _, _) = plane_bytes(&level)?;
+            prep.apply_runs_into(&level, &mut runs)?;
             let mut fg = vec![false; lw * lh];
             let offsets = runs.row_offsets();
             for y in 0..lh {

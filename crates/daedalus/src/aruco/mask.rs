@@ -4,17 +4,15 @@
 use std::sync::{Arc, Mutex};
 
 use daedalus::prelude::{NodeConfig, node};
-use daedalus_cpu_author::{Ctx, Fault};
+use daedalus_cpu_author::Fault;
 use eidos_aruco::{ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig};
 use eidos_core::{EidosError, FrameLease};
 use eidos_frame::ResidentLuma;
 use eidos_frame::pyramid::{box_downscale_luma, box_downscale_luma_into};
 use eidos_mask::AdaptiveThresholdConfig;
 
-use super::telemetry::{NodeTelemetry, StageReport, plane_pixels};
 use crate::support::{CachedStage, OutputPool, frame_size, node_error, wait_complete};
 use crate::types::{Mask, PyramidPlacement, Runs};
-use eidos_aruco::{StageBytes, StageSub};
 use eidos_core::stage_timing::CopyStats;
 
 /// Row alignment of the levels the node downscales itself.
@@ -94,7 +92,7 @@ pub(crate) struct LevelSource {
     levels: Vec<FrameLease>,
     shared: Option<Arc<FrameLease>>,
     /// The levels the last call downscaled itself (the software pyramid):
-    /// count, bytes and, with `stage-timing`, time.
+    /// count and bytes (their time is not taken: `ns` stays 0).
     pub(crate) copies: CopyStats,
 }
 
@@ -305,8 +303,6 @@ pub(crate) fn shared_resident(
     if !ResidentLuma::is_uncached(plane) {
         return Ok(None);
     }
-    #[cfg(feature = "stage-timing")]
-    let copy_start = eidos_core::time::Instant::now();
     let (copy, made) = SHARED_LEVELS
         .lock()
         .map_err(|_| EidosError::InvalidFrameDescriptor {
@@ -314,13 +310,15 @@ pub(crate) fn shared_resident(
         })?
         .resident(frame, level, plane)?;
     if made {
-        #[cfg(feature = "stage-timing")]
-        let copy_ns = copy_start.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
-        #[cfg(not(feature = "stage-timing"))]
-        let copy_ns = 0;
-        copies.add(plane_pixels(&copy) as usize, copy_ns);
+        copies.add(plane_pixels(&copy) as usize, 0);
     }
     Ok(Some(copy))
+}
+
+/// Pixels of `frame`'s visible plane (one byte each for luma).
+fn plane_pixels(frame: &FrameLease) -> u64 {
+    let (width, height) = frame_size(frame);
+    u64::from(width) * u64::from(height)
 }
 
 impl LevelSource {
@@ -364,26 +362,16 @@ impl LevelSource {
             return Ok((plane, placement(level, plane)));
         }
         for step in 0..level {
-            #[cfg(feature = "stage-timing")]
-            let copy_start = eidos_core::time::Instant::now();
             let prev = self.levels.last().unwrap_or(start);
             if step + 1 == level {
                 let plane = shared.downscale_into(frame, level, prev)?;
-                #[cfg(feature = "stage-timing")]
-                let copy_ns = copy_start.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
-                #[cfg(not(feature = "stage-timing"))]
-                let copy_ns = 0;
-                self.copies.add(plane_pixels(&plane) as usize, copy_ns);
+                self.copies.add(plane_pixels(&plane) as usize, 0);
                 drop(shared);
                 let plane: &'a FrameLease = self.shared.insert(plane);
                 return Ok((plane, placement(level, plane)));
             }
             let next = box_downscale_luma(prev, LEVEL_STRIDE_ALIGNMENT)?;
-            #[cfg(feature = "stage-timing")]
-            let copy_ns = copy_start.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
-            #[cfg(not(feature = "stage-timing"))]
-            let copy_ns = 0;
-            self.copies.add(plane_pixels(&next) as usize, copy_ns);
+            self.copies.add(plane_pixels(&next) as usize, 0);
             self.levels.push(next);
         }
         Err(EidosError::InvalidFrameDescriptor {
@@ -397,7 +385,6 @@ pub struct MaskPrepState {
     stage: CachedStage<MaskPrepConfig, ArucoMaskPrep>,
     source: LevelSource,
     outputs: OutputPool<Mask>,
-    telemetry: NodeTelemetry,
 }
 
 /// Thresholds a pyramid level of `frame` into a byte mask (`eidos:mask`).
@@ -413,7 +400,6 @@ pub fn mask_prep(
     frame: &FrameLease,
     config: MaskPrepConfig,
     state: &mut MaskPrepState,
-    ctx: &Ctx,
 ) -> Result<Arc<Mask>, Fault> {
     // A sliced frame is read once complete.
     wait_complete(frame)?;
@@ -421,9 +407,7 @@ pub fn mask_prep(
         stage,
         source,
         outputs,
-        telemetry,
     } = state;
-    let start = telemetry.start();
     let prep = stage.get(config, |config| ArucoMaskPrep::new(config.stage_config()));
     let (plane, placement) = source
         .select(frame, config.pyramid_level, config.downscale_missing)
@@ -448,21 +432,6 @@ pub fn mask_prep(
             },
         )
         .map_err(node_error)?;
-    telemetry.record(ctx, start, "mask", Some(frame), || {
-        let pixels = u64::from(placement.width) * u64::from(placement.height);
-        let (live, capacity) = prep.scratch_bytes();
-        let mut report = StageReport::new(
-            StageSub::None,
-            StageBytes {
-                read: pixels,
-                written: pixels,
-                scratch_in_use: live as u64,
-            },
-            capacity,
-        );
-        report.copies = source.copies;
-        report
-    });
     Ok(mask)
 }
 
@@ -471,7 +440,6 @@ pub struct MaskPrepRunsState {
     stage: CachedStage<MaskPrepConfig, ArucoMaskPrep>,
     source: LevelSource,
     outputs: OutputPool<Runs>,
-    telemetry: NodeTelemetry,
 }
 
 /// Thresholds a pyramid level of `frame` straight into foreground runs
@@ -489,7 +457,6 @@ pub fn mask_prep_runs(
     frame: &FrameLease,
     config: MaskPrepConfig,
     state: &mut MaskPrepRunsState,
-    ctx: &Ctx,
 ) -> Result<Arc<Runs>, Fault> {
     // A sliced frame is read once complete.
     wait_complete(frame)?;
@@ -497,9 +464,7 @@ pub fn mask_prep_runs(
         stage,
         source,
         outputs,
-        telemetry,
     } = state;
-    let start = telemetry.start();
     let prep = stage.get(config, |config| ArucoMaskPrep::new(config.stage_config()));
     let (plane, placement) = source
         .select(frame, config.pyramid_level, config.downscale_missing)
@@ -513,20 +478,6 @@ pub fn mask_prep_runs(
             },
         )
         .map_err(node_error)?;
-    telemetry.record(ctx, start, "mask", Some(frame), || {
-        let (live, capacity) = prep.scratch_bytes();
-        let mut report = StageReport::new(
-            StageSub::Mask(prep.last_substage_ns()),
-            StageBytes {
-                read: u64::from(placement.width) * u64::from(placement.height),
-                written: runs.runs.used_bytes() as u64,
-                scratch_in_use: live as u64,
-            },
-            capacity + runs.runs.retained_bytes(),
-        );
-        report.copies = source.copies;
-        report
-    });
     Ok(runs)
 }
 

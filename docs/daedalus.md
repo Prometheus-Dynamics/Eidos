@@ -129,7 +129,6 @@ simd = ["eidos-daedalus/simd"]
 neon = ["eidos-daedalus/neon"]
 x86 = ["eidos-daedalus/x86"]
 rayon = ["eidos-daedalus/rayon"]
-stage-timing = ["eidos-daedalus/stage-timing"]
 
 # `export_eidos_plugin!` emits `#[unsafe(no_mangle)]` entry points: `deny`
 # unsafe code if you like, but do not `forbid` it.
@@ -164,24 +163,11 @@ frame path in a few 64 KB pages, where it is otherwise spread over most of
 the library: about 3.1 → 0.9 MB of resident code while a tag graph runs on
 a CM5.
 
-### Stage records (`stage-timing`)
+### Stage records
 
-Built with the `stage-timing` feature, every ArUco stage node records its
-stage record (sub-step times, plane bytes read and written, scratch in use,
-scratch capacity and growth, copies) as custom node metrics:
-`eidos.stage` (`Json`), `eidos.<stage>.total` and
-`eidos.<stage>.<sub-step>` (`Duration`), `eidos.<stage>.read_bytes`,
-`written_bytes`, `scratch_bytes`, `scratch_capacity` (`Bytes`),
-`eidos.<stage>.scratch_growths`, and `eidos.copies` / `eidos.copy_bytes` /
-`eidos.copy` when a mask node downscales a missing pyramid level. They are
-per call, so each tick's `ExecutionTelemetry` (`node_metrics[..].custom`)
-holds one frame's; run the engine at `MetricsLevel::Detailed`
-(`EngineConfig::with_metrics_level`) to get each node's `handler_duration`
-next to them, with Daedalus's `metrics` feature. Nodes with a frame input
-put the frame's `seq`/`ts_ns` (from its `FrameLease` metadata) in their
-`eidos.stage` record. Without the feature the nodes record nothing and
-allocate nothing for it. [stage-timing.md](stage-timing.md) has the record
-format and the graph-overhead bench.
+The ArUco stage nodes' stage records (eidos-daedalus `stage-timing`) are
+removed on `next` until Daedalus adds per-node custom metrics (ask B10).
+Library stage timing is unchanged; see [stage-timing.md](stage-timing.md).
 
 ## ArUco and AprilTag stages
 
@@ -447,8 +433,7 @@ port of the detector group (same names, defaults and meaning; decode's own
 tracking ports below. A host swaps one for the other without rewiring, or
 picks with `templates::SearchMode`. Inside are stage nodes, one per stage,
 which the planner expands the group into, so each stage has its own node
-telemetry (`handler_duration` per stage at `MetricsLevel::Detailed`, the
-`eidos.stage` records with `stage-timing`):
+telemetry (`handler_duration` per stage at `MetricsLevel::Detailed`):
 
 ```text
 track_plan --full_frame?--> mask_prep_runs --> quads_from_runs --full_quads--+

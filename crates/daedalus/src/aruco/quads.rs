@@ -5,16 +5,14 @@
 use std::sync::Arc;
 
 use daedalus::prelude::{NodeConfig, node};
-use daedalus_cpu_author::{Ctx, Fault};
+use daedalus_cpu_author::Fault;
 use eidos_aruco::{
     ArucoQuads, CandidateQuadFinder, CandidateQuadFinderArgs, CandidateQuadFinderConfig,
     RefinedCorners, SUBPIXEL_QUAD_EDGE_OFFSET, rescale_quads_subpixel, scale_coord_between_levels,
 };
 
-use super::telemetry::{NodeTelemetry, StageReport};
 use crate::support::{CachedStage, OutputPool, node_error};
 use crate::types::{Mask, PyramidPlacement, Quads, Runs};
-use eidos_aruco::{ArucoQuad, RefinedQuad, StageBytes, StageSub};
 
 /// Candidate quad search (`CandidateQuadFinder`). Sizes are in pixels of
 /// the plane the mask or runs were computed on.
@@ -162,17 +160,6 @@ pub fn rescale_quads_to_frame(quads: &mut ArucoQuads, placement: &PyramidPlaceme
 pub struct QuadsState {
     stage: CachedStage<QuadConfig, CandidateQuadFinder>,
     outputs: OutputPool<Quads>,
-    telemetry: NodeTelemetry,
-}
-
-/// Output bytes and capacity of `quads`.
-#[cfg_attr(not(feature = "stage-timing"), allow(dead_code))]
-fn quads_bytes(quads: &Quads) -> (u64, usize) {
-    let written = quads.quads.items.len() * size_of::<ArucoQuad>()
-        + quads.subpixel.items.len() * size_of::<RefinedQuad>();
-    let capacity = quads.quads.items.capacity() * size_of::<ArucoQuad>()
-        + quads.subpixel.items.capacity() * size_of::<RefinedQuad>();
-    (written as u64, capacity)
 }
 
 /// Candidate quads of a byte mask (`eidos:mask` to `eidos:quads`).
@@ -184,18 +171,8 @@ fn quads_bytes(quads: &Quads) -> (u64, usize) {
     state(QuadsState),
     shareable
 )]
-pub fn quads(
-    mask: &Mask,
-    config: QuadConfig,
-    state: &mut QuadsState,
-    ctx: &Ctx,
-) -> Result<Arc<Quads>, Fault> {
-    let QuadsState {
-        stage,
-        outputs,
-        telemetry,
-    } = state;
-    let start = telemetry.start();
+pub fn quads(mask: &Mask, config: QuadConfig, state: &mut QuadsState) -> Result<Arc<Quads>, Fault> {
+    let QuadsState { stage, outputs } = state;
     let finder = stage.get(config, |config| {
         CandidateQuadFinder::new(config.stage_config())
     });
@@ -215,18 +192,6 @@ pub fn quads(
             Ok(())
         },
     )?;
-    telemetry.record(ctx, start, "quads", None, || {
-        let (written, capacity) = quads_bytes(&out);
-        StageReport::new(
-            StageSub::None,
-            StageBytes {
-                read: u64::from(placement.width) * u64::from(placement.height),
-                written,
-                scratch_in_use: 0,
-            },
-            capacity,
-        )
-    });
     Ok(out)
 }
 
@@ -234,7 +199,6 @@ pub fn quads(
 pub struct QuadsFromRunsState {
     stage: CachedStage<QuadConfig, CandidateQuadFinder>,
     outputs: OutputPool<Quads>,
-    telemetry: NodeTelemetry,
 }
 
 /// Candidate quads of foreground runs (`eidos:runs` to `eidos:quads`): the
@@ -252,14 +216,8 @@ pub fn quads_from_runs(
     runs: &Runs,
     config: QuadConfig,
     state: &mut QuadsFromRunsState,
-    ctx: &Ctx,
 ) -> Result<Arc<Quads>, Fault> {
-    let QuadsFromRunsState {
-        stage,
-        outputs,
-        telemetry,
-    } = state;
-    let start = telemetry.start();
+    let QuadsFromRunsState { stage, outputs } = state;
     let finder = stage.get(config, |config| {
         CandidateQuadFinder::new(config.stage_config())
     });
@@ -280,17 +238,5 @@ pub fn quads_from_runs(
             },
         )
         .map_err(node_error)?;
-    telemetry.record(ctx, start, "quads", None, || {
-        let (written, capacity) = quads_bytes(&out);
-        StageReport::new(
-            StageSub::Quads(phases),
-            StageBytes {
-                read: runs.runs.used_bytes() as u64,
-                written,
-                scratch_in_use: 0,
-            },
-            capacity + finder.runs_scratch_capacity_bytes(),
-        )
-    });
     Ok(out)
 }

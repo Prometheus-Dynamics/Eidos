@@ -43,8 +43,6 @@ styx-daedalus = { workspace = true, features = ["daedalus"] }
 styx-format = { workspace = true, features = ["std"] }
 styx-frame = { workspace = true, features = ["std"] }
 thiserror.workspace = true
-# `stage-timing` only: the nodes' `eidos.stage` Json metric.
-serde_json = { version = "1.0.149", default-features = false, features = ["alloc"], optional = true }
 
 [dev-dependencies]
 # Conformance evidence for the acceleration inventory (eidos-accel-registry).
@@ -57,9 +55,6 @@ eidos-test-fixtures = { workspace = true, features = ["std"] }
 default = []
 # Load-test support for the `cdylib` export (`eidos-daedalus-plugin`): Daedalus `next` loader.
 dylib = ["dep:daedalus-loader"]
-# Stage records of the ArUco nodes as custom node metrics (sub-step times,
-# bytes, scratch, copies; see `docs/stage-timing.md`).
-stage-timing = ["eidos-aruco/stage-timing", "eidos-detectors/stage-timing", "dep:serde_json"]
 rayon = [
     "eidos-aruco/rayon",
     "eidos-color/rayon",

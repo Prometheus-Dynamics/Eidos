@@ -34,26 +34,19 @@
 //! frame (ids, in order; with `--graph tracked` the detections and refined
 //! corners exactly); any difference fails the run.
 //!
-//! Per frame and graph the bench reads Daedalus's frame-path probe
-//! (`HostGraph::enable_frame_overhead`, `last_frame_tick`: any metrics
-//! level, no allocation in the tick) and reports p50/p99/max/mean of:
+//! Per frame and graph the bench reports p50/p99/max/mean of:
 //!
 //! - `wall`: push + tick + take of the outputs, timed around the calls, and
-//!   `wall - handlers`, `wall - bare` (bare: the direct stage calls);
-//! - the probe's split: `push`, `tick` = `inject + inputs + adapters
-//!   (zero-copy, copying) + handlers + node_io + drain + dispatch`, `take`,
-//!   `graph_overhead` (`tick - handlers`) and `queue_wait`;
-//! - per tick: adapter runs, runtime copies and copied bytes, shared
-//!   (`Arc`) clones, and with the `alloc-probe` feature (Daedalus's counting
-//!   allocator installed) runtime, node-handler and host allocations.
+//!   `wall - bare` (bare: the direct stage calls);
+//! - the split: `push`, `tick`, `take`;
+//! - per tick: the nodes that ran, and with the `alloc-probe` feature
+//!   (Daedalus's counting allocator installed, `daedalus::alloc_probe`)
+//!   the allocations of the tick (runner and node handlers together) and of
+//!   the host calls (push and take).
 //!
-//! `--metrics` sets the engine's `MetricsLevel`: `off` (default without
-//! `stage-timing`) measures the overhead alone; `detailed` (default with
-//! `stage-timing`) adds per-node handler times and, in `stage-timing`
-//! builds, the Eidos nodes' stage records (`record ...` rows: their
-//! sub-steps; `node_copies`: the levels they downscaled), at the cost of
-//! Daedalus's own telemetry. `--daedalus-report` prints Daedalus's
-//! `frame_overhead()` table per graph as well.
+//! The Eidos nodes' stage records are removed on Daedalus `next` until it
+//! adds per-node custom metrics (ask B10); library stage timing is
+//! unchanged (`docs/stage-timing.md`).
 //!
 //! `--companion off` pushes frames without their half-size pyramid level:
 //! the mask node downscales it itself (a copy), and the bare chain does the
@@ -69,10 +62,8 @@
 //! frame once complete.
 //!
 //! `--jsonl OUT` writes one line per frame and graph (first run):
-//! `{"frame","seq","ts_ns","t0_ns","graph","wall_ns","bare_ns","tick":
-//! FrameTickSample,"nodes":{label:ns},"node_copies","node_copy_bytes",
-//! "records":{label:eidos.stage}}`, keyed like the stage records (`seq` +
-//! `ts_ns`); `nodes` only at `detailed`, `records` only with `stage-timing`.
+//! `{"frame","seq","ts_ns","t0_ns","graph","wall_ns","bare_ns","push_ns",
+//! "tick_ns","take_ns"}`, keyed like the stage records (`seq` + `ts_ns`).
 
 use std::{
     collections::BTreeMap,
@@ -114,12 +105,39 @@ enum MetricsLevel {
     Detailed,
 }
 
-// Daedalus's counting allocator, attributing allocations to the runtime,
-// the node handlers and the host-bridge calls (`FrameTickSample::*_allocs`).
+// Daedalus's counting allocator; `daedalus::alloc_probe::scoped` attributes
+// what it counts to the tick (`Runner`) or the host calls (`Host`).
 #[cfg(feature = "alloc-probe")]
 #[global_allocator]
-static ALLOC: daedalus::alloc_probe::CountingAllocator =
-    daedalus::alloc_probe::CountingAllocator::system();
+static ALLOC: daedalus_abi::counting::CountingAlloc = daedalus_abi::counting::CountingAlloc;
+
+/// Whom `counted` attributes allocations to.
+#[derive(Clone, Copy)]
+enum AllocScope {
+    /// The tick: the runner and the node handlers.
+    Tick,
+    /// The host calls around it (push, take).
+    Host,
+}
+
+/// Runs `body`; with `alloc-probe`, counts its allocations under `scope`
+/// (`daedalus::alloc_probe::counts`).
+fn counted<R>(scope: AllocScope, body: impl FnOnce() -> R) -> R {
+    #[cfg(feature = "alloc-probe")]
+    {
+        use daedalus::alloc_probe::{Scope, scoped};
+        let scope = match scope {
+            AllocScope::Tick => Scope::Runner,
+            AllocScope::Host => Scope::Host,
+        };
+        scoped(scope, body)
+    }
+    #[cfg(not(feature = "alloc-probe"))]
+    {
+        let _ = scope;
+        body()
+    }
+}
 
 #[path = "aruco_graph_overhead/sliced.rs"]
 mod sliced;
@@ -151,7 +169,7 @@ struct Args {
     readout_us: u64,
     jsonl: Option<PathBuf>,
     /// Engine metrics level: `off` for the overhead itself, `detailed` for
-    /// per-node handler times and the nodes' stage records.
+    /// per-node handler times.
     metrics: MetricsLevel,
     /// Print Daedalus's own `frame_overhead()` table per graph.
     daedalus_report: bool,
@@ -175,11 +193,7 @@ fn parse_args() -> BoxResult<Args> {
         slices: 0,
         readout_us: 8000,
         jsonl: None,
-        metrics: if eidos_aruco::STAGE_TIMING {
-            MetricsLevel::Detailed
-        } else {
-            MetricsLevel::Off
-        },
+        metrics: MetricsLevel::Off,
         daedalus_report: false,
     };
     let (mut video, mut width, mut height, mut stride) = (None, None, None, None);
@@ -620,14 +634,20 @@ fn main() -> BoxResult<()> {
                 } else {
                     (Arc::clone(&frame), None)
                 };
+                #[cfg(feature = "alloc-probe")]
+                daedalus::alloc_probe::reset();
                 let start = Instant::now();
-                graph
-                    .host
-                    .host()
-                    .feed_typed(ports::FRAME, pushed)
-                    .map_err(|e| format!("{e:?}"))?;
+                counted(AllocScope::Host, || {
+                    graph
+                        .host
+                        .host()
+                        .feed_typed(ports::FRAME, pushed)
+                        .map_err(|e| format!("{e:?}"))
+                })?;
                 let t_push = Instant::now();
-                let _report = graph.host.step().map_err(|e| format!("{e:?}"))?;
+                let _report = counted(AllocScope::Tick, || {
+                    graph.host.step().map_err(|e| format!("{e:?}"))
+                })?;
                 let t_tick = Instant::now();
                 if let Some(camera) = camera {
                     camera.join().map_err(|_| "the camera thread panicked")?;
@@ -637,22 +657,20 @@ fn main() -> BoxResult<()> {
                         format!("node {:?} failed: {}", fault.node(), fault.reason()).into(),
                     );
                 }
-                let detections = graph
-                    .host
-                    .host()
-                    .take::<Detections>(ports::DETECTIONS)
-                    .map_err(|e| format!("{e:?}"))?;
-                let _rejected = graph
-                    .host
-                    .host()
-                    .take_value(ports::REJECTED)
-                    .map_err(|e| format!("{e:?}"))?;
-                let refined = graph
-                    .host
-                    .host()
-                    .take::<RefinedOutput>(ports::REFINED_CORNERS)
-                    .map_err(|e| format!("{e:?}"))?;
+                let (detections, _rejected, refined) = counted(AllocScope::Host, || {
+                    let host = graph.host.host();
+                    Ok::<_, String>((
+                        host.take::<Detections>(ports::DETECTIONS)
+                            .map_err(|e| format!("{e:?}"))?,
+                        host.take_value(ports::REJECTED)
+                            .map_err(|e| format!("{e:?}"))?,
+                        host.take::<RefinedOutput>(ports::REFINED_CORNERS)
+                            .map_err(|e| format!("{e:?}"))?,
+                    ))
+                })?;
                 let t_take = Instant::now();
+                #[cfg(feature = "alloc-probe")]
+                let [tick_allocs, _, host_allocs] = daedalus::alloc_probe::counts();
                 let push_ns = ns(t_push - start);
                 let tick_ns = ns(t_tick - t_push);
                 let take_ns = ns(t_take - t_tick);
@@ -684,14 +702,19 @@ fn main() -> BoxResult<()> {
                     );
                 }
                 *graph.counters.entry("nodes").or_default() += graph.node_count as u64;
+                #[cfg(feature = "alloc-probe")]
+                {
+                    *graph.counters.entry("tick allocs").or_default() += tick_allocs;
+                    *graph.counters.entry("host allocs").or_default() += host_allocs;
+                }
                 if run == 0
                     && let Some(out) = jsonl.as_mut()
                 {
                     use std::fmt::Write as _;
                     line.clear();
-                    let _ = write!(
+                    let _ = writeln!(
                         line,
-                        "{{\"frame\":{index},\"seq\":{index},\"ts_ns\":{},\"t0_ns\":{},\"graph\":\"{}\",\"wall_ns\":{wall},\"bare_ns\":{bare_ns},\"push_ns\":{push_ns},\"tick_ns\":{tick_ns},\"take_ns\":{take_ns}}}\n",
+                        "{{\"frame\":{index},\"seq\":{index},\"ts_ns\":{},\"t0_ns\":{},\"graph\":\"{}\",\"wall_ns\":{wall},\"bare_ns\":{bare_ns},\"push_ns\":{push_ns},\"tick_ns\":{tick_ns},\"take_ns\":{take_ns}}}",
                         frame.timestamp_ns(),
                         instant_ns(start),
                         graph.name,

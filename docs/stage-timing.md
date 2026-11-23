@@ -11,7 +11,7 @@ frame, so that no overhead stays hidden inside a stage or between stages.
 | `stage-timing` | `eidos-mask` | The threshold timers (`threshold-substage-timing`): vertical box sums, row threshold, run building. |
 | `stage-timing` | `eidos-contour` | The run quad-search phase clock (`run-quads-substage-timing`): join, bounds, paint, trace, Douglas-Peucker, hull fallback, extract. |
 | `stage-timing` | `eidos-aruco` | Both of the above, plus the decode (sample, Otsu, bit match, weak refine, emit) and refinement (edges, fit, intersect, corners, sample loads) timers. |
-| `stage-timing` | `eidos-detectors`, `eidos-daedalus`, `eidos-daedalus-plugin`, `eidos`, `eidos-benches` | Forward it; `eidos-daedalus` also records the nodes' stage records as node telemetry. |
+| `stage-timing` | `eidos-detectors`, `eidos`, `eidos-benches` | Forward it. |
 
 The timers are zero cost when the feature is off. Every timed crate picks
 its lap clock by its own feature (`eidos_core::stage_timing::LapClock` or
@@ -145,15 +145,9 @@ frame's quads, so two builds can be checked for the same output.
 
 ## In a Daedalus graph
 
-With `eidos-daedalus/stage-timing`, every stage node records its stage
-entry as custom node metrics (see `docs/daedalus.md`, "Stage records"):
-`eidos.stage` (`Json`: the entry above, plus `seq`/`ts_ns`/`ts_clock` for
-nodes with a frame input), `eidos.<stage>.<sub-step>` and
-`eidos.<stage>.total` (`Duration`), `eidos.<stage>.read_bytes` and the other
-byte counts (`Bytes`), and `eidos.copies` / `eidos.copy_bytes` /
-`eidos.copy` for the levels a mask node downscales itself. Names follow
-Daedalus's `<crate>.<scope>.<metric>` convention, with the unit in the
-metric kind.
+The stage nodes' stage records (eidos-daedalus `stage-timing`) are removed
+on `next` until Daedalus adds per-node custom metrics (ask B10). The
+library stage timing above is unchanged.
 
 ## Graph overhead: `aruco_graph_overhead`
 
@@ -165,20 +159,13 @@ taskset -c 4 target/release/aruco_graph_overhead --video VIDEO.raw --width 1280 
 
 runs every frame through the bare stages, the `eidos:detectors.apriltag`
 node group and the per-stage detector template in `HostGraph`s, checks the
-graphs' detections against the bare chain's on every frame, and reads
-Daedalus's frame-path probe after every tick (`enable_frame_overhead`,
-`last_frame_tick`): push, tick split into inject, inputs, zero-copy and
-copying adapters, handlers, node io, drain and dispatch, take,
-`graph_overhead` (tick minus handlers) and queue wait, with per-tick
-adapter runs, runtime copies and copied bytes, shared clones and, with the
-`alloc-probe` feature (Daedalus's counting allocator), runtime, node and
-host allocations. It also reports the wall time of push + tick + take
-against the bare stages. `--metrics detailed` adds per-node handler times
-and, in `stage-timing` builds, the nodes' stage records; `--metrics off`
-(the default without `stage-timing`) measures the overhead alone.
+graphs' detections against the bare chain's on every frame, and reports
+push, tick and take and the wall time of push + tick + take against the
+bare stages, with the nodes run per tick and, with the `alloc-probe`
+feature (Daedalus's counting allocator, `daedalus::alloc_probe`), the
+allocations of each tick (runner and nodes together) and of the host calls.
 `--companion off` pushes frames without their half-size level, so the mask
-node downscales it (a copy the records show). `--daedalus-report` prints
-Daedalus's own `frame_overhead()` table.
+node downscales it (a copy).
 
 `--graph tracked` (with `--track-every N`, 8 by default) runs tracked
 detection instead: `TrackedTagDetector` called directly as the bare

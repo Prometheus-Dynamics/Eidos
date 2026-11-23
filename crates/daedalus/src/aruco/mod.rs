@@ -31,10 +31,6 @@
 //! (`eidos_detectors::aruco::TrackedTagDetector`) as stage nodes
 //! (`detectors.track_*` around the ArUco stages, see `tracked_stages.rs`),
 //! with the outputs of the detector groups.
-//!
-//! With the `stage-timing` feature every stage node records its stage
-//! record (sub-step times, bytes, scratch, copies) as custom node metrics;
-//! see `telemetry.rs` and `docs/stage-timing.md`.
 
 mod decode;
 mod group;
@@ -44,7 +40,6 @@ mod params;
 mod pose;
 mod quads;
 mod sliced;
-mod telemetry;
 mod tracked_config;
 mod tracked_stages;
 
@@ -70,7 +65,6 @@ pub use quads::{
     QUADS_FROM_RUNS_NODE, QUADS_NODE, QuadConfig, QuadsFromRunsState, QuadsState, quads,
     quads_from_runs, rescale_quads_to_frame, subpixel_quads_to_frame,
 };
-pub use telemetry::NodeTelemetry;
 pub use tracked_config::TrackedGroupConfig;
 pub use tracked_stages::{
     PassOutputs, TRACK_COARSE_NODE, TRACK_FINE_BAND_NODE, TRACK_FINE_WINDOWS_NODE, TRACK_LOSS_NODE,

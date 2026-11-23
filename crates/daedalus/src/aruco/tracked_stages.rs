@@ -60,9 +60,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use daedalus::prelude::{NodeConfig, node};
-use daedalus_cpu_author::{Ctx, Fault};
+use daedalus_cpu_author::Fault;
 use daedalus_types::{TypeExpr, TypeKey, Typed};
-use eidos_aruco::{StageBytes, StageSub};
 use eidos_core::{EidosError, FrameLease};
 use eidos_detectors::aruco::{
     FINE_FULL_SEARCH_MAX_AREA, FINE_RELEASE_SIDE, FullSearchReason,
@@ -77,7 +76,6 @@ use eidos_temporal::FramePlan;
 use super::mask::LevelSource;
 use super::quads::{rescale_quads_to_frame, subpixel_quads_to_frame};
 use super::sliced::{drive_slices, sliced_level};
-use super::telemetry::{NodeTelemetry, StageReport};
 use super::tracked_config::TrackedGroupConfig;
 use super::{MaskPrepConfig, QuadConfig};
 use crate::support::{CachedStage, OutputPool, frame_size, node_error, wait_complete};
@@ -263,7 +261,6 @@ pub struct TrackPlanState {
     probation: OutputPool<TrackWindows>,
     level_quads: eidos_aruco::ArucoQuads,
     sliced_quads: OutputPool<Quads>,
-    telemetry: NodeTelemetry,
 }
 
 /// Plans a frame of tracked detection: the change cue on the level, then
@@ -313,7 +310,6 @@ pub fn track_plan(
     frame: Arc<FrameLease>,
     config: TrackedGroupConfig,
     state: &mut TrackPlanState,
-    ctx: &Ctx,
 ) -> Result<
     (
         Arc<TrackState>,
@@ -335,9 +331,7 @@ pub fn track_plan(
         probation: probation_pool,
         level_quads,
         sliced_quads,
-        telemetry,
     } = state;
-    let mut start = telemetry.start();
     let shape = config.shape();
     // The detector is rebuilt when a parameter other than the per-frame
     // `full_search` request changes; the tracker (tracks dropped) only when
@@ -419,7 +413,6 @@ pub fn track_plan(
         }
         None => {
             wait_complete(&frame)?;
-            start = telemetry.start();
             if tracker.config().change_threshold > 0.0 {
                 let (level, _) = source
                     .select(&frame, config.pyramid_level, config.downscale_missing)
@@ -538,19 +531,7 @@ pub fn track_plan(
         }
         None => (None, None),
     };
-    let window_bytes = std::mem::size_of_val(tracker.rois());
     drop(tracker);
-    telemetry.record(ctx, start, "track_plan", Some(&frame), || {
-        StageReport::new(
-            StageSub::None,
-            StageBytes {
-                read: 0,
-                written: window_bytes as u64,
-                scratch_in_use: 0,
-            },
-            0,
-        )
-    });
     Ok((
         Arc::clone(track),
         full_frame,
@@ -572,7 +553,6 @@ pub struct TrackWindowsState {
     level_windows: Vec<TrackRoi>,
     source: LevelSource,
     outputs: OutputPool<Quads>,
-    telemetry: NodeTelemetry,
 }
 
 /// Combined mask prep and quad config for `detectors.track_windows`.
@@ -686,7 +666,6 @@ pub fn track_windows(
     track: Option<&TrackState>,
     config: TrackWindowsConfig,
     state: &mut TrackWindowsState,
-    ctx: &Ctx,
 ) -> Result<Option<Arc<Quads>>, Fault> {
     let mask = config.mask();
     let quads = config.quads();
@@ -694,7 +673,6 @@ pub fn track_windows(
     wait_complete(&frame)?;
     // The shared frame, for its level shared across the stages.
     let shared_frame = frame;
-    let frame: &FrameLease = &shared_frame;
     let Some(windows) = windows else {
         return Ok(full_quads.or(sliced_quads));
     };
@@ -703,7 +681,6 @@ pub fn track_windows(
         level_windows,
         source,
         outputs,
-        telemetry,
     } = state;
     // The windows of tracks marked `full_res` are the frame's
     // (`detectors.track_fine_windows`).
@@ -721,7 +698,6 @@ pub fn track_windows(
     } else {
         &windows.windows[..]
     };
-    let start = telemetry.start();
     // The window threshold offset, or the mask's for a retry (`full_mask`).
     let offset = if windows.full_mask {
         mask.offset
@@ -756,13 +732,12 @@ pub fn track_windows(
         .as_ref()
         .filter(|front| front.sliced)
         .map(|front| &front.slices);
-    let mut pixels = 0;
     let out = outputs
         .fill(
             || Ok(Quads::default()),
             |out| {
                 let frame_dims = (windows.frame_width, windows.frame_height);
-                pixels = match slices {
+                match slices {
                     Some(slices) => search.apply_windows_sliced_into(
                         level,
                         searched,
@@ -782,19 +757,6 @@ pub fn track_windows(
             },
         )
         .map_err(node_error)?;
-    telemetry.record(ctx, start, "track_windows", Some(frame), || {
-        let mut report = StageReport::new(
-            StageSub::None,
-            StageBytes {
-                read: pixels,
-                written: (out.quads.items.len() * size_of::<eidos_aruco::ArucoQuad>()) as u64,
-                scratch_in_use: 0,
-            },
-            0,
-        );
-        report.copies = source.copies;
-        report
-    });
     Ok(Some(out))
 }
 
@@ -949,7 +911,6 @@ pub struct TrackProbationState {
     source: LevelSource,
     out: TrackedTagOutput,
     outputs: PassOutputs,
-    telemetry: NodeTelemetry,
 }
 
 /// The probation windows of tracked detection, as `TrackedTagDetector` keeps
@@ -974,7 +935,6 @@ pub fn track_probation(
     track: &TrackState,
     probation: &TrackWindows,
     state: &mut TrackProbationState,
-    ctx: &Ctx,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), Fault> {
     // A sliced frame is read once complete.
     wait_complete(&frame)?;
@@ -985,7 +945,6 @@ pub fn track_probation(
         source,
         out,
         outputs,
-        telemetry,
     } = state;
     if probation.windows.is_empty() {
         out.validated.kept.items.clear();
@@ -994,7 +953,6 @@ pub fn track_probation(
         out.refined.items.clear();
         return outputs.fill(out, frame_size(frame));
     }
-    let start = telemetry.start();
     let (level, _) = source
         .select(
             &shared_frame,
@@ -1002,7 +960,7 @@ pub fn track_probation(
             probation.downscale_missing,
         )
         .map_err(node_error)?;
-    let (pixels, decoded) = track
+    let (_, decoded) = track
         .lock_front()?
         .detector
         .probation_detections_into(TrackedTagArgs { frame, level }, &probation.windows, out)
@@ -1015,18 +973,6 @@ pub fn track_probation(
         return outputs.fill(out, frame_size(frame));
     }
     let (kept, rejected, refined) = outputs.fill(out, frame_size(frame))?;
-    telemetry.record(ctx, start, "track_probation", Some(frame), || {
-        StageReport::new(
-            StageSub::None,
-            StageBytes {
-                read: pixels,
-                written: (kept.detections.items.len() * size_of::<eidos_aruco::ArucoDetection2d>())
-                    as u64,
-                scratch_in_use: 0,
-            },
-            0,
-        )
-    });
     Ok((kept, rejected, refined))
 }
 
@@ -1055,7 +1001,6 @@ pub struct TrackCoarseState {
     detections: OutputPool<Detections>,
     rejected: OutputPool<RejectedMarkers>,
     refined: OutputPool<RefinedCorners>,
-    telemetry: NodeTelemetry,
 }
 
 /// The coarse pass of tracked detection (`eidos_detectors::aruco::CoarseSearch`):
@@ -1093,7 +1038,6 @@ pub fn track_coarse(
     probation_detections: Option<&Detections>,
     probation_refined_corners: Option<&RefinedCorners>,
     state: &mut TrackCoarseState,
-    ctx: &Ctx,
 ) -> Result<
     (
         Option<Arc<Detections>>,
@@ -1124,9 +1068,7 @@ pub fn track_coarse(
         detections: detections_pool,
         rejected,
         refined,
-        telemetry,
     } = state;
-    let start = telemetry.start();
     let (level, _) = source
         .select(
             &shared_frame,
@@ -1173,7 +1115,7 @@ pub fn track_coarse(
     };
     let mut front = track.lock_front()?;
     let SlicedFront { detector, .. } = &mut *front;
-    let pixels = detector
+    detector
         .coarse_new_detections_into(TrackedTagArgs { frame, level }, known, None, out)
         .map_err(node_error)?;
     drop(front);
@@ -1208,18 +1150,6 @@ pub fn track_coarse(
             Ok(())
         },
     )?;
-    telemetry.record(ctx, start, "track_coarse", Some(frame), || {
-        StageReport::new(
-            StageSub::None,
-            StageBytes {
-                read: pixels,
-                written: (kept.detections.items.len() * size_of::<eidos_aruco::ArucoDetection2d>())
-                    as u64,
-                scratch_in_use: 0,
-            },
-            0,
-        )
-    });
     Ok((Some(kept), Some(rejected), Some(refined)))
 }
 
@@ -1303,7 +1233,6 @@ pub struct TrackFineWindowsState {
     source: LevelSource,
     out: TrackedTagOutput,
     outputs: PassOutputs,
-    telemetry: NodeTelemetry,
 }
 
 /// The full-resolution fallback of a pass (`TrackedTagDetector`'s full-resolution
@@ -1340,7 +1269,6 @@ pub fn track_fine_windows(
     rejected: Arc<RejectedMarkers>,
     refined_corners: Arc<RefinedCorners>,
     state: &mut TrackFineWindowsState,
-    ctx: &Ctx,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), Fault> {
     // A sliced frame is read once complete.
     wait_complete(&frame)?;
@@ -1365,9 +1293,7 @@ pub fn track_fine_windows(
         source,
         out,
         outputs,
-        telemetry,
     } = state;
-    let start = telemetry.start();
     load_output(out, &detections, &rejected, &refined_corners);
     let mut front = track.lock_front()?;
     let SlicedFront {
@@ -1376,7 +1302,7 @@ pub fn track_fine_windows(
         sliced,
         ..
     } = &mut *front;
-    let (pixels, added) = match tracked {
+    let added = match tracked {
         // A tracked pass: the marked tracks' windows on the frame, then
         // the ones that read nothing on the level.
         Some(windows) => {
@@ -1390,7 +1316,7 @@ pub fn track_fine_windows(
             // A sliced frame: the frame windows searched as their rows
             // arrived.
             let slices = sliced.then_some(slices);
-            let (fine_pixels, level_pixels, added) = detector
+            let (_, _, added) = detector
                 .fine_tracked_into(
                     TrackedTagArgs { frame, level },
                     &tracker,
@@ -1399,12 +1325,15 @@ pub fn track_fine_windows(
                     out,
                 )
                 .map_err(node_error)?;
-            (fine_pixels + level_pixels, added)
+            added
         }
         // A full search: the predicted windows the search did not read.
-        None => detector
-            .fine_windows_into(frame, &tracker, false, FINE_FULL_SEARCH_MAX_AREA, out)
-            .map_err(node_error)?,
+        None => {
+            detector
+                .fine_windows_into(frame, &tracker, false, FINE_FULL_SEARCH_MAX_AREA, out)
+                .map_err(node_error)?
+                .1
+        }
     };
     drop(front);
     drop(tracker);
@@ -1418,17 +1347,6 @@ pub fn track_fine_windows(
         &out.refined.items[kept - added..],
     ));
     let result = outputs.fill(out, frame_size(frame))?;
-    telemetry.record(ctx, start, "track_fine_windows", Some(frame), || {
-        StageReport::new(
-            StageSub::None,
-            StageBytes {
-                read: pixels,
-                written: (added * size_of::<eidos_aruco::ArucoDetection2d>()) as u64,
-                scratch_in_use: 0,
-            },
-            0,
-        )
-    });
     Ok(result)
 }
 
@@ -1441,7 +1359,6 @@ pub struct TrackFineBandState {
     source: LevelSource,
     out: TrackedTagOutput,
     outputs: PassOutputs,
-    telemetry: NodeTelemetry,
 }
 
 /// One full-resolution band of the frame (`TrackedTagDetector`'s
@@ -1469,7 +1386,6 @@ pub fn track_fine_band(
     windows: &TrackWindows,
     second_pass: Option<bool>,
     state: &mut TrackFineBandState,
-    ctx: &Ctx,
 ) -> Result<
     (
         Option<Arc<Detections>>,
@@ -1490,9 +1406,7 @@ pub fn track_fine_band(
         source,
         out,
         outputs,
-        telemetry,
     } = state;
-    let start = telemetry.start();
     let (level, _) = source
         .select(
             &shared_frame,
@@ -1517,23 +1431,11 @@ pub fn track_fine_band(
         sliced,
         ..
     } = &mut *front;
-    let (_, pixels) = detector
+    detector
         .fine_band_into(frame, sliced.then_some(slices), out)
         .map_err(node_error)?;
     drop(front);
     let (kept, rejected, refined) = outputs.fill(out, frame_size(frame))?;
-    telemetry.record(ctx, start, "track_fine_band", Some(frame), || {
-        StageReport::new(
-            StageSub::None,
-            StageBytes {
-                read: pixels,
-                written: (kept.detections.items.len() * size_of::<eidos_aruco::ArucoDetection2d>())
-                    as u64,
-                scratch_in_use: 0,
-            },
-            0,
-        )
-    });
     Ok((Some(kept), Some(rejected), Some(refined)))
 }
 
