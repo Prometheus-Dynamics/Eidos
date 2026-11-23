@@ -94,6 +94,17 @@ impl ComponentRowSource for eidos_core::VisibleRows<'_> {
     }
 }
 
+impl ComponentRowSource for eidos_core::RowSlice<'_> {
+    // Clippy's lazy-evaluation lint assumes building the error is free, but
+    // EidosError has drop glue: built eagerly, every call drops it again.
+    #[allow(clippy::unnecessary_lazy_evaluations)]
+    fn row(&self, y: usize, reason: &'static str) -> EidosResult<&[u8]> {
+        eidos_core::RowSlice::row(self, y)
+            .map(|row| row.data())
+            .ok_or_else(|| EidosError::InvalidFrameDescriptor { reason })
+    }
+}
+
 impl ComponentRowSource for [&[u8]] {
     fn row(&self, y: usize, reason: &'static str) -> EidosResult<&[u8]> {
         self.get(y)

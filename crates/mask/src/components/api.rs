@@ -95,7 +95,21 @@ impl ConnectedComponents {
 
     /// Labels a full mask with the configured algorithm without a label image.
     fn label_mask_without_label_image(&mut self, mask: &eidos_core::MaskFrame) -> EidosResult<()> {
-        let (rows, width, height) = full_mask_rows(mask)?;
+        // The read bracket stays open here; the labelling passes run out of
+        // line on the rows' `Copy` view, so the bracket's guard (dropped on
+        // every return) is not live in their loops.
+        let (guard, width, height) = full_mask_rows(mask)?;
+        self.label_rows_without_label_image(guard.slice(), width, height)
+    }
+
+    /// [`Self::label_mask_without_label_image`] over the mask's rows.
+    #[inline(never)]
+    fn label_rows_without_label_image(
+        &mut self,
+        rows: eidos_core::RowSlice<'_>,
+        width: usize,
+        height: usize,
+    ) -> EidosResult<()> {
         match self.algorithm {
             ConnectedComponentsAlgorithm::RunLength => {
                 self.apply_run_length_rows_without_label_image_online(&rows, width, height, 0, 0)?
@@ -716,9 +730,16 @@ impl ConnectedComponents {
         args: ConnectedComponentsArgs<'_>,
     ) -> EidosResult<&Components> {
         validate_mask_dst(args.mask)?;
-        let rows = args.mask.as_frame().visible_rows(0)?;
-        let width = rows.row_bytes();
-        let height = rows.len();
+        // The read bracket stays open here; the labelling runs out of line on
+        // the rows' `Copy` view (see `label_rows_without_label_image`).
+        let guard = args.mask.as_frame().visible_rows(0)?;
+        self.label_retained_runs(guard.slice())
+    }
+
+    /// [`Self::apply_run_length_retained_runs_without_label_image`] over the mask's rows.
+    #[inline(never)]
+    fn label_retained_runs(&mut self, rows: eidos_core::RowSlice<'_>) -> EidosResult<&Components> {
+        let (width, height) = (rows.row_bytes(), rows.len());
         self.apply_run_length_rows_with_label_policy(&rows, width, height, 0, 0, false)
     }
 
