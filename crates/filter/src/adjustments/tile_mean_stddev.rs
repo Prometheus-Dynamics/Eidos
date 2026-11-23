@@ -57,7 +57,6 @@ fn tile_normalize_f32(
     let tile_width = config.tile_width.max(1) as usize;
     let tile_height = config.tile_height.max(1) as usize;
     let tiles_x = width.div_ceil(tile_width);
-    let tiles_y = height.div_ceil(tile_height);
     let grid = TileGrid {
         width,
         height,
@@ -83,11 +82,35 @@ fn tile_normalize_f32(
             reason: "tile mean/stddev normalize frame has no luma plane",
         });
     };
-    let stride = plane.stride;
-    let data = plane.data;
+    tile_normalize_f32_rows(
+        config,
+        grid,
+        plane.data,
+        plane.stride,
+        bands.serial_maps(tiles_x),
+    )?;
+    Ok(ExecutionSummary::serial())
+}
 
+/// [`tile_normalize_f32`]'s serial pass over the luma plane `data`: the
+/// frame access stays in the caller, so the tile loops hold only the plane.
+#[inline(never)]
+fn tile_normalize_f32_rows(
+    config: TileMeanStddevNormalizeConfig,
+    grid: TileGrid,
+    data: &mut [u8],
+    stride: usize,
+    maps: &mut Vec<Option<AffineF32>>,
+) -> EidosResult<()> {
+    let TileGrid {
+        width,
+        height,
+        tile_width,
+        tile_height,
+    } = grid;
+    let tiles_x = width.div_ceil(tile_width);
+    let tiles_y = height.div_ceil(tile_height);
     // Each band of tiles gathers its statistics, then maps its rows.
-    let maps = bands.serial_maps(tiles_x);
     for tile_y in 0..tiles_y {
         let y0 = tile_y * tile_height;
         let y1 = y0.saturating_add(tile_height).min(height);
@@ -113,7 +136,7 @@ fn tile_normalize_f32(
             map_tiles_row(&mut row[..width], tile_width, maps);
         }
     }
-    Ok(ExecutionSummary::serial())
+    Ok(())
 }
 
 /// The map of a tile of `count` pixels summing to `sum` and `squares`.
