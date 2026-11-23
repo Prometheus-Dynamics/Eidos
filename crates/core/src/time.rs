@@ -8,7 +8,36 @@
 //! their results.
 
 pub use core::time::Duration;
-pub use styx_core::buffer::{PlatformClock, TimestampClock, set_platform_clock};
+
+/// Clock domain for platform timestamps (kept for `no_std` platform clock hooks;
+/// Styx `next` frame timestamps are always `CLOCK_MONOTONIC` nanoseconds).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TimestampClock {
+    Monotonic,
+    Boottime,
+    Realtime,
+    StreamRelative,
+}
+
+/// Platform clock callback returning nanoseconds for the requested clock, or `None`.
+pub type PlatformClock = fn(TimestampClock) -> Option<u64>;
+
+static PLATFORM_CLOCK: crate::sync::Mutex<Option<PlatformClock>> = crate::sync::Mutex::new(None);
+
+/// Registers the platform clock used by [`Instant::now`] in `no_std` builds.
+pub fn set_platform_clock(clock: PlatformClock) {
+    if let Ok(mut guard) = PLATFORM_CLOCK.lock() {
+        *guard = Some(clock);
+    }
+}
+
+impl TimestampClock {
+    /// Current timestamp on this clock in nanoseconds, from the registered platform clock.
+    pub fn now_ns(self) -> Option<u64> {
+        let clock = PLATFORM_CLOCK.lock().ok().and_then(|g| *g)?;
+        clock(self)
+    }
+}
 
 #[cfg(feature = "std")]
 pub use std::time::Instant;
