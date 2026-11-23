@@ -198,6 +198,9 @@ Asks to send, not sent. Eidos doesn't copy dependency features. Each gap is aske
 
 The gate scripts are shared with dev. Items land on dev, and `next` takes them by merge.
 
+- [ ] **B15, Daedalus: a per-port `step`, with `min`/`max`, on PortDecl and `#[port(...)]`.** A downstream app's catalog and pipeline controls read min, max and step. Ask: `asks/B15-daedalus-port-step-range.md` (approved 2026-11-23; PR A `PortDecl.rule: PortRule { min, max, step, odd, policy }`, PR B plan-time enforcement).
+  - Removed on next by the port: the `meta(step = ...)` of 10 config fields (dev 66b14d66: pose.rs 207/227/235/405/413, tracked_config.rs 363, dense.rs 259/271, mapping.rs 151, pnp.rs 109) and the step half of `crates/daedalus/tests/catalog.rs` `metre_and_pixel_ports_step_finely_and_enums_expose_their_options` (now `enums_expose_their_options`).
+  - When it lands: put `step` back on those 10 fields, move `min`/`max` to `#[port(min, max, step)]`, restore the step assertions, and list every constant in templates, goldens, defaults and tests that the plan-time range and `#[validate]` checks would refuse (Daedalus PR B waits on that list).
 - [ ] **C1. GATE-BOUNDS (GS-BOUNDS-1 to 5)**
   - What: each gate case is bounded by its own CPU time (3x its slowest green run, with a floor). A stall detector stops cases that make no CPU progress. A wall backstop classifies slow, stalled or starved, and a starved case reruns once, alone. The docs carry the CPU-weight-1 rule.
   - Why: a wall bound on a shared machine measures the neighbours, and a hung case should be cut in seconds.

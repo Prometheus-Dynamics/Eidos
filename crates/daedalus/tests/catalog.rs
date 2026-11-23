@@ -303,6 +303,43 @@ fn every_hand_off_type_is_inspectable() {
     assert_eq!(seen, ["detections", "mask", "quads", "runs"]);
 }
 
+/// A graph that sets no constant builds each config from its port defaults
+/// (`from_literals` with nothing found); a caller of the library builds it with
+/// `Default`. Both must be the same value, or a stored pipeline and the
+/// library run different detectors.
+macro_rules! check_defaults {
+    ($($config:ty),* $(,)?) => {$(
+        let from_ports = <$config>::from_literals(|_| None)
+            .unwrap_or_else(|error| panic!("{}: {error:?}", stringify!($config)));
+        assert_eq!(
+            from_ports,
+            <$config as Default>::default(),
+            "{}: the port defaults and Default differ",
+            stringify!($config)
+        );
+    )*};
+}
+
+#[test]
+fn config_defaults_match_their_port_defaults() {
+    use eidos_daedalus::aruco::{
+        DecodeConfig, MaskPrepConfig, MultiTagPoseConfig, PoseConfig, QuadConfig, RefineConfig,
+        TrackedGroupConfig, ValidateConfig,
+    };
+    use eidos_daedalus::calibration::CalibrationConfig;
+    check_defaults!(
+        MaskPrepConfig,
+        QuadConfig,
+        DecodeConfig,
+        ValidateConfig,
+        RefineConfig,
+        PoseConfig,
+        MultiTagPoseConfig,
+        TrackedGroupConfig,
+        CalibrationConfig,
+    );
+}
+
 #[test]
 fn tracked_groups_expose_the_group_ports_and_the_tracking_ports() {
     let registry = common::registry();
