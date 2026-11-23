@@ -346,7 +346,7 @@ pub struct DenseConfig {
     pub backend: ComputeBackend,
     #[port(
         default = false,
-        description = "No effect in this build: it has no GPU layer (deferred), so nothing is measured or turned off.",
+        description = "Inactive on next until the GPU layer is re-ported (TODO.md E1): no effect, nothing is measured or turned off.",
         label = "GPU auto-off",
         group = "Backend",
         advanced = true
@@ -425,8 +425,9 @@ pub struct DenseTiming {
     /// Where the sweep runs: `cpu`, or `cpu_no_gpu_build` when the GPU was
     /// asked for (this build has no GPU layer).
     pub backend: &'static str,
-    /// GPU time per keyframe, milliseconds: always 0 (no GPU layer in this
-    /// build; the field keeps the output's shape).
+    /// GPU time per keyframe, milliseconds. Inactive on next until the GPU
+    /// layer is re-ported (TODO.md E1): always 0, not a measurement; the
+    /// field keeps the output's shape.
     pub gpu_ms: f64,
     /// Keyframes waiting for their sweep (or in it), keyframes in their fill
     /// or integration, and whether a mesh job is in progress, after this tick.
@@ -513,12 +514,13 @@ pub struct DenseStatus {
     /// bounded by the current submap (frozen submaps are sent as chunks and
     /// not kept). The TSDF volume is in `timing` (`volume_bytes`).
     pub bytes: u64,
-    /// Why the node runs on its backend: empty (no GPU layer in this build,
-    /// so nothing is measured). Shared with the mapper, so a tick's status
+    /// Why the node runs on its backend. Inactive on next until the GPU
+    /// layer is re-ported (TODO.md E1): always empty, nothing is measured. Shared with the mapper, so a tick's status
     /// clones a reference, not the text.
     pub backend_detail: Arc<str>,
-    /// GPU volumes lost: always 0 (no GPU layer in this build; the field
-    /// keeps the output's shape).
+    /// GPU volumes lost. Inactive on next until the GPU layer is re-ported
+    /// (TODO.md E1): always 0, not a count; the field keeps the output's
+    /// shape.
     pub lost_volumes: u64,
 }
 

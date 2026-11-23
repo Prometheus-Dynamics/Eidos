@@ -23,7 +23,8 @@ pub enum ComputeBackend {
     /// The CPU path (scalar, or the vector backends the build has).
     #[serde(rename = "cpu")]
     Cpu,
-    /// The GPU path; the CPU path in this build (no GPU layer).
+    /// The GPU path. Inactive on next until the GPU layer is re-ported
+    /// (TODO.md E1): it parses, and runs the CPU path, logged once.
     #[serde(rename = "gpu")]
     Gpu,
 }
