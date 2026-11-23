@@ -115,14 +115,26 @@ impl NearestResizer {
             // average of each 2x2 source block, so reuse the faster shared
             // kernel instead of constructing general coordinate maps.
             if let Some(result) = resize_area_half_fast(
-                &src_rows, args.dst, src_width, src_height, dst_width, dst_height, bpp,
+                src_rows.slice(),
+                args.dst,
+                src_width,
+                src_height,
+                dst_width,
+                dst_height,
+                bpp,
             ) {
                 let (result, backend) = result;
                 self.metrics.select_backend(backend);
                 return self.finish_resize_metrics(timer, result, metrics_input);
             }
             if let Some(result) = resize_linear_double_fast(
-                &src_rows, args.dst, src_width, src_height, dst_width, dst_height, bpp,
+                src_rows.slice(),
+                args.dst,
+                src_width,
+                src_height,
+                dst_width,
+                dst_height,
+                bpp,
             ) {
                 let (result, backend) = result;
                 self.metrics.select_backend(backend);
@@ -138,18 +150,36 @@ impl NearestResizer {
             );
             self.metrics
                 .select_backend(CvBackendKind::ScalarSpecialized);
-            let result = resize_linear(&src_rows, args.dst, &self.linear_x, &self.linear_y, bpp);
+            let result = resize_linear(
+                src_rows.slice(),
+                args.dst,
+                &self.linear_x,
+                &self.linear_y,
+                bpp,
+            );
             self.finish_resize_metrics(timer, result, metrics_input)
         } else if args.interpolation == Interpolation::Area {
             if let Some(result) = resize_area_half_fast(
-                &src_rows, args.dst, src_width, src_height, dst_width, dst_height, bpp,
+                src_rows.slice(),
+                args.dst,
+                src_width,
+                src_height,
+                dst_width,
+                dst_height,
+                bpp,
             ) {
                 let (result, backend) = result;
                 self.metrics.select_backend(backend);
                 return self.finish_resize_metrics(timer, result, metrics_input);
             }
             if let Some(result) = resize_area_quarter_fast(
-                &src_rows, args.dst, src_width, src_height, dst_width, dst_height, bpp,
+                src_rows.slice(),
+                args.dst,
+                src_width,
+                src_height,
+                dst_width,
+                dst_height,
+                bpp,
             ) {
                 let (result, backend) = result;
                 self.metrics.select_backend(backend);
@@ -158,7 +188,13 @@ impl NearestResizer {
             self.metrics
                 .select_backend(CvBackendKind::ScalarSpecialized);
             let result = resize_area_downscale(
-                &src_rows, args.dst, src_width, src_height, dst_height, dst_width, bpp,
+                src_rows.slice(),
+                args.dst,
+                src_width,
+                src_height,
+                dst_height,
+                dst_width,
+                bpp,
             );
             self.finish_resize_metrics(timer, result, metrics_input)
         } else if let Some(kernel) =
@@ -171,7 +207,13 @@ impl NearestResizer {
                 height: src_height as u32,
             };
             let result = self.resize_kernel_rows(
-                &src_rows, args.dst, whole, dst_width, dst_height, bpp, kernel,
+                src_rows.slice(),
+                args.dst,
+                whole,
+                dst_width,
+                dst_height,
+                bpp,
+                kernel,
             );
             self.finish_resize_metrics(timer, result, metrics_input)
         } else {
@@ -181,14 +223,26 @@ impl NearestResizer {
                 });
             }
             if let Some(result) = resize_nearest_integer_downscale_fast(
-                &src_rows, args.dst, src_width, src_height, dst_width, dst_height, bpp,
+                src_rows.slice(),
+                args.dst,
+                src_width,
+                src_height,
+                dst_width,
+                dst_height,
+                bpp,
             ) {
                 let (result, backend) = result;
                 self.metrics.select_backend(backend);
                 return self.finish_resize_metrics(timer, result, metrics_input);
             }
             if let Some(result) = resize_nearest_integer_upscale_fast(
-                &src_rows, args.dst, src_width, src_height, dst_width, dst_height, bpp,
+                src_rows.slice(),
+                args.dst,
+                src_width,
+                src_height,
+                dst_width,
+                dst_height,
+                bpp,
             ) {
                 let (result, backend) = result;
                 self.metrics.select_backend(backend);
@@ -266,7 +320,7 @@ impl NearestResizer {
             .select_backend(CvBackendKind::ScalarSpecialized);
         let result = match args.interpolation {
             Interpolation::Nearest => resize_roi_nearest(
-                &src_rows,
+                src_rows.slice(),
                 args.dst,
                 args.src_roi,
                 dst_width,
@@ -274,7 +328,7 @@ impl NearestResizer {
                 bpp,
             ),
             Interpolation::Linear | Interpolation::LinearFixedPoint => resize_roi_linear(
-                &src_rows,
+                src_rows.slice(),
                 args.dst,
                 args.src_roi,
                 dst_width,
@@ -288,7 +342,7 @@ impl NearestResizer {
                             reason: "unsupported ROI resize interpolation",
                         })?;
                 self.resize_kernel_rows(
-                    &src_rows,
+                    src_rows.slice(),
                     args.dst,
                     args.src_roi,
                     dst_width,
@@ -308,7 +362,7 @@ impl NearestResizer {
     #[allow(clippy::too_many_arguments)]
     fn resize_kernel_rows(
         &mut self,
-        src_rows: &eidos_core::VisibleRows<'_>,
+        src_rows: eidos_core::RowSlice<'_>,
         dst: &mut eidos_core::FrameLease,
         roi: crate::RectI,
         dst_width: usize,

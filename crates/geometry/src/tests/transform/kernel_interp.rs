@@ -727,7 +727,13 @@ fn kernel_remap_lanes_match_the_scalar_sampler_exactly() {
                         let actual = visible_plane_bytes(&dst, dw * bpp, dh);
                         for (i, point) in map.iter().enumerate() {
                             let expected = crate::warp::sample_kernel_scalar(
-                                &rows, sw, sh, bpp, border, *point, kernel,
+                                rows.slice(),
+                                sw,
+                                sh,
+                                bpp,
+                                border,
+                                *point,
+                                kernel,
                             )
                             .expect("scalar sample");
                             assert_eq!(

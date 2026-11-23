@@ -95,7 +95,7 @@ impl<const BPP: usize> LinearClampRowSampler<'_, BPP> {
 
 /// [`sample_linear`] under the fixed-point contract, for any border mode.
 pub(crate) fn sample_linear_fixed(
-    rows: &eidos_core::VisibleRows<'_>,
+    rows: eidos_core::RowSlice<'_>,
     width: usize,
     height: usize,
     bpp: usize,

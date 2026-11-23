@@ -784,8 +784,9 @@ mod tests {
         ]);
 
         for point in points {
-            let expected = sample_linear(&rows, width, height, BPP, BorderMode::Clamp, point)
-                .expect("general sampler");
+            let expected =
+                sample_linear(rows.slice(), width, height, BPP, BorderMode::Clamp, point)
+                    .expect("general sampler");
             let mut actual = [0u8; 4];
             sampler
                 .write_point::<true>(point, &mut actual[..BPP])

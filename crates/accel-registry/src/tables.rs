@@ -4469,7 +4469,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.geometry.resize_area",
         Backend::Scalar,
-        "crates/geometry/src/resize/roi/mod.rs",
+        "crates/geometry/src/resize/api/mod.rs",
         "eidos_geometry::resize::fast_paths::vector::area_half_rows_match_rounded_block_means",
     ),
     Kernel::missing(
@@ -4523,7 +4523,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.geometry.resize_cubic",
         Backend::Scalar,
-        "crates/geometry/src/resize/roi/mod.rs",
+        "crates/geometry/src/resize/api/mod.rs",
         "eidos_geometry::tests::transform::kernel_interp::kernel_resize_matches_reference_for_whole_frames_and_rois",
     ),
     Kernel::missing(
@@ -4573,7 +4573,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.geometry.resize_lanczos3",
         Backend::Scalar,
-        "crates/geometry/src/resize/roi/mod.rs",
+        "crates/geometry/src/resize/api/mod.rs",
         "eidos_geometry::tests::transform::kernel_interp::kernel_resize_matches_reference_for_whole_frames_and_rois",
     ),
     Kernel::missing(

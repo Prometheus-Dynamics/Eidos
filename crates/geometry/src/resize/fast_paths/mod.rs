@@ -14,7 +14,7 @@ mod x86;
 // EidosError has drop glue: built eagerly, every call drops it again.
 #[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn resize_area_half_fast(
-    src_rows: &eidos_core::VisibleRows<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     dst: &mut eidos_core::FrameLease,
     src_width: usize,
     src_height: usize,
@@ -90,7 +90,7 @@ pub(crate) fn resize_area_half_fast(
 /// at band edges are written alone. Rayon rows written one at a time, as
 /// before, ran 2-4x slower on four workers than the serial pairs.
 pub(crate) fn resize_linear_double_fast(
-    src_rows: &eidos_core::VisibleRows<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     dst: &mut eidos_core::FrameLease,
     src_width: usize,
     src_height: usize,
@@ -149,7 +149,7 @@ struct LinearDoubleShape {
 /// last output rows, and rows whose partner lies outside the range, are
 /// written alone.
 fn linear_double_band(
-    src_rows: &eidos_core::VisibleRows<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     data: &mut [u8],
     stride: usize,
     start: usize,
@@ -852,7 +852,7 @@ fn load_packed4_pixel(pixel: &[u8]) -> u32 {
 /// source-row lookup and dynamic kernel loops while preserving the generic
 /// integer-ratio fallback for every other scale.
 pub(crate) fn resize_area_quarter_fast(
-    src_rows: &eidos_core::VisibleRows<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     dst: &mut eidos_core::FrameLease,
     src_width: usize,
     src_height: usize,
@@ -961,7 +961,7 @@ fn resize_area_quarter_row<const BPP: usize>(rows: [&[u8]; 4], dst: &mut [u8]) {
 // EidosError has drop glue: built eagerly, every call drops it again.
 #[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn resize_nearest_integer_downscale_fast(
-    src_rows: &eidos_core::VisibleRows<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     dst: &mut eidos_core::FrameLease,
     src_width: usize,
     src_height: usize,
@@ -1028,7 +1028,7 @@ pub(crate) fn resize_nearest_integer_downscale_fast(
 /// Rows remain independent, so the shared executor can still select serial or
 /// Rayon operation without changing the public facade.
 pub(crate) fn resize_nearest_integer_upscale_fast(
-    src_rows: &eidos_core::VisibleRows<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     dst: &mut eidos_core::FrameLease,
     src_width: usize,
     src_height: usize,

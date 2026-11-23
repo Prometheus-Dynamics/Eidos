@@ -425,12 +425,22 @@ where
     let src_rows = src.visible_rows(0)?;
     match interpolation {
         Interpolation::Nearest => execute_nearest_remap_rows(
-            src, &src_rows, src_width, src_height, dst, 0, dst_width, 0, dst_height, bpp, border,
+            src,
+            src_rows.slice(),
+            src_width,
+            src_height,
+            dst,
+            0,
+            dst_width,
+            0,
+            dst_height,
+            bpp,
+            border,
             &map,
         ),
         Interpolation::Linear => execute_linear_remap_rows(
             src,
-            &src_rows,
+            src_rows.slice(),
             src_width,
             src_height,
             dst,
@@ -442,7 +452,7 @@ where
         ),
         Interpolation::LinearFixedPoint => execute_linear_remap_rows(
             src,
-            &src_rows,
+            src_rows.slice(),
             src_width,
             src_height,
             dst,
@@ -453,7 +463,7 @@ where
             LinearMath::FixedPoint,
         ),
         Interpolation::Cubic | Interpolation::Lanczos3 => execute_kernel_remap_rows(
-            &src_rows,
+            src_rows.slice(),
             src_width,
             src_height,
             dst,
@@ -504,7 +514,7 @@ pub(crate) fn execute_remap_dense_rows(
     let src_rows = src.visible_rows(0)?;
     execute_linear_clamp_remap_rows(
         src,
-        &src_rows,
+        src_rows.slice(),
         src_width,
         src_height,
         dst,
@@ -524,7 +534,7 @@ pub(crate) fn execute_remap_dense_rows(
 #[allow(clippy::too_many_arguments)]
 fn execute_linear_remap_rows<F>(
     src: &eidos_core::FrameLease,
-    src_rows: &eidos_core::VisibleRows<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     src_width: usize,
     src_height: usize,
     dst: &mut eidos_core::FrameLease,
@@ -607,7 +617,7 @@ where
     match interpolation {
         Interpolation::Nearest => execute_nearest_remap_rows(
             src,
-            &src_rows,
+            src_rows.slice(),
             src_width,
             src_height,
             dst,
@@ -621,7 +631,7 @@ where
         ),
         Interpolation::Linear => execute_linear_remap_rows_window(
             src,
-            &src_rows,
+            src_rows.slice(),
             src_width,
             src_height,
             dst,
@@ -633,7 +643,7 @@ where
         ),
         Interpolation::LinearFixedPoint => execute_linear_remap_rows_window(
             src,
-            &src_rows,
+            src_rows.slice(),
             src_width,
             src_height,
             dst,
@@ -644,7 +654,7 @@ where
             LinearMath::FixedPoint,
         ),
         Interpolation::Cubic | Interpolation::Lanczos3 => execute_kernel_remap_rows(
-            &src_rows,
+            src_rows.slice(),
             src_width,
             src_height,
             dst,
@@ -665,7 +675,7 @@ where
 #[allow(clippy::too_many_arguments)]
 fn execute_linear_remap_rows_window<F>(
     src: &eidos_core::FrameLease,
-    src_rows: &eidos_core::VisibleRows<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     src_width: usize,
     src_height: usize,
     dst: &mut eidos_core::FrameLease,
@@ -734,7 +744,7 @@ where
 #[allow(clippy::too_many_arguments)]
 fn execute_linear_clamp_remap_rows<F>(
     src: &eidos_core::FrameLease,
-    src_rows: &eidos_core::VisibleRows<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     src_width: usize,
     src_height: usize,
     dst: &mut eidos_core::FrameLease,
@@ -806,7 +816,7 @@ where
 #[allow(clippy::too_many_arguments)]
 fn execute_linear_clamp_remap_rows_bpp<const BPP: usize, F>(
     src: &eidos_core::FrameLease,
-    src_rows: &eidos_core::VisibleRows<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     src_width: usize,
     src_height: usize,
     dst: &mut eidos_core::FrameLease,
@@ -903,7 +913,7 @@ where
 #[allow(clippy::too_many_arguments)]
 fn execute_nearest_remap_rows<F>(
     src: &eidos_core::FrameLease,
-    src_rows: &eidos_core::VisibleRows<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     src_width: usize,
     src_height: usize,
     dst: &mut eidos_core::FrameLease,
@@ -1048,7 +1058,7 @@ pub(crate) fn validate_dst_window(
 // EidosError has drop glue: built eagerly, every call drops it again.
 #[allow(clippy::unnecessary_lazy_evaluations)]
 fn try_fill_linear_luma_translation_remap_row<F>(
-    src_rows: &eidos_core::VisibleRows<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     src_width: usize,
     src_height: usize,
     dst_width: usize,
@@ -1115,7 +1125,7 @@ where
 }
 
 fn try_fill_linear_packed4_translation_remap_row<F>(
-    src_rows: &eidos_core::VisibleRows<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     src_width: usize,
     src_height: usize,
     dst_width: usize,
@@ -1180,7 +1190,7 @@ where
 }
 
 fn try_fill_linear_packed3_translation_remap_row<F>(
-    src_rows: &eidos_core::VisibleRows<'_>,
+    src_rows: eidos_core::RowSlice<'_>,
     src_width: usize,
     src_height: usize,
     dst_width: usize,
@@ -1254,7 +1264,7 @@ fn clamp_i32_to_index(value: i32, len: usize) -> usize {
 }
 
 pub(crate) fn sample_nearest(
-    rows: &eidos_core::VisibleRows<'_>,
+    rows: eidos_core::RowSlice<'_>,
     width: usize,
     height: usize,
     bpp: usize,
@@ -1276,7 +1286,7 @@ pub(crate) fn sample_nearest(
 }
 
 pub(crate) fn sample_linear(
-    rows: &eidos_core::VisibleRows<'_>,
+    rows: eidos_core::RowSlice<'_>,
     width: usize,
     height: usize,
     bpp: usize,
@@ -1316,7 +1326,7 @@ pub(crate) fn sample_linear(
 /// [`sample_linear`] or [`sample_linear_fixed`], per `math`.
 #[allow(clippy::too_many_arguments)]
 fn sample_linear_math(
-    rows: &eidos_core::VisibleRows<'_>,
+    rows: eidos_core::RowSlice<'_>,
     width: usize,
     height: usize,
     bpp: usize,
@@ -1334,7 +1344,7 @@ fn sample_linear_math(
 // EidosError has drop glue: built eagerly, every call drops it again.
 #[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn sample_integer(
-    rows: &eidos_core::VisibleRows<'_>,
+    rows: eidos_core::RowSlice<'_>,
     width: usize,
     height: usize,
     bpp: usize,
