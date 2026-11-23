@@ -155,7 +155,21 @@ pub fn motion_regions_into(
     workspace: &mut MotionRegionWorkspace,
 ) -> EidosResult<()> {
     validate_motion_dst(mask)?;
-    let rows = mask.as_frame().visible_rows(0)?;
+    // The read bracket stays open here, around the scan; the scan holds only
+    // the rows' `Copy` view, so the bracket's guard (dropped on every return)
+    // is not live in the scan's loops.
+    let guard = mask.as_frame().visible_rows(0)?;
+    motion_regions_rows(guard.slice(), output, workspace)
+}
+
+/// [`motion_regions_into`] over the mask's rows.
+#[inline(never)]
+#[allow(clippy::unnecessary_lazy_evaluations)]
+fn motion_regions_rows(
+    rows: eidos_core::RowSlice<'_>,
+    output: &mut Components,
+    workspace: &mut MotionRegionWorkspace,
+) -> EidosResult<()> {
     let width = rows.row_bytes();
     let height = rows.len();
     output.items.clear();
