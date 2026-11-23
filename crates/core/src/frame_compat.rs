@@ -86,18 +86,20 @@ impl DerefMut for VisibleRowMut<'_> {
 }
 
 /// Borrowed view of one readable plane, keeping its Styx `CpuRead` sync bracket open.
+///
+/// The plane's bytes are sliced once when the view opens, so [`PlaneView::data`] is a field
+/// read, not a re-slice of the whole buffer.
 #[derive(Debug)]
 pub struct PlaneView<'a> {
-    read: CpuRead<'a, ()>,
-    offset: usize,
-    len: usize,
+    _read: CpuRead<'a, ()>,
+    data: &'a [u8],
     stride: usize,
 }
 
 impl<'a> PlaneView<'a> {
     #[inline]
     pub fn data(&self) -> &[u8] {
-        &self.read.bytes()[self.offset..self.offset + self.len]
+        self.data
     }
 
     #[inline]
@@ -176,17 +178,76 @@ impl Deref for PlaneMutView<'_> {
 }
 
 /// Readable visible rows of a single frame plane, holding its Styx `CpuRead` bracket.
+///
+/// Open it once at an op's entry and hand kernels its [`RowSlice`] ([`VisibleRows::slice`]):
+/// a `Copy` view of the same rows that carries no guard, so a kernel's loops hold only the
+/// plane's pointer, length and stride.
 #[derive(Debug)]
 pub struct VisibleRows<'a> {
-    read: CpuRead<'a, ()>,
-    offset: usize,
-    plane_len: usize,
-    rows: usize,
-    row_bytes: usize,
-    stride: usize,
+    _read: CpuRead<'a, ()>,
+    rows: RowSlice<'a>,
 }
 
 impl<'a> VisibleRows<'a> {
+    /// The rows as a `Copy` view, valid while this bracket is open.
+    #[inline]
+    pub fn slice(&self) -> RowSlice<'_> {
+        self.rows
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    #[inline]
+    pub fn row_bytes(&self) -> usize {
+        self.rows.row_bytes()
+    }
+
+    #[inline]
+    pub fn stride(&self) -> usize {
+        self.rows.stride()
+    }
+
+    #[inline]
+    pub fn visible_len(&self) -> usize {
+        self.rows.visible_len()
+    }
+
+    #[inline]
+    pub fn as_bytes(&self) -> &[u8] {
+        self.rows.as_bytes()
+    }
+
+    #[inline]
+    pub fn row(&self, y: usize) -> Option<VisibleRow<'_>> {
+        self.rows.row(y)
+    }
+
+    #[inline]
+    pub fn iter(&self) -> VisibleRowsIter<'_> {
+        self.rows.iter()
+    }
+}
+
+/// `Copy` view of one plane's visible rows: row `y` is `row_bytes` bytes at `y * stride` of
+/// the plane. Borrowed from an open [`VisibleRows`], so the plane's CPU read bracket is open
+/// for as long as the view lives; it holds no guard of its own and costs nothing to pass.
+#[derive(Clone, Copy, Debug)]
+pub struct RowSlice<'a> {
+    data: &'a [u8],
+    stride: usize,
+    row_bytes: usize,
+    rows: usize,
+}
+
+impl<'a> RowSlice<'a> {
     #[inline]
     pub fn len(&self) -> usize {
         self.rows
@@ -212,25 +273,26 @@ impl<'a> VisibleRows<'a> {
         self.rows.saturating_mul(self.row_bytes)
     }
 
+    /// The plane's bytes: row `i` at `i * stride`, the last row at least `row_bytes` long.
     #[inline]
-    pub fn as_bytes(&self) -> &[u8] {
-        &self.read.bytes()[self.offset..self.offset + self.plane_len]
+    pub fn as_bytes(&self) -> &'a [u8] {
+        self.data
     }
 
     #[inline]
-    pub fn row(&self, y: usize) -> Option<VisibleRow<'_>> {
+    pub fn row(&self, y: usize) -> Option<VisibleRow<'a>> {
         if y >= self.rows {
             return None;
         }
-        let start = self.offset.checked_add(y.checked_mul(self.stride)?)?;
+        let start = y.checked_mul(self.stride)?;
         let end = start.checked_add(self.row_bytes)?;
-        self.read.bytes().get(start..end).map(VisibleRow)
+        self.data.get(start..end).map(VisibleRow)
     }
 
     #[inline]
-    pub fn iter(&self) -> VisibleRowsIter<'_> {
+    pub fn iter(&self) -> VisibleRowsIter<'a> {
         VisibleRowsIter {
-            bytes: self.as_bytes(),
+            bytes: self.data,
             row: 0,
             rows: self.rows,
             row_bytes: self.row_bytes,
@@ -405,6 +467,9 @@ pub trait FrameLeaseCompat {
     fn may_alias(&self, other: &FrameLease) -> Result<bool, EidosError>;
 }
 
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 impl FrameLeaseCompat for FrameLease {
     fn descriptor(&self) -> FrameLeaseDescriptor {
         let entry = self.entry();
@@ -468,15 +533,15 @@ impl FrameLeaseCompat for FrameLease {
         )?;
         let plane = geom
             .get(plane_index)
-            .ok_or(EidosError::InvalidFrameDescriptor {
+            .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                 reason: "plane index out of range",
             })?;
-        let layout = self
-            .layouts()
-            .get(plane_index)
-            .ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "plane layout missing",
-            })?;
+        let layout =
+            self.layouts()
+                .get(plane_index)
+                .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                    reason: "plane layout missing",
+                })?;
         let width = if plane_index == 0 {
             fmt.resolution.width.get() as usize
         } else {
@@ -516,7 +581,7 @@ impl FrameLeaseCompat for FrameLease {
                 (g.rows - 1)
                     .checked_mul(layout.stride)
                     .and_then(|s| s.checked_add(g.row_bytes))
-                    .ok_or(EidosError::InvalidFrameDescriptor {
+                    .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                         reason: "plane byte length overflowed",
                     })?
             };
@@ -525,9 +590,11 @@ impl FrameLeaseCompat for FrameLease {
                     reason: "plane length smaller than visible rows",
                 });
             }
-            let end = layout.end().ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "plane end overflowed",
-            })?;
+            let end = layout
+                .end()
+                .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                    reason: "plane end overflowed",
+                })?;
             if end > buf_len {
                 return Err(EidosError::InvalidFrameDescriptor {
                     reason: "plane exceeds buffer length",
@@ -549,10 +616,10 @@ impl FrameLeaseCompat for FrameLease {
             if end > read.bytes().len() {
                 break;
             }
+            let data = &read.bytes()[layout.offset..end];
             out.push(PlaneView {
-                read,
-                offset: layout.offset,
-                len: layout.len,
+                _read: read,
+                data,
                 stride: layout.stride,
             });
         }
@@ -561,18 +628,20 @@ impl FrameLeaseCompat for FrameLease {
 
     fn visible_rows(&self, plane_index: usize) -> Result<VisibleRows<'_>, EidosError> {
         let shape = self.plane_shape(plane_index)?;
-        let layout = self
-            .layouts()
-            .get(plane_index)
-            .ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "plane layout missing",
-            })?;
-        let read = self.read().ok_or(EidosError::FrameNotReadable {
+        let layout =
+            self.layouts()
+                .get(plane_index)
+                .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                    reason: "plane layout missing",
+                })?;
+        let read = self.read().ok_or_else(|| EidosError::FrameNotReadable {
             residency: self.memory_kind(),
         })?;
-        let end = layout.end().ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "plane end overflowed",
-        })?;
+        let end = layout
+            .end()
+            .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                reason: "plane end overflowed",
+            })?;
         if end > read.bytes().len() {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "plane exceeds buffer length",
@@ -584,7 +653,7 @@ impl FrameLeaseCompat for FrameLease {
             (shape.height - 1)
                 .checked_mul(layout.stride)
                 .and_then(|s| s.checked_add(shape.row_bytes))
-                .ok_or(EidosError::InvalidFrameDescriptor {
+                .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                     reason: "plane byte length overflowed",
                 })?
         };
@@ -593,13 +662,15 @@ impl FrameLeaseCompat for FrameLease {
                 reason: "plane layout too small for visible rows",
             });
         }
+        let data = &read.bytes()[layout.offset..end];
         Ok(VisibleRows {
-            read,
-            offset: layout.offset,
-            plane_len: layout.len,
-            rows: shape.height,
-            row_bytes: shape.row_bytes,
-            stride: layout.stride,
+            _read: read,
+            rows: RowSlice {
+                data,
+                stride: layout.stride,
+                row_bytes: shape.row_bytes,
+                rows: shape.height,
+            },
         })
     }
 
@@ -609,7 +680,7 @@ impl FrameLeaseCompat for FrameLease {
             *self
                 .layouts()
                 .get(plane_index)
-                .ok_or(EidosError::InvalidFrameDescriptor {
+                .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                     reason: "plane layout missing",
                 })?;
         let min_len = if shape.height == 0 {
@@ -618,7 +689,7 @@ impl FrameLeaseCompat for FrameLease {
             (shape.height - 1)
                 .checked_mul(layout.stride)
                 .and_then(|s| s.checked_add(shape.row_bytes))
-                .ok_or(EidosError::InvalidFrameDescriptor {
+                .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                     reason: "plane byte length overflowed",
                 })?
         };
@@ -627,15 +698,17 @@ impl FrameLeaseCompat for FrameLease {
                 reason: "plane layout too small for visible rows",
             });
         }
-        let end = layout.end().ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "plane end overflowed",
-        })?;
+        let end = layout
+            .end()
+            .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                reason: "plane end overflowed",
+            })?;
         if end > self.memory().len() {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "plane exceeds buffer length",
             });
         }
-        let write = self.write().ok_or(EidosError::FrameNotWritable {
+        let write = self.write().ok_or_else(|| EidosError::FrameNotWritable {
             mutability: FrameMutability::ReadOnly,
         })?;
         Ok(VisibleRowsMut {
@@ -665,36 +738,34 @@ impl FrameLeaseCompat for FrameLease {
         if shape.stride != shape.row_bytes {
             return Ok(None);
         }
-        let layout = self
-            .layouts()
-            .get(plane_index)
-            .ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "plane layout missing",
-            })?;
+        let layout =
+            self.layouts()
+                .get(plane_index)
+                .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                    reason: "plane layout missing",
+                })?;
         let visible_len = shape.height.checked_mul(shape.row_bytes).ok_or(
             EidosError::InvalidFrameDescriptor {
                 reason: "visible plane length overflowed",
             },
         )?;
-        let read = self.read().ok_or(EidosError::FrameNotReadable {
+        let read = self.read().ok_or_else(|| EidosError::FrameNotReadable {
             residency: self.memory_kind(),
         })?;
-        let end =
-            layout
-                .offset
-                .checked_add(visible_len)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "plane end overflowed",
-                })?;
+        let end = layout.offset.checked_add(visible_len).ok_or_else(|| {
+            EidosError::InvalidFrameDescriptor {
+                reason: "plane end overflowed",
+            }
+        })?;
         if end > read.bytes().len() {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "plane exceeds buffer length",
             });
         }
+        let data = &read.bytes()[layout.offset..end];
         Ok(Some(PlaneView {
-            read,
-            offset: layout.offset,
-            len: visible_len,
+            _read: read,
+            data,
             stride: shape.stride,
         }))
     }
@@ -711,7 +782,7 @@ impl FrameLeaseCompat for FrameLease {
             *self
                 .layouts()
                 .get(plane_index)
-                .ok_or(EidosError::InvalidFrameDescriptor {
+                .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                     reason: "plane layout missing",
                 })?;
         let visible_len = shape.height.checked_mul(shape.row_bytes).ok_or(
@@ -719,19 +790,17 @@ impl FrameLeaseCompat for FrameLease {
                 reason: "visible plane length overflowed",
             },
         )?;
-        let end =
-            layout
-                .offset
-                .checked_add(visible_len)
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "plane end overflowed",
-                })?;
+        let end = layout.offset.checked_add(visible_len).ok_or_else(|| {
+            EidosError::InvalidFrameDescriptor {
+                reason: "plane end overflowed",
+            }
+        })?;
         if end > self.memory().len() {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "plane exceeds buffer length",
             });
         }
-        let write = self.write().ok_or(EidosError::FrameNotWritable {
+        let write = self.write().ok_or_else(|| EidosError::FrameNotWritable {
             mutability: FrameMutability::ReadOnly,
         })?;
         Ok(Some(PlaneMutView {
@@ -764,15 +833,14 @@ impl FrameLeaseCompat for FrameLease {
         )?;
         let mut total = 0usize;
         for g in &*geom {
-            let bytes =
-                g.rows
-                    .checked_mul(g.row_bytes)
-                    .ok_or(EidosError::InvalidFrameDescriptor {
-                        reason: "visible payload size overflowed",
-                    })?;
+            let bytes = g.rows.checked_mul(g.row_bytes).ok_or_else(|| {
+                EidosError::InvalidFrameDescriptor {
+                    reason: "visible payload size overflowed",
+                }
+            })?;
             total = total
                 .checked_add(bytes)
-                .ok_or(EidosError::InvalidFrameDescriptor {
+                .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                     reason: "visible payload size overflowed",
                 })?;
         }
@@ -826,6 +894,9 @@ impl FrameLeaseCompat for FrameLease {
 /// Allocates a single host-backed frame from a dedicated 1-slot [`FramePool`].
 ///
 /// Steady-state hot loops should reuse a [`FramePool`] directly (see A5.1/D1).
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub fn allocate_host_frame(
     format: MediaFormat,
     timestamp_ns: u64,
@@ -839,14 +910,19 @@ pub fn allocate_host_frame(
         stride_align,
         plane_align,
     )?;
-    let span = layouts.span().ok_or(EidosError::InvalidFrameDescriptor {
-        reason: "frame layout span overflowed",
-    })?;
+    let span = layouts
+        .span()
+        .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+            reason: "frame layout span overflowed",
+        })?;
     let pool: FramePool<()> = FramePool::host(1, BufferSize::new(span.max(1), 0))?;
     Ok(pool.acquire(FrameEntry::new(0, timestamp_ns, format, layouts))?)
 }
 
 /// Allocates a host-backed frame and copies tightly packed visible bytes into it.
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub fn frame_from_visible_bytes(
     format: MediaFormat,
     timestamp_ns: u64,
@@ -883,8 +959,11 @@ pub fn plane_layout_with_stride(
 }
 
 /// Builds a [`Layouts`] from a slice of [`PlaneLayout`]s.
+// Clippy's lazy-evaluation lint assumes building the error is free, but
+// EidosError has drop glue: built eagerly, every call drops it again.
+#[allow(clippy::unnecessary_lazy_evaluations)]
 pub fn layouts_from_slice(planes: &[PlaneLayout]) -> Result<Layouts, EidosError> {
-    Layouts::new(planes).ok_or(EidosError::InvalidFrameDescriptor {
+    Layouts::new(planes).ok_or_else(|| EidosError::InvalidFrameDescriptor {
         reason: "too many planes for Layouts",
     })
 }
