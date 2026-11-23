@@ -195,7 +195,7 @@ mod tests {
                     ]);
                     for border in [0u8, 77] {
                         let mut lanes = vec![0u8; points.len()];
-                        remap_bilinear(image, &points, border, &mut lanes);
+                        remap_bilinear(image.as_borrowed(), &points, border, &mut lanes);
                         let scalar: Vec<u8> = points
                             .iter()
                             .map(|&[x, y]| {

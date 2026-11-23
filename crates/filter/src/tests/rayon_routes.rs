@@ -7,7 +7,6 @@
 //! byte first, then the reported route is checked against that plan.
 
 use super::*;
-use eidos_core::FrameLeaseCompat as _;
 use eidos_frame::LumaSourceKind;
 use eidos_frame::row_execution::{RowExecutionPolicy, RowExecutionWorkHint, planned_parallelism};
 

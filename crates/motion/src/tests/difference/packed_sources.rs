@@ -491,7 +491,7 @@ fn absolute_difference_large_tight_native_planes_keep_auto_rayon() {
         .expect("tight current data");
     let expected: Vec<_> = prev_data
         .iter()
-        .zip(current_data)
+        .zip(current_data.iter())
         .map(|(prev, current)| current.abs_diff(*prev))
         .collect();
     let mut dst = heatmap(width as u32, height as u32, 0);

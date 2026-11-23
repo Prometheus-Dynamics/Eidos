@@ -2,7 +2,6 @@
 //! included, must match byte for byte and report the executor that ran.
 
 use super::*;
-use eidos_core::FrameLeaseCompat as _;
 use eidos_core::{
     CvInstrumentedOp, CvMetricsLevel, CvParallelismKind, FrameLease, HeatMapFrame, MaskFrame,
     OverlayFrame,

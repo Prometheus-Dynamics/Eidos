@@ -517,7 +517,7 @@ fn frame_difference_large_tight_planes_keep_rayon_selection_for_every_mode() {
     ] {
         let expected: Vec<_> = prev_data
             .iter()
-            .zip(current_data)
+            .zip(current_data.iter())
             .map(|(prev, current)| {
                 let delta = match mode {
                     DifferenceMode::Absolute => current.abs_diff(*prev),

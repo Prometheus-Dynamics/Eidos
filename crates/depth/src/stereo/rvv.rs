@@ -506,11 +506,11 @@ mod tests {
                         let image = BorrowedLuma::tight_grey(&data, width, height).expect("image");
                         for cap in [1, 31, 63] {
                             let mut got = vec![9u8; 3];
-                            assert!(prefilter_xsobel(image, cap, &mut got));
+                            assert!(prefilter_xsobel(image.as_borrowed(), cap, &mut got));
                             if width >= 3 {
                                 assert_eq!(
                                     got,
-                                    scalar_xsobel(image, cap),
+                                    scalar_xsobel(image.as_borrowed(), cap),
                                     "xsobel w {width} h {height} cap {cap}"
                                 );
                             }
