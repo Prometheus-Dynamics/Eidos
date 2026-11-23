@@ -18,6 +18,7 @@ mod output_scalar;
 mod packed_color_rows;
 #[cfg(feature = "simd")]
 mod portable_simd;
+mod pyramid;
 mod resident;
 mod roi_chroma;
 mod row_blend_border;
