@@ -195,7 +195,12 @@ impl Frames {
     fn open(args: &Args) -> BoxResult<Self> {
         let (width, height) = (args.width as usize, args.height as usize);
         let resolution = Resolution::new(args.width, args.height).ok_or("invalid resolution")?;
-        let format = MediaFormat::new(FourCc::GREY, resolution, ColorSpace::Unknown);
+        let format = MediaFormat::new(
+            FourCc::GREY,
+            resolution,
+            ColorSpace::Unknown,
+            ColorRange::Unknown,
+        );
         let layout = plane_layout_with_stride(resolution.width, resolution.height, width);
         let mut frames = Self {
             source: args.source,

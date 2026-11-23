@@ -43,6 +43,7 @@ fn frame(width: usize, height: usize, pool: &BufferPool) -> FrameLease {
         let (x, y) = (i % width, i / width);
         let inside =
             (width / 4..width * 3 / 4).contains(&x) && (height / 4..height * 3 / 4).contains(&y);
+        ColorRange::Unknown,
         *value = if inside {
             30
         } else {

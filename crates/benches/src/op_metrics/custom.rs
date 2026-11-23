@@ -307,6 +307,7 @@ fn grey_frame(data: &[u8], size: BenchFrameSize, index: u64) -> Result<FrameLeas
     buffer.resize(w * h);
     buffer.as_mut_slice().copy_from_slice(data);
     let format = MediaFormat::new(
+        ColorRange::Unknown,
         FourCc::GREY,
         Resolution::new(size.width, size.height).ok_or("size")?,
         ColorSpace::Unknown,

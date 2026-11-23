@@ -112,6 +112,7 @@ pub struct Digest {
     pub name: &'static str,
     /// FNV-1a over the output's visible bytes, row by row.
     pub hash: u64,
+        ColorRange::Unknown,
     /// Visible bytes hashed.
     pub bytes: usize,
 }

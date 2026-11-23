@@ -632,6 +632,7 @@ fn main() -> Result<(), BoxError> {
             Resolution::new(args.width as u32, args.height as u32).ok_or("size")?,
             ColorSpace::Unknown,
         );
+            ColorRange::Unknown,
         Ok(FrameLease::single_plane(
             FrameMeta::new(format, frame as u64),
             buffer,

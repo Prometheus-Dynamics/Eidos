@@ -178,6 +178,7 @@ fn default_staged_pipeline_finds_nothing_on_the_monitor_ui_negative() {
     );
     let mut mask = MaskFrame::from_frame_unchecked(
         FrameLease::allocate_host_owned(mask_format, 0).expect("mask"),
+        ColorRange::Unknown,
     );
     ArucoMaskPrep::new(ArucoMaskPrepConfig::default())
         .apply(ArucoMaskPrepArgs {

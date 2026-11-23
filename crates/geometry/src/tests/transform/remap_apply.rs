@@ -558,6 +558,7 @@ fn remap_linear_clamp_rejects_aliasing_before_sampling() {
         eidos_core::FourCc::R8,
         resolution,
         eidos_core::ColorSpace::Unknown,
+        eidos_core::ColorRange::Unknown,
     );
     let layout = eidos_core::PlaneLayout {
         offset: 0,

@@ -184,6 +184,7 @@ fn mask_for(frame: &FrameLease) -> MaskFrame {
         ColorSpace::Unknown,
     );
     MaskFrame::from_frame_unchecked(FrameLease::allocate_host_owned(format, 0).expect("mask"))
+        ColorRange::Unknown,
 }
 
 #[test]

@@ -1186,6 +1186,7 @@ fn grayscale_morphology_3x3_preserves_validation_errors_including_alias_rejectio
         eidos_core::FourCc::R8,
         resolution,
         eidos_core::ColorSpace::Unknown,
+        eidos_core::ColorRange::Unknown,
     );
     let stride = size.width as usize;
     let len = stride * size.height as usize;

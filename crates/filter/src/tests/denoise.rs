@@ -387,6 +387,7 @@ fn speckle_facade_rejects_shared_external_backing() {
         FrameMeta::new(format, 0),
         [PlaneLayout {
             offset: 0,
+        ColorRange::Unknown,
             len: WIDTH * HEIGHT,
             stride: WIDTH,
         }]

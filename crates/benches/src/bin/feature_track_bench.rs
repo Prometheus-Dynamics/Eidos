@@ -155,6 +155,7 @@ fn lease(args: &Args, pool: &BufferPool, pixels: &[u8], index: u64) -> BenchResu
     }
     let format = MediaFormat::new(
         FourCc::GREY,
+        ColorRange::Unknown,
         Resolution::new(args.width as u32, args.height as u32).ok_or("size")?,
         ColorSpace::Unknown,
     );

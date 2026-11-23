@@ -109,7 +109,12 @@ pub fn byte_mask_frame(width: usize, height: usize) -> EidosResult<MaskFrame> {
         Resolution::new(width as u32, height as u32).ok_or(EidosError::InvalidFrameDescriptor {
             reason: "invalid byte mask resolution",
         })?;
-    let format = MediaFormat::new(FourCc::R8, resolution, ColorSpace::Unknown);
+    let format = MediaFormat::new(
+        FourCc::R8,
+        resolution,
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
     Ok(MaskFrame::from_frame_unchecked(
         FrameLease::allocate_host_owned(format, 0)?,
     ))

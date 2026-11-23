@@ -979,7 +979,12 @@ fn main() -> BoxResult<()> {
     let frame_bytes = args.stride * args.height;
     let resolution =
         Resolution::new(args.width as u32, args.height as u32).ok_or("invalid resolution")?;
-    let format = MediaFormat::new(FourCc::GREY, resolution, ColorSpace::Unknown);
+    let format = MediaFormat::new(
+        FourCc::GREY,
+        resolution,
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
     let layout = plane_layout_with_stride(resolution.width, resolution.height, args.stride);
     let frame_pool = BufferPool::with_limits(
         RING_FRAMES + 2,
@@ -989,7 +994,12 @@ fn main() -> BoxResult<()> {
     let ring_level_pool = BufferPool::lazy(0, RING_FRAMES + 2);
     let level_resolution = Resolution::new(args.width as u32 / 2, args.height as u32 / 2)
         .ok_or("invalid level resolution")?;
-    let level_format = MediaFormat::new(FourCc::GREY, level_resolution, ColorSpace::Unknown);
+    let level_format = MediaFormat::new(
+        FourCc::GREY,
+        level_resolution,
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
     let level_layout = plane_layout_with_stride(
         level_resolution.width,
         level_resolution.height,

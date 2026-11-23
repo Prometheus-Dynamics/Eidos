@@ -139,6 +139,7 @@ fn bayer_source_rejects_non_bayer_and_gpu_only_frames() {
         FourCc::RGGB,
         Resolution::new(2, 2).expect("resolution"),
         ColorSpace::Unknown,
+        ColorRange::Unknown,
     );
     let gpu_only = FrameLease::from_external(
         FrameMeta::new(format, 0),

@@ -108,6 +108,7 @@ fn mapper_heap(width: usize, height: usize) -> (i64, i64) {
             ColorSpace::Unknown,
         );
         FrameLease::single_plane(FrameMeta::new(format, k), buffer, width * height, width)
+            ColorRange::Unknown,
     };
     // The caller's two frames, made before the count starts.
     let frames = [frame_of(0), frame_of(1)];

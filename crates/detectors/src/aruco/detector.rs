@@ -218,6 +218,7 @@ fn ensure_mask(mask: &mut Option<MaskFrame>, frame: &FrameLease) -> EidosResult<
             FourCc::R8,
             frame.meta().format.resolution,
             ColorSpace::Unknown,
+            ColorRange::Unknown,
         );
         *mask = Some(MaskFrame::from_frame_unchecked(
             FrameLease::allocate_host_owned(format, frame.meta().timestamp)?,

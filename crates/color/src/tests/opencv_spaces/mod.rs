@@ -384,6 +384,7 @@ fn yuv_frame(fourcc: FourCc, width: u32, height: u32, planes: &[&[u8]]) -> Frame
         ColorSpace::Unknown,
     );
     let mut frame = FrameLease::allocate_host_owned(format, 0).expect("frame");
+        ColorRange::Unknown,
     for (index, bytes) in planes.iter().enumerate() {
         let mut rows = frame.visible_rows_mut(index).expect("plane");
         let row_bytes = bytes.len() / rows.len();

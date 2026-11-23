@@ -244,6 +244,7 @@ fn lease(pixels: &[u8], index: u64, pool: &BufferPool, companions: u8) -> BenchR
         FourCc::GREY,
         Resolution::new(WIDTH as u32, HEIGHT as u32).ok_or("size")?,
         ColorSpace::Unknown,
+        ColorRange::Unknown,
     );
     let frame =
         FrameLease::single_plane(FrameMeta::new(format, index), buffer, pixels.len(), WIDTH);

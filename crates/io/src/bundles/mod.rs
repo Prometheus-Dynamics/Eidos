@@ -63,7 +63,7 @@ pub fn load_raw_frame_with_report<P: AsRef<Path>>(
     }
     let input_includes_padding = bytes.len() == expected_padded_len;
 
-    let format = MediaFormat::new(fourcc, resolution, ColorSpace::Unknown);
+    let format = MediaFormat::new(fourcc, resolution, ColorSpace::Unknown, ColorRange::Unknown);
     let layout = plane_layout_with_stride(resolution.width, resolution.height, args.spec.stride);
     let pool = BufferPool::with_limits(1, layout.len.max(1), 1);
     let meta =

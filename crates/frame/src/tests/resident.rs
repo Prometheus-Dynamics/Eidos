@@ -14,6 +14,7 @@ fn dmabuf_grey(width: u32, height: u32, stride: usize, access: CpuAccess, seed: 
         Resolution::new(width, height).expect("resolution"),
         ColorSpace::Unknown,
     );
+        ColorRange::Unknown,
     FrameLease::from_external(
         FrameMeta::new(format, 7),
         smallvec![PlaneLayout {
@@ -56,6 +57,7 @@ fn rows_of(frame: &FrameLease) -> Vec<Vec<u8>> {
     let rows = frame.luma_rows().expect("luma rows");
     rows.iter().map(|row| row.data().to_vec()).collect()
 }
+        ColorRange::Unknown,
 
 #[test]
 fn cached_dmabuf_frames_are_read_in_place() {

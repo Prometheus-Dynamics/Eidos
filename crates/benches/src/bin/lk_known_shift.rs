@@ -144,6 +144,7 @@ fn lease(
         FourCc::GREY,
         Resolution::new(w as u32, h as u32).ok_or("size")?,
         ColorSpace::Unknown,
+        ColorRange::Unknown,
     );
     let frame = FrameLease::single_plane(FrameMeta::new(format, index), buffer, pixels.len(), w);
     if !companions {

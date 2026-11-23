@@ -53,7 +53,12 @@ fn allocate_luma_frame(width: usize, height: usize) -> EidosResult<LumaFrame> {
         Resolution::new(width as u32, height as u32).ok_or(EidosError::InvalidFrameDescriptor {
             reason: "luma pyramid dimensions must be non-zero",
         })?;
-    let format = MediaFormat::new(FourCc::R8, resolution, ColorSpace::Unknown);
+    let format = MediaFormat::new(
+        FourCc::R8,
+        resolution,
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
     Ok(LumaFrame::from_frame_unchecked(
         FrameLease::allocate_host_owned(format, 0)?,
     ))

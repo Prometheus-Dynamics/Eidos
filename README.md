@@ -200,7 +200,7 @@ pub fn blur(out: &'static mut [u8]) -> EidosResult<LumaFrame> {
     // The input, read in place.
     let size = Resolution::new(WIDTH, HEIGHT).expect("non-zero size");
     let src = FrameLease::from_region(
-        FrameMeta::new(MediaFormat::with_default_color(FourCc::R8, size), 0),
+        FrameMeta::new(MediaFormat::with_defaults(FourCc::R8, size), 0),
         core::iter::once(PlaneLayout { offset: 0, len: PIXELS.len(), stride: 64 }).collect(),
         MemoryRegion::from_static(&PIXELS),
     );

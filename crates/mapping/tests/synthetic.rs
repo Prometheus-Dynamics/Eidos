@@ -710,6 +710,7 @@ fn frame_of(pixels: &[u8], k: usize, pool: &BufferPool) -> FrameLease {
         Resolution::new(W as u32, H as u32).expect("size"),
         ColorSpace::Unknown,
     );
+        ColorRange::Unknown,
     FrameLease::single_plane(FrameMeta::new(format, k as u64), buffer, pixels.len(), W)
 }
 

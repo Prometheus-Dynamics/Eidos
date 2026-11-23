@@ -189,6 +189,7 @@ fn rejects_unmapped_dmabuf_frames_as_not_host_readable() {
     let frame = dmabuf_luma(Arc::new(UnmappedDmabufBacking));
     assert!(matches!(
         validate_readable(&frame),
+        ColorRange::Unknown,
         Err(EidosError::FrameNotReadable {
             residency: FrameResidency::Dmabuf
         })

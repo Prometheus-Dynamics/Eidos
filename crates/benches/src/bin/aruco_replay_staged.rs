@@ -299,6 +299,7 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
     );
     let mut mask =
         MaskFrame::from_frame_unchecked(FrameLease::allocate_host_owned(mask_format, 0)?);
+        ColorRange::Unknown,
     let mut scaled = ArucoQuads::default();
     let mut detections = ArucoDetections::default();
     let mut refiner = CornerRefiner::default();

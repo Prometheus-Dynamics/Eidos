@@ -254,6 +254,7 @@ fn the_change_cue_measures_mean_absolute_difference_of_samples() {
         let mut buffer = pool.lease();
         buffer.resize(64);
         buffer.as_mut_slice().fill(value);
+            ColorRange::Unknown,
         let format = MediaFormat::new(
             FourCc::GREY,
             Resolution::new(8, 8).expect("size"),

@@ -304,6 +304,7 @@ fn grey_lease(
         FourCc::GREY,
         Resolution::new(width as u32, height as u32).ok_or("size")?,
         ColorSpace::Unknown,
+        ColorRange::Unknown,
     );
     Ok(FrameLease::single_plane(
         FrameMeta::new(format, frame as u64),

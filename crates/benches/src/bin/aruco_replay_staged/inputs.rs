@@ -123,7 +123,12 @@ pub(crate) fn downscale2(image: &GrayImage) -> GrayImage {
 pub(crate) fn luma_frame(image: &GrayImage, stride_pad: usize) -> BoxResult<FrameLease> {
     let resolution =
         Resolution::new(image.width as u32, image.height as u32).ok_or("invalid resolution")?;
-    let format = MediaFormat::new(FourCc::R8, resolution, ColorSpace::Unknown);
+    let format = MediaFormat::new(
+        FourCc::R8,
+        resolution,
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
     let stride = image.width + stride_pad;
     let layout = plane_layout_with_stride(resolution.width, resolution.height, stride);
     let pool = BufferPool::with_limits(1, layout.len.max(1), 1);

@@ -101,7 +101,7 @@ fn frame_with_mutability(
     mutability: FrameMutability,
 ) -> FrameLease {
     let resolution = Resolution::new(width, height).expect("resolution");
-    let format = MediaFormat::new(fourcc, resolution, ColorSpace::Srgb);
+    let format = MediaFormat::new(fourcc, resolution, ColorSpace::Srgb, ColorRange::Full);
     let layout = plane_layout_with_stride(resolution.width, resolution.height, stride);
     let pool = BufferPool::with_limits(1, layout.len, 1);
     FrameLease::single_plane(

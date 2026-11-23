@@ -638,7 +638,12 @@ fn main() -> BoxResult<()> {
     let frame_bytes = args.stride * args.height;
     let resolution =
         Resolution::new(args.width as u32, args.height as u32).ok_or("invalid resolution")?;
-    let format = MediaFormat::new(FourCc::GREY, resolution, ColorSpace::Unknown);
+    let format = MediaFormat::new(
+        FourCc::GREY,
+        resolution,
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
     let layout = plane_layout_with_stride(resolution.width, resolution.height, args.stride);
     let frame_pool = BufferPool::with_limits(4, frame_bytes.max(layout.len), 4);
     let pyramid_pool = BufferPool::lazy(0, 4);

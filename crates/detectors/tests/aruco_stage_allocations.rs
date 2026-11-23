@@ -134,6 +134,7 @@ fn mask_frame_for(frame: &FrameLease) -> MaskFrame {
         frame.meta().format.resolution,
         eidos_core::ColorSpace::Unknown,
     );
+        eidos_core::ColorRange::Unknown,
     MaskFrame::from_frame_unchecked(FrameLease::allocate_host_owned(format, 0).expect("mask"))
 }
 

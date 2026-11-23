@@ -390,6 +390,7 @@ fn write_pgm16(
     buffer.as_mut_slice().copy_from_slice(&bytes);
     let format = MediaFormat::new(
         FourCc::R16,
+        ColorRange::Unknown,
         Resolution::new(width as u32, height as u32).ok_or("size")?,
         ColorSpace::Unknown,
     );
