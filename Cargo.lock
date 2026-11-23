@@ -267,13 +267,15 @@ dependencies = [
 
 [[package]]
 name = "daedalus-accel"
-version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#693a568ce53d7e2fa4202f29655b9b0e407e88ff"
+version = "1.0.1-dev"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "daedalus-accel"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=5a1404c#5a1404c3eba32d25e9761ce8a3b03931e3a8d892"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#693a568ce53d7e2fa4202f29655b9b0e407e88ff"
 
 [[package]]
 name = "daedalus-core"
@@ -382,7 +384,7 @@ name = "daedalus-kernels"
 version = "3.0.1-dev"
 source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#693a568ce53d7e2fa4202f29655b9b0e407e88ff"
 dependencies = [
- "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev)",
+ "daedalus-accel 3.0.1-dev",
 ]
 
 [[package]]
@@ -589,21 +591,21 @@ dependencies = [
 name = "eidos-accel-conform"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=5a1404c)",
+ "daedalus-accel 1.0.1-dev",
 ]
 
 [[package]]
 name = "eidos-accel-registry"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=5a1404c)",
+ "daedalus-accel 1.0.1-dev",
 ]
 
 [[package]]
 name = "eidos-aruco"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=5a1404c)",
+ "daedalus-accel 1.0.1-dev",
  "eidos-accel-conform",
  "eidos-calibration",
  "eidos-contour",
@@ -659,7 +661,7 @@ dependencies = [
 name = "eidos-calibration"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=5a1404c)",
+ "daedalus-accel 1.0.1-dev",
  "eidos-accel-conform",
  "eidos-core",
  "eidos-frame",
@@ -671,7 +673,7 @@ dependencies = [
 name = "eidos-color"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=5a1404c)",
+ "daedalus-accel 1.0.1-dev",
  "eidos-accel-conform",
  "eidos-contour",
  "eidos-core",
@@ -685,7 +687,7 @@ dependencies = [
 name = "eidos-contour"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=5a1404c)",
+ "daedalus-accel 1.0.1-dev",
  "eidos-accel-conform",
  "eidos-core",
  "eidos-frame",
@@ -710,7 +712,7 @@ dependencies = [
 name = "eidos-daedalus"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=5a1404c)",
+ "daedalus-accel 1.0.1-dev",
  "daedalus-rs",
  "eidos-aruco",
  "eidos-calibration",
@@ -751,7 +753,7 @@ dependencies = [
 name = "eidos-depth"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=5a1404c)",
+ "daedalus-accel 1.0.1-dev",
  "eidos-accel-conform",
  "eidos-calibration",
  "eidos-core",
@@ -762,7 +764,7 @@ dependencies = [
 name = "eidos-detectors"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=5a1404c)",
+ "daedalus-accel 1.0.1-dev",
  "eidos-accel-conform",
  "eidos-aruco",
  "eidos-calibration",
@@ -778,7 +780,7 @@ dependencies = [
 name = "eidos-draw"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=5a1404c)",
+ "daedalus-accel 1.0.1-dev",
  "eidos-accel-conform",
  "eidos-aruco",
  "eidos-calibration",
@@ -796,7 +798,7 @@ dependencies = [
 name = "eidos-estimation"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=5a1404c)",
+ "daedalus-accel 1.0.1-dev",
  "eidos-accel-conform",
  "eidos-calibration",
  "eidos-core",
@@ -821,7 +823,7 @@ dependencies = [
 name = "eidos-features"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=5a1404c)",
+ "daedalus-accel 1.0.1-dev",
  "eidos-accel-conform",
  "eidos-core",
  "eidos-frame",
@@ -832,7 +834,7 @@ dependencies = [
 name = "eidos-filter"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=5a1404c)",
+ "daedalus-accel 1.0.1-dev",
  "eidos-accel-conform",
  "eidos-core",
  "eidos-frame",
@@ -846,7 +848,7 @@ dependencies = [
 name = "eidos-frame"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=5a1404c)",
+ "daedalus-accel 1.0.1-dev",
  "eidos-accel-conform",
  "eidos-core",
  "rayon",
@@ -859,7 +861,7 @@ dependencies = [
 name = "eidos-geometry"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=5a1404c)",
+ "daedalus-accel 1.0.1-dev",
  "eidos-accel-conform",
  "eidos-calibration",
  "eidos-core",
@@ -895,7 +897,7 @@ dependencies = [
 name = "eidos-mapping"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=5a1404c)",
+ "daedalus-accel 1.0.1-dev",
  "eidos-accel-conform",
  "eidos-aruco",
  "eidos-calibration",
@@ -912,7 +914,7 @@ dependencies = [
 name = "eidos-mask"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=5a1404c)",
+ "daedalus-accel 1.0.1-dev",
  "eidos-accel-conform",
  "eidos-core",
  "eidos-frame",
@@ -927,7 +929,7 @@ dependencies = [
 name = "eidos-motion"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=5a1404c)",
+ "daedalus-accel 1.0.1-dev",
  "eidos-accel-conform",
  "eidos-core",
  "eidos-filter",
@@ -961,7 +963,7 @@ dependencies = [
 name = "eidos-reconstruction"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=5a1404c)",
+ "daedalus-accel 1.0.1-dev",
  "eidos-accel-conform",
  "eidos-calibration",
  "eidos-core",
@@ -972,7 +974,7 @@ dependencies = [
 name = "eidos-sampling"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=5a1404c)",
+ "daedalus-accel 1.0.1-dev",
  "eidos-accel-conform",
  "eidos-core",
  "eidos-frame",
@@ -984,7 +986,7 @@ dependencies = [
 name = "eidos-scratch"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=5a1404c)",
+ "daedalus-accel 1.0.1-dev",
  "eidos-accel-conform",
 ]
 

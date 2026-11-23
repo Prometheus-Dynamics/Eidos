@@ -147,11 +147,12 @@ Dependency order. The site counts come from the scope note.
   - Done when: no node carries the device switch, and the failure policy holds per node on `next`.
   - Blocked by: A6.
 
-- [ ] **A9. The accel move (decision 2)**
+- [x] **A9. The accel move (decision 2)**
   - What: move daedalus-accel from the external pin (rev 5a1404c) into this repository as an Eidos crate. Drop the git dependency. `accel-registry` and `accel-conform` use the in-repo crate.
   - Why: Daedalus `next` deleted it, so the pin has no upstream.
   - Done when: no Daedalus git source remains for accel, and `python3 scripts/accel_inventory.py check` passes.
   - Blocked by: A1.
+  - Done 2026-11-21: moved `daedalus-accel` (`5a1404c`) in-repo at `crates/accel`, dropped external git pin, updated `scripts/ci-accel.sh`, `docs/accel/eidos-ops.toml`, and `crates/accel-registry/src/tables.rs`.
 
 - [ ] **A10. Pyramids (decision 1)**
   - What: Eidos's own pyramid and level op, and the value that carries levels with a frame through graphs (see A5.4). It may build on `styx_simd::box2_row` for the downscale row.

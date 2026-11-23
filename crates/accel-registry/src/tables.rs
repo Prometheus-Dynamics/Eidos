@@ -14171,6 +14171,14 @@ pub(crate) static KERNELS: &[Kernel] = &[
 
 pub(crate) static EXEMPT: &[Exempt] = &[
     Exempt {
+        path: "crates/accel/src/conform.rs",
+        reason: "backend plumbing (acceleration inventory crate (daedalus-accel): backend runtime detection, conformance recorder, and matrix generator)",
+    },
+    Exempt {
+        path: "crates/accel/src/matrix.rs",
+        reason: "backend plumbing (acceleration inventory crate (daedalus-accel): backend runtime detection, conformance recorder, and matrix generator)",
+    },
+    Exempt {
         path: "crates/aruco/src/detect/decode_quad/dictionary_neon.rs",
         reason: "dispatch or helper code of aruco.decode; its kernels are registered under the family's ops",
     },

@@ -36,8 +36,8 @@
 #
 # CRATES (env) narrows the crates of the CPU lanes (default: every crate with
 # a `neon` feature or a `daedalus-accel` dev-dependency). ACCEL_MATRIX (env)
-# is the accel-matrix binary; without it the render lane installs it from the
-# pinned Daedalus rev into OUT_DIR. A lane
+# is the accel-matrix binary; without it the render lane builds it from the
+# in-repo `crates/accel` crate into OUT_DIR. A lane
 # whose toolchain (target, qemu, linker) is missing is skipped with a note;
 # its cells stay untested. Each lane's test log is OUT_DIR/<lane>.log and its
 # evidence OUT_DIR/results/<lane>/.
@@ -54,7 +54,6 @@ lanes=("$@")
 if [[ ${#lanes[@]} -eq 0 ]]; then
     lanes=(scalar x86 aarch64 armv7 a53 a55 rvv128 rvv256 rvv512 gpu render)
 fi
-accel_rev="$(sed -n 's/^daedalus-accel = .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)"
 
 if [[ -n "${CRATES:-}" ]]; then
     read -r -a crates <<<"$CRATES"
@@ -62,7 +61,7 @@ else
     crates=()
     for toml in crates/*/Cargo.toml; do
         name="$(basename "$(dirname "$toml")")"
-        case "$name" in benches | nostd-smoke | daedalus | daedalus-plugin | eidos | accel-registry) continue ;; esac
+        case "$name" in benches | nostd-smoke | daedalus | daedalus-plugin | eidos | accel | accel-registry) continue ;; esac
         # Crates with a backend feature, and crates whose tests record
         # conformance evidence (a scalar-only crate such as eidos-calibration).
         if grep -q '^neon *=' "$toml" || grep -q '^daedalus-accel' "$toml"; then
@@ -151,11 +150,11 @@ lane_aarch64() {
     done
 }
 
-# The accel-matrix binary at `$accel_rev` (ACCEL_MATRIX overrides it).
+# The accel-matrix binary from in-repo `crates/accel` (ACCEL_MATRIX overrides it).
 accel_matrix() {
     local matrix="${ACCEL_MATRIX:-$out/accel/bin/accel-matrix}"
-    [[ -x "$matrix" ]] || cargo install -q --git https://github.com/Prometheus-Dynamics/Daedalus.git \
-        --rev "$accel_rev" daedalus-accel --features generator --root "$out/accel" >>"$out/render.log" 2>&1
+    [[ -x "$matrix" ]] || cargo install -q --path "$root_dir/crates/accel" \
+        --features generator --root "$out/accel" >>"$out/render.log" 2>&1
     echo "$matrix"
 }
 

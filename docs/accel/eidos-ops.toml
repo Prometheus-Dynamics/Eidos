@@ -110,6 +110,14 @@ named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches
 wired_ops.vector_layer = [["crates/frame/src/vector/mod.rs", "x86::dispatch"], ["crates/frame/src/vector/mod.rs", "neon::run"], ["crates/frame/src/vector/mod.rs", "armv7::run"], ["crates/frame/src/vector/mod.rs", "rvv::run"]]
 
 [[family]]
+id = "accel.inventory"
+crate = "accel"
+summary = "acceleration inventory crate (daedalus-accel): backend runtime detection, conformance recorder, and matrix generator"
+claims = ["accel/src/**"]
+infrastructure = true
+ops = []
+
+[[family]]
 id = "frame.runtime"
 crate = "frame"
 summary = "backend runtime support: the AT_HWCAP reader, armv7 NEON detection and asm shim, RVV hwcap detection, Arm core (MIDR) and dotprod detection"
