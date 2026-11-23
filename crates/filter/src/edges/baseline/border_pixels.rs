@@ -2,7 +2,7 @@ pub(crate) use super::*;
 
 pub(crate) fn laplacian_pixel(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     height: usize,
     x: usize,
@@ -20,7 +20,7 @@ pub(crate) fn laplacian_pixel(
 
 pub(crate) fn roberts_pixel(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     height: usize,
     x: usize,

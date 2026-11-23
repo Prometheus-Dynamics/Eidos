@@ -1,4 +1,5 @@
 use super::*;
+use eidos_core::FrameLeaseCompat as _;
 
 const COLOR_ADJUST_PATHS: [CvPathDeclaration; 6] = packed_native_paths(CvOperationId::ColorAdjust);
 

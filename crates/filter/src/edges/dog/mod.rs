@@ -140,7 +140,7 @@ impl DifferenceOfGaussians {
                 u64::from(descriptor.width) * u64::from(descriptor.height),
                 || {
                     dog_1_2_clamp_parallel(
-                        rows,
+                        &rows,
                         args.dst.as_frame_mut(),
                         &mut self.small_horizontal_ring,
                         &mut self.large_horizontal_ring,
@@ -173,7 +173,7 @@ impl DifferenceOfGaussians {
                 u64::from(descriptor.width) * u64::from(descriptor.height),
                 || {
                     dog_1_2_clamp_ring(
-                        rows,
+                        &rows,
                         &mut dst_rows,
                         &mut self.small_horizontal_ring,
                         &mut self.large_horizontal_ring,
@@ -209,7 +209,7 @@ impl DifferenceOfGaussians {
         if small_tight || large_tight {
             let materialize_start = Instant::now();
             self.luma.resize(width.saturating_mul(height), 0);
-            materialize_luma(rows, width, height, &mut self.luma)?;
+            materialize_luma(&rows, width, height, &mut self.luma)?;
             self.metrics
                 .record_stage_timing(2, materialize_start.elapsed().as_nanos());
         }
@@ -229,7 +229,7 @@ impl DifferenceOfGaussians {
             gaussian_to_buffer(
                 self.config.small_radius,
                 self.config.border,
-                rows,
+                &rows,
                 width,
                 height,
                 &mut self.small,
@@ -257,7 +257,7 @@ impl DifferenceOfGaussians {
             gaussian_to_buffer(
                 self.config.large_radius,
                 self.config.border,
-                rows,
+                &rows,
                 width,
                 height,
                 &mut self.large,
@@ -458,7 +458,7 @@ fn dog_absdiff_vector_backend() -> CvBackendKind {
 }
 
 fn dog_1_2_clamp_ring(
-    rows: LumaRows<'_>,
+    rows: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     small_ring: &mut Vec<DogSum>,
     large_ring: &mut Vec<DogSum>,
@@ -532,7 +532,7 @@ fn dog_1_2_clamp_ring(
 
 #[cfg(feature = "rayon")]
 fn dog_1_2_clamp_parallel(
-    rows: LumaRows<'_>,
+    rows: &LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
     small_horizontal: &mut Vec<DogSum>,
     large_horizontal: &mut Vec<DogSum>,
@@ -698,7 +698,7 @@ fn dog_combine_pixel(s: [DogSum; 3], l: [DogSum; 5]) -> u8 {
 }
 
 fn ensure_horizontal_rows_1_2(
-    rows: LumaRows<'_>,
+    rows: &LumaRows<'_>,
     width: usize,
     y: usize,
     small_ring: &mut [DogSum],
@@ -745,7 +745,7 @@ fn ensure_horizontal_rows_1_2(
 }
 
 fn ensure_horizontal_row(
-    rows: LumaRows<'_>,
+    rows: &LumaRows<'_>,
     width: usize,
     y: usize,
     radius: usize,
@@ -1021,7 +1021,7 @@ fn horizontal_interior(
 }
 
 fn materialize_luma(
-    rows: LumaRows<'_>,
+    rows: &LumaRows<'_>,
     width: usize,
     height: usize,
     dst: &mut [u8],

@@ -1,4 +1,5 @@
 use super::*;
+use eidos_core::FrameLeaseCompat as _;
 
 fn mask_from_rows(rows: &[&str]) -> eidos_core::MaskFrame {
     let mut mask = FrameFixture::new(FixtureSize {

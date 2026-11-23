@@ -239,11 +239,11 @@ impl PlaneFill {
         depth_range: (f64, f64),
         out: &mut DepthMap,
     ) -> EidosResult<FillReport> {
-        self.begin(calibration, reference, out)?;
+        self.begin(calibration, reference.as_borrowed(), out)?;
         loop {
             if let Some(report) = self.advance(
                 calibration,
-                reference,
+                reference.as_borrowed(),
                 neighbours,
                 depth_range,
                 out,
@@ -306,7 +306,7 @@ impl PlaneFill {
         units: usize,
     ) -> EidosResult<Option<FillReport>> {
         let config = self.config;
-        let image = reference.image;
+        let image = reference.image.as_borrowed();
         let (width, height) = (image.width(), image.height());
         let pixels = width * height;
         let mut units = units;
@@ -385,7 +385,7 @@ impl PlaneFill {
                         match self.fit_step(
                             &mut fit,
                             calibration,
-                            reference,
+                            reference.as_borrowed(),
                             neighbours,
                             depth_range,
                             out,
@@ -662,7 +662,7 @@ impl PlaneFill {
                     }
                     return Some(Some(self.fill.len()));
                 }
-                let view = neighbours[fit.view];
+                let view = neighbours[fit.view].as_borrowed();
                 let relative = se3_compose(
                     se3_inverse(view.reference_from_camera),
                     reference.reference_from_camera,
@@ -672,7 +672,7 @@ impl PlaneFill {
                     &self.fill[fit.cursor..end],
                     &relative,
                     calibration,
-                    reference,
+                    reference.as_borrowed(),
                     view,
                     &mut fit.inside,
                     &mut fit.sum,
@@ -728,7 +728,7 @@ impl PlaneFill {
             if px.u < 0.0 || px.v < 0.0 || px.u > max_x || px.v > max_y {
                 continue;
             }
-            let grey = sample_fixed(view.image, px.u as f32, px.v as f32);
+            let grey = sample_fixed(view.image.as_borrowed(), px.u as f32, px.v as f32);
             let here = reference.image.at(p % ref_width, p / ref_width);
             *inside += 1;
             *sum += f32::from(grey.abs_diff(here));

@@ -13,12 +13,14 @@ use eidos_aruco::{
     ArucoDictionaryKind, BitGrid, CornerRefiner, MarkerValidationConfig, MarkerValidator,
     QuadDecodePolicy, QuadDetectionDecoder, SUBPIXEL_QUAD_EDGE_OFFSET, dictionary,
 };
-use eidos_core::{BufferPool, FrameLease};
+use eidos_core::FrameLease;
+use eidos_core::prelude::*;
 use eidos_detectors::aruco::{
     ArucoMaskPrepConfig, CandidateQuadFinderConfig, TagTrackerConfig, TrackRoi, TrackWindowSearch,
     TrackedFrameReport, TrackedTagArgs, TrackedTagConfig, TrackedTagDetector, TrackedTagOutput,
     TrackedTagStages,
 };
+use eidos_frame::pyramid::box_downscale_luma;
 use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
 
 struct CountingAllocator;
@@ -87,8 +89,8 @@ const FRAMES: usize = 40;
 
 /// Frame `index` of the stream: a textured background and up to four 4x4_50
 /// markers drifting right and down, marker `k` visible on the frames of
-/// `visible(k, index)`. Carries its half-size pyramid level.
-fn scene(index: usize, pool: &BufferPool) -> FrameLease {
+/// `visible(k, index)`, and its half-size pyramid level.
+fn scene(index: usize) -> (FrameLease, FrameLease) {
     let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
     let cell = 12usize;
     let markers: Vec<(BitGrid, usize, usize)> = (0..4)
@@ -141,7 +143,8 @@ fn scene(index: usize, pool: &BufferPool) -> FrameLease {
                 }
             }
         });
-    frame.with_box_pyramid_in(1, 1, pool).expect("pyramid")
+    let level = box_downscale_luma(&frame, 1).expect("pyramid");
+    (frame, level)
 }
 
 /// Marker `k` comes and goes: 0 always, 1 on frames 0-14 and 25-39, 2 from
@@ -201,9 +204,9 @@ fn detector(every: u32) -> TrackedTagDetector {
 fn run(
     detector: &mut TrackedTagDetector,
     frame: &FrameLease,
+    level: &FrameLease,
     out: &mut TrackedTagOutput,
 ) -> TrackedFrameReport {
-    let level = frame.pyramid_level(1).expect("level");
     detector
         .apply_into(TrackedTagArgs { frame, level }, out)
         .expect("tracked detector")
@@ -225,17 +228,15 @@ fn signature(out: &TrackedTagOutput) -> Vec<(u32, [[u32; 2]; 4])> {
 
 #[test]
 fn still_frame_builds_its_levels_for_the_same_detections_without_allocating() {
-    let pool = BufferPool::with_limits(2, 1 << 22, 4);
     let mut whole = detector(1);
     let mut strips = detector(1);
     let (mut a, mut b) = (TrackedTagOutput::default(), TrackedTagOutput::default());
     let mut found = 0;
     for index in 0..6 {
-        let frame = scene(index, &pool);
-        let level = frame.pyramid_level(1).expect("level");
+        let (frame, level) = scene(index);
         let args = TrackedTagArgs {
             frame: &frame,
-            level,
+            level: &level,
         };
         let report_a = whole.apply_still_into(args, &mut a).expect("whole");
         let report_b = strips
@@ -253,7 +254,7 @@ fn still_frame_builds_its_levels_for_the_same_detections_without_allocating() {
         found += b.validated.kept.items.len();
     }
     assert!(found > 0, "the scenes hold tags");
-    let frame = scene(0, &pool);
+    let (frame, _) = scene(0);
     strips.apply_still_frame_into(&frame, &mut b).expect("warm");
     let allocations = allocations_during(|| {
         strips
@@ -268,16 +269,15 @@ fn frame_without_level_builds_it_where_read_for_the_same_frames_without_allocati
     // A stream through `apply_frame_into` (half level built where the
     // passes read it; debug builds fill the rest of the reused buffer with
     // a poison value first) against the same stream with a whole level.
-    let pool = BufferPool::lazy(0, FRAMES);
-    let frames: Vec<FrameLease> = (0..FRAMES).map(|index| scene(index, &pool)).collect();
+    let frames: Vec<(FrameLease, FrameLease)> = (0..FRAMES).map(scene).collect();
     for every in [1, 8] {
         let mut whole = detector(every);
         let mut lazy = detector(every);
         let (mut a, mut b) = (TrackedTagOutput::default(), TrackedTagOutput::default());
         let mut found = 0;
         let mut tracked = 0;
-        for (index, frame) in frames.iter().enumerate() {
-            let report_a = run(&mut whole, frame, &mut a);
+        for (index, (frame, level)) in frames.iter().enumerate() {
+            let report_a = run(&mut whole, frame, level, &mut a);
             let report_b = lazy.apply_frame_into(frame, &mut b).expect("lazy level");
             assert_eq!(a, b, "every {every} frame {index}");
             assert_eq!(report_a, report_b, "every {every} frame {index}");
@@ -289,12 +289,12 @@ fn frame_without_level_builds_it_where_read_for_the_same_frames_without_allocati
     }
     let mut lazy = detector(8);
     let mut out = TrackedTagOutput::default();
-    for frame in &frames {
+    for (frame, _) in &frames {
         lazy.apply_frame_into(frame, &mut out).expect("warm");
     }
     lazy.reset();
     let allocations = allocations_during(|| {
-        for frame in &frames {
+        for (frame, _) in &frames {
             lazy.apply_frame_into(frame, &mut out).expect("lazy level");
         }
     });
@@ -305,8 +305,7 @@ fn frame_without_level_builds_it_where_read_for_the_same_frames_without_allocati
 fn tracked_frames_report_what_full_search_reports_without_allocating() {
     // The scalar lane's evidence for detectors.tracked_window_masks.
     let check = || {
-        let pool = BufferPool::lazy(0, FRAMES);
-        let frames: Vec<FrameLease> = (0..FRAMES).map(|index| scene(index, &pool)).collect();
+        let frames: Vec<(FrameLease, FrameLease)> = (0..FRAMES).map(scene).collect();
         // Full search at the mask offset, and at the window offset.
         let mut full = detector_with(1, 7, 3, false);
         let mut full_window = detector_with(1, 3, 3, false);
@@ -325,11 +324,11 @@ fn tracked_frames_report_what_full_search_reports_without_allocating() {
         let mut seen_tracked = 0;
         let (mut started, mut dropped) = (0, 0);
         let mut recovery_passes = 0;
-        for (index, frame) in frames.iter().enumerate() {
-            let full_report = run(&mut full, frame, &mut full_out);
+        for (index, (frame, level)) in frames.iter().enumerate() {
+            let full_report = run(&mut full, frame, level, &mut full_out);
             assert!(full_report.plan.full_search.is_some());
-            run(&mut full_window, frame, &mut window_out);
-            let report = run(&mut tracked, frame, &mut tracked_out);
+            run(&mut full_window, frame, level, &mut window_out);
+            let report = run(&mut tracked, frame, level, &mut tracked_out);
             let expected = signature(&full_out);
             let expected_window = signature(&window_out);
             let visible_count = (0..4).filter(|&k| visible(k, index)).count();
@@ -345,7 +344,6 @@ fn tracked_frames_report_what_full_search_reports_without_allocating() {
                 // Every tracked detection is a full search's at the window
                 // offset, or the coarse pass's, bit for bit; new markers may wait
                 // for the next full search.
-                let level = frame.pyramid_level(1).expect("level");
                 coarse
                     .coarse_detections_into(TrackedTagArgs { frame, level }, &mut coarse_out)
                     .expect("coarse pass");
@@ -398,8 +396,7 @@ fn tracked_frames_report_what_full_search_reports_without_allocating() {
         // tracked and full frames, without one allocation.
         tracked.reset();
         let allocations = allocations_during(|| {
-            for frame in &frames {
-                let level = frame.pyramid_level(1).expect("level");
+            for (frame, level) in &frames {
                 tracked
                     .apply_into(TrackedTagArgs { frame, level }, &mut tracked_out)
                     .expect("tracked detector");
@@ -423,7 +420,6 @@ fn tracked_frames_report_what_full_search_reports_without_allocating() {
 /// window), with the window mask and with the full search's mask, the
 /// pixels searched and every kept quad's integer corners in order.
 fn window_masks_digest() -> u64 {
-    let pool = BufferPool::lazy(0, FRAMES);
     let mut window_mask = ArucoMaskPrepConfig::default();
     window_mask.adaptive.offset = TrackedTagConfig::DEFAULT.window_threshold_offset;
     let mut search = TrackWindowSearch::new(
@@ -441,8 +437,8 @@ fn window_masks_digest() -> u64 {
         }
     };
     for index in (0..FRAMES).step_by(4) {
-        let frame = scene(index, &pool);
-        let level = frame.pyramid_level(1).expect("level");
+        let (_frame, level) = scene(index);
+        let level = &level;
         let mut windows: Vec<TrackRoi> = (0..4)
             .filter(|&k| visible(k, index))
             .map(|k| {

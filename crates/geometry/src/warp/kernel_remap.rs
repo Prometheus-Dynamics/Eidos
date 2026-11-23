@@ -17,7 +17,7 @@ use eidos_core::prelude::*;
 /// One output pixel: the first `bpp` bytes of the result.
 #[inline]
 pub(crate) fn sample_kernel(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
     bpp: usize,
@@ -40,7 +40,7 @@ pub(crate) fn sample_kernel(
 // EidosError has drop glue: built eagerly, every call drops it again.
 #[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn sample_kernel_scalar(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
     bpp: usize,
@@ -107,7 +107,7 @@ pub(crate) fn sample_kernel_scalar(
 /// Writes `[x_start, x_end) x [y_start, y_end)` of `dst` from `map`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_kernel_remap_rows<F>(
-    src_rows: eidos_core::VisibleRows<'_>,
+    src_rows: &eidos_core::VisibleRows<'_>,
     src_width: usize,
     src_height: usize,
     dst: &mut eidos_core::FrameLease,

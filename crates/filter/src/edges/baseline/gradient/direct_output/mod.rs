@@ -3,7 +3,7 @@ use super::*;
 use eidos_core::prelude::*;
 pub(crate) fn gradient_output_rows_clamp_direct(
     config: EdgeConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     magnitude: &mut crate::EdgeFrame,
     orientation: &mut crate::LumaFrame,
     luma_ring: &mut Vec<u8>,
@@ -25,25 +25,38 @@ pub(crate) fn gradient_output_rows_clamp_direct(
         });
     }
 
-    let mut magnitude_planes = magnitude.as_frame_mut().planes_mut();
-    let magnitude_plane =
-        magnitude_planes
-            .get_mut(0)
-            .ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "gradient magnitude plane is missing",
+    let magnitude_mutability = magnitude.as_frame().mutability();
+    let mut magnitude_write =
+        magnitude
+            .as_frame_mut()
+            .write()
+            .ok_or(EidosError::FrameNotWritable {
+                mutability: magnitude_mutability,
             })?;
-    let magnitude_stride = magnitude_plane.stride();
-    let magnitude_data = magnitude_plane.data();
+    let magnitude_plane = magnitude_write
+        .plane(0)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "gradient magnitude plane is missing",
+        })?;
+    let magnitude_stride = magnitude_plane.stride;
+    let magnitude_data = magnitude_plane.data;
 
-    let mut orientation_planes = orientation.as_frame_mut().planes_mut();
+    let orientation_mutability = orientation.as_frame().mutability();
+    let mut orientation_write =
+        orientation
+            .as_frame_mut()
+            .write()
+            .ok_or(EidosError::FrameNotWritable {
+                mutability: orientation_mutability,
+            })?;
     let orientation_plane =
-        orientation_planes
-            .get_mut(0)
+        orientation_write
+            .plane(0)
             .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "gradient orientation plane is missing",
             })?;
-    let orientation_stride = orientation_plane.stride();
-    let orientation_data = orientation_plane.data();
+    let orientation_stride = orientation_plane.stride;
+    let orientation_data = orientation_plane.data;
 
     match src.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => gradient_output_direct_native_rows(
@@ -93,7 +106,7 @@ pub(crate) fn gradient_output_rows_clamp_direct(
 }
 
 pub(crate) fn gradient_output_direct_native_rows(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     height: usize,
     plan: GradientKernelPlan,
@@ -128,7 +141,7 @@ pub(crate) fn gradient_output_direct_native_rows(
 /// auxiliary rows. `None` when the source is not native, the scheduler would
 /// stay serial, or the orientation plane is strided.
 pub(crate) fn gradient_output_direct_native_rows_parallel(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     plan: GradientKernelPlan,
     magnitude: &mut crate::EdgeFrame,
     orientation: &mut crate::LumaFrame,
@@ -146,12 +159,13 @@ pub(crate) fn gradient_output_direct_native_rows_parallel(
     {
         return Ok(None);
     }
-    let Some(orientation) = orientation
+    let Some(mut orientation) = orientation
         .as_frame_mut()
         .try_as_contiguous_visible_plane_mut(0)?
     else {
         return Ok(None);
     };
+    let orientation = orientation.data();
     if orientation.len() != width.saturating_mul(height) {
         return Ok(None);
     }

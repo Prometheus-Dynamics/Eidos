@@ -8,6 +8,7 @@ use crate::{
     TileMeanStddevFixedPointNormalize, TileMeanStddevNormalize, TileMeanStddevNormalizeConfig,
     TilePercentileContrastConfig, TilePercentileContrastStretch, UnsharpMask, UnsharpMaskConfig,
 };
+use eidos_core::FrameLeaseCompat as _;
 use eidos_core::{
     CvBackendKind, CvDimensions, CvMetricsState, CvOperationId, CvParallelismKind,
     CvPathDeclaration, CvPathKind, CvRun, EidosError, FourCc,

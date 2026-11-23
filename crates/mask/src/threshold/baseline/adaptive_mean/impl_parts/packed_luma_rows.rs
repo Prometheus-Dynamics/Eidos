@@ -28,7 +28,7 @@ pub(crate) fn adaptive_mean_radius3_packed_rows_u16(
         summed_y_max = RADIUS.min(height.saturating_sub(1));
         for yy in summed_y_min..=summed_y_max {
             let src_row = ensure_adaptive_mean_packed_luma_row(
-                src,
+                &src,
                 width,
                 yy,
                 bpp,
@@ -48,7 +48,7 @@ pub(crate) fn adaptive_mean_radius3_packed_rows_u16(
         let y_max = y.saturating_add(RADIUS).min(height.saturating_sub(1));
         while summed_y_min < y_min {
             let src_row = match ensure_adaptive_mean_packed_luma_row(
-                src,
+                &src,
                 width,
                 summed_y_min,
                 bpp,
@@ -68,7 +68,7 @@ pub(crate) fn adaptive_mean_radius3_packed_rows_u16(
         while summed_y_max < y_max {
             summed_y_max += 1;
             let src_row = match ensure_adaptive_mean_packed_luma_row(
-                src,
+                &src,
                 width,
                 summed_y_max,
                 bpp,
@@ -86,7 +86,7 @@ pub(crate) fn adaptive_mean_radius3_packed_rows_u16(
         }
         let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
         let src_data = match ensure_adaptive_mean_packed_luma_row(
-            src,
+            &src,
             width,
             y,
             bpp,
@@ -116,7 +116,7 @@ pub(crate) fn adaptive_mean_radius3_packed_rows_u16(
 }
 
 pub(crate) fn ensure_adaptive_mean_packed_luma_row<'a>(
-    src: eidos_frame::LumaRows<'_>,
+    src: &eidos_frame::LumaRows<'_>,
     width: usize,
     y: usize,
     _bpp: usize,

@@ -86,7 +86,7 @@ impl ConvolveLuma {
         // decoded once so the native route runs in parallel.
         let decoded = self.derived_luma.decode_if(
             uses_i16_luma_ring(self.config, src_rows.kind()),
-            src_rows,
+            &src_rows,
             CONVOLUTION_DERIVED_DECODE_HINT,
         )?;
         let src_rows = self.derived_luma.rows_or(src_rows)?;
@@ -107,12 +107,12 @@ impl ConvolveLuma {
                 if uses_luma_ring {
                     let mut dst_rows = match args.dst.as_frame_mut().visible_rows_mut(0) {
                         Ok(rows) => rows,
-                        Err(err) => return (Err(EidosError::from(err)), None),
+                        Err(err) => return (Err(err), None),
                     };
                     return (
                         convolve_rows(
                             self.config,
-                            src_rows,
+                            &src_rows,
                             &mut dst_rows,
                             &mut self.luma_ring,
                             &mut self.luma_tags,
@@ -124,7 +124,7 @@ impl ConvolveLuma {
                     args.dst.as_frame_mut(),
                     0,
                     work_hint,
-                    |y, dst| convolve_i16_row(self.config, src_rows, y, dst),
+                    |y, dst| convolve_i16_row(self.config, &src_rows, y, dst),
                 ) {
                     Ok(report) => (Ok(()), Some(report)),
                     Err(err) => (Err(err), None),
@@ -237,7 +237,7 @@ impl ConvolveLumaF32 {
         // decoded once so the native route runs in parallel.
         let decoded = self.derived_luma.decode_if(
             uses_f32_luma_ring(evaluator, src_rows.kind()),
-            src_rows,
+            &src_rows,
             CONVOLUTION_DERIVED_DECODE_HINT,
         )?;
         let src_rows = self.derived_luma.rows_or(src_rows)?;
@@ -262,13 +262,13 @@ impl ConvolveLumaF32 {
                     // the contiguous-luma cross-sharpen kernels write every row.
                     let offset = self.plan.config.offset as i32;
                     match for_each_clamped_row_triple(
-                        src_rows,
+                        &src_rows,
                         args.dst.as_frame_mut(),
                         &self.rings,
                         |[a, b, c], dst| write_cross_sharpen_luma_row(a, b, c, dst, offset),
                     ) {
                         Ok(report) => {
-                            transient_scratch = clamped_triple_ring_bytes(src_rows)
+                            transient_scratch = clamped_triple_ring_bytes(&src_rows)
                                 .saturating_mul(report.worker_threads());
                             (Ok(()), Some(report))
                         }
@@ -277,12 +277,12 @@ impl ConvolveLumaF32 {
                 } else if uses_luma_ring {
                     let mut dst_rows = match args.dst.as_frame_mut().visible_rows_mut(0) {
                         Ok(rows) => rows,
-                        Err(err) => return (Err(EidosError::from(err)), None),
+                        Err(err) => return (Err(err), None),
                     };
                     (
                         convolve_f32_rows(
                             evaluator,
-                            src_rows,
+                            &src_rows,
                             &mut dst_rows,
                             &mut self.luma_ring,
                             &mut self.luma_tags,
@@ -294,7 +294,7 @@ impl ConvolveLumaF32 {
                         args.dst.as_frame_mut(),
                         0,
                         work_hint,
-                        |y, dst| convolve_f32_row(evaluator, src_rows, y, dst),
+                        |y, dst| convolve_f32_row(evaluator, &src_rows, y, dst),
                     ) {
                         Ok(report) => (Ok(()), Some(report)),
                         Err(err) => (Err(err), None),

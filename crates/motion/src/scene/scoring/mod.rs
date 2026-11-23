@@ -10,8 +10,8 @@ use eidos_frame::{LumaRowPairDeltaHistogramStats, LumaSourceKind};
 /// never changes the result.
 fn fold_row_pairs<State: Send>(
     prev_frame: &FrameLease,
-    prev: LumaRows<'_>,
-    current: LumaRows<'_>,
+    prev: &LumaRows<'_>,
+    current: &LumaRows<'_>,
     init: impl Fn() -> State + Sync,
     fold: impl Fn(&mut State, eidos_frame::LumaRow<'_>, eidos_frame::LumaRow<'_>) -> EidosResult<()>
     + Sync,
@@ -34,8 +34,8 @@ fn fold_row_pairs<State: Send>(
 /// that summed them; a frame without rows reports `ScalarSpecialized`.
 pub(crate) fn sum_scene_rows(
     prev_frame: &FrameLease,
-    prev: LumaRows<'_>,
-    current: LumaRows<'_>,
+    prev: &LumaRows<'_>,
+    current: &LumaRows<'_>,
 ) -> EidosResult<(SceneChangeScore, CvBackendKind, ExecutionSummary)> {
     let width = prev.width();
     let height = prev.len();
@@ -120,8 +120,8 @@ fn lanes_sum_faster(prev: LumaSourceKind, current: LumaSourceKind) -> bool {
 
 pub(crate) fn score_scene_rows(
     prev_frame: &FrameLease,
-    prev: LumaRows<'_>,
-    current: LumaRows<'_>,
+    prev: &LumaRows<'_>,
+    current: &LumaRows<'_>,
     config: SceneChangeConfig,
 ) -> EidosResult<(SceneChangeScore, ExecutionSummary)> {
     let (stats, executor) = fold_row_pairs(
@@ -148,8 +148,8 @@ pub(crate) fn score_scene_rows(
 
 pub(crate) fn report_scene_rows(
     prev_frame: &FrameLease,
-    prev: LumaRows<'_>,
-    current: LumaRows<'_>,
+    prev: &LumaRows<'_>,
+    current: &LumaRows<'_>,
     config: SceneChangeConfig,
 ) -> EidosResult<(SceneChangeReport, ExecutionSummary)> {
     let (stats, executor) = fold_row_pairs(
@@ -185,7 +185,7 @@ fn add_stats(total: &mut LumaRowPairDeltaHistogramStats, other: LumaRowPairDelta
     }
 }
 
-fn scene_score(prev: LumaRows<'_>, stats: LumaRowPairDeltaHistogramStats) -> SceneChangeScore {
+fn scene_score(prev: &LumaRows<'_>, stats: LumaRowPairDeltaHistogramStats) -> SceneChangeScore {
     let width = prev.width();
     let height = prev.len();
     let total_pixels = width.saturating_mul(height);

@@ -64,7 +64,7 @@ fn fast_routes_agree_with_scalar() {
                     };
                     let mut want = Vec::new();
                     detect_fast(
-                        image,
+                        &image,
                         config,
                         &mut FastScratch::default(),
                         Route::Scalar,
@@ -72,7 +72,7 @@ fn fast_routes_agree_with_scalar() {
                     );
                     for route in Route::all() {
                         let mut got = Vec::new();
-                        detect_fast(image, config, &mut FastScratch::default(), route, &mut got);
+                        detect_fast(&image, config, &mut FastScratch::default(), route, &mut got);
                         assert_eq!(got, want, "{w}x{h} {config:?} {route:?}");
                     }
                 }
@@ -92,7 +92,7 @@ fn response_routes_agree_with_scalar() {
             ] {
                 let mut want = Vec::new();
                 response_map(
-                    image,
+                    &image,
                     bs,
                     measure,
                     &mut ResponseScratch::default(),
@@ -103,7 +103,7 @@ fn response_routes_agree_with_scalar() {
                 for route in Route::all() {
                     let mut got = Vec::new();
                     response_map(
-                        image,
+                        &image,
                         bs,
                         measure,
                         &mut ResponseScratch::default(),
@@ -136,10 +136,10 @@ fn pyramid_resize_routes_agree_with_scalar() {
         let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
         for scale in [1.2, 1.5, 2.0] {
             let mut want = Pyramid::default();
-            want.build(image, 4, scale, 5, Route::Scalar);
+            want.build(&image, 4, scale, 5, Route::Scalar);
             for route in Route::all() {
                 let mut got = Pyramid::default();
-                got.build(image, 4, scale, 5, route);
+                got.build(&image, 4, scale, 5, route);
                 for level in 0..4 {
                     let info = want.levels[level];
                     if info.width == 0 || info.height == 0 {
@@ -166,11 +166,11 @@ fn pyramid_smoothing_routes_agree_with_scalar() {
     for (w, h, img) in images() {
         let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
         let mut want = Pyramid::default();
-        want.build(image, 3, 1.2, 32, Route::Scalar);
+        want.build(&image, 3, 1.2, 32, Route::Scalar);
         want.smooth(Route::Scalar);
         for route in Route::all() {
             let mut got = Pyramid::default();
-            got.build(image, 3, 1.2, 32, route);
+            got.build(&image, 3, 1.2, 32, route);
             got.smooth(route);
             for level in 0..3 {
                 let (a, b) = (got.smoothed_padded(level), want.smoothed_padded(level));
@@ -256,7 +256,7 @@ fn orb_and_brief_routes_agree_with_scalar() {
             let (mut kp, mut desc) = (Vec::new(), BinaryDescriptors::default());
             Orb::new(OrbConfig::default())
                 .run(
-                    image,
+                    image.as_borrowed(),
                     eidos_core::FourCc::R8,
                     &mut kp,
                     Some(&mut desc),
@@ -266,7 +266,7 @@ fn orb_and_brief_routes_agree_with_scalar() {
             let (mut points, mut brief) = (kp.clone(), BinaryDescriptors::default());
             Brief::new(BriefConfig::default())
                 .compute_routed(
-                    image,
+                    image.as_borrowed(),
                     eidos_core::FourCc::R8,
                     &mut points,
                     &mut brief,

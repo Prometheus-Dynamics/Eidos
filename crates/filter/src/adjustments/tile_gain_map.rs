@@ -92,14 +92,18 @@ fn gain_map_correct(
         return Ok(executor);
     }
 
-    let mut planes = frame.as_frame_mut().planes_mut();
-    let Some(mut plane) = planes.pop() else {
+    let mutability = frame.as_frame().mutability();
+    let mut write = frame
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let Some(plane) = write.plane(0) else {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "tile mean gain-map correction frame has no luma plane",
         });
     };
-    let stride = plane.stride();
-    let data = plane.data();
+    let stride = plane.stride;
+    let data = plane.data;
 
     for tile_y in 0..tiles_y {
         let y0 = tile_y * tile_height;

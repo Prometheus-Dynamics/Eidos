@@ -1,5 +1,5 @@
 use super::*;
-use eidos_core::{FrameLease, MaskFrame};
+use eidos_core::{FrameLease, FrameLeaseCompat as _, MaskFrame};
 use eidos_frame::{FrameFormatClass, PackedChannels};
 use eidos_test_fixtures::{FixtureSize, FrameFixture};
 

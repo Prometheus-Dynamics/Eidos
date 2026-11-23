@@ -43,7 +43,7 @@ pub(super) fn cell_and_patch_offsets_saturate_next_to_the_i32_ends() {
                         taps.push(
                             sample_luma(
                                 border,
-                                rows,
+                                &rows,
                                 SOURCE.width,
                                 SOURCE.height,
                                 origin.x.saturating_add(xx as i32),
@@ -53,7 +53,7 @@ pub(super) fn cell_and_patch_offsets_saturate_next_to_the_i32_ends() {
                         );
                     }
                 }
-                let got = sample_cell_luma(mode, border, rows, SOURCE, origin, cell).unwrap();
+                let got = sample_cell_luma(mode, border, &rows, SOURCE, origin, cell).unwrap();
                 if mode == CellSamplerMode::Max {
                     assert_eq!(got, *taps.iter().max().unwrap());
                 }
@@ -61,7 +61,7 @@ pub(super) fn cell_and_patch_offsets_saturate_next_to_the_i32_ends() {
                     assert_eq!(got, *taps.iter().min().unwrap());
                 }
             }
-            assert!(sample_cell_luma(mode, BorderMode::Skip, rows, SOURCE, origin, cell).is_err());
+            assert!(sample_cell_luma(mode, BorderMode::Skip, &rows, SOURCE, origin, cell).is_err());
         }
     }
 
@@ -84,7 +84,7 @@ pub(super) fn cell_and_patch_offsets_saturate_next_to_the_i32_ends() {
     let mut dst = vec![PixelValue::rgba(0, 0, 0, 0); 9];
     fill_color_patch(
         BorderMode::Clamp,
-        color,
+        &color,
         source,
         PatchOrigin {
             x: i32::MAX - 1,
@@ -94,7 +94,7 @@ pub(super) fn cell_and_patch_offsets_saturate_next_to_the_i32_ends() {
         &mut dst,
     )
     .unwrap();
-    let corner = sample_pixel_value(BorderMode::Clamp, color, 3, 2, i32::MAX, i32::MIN).unwrap();
+    let corner = sample_pixel_value(BorderMode::Clamp, &color, 3, 2, i32::MAX, i32::MIN).unwrap();
     assert!(dst.iter().all(|&value| value == corner));
 }
 
@@ -122,7 +122,7 @@ pub(super) fn nearest_grids_refuse_non_finite_centres_like_bilinear() {
             assert!(
                 sample_grid_luma_centers_into(
                     BorderMode::Clamp,
-                    rows,
+                    &rows,
                     SOURCE,
                     g,
                     interpolation,
@@ -134,7 +134,7 @@ pub(super) fn nearest_grids_refuse_non_finite_centres_like_bilinear() {
             assert!(
                 sample_homography_grid_luma_centers_into(
                     BorderMode::Clamp,
-                    rows,
+                    &rows,
                     SOURCE,
                     identity,
                     g,
@@ -159,7 +159,7 @@ pub(super) fn nearest_grids_refuse_non_finite_centres_like_bilinear() {
         assert!(
             sample_homography_grid_luma_centers_into(
                 BorderMode::Clamp,
-                rows,
+                &rows,
                 SOURCE,
                 identity,
                 far,

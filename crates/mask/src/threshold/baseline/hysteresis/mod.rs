@@ -81,14 +81,16 @@ fn hysteresis_threshold_rows_with_queue<Q: HysteresisQueue>(
         ..HysteresisThresholdDiagnostics::default()
     };
 
-    let mut planes = dst.as_frame_mut().planes_mut();
-    let plane = planes
-        .get_mut(0)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "hysteresis threshold output has no writable plane",
-        })?;
-    let stride = plane.stride();
-    let state = plane.data();
+    let mutability = dst.as_frame().mutability();
+    let mut write = dst
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let plane = write.plane(0).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "hysteresis threshold output has no writable plane",
+    })?;
+    let stride = plane.stride;
+    let state = plane.data;
 
     let classify_start = eidos_core::time::Instant::now();
     for y in 0..height {

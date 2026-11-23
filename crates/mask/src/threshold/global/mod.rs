@@ -62,7 +62,7 @@ fn histogram_threshold_rows(
     let (parallel, backend) = eidos_frame::backend_tally::tally(CvBackendKind::Scalar, || {
         histogram_threshold_parallel(
             args.src,
-            source_rows,
+            &source_rows,
             args.dst.as_frame_mut(),
             histogram,
             level_for_histogram,
@@ -72,7 +72,7 @@ fn histogram_threshold_rows(
         return Ok((level, backend, executor));
     }
     let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-    let luma_location = build_global_threshold_histogram(source_rows, &mut dst_rows, histogram)?;
+    let luma_location = build_global_threshold_histogram(&source_rows, &mut dst_rows, histogram)?;
     let level = level_for_histogram(histogram);
     let backend = match luma_location {
         GlobalThresholdLumaLocation::Source => {

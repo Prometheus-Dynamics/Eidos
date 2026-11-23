@@ -10,7 +10,7 @@ use eidos_core::prelude::*;
 /// retained luma-ring route, so that route never races over shared scratch.
 pub(crate) fn convolve_i16_row(
     config: ConvolutionConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     y: usize,
     dst: &mut [u8],
 ) -> EidosResult<()> {
@@ -208,7 +208,7 @@ fn write_i16_3x3_native_row(
 
 pub(crate) fn convolve_rows(
     config: ConvolutionConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     luma_ring: &mut Vec<u8>,
     luma_tags: &mut Vec<usize>,
@@ -259,7 +259,7 @@ pub(crate) fn convolve_rows(
 
 pub(crate) fn convolve_f32_rows(
     evaluator: F32KernelEvaluator<'_>,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     luma_ring: &mut Vec<u8>,
     luma_tags: &mut Vec<usize>,
@@ -304,7 +304,7 @@ pub(crate) fn convolve_f32_rows(
 
 pub(crate) fn convolve_rows_clamp(
     config: ConvolutionConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     width: usize,
     height: usize,
@@ -372,7 +372,7 @@ pub(crate) fn convolve_rows_clamp(
 
 pub(crate) fn convolve_cross_sharpen_rows_3x3_clamp(
     config: ConvolutionConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     width: usize,
     height: usize,
@@ -413,7 +413,7 @@ pub(crate) fn convolve_cross_sharpen_rows_3x3_clamp(
 
 pub(crate) fn convolve_cross_sharpen_rows_3x3_clamp_native(
     config: ConvolutionConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     width: usize,
     height: usize,
@@ -441,7 +441,7 @@ pub(crate) fn convolve_cross_sharpen_rows_3x3_clamp_native(
 
 pub(crate) fn convolve_rows_3x3_clamp(
     config: ConvolutionConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     width: usize,
     height: usize,
@@ -498,7 +498,7 @@ pub(crate) fn convolve_rows_3x3_clamp(
 
 pub(crate) fn convolve_rows_3x3_clamp_native(
     config: ConvolutionConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     width: usize,
     height: usize,

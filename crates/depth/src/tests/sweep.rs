@@ -293,7 +293,11 @@ fn rejects_bad_input() {
     };
     let mut map = DepthMap::new();
     let mut sweep = PlaneSweep::new(config());
-    assert!(sweep.compute(&calibration, view, &[], &mut map).is_err());
+    assert!(
+        sweep
+            .compute(&calibration, view.as_borrowed(), &[], &mut map)
+            .is_err()
+    );
     for bad in [
         PlaneSweepConfig {
             min_depth: 0.0,
@@ -311,7 +315,12 @@ fn rejects_bad_input() {
         sweep.set_config(bad);
         assert!(
             sweep
-                .compute(&calibration, view, &[view], &mut map)
+                .compute(
+                    &calibration,
+                    view.as_borrowed(),
+                    &[view.as_borrowed()],
+                    &mut map
+                )
                 .is_err()
         );
     }
@@ -323,7 +332,7 @@ fn rejects_bad_input() {
     sweep.set_config(config());
     assert!(
         sweep
-            .compute(&calibration, view, &[other], &mut map)
+            .compute(&calibration, view.as_borrowed(), &[other], &mut map)
             .is_err()
     );
 }

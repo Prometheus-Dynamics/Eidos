@@ -3,6 +3,7 @@ use crate::{OverlayFrame, PointF, PointI, Quad, RectI, RotatedRect};
 use eidos_aruco::ArucoDetections;
 use eidos_calibration::{CameraCalibration, DevicePose};
 use eidos_contour::Contours;
+use eidos_core::FrameLeaseCompat as _;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 use eidos_core::{FrameLease, HeatMapFrame, MaskFrame, Rgba8};

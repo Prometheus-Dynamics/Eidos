@@ -1,5 +1,5 @@
 use super::*;
-use eidos_core::FrameLease;
+use eidos_core::{FrameLease, FrameLeaseCompat as _};
 use eidos_test_fixtures::{FixtureSize, FrameFixture};
 
 mod corner_accuracy;

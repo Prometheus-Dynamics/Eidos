@@ -272,40 +272,64 @@ fn mask_combine_rejects_either_tight_source_aliasing_destination() {
         height: 2,
     };
     let resolution = eidos_core::Resolution::new(size.width, size.height).expect("resolution");
-    let format =
-        eidos_core::MediaFormat::new(FourCc::R8, resolution, eidos_core::ColorSpace::Unknown);
-    let layout = || {
-        vec![eidos_core::PlaneLayout {
-            offset: 0,
-            len: 16,
-            stride: 8,
-        }]
-        .into()
-    };
+    let format = eidos_core::MediaFormat::new(
+        FourCc::R8,
+        resolution,
+        eidos_core::ColorSpace::Unknown,
+        eidos_core::ColorRange::Unknown,
+    );
+    let layouts =
+        eidos_core::Layouts::new(&[eidos_core::PlaneLayout::new(0, 8, 16)]).expect("layouts");
 
     for alias_lhs in [true, false] {
-        let backing: eidos_core::sync::Arc<dyn eidos_core::ExternalBacking> =
-            eidos_core::sync::Arc::new(GrayscaleArithmeticAliasBacking(vec![0x5a; 16]));
-        let aliased = MaskFrame::try_from_frame(eidos_core::FrameLease::from_external(
-            eidos_core::FrameMeta::new(format, 0),
-            layout(),
-            backing.clone(),
-        ))
-        .expect("aliased source mask");
-        let mut dst = MaskFrame::try_from_frame(eidos_core::FrameLease::from_external(
-            eidos_core::FrameMeta::new(format, 0),
-            layout(),
-            backing,
-        ))
+        let shared = std::sync::Arc::new(eidos_core::HostMemory::new(16));
+        let aliased_pool: eidos_core::FramePool<()> = eidos_core::FramePool::new(
+            eidos_core::BufferSize::new(16, 0),
+            [Box::new(GrayscaleArithmeticAliasBacking(shared.clone()))
+                as Box<dyn eidos_core::BufferMemory>],
+        )
+        .expect("aliased pool");
+        let dst_pool: eidos_core::FramePool<()> = eidos_core::FramePool::new(
+            eidos_core::BufferSize::new(16, 0),
+            [Box::new(GrayscaleArithmeticAliasBacking(shared))
+                as Box<dyn eidos_core::BufferMemory>],
+        )
+        .expect("dst pool");
+        let mut aliased_frame = aliased_pool
+            .acquire(eidos_core::FrameEntry::new(0, 0, format, layouts))
+            .expect("aliased frame");
+        aliased_frame
+            .write()
+            .expect("write")
+            .plane(0)
+            .expect("plane")
+            .data
+            .fill(0x5a);
+        let aliased = MaskFrame::try_from_frame(aliased_frame).expect("aliased source mask");
+        let mut dst = MaskFrame::try_from_frame(
+            dst_pool
+                .acquire(eidos_core::FrameEntry::new(0, 0, format, layouts))
+                .expect("dst frame"),
+        )
         .expect("aliased destination mask");
-        let other_backing: eidos_core::sync::Arc<dyn eidos_core::ExternalBacking> =
-            eidos_core::sync::Arc::new(GrayscaleArithmeticAliasBacking(vec![0x33; 16]));
-        let other = MaskFrame::try_from_frame(eidos_core::FrameLease::from_external(
-            eidos_core::FrameMeta::new(format, 0),
-            layout(),
-            other_backing,
-        ))
-        .expect("separate external source mask");
+        let other_shared = std::sync::Arc::new(eidos_core::HostMemory::new(16));
+        let other_pool: eidos_core::FramePool<()> = eidos_core::FramePool::new(
+            eidos_core::BufferSize::new(16, 0),
+            [Box::new(GrayscaleArithmeticAliasBacking(other_shared))
+                as Box<dyn eidos_core::BufferMemory>],
+        )
+        .expect("other pool");
+        let mut other_frame = other_pool
+            .acquire(eidos_core::FrameEntry::new(0, 0, format, layouts))
+            .expect("other frame");
+        other_frame
+            .write()
+            .expect("write")
+            .plane(0)
+            .expect("plane")
+            .data
+            .fill(0x33);
+        let other = MaskFrame::try_from_frame(other_frame).expect("separate external source mask");
         let (lhs, rhs) = if alias_lhs {
             (&aliased, &other)
         } else {
@@ -528,8 +552,10 @@ fn mask_copy_fill_and_sparse_apply_support_roi_workflows() {
                 }),
             })
             .expect("copy roi");
-        let rows = dst.as_frame().visible_rows(0).expect("rows");
-        assert_eq!(rows.row(1).unwrap().data(), &[0, 1, 2, 3, 0]);
+        {
+            let rows = dst.as_frame().visible_rows(0).expect("rows");
+            assert_eq!(rows.row(1).unwrap().data(), &[0, 1, 2, 3, 0]);
+        }
 
         MaskFill::new()
             .apply(MaskFillArgs {
@@ -1539,28 +1565,38 @@ fn grayscale_arithmetic_rejects_tight_source_destination_alias_before_dispatch()
         height: 2,
     };
     let resolution = eidos_core::Resolution::new(size.width, size.height).expect("resolution");
-    let format =
-        eidos_core::MediaFormat::new(FourCc::R8, resolution, eidos_core::ColorSpace::Unknown);
-    let backing: eidos_core::sync::Arc<dyn eidos_core::ExternalBacking> =
-        eidos_core::sync::Arc::new(GrayscaleArithmeticAliasBacking(vec![0x5a; 16]));
-    let layout = || {
-        vec![eidos_core::PlaneLayout {
-            offset: 0,
-            len: 16,
-            stride: 8,
-        }]
-        .into()
-    };
-    let lhs = eidos_core::FrameLease::from_external(
-        eidos_core::FrameMeta::new(format, 0),
-        layout(),
-        backing.clone(),
+    let format = eidos_core::MediaFormat::new(
+        FourCc::R8,
+        resolution,
+        eidos_core::ColorSpace::Unknown,
+        eidos_core::ColorRange::Unknown,
     );
-    let dst_frame = eidos_core::FrameLease::from_external(
-        eidos_core::FrameMeta::new(format, 0),
-        layout(),
-        backing,
-    );
+    let layouts =
+        eidos_core::Layouts::new(&[eidos_core::PlaneLayout::new(0, 8, 16)]).expect("layouts");
+    let shared = std::sync::Arc::new(eidos_core::HostMemory::new(16));
+    let lhs_pool: eidos_core::FramePool<()> = eidos_core::FramePool::new(
+        eidos_core::BufferSize::new(16, 0),
+        [Box::new(GrayscaleArithmeticAliasBacking(shared.clone()))
+            as Box<dyn eidos_core::BufferMemory>],
+    )
+    .expect("lhs pool");
+    let dst_pool: eidos_core::FramePool<()> = eidos_core::FramePool::new(
+        eidos_core::BufferSize::new(16, 0),
+        [Box::new(GrayscaleArithmeticAliasBacking(shared)) as Box<dyn eidos_core::BufferMemory>],
+    )
+    .expect("dst pool");
+    let mut lhs = lhs_pool
+        .acquire(eidos_core::FrameEntry::new(0, 0, format, layouts))
+        .expect("lhs");
+    lhs.write()
+        .expect("write")
+        .plane(0)
+        .expect("plane")
+        .data
+        .fill(0x5a);
+    let dst_frame = dst_pool
+        .acquire(eidos_core::FrameEntry::new(0, 0, format, layouts))
+        .expect("dst");
     let mut dst = MaskFrame::try_from_frame(dst_frame).expect("destination mask");
     let rhs = FrameFixture::new(size).build().expect("rhs");
 
@@ -1689,15 +1725,25 @@ fn grayscale_arithmetic_oracle(
 }
 
 #[derive(Debug)]
-struct GrayscaleArithmeticAliasBacking(Vec<u8>);
+struct GrayscaleArithmeticAliasBacking(std::sync::Arc<eidos_core::HostMemory>);
 
-impl eidos_core::ExternalBacking for GrayscaleArithmeticAliasBacking {
-    fn plane_data(&self, index: usize) -> Option<&[u8]> {
-        (index == 0).then_some(self.0.as_slice())
+// SAFETY: delegates every `BufferMemory` invariant to the wrapped `HostMemory`
+// allocation, which remains valid and CPU-writable for the lifetime of this handle.
+#[allow(unsafe_code)]
+unsafe impl eidos_core::BufferMemory for GrayscaleArithmeticAliasBacking {
+    fn kind(&self) -> eidos_core::MemoryKind {
+        eidos_core::MemoryKind::Host
     }
 
-    fn host_spans(&self, span: &mut dyn FnMut(usize, usize)) -> bool {
-        span(self.0.as_ptr() as usize, self.0.len());
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn cpu_ptr(&self) -> Option<core::ptr::NonNull<u8>> {
+        self.0.cpu_ptr()
+    }
+
+    fn cpu_writable(&self) -> bool {
         true
     }
 }

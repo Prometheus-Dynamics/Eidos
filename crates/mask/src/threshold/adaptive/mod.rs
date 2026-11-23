@@ -245,8 +245,8 @@ impl BradleyRothThreshold {
                         reason: "Bradley-Roth threshold source luma shape and destination mask shape differ",
                     });
                 }
-                if bradley_roth_vector_route(rule, config.radius, source_rows) {
-                    column_planes.resize(window_threshold_buffer_len(source_rows), 0);
+                if bradley_roth_vector_route(rule, config.radius, &source_rows) {
+                    column_planes.resize(window_threshold_buffer_len(&source_rows), 0);
                     let rows = 0..source_rows.len();
                     return box_threshold_rows(
                         rule,
@@ -287,7 +287,7 @@ const BRADLEY_ROTH_THRESHOLD_PATHS: &[CvPathDeclaration] =
 fn bradley_roth_vector_route(
     rule: BradleyRothRule,
     radius: usize,
-    src: eidos_frame::LumaRows<'_>,
+    src: &eidos_frame::LumaRows<'_>,
 ) -> bool {
     let integral_max = 2 * 255 * (src.width() as u64) * (src.len() as u64);
     crate::luma_vector::vector_hardware_selected()

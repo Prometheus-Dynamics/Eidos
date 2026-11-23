@@ -106,7 +106,7 @@ impl Brief {
         let image = BorrowedLuma::from_frame(frame)?;
         self.compute_routed(
             image,
-            frame.meta().format.code,
+            frame.format().code,
             keypoints,
             descriptors,
             Route::best(),
@@ -133,9 +133,9 @@ impl Brief {
             pyramid,
             ..
         } = self;
-        metrics.measure(format, FourCc::R8, grey_dimensions(image), || {
+        metrics.measure(format, FourCc::R8, grey_dimensions(&image), || {
             run_by_image_border(keypoints, image.width(), image.height(), border);
-            pyramid.build(image, 1, 2.0, 3, route);
+            pyramid.build(&image, 1, 2.0, 3, route);
             let backend = pyramid.smooth_around(route, keypoints, false, sampler.reach(false));
             sampler.describe(pyramid, keypoints, descriptors, false, route);
             let mut run = CvRun::new(CvPathKind::Native, backend);

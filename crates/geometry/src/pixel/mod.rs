@@ -1,5 +1,5 @@
 use crate::{EidosResult, PixelValue, PointI};
-use eidos_core::{EidosError, FourCc, FrameLease};
+use eidos_core::{EidosError, FourCc, FrameLease, FrameLeaseCompat as _};
 use eidos_frame::{
     FrameFormatClass, read_pixel_value, validate_readable, validate_writable, write_pixel_value,
 };

@@ -15,7 +15,8 @@ use eidos_aruco::{
     QuadDetectionDecoder, RefinedCorners, SUBPIXEL_QUAD_EDGE_OFFSET, ValidatedDetections,
     dictionary, rescale_quads_subpixel,
 };
-use eidos_core::{FrameLease, MaskFrame};
+use eidos_core::prelude::*;
+use eidos_core::{FrameLease, MaskFrame, allocate_host_frame};
 use eidos_detectors::aruco::{
     ArucoDetector, ArucoDetectorConfig, ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig,
     CandidateQuadFinder, CandidateQuadFinderArgs, CandidateQuadFinderConfig, CompactRunImage,
@@ -131,11 +132,11 @@ fn marker_scene(width: u32, height: u32) -> FrameLease {
 fn mask_frame_for(frame: &FrameLease) -> MaskFrame {
     let format = eidos_core::MediaFormat::new(
         eidos_core::FourCc::R8,
-        frame.meta().format.resolution,
+        frame.format().resolution,
         eidos_core::ColorSpace::Unknown,
-    );
         eidos_core::ColorRange::Unknown,
-    MaskFrame::from_frame_unchecked(FrameLease::allocate_host_owned(format, 0).expect("mask"))
+    );
+    MaskFrame::from_frame_unchecked(allocate_host_frame(format, 0, None, None).expect("mask"))
 }
 
 #[test]

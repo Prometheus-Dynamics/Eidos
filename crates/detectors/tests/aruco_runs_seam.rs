@@ -11,7 +11,8 @@
 //! simplification tolerances of the run quad's outline).
 
 use eidos_aruco::{ArucoDictionaryKind, ArucoQuad, ArucoQuads, BitGrid, PointI, dictionary};
-use eidos_core::{FrameLease, MaskFrame};
+use eidos_core::prelude::*;
+use eidos_core::{FrameLease, MaskFrame, allocate_host_frame};
 use eidos_detectors::aruco::{
     ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig, CandidateQuadFinder,
     CandidateQuadFinderArgs, CandidateQuadFinderConfig, CompactRunImage,
@@ -70,11 +71,11 @@ fn marker_scene(width: u32, height: u32, padding: usize, seed: u64) -> FrameLeas
 fn mask_frame_for(frame: &FrameLease) -> MaskFrame {
     let format = eidos_core::MediaFormat::new(
         eidos_core::FourCc::R8,
-        frame.meta().format.resolution,
+        frame.format().resolution,
         eidos_core::ColorSpace::Unknown,
-    );
         eidos_core::ColorRange::Unknown,
-    MaskFrame::from_frame_unchecked(FrameLease::allocate_host_owned(format, 0).expect("mask"))
+    );
+    MaskFrame::from_frame_unchecked(allocate_host_frame(format, 0, None, None).expect("mask"))
 }
 
 /// How far a run proposal's corner may sit from the walked outline's

@@ -34,7 +34,7 @@ pub(crate) trait WindowRule: Copy {
 
 /// Scratch bytes the window rows need for `src`: the two planes, plus the
 /// materialized luma of YUYV and packed color.
-pub(crate) fn window_threshold_buffer_len(src: LumaRows<'_>) -> usize {
+pub(crate) fn window_threshold_buffer_len(src: &LumaRows<'_>) -> usize {
     let planes = src.width().saturating_mul(2);
     match src.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => planes,
@@ -62,15 +62,15 @@ pub(crate) fn binomial3_threshold_supported<R: WindowRule>(rule: R) -> bool {
 
 /// Luma rows the window reads: native planes directly, other layouts
 /// materialized once into the scratch buffer.
-struct LumaSpan<'a> {
-    src: LumaRows<'a>,
+struct LumaSpan<'a, 'b> {
+    src: &'a LumaRows<'b>,
     luma: Option<&'a [u8]>,
 }
 
-impl<'a> LumaSpan<'a> {
+impl<'a, 'b> LumaSpan<'a, 'b> {
     /// Materializes rows `rows` when `src` is not native luma.
     fn new(
-        src: LumaRows<'a>,
+        src: &'a LumaRows<'b>,
         rows: core::ops::Range<usize>,
         luma: &'a mut [u8],
     ) -> EidosResult<Self> {
@@ -88,7 +88,7 @@ impl<'a> LumaSpan<'a> {
         })
     }
 
-    fn row(&self, y: usize) -> EidosResult<&'a [u8]> {
+    fn row(&self, y: usize) -> EidosResult<&[u8]> {
         let width = self.src.width();
         match self.luma {
             Some(luma) => Ok(&luma[y * width..(y + 1) * width]),
@@ -111,20 +111,21 @@ fn row_range(rows: core::ops::Range<usize>, height: usize) -> core::ops::Range<u
 }
 
 /// The luma span and column-sum planes one call works on.
-struct WindowRows<'a> {
-    span: LumaSpan<'a>,
+struct WindowRows<'a, 'b> {
+    span: LumaSpan<'a, 'b>,
     lo: &'a mut [u8],
     hi: &'a mut [u8],
     height: usize,
 }
 
-impl<'a> WindowRows<'a> {
+impl<'a, 'b> WindowRows<'a, 'b> {
     /// Splits `buffer` into zeroed planes and the luma of rows `luma_rows`.
     fn new(
-        src: LumaRows<'a>,
+        src: &'a LumaRows<'b>,
         luma_rows: core::ops::Range<usize>,
         buffer: &'a mut [u8],
     ) -> EidosResult<Self> {
+        let height = src.len();
         let (planes, luma) = buffer.split_at_mut(src.width() * 2);
         let (lo, hi) = planes.split_at_mut(src.width());
         lo.fill(0);
@@ -133,21 +134,22 @@ impl<'a> WindowRows<'a> {
             span: LumaSpan::new(src, luma_rows, luma)?,
             lo,
             hi,
-            height: src.len(),
+            height,
         })
     }
 
     /// The planes left in `buffer` by an earlier call over the same `src`,
     /// not zeroed. Native and NV12 luma only: other layouts are
     /// materialized by [`Self::new`], which needs every row.
-    fn resume(src: LumaRows<'a>, buffer: &'a mut [u8]) -> EidosResult<Self> {
+    fn resume(src: &'a LumaRows<'b>, buffer: &'a mut [u8]) -> EidosResult<Self> {
+        let height = src.len();
         let (planes, luma) = buffer.split_at_mut(src.width() * 2);
         let (lo, hi) = planes.split_at_mut(src.width());
         Ok(Self {
             span: LumaSpan::new(src, 0..0, luma)?,
             lo,
             hi,
-            height: src.len(),
+            height,
         })
     }
 
@@ -255,7 +257,7 @@ pub(crate) fn box_threshold_rows<R: WindowRule>(
         return Ok(());
     }
     let first = rows.start.saturating_sub(radius);
-    let mut window = WindowRows::new(src, first..(rows.end + radius).min(height), buffer)?;
+    let mut window = WindowRows::new(&src, first..(rows.end + radius).min(height), buffer)?;
     let mut summed = first..first;
     for_each_output_row(dst, width, rows, |y, dst| {
         window.box_row(rule, radius, &mut summed, y, dst)
@@ -264,7 +266,7 @@ pub(crate) fn box_threshold_rows<R: WindowRule>(
 
 /// Scratch bytes [`box_threshold_compact_runs`] needs for `src`: the window
 /// planes plus one output row.
-pub(crate) fn window_threshold_runs_buffer_len(src: LumaRows<'_>) -> usize {
+pub(crate) fn window_threshold_runs_buffer_len(src: &LumaRows<'_>) -> usize {
     window_threshold_buffer_len(src).saturating_add(src.width())
 }
 
@@ -288,7 +290,7 @@ pub(crate) fn box_threshold_compact_runs<R: WindowRule>(
         return Ok(());
     }
     let (row, planes) = buffer.split_at_mut(width);
-    let mut window = WindowRows::new(src, 0..height, planes)?;
+    let mut window = WindowRows::new(&src, 0..height, planes)?;
     let mut summed = 0..0;
     for y in 0..height {
         dst.begin_row(y);
@@ -358,10 +360,10 @@ pub(crate) fn box_threshold_compact_runs_advance<R: WindowRule>(
     }
     let (row, planes) = buffer.split_at_mut(width);
     let mut window = if cursor.started {
-        WindowRows::resume(src, planes)?
+        WindowRows::resume(&src, planes)?
     } else {
         cursor.started = true;
-        WindowRows::new(src, 0..height, planes)?
+        WindowRows::new(&src, 0..height, planes)?
     };
     let mut y = cursor.next_y;
     while y < height && window_end(y) <= rows_ready {
@@ -404,7 +406,7 @@ pub(crate) fn binomial3_threshold_rows<R: WindowRule>(
     if height == 0 || width == 0 {
         return Ok(());
     }
-    let mut window = WindowRows::new(src, 0..height, buffer)?;
+    let mut window = WindowRows::new(&src, 0..height, buffer)?;
     for_each_output_row(dst, width, 0..height, |y, dst| {
         window.binomial3_row(rule, y, dst)
     })
@@ -449,7 +451,10 @@ pub(crate) fn window_threshold_parallel<R: WindowRule + Sync>(
             let summed = summed.as_mut().expect("summed rows set above");
             let (lo, hi) = planes.split_at_mut(width);
             let mut window = WindowRows {
-                span: LumaSpan { src, luma: None },
+                span: LumaSpan {
+                    src: &src,
+                    luma: None,
+                },
                 lo,
                 hi,
                 height,
@@ -945,7 +950,7 @@ mod tests {
             })
             .collect();
         let mut dst = FrameFixture::new(size).build_mask().expect("dst");
-        let mut buffer = vec![0u8; window_threshold_buffer_len(rows)];
+        let mut buffer = vec![0u8; window_threshold_buffer_len(&rows)];
         let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0).expect("dst rows");
         let weights = match radius {
             Some(radius) => {

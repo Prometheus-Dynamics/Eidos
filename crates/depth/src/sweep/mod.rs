@@ -68,12 +68,22 @@ const UNSEEN_COST: u8 = u8::MAX;
 const UNSEEN_LIST: i16 = i16::MAX;
 
 /// One image of the sweep and its camera pose.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub struct SweepView<'a> {
     pub image: BorrowedLuma<'a>,
     /// The camera's pose in the common reference frame: reference-frame
     /// point `= reference_from_camera * camera point`.
     pub reference_from_camera: Se3Transform,
+}
+
+impl SweepView<'_> {
+    #[inline]
+    pub fn as_borrowed(&self) -> SweepView<'_> {
+        SweepView {
+            image: self.image.as_borrowed(),
+            reference_from_camera: self.reference_from_camera,
+        }
+    }
 }
 
 /// Settings of [`PlaneSweep`].
@@ -857,13 +867,18 @@ impl PlaneSweep {
             let coarse_calibration = calibration.halved(c.halvings as u32);
             self.coarse_grey.resize_with(neighbours.len() + 1, Vec::new);
             let size = halve(
-                reference.image,
+                reference.image.as_borrowed(),
                 c.halvings,
                 &mut self.coarse_tmp,
                 &mut self.coarse_grey[0],
             )?;
             for (n, grey) in neighbours.iter().zip(&mut self.coarse_grey[1..]) {
-                halve(n.image, c.halvings, &mut self.coarse_tmp, grey)?;
+                halve(
+                    n.image.as_borrowed(),
+                    c.halvings,
+                    &mut self.coarse_tmp,
+                    grey,
+                )?;
             }
             self.run.coarse_calibration = Some(coarse_calibration);
             self.run.coarse_size = size;
@@ -1112,12 +1127,19 @@ impl PlaneSweep {
                         if mode == CensusCost::Warp {
                             // The warp in bands of rows, then the census and
                             // the merge: one unit each.
-                            let image = neighbours[v].image;
+                            let image = neighbours[v].image.as_borrowed();
                             let height = image.height();
                             if self.run.plane_row < height {
                                 let rows = self.run.plane_row
                                     ..(self.run.plane_row + WARP_ROWS).min(height);
-                                self.view_warp_rows(image, v, grid_len, t, &config, rows.clone());
+                                self.view_warp_rows(
+                                    image.as_borrowed(),
+                                    v,
+                                    grid_len,
+                                    t,
+                                    &config,
+                                    rows.clone(),
+                                );
                                 self.run.plane_row = rows.end;
                             } else if self.run.census_row < height {
                                 let rows = self.run.census_row
@@ -1131,7 +1153,15 @@ impl PlaneSweep {
                                 self.run.plane_sub += 1;
                             }
                         } else {
-                            self.view_cost(neighbours[v].image, v, grid_len, t, &config, mode, k);
+                            self.view_cost(
+                                neighbours[v].image.as_borrowed(),
+                                v,
+                                grid_len,
+                                t,
+                                &config,
+                                mode,
+                                k,
+                            );
                             self.run.plane_sub += 1;
                         }
                     } else {
@@ -1621,10 +1651,11 @@ impl PlaneSweep {
         if mode != CensusCost::Warp {
             return self.view_cost_words(image, v, grid_len, t, config, mode, k);
         }
+        let width = image.width();
         let height = image.height();
         self.view_warp_rows(image, v, grid_len, t, config, 0..height);
-        self.view_census_rows(image.width(), height, config, 0..height);
-        self.view_merge(image.width(), height, config, k);
+        self.view_census_rows(width, height, config, 0..height);
+        self.view_merge(width, height, config, k);
     }
 
     /// The warp of one view's census onto the plane, for the rows `rows`

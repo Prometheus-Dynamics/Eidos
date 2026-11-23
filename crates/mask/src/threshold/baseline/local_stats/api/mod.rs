@@ -32,14 +32,14 @@ pub(crate) fn local_stats_threshold(
             LocalThresholdMode::Sauvola => box_window_rows(
                 LocalStatsRule::<true> { k_milli },
                 config.radius,
-                source_rows,
+                &source_rows,
                 &mut dst_rows,
                 window,
             ),
             LocalThresholdMode::Niblack => box_window_rows(
                 LocalStatsRule::<false> { k_milli },
                 config.radius,
-                source_rows,
+                &source_rows,
                 &mut dst_rows,
                 window,
             ),

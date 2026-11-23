@@ -285,7 +285,7 @@ mod tests {
                             .iter()
                             .map(|&[x, y]| {
                                 if x >= 0.0 && y >= 0.0 && x <= mx && y <= my {
-                                    crate::image::sample_bilinear(image, x, y)
+                                    crate::image::sample_bilinear(image.as_borrowed(), x, y)
                                 } else {
                                     border
                                 }

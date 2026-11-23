@@ -50,14 +50,16 @@ fn fill_small_holes_in_place(
     let (visited, queue) =
         scratch.named_bytes_and_u32_stack_buffer("small-hole-visited", visited_bytes);
     visited.fill(0);
-    let mut planes = mask.as_frame_mut().planes_mut();
-    let plane = planes
-        .get_mut(0)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "small-hole mask has no writable plane",
-        })?;
-    let stride = plane.stride();
-    let data = plane.data();
+    let mutability = mask.as_frame().mutability();
+    let mut write = mask
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let plane = write.plane(0).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "small-hole mask has no writable plane",
+    })?;
+    let stride = plane.stride;
+    let data = plane.data;
     let Some(bounds) = foreground_bounds(data, width, height, stride) else {
         return Ok(());
     };
@@ -456,7 +458,7 @@ pub(crate) fn enqueue_mask_neighbor_runs_in_place(
 }
 
 pub(crate) fn enqueue_matching_luma_output(
-    rows: eidos_frame::LumaRows<'_>,
+    rows: &eidos_frame::LumaRows<'_>,
     width: usize,
     dst_data: &mut [u8],
     dst_stride: usize,
@@ -474,7 +476,7 @@ pub(crate) fn enqueue_matching_luma_output(
 }
 
 pub(crate) fn enqueue_luma_neighbor_runs(
-    rows: eidos_frame::LumaRows<'_>,
+    rows: &eidos_frame::LumaRows<'_>,
     width: usize,
     dst_data: &mut [u8],
     dst_stride: usize,
@@ -520,7 +522,7 @@ pub(crate) fn output_marked_row(dst_row: &[u8], x: usize) -> bool {
 
 #[inline(always)]
 pub(crate) fn mark_matching_luma_output(
-    rows: eidos_frame::LumaRows<'_>,
+    rows: &eidos_frame::LumaRows<'_>,
     dst_data: &mut [u8],
     dst_stride: usize,
     x: usize,
@@ -559,7 +561,7 @@ pub(crate) fn mark_matching_luma_output_row(
 
 #[inline(always)]
 pub(crate) fn luma_pixel_matches(
-    rows: eidos_frame::LumaRows<'_>,
+    rows: &eidos_frame::LumaRows<'_>,
     x: usize,
     y: usize,
     seed_value: u8,
@@ -599,7 +601,7 @@ pub(crate) fn luma_rgb(r: u8, g: u8, b: u8) -> u8 {
 }
 
 pub(crate) fn build_integral(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
     integral: &mut Vec<u32>,

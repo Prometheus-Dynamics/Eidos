@@ -1,7 +1,7 @@
 use super::*;
 use crate::ops::baseline::{mask_packed_roi, validate_roi};
 use crate::rows::{LumaRangeSource, luma_range_source_row};
-use eidos_core::{FrameLease, MaskFrame};
+use eidos_core::{FrameLease, FrameLeaseCompat as _, MaskFrame};
 use eidos_frame::row_execution::RowExecutionWorkHint;
 
 /// Packed YUV sources the color mask reads, with bytes read per pixel for the
@@ -199,10 +199,10 @@ fn mask_frame(
             {
                 let source = LumaRangeSource::Packed(channels, native);
                 let (rows, backend) =
-                    luma_range_frame(source, min, max, src_width, src_rows, dst, hint)?;
+                    luma_range_frame(source, min, max, src_width, &src_rows, dst, hint)?;
                 return Ok(rows.on(run(backend)));
             }
-            let backend = mask_rows(config, channels, src_width, src_rows, &mut dst_rows)?;
+            let backend = mask_rows(config, channels, src_width, &src_rows, &mut dst_rows)?;
             eidos_frame::backend_tally::note(
                 backend,
                 usize::try_from(pixels).unwrap_or(usize::MAX),
@@ -225,13 +225,13 @@ fn mask_frame(
                     min,
                     max,
                     src_width,
-                    src_rows,
+                    &src_rows,
                     dst,
                     RowExecutionWorkHint::Balanced,
                 )?;
                 return Ok(rows.on(color_run(yuv_path, backend, pixels, 2, 1)));
             }
-            mask_yuyv_rows(config, src_width, src_rows, &mut dst_rows)?;
+            mask_yuyv_rows(config, src_width, &src_rows, &mut dst_rows)?;
             eidos_frame::backend_tally::note(
                 CvBackendKind::ScalarSpecialized,
                 usize::try_from(pixels).unwrap_or(usize::MAX),
@@ -262,7 +262,7 @@ fn mask_frame(
                     min,
                     max,
                     src_width,
-                    y_rows,
+                    &y_rows,
                     dst,
                     RowExecutionWorkHint::Balanced,
                 )?;
@@ -270,7 +270,7 @@ fn mask_frame(
                     .with_pixels(pixels, pixels)
                     .with_io_bytes(pixels, pixels)));
             }
-            let backend = mask_nv12_rows(config, src_width, y_rows, uv_rows, &mut dst_rows)?;
+            let backend = mask_nv12_rows(config, src_width, &y_rows, &uv_rows, &mut dst_rows)?;
             eidos_frame::backend_tally::note(
                 backend,
                 usize::try_from(pixels).unwrap_or(usize::MAX),
@@ -292,7 +292,7 @@ fn luma_range_frame(
     min: u8,
     max: u8,
     width: usize,
-    src_rows: eidos_core::VisibleRows<'_>,
+    src_rows: &eidos_core::VisibleRows<'_>,
     dst: &mut MaskFrame,
     hint: RowExecutionWorkHint,
 ) -> EidosResult<(eidos_frame::row_execution::ExecutionSummary, CvBackendKind)> {

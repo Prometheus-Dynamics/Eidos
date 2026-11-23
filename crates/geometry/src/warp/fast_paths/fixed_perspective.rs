@@ -1,4 +1,5 @@
 use super::*;
+use eidos_core::FrameLeaseCompat as _;
 
 pub(crate) fn execute_perspective_nearest_fixed_point_clamp_first_plane(
     src: &eidos_core::FrameLease,
@@ -132,7 +133,11 @@ fn execute_fixed_perspective_linear_rows_bpp<const BPP: usize>(
     let y_end = window.map_or(dst.descriptor().height as usize, |window| {
         window.bottom() as usize
     });
-    let source = ValidatedLinearClampSource::new::<BPP>(src, src_width, src_height)?;
+    let planes = src.planes();
+    let plane = planes.first().ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "warp source row is outside frame data",
+    })?;
+    let source = ValidatedLinearClampSource::new::<BPP>(plane, src_width, src_height)?;
     let byte_start = x_start
         .checked_mul(BPP)
         .ok_or(EidosError::InvalidFrameDescriptor {
@@ -239,7 +244,11 @@ fn execute_fixed_perspective_nearest_rows_bpp<const BPP: usize>(
     let y_end = window.map_or(dst.descriptor().height as usize, |window| {
         window.bottom() as usize
     });
-    let source = ValidatedNearestClampSource::new::<BPP>(src, src_width, src_height)?;
+    let planes = src.planes();
+    let plane = planes.first().ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "warp source row is outside frame data",
+    })?;
+    let source = ValidatedNearestClampSource::new::<BPP>(plane, src_width, src_height)?;
     let byte_start = x_start
         .checked_mul(BPP)
         .ok_or(EidosError::InvalidFrameDescriptor {

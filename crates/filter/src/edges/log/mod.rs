@@ -92,7 +92,7 @@ impl LaplacianOfGaussian {
         // route runs on native rows.
         let decoded = self.derived_luma.decode_if(
             fast_radius1,
-            rows,
+            &rows,
             eidos_frame::row_execution::RowExecutionWorkHint::Balanced,
         )?;
         let rows = self.derived_luma.rows_or(rows)?;
@@ -107,16 +107,19 @@ impl LaplacianOfGaussian {
                 CvBackendKind::ScalarSpecialized,
                 pixels,
                 || -> EidosResult<_> {
-                    if let Some(report) =
-                        log_radius1_clamp_rows_parallel(rows, args.dst.as_frame_mut(), &self.bands)?
-                    {
+                    if let Some(report) = log_radius1_clamp_rows_parallel(
+                        &rows,
+                        args.dst.as_frame_mut(),
+                        &self.bands,
+                    )? {
                         return Ok(Some(report));
                     }
                     let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-                    log_radius1_clamp_rows(rows, &mut dst_rows, &mut self.radius1)?;
+                    log_radius1_clamp_rows(&rows, &mut dst_rows, &mut self.radius1)?;
                     Ok(None)
                 },
             );
+            drop(rows);
             self.metrics
                 .record_stage_timing(2, rows_start.elapsed().as_nanos());
             if let Ok(execution) = result {
@@ -137,7 +140,7 @@ impl LaplacianOfGaussian {
         gaussian_to_buffer(
             self.config.radius,
             self.config.border,
-            rows,
+            &rows,
             width,
             height,
             &mut self.blurred,
@@ -146,6 +149,7 @@ impl LaplacianOfGaussian {
             &mut self.kernel,
             &mut self.exact,
         )?;
+        drop(rows);
         self.metrics
             .record_stage_timing(2, blur_start.elapsed().as_nanos());
         let laplacian_start = Instant::now();

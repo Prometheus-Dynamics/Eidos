@@ -208,7 +208,13 @@ pub fn load_pgm_with_report<P: AsRef<Path>>(
     let bytes = fs::read(args.path)?;
     let (header, pixels) = parse_pnm(&bytes, b"P5", 1)?;
     let mut frame = eidos_frame::from_bytes(FourCc::R8, header.width, header.height, pixels)?;
-    frame.meta_mut().timestamp = args.timestamp;
+    let mut entry = *frame.entry();
+    entry.timestamp_ns = args.timestamp;
+    frame
+        .set_entry(entry)
+        .map_err(|_| EidosError::InvalidFrameDescriptor {
+            reason: "failed to set timestamp on decoded PGM frame",
+        })?;
     let metrics = decode_metrics(
         CvOperationId::IoPgmDecode,
         FourCc::R8,
@@ -244,7 +250,13 @@ pub fn load_ppm_with_report<P: AsRef<Path>>(
     let bytes = fs::read(args.path)?;
     let (header, pixels) = parse_pnm(&bytes, b"P6", 3)?;
     let mut frame = eidos_frame::from_bytes(FourCc::RGB3, header.width, header.height, pixels)?;
-    frame.meta_mut().timestamp = args.timestamp;
+    let mut entry = *frame.entry();
+    entry.timestamp_ns = args.timestamp;
+    frame
+        .set_entry(entry)
+        .map_err(|_| EidosError::InvalidFrameDescriptor {
+            reason: "failed to set timestamp on decoded PPM frame",
+        })?;
     let metrics = decode_metrics(
         CvOperationId::IoPpmDecode,
         FourCc::RGB3,

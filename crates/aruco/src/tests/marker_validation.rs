@@ -8,7 +8,10 @@ use crate::{
     QuadDetectionDecoder, QuadDetectionDecoderConfig, ValidatedDetections, dictionary,
     scale_coord_between_levels,
 };
-use eidos_core::{ColorSpace, FourCc, FrameLease, MaskFrame, MediaFormat, Resolution};
+use eidos_core::{
+    ColorRange, ColorSpace, FourCc, FrameLease, FrameLeaseCompat as _, MaskFrame, MediaFormat,
+    Resolution,
+};
 use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
 
 /// A 256x192 crop of a live 1280x800 OV9782 frame of an empty scene (a
@@ -175,10 +178,10 @@ fn default_staged_pipeline_finds_nothing_on_the_monitor_ui_negative() {
         FourCc::R8,
         Resolution::new(half_w as u32, half_h as u32).expect("resolution"),
         ColorSpace::Unknown,
+        ColorRange::Unknown,
     );
     let mut mask = MaskFrame::from_frame_unchecked(
-        FrameLease::allocate_host_owned(mask_format, 0).expect("mask"),
-        ColorRange::Unknown,
+        eidos_core::allocate_host_frame(mask_format, 0, None, None).expect("mask"),
     );
     ArucoMaskPrep::new(ArucoMaskPrepConfig::default())
         .apply(ArucoMaskPrepArgs {

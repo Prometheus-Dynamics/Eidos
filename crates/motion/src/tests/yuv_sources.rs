@@ -2,7 +2,7 @@
 //! exactly as R8 frames of their luma do.
 
 use super::*;
-use eidos_core::{FourCc, FrameLease};
+use eidos_core::{FourCc, FrameLease, FrameLeaseCompat as _};
 use eidos_test_fixtures::yuv_frame_with_luma;
 
 const FORMATS: [FourCc; 5] = [

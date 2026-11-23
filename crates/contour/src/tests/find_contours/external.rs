@@ -1,4 +1,5 @@
 use super::*;
+use eidos_core::FrameLeaseCompat as _;
 
 #[test]
 fn connected_component_boundary_reports_exact_non_rectangular_boundary_points() {

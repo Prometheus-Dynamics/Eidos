@@ -1,5 +1,6 @@
 pub(crate) use super::*;
 use crate::luma_vector::{map_pair, nonzero};
+use eidos_core::FrameLeaseCompat as _;
 use eidos_frame::vector::{Map2, U8x};
 pub(crate) fn combine_frames(
     op: MaskCombineOp,
@@ -35,7 +36,7 @@ pub(crate) fn combine_frames(
             let data = band.data_mut();
             // Tight planes combine a whole band in one kernel call.
             if stride == row_bytes
-                && let Some((lhs, rhs)) = tight
+                && let Some((lhs, rhs)) = &tight
             {
                 let span = start * row_bytes..(start + count) * row_bytes;
                 let (Some(lhs), Some(rhs)) = (lhs.get(span.clone()), rhs.get(span)) else {

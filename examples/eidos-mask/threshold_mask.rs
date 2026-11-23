@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use eidos::{MaskFrame, mask};
+use eidos::{MaskFrame, core::FrameLeaseCompat as _, mask};
 use eidos_examples::{output_path, save_mask_png};
 use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
 

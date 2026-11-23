@@ -299,14 +299,14 @@ fn integral_local_stats_threshold(
             LocalThresholdMode::Sauvola => integral_window_rows(
                 LocalStatsRule::<true> { k_milli },
                 config.radius,
-                source_rows,
+                &source_rows,
                 &mut dst_rows,
                 window,
             ),
             LocalThresholdMode::Niblack => integral_window_rows(
                 LocalStatsRule::<false> { k_milli },
                 config.radius,
-                source_rows,
+                &source_rows,
                 &mut dst_rows,
                 window,
             ),

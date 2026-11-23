@@ -6,11 +6,13 @@ use eidos_aruco::{
     ArucoDictionaryKind, BitGrid, CornerRefiner, MarkerValidationConfig, MarkerValidator,
     QuadDecodePolicy, QuadDetectionDecoder, SUBPIXEL_QUAD_EDGE_OFFSET, dictionary,
 };
-use eidos_core::{BufferPool, FrameLease};
+use eidos_core::FrameLease;
+use eidos_core::prelude::*;
 use eidos_detectors::aruco::{
     ArucoMaskPrepConfig, CandidateQuadFinderConfig, TagTrackerConfig, TrackedTagArgs,
     TrackedTagConfig, TrackedTagDetector, TrackedTagOutput, TrackedTagStages,
 };
+use eidos_frame::pyramid::box_downscale_luma;
 use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
 
 const WIDTH: u32 = 640;
@@ -18,8 +20,8 @@ const HEIGHT: u32 = 480;
 const ID: u32 = 3;
 
 /// One 4x4_50 marker (12 px cells) on a plain background, with one payload
-/// cell inverted when `flipped`. Carries its half-size pyramid level.
-fn frame(flipped: bool, pool: &BufferPool) -> FrameLease {
+/// cell inverted when `flipped`, and its half-size pyramid level.
+fn frame(flipped: bool) -> (FrameLease, FrameLease) {
     let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
     let grid = BitGrid::from_marker(dict, ID, 0).expect("marker grid");
     let (cell, left, top) = (12usize, 260usize, 180usize);
@@ -57,7 +59,8 @@ fn frame(flipped: bool, pool: &BufferPool) -> FrameLease {
                 *value = if !border && white { 240 } else { 15 };
             }
         });
-    frame.with_box_pyramid_in(1, 1, pool).expect("pyramid")
+    let level = box_downscale_luma(&frame, 1).expect("pyramid");
+    (frame, level)
 }
 
 fn detector() -> TrackedTagDetector {
@@ -90,7 +93,6 @@ fn detector() -> TrackedTagDetector {
 
 #[test]
 fn a_tag_turned_away_by_the_full_search_is_found_on_the_next_tracked_frame() {
-    let pool = BufferPool::lazy(0, 4);
     let mut detector = detector();
     let mut out = TrackedTagOutput::default();
     let ids = |out: &TrackedTagOutput| -> Vec<u32> {
@@ -99,13 +101,12 @@ fn a_tag_turned_away_by_the_full_search_is_found_on_the_next_tracked_frame() {
 
     // Frame 0 is a full search: the marker decodes with one correction,
     // which the validator does not allow.
-    let first = frame(true, &pool);
-    let level = first.pyramid_level(1).expect("level");
+    let (first, level) = frame(true);
     let report = detector
         .apply_into(
             TrackedTagArgs {
                 frame: &first,
-                level,
+                level: &level,
             },
             &mut out,
         )
@@ -119,13 +120,12 @@ fn a_tag_turned_away_by_the_full_search_is_found_on_the_next_tracked_frame() {
     );
 
     // Frame 1 is tracked, with no track yet: the probation window reads it.
-    let second = frame(false, &pool);
-    let level = second.pyramid_level(1).expect("level");
+    let (second, level) = frame(false);
     let report = detector
         .apply_into(
             TrackedTagArgs {
                 frame: &second,
-                level,
+                level: &level,
             },
             &mut out,
         )
@@ -139,7 +139,7 @@ fn a_tag_turned_away_by_the_full_search_is_found_on_the_next_tracked_frame() {
         .apply_into(
             TrackedTagArgs {
                 frame: &second,
-                level,
+                level: &level,
             },
             &mut out,
         )

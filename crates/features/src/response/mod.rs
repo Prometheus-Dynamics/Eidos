@@ -85,7 +85,7 @@ pub(crate) struct ReachScratch {
 impl ReachScratch {
     /// Products of row `y` of `image` (the image the buffers were last
     /// sized for), computed once.
-    fn products(&mut self, image: BorrowedLuma<'_>, y: usize, route: Route) {
+    fn products(&mut self, image: &BorrowedLuma<'_>, y: usize, route: Route) {
         if self.done[y] {
             return;
         }
@@ -208,7 +208,7 @@ fn reach_row(
 /// whatever its order. Pixels on the image border (whose bound would read
 /// reflected sums) always get the exact response.
 pub(crate) fn min_eigen_peaks(
-    image: BorrowedLuma<'_>,
+    image: &BorrowedLuma<'_>,
     window: (usize, usize, usize, usize),
     threshold: f32,
     scratch: &mut ReachScratch,
@@ -341,7 +341,7 @@ pub fn corner_min_eigen_val(
 ) -> EidosResult<()> {
     let mut scratch = ResponseScratch::default();
     response_map(
-        image,
+        &image,
         block_size,
         CornerMeasure::MinEigenValue,
         &mut scratch,
@@ -360,7 +360,7 @@ pub fn corner_harris(
 ) -> EidosResult<()> {
     let mut scratch = ResponseScratch::default();
     response_map(
-        image,
+        &image,
         block_size,
         CornerMeasure::Harris { k },
         &mut scratch,
@@ -382,7 +382,7 @@ pub(crate) fn validate_block_size(block_size: u32) -> EidosResult<()> {
 /// The response map of `image` into `out`; returns the backend that wrote
 /// most of it.
 pub(crate) fn response_map(
-    image: BorrowedLuma<'_>,
+    image: &BorrowedLuma<'_>,
     block_size: u32,
     measure: CornerMeasure,
     scratch: &mut ResponseScratch,
@@ -417,7 +417,7 @@ pub(crate) fn response_map(
 /// [`response_map`]'s, bit for bit; a caller that needs only a few rows at a
 /// time holds those instead of the whole map.
 pub(crate) fn response_map_rows(
-    image: BorrowedLuma<'_>,
+    image: &BorrowedLuma<'_>,
     block_size: u32,
     measure: CornerMeasure,
     scratch: &mut ResponseScratch,

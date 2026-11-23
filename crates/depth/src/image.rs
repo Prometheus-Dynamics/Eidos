@@ -108,7 +108,7 @@ pub fn remap_bilinear(src: BorrowedLuma<'_>, map: &UndistortRemap, border: u8, d
     let max_y = (src.height() - 1) as f32;
     for &[x, y] in &map.points {
         let value = if x >= 0.0 && y >= 0.0 && x <= max_x && y <= max_y {
-            sample_bilinear(src, x, y)
+            sample_bilinear(src.as_borrowed(), x, y)
         } else {
             border
         };

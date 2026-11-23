@@ -89,7 +89,7 @@ impl BoxBlur {
         // luma rings.
         let decoded = self.derived_luma.decode_if(
             (1..=3).contains(&self.config.radius) && self.config.border == BorderMode::Clamp,
-            src_rows,
+            &src_rows,
             crate::blur::BLUR_3X3_DERIVED_DECODE_HINT,
         )?;
         let src_rows = self.derived_luma.rows_or(src_rows)?;
@@ -104,7 +104,7 @@ impl BoxBlur {
         let pixels = u64::from(descriptor.width) * u64::from(descriptor.height);
         let routed = crate::backend::noted_route(pixels, || {
             let parallel = if clamp_3x3 && box_3x3_vector_route_applies(src_rows.kind()) {
-                box_blur_rows_3x3_clamp_vector(src_rows, args.dst.as_frame_mut(), &self.luma_rings)
+                box_blur_rows_3x3_clamp_vector(&src_rows, args.dst.as_frame_mut(), &self.luma_rings)
                     .map(|(report, backend)| {
                         Some((
                             ParallelBlurExecution {
@@ -115,11 +115,15 @@ impl BoxBlur {
                         ))
                     })
             } else if clamp_3x3 {
-                try_blur_rows_3x3_clamp_parallel(src_rows, args.dst.as_frame_mut(), &self.band_pool)
+                try_blur_rows_3x3_clamp_parallel(
+                    &src_rows,
+                    args.dst.as_frame_mut(),
+                    &self.band_pool,
+                )
             } else if self.config.border == BorderMode::Clamp {
                 try_box_ring_parallel(
                     self.config.radius,
-                    src_rows,
+                    &src_rows,
                     args.dst.as_frame_mut(),
                     &self.ring_pools,
                 )
@@ -135,7 +139,7 @@ impl BoxBlur {
                 Ok(Some((execution, backend))) => Ok((Some(execution), backend)),
                 Ok(None) => blur_rows(
                     self.config,
-                    src_rows,
+                    &src_rows,
                     args.dst.as_frame_mut(),
                     &mut self.vertical_sums,
                     &mut self.horizontal_sums,

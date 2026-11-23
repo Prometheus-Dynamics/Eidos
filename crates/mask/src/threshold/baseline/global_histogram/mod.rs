@@ -117,7 +117,7 @@ impl<Counter: HistogramCounter> SplitHistogram<Counter> {
 }
 
 pub(crate) fn build_global_threshold_histogram(
-    rows: eidos_frame::LumaRows<'_>,
+    rows: &eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     histogram: &mut [u32; 256],
 ) -> EidosResult<GlobalThresholdLumaLocation> {
@@ -133,7 +133,7 @@ pub(crate) fn build_global_threshold_histogram(
 }
 
 fn build_global_threshold_histogram_with<Counter: HistogramCounter>(
-    rows: eidos_frame::LumaRows<'_>,
+    rows: &eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     histogram: &mut [u32; 256],
 ) -> EidosResult<GlobalThresholdLumaLocation> {
@@ -158,7 +158,7 @@ fn build_global_threshold_histogram_with<Counter: HistogramCounter>(
 }
 
 fn materialize_packed_rows_then_histogram<Counter: HistogramCounter>(
-    rows: eidos_frame::LumaRows<'_>,
+    rows: &eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     histogram: &mut SplitHistogram<Counter>,
 ) -> EidosResult<()> {
@@ -195,7 +195,7 @@ fn materialize_packed_rows_then_histogram<Counter: HistogramCounter>(
 }
 
 fn accumulate_native_rows<Counter: HistogramCounter>(
-    rows: eidos_frame::LumaRows<'_>,
+    rows: &eidos_frame::LumaRows<'_>,
     histogram: &mut SplitHistogram<Counter>,
 ) -> EidosResult<()> {
     if let Some(data) = rows.contiguous_data() {
@@ -217,7 +217,7 @@ fn accumulate_native_rows<Counter: HistogramCounter>(
 }
 
 fn materialize_yuyv_rows<Counter: HistogramCounter>(
-    rows: eidos_frame::LumaRows<'_>,
+    rows: &eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     histogram: &mut SplitHistogram<Counter>,
 ) -> EidosResult<()> {
@@ -332,7 +332,7 @@ impl Drop for HistogramShard<'_> {
 /// serial route does. Counts are integers, so shard order never matters.
 pub(crate) fn histogram_threshold_parallel(
     src: &eidos_core::FrameLease,
-    rows: eidos_frame::LumaRows<'_>,
+    rows: &eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
     histogram: &mut [u32; 256],
     level_for_histogram: fn(&[u32; 256]) -> u8,

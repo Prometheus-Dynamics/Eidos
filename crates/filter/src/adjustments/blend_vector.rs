@@ -64,8 +64,12 @@ pub(crate) fn blend_gaussian_3x3_clamp_vector_in_place(
         return Ok((Some(report?), backend));
     }
     scratch.resize(width.saturating_mul(2), 0);
-    let mut planes = frame.as_frame_mut().planes_mut();
-    let data = planes.get_mut(0).ok_or(missing_plane)?.data();
+    let mutability = frame.as_frame().mutability();
+    let mut write = frame
+        .as_frame_mut()
+        .write()
+        .ok_or(eidos_core::EidosError::FrameNotWritable { mutability })?;
+    let data = write.plane(0).ok_or(missing_plane)?.data;
     let ((), backend) = tally(CvBackendKind::ScalarSpecialized, || {
         for y in 0..height {
             let (above, below) = data.split_at_mut(y * stride + width);

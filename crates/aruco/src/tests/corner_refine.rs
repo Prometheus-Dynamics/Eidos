@@ -5,7 +5,7 @@ use crate::{
     DistortionCoefficients, LensModel, PointF, PointI, PoseArgs, RefinedCorners, RefinedPoseArgs,
     RefinedQuad, TagPoseEstimator, TagPoses, dictionary,
 };
-use eidos_core::FrameLease;
+use eidos_core::{FrameLease, FrameLeaseCompat as _};
 use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

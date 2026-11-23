@@ -11,7 +11,7 @@ use rayon::prelude::*;
 pub(crate) fn gaussian_to_buffer(
     radius: u32,
     border: BorderMode,
-    rows: LumaRows<'_>,
+    rows: &LumaRows<'_>,
     width: usize,
     height: usize,
     dst: &mut [u8],
@@ -279,7 +279,7 @@ fn gaussian_vertical_output_row(
 
 pub(crate) fn gaussian_horizontal_sum_row(
     border: BorderMode,
-    rows: LumaRows<'_>,
+    rows: &LumaRows<'_>,
     width: usize,
     height: usize,
     y: i32,

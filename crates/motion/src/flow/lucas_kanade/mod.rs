@@ -58,6 +58,7 @@ use eidos_core::{
     FrameLease,
 };
 use eidos_frame::catalog::frame_size;
+use eidos_frame::pyramid::FrameLevels;
 use eidos_frame::{BorrowedLuma, LumaPolicy, luma_source};
 
 use super::planning::{
@@ -184,7 +185,7 @@ impl SparseLucasKanade {
         args: SparseLucasKanadeArgs<'_>,
         out: &mut Vec<SparseFlowObservation>,
     ) -> EidosResult<()> {
-        self.track_impl(args, None, Chain::Untracked, false, out)
+        self.track_impl(args, None, Chain::Untracked, (None, None), false, out)
     }
 
     /// [`track_into`](Self::track_into) for a sequence of frames. The frame
@@ -210,6 +211,7 @@ impl SparseLucasKanade {
                 prev: prev_generation,
                 current: current_generation,
             },
+            (None, None),
             false,
             out,
         )
@@ -236,23 +238,24 @@ impl SparseLucasKanade {
             Chain::Reversed {
                 prev: prev_generation,
             },
+            (None, None),
             false,
             out,
         )
     }
 
     /// [`track_chained_into`](Self::track_chained_into) that takes each
-    /// pyramid level from the frames' pyramid companions
-    /// (`FrameLease::pyramid_level`) when one is attached at the level's size,
-    /// and packs it from the level above only when none is. A frame's levels
-    /// are then never built here when the producer attached them. Levels held
-    /// as one byte of luma per pixel (the frame's own luma and such companions)
-    /// are read in place, not copied, so every later call of the chain that
-    /// names a generation (reversed calls included) must pass that frame,
-    /// with its companions, while the chain holds it.
+    /// pyramid level from the caller's [`FrameLevels`] companions when one is
+    /// provided at the level's size, and packs it from the level above only
+    /// when none is. A frame's levels are then never built here when the
+    /// producer already built them. Levels held as one byte of luma per pixel
+    /// (the frame's own luma and such companions) are read in place, not
+    /// copied.
     pub fn track_chained_pyramid_into(
         &mut self,
         args: SparseLucasKanadeArgs<'_>,
+        prev_levels: Option<&FrameLevels>,
+        current_levels: Option<&FrameLevels>,
         prev_generation: FrameGeneration,
         current_generation: FrameGeneration,
         out: &mut Vec<SparseFlowObservation>,
@@ -264,6 +267,7 @@ impl SparseLucasKanade {
                 prev: prev_generation,
                 current: current_generation,
             },
+            (prev_levels, current_levels),
             true,
             out,
         )
@@ -279,7 +283,14 @@ impl SparseLucasKanade {
         out: &mut Vec<SparseFlowObservation>,
     ) -> EidosResult<()> {
         check_guesses(args.points.len(), guesses)?;
-        self.track_impl(args, Some(guesses), Chain::Untracked, false, out)
+        self.track_impl(
+            args,
+            Some(guesses),
+            Chain::Untracked,
+            (None, None),
+            false,
+            out,
+        )
     }
 
     /// [`track_chained_pyramid_into`](Self::track_chained_pyramid_into) with
@@ -289,6 +300,8 @@ impl SparseLucasKanade {
     pub fn track_chained_pyramid_from_guesses_into(
         &mut self,
         args: SparseLucasKanadeArgs<'_>,
+        prev_levels: Option<&FrameLevels>,
+        current_levels: Option<&FrameLevels>,
         prev_generation: FrameGeneration,
         current_generation: FrameGeneration,
         guesses: &[MotionPoint],
@@ -302,6 +315,7 @@ impl SparseLucasKanade {
                 prev: prev_generation,
                 current: current_generation,
             },
+            (prev_levels, current_levels),
             true,
             out,
         )
@@ -323,6 +337,7 @@ impl SparseLucasKanade {
             Chain::Reversed {
                 prev: prev_generation,
             },
+            (None, None),
             false,
             out,
         )
@@ -333,6 +348,7 @@ impl SparseLucasKanade {
         args: SparseLucasKanadeArgs<'_>,
         guesses: Option<&[MotionPoint]>,
         chain: Chain,
+        companion_levels: (Option<&FrameLevels>, Option<&FrameLevels>),
         companions: bool,
         out: &mut Vec<SparseFlowObservation>,
     ) -> EidosResult<()> {
@@ -390,7 +406,15 @@ impl SparseLucasKanade {
                 } else {
                     let prev_for_build = if reuse { None } else { Some(args.prev) };
                     let chained = matches!(chain, Chain::Chained { .. });
-                    workspace.build(prev_for_build, args.current, levels, companions, chained)?;
+                    workspace.build(
+                        prev_for_build,
+                        args.current,
+                        companion_levels.0,
+                        companion_levels.1,
+                        levels,
+                        companions,
+                        chained,
+                    )?;
                     workspace.chain = match chain {
                         Chain::Chained { prev, current } => Some(ChainKey {
                             generation: current,
@@ -406,69 +430,83 @@ impl SparseLucasKanade {
                 workspace.stages.calls += 1;
                 workspace.stages.points += args.points.len() as u64;
                 let window = Window::new(config.window_radius as usize);
-                let LucasKanadeWorkspace {
-                    levels: built,
-                    patch,
-                    gather,
-                    stages,
-                    guess_levels,
-                    ..
-                } = &mut *workspace;
-                patch.resize(window.area());
-                // Each level of both frames as the points read it: in place
-                // where `build` left it so, else the packed copy.
-                let mut views = [LevelView::default(); MAX_LEVELS];
-                let views = &mut views[..levels];
-                for (index, (view, level)) in views.iter_mut().zip(built.iter()).enumerate() {
-                    let (prev, prev_stride) = side_source(
-                        args.prev,
-                        index,
-                        level.prev_in_place,
-                        &level.prev,
-                        level.width,
-                        level.height,
-                    )?;
-                    let (current, current_stride) = side_source(
-                        args.current,
-                        index,
-                        level.current_in_place,
-                        &level.current,
-                        level.width,
-                        level.height,
-                    )?;
-                    *view = LevelView {
-                        width: level.width,
-                        height: level.height,
-                        prev,
-                        prev_stride,
-                        current,
-                        current_stride,
-                        lazy_derivatives: level.lazy_derivatives,
-                        grad_x: &level.grad_x,
-                        grad_y: &level.grad_y,
-                    };
-                }
-                out.clear();
-                out.reserve(args.points.len());
-                if let Some(&first) = args.points.first() {
-                    prefetch_point(views, &window, first);
-                }
-                for (index, &point) in args.points.iter().enumerate() {
-                    if let Some(&next) = args.points.get(index + 1) {
-                        prefetch_point(views, &window, next);
-                    }
-                    let guess = guesses.map(|guesses| guesses[index]);
-                    out.push(track_point(
-                        views,
+                {
+                    let LucasKanadeWorkspace {
+                        levels: built,
+                        prev_companions,
+                        current_companions,
                         patch,
                         gather,
                         stages,
-                        *guess_levels,
-                        &window,
-                        config,
-                        point,
-                        guess,
-                    ));
+                        guess_levels,
+                        ..
+                    } = &mut *workspace;
+                    patch.resize(window.area());
+                    // Each level of both frames as the points read it: in place
+                    // where `build` left it so, else the packed copy.
+                    let mut prev_lumas: [Option<BorrowedLuma<'_>>; MAX_LEVELS] =
+                        core::array::from_fn(|_| None);
+                    let mut current_lumas: [Option<BorrowedLuma<'_>>; MAX_LEVELS] =
+                        core::array::from_fn(|_| None);
+                    for (index, level) in built.iter().take(levels).enumerate() {
+                        prev_lumas[index] = Some(side_source(
+                            args.prev,
+                            prev_companions,
+                            index,
+                            level.prev_in_place,
+                            &level.prev,
+                            level.width,
+                            level.height,
+                        )?);
+                        current_lumas[index] = Some(side_source(
+                            args.current,
+                            current_companions,
+                            index,
+                            level.current_in_place,
+                            &level.current,
+                            level.width,
+                            level.height,
+                        )?);
+                    }
+                    let mut views = [LevelView::default(); MAX_LEVELS];
+                    let views = &mut views[..levels];
+                    for (index, (view, level)) in views.iter_mut().zip(built.iter()).enumerate() {
+                        let prev_luma = prev_lumas[index].as_ref().expect("populated above");
+                        let current_luma = current_lumas[index].as_ref().expect("populated above");
+                        *view = LevelView {
+                            width: level.width,
+                            height: level.height,
+                            prev: prev_luma.data(),
+                            prev_stride: prev_luma.stride(),
+                            current: current_luma.data(),
+                            current_stride: current_luma.stride(),
+                            lazy_derivatives: level.lazy_derivatives,
+                            grad_x: &level.grad_x,
+                            grad_y: &level.grad_y,
+                        };
+                    }
+                    out.clear();
+                    out.reserve(args.points.len());
+                    if let Some(&first) = args.points.first() {
+                        prefetch_point(views, &window, first);
+                    }
+                    for (index, &point) in args.points.iter().enumerate() {
+                        if let Some(&next) = args.points.get(index + 1) {
+                            prefetch_point(views, &window, next);
+                        }
+                        let guess = guesses.map(|guesses| guesses[index]);
+                        out.push(track_point(
+                            views,
+                            patch,
+                            gather,
+                            stages,
+                            *guess_levels,
+                            &window,
+                            config,
+                            point,
+                            guess,
+                        ));
+                    }
                 }
                 if swapped {
                     workspace.swap_frames();
@@ -564,6 +602,8 @@ struct ChainKey {
 #[derive(Default)]
 pub(crate) struct LucasKanadeWorkspace {
     levels: Vec<Level>,
+    prev_companions: Vec<FrameLease>,
+    current_companions: Vec<FrameLease>,
     scharr: ScharrRows,
     patch: Patch,
     gather: Gather,
@@ -632,6 +672,7 @@ impl LucasKanadeWorkspace {
             core::mem::swap(&mut level.grad_x, &mut level.cur_grad_x);
             core::mem::swap(&mut level.grad_y, &mut level.cur_grad_y);
         }
+        core::mem::swap(&mut self.prev_companions, &mut self.current_companions);
     }
 
     /// Readies `levels` levels of both frames. Level zero is the frames'
@@ -642,10 +683,13 @@ impl LucasKanadeWorkspace {
     /// level's previous-frame Scharr derivatives follow it. A level the frame
     /// holds as one byte of luma per pixel is read in place (see
     /// [`level_source`]); only the others are packed.
+    #[allow(clippy::too_many_arguments)]
     fn build(
         &mut self,
         prev: Option<&FrameLease>,
         current: &FrameLease,
+        prev_levels: Option<&FrameLevels>,
+        current_levels: Option<&FrameLevels>,
         levels: usize,
         companions: bool,
         chained: bool,
@@ -654,9 +698,22 @@ impl LucasKanadeWorkspace {
         if prev.is_none() {
             // The last build's current levels are the previous frame.
             self.swap_frames();
+        } else {
+            self.prev_companions.clear();
+            if let Some(prev_levels) = prev_levels {
+                self.prev_companions
+                    .extend(prev_levels.as_slice().iter().cloned());
+            }
+        }
+        self.current_companions.clear();
+        if let Some(current_levels) = current_levels {
+            self.current_companions
+                .extend(current_levels.as_slice().iter().cloned());
         }
         let LucasKanadeWorkspace {
             levels: packed,
+            prev_companions,
+            current_companions,
             scharr,
             ..
         } = self;
@@ -680,6 +737,7 @@ impl LucasKanadeWorkspace {
             };
             level.current_in_place = fill_level(
                 current,
+                current_companions,
                 index,
                 companions,
                 size,
@@ -689,6 +747,7 @@ impl LucasKanadeWorkspace {
             if let Some(prev) = prev {
                 level.prev_in_place = fill_level(
                     prev,
+                    prev_companions,
                     index,
                     companions,
                     size,
@@ -714,20 +773,44 @@ impl LucasKanadeWorkspace {
                 // A reused previous frame kept its gradients from the call
                 // that packed it as current.
                 if let Some(prev) = prev {
-                    let (src, stride) =
-                        side_source(prev, index, *prev_in_place, prev_packed, *width, *height)?;
-                    scharr_gradient(src, stride, *width, *height, scharr, grad_x, grad_y);
+                    let src = side_source(
+                        prev,
+                        prev_companions,
+                        index,
+                        *prev_in_place,
+                        prev_packed,
+                        *width,
+                        *height,
+                    )?;
+                    scharr_gradient(
+                        src.data(),
+                        src.stride(),
+                        *width,
+                        *height,
+                        scharr,
+                        grad_x,
+                        grad_y,
+                    );
                 }
                 if chained {
-                    let (src, stride) = side_source(
+                    let src = side_source(
                         current,
+                        current_companions,
                         index,
                         *current_in_place,
                         current_packed,
                         *width,
                         *height,
                     )?;
-                    scharr_gradient(src, stride, *width, *height, scharr, cur_grad_x, cur_grad_y);
+                    scharr_gradient(
+                        src.data(),
+                        src.stride(),
+                        *width,
+                        *height,
+                        scharr,
+                        cur_grad_x,
+                        cur_grad_y,
+                    );
                 }
             }
         }
@@ -765,20 +848,21 @@ fn luma_size(frame: &FrameLease) -> EidosResult<(usize, usize)> {
 /// luma (level 0) or its pyramid companion of `width` x `height`
 /// (`companions` on), when it holds one byte of luma per pixel. These are
 /// the bytes [`pack_luma`] would copy.
-fn level_source(
-    frame: &FrameLease,
+fn level_source<'a>(
+    frame: &'a FrameLease,
+    companion_levels: &'a [FrameLease],
     index: usize,
     companions: bool,
     width: usize,
     height: usize,
-) -> Option<(&[u8], usize)> {
+) -> Option<BorrowedLuma<'a>> {
     let level = if index == 0 {
         frame
     } else {
-        companion_level(frame, index, companions, width, height)?
+        companion_level(companion_levels, index, companions, width, height)?
     };
     let luma = BorrowedLuma::from_frame(level).ok()?;
-    (luma.width() == width && luma.height() == height).then(|| (luma.data(), luma.stride()))
+    (luma.width() == width && luma.height() == height).then_some(luma)
 }
 
 /// Fills `dst` with level `index` of `frame` unless it is read in place
@@ -787,6 +871,7 @@ fn level_source(
 /// whether it is read in place, its size).
 fn fill_level(
     frame: &FrameLease,
+    companion_levels: &[FrameLease],
     index: usize,
     companions: bool,
     (width, height): (usize, usize),
@@ -795,11 +880,13 @@ fn fill_level(
 ) -> EidosResult<bool> {
     // Only a caller that hands over the frame's own levels (`companions`)
     // promises to pass the frame again while the chain holds it.
-    if companions && level_source(frame, index, companions, width, height).is_some() {
+    if companions
+        && level_source(frame, companion_levels, index, companions, width, height).is_some()
+    {
         return Ok(true);
     }
     match (
-        companion_level(frame, index, companions, width, height),
+        companion_level(companion_levels, index, companions, width, height),
         parent,
     ) {
         (_, None) => {
@@ -809,15 +896,16 @@ fn fill_level(
             pack_luma(companion, dst)?;
         }
         (None, Some((packed, in_place, parent_width, parent_height))) => {
-            let (src, stride) = side_source(
+            let src = side_source(
                 frame,
+                companion_levels,
                 index - 1,
                 in_place,
                 packed,
                 parent_width,
                 parent_height,
             )?;
-            reduce_2x2(src, stride, dst, width, height);
+            reduce_2x2(src.data(), src.stride(), dst, width, height);
         }
     }
     Ok(false)
@@ -827,27 +915,29 @@ fn fill_level(
 /// left it: in place in `frame`, else `packed` (stride `width`).
 fn side_source<'a>(
     frame: &'a FrameLease,
+    companion_levels: &'a [FrameLease],
     index: usize,
     in_place: bool,
     packed: &'a [u8],
     width: usize,
     height: usize,
-) -> EidosResult<(&'a [u8], usize)> {
+) -> EidosResult<BorrowedLuma<'a>> {
     if !in_place {
-        return Ok((packed, width));
+        return BorrowedLuma::tight_grey(packed, width, height);
     }
     // A level read in place came from a companion, so it is looked up
     // with companions on, whatever this call's setting.
-    level_source(frame, index, true, width, height).ok_or(EidosError::InvalidFrameDescriptor {
-        reason: "a pyramid level read in place is no longer attached to its frame",
-    })
+    level_source(frame, companion_levels, index, true, width, height).ok_or(
+        EidosError::InvalidFrameDescriptor {
+            reason: "a pyramid level read in place is no longer attached to its frame",
+        },
+    )
 }
 
-/// Pyramid level `index` of `frame` when the producer attached it at
-/// `width` x `height` (`companions` on): a companion is read in place, with
-/// no reduction.
+/// Pyramid level `index` when the producer attached it at `width` x `height`
+/// (`companions` on): a companion is read in place, with no reduction.
 fn companion_level(
-    frame: &FrameLease,
+    companion_levels: &[FrameLease],
     index: usize,
     companions: bool,
     width: usize,
@@ -856,7 +946,7 @@ fn companion_level(
     if !companions {
         return None;
     }
-    let companion = frame.pyramid_level(u8::try_from(index).ok()?)?;
+    let companion = companion_levels.get(index.checked_sub(1)?)?;
     (frame_size(companion) == (width as u32, height as u32)).then_some(companion)
 }
 

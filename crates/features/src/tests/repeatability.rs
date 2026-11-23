@@ -217,12 +217,12 @@ fn brief_is_unrotated_orb() {
             threshold: 20,
             ..FastConfig::default()
         })
-        .detect(image, &mut keypoints)
+        .detect(image.as_borrowed(), &mut keypoints)
         .unwrap();
         let mut brief_points = keypoints.clone();
         let mut brief = BinaryDescriptors::default();
         Brief::new(BriefConfig::default())
-            .compute(image, &mut brief_points, &mut brief)
+            .compute(image.as_borrowed(), &mut brief_points, &mut brief)
             .unwrap();
         for k in &mut keypoints {
             k.angle = 0.0;

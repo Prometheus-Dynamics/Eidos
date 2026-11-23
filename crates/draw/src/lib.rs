@@ -16,6 +16,8 @@
 extern crate alloc;
 
 use eidos_core::EidosError;
+#[allow(unused_imports)]
+pub(crate) use eidos_core::FrameLeaseCompat as _;
 pub use eidos_core::Rgba8;
 pub use eidos_core::{HeatMapFrame, OverlayFrame};
 pub use eidos_geometry::{PointF, PointI, Quad, RectI, RotatedRect, SizeF};

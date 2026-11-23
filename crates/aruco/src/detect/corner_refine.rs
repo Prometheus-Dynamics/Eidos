@@ -36,7 +36,7 @@
 //! are approaches studied in NAPA (github.com/zwatx/NAPA), written here
 //! from the idea.
 
-use crate::decode::luma_plane::StridedLuma;
+use crate::decode::luma_plane::{StridedLuma, StridedLumaGuard};
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
 #[cfg(all(feature = "x86", target_arch = "x86_64"))]
@@ -232,7 +232,8 @@ impl CornerRefiner {
         args: CornerRefineArgs<'_>,
         out: &mut RefinedCorners,
     ) -> EidosResult<()> {
-        let plane = refine_plane(args.frame)?;
+        let plane_guard = refine_plane(args.frame)?;
+        let plane = plane_guard.as_strided();
         self.last_report = CornerRefineReport {
             input_count: args.detections.items.len(),
             ..CornerRefineReport::default()
@@ -252,7 +253,8 @@ impl CornerRefiner {
         args: CornerRefineQuadsArgs<'_>,
         out: &mut RefinedCorners,
     ) -> EidosResult<()> {
-        let plane = refine_plane(args.frame)?;
+        let plane_guard = refine_plane(args.frame)?;
+        let plane = plane_guard.as_strided();
         self.last_report = CornerRefineReport {
             input_count: args.quads.items.len(),
             ..CornerRefineReport::default()
@@ -273,7 +275,8 @@ impl CornerRefiner {
         args: CornerRefineCornersArgs<'_>,
         out: &mut RefinedCorners,
     ) -> EidosResult<()> {
-        let plane = refine_plane(args.frame)?;
+        let plane_guard = refine_plane(args.frame)?;
+        let plane = plane_guard.as_strided();
         self.last_report = CornerRefineReport {
             input_count: args.corners.items.len(),
             ..CornerRefineReport::default()
@@ -300,8 +303,8 @@ impl Default for CornerRefiner {
     }
 }
 
-fn refine_plane(frame: &FrameLease) -> EidosResult<StridedLuma<'_>> {
-    StridedLuma::from_frame(frame)?.ok_or(EidosError::InvalidFrameDescriptor {
+fn refine_plane(frame: &FrameLease) -> EidosResult<StridedLumaGuard<'_>> {
+    StridedLumaGuard::from_frame(frame)?.ok_or(EidosError::InvalidFrameDescriptor {
         reason: "corner refinement needs a one-byte luma plane (R8, GREY or NV12)",
     })
 }

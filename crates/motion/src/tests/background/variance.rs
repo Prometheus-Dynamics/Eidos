@@ -74,6 +74,7 @@ fn running_variance_background_uses_sigma_gate_and_adapts() {
         .expect("small change");
     let plane = dst.as_frame().planes().pop().expect("dst plane");
     assert_eq!(&plane.data()[0..2], &[0, 0]);
+    drop(plane);
 
     model
         .apply(RunningVarianceBackgroundArgs {
@@ -83,6 +84,7 @@ fn running_variance_background_uses_sigma_gate_and_adapts() {
         .expect("large change");
     let plane = dst.as_frame().planes().pop().expect("dst plane");
     assert_eq!(&plane.data()[0..2], &[255, 255]);
+    drop(plane);
 
     model
         .apply(RunningVarianceBackgroundArgs {

@@ -57,7 +57,7 @@ pub(crate) fn validate_positive_sigma(value: f32, name: &'static str) -> EidosRe
 
 pub(crate) fn gaussian_blur_rows(
     config: BlurConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst_frame: &mut eidos_core::FrameLease,
     vertical_sums: &mut Vec<u32>,
     horizontal_sums: &mut Vec<u32>,
@@ -109,9 +109,13 @@ pub(crate) fn gaussian_blur_rows(
         } else {
             luma_ring.clear();
         }
-        if scalar_blocks && let Some(dst) = dst_frame.try_as_contiguous_visible_plane_mut(0)? {
+        if scalar_blocks && let Some(mut dst) = dst_frame.try_as_contiguous_visible_plane_mut(0)? {
             return gaussian_blur_rows_3x3_clamp_scalar_contiguous(
-                src, dst, luma_ring, luma_tags, timings,
+                src,
+                dst.data(),
+                luma_ring,
+                luma_tags,
+                timings,
             );
         }
         if scalar_blocks && !luma_tags.is_empty() {
@@ -363,7 +367,7 @@ fn gaussian_5tap_vertical_row(rows: [&[u16]; 5], dst: &mut [u8]) {
 /// `u16` rows or the vector `i16` rows of [`binomial`].
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn separable_clamp_ring_rows<T: Copy + Default, const N: usize>(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     horizontal_sums: &mut Vec<T>,
     horizontal_tags: &mut Vec<usize>,
@@ -436,7 +440,7 @@ pub(crate) fn separable_clamp_ring_rows<T: Copy + Default, const N: usize>(
 
 #[allow(clippy::too_many_arguments)]
 fn ensure_ring_horizontal_row<T, const N: usize>(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     y: usize,
     horizontal_sums: &mut [T],
@@ -477,7 +481,7 @@ fn ensure_ring_horizontal_row<T, const N: usize>(
 /// rows are derived or the scheduler would stay serial.
 #[allow(clippy::type_complexity)]
 pub(crate) fn separable_clamp_ring_rows_parallel<T: Copy + Default + Send, const N: usize>(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
     pool: &eidos_frame::worker_scratch::WorkerScratchPool<RingBand<T>>,
     rows: (
@@ -598,7 +602,7 @@ impl RingPools {
 /// rows, or work the scheduler keeps serial.
 pub(crate) fn try_gaussian_ring_parallel(
     config: BlurConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
     pools: &RingPools,
 ) -> EidosResult<Option<ParallelBlurExecution>> {
@@ -723,7 +727,7 @@ fn gaussian_7tap_vertical_row(rows: [&[u16]; 7], dst: &mut [u8]) {
 }
 
 pub(crate) fn gaussian_blur_rows_3x3_separable_clamp_u16(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     horizontal_sums: &mut [u16],
     horizontal_tags: &mut [usize],
@@ -788,7 +792,7 @@ pub(crate) fn gaussian_blur_rows_3x3_separable_clamp_u16(
 }
 
 fn gaussian_blur_rows_3x3_clamp_scalar_contiguous(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut [u8],
     luma_ring: &mut [u8],
     luma_tags: &mut [usize],
@@ -819,7 +823,7 @@ fn gaussian_blur_rows_3x3_clamp_scalar_contiguous(
 }
 
 fn gaussian_blur_rows_3x3_clamp_scalar_native_contiguous(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut [u8],
     width: usize,
     height: usize,
@@ -876,7 +880,7 @@ fn gaussian_blur_rows_3x3_clamp_scalar_native_contiguous(
 
 #[allow(clippy::too_many_arguments)]
 fn gaussian_blur_rows_3x3_clamp_scalar_derived_contiguous(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut [u8],
     width: usize,
     height: usize,
@@ -930,7 +934,7 @@ fn gaussian_blur_rows_3x3_clamp_scalar_derived_contiguous(
 }
 
 fn gaussian_blur_rows_3x3_clamp_scalar_blocks(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     width: usize,
     height: usize,
@@ -951,7 +955,7 @@ fn gaussian_blur_rows_3x3_clamp_scalar_blocks(
 }
 
 fn gaussian_blur_rows_3x3_clamp_scalar_native(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     width: usize,
     height: usize,
@@ -990,7 +994,7 @@ fn gaussian_blur_rows_3x3_clamp_scalar_native(
 
 #[allow(clippy::too_many_arguments)]
 fn gaussian_blur_rows_3x3_clamp_scalar_derived(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     width: usize,
     height: usize,
@@ -1164,7 +1168,7 @@ fn gaussian_3x3_clamp_scalar_pixel(
 /// transient storage O(width * workers) while retaining the native and
 /// portable SIMD row kernels.
 pub(crate) fn try_gaussian_blur_rows_3x3_parallel(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
     horizontal_sums: &mut Vec<u16>,
     timings: &mut GaussianStageTimings,
@@ -1248,7 +1252,7 @@ impl Gaussian3x3BandState {
     #[allow(clippy::too_many_arguments)]
     fn write_output_row(
         &mut self,
-        src: LumaRows<'_>,
+        src: &LumaRows<'_>,
         width: usize,
         height: usize,
         y: usize,
@@ -1275,7 +1279,7 @@ impl Gaussian3x3BandState {
 
     fn ensure_horizontal_row(
         &mut self,
-        src: LumaRows<'_>,
+        src: &LumaRows<'_>,
         width: usize,
         source_y: usize,
     ) -> EidosResult<()> {
@@ -1377,7 +1381,7 @@ fn gaussian_3tap_vertical_row(
 }
 
 pub(crate) fn ensure_gaussian_3tap_row_u16(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     y: usize,
     horizontal_sums: &mut [u16],
@@ -1588,7 +1592,7 @@ pub(crate) fn packed_luma_at<const R: usize, const G: usize, const B: usize, con
 
 pub(crate) fn gaussian_horizontal_sum_row(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     height: usize,
     y: i32,

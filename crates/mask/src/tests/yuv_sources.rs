@@ -2,6 +2,7 @@
 //! of their luma does.
 
 use super::*;
+use eidos_core::FrameLeaseCompat as _;
 use eidos_core::{EidosResult, FourCc, FrameLease, MaskFrame};
 use eidos_test_fixtures::{FixtureSize, FrameFixture, yuv_frame_with_luma};
 

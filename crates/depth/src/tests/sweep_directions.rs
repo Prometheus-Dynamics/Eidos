@@ -167,7 +167,11 @@ fn non_finite_directions_are_rejected() {
     let mut map = DepthMap::new();
     for bad in [[0.0, 0.0, 0.0], [f64::NAN, 0.0, 1.0]] {
         let mut sweep = crate::PlaneSweep::new(floor_config(&[bad], FamilyCombine::Cost));
-        assert!(sweep.compute(&camera, view, &[view], &mut map).is_err());
+        assert!(
+            sweep
+                .compute(&camera, view.as_borrowed(), &[view.as_borrowed()], &mut map)
+                .is_err()
+        );
     }
 }
 
@@ -235,7 +239,13 @@ fn fill_recovers_a_textureless_plane() {
         // The neighbour: the same frame, which agrees through the plane.
         let mut fill = PlaneFill::new(PlaneFillConfig::default());
         let report = fill
-            .fill(&camera, view, &[view], (0.5, 8.0), &mut map)
+            .fill(
+                &camera,
+                view.as_borrowed(),
+                &[view.as_borrowed()],
+                (0.5, 8.0),
+                &mut map,
+            )
             .unwrap();
         assert_eq!(report.regions, 1, "{report:?}");
         assert_eq!(report.planes, 1, "{report:?}");
@@ -296,7 +306,13 @@ fn fill_leaves_textured_depths_alone() {
     let before = map.depth.clone();
     let mut fill = PlaneFill::new(PlaneFillConfig::default());
     let report = fill
-        .fill(&camera, view, &[view], (0.5, 8.0), &mut map)
+        .fill(
+            &camera,
+            view.as_borrowed(),
+            &[view.as_borrowed()],
+            (0.5, 8.0),
+            &mut map,
+        )
         .unwrap();
     assert_eq!(report.filled, 0, "{report:?}");
     assert_eq!(map.depth, before);

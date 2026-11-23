@@ -65,24 +65,25 @@ pub fn load_raw_frame_with_report<P: AsRef<Path>>(
 
     let format = MediaFormat::new(fourcc, resolution, ColorSpace::Unknown, ColorRange::Unknown);
     let layout = plane_layout_with_stride(resolution.width, resolution.height, args.spec.stride);
-    let pool = BufferPool::with_limits(1, layout.len.max(1), 1);
-    let meta =
-        FrameMeta::new(format, args.spec.timestamp).with_mutability(FrameMutability::Mutable);
-    let mut frame = FrameLease::single_plane(meta, pool.lease(), layout.len, args.spec.stride);
+    let layouts = layouts_from_slice(&[layout])?;
+    let pool: FramePool<()> = FramePool::host(1, BufferSize::new(layout.len.max(1), 0))?;
+    let mut frame = pool.acquire(FrameEntry::new(0, args.spec.timestamp, format, layouts))?;
     {
-        let mut planes = frame.planes_mut();
-        let Some(mut plane) = planes.pop() else {
+        let mut planes = frame.write().ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "raw fixture frame has no writable plane",
+        })?;
+        let Some(plane) = planes.plane(0) else {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "raw fixture frame has no writable plane",
             });
         };
         if bytes.len() == expected_padded_len {
-            plane.data().copy_from_slice(&bytes);
+            plane.data.copy_from_slice(&bytes);
         } else {
             for y in 0..args.spec.height as usize {
                 let src_start = y * visible_stride;
                 let dst_start = y * args.spec.stride;
-                plane.data()[dst_start..dst_start + visible_stride]
+                plane.data[dst_start..dst_start + visible_stride]
                     .copy_from_slice(&bytes[src_start..src_start + visible_stride]);
             }
         }
@@ -149,12 +150,21 @@ pub fn wrap_raw_frame_buffer(
         });
     }
 
-    let format = MediaFormat::new(fourcc, resolution, ColorSpace::Unknown);
-    let meta =
-        FrameMeta::new(format, args.spec.timestamp).with_mutability(FrameMutability::ReadOnly);
-    let backing: std::sync::Arc<dyn ExternalBacking> =
-        std::sync::Arc::new(RawFrameExternalBacking { data: args.data });
-    let frame = FrameLease::from_external(meta, smallvec::smallvec![layout], backing);
+    let format = MediaFormat::new(fourcc, resolution, ColorSpace::Unknown, ColorRange::Unknown);
+    let layouts = layouts_from_slice(&[layout])?;
+    let pool: FramePool<()> = FramePool::host(1, BufferSize::new(layout.len.max(1), 0))?;
+    let mut frame = pool.acquire(FrameEntry::new(0, args.spec.timestamp, format, layouts))?;
+    {
+        let mut planes = frame.write().ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "raw fixture frame has no writable plane",
+        })?;
+        let Some(plane) = planes.plane(0) else {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "raw fixture frame has no writable plane",
+            });
+        };
+        plane.data.copy_from_slice(args.data.as_ref());
+    }
     frame.validate_plane_layouts()?;
 
     let mut state = eidos_core::CvMetricsState::new(CvOperationId::IoRawFrameDecode);
@@ -174,8 +184,8 @@ pub fn wrap_raw_frame_buffer(
         u64::from(args.spec.width) * u64::from(args.spec.height),
         u64::from(args.spec.width) * u64::from(args.spec.height),
     );
-    state.record_io_bytes(layout.len as u64, 0);
-    state.record_borrowed_output();
+    state.record_io_bytes(layout.len as u64, layout.len as u64);
+    state.record_allocated_output(layout.len);
     state.finish(timer);
 
     let report = RawFrameLoadReport {
@@ -189,28 +199,10 @@ pub fn wrap_raw_frame_buffer(
         padding_bytes_per_row: args.spec.stride.saturating_sub(visible_stride),
         input_includes_padding: true,
         bytes_read: 0,
-        output_bytes_allocated: 0,
+        output_bytes_allocated: layout.len,
         metrics: state.metrics().clone(),
     };
     Ok((frame, report))
-}
-
-struct RawFrameExternalBacking {
-    data: std::sync::Arc<[u8]>,
-}
-
-impl ExternalBacking for RawFrameExternalBacking {
-    fn plane_data(&self, index: usize) -> Option<&[u8]> {
-        (index == 0).then_some(self.data.as_ref())
-    }
-
-    fn backing_bytes(&self) -> Option<usize> {
-        Some(self.data.len())
-    }
-
-    fn backing_kind(&self) -> &'static str {
-        "eidos-io-raw-frame"
-    }
 }
 
 #[cfg(feature = "json")]
@@ -420,60 +412,51 @@ pub(super) fn load_fixture_bundle_from_manifest(
             reason: "fixture bundle width and height must be non-zero",
         },
     )?;
-    let format = MediaFormat::new(fourcc, resolution, ColorSpace::Unknown);
-    let meta = FrameMeta::new(format, manifest.timestamp).with_mutability(FrameMutability::Mutable);
-    let layouts: SmallVec<[PlaneLayout; 3]> = manifest
+    let format = MediaFormat::new(fourcc, resolution, ColorSpace::Unknown, ColorRange::Unknown);
+    let plane_layouts: Vec<PlaneLayout> = manifest
         .planes
         .iter()
-        .map(|plane| PlaneLayout {
-            offset: plane.offset,
-            len: plane.len,
-            stride: plane.stride,
-        })
+        .map(|plane| PlaneLayout::new(plane.offset, plane.stride, plane.len))
         .collect();
-    let max_len = layouts
-        .iter()
-        .map(|layout| layout.offset.saturating_add(layout.len))
-        .max()
-        .unwrap_or(1)
+    let layouts = layouts_from_slice(&plane_layouts)?;
+    let total_len = layouts
+        .span()
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "fixture bundle plane layout span overflowed",
+        })?
         .max(1);
-    let pool = BufferPool::with_limits(layouts.len().max(1), max_len, layouts.len());
-    let buffers = layouts
-        .iter()
-        .map(|layout| {
-            let mut lease = pool.lease();
-            lease.resize(layout.offset.saturating_add(layout.len));
-            lease
-        })
-        .collect();
-    let mut frame = FrameLease::multi_plane(meta, buffers, layouts);
+    let pool: FramePool<()> = FramePool::host(1, BufferSize::new(total_len, 0))?;
+    let mut frame = pool.acquire(FrameEntry::new(0, manifest.timestamp, format, layouts))?;
     let shapes = (0..manifest.planes.len())
         .map(|index| frame.plane_shape(index))
         .collect::<Result<Vec<_>, _>>()?;
     {
-        let mut planes = frame.planes_mut();
+        let mut planes = frame.write().ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "fixture bundle frame is not writable",
+        })?;
         for (manifest_plane, shape) in manifest.planes.iter().zip(shapes.iter()) {
             let bytes = fs::read(directory.join(&manifest_plane.path))?;
-            let Some(plane) = planes.get_mut(manifest_plane.index) else {
+            let Some(plane) = planes.plane(manifest_plane.index) else {
                 return Err(EidosError::InvalidFrameDescriptor {
                     reason: "fixture bundle references a missing plane",
                 });
             };
             if bytes.len() == manifest_plane.len {
-                plane.data().copy_from_slice(&bytes);
+                plane.data.copy_from_slice(&bytes);
                 continue;
             }
 
-            let visible_len = shape.row_bytes.saturating_mul(shape.height);
+            let height = shape.height;
+            let visible_len = shape.row_bytes.saturating_mul(height);
             if bytes.len() != visible_len {
                 return Err(EidosError::InvalidFrameDescriptor {
                     reason: "fixture bundle plane byte length does not match manifest",
                 });
             }
-            for y in 0..shape.height {
+            for y in 0..height {
                 let src_start = y * shape.row_bytes;
                 let dst_start = y * shape.stride;
-                plane.data()[dst_start..dst_start + shape.row_bytes]
+                plane.data[dst_start..dst_start + shape.row_bytes]
                     .copy_from_slice(&bytes[src_start..src_start + shape.row_bytes]);
             }
         }

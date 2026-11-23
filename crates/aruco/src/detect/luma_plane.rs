@@ -34,24 +34,48 @@ impl<'a> StridedLuma<'a> {
             height,
         })
     }
+}
 
-    /// The first plane of `frame` when it holds one byte of luma per pixel
-    /// (R8, GREY, NV12 luma; tight or strided).
+/// Owning `PlaneView` guard for a one-byte luma plane, borrowing out a `Copy` [`StridedLuma`].
+pub(crate) struct StridedLumaGuard<'a> {
+    plane: eidos_core::PlaneView<'a>,
+    width: usize,
+    height: usize,
+}
+
+impl<'a> StridedLumaGuard<'a> {
     pub(crate) fn from_frame(frame: &'a FrameLease) -> EidosResult<Option<Self>> {
         let source = luma_source(frame, LumaPolicy::PreferNative)?;
         if !matches!(source.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
             return Ok(None);
         }
-        let rows = source.rows()?;
+        let (width, height) = {
+            let rows = source.rows()?;
+            (rows.width(), rows.len())
+        };
         let plane = source.first_plane()?;
-        Ok(Self::new(
-            plane.data(),
-            plane.stride(),
-            rows.width(),
-            rows.len(),
-        ))
+        if StridedLuma::new(plane.data(), plane.stride(), width, height).is_none() {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            plane,
+            width,
+            height,
+        }))
     }
 
+    #[inline(always)]
+    pub(crate) fn as_strided(&self) -> StridedLuma<'_> {
+        StridedLuma {
+            data: self.plane.data(),
+            stride: self.plane.stride(),
+            width: self.width,
+            height: self.height,
+        }
+    }
+}
+
+impl<'a> StridedLuma<'a> {
     /// Rounded 3x3 mean around `(sx, sy)` with edge clamping; the same value
     /// as the contiguous decode sampler on a tight plane.
     #[inline(always)]

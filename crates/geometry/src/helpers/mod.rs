@@ -1,5 +1,5 @@
 use crate::EidosResult;
-use eidos_core::{EidosError, FrameLease};
+use eidos_core::{EidosError, FrameLease, FrameLeaseCompat as _};
 use eidos_frame::{FrameFormatClass, visible_row_bytes};
 
 pub(crate) fn validate_compatible_format(src: &FrameLease, dst: &FrameLease) -> EidosResult<()> {
@@ -173,10 +173,16 @@ where
                 reason: "banded row traversal plane span overflowed",
             })?
     };
-    let mut planes = frame.planes_mut();
-    let data = planes
-        .first_mut()
-        .and_then(|plane| plane.data().get_mut(..span))
+    let mutability = frame.mutability();
+    let mut write = frame
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let plane = write.plane(0).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "banded row traversal plane is missing",
+    })?;
+    let data = plane
+        .data
+        .get_mut(..span)
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "banded row traversal plane is shorter than its visible span",
         })?;

@@ -4,7 +4,7 @@ use crate::{
     MarkerValidationConfig, PointI, QuadDecodePolicy, QuadDetectionDecoder,
     QuadDetectionDecoderConfig, dictionary,
 };
-use eidos_core::FrameLease;
+use eidos_core::{FrameLease, FrameLeaseCompat as _};
 use eidos_test_fixtures::{FixtureSize, FrameFixture};
 
 /// Synthetic marker frame: `background` everywhere, then a one-cell border
@@ -302,7 +302,7 @@ fn payload_values(frame: &FrameLease, quad: &ArucoQuad, mode: BitGridSampleMode)
     });
     let mut values = [0u8; 49];
     let count = sampler
-        .sample_payload_values_from_rows(rows, quad, &mut values)
+        .sample_payload_values_from_rows(&rows, quad, &mut values)
         .expect("values");
     values[..count].to_vec()
 }

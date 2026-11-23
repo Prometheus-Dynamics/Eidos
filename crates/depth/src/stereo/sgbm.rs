@@ -215,7 +215,15 @@ impl StereoSgbm {
         // Pass 1: costs, and the forward directions.
         self.rows.begin(width1, labels);
         for y in 0..height {
-            self.block_costs(left, right, y, &r, min_x1, width1, hh);
+            self.block_costs(
+                left.as_borrowed(),
+                right.as_borrowed(),
+                y,
+                &r,
+                min_x1,
+                width1,
+                hh,
+            );
             let range = if hh {
                 y * row_len..(y + 1) * row_len
             } else {
@@ -310,7 +318,14 @@ impl StereoSgbm {
         }
         for k in rows {
             if k < height {
-                self.row_pixel_costs(left, right, k, r, min_x1, width1);
+                self.row_pixel_costs(
+                    left.as_borrowed(),
+                    right.as_borrowed(),
+                    k,
+                    r,
+                    min_x1,
+                    width1,
+                );
                 let at = (k % ring) * row_len;
                 let hsum = &mut self.hsum[at..at + row_len];
                 horizontal_sums(&self.pixel_cost, hsum, width1, labels, r.half_block);

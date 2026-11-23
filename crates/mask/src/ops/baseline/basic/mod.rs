@@ -1,5 +1,6 @@
 pub(crate) use super::*;
 use crate::luma_vector::nonzero;
+use eidos_core::FrameLeaseCompat as _;
 use eidos_frame::row_execution::{self, ExecutionSummary};
 use eidos_frame::vector::{U8Kernel, U8x, dispatch};
 /// Copies the ROI (or the whole mask) on the row executor and returns the

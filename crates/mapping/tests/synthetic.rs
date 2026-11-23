@@ -9,7 +9,10 @@ use eidos_aruco::{
 use eidos_calibration::{
     CameraCalibration, CameraIntrinsics, DistortionCoefficients, LensModel, square_object_corners,
 };
-use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
+use eidos_core::{
+    BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FrameLease, FramePool, MediaFormat,
+    Resolution, packed_layouts,
+};
 use eidos_detectors::aruco::TrackedTagOutput;
 use eidos_frame::BorrowedLuma;
 use eidos_mapping::{
@@ -702,16 +705,22 @@ fn textured(k: usize) -> Vec<u8> {
         .collect()
 }
 
-fn frame_of(pixels: &[u8], k: usize, pool: &BufferPool) -> FrameLease {
-    let mut buffer = pool.lease_sized(pixels.len());
-    buffer.as_mut_slice().copy_from_slice(pixels);
+fn frame_of(pixels: &[u8], k: usize, pool: &FramePool<()>) -> FrameLease {
     let format = MediaFormat::new(
         FourCc::GREY,
         Resolution::new(W as u32, H as u32).expect("size"),
         ColorSpace::Unknown,
-    );
         ColorRange::Unknown,
-    FrameLease::single_plane(FrameMeta::new(format, k as u64), buffer, pixels.len(), W)
+    );
+    let layouts = packed_layouts(FourCc::GREY, W as u32, H as u32, Some(1), None).expect("layouts");
+    let mut frame = pool
+        .acquire(FrameEntry::new(0, k as u64, format, layouts))
+        .expect("frame");
+    {
+        let mut planes = frame.write().expect("write");
+        planes.plane(0).expect("plane").data.copy_from_slice(pixels);
+    }
+    frame
 }
 
 /// The borrowed path (the caller holds the previous frame) gives what the
@@ -727,7 +736,7 @@ fn a_borrowed_frame_maps_as_a_copied_one() {
         };
         let mut copying = LiveMapper::new(config(), CameraSetup::Known(camera()));
         let mut borrowing = LiveMapper::new(config(), CameraSetup::Known(camera()));
-        let pool = BufferPool::lazy(W * H, 3);
+        let pool: FramePool<()> = FramePool::host(3, BufferSize::new(W * H, 0)).expect("pool");
         let mut previous: Option<FrameLease> = None;
         for k in 0..40 {
             let t_ns = k as i64 * 33_333_333;

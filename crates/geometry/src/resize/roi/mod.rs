@@ -3,7 +3,7 @@ pub(crate) use crate::types::ResizeLinearIndex;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 pub(crate) fn resize_roi_nearest(
-    src_rows: eidos_core::VisibleRows<'_>,
+    src_rows: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::FrameLease,
     roi: crate::RectI,
     dst_width: usize,
@@ -26,7 +26,7 @@ pub(crate) fn resize_roi_nearest(
 }
 
 pub(crate) fn resize_roi_linear(
-    src_rows: eidos_core::VisibleRows<'_>,
+    src_rows: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::FrameLease,
     roi: crate::RectI,
     dst_width: usize,
@@ -68,7 +68,7 @@ pub(crate) fn resize_roi_linear(
     })
 }
 pub(crate) fn resize_linear(
-    src_rows: eidos_core::VisibleRows<'_>,
+    src_rows: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::FrameLease,
     x_indices: &[ResizeLinearIndex],
     y_indices: &[ResizeLinearIndex],
@@ -227,7 +227,7 @@ pub(crate) fn build_linear_indices(
 }
 
 pub(crate) fn resize_area_downscale(
-    src_rows: eidos_core::VisibleRows<'_>,
+    src_rows: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::FrameLease,
     src_width: usize,
     src_height: usize,

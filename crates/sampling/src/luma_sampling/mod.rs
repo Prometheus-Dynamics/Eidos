@@ -13,7 +13,7 @@ mod vector;
 
 pub fn sample_luma(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     height: usize,
     x: i32,
@@ -49,7 +49,7 @@ const POINT_SPAN: usize = 256;
 /// non-finite ones. An error from `next` is returned after every earlier
 /// sample is written.
 pub(crate) fn sample_bilinear_clamp_luma(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     dst: &mut [u8],
     mut next: impl FnMut() -> EidosResult<SamplePoint>,
@@ -121,7 +121,7 @@ pub(crate) fn sample_bilinear_clamp_luma(
 
 pub fn sample_luma_roi(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     roi: FrameRoi,
     x: i32,
@@ -139,7 +139,7 @@ pub fn sample_luma_roi(
 
 pub fn extract_luma_patch(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     origin: PatchOrigin,
     patch: SampleSize,
@@ -156,7 +156,7 @@ pub fn extract_luma_patch(
 
 pub fn fill_luma_patch(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     origin: PatchOrigin,
     patch: SampleSize,
@@ -206,7 +206,7 @@ pub fn fill_luma_patch(
 
 pub fn extract_luma_patch_subpixel(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     patch: SubpixelPatch,
 ) -> EidosResult<LumaPatch> {
@@ -222,7 +222,7 @@ pub fn extract_luma_patch_subpixel(
 
 pub fn fill_luma_patch_subpixel(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     patch: SubpixelPatch,
     dst: &mut [u8],
@@ -250,7 +250,7 @@ pub fn fill_luma_patch_subpixel(
 
 pub fn fill_luma_remap_nearest(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     map: &DenseRemapMap,
     dst: &mut [u8],
@@ -263,7 +263,7 @@ pub fn fill_luma_remap_nearest(
 /// and the executor that ran the rows.
 pub(crate) fn fill_luma_remap_nearest_routed(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     map: &DenseRemapMap,
     dst: &mut [u8],
@@ -315,7 +315,7 @@ pub(crate) fn fill_luma_remap_nearest_routed(
 
 pub fn fill_luma_remap_bilinear(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     map: &DenseRemapMap,
     dst: &mut [u8],
@@ -328,7 +328,7 @@ pub fn fill_luma_remap_bilinear(
 /// generic per-sample interpolation, and the executor that ran the rows.
 pub(crate) fn fill_luma_remap_bilinear_routed(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     map: &DenseRemapMap,
     dst: &mut [u8],
@@ -418,7 +418,7 @@ fn widest_backend(current: CvBackendKind, row: CvBackendKind) -> CvBackendKind {
 /// Fills one Clamp row through a native-luma route, returning the backend
 /// that wrote it, or `None` when the row needs generic sampling.
 fn fill_luma_remap_bilinear_clamp_row(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     map_row: &[RemapPoint],
     dst_row: &mut [u8],

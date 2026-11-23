@@ -1,5 +1,6 @@
 use crate::{EdgeFrame, EidosResult, LumaFrame};
 use eidos_core::EidosError;
+use eidos_core::FrameLeaseCompat as _;
 use eidos_frame::FrameFormatClass;
 
 pub(crate) fn validate_luma_dst(dst: &LumaFrame) -> EidosResult<()> {

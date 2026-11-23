@@ -1,4 +1,5 @@
 use super::*;
+use eidos_core::FrameLeaseCompat as _;
 use eidos_core::{FrameLease, MaskFrame};
 use eidos_frame::FrameRoi;
 use eidos_geometry::{PointF, RectI};
@@ -211,10 +212,11 @@ fn adaptive_mean_threshold_roi_only_writes_roi() {
     .build()
     .expect("frame");
     frame
-        .planes_mut()
-        .pop()
+        .write()
+        .expect("write")
+        .plane(0)
         .expect("plane")
-        .data()
+        .data
         .copy_from_slice(&values);
     let mut mask = FrameFixture::new(FixtureSize {
         width: WIDTH as u32,

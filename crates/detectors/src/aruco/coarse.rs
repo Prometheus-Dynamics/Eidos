@@ -21,8 +21,10 @@ use eidos_aruco::{
     ArucoMaskPrep, ArucoMaskPrepConfig, ArucoQuads, CandidateQuadFinder, CandidateQuadFinderConfig,
     CompactRunImage, CompactRunSlices, RefinedCorners, RunQuadSlices, rescale_quads_subpixel,
 };
+use eidos_core::prelude::*;
 use eidos_core::stage_probe::StageScope;
-use eidos_core::{BufferPool, EidosError, FrameLease, box_downscale_luma_in, box2_row};
+use eidos_core::{EidosError, FrameLease, box2_row};
+use eidos_frame::pyramid::{box_downscale_luma, box_downscale_luma_into};
 
 /// A coarse search of a level whose rows arrive top to bottom
 /// ([`CoarseSearch::begin_slices`]): the coarse rows built so far and the
@@ -48,9 +50,7 @@ pub struct CoarseSearch {
     runs: CompactRunImage,
     /// Coarse quads of the last search, coarse-level pixels.
     quads: ArucoQuads,
-    pool: BufferPool,
-    /// The coarse level built from the caller's level, when the frame does
-    /// not carry one.
+    /// The coarse level built from the caller's level, reused across frames.
     built: Option<FrameLease>,
 }
 
@@ -63,7 +63,6 @@ impl CoarseSearch {
             quad_finder: CandidateQuadFinder::new(quads),
             runs: CompactRunImage::default(),
             quads: ArucoQuads::default(),
-            pool: BufferPool::lazy(0, 1),
             built: None,
         }
     }
@@ -71,9 +70,8 @@ impl CoarseSearch {
     /// Searches the coarse level of `level` (a pyramid level of `frame`, or
     /// `frame` itself) and writes its quads as sub-pixel quads of `frame`
     /// into `subpixel`, with `edge_offset` as the full search uses. The
-    /// coarse level is the frame's pyramid level of half `level`'s size when
-    /// the frame carries one, else `level` box-downscaled 2x2 into the
-    /// stage's pool. Returns the coarse-level pixels thresholded.
+    /// coarse level is `level` box-downscaled 2x2 into the stage's reusable
+    /// buffer. Returns the coarse-level pixels thresholded.
     pub fn apply_into(
         &mut self,
         frame: &FrameLease,
@@ -84,26 +82,32 @@ impl CoarseSearch {
         let frame_size = size_of(frame);
         let (lw, lh) = size_of(level);
         let want = (lw / 2, lh / 2);
-        let provided =
-            (1..=4u8).find_map(|k| frame.pyramid_level(k).filter(|l| size_of(l) == want));
-        if provided.is_none() {
+        {
             let _stage = StageScope::enter("tag.coarse level");
-            let built = box_downscale_luma_in(level, 1, &self.pool).map_err(|_| {
-                EidosError::InvalidFrameDescriptor {
-                    reason: "coarse level could not be built from the level",
+            let reuse = self.built.as_ref().is_some_and(|b| size_of(b) == want);
+            if reuse {
+                if let Some(built) = self.built.as_mut() {
+                    box_downscale_luma_into(level, built).map_err(|_| {
+                        EidosError::InvalidFrameDescriptor {
+                            reason: "coarse level could not be built from the level",
+                        }
+                    })?;
                 }
-            })?;
-            self.built = Some(built);
+            } else {
+                let built = box_downscale_luma(level, 1).map_err(|_| {
+                    EidosError::InvalidFrameDescriptor {
+                        reason: "coarse level could not be built from the level",
+                    }
+                })?;
+                self.built = Some(built);
+            }
         }
-        let coarse = match provided {
-            Some(provided) => provided,
-            None => self
-                .built
-                .as_ref()
-                .ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "coarse level missing",
-                })?,
-        };
+        let coarse = self
+            .built
+            .as_ref()
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "coarse level missing",
+            })?;
         let (cw, ch) = size_of(coarse);
         let stage = StageScope::enter("tag.mask");
         self.mask_prep.apply_runs_into(coarse, &mut self.runs)?;
@@ -129,31 +133,26 @@ impl CoarseSearch {
     /// coarse level, which the search then reads whole.
     pub fn begin_slices(
         &mut self,
-        frame: &FrameLease,
+        _frame: &FrameLease,
         level: &FrameLease,
         slices: &mut CoarseSlices,
     ) -> EidosResult<bool> {
         slices.active = false;
         let (lw, lh) = size_of(level);
         let want = (lw / 2, lh / 2);
-        if (1..=4u8).any(|k| frame.pyramid_level(k).is_some_and(|l| size_of(l) == want)) {
-            return Ok(false);
-        }
         // The buffer and frame description of the coarse level; its rows
         // are rewritten from the level's as they land. The last frame's
-        // coarse level serves when it has this one's size and the level is
-        // uncropped (the search reads only its size and pixels).
-        let reuse = level.meta().crop.is_none()
-            && self
-                .built
-                .as_ref()
-                .is_some_and(|built| size_of(built) == want && built.meta().crop.is_none());
+        // coarse level serves when it has this one's size (the search reads
+        // only its size and pixels).
+        let reuse = self
+            .built
+            .as_ref()
+            .is_some_and(|built| size_of(built) == want);
         if !reuse {
-            let built = box_downscale_luma_in(level, 1, &self.pool).map_err(|_| {
-                EidosError::InvalidFrameDescriptor {
+            let built =
+                box_downscale_luma(level, 1).map_err(|_| EidosError::InvalidFrameDescriptor {
                     reason: "coarse level could not be built from the level",
-                }
-            })?;
+                })?;
             self.built = Some(built);
         }
         let built = self
@@ -197,9 +196,14 @@ impl CoarseSearch {
                 .map_err(|_| EidosError::InvalidFrameDescriptor {
                     reason: "coarse level source has no luma rows",
                 })?;
-            let mut planes = built.planes_mut();
-            let stride = planes[0].stride();
-            let data = planes[0].data();
+            let mut planes = built.write().ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "coarse level buffer is not writable",
+            })?;
+            let plane = planes.plane(0).ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "coarse level plane missing",
+            })?;
+            let stride = plane.stride;
+            let data = plane.data;
             for y in slices.rows_built..ready {
                 let (Some(top), Some(bottom)) = (source.row(2 * y), source.row(2 * y + 1)) else {
                     return Err(EidosError::InvalidFrameDescriptor {
@@ -296,6 +300,6 @@ impl CoarseSearch {
 }
 
 fn size_of(frame: &FrameLease) -> (u32, u32) {
-    let resolution = frame.meta().format.resolution;
+    let resolution = frame.format().resolution;
     (resolution.width.get(), resolution.height.get())
 }

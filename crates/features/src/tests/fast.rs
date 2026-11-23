@@ -40,7 +40,7 @@ fn fast_matches_opencv_digests() {
             for route in Route::all() {
                 let mut out = Vec::new();
                 let mut scratch = Default::default();
-                detect_fast(image, config, &mut scratch, route, &mut out);
+                detect_fast(&image, config, &mut scratch, route, &mut out);
                 let got = fnv(out
                     .iter()
                     .flat_map(|k| [k.x as i64, k.y as i64, k.response as i64]));
@@ -87,7 +87,7 @@ fn fast_finds_the_corners_of_a_square() {
         nonmax_suppression: false,
         ..FastConfig::default()
     });
-    detector.detect(image, &mut out).unwrap();
+    detector.detect(image.as_borrowed(), &mut out).unwrap();
     let mut points: Vec<(u32, u32)> = out.iter().map(|k| (k.x as u32, k.y as u32)).collect();
     points.sort_unstable();
     let mut expected = Vec::new();

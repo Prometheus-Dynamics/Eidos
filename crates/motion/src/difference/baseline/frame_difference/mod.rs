@@ -31,6 +31,7 @@ pub(crate) fn difference_rows(
             })?;
             cleanup.extend_from_slice(&row.data()[..width]);
         }
+        drop(rows);
         // The scalar cleanup rewrites every mask pixel; on a tie with the
         // difference pass the tally reports the scalar kind.
         eidos_frame::backend_tally::note(

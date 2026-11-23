@@ -9,6 +9,7 @@ use super::*;
 use crate::decode::validate::{
     allowed_correction_bits, is_border_quad, off_frame_usable, validate_marker,
 };
+use eidos_core::FrameLeaseCompat as _;
 
 impl QuadDetectionDecoder {
     /// Decoder with the default per-quad adaptive policy,
@@ -393,7 +394,7 @@ fn decode_quads_into(
             let border_candidate = grid_sample_mode
                 && grid_source.is_some()
                 && is_border_quad(&quad_value, frame_size, validation.unwrap_or_default());
-            let sampled = if let (true, Some(source)) = (border_candidate, grid_source) {
+            let sampled = if let (true, Some(source)) = (border_candidate, grid_source.as_ref()) {
                 let config = validation.unwrap_or_default();
                 let allowed = allowed_correction_bits(decoder.dictionary, config);
                 // The off-frame share is known from the corners alone: a candidate
@@ -442,7 +443,7 @@ fn decode_quads_into(
                         max: allowed,
                     })
                 }
-            } else if let (true, Some(source)) = (grid_sample_mode, grid_source) {
+            } else if let (true, Some(source)) = (grid_sample_mode, grid_source.as_ref()) {
                 // A perspective grid of cells under PERSPECTIVE_POINT_MAX_CELL_PX
                 // reads their exact centres: a 3x3 window is wider than a cell.
                 grid_count = match source.plane() {
@@ -618,7 +619,9 @@ fn decode_quads_into(
                 decoded
             } else if adaptive_sample_mode {
                 let mut values = [0u8; 49];
-                let rows = adaptive_rows.expect("adaptive rows are initialized");
+                let rows = adaptive_rows
+                    .as_ref()
+                    .expect("adaptive rows are initialized");
                 if sampler.config.sample_mode == BitGridSampleMode::Mean3x3BorderSweep3 {
                     let (count, threshold) = sampler
                         .sample_payload_values_with_border_threshold_from_rows(
@@ -695,7 +698,7 @@ fn decode_quads_into(
                     continue;
                 }
             };
-            let decoded = match grid_source {
+            let decoded = match grid_source.as_ref() {
                 Some(source) if grid_sample_mode && !border_candidate => {
                     match cross_placement_read(
                         decoder,
@@ -726,7 +729,7 @@ fn decode_quads_into(
                 }
                 _ => decoded,
             };
-            if let (Some(config), Some(source)) = (validation, grid_source) {
+            if let (Some(config), Some(source)) = (validation, grid_source.as_ref()) {
                 let candidate = ArucoDetection2d {
                     id: decoded.id,
                     rotation: decoded.rotation,
@@ -791,7 +794,7 @@ fn decode_quads_into(
 #[allow(clippy::too_many_arguments)]
 fn cross_placement_read(
     decoder: &QuadDecoder,
-    source: GridSource<'_>,
+    source: &GridSource<'_>,
     corners: [PointF; 4],
     sample_size: usize,
     border_bits: usize,

@@ -3,6 +3,7 @@
 use crate::pixels::{
     ColorBlend, PixelPattern, masked_pattern_row, pattern_span, saturating_add_row,
 };
+use eidos_core::FrameLeaseCompat as _;
 use eidos_frame::PackedChannels;
 
 const CHANNELS: [PackedChannels; 4] = [

@@ -457,10 +457,10 @@ mod tests {
                     let image = BorrowedLuma::tight_grey(&pixels, w, h).expect("image");
                     for scale in [1.2f32, 1.5, 2.0] {
                         let mut want = Pyramid::default();
-                        want.build(image, 4, scale, 5, Route::Scalar);
+                        want.build(&image, 4, scale, 5, Route::Scalar);
                         want.smooth(Route::Scalar);
                         let mut got = Pyramid::default();
-                        got.build(image, 4, scale, 5, Route::Rvv);
+                        got.build(&image, 4, scale, 5, Route::Rvv);
                         got.smooth(Route::Rvv);
                         for level in 0..4 {
                             let info = want.levels[level];

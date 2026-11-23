@@ -11,7 +11,7 @@ pub(crate) use vector::{box_ring_vector_route, try_box_ring_parallel};
 
 pub(crate) fn blur_rows(
     config: BlurConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst_frame: &mut eidos_core::FrameLease,
     vertical_sums: &mut Vec<u32>,
     horizontal_sums: &mut Vec<u32>,
@@ -38,9 +38,14 @@ pub(crate) fn blur_rows(
                 )
             )
         ))) {
-            if let Some(dst) = dst_frame.try_as_contiguous_visible_plane_mut(0)? {
-                return blur_rows_3x3_clamp_scalar_contiguous(src, dst, luma_ring, luma_tags)
-                    .map(|()| SCALAR);
+            if let Some(mut dst) = dst_frame.try_as_contiguous_visible_plane_mut(0)? {
+                return blur_rows_3x3_clamp_scalar_contiguous(
+                    src,
+                    dst.data(),
+                    luma_ring,
+                    luma_tags,
+                )
+                .map(|()| SCALAR);
             }
             let mut dst = dst_frame.visible_rows_mut(0)?;
             return blur_rows_3x3_clamp_scalar(src, &mut dst, luma_ring, luma_tags)
@@ -69,10 +74,10 @@ pub(crate) fn blur_rows(
             )
             .map(|()| SCALAR);
         }
-        if let Some(dst) = dst_frame.try_as_contiguous_visible_plane_mut(0)? {
+        if let Some(mut dst) = dst_frame.try_as_contiguous_visible_plane_mut(0)? {
             return blur_rows_5x5_clamp_contiguous(
                 src,
-                dst,
+                dst.data(),
                 horizontal_sums_u16,
                 horizontal_tags,
                 luma_ring,
@@ -184,7 +189,7 @@ pub(crate) fn blur_rows(
 }
 
 fn blur_rows_3x3_clamp_scalar_contiguous(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut [u8],
     luma_ring: &mut Vec<u8>,
     luma_tags: &mut Vec<usize>,
@@ -209,7 +214,7 @@ fn blur_rows_3x3_clamp_scalar_contiguous(
 }
 
 fn box_blur_rows_3x3_clamp_scalar_native_contiguous(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut [u8],
     width: usize,
     height: usize,
@@ -274,7 +279,7 @@ fn box_blur_rows_3x3_clamp_scalar_native_contiguous(
 }
 
 fn box_blur_rows_3x3_clamp_scalar_derived_contiguous(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut [u8],
     width: usize,
     height: usize,
@@ -332,7 +337,7 @@ fn box_blur_rows_3x3_clamp_scalar_derived_contiguous(
 }
 
 fn blur_rows_3x3_clamp_scalar(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     luma_ring: &mut Vec<u8>,
     luma_tags: &mut Vec<usize>,
@@ -355,7 +360,7 @@ fn blur_rows_3x3_clamp_scalar(
 }
 
 fn box_blur_rows_3x3_clamp_scalar_native(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     width: usize,
     height: usize,
@@ -420,7 +425,7 @@ fn box_blur_rows_3x3_clamp_scalar_native(
 }
 
 fn box_blur_rows_3x3_clamp_scalar_derived(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     width: usize,
     height: usize,
@@ -502,7 +507,7 @@ fn box_blur_rows_3x3_clamp_scalar_derived(
 /// overwriting the first row before both outputs have consumed it.
 #[allow(clippy::too_many_arguments)]
 fn blur_rows_5x5_clamp_contiguous(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut [u8],
     horizontal_sums: &mut Vec<u16>,
     horizontal_tags: &mut Vec<usize>,
@@ -623,7 +628,7 @@ fn blur_rows_5x5_clamp_contiguous(
 /// rows.  This remains the scalar backend; architecture features can layer
 /// wider row kernels over the same facade and scratch layout.
 fn blur_rows_5x5_clamp(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     horizontal_sums: &mut Vec<u16>,
     horizontal_tags: &mut Vec<usize>,
@@ -689,7 +694,7 @@ fn blur_rows_5x5_clamp(
 
 #[allow(clippy::too_many_arguments)]
 fn ensure_box_5tap_horizontal_row<const RING_ROWS: usize>(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     y: usize,
     horizontal_sums: &mut [u16],
@@ -914,7 +919,7 @@ fn rounded_divide_by_49(sum: u16) -> u8 {
 /// horizontal ring and materializes its one-row source halo on entry. Peak
 /// transient storage is therefore O(width * workers), never O(width * height).
 pub(crate) fn try_blur_rows_3x3_clamp_parallel(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
     pool: &eidos_frame::worker_scratch::WorkerScratchPool<Box3x3BandState>,
 ) -> EidosResult<Option<(ParallelBlurExecution, CvBackendKind)>> {
@@ -984,7 +989,7 @@ impl Box3x3BandState {
 
     fn write_output_row(
         &mut self,
-        src: LumaRows<'_>,
+        src: &LumaRows<'_>,
         width: usize,
         height: usize,
         y: usize,
@@ -1003,7 +1008,7 @@ impl Box3x3BandState {
 
     fn ensure_horizontal_row(
         &mut self,
-        src: LumaRows<'_>,
+        src: &LumaRows<'_>,
         width: usize,
         source_y: usize,
     ) -> EidosResult<()> {
@@ -1022,7 +1027,7 @@ impl Box3x3BandState {
 // EidosError has drop glue: built eagerly, every call drops it again.
 #[allow(clippy::unnecessary_lazy_evaluations)]
 fn horizontal_box_sums_3_native_u16(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     y: usize,
     sums: &mut [u16],
@@ -1087,7 +1092,7 @@ fn horizontal_box_sums_3_native_u16(
 }
 
 pub(crate) fn blur_rows_3x3_clamp_native_u16(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     horizontal_sums: &mut Vec<u16>,
 ) -> EidosResult<CvBackendKind> {
@@ -1375,7 +1380,7 @@ fn scratch_row_u16_mut(
 }
 
 pub(crate) fn blur_rows_3x3_clamp(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     vertical_sums: &mut Vec<u32>,
     horizontal_sums: &mut Vec<u32>,
@@ -1503,7 +1508,7 @@ pub(crate) fn scratch_row_mut(
 
 pub(crate) fn horizontal_sum_row_into(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     height: usize,
     y: i32,
@@ -1539,7 +1544,7 @@ pub(crate) fn horizontal_sum_row_into(
 
 pub(crate) fn add_horizontal_sum_row(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     height: usize,
     y: i32,

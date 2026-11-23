@@ -12,6 +12,7 @@ use crate::{
     ThresholdArgs, ThresholdConfig, ThresholdLuma, ToleranceLumaFloodFill, WatershedPrep,
     WatershedPrepConfig,
 };
+use eidos_core::FrameLeaseCompat as _;
 use eidos_core::{
     CvBackendKind, CvDimensions, CvInstrumentedOp, CvMetricsLevel, CvOperationId,
     CvOperationMetrics, CvPathDeclaration, CvPathKind, CvPathPolicy, CvRun,

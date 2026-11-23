@@ -228,7 +228,13 @@ fn crop_preserves_alias_read_write_and_clipped_dimension_error_precedence() {
     })
     .build()
     .expect("writable destination");
-    writable_destination.planes_mut()[0].data().fill(0xa5);
+    writable_destination
+        .write()
+        .expect("write")
+        .plane(0)
+        .expect("plane")
+        .data
+        .fill(0xa5);
     let destination_before = writable_destination.planes()[0].data().to_vec();
     assert!(matches!(
         FrameCropper::new().apply(CropArgs {
@@ -873,7 +879,12 @@ fn nearest_half_packed3_aliases_match_even_pixel_oracle_and_preserve_storage() {
                 .stride_padding(destination_padding)
                 .build()
                 .expect("packed3 nearest-half destination");
-                dst.planes_mut()[0].data().fill(0xa5);
+                dst.write()
+                    .expect("write")
+                    .plane(0)
+                    .expect("plane")
+                    .data
+                    .fill(0xa5);
                 let mut op = NearestResizer::new().with_metrics_level(CvMetricsLevel::Summary);
                 op.apply(ResizeArgs {
                     src: &src,
@@ -1334,7 +1345,12 @@ fn packed4_nearest_quarter_facade_matches_oracle_padding_and_scalar_route() {
                 .stride_padding(DESTINATION_PADDING)
                 .build()
                 .expect("packed4 nearest-quarter destination");
-                dst.planes_mut()[0].data().fill(0xa5);
+                dst.write()
+                    .expect("write")
+                    .plane(0)
+                    .expect("plane")
+                    .data
+                    .fill(0xa5);
                 let mut op = NearestResizer::new().with_metrics_level(CvMetricsLevel::Summary);
                 op.apply(ResizeArgs {
                     src: &src,
@@ -1631,7 +1647,13 @@ fn crop_direct_layouts_share_rectangular_copy_and_preserve_padding_source_and_me
         .stride_padding(11)
         .build()
         .expect("crop destination");
-        destination.planes_mut()[0].data().fill(0xa5);
+        destination
+            .write()
+            .expect("write")
+            .plane(0)
+            .expect("plane")
+            .data
+            .fill(0xa5);
         let mut operation = FrameCropper::new().with_metrics_level(CvMetricsLevel::Summary);
 
         operation
@@ -1722,7 +1744,12 @@ fn vertical_flip_direct_layouts_preserve_pixels_padding_source_and_metrics() {
             .stride_padding(11)
             .build()
             .expect("vertical destination");
-        dst.planes_mut()[0].data().fill(0xa5);
+        dst.write()
+            .expect("write")
+            .plane(0)
+            .expect("plane")
+            .data
+            .fill(0xa5);
         let mut op = FrameFlipper::new().with_metrics_level(CvMetricsLevel::Summary);
 
         op.apply(FlipArgs {
@@ -1780,8 +1807,11 @@ fn flip_and_rotate_reject_read_only_chroma_layouts_without_writing_or_claiming_a
         .format(format)
         .build()
         .expect("read-only chroma flip destination");
-        for mut plane in flip_dst.planes_mut() {
-            plane.data().fill(0xa5);
+        {
+            let mut write = flip_dst.write().expect("write");
+            for plane_idx in 0..write.planes() {
+                write.plane(plane_idx).expect("plane").data.fill(0xa5);
+            }
         }
         let flip_before = flip_dst
             .planes()
@@ -1831,8 +1861,11 @@ fn flip_and_rotate_reject_read_only_chroma_layouts_without_writing_or_claiming_a
             .format(format)
             .build()
             .expect("read-only chroma rotate destination");
-            for mut plane in rotate_dst.planes_mut() {
-                plane.data().fill(0x5a);
+            {
+                let mut write = rotate_dst.write().expect("write");
+                for plane_idx in 0..write.planes() {
+                    write.plane(plane_idx).expect("plane").data.fill(0x5a);
+                }
             }
             let rotate_before = rotate_dst
                 .planes()
@@ -2160,7 +2193,12 @@ fn quarter_turn_word_tiles_cover_all_direct_layout_tails_and_padding() {
                     .stride_padding(destination_padding)
                     .build()
                     .expect("quarter-turn destination");
-                    dst.planes_mut()[0].data().fill(0xa5);
+                    dst.write()
+                        .expect("write")
+                        .plane(0)
+                        .expect("plane")
+                        .data
+                        .fill(0xa5);
 
                     FrameRotator::new()
                         .apply(RotateArgs {
@@ -2247,7 +2285,12 @@ fn quarter_turn_later_bands_and_tiles_cover_all_direct_layouts() {
                     .stride_padding(13)
                     .build()
                     .expect("later-band quarter-turn destination");
-                    dst.planes_mut()[0].data().fill(0xa5);
+                    dst.write()
+                        .expect("write")
+                        .plane(0)
+                        .expect("plane")
+                        .data
+                        .fill(0xa5);
 
                     FrameRotator::new()
                         .apply(RotateArgs {
@@ -2313,7 +2356,12 @@ fn quarter_turn_luma_source_blocks_cover_block_boundaries_and_padding() {
                 .stride_padding(11)
                 .build()
                 .expect("blocked luma quarter-turn destination");
-                dst.planes_mut()[0].data().fill(0xa5);
+                dst.write()
+                    .expect("write")
+                    .plane(0)
+                    .expect("plane")
+                    .data
+                    .fill(0xa5);
 
                 FrameRotator::new()
                     .apply(RotateArgs {
@@ -2370,7 +2418,12 @@ fn quarter_turn_scalar_metrics_cover_luma_packed3_and_packed4() {
             .stride_padding(5)
             .build()
             .expect("scalar-metrics quarter-turn destination");
-            dst.planes_mut()[0].data().fill(0xa5);
+            dst.write()
+                .expect("write")
+                .plane(0)
+                .expect("plane")
+                .data
+                .fill(0xa5);
             let mut op = FrameRotator::new().with_metrics_level(CvMetricsLevel::Summary);
 
             op.apply(RotateArgs {
@@ -2457,7 +2510,12 @@ fn quarter_turn_parallel_bands_match_oracles_and_preserve_padding() {
         .stride_padding(5)
         .build()
         .expect("parallel quarter-turn destination");
-        dst.planes_mut()[0].data().fill(0xa5);
+        dst.write()
+            .expect("write")
+            .plane(0)
+            .expect("plane")
+            .data
+            .fill(0xa5);
         let mut op = FrameRotator::new().with_metrics_level(CvMetricsLevel::Summary);
 
         pool.install(|| {
@@ -2525,7 +2583,12 @@ fn quarter_turn_parallel_packed_layouts_match_oracles_padding_and_metrics() {
             .stride_padding(5)
             .build()
             .expect("parallel packed quarter-turn destination");
-            dst.planes_mut()[0].data().fill(0xa5);
+            dst.write()
+                .expect("write")
+                .plane(0)
+                .expect("plane")
+                .data
+                .fill(0xa5);
             let mut op = FrameRotator::new().with_metrics_level(CvMetricsLevel::Summary);
 
             pool.install(|| {
@@ -2809,7 +2872,12 @@ fn packed_horizontal_flip_covers_tiled_row_and_group_boundaries() {
                     .stride_padding(13)
                     .build()
                     .expect("tiled horizontal destination");
-                dst.planes_mut()[0].data().fill(0xa5);
+                dst.write()
+                    .expect("write")
+                    .plane(0)
+                    .expect("plane")
+                    .data
+                    .fill(0xa5);
 
                 FrameFlipper::new()
                     .apply(FlipArgs {

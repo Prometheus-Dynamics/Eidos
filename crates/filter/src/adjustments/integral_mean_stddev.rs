@@ -116,14 +116,18 @@ fn integral_normalize(
         return integral_normalize_rows(rule, config.radius, window, frame, width, height)
             .map(|()| ExecutionSummary::serial());
     }
-    let mut planes = frame.as_frame_mut().planes_mut();
-    let Some(mut plane) = planes.pop() else {
+    let mutability = frame.as_frame().mutability();
+    let mut write = frame
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let Some(plane) = write.plane(0) else {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "integral mean/stddev normalize frame has no luma plane",
         });
     };
-    let stride = plane.stride();
-    let data = plane.data();
+    let stride = plane.stride;
+    let data = plane.data;
     let planes = IntegralPlanes {
         data,
         stride,
@@ -279,14 +283,18 @@ fn integral_normalize_rows(
     height: usize,
 ) -> EidosResult<()> {
     let (mut integral, values) = IntegralRows::new(window, width, height);
-    let mut planes = frame.as_frame_mut().planes_mut();
-    let Some(mut plane) = planes.pop() else {
+    let mutability = frame.as_frame().mutability();
+    let mut write = frame
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let Some(plane) = write.plane(0) else {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "integral mean/stddev normalize frame has no luma plane",
         });
     };
-    let stride = plane.stride();
-    let data = plane.data();
+    let stride = plane.stride;
+    let data = plane.data;
     for y in 0..height {
         integral.push_row(y, integral_normalize_row(data, stride, y, "source")?);
     }

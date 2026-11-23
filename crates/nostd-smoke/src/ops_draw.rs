@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 use core::any::Any;
 
 use eidos_core::catalog::{CatalogOp, OpDescriptor, OpInputs, OpOutputs, ParamValue};
-use eidos_core::{EidosResult, FourCc, FrameLease, MaskFrame, Rgba8};
+use eidos_core::{EidosResult, FourCc, FrameLease, FrameLeaseCompat as _, MaskFrame, Rgba8};
 use eidos_draw::DrawPrimitive;
 use eidos_geometry::{PointI, RectI};
 use eidos_mask::{Components, LabelImage};

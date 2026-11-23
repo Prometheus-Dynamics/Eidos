@@ -1,4 +1,5 @@
 pub(crate) use super::*;
+use eidos_core::FrameLeaseCompat as _;
 pub(crate) fn luma_frame_with_coefficients(
     channels: PackedChannels,
     width: usize,
@@ -58,11 +59,11 @@ pub(crate) fn luma_frame_with_coefficients(
     };
     // Tight frames convert as whole-row bands, sparing the per-row setup.
     if let Some(src_plane) = src.try_as_contiguous_visible_plane(0)?
-        && let Some(dst_plane) = dst.try_as_contiguous_visible_plane_mut(0)?
+        && let Some(mut dst_plane) = dst.try_as_contiguous_visible_plane_mut(0)?
     {
         let src_row_bytes = width * bpp;
         return eidos_frame::row_execution::for_each_tight_band_mut(
-            dst_plane,
+            dst_plane.data(),
             src.plane_shape(0)?.height,
             width,
             eidos_frame::row_execution::RowExecutionPolicy::Auto,
@@ -130,33 +131,38 @@ pub(crate) fn copy_single_plane_to_luma(
     dst: &mut eidos_core::LumaFrame,
 ) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     if let Some(src_data) = src.try_as_contiguous_visible_plane(0)?
-        && let Some(dst_data) = dst.as_frame_mut().try_as_contiguous_visible_plane_mut(0)?
-        && src_data.len() == dst_data.len()
+        && let Some(mut dst_data) = dst.as_frame_mut().try_as_contiguous_visible_plane_mut(0)?
     {
-        // A copy is the lightest row: Rayon's per-call cost outweighs it
-        // below about 3 MiB (packed 720p copies tied, 1080p ones ran 1.4x
-        // faster on 4 workers).
-        let shape = src.plane_shape(0)?;
-        return eidos_frame::row_execution::for_each_tight_band_mut(
-            dst_data,
-            shape.height,
-            shape.row_bytes,
-            eidos_frame::row_execution::auto_policy_with_min_bytes(src_data.len(), 3 * 1024 * 1024),
-            eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
-            |band, dst| {
-                #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
-                if eidos_frame::rvv::copy_bytes(
-                    &src_data[band.start * shape.row_bytes..band.end * shape.row_bytes],
-                    dst,
-                ) {
-                    return Ok(());
-                }
-                dst.copy_from_slice(
-                    &src_data[band.start * shape.row_bytes..band.end * shape.row_bytes],
-                );
-                Ok(())
-            },
-        );
+        let dst_slice = dst_data.data();
+        if src_data.len() == dst_slice.len() {
+            // A copy is the lightest row: Rayon's per-call cost outweighs it
+            // below about 3 MiB (packed 720p copies tied, 1080p ones ran 1.4x
+            // faster on 4 workers).
+            let shape = src.plane_shape(0)?;
+            return eidos_frame::row_execution::for_each_tight_band_mut(
+                dst_slice,
+                shape.height,
+                shape.row_bytes,
+                eidos_frame::row_execution::auto_policy_with_min_bytes(
+                    src_data.len(),
+                    3 * 1024 * 1024,
+                ),
+                eidos_frame::row_execution::RowExecutionWorkHint::BandwidthBound,
+                |band, dst| {
+                    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+                    if eidos_frame::rvv::copy_bytes(
+                        &src_data[band.start * shape.row_bytes..band.end * shape.row_bytes],
+                        dst,
+                    ) {
+                        return Ok(());
+                    }
+                    dst.copy_from_slice(
+                        &src_data[band.start * shape.row_bytes..band.end * shape.row_bytes],
+                    );
+                    Ok(())
+                },
+            );
+        }
     }
     let width = src.plane_shape(0)?.width;
     let src_rows = src.visible_rows(0)?;

@@ -10,7 +10,7 @@ use core::any::Any;
 
 use eidos_color::{ColorHistogramResult, ColorPercentiles, ColorStatsResult, JointHistogramResult};
 use eidos_core::catalog::{CatalogOp, IoKind, OpDescriptor, OpInputs, OpOutputs, ParamValue};
-use eidos_core::{EidosResult, FourCc, FrameLease, MaskFrame};
+use eidos_core::{EidosResult, FourCc, FrameLease, FrameLeaseCompat as _, MaskFrame};
 
 use crate::{Approx, Digest, digest_bytes, digest_frames, frame_bytes, owned_frame, pattern};
 

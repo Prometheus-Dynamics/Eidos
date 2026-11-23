@@ -122,8 +122,8 @@ impl CornerSubPix {
         let config = self.config;
         let (weights, patch) = (&mut self.weights, &mut self.patch);
         self.metrics
-            .measure(FourCc::R8, FourCc::R8, grey_dimensions(image), || {
-                refine_corners(image, config, weights, patch, corners)?;
+            .measure(FourCc::R8, FourCc::R8, grey_dimensions(&image), || {
+                refine_corners(&image, config, weights, patch, corners)?;
                 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
                 let backend = CvBackendKind::Neon;
                 #[cfg(all(feature = "x86", target_arch = "x86_64"))]
@@ -142,7 +142,7 @@ impl CornerSubPix {
 }
 
 fn refine_corners(
-    image: BorrowedLuma<'_>,
+    image: &BorrowedLuma<'_>,
     config: CornerSubPixConfig,
     weights: &mut Vec<f32>,
     patch: &mut Vec<f32>,
@@ -226,7 +226,7 @@ fn refine_corners(
 /// 8-bit to `f32` (`getRectSubPix_8u32f`); border pixels are replicated
 /// for patches that reach outside the image.
 pub(crate) fn rect_sub_pix(
-    image: BorrowedLuma<'_>,
+    image: &BorrowedLuma<'_>,
     center: (f32, f32),
     win_w: usize,
     win_h: usize,

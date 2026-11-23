@@ -198,7 +198,7 @@ impl Orb {
         let image = BorrowedLuma::from_frame(frame)?;
         self.run(
             image,
-            frame.meta().format.code,
+            frame.format().code,
             keypoints,
             Some(descriptors),
             Route::best(),
@@ -229,7 +229,7 @@ impl Orb {
         let config = self.config;
         validate(config)?;
         self.metrics
-            .measure(FourCc::R8, FourCc::R8, grey_dimensions(image), || {
+            .measure(FourCc::R8, FourCc::R8, grey_dimensions(&image), || {
                 if keypoints.iter().any(|k| k.octave < 0) {
                     return Err(EidosError::InvalidFrameDescriptor {
                         reason: "ORB keypoint octaves must not be negative",
@@ -260,7 +260,7 @@ impl Orb {
                 keypoints.clear();
                 keypoints.extend_from_slice(&self.grouped);
                 self.pyramid.build(
-                    image,
+                    &image,
                     levels,
                     config.scale_factor,
                     pyramid_border(config),
@@ -307,9 +307,9 @@ impl Orb {
             umax,
             ..
         } = self;
-        metrics.measure(format, FourCc::R8, grey_dimensions(image), || {
+        metrics.measure(format, FourCc::R8, grey_dimensions(&image), || {
             pyramid.build(
-                image,
+                &image,
                 config.n_levels as usize,
                 config.scale_factor,
                 pyramid_border(config),
@@ -477,7 +477,7 @@ fn detect_keypoints(
         let wanted = per_level[level];
         let image = pyramid.level(level);
         let view = pyramid.padded(level);
-        let kind = detect_fast(image, fast_config, fast, route, level_points);
+        let kind = detect_fast(&image, fast_config, fast, route, level_points);
         if level == 0 {
             backend = kind;
         }

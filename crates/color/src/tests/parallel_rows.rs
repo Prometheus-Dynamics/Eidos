@@ -5,7 +5,8 @@
 
 use super::*;
 use eidos_core::{
-    CvInstrumentedOp, CvMetricsLevel, CvParallelismKind, FrameLease, LumaFrame, MaskFrame,
+    CvInstrumentedOp, CvMetricsLevel, CvParallelismKind, FrameLease, FrameLeaseCompat as _,
+    LumaFrame, MaskFrame,
 };
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 

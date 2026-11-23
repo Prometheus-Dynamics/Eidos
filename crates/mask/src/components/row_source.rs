@@ -1,4 +1,5 @@
 use super::*;
+use eidos_core::FrameLeaseCompat as _;
 
 pub(in crate::components) fn component_roi_rows<'a>(
     mask: &'a eidos_core::MaskFrame,

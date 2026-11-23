@@ -40,7 +40,7 @@ pub(crate) fn adaptive_gaussian_threshold_rows(
     if radius == 3 && vector && binomial3_threshold_supported(rule) {
         // The luma ring doubles as the column planes and materialized luma.
         work.luma_row_ring
-            .resize(window_threshold_buffer_len(src), 0);
+            .resize(window_threshold_buffer_len(&src), 0);
         return binomial3_threshold_rows(rule, src, dst, work.luma_row_ring);
     }
     if radius == 3 {
@@ -552,7 +552,7 @@ pub(crate) fn adaptive_gaussian_radius3_luma_ring_threshold_rows(
             let row_indices = [y - 3, y - 2, y - 1, y, y + 1, y + 2, y + 3];
             let mut slots = [0usize; 7];
             for (slot, yy) in slots.iter_mut().zip(row_indices) {
-                match ensure_luma_ring_row(src, width, yy, luma_row_ring, luma_row_tags) {
+                match ensure_luma_ring_row(&src, width, yy, luma_row_ring, luma_row_tags) {
                     Ok(row_slot) => *slot = row_slot,
                     Err(err) => {
                         result = Err(err);
@@ -616,7 +616,7 @@ pub(crate) fn adaptive_gaussian_radius3_luma_ring_threshold_rows(
                 let weight = radius3_weight(yy + 3 - y);
                 weight_sum += weight;
                 let row_slot =
-                    match ensure_luma_ring_row(src, width, yy, luma_row_ring, luma_row_tags) {
+                    match ensure_luma_ring_row(&src, width, yy, luma_row_ring, luma_row_tags) {
                         Ok(row_slot) => row_slot,
                         Err(err) => {
                             result = Err(err);
@@ -631,7 +631,8 @@ pub(crate) fn adaptive_gaussian_radius3_luma_ring_threshold_rows(
             weight_sum
         };
 
-        let src_row_slot = match ensure_luma_ring_row(src, width, y, luma_row_ring, luma_row_tags) {
+        let src_row_slot = match ensure_luma_ring_row(&src, width, y, luma_row_ring, luma_row_tags)
+        {
             Ok(row_slot) => row_slot,
             Err(err) => {
                 result = Err(err);

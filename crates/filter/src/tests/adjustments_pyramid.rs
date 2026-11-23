@@ -15,8 +15,10 @@ fn gamma_and_equalize_mutate_luma_in_place() {
     GammaCorrection::new(GammaConfig { gamma: 2.0 })
         .apply(LumaInPlaceArgs { frame: &mut frame })
         .expect("gamma");
-    let gamma_plane = frame.as_frame().planes().pop().expect("gamma plane");
-    assert!(gamma_plane.data()[1] > 1);
+    {
+        let gamma_plane = frame.as_frame().planes().pop().expect("gamma plane");
+        assert!(gamma_plane.data()[1] > 1);
+    }
 
     EqualizeHistogram::new()
         .apply(LumaInPlaceArgs { frame: &mut frame })
@@ -364,9 +366,11 @@ fn lut_contrast_stretch_and_minmax_normalize_mutate_luma_in_place() {
     ContrastStretch::new(ContrastStretchConfig { low: 20, high: 40 })
         .apply(LumaInPlaceArgs { frame: &mut frame })
         .expect("contrast stretch");
-    let plane = frame.as_frame().planes().pop().expect("stretched plane");
-    assert_eq!(&plane.data()[0..4], &[0, 0, 128, 255]);
-    assert_eq!(&plane.data()[4..5], &[0xA5]);
+    {
+        let plane = frame.as_frame().planes().pop().expect("stretched plane");
+        assert_eq!(&plane.data()[0..4], &[0, 0, 128, 255]);
+        assert_eq!(&plane.data()[4..5], &[0xA5]);
+    }
 
     frame
         .as_frame_mut()
@@ -377,8 +381,10 @@ fn lut_contrast_stretch_and_minmax_normalize_mutate_luma_in_place() {
         .apply(LumaInPlaceArgs { frame: &mut frame })
         .expect("normalize");
     assert_eq!(range, (10, 40));
-    let plane = frame.as_frame().planes().pop().expect("normalized plane");
-    assert_eq!(&plane.data()[0..4], &[0, 85, 170, 255]);
+    {
+        let plane = frame.as_frame().planes().pop().expect("normalized plane");
+        assert_eq!(&plane.data()[0..4], &[0, 85, 170, 255]);
+    }
 
     let mut table = [0u8; 256];
     for (index, value) in table.iter_mut().enumerate() {
@@ -875,7 +881,9 @@ fn image_pyramid_can_reuse_owned_levels_between_frames() {
     })
     .build()
     .expect("src");
-    src.meta_mut().timestamp = 17;
+    let mut entry = *src.entry();
+    entry.timestamp_ns = 17;
+    src.set_entry(entry).expect("set entry");
     src.visible_rows_mut(0)
         .expect("rows")
         .for_each_row_mut(|y, mut row| {
@@ -899,7 +907,9 @@ fn image_pyramid_can_reuse_owned_levels_between_frames() {
         .map(|level| level.as_frame().planes().pop().unwrap().data().as_ptr())
         .collect();
 
-    src.meta_mut().timestamp = 44;
+    let mut entry = *src.entry();
+    entry.timestamp_ns = 44;
+    src.set_entry(entry).expect("set entry");
     pyramid
         .apply_into(FrameToOwnedPyramidArgs { src: &src }, &mut output)
         .expect("second pyramid");

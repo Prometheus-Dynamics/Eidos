@@ -63,7 +63,7 @@ pub(crate) fn median_5x5_pair_route_applies(config: BlurConfig, source: LumaSour
 
 /// Writes output row `y` and, when present, row `y + 1`.
 pub(crate) fn median_adjacent_rows_5x5(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     y: usize,
     first_dst: &mut [u8],
     second_dst: Option<&mut [u8]>,

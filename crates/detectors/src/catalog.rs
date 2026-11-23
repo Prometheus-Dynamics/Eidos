@@ -187,10 +187,13 @@ struct TrackedDetectorOp {
 impl CatalogOp for TrackedDetectorOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
         let frame = inputs.get::<FrameLease>(0)?;
-        // The half-size companion when the frame carries one.
-        let level = frame.pyramid_level(1).unwrap_or(frame);
-        self.op
-            .apply_into(TrackedTagArgs { frame, level }, &mut self.out)?;
+        self.op.apply_into(
+            TrackedTagArgs {
+                frame,
+                level: frame,
+            },
+            &mut self.out,
+        )?;
         let detections = outputs.get::<ArucoDetections>(0)?;
         detections.items.clear();
         detections

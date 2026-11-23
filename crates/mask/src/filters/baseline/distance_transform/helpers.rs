@@ -112,7 +112,7 @@ pub(crate) fn capped_distance_increment(distance: u32) -> u32 {
 }
 
 pub(crate) fn fill_constant_distance_output_if_trivial(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     dst: &mut MaskFrame,
     width: usize,
 ) -> EidosResult<bool> {
@@ -134,7 +134,7 @@ pub(crate) fn fill_constant_distance_output_if_trivial(
 }
 
 pub(crate) fn fill_constant_l2_seed_output_if_trivial(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     dst: &mut MaskFrame,
     width: usize,
     min_seed_distance: u8,
@@ -161,7 +161,7 @@ pub(crate) fn fill_constant_l2_seed_output_if_trivial(
 }
 
 fn constant_mask_occupancy(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     width: usize,
     error_reason: &'static str,
 ) -> EidosResult<Option<(bool, bool)>> {
@@ -194,7 +194,7 @@ fn constant_mask_occupancy(
 }
 
 pub(crate) fn initialize_distance_buffer(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
     distances: &mut [u32],
@@ -219,7 +219,7 @@ pub(crate) fn initialize_distance_buffer(
 // EidosError has drop glue: built eagerly, every call drops it again.
 #[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn initialize_distance_buffer_u8(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
     distances: &mut [u8],

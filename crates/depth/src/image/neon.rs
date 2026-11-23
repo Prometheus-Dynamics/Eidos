@@ -118,7 +118,7 @@ fn remap_bilinear_neon(src: BorrowedLuma<'_>, points: &[[f32; 2]], border: u8, d
     let (mx, my) = ((width - 1) as f32, (height - 1) as f32);
     for (dst, &[x, y]) in dst[i..points.len()].iter_mut().zip(&points[i..]) {
         *dst = if x >= 0.0 && y >= 0.0 && x <= mx && y <= my {
-            crate::image::sample_bilinear(src, x, y)
+            crate::image::sample_bilinear(src.as_borrowed(), x, y)
         } else {
             border
         };
@@ -200,7 +200,7 @@ mod tests {
                             .iter()
                             .map(|&[x, y]| {
                                 if x >= 0.0 && y >= 0.0 && x <= mx && y <= my {
-                                    crate::image::sample_bilinear(image, x, y)
+                                    crate::image::sample_bilinear(image.as_borrowed(), x, y)
                                 } else {
                                     border
                                 }

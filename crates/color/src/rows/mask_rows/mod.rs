@@ -12,7 +12,7 @@ pub(crate) fn mask_rows(
     config: &ColorMaskConfig,
     channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<CvBackendKind> {
     if let ColorMaskConfig::LumaRange { min, max } = config {
@@ -76,7 +76,7 @@ fn mask_hsv_range_rows(
     range: HsvRange,
     channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<CvBackendKind> {
     let mut backend = CvBackendKind::ScalarSpecialized;
@@ -110,7 +110,7 @@ fn mask_rgb_range_rows(
     max: Rgb8,
     channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<()> {
     let bpp = channels.bytes_per_pixel();
@@ -149,7 +149,7 @@ fn mask_rgb_ranges_rows(
     ranges: &[(Rgb8, Rgb8)],
     channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<()> {
     let bpp = channels.bytes_per_pixel();
@@ -187,7 +187,7 @@ fn mask_alpha_range_rows(
     max: u8,
     channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<()> {
     let mut result = Ok(());
@@ -295,7 +295,7 @@ fn mask_luma_range_rows(
     max: u8,
     channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<CvBackendKind> {
     let native = crate::rows::luma_lanes();
@@ -356,7 +356,7 @@ fn rgb_offsets(channels: PackedChannels) -> (usize, usize, usize) {
 pub(crate) fn mask_yuyv_rows(
     config: &ColorMaskConfig,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<()> {
     let mut result = Ok(());
@@ -404,8 +404,8 @@ pub(crate) fn mask_yuyv_rows(
 pub(crate) fn mask_nv12_rows(
     config: &ColorMaskConfig,
     width: usize,
-    y_rows: eidos_core::VisibleRows<'_>,
-    uv_rows: eidos_core::VisibleRows<'_>,
+    y_rows: &eidos_core::VisibleRows<'_>,
+    uv_rows: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<CvBackendKind> {
     let mut result = Ok(());

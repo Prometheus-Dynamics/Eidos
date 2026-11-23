@@ -1,7 +1,7 @@
 use super::*;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
-use eidos_core::{ColorSpace, FourCc, FrameLease, LumaFrame, MediaFormat, Resolution};
+use eidos_core::{ColorRange, ColorSpace, FourCc, LumaFrame, MediaFormat, Resolution};
 
 pub fn allocate_luma_area_pyramid(
     width: usize,
@@ -60,7 +60,7 @@ fn allocate_luma_frame(width: usize, height: usize) -> EidosResult<LumaFrame> {
         ColorRange::Unknown,
     );
     Ok(LumaFrame::from_frame_unchecked(
-        FrameLease::allocate_host_owned(format, 0)?,
+        eidos_core::allocate_host_frame(format, 0, None, None)?,
     ))
 }
 

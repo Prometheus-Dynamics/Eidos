@@ -10,7 +10,9 @@ use eidos_aruco::{
     MarkerValidationConfig, MarkerValidator, QuadDecodePolicy, QuadDetectionDecoder,
     SUBPIXEL_QUAD_EDGE_OFFSET, dictionary,
 };
-use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
+use eidos_core::{
+    ColorRange, ColorSpace, FourCc, FrameLease, MediaFormat, Resolution, allocate_host_frame,
+};
 use eidos_detectors::aruco::{
     TrackedTagArgs, TrackedTagConfig, TrackedTagDetector, TrackedTagOutput, TrackedTagSlices,
     TrackedTagStages,
@@ -36,37 +38,39 @@ fn detector() -> TrackedTagDetector {
 }
 
 /// A `width` x `height` GREY frame of a dark square on a lighter ground.
-fn frame(width: usize, height: usize, pool: &BufferPool) -> FrameLease {
-    let mut buffer = pool.lease();
-    buffer.resize(width * height);
-    for (i, value) in buffer.as_mut_slice().iter_mut().enumerate() {
-        let (x, y) = (i % width, i / width);
-        let inside =
-            (width / 4..width * 3 / 4).contains(&x) && (height / 4..height * 3 / 4).contains(&y);
-        ColorRange::Unknown,
-        *value = if inside {
-            30
-        } else {
-            180 + ((x * 7 + y * 13) % 11) as u8
-        };
-    }
+fn frame(width: usize, height: usize) -> FrameLease {
     let format = MediaFormat::new(
         FourCc::GREY,
         Resolution::new(width as u32, height as u32).expect("size"),
         ColorSpace::Unknown,
+        ColorRange::Unknown,
     );
-    FrameLease::single_plane(FrameMeta::new(format, 0), buffer, width * height, width)
+    let mut frame = allocate_host_frame(format, 0, None, None).expect("frame");
+    {
+        let mut planes = frame.write().expect("write");
+        let bytes = planes.plane(0).expect("plane").data;
+        for (i, value) in bytes.iter_mut().enumerate() {
+            let (x, y) = (i % width, i / width);
+            let inside = (width / 4..width * 3 / 4).contains(&x)
+                && (height / 4..height * 3 / 4).contains(&y);
+            *value = if inside {
+                30
+            } else {
+                180 + ((x * 7 + y * 13) % 11) as u8
+            };
+        }
+    }
+    frame
 }
 
 #[test]
 fn a_begin_frame_that_fails_leaves_nothing_started() {
-    let pool = BufferPool::with_limits(8, 65536 * 2, 8);
     let mut sliced = detector();
     let mut slices = TrackedTagSlices::default();
     let mut out = TrackedTagOutput::default();
     // A level wider than the run images' 16-bit coordinates: the first
     // frame is a full search, whose level search cannot start on it.
-    let (wide, wide_level) = (frame(65536, 2, &pool), frame(65536, 1, &pool));
+    let (wide, wide_level) = (frame(65536, 2), frame(65536, 1));
     let args = TrackedTagArgs {
         frame: &wide,
         level: &wide_level,
@@ -76,7 +80,7 @@ fn a_begin_frame_that_fails_leaves_nothing_started() {
     assert!(sliced.finish(args, &mut slices, &mut out).is_err());
 
     // The next frame begins clean and matches the whole-frame call.
-    let (full, level) = (frame(320, 200, &pool), frame(160, 100, &pool));
+    let (full, level) = (frame(320, 200), frame(160, 100));
     let args = TrackedTagArgs {
         frame: &full,
         level: &level,
@@ -93,8 +97,7 @@ fn a_begin_frame_that_fails_leaves_nothing_started() {
 
 #[test]
 fn a_sliced_frame_the_detector_moved_past_is_refused() {
-    let pool = BufferPool::with_limits(8, 320 * 200, 8);
-    let (full, level) = (frame(320, 200, &pool), frame(160, 100, &pool));
+    let (full, level) = (frame(320, 200), frame(160, 100));
     let args = TrackedTagArgs {
         frame: &full,
         level: &level,

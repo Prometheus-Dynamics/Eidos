@@ -162,14 +162,19 @@ impl Clahe {
             )?;
             ExecutionSummary::from(report)
         } else {
-            let mut planes = args.frame.as_frame_mut().planes_mut();
-            let Some(mut plane) = planes.pop() else {
+            let mutability = args.frame.as_frame().mutability();
+            let mut write = args
+                .frame
+                .as_frame_mut()
+                .write()
+                .ok_or(EidosError::FrameNotWritable { mutability })?;
+            let Some(plane) = write.plane(0) else {
                 return Err(EidosError::InvalidFrameDescriptor {
                     reason: "CLAHE frame has no luma plane",
                 });
             };
-            let stride = plane.stride();
-            let data = plane.data();
+            let stride = plane.stride;
+            let data = plane.data;
             for tile_y in 0..tiles_y {
                 let y0 = tile_y * tile_height;
                 clahe_band(
@@ -302,14 +307,19 @@ impl Clahe64 {
             )?;
             ExecutionSummary::from(report)
         } else {
-            let mut planes = args.frame.as_frame_mut().planes_mut();
-            let Some(mut plane) = planes.pop() else {
+            let mutability = args.frame.as_frame().mutability();
+            let mut write = args
+                .frame
+                .as_frame_mut()
+                .write()
+                .ok_or(EidosError::FrameNotWritable { mutability })?;
+            let Some(plane) = write.plane(0) else {
                 return Err(EidosError::InvalidFrameDescriptor {
                     reason: "CLAHE 64-bin frame has no luma plane",
                 });
             };
-            let stride = plane.stride();
-            let data = plane.data();
+            let stride = plane.stride;
+            let data = plane.data;
             for tile_y in 0..tiles_y {
                 let y0 = tile_y * tile_height;
                 clahe_64_band(

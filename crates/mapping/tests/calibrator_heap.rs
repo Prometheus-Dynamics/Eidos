@@ -9,7 +9,10 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use eidos_aruco::ArucoDictionaryKind;
 use eidos_calibration::{CameraCalibration, CameraIntrinsics, DistortionCoefficients, LensModel};
-use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
+use eidos_core::{
+    BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FramePool, MediaFormat, Resolution,
+    packed_layouts,
+};
 use eidos_detectors::aruco::TrackedTagOutput;
 use eidos_frame::BorrowedLuma;
 use eidos_mapping::{
@@ -99,16 +102,18 @@ fn calibrator_with_supplied_detections_holds_no_frame_buffers() {
 /// `width` x `height`.
 #[allow(clippy::print_stderr)]
 fn mapper_heap(width: usize, height: usize) -> (i64, i64) {
-    let pool = BufferPool::lazy(width * height, 3);
+    let pool: FramePool<()> = FramePool::host(3, BufferSize::new(width * height, 0)).expect("pool");
     let frame_of = |k: u64| {
-        let buffer = pool.lease_sized(width * height);
         let format = MediaFormat::new(
             FourCc::GREY,
             Resolution::new(width as u32, height as u32).expect("size"),
             ColorSpace::Unknown,
-        );
-        FrameLease::single_plane(FrameMeta::new(format, k), buffer, width * height, width)
             ColorRange::Unknown,
+        );
+        let layouts = packed_layouts(FourCc::GREY, width as u32, height as u32, Some(1), None)
+            .expect("layouts");
+        pool.acquire(FrameEntry::new(0, k, format, layouts))
+            .expect("frame")
     };
     // The caller's two frames, made before the count starts.
     let frames = [frame_of(0), frame_of(1)];

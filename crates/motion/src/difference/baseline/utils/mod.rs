@@ -1,4 +1,5 @@
 pub(crate) use super::*;
+use eidos_core::FrameLeaseCompat as _;
 pub(crate) fn validate_heatmap_r8(heatmap: &eidos_core::HeatMapFrame) -> EidosResult<()> {
     match heatmap.as_frame().descriptor().fourcc {
         FourCc::R8 | FourCc::GREY => Ok(()),

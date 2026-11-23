@@ -3,6 +3,7 @@ use super::{copy_yuyv_luma_row, downsample_2x2_row, pack_u8_from_u16_lanes};
 use crate::{EidosResult, LumaFrame};
 use eidos_core::CvBackendKind;
 use eidos_core::EidosError;
+use eidos_core::FrameLeaseCompat as _;
 use eidos_frame::{LumaRow, LumaRows, LumaSourceKind};
 
 /// Builds levels zero and one together when both destinations are tight,
@@ -37,18 +38,20 @@ pub(super) fn try_build_first_two_levels(
                 reason: "image pyramid level-one size overflowed",
             })?;
 
-    let Some(level_zero_data) = level_zero
+    let Some(mut level_zero_data) = level_zero
         .as_frame_mut()
         .try_as_contiguous_visible_plane_mut(0)?
     else {
         return Ok(false);
     };
-    let Some(level_one_data) = level_one
+    let Some(mut level_one_data) = level_one
         .as_frame_mut()
         .try_as_contiguous_visible_plane_mut(0)?
     else {
         return Ok(false);
     };
+    let level_zero_data = level_zero_data.data();
+    let level_one_data = level_one_data.data();
     if level_zero_data.len() != level_zero_len || level_one_data.len() != level_one_len {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "fused image pyramid destination dimensions do not match the source",

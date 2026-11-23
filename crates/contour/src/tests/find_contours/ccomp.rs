@@ -1,4 +1,5 @@
 use super::*;
+use eidos_core::FrameLeaseCompat as _;
 
 #[test]
 fn suzuki_abe_ccomp_border_following_reports_hole_hierarchy() {

@@ -25,7 +25,7 @@ pub(crate) struct ValidatedNearestClampSource<'a> {
 
 impl<'a> ValidatedNearestClampSource<'a> {
     pub(crate) fn new<const BPP: usize>(
-        src: &'a eidos_core::FrameLease,
+        plane: &'a eidos_core::PlaneView<'_>,
         width: usize,
         height: usize,
     ) -> EidosResult<Self> {
@@ -44,10 +44,6 @@ impl<'a> ValidatedNearestClampSource<'a> {
             .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "warp source pixel byte offset overflowed",
             })?;
-        let planes = src.planes();
-        let plane = planes.first().ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "warp source row is outside frame data",
-        })?;
         let stride = plane.stride();
         let data = plane.data();
         let last_row_start =
@@ -658,6 +654,7 @@ mod tests {
     use super::{
         ValidatedNearestClampSource, nearest_clamp_coordinate_interval, round_clamp_coordinate,
     };
+    use eidos_core::FrameLeaseCompat as _;
     use eidos_test_fixtures::{FixtureSize, FrameFixture};
 
     #[test]
@@ -669,8 +666,8 @@ mod tests {
         .build()
         .expect("frame");
 
-        assert!(ValidatedNearestClampSource::new::<1>(&frame, 0, 1).is_err());
-        assert!(ValidatedNearestClampSource::new::<1>(&frame, 1, 0).is_err());
+        assert!(ValidatedNearestClampSource::new::<1>(&frame.planes()[0], 0, 1).is_err());
+        assert!(ValidatedNearestClampSource::new::<1>(&frame.planes()[0], 1, 0).is_err());
     }
 
     #[test]
@@ -846,8 +843,9 @@ mod tests {
                         .collect();
                     macro_rules! check {
                         ($bpp:literal) => {{
+                            let planes = frame.planes();
                             let source =
-                                ValidatedNearestClampSource::new::<$bpp>(&frame, width, height)
+                                ValidatedNearestClampSource::new::<$bpp>(&planes[0], width, height)
                                     .expect("source");
                             let mut expected = vec![0u8; points.len() * $bpp];
                             let mut sampler = source.row_sampler::<$bpp>();
@@ -908,9 +906,10 @@ mod tests {
         })
         .build()
         .expect("frame");
+        let planes = frame.planes();
         let source = ValidatedNearestClampSource {
             float_lanes: true,
-            ..ValidatedNearestClampSource::new::<1>(&frame, 9, 5).expect("source")
+            ..ValidatedNearestClampSource::new::<1>(&planes[0], 9, 5).expect("source")
         };
         for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
             for at in [0usize, 5, 255, 256, 290, 299] {
@@ -1008,9 +1007,10 @@ mod tests {
         .expect("frame");
         // Every backend runs the perspective lanes here, including the one
         // that keeps them off in production.
+        let planes = frame.planes();
         let source = ValidatedNearestClampSource {
             float_lanes: true,
-            ..ValidatedNearestClampSource::new::<BPP>(&frame, width, height).expect("source")
+            ..ValidatedNearestClampSource::new::<BPP>(&planes[0], width, height).expect("source")
         };
         let counts = || (0..70).chain([255, 256, 257, 600]);
         // Steps that land on exact half units, reversed steps, rows starting

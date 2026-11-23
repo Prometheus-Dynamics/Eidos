@@ -34,7 +34,7 @@ fn response_maps_match_opencv() {
             for route in Route::all() {
                 let mut map = Vec::new();
                 let mut scratch = ResponseScratch::default();
-                response_map(image, bs, measure, &mut scratch, route, &mut map).unwrap();
+                response_map(&image, bs, measure, &mut scratch, route, &mut map).unwrap();
                 maps.push(map);
             }
             for map in &maps[1..] {
@@ -135,7 +135,7 @@ fn good_features_match_opencv() {
             for route in Route::all() {
                 let mut out = Vec::new();
                 GoodFeatures::new(config)
-                    .detect_routed(image, eidos_core::FourCc::R8, &mut out, route)
+                    .detect_routed(image.as_borrowed(), eidos_core::FourCc::R8, &mut out, route)
                     .unwrap();
                 let got: Vec<(u32, u32)> = out.iter().map(|k| (k.x as u32, k.y as u32)).collect();
                 let want: Vec<(u32, u32)> = expected.iter().map(|&(x, y, _)| (x, y)).collect();
@@ -175,7 +175,12 @@ fn zbb_good_features_match_the_plain_flags() {
                             crate::gftt::ZBB_OFF.with(|z| z.set(off));
                             let mut out = Vec::new();
                             GoodFeatures::new(config)
-                                .detect_routed(image, eidos_core::FourCc::R8, &mut out, route)
+                                .detect_routed(
+                                    image.as_borrowed(),
+                                    eidos_core::FourCc::R8,
+                                    &mut out,
+                                    route,
+                                )
                                 .unwrap();
                             crate::gftt::ZBB_OFF.with(|z| z.set(false));
                             out.iter()
@@ -224,7 +229,7 @@ fn region_corners_are_the_full_frames_inside_the_rectangle() {
         ..GoodFeaturesConfig::default()
     });
     let mut all = Vec::new();
-    gftt.detect(image, &mut all).unwrap();
+    gftt.detect(image.as_borrowed(), &mut all).unwrap();
     let threshold = all[all.len() / 3].response;
     for rect in [(20, 10, 70, 42), (0, 0, 33, 30), (96, 64, 200, 200)] {
         let mut expected: Vec<(u32, u32)> = all
@@ -236,7 +241,7 @@ fn region_corners_are_the_full_frames_inside_the_rectangle() {
             .map(|k| (k.x as u32, k.y as u32))
             .collect();
         let mut found = Vec::new();
-        gftt.detect_region(image, rect, threshold, &mut found)
+        gftt.detect_region(image.as_borrowed(), rect, threshold, &mut found)
             .unwrap();
         let mut got: Vec<(u32, u32)> = found.iter().map(|k| (k.x as u32, k.y as u32)).collect();
         expected.sort_unstable();
@@ -271,7 +276,8 @@ fn region_search_refuses_a_nan_threshold_on_every_route() {
         ] {
             let mut out = Vec::new();
             assert!(
-                gftt.detect_region(image, rect, f32::NAN, &mut out).is_err(),
+                gftt.detect_region(image.as_borrowed(), rect, f32::NAN, &mut out)
+                    .is_err(),
                 "block {block_size} harris {use_harris} {rect:?}"
             );
             assert!(out.is_empty());
@@ -301,7 +307,7 @@ fn bounded_region_corners_match_the_whole_rectangles() {
             ..GoodFeaturesConfig::default()
         });
         let mut all = Vec::new();
-        gftt.detect(image, &mut all).unwrap();
+        gftt.detect(image.as_borrowed(), &mut all).unwrap();
         let (mut found_any, mut empty) = (false, false);
         for threshold in [
             0.0,
@@ -319,9 +325,9 @@ fn bounded_region_corners_match_the_whole_rectangles() {
                 (5, 100, 9, 104),
             ] {
                 let (mut bounded, mut whole) = (Vec::new(), Vec::new());
-                gftt.detect_region_with(image, rect, threshold, true, &mut bounded)
+                gftt.detect_region_with(image.as_borrowed(), rect, threshold, true, &mut bounded)
                     .unwrap();
-                gftt.detect_region_with(image, rect, threshold, false, &mut whole)
+                gftt.detect_region_with(image.as_borrowed(), rect, threshold, false, &mut whole)
                     .unwrap();
                 let key = |k: &KeyPoint| (k.x.to_bits(), k.y.to_bits(), k.response.to_bits());
                 assert_eq!(
@@ -402,7 +408,7 @@ fn bounded_region_matches_the_exact_map_on_adversarial_images() {
         let image = BorrowedLuma::tight_grey(img, w, h).unwrap();
         let mut map = Vec::new();
         response_map(
-            image,
+            &image,
             3,
             CornerMeasure::MinEigenValue,
             &mut ResponseScratch::default(),
@@ -426,9 +432,9 @@ fn bounded_region_matches_the_exact_map_on_adversarial_images() {
         for &threshold in &thresholds {
             for rect in rects {
                 let (mut bounded, mut whole) = (Vec::new(), Vec::new());
-                gftt.detect_region_with(image, rect, threshold, true, &mut bounded)
+                gftt.detect_region_with(image.as_borrowed(), rect, threshold, true, &mut bounded)
                     .unwrap();
-                gftt.detect_region_with(image, rect, threshold, false, &mut whole)
+                gftt.detect_region_with(image.as_borrowed(), rect, threshold, false, &mut whole)
                     .unwrap();
                 let key = |k: &KeyPoint| (k.x.to_bits(), k.y.to_bits(), k.response.to_bits());
                 assert_eq!(
@@ -475,7 +481,7 @@ fn corner_subpix_matches_opencv() {
                     expected.push((hex_f32(g[2]), hex_f32(g[3])));
                 }
                 CornerSubPix::new(config)
-                    .refine(image, &mut points)
+                    .refine(image.as_borrowed(), &mut points)
                     .unwrap();
                 for (p, (x, y)) in points.iter().zip(expected) {
                     assert!(
@@ -489,7 +495,7 @@ fn corner_subpix_matches_opencv() {
             } else if f[0] == "rect" {
                 let centre = (hex_f32(f[1]), hex_f32(f[2]));
                 let mut patch = alloc::vec![0.0f32; 9 * 7];
-                crate::subpix::rect_sub_pix(image, centre, 9, 7, &mut patch);
+                crate::subpix::rect_sub_pix(&image, centre, 9, 7, &mut patch);
                 for (got, want) in patch.iter().zip(f[3..].iter().map(|v| hex_f32(v))) {
                     assert!(ulps(*got, want) <= 2, "{centre:?}: {got} vs {want}");
                 }

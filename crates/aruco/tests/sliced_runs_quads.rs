@@ -11,7 +11,7 @@ use eidos_aruco::{
     ArucoMaskPrep, ArucoMaskPrepConfig, ArucoQuads, CandidateQuadFinder, CandidateQuadFinderConfig,
     CompactRunImage, CompactRunSlices, RunQuadSlices,
 };
-use eidos_core::FrameLease;
+use eidos_core::{FrameLease, FrameLeaseCompat as _};
 use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
 
 /// A scene of `width` x `height`: `kind` 0 is markers, a ring and noise, 1

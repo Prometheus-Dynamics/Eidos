@@ -2,7 +2,7 @@ use super::*;
 use eidos_core::CvBackendKind;
 use eidos_core::{
     CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvParallelismKind, CvPathKind, CvPathPolicy,
-    EidosError, FourCc, FrameLease, MotionMask, Rgb8, cv_path_declaration,
+    EidosError, FourCc, FrameLease, FrameLeaseCompat as _, MotionMask, Rgb8, cv_path_declaration,
 };
 use eidos_geometry::{PointF, RectI};
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
@@ -769,6 +769,8 @@ fn motion_trail_accepts_every_nonzero_mask_byte_and_preserves_both_paddings() {
                 });
             }
         }
+        drop(heat_rows);
+        drop(mask_rows);
 
         MotionTrail::new(MotionTrailConfig {
             active_increment: 32,
@@ -838,6 +840,8 @@ fn trail_and_fade_parallel_rows_match_oracle_and_preserve_padding() {
             expected.push(trailed.saturating_sub(5));
         }
     }
+    drop(heat_rows);
+    drop(mask_rows);
 
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(2)

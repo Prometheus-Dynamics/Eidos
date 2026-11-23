@@ -37,7 +37,8 @@ pub(crate) fn zhang_suen_thinning(
             reason: "Zhang-Suen mark indices exceed u32 pixel index capacity",
         });
     }
-    if let Some(dst_state) = dst.as_frame_mut().try_as_contiguous_visible_plane_mut(0)? {
+    if let Some(mut dst_state) = dst.as_frame_mut().try_as_contiguous_visible_plane_mut(0)? {
+        let dst_state = dst_state.data();
         work.current.clear();
         work.current.shrink_to_fit();
         if pixels <= u16::MAX as usize {

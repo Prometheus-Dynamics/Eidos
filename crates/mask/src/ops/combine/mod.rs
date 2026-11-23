@@ -1,5 +1,6 @@
 use super::*;
 use crate::ops::baseline::combine_frames;
+use eidos_core::FrameLeaseCompat as _;
 impl MaskCombine {
     pub fn new(op: MaskCombineOp) -> Self {
         Self {

@@ -3,7 +3,7 @@ use super::*;
 use eidos_core::prelude::*;
 pub fn sample_rgb8(
     border: BorderMode,
-    src: PackedColorRows<'_>,
+    src: &PackedColorRows<'_>,
     width: usize,
     height: usize,
     x: i32,
@@ -15,7 +15,7 @@ pub fn sample_rgb8(
 
 pub fn sample_rgba8(
     border: BorderMode,
-    src: PackedColorRows<'_>,
+    src: &PackedColorRows<'_>,
     width: usize,
     height: usize,
     x: i32,
@@ -27,7 +27,7 @@ pub fn sample_rgba8(
 
 pub fn sample_pixel_value(
     border: BorderMode,
-    src: PackedColorRows<'_>,
+    src: &PackedColorRows<'_>,
     width: usize,
     height: usize,
     x: i32,
@@ -39,7 +39,7 @@ pub fn sample_pixel_value(
 
 pub fn sample_pixel_value_bilinear(
     border: BorderMode,
-    src: PackedColorRows<'_>,
+    src: &PackedColorRows<'_>,
     width: usize,
     height: usize,
     x: f32,
@@ -69,7 +69,7 @@ pub fn sample_pixel_value_bilinear(
 
 pub fn extract_color_patch(
     border: BorderMode,
-    src: PackedColorRows<'_>,
+    src: &PackedColorRows<'_>,
     source: SampleSize,
     origin: PatchOrigin,
     patch: SampleSize,
@@ -86,7 +86,7 @@ pub fn extract_color_patch(
 
 pub fn extract_color_patch_subpixel(
     border: BorderMode,
-    src: PackedColorRows<'_>,
+    src: &PackedColorRows<'_>,
     source: SampleSize,
     patch: SubpixelPatch,
 ) -> EidosResult<ColorPatch> {
@@ -102,7 +102,7 @@ pub fn extract_color_patch_subpixel(
 
 pub fn fill_color_patch(
     border: BorderMode,
-    src: PackedColorRows<'_>,
+    src: &PackedColorRows<'_>,
     source: SampleSize,
     origin: PatchOrigin,
     patch: SampleSize,
@@ -131,7 +131,7 @@ pub fn fill_color_patch(
 
 pub fn fill_color_patch_subpixel(
     border: BorderMode,
-    src: PackedColorRows<'_>,
+    src: &PackedColorRows<'_>,
     source: SampleSize,
     patch: SubpixelPatch,
     dst: &mut [PixelValue],
@@ -157,14 +157,14 @@ pub fn fill_color_patch_subpixel(
     Ok(())
 }
 
-pub(super) fn sample_packed_pixel(
+pub(super) fn sample_packed_pixel<'a>(
     border: BorderMode,
-    src: PackedColorRows<'_>,
+    src: &'a PackedColorRows<'_>,
     width: usize,
     height: usize,
     x: i32,
     y: i32,
-) -> EidosResult<&[u8]> {
+) -> EidosResult<&'a [u8]> {
     let Some((x, y)) = border_coord(border, width, height, x, y) else {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "packed color source frame has no sampleable pixels",

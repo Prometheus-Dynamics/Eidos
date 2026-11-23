@@ -12,6 +12,7 @@ use crate::{
 #[cfg(all(test, feature = "rayon"))]
 pub(crate) use baseline::FIXED_THRESHOLD_WORK_HINT;
 pub(crate) use baseline::{SlicedRunsRoute, adaptive_mean_threshold_compact_runs_advance};
+use eidos_core::FrameLeaseCompat as _;
 use eidos_core::{
     CvBackendKind, CvDimensions, CvInstrumentedOp, CvOperationId, CvPathDeclaration, CvPathPolicy,
     EidosError, FourCc, FrameLease, MaskFrame,

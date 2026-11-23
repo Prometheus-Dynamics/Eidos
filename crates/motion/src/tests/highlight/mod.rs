@@ -1,7 +1,7 @@
 use super::*;
 use eidos_core::{
     CvBackendKind, CvInstrumentedOp, CvMetricsLevel, CvOperationCounters, CvParallelismKind,
-    CvPathKind, EidosError, FrameLease, Rgba8,
+    CvPathKind, EidosError, FrameLease, FrameLeaseCompat as _, Rgba8,
 };
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 
@@ -79,25 +79,32 @@ fn motion_highlighter_rejects_read_only_overlay_destination() {
 #[test]
 fn motion_highlighter_rejects_overlapping_shared_external_backing() {
     use eidos_core::{
-        ColorSpace, ExternalBacking, FourCc, FrameMeta, MaskFrame, MediaFormat, PlaneLayout,
-        Resolution,
+        BufferMemory, BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FramePool,
+        HostMemory, Layouts, MaskFrame, MediaFormat, MemoryKind, PlaneLayout, Resolution,
     };
     use std::sync::Arc;
 
-    struct HostBacking(Vec<u8>);
+    struct HostBacking(Arc<HostMemory>);
 
-    impl ExternalBacking for HostBacking {
-        fn plane_data(&self, index: usize) -> Option<&[u8]> {
-            (index == 0).then_some(self.0.as_slice())
+    // SAFETY: `HostBacking` forwards directly to `Arc<HostMemory>`, keeping the
+    // underlying host allocation live at a stable address for as long as the
+    // backing object lives.
+    #[allow(unsafe_code)]
+    unsafe impl BufferMemory for HostBacking {
+        fn kind(&self) -> MemoryKind {
+            MemoryKind::Host
         }
 
-        fn host_spans(&self, span: &mut dyn FnMut(usize, usize)) -> bool {
-            span(self.0.as_ptr() as usize, self.0.len());
+        fn len(&self) -> usize {
+            self.0.len()
+        }
+
+        fn cpu_ptr(&self) -> Option<core::ptr::NonNull<u8>> {
+            self.0.cpu_ptr()
+        }
+
+        fn cpu_writable(&self) -> bool {
             true
-        }
-
-        fn backing_bytes(&self) -> Option<usize> {
-            Some(self.0.len())
         }
     }
 
@@ -105,35 +112,49 @@ fn motion_highlighter_rejects_overlapping_shared_external_backing() {
     const HEIGHT: usize = 2;
     let resolution =
         Resolution::new(WIDTH as u32, HEIGHT as u32).expect("highlight alias resolution");
-    let backing: Arc<dyn ExternalBacking> = Arc::new(HostBacking(vec![0; WIDTH * HEIGHT * 3]));
-    let mut frame = FrameLease::from_external(
-        FrameMeta::new(
-            MediaFormat::new(FourCc::RGB3, resolution, ColorSpace::Srgb),
+    let shared = Arc::new(HostMemory::new(WIDTH * HEIGHT * 3));
+    let frame_pool: FramePool<()> = FramePool::new(
+        BufferSize::new(WIDTH * HEIGHT * 3, 0),
+        [Box::new(HostBacking(shared.clone())) as Box<dyn BufferMemory>],
+    )
+    .expect("frame pool");
+    let mask_pool: FramePool<()> = FramePool::new(
+        BufferSize::new(WIDTH * HEIGHT * 3, 0),
+        [Box::new(HostBacking(shared)) as Box<dyn BufferMemory>],
+    )
+    .expect("mask pool");
+    let frame_layouts =
+        Layouts::new(&[PlaneLayout::new(0, WIDTH * 3, WIDTH * HEIGHT * 3)]).expect("layouts");
+    let mask_layouts =
+        Layouts::new(&[PlaneLayout::new(0, WIDTH, WIDTH * HEIGHT)]).expect("layouts");
+    let mut frame = frame_pool
+        .acquire(FrameEntry::new(
             0,
-        ),
-        [PlaneLayout {
-            offset: 0,
-            len: WIDTH * HEIGHT * 3,
-            stride: WIDTH * 3,
-        }]
-        .into_iter()
-        .collect(),
-        backing.clone(),
-    );
-    let mask = MaskFrame::try_from_frame(FrameLease::from_external(
-        FrameMeta::new(
-            MediaFormat::new(FourCc::R8, resolution, ColorSpace::Unknown),
             0,
-        ),
-        [PlaneLayout {
-            offset: 0,
-            len: WIDTH * HEIGHT,
-            stride: WIDTH,
-        }]
-        .into_iter()
-        .collect(),
-        backing,
-    ))
+            MediaFormat::new(
+                FourCc::RGB3,
+                resolution,
+                ColorSpace::Srgb,
+                ColorRange::Unknown,
+            ),
+            frame_layouts,
+        ))
+        .expect("frame");
+    let mask = MaskFrame::try_from_frame(
+        mask_pool
+            .acquire(FrameEntry::new(
+                0,
+                0,
+                MediaFormat::new(
+                    FourCc::R8,
+                    resolution,
+                    ColorSpace::Unknown,
+                    ColorRange::Unknown,
+                ),
+                mask_layouts,
+            ))
+            .expect("mask"),
+    )
     .expect("shared-backing mask");
 
     let err = MotionHighlighter::new(HighlightMotionConfig::default())
@@ -548,6 +569,8 @@ fn motion_highlighter_parallel_bgra_rows_match_oracle_and_preserve_padding() {
             }
         }
     }
+    drop(source_rows);
+    drop(mask_rows);
 
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(2)

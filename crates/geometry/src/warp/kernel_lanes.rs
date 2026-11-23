@@ -98,7 +98,7 @@ impl Batch {
 /// row (the caller's scalar loop does).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn kernel_row_lanes<F>(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     (width, height, bpp): (usize, usize, usize),
     border: BorderMode,
     map: &F,

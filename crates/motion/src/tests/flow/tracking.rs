@@ -45,13 +45,13 @@ fn rendered(width: u32, height: u32, source: impl Fn(f32, f32) -> (f32, f32)) ->
         .build()
         .expect("grey frame");
     {
-        let mut planes = frame.planes_mut();
-        let mut plane = planes.pop().expect("plane");
-        let stride = plane.stride();
+        let mut write = frame.write().expect("write");
+        let plane = write.plane(0).expect("plane");
+        let stride = plane.stride;
         for y in 0..height as usize {
             for x in 0..width as usize {
                 let (sx, sy) = source(x as f32, y as f32);
-                plane.data()[y * stride + x] = pattern(sx, sy).round().clamp(0.0, 255.0) as u8;
+                plane.data[y * stride + x] = pattern(sx, sy).round().clamp(0.0, 255.0) as u8;
             }
         }
     }
@@ -428,15 +428,14 @@ fn companion_pyramids_track_identically_to_the_internal_pyramid() {
     let config = SparseLucasKanadeConfig::default();
     let generation = |n| crate::FrameGeneration(n);
     for levels in [1u8, 3] {
-        let companioned = || {
-            [
-                rendered(96, 96, |x, y| (x, y)),
-                rendered(96, 96, |x, y| (x - 1.5, y + 0.5)),
-                rendered(96, 96, |x, y| (x - 3.0, y + 1.0)),
-            ]
-            .map(|f| f.with_box_pyramid(levels, 1).expect("companions"))
-        };
-        let with = companioned();
+        let with = [
+            rendered(96, 96, |x, y| (x, y)),
+            rendered(96, 96, |x, y| (x - 1.5, y + 0.5)),
+            rendered(96, 96, |x, y| (x - 3.0, y + 1.0)),
+        ];
+        let with_levels = with
+            .each_ref()
+            .map(|f| eidos_frame::pyramid::build_box_pyramid(f, levels, 1).expect("companions"));
         let mut chained = SparseLucasKanade::new(config);
         let mut out = Vec::new();
         for step in 0..2 {
@@ -447,6 +446,8 @@ fn companion_pyramids_track_identically_to_the_internal_pyramid() {
                         current: &with[step + 1],
                         points: &points,
                     },
+                    Some(&with_levels[step]),
+                    Some(&with_levels[step + 1]),
                     generation(step as u64 + 1),
                     generation(step as u64 + 2),
                     &mut out,
@@ -475,8 +476,10 @@ fn reversed_calls_on_levels_read_in_place_match_track_into() {
         rendered(96, 96, |x, y| (x, y)),
         rendered(96, 96, |x, y| (x - 1.5, y + 0.5)),
         rendered(96, 96, |x, y| (x - 3.0, y + 1.0)),
-    ]
-    .map(|f| f.with_box_pyramid(3, 1).expect("companions"));
+    ];
+    let with_levels = with
+        .each_ref()
+        .map(|f| eidos_frame::pyramid::build_box_pyramid(f, 3, 1).expect("companions"));
     let points = grid(20.0, 76.0, 8.0);
     let config = SparseLucasKanadeConfig::default();
     let generation = |n| crate::FrameGeneration(n);
@@ -491,6 +494,8 @@ fn reversed_calls_on_levels_read_in_place_match_track_into() {
                     current,
                     points: &points,
                 },
+                Some(&with_levels[step]),
+                Some(&with_levels[step + 1]),
                 generation(step as u64 + 1),
                 generation(step as u64 + 2),
                 &mut out,

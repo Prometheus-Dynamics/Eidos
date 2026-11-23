@@ -1,4 +1,5 @@
 use super::*;
+use eidos_core::FrameLeaseCompat as _;
 use eidos_core::{
     CvBackendKind, CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvOperationId, CvParallelismKind,
     CvPathKind, CvPathPolicy, EidosError, FourCc, FrameLease, cv_path_declaration,
@@ -74,14 +75,14 @@ fn luma_src(width: u32, height: u32, stride_padding: usize, pixels: &[u8]) -> Fr
         .build()
         .expect("src");
     {
-        let mut planes = frame.planes_mut();
-        let mut plane = planes.pop().expect("plane");
-        let stride = plane.stride();
+        let mut write = frame.write().expect("write");
+        let plane = write.plane(0).expect("plane");
+        let stride = plane.stride;
         let width = width as usize;
         for (index, value) in pixels.iter().enumerate() {
             let y = index / width;
             let x = index % width;
-            plane.data()[y * stride + x] = *value;
+            plane.data[y * stride + x] = *value;
         }
     }
     frame

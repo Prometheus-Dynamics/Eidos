@@ -1,5 +1,6 @@
 use super::*;
 use crate::difference::baseline::validate_heatmap_r8;
+use eidos_core::FrameLeaseCompat as _;
 
 /// Below this many bytes of pixel work a row loop stays on the calling thread.
 const ROW_PARALLEL_MIN_BYTES: usize = 1_966_080;
@@ -61,8 +62,8 @@ impl HeatMapFade {
         // cost loses to it through 720p (0.4x serial at 640x480, 0.8x at
         // 720p) and wins from 1080p (1.1x).
         let result = match frame.try_as_contiguous_visible_plane_mut(0)? {
-            Some(plane) => eidos_frame::row_execution::for_each_tight_band_mut(
-                plane,
+            Some(mut plane) => eidos_frame::row_execution::for_each_tight_band_mut(
+                plane.data(),
                 height,
                 width,
                 eidos_frame::row_execution::auto_policy_with_min_bytes(

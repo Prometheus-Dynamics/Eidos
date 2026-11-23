@@ -14,7 +14,7 @@ pub fn describe_for_debug_with_role(frame: &FrameLease, role: RasterRole) -> Eid
         "resolution: {}x{}\n",
         descriptor.width, descriptor.height
     ));
-    out.push_str(&format!("timestamp: {}\n", frame.meta().timestamp));
+    out.push_str(&format!("timestamp: {}\n", frame.timestamp_ns()));
     out.push_str(&format!("residency: {:?}\n", frame.residency()));
     out.push_str(&format!("mutability: {:?}\n", frame.mutability()));
     out.push_str(&format!("planes: {}\n", descriptor.planes.len()));
@@ -55,8 +55,8 @@ pub fn frame_metadata_report_with_role(
         fourcc: descriptor.fourcc.to_string().trim_end().to_owned(),
         width: descriptor.width,
         height: descriptor.height,
-        timestamp: frame.meta().timestamp,
-        residency: frame.residency().to_string(),
+        timestamp: frame.timestamp_ns(),
+        residency: format!("{:?}", frame.residency()),
         mutability: format!("{:?}", frame.mutability()),
         plane_count: descriptor.planes.len(),
         planes,

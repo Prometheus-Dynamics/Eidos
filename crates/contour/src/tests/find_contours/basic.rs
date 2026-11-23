@@ -1,4 +1,5 @@
 use super::*;
+use eidos_core::FrameLeaseCompat as _;
 
 #[test]
 fn contour_finder_returns_empty_for_empty_mask() {

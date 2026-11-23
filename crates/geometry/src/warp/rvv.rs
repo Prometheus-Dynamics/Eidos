@@ -174,7 +174,7 @@ struct Batch {
 /// `Ok(false)` without V or for a source the lanes cannot address.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn kernel_row<F>(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     (width, height, bpp): (usize, usize, usize),
     border: BorderMode,
     map: &F,
@@ -380,7 +380,7 @@ unsafe fn kernel_loop(
 /// written, without V or for a source or destination the scalar row must
 /// report.
 pub(crate) fn linear_row<F>(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     (width, height, bpp): (usize, usize, usize),
     border: BorderMode,
     map: &F,
@@ -579,6 +579,7 @@ unsafe fn linear_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eidos_core::FrameLeaseCompat as _;
     use std::vec::Vec;
 
     /// The lane says whether V is present (`RVV_EXPECT_V`).
@@ -687,15 +688,22 @@ mod tests {
                             ] {
                                 let mut want = std::vec![0x5au8; n * bpp + 2];
                                 for dx in 0..n {
-                                    let sample =
-                                        sample_kernel(rows, w, h, bpp, border, map(dx, dy), kernel)
-                                            .expect("sample");
+                                    let sample = sample_kernel(
+                                        &rows,
+                                        w,
+                                        h,
+                                        bpp,
+                                        border,
+                                        map(dx, dy),
+                                        kernel,
+                                    )
+                                    .expect("sample");
                                     want[dx * bpp..(dx + 1) * bpp].copy_from_slice(&sample[..bpp]);
                                 }
                                 let mut got = std::vec![0x5au8; n * bpp + 2];
                                 assert!(
                                     kernel_row(
-                                        rows,
+                                        &rows,
                                         (w, h, bpp),
                                         border,
                                         &map,
@@ -821,7 +829,7 @@ mod tests {
                         let mut want = std::vec![0x5au8; n * bpp + 2];
                         for dx in 0..n {
                             let sample = crate::warp::remap_sampling::sample_linear(
-                                rows,
+                                &rows,
                                 w,
                                 h,
                                 bpp,
@@ -833,7 +841,7 @@ mod tests {
                         }
                         let mut got = std::vec![0x5au8; n * bpp + 2];
                         assert!(
-                            linear_row(rows, (w, h, bpp), border, &map, (dy, 0, n), &mut got)
+                            linear_row(&rows, (w, h, bpp), border, &map, (dy, 0, n), &mut got)
                                 .expect("row")
                         );
                         assert_eq!(got, want, "{border:?} bpp {bpp} dy {dy} n {n}");

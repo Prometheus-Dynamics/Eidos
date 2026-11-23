@@ -247,20 +247,24 @@ fn all_tracks_found_checks_without_changing_state() {
 #[test]
 fn the_change_cue_measures_mean_absolute_difference_of_samples() {
     use eidos_core::{
-        BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution,
+        ColorRange, ColorSpace, FourCc, FrameLease, MediaFormat, Resolution, allocate_host_frame,
     };
     let frame = |value: u8| {
-        let pool = BufferPool::with_limits(1, 64, 1);
-        let mut buffer = pool.lease();
-        buffer.resize(64);
-        buffer.as_mut_slice().fill(value);
-            ColorRange::Unknown,
         let format = MediaFormat::new(
             FourCc::GREY,
             Resolution::new(8, 8).expect("size"),
             ColorSpace::Unknown,
+            ColorRange::Unknown,
         );
-        FrameLease::single_plane(FrameMeta::new(format, 0), buffer, 64, 8)
+        let mut lease = allocate_host_frame(format, 0, None, None).expect("frame");
+        lease
+            .write()
+            .expect("write")
+            .plane(0)
+            .expect("plane")
+            .data
+            .fill(value);
+        lease
     };
     fn rows(frame: &FrameLease) -> eidos_frame::LumaRows<'_> {
         eidos_frame::luma_source(frame, eidos_frame::LumaPolicy::PreferNative)
@@ -447,25 +451,34 @@ fn full_search_due_predicts_the_plan_without_planning() {
 #[test]
 fn the_sliced_change_cue_measures_what_the_whole_frame_one_does() {
     use eidos_core::{
-        BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution,
+        BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FrameLease, FramePool, MediaFormat,
+        Resolution, packed_layouts,
     };
     let (width, height) = (37usize, 29usize);
-    let pool = BufferPool::with_limits(4, width * height, 4);
+    let format = MediaFormat::new(
+        FourCc::GREY,
+        Resolution::new(width as u32, height as u32).expect("size"),
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
+    let layouts =
+        packed_layouts(FourCc::GREY, width as u32, height as u32, None, None).expect("layouts");
+    let pool: FramePool<()> = FramePool::host(4, BufferSize::new(width * height, 0)).expect("pool");
     let frame = |seed: u32| {
-        let mut buffer = pool.lease();
-        buffer.resize(width * height);
-        for (i, value) in buffer.as_mut_slice().iter_mut().enumerate() {
-            *value = ((i as u32)
-                .wrapping_mul(2_654_435_761)
-                .wrapping_add(seed * 97)
-                >> 24) as u8;
+        let mut lease = pool
+            .acquire(FrameEntry::new(0, 0, format, layouts))
+            .expect("acquire");
+        {
+            let mut write = lease.write().expect("write");
+            let plane = write.plane(0).expect("plane");
+            for (i, value) in plane.data.iter_mut().enumerate() {
+                *value = ((i as u32)
+                    .wrapping_mul(2_654_435_761)
+                    .wrapping_add(seed * 97)
+                    >> 24) as u8;
+            }
         }
-        let format = MediaFormat::new(
-            FourCc::GREY,
-            Resolution::new(width as u32, height as u32).expect("size"),
-            ColorSpace::Unknown,
-        );
-        FrameLease::single_plane(FrameMeta::new(format, 0), buffer, width * height, width)
+        lease
     };
     fn rows(frame: &FrameLease) -> eidos_frame::LumaRows<'_> {
         eidos_frame::luma_source(frame, eidos_frame::LumaPolicy::PreferNative)

@@ -1,4 +1,5 @@
 pub(crate) use super::*;
+use eidos_core::FrameLeaseCompat as _;
 impl HeatMapDrawer {
     pub fn new(style: HeatMapStyle, config: DrawConfig) -> Self {
         Self {

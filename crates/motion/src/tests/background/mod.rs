@@ -3,7 +3,7 @@ use super::*;
 use eidos_core::CvBackendKind;
 use eidos_core::{
     CvInstrumentedOp, CvMetricsLevel, CvParallelismKind, CvPathKind, CvPathPolicy, EidosError,
-    FourCc, FrameLease,
+    FourCc, FrameLease, FrameLeaseCompat as _,
 };
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 mod variance;
@@ -144,6 +144,7 @@ fn running_average_background_marks_changes_and_adapts_model() {
         .expect("second");
     let plane = dst.as_frame().planes().pop().expect("dst plane");
     assert_eq!(&plane.data()[0..2], &[255, 255]);
+    drop(plane);
     assert_eq!(model.frame_count(), 2);
 
     model
@@ -636,14 +637,14 @@ fn grey_frame(width: u32, height: u32, stride_padding: usize, pixels: &[u8]) -> 
         .build()
         .expect("grey frame");
     {
-        let mut planes = frame.planes_mut();
-        let mut plane = planes.pop().expect("plane");
-        let stride = plane.stride();
+        let mut write = frame.write().expect("write");
+        let plane = write.plane(0).expect("plane");
+        let stride = plane.stride;
         let width = width as usize;
         for (index, value) in pixels.iter().enumerate() {
             let y = index / width;
             let x = index % width;
-            plane.data()[y * stride + x] = *value;
+            plane.data[y * stride + x] = *value;
         }
     }
     frame

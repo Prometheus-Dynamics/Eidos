@@ -49,7 +49,7 @@ pub(crate) const FIXED_THRESHOLD_WORK_HINT: eidos_frame::row_execution::RowExecu
 
 pub(crate) fn threshold_luma_frame(
     level: u8,
-    src: eidos_frame::LumaRows<'_>,
+    src: &eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
 ) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     let derived = crate::derived_luma_vector::threshold_route(src.kind());

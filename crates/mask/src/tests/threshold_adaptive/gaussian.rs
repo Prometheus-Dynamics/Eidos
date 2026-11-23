@@ -104,10 +104,11 @@ fn adaptive_gaussian_radius_three_matches_full_frame_binomial_oracle() {
     .build()
     .expect("frame");
     frame
-        .planes_mut()
-        .pop()
+        .write()
+        .expect("write")
+        .plane(0)
         .expect("plane")
-        .data()
+        .data
         .copy_from_slice(&values);
     let mut mask = FrameFixture::new(FixtureSize {
         width: 7,
@@ -252,10 +253,11 @@ fn adaptive_gaussian_equal_rows_still_matches_binomial_oracle() {
     .build()
     .expect("frame");
     frame
-        .planes_mut()
-        .pop()
+        .write()
+        .expect("write")
+        .plane(0)
         .expect("plane")
-        .data()
+        .data
         .copy_from_slice(&values);
     let mut mask = FrameFixture::new(FixtureSize {
         width: 9,

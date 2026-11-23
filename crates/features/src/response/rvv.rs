@@ -743,7 +743,7 @@ mod tests {
                                 let mut scratch = ReachScratch::default();
                                 let mut out = Vec::new();
                                 min_eigen_peaks(
-                                    image,
+                                    &image,
                                     window,
                                     threshold,
                                     &mut scratch,

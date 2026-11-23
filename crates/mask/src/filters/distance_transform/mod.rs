@@ -140,18 +140,24 @@ fn ensure_reusable_mask_like(src: &MaskFrame, slot: &mut Option<MaskFrame>) -> E
     // comparing the whole format reallocated it on every call for any
     // source that is not R8 with an unknown colour space.
     let needs_alloc = slot.as_ref().is_none_or(|mask| {
-        mask.as_frame().meta().format.resolution != src.as_frame().meta().format.resolution
+        mask.as_frame().format().resolution != src.as_frame().format().resolution
     });
     if needs_alloc {
         *slot = Some(allocate_mask_like(eidos_frame::AllocateMaskLike {
             src: src.as_frame(),
-            timestamp: src.as_frame().meta().timestamp,
+            timestamp: src.as_frame().timestamp_ns(),
             stride_alignment: None,
             plane_alignment: None,
         })?);
     }
     if let Some(mask) = slot.as_mut() {
-        mask.as_frame_mut().meta_mut().timestamp = src.as_frame().meta().timestamp;
+        let mut entry = *mask.as_frame().entry();
+        entry.timestamp_ns = src.as_frame().timestamp_ns();
+        mask.as_frame_mut()
+            .set_entry(entry)
+            .map_err(|_| EidosError::FrameNotWritable {
+                mutability: eidos_core::FrameMutability::ReadOnly,
+            })?;
     }
     Ok(())
 }

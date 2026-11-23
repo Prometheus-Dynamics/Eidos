@@ -2,7 +2,7 @@ use super::*;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 pub(crate) fn gradient_output_rows_clamp(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     magnitude: &mut eidos_core::VisibleRowsMut<'_>,
     orientation: Option<&mut eidos_core::VisibleRowsMut<'_>>,
     orientation_values: &mut Vec<u8>,
@@ -109,7 +109,7 @@ pub(crate) fn gradient_output_rows_clamp(
 }
 
 pub(crate) fn gradient_output_rows_clamp_strided(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     magnitude: &mut eidos_core::VisibleRowsMut<'_>,
     orientation: Option<&mut eidos_core::VisibleRowsMut<'_>>,
     orientation_values: &mut Vec<u8>,

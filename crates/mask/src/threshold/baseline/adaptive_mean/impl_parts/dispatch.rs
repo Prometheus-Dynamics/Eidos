@@ -185,7 +185,7 @@ pub(crate) fn adaptive_mean_threshold_compact_runs(
         dst.reserve_runs(src.width().saturating_mul(src.len()).saturating_div(32));
         let buffer = scratch.named_bytes(
             "adaptive-mean-run-window",
-            window_threshold_runs_buffer_len(src),
+            window_threshold_runs_buffer_len(&src),
         );
         box_threshold_compact_runs(rule, config.radius, src, dst, buffer, diagnostics)?;
         dst.finish_rows();
@@ -284,7 +284,7 @@ pub(crate) enum SlicedRunsRoute {
 
 impl SlicedRunsRoute {
     /// The route for `src`, mirroring [`adaptive_mean_threshold_compact_runs`].
-    pub(crate) fn select(config: AdaptiveThresholdConfig, polarity: ThresholdPolarity, src: eidos_frame::LumaRows<'_>) -> Self {
+    pub(crate) fn select(config: AdaptiveThresholdConfig, polarity: ThresholdPolarity, src: &eidos_frame::LumaRows<'_>) -> Self {
         let rule = MeanRule {
             offset: config.offset,
             polarity,
@@ -343,7 +343,7 @@ pub(crate) fn adaptive_mean_threshold_compact_runs_advance(
                 offset: config.offset,
                 polarity,
             };
-            let len = window_threshold_runs_buffer_len(src);
+            let len = window_threshold_runs_buffer_len(&src);
             if window.len() < len {
                 window.resize(len, 0);
             }
@@ -591,7 +591,7 @@ pub(crate) fn adaptive_mean_threshold_rows_range(
         && vector_backend
         && box_threshold_supported(rule, radius)
     {
-        let buffer = scratch.named_bytes("adaptive-mean-column-planes", window_threshold_buffer_len(src));
+        let buffer = scratch.named_bytes("adaptive-mean-column-planes", window_threshold_buffer_len(&src));
         return box_threshold_rows(rule, radius, src, dst, row_start..row_end, buffer);
     }
     if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {

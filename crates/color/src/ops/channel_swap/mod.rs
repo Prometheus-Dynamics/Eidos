@@ -176,8 +176,8 @@ impl InPlaceChannelSwap {
                 // setup. Rayon's per-call cost outweighs the light swap at
                 // 640x480 (0.9x serial); from 720p it is 1.2-1.5x faster.
                 match frame.try_as_contiguous_visible_plane_mut(0)? {
-                    Some(plane) => eidos_frame::row_execution::for_each_tight_band_mut(
-                        plane,
+                    Some(mut plane) => eidos_frame::row_execution::for_each_tight_band_mut(
+                        plane.data(),
                         height,
                         width * bpp,
                         eidos_frame::row_execution::auto_policy_with_min_bytes(

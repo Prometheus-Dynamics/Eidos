@@ -34,7 +34,7 @@ pub(crate) fn non_max_suppression_rows_vector(
                     })?
                     .data();
                 let pixel = |x: usize| {
-                    non_max_suppression_pixel(mag_rows, ori, width, height, threshold, x, y)
+                    non_max_suppression_pixel(&mag_rows, ori, width, height, threshold, x, y)
                 };
                 if y == 0 || y + 1 == height || width < 3 {
                     for x in 0..width {

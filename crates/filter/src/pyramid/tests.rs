@@ -4,6 +4,7 @@ use super::{
 };
 use crate::BorderMode;
 use eidos_core::FrameLease;
+use eidos_core::FrameLeaseCompat as _;
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 
 const FORMATS: [FixtureFormat; 10] = [
@@ -188,7 +189,9 @@ fn assert_fused_matches_fallback(
         .stride_padding(3 + (format_index + width as usize + height as usize) % 7)
         .build()
         .unwrap_or_else(|error| panic!("{format:?} {width}x{height} source: {error}"));
-    src.meta_mut().timestamp = 10_000 + u64::from(width) * 100 + u64::from(height);
+    let mut entry = *src.entry();
+    entry.timestamp_ns = 10_000 + u64::from(width) * 100 + u64::from(height);
+    src.set_entry(entry).expect("set entry");
     src.visible_rows_mut(0)
         .expect("source rows")
         .for_each_row_mut(|y, mut row| {
@@ -238,8 +241,11 @@ fn padded_first_two_levels(width: u32, height: u32) -> ImagePyramidOutput {
             .stride_padding(5)
             .build()
             .expect("padded pyramid level");
-        for mut plane in frame.planes_mut() {
-            plane.data().fill(0xa5);
+        {
+            let mut write = frame.write().expect("write");
+            for plane_idx in 0..write.planes() {
+                write.plane(plane_idx).expect("plane").data.fill(0xa5);
+            }
         }
         levels.push(LumaFrame::from_frame_unchecked(frame));
     }
@@ -257,14 +263,14 @@ fn assert_outputs_match(expected: &ImagePyramidOutput, actual: &ImagePyramidOutp
                 expected_descriptor.height,
                 expected_descriptor.fourcc,
                 expected_descriptor.timestamp,
-                expected_descriptor.color,
+                expected_descriptor.color_space,
             ),
             (
                 actual_descriptor.width,
                 actual_descriptor.height,
                 actual_descriptor.fourcc,
                 actual_descriptor.timestamp,
-                actual_descriptor.color,
+                actual_descriptor.color_space,
             ),
             "logical descriptor level {level} for {context}"
         );

@@ -1,5 +1,5 @@
 use super::*;
-use eidos_core::{EidosError, FourCc, MotionMask};
+use eidos_core::{EidosError, FourCc, FrameLeaseCompat as _, MotionMask};
 use eidos_mask::{Component, Components};
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 

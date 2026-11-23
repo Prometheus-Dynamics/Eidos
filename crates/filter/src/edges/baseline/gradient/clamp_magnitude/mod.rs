@@ -3,7 +3,7 @@ use super::*;
 // EidosError has drop glue: built eagerly, every call drops it again.
 #[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn gradient_clamp_strided_row(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     y: usize,
     plan: GradientKernelPlan,
     stride: usize,

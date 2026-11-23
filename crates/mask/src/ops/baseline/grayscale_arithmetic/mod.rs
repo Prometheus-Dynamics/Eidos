@@ -1,5 +1,6 @@
 pub(crate) use super::*;
 use crate::luma_vector::{at_least, map_pair};
+use eidos_core::FrameLeaseCompat as _;
 use eidos_frame::vector::{Map2, U8x};
 pub(crate) fn grayscale_arithmetic_rows(
     config: GrayscaleArithmeticConfig,

@@ -218,7 +218,7 @@ impl GoodFeatures {
     /// [`detect`](Self::detect) on the luma plane of `frame`.
     pub fn detect_frame(&mut self, frame: &FrameLease, out: &mut Vec<KeyPoint>) -> EidosResult<()> {
         let image = BorrowedLuma::from_frame(frame)?;
-        self.detect_routed(image, frame.meta().format.code, out, Route::best())
+        self.detect_routed(image, frame.format().code, out, Route::best())
     }
 
     /// The response map the last call ranked (row-major, after the quality
@@ -305,7 +305,7 @@ impl GoodFeatures {
         if bounded_path {
             let window = (cx0 - sx0, cy0 - sy0, cx1 - sx0, cy1 - sy0);
             min_eigen_peaks(
-                sub,
+                &sub,
                 window,
                 threshold,
                 &mut scratch.reach,
@@ -321,7 +321,7 @@ impl GoodFeatures {
         }
         let (last_x, last_y, mw) = (cx1 - 1, cy1 - 1, sw);
         response_map(
-            sub,
+            &sub,
             block,
             measure,
             &mut scratch.response,
@@ -362,8 +362,8 @@ impl GoodFeatures {
         let config = self.config;
         let scratch = &mut self.scratch;
         self.metrics
-            .measure(format, FourCc::R8, grey_dimensions(image), || {
-                let backend = good_features(image, config, scratch, route, out)?;
+            .measure(format, FourCc::R8, grey_dimensions(&image), || {
+                let backend = good_features(&image, config, scratch, route, out)?;
                 let mut run = CvRun::new(CvPathKind::Native, backend);
                 run.input_pixels = (image.width() * image.height()) as u64;
                 run.output_pixels = out.len() as u64;
@@ -407,7 +407,7 @@ fn validate(config: GoodFeaturesConfig) -> EidosResult<()> {
 }
 
 fn good_features(
-    image: BorrowedLuma<'_>,
+    image: &BorrowedLuma<'_>,
     config: GoodFeaturesConfig,
     scratch: &mut GoodFeaturesScratch,
     route: Route,

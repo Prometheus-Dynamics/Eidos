@@ -405,11 +405,11 @@ fn clip(v: i32, cap: i32) -> u8 {
 /// column `cap`, and the last row of an odd-height image `cap` throughout.
 fn prefilter_xsobel(image: BorrowedLuma<'_>, cap: i32, out: &mut Vec<u8>) {
     #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
-    if super::rvv::prefilter_xsobel(image, cap, out) {
+    if super::rvv::prefilter_xsobel(image.as_borrowed(), cap, out) {
         return;
     }
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    if super::neon::prefilter_xsobel(image, cap, out) {
+    if super::neon::prefilter_xsobel(image.as_borrowed(), cap, out) {
         return;
     }
     let (width, height) = (image.width(), image.height());

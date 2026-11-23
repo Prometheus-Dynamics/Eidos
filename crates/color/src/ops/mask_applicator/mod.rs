@@ -1,4 +1,5 @@
 use super::*;
+use eidos_core::FrameLeaseCompat as _;
 
 /// Whether `wide` clears unmasked pixels on the lanes: no consistent win
 /// (0.87-1.38x on x86-64 across runs, 0.95x on the CM5).
@@ -59,18 +60,20 @@ impl MaskApplicator {
                     // per-row setup. Four-byte rows are a cheap word select
                     // that Rayon's per-call cost outweighs below 2 MiB.
                     if let Some(mask_plane) = tight_mask
-                        && let Some(plane) = args.frame.try_as_contiguous_visible_plane_mut(0)?
+                        && let Some(mut plane) =
+                            args.frame.try_as_contiguous_visible_plane_mut(0)?
                     {
+                        let plane_slice = plane.data();
                         let policy = if bpp == 4 {
                             eidos_frame::row_execution::auto_policy_with_min_bytes(
-                                plane.len(),
+                                plane_slice.len(),
                                 crate::ops::ROW_PARALLEL_MIN_BYTES,
                             )
                         } else {
                             eidos_frame::row_execution::RowExecutionPolicy::Auto
                         };
                         return eidos_frame::row_execution::for_each_tight_band_mut(
-                            plane,
+                            plane_slice,
                             height,
                             width * bpp,
                             policy,

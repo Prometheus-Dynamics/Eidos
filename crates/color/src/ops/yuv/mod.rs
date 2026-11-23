@@ -12,6 +12,7 @@
 
 use super::*;
 use crate::{YuvMatrix, YuvRange, YuvToRgbArgs, YuvToRgbConfig, YuvToRgbFrame};
+use eidos_core::FrameLeaseCompat as _;
 
 mod vector;
 
@@ -188,7 +189,7 @@ fn convert_yuv(args: YuvToRgbArgs<'_>) -> EidosResult<CvRun> {
                     reason: "YUV conversion source row is outside frame data",
                 };
                 let src_row = first.row(y).ok_or_else(missing)?.data();
-                match (layout, chroma) {
+                match (layout, &chroma) {
                     (YuvLayout::SemiPlanar { u_first }, Some(chroma)) => {
                         let chroma_row = chroma.row(y / 2).ok_or_else(missing)?.data();
                         let row = vector::YuvRow::SemiPlanar {

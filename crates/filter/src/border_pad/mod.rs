@@ -12,6 +12,7 @@
 //! it keeps the per-tap route, which reports that error.
 
 use alloc::vec::Vec;
+use eidos_core::FrameLeaseCompat as _;
 
 use crate::{BorderMode, EidosResult, FrameToFrameArgs, LumaFrame};
 use eidos_core::{EidosError, FourCc, FrameLease};
@@ -40,7 +41,7 @@ fn frame_of_size(
     height: usize,
 ) -> EidosResult<&mut FrameLease> {
     let fits = frame.as_ref().is_some_and(|frame| {
-        let resolution = frame.meta().format.resolution;
+        let resolution = frame.format().resolution;
         (
             resolution.width.get() as usize,
             resolution.height.get() as usize,
@@ -127,9 +128,15 @@ pub(crate) fn apply_padded(
         line.resize(width, 0);
         let padded = frame_of_size(padded_src, padded_width, padded_height)?;
         {
-            let mut planes = padded.planes_mut();
-            let stride = planes[0].stride();
-            let bytes = planes[0].data();
+            let mutability = padded.mutability();
+            let mut write = padded
+                .write()
+                .ok_or(EidosError::FrameNotWritable { mutability })?;
+            let plane = write.plane(0).ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "padded source plane is missing",
+            })?;
+            let stride = plane.stride;
+            let bytes = plane.data;
             for py in 0..padded_height {
                 let out = &mut bytes[py * stride..py * stride + padded_width];
                 let Some((_, source_y)) =
@@ -148,7 +155,7 @@ pub(crate) fn apply_padded(
             }
         }
         let fits = padded_dst.as_ref().is_some_and(|dst| {
-            let resolution = dst.as_frame().meta().format.resolution;
+            let resolution = dst.as_frame().format().resolution;
             (
                 resolution.width.get() as usize,
                 resolution.height.get() as usize,

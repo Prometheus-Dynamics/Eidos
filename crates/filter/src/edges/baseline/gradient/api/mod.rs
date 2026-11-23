@@ -3,7 +3,7 @@ use super::*;
 use eidos_core::prelude::*;
 pub(crate) fn edge_luma_row(
     config: EdgeConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     y: usize,
     dst: &mut [u8],
 ) -> EidosResult<()> {
@@ -47,7 +47,7 @@ pub(crate) fn edge_luma_row(
 
 fn edge_luma_scalar_row(
     config: EdgeConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     y: usize,
     dst: &mut [u8],
 ) -> EidosResult<()> {
@@ -71,7 +71,7 @@ fn edge_luma_scalar_row(
 
 pub(crate) fn gradient_output_rows(
     config: EdgeConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     magnitude: &mut eidos_core::VisibleRowsMut<'_>,
     orientation: Option<&mut eidos_core::VisibleRowsMut<'_>>,
     orientation_values: &mut Vec<u8>,
@@ -137,7 +137,7 @@ pub(crate) fn gradient_kernel(kernel: EdgeKernel) -> Option<GradientKernelPlan> 
 
 pub(crate) fn sobel_pixel(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     height: usize,
     x: usize,
@@ -171,7 +171,7 @@ pub(crate) const SCHARR_PLAN: GradientKernelPlan = GradientKernelPlan {
 
 pub(crate) fn gradient_pixel(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     height: usize,
     x: usize,
@@ -184,7 +184,7 @@ pub(crate) fn gradient_pixel(
 
 pub(crate) fn gradient_components(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     height: usize,
     x: usize,

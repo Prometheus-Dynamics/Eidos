@@ -1,6 +1,6 @@
 use super::*;
 #[cfg(not(any(feature = "x86", feature = "neon")))]
-use eidos_core::{BufferPool, PlaneLayout};
+use eidos_core::{BufferSize, FrameEntry, FramePool, Layouts, PlaneLayout};
 #[cfg(not(any(feature = "x86", feature = "neon")))]
 use eidos_frame::FrameRoi;
 #[cfg(not(any(feature = "x86", feature = "neon")))]
@@ -686,21 +686,18 @@ fn feature_off_unaligned_ycbcr_frame(
         .expect("unaligned frame template");
     let stride = width as usize * 4 + padding;
     let len = stride * height as usize;
-    let pool = BufferPool::with_limits(1, len + 1, 1);
-    let mut buffer = pool.lease();
-    buffer.resize(len + 1);
-    buffer.as_mut_slice().fill(0xa5);
-    FrameLease::multi_plane(
-        template.meta().clone(),
-        [buffer].into_iter().collect(),
-        [PlaneLayout {
-            offset: 1,
-            len,
-            stride,
-        }]
-        .into_iter()
-        .collect(),
-    )
+    let layouts = Layouts::new(&[PlaneLayout::new(1, stride, len)]).expect("layouts");
+    let pool: FramePool<()> = FramePool::host(1, BufferSize::new(len + 1, 0)).expect("pool");
+    let mut lease = pool
+        .acquire(FrameEntry::new(
+            0,
+            template.timestamp_ns(),
+            *template.format(),
+            layouts,
+        ))
+        .expect("acquire");
+    lease.write().expect("write").bytes().fill(0xa5);
+    lease
 }
 
 #[cfg(not(any(feature = "x86", feature = "neon")))]

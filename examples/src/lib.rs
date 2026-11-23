@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use eidos::{
     FrameLease, MaskFrame,
-    core::{EidosError, FourCc, LumaFrame},
+    core::{EidosError, FourCc, FrameLeaseCompat as _, LumaFrame},
     frame, mask,
 };
 use image::{GrayImage, Luma};

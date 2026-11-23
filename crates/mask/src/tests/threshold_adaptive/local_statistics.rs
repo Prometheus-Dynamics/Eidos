@@ -116,10 +116,11 @@ fn sauvola_radius_three_matches_local_statistics_oracle() {
     .build()
     .expect("frame");
     frame
-        .planes_mut()
-        .pop()
+        .write()
+        .expect("write")
+        .plane(0)
         .expect("plane")
-        .data()
+        .data
         .copy_from_slice(&values);
     let mut mask = FrameFixture::new(FixtureSize {
         width: 7,
@@ -249,10 +250,11 @@ fn integral_sauvola_and_niblack_match_local_statistics_oracle() {
     .build()
     .expect("frame");
     frame
-        .planes_mut()
-        .pop()
+        .write()
+        .expect("write")
+        .plane(0)
         .expect("plane")
-        .data()
+        .data
         .copy_from_slice(&values);
 
     let mut sauvola_mask = FrameFixture::new(FixtureSize {
@@ -420,10 +422,11 @@ fn mean_sauvola_cascade_matches_oracle_and_preserves_padding() {
     .build()
     .expect("frame");
     frame
-        .planes_mut()
-        .pop()
+        .write()
+        .expect("write")
+        .plane(0)
         .expect("source plane")
-        .data()
+        .data
         .copy_from_slice(&values);
     let mut mask = FrameFixture::new(FixtureSize {
         width: WIDTH as u32,
@@ -479,10 +482,11 @@ fn mean_sauvola_cascade_full_margin_matches_sauvola() {
     .build()
     .expect("frame");
     frame
-        .planes_mut()
-        .pop()
+        .write()
+        .expect("write")
+        .plane(0)
         .expect("source plane")
-        .data()
+        .data
         .copy_from_slice(&values);
     let mut cascade_mask = FrameFixture::new(FixtureSize {
         width: WIDTH as u32,

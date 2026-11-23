@@ -34,7 +34,7 @@ pub(crate) fn box_3x3_vector_route_applies(source: LumaSourceKind) -> bool {
 /// Blurs every output row pair, returning the executor report and the
 /// backend that wrote most pixels.
 pub(crate) fn box_blur_rows_3x3_clamp_vector(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
     rings: &eidos_frame::worker_scratch::WorkerScratchPool<BoxLumaRing>,
 ) -> EidosResult<(
@@ -213,7 +213,7 @@ pub(crate) fn box_ring_vector_route<const TAPS: usize>() -> bool {
 /// Runs the `TAPS`-wide clamp box through `TAPS` retained `i16` rows of
 /// horizontal sums with both passes on the lanes.
 pub(crate) fn box_ring_rows<const TAPS: usize>(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     horizontal_sums: &mut Vec<i16>,
     horizontal_tags: &mut Vec<usize>,
@@ -237,7 +237,7 @@ pub(crate) fn box_ring_rows<const TAPS: usize>(
 /// scheduler keeps serial.
 pub(crate) fn try_box_ring_parallel(
     radius: u32,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
     pools: &RingPools,
 ) -> EidosResult<Option<ParallelBlurExecution>> {

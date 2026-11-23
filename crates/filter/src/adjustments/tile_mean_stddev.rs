@@ -73,14 +73,18 @@ fn tile_normalize_f32(
         executor.merge(bands.map_rows(frame.as_frame_mut(), grid, |_, _| {})?);
         return Ok(executor);
     }
-    let mut planes = frame.as_frame_mut().planes_mut();
-    let Some(mut plane) = planes.pop() else {
+    let mutability = frame.as_frame().mutability();
+    let mut write = frame
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let Some(plane) = write.plane(0) else {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "tile mean/stddev normalize frame has no luma plane",
         });
     };
-    let stride = plane.stride();
-    let data = plane.data();
+    let stride = plane.stride;
+    let data = plane.data;
 
     // Each band of tiles gathers its statistics, then maps its rows.
     let maps = bands.serial_maps(tiles_x);
@@ -228,14 +232,18 @@ fn tile_normalize_fixed_point(
         })?);
         return Ok(executor);
     }
-    let mut planes = frame.as_frame_mut().planes_mut();
-    let Some(mut plane) = planes.pop() else {
+    let mutability = frame.as_frame().mutability();
+    let mut write = frame
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let Some(plane) = write.plane(0) else {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "fixed-point tile mean/stddev normalize frame has no luma plane",
         });
     };
-    let stride = plane.stride();
-    let data = plane.data();
+    let stride = plane.stride;
+    let data = plane.data;
 
     // Each band of tiles gathers its statistics, then maps its rows; tiles
     // whose fixed-point products could overflow `i32` stay scalar.

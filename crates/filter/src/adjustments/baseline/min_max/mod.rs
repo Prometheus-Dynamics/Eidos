@@ -14,7 +14,7 @@ pub(crate) fn min_max_luma(frame: &crate::LumaFrame) -> EidosResult<(u8, u8)> {
     const CHUNK: usize = 64 * 1024;
     let rows = luma_source(frame.as_frame(), LumaPolicy::PreferNative)?.rows()?;
     if !matches!(rows.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
-        return min_max_luma_rows(rows);
+        return min_max_luma_rows(&rows);
     }
     let mut range = (u8::MAX, u8::MIN);
     let mut scan = |span: &[u8]| {

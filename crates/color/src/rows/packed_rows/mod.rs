@@ -278,7 +278,7 @@ pub(crate) fn rgb_to_ycbcr_rows(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<CvBackendKind> {
     #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
@@ -309,7 +309,7 @@ fn rgb_to_ycbcr_rows_scalar(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<CvBackendKind> {
     if let Some(backend) = transform_bpp4_rows_accelerated(
@@ -378,7 +378,7 @@ fn transform_legacy_rgb_to_ycbcr_rows(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<()> {
     transform_packed_rgb_rows(src_channels, dst_channels, width, src, dst, rgb_to_ycbcr)
@@ -408,7 +408,7 @@ fn transform_centered_rgb_to_ycbcr_rows(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<()> {
     let mut result = Ok(());
@@ -516,7 +516,7 @@ pub(crate) fn ycbcr_to_rgb_rows(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<CvBackendKind> {
     #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
@@ -547,7 +547,7 @@ fn ycbcr_to_rgb_rows_scalar(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<CvBackendKind> {
     if let Some(backend) = transform_bpp4_rows_accelerated(
@@ -628,7 +628,7 @@ fn transform_bpp4_rows_accelerated(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     transform: AcceleratedPackedRow,
 ) -> Option<CvBackendKind> {
@@ -666,7 +666,7 @@ fn transform_bpp4_rows_accelerated(
 fn transform_packed_rgb_bpp4_cross_layout_rows<F>(
     src_channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     mut convert: F,
 ) -> EidosResult<()>
@@ -922,7 +922,7 @@ fn transform_packed_rgb_rows<F>(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     mut convert: F,
 ) -> EidosResult<()>
@@ -976,7 +976,7 @@ where
 fn transform_packed_rgb_rows_alpha_change<F>(
     src_channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     mut convert: F,
 ) -> EidosResult<()>
@@ -1073,7 +1073,7 @@ where
 fn transform_packed_rgb_rows_same_layout<F>(
     channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     mut convert: F,
 ) -> EidosResult<()>

@@ -11,10 +11,11 @@ pub(super) fn fixture_bundle_saves_manifest_and_round_trips_padding() {
     .build()
     .expect("frame");
     frame
-        .planes_mut()
-        .pop()
+        .write()
+        .expect("write")
+        .plane(0)
         .expect("plane")
-        .data()
+        .data
         .copy_from_slice(&[1, 2, 9, 3, 4, 8]);
     let base = std::env::temp_dir().join(format!("eidos-fixture-{}", std::process::id()));
 
@@ -79,7 +80,7 @@ pub(super) fn fixture_bundle_can_load_visible_bytes_and_reconstruct_padding() {
 
     let loaded = load_fixture_bundle(LoadFixtureBundle { directory: &base }).expect("load");
 
-    assert_eq!(loaded.meta().timestamp, 77);
+    assert_eq!(loaded.timestamp_ns(), 77);
     let plane = loaded.planes().pop().expect("loaded plane");
     assert_eq!(plane.data(), &[1, 2, 0, 3, 4, 0]);
     let _ = fs::remove_dir_all(base);
@@ -234,10 +235,11 @@ pub(super) fn pgm_roi_writer_crops_luma_debug_output() {
     .build()
     .expect("frame");
     frame
-        .planes_mut()
-        .pop()
+        .write()
+        .expect("write")
+        .plane(0)
         .expect("plane")
-        .data()
+        .data
         .copy_from_slice(&[1, 2, 3, 4, 5, 6]);
     let path = std::env::temp_dir().join(format!("eidos-pgm-roi-{}.pgm", std::process::id()));
 
@@ -488,7 +490,7 @@ pub(super) fn pgm_loader_reads_binary_luma_fixture() {
     assert_eq!(frame.descriptor().fourcc, FourCc::R8);
     assert_eq!(frame.descriptor().width, 2);
     assert_eq!(frame.descriptor().height, 2);
-    assert_eq!(frame.meta().timestamp, 44);
+    assert_eq!(frame.timestamp_ns(), 44);
     let plane = frame.planes().pop().expect("plane");
     assert_eq!(plane.stride(), 2);
     assert_eq!(plane.data(), &[1, 2, 3, 4]);
@@ -544,7 +546,7 @@ pub(super) fn ppm_loader_reads_binary_rgb_fixture() {
     assert_eq!(frame.descriptor().fourcc, FourCc::RGB3);
     assert_eq!(frame.descriptor().width, 2);
     assert_eq!(frame.descriptor().height, 1);
-    assert_eq!(frame.meta().format.color, ColorSpace::Srgb);
+    assert_eq!(frame.format().color, ColorSpace::Srgb);
     let plane = frame.planes().pop().expect("plane");
     assert_eq!(plane.stride(), 6);
     assert_eq!(plane.data(), &[1, 2, 3, 4, 5, 6]);

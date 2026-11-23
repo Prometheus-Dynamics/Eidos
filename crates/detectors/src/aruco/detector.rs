@@ -216,13 +216,16 @@ fn ensure_mask(mask: &mut Option<MaskFrame>, frame: &FrameLease) -> EidosResult<
     if needs_alloc {
         let format = MediaFormat::new(
             FourCc::R8,
-            frame.meta().format.resolution,
+            frame.format().resolution,
             ColorSpace::Unknown,
             ColorRange::Unknown,
         );
-        *mask = Some(MaskFrame::from_frame_unchecked(
-            FrameLease::allocate_host_owned(format, frame.meta().timestamp)?,
-        ));
+        *mask = Some(MaskFrame::from_frame_unchecked(allocate_host_frame(
+            format,
+            frame.timestamp_ns(),
+            None,
+            None,
+        )?));
     }
     Ok(())
 }

@@ -5,7 +5,7 @@ use crate::{
 };
 use eidos_core::{
     CvBackendKind, CvDimensions, CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind,
-    CvRun, EidosError, FourCc, MotionMask,
+    CvRun, EidosError, FourCc, FrameLeaseCompat as _, MotionMask,
 };
 use eidos_mask::{Component, Components};
 

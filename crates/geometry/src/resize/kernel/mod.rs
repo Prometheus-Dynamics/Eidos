@@ -102,7 +102,7 @@ pub(crate) fn resize_channel_sum_scalar(
 /// Resizes the `roi` of the source into the whole destination.
 pub(crate) fn resize_kernel(
     tables: &mut ResizeKernelTables,
-    src_rows: eidos_core::VisibleRows<'_>,
+    src_rows: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::FrameLease,
     roi: crate::RectI,
     dst_width: usize,

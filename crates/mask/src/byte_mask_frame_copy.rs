@@ -1,5 +1,6 @@
 use crate::EidosResult;
-use eidos_core::{ColorSpace, EidosError, FourCc, FrameLease, MaskFrame, MediaFormat, Resolution};
+use eidos_core::FrameLeaseCompat as _;
+use eidos_core::{ColorRange, ColorSpace, EidosError, FourCc, MaskFrame, MediaFormat, Resolution};
 
 pub struct ByteMaskFrameEnsureArgs<'a> {
     pub frame: &'a mut Option<MaskFrame>,
@@ -116,7 +117,7 @@ pub fn byte_mask_frame(width: usize, height: usize) -> EidosResult<MaskFrame> {
         ColorRange::Unknown,
     );
     Ok(MaskFrame::from_frame_unchecked(
-        FrameLease::allocate_host_owned(format, 0)?,
+        eidos_core::allocate_host_frame(format, 0, None, None)?,
     ))
 }
 

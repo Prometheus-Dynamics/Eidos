@@ -100,7 +100,7 @@ impl BilateralFilter {
                 || {
                     let parallel = try_bilateral_rows_parallel(
                         self.config,
-                        src_rows,
+                        &src_rows,
                         args.dst.as_frame_mut(),
                         &mut self.spatial_weights,
                         &mut self.range_weights,
@@ -115,15 +115,11 @@ impl BilateralFilter {
                             execution.transient_scratch_per_worker,
                         ),
                         Ok(None) => {
-                            let result = args
-                                .dst
-                                .as_frame_mut()
-                                .visible_rows_mut(0)
-                                .map_err(EidosError::from)
-                                .and_then(|mut dst_rows| {
+                            let result = args.dst.as_frame_mut().visible_rows_mut(0).and_then(
+                                |mut dst_rows| {
                                     bilateral_rows(
                                         self.config,
-                                        src_rows,
+                                        &src_rows,
                                         &mut dst_rows,
                                         &mut self.spatial_weights,
                                         &mut self.range_weights,
@@ -132,7 +128,8 @@ impl BilateralFilter {
                                         &mut self.luma_tags,
                                         &mut stage_timings,
                                     )
-                                });
+                                },
+                            );
                             (result, None, 0)
                         }
                         Err(err) => (Err(err), None, 0),

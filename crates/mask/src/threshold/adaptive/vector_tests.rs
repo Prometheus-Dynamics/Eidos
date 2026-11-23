@@ -206,28 +206,28 @@ fn sauvola_and_niblack_windows_match_the_scalar_rows() {
                                         (true, false) => box_window_rows(
                                             sauvola_rule,
                                             radius,
-                                            rows,
+                                            &rows,
                                             dst,
                                             &mut window,
                                         ),
                                         (false, false) => box_window_rows(
                                             niblack_rule,
                                             radius,
-                                            rows,
+                                            &rows,
                                             dst,
                                             &mut window,
                                         ),
                                         (true, true) => integral_window_rows(
                                             sauvola_rule,
                                             radius,
-                                            rows,
+                                            &rows,
                                             dst,
                                             &mut window,
                                         ),
                                         (false, true) => integral_window_rows(
                                             niblack_rule,
                                             radius,
-                                            rows,
+                                            &rows,
                                             dst,
                                             &mut window,
                                         ),
@@ -299,7 +299,7 @@ fn cascade_window_matches_the_scalar_rows() {
                                 .expect("scalar")
                             });
                             let actual = mask_rows(&src, |rows, dst| {
-                                box_window_rows(rule, radius, rows, dst, &mut window)
+                                box_window_rows(rule, radius, &rows, dst, &mut window)
                                     .expect("vector")
                             });
                             assert_eq!(

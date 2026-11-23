@@ -5,7 +5,11 @@ use crate::{
 use eidos_aruco::{
     ArucoDetections, ArucoDictionaryKind, DecodeQuadsArgs, QuadDetectionDecoder, dictionary,
 };
-use eidos_core::{ColorSpace, EidosError, FourCc, FrameLease, MaskFrame, MediaFormat};
+use eidos_core::prelude::*;
+use eidos_core::{
+    ColorRange, ColorSpace, EidosError, FourCc, FrameLease, MaskFrame, MediaFormat,
+    allocate_host_frame,
+};
 use eidos_frame::FrameRoi;
 
 pub use eidos_aruco::{

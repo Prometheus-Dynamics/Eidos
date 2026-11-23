@@ -1,5 +1,5 @@
 use super::*;
-use eidos_core::{EidosError, FrameLease, Rgb8};
+use eidos_core::{EidosError, FrameLease, FrameLeaseCompat as _, Rgb8};
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 
 #[test]
@@ -438,25 +438,25 @@ fn write_packed_pixels(
     pixels: &[Rgb8],
 ) {
     let bpp = packed_bpp(format);
-    let mut planes = frame.planes_mut();
-    let mut plane = planes.pop().expect("plane");
-    let stride = plane.stride();
+    let mut write = frame.write().expect("write");
+    let plane = write.plane(0).expect("plane");
+    let stride = plane.stride;
     for (index, rgb) in pixels.iter().enumerate() {
         let y = index / width;
         let x = index % width;
         let offset = y * stride + x * bpp;
         match format {
             FixtureFormat::Rgb3 => {
-                plane.data()[offset..offset + 3].copy_from_slice(&[rgb.r, rgb.g, rgb.b]);
+                plane.data[offset..offset + 3].copy_from_slice(&[rgb.r, rgb.g, rgb.b]);
             }
             FixtureFormat::Bgr3 => {
-                plane.data()[offset..offset + 3].copy_from_slice(&[rgb.b, rgb.g, rgb.r]);
+                plane.data[offset..offset + 3].copy_from_slice(&[rgb.b, rgb.g, rgb.r]);
             }
             FixtureFormat::Rgba => {
-                plane.data()[offset..offset + 4].copy_from_slice(&[rgb.r, rgb.g, rgb.b, 0xE1]);
+                plane.data[offset..offset + 4].copy_from_slice(&[rgb.r, rgb.g, rgb.b, 0xE1]);
             }
             FixtureFormat::Bgra => {
-                plane.data()[offset..offset + 4].copy_from_slice(&[rgb.b, rgb.g, rgb.r, 0xE1]);
+                plane.data[offset..offset + 4].copy_from_slice(&[rgb.b, rgb.g, rgb.r, 0xE1]);
             }
             _ => panic!("unsupported packed test format"),
         }

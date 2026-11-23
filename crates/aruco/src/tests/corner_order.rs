@@ -13,7 +13,9 @@ use crate::{
     QuadDetectionDecoder, RefinedCorners, RefinedQuad, SUBPIXEL_QUAD_EDGE_OFFSET,
     ValidatedDetections, dictionary, quad_signed_area2, rescale_quads_subpixel,
 };
-use eidos_core::{ColorSpace, FourCc, FrameLease, MaskFrame, MediaFormat};
+use eidos_core::{
+    ColorRange, ColorSpace, FourCc, FrameLease, FrameLeaseCompat as _, MaskFrame, MediaFormat,
+};
 use eidos_test_fixtures::{FixtureSize, FrameFixture};
 
 const SIZE: u32 = 200;
@@ -180,11 +182,13 @@ fn assert_marker_order(corners: [PointF; 4], truth: [PointF; 4], tolerance: f32,
 fn mask_for(frame: &FrameLease) -> MaskFrame {
     let format = MediaFormat::new(
         FourCc::R8,
-        frame.meta().format.resolution,
+        frame.format().resolution,
         ColorSpace::Unknown,
-    );
-    MaskFrame::from_frame_unchecked(FrameLease::allocate_host_owned(format, 0).expect("mask"))
         ColorRange::Unknown,
+    );
+    MaskFrame::from_frame_unchecked(
+        eidos_core::allocate_host_frame(format, 0, None, None).expect("mask"),
+    )
 }
 
 #[test]

@@ -180,7 +180,7 @@ impl Local5x5RowScratch {
 /// Processes one local-filter output row without shared mutable state.
 pub(crate) fn local_filter_independent_row(
     config: LocalFilterConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     y: usize,
     dst: &mut [u8],
 ) -> EidosResult<()> {
@@ -227,7 +227,7 @@ pub(crate) fn local_filter_independent_row(
 
 pub(crate) fn local_filter_5x5_min_max_range_row_pair(
     mode: LocalFilterMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     y: usize,
     first_dst: &mut [u8],
     second_dst: Option<&mut [u8]>,
@@ -261,7 +261,7 @@ pub(crate) fn local_filter_5x5_min_max_range_row_pair(
 /// horizontal ring and vertical writer; Native and NV12 both expose their
 /// luma plane directly through `LumaRows`.
 pub(crate) fn local_filter_5x5_native_extrema_row_pair<const FIND_MAX: bool>(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     y: usize,
     first_dst: &mut [u8],
     second_dst: Option<&mut [u8]>,
@@ -339,7 +339,7 @@ fn write_local_5x5_ring_rows<const MODE: u8>(
 /// validates the unique required source-row range against the ring tags.
 #[inline]
 fn prepare_local_5x5_scratch_horizontal_rows(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     pair_y: usize,
     first_y: usize,
@@ -353,7 +353,7 @@ fn prepare_local_5x5_scratch_horizontal_rows(
 
 #[inline]
 fn prepare_local_5x5_native_extrema_horizontal_rows<const FIND_MAX: bool>(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     pair_y: usize,
     first_y: usize,
@@ -394,7 +394,7 @@ where
 
 #[inline(always)]
 fn ensure_local_5x5_native_extrema_horizontal_row<const FIND_MAX: bool>(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     y: usize,
     scratch: &mut Local5x5RowScratch,
@@ -408,7 +408,7 @@ fn ensure_local_5x5_native_extrema_horizontal_row<const FIND_MAX: bool>(
 
 #[inline(never)]
 fn populate_local_5x5_native_extrema_horizontal_row<const FIND_MAX: bool>(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     y: usize,
     slot: usize,
@@ -438,7 +438,7 @@ fn populate_local_5x5_native_extrema_horizontal_row<const FIND_MAX: bool>(
 
 #[inline(always)]
 fn ensure_local_5x5_scratch_horizontal_row(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     y: usize,
     scratch: &mut Local5x5RowScratch,
@@ -452,7 +452,7 @@ fn ensure_local_5x5_scratch_horizontal_row(
 
 #[inline(never)]
 fn populate_local_5x5_scratch_horizontal_row(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     y: usize,
     slot: usize,
@@ -509,7 +509,7 @@ fn populate_local_5x5_scratch_horizontal_row(
 
 fn local_direct_row(
     config: LocalFilterConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     y: usize,
     dst: &mut [u8],
 ) -> EidosResult<()> {
@@ -543,7 +543,7 @@ fn local_direct_row(
 
 fn local_rank_histogram_row(
     config: LocalFilterConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     y: usize,
     dst: &mut [u8],
 ) -> EidosResult<()> {
@@ -681,7 +681,7 @@ fn rank_from_touched_histogram(
 
 pub(crate) fn local_filter_rows(
     config: LocalFilterConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     window: &mut Vec<u8>,
     row_tags: &mut Vec<usize>,
@@ -759,7 +759,7 @@ pub(crate) fn local_filter_rows(
 }
 
 pub(crate) fn copy_luma_rows(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> EidosResult<()> {
     let width = src.width();
@@ -795,7 +795,7 @@ pub(crate) fn fill_luma_rows(
 
 fn local_filter_rows_direct(
     config: LocalFilterConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     radius: i32,
     width: usize,
@@ -842,7 +842,7 @@ fn local_filter_rows_direct(
 pub(crate) fn local_filter_rows_large_min_max_range_clamp_native(
     mode: LocalFilterMode,
     radius: u32,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     scratch: &mut Vec<u8>,
     deque: &mut Vec<usize>,
@@ -951,7 +951,7 @@ pub(crate) fn local_filter_rows_large_min_max_range_clamp_native(
 }
 
 fn fill_horizontal_min_max_clamp_rows(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     height: usize,
     radius: usize,
@@ -1108,7 +1108,7 @@ fn copy_luma_range_frame_to_rows(
 
 pub(crate) fn speckle_rows(
     config: SpeckleDenoiseConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     window: &mut Vec<u8>,
 ) -> EidosResult<()> {

@@ -25,35 +25,39 @@ pub(crate) fn distance_transform_l1(
     let rows = src.as_frame().visible_rows(0)?;
     let width = rows.row_bytes();
     let height = rows.len();
-    if fill_constant_distance_output_if_trivial(rows, dst, width)? {
+    if fill_constant_distance_output_if_trivial(&rows, dst, width)? {
         return Ok(());
     }
-    if distance_transform_l1_contiguous_u8(rows, dst, width, height)? {
+    if distance_transform_l1_contiguous_u8(&rows, dst, width, height)? {
         return Ok(());
     }
     let distances = scratch.named_bytes("distance-transform-l1-u8", width.saturating_mul(height));
-    initialize_distance_buffer_u8(rows, width, height, distances)?;
+    initialize_distance_buffer_u8(&rows, width, height, distances)?;
     l1_forward_pass_u8(distances, width, height);
     l1_backward_pass_u8(distances, width, height);
     write_distance_buffer_u8(dst, width, distances)
 }
 
 pub(crate) fn distance_transform_l1_contiguous_u8(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     dst: &mut MaskFrame,
     width: usize,
     height: usize,
 ) -> EidosResult<bool> {
-    let mut dst_planes = dst.as_frame_mut().planes_mut();
-    let Some(mut dst_plane) = dst_planes.pop() else {
+    let mutability = dst.as_frame().mutability();
+    let mut dst_write = dst
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let Some(dst_plane) = dst_write.plane(0) else {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "distance transform destination has no mask plane",
         });
     };
-    if dst_plane.stride() != width {
+    if dst_plane.stride != width {
         return Ok(false);
     }
-    let distances = dst_plane.data();
+    let distances = dst_plane.data;
     initialize_distance_buffer_u8(rows, width, height, distances)?;
     l1_forward_pass_u8(distances, width, height);
     l1_backward_pass_u8(distances, width, height);
@@ -75,17 +79,17 @@ pub(crate) fn distance_transform_chessboard(
     let rows = src.as_frame().visible_rows(0)?;
     let width = rows.row_bytes();
     let height = rows.len();
-    if fill_constant_distance_output_if_trivial(rows, dst, width)? {
+    if fill_constant_distance_output_if_trivial(&rows, dst, width)? {
         return Ok(());
     }
-    if distance_transform_chessboard_contiguous_u8(rows, dst, width, height)? {
+    if distance_transform_chessboard_contiguous_u8(&rows, dst, width, height)? {
         return Ok(());
     }
     let distances = scratch.named_u32s(
         "distance-transform-chessboard",
         width.saturating_mul(height),
     );
-    initialize_distance_buffer(rows, width, height, distances, INF)?;
+    initialize_distance_buffer(&rows, width, height, distances, INF)?;
 
     chessboard_forward_pass(distances, width, height);
     chessboard_backward_pass(distances, width, height);
@@ -93,21 +97,25 @@ pub(crate) fn distance_transform_chessboard(
 }
 
 pub(crate) fn distance_transform_chessboard_contiguous_u8(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     dst: &mut MaskFrame,
     width: usize,
     height: usize,
 ) -> EidosResult<bool> {
-    let mut dst_planes = dst.as_frame_mut().planes_mut();
-    let Some(mut dst_plane) = dst_planes.pop() else {
+    let mutability = dst.as_frame().mutability();
+    let mut dst_write = dst
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let Some(dst_plane) = dst_write.plane(0) else {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "distance transform destination has no mask plane",
         });
     };
-    if dst_plane.stride() != width {
+    if dst_plane.stride != width {
         return Ok(false);
     }
-    let distances = dst_plane.data();
+    let distances = dst_plane.data;
     initialize_distance_buffer_u8(rows, width, height, distances)?;
     chessboard_forward_pass_u8(distances, width, height);
     chessboard_backward_pass_u8(distances, width, height);
@@ -130,7 +138,7 @@ pub(crate) fn distance_transform_l2(
     let rows = src.as_frame().visible_rows(0)?;
     let width = rows.row_bytes();
     let height = rows.len();
-    if fill_constant_distance_output_if_trivial(rows, dst, width)? {
+    if fill_constant_distance_output_if_trivial(&rows, dst, width)? {
         return Ok(ExecutionSummary::serial());
     }
     if let Some(executor) = distance_transform_l2_parallel(src, dst, columns)? {
@@ -140,14 +148,18 @@ pub(crate) fn distance_transform_l2(
     // The column buffers come from the op-owned pool the Rayon route uses,
     // so steady-state serial calls allocate nothing either.
     let mut buffers = columns.work.take();
-    let mut dst_planes = dst.as_frame_mut().planes_mut();
-    let Some(mut dst_plane) = dst_planes.pop() else {
+    let mutability = dst.as_frame().mutability();
+    let mut dst_write = dst
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let Some(dst_plane) = dst_write.plane(0) else {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "distance transform destination has no mask plane",
         });
     };
-    let dst_stride = dst_plane.stride();
-    let dst_data = dst_plane.data();
+    let dst_stride = dst_plane.stride;
+    let dst_data = dst_plane.data;
 
     for y in 0..height {
         let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
@@ -468,7 +480,7 @@ pub(crate) fn l2_distance_threshold_seeds(
     let rows = src.as_frame().visible_rows(0)?;
     let width = rows.row_bytes();
     let height = rows.len();
-    if fill_constant_l2_seed_output_if_trivial(rows, dst, width, min_seed_distance)? {
+    if fill_constant_l2_seed_output_if_trivial(&rows, dst, width, min_seed_distance)? {
         return Ok(ExecutionSummary::serial());
     }
     if let Some(executor) =
@@ -486,14 +498,18 @@ pub(crate) fn l2_distance_threshold_seeds(
         .saturating_sub(min_distance)
         .saturating_add(1)
         .min(u16::MAX as u32) as u16;
-    let mut dst_planes = dst.as_frame_mut().planes_mut();
-    let Some(mut dst_plane) = dst_planes.pop() else {
+    let mutability = dst.as_frame().mutability();
+    let mut dst_write = dst
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let Some(dst_plane) = dst_write.plane(0) else {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "watershed seed destination has no mask plane",
         });
     };
-    let dst_stride = dst_plane.stride();
-    let dst_data = dst_plane.data();
+    let dst_stride = dst_plane.stride;
+    let dst_data = dst_plane.data;
 
     if squared_cutoff <= u8::MAX as u16 {
         let capped_cutoff = squared_cutoff as u8;

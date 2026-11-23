@@ -181,7 +181,7 @@ impl ImagePyramid {
             0,
             src_rows.width() as u32,
             src_rows.len() as u32,
-            args.src.meta().timestamp,
+            args.src.timestamp_ns(),
         )?;
         let mut first_unbuilt_level = 1;
         let mut executor = ExecutionSummary::serial();
@@ -206,7 +206,7 @@ impl ImagePyramid {
                 1,
                 width as u32,
                 height as u32,
-                args.src.meta().timestamp,
+                args.src.timestamp_ns(),
             )?;
             let fused = {
                 let (level_zero, level_one_and_after) = output.levels.split_at_mut(1);
@@ -230,22 +230,26 @@ impl ImagePyramid {
                     return Ok(executor);
                 }
             } else {
-                copy_luma_to_frame(src_rows, &mut output.levels[0])?;
+                copy_luma_to_frame(&src_rows, &mut output.levels[0])?;
             }
         } else {
-            copy_luma_to_frame(src_rows, &mut output.levels[0])?;
+            copy_luma_to_frame(&src_rows, &mut output.levels[0])?;
         }
 
         for level in first_unbuilt_level..self.config.levels {
-            let prev_rows = output.levels[level - 1].as_frame().visible_rows(0)?;
-            let width = (prev_rows.row_bytes() / 2).max(1);
-            let height = (prev_rows.len() / 2).max(1);
+            let (width, height) = {
+                let prev_rows = output.levels[level - 1].as_frame().visible_rows(0)?;
+                (
+                    (prev_rows.row_bytes() / 2).max(1),
+                    (prev_rows.len() / 2).max(1),
+                )
+            };
             ensure_luma_level(
                 output,
                 level,
                 width as u32,
                 height as u32,
-                args.src.meta().timestamp,
+                args.src.timestamp_ns(),
             )?;
             let (previous_levels, current_and_after) = output.levels.split_at_mut(level);
             let prev = &previous_levels[level - 1];
@@ -394,19 +398,32 @@ fn ensure_luma_level(
     if descriptor.width != width || descriptor.height != height || descriptor.fourcc != FourCc::R8 {
         output.levels[level] = allocate_luma_frame(width, height, timestamp)?;
     } else {
-        output.levels[level].as_frame_mut().meta_mut().timestamp = timestamp;
+        let mut entry = *output.levels[level].as_frame().entry();
+        entry.timestamp_ns = timestamp;
+        output.levels[level]
+            .as_frame_mut()
+            .set_entry(entry)
+            .map_err(|_| EidosError::FrameNotWritable {
+                mutability: eidos_core::FrameMutability::ReadOnly,
+            })?;
     }
     Ok(())
 }
 
 fn allocate_luma_frame(width: u32, height: u32, timestamp: u64) -> EidosResult<LumaFrame> {
     let mut frame = eidos_frame::allocate(FourCc::R8, width, height)?;
-    frame.meta_mut().timestamp = timestamp;
+    let mut entry = *frame.entry();
+    entry.timestamp_ns = timestamp;
+    frame
+        .set_entry(entry)
+        .map_err(|_| EidosError::FrameNotWritable {
+            mutability: eidos_core::FrameMutability::ReadOnly,
+        })?;
     Ok(LumaFrame::from_frame_unchecked(frame))
 }
 
 fn copy_luma_to_frame(
-    src: eidos_frame::LumaRows<'_>,
+    src: &eidos_frame::LumaRows<'_>,
     dst: &mut LumaFrame,
 ) -> EidosResult<row_execution::RowExecutionReport> {
     let width = src.width();
@@ -477,7 +494,7 @@ fn downsample_luma_level(
             let mut sum = 0u32;
             for dy in 0..2 {
                 for dx in 0..2 {
-                    sum += sample_luma(border, src_rows, src_width, src_height, sx + dx, sy + dy)?
+                    sum += sample_luma(border, &src_rows, src_width, src_height, sx + dx, sy + dy)?
                         as u32;
                 }
             }

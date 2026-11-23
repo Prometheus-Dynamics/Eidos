@@ -12,6 +12,7 @@ use eidos_calibration::{
     CalibrationPointPair, CalibrationView, CameraCalibration, CameraCalibrationConfig,
     CameraCalibrationFit, CameraIntrinsics, LensModel, PixelCoordinate, Point2, calibrate_camera,
 };
+use eidos_core::prelude::*;
 use eidos_frame::BorrowedLuma;
 use eidos_test_fixtures::{FixtureSize, FrameFixture};
 use render::{

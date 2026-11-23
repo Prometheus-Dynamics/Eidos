@@ -57,7 +57,7 @@ impl ThresholdLuma {
         let (result, backend) = crate::telemetry::tally_route(
             CvBackendKind::Scalar,
             crate::telemetry::pixel_count(descriptor.width, descriptor.height),
-            || threshold_luma_frame(self.config.level, source_rows, args.dst.as_frame_mut()),
+            || threshold_luma_frame(self.config.level, &source_rows, args.dst.as_frame_mut()),
         );
         self.metrics.select_backend(backend);
         if let Ok(execution) = &result {

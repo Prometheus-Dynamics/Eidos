@@ -980,7 +980,7 @@ pub(super) fn affine3_rows(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
 ) -> Option<crate::EidosResult<CvBackendKind>> {
     if !eidos_frame::rvv::available() {

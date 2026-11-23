@@ -6,7 +6,7 @@ pub(super) fn borrowed_subpixel_patches_reject_wrong_buffer_lengths_without_touc
     let mut luma_dst = [0xA5; 3];
     let luma_err = fill_luma_patch_subpixel(
         BorderMode::Clamp,
-        luma_rows,
+        &luma_rows,
         SampleSize {
             width: 4,
             height: 3,
@@ -46,7 +46,7 @@ pub(super) fn borrowed_subpixel_patches_reject_wrong_buffer_lengths_without_touc
     let mut color_dst = vec![stale];
     let color_err = fill_color_patch_subpixel(
         BorderMode::Clamp,
-        color_rows,
+        &color_rows,
         SampleSize {
             width: 3,
             height: 2,
@@ -86,7 +86,7 @@ pub(super) fn borrowed_quad_patches_reject_wrong_buffer_lengths_without_touching
     let mut luma_dst = [0xA5; 3];
     let luma_err = fill_quad_luma_patch(
         BorderMode::Clamp,
-        luma_rows,
+        &luma_rows,
         SampleSize {
             width: 4,
             height: 3,
@@ -122,7 +122,7 @@ pub(super) fn borrowed_quad_patches_reject_wrong_buffer_lengths_without_touching
     let mut color_dst = vec![stale];
     let color_err = fill_quad_color_patch(
         BorderMode::Clamp,
-        color_rows,
+        &color_rows,
         SampleSize {
             width: 4,
             height: 3,
@@ -159,11 +159,11 @@ pub(super) fn sample_packed_color_returns_shared_pixel_types() {
         .expect("rows");
 
     assert_eq!(
-        sample_rgb8(BorderMode::Clamp, rows, 3, 2, 1, 0).unwrap(),
+        sample_rgb8(BorderMode::Clamp, &rows, 3, 2, 1, 0).unwrap(),
         Rgb8 { r: 4, g: 5, b: 6 }
     );
     assert_eq!(
-        sample_rgba8(BorderMode::Clamp, rows, 3, 2, 1, 0).unwrap(),
+        sample_rgba8(BorderMode::Clamp, &rows, 3, 2, 1, 0).unwrap(),
         Rgba8 {
             r: 4,
             g: 5,
@@ -172,16 +172,16 @@ pub(super) fn sample_packed_color_returns_shared_pixel_types() {
         }
     );
     assert_eq!(
-        sample_pixel_value(BorderMode::Clamp, rows, 3, 2, 1, 0).unwrap(),
+        sample_pixel_value(BorderMode::Clamp, &rows, 3, 2, 1, 0).unwrap(),
         PixelValue::rgba(4, 5, 6, 7)
     );
     assert_eq!(
-        sample_pixel_value_bilinear(BorderMode::Clamp, rows, 3, 2, 0.5, 0.0).unwrap(),
+        sample_pixel_value_bilinear(BorderMode::Clamp, &rows, 3, 2, 0.5, 0.0).unwrap(),
         PixelValue::rgba(2, 3, 4, 5)
     );
     let patch = extract_color_patch(
         BorderMode::Clamp,
-        rows,
+        &rows,
         SampleSize {
             width: 3,
             height: 2,
@@ -196,7 +196,7 @@ pub(super) fn sample_packed_color_returns_shared_pixel_types() {
     assert_eq!(patch.value(1, 0).unwrap(), PixelValue::rgba(4, 5, 6, 7));
     let subpixel = extract_color_patch_subpixel(
         BorderMode::Clamp,
-        rows,
+        &rows,
         SampleSize {
             width: 3,
             height: 2,
@@ -217,7 +217,7 @@ pub(super) fn sample_packed_color_returns_shared_pixel_types() {
     let mut borrowed_color = vec![PixelValue::luma(0); 2];
     fill_color_patch(
         BorderMode::Clamp,
-        rows,
+        &rows,
         SampleSize {
             width: 3,
             height: 2,
@@ -238,7 +238,7 @@ pub(super) fn sample_packed_color_returns_shared_pixel_types() {
     let mut borrowed_subpixel = vec![PixelValue::luma(0); 1];
     fill_color_patch_subpixel(
         BorderMode::Clamp,
-        rows,
+        &rows,
         SampleSize {
             width: 3,
             height: 2,
@@ -285,7 +285,7 @@ pub(super) fn sample_packed_color_handles_one_column_padded_sources() {
         .expect("rows");
 
     assert_eq!(
-        sample_rgb8(BorderMode::Clamp, rows, 1, 5, -1, 3).unwrap(),
+        sample_rgb8(BorderMode::Clamp, &rows, 1, 5, -1, 3).unwrap(),
         Rgb8 {
             r: 100,
             g: 110,
@@ -293,7 +293,7 @@ pub(super) fn sample_packed_color_handles_one_column_padded_sources() {
         }
     );
     assert_eq!(
-        sample_rgba8(BorderMode::Clamp, rows, 1, 5, 0, 4).unwrap(),
+        sample_rgba8(BorderMode::Clamp, &rows, 1, 5, 0, 4).unwrap(),
         Rgba8 {
             r: 200,
             g: 210,
@@ -302,13 +302,13 @@ pub(super) fn sample_packed_color_handles_one_column_padded_sources() {
         }
     );
     assert_eq!(
-        sample_pixel_value_bilinear(BorderMode::Clamp, rows, 1, 5, 0.0, 2.5).unwrap(),
+        sample_pixel_value_bilinear(BorderMode::Clamp, &rows, 1, 5, 0.0, 2.5).unwrap(),
         PixelValue::rgba(75, 85, 95, 105)
     );
 
     let patch = extract_color_patch(
         BorderMode::Clamp,
-        rows,
+        &rows,
         SampleSize {
             width: 1,
             height: 5,
@@ -332,7 +332,7 @@ pub(super) fn sample_packed_color_handles_one_column_padded_sources() {
     let mut borrowed = vec![PixelValue::luma(0); 2];
     fill_color_patch_subpixel(
         BorderMode::Clamp,
-        rows,
+        &rows,
         SampleSize {
             width: 1,
             height: 5,
@@ -381,7 +381,7 @@ pub(super) fn packed_patch_extraction_covers_rgb_bgr_rgba_and_bgra_formats() {
                 .expect("rows");
             let patch = extract_color_patch(
                 BorderMode::Clamp,
-                rows,
+                &rows,
                 SampleSize {
                     width: 2,
                     height: 2,
@@ -424,7 +424,7 @@ pub(super) fn quad_color_patch_samples_packed_color_cell_centers() {
 
     let patch = extract_quad_color_patch(
         BorderMode::Clamp,
-        rows,
+        &rows,
         SampleSize {
             width: 3,
             height: 2,
@@ -445,7 +445,7 @@ pub(super) fn quad_color_patch_samples_packed_color_cell_centers() {
     let mut borrowed = vec![PixelValue::luma(0); 2];
     fill_quad_color_patch(
         BorderMode::Clamp,
-        rows,
+        &rows,
         SampleSize {
             width: 3,
             height: 2,

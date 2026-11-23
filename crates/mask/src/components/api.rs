@@ -881,14 +881,17 @@ impl ConnectedComponents {
                 reason: "component runs do not match mask shape",
             });
         }
-        let mut planes = args.mask.as_frame_mut().planes_mut();
-        let plane = planes
-            .get_mut(0)
-            .ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "component run area filter mask has no writable plane",
-            })?;
-        let stride = plane.stride();
-        let data = plane.data();
+        let mutability = args.mask.as_frame().mutability();
+        let mut write = args
+            .mask
+            .as_frame_mut()
+            .write()
+            .ok_or(EidosError::FrameNotWritable { mutability })?;
+        let plane = write.plane(0).ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "component run area filter mask has no writable plane",
+        })?;
+        let stride = plane.stride;
+        let data = plane.data;
         for run in self.runs.iter().copied() {
             let root = find_label(&mut self.parent_labels, run.label) as usize;
             let label = self.final_labels.get(root).copied().unwrap_or(0);

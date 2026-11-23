@@ -429,7 +429,7 @@ mod tests {
             .collect();
         let image = BorrowedLuma::tight_grey(&pixels, width, height).expect("image");
         let mut pyramid = Pyramid::default();
-        pyramid.build(image, 1, 1.0, BORDER, Route::Scalar);
+        pyramid.build(&image, 1, 1.0, BORDER, Route::Scalar);
         pyramid.smooth(Route::Scalar);
         pyramid
     }

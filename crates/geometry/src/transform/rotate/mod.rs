@@ -164,13 +164,23 @@ fn rotate_quarter_turn(
         .ok_or_else(|| EidosError::InvalidFrameLayout {
             reason: "quarter-turn source plane is shorter than its visible span".to_owned(),
         })?;
-    let mut dst_planes = dst.planes_mut();
-    let dst_data = dst_planes
-        .first_mut()
-        .and_then(|plane| plane.data().get_mut(..dst_span))
+    let dst_mutability = dst.mutability();
+    let mut dst_write = dst.write().ok_or(EidosError::FrameNotWritable {
+        mutability: dst_mutability,
+    })?;
+    let dst_plane = dst_write
+        .plane(0)
         .ok_or_else(|| EidosError::InvalidFrameLayout {
-            reason: "quarter-turn destination plane is shorter than its visible span".to_owned(),
+            reason: "quarter-turn destination plane is missing".to_owned(),
         })?;
+    let dst_data =
+        dst_plane
+            .data
+            .get_mut(..dst_span)
+            .ok_or_else(|| EidosError::InvalidFrameLayout {
+                reason: "quarter-turn destination plane is shorter than its visible span"
+                    .to_owned(),
+            })?;
 
     let ((used_rayon, worker_threads), backend) =
         eidos_frame::backend_tally::tally(CvBackendKind::ScalarSpecialized, || {

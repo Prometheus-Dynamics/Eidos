@@ -110,7 +110,7 @@ fn row_ring_normalize(
     let src_rows = src.rows()?;
     let path = luma_source_path(src_rows.kind());
     let rule = NormalizeRule::new(config.target_mean, config.target_stddev, config.min_stddev);
-    if let Some(executor) = parallel.run(rule, config.radius, src_rows, args.dst.as_frame_mut())? {
+    if let Some(executor) = parallel.run(rule, config.radius, &src_rows, args.dst.as_frame_mut())? {
         return Ok((path, executor));
     }
     let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
@@ -128,7 +128,7 @@ fn row_ring_normalize(
 
     let radius = config.radius;
     if window_fits(radius, width, height) {
-        box_window_rows(rule, radius, src_rows, &mut dst_rows, window)?;
+        box_window_rows(rule, radius, &src_rows, &mut dst_rows, window)?;
         return Ok((path, ExecutionSummary::serial()));
     }
     column_sums.clear();

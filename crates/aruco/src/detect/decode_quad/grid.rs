@@ -2,7 +2,7 @@
 //! decode and for marker validation.
 
 use super::*;
-use crate::decode::luma_plane::StridedLuma;
+use crate::decode::luma_plane::{StridedLuma, StridedLumaGuard};
 
 /// Largest sampled grid: a 7x7 payload plus a one-cell border on each side.
 pub(crate) const MAX_GRID_CELLS: usize = 81;
@@ -10,23 +10,22 @@ pub(crate) const MAX_GRID_CELLS: usize = 81;
 /// Where grid cells are sampled from: a one-byte luma plane in place (R8,
 /// GREY, NV12 luma; tight or strided) or, for packed sources, the luma row
 /// view that converts per pixel.
-#[derive(Clone, Copy)]
 pub(crate) enum GridSource<'a> {
-    Plane(StridedLuma<'a>),
+    Plane(StridedLumaGuard<'a>),
     Rows(LumaRows<'a>),
 }
 
 impl<'a> GridSource<'a> {
     /// The one-byte luma plane, when the source is one.
-    pub(crate) fn plane(&self) -> Option<StridedLuma<'a>> {
+    pub(crate) fn plane(&self) -> Option<StridedLuma<'_>> {
         match self {
-            Self::Plane(plane) => Some(*plane),
+            Self::Plane(plane) => Some(plane.as_strided()),
             Self::Rows(_) => None,
         }
     }
 
     pub(crate) fn from_frame(frame: &'a FrameLease) -> EidosResult<Self> {
-        if let Some(plane) = StridedLuma::from_frame(frame)? {
+        if let Some(plane) = StridedLumaGuard::from_frame(frame)? {
             return Ok(Self::Plane(plane));
         }
         Ok(Self::Rows(
@@ -37,14 +36,14 @@ impl<'a> GridSource<'a> {
     #[inline(always)]
     fn mean3x3(&self, sx: i32, sy: i32) -> EidosResult<u8> {
         match self {
-            Self::Plane(plane) => Ok(plane.mean3x3(sx, sy)),
+            Self::Plane(guard) => Ok(guard.as_strided().mean3x3(sx, sy)),
             Self::Rows(rows) => {
                 let mut sum = 0u16;
                 for dy in -1..=1 {
                     for dx in -1..=1 {
                         sum += u16::from(sample_luma(
                             BorderMode::Clamp,
-                            *rows,
+                            rows,
                             rows.width(),
                             rows.len(),
                             sx.saturating_add(dx),
@@ -181,7 +180,7 @@ fn placement_weights(placement: CellPlacement, corners: [PointF; 4]) -> Option<[
 /// `values`, and returns the cell count. Cell centres are placed exactly as
 /// the payload samplers place them.
 pub(crate) fn sample_full_grid_mean3x3(
-    source: GridSource<'_>,
+    source: &GridSource<'_>,
     quad: &ArucoQuad,
     sample_size: usize,
     values: &mut [u8; MAX_GRID_CELLS],
@@ -207,7 +206,7 @@ pub(crate) fn quad_corners_f32(quad: &ArucoQuad) -> [PointF; 4] {
 /// [`sample_full_grid_mean3x3`] for sub-pixel corners, the cells placed by
 /// `placement`.
 pub(crate) fn sample_full_grid_mean3x3_at(
-    source: GridSource<'_>,
+    source: &GridSource<'_>,
     corners: [PointF; 4],
     sample_size: usize,
     placement: CellPlacement,
@@ -237,11 +236,12 @@ pub(crate) fn sample_full_grid_mean3x3_at(
     // Cell centres are convex combinations of the corners, so they round
     // into the corners' rounded bounding box; inside the plane by a pixel,
     // the centres are sampled without clamping.
-    if let GridSource::Plane(plane) = source
+    if let GridSource::Plane(guard) = source
         && corners
             .iter()
             .all(|corner| corner.x.is_finite() && corner.y.is_finite())
     {
+        let plane = guard.as_strided();
         let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
         for corner in &corners {
             x0 = x0.min(corner.x);
@@ -296,7 +296,7 @@ pub(crate) fn sample_full_grid_mean3x3_at(
 /// [`sample_full_grid_mean3x3_at`] with the cells placed by corner
 /// `weights` ([`perspective_cell_centres`]).
 fn sample_perspective_mean3x3(
-    source: GridSource<'_>,
+    source: &GridSource<'_>,
     corners: [PointF; 4],
     sample_size: usize,
     weights: [f32; 3],
@@ -309,7 +309,8 @@ fn sample_perspective_mean3x3(
     // The centres lie inside the convex quad, so they round into the
     // corners' rounded bounding box; inside the plane by a pixel, they are
     // sampled without clamping. The weights exist only for finite corners.
-    if let GridSource::Plane(plane) = source {
+    if let GridSource::Plane(guard) = source {
+        let plane = guard.as_strided();
         let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
         for corner in &corners {
             x0 = x0.min(corner.x);
@@ -641,6 +642,7 @@ pub(crate) fn key_bit_for_index(index: usize, byte_count: usize) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eidos_core::FrameLeaseCompat as _;
 
     /// The sorted-sweep Otsu the counting form replaces.
     fn otsu_by_sorting(values: &[u8]) -> Option<u8> {
@@ -858,9 +860,10 @@ mod tests {
                     }
                 }
             });
-        let plane = StridedLuma::from_frame(&frame)
+        let guard = StridedLumaGuard::from_frame(&frame)
             .expect("plane")
             .expect("luma");
+        let plane = guard.as_strided();
         let (lo, hi) = (origin as f32 - 0.5, (origin + cell * cells) as f32 - 0.5);
         let corners = [
             PointF { x: lo, y: lo },
@@ -874,7 +877,7 @@ mod tests {
                 .expect("point");
         let mut mean = [0u8; MAX_GRID_CELLS];
         sample_full_grid_mean3x3_at(
-            GridSource::Plane(plane),
+            &GridSource::Plane(guard),
             corners,
             cells,
             CellPlacement::Bilinear,
@@ -1048,20 +1051,16 @@ mod tests {
     fn a_steep_tag_decodes_on_the_perspective_retry() {
         let id = 31;
         let (frame, quad, bytes) = steep_tag_frame(id);
-        let plane = StridedLuma::from_frame(&frame)
-            .expect("plane")
-            .expect("luma");
+        let source = GridSource::Plane(
+            StridedLumaGuard::from_frame(&frame)
+                .expect("plane")
+                .expect("luma"),
+        );
         let corners = quad_corners_f32(&quad);
         let misread = |placement| {
             let mut values = [0u8; MAX_GRID_CELLS];
-            sample_full_grid_mean3x3_at(
-                GridSource::Plane(plane),
-                corners,
-                8,
-                placement,
-                &mut values,
-            )
-            .expect("sample");
+            sample_full_grid_mean3x3_at(&source, corners, 8, placement, &mut values)
+                .expect("sample");
             let mut wrong = 0;
             for gy in 1..7 {
                 for gx in 1..7 {
@@ -1142,13 +1141,15 @@ mod tests {
         let dict = crate::dictionary(kind);
         let id = 0;
         let (frame, quad, _) = steep_tag_frame_of(kind, id);
-        let plane = StridedLuma::from_frame(&frame)
-            .expect("plane")
-            .expect("luma");
+        let source = GridSource::Plane(
+            StridedLumaGuard::from_frame(&frame)
+                .expect("plane")
+                .expect("luma"),
+        );
         let read = |placement| {
             let mut values = [0u8; MAX_GRID_CELLS];
             sample_full_grid_mean3x3_at(
-                GridSource::Plane(plane),
+                &source,
                 quad_corners_f32(&quad),
                 8,
                 placement,

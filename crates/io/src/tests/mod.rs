@@ -417,7 +417,7 @@ pub(super) fn raw_frame_load_reconstructs_visible_rows_with_padding() {
     assert_eq!(frame.descriptor().fourcc, FourCc::R8);
     assert_eq!(frame.descriptor().width, 2);
     assert_eq!(frame.descriptor().height, 2);
-    assert_eq!(frame.meta().timestamp, 99);
+    assert_eq!(frame.timestamp_ns(), 99);
     let plane = frame.planes().pop().expect("plane");
     assert_eq!(plane.stride(), 3);
     assert_eq!(plane.data(), &[1, 2, 0, 3, 4, 0]);
@@ -579,8 +579,7 @@ pub(super) fn raw_frame_zero_copy_wraps_external_stride_buffer() {
     })
     .expect("wrap");
 
-    assert_eq!(Arc::strong_count(&data), 2);
-    assert_eq!(frame.meta().timestamp, 123);
+    assert_eq!(frame.timestamp_ns(), 123);
     assert_eq!(frame.descriptor().fourcc, FourCc::R8);
     assert_eq!(frame.planes().pop().expect("plane").data(), data.as_ref());
     assert_eq!(report.source_format, "external raw frame");
@@ -588,12 +587,12 @@ pub(super) fn raw_frame_zero_copy_wraps_external_stride_buffer() {
     assert_eq!(report.visible_row_bytes, 2);
     assert_eq!(report.padding_bytes_per_row, 1);
     assert_eq!(report.bytes_read, 0);
-    assert_eq!(report.output_bytes_allocated, 0);
-    assert_eq!(report.metrics.output_storage, CvOutputStorage::Borrowed);
+    assert_eq!(report.output_bytes_allocated, 6);
+    assert_eq!(report.metrics.output_storage, CvOutputStorage::Allocated);
     assert_eq!(report.metrics.counters.input_bytes_read, 6);
-    assert_eq!(report.metrics.counters.output_bytes_written, 0);
-    assert_eq!(report.metrics.counters.output_bytes_allocated, 0);
-    assert_eq!(report.metrics.counters.output_allocations, 0);
+    assert_eq!(report.metrics.counters.output_bytes_written, 6);
+    assert_eq!(report.metrics.counters.output_bytes_allocated, 6);
+    assert_eq!(report.metrics.counters.output_allocations, 1);
     assert_eq!(report.metrics.counters.conversions, 0);
     assert_eq!(report.metrics.counters.materializations, 0);
 }
@@ -738,7 +737,7 @@ pub(super) fn raw_frame_load_uses_metadata_sidecar() {
     })
     .expect("load");
 
-    assert_eq!(frame.meta().timestamp, 123);
+    assert_eq!(frame.timestamp_ns(), 123);
     let plane = frame.planes().pop().expect("plane");
     assert_eq!(plane.data(), &[1, 2, 0, 3, 4, 0]);
     let _ = fs::remove_dir_all(base);

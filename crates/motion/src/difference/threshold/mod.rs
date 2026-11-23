@@ -114,8 +114,8 @@ impl ThresholdDifference {
         self.metrics.select_path(path);
         let (result, executor) = match threshold_hysteresis_rows_parallel(
             self.config,
-            prev_rows,
-            current_rows,
+            &prev_rows,
+            &current_rows,
             args.dst.as_frame_mut(),
             &self.state_pool,
         ) {
@@ -123,8 +123,8 @@ impl ThresholdDifference {
             Ok(None) => (
                 threshold_hysteresis_rows(
                     self.config,
-                    prev_rows,
-                    current_rows,
+                    &prev_rows,
+                    &current_rows,
                     args.dst.as_frame_mut(),
                     &mut self.state_ring,
                     &mut self.state_tags,

@@ -1,4 +1,5 @@
 use super::*;
+use eidos_core::FrameLeaseCompat as _;
 use eidos_frame::FrameRoi;
 use eidos_geometry::HalfOpenBoxU;
 use eidos_mask::{BinaryRun, CompactRunImage};

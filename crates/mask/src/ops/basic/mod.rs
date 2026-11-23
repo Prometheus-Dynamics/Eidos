@@ -2,6 +2,7 @@ use super::*;
 use crate::ops::baseline::{copy_mask_rows, fill_mask_rows, sparse_apply_mask_rows};
 use crate::telemetry::MeasureNoted as _;
 use crate::telemetry::{mask_run, pixel_count};
+use eidos_core::FrameLeaseCompat as _;
 pub struct InvertMask {
     metrics: eidos_core::CvMetricsState,
 }

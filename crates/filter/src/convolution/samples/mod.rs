@@ -2,7 +2,7 @@ pub(crate) use super::*;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 pub(crate) fn clamp_three_rows<'a>(
-    src: LumaRows<'a>,
+    src: &'a LumaRows<'_>,
     y: usize,
     height: usize,
 ) -> EidosResult<[LumaRow<'a>; 3]> {

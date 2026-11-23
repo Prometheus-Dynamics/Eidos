@@ -8,11 +8,16 @@ use eidos_aruco::{
     ArucoDictionaryKind, BitGrid, CornerRefiner, MarkerValidationConfig, MarkerValidator,
     QuadDecodePolicy, QuadDetectionDecoder, SUBPIXEL_QUAD_EDGE_OFFSET, dictionary,
 };
-use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
+use eidos_core::prelude::*;
+use eidos_core::{
+    BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FrameLease, FramePool, MediaFormat,
+    PlaneLayout, Resolution, layouts_from_slice,
+};
 use eidos_detectors::aruco::{
     ArucoMaskPrepConfig, CandidateQuadFinderConfig, TrackedTagArgs, TrackedTagConfig,
     TrackedTagDetector, TrackedTagOutput, TrackedTagStages,
 };
+use eidos_frame::pyramid::box_downscale_luma;
 
 const WIDTH: usize = 640;
 const HEIGHT: usize = 400;
@@ -71,20 +76,30 @@ fn grey_frame(luma: &[u8], stride: usize, nv12_sized: bool) -> FrameLease {
         HEIGHT
     };
     let len = stride * rows;
-    let pool = BufferPool::with_limits(1, len, 1);
-    let mut buffer = pool.lease();
-    buffer.resize(len);
-    let bytes = buffer.as_mut_slice();
-    bytes.fill(CHROMA);
-    for (row, source) in bytes
-        .chunks_exact_mut(stride)
-        .zip(luma.as_chunks::<WIDTH>().0)
-    {
-        row[..WIDTH].copy_from_slice(source);
-    }
     let resolution = Resolution::new(WIDTH as u32, HEIGHT as u32).expect("resolution");
-    let format = MediaFormat::new(FourCc::GREY, resolution, ColorSpace::Unknown);
-    FrameLease::single_plane(FrameMeta::new(format, 0), buffer, len, stride)
+    let format = MediaFormat::new(
+        FourCc::GREY,
+        resolution,
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
+    let layouts = layouts_from_slice(&[PlaneLayout::new(0, stride, len)]).expect("layouts");
+    let pool: FramePool<()> = FramePool::host(1, BufferSize::new(len, 0)).expect("pool");
+    let mut frame = pool
+        .acquire(FrameEntry::new(0, 0, format, layouts))
+        .expect("frame");
+    {
+        let mut planes = frame.write().expect("write");
+        let bytes = planes.plane(0).expect("plane").data;
+        bytes.fill(CHROMA);
+        for (row, source) in bytes
+            .chunks_exact_mut(stride)
+            .zip(luma.as_chunks::<WIDTH>().0)
+        {
+            row[..WIDTH].copy_from_slice(source);
+        }
+    }
+    frame
 }
 
 fn detector() -> TrackedTagDetector {
@@ -109,17 +124,13 @@ type Signature = Vec<(u32, [[u32; 2]; 4])>;
 /// `(id, refined corners as bits)` of a full search of `frame` with its
 /// half-size level, sorted, and the frame.
 fn detect(frame: FrameLease) -> (Signature, FrameLease) {
-    let level_pool = BufferPool::lazy(0, 2);
-    let frame = frame
-        .with_box_pyramid_in(1, 1, &level_pool)
-        .expect("pyramid");
-    let level = frame.pyramid_level(1).expect("level");
+    let level = box_downscale_luma(&frame, 1).expect("pyramid");
     let mut out = TrackedTagOutput::default();
     detector()
         .apply_still_into(
             TrackedTagArgs {
                 frame: &frame,
-                level,
+                level: &level,
             },
             &mut out,
         )

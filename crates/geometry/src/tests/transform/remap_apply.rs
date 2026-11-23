@@ -560,23 +560,31 @@ fn remap_linear_clamp_rejects_aliasing_before_sampling() {
         eidos_core::ColorSpace::Unknown,
         eidos_core::ColorRange::Unknown,
     );
-    let layout = eidos_core::PlaneLayout {
-        offset: 0,
-        len: 4,
-        stride: 2,
-    };
-    let backing: std::sync::Arc<dyn eidos_core::ExternalBacking> =
-        std::sync::Arc::new(LinearClampAliasBacking(vec![11, 22, 33, 44]));
-    let src = eidos_core::FrameLease::from_external(
-        eidos_core::FrameMeta::new(format, 0),
-        [layout].into_iter().collect(),
-        backing.clone(),
-    );
-    let mut dst = eidos_core::FrameLease::from_external(
-        eidos_core::FrameMeta::new(format, 0),
-        [layout].into_iter().collect(),
-        backing,
-    );
+    let layout = eidos_core::PlaneLayout::new(0, 2, 4);
+    let layouts = eidos_core::Layouts::new(&[layout]).expect("layouts");
+    let shared = std::sync::Arc::new(eidos_core::HostMemory::new(4));
+    let src_pool: eidos_core::FramePool<()> = eidos_core::FramePool::new(
+        eidos_core::BufferSize::new(4, 0),
+        [Box::new(LinearClampAliasBacking(shared.clone())) as Box<dyn eidos_core::BufferMemory>],
+    )
+    .expect("src pool");
+    let dst_pool: eidos_core::FramePool<()> = eidos_core::FramePool::new(
+        eidos_core::BufferSize::new(4, 0),
+        [Box::new(LinearClampAliasBacking(shared)) as Box<dyn eidos_core::BufferMemory>],
+    )
+    .expect("dst pool");
+    let mut src = src_pool
+        .acquire(eidos_core::FrameEntry::new(0, 0, format, layouts))
+        .expect("src");
+    src.write()
+        .expect("write")
+        .plane(0)
+        .expect("plane")
+        .data
+        .copy_from_slice(&[11, 22, 33, 44]);
+    let mut dst = dst_pool
+        .acquire(eidos_core::FrameEntry::new(0, 0, format, layouts))
+        .expect("dst");
     let map = [PointF { x: 0.25, y: 0.5 }; 4];
 
     assert!(matches!(
@@ -591,15 +599,25 @@ fn remap_linear_clamp_rejects_aliasing_before_sampling() {
     ));
 }
 
-struct LinearClampAliasBacking(Vec<u8>);
+struct LinearClampAliasBacking(std::sync::Arc<eidos_core::HostMemory>);
 
-impl eidos_core::ExternalBacking for LinearClampAliasBacking {
-    fn plane_data(&self, index: usize) -> Option<&[u8]> {
-        (index == 0).then_some(self.0.as_slice())
+// SAFETY: `self.0` is an `Arc<HostMemory>` whose pointer stays valid for the lifetime of the
+// backing; used strictly in aliasing-rejection tests where no concurrent write occurs.
+#[allow(unsafe_code)]
+unsafe impl eidos_core::BufferMemory for LinearClampAliasBacking {
+    fn kind(&self) -> eidos_core::MemoryKind {
+        eidos_core::MemoryKind::Host
     }
 
-    fn host_spans(&self, span: &mut dyn FnMut(usize, usize)) -> bool {
-        span(self.0.as_ptr() as usize, self.0.len());
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn cpu_ptr(&self) -> Option<core::ptr::NonNull<u8>> {
+        self.0.cpu_ptr()
+    }
+
+    fn cpu_writable(&self) -> bool {
         true
     }
 }

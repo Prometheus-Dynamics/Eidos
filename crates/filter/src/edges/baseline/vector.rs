@@ -41,7 +41,7 @@ const LAPLACIAN: u8 = 3;
 /// executor report and the backend that wrote most pixels.
 pub(crate) fn edge_3x3_clamp_rows_vector(
     kernel: EdgeKernel,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
     rings: &eidos_frame::worker_scratch::WorkerScratchPool<crate::lanes::LumaRing<3>>,
 ) -> EidosResult<(row_execution::RowExecutionReport, CvBackendKind)> {

@@ -9,11 +9,10 @@
 //! `#[panic_handler]`.
 //!
 //! [`run`] builds a Styx `FrameLease` over a caller-provided buffer
-//! (`MemoryRegion`), runs the op set on it, through the operation catalog
+//! (`BufferMemory` + `FramePool`), runs the op set on it, through the operation catalog
 //! (instantiate by descriptor, apply) and directly, and digests every
 //! output. A few ops also write their outputs into caller memory
-//! (eidos-frame's `frame_in_region` / `mask_in_region` over writable
-//! regions), which must match their owned outputs. The host test checks the digests against values recorded from
+//! (writable `BufferMemory` pools), which must match their owned outputs. The host test checks the digests against values recorded from
 //! the `std` build, so the two builds agree byte for byte.
 //!
 //! The op set grows with the op crates' ports; today it covers the
@@ -45,14 +44,15 @@ extern crate alloc;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::any::Any;
+use core::ptr::NonNull;
 
 use eidos_core::catalog::{CatalogOp, OpDescriptor, OpInputs, OpOutputs, OpParams, ParamValue};
 use eidos_core::{
-    ColorSpace, EidosResult, FourCc, FrameLease, FrameMeta, MaskFrame, MediaFormat, PlaneLayout,
+    BufferMemory, BufferSize, ColorRange, ColorSpace, EidosResult, FourCc, FrameEntry, FrameLease,
+    FrameLeaseCompat as _, FramePool, Layouts, MaskFrame, MediaFormat, MemoryKind, PlaneLayout,
     Resolution,
 };
 use eidos_mask::{Components, LabelImage};
-use styx_core::buffer::MemoryRegion;
 
 mod ops_calibration;
 pub mod ops_color;
@@ -86,23 +86,43 @@ static PIXELS: [u8; (WIDTH * HEIGHT) as usize] = {
     pixels
 };
 
+/// Read-only `BufferMemory` over a `'static` byte slice (e.g. flash/ROM).
+struct StaticBytes(&'static [u8]);
+
+// SAFETY: `self.0` is a `'static` slice so its pointer is non-null, valid for `self.0.len()`
+// bytes for the lifetime of the program, and never mutated (`cpu_writable` is `false`).
+#[allow(unsafe_code)]
+unsafe impl BufferMemory for StaticBytes {
+    fn kind(&self) -> MemoryKind {
+        MemoryKind::Host
+    }
+
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn cpu_ptr(&self) -> Option<NonNull<u8>> {
+        NonNull::new(self.0.as_ptr().cast_mut())
+    }
+}
+
 /// The test frame: R8 over a static buffer, read in place.
 pub fn source_frame() -> FrameLease {
     let format = MediaFormat::new(
         FourCc::R8,
         Resolution::new(WIDTH, HEIGHT).expect("non-zero size"),
         ColorSpace::Unknown,
+        ColorRange::Unknown,
     );
-    let layout = PlaneLayout {
-        offset: 0,
-        len: PIXELS.len(),
-        stride: WIDTH as usize,
-    };
-    FrameLease::from_region(
-        FrameMeta::new(format, 1),
-        core::iter::once(layout).collect(),
-        MemoryRegion::from_static(&PIXELS),
+    let layout = PlaneLayout::new(0, WIDTH as usize, PIXELS.len());
+    let layouts = Layouts::new(&[layout]).expect("single plane fits Layouts");
+    let pool: FramePool<()> = FramePool::new(
+        BufferSize::new(PIXELS.len(), 0),
+        [Box::new(StaticBytes(&PIXELS)) as Box<dyn BufferMemory>],
     )
+    .expect("static buffer fits pool");
+    pool.acquire(FrameEntry::new(0, 1, format, layouts))
+        .expect("single-slot pool acquire")
 }
 
 /// One output of the op set.
@@ -112,7 +132,6 @@ pub struct Digest {
     pub name: &'static str,
     /// FNV-1a over the output's visible bytes, row by row.
     pub hash: u64,
-        ColorRange::Unknown,
     /// Visible bytes hashed.
     pub bytes: usize,
 }
@@ -266,7 +285,8 @@ pub enum SmokeMode {
 /// An owned R8 copy of `src` (eidos-frame's allocation).
 fn owned_copy(src: &FrameLease) -> EidosResult<FrameLease> {
     let mut copy = eidos_frame::allocate(FourCc::R8, WIDTH, HEIGHT)?;
-    let rows: Vec<&[u8]> = src.visible_rows(0)?.iter().map(|row| row.data()).collect();
+    let src_rows = src.visible_rows(0)?;
+    let rows: Vec<&[u8]> = src_rows.iter().map(|row| row.data()).collect();
     copy.visible_rows_mut(0)?.for_each_row_mut(|y, mut row| {
         row.data().copy_from_slice(rows[y]);
     });
@@ -407,31 +427,86 @@ pub fn run() -> EidosResult<Vec<Digest>> {
     Ok(digests)
 }
 
-/// Ops whose outputs are frames over caller memory (eidos-frame's
-/// `frame_in_region` / `mask_in_region` over writable Styx regions): the
-/// op writes the caller's buffer in place, reading the region source
-/// directly (Styx compares the regions' memory, so the aliasing checks
-/// pass). The digests must equal the owned outputs'.
+/// Writable `BufferMemory` over a caller-owned raw byte buffer.
+///
+/// The caller must guarantee the buffer outlives the `FramePool` and every
+/// `FrameLease` acquired from it, and that nothing else accesses the bytes
+/// while any lease exists.
+struct RawMutBytes {
+    ptr: NonNull<u8>,
+    len: usize,
+}
+
+// SAFETY: the caller guarantees exclusive access to `[ptr, ptr + len)` for the
+// lifetime of this value, and it is not tied to any thread.
+#[allow(unsafe_code)]
+unsafe impl Send for RawMutBytes {}
+
+// SAFETY: `&RawMutBytes` only exposes the pointer; reads and writes through it
+// are serialized by `FramePool`'s sole-owner rules.
+#[allow(unsafe_code)]
+unsafe impl Sync for RawMutBytes {}
+
+// SAFETY: the caller guarantees `ptr` points to `len` valid, writable bytes
+// that stay at that address until this value is dropped, with no external
+// concurrent access while the pool holds it.
+#[allow(unsafe_code)]
+unsafe impl BufferMemory for RawMutBytes {
+    fn kind(&self) -> MemoryKind {
+        MemoryKind::Host
+    }
+
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    fn cpu_ptr(&self) -> Option<NonNull<u8>> {
+        Some(self.ptr)
+    }
+
+    fn cpu_writable(&self) -> bool {
+        true
+    }
+}
+
+/// Ops whose outputs are frames over caller memory (writable `BufferMemory`
+/// pools): the op writes the caller's buffer in place, reading the static
+/// source directly. The digests must equal the owned outputs'.
 fn run_into_caller_memory(src: &FrameLease, digests: &mut Vec<Digest>) -> EidosResult<()> {
     let size = (WIDTH * HEIGHT) as usize;
     let mut memory = alloc::vec![0u8; 2 * size];
     let (blurred, mask) = memory.split_at_mut(size);
+    let format = MediaFormat::with_defaults(
+        FourCc::R8,
+        Resolution::new(WIDTH, HEIGHT).expect("non-zero size"),
+    );
+    let layouts = Layouts::new(&[PlaneLayout::new(0, WIDTH as usize, size)])
+        .expect("single plane fits Layouts");
     {
         let frame_input: [Option<&dyn Any>; 1] = [Some(src)];
-        // SAFETY: `blurred` and `mask` outlive the frames over them (dropped
+        let blurred_ptr = NonNull::new(blurred.as_mut_ptr()).expect("non-null slice");
+        let mask_ptr = NonNull::new(mask.as_mut_ptr()).expect("non-null slice");
+        // `blurred` and `mask` outlive the pools and frames over them (dropped
         // at the end of this block) and nothing else reads or writes them
         // meanwhile (`memory` is borrowed mutably until then).
-        #[allow(unsafe_code)]
-        let (blurred_region, mask_region) = unsafe {
-            (
-                MemoryRegion::from_raw_mut(blurred.as_mut_ptr(), blurred.len(), ()),
-                MemoryRegion::from_raw_mut(mask.as_mut_ptr(), mask.len(), ()),
-            )
-        };
+        let blurred_pool: FramePool<()> = FramePool::new(
+            BufferSize::new(size, 0),
+            [Box::new(RawMutBytes {
+                ptr: blurred_ptr,
+                len: blurred.len(),
+            }) as Box<dyn BufferMemory>],
+        )?;
+        let mask_pool: FramePool<()> = FramePool::new(
+            BufferSize::new(size, 0),
+            [Box::new(RawMutBytes {
+                ptr: mask_ptr,
+                len: mask.len(),
+            }) as Box<dyn BufferMemory>],
+        )?;
         if let Some(blur) = find(eidos_filter::catalog::operations(), "filter.gaussian_blur") {
             let values: Vec<ParamValue> = blur.params.iter().map(|spec| spec.default).collect();
             let mut op: Box<dyn CatalogOp> = (blur.instantiate)(&values)?;
-            let mut out = eidos_frame::frame_in_region(FourCc::R8, WIDTH, HEIGHT, blurred_region)?;
+            let mut out = blurred_pool.acquire(FrameEntry::new(0, 0, format, layouts))?;
             {
                 let mut outputs: [&mut dyn Any; 1] = [&mut out];
                 op.apply(
@@ -440,13 +515,16 @@ fn run_into_caller_memory(src: &FrameLease, digests: &mut Vec<Digest>) -> EidosR
                 )?;
             }
             // Still the caller's memory: the op kept the frame it was given.
-            assert_eq!(out.external_backing_kind(), Some("region"));
+            assert!(out.is_of(&blurred_pool));
+            assert_eq!(out.memory().cpu_ptr(), Some(blurred_ptr));
         }
         if let Some(threshold) = find(eidos_mask::catalog::operations(), "mask.threshold") {
             let values: Vec<ParamValue> =
                 threshold.params.iter().map(|spec| spec.default).collect();
             let mut op: Box<dyn CatalogOp> = (threshold.instantiate)(&values)?;
-            let mut out = eidos_frame::mask_in_region(WIDTH, HEIGHT, mask_region)?;
+            let mut out = MaskFrame::try_from_frame(
+                mask_pool.acquire(FrameEntry::new(0, 0, format, layouts))?,
+            )?;
             {
                 let mut outputs: [&mut dyn Any; 1] = [&mut out];
                 op.apply(
@@ -454,7 +532,8 @@ fn run_into_caller_memory(src: &FrameLease, digests: &mut Vec<Digest>) -> EidosR
                     &mut OpOutputs::new(&mut outputs),
                 )?;
             }
-            assert_eq!(out.as_frame().external_backing_kind(), Some("region"));
+            assert!(out.as_frame().is_of(&mask_pool));
+            assert_eq!(out.as_frame().memory().cpu_ptr(), Some(mask_ptr));
         }
     }
     let (blurred, mask) = memory.split_at(size);
@@ -787,7 +866,8 @@ mod tests {
     #[test]
     fn region_frame_reads_in_place() {
         let frame = source_frame();
-        let first = frame.visible_rows(0).unwrap().iter().next().unwrap();
+        let rows = frame.visible_rows(0).unwrap();
+        let first = rows.iter().next().unwrap();
         assert_eq!(first.data().as_ptr(), PIXELS.as_ptr());
     }
 }

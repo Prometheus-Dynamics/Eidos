@@ -16,7 +16,7 @@ pub(crate) fn hit_or_miss_rows(
     let width = rows.row_bytes();
     let height = rows.len();
     if kernel.width == 3 && kernel.height == 3 && kernel.anchor_x == 1 && kernel.anchor_y == 1 {
-        return hit_or_miss_3x3_rows(rows, dst, kernel);
+        return hit_or_miss_3x3_rows(&rows, dst, kernel);
     }
     let x_start = kernel.anchor_x.min(width);
     let x_end = width.saturating_sub(kernel.width - kernel.anchor_x - 1);
@@ -25,9 +25,9 @@ pub(crate) fn hit_or_miss_rows(
     eidos_frame::row_execution::for_each_visible_row_mut(dst.as_frame_mut(), 0, |y, dst| {
         for (x, dst) in dst.iter_mut().enumerate().take(width) {
             *dst = if x >= x_start && x < x_end && y >= y_start && y < y_end {
-                hit_or_miss_offset_value(rows, x, y, offsets)?
+                hit_or_miss_offset_value(&rows, x, y, offsets)?
             } else {
-                hit_or_miss_value(rows, width, height, x, y, kernel)?
+                hit_or_miss_value(&rows, width, height, x, y, kernel)?
             };
         }
         Ok(())
@@ -38,7 +38,7 @@ pub(crate) fn hit_or_miss_rows(
 // EidosError has drop glue: built eagerly, every call drops it again.
 #[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn hit_or_miss_3x3_rows(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     dst: &mut MaskFrame,
     kernel: &HitOrMissKernel,
 ) -> EidosResult<eidos_frame::row_execution::RowExecutionReport> {
@@ -219,7 +219,7 @@ pub(crate) fn hit_or_miss_offsets(kernel: &HitOrMissKernel) -> Vec<HitOrMissOffs
 }
 
 pub(crate) fn hit_or_miss_offset_value(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     x: usize,
     y: usize,
     offsets: &[HitOrMissOffset],
@@ -258,7 +258,7 @@ pub(crate) fn validate_hit_or_miss_kernel(kernel: &HitOrMissKernel) -> EidosResu
 // EidosError has drop glue: built eagerly, every call drops it again.
 #[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn hit_or_miss_value(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
     x: usize,

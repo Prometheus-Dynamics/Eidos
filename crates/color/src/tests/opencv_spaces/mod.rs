@@ -7,7 +7,9 @@ use crate::rows::{
     encoded_hls_to_rgb, encoded_luv_to_rgb, rgb_to_encoded_hls, rgb_to_encoded_luv, rgb_to_xyz8,
     xyz8_to_rgb,
 };
-use eidos_core::{ColorSpace, FourCc, FrameLease, MediaFormat, Resolution};
+use eidos_core::{
+    ColorRange, ColorSpace, FourCc, FrameLease, FrameLeaseCompat as _, MediaFormat, Resolution,
+};
 use eidos_frame::{FrameFormatClass, PackedChannels};
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 
@@ -382,9 +384,9 @@ fn yuv_frame(fourcc: FourCc, width: u32, height: u32, planes: &[&[u8]]) -> Frame
         fourcc,
         Resolution::new(width, height).expect("resolution"),
         ColorSpace::Unknown,
-    );
-    let mut frame = FrameLease::allocate_host_owned(format, 0).expect("frame");
         ColorRange::Unknown,
+    );
+    let mut frame = eidos_core::allocate_host_frame(format, 0, None, None).expect("frame");
     for (index, bytes) in planes.iter().enumerate() {
         let mut rows = frame.visible_rows_mut(index).expect("plane");
         let row_bytes = bytes.len() / rows.len();

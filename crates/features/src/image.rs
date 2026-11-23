@@ -4,7 +4,7 @@ use eidos_core::CvDimensions;
 use eidos_frame::BorrowedLuma;
 
 /// The size of a grey view, for telemetry.
-pub(crate) fn grey_dimensions(image: BorrowedLuma<'_>) -> CvDimensions {
+pub(crate) fn grey_dimensions(image: &BorrowedLuma<'_>) -> CvDimensions {
     CvDimensions {
         width: image.width() as u32,
         height: image.height() as u32,

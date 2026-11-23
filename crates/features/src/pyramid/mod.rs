@@ -176,7 +176,7 @@ impl Pyramid {
     /// with `route`'s kernels.
     pub(crate) fn build(
         &mut self,
-        image: BorrowedLuma<'_>,
+        image: &BorrowedLuma<'_>,
         levels: usize,
         scale_factor: f32,
         border: usize,
@@ -219,7 +219,7 @@ impl Pyramid {
                 let src = interior(before, prev, border);
                 let dst = &mut after[..info.stride * (info.height + 2 * border)];
                 resize_linear_exact(
-                    src,
+                    &src,
                     dst,
                     border * info.stride + border,
                     info,
@@ -419,7 +419,7 @@ pub fn orb_pyramid(
     border: usize,
 ) -> Vec<PyramidLevel> {
     let mut pyramid = Pyramid::default();
-    pyramid.build(image, levels, scale_factor, border, Route::best());
+    pyramid.build(&image, levels, scale_factor, border, Route::best());
     pyramid.smooth(Route::best());
     pyramid
         .levels
@@ -587,7 +587,7 @@ pub fn orb_linear_weights(
 
 /// [`resize_linear_exact`] into a tight `width x height` buffer (tests).
 #[cfg(test)]
-pub(crate) fn resize_exact(src: BorrowedLuma<'_>, width: usize, height: usize) -> Vec<u8> {
+pub(crate) fn resize_exact(src: &BorrowedLuma<'_>, width: usize, height: usize) -> Vec<u8> {
     let mut out = alloc::vec![0u8; width * height];
     let level = Level {
         width,
@@ -620,7 +620,7 @@ pub(crate) fn resize_exact(src: BorrowedLuma<'_>, width: usize, height: usize) -
 /// columns with weights 256 and 0, which is OpenCV's `(h + 128) >> 8`.
 /// Both passes are integer, so `route`'s kernels give the same bytes.
 fn resize_linear_exact(
-    src: BorrowedLuma<'_>,
+    src: &BorrowedLuma<'_>,
     dst: &mut [u8],
     start: usize,
     level: Level,

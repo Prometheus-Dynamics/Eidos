@@ -1,5 +1,6 @@
 use super::*;
 use crate::difference::baseline::validate_heatmap_r8;
+use eidos_core::FrameLeaseCompat as _;
 
 const MOTION_TRAIL_PATHS: &[CvPathDeclaration] = &[
     motion_trail_path(FourCc::R8, FourCc::R8),
@@ -59,10 +60,10 @@ impl MotionTrail {
         // Rayon's per-call cost outweighs the light rows at 640x480 (0.7x
         // serial); from 720p it is 1.2-1.8x faster.
         let result = if let Some(mask_plane) = tight_mask
-            && let Some(heat_plane) = heatmap.try_as_contiguous_visible_plane_mut(0)?
+            && let Some(mut heat_plane) = heatmap.try_as_contiguous_visible_plane_mut(0)?
         {
             eidos_frame::row_execution::for_each_tight_band_mut(
-                heat_plane,
+                heat_plane.data(),
                 height,
                 width,
                 eidos_frame::row_execution::auto_policy_with_min_bytes(width * height, 512 * 1024),

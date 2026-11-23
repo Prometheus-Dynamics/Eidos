@@ -78,7 +78,7 @@ mod png_codec {
         .stride_padding(5)
         .build()
         .expect("frame");
-        padded.planes_mut().pop().expect("plane").data()[..16]
+        padded.write().expect("write").plane(0).expect("plane").data[..16]
             .copy_from_slice(&[1, 2, 3, 9, 9, 9, 9, 9, 4, 5, 6, 9, 9, 9, 9, 9]);
         let decoded = decode_png(&encode_png(&padded).expect("encode")).expect("decode");
         assert_eq!(visible_bytes(&decoded), [1, 2, 3, 4, 5, 6]);

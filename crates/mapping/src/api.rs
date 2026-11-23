@@ -309,12 +309,21 @@ pub struct RelativeMotion {
 }
 
 /// The pixels of one [`FrameInput`].
-#[derive(Clone, Copy)]
 pub enum FrameSource<'a> {
     /// The caller's frame, read in place for the tick.
     Frame(&'a FrameLease),
     /// A grey view the mapper copies (see [`FrameInput::copied`]).
     CopyOf(BorrowedLuma<'a>),
+}
+
+impl FrameSource<'_> {
+    /// Re-borrows this frame source without moving it.
+    pub fn as_borrowed(&self) -> FrameSource<'_> {
+        match self {
+            Self::Frame(frame) => FrameSource::Frame(frame),
+            Self::CopyOf(grey) => FrameSource::CopyOf(grey.as_borrowed()),
+        }
+    }
 }
 
 /// A half-size level of the frame offered to the mapper (see
@@ -329,7 +338,6 @@ pub struct HalfLevel<'a> {
 
 /// One frame given to the mapper. Build it with [`FrameInput::new`] and the
 /// `with_*` methods; it is `#[non_exhaustive]` so new inputs can be added.
-#[derive(Clone, Copy)]
 #[non_exhaustive]
 pub struct FrameInput<'a> {
     /// Capture time, nanoseconds: the frame's mid-exposure on the caller's

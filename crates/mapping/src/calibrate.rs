@@ -252,9 +252,10 @@ impl TagCalibrator {
                     views: pyramid,
                     trusted: false,
                 });
-                let image = lease(grey, &self.pools, self.observed, provided)
+                let (image, levels) = lease(grey, &self.pools, self.observed, provided)
                     .map_err(MapError::internal)?;
-                detect_tags(&mut self.detector, &mut self.out, &image)
+                let level = levels.level(1).ok_or_else(|| MapError::internal("level"))?;
+                detect_tags(&mut self.detector, &mut self.out, &image, level)
                     .map_err(MapError::internal)?
             }
         };

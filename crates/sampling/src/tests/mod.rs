@@ -1,4 +1,5 @@
 use super::*;
+use eidos_core::FrameLeaseCompat as _;
 use eidos_frame::{LumaPolicy, luma_source, packed_color_source};
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 mod color_patches;
@@ -47,22 +48,22 @@ pub(super) fn sample_luma_applies_border_policy() {
     let rows = luma_rows(FixturePattern::HorizontalGradient);
 
     assert_eq!(
-        sample_luma(BorderMode::Clamp, rows, 4, 3, -1, 1).unwrap(),
+        sample_luma(BorderMode::Clamp, &rows, 4, 3, -1, 1).unwrap(),
         0
     );
     assert_eq!(
-        sample_luma(BorderMode::Mirror, rows, 4, 3, -1, 1).unwrap(),
+        sample_luma(BorderMode::Mirror, &rows, 4, 3, -1, 1).unwrap(),
         1
     );
     assert_eq!(
-        sample_luma(BorderMode::Constant(99), rows, 4, 3, -1, 1).unwrap(),
+        sample_luma(BorderMode::Constant(99), &rows, 4, 3, -1, 1).unwrap(),
         99
     );
     assert_eq!(
-        sample_luma(BorderMode::Transparent, rows, 4, 3, -1, 1).unwrap(),
+        sample_luma(BorderMode::Transparent, &rows, 4, 3, -1, 1).unwrap(),
         0
     );
-    assert!(sample_luma(BorderMode::Skip, rows, 4, 3, -1, 1).is_err());
+    assert!(sample_luma(BorderMode::Skip, &rows, 4, 3, -1, 1).is_err());
 }
 
 #[test]
@@ -74,7 +75,7 @@ pub(super) fn sample_luma_bilinear_interpolates_neighbor_pixels() {
     });
 
     assert_eq!(
-        sample_luma_bilinear(BorderMode::Clamp, rows, 4, 3, 0.5, 0.5).unwrap(),
+        sample_luma_bilinear(BorderMode::Clamp, &rows, 4, 3, 0.5, 0.5).unwrap(),
         50
     );
 }
@@ -84,7 +85,7 @@ pub(super) fn extract_luma_patch_samples_axis_aligned_region() {
     let rows = luma_rows(FixturePattern::HorizontalGradient);
     let patch = extract_luma_patch(
         BorderMode::Clamp,
-        rows,
+        &rows,
         SampleSize {
             width: 4,
             height: 3,
@@ -105,7 +106,7 @@ pub(super) fn extract_luma_patch_samples_axis_aligned_region() {
     let mut borrowed = [0u8; 4];
     fill_luma_patch(
         BorderMode::Clamp,
-        rows,
+        &rows,
         SampleSize {
             width: 4,
             height: 3,
@@ -145,17 +146,17 @@ pub(super) fn extract_luma_patch_handles_one_column_padded_sources() {
         .expect("rows");
 
     assert_eq!(
-        sample_luma(BorderMode::Clamp, rows, 1, 5, -1, 3).unwrap(),
+        sample_luma(BorderMode::Clamp, &rows, 1, 5, -1, 3).unwrap(),
         80
     );
     assert_eq!(
-        sample_luma_bilinear(BorderMode::Clamp, rows, 1, 5, 0.0, 2.5).unwrap(),
+        sample_luma_bilinear(BorderMode::Clamp, &rows, 1, 5, 0.0, 2.5).unwrap(),
         60
     );
 
     let patch = extract_luma_patch(
         BorderMode::Clamp,
-        rows,
+        &rows,
         SampleSize {
             width: 1,
             height: 5,
@@ -172,7 +173,7 @@ pub(super) fn extract_luma_patch_handles_one_column_padded_sources() {
     let mut borrowed = [0u8; 3];
     fill_luma_patch(
         BorderMode::Clamp,
-        rows,
+        &rows,
         SampleSize {
             width: 1,
             height: 5,
@@ -202,7 +203,7 @@ pub(super) fn extract_quad_luma_patch_samples_cell_centers() {
 
     let patch = extract_quad_luma_patch(
         BorderMode::Clamp,
-        rows,
+        &rows,
         SampleSize {
             width: 4,
             height: 3,
@@ -229,7 +230,7 @@ pub(super) fn roi_area_grid_and_cell_sampling_cover_luma_primitives() {
     assert_eq!(
         sample_luma_roi(
             BorderMode::Clamp,
-            rows,
+            &rows,
             source,
             FrameRoi {
                 x: 1,
@@ -244,14 +245,14 @@ pub(super) fn roi_area_grid_and_cell_sampling_cover_luma_primitives() {
         2
     );
     assert_eq!(
-        sample_luma_area(BorderMode::Clamp, rows, source, 0.0, 0.0, 2.0, 1.0).unwrap(),
+        sample_luma_area(BorderMode::Clamp, &rows, source, 0.0, 0.0, 2.0, 1.0).unwrap(),
         1
     );
     assert_eq!(
         sample_cell_luma(
             CellSamplerMode::Max,
             BorderMode::Clamp,
-            rows,
+            &rows,
             source,
             PatchOrigin { x: 0, y: 0 },
             SampleSize {
@@ -266,7 +267,7 @@ pub(super) fn roi_area_grid_and_cell_sampling_cover_luma_primitives() {
         sample_cell_luma(
             CellSamplerMode::Majority { threshold: 1 },
             BorderMode::Clamp,
-            rows,
+            &rows,
             source,
             PatchOrigin { x: 0, y: 0 },
             SampleSize {
@@ -281,7 +282,7 @@ pub(super) fn roi_area_grid_and_cell_sampling_cover_luma_primitives() {
         sample_cell_luma(
             CellSamplerMode::AdaptiveThreshold { offset: 0 },
             BorderMode::Clamp,
-            rows,
+            &rows,
             source,
             PatchOrigin { x: 0, y: 0 },
             SampleSize {
@@ -326,7 +327,7 @@ pub(super) fn roi_area_grid_and_cell_sampling_cover_luma_primitives() {
     let mut direct = vec![0; 2];
     sample_grid_luma_centers_into(
         BorderMode::Clamp,
-        rows,
+        &rows,
         source,
         GridSampler {
             origin: SamplePoint { x: 0.0, y: 0.0 },
@@ -343,7 +344,7 @@ pub(super) fn roi_area_grid_and_cell_sampling_cover_luma_primitives() {
 
     sample_grid_luma_centers_into(
         BorderMode::Clamp,
-        rows,
+        &rows,
         source,
         GridSampler {
             origin: SamplePoint { x: 0.0, y: 0.0 },
@@ -362,7 +363,7 @@ pub(super) fn roi_area_grid_and_cell_sampling_cover_luma_primitives() {
     sample_cell_grid_luma_into(
         CellSamplerMode::Mean,
         BorderMode::Clamp,
-        rows,
+        &rows,
         source,
         GridSampler {
             origin: SamplePoint { x: 0.0, y: 0.0 },
@@ -383,7 +384,7 @@ pub(super) fn roi_area_grid_and_cell_sampling_cover_luma_primitives() {
     let identity_homography = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     sample_homography_grid_luma_centers_into(
         BorderMode::Clamp,
-        rows,
+        &rows,
         source,
         identity_homography,
         GridSampler {
@@ -402,7 +403,7 @@ pub(super) fn roi_area_grid_and_cell_sampling_cover_luma_primitives() {
     let mut patch = [0u8; 2];
     fill_homography_luma_patch_into(
         BorderMode::Clamp,
-        rows,
+        &rows,
         source,
         identity_homography,
         SampleSize {
@@ -420,7 +421,7 @@ pub(super) fn subpixel_luma_patch_and_dense_remap_have_owned_contracts() {
     let rows = luma_rows(FixturePattern::HorizontalGradient);
     let patch = extract_luma_patch_subpixel(
         BorderMode::Clamp,
-        rows,
+        &rows,
         SampleSize {
             width: 4,
             height: 3,
@@ -470,7 +471,7 @@ pub(super) fn dense_nearest_luma_remap_fills_borrowed_output() {
 
     fill_luma_remap_nearest(
         BorderMode::Clamp,
-        rows,
+        &rows,
         SampleSize {
             width: 4,
             height: 3,
@@ -506,14 +507,14 @@ pub(super) fn dense_bilinear_luma_remap_fills_borrowed_output() {
     .unwrap();
     let mut dst = [0u8; 3];
 
-    fill_luma_remap_bilinear(BorderMode::Clamp, rows, source, &map, &mut dst).unwrap();
+    fill_luma_remap_bilinear(BorderMode::Clamp, &rows, source, &map, &mut dst).unwrap();
 
     assert_eq!(
         dst,
         [
-            sample_luma_bilinear(BorderMode::Clamp, rows, 4, 3, 0.25, 0.25).unwrap(),
-            sample_luma_bilinear(BorderMode::Clamp, rows, 4, 3, 1.5, 0.5).unwrap(),
-            sample_luma_bilinear(BorderMode::Clamp, rows, 4, 3, 2.75, 0.75).unwrap(),
+            sample_luma_bilinear(BorderMode::Clamp, &rows, 4, 3, 0.25, 0.25).unwrap(),
+            sample_luma_bilinear(BorderMode::Clamp, &rows, 4, 3, 1.5, 0.5).unwrap(),
+            sample_luma_bilinear(BorderMode::Clamp, &rows, 4, 3, 2.75, 0.75).unwrap(),
         ]
     );
 }
@@ -538,7 +539,7 @@ pub(super) fn dense_luma_remap_rejects_wrong_output_length_without_touching_outp
 
     let mut nearest_dst = [0xA5; 2];
     let nearest_err =
-        fill_luma_remap_nearest(BorderMode::Clamp, rows, source, &map, &mut nearest_dst)
+        fill_luma_remap_nearest(BorderMode::Clamp, &rows, source, &map, &mut nearest_dst)
             .expect_err("wrong nearest remap output length should fail");
 
     assert!(matches!(
@@ -549,7 +550,7 @@ pub(super) fn dense_luma_remap_rejects_wrong_output_length_without_touching_outp
 
     let mut bilinear_dst = [0x5A; 2];
     let bilinear_err =
-        fill_luma_remap_bilinear(BorderMode::Clamp, rows, source, &map, &mut bilinear_dst)
+        fill_luma_remap_bilinear(BorderMode::Clamp, &rows, source, &map, &mut bilinear_dst)
             .expect_err("wrong bilinear remap output length should fail");
 
     assert!(matches!(
@@ -590,10 +591,12 @@ pub(super) fn dense_bilinear_luma_remap_matches_oracle_across_vector_width() {
     let map = DenseRemapMap::new(20, 1, points).unwrap();
     let mut dst = [0u8; 20];
 
-    fill_luma_remap_bilinear(BorderMode::Clamp, rows, source, &map, &mut dst).unwrap();
+    fill_luma_remap_bilinear(BorderMode::Clamp, &rows, source, &map, &mut dst).unwrap();
 
     let expected = (0..20)
-        .map(|x| sample_luma_bilinear(BorderMode::Clamp, rows, 20, 2, x as f32 + 0.5, 0.5).unwrap())
+        .map(|x| {
+            sample_luma_bilinear(BorderMode::Clamp, &rows, 20, 2, x as f32 + 0.5, 0.5).unwrap()
+        })
         .collect::<Vec<_>>();
     assert_eq!(dst.as_slice(), expected.as_slice());
 }
@@ -654,7 +657,7 @@ pub(super) fn dense_bilinear_remap_of_derived_sources_matches_per_sample_luma() 
                 .map(|point| {
                     sample_luma_bilinear(
                         BorderMode::Clamp,
-                        rows,
+                        &rows,
                         source.width,
                         source.height,
                         point.x,
@@ -673,7 +676,7 @@ pub(super) fn patch_extraction_rejects_empty_output_size() {
     let rows = luma_rows(FixturePattern::HorizontalGradient);
     let err = extract_luma_patch(
         BorderMode::Clamp,
-        rows,
+        &rows,
         SampleSize {
             width: 4,
             height: 3,
@@ -695,7 +698,7 @@ pub(super) fn borrowed_luma_patch_rejects_wrong_buffer_length_without_touching_o
     let mut dst = [0xA5; 3];
     let err = fill_luma_patch(
         BorderMode::Clamp,
-        rows,
+        &rows,
         SampleSize {
             width: 4,
             height: 3,
@@ -731,7 +734,7 @@ pub(super) fn borrowed_color_patch_rejects_wrong_buffer_length_without_touching_
     let mut dst = vec![stale];
     let err = fill_color_patch(
         BorderMode::Clamp,
-        rows,
+        &rows,
         SampleSize {
             width: 3,
             height: 2,
@@ -812,7 +815,7 @@ pub(super) fn sampling_ops_match_free_functions_and_report_their_route() {
         .collect::<Vec<_>>();
     let map = DenseRemapMap::new(20, 2, half_pixel).unwrap();
     let mut expected = [0u8; 40];
-    fill_luma_remap_bilinear(BorderMode::Clamp, rows, size, &map, &mut expected).unwrap();
+    fill_luma_remap_bilinear(BorderMode::Clamp, &rows, size, &map, &mut expected).unwrap();
     let mut remapper = LumaRemapper::new().with_metrics_level(CvMetricsLevel::Summary);
     let mut actual = [0u8; 40];
     remapper
@@ -855,7 +858,7 @@ pub(super) fn sampling_ops_match_free_functions_and_report_their_route() {
     sample_cell_grid_luma_into(
         CellSamplerMode::Mean,
         BorderMode::Clamp,
-        rows,
+        &rows,
         size,
         grid,
         cell,
@@ -914,7 +917,7 @@ fn copied_remap_and_patch_rows_match_per_sample_luma() {
             let rows = source.rows().expect("rows");
             let size = SampleSize { width, height };
             let expected = |border: BorderMode, x: i32, y: i32| {
-                sample_luma(border, rows, width, height, x, y).expect("sample")
+                sample_luma(border, &rows, width, height, x, y).expect("sample")
             };
             let points = (0..height)
                 .flat_map(|y| {
@@ -926,7 +929,7 @@ fn copied_remap_and_patch_rows_match_per_sample_luma() {
                 .collect::<Vec<_>>();
             let map = DenseRemapMap::new(width, height, points).unwrap();
             let mut out = vec![0u8; width * height];
-            fill_luma_remap_nearest(BorderMode::Clamp, rows, size, &map, &mut out).unwrap();
+            fill_luma_remap_nearest(BorderMode::Clamp, &rows, size, &map, &mut out).unwrap();
             for (index, &value) in out.iter().enumerate() {
                 let (x, y) = ((index % width) as i32, (index / width) as i32);
                 assert_eq!(
@@ -945,7 +948,7 @@ fn copied_remap_and_patch_rows_match_per_sample_luma() {
                     let mut out = vec![0u8; patch.width * patch.height];
                     fill_luma_patch(
                         border,
-                        rows,
+                        &rows,
                         size,
                         PatchOrigin {
                             x: origin_x,
@@ -1102,7 +1105,7 @@ fn clamp_bilinear_point_spans_match_the_point_sampler_at_every_tail() {
                 .map(|point| {
                     sample_luma_bilinear(
                         BorderMode::Clamp,
-                        rows,
+                        &rows,
                         size.width,
                         size.height,
                         point.x,
@@ -1114,7 +1117,7 @@ fn clamp_bilinear_point_spans_match_the_point_sampler_at_every_tail() {
             for count in (0..70).chain([255, 256, 257, 600]) {
                 let mut actual = vec![0xa5; count];
                 let mut next = points.iter();
-                let backend = sample_bilinear_clamp_luma(rows, size, &mut actual, || {
+                let backend = sample_bilinear_clamp_luma(&rows, size, &mut actual, || {
                     Ok(*next.next().expect("point"))
                 })
                 .expect("samples");
@@ -1134,13 +1137,13 @@ fn clamp_bilinear_point_spans_match_the_point_sampler_at_every_tail() {
             }; 3];
             let mut actual = [0u8; 3];
             let mut next = far.iter();
-            sample_bilinear_clamp_luma(rows, size, &mut actual, || {
+            sample_bilinear_clamp_luma(&rows, size, &mut actual, || {
                 Ok(*next.next().expect("point"))
             })
             .expect("far points");
             let far_expected = sample_luma_bilinear(
                 BorderMode::Clamp,
-                rows,
+                &rows,
                 size.width,
                 size.height,
                 8_388_608.0,
@@ -1152,7 +1155,7 @@ fn clamp_bilinear_point_spans_match_the_point_sampler_at_every_tail() {
             // contract: earlier samples are written, then the error returns.
             let mut actual = [0xa5u8; 300];
             let mut index = 0usize;
-            let result = sample_bilinear_clamp_luma(rows, size, &mut actual, || {
+            let result = sample_bilinear_clamp_luma(&rows, size, &mut actual, || {
                 index += 1;
                 Ok(if index == 290 {
                     SamplePoint {
@@ -1168,7 +1171,7 @@ fn clamp_bilinear_point_spans_match_the_point_sampler_at_every_tail() {
             assert_eq!(actual[256..289], expected[257..290]);
             let mut actual = [0xa5u8; 10];
             let mut index = 0usize;
-            let result = sample_bilinear_clamp_luma(rows, size, &mut actual, || {
+            let result = sample_bilinear_clamp_luma(&rows, size, &mut actual, || {
                 index += 1;
                 if index == 7 {
                     return Err(EidosError::InvalidFrameDescriptor { reason: "stop" });
@@ -1245,7 +1248,7 @@ fn clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes() {
                 for x in 0..grid.cells_x {
                     expected[y * grid.cells_x + x] = sample_luma_bilinear(
                         BorderMode::Clamp,
-                        rows,
+                        &rows,
                         size.width,
                         size.height,
                         grid.origin.x + (x as f32 + 0.5) * grid.step_x,
@@ -1353,7 +1356,7 @@ fn time_clamp_bilinear_grid_lanes_against_the_point_route() {
             let start = std::time::Instant::now();
             sample_grid_luma_centers_into(
                 BorderMode::Clamp,
-                rows,
+                &rows,
                 size,
                 grid,
                 InterpolationKernel::Bilinear,

@@ -1,3 +1,5 @@
+use core::ptr::NonNull;
+
 use crate::{
     CalibrationBoardFixture, FixtureFormat, FixturePattern, FixtureQuad, FixtureSize, FlowFixture,
     FrameFixture, FrameRoiFixture, GeometryFixture, KeypointFixture, KnownMarkerDictionary,
@@ -5,15 +7,13 @@ use crate::{
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
-use eidos_core::sync::Arc;
 use eidos_core::{
-    BufferPool, ColorSpace, EidosError, FrameLease, FrameMeta, FrameMutability, MaskFrame,
-    MediaFormat, PlaneLayout, Resolution, plane_layout_with_stride,
+    BufferMemory, BufferSize, EidosError, FrameEntry, FrameLease, FrameMutability, FramePool,
+    MaskFrame, MediaFormat, MemoryKind, PlaneLayout, Resolution, allocate_host_frame,
+    layouts_from_slice, plane_layout_with_stride,
 };
 use eidos_frame::{FrameFormatClass, FrameRoi, visible_row_bytes};
 use eidos_geometry::{LineSegment, PointF, PointI, Quad, RectI};
-use smallvec::smallvec;
-use styx_core::buffer::ExternalBacking;
 
 use crate::patterns::{fill_after_rows, fill_first_plane, pattern_value};
 
@@ -63,14 +63,7 @@ impl FrameFixture {
                 reason: "fixture width and height must be non-zero",
             },
         )?;
-        let format = MediaFormat::new(
-            fourcc,
-            resolution,
-            fourcc
-                .info()
-                .default_color_space
-                .unwrap_or(ColorSpace::Unknown),
-        );
+        let format = MediaFormat::with_defaults(fourcc, resolution);
         let format_class = FrameFormatClass::from_fourcc(fourcc);
         if matches!(self.format, FixtureFormat::Nv12 | FixtureFormat::Nv21) {
             return self.build_nv12(format);
@@ -79,7 +72,7 @@ impl FrameFixture {
             return self.build_uyvy(format);
         }
         if matches!(format_class, FrameFormatClass::Compressed) {
-            return Ok(self.build_compressed(format, resolution));
+            return self.build_compressed(format);
         }
         let row_bytes = visible_row_bytes(self.size.width, format_class)
             .ok_or(EidosError::UnsupportedFormat { fourcc })?;
@@ -95,12 +88,16 @@ impl FrameFixture {
         } else {
             layout.len
         };
-        let pool = BufferPool::with_limits(1, len.max(1), 1);
-        let meta = FrameMeta::new(format, 0).with_mutability(self.mutability);
-        let mut frame = FrameLease::single_plane(meta, pool.lease(), len, stride);
+        let layouts = layouts_from_slice(&[PlaneLayout::new(0, stride, len)])?;
+        let pool: FramePool<()> = FramePool::host(1, BufferSize::new(len.max(1), 0))?;
+        let mut frame = pool.acquire(FrameEntry::new(0, 0, format, layouts))?;
         fill_first_plane(&mut frame, self.size, format_class, row_bytes, self.pattern);
         fill_after_rows(&mut frame, layout.len, 0x5A);
-        Ok(frame)
+        if self.mutability == FrameMutability::ReadOnly {
+            make_read_only(frame)
+        } else {
+            Ok(frame)
+        }
     }
 
     pub fn build_gpu_only(self) -> Result<FrameLease, EidosError> {
@@ -110,38 +107,32 @@ impl FrameFixture {
                 reason: "fixture width and height must be non-zero",
             },
         )?;
-        let format = MediaFormat::new(
-            fourcc,
-            resolution,
-            fourcc
-                .info()
-                .default_color_space
-                .unwrap_or(ColorSpace::Unknown),
-        );
+        let format = MediaFormat::with_defaults(fourcc, resolution);
         let row_bytes = visible_row_bytes(self.size.width, FrameFormatClass::from_fourcc(fourcc))
             .ok_or(EidosError::UnsupportedFormat { fourcc })?;
         let stride = row_bytes.saturating_add(self.stride_padding);
         let len = stride.saturating_mul(self.size.height as usize);
-        Ok(FrameLease::from_external(
-            FrameMeta::new(format, 0),
-            smallvec![PlaneLayout {
-                offset: 0,
-                len,
-                stride,
-            }],
-            Arc::new(GpuOnlyBacking { len }),
-        ))
+        let layouts = layouts_from_slice(&[PlaneLayout::new(0, stride, len)])?;
+        let pool: FramePool<()> = FramePool::new(
+            BufferSize::new(len, 0),
+            [Box::new(GpuOnlyBacking { len }) as Box<dyn BufferMemory>],
+        )?;
+        Ok(pool.acquire(FrameEntry::new(0, 0, format, layouts))?)
     }
 
-    fn build_compressed(self, format: MediaFormat, resolution: Resolution) -> FrameLease {
-        let layout = plane_layout_with_stride(resolution.width, resolution.height, 0);
-        let pool = BufferPool::with_limits(1, layout.len.max(1), 1);
-        let meta = FrameMeta::new(format, 0).with_mutability(self.mutability);
-        FrameLease::single_plane(meta, pool.lease(), 0, 0)
+    fn build_compressed(self, format: MediaFormat) -> Result<FrameLease, EidosError> {
+        let layouts = layouts_from_slice(&[PlaneLayout::new(0, 0, 0)])?;
+        let pool: FramePool<()> = FramePool::host(1, BufferSize::new(1, 0))?;
+        let frame = pool.acquire(FrameEntry::new(0, 0, format, layouts))?;
+        if self.mutability == FrameMutability::ReadOnly {
+            make_read_only(frame)
+        } else {
+            Ok(frame)
+        }
     }
 
     fn build_nv12(self, format: MediaFormat) -> Result<FrameLease, EidosError> {
-        let mut frame = FrameLease::allocate_host_owned(format, 0)?;
+        let mut frame = allocate_host_frame(format, 0, None, None)?;
         {
             let mut y_rows = frame.visible_rows_mut(0)?;
             y_rows.for_each_row_mut(|y, mut row| {
@@ -154,19 +145,27 @@ impl FrameFixture {
             let mut uv_rows = frame.visible_rows_mut(1)?;
             uv_rows.for_each_row_mut(|_, mut row| row.data().fill(128));
         }
-        Ok(frame)
+        if self.mutability == FrameMutability::ReadOnly {
+            make_read_only(frame)
+        } else {
+            Ok(frame)
+        }
     }
 
     /// Frame formats Eidos reads only through their planes get a host
     /// allocation of Styx's layout, the pattern in every byte.
     fn build_uyvy(self, format: MediaFormat) -> Result<FrameLease, EidosError> {
-        let mut frame = FrameLease::allocate_host_owned(format, 0)?;
+        let mut frame = allocate_host_frame(format, 0, None, None)?;
         frame.visible_rows_mut(0)?.for_each_row_mut(|y, mut row| {
             for (x, byte) in row.data().iter_mut().enumerate() {
                 *byte = pattern_value(self.pattern, x, y);
             }
         });
-        Ok(frame)
+        if self.mutability == FrameMutability::ReadOnly {
+            make_read_only(frame)
+        } else {
+            Ok(frame)
+        }
     }
 
     pub fn build_mask(self) -> Result<MaskFrame, EidosError> {
@@ -431,24 +430,58 @@ pub fn keypoint_fixture() -> KeypointFixture {
     }
 }
 
+fn make_read_only(frame: FrameLease) -> Result<FrameLease, EidosError> {
+    let entry = *frame.entry();
+    let bytes: Box<[u8]> = {
+        let read = frame.read().ok_or(EidosError::FrameNotReadable {
+            residency: frame.memory_kind(),
+        })?;
+        read.bytes().to_vec().into_boxed_slice()
+    };
+    let payload = bytes.len();
+    let pool: FramePool<()> = FramePool::new(
+        BufferSize::new(payload, 0),
+        [Box::new(ReadOnlyHostMemory(bytes)) as Box<dyn BufferMemory>],
+    )?;
+    Ok(pool.acquire(entry)?)
+}
+
+struct ReadOnlyHostMemory(Box<[u8]>);
+
+// SAFETY: `self.0` is a heap-allocated `Box<[u8]>` owned by this value, so its pointer
+// remains valid and at the same address until drop, and `cpu_writable` is `false`.
+#[allow(unsafe_code)]
+unsafe impl BufferMemory for ReadOnlyHostMemory {
+    fn kind(&self) -> MemoryKind {
+        MemoryKind::Host
+    }
+
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn cpu_ptr(&self) -> Option<NonNull<u8>> {
+        NonNull::new(self.0.as_ptr().cast_mut())
+    }
+}
+
 struct GpuOnlyBacking {
     len: usize,
 }
 
-impl ExternalBacking for GpuOnlyBacking {
-    fn plane_data(&self, _index: usize) -> Option<&[u8]> {
+// SAFETY: `cpu_ptr` always returns `None` and `cpu_writable` is `false`, so no CPU
+// pointer dereference can occur through this `BufferMemory`.
+#[allow(unsafe_code)]
+unsafe impl BufferMemory for GpuOnlyBacking {
+    fn kind(&self) -> MemoryKind {
+        MemoryKind::Gpu
+    }
+
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    fn cpu_ptr(&self) -> Option<NonNull<u8>> {
         None
-    }
-
-    fn backing_bytes(&self) -> Option<usize> {
-        Some(self.len)
-    }
-
-    fn backing_kind(&self) -> &'static str {
-        "fixture_gpu_only"
-    }
-
-    fn residency(&self) -> eidos_core::FrameResidency {
-        eidos_core::FrameResidency::GpuTexture
     }
 }

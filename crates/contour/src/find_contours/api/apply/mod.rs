@@ -1,4 +1,5 @@
 use super::*;
+use eidos_core::FrameLeaseCompat as _;
 
 impl ContourFinder {
     pub fn apply(&mut self, args: ContourFinderArgs<'_>) -> EidosResult<&Contours> {

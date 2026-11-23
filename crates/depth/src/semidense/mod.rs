@@ -383,7 +383,7 @@ impl SemiDenseFilter {
                 continue;
             }
             report.refined += 1;
-            let measurement = self.refine(calibration, image, &motion, index);
+            let measurement = self.refine(calibration, image.as_borrowed(), &motion, index);
             if measurement.is_some() {
                 report.matched += 1;
             }
@@ -540,9 +540,14 @@ impl SemiDenseFilter {
             let mut best: Option<(usize, f32)> = None;
             for (k, score) in scores.iter_mut().enumerate().take(samples) {
                 let rho = lo + step * k as f64;
-                if let Some(ncc) =
-                    self.score(calibration, image, &direction, &motion.t, rho, &reference)
-                {
+                if let Some(ncc) = self.score(
+                    calibration,
+                    image.as_borrowed(),
+                    &direction,
+                    &motion.t,
+                    rho,
+                    &reference,
+                ) {
                     *score = ncc;
                     if best.is_none_or(|(_, top)| ncc > top) {
                         best = Some((k, ncc));
@@ -615,7 +620,11 @@ impl SemiDenseFilter {
         let pattern = self.pattern();
         let mut values = [0.0f32; MAX_PATTERN];
         for (value, &(dx, dy)) in values.iter_mut().zip(pattern) {
-            *value = bilinear(image, x + f64::from(dx) * r, y + f64::from(dy) * r);
+            *value = bilinear(
+                image.as_borrowed(),
+                x + f64::from(dx) * r,
+                y + f64::from(dy) * r,
+            );
         }
         // Both means over the pattern's points only: the arrays' unused
         // tail would pull them toward 0 and break the zero-mean.

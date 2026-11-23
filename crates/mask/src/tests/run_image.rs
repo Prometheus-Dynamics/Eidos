@@ -1,4 +1,5 @@
 use super::*;
+use eidos_core::FrameLeaseCompat as _;
 use eidos_core::MaskFrame;
 use eidos_test_fixtures::{FixtureSize, FrameFixture};
 
@@ -297,14 +298,14 @@ fn mask_frame(width: u32, height: u32, stride_padding: usize, pixels: &[u8]) -> 
         .build_mask()
         .expect("mask");
     {
-        let mut planes = mask.as_frame_mut().planes_mut();
-        let mut plane = planes.pop().expect("plane");
-        let stride = plane.stride();
+        let mut write = mask.as_frame_mut().write().expect("write");
+        let plane = write.plane(0).expect("plane");
+        let stride = plane.stride;
         let width = width as usize;
         for (index, value) in pixels.iter().enumerate() {
             let y = index / width;
             let x = index % width;
-            plane.data()[y * stride + x] = *value;
+            plane.data[y * stride + x] = *value;
         }
     }
     mask

@@ -522,7 +522,7 @@ fn align_level(
 ) -> Option<(f32, f32)> {
     let mut w = [0.0f32; SIDE * SIDE];
     for _ in 0..iters {
-        window(img, x, y, &mut w)?;
+        window(img.as_borrowed(), x, y, &mut w)?;
         let (mut bx, mut by) = ([0.0f32; SIDE], [0.0f32; SIDE]);
         step_sums(&w, t, &mut bx, &mut by);
         let (bx, by) = (bx.iter().sum::<f32>(), by.iter().sum::<f32>());
@@ -581,9 +581,15 @@ pub(crate) fn align(
     let coarse = Template::build(&patch.levels[1], inverse)?;
     let (x1, y1) = align_level(l1, &coarse, to_level1(seed.x), to_level1(seed.y), ITERS[0])?;
     let fine = Template::build(&patch.levels[0], inverse)?;
-    let (x, y) = align_level(l0, &fine, from_level1(x1), from_level1(y1), ITERS[1])?;
+    let (x, y) = align_level(
+        l0.as_borrowed(),
+        &fine,
+        from_level1(x1),
+        from_level1(y1),
+        ITERS[1],
+    )?;
     let mut w = [0.0f32; SIDE * SIDE];
-    window(l0, x, y, &mut w)?;
+    window(l0.as_borrowed(), x, y, &mut w)?;
     let (mut num, mut nw) = (0.0f32, 0.0f32);
     for k in 0..SIDE * SIDE {
         num += w[k] * fine.value[k];

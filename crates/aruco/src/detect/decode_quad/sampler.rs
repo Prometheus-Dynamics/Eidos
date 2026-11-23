@@ -27,7 +27,7 @@ impl BitGridSampler {
         if self.config.sample_mode == BitGridSampleMode::Mean3x3Otsu {
             let mut grid = [0u8; MAX_GRID_CELLS];
             let count = sample_full_grid_mean3x3(
-                GridSource::from_frame(args.frame)?,
+                &GridSource::from_frame(args.frame)?,
                 args.quad,
                 sample_size,
                 &mut grid,
@@ -51,7 +51,7 @@ impl BitGridSampler {
             || self.config.sample_mode == BitGridSampleMode::Mean3x3BestHammingPerspective
         {
             return self.sample_packed_bytes_adaptive_otsu(
-                rows,
+                &rows,
                 quad,
                 marker_size,
                 border_bits,
@@ -60,7 +60,7 @@ impl BitGridSampler {
         }
         if self.config.sample_mode == BitGridSampleMode::Mean3x3BorderAdaptive {
             return self.sample_packed_bytes_border_adaptive(
-                rows,
+                &rows,
                 quad,
                 marker_size,
                 border_bits,
@@ -70,7 +70,7 @@ impl BitGridSampler {
         if self.config.sample_mode == BitGridSampleMode::Mean3x3BorderSweep3 {
             let mut payload = [0u8; 49];
             let (payload_count, threshold) = self.sample_payload_and_border_threshold(
-                rows,
+                &rows,
                 quad,
                 border_bits,
                 sample_size,
@@ -92,7 +92,7 @@ impl BitGridSampler {
                 let sample = sample_quad_point(quad, u, v);
                 let sx = sample.x.round() as i32;
                 let sy = sample.y.round() as i32;
-                if self.sample_cell(rows, sx, sy)? >= self.config.threshold {
+                if self.sample_cell(&rows, sx, sy)? >= self.config.threshold {
                     packed[index / 8] |= 1 << (7 - (index % 8));
                 }
             }
@@ -102,7 +102,7 @@ impl BitGridSampler {
 
     fn sample_packed_bytes_adaptive_otsu(
         &mut self,
-        rows: LumaRows<'_>,
+        rows: &LumaRows<'_>,
         quad: SampleQuad,
         marker_size: usize,
         border_bits: usize,
@@ -132,7 +132,7 @@ impl BitGridSampler {
         Ok(packed)
     }
 
-    fn sample_cell(&self, rows: LumaRows<'_>, sx: i32, sy: i32) -> EidosResult<u8> {
+    fn sample_cell(&self, rows: &LumaRows<'_>, sx: i32, sy: i32) -> EidosResult<u8> {
         match self.config.sample_mode {
             BitGridSampleMode::Point => {
                 sample_luma(BorderMode::Clamp, rows, rows.width(), rows.len(), sx, sy)
@@ -181,7 +181,7 @@ impl BitGridSampler {
 
     fn sample_packed_bytes_border_adaptive(
         &mut self,
-        rows: LumaRows<'_>,
+        rows: &LumaRows<'_>,
         quad: SampleQuad,
         _marker_size: usize,
         border_bits: usize,
@@ -203,7 +203,7 @@ impl BitGridSampler {
 
     fn sample_payload_and_border_threshold(
         &self,
-        rows: LumaRows<'_>,
+        rows: &LumaRows<'_>,
         quad: SampleQuad,
         border_bits: usize,
         sample_size: usize,
@@ -255,7 +255,7 @@ impl BitGridSampler {
 
     pub(crate) fn sample_payload_values_from_rows(
         &self,
-        rows: LumaRows<'_>,
+        rows: &LumaRows<'_>,
         quad_arg: &ArucoQuad,
         values: &mut [u8; 49],
     ) -> EidosResult<usize> {
@@ -428,7 +428,7 @@ impl BitGridSampler {
 
     pub(crate) fn sample_payload_values_with_border_threshold_from_rows(
         &self,
-        rows: LumaRows<'_>,
+        rows: &LumaRows<'_>,
         quad_arg: &ArucoQuad,
         values: &mut [u8; 49],
     ) -> EidosResult<(usize, u8)> {

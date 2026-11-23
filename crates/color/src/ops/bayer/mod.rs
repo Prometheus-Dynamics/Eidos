@@ -1,5 +1,6 @@
 use super::*;
 use crate::ops::baseline::{copy_single_plane_to_luma, demosaic_bayer_to_packed};
+use eidos_core::FrameLeaseCompat as _;
 
 static BAYER_TO_LUMA_PATHS: [CvPathDeclaration; 8] = format_pair_paths(
     CvOperationId::ColorBayerToLuma,

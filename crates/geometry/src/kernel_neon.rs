@@ -40,7 +40,7 @@ fn row_lanes(rows: &[&[u8]], index: usize) -> [u8; 4] {
 // EidosError has drop glue: built eagerly, every call drops it again.
 #[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn sample_interior(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
     bpp: usize,
@@ -195,6 +195,7 @@ mod tests {
     use super::*;
     use crate::resize::resize_channel_sum_scalar;
     use daedalus_accel::Backend::Neon64;
+    use eidos_core::FrameLeaseCompat as _;
     use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
     use std::vec::Vec;
 
@@ -269,7 +270,7 @@ mod tests {
                                 y: (rng.next() % (height as u32 * 256)) as f32 / 256.0 - 1.0,
                             };
                             let scalar = crate::warp::sample_kernel_scalar(
-                                rows,
+                                &rows,
                                 width,
                                 height,
                                 bpp,
@@ -279,7 +280,7 @@ mod tests {
                             )
                             .unwrap();
                             let lanes =
-                                sample_interior(rows, width, height, bpp, point, kernel).unwrap();
+                                sample_interior(&rows, width, height, bpp, point, kernel).unwrap();
                             if let Some(lanes) = lanes {
                                 assert_eq!(lanes, scalar, "{width} {bpp} {kernel:?} {point:?}");
                                 compared += 1;

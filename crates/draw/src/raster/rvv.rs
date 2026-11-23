@@ -18,6 +18,7 @@
 
 use super::{DrawRows, EidosResult, PointI, RectI, Rgba8};
 use crate::BlendMode;
+use eidos_core::FrameLeaseCompat as _;
 use eidos_frame::PackedChannels;
 
 /// Per-strip work: set every channel, blend it, or add to it.

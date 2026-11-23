@@ -7,11 +7,13 @@ use eidos_aruco::{
     ArucoDictionaryKind, BitGrid, CornerRefiner, MarkerValidationConfig, MarkerValidator,
     QuadDecodePolicy, QuadDetectionDecoder, SUBPIXEL_QUAD_EDGE_OFFSET, dictionary,
 };
-use eidos_core::{BufferPool, FrameLease};
+use eidos_core::FrameLease;
+use eidos_core::prelude::*;
 use eidos_detectors::aruco::{
     ArucoMaskPrepConfig, CandidateQuadFinderConfig, TagTrackerConfig, TrackedTagArgs,
     TrackedTagConfig, TrackedTagDetector, TrackedTagOutput, TrackedTagStages,
 };
+use eidos_frame::pyramid::box_downscale_luma;
 use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
 
 const WIDTH: u32 = 640;
@@ -22,7 +24,7 @@ const HEIGHT: u32 = 400;
 /// 2.1 x 3.8 px cells (13 x 23 px), drifting a third of a pixel per frame,
 /// area-sampled 4x4 per pixel and blurred by a 3x3 box, as a camera images
 /// a distant tag.
-fn scene(index: usize, pool: &BufferPool) -> FrameLease {
+fn scene(index: usize) -> (FrameLease, FrameLease) {
     let (cell_w, cell_h) = (2.1f32, 3.8f32);
     let dict = dictionary(ArucoDictionaryKind::AprilTag16h5);
     let grid = BitGrid::from_marker(dict, 6, 0).expect("grid");
@@ -98,7 +100,8 @@ fn scene(index: usize, pool: &BufferPool) -> FrameLease {
                 *value = (sum / 9.0).round() as u8;
             }
         });
-    frame.with_box_pyramid_in(1, 1, pool).expect("pyramid")
+    let level = box_downscale_luma(&frame, 1).expect("pyramid");
+    (frame, level)
 }
 
 fn detector(fine: bool) -> TrackedTagDetector {
@@ -150,8 +153,7 @@ fn signature(out: &TrackedTagOutput) -> Vec<(u32, [[u32; 2]; 4])> {
 
 #[test]
 fn full_resolution_searches_find_and_keep_a_tag_too_thin_for_the_level() {
-    let pool = BufferPool::lazy(0, FRAMES);
-    let frames: Vec<FrameLease> = (0..FRAMES).map(|index| scene(index, &pool)).collect();
+    let frames: Vec<(FrameLease, FrameLease)> = (0..FRAMES).map(scene).collect();
     let (mut level_only, mut fine) = (detector(false), detector(true));
     // For checking: full searches of the level at the mask offset and at
     // the window offset (3), and the coarse pass's and the full-resolution
@@ -167,8 +169,7 @@ fn full_resolution_searches_find_and_keep_a_tag_too_thin_for_the_level() {
         TrackedTagOutput::default(),
     );
     let (mut level_seen, mut fine_seen, mut first, mut added, mut bands) = (0, 0, None, 0, 0);
-    for (index, frame) in frames.iter().enumerate() {
-        let level = frame.pyramid_level(1).expect("level");
+    for (index, (frame, level)) in frames.iter().enumerate() {
         let args = TrackedTagArgs { frame, level };
         level_only
             .apply_into(args, &mut level_out)

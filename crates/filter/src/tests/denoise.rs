@@ -354,24 +354,30 @@ fn speckle_packed_aliases_and_luma_outputs_use_the_paired_route() {
 #[test]
 fn speckle_facade_rejects_shared_external_backing() {
     use eidos_core::{
-        ColorSpace, ExternalBacking, FrameMeta, MediaFormat, PlaneLayout, Resolution,
+        BufferMemory, BufferSize, ColorRange, ColorSpace, FrameEntry, FramePool, HostMemory,
+        Layouts, MediaFormat, MemoryKind, PlaneLayout, Resolution,
     };
     use std::sync::Arc;
 
-    struct HostBacking(Vec<u8>);
+    struct HostBacking(Arc<HostMemory>);
 
-    impl ExternalBacking for HostBacking {
-        fn plane_data(&self, index: usize) -> Option<&[u8]> {
-            (index == 0).then_some(self.0.as_slice())
+    // SAFETY: `self.0` is an `Arc<HostMemory>` kept alive by `HostBacking`; used in aliasing tests.
+    #[allow(unsafe_code)]
+    unsafe impl BufferMemory for HostBacking {
+        fn kind(&self) -> MemoryKind {
+            MemoryKind::Host
         }
 
-        fn host_spans(&self, span: &mut dyn FnMut(usize, usize)) -> bool {
-            span(self.0.as_ptr() as usize, self.0.len());
+        fn len(&self) -> usize {
+            self.0.len()
+        }
+
+        fn cpu_ptr(&self) -> Option<core::ptr::NonNull<u8>> {
+            self.0.cpu_ptr()
+        }
+
+        fn cpu_writable(&self) -> bool {
             true
-        }
-
-        fn backing_bytes(&self) -> Option<usize> {
-            Some(self.0.len())
         }
     }
 
@@ -381,31 +387,34 @@ fn speckle_facade_rejects_shared_external_backing() {
         FourCc::R8,
         Resolution::new(WIDTH as u32, HEIGHT as u32).expect("Speckle alias resolution"),
         ColorSpace::Unknown,
-    );
-    let backing: Arc<dyn ExternalBacking> = Arc::new(HostBacking(vec![17; WIDTH * HEIGHT]));
-    let src = FrameLease::from_external(
-        FrameMeta::new(format, 0),
-        [PlaneLayout {
-            offset: 0,
         ColorRange::Unknown,
-            len: WIDTH * HEIGHT,
-            stride: WIDTH,
-        }]
-        .into_iter()
-        .collect(),
-        backing.clone(),
     );
-    let mut dst = LumaFrame::from_frame_unchecked(FrameLease::from_external(
-        FrameMeta::new(format, 0),
-        [PlaneLayout {
-            offset: 0,
-            len: WIDTH * HEIGHT,
-            stride: WIDTH,
-        }]
-        .into_iter()
-        .collect(),
-        backing,
-    ));
+    let layouts = Layouts::new(&[PlaneLayout::new(0, WIDTH, WIDTH * HEIGHT)]).expect("layouts");
+    let shared = Arc::new(HostMemory::new(WIDTH * HEIGHT));
+    let src_pool: FramePool<()> = FramePool::new(
+        BufferSize::new(WIDTH * HEIGHT, 0),
+        [Box::new(HostBacking(shared.clone())) as Box<dyn BufferMemory>],
+    )
+    .expect("src pool");
+    let dst_pool: FramePool<()> = FramePool::new(
+        BufferSize::new(WIDTH * HEIGHT, 0),
+        [Box::new(HostBacking(shared)) as Box<dyn BufferMemory>],
+    )
+    .expect("dst pool");
+    let mut src = src_pool
+        .acquire(FrameEntry::new(0, 0, format, layouts))
+        .expect("src");
+    src.write()
+        .expect("write")
+        .plane(0)
+        .expect("plane")
+        .data
+        .fill(17);
+    let mut dst = LumaFrame::from_frame_unchecked(
+        dst_pool
+            .acquire(FrameEntry::new(0, 0, format, layouts))
+            .expect("dst"),
+    );
 
     let err = SpeckleDenoise::new(SpeckleDenoiseConfig {
         radius: 1,

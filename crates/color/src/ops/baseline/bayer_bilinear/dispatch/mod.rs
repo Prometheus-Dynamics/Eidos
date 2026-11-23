@@ -1,4 +1,5 @@
 use super::*;
+use eidos_core::FrameLeaseCompat as _;
 /// The backend that wrote most demosaiced pixels and the executor that ran
 /// the rows.
 pub(crate) type DemosaicRun = (CvBackendKind, eidos_frame::row_execution::ExecutionSummary);

@@ -131,7 +131,7 @@ pub(crate) fn rounded_mean_threshold_value_with_table(
 }
 
 pub(crate) fn ensure_luma_ring_row(
-    src: eidos_frame::LumaRows<'_>,
+    src: &eidos_frame::LumaRows<'_>,
     width: usize,
     y: usize,
     luma_row_ring: &mut [u8],

@@ -138,7 +138,7 @@ impl NearestResizer {
             );
             self.metrics
                 .select_backend(CvBackendKind::ScalarSpecialized);
-            let result = resize_linear(src_rows, args.dst, &self.linear_x, &self.linear_y, bpp);
+            let result = resize_linear(&src_rows, args.dst, &self.linear_x, &self.linear_y, bpp);
             self.finish_resize_metrics(timer, result, metrics_input)
         } else if args.interpolation == Interpolation::Area {
             if let Some(result) = resize_area_half_fast(
@@ -158,7 +158,7 @@ impl NearestResizer {
             self.metrics
                 .select_backend(CvBackendKind::ScalarSpecialized);
             let result = resize_area_downscale(
-                src_rows, args.dst, src_width, src_height, dst_height, dst_width, bpp,
+                &src_rows, args.dst, src_width, src_height, dst_height, dst_width, bpp,
             );
             self.finish_resize_metrics(timer, result, metrics_input)
         } else if let Some(kernel) =
@@ -171,7 +171,7 @@ impl NearestResizer {
                 height: src_height as u32,
             };
             let result = self.resize_kernel_rows(
-                src_rows, args.dst, whole, dst_width, dst_height, bpp, kernel,
+                &src_rows, args.dst, whole, dst_width, dst_height, bpp, kernel,
             );
             self.finish_resize_metrics(timer, result, metrics_input)
         } else {
@@ -265,12 +265,22 @@ impl NearestResizer {
         self.metrics
             .select_backend(CvBackendKind::ScalarSpecialized);
         let result = match args.interpolation {
-            Interpolation::Nearest => {
-                resize_roi_nearest(src_rows, args.dst, args.src_roi, dst_width, dst_height, bpp)
-            }
-            Interpolation::Linear | Interpolation::LinearFixedPoint => {
-                resize_roi_linear(src_rows, args.dst, args.src_roi, dst_width, dst_height, bpp)
-            }
+            Interpolation::Nearest => resize_roi_nearest(
+                &src_rows,
+                args.dst,
+                args.src_roi,
+                dst_width,
+                dst_height,
+                bpp,
+            ),
+            Interpolation::Linear | Interpolation::LinearFixedPoint => resize_roi_linear(
+                &src_rows,
+                args.dst,
+                args.src_roi,
+                dst_width,
+                dst_height,
+                bpp,
+            ),
             Interpolation::Cubic | Interpolation::Lanczos3 => {
                 let kernel =
                     crate::interp_weights::SeparableKernel::from_interpolation(args.interpolation)
@@ -278,7 +288,7 @@ impl NearestResizer {
                             reason: "unsupported ROI resize interpolation",
                         })?;
                 self.resize_kernel_rows(
-                    src_rows,
+                    &src_rows,
                     args.dst,
                     args.src_roi,
                     dst_width,
@@ -298,7 +308,7 @@ impl NearestResizer {
     #[allow(clippy::too_many_arguments)]
     fn resize_kernel_rows(
         &mut self,
-        src_rows: eidos_core::VisibleRows<'_>,
+        src_rows: &eidos_core::VisibleRows<'_>,
         dst: &mut eidos_core::FrameLease,
         roi: crate::RectI,
         dst_width: usize,

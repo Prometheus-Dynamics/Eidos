@@ -51,24 +51,28 @@ impl MergeMasks {
             // Strided planes stay serial in a frame loop of their own.
             let dst_width = args.dst.as_frame().plane_shape(0)?.width;
             // Up to `INLINE_MASKS` sources keep their row views on the stack.
-            let (mut inline_rows, heap_rows);
-            let mask_rows: &[eidos_core::VisibleRows<'_>] = match args.masks.first() {
-                None => &[],
-                Some(first) if args.masks.len() <= INLINE_MASKS => {
-                    inline_rows = [first.as_frame().visible_rows(0)?; INLINE_MASKS];
-                    for (rows, mask) in inline_rows.iter_mut().zip(args.masks) {
-                        *rows = mask.as_frame().visible_rows(0)?;
-                    }
-                    &inline_rows[..args.masks.len()]
+            let mut inline_rows: [Option<eidos_core::VisibleRows<'_>>; INLINE_MASKS] =
+                core::array::from_fn(|_| None);
+            let (inline_refs, heap_rows, heap_refs);
+            let mask_rows: &[&eidos_core::VisibleRows<'_>] = if args.masks.is_empty() {
+                &[]
+            } else if args.masks.len() <= INLINE_MASKS {
+                for (slot, mask) in inline_rows.iter_mut().zip(args.masks) {
+                    *slot = Some(mask.as_frame().visible_rows(0)?);
                 }
-                Some(_) => {
-                    heap_rows = args
-                        .masks
-                        .iter()
-                        .map(|mask| mask.as_frame().visible_rows(0))
-                        .collect::<Result<Vec<_>, _>>()?;
-                    &heap_rows
-                }
+                let first = inline_rows[0].as_ref().expect("non-empty masks");
+                inline_refs = core::array::from_fn::<_, INLINE_MASKS, _>(|i| {
+                    inline_rows[i].as_ref().unwrap_or(first)
+                });
+                &inline_refs[..args.masks.len()]
+            } else {
+                heap_rows = args
+                    .masks
+                    .iter()
+                    .map(|mask| mask.as_frame().visible_rows(0))
+                    .collect::<Result<Vec<_>, _>>()?;
+                heap_refs = heap_rows.iter().collect::<Vec<_>>();
+                &heap_refs
             };
             let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
             let (result, backend) =
@@ -106,17 +110,21 @@ fn merge_tight_planes(
     if masks.len() > INLINE_MASKS {
         return Ok(None);
     }
-    let mut planes: [&[u8]; INLINE_MASKS] = [&[]; INLINE_MASKS];
-    for (plane, mask) in planes.iter_mut().zip(masks) {
+    let mut plane_views: [Option<eidos_core::PlaneView<'_>>; INLINE_MASKS] =
+        core::array::from_fn(|_| None);
+    for (plane, mask) in plane_views.iter_mut().zip(masks) {
         match mask.as_frame().try_as_contiguous_visible_plane(0)? {
-            Some(data) => *plane = data,
+            Some(data) => *plane = Some(data),
             None => return Ok(None),
         }
     }
+    let planes: [&[u8]; INLINE_MASKS] =
+        core::array::from_fn(|i| plane_views[i].as_deref().unwrap_or(&[]));
     let shape = dst.as_frame().plane_shape(0)?;
-    let Some(dst) = dst.as_frame_mut().try_as_contiguous_visible_plane_mut(0)? else {
+    let Some(mut dst) = dst.as_frame_mut().try_as_contiguous_visible_plane_mut(0)? else {
         return Ok(None);
     };
+    let dst = dst.data();
     let planes = &planes[..masks.len()];
     // Rayon's per-call cost loses to the two-mask OR at 640x480 (0.6x
     // serial) and ties at 720p; from 1080p it is 1.5-3x faster.
@@ -146,7 +154,7 @@ fn merge_tight_planes(
 /// ORs row `y` of every source into `dst` and returns the backend that
 /// wrote it.
 fn merge_mask_row(
-    mask_rows: &[eidos_core::VisibleRows<'_>],
+    mask_rows: &[&eidos_core::VisibleRows<'_>],
     y: usize,
     vector: bool,
     dst: &mut [u8],
@@ -163,8 +171,8 @@ fn merge_mask_row(
     // place.
     let backend = merge_slices(
         &[
-            source_row(&mask_rows[0], y, width)?,
-            source_row(&mask_rows[1], y, width)?,
+            source_row(mask_rows[0], y, width)?,
+            source_row(mask_rows[1], y, width)?,
         ],
         vector,
         dst,
@@ -176,7 +184,7 @@ fn merge_mask_row(
 }
 
 fn source_row<'a>(
-    rows: &eidos_core::VisibleRows<'a>,
+    rows: &'a eidos_core::VisibleRows<'_>,
     y: usize,
     width: usize,
 ) -> EidosResult<&'a [u8]> {

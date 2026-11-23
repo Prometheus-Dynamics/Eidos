@@ -50,7 +50,7 @@ impl ParallelWindow {
     }
 
     /// Whether the automatic scheduler runs `src` on Rayon.
-    pub(crate) fn applies(src: LumaRows<'_>) -> bool {
+    pub(crate) fn applies(src: &LumaRows<'_>) -> bool {
         row_execution::auto_prefers_rayon(src.len(), src.width().saturating_mul(src.len()))
     }
 
@@ -68,10 +68,10 @@ impl ParallelWindow {
         // with the decode pass than on the serial rings, so no gate.
         let hint = RowExecutionWorkHint::Balanced;
         let derived = !matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12);
-        if !Self::applies(src) || (derived && !DerivedLumaPlane::applies(src, hint)) {
+        if !Self::applies(&src) || (derived && !DerivedLumaPlane::applies(&src, hint)) {
             return Ok(None);
         }
-        let mut executor = self.luma.decode(src, hint)?;
+        let mut executor = self.luma.decode(&src, hint)?;
         let rows = self.luma.rows_or(src)?;
         executor.merge(window_threshold_parallel(
             rule,
@@ -94,7 +94,7 @@ impl ParallelWindow {
         src: LumaRows<'_>,
         dst: &mut FrameLease,
     ) -> EidosResult<Option<ExecutionSummary>> {
-        self.stats.run(rule, radius, src, dst)
+        self.stats.run(rule, radius, &src, dst)
     }
 }
 
@@ -114,7 +114,7 @@ pub(crate) fn try_parallel(
     let shape = args.dst.as_frame().plane_shape(0)?;
     if rows.len() != shape.height
         || rows.width() != shape.row_bytes
-        || !ParallelWindow::applies(rows)
+        || !ParallelWindow::applies(&rows)
     {
         return Ok(None);
     }

@@ -10,11 +10,11 @@ use eidos_core::prelude::*;
 // every source format.
 
 #[derive(Clone, Copy)]
-pub(crate) struct ThresholdStateRows<'a> {
+pub(crate) struct ThresholdStateRows<'a, 'b> {
     pub(crate) low: u8,
     pub(crate) high: u8,
-    pub(crate) prev: LumaRows<'a>,
-    pub(crate) current: LumaRows<'a>,
+    pub(crate) prev: &'a LumaRows<'b>,
+    pub(crate) current: &'a LumaRows<'b>,
     pub(crate) width: usize,
 }
 
@@ -22,8 +22,8 @@ pub(crate) struct ThresholdStateRows<'a> {
 /// frame without rows reports `ScalarSpecialized`.
 pub(crate) fn threshold_hysteresis_rows(
     config: ThresholdDifferenceConfig,
-    prev: LumaRows<'_>,
-    current: LumaRows<'_>,
+    prev: &LumaRows<'_>,
+    current: &LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
     state_ring: &mut Vec<u8>,
     state_tags: &mut Vec<usize>,
@@ -35,8 +35,8 @@ pub(crate) fn threshold_hysteresis_rows(
         current,
         width: prev.width(),
     };
-    if let Some(dst) = dst.try_as_contiguous_visible_plane_mut(0)? {
-        return threshold_hysteresis_rows_contiguous(rows, dst, state_ring, state_tags);
+    if let Some(mut dst) = dst.try_as_contiguous_visible_plane_mut(0)? {
+        return threshold_hysteresis_rows_contiguous(rows, dst.data(), state_ring, state_tags);
     }
     let mut dst = dst.visible_rows_mut(0)?;
     threshold_hysteresis_rows_strided(rows, &mut dst, state_ring, state_tags)
@@ -60,8 +60,8 @@ impl StateRing {
 /// `None` when the automatic scheduler would stay serial.
 pub(crate) fn threshold_hysteresis_rows_parallel(
     config: ThresholdDifferenceConfig,
-    prev: LumaRows<'_>,
-    current: LumaRows<'_>,
+    prev: &LumaRows<'_>,
+    current: &LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
     pool: &eidos_frame::worker_scratch::WorkerScratchPool<StateRing>,
 ) -> EidosResult<
@@ -127,7 +127,7 @@ pub(crate) fn threshold_hysteresis_rows_parallel(
 }
 /// Masks rows in pairs, which share three of their four state rows.
 fn threshold_hysteresis_rows_contiguous(
-    rows: ThresholdStateRows<'_>,
+    rows: ThresholdStateRows<'_, '_>,
     dst: &mut [u8],
     state_ring: &mut Vec<u8>,
     state_tags: &mut Vec<usize>,
@@ -158,7 +158,7 @@ fn threshold_hysteresis_rows_contiguous(
 }
 
 fn threshold_hysteresis_rows_strided(
-    rows: ThresholdStateRows<'_>,
+    rows: ThresholdStateRows<'_, '_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     state_ring: &mut Vec<u8>,
     state_tags: &mut Vec<usize>,
@@ -179,7 +179,7 @@ fn threshold_hysteresis_rows_strided(
 
 /// The state rows above, at and below `y`, clamped at the frame edges.
 fn threshold_state_triplet<'a>(
-    rows: &ThresholdStateRows<'_>,
+    rows: &ThresholdStateRows<'_, '_>,
     y: usize,
     state_ring: &'a mut [u8],
     state_tags: &mut [usize],
@@ -199,7 +199,7 @@ fn threshold_state_triplet<'a>(
 
 /// Fills the ring slot for state row `y` unless it already holds it.
 fn ensure_threshold_state_row(
-    rows: &ThresholdStateRows<'_>,
+    rows: &ThresholdStateRows<'_, '_>,
     y: usize,
     state_ring: &mut [u8],
     state_tags: &mut [usize],

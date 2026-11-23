@@ -14,12 +14,14 @@ pub(crate) fn fill_first_plane(
     row_bytes: usize,
     pattern: FixturePattern,
 ) {
-    let mut planes = frame.planes_mut();
-    let Some(mut plane) = planes.pop() else {
+    let Some(mut planes) = frame.write() else {
         return;
     };
-    let stride = plane.stride();
-    let data = plane.data();
+    let Some(plane) = planes.plane(0) else {
+        return;
+    };
+    let stride = plane.stride;
+    let data = plane.data;
     for y in 0..size.height as usize {
         let row_start = y * stride;
         let visible_end = row_start.saturating_add(row_bytes).min(data.len());
@@ -34,9 +36,11 @@ pub(crate) fn fill_first_plane(
 /// Fills the first plane's bytes from `start` on (past its `stride *
 /// height` rows) with `value`.
 pub(crate) fn fill_after_rows(frame: &mut FrameLease, start: usize, value: u8) {
-    let mut planes = frame.planes_mut();
-    if let Some(mut plane) = planes.pop()
-        && let Some(tail) = plane.data().get_mut(start..)
+    let Some(mut planes) = frame.write() else {
+        return;
+    };
+    if let Some(plane) = planes.plane(0)
+        && let Some(tail) = plane.data.get_mut(start..)
     {
         tail.fill(value);
     }

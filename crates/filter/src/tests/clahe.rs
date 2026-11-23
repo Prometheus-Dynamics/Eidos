@@ -64,9 +64,9 @@ fn clahe_preserves_tile_padding() {
 fn clahe_exact_8x8_tile_matches_expected_equalization() {
     let mut frame = luma_dst(8, 8, 0);
     {
-        let mut planes = frame.as_frame_mut().planes_mut();
-        let mut plane = planes.pop().expect("clahe plane");
-        for (index, value) in plane.data().iter_mut().take(64).enumerate() {
+        let mut write = frame.as_frame_mut().write().expect("write");
+        let plane = write.plane(0).expect("clahe plane");
+        for (index, value) in plane.data.iter_mut().take(64).enumerate() {
             *value = index as u8;
         }
     }
@@ -227,9 +227,9 @@ fn clahe_matches_oracle_across_bench_fixture_patterns() {
 fn clahe_reuses_tile_histogram_table_and_touched_bins() {
     let mut dense = luma_dst(16, 16, 0);
     {
-        let mut planes = dense.as_frame_mut().planes_mut();
-        let mut plane = planes.pop().expect("dense plane");
-        for (index, value) in plane.data().iter_mut().take(16 * 16).enumerate() {
+        let mut write = dense.as_frame_mut().write().expect("write");
+        let plane = write.plane(0).expect("dense plane");
+        for (index, value) in plane.data.iter_mut().take(16 * 16).enumerate() {
             *value = index as u8;
         }
     }
@@ -264,9 +264,9 @@ fn clahe_reuses_tile_histogram_table_and_touched_bins() {
 fn clahe_64bin_preallocates_touched_bins_without_first_call_growth() {
     let mut frame = luma_dst(16, 16, 0);
     {
-        let mut planes = frame.as_frame_mut().planes_mut();
-        let mut plane = planes.pop().expect("plane");
-        for (index, value) in plane.data().iter_mut().take(16 * 16).enumerate() {
+        let mut write = frame.as_frame_mut().write().expect("write");
+        let plane = write.plane(0).expect("plane");
+        for (index, value) in plane.data.iter_mut().take(16 * 16).enumerate() {
             *value = index as u8;
         }
     }

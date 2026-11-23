@@ -1,4 +1,5 @@
 use crate::{BlendMode, EidosResult, Rgba8};
+use eidos_core::FrameLeaseCompat as _;
 use eidos_core::{
     CvBackendKind, CvDimensions, CvMetricsState, CvPathKind, CvRun, EidosError, FrameLease,
     VisibleRowMut, VisibleRowsMut,

@@ -9,7 +9,10 @@ use eidos::{
         RgbToHsvFrame, RgbToLabFrame,
     },
     contour::{ContourFinder, ContourFinderArgs, ContourFinderConfig, ContourTraceAlgorithm},
-    core::{ColorSpace, EidosError, FourCc, MediaFormat, Resolution, Rgba8},
+    core::{
+        ColorRange, ColorSpace, EidosError, FourCc, FrameLeaseCompat as _, MediaFormat, Resolution,
+        Rgba8, allocate_host_frame,
+    },
     draw::{ContourDrawArgs, ContourDrawer, DrawArgs, DrawConfig, DrawPrimitive, PrimitiveDrawer},
     geometry::{AffineTransform, FrameWarper, Interpolation, PointI, RectI, WarpAffineArgs},
     mask::{AdaptiveMeanThreshold, AdaptiveThresholdConfig, ThresholdArgs},
@@ -220,10 +223,12 @@ fn allocate_frame(
     let resolution = Resolution::new(width, height).ok_or(EidosError::InvalidFrameDescriptor {
         reason: "visual sanity dimensions must be non-zero",
     })?;
-    Ok(FrameLease::allocate_host_owned(
-        MediaFormat::new(fourcc, resolution, color_space),
+    allocate_host_frame(
+        MediaFormat::new(fourcc, resolution, color_space, ColorRange::Unknown),
         0,
-    )?)
+        None,
+        None,
+    )
 }
 
 fn synthetic_luma_frame(width: u32, height: u32) -> Result<FrameLease, EidosError> {

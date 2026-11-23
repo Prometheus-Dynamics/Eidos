@@ -4,7 +4,7 @@ use crate::{
 };
 use eidos_core::{
     CvBackendKind, CvDimensions, CvOperationId, CvParallelismKind, CvPathDeclaration, CvPathKind,
-    EidosError, FourCc,
+    EidosError, FourCc, FrameLeaseCompat as _,
 };
 use eidos_frame::backend_tally::{note, tally};
 use eidos_frame::{
@@ -123,12 +123,12 @@ impl MotionHighlighter {
         let tight_mask = args.mask.as_frame().try_as_contiguous_visible_plane(0)?;
         let result: EidosResult<(CvParallelismKind, usize, CvBackendKind)> = if let Some(mask_plane) =
             tight_mask
-            && let Some(frame_plane) = args.frame.try_as_contiguous_visible_plane_mut(0)?
+            && let Some(mut frame_plane) = args.frame.try_as_contiguous_visible_plane_mut(0)?
         {
             let bpp = channels.bytes_per_pixel();
             let (execution, backend) = tally(CvBackendKind::ScalarSpecialized, || {
                 eidos_frame::row_execution::for_each_tight_band_mut(
-                    frame_plane,
+                    frame_plane.data(),
                     height,
                     width * bpp,
                     eidos_frame::row_execution::RowExecutionPolicy::Auto,

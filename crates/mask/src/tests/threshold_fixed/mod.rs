@@ -1,4 +1,5 @@
 use super::*;
+use eidos_core::FrameLeaseCompat as _;
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 
 use eidos_core::{
@@ -805,7 +806,13 @@ fn thresholds_nv12_luma_plane_without_touching_uv() {
         .for_each_row_mut(|_, mut row| {
             row.data().copy_from_slice(&[0, 64, 128, 255]);
         });
-    frame.planes_mut()[1].data().fill(200);
+    frame
+        .write()
+        .expect("write")
+        .plane(1)
+        .expect("uv plane")
+        .data
+        .fill(200);
     let uv_before = frame.planes()[1].data().to_vec();
 
     for output_format in [FixtureFormat::R8, FixtureFormat::Grey] {

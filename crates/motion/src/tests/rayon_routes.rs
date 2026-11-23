@@ -6,7 +6,7 @@
 //! then the reported route is checked against that plan.
 
 use super::*;
-use eidos_core::{CvInstrumentedOp, CvParallelismKind, FrameLease};
+use eidos_core::{CvInstrumentedOp, CvParallelismKind, FrameLease, FrameLeaseCompat as _};
 use eidos_frame::row_execution::{RowExecutionPolicy, RowExecutionWorkHint, planned_parallelism};
 use eidos_test_fixtures::{FixtureFormat, FixturePattern};
 

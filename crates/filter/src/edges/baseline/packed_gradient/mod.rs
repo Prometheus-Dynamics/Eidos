@@ -8,7 +8,7 @@ pub(crate) use orientation_buckets::{ORIENTATION_BUCKETS, ORIENTATION_RATIO_ONE}
 mod orientation_table_tests;
 
 pub(crate) fn gradient_yuyv_luma_ring_clamp_rows(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     luma_ring: &mut Vec<u8>,
     kernel: SobelLikeKernel,
@@ -72,7 +72,7 @@ pub(crate) fn gradient_yuyv_luma_ring_clamp_rows(
 }
 
 pub(crate) fn laplacian_packed_luma_ring_clamp_rows(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     luma_ring: &mut Vec<u8>,
 ) -> EidosResult<()> {
@@ -118,7 +118,7 @@ pub(crate) fn laplacian_packed_luma_ring_clamp_rows(
 }
 
 pub(crate) fn roberts_packed_luma_ring_clamp_rows(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     luma_ring: &mut Vec<u8>,
 ) -> EidosResult<()> {
@@ -155,7 +155,7 @@ pub(crate) fn roberts_packed_luma_ring_clamp_rows(
 }
 
 pub(crate) fn sobel_packed_luma_ring_clamp_rows(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     luma_ring: &mut Vec<u8>,
 ) -> EidosResult<()> {
@@ -163,7 +163,7 @@ pub(crate) fn sobel_packed_luma_ring_clamp_rows(
 }
 
 pub(crate) fn prewitt_packed_luma_ring_clamp_rows(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     luma_ring: &mut Vec<u8>,
 ) -> EidosResult<()> {
@@ -171,7 +171,7 @@ pub(crate) fn prewitt_packed_luma_ring_clamp_rows(
 }
 
 pub(crate) fn scharr_packed_luma_ring_clamp_rows(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     luma_ring: &mut Vec<u8>,
 ) -> EidosResult<()> {
@@ -179,7 +179,7 @@ pub(crate) fn scharr_packed_luma_ring_clamp_rows(
 }
 
 pub(crate) fn gradient_packed_luma_ring_clamp_rows(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     luma_ring: &mut Vec<u8>,
     kernel: SobelLikeKernel,
@@ -245,7 +245,7 @@ pub(crate) fn write_gradient_magnitude_luma_row(
 }
 
 pub(crate) fn laplacian_clamp_strided_row(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     y: usize,
     stride: usize,
     dst: &mut [u8],
@@ -439,7 +439,7 @@ fn write_laplacian_yuyv_clamp_row(a: &[u8], b: &[u8], c: &[u8], width: usize, ds
 }
 
 pub(crate) fn roberts_clamp_strided_row<const STRIDE: usize>(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     y: usize,
     dst: &mut [u8],
 ) -> EidosResult<()> {
@@ -677,11 +677,11 @@ pub(crate) fn sobel_components_from_samples(samples: [i16; 9]) -> (i16, i16) {
     )
 }
 
-pub(crate) fn clamp_triplet(
-    src: LumaRows<'_>,
+pub(crate) fn clamp_triplet<'a>(
+    src: &'a LumaRows<'_>,
     y: usize,
     height: usize,
-) -> EidosResult<[LumaRow<'_>; 3]> {
+) -> EidosResult<[LumaRow<'a>; 3]> {
     let up = y.saturating_sub(1);
     let down = y.saturating_add(1).min(height.saturating_sub(1));
     Ok([src.row(up)?, src.row(y)?, src.row(down)?])
@@ -716,7 +716,7 @@ pub(crate) fn rgb_luma(r: u8, g: u8, b: u8) -> u8 {
 }
 
 pub(crate) fn ensure_packed_luma_ring_row(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     y: usize,
     luma_ring: &mut [u8],

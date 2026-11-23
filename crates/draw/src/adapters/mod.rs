@@ -16,6 +16,7 @@ use eidos_aruco::ArucoDetection2d;
 use eidos_calibration::{
     CameraCalibration, DevicePose, Point3, Rotation3, Translation3, project_camera_point,
 };
+use eidos_core::FrameLeaseCompat as _;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 use eidos_core::{

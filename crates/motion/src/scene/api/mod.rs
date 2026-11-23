@@ -5,7 +5,9 @@ pub(crate) use crate::{
     SceneChangeScorer,
 };
 pub(crate) use eidos_core::FrameLease;
-use eidos_core::{CvBackendKind, CvDimensions, CvOperationId, CvRun, FourCc};
+use eidos_core::{
+    CvBackendKind, CvDimensions, CvOperationId, CvRun, FourCc, FrameLeaseCompat as _,
+};
 pub(crate) use eidos_frame::LumaRows;
 use eidos_frame::luma_row_pair_delta_stats_backend;
 use eidos_frame::row_execution::ExecutionSummary;
@@ -86,8 +88,8 @@ impl SceneChangeScorer {
         prev: &FrameLease,
         current: &FrameLease,
         work: impl FnOnce(
-            LumaRows<'_>,
-            LumaRows<'_>,
+            &LumaRows<'_>,
+            &LumaRows<'_>,
         ) -> EidosResult<(T, CvBackendKind, ExecutionSummary)>,
     ) -> EidosResult<T> {
         let descriptor = prev.descriptor();
@@ -102,7 +104,7 @@ impl SceneChangeScorer {
                     luma_pair_rows(prev, current, luma_policy, SHAPE_MISMATCH)?;
                 let path = luma_pair_path(prev_rows.kind(), current_rows.kind());
                 let pixels = (prev_rows.width() as u64).saturating_mul(prev_rows.len() as u64);
-                let (value, backend, executor) = work(prev_rows, current_rows)?;
+                let (value, backend, executor) = work(&prev_rows, &current_rows)?;
                 let run = executor
                     .on(CvRun::new(path, backend))
                     .with_pixels(pixels.saturating_mul(2), 0);

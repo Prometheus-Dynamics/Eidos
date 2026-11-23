@@ -122,12 +122,12 @@ fn gradient_output(
                 // rows run in parallel. Not gated: with the decode the CM5
                 // ran 1080p packed and YUYV gradients 2x faster than serial.
                 executor = derived_luma.decode(
-                    src_rows,
+                    &src_rows,
                     eidos_frame::row_execution::RowExecutionWorkHint::Balanced,
                 )?;
                 let src_rows = derived_luma.rows_or(src_rows)?;
                 match gradient_output_direct_native_rows_parallel(
-                    src_rows,
+                    &src_rows,
                     plan,
                     args.magnitude,
                     orientation,
@@ -138,7 +138,7 @@ fn gradient_output(
                     }
                     None => gradient_output_rows_clamp_direct(
                         config,
-                        src_rows,
+                        &src_rows,
                         args.magnitude,
                         orientation,
                         luma_scratch,
@@ -163,7 +163,7 @@ fn gradient_output(
                 }
                 gradient_output_rows(
                     config,
-                    src_rows,
+                    &src_rows,
                     &mut magnitude_rows,
                     Some(&mut orientation_rows),
                     orientation_values,
@@ -182,7 +182,7 @@ fn gradient_output(
             }
             gradient_output_rows(
                 config,
-                src_rows,
+                &src_rows,
                 &mut magnitude_rows,
                 None,
                 orientation_values,

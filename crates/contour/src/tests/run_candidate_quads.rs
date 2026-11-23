@@ -2,7 +2,7 @@ use super::*;
 use crate::run_outer_contours::{
     RunComponentGate, RunOuterContourScratch, trace_run_outer_contours,
 };
-use eidos_core::MaskFrame;
+use eidos_core::{FrameLeaseCompat as _, MaskFrame};
 use eidos_mask::CompactRunImage;
 use eidos_test_fixtures::{FixtureSize, FrameFixture};
 

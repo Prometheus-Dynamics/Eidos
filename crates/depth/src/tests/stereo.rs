@@ -63,7 +63,8 @@ fn sgbm_depth_of_a_rendered_pair() {
                 ..StereoSgbmConfig::default()
             });
             let mut disparity = Vec::new();
-            sgbm.compute(l, r, &mut disparity).unwrap();
+            sgbm.compute(l.as_borrowed(), r.as_borrowed(), &mut disparity)
+                .unwrap();
             let s = stats(&depth_of(&disparity, focal, width, height), &truth);
             // The 48 leftmost columns have no disparity range.
             assert!(

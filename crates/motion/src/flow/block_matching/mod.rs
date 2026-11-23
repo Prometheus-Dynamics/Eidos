@@ -73,8 +73,8 @@ impl DenseBlockMatcher {
                     "dense block-matching luma source shapes differ",
                 )?;
                 let (width, height) = (prev_rows.width(), prev_rows.len());
-                pack_rows(prev_rows, prev_pixels)?;
-                pack_rows(current_rows, current_pixels)?;
+                pack_rows(&prev_rows, prev_pixels)?;
+                pack_rows(&current_rows, current_pixels)?;
                 let stride = config.stride as usize;
                 field.width = width;
                 field.height = height;
@@ -125,7 +125,7 @@ impl DenseBlockMatcher {
     }
 }
 
-fn pack_rows(rows: LumaRows<'_>, dst: &mut Vec<u8>) -> EidosResult<()> {
+fn pack_rows(rows: &LumaRows<'_>, dst: &mut Vec<u8>) -> EidosResult<()> {
     let width = rows.width();
     dst.resize(width * rows.len(), 0);
     for (y, chunk) in dst.chunks_exact_mut(width.max(1)).enumerate() {

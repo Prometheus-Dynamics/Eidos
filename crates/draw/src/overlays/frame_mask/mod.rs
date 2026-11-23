@@ -8,6 +8,7 @@ pub(crate) use crate::{
     MaskOverlay, MaskOverlayArgs, PreparedFrameOverlayArgs, PreparedMaskOverlayArgs,
     PreparedOverlayWindow, Rgba8,
 };
+use eidos_core::FrameLeaseCompat as _;
 pub(crate) use eidos_core::{
     CvBackendKind, CvDimensions, CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind,
     CvRun, EidosError, FourCc,
@@ -285,18 +286,19 @@ fn overlay_frame(
             // row copy or a saturating add: light rows that Rayon's per-call
             // cost outweighs below 2 MiB.
             if let Some(src_plane) = tight_src
-                && let Some(dst_plane) = dst.try_as_contiguous_visible_plane_mut(0)?
+                && let Some(mut dst_plane) = dst.try_as_contiguous_visible_plane_mut(0)?
             {
+                let dst_slice = dst_plane.data();
                 let policy = if src_bpp == 3 {
                     eidos_frame::row_execution::auto_policy_with_min_bytes(
-                        dst_plane.len(),
+                        dst_slice.len(),
                         ROW_PARALLEL_MIN_BYTES,
                     )
                 } else {
                     eidos_frame::row_execution::RowExecutionPolicy::Auto
                 };
                 return eidos_frame::row_execution::for_each_tight_band_mut(
-                    dst_plane,
+                    dst_slice,
                     height,
                     width * dst_bpp,
                     policy,

@@ -107,7 +107,7 @@ impl MeanSauvolaCascadeThreshold {
                     return box_window_rows(
                         rule,
                         config.radius,
-                        source_rows,
+                        &source_rows,
                         &mut dst_rows,
                         window,
                     )

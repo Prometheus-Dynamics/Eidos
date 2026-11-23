@@ -203,7 +203,7 @@ impl ExactRows for TightRows<'_> {
 /// [`GAUSSIAN_MAX_RADIUS`], exact on every image.
 pub(crate) fn gaussian_blur_rows_exact(
     config: BlurConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst_frame: &mut eidos_core::FrameLease,
     scratch: &mut GaussianExactScratch,
     timings: &mut GaussianStageTimings,
@@ -215,7 +215,7 @@ pub(crate) fn gaussian_blur_rows_exact(
 /// sharpening ops' blurred copy).
 pub(crate) fn gaussian_blur_exact_into(
     config: BlurConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     out: &mut [u8],
     scratch: &mut GaussianExactScratch,
 ) -> EidosResult<()> {
@@ -231,7 +231,7 @@ pub(crate) fn gaussian_blur_exact_into(
 
 fn exact_blur(
     config: BlurConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst_frame: impl ExactRows,
     scratch: &mut GaussianExactScratch,
     timings: &mut GaussianStageTimings,
@@ -276,7 +276,7 @@ fn exact_blur(
 #[allow(clippy::too_many_arguments)]
 fn exact_rows<A: GaussianSum>(
     config: BlurConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     mut dst_frame: impl ExactRows,
     kernel: &[u128],
     ring: &mut Vec<A>,
@@ -369,7 +369,7 @@ fn exact_rows<A: GaussianSum>(
 #[allow(clippy::too_many_arguments)]
 fn exact_horizontal_row<A: GaussianSum>(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     height: usize,
     y: i32,

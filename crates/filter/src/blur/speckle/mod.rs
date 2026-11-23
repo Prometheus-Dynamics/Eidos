@@ -119,7 +119,7 @@ impl SpeckleDenoise {
                 |scratch, y, first_dst, second_dst| {
                     speckle_adjacent_rows_3x3(
                         self.config,
-                        src_rows,
+                        &src_rows,
                         y,
                         first_dst,
                         second_dst,
@@ -135,13 +135,13 @@ impl SpeckleDenoise {
         } else if packed {
             let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
             (
-                speckle_rows(self.config, src_rows, &mut dst_rows, &mut self.window),
+                speckle_rows(self.config, &src_rows, &mut dst_rows, &mut self.window),
                 None,
                 0,
             )
         } else {
             match row_execution::for_each_visible_row_mut(args.dst.as_frame_mut(), 0, |y, dst| {
-                speckle_independent_row(self.config, src_rows, y, dst)
+                speckle_independent_row(self.config, &src_rows, y, dst)
             }) {
                 Ok(report) => (Ok(()), Some(report), 0),
                 Err(err) => (Err(err), None, 0),

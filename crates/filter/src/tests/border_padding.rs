@@ -107,7 +107,7 @@ fn box_blur_padded_borders_match_per_tap_route() {
                     |src, dst| {
                         blur_rows(
                             config,
-                            oracle_rows(src)?,
+                            &oracle_rows(src)?,
                             dst,
                             &mut Vec::new(),
                             &mut Vec::new(),
@@ -140,7 +140,7 @@ fn gaussian_padded_borders_match_per_tap_route() {
                     |src, dst| {
                         gaussian_blur_rows(
                             config,
-                            oracle_rows(src)?,
+                            &oracle_rows(src)?,
                             dst,
                             &mut Vec::new(),
                             &mut Vec::new(),
@@ -189,7 +189,7 @@ fn local_padded_borders_match_per_tap_route() {
                             let mut rows = dst.visible_rows_mut(0)?;
                             local_filter_rows(
                                 config,
-                                oracle_rows(src)?,
+                                &oracle_rows(src)?,
                                 &mut rows,
                                 &mut Vec::new(),
                                 &mut Vec::new(),
@@ -218,7 +218,7 @@ fn median_padded_borders_match_per_tap_route() {
                         let mut rows = dst.visible_rows_mut(0)?;
                         median_blur_rows(
                             config,
-                            oracle_rows(src)?,
+                            &oracle_rows(src)?,
                             &mut rows,
                             &mut Vec::new(),
                             &mut Vec::new(),
@@ -260,7 +260,7 @@ fn convolve_padded_borders_match_per_tap_route() {
                         let mut rows = dst.visible_rows_mut(0)?;
                         crate::convolution::convolve_rows(
                             config,
-                            oracle_rows(src)?,
+                            &oracle_rows(src)?,
                             &mut rows,
                             &mut Vec::new(),
                             &mut Vec::new(),
@@ -298,7 +298,7 @@ fn convolve_f32_padded_borders_match_per_tap_route() {
                     let mut rows = dst.visible_rows_mut(0)?;
                     crate::convolution::convolve_f32_rows(
                         oracle_plan.evaluator(),
-                        oracle_rows(src)?,
+                        &oracle_rows(src)?,
                         &mut rows,
                         &mut Vec::new(),
                         &mut Vec::new(),

@@ -1,7 +1,7 @@
 use super::*;
 use eidos_core::{
     CvBackendKind, CvEventKind, CvInstrumentedOp, CvMetricsLevel, CvOperationId, CvParallelismKind,
-    CvPathKind, FourCc, FrameLease, cv_path_declaration,
+    CvPathKind, FourCc, FrameLease, FrameLeaseCompat as _, cv_path_declaration,
 };
 use eidos_sampling::{BorderMode, border_coord};
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
@@ -25,14 +25,14 @@ fn luma_frame(width: u32, height: u32, stride_padding: usize, pixels: &[u8]) -> 
         .build()
         .expect("frame");
     {
-        let mut planes = frame.planes_mut();
-        let mut plane = planes.pop().expect("plane");
-        let stride = plane.stride();
+        let mut write = frame.write().expect("write");
+        let plane = write.plane(0).expect("plane");
+        let stride = plane.stride;
         let width = width as usize;
         for (index, value) in pixels.iter().enumerate() {
             let y = index / width;
             let x = index % width;
-            plane.data()[y * stride + x] = *value;
+            plane.data[y * stride + x] = *value;
         }
     }
     frame
@@ -470,7 +470,9 @@ fn allocate_output_sizes_rotations_and_round_trips_through_bytes() {
     let (width, height) = (6u32, 4u32);
     let source: Vec<u8> = (0..width * height).map(|value| value as u8).collect();
     let mut src = eidos_frame::from_bytes(FourCc::R8, width, height, &source).expect("source");
-    src.meta_mut().timestamp = 9;
+    let mut entry = *src.entry();
+    entry.timestamp_ns = 9;
+    src.set_entry(entry).expect("set entry");
 
     for rotation in [Rotation::Rotate90, Rotation::Rotate180, Rotation::Rotate270] {
         let mut dst = FrameRotator::allocate_output(&src, rotation).expect("rotation output");
@@ -479,7 +481,7 @@ fn allocate_output_sizes_rotations_and_round_trips_through_bytes() {
             (descriptor.width, descriptor.height),
             rotation.output_size(width, height)
         );
-        assert_eq!(dst.meta().timestamp, 9);
+        assert_eq!(dst.timestamp_ns(), 9);
 
         FrameRotator::new()
             .apply(RotateArgs {

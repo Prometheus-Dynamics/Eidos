@@ -35,7 +35,7 @@ pub fn sample_grid_cell_centers_into(
 
 pub fn sample_grid_luma_centers_into(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     grid: GridSampler,
     interpolation: InterpolationKernel,
@@ -49,7 +49,7 @@ pub fn sample_grid_luma_centers_into(
 /// [`sample_bilinear_clamp_luma`] can.
 pub(crate) fn sample_grid_luma_centers_routed(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     grid: GridSampler,
     interpolation: InterpolationKernel,
@@ -110,7 +110,7 @@ pub(crate) fn sample_grid_luma_centers_routed(
 pub fn sample_cell_grid_luma_into(
     mode: CellSamplerMode,
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     grid: GridSampler,
     cell: SampleSize,
@@ -127,7 +127,7 @@ pub fn sample_cell_grid_luma_into(
 pub fn sample_cell_grid_luma_with_scratch(
     mode: CellSamplerMode,
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     grid: GridSampler,
     cell: SampleSize,
@@ -145,7 +145,7 @@ pub fn sample_cell_grid_luma_with_scratch(
 pub(crate) fn sample_cell_grid_luma_routed(
     mode: CellSamplerMode,
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     grid: GridSampler,
     cell: SampleSize,
@@ -196,7 +196,7 @@ pub(crate) fn sample_cell_grid_luma_routed(
 
 pub fn sample_homography_grid_luma_centers_into(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     dst_to_src: [[f32; 3]; 3],
     grid: GridSampler,
@@ -221,7 +221,7 @@ pub fn sample_homography_grid_luma_centers_into(
 /// exact fixed-point stepper, whose `f64` quotients have no lane form.
 pub(crate) fn sample_homography_grid_luma_centers_routed(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     dst_to_src: [[f32; 3]; 3],
     grid: GridSampler,
@@ -285,7 +285,7 @@ pub(crate) fn sample_homography_grid_luma_centers_routed(
 
 pub fn fill_homography_luma_patch_into(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     dst_to_src: [[f32; 3]; 3],
     patch: SampleSize,
@@ -325,7 +325,7 @@ pub(crate) fn cell_grid_uses_mean_clamp_native(
 }
 
 fn sample_cell_grid_luma_mean_clamp_native(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     grid: GridSampler,
     cell: SampleSize,
@@ -477,7 +477,7 @@ impl FixedHomographyGridRow {
 /// point is not finite.
 fn sample_luma_nearest(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     point: SamplePoint,
 ) -> EidosResult<u8> {

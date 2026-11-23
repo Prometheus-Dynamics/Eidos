@@ -16,10 +16,11 @@ use crate::calibrate::{MIN_VIEW_SIDE_PX, VIEW_GAP_S, tag_geometry};
 use crate::guided;
 use crate::mapfile::{FileKeyframe, FilePoint, FileTag, MapFile};
 use eidos_frame::BorrowedLuma;
+use eidos_frame::pyramid::{FrameLevels, box_downscale_luma, box_downscale_luma_into};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::ops::{Index, RangeInclusive};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use eidos_calibration::{
@@ -37,8 +38,8 @@ use eidos_calibration::{
 };
 use eidos_core::catalog::OpParams;
 use eidos_core::{
-    BufferPool, ColorSpace, CompanionKind, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution,
-    box_downscale_luma_in,
+    BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FrameLease, FramePool, MediaFormat,
+    Resolution, packed_layouts,
 };
 use eidos_detectors::aruco::{TrackedTagArgs, TrackedTagOutput};
 use eidos_detectors::catalog::TrackedDetectorParams;
@@ -194,18 +195,8 @@ const EM_ROUNDS: usize = 5;
 /// more than this (pixels) is dropped.
 const FB_PX: f32 = 0.5;
 
-/// The sightings of a frame from the internal detector.
+/// The sightings of a frame from the internal detector, given its half-size level.
 pub(crate) fn detect_tags(
-    detector: &mut eidos_detectors::aruco::TrackedTagDetector,
-    out: &mut TrackedTagOutput,
-    frame: &FrameLease,
-) -> Result<Vec<Sighting>, BoxError> {
-    let level = frame.pyramid_level(1).ok_or("level")?;
-    detect_tags_on(detector, out, frame, level)
-}
-
-/// [`detect_tags`] with the half-size level given apart from the frame.
-fn detect_tags_on(
     detector: &mut eidos_detectors::aruco::TrackedTagDetector,
     out: &mut TrackedTagOutput,
     frame: &FrameLease,
@@ -253,73 +244,102 @@ pub(crate) struct Provided<'a> {
 /// Frame buffers, one pool per pyramid level (level 0 the frame). A pool
 /// holds buffers of one size, so a buffer is never regrown, and zero-filled,
 /// from one level's size to another's on every frame.
-pub(crate) struct LevelPools(Vec<BufferPool>);
+pub(crate) struct LevelPools {
+    sizes: [usize; POOLED_LEVELS],
+    frames: usize,
+    pools: [OnceLock<FramePool<()>>; POOLED_LEVELS],
+}
 
 /// The levels [`LevelPools`] keeps apart; deeper ones share the last pool.
 const POOLED_LEVELS: usize = 4;
 
 impl LevelPools {
-    /// Pools for `width` x `height` frames, each keeping up to `frames` free
+    /// Pools for `width` x `height` frames, each keeping up to `frames`
     /// buffers. Nothing is made up front: a caller that never needs a level
     /// (or never copies a frame) holds none of its buffers.
     pub(crate) fn lazy(width: usize, height: usize, frames: usize) -> Self {
-        let size = |k: usize| (width >> k) * (height >> k);
-        Self(
-            (0..POOLED_LEVELS)
-                .map(|k| BufferPool::lazy(size(k), frames))
-                .collect(),
-        )
+        let mut sizes = [0usize; POOLED_LEVELS];
+        for (k, slot) in sizes.iter_mut().enumerate() {
+            *slot = ((width >> k) * (height >> k)).max(1);
+        }
+        Self {
+            sizes,
+            frames: frames.max(1),
+            pools: std::array::from_fn(|_| OnceLock::new()),
+        }
     }
 
-    fn level(&self, k: usize) -> &BufferPool {
-        &self.0[k.min(POOLED_LEVELS - 1)]
+    fn level(&self, k: usize) -> Result<&FramePool<()>, BoxError> {
+        let idx = k.min(POOLED_LEVELS - 1);
+        if let Some(pool) = self.pools[idx].get() {
+            return Ok(pool);
+        }
+        let pool = FramePool::host(self.frames, BufferSize::new(self.sizes[idx], 0))?;
+        Ok(self.pools[idx].get_or_init(|| pool))
     }
 }
 
 /// Copies one strided grey view into a pooled frame (the one copy per frame)
-/// and wraps it with its pyramid: the provided levels that are exact (or
-/// trusted), then level 1 built from the frame if none was provided. The
-/// view must be validated.
+/// and returns it beside its pyramid levels: the provided levels that are
+/// exact (or trusted), then level 1 built from the frame if none was provided.
+/// The view must be validated.
 pub(crate) fn lease(
     view: BorrowedLuma<'_>,
     pools: &LevelPools,
     frame: usize,
     provided: Option<Provided<'_>>,
-) -> Result<FrameLease, BoxError> {
-    let mut lease = copy_grey(view, pools.level(0), frame)?;
+) -> Result<(FrameLease, FrameLevels), BoxError> {
+    let base = copy_grey(view.as_borrowed(), pools.level(0)?, frame)?;
+    let mut levels = FrameLevels::new();
     if let Some(provided) = provided {
-        let mut parent = view;
+        let mut parent = view.as_borrowed();
         for (k, level) in provided.views.iter().enumerate() {
-            let index = u8::try_from(k + 1)?;
             if level.width() != parent.width() / 2
                 || level.height() != parent.height() / 2
-                || (!provided.trusted && !is_box_reduction(parent, *level))
+                || (!provided.trusted
+                    && !is_box_reduction(parent.as_borrowed(), level.as_borrowed()))
             {
                 break;
             }
-            lease = lease.with_companion(
-                CompanionKind::Pyramid { level: index },
-                copy_grey(*level, pools.level(k + 1), frame)?,
-            )?;
-            parent = *level;
+            levels.push(copy_grey(level.as_borrowed(), pools.level(k + 1)?, frame)?);
+            parent = level.as_borrowed();
         }
     }
-    Ok(lease.with_box_pyramid_in(1, 1, pools.level(1))?)
+    if levels.is_empty() {
+        levels.push(box_downscale_into_pool(&base, pools.level(1)?, frame)?);
+    }
+    Ok((base, levels))
+}
+
+/// Box-downscales `src` by 2x2 into a frame acquired from `pool`.
+fn box_downscale_into_pool(
+    src: &FrameLease,
+    pool: &FramePool<()>,
+    frame: usize,
+) -> Result<FrameLease, BoxError> {
+    let res = src.format().resolution;
+    let (w, h) = (res.width.get() / 2, res.height.get() / 2);
+    let resolution = Resolution::new(w, h).ok_or("size")?;
+    let format = MediaFormat::new(
+        FourCc::GREY,
+        resolution,
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
+    let layouts = packed_layouts(FourCc::GREY, w, h, Some(1), None)?;
+    let mut dst = pool.acquire(FrameEntry::new(0, frame as u64, format, layouts))?;
+    box_downscale_luma_into(src, &mut dst)?;
+    Ok(dst)
 }
 
 /// The offered half-size level of `current` when it can stand in for the box
-/// reduction: the right size, and trusted or exact on sampled rows. The
-/// offer is `given`, or the frame's own level 1 companion.
+/// reduction: the right size, and trusted or exact on sampled rows.
 fn usable_half<'a>(
     current: &'a FrameLease,
     given: Option<HalfLevel<'a>>,
 ) -> Result<Option<&'a FrameLease>, BoxError> {
-    let (level, trusted) = match given {
-        Some(HalfLevel { level, trusted }) => (level, trusted),
-        None => match current.pyramid_level(1) {
-            Some(level) => (level, false),
-            None => return Ok(None),
-        },
+    let Some(HalfLevel { level, trusted }) = given else {
+        return Ok(None);
     };
     let (parent, child) = (
         BorrowedLuma::from_frame(current)?,
@@ -334,31 +354,28 @@ fn usable_half<'a>(
 /// A copy of a strided grey view as a pooled frame, tight rows.
 fn copy_grey(
     view: BorrowedLuma<'_>,
-    pool: &BufferPool,
+    pool: &FramePool<()>,
     frame: usize,
 ) -> Result<FrameLease, BoxError> {
     let (width, height) = (view.width(), view.height());
-    let size = width * height;
-    let mut buffer = pool.lease();
-    buffer.resize(size);
+    let resolution = Resolution::new(width as u32, height as u32).ok_or("size")?;
+    let format = MediaFormat::new(
+        FourCc::GREY,
+        resolution,
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
+    let layouts = packed_layouts(FourCc::GREY, width as u32, height as u32, Some(1), None)?;
+    let mut lease = pool.acquire(FrameEntry::new(0, frame as u64, format, layouts))?;
     {
-        let dst = buffer.as_mut_slice();
+        let mut planes = lease.write().ok_or("writable")?;
+        let dst = planes.plane(0).ok_or("plane")?.data;
         for y in 0..height {
             let src = &view.data()[y * view.stride()..y * view.stride() + width];
             dst[y * width..(y + 1) * width].copy_from_slice(src);
         }
     }
-    let format = MediaFormat::new(
-        FourCc::GREY,
-        Resolution::new(width as u32, height as u32).ok_or("size")?,
-        ColorSpace::Unknown,
-    );
-    Ok(FrameLease::single_plane(
-        FrameMeta::new(format, frame as u64),
-        buffer,
-        size,
-        width,
-    ))
+    Ok(lease)
 }
 
 /// Whether `child` is the 2x2 box reduction of `parent` (`(a + b + c + d +
@@ -1075,9 +1092,17 @@ fn lk_pass(
                     .iter()
                     .map(|&s| rotated_guess(calibration, &rotation, s)),
             );
-            flow.track_chained_pyramid_from_guesses_into(args, g0, g1, guesses, &mut *flow_out)?;
+            flow.track_chained_pyramid_from_guesses_into(
+                args,
+                None,
+                None,
+                g0,
+                g1,
+                guesses,
+                &mut *flow_out,
+            )?;
         }
-        None => flow.track_chained_pyramid_into(args, g0, g1, &mut *flow_out)?,
+        None => flow.track_chained_pyramid_into(args, None, None, g0, g1, &mut *flow_out)?,
     }
     // Most tracks failing from the predicted start (a turn the prediction
     // missed) retries from zero motion; the start that tracks more is kept.
@@ -1089,6 +1114,8 @@ fn lk_pass(
                 current,
                 points: &*starts,
             },
+            None,
+            None,
             g0,
             g1,
             &mut *flow_out,
@@ -2714,6 +2741,8 @@ struct FrontEnd {
     tag_views: TagViews,
     /// The copy kept of the last [`FrameInput::copied`] frame.
     prev: Option<FrameLease>,
+    /// Reusable half-size level scratch for borrowed frames without a caller-provided level.
+    half_scratch: Option<FrameLease>,
     corners_buf: Vec<KeyPoint>,
     /// The cell search's sort: an index list and the sorted corners.
     corner_order: Vec<u32>,
@@ -3272,6 +3301,7 @@ impl LiveMapper {
                 spare_sightings: Vec::new(),
                 tag_views: TagViews::default(),
                 prev: None,
+                half_scratch: None,
                 corners_buf: Vec::new(),
                 corner_order: Vec::new(),
                 spacing_grid: SpacingGrid::default(),
@@ -3412,7 +3442,7 @@ impl LiveMapper {
     /// no map change). A frame of the wrong size is a caller error and fails
     /// the same way.
     pub fn process(&mut self, input: FrameInput<'_>) -> Result<FrameOutput<'_>, MapError> {
-        let (input_width, input_height) = match input.frame {
+        let (input_width, input_height) = match &input.frame {
             FrameSource::Frame(frame) => {
                 let grey = BorrowedLuma::from_frame(frame).map_err(MapError::internal)?;
                 (grey.width(), grey.height())
@@ -3496,38 +3526,52 @@ impl LiveMapper {
     ) -> Result<(), BoxError> {
         let tick = Instant::now();
         let stage = StageLog::start("frame+level");
-        let (borrowed, copied) = match source {
-            FrameSource::Frame(frame) => (Some(frame), None),
+        let is_copy = matches!(source, FrameSource::CopyOf(_));
+        let (borrowed, copied, copied_levels) = match source {
+            FrameSource::Frame(frame) => (Some(frame), None, None),
             FrameSource::CopyOf(grey) => {
-                (None, Some(lease(grey, &self.front.pools, frame, provided)?))
+                let (frame, levels) = lease(grey, &self.front.pools, frame, provided)?;
+                (None, Some(frame), Some(levels))
             }
         };
         let current = borrowed.or(copied.as_ref()).ok_or("no frame")?;
-        let offered = match source {
-            FrameSource::Frame(_) => usable_half(current, half)?,
-            FrameSource::CopyOf(_) => current.pyramid_level(1),
+        let offered = if is_copy {
+            copied_levels.as_ref().and_then(|l| l.level(1))
+        } else {
+            usable_half(current, half)?
         };
         let built = match offered {
             Some(_) => None,
-            None => Some(box_downscale_luma_in(
-                current,
-                1,
-                self.front.pools.level(1),
-            )?),
+            None => {
+                let res = current.format().resolution;
+                let want = (res.width.get() / 2, res.height.get() / 2);
+                let mut scratch = self.front.half_scratch.take();
+                let reuse = scratch.as_ref().is_some_and(|s| {
+                    let r = s.format().resolution;
+                    (r.width.get(), r.height.get()) == want
+                });
+                let level = if reuse {
+                    let mut dst = scratch.take().ok_or("half scratch")?;
+                    box_downscale_luma_into(current, &mut dst)?;
+                    dst
+                } else {
+                    box_downscale_luma(current, 1)?
+                };
+                Some(level)
+            }
         };
         let level = offered.or(built.as_ref()).ok_or("no half-size level")?;
         self.front.stages.add(frame, "frame+level", stage);
         let held = self.front.prev.take();
-        let previous = match source {
-            FrameSource::Frame(_) => previous,
-            FrameSource::CopyOf(_) => held.as_ref(),
-        };
+        let previous = if is_copy { held.as_ref() } else { previous };
         let result = self.tick(
             frame, t_ns, current, level, previous, external, priors, tick,
         );
+        if let Some(level) = built {
+            self.front.half_scratch = Some(level);
+        }
         match result {
             Ok(()) => {
-                drop(built);
                 self.front.prev = copied;
                 Ok(())
             }
@@ -3886,10 +3930,12 @@ impl LiveMapper {
                     let patch = t.patch.as_mut().expect("mature");
                     let found = guided::project(patch, point, &camera_from_map, &calibration)
                         .and_then(|seed| {
-                            guided::align(patch, seed, l0, l1).filter(|a| {
-                                a.zncc >= GUIDED_MIN_ZNCC
-                                    && (a.x - seed.x).hypot(a.y - seed.y) <= GUIDED_MOVE_PX
-                            })
+                            guided::align(patch, seed, l0.as_borrowed(), l1.as_borrowed()).filter(
+                                |a| {
+                                    a.zncc >= GUIDED_MIN_ZNCC
+                                        && (a.x - seed.x).hypot(a.y - seed.y) <= GUIDED_MOVE_PX
+                                },
+                            )
                         });
                     match found {
                         Some(a) => spares.push_obs(
@@ -5553,8 +5599,8 @@ impl LiveMapper {
                 };
                 if t.patch.as_ref().is_none_or(|r| r.stale) {
                     let patch = guided::RefPatch::sample(
-                        l0,
-                        l1,
+                        l0.as_borrowed(),
+                        l1.as_borrowed(),
                         o.px(),
                         points[p].p,
                         &camera_from_map,
@@ -5621,7 +5667,7 @@ impl LiveMapper {
                         cx += 1;
                     }
                     good.detect_region(
-                        image,
+                        image.as_borrowed(),
                         (
                             run * REPLENISH_CELL,
                             cy * REPLENISH_CELL,
@@ -6589,7 +6635,7 @@ fn map_work(
             && deferred.is_none()
         {
             let view = BorrowedLuma::from_frame(current)?;
-            *deferred = Some(Arc::new(copy_grey(view, front.pools.level(0), frame)?));
+            *deferred = Some(Arc::new(copy_grey(view, front.pools.level(0)?, frame)?));
         }
     }
     Ok(map.pending_calibration.take())
@@ -9081,8 +9127,9 @@ mod pyramid_tests {
         out
     }
 
-    fn level_data(frame: &FrameLease, level: u8) -> Vec<u8> {
-        frame.pyramid_level(level).expect("level").planes()[0]
+    fn level_data(levels: &FrameLevels, level: u8) -> Vec<u8> {
+        use eidos_core::FrameLeaseCompat as _;
+        levels.level(level).expect("level").planes()[0]
             .data()
             .to_vec()
     }
@@ -9091,7 +9138,7 @@ mod pyramid_tests {
     fn exact_provided_levels_are_attached_and_the_rest_built() {
         let (data, stride) = ramp(64, 48);
         let view = BorrowedLuma::grey(&data, 64, 48, stride).expect("grey view");
-        let half = box_of(view);
+        let half = box_of(view.as_borrowed());
         let quarter_src = BorrowedLuma::grey(&half, 32, 24, 32).expect("grey view");
         let quarter = box_of(quarter_src);
         let levels = [
@@ -9099,7 +9146,7 @@ mod pyramid_tests {
             BorrowedLuma::grey(&quarter, 16, 12, 16).expect("grey view"),
         ];
         let pools = LevelPools::lazy(64, 48, 2);
-        let frame = lease(
+        let (_frame, built) = lease(
             view,
             &pools,
             3,
@@ -9109,22 +9156,22 @@ mod pyramid_tests {
             }),
         )
         .expect("lease");
-        assert_eq!(level_data(&frame, 1), half);
-        assert_eq!(level_data(&frame, 2), quarter);
+        assert_eq!(level_data(&built, 1), half);
+        assert_eq!(level_data(&built, 2), quarter);
     }
 
     #[test]
     fn an_approximate_level_is_rejected_and_rebuilt_unless_trusted() {
         let (data, stride) = ramp(64, 48);
         let view = BorrowedLuma::grey(&data, 64, 48, stride).expect("grey view");
-        let exact = box_of(view);
+        let exact = box_of(view.as_borrowed());
         // One output off by one, on a sampled row: not the box reduction.
         let mut approx = exact.clone();
         approx[0] = approx[0].wrapping_add(1);
         let levels = [BorrowedLuma::grey(&approx, 32, 24, 32).expect("grey view")];
         let pools = LevelPools::lazy(64, 48, 2);
-        let checked = lease(
-            view,
+        let (_checked_frame, checked) = lease(
+            view.as_borrowed(),
             &pools,
             0,
             Some(Provided {
@@ -9134,7 +9181,7 @@ mod pyramid_tests {
         )
         .expect("lease");
         assert_eq!(level_data(&checked, 1), exact, "rebuilt by the mapper");
-        let trusted = lease(
+        let (_trusted_frame, trusted) = lease(
             view,
             &pools,
             0,
@@ -9151,7 +9198,7 @@ mod pyramid_tests {
     fn a_level_after_a_rejected_one_is_not_used() {
         let (data, stride) = ramp(64, 48);
         let view = BorrowedLuma::grey(&data, 64, 48, stride).expect("grey view");
-        let mut half = box_of(view);
+        let mut half = box_of(view.as_borrowed());
         half[5] = half[5].wrapping_add(2);
         let quarter = box_of(BorrowedLuma::grey(&half, 32, 24, 32).expect("grey view"));
         let levels = [
@@ -9159,7 +9206,7 @@ mod pyramid_tests {
             BorrowedLuma::grey(&quarter, 16, 12, 16).expect("grey view"),
         ];
         let pools = LevelPools::lazy(64, 48, 2);
-        let frame = lease(
+        let (_frame, built) = lease(
             view,
             &pools,
             0,
@@ -9169,11 +9216,8 @@ mod pyramid_tests {
             }),
         )
         .expect("lease");
-        assert!(
-            frame.pyramid_level(2).is_none(),
-            "nothing after a rejected level"
-        );
-        assert_ne!(level_data(&frame, 1), half);
+        assert!(built.level(2).is_none(), "nothing after a rejected level");
+        assert_ne!(level_data(&built, 1), half);
     }
 
     /// A mapper for the map-state tests: a pinhole camera, no frames.

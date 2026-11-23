@@ -29,6 +29,7 @@ use crate::{
     RefinedCorners, RefinedQuad,
 };
 use eidos_core::FrameLease;
+use eidos_core::FrameLeaseCompat as _;
 
 /// Thresholds of the marker validation gates; see the module table for the
 /// OpenCV parameter each one mirrors. Rates are integers (per mille or
@@ -181,7 +182,7 @@ impl MarkerValidator {
                 self.dictionary,
                 self.config,
                 self.border_bits,
-                source,
+                &source,
                 frame_size,
                 detection,
                 quad_corners_f32(&detection.quad),
@@ -240,7 +241,7 @@ impl MarkerValidator {
                 self.dictionary,
                 self.config,
                 self.border_bits,
-                source,
+                &source,
                 frame_size,
                 detection,
                 corners.corners,
@@ -390,7 +391,7 @@ fn validate_with_perspective_retry(
     dictionary: &ArucoDictionary,
     config: MarkerValidationConfig,
     border_bits: u8,
-    source: GridSource<'_>,
+    source: &GridSource<'_>,
     frame_size: (u32, u32),
     detection: &ArucoDetection2d,
     corners: [PointF; 4],
@@ -437,7 +438,7 @@ pub(crate) fn validate_marker(
     dictionary: &ArucoDictionary,
     config: MarkerValidationConfig,
     border_bits: u8,
-    source: GridSource<'_>,
+    source: &GridSource<'_>,
     frame_size: (u32, u32),
     detection: &ArucoDetection2d,
     corners: [PointF; 4],

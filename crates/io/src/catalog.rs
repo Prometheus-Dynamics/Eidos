@@ -5,6 +5,7 @@ use eidos_core::catalog::{
     CatalogOp, IoKind, NoParams, OpDescriptor, OpInputs, OpOutputs, OpParams, OpPort, boxed,
     no_paths,
 };
+use eidos_core::prelude::*;
 use eidos_core::{CvOperationId, EidosError, EidosResult, FourCc, FrameLease};
 use eidos_frame::catalog::ensure_frame;
 
@@ -21,7 +22,7 @@ fn write_rows(
     stride: usize,
     dst: &mut FrameLease,
 ) -> EidosResult<()> {
-    let height = dst.meta().format.resolution.height.get() as usize;
+    let height = dst.format().resolution.height.get() as usize;
     if height > 0 && bytes.len() < (height - 1) * stride + row_bytes {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "encoded pixels are shorter than the frame",

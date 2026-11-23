@@ -28,7 +28,7 @@ pub(crate) struct Plane {
 /// The source as one strided plane, if the NEON rows can sample it:
 /// native luma, every row at `base + y * stride` and at least
 /// `size.width` wide, `size.height` rows, offsets within 32 bits.
-pub(crate) fn plane(src: LumaRows<'_>, size: SampleSize) -> Option<Plane> {
+pub(crate) fn plane(src: &LumaRows<'_>, size: SampleSize) -> Option<Plane> {
     if size.width == 0 || size.height == 0 || size.height > src.len() {
         return None;
     }

@@ -1190,23 +1190,32 @@ fn grayscale_morphology_3x3_preserves_validation_errors_including_alias_rejectio
     );
     let stride = size.width as usize;
     let len = stride * size.height as usize;
-    let backing: eidos_core::sync::Arc<dyn eidos_core::ExternalBacking> =
-        eidos_core::sync::Arc::new(GrayscaleAliasBacking(vec![17; len]));
-    let layout = eidos_core::PlaneLayout {
-        offset: 0,
-        len,
-        stride,
-    };
-    let alias_src = eidos_core::FrameLease::from_external(
-        eidos_core::FrameMeta::new(format, 0),
-        [layout].into_iter().collect(),
-        backing.clone(),
-    );
-    let mut alias_dst = eidos_core::FrameLease::from_external(
-        eidos_core::FrameMeta::new(format, 0),
-        [layout].into_iter().collect(),
-        backing,
-    );
+    let layouts =
+        eidos_core::Layouts::new(&[eidos_core::PlaneLayout::new(0, stride, len)]).expect("layouts");
+    let shared = std::sync::Arc::new(eidos_core::HostMemory::new(len));
+    let src_pool: eidos_core::FramePool<()> = eidos_core::FramePool::new(
+        eidos_core::BufferSize::new(len, 0),
+        [Box::new(GrayscaleAliasBacking(shared.clone())) as Box<dyn eidos_core::BufferMemory>],
+    )
+    .expect("src pool");
+    let dst_pool: eidos_core::FramePool<()> = eidos_core::FramePool::new(
+        eidos_core::BufferSize::new(len, 0),
+        [Box::new(GrayscaleAliasBacking(shared)) as Box<dyn eidos_core::BufferMemory>],
+    )
+    .expect("dst pool");
+    let mut alias_src = src_pool
+        .acquire(eidos_core::FrameEntry::new(0, 0, format, layouts))
+        .expect("alias_src");
+    alias_src
+        .write()
+        .expect("write")
+        .plane(0)
+        .expect("plane")
+        .data
+        .fill(17);
+    let mut alias_dst = dst_pool
+        .acquire(eidos_core::FrameEntry::new(0, 0, format, layouts))
+        .expect("alias_dst");
     assert!(matches!(
         morphology.apply(GrayscaleMorphology3x3Args {
             src: &alias_src,
@@ -1216,15 +1225,25 @@ fn grayscale_morphology_3x3_preserves_validation_errors_including_alias_rejectio
     ));
 }
 
-struct GrayscaleAliasBacking(Vec<u8>);
+struct GrayscaleAliasBacking(std::sync::Arc<eidos_core::HostMemory>);
 
-impl eidos_core::ExternalBacking for GrayscaleAliasBacking {
-    fn plane_data(&self, index: usize) -> Option<&[u8]> {
-        (index == 0).then_some(self.0.as_slice())
+// SAFETY: delegates every `BufferMemory` invariant to the wrapped `HostMemory`
+// allocation, which remains valid and CPU-writable for the lifetime of this handle.
+#[allow(unsafe_code)]
+unsafe impl eidos_core::BufferMemory for GrayscaleAliasBacking {
+    fn kind(&self) -> eidos_core::MemoryKind {
+        eidos_core::MemoryKind::Host
     }
 
-    fn host_spans(&self, span: &mut dyn FnMut(usize, usize)) -> bool {
-        span(self.0.as_ptr() as usize, self.0.len());
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn cpu_ptr(&self) -> Option<core::ptr::NonNull<u8>> {
+        self.0.cpu_ptr()
+    }
+
+    fn cpu_writable(&self) -> bool {
         true
     }
 }

@@ -79,7 +79,7 @@ pub(crate) struct BilateralParallelExecution {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn try_bilateral_rows_parallel(
     config: BilateralConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
     spatial_weights: &mut Vec<f32>,
     range_weights: &mut Vec<f32>,
@@ -186,7 +186,7 @@ fn prepare_bilateral_3x3_fixed_weights(config: BilateralConfig, fixed_weights: &
 
 fn bilateral_independent_row(
     config: BilateralConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     spatial_weights: &[f32],
     range_weights: &[f32],
     y: usize,
@@ -231,7 +231,7 @@ fn bilateral_independent_row(
 
 fn bilateral_3x3_clamp_independent_row(
     config: BilateralConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     fixed_weights: &[u32],
     y: usize,
     dst_row: &mut [u8],
@@ -265,7 +265,7 @@ fn bilateral_3x3_clamp_independent_row(
 
 fn bilateral_3x3_clamp_cached_independent_row(
     config: BilateralConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     fixed_weights: &[u32],
     scratch: &mut BilateralDerived3x3Scratch,
     y: usize,
@@ -418,7 +418,7 @@ fn bilateral_3x3_interior_row(rows: [&[u8]; 3], dst: &mut [u8], weights: Bilater
 
 pub(crate) fn bilateral_rows(
     config: BilateralConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     spatial_weights: &mut Vec<f32>,
     range_weights: &mut Vec<f32>,
@@ -514,7 +514,7 @@ pub(crate) fn bilateral_rows(
 
 pub(crate) fn bilateral_rows_3x3_clamp(
     config: BilateralConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     range_weights: &mut Vec<f32>,
     fixed_weights: &mut Vec<u32>,
@@ -625,7 +625,7 @@ pub(crate) fn bilateral_rows_3x3_clamp(
 
 pub(crate) fn bilateral_rows_3x3_clamp_cached_luma(
     config: BilateralConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     fixed_weights: &mut Vec<u32>,
     luma_ring: &mut Vec<u8>,
@@ -700,7 +700,7 @@ pub(crate) fn bilateral_rows_3x3_clamp_cached_luma(
 
 pub(crate) fn bilateral_rows_3x3_clamp_native(
     config: BilateralConfig,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     fixed_weights: &mut Vec<u32>,
     timings: &mut BilateralStageTimings,
@@ -849,7 +849,7 @@ pub(crate) fn prepare_bilateral_fixed_weights(
 }
 
 pub(crate) fn ensure_bilateral_luma_ring_row(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     y: usize,
     luma_ring: &mut [u8],

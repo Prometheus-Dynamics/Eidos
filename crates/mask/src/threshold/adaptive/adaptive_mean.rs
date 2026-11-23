@@ -260,7 +260,7 @@ impl AdaptiveMeanThreshold {
         let rows = source.rows()?;
         dst.reset_dimensions(rows.width() as u32, rows.len() as u32)?;
         dst.reserve_runs(rows.width().saturating_mul(rows.len()).saturating_div(32));
-        slices.route = crate::threshold::SlicedRunsRoute::select(self.config, polarity, rows);
+        slices.route = crate::threshold::SlicedRunsRoute::select(self.config, polarity, &rows);
         slices.polarity = polarity;
         slices.height = rows.len();
         slices.rows_done = 0;

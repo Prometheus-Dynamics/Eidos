@@ -382,7 +382,7 @@ fn local_5x5_rolling_refill_populates_only_missing_rows_across_source_kinds() {
                 let second_dst = (y + 1 < height).then_some(second.as_mut_slice());
                 local_filter_5x5_min_max_range_row_pair(
                     mode,
-                    rows,
+                    &rows,
                     y,
                     &mut first,
                     second_dst,
@@ -473,7 +473,7 @@ fn local_5x5_native_extrema_specializations_match_oracles_and_roll_once() {
                         match mode {
                             LocalFilterMode::Min => {
                                 local_filter_5x5_native_extrema_row_pair::<false>(
-                                    rows,
+                                    &rows,
                                     y,
                                     &mut first,
                                     second_dst,
@@ -482,7 +482,7 @@ fn local_5x5_native_extrema_specializations_match_oracles_and_roll_once() {
                             }
                             LocalFilterMode::Max => {
                                 local_filter_5x5_native_extrema_row_pair::<true>(
-                                    rows,
+                                    &rows,
                                     y,
                                     &mut first,
                                     second_dst,
@@ -550,7 +550,7 @@ fn local_5x5_rolling_refill_resets_for_noncontiguous_worker_bands() {
         let second_dst = (y + 1 < HEIGHT).then_some(second.as_mut_slice());
         local_filter_5x5_min_max_range_row_pair(
             LocalFilterMode::Min,
-            rows,
+            &rows,
             y,
             &mut first,
             second_dst,

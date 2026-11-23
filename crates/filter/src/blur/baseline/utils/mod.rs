@@ -3,7 +3,7 @@ pub(crate) use super::*;
 use eidos_core::prelude::*;
 
 pub(crate) fn ensure_derived_luma_ring_row(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     y: usize,
     ring: &mut [u8],
@@ -67,7 +67,7 @@ pub(crate) fn prepare_gaussian_integer_kernel(radius: usize, weights: &mut Vec<u
 
 pub(crate) fn horizontal_box_sums(
     border: BorderMode,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     height: usize,
     y: i32,
@@ -97,7 +97,7 @@ pub(crate) fn horizontal_box_sums(
 }
 
 pub(crate) fn horizontal_box_sums_clamp(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     y: usize,
     radius: i32,
@@ -127,7 +127,7 @@ pub(crate) fn horizontal_box_sums_clamp(
 }
 
 pub(crate) fn horizontal_box_sums_3_clamp(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     y: usize,
     sums: &mut [u32],

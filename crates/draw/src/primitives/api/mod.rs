@@ -9,6 +9,7 @@ pub(crate) use crate::{
     DrawArgs, DrawConfig, DrawPrimitive, EidosResult, PointF, PointI, PreparedDrawBatchArgs,
     PrimitiveDrawer, RectI, Rgba8,
 };
+use eidos_core::FrameLeaseCompat as _;
 pub(crate) use eidos_core::{CvMetricsState, CvOperationId, CvPathDeclaration, EidosError};
 pub(crate) use eidos_frame::PackedChannels;
 

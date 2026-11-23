@@ -413,9 +413,9 @@ mod tests {
                     let image = BorrowedLuma::tight_grey(&pixels, w, h).expect("image");
                     for scale in [1.2f32, 1.5, 2.0] {
                         let mut want = Pyramid::default();
-                        want.build(image, 4, scale, 5, Route::Scalar);
+                        want.build(&image, 4, scale, 5, Route::Scalar);
                         let mut got = Pyramid::default();
-                        got.build(image, 4, scale, 5, Route::Neon);
+                        got.build(&image, 4, scale, 5, Route::Neon);
                         for level in 0..4 {
                             let info = want.levels[level];
                             if info.width == 0 || info.height == 0 {

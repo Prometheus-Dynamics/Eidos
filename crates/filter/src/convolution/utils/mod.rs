@@ -3,7 +3,7 @@ pub(crate) use super::*;
 use eidos_core::prelude::*;
 
 pub(crate) fn clamp_window_rows_into<'a>(
-    src: LumaRows<'a>,
+    src: &'a LumaRows<'_>,
     y: usize,
     height: usize,
     kernel_height: usize,
@@ -46,7 +46,7 @@ pub(crate) fn prepare_luma_ring(
 }
 
 pub(crate) fn ensure_luma_ring_row(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     width: usize,
     y: usize,
     luma_ring: &mut [u8],

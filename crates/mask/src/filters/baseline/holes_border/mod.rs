@@ -32,7 +32,7 @@ pub(crate) fn neighborhood_mask(
             .map(|()| ExecutionSummary::serial());
     }
     let rows = mask.as_frame().visible_rows(0)?;
-    build_integral(rows, width, height, integral)?;
+    build_integral(&rows, width, height, integral)?;
     output.clear();
     output.resize(width.saturating_mul(height), 0);
     for y in 0..height {
@@ -57,6 +57,7 @@ pub(crate) fn neighborhood_mask(
             };
         }
     }
+    drop(rows);
     let mut rows = mask.as_frame_mut().visible_rows_mut(0)?;
     rows.for_each_row_mut(|y, mut row| {
         row.data()[..width].copy_from_slice(&output[y * width..(y + 1) * width]);
@@ -81,7 +82,8 @@ fn neighborhood_mask_radius1_parallel(
     {
         return Ok(None);
     }
-    let mut executor = copy.copy(src)?;
+    let mut executor = copy.copy(&src)?;
+    drop(src);
     let Some(rows) = copy.rows()? else {
         return Ok(None);
     };
@@ -124,14 +126,16 @@ fn neighborhood_mask_radius1_in_place(
     }
     let row_buffers = height.min(2);
     output.resize(width.saturating_mul(row_buffers), 0);
-    let mut planes = mask.as_frame_mut().planes_mut();
-    let plane = planes
-        .get_mut(0)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "radius-1 neighborhood mask has no writable plane",
-        })?;
-    let stride = plane.stride();
-    let data = plane.data();
+    let mutability = mask.as_frame().mutability();
+    let mut write = mask
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let plane = write.plane(0).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "radius-1 neighborhood mask has no writable plane",
+    })?;
+    let stride = plane.stride;
+    let data = plane.data;
     for y in 0..height {
         let slot = y % row_buffers;
         let out_start = slot * width;
@@ -307,7 +311,8 @@ pub(crate) fn fill_mask_holes(mask: &mut MaskFrame, scratch: &mut Scratch) -> Ei
     let pixels = width.saturating_mul(height);
     validate_u32_queue_capacity(pixels, "hole fill queue exceeds u32 pixel index capacity")?;
 
-    if !mask_has_border_background(rows, width, height)? {
+    if !mask_has_border_background(&rows, width, height)? {
+        drop(rows);
         let mut rows_mut = mask.as_frame_mut().visible_rows_mut(0)?;
         rows_mut.for_each_row_mut(|_, mut row| {
             for value in row.data()[..width].iter_mut() {
@@ -328,7 +333,8 @@ pub(crate) fn fill_mask_holes(mask: &mut MaskFrame, scratch: &mut Scratch) -> Ei
     let border = (0..width)
         .flat_map(|x| [(x, 0), (x, last_y)])
         .chain((0..height).flat_map(|y| [(0, y), (last_x, y)]));
-    span_fill_marks(rows, width, height, visited, width, queue, border, false)?;
+    span_fill_marks(&rows, width, height, visited, width, queue, border, false)?;
+    drop(rows);
 
     let mut rows_mut = mask.as_frame_mut().visible_rows_mut(0)?;
     rows_mut.for_each_row_mut(|y, mut row| {
@@ -377,7 +383,7 @@ impl U8Kernel for FillUnreached<'_> {
 }
 
 pub(crate) fn mask_has_border_background(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
 ) -> EidosResult<bool> {
@@ -423,6 +429,7 @@ pub(crate) fn clear_border_components(
     let rows = mask.as_frame().visible_rows(0)?;
     let width = rows.row_bytes();
     let height = rows.len();
+    drop(rows);
     validate_u32_queue_capacity(
         width.saturating_mul(height),
         "border clear queue exceeds u32 pixel index capacity",
@@ -431,13 +438,15 @@ pub(crate) fn clear_border_components(
         return Ok(());
     }
     let (_, queue) = scratch.named_bytes_and_u32_stack_buffer("border-clear-in-place", 0);
-    let mut planes = mask.as_frame_mut().planes_mut();
-    let plane = planes
-        .get_mut(0)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "border clear mask has no writable plane",
-        })?;
-    let stride = plane.stride();
+    let mutability = mask.as_frame().mutability();
+    let mut write = mask
+        .as_frame_mut()
+        .write()
+        .ok_or(EidosError::FrameNotWritable { mutability })?;
+    let plane = write.plane(0).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "border clear mask has no writable plane",
+    })?;
+    let stride = plane.stride;
     // Clearing in place needs no visited plane: a cleared pixel is background
     // and can no longer be reached.
     let last_x = width - 1;
@@ -445,7 +454,7 @@ pub(crate) fn clear_border_components(
     let border = (0..width)
         .flat_map(|x| [(x, 0), (x, last_y)])
         .chain((0..height).flat_map(|y| [(0, y), (last_x, y)]));
-    span_fill_in_place(plane.data(), stride, width, height, queue, border, true, 0);
+    span_fill_in_place(plane.data, stride, width, height, queue, border, true, 0);
     Ok(())
 }
 

@@ -20,6 +20,7 @@
 use crate::EidosResult;
 use alloc::vec::Vec;
 use core::arch::asm;
+use eidos_core::FrameLeaseCompat as _;
 use eidos_core::{EidosError, MaskFrame};
 use eidos_frame::row_execution::ExecutionSummary;
 use eidos_frame::rvv::available;

@@ -79,7 +79,7 @@ fn orb_matches_opencv() {
                 let mut descriptors = BinaryDescriptors::default();
                 Orb::new(reference.config)
                     .run(
-                        image,
+                        image.as_borrowed(),
                         eidos_core::FourCc::R8,
                         &mut keypoints,
                         Some(&mut descriptors),
@@ -192,7 +192,7 @@ fn orb_and_brief_handle_tiny_frames_and_stray_keypoints() {
         let mut keypoints = Vec::new();
         let mut descriptors = BinaryDescriptors::default();
         Orb::new(OrbConfig::default())
-            .detect_and_compute(image, &mut keypoints, &mut descriptors)
+            .detect_and_compute(image.as_borrowed(), &mut keypoints, &mut descriptors)
             .unwrap();
         assert_eq!(keypoints.len(), descriptors.len());
         let mut stray: Vec<KeyPoint> = [
@@ -213,13 +213,13 @@ fn orb_and_brief_handle_tiny_frames_and_stray_keypoints() {
             edge_threshold: 0,
             ..OrbConfig::default()
         })
-        .compute(image, &mut stray, &mut descriptors)
+        .compute(image.as_borrowed(), &mut stray, &mut descriptors)
         .unwrap();
         assert_eq!(stray.len(), descriptors.len());
         assert!(stray.iter().all(|k| k.x >= 0.0 && k.x < w as f32));
         let mut points = alloc::vec![KeyPoint::new(w as f32 / 2.0, h as f32 / 2.0, 7.0)];
         crate::Brief::new(crate::BriefConfig::default())
-            .compute(image, &mut points, &mut descriptors)
+            .compute(image.as_borrowed(), &mut points, &mut descriptors)
             .unwrap();
         assert_eq!(points.len(), descriptors.len());
     }
@@ -236,7 +236,7 @@ fn pyramid_resize_matches_opencv_linear_exact() {
         for line in include_str!("data/resize_exact.txt").lines() {
             let f: Vec<&str> = line.split_whitespace().collect();
             let (w, h): (usize, usize) = (f[0].parse().unwrap(), f[1].parse().unwrap());
-            let out = crate::pyramid::resize_exact(image, w, h);
+            let out = crate::pyramid::resize_exact(&image, w, h);
             let digest = super::scene::fnv(out.iter().map(|&b| i64::from(b)));
             assert_eq!(format!("{digest:016x}"), f[2], "{w}x{h}");
         }
@@ -257,11 +257,11 @@ fn descriptors_do_not_depend_on_earlier_frames() {
     for route in routes {
         let mut reused = Orb::new(OrbConfig::default());
         let mut brief = crate::Brief::new(crate::BriefConfig::default());
-        for (i, &image) in images.iter().enumerate() {
+        for (i, image) in images.iter().enumerate() {
             let (mut kp, mut desc) = (Vec::new(), BinaryDescriptors::default());
             reused
                 .run(
-                    image,
+                    image.as_borrowed(),
                     eidos_core::FourCc::R8,
                     &mut kp,
                     Some(&mut desc),
@@ -271,7 +271,7 @@ fn descriptors_do_not_depend_on_earlier_frames() {
             let (mut want_kp, mut want) = (Vec::new(), BinaryDescriptors::default());
             Orb::new(OrbConfig::default())
                 .run(
-                    image,
+                    image.as_borrowed(),
                     eidos_core::FourCc::R8,
                     &mut want_kp,
                     Some(&mut want),
@@ -282,25 +282,33 @@ fn descriptors_do_not_depend_on_earlier_frames() {
             // The previous frame's keypoints, described on this one.
             let mut given = want_kp.clone();
             if i > 0 {
-                let other = images[i - 1];
+                let other = images[i - 1].as_borrowed();
                 reused
                     .run(other, eidos_core::FourCc::R8, &mut given, None, route)
                     .unwrap();
             }
             let mut fresh_given = given.clone();
-            reused.compute(image, &mut given, &mut desc).unwrap();
+            reused
+                .compute(image.as_borrowed(), &mut given, &mut desc)
+                .unwrap();
             Orb::new(OrbConfig::default())
-                .compute(image, &mut fresh_given, &mut want)
+                .compute(image.as_borrowed(), &mut fresh_given, &mut want)
                 .unwrap();
             assert_eq!((&given, &desc), (&fresh_given, &want), "compute frame {i}");
             let mut points = want_kp.clone();
             brief
-                .compute_routed(image, eidos_core::FourCc::R8, &mut points, &mut desc, route)
+                .compute_routed(
+                    image.as_borrowed(),
+                    eidos_core::FourCc::R8,
+                    &mut points,
+                    &mut desc,
+                    route,
+                )
                 .unwrap();
             let mut fresh_points = want_kp.clone();
             crate::Brief::new(crate::BriefConfig::default())
                 .compute_routed(
-                    image,
+                    image.as_borrowed(),
                     eidos_core::FourCc::R8,
                     &mut fresh_points,
                     &mut want,

@@ -1,6 +1,6 @@
 pub(crate) use super::*;
 use crate::lanes::{LumaSlice, PairRow, run_pair_row};
-use eidos_core::CvBackendKind;
+use eidos_core::{CvBackendKind, FrameLeaseCompat as _};
 use eidos_frame::PackedChannels;
 use eidos_frame::backend_tally::note;
 
@@ -246,8 +246,9 @@ pub(crate) fn luma_pair_rows(
     if let (Some(prev_data), Some(current_data)) = (
         prev.contiguous_source_data(),
         current.contiguous_source_data(),
-    ) && let Some(dst_data) = dst.try_as_contiguous_visible_plane_mut(0)?
+    ) && let Some(mut dst_data) = dst.try_as_contiguous_visible_plane_mut(0)?
     {
+        let dst_data = dst_data.data();
         // Pairs of luma planes are light rows: Rayon's per-call cost loses
         // to them at 640x480 (0.5x serial) and ties at 720p. Derived luma
         // pairs keep the shared gate (1.5x faster at 640x480).

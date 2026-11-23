@@ -1,6 +1,6 @@
 use super::*;
 use crate::tests::helpers::{fill_pixels, mask};
-use eidos_core::LumaFrame;
+use eidos_core::{FrameLeaseCompat as _, LumaFrame};
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 
 use eidos_contour::{ContourFinder, ContourFinderArgs};
@@ -923,13 +923,14 @@ fn merge_masks_is_the_bytewise_or_of_every_input() {
             .map(|(index, values)| {
                 let mut frame = mask(width, height, index);
                 let stride = frame.as_frame().planes()[0].stride();
-                let mut planes = frame.as_frame_mut().planes_mut();
-                let data = planes[0].data();
-                for y in 0..height as usize {
-                    let row = &values[y * width as usize..(y + 1) * width as usize];
-                    data[y * stride..y * stride + width as usize].copy_from_slice(row);
+                {
+                    let mut write = frame.as_frame_mut().write().expect("write");
+                    let plane = write.plane(0).expect("plane");
+                    for y in 0..height as usize {
+                        let row = &values[y * width as usize..(y + 1) * width as usize];
+                        plane.data[y * stride..y * stride + width as usize].copy_from_slice(row);
+                    }
                 }
-                drop(planes);
                 frame
             })
             .collect();

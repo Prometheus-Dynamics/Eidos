@@ -29,7 +29,7 @@ pub(super) fn column_sums_apply(source: SampleSize, grid: GridSampler, cell: Sam
 /// `sums` is the column-sum row, grown to the source width and kept by the
 /// caller between calls.
 pub(super) fn sample_cell_grid_mean_clamp_columns(
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     source: SampleSize,
     grid: GridSampler,
     cell: SampleSize,
@@ -37,7 +37,7 @@ pub(super) fn sample_cell_grid_mean_clamp_columns(
     sums: &mut Vec<i16>,
 ) -> EidosResult<CvBackendKind> {
     struct Job<'a, 'b> {
-        src: LumaRows<'a>,
+        src: &'b LumaRows<'a>,
         source: SampleSize,
         grid: GridSampler,
         cell: SampleSize,
@@ -200,7 +200,7 @@ mod tests {
                             };
                             let mut expected = vec![0u8; cells_x * cells_y];
                             sample_cell_grid_luma_mean_clamp_native(
-                                rows,
+                                &rows,
                                 source,
                                 grid,
                                 cell,
@@ -209,7 +209,7 @@ mod tests {
                             .expect("scalar cells");
                             let mut actual = vec![0xa5; cells_x * cells_y];
                             sample_cell_grid_mean_clamp_columns(
-                                rows,
+                                &rows,
                                 source,
                                 grid,
                                 cell,

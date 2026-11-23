@@ -113,9 +113,11 @@ use eidos_aruco::{
     MarkerValidator, PointF, QuadDetectionDecoder, RefinedCorners, RefinedQuad, RunQuadSlices,
     ValidatedDetections, rescale_quads_subpixel,
 };
+use eidos_core::prelude::*;
 use eidos_core::stage_probe::StageScope;
-use eidos_core::{BufferPool, EidosError, FrameLease, box_downscale_luma_in, box2_row};
+use eidos_core::{EidosError, FrameLease, box2_row};
 use eidos_frame::FrameRoi;
+use eidos_frame::pyramid::box_downscale_luma;
 use eidos_temporal::{
     ChangeCueSlices, FrameChangeCue, FramePlan, FullSearchReason, LossSearch, TagTracker,
     TagTrackerConfig, TrackRoi, TrackUpdate,
@@ -427,9 +429,8 @@ pub struct TrackedTagDetector {
     /// [`TrackedTagConfig::fine_pass`] off.
     fine: Option<FineSearch>,
     /// The half level [`Self::apply_still_frame_into`] builds, reused from
-    /// image to image, its pool and its sliced state.
+    /// image to image, and its sliced state.
     still_level: Option<FrameLease>,
-    still_pool: BufferPool,
     still_slices: TrackedTagSlices,
     /// The half level [`Self::apply_frame_into`] builds where a frame's
     /// passes read it, reused from frame to frame (`None` until the first
@@ -497,7 +498,6 @@ impl TrackedTagDetector {
             coarse_due: false,
             slice_generation: 0,
             still_level: None,
-            still_pool: BufferPool::lazy(0, 1),
             still_slices: TrackedTagSlices::default(),
             lazy_level: None,
             fine: config.fine_pass.then(|| FineSearch {
@@ -1202,17 +1202,14 @@ impl TrackedTagDetector {
         out: &mut TrackedTagOutput,
     ) -> EidosResult<TrackedFrameReport> {
         let (width, height) = size_of_frame(frame);
-        let reuse = frame.meta().crop.is_none()
-            && self
-                .still_level
-                .as_ref()
-                .is_some_and(|level| size_of_frame(level) == (width / 2, height / 2));
+        let reuse = self
+            .still_level
+            .as_ref()
+            .is_some_and(|level| size_of_frame(level) == (width / 2, height / 2));
         let mut level = match self.still_level.take() {
             Some(level) if reuse => level,
-            _ => box_downscale_luma_in(frame, 1, &self.still_pool).map_err(|_| {
-                EidosError::InvalidFrameDescriptor {
-                    reason: "half level could not be built from the frame",
-                }
+            _ => box_downscale_luma(frame, 1).map_err(|_| EidosError::InvalidFrameDescriptor {
+                reason: "half level could not be built from the frame",
             })?,
         };
         let mut slices = core::mem::take(&mut self.still_slices);
@@ -1255,9 +1252,14 @@ impl TrackedTagDetector {
             let end = (done + STILL_LEVEL_STRIP_ROWS).min(height);
             {
                 let _stage = StageScope::enter("tag.level");
-                let mut planes = level.planes_mut();
-                let stride = planes[0].stride();
-                let data = planes[0].data();
+                let mut planes = level.write().ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "half level buffer is not writable",
+                })?;
+                let plane = planes.plane(0).ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "half level plane missing",
+                })?;
+                let stride = plane.stride;
+                let data = plane.data;
                 for y in done..end {
                     let (Some(top), Some(bottom)) = (source.row(2 * y), source.row(2 * y + 1))
                     else {
@@ -3076,7 +3078,7 @@ pub fn tracked_pairs<'a>(
 }
 
 fn size_of_frame(frame: &FrameLease) -> (u32, u32) {
-    let resolution = frame.meta().format.resolution;
+    let resolution = frame.format().resolution;
     (resolution.width.get(), resolution.height.get())
 }
 
@@ -3172,7 +3174,6 @@ impl LevelInput<'_> {
 /// row, a bit per column tile already built this frame.
 struct LazyLevel {
     level: Option<FrameLease>,
-    pool: BufferPool,
     /// Per level row, the tiles built (bit `t`: columns `t * tile` to
     /// `(t + 1) * tile`).
     built: Vec<u64>,
@@ -3185,7 +3186,6 @@ impl Default for LazyLevel {
     fn default() -> Self {
         Self {
             level: None,
-            pool: BufferPool::lazy(0, 1),
             built: Vec::new(),
             tile: 16,
             rois: Vec::new(),
@@ -3206,24 +3206,25 @@ impl LazyLevel {
     /// does.
     fn begin(&mut self, frame: &FrameLease) -> EidosResult<()> {
         let (width, height) = size_of_frame(frame);
-        let reuse = frame.meta().crop.is_none()
-            && self
-                .level
-                .as_ref()
-                .is_some_and(|level| size_of_frame(level) == (width / 2, height / 2));
+        let reuse = self
+            .level
+            .as_ref()
+            .is_some_and(|level| size_of_frame(level) == (width / 2, height / 2));
         let built = if reuse {
             // Debug builds poison the pixels nothing has built yet, so a
             // pass reading one shows in the tests.
             #[cfg(debug_assertions)]
-            if let Some(level) = self.level.as_mut() {
-                let mut planes = level.planes_mut();
-                planes[0].data().fill(0xa5);
+            if let Some(level) = self.level.as_mut()
+                && let Some(mut planes) = level.write()
+                && let Some(plane) = planes.plane(0)
+            {
+                plane.data.fill(0xa5);
             }
             0
         } else {
             self.level = None;
             let _stage = StageScope::enter("tag.level");
-            self.level = Some(box_downscale_luma_in(frame, 1, &self.pool).map_err(|_| {
+            self.level = Some(box_downscale_luma(frame, 1).map_err(|_| {
                 EidosError::InvalidFrameDescriptor {
                     reason: "half level could not be built from the frame",
                 }
@@ -3268,9 +3269,14 @@ impl LazyLevel {
             return Ok(());
         };
         let width = size_of_frame(level).0 as usize;
-        let mut planes = level.planes_mut();
-        let stride = planes[0].stride();
-        let data = planes[0].data();
+        let mut planes = level.write().ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "lazy level buffer is not writable",
+        })?;
+        let plane = planes.plane(0).ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "lazy level plane missing",
+        })?;
+        let stride = plane.stride;
+        let data = plane.data;
         for y in rows {
             let mut missing = need & !self.built[y];
             if missing == 0 {
@@ -3324,9 +3330,14 @@ impl LazyLevel {
         };
         let (width, height) = size_of_frame(level);
         let (width, height) = (width as usize, height as usize);
-        let mut planes = level.planes_mut();
-        let stride = planes[0].stride();
-        let data = planes[0].data();
+        let mut planes = level.write().ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "lazy level buffer is not writable",
+        })?;
+        let plane = planes.plane(0).ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "lazy level plane missing",
+        })?;
+        let stride = plane.stride;
+        let data = plane.data;
         for y in (0..height).step_by(step) {
             if self.built[y] & all == all {
                 continue;

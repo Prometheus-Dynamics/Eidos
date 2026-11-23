@@ -5,7 +5,10 @@ use std::path::{Path, PathBuf};
 use eidos::{
     FrameLease,
     contour::{ContourFinder, ContourFinderArgs, ContourFinderConfig, ContourTraceAlgorithm},
-    core::{ColorSpace, EidosError, FourCc, MediaFormat, Resolution, Rgba8},
+    core::{
+        ColorRange, ColorSpace, EidosError, FourCc, FrameLeaseCompat as _, MediaFormat, Resolution,
+        Rgba8, allocate_host_frame,
+    },
     draw::{ContourDrawArgs, ContourDrawer, DrawConfig},
     mask,
 };
@@ -85,8 +88,13 @@ fn mask_to_rgb_frame(mask: &FrameLease) -> Result<FrameLease, EidosError> {
             reason: "mask dimensions must be non-zero",
         },
     )?;
-    let format = MediaFormat::new(FourCc::RGB3, resolution, ColorSpace::Srgb);
-    let mut rgb = FrameLease::allocate_host_owned(format, 0)?;
+    let format = MediaFormat::new(
+        FourCc::RGB3,
+        resolution,
+        ColorSpace::Srgb,
+        ColorRange::Unknown,
+    );
+    let mut rgb = allocate_host_frame(format, 0, None, None)?;
 
     let mask_rows = mask.visible_rows(0)?;
     let mut rgb_rows = rgb.visible_rows_mut(0)?;

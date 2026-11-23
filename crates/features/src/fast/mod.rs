@@ -215,7 +215,7 @@ impl FastDetector {
     /// [`BorrowedLuma::from_frame`]).
     pub fn detect_frame(&mut self, frame: &FrameLease, out: &mut Vec<KeyPoint>) -> EidosResult<()> {
         let image = BorrowedLuma::from_frame(frame)?;
-        self.detect_routed(image, frame.meta().format.code, out, Route::best())
+        self.detect_routed(image, frame.format().code, out, Route::best())
     }
 
     pub(crate) fn detect_routed(
@@ -228,8 +228,8 @@ impl FastDetector {
         let config = self.config;
         let scratch = &mut self.scratch;
         self.metrics
-            .measure(format, FourCc::R8, grey_dimensions(image), || {
-                let backend = detect_fast(image, config, scratch, route, out);
+            .measure(format, FourCc::R8, grey_dimensions(&image), || {
+                let backend = detect_fast(&image, config, scratch, route, out);
                 let mut run = CvRun::new(CvPathKind::Native, backend);
                 run.input_pixels = (image.width() * image.height()) as u64;
                 run.output_pixels = out.len() as u64;
@@ -248,7 +248,7 @@ pub(crate) struct FastScratch {
 
 /// The rows `y - 3 ..= y + 3` around row `y`.
 #[inline]
-pub(crate) fn window_rows<'a>(image: BorrowedLuma<'a>, y: usize) -> [&'a [u8]; 7] {
+pub(crate) fn window_rows<'a>(image: &'a BorrowedLuma<'_>, y: usize) -> [&'a [u8]; 7] {
     core::array::from_fn(|j| image.line(y + j - 3))
 }
 
@@ -531,7 +531,7 @@ fn corner_score_for<const P: usize>(
 /// Runs FAST on `image` into `out` with `route`'s row kernel; returns the
 /// backend that tested most pixels.
 pub(crate) fn detect_fast(
-    image: BorrowedLuma<'_>,
+    image: &BorrowedLuma<'_>,
     config: FastConfig,
     scratch: &mut FastScratch,
     route: Route,
@@ -708,7 +708,7 @@ mod tests {
             let image = BorrowedLuma::tight_grey(&pixels, width, height).expect("image");
             for threshold in [0u8, 1, 2, 7, 20, 64, 127, 128, 200, 254, 255] {
                 for y in 3..height - 3 {
-                    let rows = window_rows(image, y);
+                    let rows = window_rows(&image, y);
                     let mut got = Vec::new();
                     row_candidates_scalar(&rows, width, 3, threshold, FastType::Type9_16, &mut got);
                     let circle = circle_slices(&rows, FastType::Type9_16);
@@ -728,6 +728,7 @@ mod tests {
     // Shared by the x86 and NEON row-kernel tests.
     /// Random pixels (`kind` 0), 0 and 255 only (1, where the biased
     /// differences reach their extremes), or a narrow band (2).
+    #[allow(dead_code)]
     pub(crate) fn image(width: usize, height: usize, kind: u32, seed: u64) -> Vec<u8> {
         let mut state = seed | 1;
         (0..width * height)
@@ -754,7 +755,7 @@ mod tests {
     /// and checks its corners in `3..x` (`x` the first column it left)
     /// against the scalar corners in the same range. Returns the columns
     /// the kernel covered.
-    #[allow(clippy::type_complexity)]
+    #[allow(clippy::type_complexity, dead_code)]
     pub(crate) fn kernel_matches_scalar_before_its_tail(
         kernel: &dyn Fn(&[&[u8]; 7], usize, u8, FastType, &mut Vec<u32>) -> usize,
     ) -> usize {
@@ -768,7 +769,7 @@ mod tests {
                     let image = BorrowedLuma::tight_grey(&pixels, width, height).expect("image");
                     for threshold in [1u8, 5, 20, 48, 128] {
                         for y in 3..height - 3 {
-                            let rows = window_rows(image, y);
+                            let rows = window_rows(&image, y);
                             let mut got = Vec::new();
                             let x = kernel(&rows, width, threshold, kind, &mut got);
                             let mut want = Vec::new();

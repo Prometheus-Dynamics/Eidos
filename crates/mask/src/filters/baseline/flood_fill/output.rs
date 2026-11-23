@@ -10,7 +10,7 @@ use eidos_core::prelude::*;
 /// extent. Every pixel is marked exactly once and the fill stays linear in
 /// the region size. See [`span_fill_marks`].
 pub(crate) fn flood_mask_spans_to_output(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
     dst_data: &mut [u8],
@@ -40,7 +40,7 @@ pub(crate) fn flood_mask_spans_to_output(
 // EidosError has drop glue: built eagerly, every call drops it again.
 #[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn span_fill_marks(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
     dst_data: &mut [u8],
@@ -309,7 +309,7 @@ fn mark_matching_forward(
 }
 
 pub(crate) fn flood_luma_region_to_output(
-    rows: eidos_frame::LumaRows<'_>,
+    rows: &eidos_frame::LumaRows<'_>,
     width: usize,
     height: usize,
     dst_data: &mut [u8],
@@ -435,7 +435,7 @@ pub(crate) fn flood_luma_region_to_output(
 }
 
 pub(crate) fn write_flood_output_from_mask_bitset(
-    src: eidos_core::VisibleRows<'_>,
+    src: &eidos_core::VisibleRows<'_>,
     dst: &mut MaskFrame,
     width: usize,
     visited: &[u8],
@@ -471,7 +471,7 @@ pub(crate) fn write_flood_output_from_mask_bitset(
 }
 
 pub(crate) fn write_flood_output_from_luma_bitset(
-    src: eidos_frame::LumaRows<'_>,
+    src: &eidos_frame::LumaRows<'_>,
     dst: &mut MaskFrame,
     width: usize,
     visited: &[u8],

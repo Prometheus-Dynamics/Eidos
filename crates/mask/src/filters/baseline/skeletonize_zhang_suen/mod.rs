@@ -92,7 +92,7 @@ pub(crate) fn mask_foreground_bounds(mask: &MaskFrame) -> EidosResult<Option<Mas
 // EidosError has drop glue: built eagerly, every call drops it again.
 #[allow(clippy::unnecessary_lazy_evaluations)]
 fn mask_row<'a>(
-    rows: eidos_core::VisibleRows<'a>,
+    rows: &'a eidos_core::VisibleRows<'_>,
     y: usize,
     reason: &'static str,
 ) -> EidosResult<&'a [u8]> {
@@ -148,9 +148,9 @@ pub(crate) fn skeleton_erode_rect3x3_full_has_any(
                 dst.fill(0);
                 return Ok(());
             }
-            let prev = mask_row(src_rows, y - 1, REASON)?;
-            let curr = mask_row(src_rows, y, REASON)?;
-            let next = mask_row(src_rows, y + 1, REASON)?;
+            let prev = mask_row(&src_rows, y - 1, REASON)?;
+            let curr = mask_row(&src_rows, y, REASON)?;
+            let next = mask_row(&src_rows, y + 1, REASON)?;
             dst[0] = 0;
             dst[width - 1] = 0;
             eidos_frame::binary_morphology_3x3_inner_row(
@@ -213,9 +213,9 @@ pub(crate) fn skeleton_erode_rect3x3_bounded(
             if y < min_y || y > max_y {
                 return Ok(());
             }
-            let prev = mask_row(src_rows, y - 1, REASON)?;
-            let curr = mask_row(src_rows, y, REASON)?;
-            let next = mask_row(src_rows, y + 1, REASON)?;
+            let prev = mask_row(&src_rows, y - 1, REASON)?;
+            let curr = mask_row(&src_rows, y, REASON)?;
+            let next = mask_row(&src_rows, y + 1, REASON)?;
             if min_x == 1 && max_x == width - 2 {
                 dst[0] = 0;
                 dst[width - 1] = 0;
@@ -347,7 +347,7 @@ fn accumulate_eroded_minus_dilated_rows(
     const DILATED: &str = "skeleton dilation row is outside mask data";
     // Scalar windows for the clipped edge pixels.
     let edge = |dst: &mut [u8], eroded: &[u8], x: usize, y: usize| -> EidosResult<()> {
-        if eroded[x] != 0 && !skeleton_dilate3x3_value(dilate_rows, width, height, x, y)? {
+        if eroded[x] != 0 && !skeleton_dilate3x3_value(&dilate_rows, width, height, x, y)? {
             dst[x] = 255;
         }
         Ok(())
@@ -359,16 +359,16 @@ fn accumulate_eroded_minus_dilated_rows(
             if y < min_y || y > max_y {
                 return Ok(());
             }
-            let eroded = mask_row(eroded_rows, y, ERODED)?;
+            let eroded = mask_row(&eroded_rows, y, ERODED)?;
             if width < 3 || height < 3 || y == 0 || y + 1 == height {
                 for x in min_x..=max_x {
                     edge(dst, eroded, x, y)?;
                 }
                 return Ok(());
             }
-            let prev = mask_row(dilate_rows, y - 1, DILATED)?;
-            let curr = mask_row(dilate_rows, y, DILATED)?;
-            let next = mask_row(dilate_rows, y + 1, DILATED)?;
+            let prev = mask_row(&dilate_rows, y - 1, DILATED)?;
+            let curr = mask_row(&dilate_rows, y, DILATED)?;
+            let next = mask_row(&dilate_rows, y + 1, DILATED)?;
             if min_x == 0 {
                 edge(dst, eroded, 0, y)?;
             }
@@ -450,7 +450,7 @@ fn accumulate_eroded_minus_dilated_interior(
 // EidosError has drop glue: built eagerly, every call drops it again.
 #[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn skeleton_dilate3x3_value(
-    rows: eidos_core::VisibleRows<'_>,
+    rows: &eidos_core::VisibleRows<'_>,
     width: usize,
     height: usize,
     x: usize,
