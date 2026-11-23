@@ -41,7 +41,7 @@ use eidos_motion::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::support::{CachedStage, OutputPool, frame_size, node_error, wait_complete};
+use crate::support::{CachedStage, OutputPool, frame_size, node_error};
 use crate::types::{
     FeatureTrack, FeatureTrackStatus, FeatureTrackSummary, FeatureTracks, ImagePoint, ImagePoints,
     ImageSize, Mask,
@@ -564,7 +564,6 @@ pub fn features_detect_points_impl(
     config: FeaturePointsConfig,
     state: &mut DetectPointsState,
 ) -> Result<Arc<ImagePoints>, Fault> {
-    wait_complete(&frame)?;
     let (width, height) = frame_size(&frame);
     let mask = mask_image(mask, width, height)?;
     let DetectPointsState {
@@ -721,7 +720,6 @@ pub fn features_track_impl(
     replenish: ReplenishConfig,
     state: &mut FeatureTracksState,
 ) -> Result<Arc<FeatureTracks>, Fault> {
-    wait_complete(&frame)?;
     let (width, height) = frame_size(&frame);
     let mask = mask_image(mask, width, height)?;
     let started = Instant::now();

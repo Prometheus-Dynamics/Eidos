@@ -185,7 +185,7 @@ the same pipeline: every node and template takes them through `dictionary`.
 | `eidos:aruco.refine` | `frame`, `detections` | `refined_corners` | `CornerRefiner` |
 | `eidos:aruco.pose` | `detections`, `refined_corners` (optional), `camera` (optional) | `poses`, `solutions` | `TagPoseEstimator::apply_solutions_into`, on the refined corners, or on the decoded corners when `refined_corners` is unconnected |
 | `eidos:aruco.multi_tag_pose` | `detections`, `refined_corners` (optional), `known_tags`, `camera` (optional), `extrinsics` (optional) | `camera_pose` | `MultiTagPoseEstimator::apply_into`, corners as for pose |
-| `eidos:detectors.track_plan` | `frame` | `track` (`eidos:track_state`), `full_frame` (conditional), `windows` (conditional, `eidos:track_windows`), `probation`, `search_frame`, `sliced_quads`, `coarse_windows`, `band_windows` (conditional) | Tracked stage 1: the change cue and `TagTracker::plan_frame`; holds the tracker |
+| `eidos:detectors.track_plan` | `frame` | `track` (`eidos:track_state`), `full_frame` (conditional), `windows` (conditional, `eidos:track_windows`), `probation`, `search_frame`, `sliced_quads` (inactive on next until Styx row progress, B2; never written), `coarse_windows`, `band_windows` (conditional) | Tracked stage 1: the change cue and `TagTracker::plan_frame`; holds the tracker |
 | `eidos:detectors.track_windows` | `frame`, `windows` (optional), `full_quads` (optional) | `quads` (conditional) | `TrackWindowSearch::apply_windows_into`: candidate quads inside the track windows; without windows it passes `full_quads` on |
 | `eidos:detectors.track_loss` | `frame`, `track`, `windows`, `detections`, `refined_corners` | `second_frame`, `recovery_windows`, `full_frame` (all conditional) | A missed track: recovery windows (`recover`) or a full search of the same frame (`same_frame`) |
 | `eidos:detectors.track_coarse` | `frame`, `track`, `windows` (from the plan's `coarse_windows`), `second_frame` (optional) | `detections`, `rejected`, `refined_corners` (all conditional) | The coarse pass (`TrackedTagDetector::coarse_detections_into`): the level below the mask's, on the first tracked frame after every full search whose planned windows leave room for it (`coarse_fits`) |
@@ -530,32 +530,18 @@ graphs that use it directly. The track table is allocated for
 `max_tracks` up front, so tracks starting and ending allocate nothing (the
 zero-allocation test covers both forms).
 
-**Sliced frames.** A host may hand a graph a frame while its rows are still
-being written: a Styx sliced frame, whose `FrameLease::progress` counts the
-rows final so far, and whose half-size companion fills with it under its own
-count. The tracked groups (`eidos:detectors.aruco_tracked`,
-`eidos:detectors.apriltag_tracked`, through their first stage
-`eidos:detectors.track_plan`) start on
-such a frame at once. The rows final when the node runs start the work they
-allow, each later slice the work it allows (`TrackedTagDetector::begin_frame`
-or `begin_frame_with`, `rows_ready`, for any number of slices), and only the
-rest is left once the frame completes. In the group the plan drives this, on
-the group's one detector in the track state: it measures the change cue and
-runs the searches the frame's speculative plan allows (the full search when
-one is due or the change so far forces it, else the windows, the coarse
-level, the band, the frame windows), and makes the plan once the frame is
-complete. A full search begun that way is finished in the plan and its quads
-go to `detectors.track_windows` (`sliced_quads`, in place of `search_frame`);
-the window, coarse and full-resolution stages take what was searched from the
-track state instead of searching it again. The detections are exactly those
-of the complete frame (`tests/sliced_frames.rs`, on frames that start as
-garbage and fill slice by slice). A frame that fails is an error and leaves
-the tracks as they were; so is one whose rows stop arriving for half a
-second. A sliced frame without the level companion is read once complete.
-Every other Eidos node that reads a frame waits for it to complete first, so
-a graph never reads rows that are not final. An engine listing the nodes that
-can start on a first slice lists `eidos:detectors.track_plan` for an expanded
-graph, and the two group ids for a graph that holds the group as one node.
+**Frames are read whole.** On Styx `next` a frame is complete when it is
+acquired: there is no row progress (`FrameLease::progress`, upstream ask B2),
+so every Eidos node reads each frame whole. The tracked groups' sliced-frame
+handling (the plan starting a frame on its first rows) was removed on `next`
+and comes back with B2 (dev 66b14d66 `crates/daedalus/src/aruco/sliced.rs`,
+`tests/sliced_frames.rs`). The `sliced_quads` ports (`detectors.track_plan`
+output, `detectors.track_windows` input) and the plan-to-windows `track`
+connection are kept so stored graphs keep their shape; they are inactive on
+`next` until Styx row progress (B2), and `sliced_quads` is never written. The
+library's sliced API (`TrackedTagSlices`, `begin_frame_with`, `rows_ready`)
+stays, for a caller that drives it with its own row progress
+(`aruco_slice_check`).
 
 **Graphs with several groups.** Daedalus `dev` c927136 schedules node
 instances along the edges and keeps each instance's state apart, so any

@@ -76,7 +76,8 @@ The live mapper's memory stays bounded where the camera revisits ground:
 
 1. **Pyramid** once per frame, shared by tag detection, tracking and ORB
    (`track_chained_into` reuses the previous frame's levels).
-2. **Tags** (the row-sliced ArUco path) and **feature tracking** (about 250
+2. **Tags** (the tracked ArUco path; whole frames on `next` until Styx row
+   progress, B2) and **feature tracking** (about 250
    tracks spread on a grid), in two kinds:
    - **Mature tracks** (a map point and a reference patch) are tracked against
      the map. A few of them, the scouts (the longest-tracked three per cell of

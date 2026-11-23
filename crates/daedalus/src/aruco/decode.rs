@@ -14,7 +14,7 @@ use eidos_aruco::{
 use eidos_core::FrameLease;
 
 use super::params::{Dictionary, Sampler};
-use crate::support::{CachedStage, OutputPool, frame_size, node_error, wait_complete};
+use crate::support::{CachedStage, OutputPool, frame_size, node_error};
 use crate::types::{Detections, Quads, RefinedCorners, RejectedMarkers};
 
 /// Errors when `frame` is not the frame the coordinates refer to.
@@ -136,8 +136,6 @@ pub fn decode(
     state: &mut DecodeState,
     ctx: &Ctx,
 ) -> Result<Arc<Detections>, Fault> {
-    // A sliced frame is read once complete.
-    wait_complete(frame)?;
     check_frame(ctx, frame, quads.frame_width, quads.frame_height)?;
     let DecodeState { stage, outputs } = state;
     let decoder = stage.get(config, DecodeConfig::decoder);
@@ -293,8 +291,6 @@ pub fn validate(
     state: &mut ValidateState,
     ctx: &Ctx,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>), Fault> {
-    // A sliced frame is read once complete.
-    wait_complete(frame)?;
     check_frame(ctx, frame, detections.frame_width, detections.frame_height)?;
     let ValidateState {
         stage,
@@ -450,8 +446,6 @@ pub fn refine(
     state: &mut RefineState,
     ctx: &Ctx,
 ) -> Result<Arc<RefinedCorners>, Fault> {
-    // A sliced frame is read once complete.
-    wait_complete(frame)?;
     check_frame(ctx, frame, detections.frame_width, detections.frame_height)?;
     let RefineState { stage, outputs } = state;
     let refiner = stage.get(config, |config| CornerRefiner::new(config.stage_config()));

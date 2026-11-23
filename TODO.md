@@ -109,7 +109,7 @@ Dependency order. The site counts come from the scope note.
     - Done when: no site uses the old meaning. The copy-once path for uncached memory is kept, keyed on whatever B3 provides.
     - Blocked by: A5.1.
   - [ ] **A5.7 (D7) Row progress.**
-    - What: row-slice detection reads partial rows (`frame.progress()`, `crates/daedalus/src/aruco/sliced.rs`).
+    - What: row-slice detection reads partial rows (`frame.progress()`, dev 66b14d66 `crates/daedalus/src/aruco/sliced.rs`; removed on next, see B2).
     - Why: `next` frames are complete when acquired, so the sliced path loses its input.
     - Done when: the sliced path has a progress source again, from Styx (ask B2) or produced by Eidos beside the frame, and its tests pass.
     - Blocked by: B2, or a decision to produce progress in Eidos.
@@ -184,6 +184,7 @@ Asks to send, not sent. Eidos doesn't copy dependency features. Each gap is aske
 
 - [ ] **B1 (G1), Styx:** the graph frame (`StyxFrame`) exposes plane layouts and a way back to the frame. It blocks A6.
 - [ ] **B2 (G2), Styx:** row progress on frames, for row-slice detection. It blocks A5.7.
+  - Removed on next (2026-11-23): sliced-frame handling in the eidos-daedalus tracked group (plan/windows/fine_windows/fine_band slice paths, aruco/sliced.rs) and tests/sliced_frames.rs; on next the nodes get complete frames (no progress), so they read each frame whole. Comes back with B2: dev 66b14d66 crates/daedalus/src/aruco/sliced.rs, tests/sliced_frames.rs; the `sliced_quads` ports are kept inactive.
 - [ ] **B3 (G4), Styx:** a hint that memory is uncached, for the copy-once path. It is needed by A5.6 and by F1.
 - [ ] **B4 (G5), Styx:** a safe wrapper for caller-owned or static memory. It is needed by A5.5.
 - [ ] **B5 (G9), Styx:** critical-section support for targets without compare-and-swap (riscv32imc). It is needed by A5.9 and A13.

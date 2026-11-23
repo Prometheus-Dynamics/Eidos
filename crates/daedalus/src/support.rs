@@ -1,39 +1,9 @@
 //! Node state helpers: reused outputs, cached stages, error mapping.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use daedalus_cpu_author::{Ctx, Fault};
 use eidos_core::{EidosError, FrameLease};
-
-/// How long a node waits for a frame still being written to complete, or
-/// for its next rows.
-#[allow(dead_code)]
-pub(crate) const FRAME_WAIT: Duration = Duration::from_millis(500);
-
-/// On Styx `next` frames are complete when acquired (no `FrameLease::progress`),
-/// so waiting for completion is a no-op.
-pub(crate) fn wait_complete(_frame: &FrameLease) -> Result<(), Fault> {
-    Ok(())
-}
-
-/// A sliced frame that will not complete.
-#[allow(dead_code)]
-pub(crate) fn frame_failed() -> Fault {
-    Fault {
-        code: 1,
-        reason: "the frame failed while its rows were being written",
-    }
-}
-
-/// A sliced frame whose rows stopped arriving.
-#[allow(dead_code)]
-pub(crate) fn frame_stalled() -> Fault {
-    Fault {
-        code: 1,
-        reason: "the frame's rows stopped arriving",
-    }
-}
 
 /// Most outputs a node keeps for reuse; more in flight than this and the
 /// oldest is replaced instead of kept.

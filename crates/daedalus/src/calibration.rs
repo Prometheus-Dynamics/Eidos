@@ -42,7 +42,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::aruco::{Dictionary, LevelSource};
 use crate::mapping::LensSetting;
-use crate::support::{frame_size, node_error, wait_complete};
+use crate::support::{frame_size, node_error};
 use crate::types::{
     BOOL_TYPE, CAMERA_PRIOR_TYPE, CameraCalibration, CameraPrior, CameraUncertainty,
     FLOAT_LIST_TYPE, FLOAT_TYPE, INT_LIST_TYPE, INT_TYPE, KnownTagPoses, STRING_LIST_TYPE,
@@ -555,7 +555,6 @@ pub fn calibration_camera(
     ),
     Fault,
 > {
-    wait_complete(&frame)?;
     let (width, height) = frame_size(&frame);
     let solve_now = rising(solve, &mut state.solve_high);
     let reset_now = rising(reset, &mut state.reset_high);

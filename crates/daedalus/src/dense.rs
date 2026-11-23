@@ -97,7 +97,7 @@ use eidos_reconstruction::{
 
 use crate::backend::{BackendStatus, ComputeBackend, resolve_backend};
 use crate::mapping::{MapPose, POSE_TYPE, pose_value};
-use crate::support::{OutputPool, node_error, wait_complete};
+use crate::support::{OutputPool, node_error};
 use crate::types::CameraCalibration;
 
 pub const DENSE_TIMING_TYPE_KEY: &str = "eidos:dense_timing";
@@ -2325,7 +2325,6 @@ pub fn dense_map_tick(
     config: DenseConfig,
     state: &mut DenseState,
 ) -> Result<DenseOutputs, Fault> {
-    wait_complete(&frame)?;
     // Read in place even when the CPU reads the frame uncached: the mapper
     // reads it once, halving it into its own buffer, which is the one copy.
     let image = BorrowedLuma::from_frame(&frame).map_err(node_error)?;

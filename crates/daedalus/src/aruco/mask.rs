@@ -11,7 +11,7 @@ use eidos_frame::ResidentLuma;
 use eidos_frame::pyramid::{box_downscale_luma, box_downscale_luma_into};
 use eidos_mask::AdaptiveThresholdConfig;
 
-use crate::support::{CachedStage, OutputPool, frame_size, node_error, wait_complete};
+use crate::support::{CachedStage, OutputPool, frame_size, node_error};
 use crate::types::{Mask, PyramidPlacement, Runs};
 use eidos_core::stage_timing::CopyStats;
 
@@ -401,8 +401,6 @@ pub fn mask_prep(
     config: MaskPrepConfig,
     state: &mut MaskPrepState,
 ) -> Result<Arc<Mask>, Fault> {
-    // A sliced frame is read once complete.
-    wait_complete(frame)?;
     let MaskPrepState {
         stage,
         source,
@@ -458,8 +456,6 @@ pub fn mask_prep_runs(
     config: MaskPrepConfig,
     state: &mut MaskPrepRunsState,
 ) -> Result<Arc<Runs>, Fault> {
-    // A sliced frame is read once complete.
-    wait_complete(frame)?;
     let MaskPrepRunsState {
         stage,
         source,

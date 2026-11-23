@@ -35,14 +35,10 @@
 //!    marks the tracks whose recovery window held an unreadable quad,
 //!    matches the frame's detections to the tracks and outputs them.
 //!
-//! A sliced frame (rows still arriving, the searched level as a companion)
-//! starts at once: the plan's detector (in the track state) runs the
-//! searches the frame's speculative plan allows as each slice lands, and
-//! the plan is made once the frame completes; the stages that would search
-//! again take those searches from the track state (the full search's quads
-//! on `sliced_quads`, the windows, the coarse level, the band, the frame
-//! windows), so only the rest is left after the last row, and the
-//! detections are exactly those of the complete frame.
+//! On Styx `next` a frame is complete when acquired (no row progress), so
+//! every stage reads it whole. The `sliced_quads` ports (plan output,
+//! windows input) are inactive until Styx row progress (B2) and never
+//! written.
 //!
 //! Each stage id appears at most twice, the second instance downstream of
 //! the first; Daedalus (`dev` c927136) schedules instances along the edges
@@ -66,20 +62,18 @@ use eidos_core::{EidosError, FrameLease};
 use eidos_detectors::aruco::{
     FINE_FULL_SEARCH_MAX_AREA, FINE_RELEASE_SIDE, FullSearchReason,
     LossSearch as TrackerLossSearch, TagTracker, TrackRoi, TrackWindowSearch, TrackedDetections,
-    TrackedDetectionsMut, TrackedTagArgs, TrackedTagDetector, TrackedTagOutput, TrackedTagSlices,
-    coarse_fits, fine_band_fits, mark_unreadable_tracks, merge_new_detections,
-    probation_windows_into, tracked_pairs,
+    TrackedDetectionsMut, TrackedTagArgs, TrackedTagDetector, TrackedTagOutput, coarse_fits,
+    fine_band_fits, mark_unreadable_tracks, merge_new_detections, probation_windows_into,
+    tracked_pairs,
 };
-use eidos_frame::ResidentLuma;
 use eidos_temporal::FramePlan;
 
 use super::mask::LevelSource;
 use super::quads::{rescale_quads_to_frame, subpixel_quads_to_frame};
-use super::sliced::{drive_slices, sliced_level};
 use super::tracked_config::TrackedGroupConfig;
 use super::{MaskPrepConfig, QuadConfig};
-use crate::support::{CachedStage, OutputPool, frame_size, node_error, wait_complete};
-use crate::types::{Detections, PyramidPlacement, Quads, RefinedCorners, RejectedMarkers};
+use crate::support::{CachedStage, OutputPool, frame_size, node_error};
+use crate::types::{Detections, Quads, RefinedCorners, RejectedMarkers};
 
 pub const TRACK_STATE_TYPE_KEY: &str = "eidos:track_state";
 pub const TRACK_WINDOWS_TYPE_KEY: &str = "eidos:track_windows";
@@ -111,26 +105,9 @@ pub struct TrackState {
     probation: Mutex<Vec<TrackRoi>>,
     /// The one detector of the group's stages: the change cue, the searches
     /// and decode chain of the probation, coarse and full-resolution
-    /// stages, and on a sliced frame the searches begun as its rows
-    /// arrived, which those stages finish.
-    front: Mutex<SlicedFront>,
-}
-
-/// The group's detector and the work a sliced frame starts before its last
-/// row (`detectors.track_plan` runs `TrackedTagDetector::begin_frame_with`
-/// and `rows_ready` on it as the rows land): the detector, one per group so
-/// its scratch and the full-resolution band due are not repeated per stage,
-/// the frame's slices, and the level copied into host memory when the CPU
-/// reads it uncached. `sliced` is set for the frame
-/// being processed when it was begun that way; the later stages then take
-/// what it already searched (the full search, the windows, the coarse
-/// level, the band, the frame windows) instead of searching it again, with
-/// the same result.
-struct SlicedFront {
-    detector: TrackedTagDetector,
-    slices: TrackedTagSlices,
-    resident: ResidentLuma,
-    sliced: bool,
+    /// stages. One per group, so its scratch and the full-resolution band
+    /// due are not repeated per stage.
+    detector: Mutex<TrackedTagDetector>,
 }
 
 /// `(id, refined corners)` of detections read from full-resolution quads.
@@ -150,17 +127,12 @@ impl TrackState {
             coarse_pass: AtomicBool::new(false),
             fine_seen: Mutex::new(Vec::new()),
             probation: Mutex::new(Vec::with_capacity(max_tracks)),
-            front: Mutex::new(SlicedFront {
-                detector,
-                slices: TrackedTagSlices::default(),
-                resident: ResidentLuma::default(),
-                sliced: false,
-            }),
+            detector: Mutex::new(detector),
         }
     }
 
-    fn lock_front(&self) -> Result<MutexGuard<'_, SlicedFront>, Fault> {
-        self.front.lock().map_err(|_| Fault {
+    fn lock_detector(&self) -> Result<MutexGuard<'_, TrackedTagDetector>, Fault> {
+        self.detector.lock().map_err(|_| Fault {
             code: 1,
             reason: "track state lock poisoned",
         })
@@ -250,8 +222,7 @@ impl TrackWindows {
 }
 
 /// Plan node state: the tracker and the plan's detector (shared with the
-/// later stages), the level source, the reused window lists and the full
-/// search's quads of a sliced frame.
+/// later stages), the level source and the reused window lists.
 #[derive(Default)]
 pub struct TrackPlanState {
     built: Option<TrackedGroupConfig>,
@@ -259,8 +230,6 @@ pub struct TrackPlanState {
     source: LevelSource,
     windows: OutputPool<TrackWindows>,
     probation: OutputPool<TrackWindows>,
-    level_quads: eidos_aruco::ArucoQuads,
-    sliced_quads: OutputPool<Quads>,
 }
 
 /// Plans a frame of tracked detection: the change cue on the level, then
@@ -276,19 +245,7 @@ pub struct TrackPlanState {
 /// from them, and the stages on that detector read what they need from
 /// the track state and the windows.
 ///
-/// A sliced frame (`FrameLease::progress`, rows still arriving) carrying
-/// the searched level as a companion is started on the rows final when the
-/// node runs: the plan's detector takes each slice's rows as they land
-/// (`TrackedTagDetector::begin_frame_with`, `rows_ready`), measuring the
-/// change cue and running the searches the frame's speculative plan allows
-/// (the full search when one is due, else the windows, the coarse level,
-/// the band, the frame windows), and the plan is made once the frame is
-/// complete. A full search begun that way is finished here and its quads
-/// handed on (`sliced_quads`, in place of `search_frame`); the later stages
-/// take the rest from the track state. The result is exactly that of the
-/// complete frame. A sliced frame without that level is read once
-/// complete. A frame that fails, or whose rows stop arriving for half a
-/// second, is an error, and the tracks are as before it.
+/// On Styx `next` the frame is complete when acquired and read whole.
 #[node(
     id = "eidos:detectors.track_plan",
     summary = "Tracked tag detection, stage 1: full search or windows around the tracks, from the tracker and the change cue",
@@ -299,6 +256,7 @@ pub struct TrackPlanState {
         "windows",
         "probation",
         port(name = search_frame, type_key = "styx:framelease"),
+        // inactive on next until Styx row progress (B2); never written
         "sliced_quads",
         "coarse_windows",
         "band_windows"
@@ -329,8 +287,6 @@ pub fn track_plan(
         source,
         windows,
         probation: probation_pool,
-        level_quads,
-        sliced_quads,
     } = state;
     let shape = config.shape();
     // The detector is rebuilt when a parameter other than the per-frame
@@ -345,7 +301,7 @@ pub fn track_plan(
         let detector = config.detector();
         match track {
             Some(track) => {
-                track.lock_front()?.detector = detector;
+                *track.lock_detector()? = detector;
                 if !keeps_tracks {
                     let tracker = TagTracker::new(config.tracking().tracking);
                     let max_tracks = tracker.config().max_tracks;
@@ -382,46 +338,16 @@ pub fn track_plan(
     if config.full_search {
         tracker.request_full_search();
     }
-    let mut front = track.lock_front()?;
-    let SlicedFront {
-        detector,
-        slices,
-        resident,
-        sliced,
-    } = &mut *front;
-    *sliced = false;
-    let sliced_level = sliced_level(&frame, config.pyramid_level);
-    let change = match sliced_level {
-        Some(level) => {
-            let coarse_due = track.coarse_due.load(Ordering::Relaxed);
-            drive_slices(
-                detector,
-                TrackedTagArgs {
-                    frame: &frame,
-                    level,
-                },
-                slices,
-                resident,
-                |detector, args, slices| {
-                    detector.begin_frame_with(&tracker, coarse_due, args, slices)
-                },
-            )?;
-            *sliced = true;
-            detector
-                .finish_change(resident.get(0, level), slices)
-                .map_err(node_error)?
-        }
-        None => {
-            wait_complete(&frame)?;
-            if tracker.config().change_threshold > 0.0 {
-                let (level, _) = source
-                    .select(&frame, config.pyramid_level, config.downscale_missing)
-                    .map_err(node_error)?;
-                detector.measure_change(level).map_err(node_error)?
-            } else {
-                None
-            }
-        }
+    let change = if tracker.config().change_threshold > 0.0 {
+        let (level, _) = source
+            .select(&frame, config.pyramid_level, config.downscale_missing)
+            .map_err(node_error)?;
+        track
+            .lock_detector()?
+            .measure_change(level)
+            .map_err(node_error)?
+    } else {
+        None
     };
     let plan = tracker.plan_frame(frame_width, frame_height, change);
     let (full_frame, planned, probation) = if plan.full_search.is_some() {
@@ -472,44 +398,7 @@ pub fn track_plan(
         )?);
         (None, Some(planned), probation)
     };
-    // A full search begun as the rows arrived, finished on the complete
-    // level: its quads in place of the full search's mask prep and quads.
-    let mut early = None;
-    if let (Some(level), true) = (sliced_level, plan.full_search.is_some()) {
-        let level = resident.get(0, level);
-        let quads = &mut *level_quads;
-        if detector
-            .finish_full_search(level, slices, quads)
-            .map_err(node_error)?
-            .is_some()
-        {
-            let (width, height) = frame_size(level);
-            let placement = PyramidPlacement {
-                level: config.pyramid_level,
-                width,
-                height,
-                frame_width,
-                frame_height,
-            };
-            early = Some(sliced_quads.fill::<Fault>(
-                || Ok(Quads::default()),
-                |out| {
-                    out.quads.items.clear();
-                    out.quads.items.extend_from_slice(&quads.items);
-                    subpixel_quads_to_frame(&out.quads, &placement, true, &mut out.subpixel);
-                    rescale_quads_to_frame(&mut out.quads, &placement);
-                    out.frame_width = frame_width;
-                    out.frame_height = frame_height;
-                    Ok(())
-                },
-            )?);
-        }
-    }
-    drop(front);
-    let search_frame = match (&full_frame, &early) {
-        (Some(frame), None) => Some(Arc::clone(frame)),
-        _ => None,
-    };
+    let search_frame = full_frame.clone();
     // The coarse pass and the band run only on the frames that can have
     // them. Without the level at hand its size is not known here, and the
     // stages decide.
@@ -538,7 +427,7 @@ pub fn track_plan(
         planned,
         probation,
         search_frame,
-        early,
+        None,
         coarse_windows,
         band_windows,
     ))
@@ -637,11 +526,10 @@ impl TrackWindowsConfig {
 /// `aruco.mask_prep_runs` and `aruco.quads_from_runs` on the whole level
 /// but only inside the windows (`TrackWindowSearch`), in full-frame pixels
 /// with sub-pixel corners (`subpixel` is ignored: always on). Without
-/// windows it passes the full search's quads on unchanged (`full_quads`,
-/// or `sliced_quads` when the plan searched the level as a sliced frame's
-/// rows arrived), and with neither it outputs nothing. On a sliced frame
-/// (`track`), the windows the plan already searched as their rows arrived
-/// are taken from the track state instead of searched again.
+/// windows it passes the full search's quads on unchanged (`full_quads`),
+/// and without those it outputs nothing. `sliced_quads` and `track` are
+/// inactive on next until Styx row progress (B2): the plan never writes
+/// `sliced_quads`, and the frame is complete when acquired, read whole.
 #[node(
     id = "eidos:detectors.track_windows",
     summary = "Tracked tag detection: candidate quads inside the track windows only",
@@ -649,6 +537,7 @@ impl TrackWindowsConfig {
         port(name = frame, type_key = "styx:framelease"),
         "windows",
         "full_quads",
+        // inactive on next until Styx row progress (B2); never written
         "sliced_quads",
         "track",
         config = TrackWindowsConfig
@@ -662,19 +551,17 @@ pub fn track_windows(
     frame: Arc<FrameLease>,
     windows: Option<&TrackWindows>,
     full_quads: Option<Arc<Quads>>,
-    sliced_quads: Option<Arc<Quads>>,
-    track: Option<&TrackState>,
+    _sliced_quads: Option<Arc<Quads>>,
+    _track: Option<&TrackState>,
     config: TrackWindowsConfig,
     state: &mut TrackWindowsState,
 ) -> Result<Option<Arc<Quads>>, Fault> {
     let mask = config.mask();
     let quads = config.quads();
-    // A sliced frame is read once complete.
-    wait_complete(&frame)?;
     // The shared frame, for its level shared across the stages.
     let shared_frame = frame;
     let Some(windows) = windows else {
-        return Ok(full_quads.or(sliced_quads));
+        return Ok(full_quads);
     };
     let TrackWindowsState {
         stage,
@@ -722,33 +609,12 @@ pub fn track_windows(
             reason: "tracked detector level is larger than the frame",
         }));
     }
-    // The windows of a sliced frame's tracked pass, searched as their rows
-    // arrived (the retry at the mask offset is searched here).
-    let front = match track {
-        Some(track) if !windows.full_mask => Some(track.lock_front()?),
-        _ => None,
-    };
-    let slices = front
-        .as_ref()
-        .filter(|front| front.sliced)
-        .map(|front| &front.slices);
     let out = outputs
         .fill(
             || Ok(Quads::default()),
             |out| {
                 let frame_dims = (windows.frame_width, windows.frame_height);
-                match slices {
-                    Some(slices) => search.apply_windows_sliced_into(
-                        level,
-                        searched,
-                        frame_dims,
-                        &mut out.quads,
-                        slices,
-                    )?,
-                    None => {
-                        search.apply_windows_into(level, searched, frame_dims, &mut out.quads)?
-                    }
-                };
+                search.apply_windows_into(level, searched, frame_dims, &mut out.quads)?;
                 subpixel_quads_to_frame(&out.quads, &placement, true, &mut out.subpixel);
                 rescale_quads_to_frame(&mut out.quads, &placement);
                 out.frame_width = placement.frame_width;
@@ -824,8 +690,6 @@ pub fn track_loss(
     ),
     Fault,
 > {
-    // A sliced frame is read once complete.
-    wait_complete(&frame)?;
     let mut tracker = track.lock()?;
     let pairs = tracked_pairs(&detections.detections.items, &refined_corners.corners.items);
     match tracker.config().loss_search {
@@ -936,8 +800,6 @@ pub fn track_probation(
     probation: &TrackWindows,
     state: &mut TrackProbationState,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), Fault> {
-    // A sliced frame is read once complete.
-    wait_complete(&frame)?;
     // The shared frame, for its level shared across the stages.
     let shared_frame = frame;
     let frame: &FrameLease = &shared_frame;
@@ -961,8 +823,7 @@ pub fn track_probation(
         )
         .map_err(node_error)?;
     let (_, decoded) = track
-        .lock_front()?
-        .detector
+        .lock_detector()?
         .probation_detections_into(TrackedTagArgs { frame, level }, &probation.windows, out)
         .map_err(node_error)?;
     if !decoded {
@@ -1046,8 +907,6 @@ pub fn track_coarse(
     ),
     Fault,
 > {
-    // A sliced frame is read once complete.
-    wait_complete(&frame)?;
     // The shared frame, for its level shared across the stages.
     let shared_frame = frame;
     let frame: &FrameLease = &shared_frame;
@@ -1113,12 +972,10 @@ pub fn track_coarse(
         }
         _ => &refined_corners.corners.items,
     };
-    let mut front = track.lock_front()?;
-    let SlicedFront { detector, .. } = &mut *front;
-    detector
+    track
+        .lock_detector()?
         .coarse_new_detections_into(TrackedTagArgs { frame, level }, known, None, out)
         .map_err(node_error)?;
-    drop(front);
     let (frame_width, frame_height) = frame_size(frame);
     let kept = detections_pool.fill::<Fault>(
         || Ok(Detections::default()),
@@ -1270,8 +1127,6 @@ pub fn track_fine_windows(
     refined_corners: Arc<RefinedCorners>,
     state: &mut TrackFineWindowsState,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), Fault> {
-    // A sliced frame is read once complete.
-    wait_complete(&frame)?;
     // The shared frame, for its level shared across the stages.
     let shared_frame = frame;
     let frame: &FrameLease = &shared_frame;
@@ -1295,13 +1150,7 @@ pub fn track_fine_windows(
         outputs,
     } = state;
     load_output(out, &detections, &rejected, &refined_corners);
-    let mut front = track.lock_front()?;
-    let SlicedFront {
-        detector,
-        slices,
-        sliced,
-        ..
-    } = &mut *front;
+    let mut detector = track.lock_detector()?;
     let added = match tracked {
         // A tracked pass: the marked tracks' windows on the frame, then
         // the ones that read nothing on the level.
@@ -1313,15 +1162,12 @@ pub fn track_fine_windows(
                     windows.downscale_missing,
                 )
                 .map_err(node_error)?;
-            // A sliced frame: the frame windows searched as their rows
-            // arrived.
-            let slices = sliced.then_some(slices);
             let (_, _, added) = detector
                 .fine_tracked_into(
                     TrackedTagArgs { frame, level },
                     &tracker,
                     windows.full_mask,
-                    slices,
+                    None,
                     out,
                 )
                 .map_err(node_error)?;
@@ -1335,7 +1181,7 @@ pub fn track_fine_windows(
                 .1
         }
     };
-    drop(front);
+    drop(detector);
     drop(tracker);
     // Nothing joined: the pass's outputs as they came (rejections join too).
     if added == 0 && out.validated.rejected.len() == rejected.items.len() {
@@ -1394,8 +1240,6 @@ pub fn track_fine_band(
     ),
     Fault,
 > {
-    // A sliced frame is read once complete.
-    wait_complete(&frame)?;
     // The shared frame, for its level shared across the stages.
     let shared_frame = frame;
     let frame: &FrameLease = &shared_frame;
@@ -1423,18 +1267,10 @@ pub fn track_fine_band(
     if coarse_runs || !fine_band_fits(&windows.windows, frame_dims, level_size) {
         return Ok((None, None, None));
     }
-    // A sliced frame: the band searched as its rows arrived.
-    let mut front = track.lock_front()?;
-    let SlicedFront {
-        detector,
-        slices,
-        sliced,
-        ..
-    } = &mut *front;
-    detector
-        .fine_band_into(frame, sliced.then_some(slices), out)
+    track
+        .lock_detector()?
+        .fine_band_into(frame, None, out)
         .map_err(node_error)?;
-    drop(front);
     let (kept, rejected, refined) = outputs.fill(out, frame_size(frame))?;
     Ok((Some(kept), Some(rejected), Some(refined)))
 }

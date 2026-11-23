@@ -83,7 +83,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::aruco::{Dictionary, shared_resident};
 use crate::retry::Retry;
-use crate::support::{OutputPool, frame_size, node_error, wait_complete};
+use crate::support::{OutputPool, frame_size, node_error};
 use crate::types::{
     Bytes, CameraCalibration, CameraExtrinsics, Detections, KnownTagPoses, RefinedCorners,
     RejectedMarkers,
@@ -1672,7 +1672,6 @@ pub fn mapping_live_map(
     let calibration = calibration.copied();
     let extrinsics = extrinsics.copied();
     let layout = layout.cloned();
-    wait_complete(&frame)?;
     // An uncalibrated camera (`fx` or `fy` 0) is no calibration: the node
     // self-calibrates, with its lens as the hint.
     let lens = self_cal_lens(&config, calibration.as_ref());

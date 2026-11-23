@@ -842,7 +842,9 @@ pub fn tracked_detector_graph(
     b.from_host(ports::FRAME, "windows", "frame");
     b.connect("plan", "windows", "windows", "windows");
     b.connect("full_quads", "quads", "windows", "full_quads");
+    // inactive on next until Styx row progress (B2); never written
     b.connect("plan", "sliced_quads", "windows", "sliced_quads");
+    // the windows stage reads no track state on next (complete frames, B2)
     b.connect("plan", "track", "windows", "track");
 
     // Decode / validate / refine for first and second passes.

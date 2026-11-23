@@ -357,7 +357,9 @@ fn build_tracked_group(
         // Window search, or the full search's quads passed on.
         (sp("plan", "windows"), sp("windows", "windows")),
         (sp("full_quads", "quads"), sp("windows", "full_quads")),
+        // inactive on next until Styx row progress (B2); never written
         (sp("plan", "sliced_quads"), sp("windows", "sliced_quads")),
+        // the windows stage reads no track state on next (complete frames, B2)
         (sp("plan", "track"), sp("windows", "track")),
         // First pass decode / validate / refine.
         (sp("windows", "quads"), sp("decode", "quads")),
