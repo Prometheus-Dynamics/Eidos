@@ -12,9 +12,9 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use daedalus::registry::ids::NodeId;
-use daedalus::runtime::handles::PortHandle;
-use eidos_core::{FrameLease, MaskFrame};
+use common::TestGraph;
+use daedalus_registry::{PortDecl, TypeRef};
+use eidos_core::{FrameLease, FrameLeaseCompat as _, MaskFrame};
 use eidos_daedalus::feature_tracks::{
     DetectPointsState, FeatureDetector, FeatureLkConfig, FeaturePointsConfig, FeatureTracksState,
     ReplenishConfig, features_detect_points_impl, features_track_impl,
@@ -25,7 +25,6 @@ use eidos_daedalus::types::{
     TagPoseSolutions,
 };
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
-use styx_core::daedalus::shared_frame_payload;
 
 /// Three octaves of smooth value noise: corners everywhere, no period.
 fn texture(x: f32, y: f32) -> f32 {
@@ -55,23 +54,7 @@ fn value_noise(x: f32, y: f32, cell: f32, seed: u32) -> f32 {
 
 /// A grey frame whose pixel `(x, y)` is `value(x, y)`.
 fn grey(width: u32, height: u32, value: impl Fn(f32, f32) -> f32) -> FrameLease {
-    let mut frame = FrameFixture::new(FixtureSize { width, height })
-        .format(FixtureFormat::Grey)
-        .stride_padding(3)
-        .build()
-        .expect("grey frame");
-    {
-        let mut planes = frame.planes_mut();
-        let mut plane = planes.pop().expect("plane");
-        let stride = plane.stride();
-        for y in 0..height as usize {
-            for x in 0..width as usize {
-                plane.data()[y * stride + x] =
-                    value(x as f32, y as f32).round().clamp(0.0, 255.0) as u8;
-            }
-        }
-    }
-    frame
+    grey_padded(width, height, 3, value)
 }
 
 /// The texture moved by `(dx, dy)`: a point at p in the previous frame is at
@@ -93,17 +76,14 @@ fn grey_padded(
         .stride_padding(padding)
         .build()
         .expect("grey frame");
-    {
-        let mut planes = frame.planes_mut();
-        let mut plane = planes.pop().expect("plane");
-        let stride = plane.stride();
-        for y in 0..height as usize {
-            for x in 0..width as usize {
-                plane.data()[y * stride + x] =
-                    value(x as f32, y as f32).round().clamp(0.0, 255.0) as u8;
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            for (x, pixel) in row.data()[..width as usize].iter_mut().enumerate() {
+                *pixel = value(x as f32, y as f32).round().clamp(0.0, 255.0) as u8;
             }
-        }
-    }
+        });
     frame
 }
 
@@ -564,7 +544,7 @@ fn pyramid_companions_track_like_reduced_levels() {
                     texture(x - 0.75 * i as f32, y - 0.5 * i as f32)
                 });
                 Arc::new(if companions {
-                    frame.with_box_pyramid(3, 1).expect("companions")
+                    common::with_half_level(frame)
                 } else {
                     frame
                 })
@@ -730,42 +710,50 @@ fn tracks_stay_finite_inside_the_frame_when_the_content_runs_off() {
 #[test]
 fn the_nodes_declare_their_typed_ports() {
     let registry = common::registry();
-    let caps = registry
-        .combined_transport_capabilities()
-        .expect("capabilities");
-    let decl = |id: &str| {
-        caps.nodes()
-            .get(&NodeId::new(id))
+    let entry = |id: &str| {
+        registry
+            .entry(id)
             .unwrap_or_else(|| panic!("{id} is registered"))
-            .clone()
     };
-    let key = |ports: &[daedalus::registry::capability::PortDecl], name: &str| {
-        ports
+    let key = |e: &daedalus_registry::Entry, ports: &[PortDecl], name: &str| {
+        let port = ports
             .iter()
             .find(|port| port.name == name)
-            .unwrap_or_else(|| panic!("port {name}"))
-            .type_key
-            .to_string()
+            .unwrap_or_else(|| panic!("port {name}"));
+        match e.port_type(port) {
+            TypeRef::Key(k) => k.as_str().to_owned(),
+            other => panic!("port {name}: expected TypeRef::Key, got {other:?}"),
+        }
     };
-    let detect = decl(ids::DETECT_POINTS);
-    assert_eq!(key(&detect.inputs, "frame"), "styx:framelease");
-    assert_eq!(key(&detect.inputs, "mask"), "eidos:mask");
-    assert_eq!(key(&detect.outputs, "points"), "eidos:image_points");
-    let track = decl(ids::FEATURE_TRACK);
-    assert_eq!(key(&track.inputs, "frame"), "styx:framelease");
-    assert_eq!(key(&track.inputs, "mask"), "eidos:mask");
-    assert_eq!(key(&track.outputs, "tracks"), "eidos:feature_tracks");
+    let detect = entry(ids::DETECT_POINTS);
+    assert_eq!(key(detect, detect.decl.inputs, "frame"), "styx:framelease");
+    assert_eq!(key(detect, detect.decl.inputs, "mask"), "eidos:mask");
+    assert_eq!(
+        key(detect, detect.decl.outputs, "points"),
+        "eidos:image_points"
+    );
+    let track = entry(ids::FEATURE_TRACK);
+    assert_eq!(key(track, track.decl.inputs, "frame"), "styx:framelease");
+    assert_eq!(key(track, track.decl.inputs, "mask"), "eidos:mask");
+    assert_eq!(
+        key(track, track.decl.outputs, "tracks"),
+        "eidos:feature_tracks"
+    );
     // The settings are fixed: no config port reaches the node.
     assert!(
         detect
+            .decl
             .inputs
             .iter()
             .all(|port| port.name == "frame" || port.name == "mask")
     );
-    assert!(track.inputs.iter().all(|port| !matches!(
-        port.name.as_str(),
-        "detector" | "max_points" | "replenish_below"
-    )));
+    assert!(
+        track
+            .decl
+            .inputs
+            .iter()
+            .all(|port| !matches!(port.name, "detector" | "max_points" | "replenish_below"))
+    );
 }
 
 // Allocation calls on this thread, counted while `ALLOCATIONS` is armed.
@@ -860,52 +848,49 @@ fn steady_ticks_allocate_nothing_in_the_nodes() {
 #[test]
 fn the_pose_nodes_run_in_a_graph_with_no_config_set() {
     let registry = common::registry();
-    let node = |port: &str| PortHandle::new("node", port);
-    let builder = registry
-        .graph_builder()
-        .expect("builder")
-        .input_typed::<Detections>(ports::DETECTIONS)
-        .and_then(|builder| builder.try_node_id(ids::POSE, "node"))
-        .and_then(|builder| builder.try_connect(ports::DETECTIONS, &node(ports::DETECTIONS)))
-        .and_then(|builder| builder.try_connect(&node("solutions"), "solutions"))
-        .expect("pose graph");
-    let mut host = common::compile(&registry, builder.build());
-    host.push(ports::DETECTIONS, Detections::default());
-    let telemetry = host
-        .tick()
+    let mut b = TestGraph::new();
+    b.host_input_typed::<Detections>(ports::DETECTIONS, false);
+    b.add_node(ids::POSE, "node");
+    b.from_host(ports::DETECTIONS, "node", ports::DETECTIONS);
+    b.to_host("node", "solutions", "solutions");
+    let mut host = common::compile(&registry, b.build());
+    host.host()
+        .feed_typed(ports::DETECTIONS, Arc::new(Detections::default()))
+        .expect("feed detections");
+    let report = host
+        .step()
         .unwrap_or_else(|error| panic!("aruco.pose with no config: {error}"));
-    host.recycle_telemetry(telemetry);
+    assert_eq!(report.faults, 0, "step faulted: {report:?}");
     let solutions = host
-        .take_payload("solutions")
-        .expect("solutions output")
-        .get_ref::<TagPoseSolutions>()
-        .expect("solutions type")
-        .clone();
+        .host()
+        .take::<TagPoseSolutions>("solutions")
+        .expect("take solutions")
+        .expect("solutions output");
     assert!(solutions.covariances.is_empty());
 
-    let builder = registry
-        .graph_builder()
-        .expect("builder")
-        .input_typed::<Detections>(ports::DETECTIONS)
-        .and_then(|builder| builder.input_typed::<KnownTagPoses>("known_tags"))
-        .and_then(|builder| builder.try_node_id(ids::MULTI_TAG_POSE, "node"))
-        .and_then(|builder| builder.try_connect(ports::DETECTIONS, &node(ports::DETECTIONS)))
-        .and_then(|builder| builder.try_connect("known_tags", &node("known_tags")))
-        .and_then(|builder| builder.try_connect(&node("camera_pose"), "camera_pose"))
-        .expect("multi-tag graph");
-    let mut host = common::compile(&registry, builder.build());
-    host.push(ports::DETECTIONS, Detections::default());
-    host.push("known_tags", KnownTagPoses::default());
-    let telemetry = host
-        .tick()
+    let mut b = TestGraph::new();
+    b.host_input_typed::<Detections>(ports::DETECTIONS, false);
+    b.host_input_typed::<KnownTagPoses>("known_tags", false);
+    b.add_node(ids::MULTI_TAG_POSE, "node");
+    b.from_host(ports::DETECTIONS, "node", ports::DETECTIONS);
+    b.from_host("known_tags", "node", "known_tags");
+    b.to_host("node", "camera_pose", "camera_pose");
+    let mut host = common::compile(&registry, b.build());
+    host.host()
+        .feed_typed(ports::DETECTIONS, Arc::new(Detections::default()))
+        .expect("feed detections");
+    host.host()
+        .feed_typed("known_tags", Arc::new(KnownTagPoses::default()))
+        .expect("feed known_tags");
+    let report = host
+        .step()
         .unwrap_or_else(|error| panic!("aruco.multi_tag_pose with no config: {error}"));
-    host.recycle_telemetry(telemetry);
+    assert_eq!(report.faults, 0, "step faulted: {report:?}");
     let pose = host
-        .take_payload("camera_pose")
-        .expect("pose output")
-        .get_ref::<MultiTagPose>()
-        .expect("pose type")
-        .clone();
+        .host()
+        .take::<MultiTagPose>("camera_pose")
+        .expect("take pose")
+        .expect("pose output");
     assert!(!pose.pose.valid);
     assert!(pose.covariance.is_none());
 }
@@ -917,31 +902,33 @@ fn the_nodes_run_in_a_graph_with_no_config_set() {
         (ids::FEATURE_TRACK, "tracks"),
         (ids::DETECT_POINTS, "points"),
     ] {
-        let node = |port: &str| PortHandle::new("node", port);
-        let builder = registry
-            .graph_builder()
-            .expect("builder")
-            .input_typed::<FrameLease>(ports::FRAME)
-            .and_then(|builder| builder.try_node_id(id, "node"))
-            .and_then(|builder| builder.try_connect(ports::FRAME, &node("frame")))
-            .and_then(|builder| builder.try_connect(&node(output), output))
-            .expect("graph");
-        let mut host = common::compile(&registry, builder.build());
+        let mut b = TestGraph::new();
+        b.host_frame_input(ports::FRAME, false);
+        b.add_node(id, "node");
+        b.from_host(ports::FRAME, "node", "frame");
+        b.to_host("node", output, output);
+        let mut host = common::compile(&registry, b.build());
         for (dx, dy) in [(0.0, 0.0), (1.5, 0.5)] {
-            host.push_payload(
-                ports::FRAME,
-                shared_frame_payload(shifted(320, 240, dx, dy)),
-            );
-            let telemetry = host
-                .tick()
+            host.host()
+                .feed_typed(ports::FRAME, shifted(320, 240, dx, dy))
+                .expect("feed frame");
+            let report = host
+                .step()
                 .unwrap_or_else(|error| panic!("{id} with no config: {error}"));
-            host.recycle_telemetry(telemetry);
-            let payload = host.take_payload(output).expect("output");
+            assert_eq!(report.faults, 0, "step faulted: {report:?}");
             if id == ids::FEATURE_TRACK {
-                let tracks = payload.get_ref::<FeatureTracks>().expect("tracks type");
+                let tracks = host
+                    .host()
+                    .take::<FeatureTracks>(output)
+                    .expect("take tracks")
+                    .expect("tracks output");
                 assert!(!tracks.tracks.is_empty(), "{id} made no tracks");
             } else {
-                let points = payload.get_ref::<ImagePoints>().expect("points type");
+                let points = host
+                    .host()
+                    .take::<ImagePoints>(output)
+                    .expect("take points")
+                    .expect("points output");
                 assert!(!points.points.is_empty(), "{id} made no points");
             }
         }

@@ -1,7 +1,7 @@
 //! The config of the tracked detector groups: their ports, and the settings
 //! of the stages and of the group's `TrackedTagDetector` derived from them.
 
-use daedalus::{DaedalusToValue, NodeConfig};
+use daedalus::prelude::NodeConfig;
 use eidos_aruco::SUBPIXEL_QUAD_EDGE_OFFSET;
 use eidos_detectors::aruco::{
     TagTrackerConfig, TrackedTagConfig, TrackedTagDetector, TrackedTagStages,
@@ -16,7 +16,7 @@ use super::{DecodeConfig, MaskPrepConfig, QuadConfig, RefineConfig, ValidateConf
 /// group (same names, defaults and meaning) and the tracking ports. The
 /// groups differ only in their default `dictionary`; either one takes any
 /// family through that port.
-#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig)]
 pub struct TrackedGroupConfig {
     // Mask prep.
     #[port(
@@ -359,8 +359,7 @@ pub struct TrackedGroupConfig {
         label = "Search window margin",
         unit = "px",
         group = "Tracking",
-        advanced = false,
-        meta(step = 1.0)
+        advanced = false
     )]
     pub roi_margin: f32,
     #[port(

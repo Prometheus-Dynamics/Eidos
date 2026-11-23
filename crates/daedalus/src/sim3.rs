@@ -12,9 +12,8 @@
 
 use std::sync::Arc;
 
-use daedalus::macros::node;
-use daedalus::runtime::NodeError;
-use daedalus::{DaedalusToValue, NodeConfig};
+use daedalus::prelude::{NodeConfig, node};
+use daedalus_cpu_author::{Ctx, Fault};
 use eidos_estimation::{RobustLoss, Sim3Config, Sim3Error, Sim3NodeId, Sim3PoseGraph};
 use eidos_estimation::{Sim3Constraint, Sim3Prior};
 
@@ -23,7 +22,7 @@ use crate::types::{Sim3Graph, Sim3Pose, Sim3Solution};
 
 /// `estimation.sim3_pose_graph`: the solver's stopping rules
 /// (`Sim3Config`).
-#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig)]
 pub struct Sim3SolveConfig {
     #[port(
         default = 100,
@@ -72,16 +71,24 @@ pub struct Sim3State {
     solution: OutputPool<Sim3Solution>,
 }
 
-fn graph_error(error: Sim3Error) -> NodeError {
-    NodeError::Handler(format!("sim3 pose graph: {error}"))
+fn graph_error(ctx: &Ctx, error: Sim3Error) -> Fault {
+    ctx.detail_fmt(format_args!("sim3 pose graph: {error}"));
+    Fault {
+        code: 1,
+        reason: "sim3 pose graph error",
+    }
 }
 
-fn node_id(ids: &[Sim3NodeId], index: u32) -> Result<Sim3NodeId, NodeError> {
+fn node_id(ctx: &Ctx, ids: &[Sim3NodeId], index: u32) -> Result<Sim3NodeId, Fault> {
     ids.get(index as usize).copied().ok_or_else(|| {
-        NodeError::Handler(format!(
+        ctx.detail_fmt(format_args!(
             "sim3 pose graph refers to node {index}, of {} nodes",
             ids.len()
-        ))
+        ));
+        Fault {
+            code: 1,
+            reason: "sim3 pose graph node index out of range",
+        }
     })
 }
 
@@ -89,7 +96,7 @@ fn node_id(ids: &[Sim3NodeId], index: u32) -> Result<Sim3NodeId, NodeError> {
 /// poses. Errors (a node out of range, a sigma that is not positive, a
 /// self-edge) are graph errors.
 #[node(
-    id = "estimation.sim3_pose_graph",
+    id = "eidos:estimation.sim3_pose_graph",
     summary = "Corrects keyframe similarities (scale, rotation, translation) from relative similarities and anchors (Levenberg-Marquardt pose graph)",
     inputs("graph", config = Sim3SolveConfig),
     outputs("solution"),
@@ -97,10 +104,11 @@ fn node_id(ids: &[Sim3NodeId], index: u32) -> Result<Sim3NodeId, NodeError> {
     shareable
 )]
 pub fn sim3_pose_graph(
+    ctx: &Ctx,
     graph: &Sim3Graph,
     config: Sim3SolveConfig,
     state: &mut Sim3State,
-) -> Result<Arc<Sim3Solution>, NodeError> {
+) -> Result<Arc<Sim3Solution>, Fault> {
     let Sim3State {
         graph: solver_graph,
         ids,
@@ -112,8 +120,8 @@ pub fn sim3_pose_graph(
         ids.push(solver_graph.add_node(pose.to_transform()));
     }
     for edge in &graph.edges {
-        let from = node_id(ids, edge.from)?;
-        let to = node_id(ids, edge.to)?;
+        let from = node_id(ctx, ids, edge.from)?;
+        let to = node_id(ctx, ids, edge.to)?;
         let sigma = edge.sigma;
         solver_graph
             .add_constraint(
@@ -127,10 +135,10 @@ pub fn sim3_pose_graph(
                 ),
                 RobustLoss::L2,
             )
-            .map_err(graph_error)?;
+            .map_err(|e| graph_error(ctx, e))?;
     }
     for anchor in &graph.anchors {
-        let node = node_id(ids, anchor.node)?;
+        let node = node_id(ctx, ids, anchor.node)?;
         let sigma = anchor.sigma;
         solver_graph
             .add_prior(
@@ -143,11 +151,11 @@ pub fn sim3_pose_graph(
                 ),
                 RobustLoss::L2,
             )
-            .map_err(graph_error)?;
+            .map_err(|e| graph_error(ctx, e))?;
     }
     let report = solver_graph.optimize(&config.solver());
     solution.fill(
-        || Ok::<_, NodeError>(Sim3Solution::default()),
+        || Ok::<_, Fault>(Sim3Solution::default()),
         |out| {
             out.converged = report.converged();
             out.iterations = report.iterations;
@@ -157,7 +165,7 @@ pub fn sim3_pose_graph(
             out.poses.clear();
             out.poses
                 .extend(solver_graph.nodes().iter().map(Sim3Pose::from_transform));
-            Ok::<(), NodeError>(())
+            Ok::<(), Fault>(())
         },
     )
 }

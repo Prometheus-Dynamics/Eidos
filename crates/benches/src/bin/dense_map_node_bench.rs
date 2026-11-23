@@ -59,21 +59,21 @@ use std::io::{BufReader, Read};
 use std::sync::Arc;
 use std::time::Instant;
 
-use daedalus::data::daedalus_type::DaedalusTypeExpr;
-use daedalus::data::model::Value;
-use daedalus::engine::{Engine, EngineConfig};
-use daedalus::runtime::handles::PortHandle;
-use daedalus::runtime::plugins::PluginRegistry;
-use daedalus::transport::Payload;
+use daedalus::layers::graph::{
+    EdgeDoc, EdgePolicyDoc, GraphBody, Lit, NodeDoc, NodeKindDoc, PortRefDoc,
+};
+use daedalus::prelude::{Config, LoadOptions, LoadedHost, plan};
+use daedalus_cpu::CpuBackend;
+use daedalus_registry::Registry;
 use eidos_calibration::{RotationMatrix3, Se3Transform, Translation3};
-use eidos_core::FrameLease;
+use eidos_core::{
+    ColorRange, ColorSpace, FourCc, FrameLease, MediaFormat, Resolution, allocate_host_frame,
+};
 use eidos_daedalus::aruco::Lens;
 use eidos_daedalus::dense::{DenseMeshChunks, DenseTiming};
 use eidos_daedalus::mapping::{MAP_POSE_TYPE_KEY, MapPose};
 use eidos_daedalus::templates::ports;
-use eidos_daedalus::types::CameraCalibration;
-use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
-use styx_core::daedalus::shared_frame_payload;
+use eidos_daedalus::types::{CAMERA_CALIBRATION_TYPE_KEY, CameraCalibration, FRAME_TYPE_KEY};
 
 type BoxError = Box<dyn Error>;
 
@@ -274,23 +274,29 @@ fn grey_frame(
     let reuse = pool.iter().position(|f| Arc::strong_count(f) == 1);
     let mut arc = match reuse {
         Some(at) => pool.swap_remove(at),
-        None => Arc::new(
-            FrameFixture::new(FixtureSize { width, height })
-                .format(FixtureFormat::Grey)
-                .build()
-                .expect("grey frame"),
-        ),
+        None => {
+            let resolution = Resolution::new(width, height).expect("size");
+            let format = MediaFormat::new(
+                FourCc::GREY,
+                resolution,
+                ColorSpace::Unknown,
+                ColorRange::Unknown,
+            );
+            Arc::new(allocate_host_frame(format, t_ns, None, None).expect("grey frame"))
+        }
     };
     let frame = Arc::get_mut(&mut arc).expect("a frame no one holds");
     {
-        let mut planes = frame.planes_mut();
-        let mut plane = planes.pop().expect("plane");
-        let stride = plane.stride();
+        let mut planes = frame.write().expect("frame not writable");
+        let plane = planes.plane(0).expect("plane");
+        let stride = plane.stride;
         for (y, row) in pixels.chunks_exact(width as usize).enumerate() {
-            plane.data()[y * stride..y * stride + width as usize].copy_from_slice(row);
+            plane.data[y * stride..y * stride + width as usize].copy_from_slice(row);
         }
     }
-    frame.meta_mut().timestamp = t_ns;
+    let mut entry = *frame.entry();
+    entry.timestamp_ns = t_ns;
+    frame.set_entry(entry).expect("set timestamp");
     pool.push(arc.clone());
     arc
 }
@@ -371,60 +377,87 @@ fn main() -> Result<(), BoxError> {
             .sum()
     };
 
-    let mut registry = PluginRegistry::new();
-    eidos_daedalus::install(&mut registry).map_err(|e| format!("{e:?}"))?;
-    let node = |port: &str| PortHandle::new("node", port);
-    let mut builder = registry
-        .graph_builder()?
-        .input_typed::<FrameLease>(ports::FRAME)?
-        .input_typed::<MapPose>("pose")?
-        .input_typed::<CameraCalibration>("calibration")?
-        .try_node_id(ids::DENSE_MAP, "node")?
-        .try_connect(ports::FRAME, &node("frame"))?
-        .try_connect("pose", &node("pose"))?
-        .try_connect("calibration", &node("calibration"))?;
-    for output in ["mesh_chunk", "timing", "depth"] {
-        builder = builder.try_connect(&node(output), output)?;
-    }
+    let mut registry = Registry::new();
+    eidos_daedalus::register(&mut registry).map_err(|e| format!("{e:?}"))?;
+    let mut bridge = NodeDoc::new("host");
+    bridge.kind = NodeKindDoc::HostBridge;
+    bridge.label = Some("host".to_owned());
+    bridge
+        .port_types
+        .insert(ports::FRAME.to_owned(), FRAME_TYPE_KEY.to_owned());
+    bridge
+        .port_types
+        .insert("pose".to_owned(), MAP_POSE_TYPE_KEY.to_owned());
+    bridge.port_types.insert(
+        "calibration".to_owned(),
+        CAMERA_CALIBRATION_TYPE_KEY.to_owned(),
+    );
+    let mut dense_node = NodeDoc::new(ids::DENSE_MAP);
+    dense_node.label = Some("node".to_owned());
     if let Some(ms) = args.budget_ms {
-        builder = builder.const_input(&node("budget_ms"), Some(Value::Float(ms)));
+        dense_node
+            .consts
+            .insert("budget_ms".to_owned(), Lit::Float(ms));
     }
     if let Some(fraction) = args.budget_fraction {
-        builder = builder.const_input(&node("budget_fraction"), Some(Value::Float(fraction)));
+        dense_node
+            .consts
+            .insert("budget_fraction".to_owned(), Lit::Float(fraction));
     }
     if let Some(adaptive) = args.adaptive {
-        builder = builder.const_input(&node("adaptive_spacing"), Some(Value::Bool(adaptive)));
+        dense_node
+            .consts
+            .insert("adaptive_spacing".to_owned(), Lit::Bool(adaptive));
     }
     if args.flush {
         let frames = total_frames.min(args.frames) as i64;
-        builder = builder.const_input(&node("end_frame"), Some(Value::Int(frames)));
+        dense_node
+            .consts
+            .insert("end_frame".to_owned(), Lit::Int(frames));
     }
     if let Some(pending) = args.max_pending {
-        builder = builder.const_input(&node("max_pending"), Some(Value::Int(i64::from(pending))));
+        dense_node
+            .consts
+            .insert("max_pending".to_owned(), Lit::Int(i64::from(pending)));
     }
-    #[allow(unused_mut)]
-    let mut engine = EngineConfig::default();
     if args.gpu {
-        // Read only with the `gpu` feature (the non-gpu build returns below).
-        #[allow(unused_assignments)]
-        {
-            let backend = if args.auto { "auto" } else { "gpu" };
-            builder = builder.const_input(&node("backend"), Some(Value::String(backend.into())));
-        }
-        #[cfg(feature = "gpu")]
-        {
-            engine.gpu = daedalus::engine::GpuBackend::Device;
-            if let Some(dir) = &args.pipeline_cache {
-                engine = engine.with_gpu_pipeline_cache(dir.clone());
-            }
-        }
         #[cfg(not(feature = "gpu"))]
         return Err("--backend gpu needs the `gpu` feature".into());
+        #[cfg(feature = "gpu")]
+        {
+            let backend = if args.auto { "auto" } else { "gpu" };
+            dense_node
+                .consts
+                .insert("backend".to_owned(), Lit::Str(backend.to_owned()));
+        }
     }
-    let mut host = Engine::new(engine)
-        .map_err(|e| format!("{e:?}"))?
-        .compile_registry(&registry, builder.build())
+    let edge = |from: u32, from_port: &str, to: u32, to_port: &str| EdgeDoc {
+        from: PortRefDoc {
+            node: from,
+            port: from_port.to_owned(),
+        },
+        to: PortRefDoc {
+            node: to,
+            port: to_port.to_owned(),
+        },
+        policy: EdgePolicyDoc::default(),
+    };
+    let graph = GraphBody {
+        nodes: vec![bridge, dense_node],
+        edges: vec![
+            edge(0, ports::FRAME, 1, "frame"),
+            edge(0, "pose", 1, "pose"),
+            edge(0, "calibration", 1, "calibration"),
+            edge(1, "mesh_chunk", 0, "mesh_chunk"),
+            edge(1, "timing", 0, "timing"),
+            edge(1, "depth", 0, "depth"),
+        ],
+        groups: Vec::new(),
+    };
+    let planned = plan(&graph, &registry, &[&CpuBackend], &Config::default())
         .map_err(|e| format!("{e:?}"))?;
+    let mut host =
+        LoadedHost::load(planned, LoadOptions::default()).map_err(|e| format!("{e:?}"))?;
 
     let mut readers: Vec<BufReader<File>> = args
         .raws
@@ -595,34 +628,36 @@ fn main() -> Result<(), BoxError> {
             .saturating_sub(slept))
         .as_secs_f64()
             * 1e3;
-        host.push_payload(ports::FRAME, shared_frame_payload(frame));
-        host.push_payload(
-            "pose",
-            Payload::owned(MAP_POSE_TYPE_KEY, map_pose(frame_index as u64, pose, t_ns)),
-        );
-        host.push_payload(
-            "calibration",
-            Payload::owned(CameraCalibration::TYPE_KEY, {
-                // Experiment: a refit every `calib_every` frames (fx + 0.01 px each time).
-                let mut c = calibration;
-                if args.calib_every > 0 {
-                    c.fx += 0.01 * (frame_index / args.calib_every) as f64;
-                }
-                c
-            }),
-        );
-        let telemetry = host
-            .tick()
+        host.host()
+            .feed_typed(ports::FRAME, frame)
+            .map_err(|e| format!("feed frame {frame_index}: {e}"))?;
+        host.host()
+            .feed_typed("pose", Arc::new(map_pose(frame_index as u64, pose, t_ns)))
+            .map_err(|e| format!("feed pose {frame_index}: {e}"))?;
+        host.host()
+            .feed_typed(
+                "calibration",
+                Arc::new({
+                    // Experiment: a refit every `calib_every` frames (fx + 0.01 px each time).
+                    let mut c = calibration;
+                    if args.calib_every > 0 {
+                        c.fx += 0.01 * (frame_index / args.calib_every) as f64;
+                    }
+                    c
+                }),
+            )
+            .map_err(|e| format!("feed calibration {frame_index}: {e}"))?;
+        let _report = host
+            .step()
             .map_err(|e| format!("tick {frame_index}: {e}"))?;
-        if let Some(failure) = telemetry.errors.first() {
-            return Err(format!("node {} failed: {}", failure.node_id, failure.message).into());
+        if let Some(fault) = host.fault_reports().next() {
+            return Err(format!("node {:?} failed: {}", fault.node(), fault.reason()).into());
         }
-        host.recycle_telemetry(telemetry);
-        let timing = host.take_payload("timing").ok_or("timing")?;
-        let timing = timing
-            .get_ref::<DenseTiming>()
-            .ok_or("timing type")?
-            .clone();
+        let timing = host
+            .host()
+            .take::<DenseTiming>("timing")
+            .map_err(|e| format!("take timing: {e}"))?
+            .ok_or("timing")?;
         sweep_total += timing.sweep_ms;
         if timing.gpu_ms > 0.0 && timing.processed > 0 {
             gpu_ms.push(timing.gpu_ms);
@@ -647,10 +682,11 @@ fn main() -> Result<(), BoxError> {
         // A mesh update delivered: a tick that carries submap chunks (the
         // volume's chunk at each emit, a frozen submap's at its freeze).
         let mut emitted = 0;
-        if let Some(payload) = host.take_payload("mesh_chunk") {
-            let batch = payload
-                .get_ref::<DenseMeshChunks>()
-                .ok_or("mesh_chunk type")?;
+        if let Some(batch) = host
+            .host()
+            .take::<DenseMeshChunks>("mesh_chunk")
+            .map_err(|e| format!("take mesh_chunk: {e}"))?
+        {
             mesh_outputs += 1;
             emitted = 1;
             mesh_ms.push(timing.mesh_ms);
@@ -666,7 +702,12 @@ fn main() -> Result<(), BoxError> {
             last_mesh = Some((vertices, triangles, timing.submaps));
         }
         let mut depth = 0;
-        if host.take_payload("depth").is_some() {
+        if host
+            .host()
+            .take_value("depth")
+            .map_err(|e| format!("take depth: {e}"))?
+            .is_some()
+        {
             depth_outputs += 1;
             depth = 1;
         }

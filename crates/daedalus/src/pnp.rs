@@ -19,9 +19,9 @@
 
 use std::sync::Arc;
 
-use daedalus::macros::node;
-use daedalus::runtime::NodeError;
-use daedalus::{DaedalusToValue, DaedalusTypeExpr, NodeConfig};
+use daedalus::prelude::{NodeConfig, Type, node};
+use daedalus_cpu_author::{Ctx, Fault};
+use daedalus_types::{Code, Error as TypeError, FromLiteral, Literal};
 use eidos_calibration::{
     CalibrationStatus, PixelCoordinate, PnpMethod, PnpRansacConfig, PnpRansacResult,
     PnpRansacSample, PnpRefineConfig, PnpSolver, Point3, RobustLoss, Se3Transform, refine_pose_lm,
@@ -33,20 +33,8 @@ use crate::support::OutputPool;
 use crate::types::{CameraCalibration, ImagePoints, ObjectPoints, PnpPose, Pose3};
 
 /// The solver of `calibration.pnp`.
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    Default,
-    PartialEq,
-    Eq,
-    Hash,
-    DaedalusTypeExpr,
-    DaedalusToValue,
-    Serialize,
-    Deserialize,
-)]
-#[daedalus(type_key = "eidos:pnp_algorithm")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Type, Serialize, Deserialize)]
+#[type_key("eidos:pnp_algorithm")]
 pub enum PnpAlgorithm {
     /// Sequential quadratic programming: the global minimum of the
     /// object-space error, from three or more points.
@@ -61,6 +49,29 @@ pub enum PnpAlgorithm {
     P3p,
 }
 
+impl FromLiteral for PnpAlgorithm {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let name = match value {
+            Literal::Str(s) | Literal::Enum(s, None) => *s,
+            _ => {
+                return Err(TypeError::new(
+                    Code::InvalidLiteral,
+                    "expected \"sqpnp\", \"epnp\", or \"p3p\"",
+                ));
+            }
+        };
+        match name {
+            "sqpnp" | "Sqpnp" => Ok(Self::Sqpnp),
+            "epnp" | "Epnp" => Ok(Self::Epnp),
+            "p3p" | "P3p" => Ok(Self::P3p),
+            _ => Err(TypeError::new(
+                Code::InvalidLiteral,
+                "unknown PnpAlgorithm variant",
+            )),
+        }
+    }
+}
+
 impl PnpAlgorithm {
     fn method(self) -> PnpMethod {
         match self {
@@ -72,20 +83,8 @@ impl PnpAlgorithm {
 }
 
 /// The sample of `calibration.pnp_ransac`.
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    Default,
-    PartialEq,
-    Eq,
-    Hash,
-    DaedalusTypeExpr,
-    DaedalusToValue,
-    Serialize,
-    Deserialize,
-)]
-#[daedalus(type_key = "eidos:pnp_ransac_sample")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Type, Serialize, Deserialize)]
+#[type_key("eidos:pnp_ransac_sample")]
 pub enum RansacSample {
     /// Three points through P3P, each of its poses a hypothesis: the fewest
     /// draws at a given outlier ratio.
@@ -98,15 +97,36 @@ pub enum RansacSample {
     Epnp,
 }
 
+impl FromLiteral for RansacSample {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let name = match value {
+            Literal::Str(s) | Literal::Enum(s, None) => *s,
+            _ => {
+                return Err(TypeError::new(
+                    Code::InvalidLiteral,
+                    "expected \"p3p\" or \"epnp\"",
+                ));
+            }
+        };
+        match name {
+            "p3p" | "P3p" => Ok(Self::P3p),
+            "epnp" | "Epnp" => Ok(Self::Epnp),
+            _ => Err(TypeError::new(
+                Code::InvalidLiteral,
+                "unknown RansacSample variant",
+            )),
+        }
+    }
+}
+
 /// `calibration.pnp_square`: the square's edge length and the refinement.
-#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig)]
 pub struct SquarePnpConfig {
     #[port(
         default = 0.1,
         min = 0.000001,
         max = 1000.0,
-        description = "Edge length of the square, in the unit the translation comes out in (metres by convention).",
-        meta(step = 0.0001)
+        description = "Edge length of the square, in the unit the translation comes out in (metres by convention)."
     )]
     pub side: f64,
     #[port(
@@ -139,7 +159,7 @@ const RANSAC_SAMPLE: RansacSample = RansacSample::P3p;
 const RANSAC_SAMPLE_POINTS: u32 = 5;
 
 /// `calibration.pnp`: the algorithm and the refinement.
-#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig)]
 pub struct PnpConfig {
     #[port(
         default = 20,
@@ -160,7 +180,7 @@ impl Default for PnpConfig {
 
 /// `calibration.pnp_ransac`: the consensus search and the refinement of its
 /// inliers.
-#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig)]
 pub struct RansacPnpConfig {
     #[port(
         default = 100,
@@ -188,7 +208,7 @@ impl Default for RansacPnpConfig {
 }
 
 /// `calibration.pnp_refine`: the refinement's steps.
-#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig)]
 pub struct PoseRefineConfig {
     #[port(
         default = 20,
@@ -241,13 +261,17 @@ fn pixels_into(points: &ImagePoints, out: &mut Vec<PixelCoordinate>) {
     );
 }
 
-fn check_lengths(objects: usize, images: usize) -> Result<(), NodeError> {
+fn check_lengths(ctx: &Ctx, objects: usize, images: usize) -> Result<(), Fault> {
     if objects == images {
         Ok(())
     } else {
-        Err(NodeError::Handler(format!(
+        ctx.detail_fmt(format_args!(
             "PnP needs one image point per object point ({objects} object points, {images} image points)"
-        )))
+        ));
+        Err(Fault {
+            code: 1,
+            reason: "mismatched PnP object and image point counts",
+        })
     }
 }
 
@@ -293,7 +317,7 @@ pub struct PnpState {
 /// four points, in corner order: top-left, top-right, bottom-right,
 /// bottom-left.
 #[node(
-    id = "calibration.pnp_square",
+    id = "eidos:calibration.pnp_square",
     summary = "Pose of a square of known edge from its four corners (IPPE, refined; pinhole or fisheye lens)",
     inputs("corners", "camera", config = SquarePnpConfig),
     outputs("pose"),
@@ -301,16 +325,21 @@ pub struct PnpState {
     shareable
 )]
 pub fn pnp_square(
+    ctx: &Ctx,
     corners: &ImagePoints,
     camera: Option<CameraCalibration>,
     config: SquarePnpConfig,
     state: &mut PnpState,
-) -> Result<Arc<PnpPose>, NodeError> {
+) -> Result<Arc<PnpPose>, Fault> {
     let [a, b, c, d] = corners.points.as_slice() else {
-        return Err(NodeError::Handler(format!(
+        ctx.detail_fmt(format_args!(
             "a square has four corners, got {}",
             corners.points.len()
-        )));
+        ));
+        return Err(Fault {
+            code: 1,
+            reason: "square PnP requires four corners",
+        });
     };
     let corners = [a, b, c, d].map(|p| PixelCoordinate { u: p.x, v: p.y });
     let calibration = calibration_of(camera);
@@ -321,7 +350,7 @@ pub fn pnp_square(
         refine_config(config.refine_iterations),
     );
     state.pose.fill(
-        || Ok::<_, NodeError>(PnpPose::default()),
+        || Ok::<_, Fault>(PnpPose::default()),
         |out| {
             set_solved(
                 out,
@@ -329,7 +358,7 @@ pub fn pnp_square(
             );
             all_inliers(out, if solved.is_some() { 4 } else { 0 });
             out.ambiguity = solved.map_or(0.0, |s| s.ambiguity);
-            Ok::<(), NodeError>(())
+            Ok::<(), Fault>(())
         },
     )
 }
@@ -337,7 +366,7 @@ pub fn pnp_square(
 /// The pose of `object_points` seen at `image_points` by `algorithm`, refined
 /// (`PnpSolver::solve`). Every point is an inlier: nothing is rejected.
 #[node(
-    id = "calibration.pnp",
+    id = "eidos:calibration.pnp",
     summary = "Camera pose of 3D-2D point correspondences (SQPnP, EPnP or P3P, refined; pinhole or fisheye lens)",
     inputs("object_points", "image_points", "camera", config = PnpConfig),
     outputs("pose"),
@@ -345,13 +374,14 @@ pub fn pnp_square(
     shareable
 )]
 pub fn pnp(
+    ctx: &Ctx,
     object_points: &ObjectPoints,
     image_points: &ImagePoints,
     camera: Option<CameraCalibration>,
     config: PnpConfig,
     state: &mut PnpState,
-) -> Result<Arc<PnpPose>, NodeError> {
-    check_lengths(object_points.points.len(), image_points.points.len())?;
+) -> Result<Arc<PnpPose>, Fault> {
+    check_lengths(ctx, object_points.points.len(), image_points.points.len())?;
     let PnpState {
         solver,
         objects,
@@ -371,11 +401,11 @@ pub fn pnp(
     );
     let count = objects.len();
     pose.fill(
-        || Ok::<_, NodeError>(PnpPose::default()),
+        || Ok::<_, Fault>(PnpPose::default()),
         |out| {
             set_solved(out, solved.map(|s| (s.camera_from_object, s.rms_px)));
             all_inliers(out, if solved.is_some() { count } else { 0 });
-            Ok::<(), NodeError>(())
+            Ok::<(), Fault>(())
         },
     )
 }
@@ -384,7 +414,7 @@ pub fn pnp(
 /// (`solve_pnp_ransac`): `inliers` is the consensus set, `rms_px` its error.
 /// Deterministic: the same seed and points give the same pose.
 #[node(
-    id = "calibration.pnp_ransac",
+    id = "eidos:calibration.pnp_ransac",
     summary = "Camera pose of 3D-2D point correspondences with outliers (RANSAC over P3P or EPnP samples, refined on the inliers)",
     inputs("object_points", "image_points", "camera", config = RansacPnpConfig),
     outputs("pose"),
@@ -392,13 +422,14 @@ pub fn pnp(
     shareable
 )]
 pub fn pnp_ransac(
+    ctx: &Ctx,
     object_points: &ObjectPoints,
     image_points: &ImagePoints,
     camera: Option<CameraCalibration>,
     config: RansacPnpConfig,
     state: &mut PnpState,
-) -> Result<Arc<PnpPose>, NodeError> {
-    check_lengths(object_points.points.len(), image_points.points.len())?;
+) -> Result<Arc<PnpPose>, Fault> {
+    check_lengths(ctx, object_points.points.len(), image_points.points.len())?;
     let PnpState {
         solver,
         objects,
@@ -435,7 +466,7 @@ pub fn pnp_ransac(
         )
         .is_ok();
     pose.fill(
-        || Ok::<_, NodeError>(PnpPose::default()),
+        || Ok::<_, Fault>(PnpPose::default()),
         |out| {
             if found {
                 set_solved(out, Some((ransac.camera_from_object, ransac.rms_px)));
@@ -444,7 +475,7 @@ pub fn pnp_ransac(
             } else {
                 set_solved(out, None);
             }
-            Ok::<(), NodeError>(())
+            Ok::<(), Fault>(())
         },
     )
 }
@@ -455,7 +486,7 @@ pub fn pnp_ransac(
 /// no camera) or the refinement finds no solution, the input pose is passed
 /// through unchanged.
 #[node(
-    id = "calibration.pnp_refine",
+    id = "eidos:calibration.pnp_refine",
     summary = "Refines a camera pose against the image points (Levenberg-Marquardt; pinhole or fisheye lens)",
     inputs("pose", "object_points", "image_points", "camera", config = PoseRefineConfig),
     outputs("pose"),
@@ -463,14 +494,15 @@ pub fn pnp_ransac(
     shareable
 )]
 pub fn pnp_refine(
+    ctx: &Ctx,
     pose: &PnpPose,
     object_points: &ObjectPoints,
     image_points: &ImagePoints,
     camera: Option<CameraCalibration>,
     config: PoseRefineConfig,
     state: &mut PnpState,
-) -> Result<Arc<PnpPose>, NodeError> {
-    check_lengths(object_points.points.len(), image_points.points.len())?;
+) -> Result<Arc<PnpPose>, Fault> {
+    check_lengths(ctx, object_points.points.len(), image_points.points.len())?;
     let PnpState {
         objects,
         pixels,
@@ -494,7 +526,7 @@ pub fn pnp_refine(
         None
     };
     out_pose.fill(
-        || Ok::<_, NodeError>(PnpPose::default()),
+        || Ok::<_, Fault>(PnpPose::default()),
         |out| {
             match refined {
                 Some(refined) => {
@@ -506,7 +538,7 @@ pub fn pnp_refine(
                 // none): the input pose comes out unchanged.
                 None => out.clone_from(pose),
             }
-            Ok::<(), NodeError>(())
+            Ok::<(), Fault>(())
         },
     )
 }

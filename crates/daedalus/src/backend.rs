@@ -28,24 +28,13 @@
 //! with the `gpu` feature, `none` without. A second GPU backend (CUDA) would
 //! be a feature of its own beside `gpu`, picked by the same config value.
 
-use daedalus::DaedalusToValue;
+use daedalus::prelude::Type;
+use daedalus_types::{Code, Error as TypeError, FromLiteral, Literal};
 use serde::{Deserialize, Serialize};
 
 /// Where a node with GPU kernels runs (`eidos:compute_backend`).
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    Default,
-    PartialEq,
-    Eq,
-    Hash,
-    daedalus::DaedalusTypeExpr,
-    DaedalusToValue,
-    Serialize,
-    Deserialize,
-)]
-#[daedalus(type_key = "eidos:compute_backend")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Type, Serialize, Deserialize)]
+#[type_key("eidos:compute_backend")]
 pub enum ComputeBackend {
     /// Measured on the device (see the module docs). The default.
     #[default]
@@ -57,6 +46,30 @@ pub enum ComputeBackend {
     /// The GPU path of the build's GPU backend, the CPU path without one.
     #[serde(rename = "gpu")]
     Gpu,
+}
+
+impl FromLiteral for ComputeBackend {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let name = match value {
+            Literal::Str(s) => *s,
+            Literal::Enum(s, None) => *s,
+            _ => {
+                return Err(TypeError::new(
+                    Code::InvalidLiteral,
+                    "expected \"auto\", \"cpu\", or \"gpu\" for ComputeBackend",
+                ));
+            }
+        };
+        match name {
+            "auto" | "Auto" => Ok(Self::Auto),
+            "cpu" | "Cpu" => Ok(Self::Cpu),
+            "gpu" | "Gpu" => Ok(Self::Gpu),
+            _ => Err(TypeError::new(
+                Code::InvalidLiteral,
+                "unknown ComputeBackend variant (expected auto, cpu, or gpu)",
+            )),
+        }
+    }
 }
 
 /// Where a node with GPU kernels did run, for its status output.

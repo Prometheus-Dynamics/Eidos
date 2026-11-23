@@ -57,7 +57,6 @@ use std::{
 };
 
 use eidos_aruco::{CornerRefiner, MarkerValidator, QuadDetectionDecoder, dictionary};
-use eidos_core::FrameLease;
 use eidos_detectors::aruco::{
     FullSearchReason, LossSearch, TagTrackerConfig, TrackedFrameReport, TrackedTagArgs,
     TrackedTagConfig, TrackedTagDetector, TrackedTagOutput, TrackedTagStages,
@@ -709,17 +708,15 @@ impl TrackBench {
     pub(crate) fn frame(
         &mut self,
         index: usize,
-        frame: &FrameLease,
+        frame: &super::VideoFrame,
         level: u8,
         pipeline: &Pipeline,
         reference_ms: f64,
         tags: Option<&[ReferenceTag]>,
         score: bool,
     ) -> BoxResult<()> {
-        let level = frame
-            .pyramid_level(level)
-            .ok_or("frame has no pyramid level")?;
-        let resolution = level.meta().format.resolution;
+        let level = frame.level(level).ok_or("frame has no pyramid level")?;
+        let resolution = level.format().resolution;
         self.level_pixels = u64::from(resolution.width.get()) * u64::from(resolution.height.get());
         let full = full_detections(pipeline);
         let regime = self.regime(&full, score);
@@ -730,9 +727,9 @@ impl TrackBench {
             Some(window) if score => {
                 window.mask(frame)?;
                 window.quads(frame)?;
-                window.decode(frame)?;
-                window.validate(frame)?;
-                window.refine(frame)?;
+                window.decode(&frame.full)?;
+                window.validate(&frame.full)?;
+                window.refine(&frame.full)?;
                 Some(full_detections(window))
             }
             _ => None,
@@ -741,9 +738,21 @@ impl TrackBench {
         // this frame, for check (i).
         let coarse_full = match self.coarse_reference.as_mut() {
             Some((detector, out)) if score => {
-                detector.coarse_detections_into(TrackedTagArgs { frame, level }, out)?;
+                detector.coarse_detections_into(
+                    TrackedTagArgs {
+                        frame: &frame.full,
+                        level,
+                    },
+                    out,
+                )?;
                 let mut found = detections_of(out);
-                detector.fine_detections_into(TrackedTagArgs { frame, level }, out)?;
+                detector.fine_detections_into(
+                    TrackedTagArgs {
+                        frame: &frame.full,
+                        level,
+                    },
+                    out,
+                )?;
                 found.extend(detections_of(out));
                 found
             }
@@ -770,7 +779,10 @@ impl TrackBench {
                 );
             }
             let start = Instant::now();
-            let args = TrackedTagArgs { frame, level };
+            let args = TrackedTagArgs {
+                frame: &frame.full,
+                level,
+            };
             let report = if self.still {
                 tracked.detector.apply_still_into(args, &mut tracked.out)?
             } else {

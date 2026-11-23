@@ -27,9 +27,9 @@ use eidos_frame::BorrowedLuma;
 use std::sync::Arc;
 use std::time::Instant;
 
-use daedalus::macros::node;
-use daedalus::runtime::NodeError;
-use daedalus::{DaedalusToValue, DaedalusTypeExpr, NodeConfig};
+use daedalus::prelude::{NodeConfig, Type, node};
+use daedalus_cpu_author::Fault;
+use daedalus_types::{Code, Error as TypeError, FromLiteral, Literal};
 use eidos_core::{EidosResult, FrameLease};
 use eidos_features::{
     FastConfig, FastDetector, FastType, GoodFeatures, GoodFeaturesConfig, KeyPoint,
@@ -48,19 +48,8 @@ use crate::types::{
 };
 
 /// The corner measure of the feature detector.
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    Hash,
-    DaedalusTypeExpr,
-    DaedalusToValue,
-    Serialize,
-    Deserialize,
-)]
-#[daedalus(type_key = "eidos:feature_detector")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Type, Serialize, Deserialize)]
+#[type_key("eidos:feature_detector")]
 pub enum FeatureDetector {
     /// Shi-Tomasi: the smaller eigenvalue of the gradient matrix. The default.
     #[serde(rename = "shi_tomasi")]
@@ -73,8 +62,31 @@ pub enum FeatureDetector {
     Fast,
 }
 
+impl FromLiteral for FeatureDetector {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let name = match value {
+            Literal::Str(s) | Literal::Enum(s, None) => *s,
+            _ => {
+                return Err(TypeError::new(
+                    Code::InvalidLiteral,
+                    "expected \"shi_tomasi\", \"harris\", or \"fast\"",
+                ));
+            }
+        };
+        match name {
+            "shi_tomasi" | "ShiTomasi" => Ok(Self::ShiTomasi),
+            "harris" | "Harris" => Ok(Self::Harris),
+            "fast" | "Fast" => Ok(Self::Fast),
+            _ => Err(TypeError::new(
+                Code::InvalidLiteral,
+                "unknown FeatureDetector variant",
+            )),
+        }
+    }
+}
+
 /// Detection and spread of `features.detect_points` and `features.track`.
-#[derive(Clone, Copy, Debug, PartialEq, DaedalusToValue)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FeaturePointsConfig {
     /// Corner measure: Shi-Tomasi, Harris or FAST.
     pub detector: FeatureDetector,
@@ -112,7 +124,7 @@ impl Default for FeaturePointsConfig {
 /// When `features.track` replenishes its tracks: when fewer than
 /// `replenish_below` of `max_points` are alive, and every `replenish_every`
 /// ticks at least (0 for never periodically).
-#[derive(Clone, Copy, Debug, PartialEq, DaedalusToValue)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ReplenishConfig {
     /// Replenish when fewer than this fraction of max_points are alive.
     pub replenish_below: f64,
@@ -138,7 +150,7 @@ impl Default for ReplenishConfig {
 /// follows windows of sensor noise and drifts on them (the synthetic room's
 /// lag-1 error); a stricter threshold loses more tracks, which replenishment
 /// makes up for.
-#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig)]
 pub struct FeatureLkConfig {
     #[port(
         default = 7,
@@ -260,7 +272,7 @@ fn corners(
     regions: &[Region],
     local: &mut Vec<KeyPoint>,
     candidates: &mut Vec<KeyPoint>,
-) -> Result<(), NodeError> {
+) -> Result<(), Fault> {
     let detector = stage.get(config, Detector::new);
     let image = BorrowedLuma::from_frame(frame).map_err(node_error)?;
     let (data, stride) = (image.data(), image.stride());
@@ -289,14 +301,15 @@ fn mask_image(
     mask: Option<&Mask>,
     width: u32,
     height: u32,
-) -> Result<Option<BorrowedLuma<'_>>, NodeError> {
+) -> Result<Option<BorrowedLuma<'_>>, Fault> {
     let Some(mask) = mask else {
         return Ok(None);
     };
     if frame_size(mask.mask.as_frame()) != (width, height) {
-        return Err(NodeError::Handler(
-            "the feature mask must cover the frame at full size".to_owned(),
-        ));
+        return Err(Fault {
+            code: 1,
+            reason: "the feature mask must cover the frame at full size",
+        });
     }
     BorrowedLuma::from_frame(mask.mask.as_frame())
         .map(Some)
@@ -528,9 +541,9 @@ pub struct DetectPointsState {
 /// of the two passes that spread them over the grid. `mask` keeps only the
 /// corners on its foreground.
 #[node(
-    id = "features.detect_points",
+    id = "eidos:features.detect_points",
     summary = "Grid-spread corners of the frame (Shi-Tomasi, Harris or FAST) as image points, at least a minimum distance apart",
-    inputs("frame", "mask"),
+    inputs(port(name = frame, type_key = "styx:framelease"), "mask"),
     outputs("points"),
     state(DetectPointsState),
     shareable
@@ -539,7 +552,7 @@ pub fn features_detect_points_node(
     frame: Arc<FrameLease>,
     mask: Option<&Mask>,
     state: &mut DetectPointsState,
-) -> Result<Arc<ImagePoints>, NodeError> {
+) -> Result<Arc<ImagePoints>, Fault> {
     features_detect_points_impl(frame, mask, FeaturePointsConfig::default(), state)
 }
 
@@ -550,7 +563,7 @@ pub fn features_detect_points_impl(
     mask: Option<&Mask>,
     config: FeaturePointsConfig,
     state: &mut DetectPointsState,
-) -> Result<Arc<ImagePoints>, NodeError> {
+) -> Result<Arc<ImagePoints>, Fault> {
     wait_complete(&frame)?;
     let (width, height) = frame_size(&frame);
     let mask = mask_image(mask, width, height)?;
@@ -581,7 +594,7 @@ pub fn features_detect_points_impl(
         chosen,
     );
     outputs.fill(
-        || Ok::<_, NodeError>(ImagePoints::default()),
+        || Ok::<_, Fault>(ImagePoints::default()),
         |out| {
             out.image = Some(ImageSize { width, height });
             out.points.clear();
@@ -589,7 +602,7 @@ pub fn features_detect_points_impl(
                 x: f64::from(x),
                 y: f64::from(y),
             }));
-            Ok::<(), NodeError>(())
+            Ok::<(), Fault>(())
         },
     )
 }
@@ -676,9 +689,9 @@ pub struct FeatureTracksState {
 /// output lists the live tracks with their ids, ages and status
 /// (`new` or `tracked`), and the counts of the tick.
 #[node(
-    id = "features.track",
+    id = "eidos:features.track",
     summary = "Feature tracks: LK-tracked corners with stable ids, failed points dropped, empty grid cells replenished",
-    inputs("frame", "mask", config = FeatureLkConfig),
+    inputs(port(name = frame, type_key = "styx:framelease"), "mask", config = FeatureLkConfig),
     outputs("tracks"),
     state(FeatureTracksState)
 )]
@@ -687,7 +700,7 @@ pub fn features_track_node(
     mask: Option<&Mask>,
     follow: FeatureLkConfig,
     state: &mut FeatureTracksState,
-) -> Result<Arc<FeatureTracks>, NodeError> {
+) -> Result<Arc<FeatureTracks>, Fault> {
     features_track_impl(
         frame,
         mask,
@@ -707,7 +720,7 @@ pub fn features_track_impl(
     follow: FeatureLkConfig,
     replenish: ReplenishConfig,
     state: &mut FeatureTracksState,
-) -> Result<Arc<FeatureTracks>, NodeError> {
+) -> Result<Arc<FeatureTracks>, Fault> {
     wait_complete(&frame)?;
     let (width, height) = frame_size(&frame);
     let mask = mask_image(mask, width, height)?;
@@ -756,6 +769,8 @@ pub fn features_track_impl(
                     current: &frame,
                     points: motion_points.as_slice(),
                 },
+                None,
+                None,
                 FrameGeneration(prev_generation),
                 FrameGeneration(current),
                 observations,
@@ -776,9 +791,10 @@ pub fn features_track_impl(
     *previous_generation = Some(current);
     let after_follow = Instant::now();
     if observations.len() != tracks.len() {
-        return Err(NodeError::Handler(
-            "point tracker returned a different number of points than it was given".to_owned(),
-        ));
+        return Err(Fault {
+            code: 1,
+            reason: "point tracker returned a different number of points than it was given",
+        });
     }
 
     // Keep the tracks that followed to a finite position inside the frame.
@@ -852,7 +868,7 @@ pub fn features_track_impl(
     let after_spread = Instant::now();
 
     let output = outputs.fill(
-        || Ok::<_, NodeError>(FeatureTracks::default()),
+        || Ok::<_, Fault>(FeatureTracks::default()),
         |out| {
             out.tracks.clear();
             out.tracks.extend(tracks.iter().map(|track| FeatureTrack {
@@ -873,7 +889,7 @@ pub fn features_track_impl(
                 new,
                 lost,
             };
-            Ok::<(), NodeError>(())
+            Ok::<(), Fault>(())
         },
     )?;
     let done = Instant::now();

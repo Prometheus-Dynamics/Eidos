@@ -46,7 +46,10 @@ use eidos_calibration::{
     calibrate_camera, se3_compose, se3_inverse, square_object_corners,
 };
 use eidos_core::catalog::OpParams;
-use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
+use eidos_core::{
+    BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FrameLease, FramePool, MediaFormat,
+    Resolution, packed_layouts,
+};
 use eidos_detectors::aruco::{TrackedTagArgs, TrackedTagOutput};
 use eidos_detectors::catalog::TrackedDetectorParams;
 
@@ -614,7 +617,8 @@ fn main() -> Result<(), BoxError> {
         .map(|t| t.side)
         .ok_or("the reference has no tags")?;
     let mut calibration = load_intrinsics(&args)?;
-    let pool = BufferPool::with_limits(6, args.width * args.height, 6);
+    let pool: FramePool<()> =
+        FramePool::host(6, BufferSize::new((args.width * args.height).max(1), 0))?;
     let size = args.width * args.height;
     let mut params = TrackedDetectorParams::from_params(&[]);
     params.dictionary = ArucoDictionaryKind::AprilTag36h11;
@@ -623,23 +627,29 @@ fn main() -> Result<(), BoxError> {
 
     let mut source = FrameSource::open(&args.raws, size)?;
     let mut pixels = vec![0u8; size];
-    let lease = |pixels: &[u8], frame: usize| -> Result<FrameLease, BoxError> {
-        let mut buffer = pool.lease();
-        buffer.resize(size);
-        buffer.as_mut_slice().copy_from_slice(pixels);
+    let lease = |pixels: &[u8], frame: usize| -> Result<(FrameLease, FrameLease), BoxError> {
         let format = MediaFormat::new(
             FourCc::GREY,
             Resolution::new(args.width as u32, args.height as u32).ok_or("size")?,
             ColorSpace::Unknown,
-        );
             ColorRange::Unknown,
-        Ok(FrameLease::single_plane(
-            FrameMeta::new(format, frame as u64),
-            buffer,
-            size,
-            args.width,
-        )
-        .with_box_pyramid(1, 1)?)
+        );
+        let layouts = packed_layouts(
+            FourCc::GREY,
+            args.width as u32,
+            args.height as u32,
+            None,
+            None,
+        )?;
+        let mut full =
+            pool.acquire(FrameEntry::new(frame as u64, frame as u64, format, layouts))?;
+        {
+            let mut planes = full.write().ok_or("frame not writable")?;
+            let plane = planes.plane(0).ok_or("missing plane 0")?;
+            plane.data[..size].copy_from_slice(pixels);
+        }
+        let level = eidos_frame::pyramid::box_downscale_luma(&full, 1)?;
+        Ok((full, level))
     };
 
     // Self-calibration reads its own opening frames, then the run starts over.
@@ -649,9 +659,14 @@ fn main() -> Result<(), BoxError> {
             if !source.next(&mut pixels) {
                 break;
             }
-            let l = lease(&pixels, frame)?;
-            let level = l.pyramid_level(1).ok_or("level")?;
-            detector.apply_into(TrackedTagArgs { frame: &l, level }, &mut out)?;
+            let (l, level) = lease(&pixels, frame)?;
+            detector.apply_into(
+                TrackedTagArgs {
+                    frame: &l,
+                    level: &level,
+                },
+                &mut out,
+            )?;
             for (d, r) in out.validated.kept.items.iter().zip(&out.refined.items) {
                 sightings.push((
                     d.id,
@@ -706,11 +721,16 @@ fn main() -> Result<(), BoxError> {
     let mut scratch = MultiTagCovarianceScratch::default();
     let mut multi_cov_frames = 0usize;
     while frame < args.frames && source.next(&mut pixels) {
-        let l = lease(&pixels, frame)?;
-        let level = l.pyramid_level(1).ok_or("level")?;
+        let (l, level) = lease(&pixels, frame)?;
         if args.timing {
             stages.timed(0, || {
-                detector.apply_into(TrackedTagArgs { frame: &l, level }, &mut out)
+                detector.apply_into(
+                    TrackedTagArgs {
+                        frame: &l,
+                        level: &level,
+                    },
+                    &mut out,
+                )
             })?;
             let detections_here = &out.validated.kept;
             let refined = &out.refined;
@@ -769,7 +789,13 @@ fn main() -> Result<(), BoxError> {
             frame += 1;
             continue;
         }
-        detector.apply_into(TrackedTagArgs { frame: &l, level }, &mut out)?;
+        detector.apply_into(
+            TrackedTagArgs {
+                frame: &l,
+                level: &level,
+            },
+            &mut out,
+        )?;
         let detections_here = &out.validated.kept;
         let refined = &out.refined;
         detections += detections_here.items.len();

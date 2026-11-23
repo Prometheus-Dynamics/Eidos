@@ -33,9 +33,12 @@ use std::io::{BufReader, BufWriter, Read, Write};
 use std::sync::Arc;
 use std::time::Instant;
 
-use daedalus::engine::{Engine, EngineConfig, MetricsLevel};
-use daedalus::runtime::plugins::PluginRegistry;
-use eidos_core::FrameLease;
+use daedalus::prelude::{Config, LoadOptions, LoadedHost, plan};
+use daedalus_cpu::CpuBackend;
+use daedalus_registry::Registry;
+use eidos_core::{
+    ColorRange, ColorSpace, FourCc, FrameLease, MediaFormat, Resolution, frame_from_visible_bytes,
+};
 use eidos_daedalus::aruco::Dictionary;
 use eidos_daedalus::dense::{DenseConfig, DenseTiming};
 use eidos_daedalus::mapping::{MapPose, MapTiming, MappingConfig};
@@ -43,8 +46,6 @@ use eidos_daedalus::templates::{
     StructuredInput, TrackedDetectorTemplate, ports, tracked_detector_graph,
 };
 use eidos_daedalus::types::CameraCalibration;
-use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
-use styx_core::daedalus::shared_frame_payload;
 
 type BoxError = Box<dyn Error>;
 
@@ -153,20 +154,14 @@ impl Clip {
 
 /// A grey frame of the clip's pixels, stamped `t_ns`.
 fn grey_frame(pixels: &[u8], width: u32, height: u32, t_ns: u64) -> Arc<FrameLease> {
-    let mut frame = FrameFixture::new(FixtureSize { width, height })
-        .format(FixtureFormat::Grey)
-        .build()
-        .expect("grey frame");
-    {
-        let mut planes = frame.planes_mut();
-        let mut plane = planes.pop().expect("plane");
-        let stride = plane.stride();
-        for (y, row) in pixels.chunks_exact(width as usize).enumerate() {
-            plane.data()[y * stride..y * stride + width as usize].copy_from_slice(row);
-        }
-    }
-    frame.meta_mut().timestamp = t_ns;
-    Arc::new(frame)
+    let resolution = Resolution::new(width, height).expect("size");
+    let format = MediaFormat::new(
+        FourCc::GREY,
+        resolution,
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
+    Arc::new(frame_from_visible_bytes(format, t_ns, pixels).expect("grey frame"))
 }
 
 /// The node a handler label belongs to.
@@ -176,18 +171,6 @@ enum Part {
     Map,
     Dense,
     Io,
-}
-
-fn part(label: &str) -> Part {
-    if label.contains("live_map") {
-        Part::Map
-    } else if label.contains("dense") {
-        Part::Dense
-    } else if label.contains("host_bridge") || label.starts_with("io.") {
-        Part::Io
-    } else {
-        Part::Tags
-    }
 }
 
 /// p50 / p99 / max of `values`: the sample nearest to `(n - 1) * q`, the
@@ -207,8 +190,8 @@ fn main() -> Result<(), BoxError> {
     let calibration: CameraCalibration =
         serde_json::from_str(&std::fs::read_to_string(&args.calibration)?)?;
 
-    let mut registry = PluginRegistry::new();
-    eidos_daedalus::install(&mut registry)?;
+    let mut registry = Registry::new();
+    eidos_daedalus::register(&mut registry)?;
     let mut template = TrackedDetectorTemplate::new(Dictionary::AprilTag36h11, 8)
         .with_live_map(MappingConfig {
             tag_size_m: args.tag_size,
@@ -217,16 +200,11 @@ fn main() -> Result<(), BoxError> {
         })
         .with_dense_map(DenseConfig::default());
     template.camera = StructuredInput::Constant(calibration);
-    let graph = tracked_detector_graph(&registry, &template)?;
-    let level = if args.detailed {
-        MetricsLevel::Detailed
-    } else {
-        MetricsLevel::Off
-    };
-    let mut host = Engine::new(EngineConfig::default().with_metrics_level(level))?
-        .compile_registry(&registry, graph)?;
-    let labels = host.node_labels();
-    let parts: Vec<Part> = labels.iter().map(|l| part(l)).collect();
+    let graph = tracked_detector_graph(&template)?;
+    let planned = plan(&graph, &registry, &[&CpuBackend], &Config::default())
+        .map_err(|e| format!("{e:?}"))?;
+    let mut host =
+        LoadedHost::load(planned, LoadOptions::default()).map_err(|e| format!("{e:?}"))?;
 
     let mut ticks = match &args.ticks {
         Some(path) => {
@@ -254,41 +232,39 @@ fn main() -> Result<(), BoxError> {
         let t_ns = frame_index as u64 * args.frame_ns;
         let frame = grey_frame(&clip.pixels, args.width, args.height, t_ns);
         let started = Instant::now();
-        host.push_payload(ports::FRAME, shared_frame_payload(frame));
-        let telemetry = host.tick()?;
-        if let Some(failure) = telemetry.errors.first() {
-            return Err(format!("node {} failed: {}", failure.node_id, failure.message).into());
+        host.host()
+            .feed_typed(ports::FRAME, frame)
+            .map_err(|e| format!("{e:?}"))?;
+        let _report = host.step().map_err(|e| format!("{e:?}"))?;
+        if let Some(fault) = host.fault_reports().next() {
+            return Err(format!("node {:?} failed: {}", fault.node(), fault.reason()).into());
         }
-        let pose = host.take_payload(ports::MAP_POSE);
-        let map_timing = host.take_payload(ports::MAP_TIMING);
-        let dense_timing = host.take_payload(ports::DENSE_TIMING);
+        let pose = host
+            .host()
+            .take::<MapPose>(ports::MAP_POSE)
+            .map_err(|e| format!("{e:?}"))?;
+        let map_timing = host
+            .host()
+            .take::<MapTiming>(ports::MAP_TIMING)
+            .map_err(|e| format!("{e:?}"))?;
+        let dense_timing = host
+            .host()
+            .take::<DenseTiming>(ports::DENSE_TIMING)
+            .map_err(|e| format!("{e:?}"))?;
         for port in DRAINED {
-            let _ = host.take_payload(port);
+            let _ = host.host().take_value(port).map_err(|e| format!("{e:?}"))?;
         }
-        let _ = host.take_payload(ports::DENSE_STATUS);
+        let _ = host
+            .host()
+            .take_value(ports::DENSE_STATUS)
+            .map_err(|e| format!("{e:?}"))?;
         let wall = started.elapsed().as_secs_f64() * 1e3;
         tick_ms.push(wall);
 
-        let mut handlers = [0.0f64; 4];
-        for (node, metrics) in telemetry.node_metrics.iter() {
-            let slot = parts.get(node).copied().unwrap_or(Part::Io) as usize;
-            handlers[slot] += metrics.handler_duration.as_secs_f64() * 1e3;
-        }
-        host.recycle_telemetry(telemetry);
-        let map = map_timing
-            .as_ref()
-            .and_then(|p| p.get_ref::<MapTiming>())
-            .cloned()
-            .unwrap_or_default();
-        let dense = dense_timing
-            .as_ref()
-            .and_then(|p| p.get_ref::<DenseTiming>())
-            .cloned()
-            .unwrap_or_default();
-        let is_posed = pose
-            .as_ref()
-            .and_then(|p| p.get_ref::<MapPose>())
-            .is_some_and(|p| p.estimate.is_some());
+        let handlers = [0.0f64; 4];
+        let map = map_timing.unwrap_or_default();
+        let dense = dense_timing.unwrap_or_default();
+        let is_posed = pose.as_ref().is_some_and(|p| p.estimate.is_some());
         posed += usize::from(is_posed);
         keyframes += dense.processed;
         backend = dense.backend;

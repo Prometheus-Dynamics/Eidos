@@ -29,28 +29,28 @@
 //!
 //! Single-core: pin it with `taskset -c N`.
 
-use eidos_daedalus::ids;
 use std::error::Error;
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::sync::Arc;
 use std::time::Instant;
 
-use daedalus::data::model::Value;
-use daedalus::data::to_value::ToValue;
-use daedalus::engine::{Engine, EngineConfig};
-use daedalus::runtime::handles::PortHandle;
-use daedalus::runtime::plugins::PluginRegistry;
+use daedalus::host::HostValue;
+use daedalus::prelude::{Config, LoadOptions, LoadedHost, plan};
+use daedalus_cpu::CpuBackend;
+use daedalus_registry::Registry;
 use eidos_aruco::ArucoDictionaryKind;
 use eidos_calibration::LensModel;
-use eidos_core::FrameLease;
+use eidos_core::{
+    ColorRange, ColorSpace, FourCc, FrameLease, MediaFormat, Resolution, frame_from_visible_bytes,
+};
 use eidos_daedalus::aruco::Dictionary;
-use eidos_daedalus::mapping::{MapDelta, MapPose, MapSnapshot};
-use eidos_daedalus::templates::ports;
+use eidos_daedalus::mapping::{MapDelta, MapPose, MapSnapshot, MappingConfig};
+use eidos_daedalus::templates::{
+    LiveMapTemplate, StructuredInput, TrackedDetectorTemplate, ports, tracked_detector_graph,
+};
 use eidos_daedalus::types::CameraCalibration;
 use eidos_mapping::{CalibrationConfig, CalibrationStep, TagCalibrator};
-use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
-use styx_core::daedalus::shared_frame_payload;
 
 type BoxError = Box<dyn Error>;
 
@@ -182,20 +182,14 @@ fn rss_kb() -> (u64, u64) {
 
 /// A grey frame of the clip's pixels, stamped `t_ns`.
 fn grey_frame(pixels: &[u8], width: u32, height: u32, t_ns: u64) -> Arc<FrameLease> {
-    let mut frame = FrameFixture::new(FixtureSize { width, height })
-        .format(FixtureFormat::Grey)
-        .build()
-        .expect("grey frame");
-    {
-        let mut planes = frame.planes_mut();
-        let mut plane = planes.pop().expect("plane");
-        let stride = plane.stride();
-        for (y, row) in pixels.chunks_exact(width as usize).enumerate() {
-            plane.data()[y * stride..y * stride + width as usize].copy_from_slice(row);
-        }
-    }
-    frame.meta_mut().timestamp = t_ns;
-    Arc::new(frame)
+    let resolution = Resolution::new(width, height).expect("size");
+    let format = MediaFormat::new(
+        FourCc::GREY,
+        resolution,
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
+    Arc::new(frame_from_visible_bytes(format, t_ns, pixels).expect("grey frame"))
 }
 
 /// The camera the replay fits: the same calibrator over the same frames.
@@ -253,12 +247,12 @@ fn calibrate(args: &Args) -> Result<CameraCalibration, BoxError> {
     ))
 }
 
-/// The packed bytes a value carries (the points' byte arrays).
-fn packed_bytes(value: &Value) -> usize {
+/// The packed bytes a value carries (the points' byte/text arrays).
+fn packed_bytes(value: &HostValue) -> usize {
     match value {
-        Value::Bytes(bytes) => bytes.len(),
-        Value::List(items) => items.iter().map(packed_bytes).sum(),
-        Value::Struct(fields) => fields.iter().map(|f| packed_bytes(&f.value)).sum(),
+        HostValue::Text(text) => text.len(),
+        HostValue::List(items) => items.iter().map(packed_bytes).sum(),
+        HostValue::Struct(fields) => fields.iter().map(|(_, v)| packed_bytes(v)).sum(),
         _ => 0,
     }
 }
@@ -281,36 +275,25 @@ fn main() -> Result<(), BoxError> {
     }
 
     // Frame, detector and mapper, wired as an application does.
-    let mut registry = PluginRegistry::new();
-    eidos_daedalus::install(&mut registry)?;
-    let node = |alias: &str, port: &str| PortHandle::new(alias, port);
-    let mut builder = registry
-        .graph_builder()?
-        .input_typed::<FrameLease>(ports::FRAME)?
-        .try_node_id(
-            eidos_daedalus::aruco::APRILTAG_TRACKED_DETECTOR_GROUP_ID,
-            "detector",
-        )?
-        .try_connect(ports::FRAME, &node("detector", "frame"))?
-        .try_node_id(ids::LIVE_MAP, "map")?
-        .try_connect(ports::FRAME, &node("map", "frame"))?
-        .try_connect(&node("detector", "detections"), &node("map", "detections"))?
-        .try_connect(&node("detector", "rejected"), &node("map", "rejected"))?
-        .try_connect(
-            &node("detector", "refined_corners"),
-            &node("map", "refined_corners"),
-        )?;
-    builder = builder.const_input(
-        &node("detector", "dictionary"),
-        Some(Dictionary::AprilTag36h11.to_value()),
-    );
-    builder = builder.const_input(&node("map", "tag_size_m"), Some(args.tag_size.to_value()));
-    builder = builder.const_input(&node("map", "calibration"), Some(calibration.to_value()));
-    for output in ["pose", "delta", "snapshot", "timing"] {
-        builder = builder.try_connect(&node("map", output), output)?;
-    }
+    let mut registry = Registry::new();
+    eidos_daedalus::register(&mut registry)?;
+    let mut template = TrackedDetectorTemplate::new(Dictionary::AprilTag36h11, 8);
+    template.camera = StructuredInput::Constant(calibration);
+    template.live_map = Some(LiveMapTemplate {
+        config: MappingConfig {
+            tag_size_m: args.tag_size,
+            dictionary: Dictionary::AprilTag36h11,
+            ..MappingConfig::default()
+        },
+        layout: StructuredInput::None,
+        extrinsics: StructuredInput::None,
+        delta_outputs: true,
+    });
+    let graph = tracked_detector_graph(&template)?;
+    let planned = plan(&graph, &registry, &[&CpuBackend], &Config::default())
+        .map_err(|e| format!("{e:?}"))?;
     let mut host =
-        Engine::new(EngineConfig::default())?.compile_registry(&registry, builder.build())?;
+        LoadedHost::load(planned, LoadOptions::default()).map_err(|e| format!("{e:?}"))?;
 
     let mut out = match &args.out {
         Some(path) => Some(BufWriter::new(File::create(path)?)),
@@ -331,24 +314,46 @@ fn main() -> Result<(), BoxError> {
         let t_ns = frame_index as u64 * 33_333_333;
         let frame = grey_frame(&clip.pixels, args.width, args.height, t_ns);
         let started = Instant::now();
-        host.push_payload(ports::FRAME, shared_frame_payload(frame));
-        let telemetry = host.tick()?;
-        if let Some(failure) = telemetry.errors.first() {
-            return Err(format!("node {} failed: {}", failure.node_id, failure.message).into());
+        host.host()
+            .feed_typed(ports::FRAME, frame)
+            .map_err(|e| format!("{e:?}"))?;
+        let _report = host.step().map_err(|e| format!("{e:?}"))?;
+        if let Some(fault) = host.fault_reports().next() {
+            return Err(format!("node {:?} failed: {}", fault.node(), fault.reason()).into());
         }
-        host.recycle_telemetry(telemetry);
-        let pose_payload = host.take_payload("pose").expect("pose output");
-        let delta_payload = host.take_payload("delta").expect("delta output");
-        let _timing = host.take_payload("timing").expect("timing output");
-        let snapshot_payload = host.take_payload("snapshot");
+        let pose = host
+            .host()
+            .take::<MapPose>(ports::MAP_POSE)
+            .map_err(|e| format!("{e:?}"))?
+            .expect("pose output");
+        let delta = host
+            .host()
+            .take::<MapDelta>(ports::MAP_DELTA)
+            .map_err(|e| format!("{e:?}"))?
+            .expect("delta output");
+        let _timing = host
+            .host()
+            .take_value(ports::MAP_TIMING)
+            .map_err(|e| format!("{e:?}"))?;
+        let snapshot = host
+            .host()
+            .take::<MapSnapshot>(ports::MAP_SNAPSHOT)
+            .map_err(|e| format!("{e:?}"))?;
+        for port in [
+            ports::DETECTIONS,
+            ports::REJECTED,
+            ports::REFINED_CORNERS,
+            ports::MAP_DELTA_LOG,
+            ports::MAP_TRAJECTORY,
+        ] {
+            let _ = host.host().take_value(port).map_err(|e| format!("{e:?}"))?;
+        }
         record(
             &mut tick_ms,
             frame_index,
             started.elapsed().as_secs_f64() * 1e3,
         );
 
-        let pose = pose_payload.get_ref::<MapPose>().expect("pose type");
-        let delta = delta_payload.get_ref::<MapDelta>().expect("delta type");
         let position = pose.estimate.as_ref().map(|e| {
             let t = e.reference_from_camera.translation;
             [t.x, t.y, t.z]
@@ -359,15 +364,13 @@ fn main() -> Result<(), BoxError> {
         max_points = max_points.max(delta.points.points.len());
         keyframes += delta.keyframes.len();
         if args.packed_bytes {
-            let bytes = packed_bytes(&daedalus::data::to_value::ToValue::to_value(delta));
+            let bytes = packed_bytes(&delta.to_host_value());
             record(&mut delta_bytes, frame_index, bytes);
         }
-        if let Some(snapshot_payload) = snapshot_payload
-            && let Some(snapshot) = snapshot_payload.get_ref::<MapSnapshot>()
-        {
+        if let Some(snapshot) = snapshot {
             snapshots += 1;
             if args.packed_bytes {
-                snapshot_bytes = packed_bytes(&snapshot.to_value());
+                snapshot_bytes = packed_bytes(&snapshot.to_host_value());
             }
             last_snapshot = Some(snapshot.snapshot.points.len());
         }

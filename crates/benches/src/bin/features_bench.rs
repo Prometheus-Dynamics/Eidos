@@ -189,12 +189,15 @@ fn main() -> BenchResult<()> {
         ..FastConfig::default()
     });
     rows.push(time("fast 9/16 t20 nms", &args, || {
-        fast.detect(image, &mut keypoints).expect("fast");
+        fast.detect(image.as_borrowed(), &mut keypoints)
+            .expect("fast");
         keypoints.len()
     }));
     let mut fast10 = FastDetector::new(FastConfig::default());
     rows.push(time("fast 9/16 t10 nms", &args, || {
-        fast10.detect(image, &mut keypoints).expect("fast");
+        fast10
+            .detect(image.as_borrowed(), &mut keypoints)
+            .expect("fast");
         keypoints.len()
     }));
 
@@ -207,7 +210,9 @@ fn main() -> BenchResult<()> {
     let mut shi_tomasi = GoodFeatures::new(gftt_config);
     let mut corners = Vec::new();
     rows.push(time("shi-tomasi 1000 bs3 d10", &args, || {
-        shi_tomasi.detect(image, &mut corners).expect("gftt");
+        shi_tomasi
+            .detect(image.as_borrowed(), &mut corners)
+            .expect("gftt");
         corners.len()
     }));
     let mut harris = GoodFeatures::new(GoodFeaturesConfig {
@@ -215,28 +220,33 @@ fn main() -> BenchResult<()> {
         ..gftt_config
     });
     rows.push(time("harris 1000 bs3 d10", &args, || {
-        harris.detect(image, &mut corners).expect("gftt");
+        harris
+            .detect(image.as_borrowed(), &mut corners)
+            .expect("gftt");
         corners.len()
     }));
-    shi_tomasi.detect(image, &mut corners)?;
+    shi_tomasi.detect(image.as_borrowed(), &mut corners)?;
     let initial = corners.clone();
     let mut subpix = CornerSubPix::new(CornerSubPixConfig::default());
     rows.push(time("corner subpix 11x11", &args, || {
         corners.clear();
         corners.extend_from_slice(&initial);
-        subpix.refine(image, &mut corners).expect("subpix");
+        subpix
+            .refine(image.as_borrowed(), &mut corners)
+            .expect("subpix");
         corners.len()
     }));
 
     let mut orb = Orb::new(OrbConfig::default());
     let mut descriptors = BinaryDescriptors::default();
     rows.push(time("orb 500", &args, || {
-        orb.detect_and_compute(image, &mut keypoints, &mut descriptors)
+        orb.detect_and_compute(image.as_borrowed(), &mut keypoints, &mut descriptors)
             .expect("orb");
         keypoints.len()
     }));
     rows.push(time("orb 500 detect only", &args, || {
-        orb.detect(image, &mut keypoints).expect("orb");
+        orb.detect(image.as_borrowed(), &mut keypoints)
+            .expect("orb");
         keypoints.len()
     }));
     let mut orb2000 = Orb::new(OrbConfig {
@@ -245,27 +255,27 @@ fn main() -> BenchResult<()> {
     });
     rows.push(time("orb 2000", &args, || {
         orb2000
-            .detect_and_compute(image, &mut keypoints, &mut descriptors)
+            .detect_and_compute(image.as_borrowed(), &mut keypoints, &mut descriptors)
             .expect("orb");
         keypoints.len()
     }));
 
-    fast.detect(image, &mut keypoints)?;
+    fast.detect(image.as_borrowed(), &mut keypoints)?;
     let fast_points = keypoints.clone();
     let mut brief = Brief::new(BriefConfig::default());
     rows.push(time("brief on fast t20", &args, || {
         keypoints.clear();
         keypoints.extend_from_slice(&fast_points);
         brief
-            .compute(image, &mut keypoints, &mut descriptors)
+            .compute(image.as_borrowed(), &mut keypoints, &mut descriptors)
             .expect("brief");
         keypoints.len()
     }));
 
     let (mut query, mut train) = (BinaryDescriptors::default(), BinaryDescriptors::default());
-    orb.detect_and_compute(image, &mut keypoints, &mut query)?;
+    orb.detect_and_compute(image.as_borrowed(), &mut keypoints, &mut query)?;
     let mut train_points = Vec::new();
-    orb.detect_and_compute(shifted_image, &mut train_points, &mut train)?;
+    orb.detect_and_compute(shifted_image.as_borrowed(), &mut train_points, &mut train)?;
     let mut matcher = BruteForceMatcher::new(false);
     let mut matches = Vec::new();
     rows.push(time("match 500x500", &args, || {
@@ -297,8 +307,12 @@ fn main() -> BenchResult<()> {
     });
     let (mut query1500, mut train1500) =
         (BinaryDescriptors::default(), BinaryDescriptors::default());
-    orb1500.detect_and_compute(image, &mut keypoints, &mut query1500)?;
-    orb1500.detect_and_compute(shifted_image, &mut train_points, &mut train1500)?;
+    orb1500.detect_and_compute(image.as_borrowed(), &mut keypoints, &mut query1500)?;
+    orb1500.detect_and_compute(
+        shifted_image.as_borrowed(),
+        &mut train_points,
+        &mut train1500,
+    )?;
     rows.push(time("knn2 1500x1500 + ratio 0.75", &args, || {
         matcher
             .knn_match_hamming(&query1500, &train1500, 2, &mut knn)

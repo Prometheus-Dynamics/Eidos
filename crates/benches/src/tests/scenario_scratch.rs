@@ -253,7 +253,7 @@ fn deterministic_fixture_helper_builds_shared_inputs() {
         .build()
         .expect("fixture");
 
-    assert_eq!(frame.meta().format.code, FixtureFormat::Bgr3.fourcc());
+    assert_eq!(frame.format().code, FixtureFormat::Bgr3.fourcc());
 }
 
 #[test]

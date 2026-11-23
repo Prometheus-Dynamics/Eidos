@@ -5,27 +5,26 @@
 //! (`eidos_filter::catalog::operations()`, ...); this module turns every
 //! descriptor into a node `eidos:<name>` (`eidos:filter.gaussian_blur`):
 //!
-//! - inputs: the op's data ports, typed by their `IoKind` (see
-//!   [`type_key`] for the type keys), then one config port per
-//!   parameter with its default as a constant, and its description and range
-//!   in the node metadata (`inputs.<port>.description`, `.min`, `.max`);
+//! - inputs: the op's data ports, typed by their `IoKind` (see [`type_key`]
+//!   for the type keys), then one optional config port per parameter;
 //! - outputs: the op's output ports.
 //!
-//! The node keeps the op (rebuilt only when a parameter changes) and pooled
-//! outputs in its state. An op added to a crate's catalog becomes a node
-//! here without code in this crate.
+//! Each step keeps the op (rebuilt only when a parameter changes) and pooled
+//! outputs in its state. An op added to a crate's catalog becomes a node here
+//! without code in this crate.
 //!
 //! The ArUco stages and the detector have hand-written nodes instead
 //! ([`HAND_WRITTEN`]): they add pyramid levels and full-frame coordinates on
-//! top of the same stages, and the detector is a node group.
+//! top of the same stages.
 
 pub(crate) mod kinds;
 mod node;
 
 use std::any::Any;
 
-use daedalus::runtime::plugins::{PluginError, PluginRegistry, PluginResult};
-use daedalus::transport::Payload;
+use daedalus::host::ValueSerializers;
+use daedalus::layers::value::Value;
+use daedalus_registry::{RegError, Registry};
 use eidos_core::catalog::{IoKind, OpDescriptor};
 
 pub use kinds::AnyValue;
@@ -61,37 +60,45 @@ pub fn descriptor(name: &str) -> Option<&'static OpDescriptor> {
     descriptors().find(|descriptor| descriptor.name == name)
 }
 
-/// The type key of `kind`'s ports and payloads (`eidos:contours`; frames are
-/// `styx:framelease`).
+/// The type key of `kind`'s ports and values (`eidos:contours`; frames are
+/// `styx:frame`).
 pub fn type_key(kind: IoKind) -> &'static str {
     kinds::kind_spec(kind).key
 }
 
-/// `value`, an Eidos value of `kind` (a `MaskFrame` for
-/// [`IoKind::Mask`]), as a payload for a catalog node's `kind` input: masks
-/// and run images cover their whole frame, quads and detections refer to an
-/// unknown frame size. A value of another type comes back.
-pub fn payload(kind: IoKind, value: AnyValue) -> Result<Payload, AnyValue> {
+/// `value`, an Eidos value of `kind` (a `MaskFrame` for [`IoKind::Mask`]), as
+/// a Daedalus [`Value`] for a catalog node's `kind` input: masks and run
+/// images cover their whole frame, quads and detections refer to an unknown
+/// frame size. A value of another type comes back.
+pub fn payload(kind: IoKind, value: AnyValue) -> Result<Value, AnyValue> {
     kinds::kind_spec(kind).wrap(value)
 }
 
-/// The Eidos value of `kind` that `payload` carries (the `MaskFrame` of a
-/// mask payload); `None` when it carries another type.
-pub fn value(kind: IoKind, payload: &Payload) -> Option<&dyn Any> {
-    kinds::kind_spec(kind).read(payload, &mut kinds::Context::default())
+/// The Eidos value of `kind` that `value` carries (the `MaskFrame` of a mask
+/// value); `None` when it carries another type.
+pub fn value(kind: IoKind, value: &Value) -> Option<&dyn Any> {
+    kinds::kind_spec(kind).read_value(value, &mut kinds::Context::default())
 }
 
-/// A new payload sharing `payload`'s value, as a node re-emitting it would
+/// A new [`Value`] sharing `value`'s carrier, as a node re-emitting it would
 /// push it; `None` when it carries no `kind` value.
-pub fn share(kind: IoKind, payload: &Payload) -> Option<Payload> {
-    kinds::kind_spec(kind).share(payload)
+pub fn share(kind: IoKind, value: &Value) -> Option<Value> {
+    kinds::kind_spec(kind).share(value)
+}
+
+/// Feeds `value` (carrying `kind`) into `host` on input `port` using the typed feed.
+pub fn feed_host(
+    kind: IoKind,
+    host: &mut daedalus::host::Host<'_>,
+    port: &str,
+    value: &Value,
+) -> Result<(), String> {
+    kinds::kind_spec(kind).feed_host(host, port, value)
 }
 
 /// Operations whose nodes this crate writes by hand rather than generating
 /// them: the ArUco stages (`crate::aruco`, which pick a pyramid level and
-/// rescale coordinates to the full frame) and the detector (the
-/// `eidos:detectors.aruco` node group), and the tracked detector
-/// (the `eidos:detectors.aruco_tracked` node group).
+/// rescale coordinates to the full frame) and the detector pipelines.
 pub const HAND_WRITTEN: &[&str] = &[
     "aruco.mask_prep",
     "aruco.mask_prep_runs",
@@ -111,7 +118,7 @@ pub const HAND_WRITTEN: &[&str] = &[
 /// the tracker between them as a shared value; and the calibration PnP
 /// nodes, the point tracker and the Sim(3) pose graph, whose structured
 /// hand-off types (`eidos:pnp_pose`, `eidos:sim3_graph`, ...) are no catalog
-/// port kind (see `crate::pnp`, `crate::tracking` and `crate::sim3`).
+/// port kind (see `crate::pnp`, `crate::feature_tracks` and `crate::sim3`).
 pub const HAND_WRITTEN_ONLY: &[&str] = &[
     "aruco.multi_tag_pose",
     "calibration.camera",
@@ -135,39 +142,27 @@ pub const HAND_WRITTEN_ONLY: &[&str] = &[
     "gpu.invert",
 ];
 
-fn install_error(message: impl Into<String>) -> PluginError {
-    PluginError::Install {
-        message: message.into(),
-    }
-}
-
-/// Registers the kinds' types and a node for every catalog operation not in
-/// [`HAND_WRITTEN`], under the installing plugin's prefix.
-pub(crate) fn install(registry: &mut PluginRegistry) -> PluginResult<()> {
-    for kind in IoKind::ALL {
-        kinds::kind_spec(*kind).register(registry)?;
-    }
+/// Registers a node (`eidos:<name>`) for every catalog operation not in
+/// [`HAND_WRITTEN`].
+pub fn register(registry: &mut Registry) -> Result<(), RegError> {
     for descriptor in descriptors() {
         if HAND_WRITTEN.contains(&descriptor.name) {
             continue;
         }
-        if descriptor.inputs.len() > MAX_PORTS || descriptor.outputs.len() > MAX_PORTS {
-            return Err(install_error(format!(
-                "{} has more than {MAX_PORTS} inputs or outputs",
-                descriptor.name
-            )));
-        }
-        let id = match &registry.current_prefix {
-            Some(prefix) => daedalus::runtime::apply_node_prefix(prefix, descriptor.name),
-            None => descriptor.name.to_owned(),
-        };
-        registry.register_node_decl(node::node_decl(descriptor, &id))?;
-        registry
-            .handlers
-            .try_on(&id, move |node, ctx, io| {
-                node::run(descriptor, node, ctx, io)
-            })
-            .map_err(|error| install_error(error.to_string()))?;
+        assert!(
+            descriptor.inputs.len() <= MAX_PORTS && descriptor.outputs.len() <= MAX_PORTS,
+            "{} has more than {MAX_PORTS} inputs or outputs",
+            descriptor.name
+        );
+        let id = format!("{}:{}", crate::PLUGIN_ID, descriptor.name);
+        registry.register_owned(node::owned_decl(descriptor, id))?;
     }
     Ok(())
+}
+
+/// Registers host inspection serializers for all bare catalog kinds.
+pub fn register_serializers(serializers: &mut ValueSerializers) {
+    for kind in IoKind::ALL {
+        kinds::kind_spec(*kind).register_serializer(serializers);
+    }
 }

@@ -44,7 +44,9 @@ use eidos_calibration::{
     RotationMatrix3, Se3Transform, Translation3, project_camera_point_checked, se3_inverse,
     transform_point,
 };
-use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
+use eidos_core::{
+    ColorRange, ColorSpace, FourCc, MediaFormat, Resolution, frame_from_visible_bytes,
+};
 use eidos_depth::{
     ConsistencyConfig, ConsistencyFilter, DepthMap, PlaneSweep, PlaneSweepConfig, PosedDepth,
     SgmPaths, SweepView, downsample_half, half_calibration,
@@ -384,17 +386,13 @@ fn write_pgm16(
     samples: &[u16],
 ) -> Result<(), BoxError> {
     let bytes: Vec<u8> = samples.iter().flat_map(|v| v.to_le_bytes()).collect();
-    let pool = BufferPool::with_limits(1, bytes.len(), 1);
-    let mut buffer = pool.lease();
-    buffer.resize(bytes.len());
-    buffer.as_mut_slice().copy_from_slice(&bytes);
     let format = MediaFormat::new(
         FourCc::R16,
-        ColorRange::Unknown,
         Resolution::new(width as u32, height as u32).ok_or("size")?,
         ColorSpace::Unknown,
+        ColorRange::Unknown,
     );
-    let lease = FrameLease::single_plane(FrameMeta::new(format, 0), buffer, bytes.len(), width * 2);
+    let lease = frame_from_visible_bytes(format, 0, &bytes)?;
     let mut file = BufWriter::new(File::create(path)?);
     write_pnm(&lease, PnmEncoding::Binary, &mut file)?;
     file.flush()?;

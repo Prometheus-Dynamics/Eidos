@@ -5,18 +5,19 @@
 //! `eidos` facade re-exports it as `eidos::daedalus` behind its `daedalus`
 //! feature. No other Eidos crate depends on Daedalus.
 //!
-//! - [`EidosPlugin`] (`"eidos"`) registers every node, the hand-off types
-//!   and their inspection serializers, and the detector node groups.
-//!   [`install`] installs it together with Styx's frame plugin.
+//! - [`register`] registers every hand-written `#[node]` record and every
+//!   op-catalog node into a [`daedalus_registry::Registry`].
+//! - [`register_serializers`] registers host inspection serializers for all
+//!   Eidos hand-off types and catalog kinds into a
+//!   [`daedalus::host::ValueSerializers`].
 //! - [`catalog`]: a node for every operation of the op crates' catalogs
 //!   (`eidos:filter.*`, `eidos:mask.*`, `eidos:contour.*`, ...), generated
 //!   from their descriptors: an op added to a catalog is a node without code
 //!   here.
 //! - [`aruco`]: hand-written nodes for the ArUco/AprilTag stages (mask prep,
 //!   candidate quads, decode, validation, sub-pixel corners, tag pose, multi-tag
-//!   camera pose), which add
-//!   pyramid levels and full-frame coordinates, and the detector groups
-//!   `eidos:detectors.aruco` and `eidos:detectors.apriltag`.
+//!   camera pose, tracked stages), which add pyramid levels and full-frame
+//!   coordinates.
 //! - [`pnp`]: calibration PnP nodes (square, general, RANSAC, refinement).
 //! - [`calibration`]: camera calibration from planar targets (`calibration.camera`):
 //!   views kept per frame, the coverage, and a solve with its checks.
@@ -34,12 +35,6 @@
 //! - [`types`]: the hand-off types and their type keys (`eidos:mask`,
 //!   `eidos:runs`, `eidos:quads`, `eidos:detections`, ...).
 //! - [`templates`]: ready-made graphs and graph documents.
-//!
-//! Frames are Styx `FrameLease`s (`styx:framelease`), registered by
-//! `styx_core::daedalus::StyxFramesPlugin`; nodes read them in place. Every
-//! node keeps its op or stage object, scratch and outputs in its node state,
-//! so a running graph makes no heap allocation in Eidos code per frame. See
-//! `docs/daedalus.md` for the node catalog and parameters.
 
 pub mod aruco;
 pub mod backend;
@@ -60,240 +55,253 @@ mod support;
 pub mod templates;
 pub mod types;
 
-use backend::ComputeBackend;
-use calibration::{
-    CalibrationCameraNode, CalibrationCameraNodeHandle, CalibrationCoverage, CalibrationFrameView,
-    CalibrationReport, CalibrationTarget, CalibrationViewIds,
-};
-use daedalus::plugin;
-use daedalus::registry::capability::PluginManifest;
-use daedalus::runtime::plugins::{Plugin, PluginInstallContext, PluginRegistry, PluginResult};
-use dense::{DenseDepth, DenseMeshChunks, DenseStatus, DenseTiming, DenseTransforms};
-use dense::{DenseMapNode, DenseMapNodeHandle};
-use feature_tracks::{
-    FeatureDetector, FeaturesDetectPointsNode, FeaturesDetectPointsNodeHandle, FeaturesTrackNode,
-    FeaturesTrackNodeHandle,
-};
-use gpu_invert::{GpuInvertNode, GpuInvertNodeHandle};
-use mapping::{
-    LensSetting, MapDelta, MapDeltaLog, MapPoints, MapPose, MapSnapshot, MapTiming, MapTrajectory,
-    MappingLiveMapNode, MappingLiveMapNodeHandle,
-};
-use pnp::{
-    PnpAlgorithm, PnpNode, PnpNodeHandle, PnpRansacNode, PnpRansacNodeHandle, PnpRefineNode,
-    PnpRefineNodeHandle, PnpSquareNode, PnpSquareNodeHandle, RansacSample,
-};
-use sim3::{Sim3PoseGraphNode, Sim3PoseGraphNodeHandle};
-use styx_core::daedalus::StyxFramesPlugin;
+use daedalus::host::{HostValue, ValueSerializers};
+use daedalus::layers::value::Value;
+use daedalus_registry::{NodeRecord, RegError, Registry};
+use daedalus_types::Typed;
 
-use aruco::{
-    CalibrationUncertainty, DecodeNode, DecodeNodeHandle, Dictionary, Lens, LossSearch,
-    MaskPrepNode, MaskPrepNodeHandle, MaskPrepRunsNode, MaskPrepRunsNodeHandle, MultiTagPoseNode,
-    MultiTagPoseNodeHandle, PoseNode, PoseNodeHandle, QuadsFromRunsNode, QuadsFromRunsNodeHandle,
-    QuadsNode, QuadsNodeHandle, RefineNode, RefineNodeHandle, Sampler, TrackCoarseNode,
-    TrackCoarseNodeHandle, TrackFineBandNode, TrackFineBandNodeHandle, TrackFineWindowsNode,
-    TrackFineWindowsNodeHandle, TrackLossNode, TrackLossNodeHandle, TrackPlanNode,
-    TrackPlanNodeHandle, TrackProbationNode, TrackProbationNodeHandle, TrackState, TrackUpdateNode,
-    TrackUpdateNodeHandle, TrackWindows, TrackWindowsNode, TrackWindowsNodeHandle, ValidateNode,
-    ValidateNodeHandle,
-};
-use types::{
-    Bytes, CameraCalibration, CameraExtrinsics, Detections, DrawPrimitives, FeatureTracks,
-    ImagePoints, KnownTagPoses, LookupTable, Mask, MultiTagPose, ObjectPoints, PnpPose, Quads,
-    RefinedCorners, RejectedMarkers, Runs, Sim3Graph, Sim3Solution, TagPoseSolutions, TagPoses,
-    TrackedPoints,
-};
-
-/// Re-exports [`export_eidos_plugin!`] expands to.
-#[doc(hidden)]
-pub mod __private {
-    pub use daedalus;
-    pub use styx_core;
-}
-
-/// Exports [`EidosPlugin`] from a `cdylib` crate as a native Daedalus
-/// plugin, with Styx's frame plugin (`styx.frames`) as its dependency: the
-/// whole body of a product's leaf plugin crate.
-///
-/// ```ignore
-/// // src/lib.rs of the leaf crate (crate-type = ["cdylib"])
-/// eidos_daedalus::export_eidos_plugin!();
-/// ```
-///
-/// It expands to `daedalus::export_plugin!(eidos_daedalus::EidosPlugin,
-/// deps[styx_core::daedalus::StyxFramesPlugin])` inside a module that
-/// allows `unsafe_code` for the two `#[unsafe(no_mangle)]` entry points the
-/// loader looks up (`daedalus_plugin_abi_version`,
-/// `daedalus_plugin_descriptor`), so the leaf crate may `deny` unsafe code
-/// but not `forbid` it. Expand it once per library. Needs the `dylib`
-/// feature of this crate (Daedalus's `dylib-plugins`).
-///
-/// Build the library in the same `cargo build` as the host that loads it
-/// (one workspace, lockfile and toolchain, the same Daedalus and Eidos
-/// features); `docs/daedalus.md` has the leaf-crate template.
-#[macro_export]
-macro_rules! export_eidos_plugin {
-    () => {
-        // SAFETY: `export_plugin!` emits the two `#[unsafe(no_mangle)]`
-        // entry points Daedalus's loader looks up. This macro is expanded
-        // once per library, so no other symbol of those names can clash.
-        #[allow(unsafe_code)]
-        mod __eidos_daedalus_plugin_export {
-            $crate::__private::daedalus::export_plugin!(
-                $crate::EidosPlugin,
-                deps[$crate::__private::styx_core::daedalus::StyxFramesPlugin]
-            );
-        }
-    };
-}
-
-/// Id of [`EidosPlugin`]; every node id starts with `eidos:`.
+/// Plugin / namespace id of Eidos nodes; every node id starts with `eidos:`.
 pub const PLUGIN_ID: &str = "eidos";
 
-fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
-    registry.register_value_serializer::<Mask, _>(types::mask_inspection);
-    registry.register_value_serializer::<Runs, _>(types::runs_inspection);
-    registry.register_value_serializer::<Bytes, _>(catalog::bytes_inspection);
-    registry.register_value_serializer::<LookupTable, _>(catalog::lut_inspection);
-    registry.register_value_serializer::<DrawPrimitives, _>(catalog::draw_primitives_inspection);
+/// All hand-written static [`NodeRecord`]s defined in this crate.
+pub const STATIC_NODES: &[&NodeRecord] = &[
+    &aruco::MASK_PREP_NODE,
+    &aruco::MASK_PREP_RUNS_NODE,
+    &aruco::QUADS_NODE,
+    &aruco::QUADS_FROM_RUNS_NODE,
+    &aruco::DECODE_NODE,
+    &aruco::VALIDATE_NODE,
+    &aruco::REFINE_NODE,
+    &aruco::POSE_NODE,
+    &aruco::MULTI_TAG_POSE_NODE,
+    &aruco::TRACK_PLAN_NODE,
+    &aruco::TRACK_WINDOWS_NODE,
+    &aruco::TRACK_LOSS_NODE,
+    &aruco::TRACK_PROBATION_NODE,
+    &aruco::TRACK_COARSE_NODE,
+    &aruco::TRACK_FINE_WINDOWS_NODE,
+    &aruco::TRACK_FINE_BAND_NODE,
+    &aruco::TRACK_UPDATE_NODE,
+    &pnp::PNP_SQUARE_NODE,
+    &pnp::PNP_NODE,
+    &pnp::PNP_RANSAC_NODE,
+    &pnp::PNP_REFINE_NODE,
+    &sim3::SIM3_POSE_GRAPH_NODE,
+    &feature_tracks::FEATURES_DETECT_POINTS_NODE_NODE,
+    &feature_tracks::FEATURES_TRACK_NODE_NODE,
+    &mapping::MAPPING_LIVE_MAP_NODE,
+    &dense::DENSE_MAP_NODE,
+    &gpu_invert::GPU_INVERT_NODE,
+    &calibration::CALIBRATION_CAMERA_NODE,
+];
+
+/// Registers the internal zero-cost copy-conversion nodes used when a value
+/// is fanned out or held across ticks.
+pub fn register_copy_nodes(registry: &mut Registry) -> Result<(), RegError> {
+    for record in COPY_NODES {
+        registry.register(record)?;
+    }
     Ok(())
 }
 
-/// The ArUco stage nodes and the hand-off types; [`EidosPlugin`] adds the
-/// catalog nodes and the node groups.
-#[plugin(
-    id = "eidos",
-    deps("styx.frames"),
-    crate_build,
-    install = install_inspection,
-    types(
-        Mask,
-        Runs,
-        Bytes,
-        LookupTable,
-        DrawPrimitives,
-        Dictionary,
-        Sampler,
-        Lens,
-        LensSetting,
-        CalibrationUncertainty,
-        LossSearch,
-        TrackState,
-        TrackWindows,
-        PnpAlgorithm,
-        RansacSample,
-        FeatureDetector,
-        ComputeBackend
-    ),
-    values(
-        Quads,
-        Detections,
-        RejectedMarkers,
-        RefinedCorners,
-        TagPoses,
-        TagPoseSolutions,
-        KnownTagPoses,
-        CameraCalibration,
-        CameraExtrinsics,
-        MultiTagPose,
-        ImagePoints,
-        ObjectPoints,
-        PnpPose,
-        TrackedPoints,
-        Sim3Graph,
-        Sim3Solution,
-        FeatureTracks,
-        MapPoints,
-        MapPose,
-        MapDelta,
-        MapDeltaLog,
-        MapSnapshot,
-        MapTiming,
-        MapTrajectory,
-        DenseTiming,
-        DenseDepth,
-        DenseMeshChunks,
-        DenseTransforms,
-        DenseStatus,
-        CalibrationTarget,
-        CalibrationViewIds,
-        CalibrationFrameView,
-        CalibrationCoverage,
-        CalibrationReport
-    ),
-    nodes(
-        mask_prep,
-        mask_prep_runs,
-        quads,
-        quads_from_runs,
-        decode,
-        validate,
-        refine,
-        pose,
-        multi_tag_pose,
-        track_plan,
-        track_windows,
-        track_loss,
-        track_probation,
-        track_coarse,
-        track_fine_windows,
-        track_fine_band,
-        track_update,
-        pnp_square,
-        pnp,
-        pnp_ransac,
-        pnp_refine,
-        sim3_pose_graph,
-        features_detect_points_node,
-        features_track_node,
-        mapping_live_map,
-        dense_map,
-        gpu_invert,
-        calibration_camera
-    )
-)]
-pub struct EidosNodes;
-
-/// Every Eidos node, the hand-off types with their inspection serializers,
-/// and the detector node groups, under plugin id `eidos`.
-///
-/// Depends on `styx.frames` (`StyxFramesPlugin`), which registers the frame
-/// type; install that first, or use [`install`].
-#[derive(Clone, Debug, Default)]
-pub struct EidosPlugin {
-    /// Typed handles of the ArUco stage nodes, for building graphs in code.
-    pub nodes: EidosNodes,
+/// Registers every Eidos hand-written node and every op-catalog node into
+/// `registry`.
+pub fn register(registry: &mut Registry) -> Result<(), RegError> {
+    for record in STATIC_NODES {
+        registry.register(record)?;
+    }
+    aruco::register_detector_groups(registry)?;
+    register_copy_nodes(registry)?;
+    catalog::register(registry)?;
+    Ok(())
 }
 
-impl EidosPlugin {
-    pub fn new() -> Self {
-        Self::default()
+/// Registers host inspection serializers for all Eidos hand-off types,
+/// domain-specific outputs, and catalog kinds.
+pub fn register_serializers(serializers: &mut ValueSerializers) {
+    fn reg<T: Typed + 'static>(serializers: &mut ValueSerializers, f: fn(&T) -> HostValue) {
+        serializers.insert_both_for_key(
+            &T::KEY,
+            Box::new(move |value: &Value| value.typed::<T>().map(f)),
+            Box::new(|_| None),
+        );
     }
+
+    types::register_serializers(serializers);
+    catalog::register_serializers(serializers);
+
+    // Calibration types.
+    reg::<calibration::CalibrationTarget>(
+        serializers,
+        calibration::CalibrationTarget::to_host_value,
+    );
+    reg::<calibration::CalibrationViewIds>(
+        serializers,
+        calibration::CalibrationViewIds::to_host_value,
+    );
+    reg::<types::CameraPrior>(serializers, types::CameraPrior::to_host_value);
+    reg::<calibration::CalibrationFrameView>(
+        serializers,
+        calibration::CalibrationFrameView::to_host_value,
+    );
+    reg::<calibration::CalibrationCoverage>(
+        serializers,
+        calibration::CalibrationCoverage::to_host_value,
+    );
+    reg::<calibration::CalibrationReport>(
+        serializers,
+        calibration::CalibrationReport::to_host_value,
+    );
+
+    // Mapping types.
+    reg::<mapping::MapPoints>(serializers, mapping::MapPoints::to_host_value);
+    reg::<mapping::MapPose>(serializers, mapping::MapPose::to_host_value);
+    reg::<mapping::MapDelta>(serializers, mapping::MapDelta::to_host_value);
+    reg::<mapping::MapDeltaLog>(serializers, mapping::MapDeltaLog::to_host_value);
+    reg::<mapping::MapSnapshot>(serializers, mapping::MapSnapshot::to_host_value);
+    reg::<mapping::MapTiming>(serializers, mapping::MapTiming::to_host_value);
+    reg::<mapping::MapTrajectory>(serializers, mapping::MapTrajectory::to_host_value);
+
+    // Dense reconstruction types.
+    reg::<dense::DenseTiming>(serializers, dense::DenseTiming::to_host_value);
+    reg::<dense::DenseDepth>(serializers, dense::DenseDepth::to_host_value);
+    reg::<dense::DenseMeshChunks>(serializers, dense::DenseMeshChunks::to_host_value);
+    reg::<dense::DenseTransforms>(serializers, dense::DenseTransforms::to_host_value);
+    reg::<dense::DenseStatus>(serializers, dense::DenseStatus::to_host_value);
 }
 
-impl Plugin for EidosPlugin {
-    fn id(&self) -> &'static str {
-        PLUGIN_ID
-    }
-
-    fn manifest(&self) -> PluginManifest {
-        self.nodes.manifest()
-    }
-
-    fn install(&self, ctx: &mut PluginInstallContext<'_>) -> PluginResult<()> {
-        self.nodes.install(ctx)?;
-        catalog::install(ctx)?;
-        aruco::register_detector_groups(ctx)?;
-        palette::apply(ctx);
-        Ok(())
-    }
+macro_rules! impl_config_typed {
+    ($($ty:ty => $key:expr),* $(,)?) => {$(
+        impl Typed for $ty {
+            const KEY: daedalus_types::TypeKey = daedalus_types::TypeKey::new($key);
+            const EXPR: daedalus_types::TypeExpr =
+                daedalus_types::TypeExpr::Opaque(daedalus_types::TypeKey::new($key));
+        }
+    )*};
 }
 
-/// Installs Styx's frame plugin (unless the registry has it) and
-/// [`EidosPlugin`].
-pub fn install(registry: &mut PluginRegistry) -> PluginResult<()> {
-    if registry.installed_plugin_version("styx.frames").is_none() {
-        registry.install(&StyxFramesPlugin::new())?;
-    }
-    registry.install(&EidosPlugin::new())
+impl_config_typed! {
+    aruco::DecodeConfig => "eidos:aruco.decode_config",
+    aruco::ValidateConfig => "eidos:aruco.validate_config",
+    aruco::RefineConfig => "eidos:aruco.refine_config",
+    aruco::MaskPrepConfig => "eidos:aruco.mask_prep_config",
+    aruco::PoseConfig => "eidos:aruco.pose_config",
+    aruco::MultiTagPoseConfig => "eidos:aruco.multi_tag_pose_config",
+    aruco::QuadConfig => "eidos:aruco.quad_config",
+    aruco::TrackedGroupConfig => "eidos:aruco.tracked_group_config",
+    aruco::TrackWindowsConfig => "eidos:aruco.track_windows_config",
+    calibration::CalibrationConfig => "eidos:calibration.config",
+    dense::DenseConfig => "eidos:dense.config",
+    feature_tracks::FeatureLkConfig => "eidos:features.lk_config",
+    gpu_invert::InvertConfig => "eidos:gpu.invert_config",
+    mapping::MappingConfig => "eidos:mapping.config",
+    pnp::SquarePnpConfig => "eidos:pnp.square_config",
+    pnp::PnpConfig => "eidos:pnp.config",
+    pnp::RansacPnpConfig => "eidos:pnp.ransac_config",
+    pnp::PoseRefineConfig => "eidos:pnp.refine_config",
+    sim3::Sim3SolveConfig => "eidos:sim3.solve_config",
 }
+
+mod copy_nodes {
+    use std::sync::Arc;
+
+    use daedalus::prelude::node;
+    use eidos_core::FrameLease;
+
+    use crate::aruco::{TrackState, TrackWindows};
+    use crate::mapping::MapPose;
+    use crate::types::{
+        Bytes, CameraCalibration, CameraExtrinsics, Detections, KnownTagPoses, Mask, MultiTagPose,
+        Quads, RefinedCorners, RejectedMarkers, Runs, TagPoseSolutions, TagPoses,
+    };
+
+    #[node(
+        id = "eidos_copy:framelease",
+        inputs(port(name = value, type_key = "styx:framelease")),
+        outputs(port(name = value, type_key = "styx:framelease")),
+        conversion(cost = 0)
+    )]
+    pub fn copy_framelease(value: &Arc<FrameLease>) -> Arc<FrameLease> {
+        Arc::clone(value)
+    }
+
+    macro_rules! arc_copy_node {
+        ($fn_name:ident, $id:literal, $ty:ty) => {
+            #[node(id = $id, inputs("value"), outputs("value"), conversion(cost = 0))]
+            pub fn $fn_name(value: &Arc<$ty>) -> Arc<$ty> {
+                Arc::clone(value)
+            }
+        };
+    }
+
+    macro_rules! clone_copy_node {
+        ($fn_name:ident, $id:literal, $ty:ty) => {
+            #[node(id = $id, inputs("value"), outputs("value"), conversion(cost = 0))]
+            pub fn $fn_name(value: &$ty) -> $ty {
+                value.clone()
+            }
+        };
+    }
+
+    arc_copy_node!(copy_mask, "eidos_copy:mask", Mask);
+    arc_copy_node!(copy_runs, "eidos_copy:runs", Runs);
+    arc_copy_node!(copy_quads, "eidos_copy:quads", Quads);
+    arc_copy_node!(copy_detections, "eidos_copy:detections", Detections);
+    arc_copy_node!(
+        copy_rejected,
+        "eidos_copy:rejected_markers",
+        RejectedMarkers
+    );
+    arc_copy_node!(copy_refined, "eidos_copy:refined_corners", RefinedCorners);
+    arc_copy_node!(copy_tag_poses, "eidos_copy:tag_poses", TagPoses);
+    arc_copy_node!(
+        copy_tag_pose_solutions,
+        "eidos_copy:tag_pose_solutions",
+        TagPoseSolutions
+    );
+    arc_copy_node!(
+        copy_multi_tag_pose,
+        "eidos_copy:multi_tag_pose",
+        MultiTagPose
+    );
+    arc_copy_node!(copy_bytes, "eidos_copy:bytes", Bytes);
+    arc_copy_node!(copy_map_pose, "eidos_copy:map_pose", MapPose);
+    arc_copy_node!(copy_track_state, "eidos_copy:track_state", TrackState);
+    arc_copy_node!(copy_track_windows, "eidos_copy:track_windows", TrackWindows);
+
+    clone_copy_node!(
+        copy_camera_calibration,
+        "eidos_copy:camera_calibration",
+        CameraCalibration
+    );
+    clone_copy_node!(
+        copy_camera_extrinsics,
+        "eidos_copy:camera_extrinsics",
+        CameraExtrinsics
+    );
+    clone_copy_node!(
+        copy_known_tag_poses,
+        "eidos_copy:known_tag_poses",
+        KnownTagPoses
+    );
+}
+
+const COPY_NODES: &[&NodeRecord] = &[
+    &copy_nodes::COPY_FRAMELEASE_NODE,
+    &copy_nodes::COPY_MASK_NODE,
+    &copy_nodes::COPY_RUNS_NODE,
+    &copy_nodes::COPY_QUADS_NODE,
+    &copy_nodes::COPY_DETECTIONS_NODE,
+    &copy_nodes::COPY_REJECTED_NODE,
+    &copy_nodes::COPY_REFINED_NODE,
+    &copy_nodes::COPY_TAG_POSES_NODE,
+    &copy_nodes::COPY_TAG_POSE_SOLUTIONS_NODE,
+    &copy_nodes::COPY_MULTI_TAG_POSE_NODE,
+    &copy_nodes::COPY_BYTES_NODE,
+    &copy_nodes::COPY_MAP_POSE_NODE,
+    &copy_nodes::COPY_TRACK_STATE_NODE,
+    &copy_nodes::COPY_TRACK_WINDOWS_NODE,
+    &copy_nodes::COPY_CAMERA_CALIBRATION_NODE,
+    &copy_nodes::COPY_CAMERA_EXTRINSICS_NODE,
+    &copy_nodes::COPY_KNOWN_TAG_POSES_NODE,
+];

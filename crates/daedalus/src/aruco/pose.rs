@@ -18,9 +18,9 @@
 
 use std::sync::Arc;
 
-use daedalus::macros::node;
-use daedalus::runtime::NodeError;
-use daedalus::{DaedalusToValue, DaedalusTypeExpr, NodeConfig};
+use daedalus::prelude::{NodeConfig, Type, node};
+use daedalus_cpu_author::{Ctx, Fault};
+use daedalus_types::{Code, Error as TypeError, FromLiteral, Literal};
 use eidos_aruco::{
     CalibrationStatus, LensModel, MultiTagPoseArgs, MultiTagPoseEstimator, PnpRefineConfig,
     TagCornersArgs, TagPoseEstimator,
@@ -42,20 +42,8 @@ use crate::types::{
 /// hint from it and chooses the lens from the views (`mapping.live_map`'s
 /// `lens_model` `auto`). [`Lens::lens_model`] reads it as pinhole, a
 /// low-level fallback only, never used to solve an unknown-lens camera.
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    Default,
-    PartialEq,
-    Eq,
-    Hash,
-    DaedalusTypeExpr,
-    DaedalusToValue,
-    Serialize,
-    Deserialize,
-)]
-#[daedalus(type_key = "eidos:lens_model")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Type, Serialize, Deserialize)]
+#[type_key("eidos:lens_model")]
 pub enum Lens {
     /// Brown-Conrady: radial `k1`, `k2`, `k3` over `k4`, `k5`, `k6`
     /// (OpenCV's rational model), tangential `p1`, `p2`.
@@ -70,6 +58,26 @@ pub enum Lens {
     /// fallback only.
     #[serde(rename = "unknown")]
     Unknown,
+}
+
+impl FromLiteral for Lens {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let name = match value {
+            Literal::Str(s) | Literal::Enum(s, None) => *s,
+            _ => {
+                return Err(TypeError::new(
+                    Code::InvalidLiteral,
+                    "expected \"pinhole\", \"fisheye\", or \"unknown\"",
+                ));
+            }
+        };
+        match name.to_ascii_lowercase().as_str() {
+            "pinhole" => Ok(Self::Pinhole),
+            "fisheye" => Ok(Self::Fisheye),
+            "unknown" => Ok(Self::Unknown),
+            _ => Err(TypeError::new(Code::InvalidLiteral, "unknown Lens variant")),
+        }
+    }
 }
 
 impl Lens {
@@ -98,20 +106,8 @@ impl Lens {
 /// an absent uncertainty is estimated), or the node's override: `estimated`,
 /// `known`, or `custom` with the sigmas the node's `focal_sigma_px`,
 /// `principal_sigma_px` and `distortion_sigma` give.
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    Default,
-    PartialEq,
-    Eq,
-    Hash,
-    DaedalusTypeExpr,
-    DaedalusToValue,
-    Serialize,
-    Deserialize,
-)]
-#[daedalus(type_key = "eidos:calibration_uncertainty")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Type, Serialize, Deserialize)]
+#[type_key("eidos:calibration_uncertainty")]
 pub enum CalibrationUncertainty {
     /// The camera's `uncertainty` (`eidos:camera_calibration`); estimated when
     /// it has none.
@@ -130,6 +126,30 @@ pub enum CalibrationUncertainty {
     Custom,
 }
 
+impl FromLiteral for CalibrationUncertainty {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let name = match value {
+            Literal::Str(s) | Literal::Enum(s, None) => *s,
+            _ => {
+                return Err(TypeError::new(
+                    Code::InvalidLiteral,
+                    "expected \"from_calibration\", \"estimated\", \"known\", or \"custom\"",
+                ));
+            }
+        };
+        match name.to_ascii_lowercase().as_str() {
+            "from_calibration" | "fromcalibration" => Ok(Self::FromCalibration),
+            "estimated" => Ok(Self::Estimated),
+            "known" => Ok(Self::Known),
+            "custom" => Ok(Self::Custom),
+            _ => Err(TypeError::new(
+                Code::InvalidLiteral,
+                "unknown CalibrationUncertainty variant",
+            )),
+        }
+    }
+}
+
 /// A library covariance (rotation left, translation additive) as the output
 /// convention: a left perturbation in the pose's target frame, for the pose
 /// `pose` (see [`eidos_aruco::left_perturbation_covariance`]).
@@ -145,13 +165,14 @@ fn left_in_target(
 /// override, or the camera's own (see [`CalibrationUncertainty`]). An error
 /// when the camera's distortion sigmas do not match its lens.
 fn pose_uncertainty(
+    ctx: &Ctx,
     setting: CalibrationUncertainty,
     focal_sigma_px: f64,
     principal_sigma_px: f64,
     distortion_sigma: f64,
     camera: Option<&CameraCalibration>,
     calibration: &eidos_calibration::CameraCalibration,
-) -> Result<eidos_aruco::PoseUncertainty, NodeError> {
+) -> Result<eidos_aruco::PoseUncertainty, Fault> {
     let intrinsics = match setting {
         CalibrationUncertainty::Estimated => None,
         CalibrationUncertainty::Known => Some(eidos_aruco::IntrinsicsSigma::known()),
@@ -167,7 +188,13 @@ fn pose_uncertainty(
             None => None,
             Some(uncertainty) => uncertainty
                 .intrinsics(calibration.lens_model, calibration)
-                .map_err(|message| NodeError::Handler(format!("camera uncertainty: {message}")))?,
+                .map_err(|message| {
+                    ctx.detail_fmt(format_args!("camera uncertainty: {message}"));
+                    Fault {
+                        code: 1,
+                        reason: "invalid camera uncertainty",
+                    }
+                })?,
         },
     };
     Ok(eidos_aruco::PoseUncertainty {
@@ -197,14 +224,13 @@ fn resolve_camera(
 
 /// Tag pose (`TagPoseEstimator`): the tag's edge length and the pose
 /// refinement. The camera is the `camera` input.
-#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig)]
 pub struct PoseConfig {
     #[port(
         default = 0.1,
         min = 0.000001,
         max = 1000.0,
-        description = "Edge length of the marker's black square, in the unit the translations come out in (metres by convention).",
-        meta(step = 0.0001)
+        description = "Edge length of the marker's black square, in the unit the translations come out in (metres by convention)."
     )]
     pub tag_size_m: f64,
     #[port(
@@ -223,16 +249,14 @@ pub struct PoseConfig {
         default = 0.0,
         min = 0.0,
         max = 1000.0,
-        description = "With calibration_uncertainty = custom: the focal lengths' 1-sigma, pixels.",
-        meta(step = 0.1)
+        description = "With calibration_uncertainty = custom: the focal lengths' 1-sigma, pixels."
     )]
     pub focal_sigma_px: f64,
     #[port(
         default = 0.0,
         min = 0.0,
         max = 1000.0,
-        description = "With calibration_uncertainty = custom: the principal point's 1-sigma, pixels.",
-        meta(step = 0.1)
+        description = "With calibration_uncertainty = custom: the principal point's 1-sigma, pixels."
     )]
     pub principal_sigma_px: f64,
     #[port(
@@ -269,10 +293,12 @@ impl PoseConfig {
     /// The covariance's error sources (see the pose node uncertainty rules).
     pub fn uncertainty(
         &self,
+        ctx: &Ctx,
         camera: Option<&CameraCalibration>,
         calibration: &eidos_calibration::CameraCalibration,
-    ) -> Result<eidos_aruco::PoseUncertainty, NodeError> {
+    ) -> Result<eidos_aruco::PoseUncertainty, Fault> {
         pose_uncertainty(
+            ctx,
             self.calibration_uncertainty,
             self.focal_sigma_px,
             self.principal_sigma_px,
@@ -305,7 +331,7 @@ pub struct PoseState {
 /// `uncalibrated` (`image_size_mismatch` for a camera of another image
 /// size) and both outputs are empty.
 #[node(
-    id = "aruco.pose",
+    id = "eidos:aruco.pose",
     summary = "ArUco/AprilTag tag pose (pinhole or fisheye lens) from refined or decoded corners",
     inputs("detections", "refined_corners", "camera", config = PoseConfig),
     outputs("poses", "solutions"),
@@ -313,12 +339,14 @@ pub struct PoseState {
     shareable
 )]
 pub fn pose(
+    ctx: &Ctx,
     detections: &Detections,
     refined_corners: Option<&RefinedCorners>,
-    camera: Option<CameraCalibration>,
+    camera: Option<&CameraCalibration>,
     config: PoseConfig,
     state: &mut PoseState,
-) -> Result<(Arc<TagPoses>, Arc<TagPoseSolutions>), NodeError> {
+) -> Result<(Arc<TagPoses>, Arc<TagPoseSolutions>), Fault> {
+    let camera = camera.copied();
     let PoseState {
         stage,
         poses,
@@ -326,7 +354,7 @@ pub fn pose(
     } = state;
     let estimator = stage.get(config, PoseConfig::estimator);
     let (calibration, status) = resolve_camera(camera, detections);
-    let uncertainty = config.uncertainty(camera.as_ref(), &calibration)?;
+    let uncertainty = config.uncertainty(ctx, camera.as_ref(), &calibration)?;
     let tag_size = config.tag_size_m as f32;
     let solutions =
         solutions
@@ -390,7 +418,7 @@ pub fn pose(
 
 /// Multi-tag pose (`MultiTagPoseEstimator`): the solver's parameters. The
 /// camera, its extrinsics and the known tags are inputs.
-#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig)]
 pub struct MultiTagPoseConfig {
     #[port(
         default = "from_calibration",
@@ -401,16 +429,14 @@ pub struct MultiTagPoseConfig {
         default = 0.0,
         min = 0.0,
         max = 1000.0,
-        description = "With calibration_uncertainty = custom: the focal lengths' 1-sigma, pixels.",
-        meta(step = 0.1)
+        description = "With calibration_uncertainty = custom: the focal lengths' 1-sigma, pixels."
     )]
     pub focal_sigma_px: f64,
     #[port(
         default = 0.0,
         min = 0.0,
         max = 1000.0,
-        description = "With calibration_uncertainty = custom: the principal point's 1-sigma, pixels.",
-        meta(step = 0.1)
+        description = "With calibration_uncertainty = custom: the principal point's 1-sigma, pixels."
     )]
     pub principal_sigma_px: f64,
     #[port(
@@ -448,10 +474,12 @@ impl MultiTagPoseConfig {
     /// The covariance's error sources (see the pose node uncertainty rules).
     pub fn uncertainty(
         &self,
+        ctx: &Ctx,
         camera: Option<&CameraCalibration>,
         calibration: &eidos_calibration::CameraCalibration,
-    ) -> Result<eidos_aruco::PoseUncertainty, NodeError> {
+    ) -> Result<eidos_aruco::PoseUncertainty, Fault> {
         pose_uncertainty(
+            ctx,
             self.calibration_uncertainty,
             self.focal_sigma_px,
             self.principal_sigma_px,
@@ -501,7 +529,7 @@ pub struct MultiTagPoseState {
 /// (`image_size_mismatch` for a camera of another image size) and `valid`
 /// false.
 #[node(
-    id = "aruco.multi_tag_pose",
+    id = "eidos:aruco.multi_tag_pose",
     summary = "Camera pose in the reference frame of known ArUco/AprilTag tag poses (pinhole or fisheye lens)",
     inputs(
         "detections",
@@ -516,14 +544,17 @@ pub struct MultiTagPoseState {
     shareable
 )]
 pub fn multi_tag_pose(
+    ctx: &Ctx,
     detections: &Detections,
     refined_corners: Option<&RefinedCorners>,
     known_tags: &KnownTagPoses,
-    camera: Option<CameraCalibration>,
-    extrinsics: Option<CameraExtrinsics>,
+    camera: Option<&CameraCalibration>,
+    extrinsics: Option<&CameraExtrinsics>,
     config: MultiTagPoseConfig,
     state: &mut MultiTagPoseState,
-) -> Result<Arc<MultiTagPose>, NodeError> {
+) -> Result<Arc<MultiTagPose>, Fault> {
+    let camera = camera.copied();
+    let extrinsics = extrinsics.copied();
     let MultiTagPoseState {
         built,
         outputs,
@@ -543,13 +574,14 @@ pub fn multi_tag_pose(
         });
     }
     let Some(built) = built.as_mut() else {
-        return Err(NodeError::Handler(
-            "multi-tag pose stage missing".to_owned(),
-        ));
+        return Err(Fault {
+            code: 1,
+            reason: "multi-tag pose stage missing",
+        });
     };
     let (calibration, status) = resolve_camera(camera, detections);
     let extrinsics = extrinsics.map(|extrinsics| extrinsics.extrinsics());
-    let uncertainty = config.uncertainty(camera.as_ref(), &calibration)?;
+    let uncertainty = config.uncertainty(ctx, camera.as_ref(), &calibration)?;
     outputs
         .fill(
             || Ok(MultiTagPose::default()),

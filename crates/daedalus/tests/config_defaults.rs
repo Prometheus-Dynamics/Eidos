@@ -9,9 +9,10 @@
 
 mod common;
 
-use daedalus::data::model::Value;
-use daedalus::registry::ids::NodeId;
-use daedalus::runtime::handles::PortHandle;
+use common::TestGraph;
+use daedalus::layers::graph::Lit;
+use daedalus_registry::PortDecl;
+use daedalus_types::Literal;
 use eidos_daedalus::ids;
 
 /// Node id and the config fields its `config = ...` inputs declare.
@@ -237,25 +238,40 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
     ),
 ];
 
+fn all_config_ports(decl: &daedalus_registry::NodeDecl) -> Vec<&PortDecl> {
+    decl.inputs
+        .iter()
+        .chain(decl.config.iter().flat_map(|cfg| cfg.fields.iter()))
+        .collect()
+}
+
+fn literal_to_json(lit: &Literal) -> serde_json::Value {
+    match lit {
+        Literal::Unit => serde_json::json!({"type": "Unit"}),
+        Literal::Bool(v) => serde_json::json!({"type": "Bool", "value": v}),
+        Literal::Int(v) => serde_json::json!({"type": "Int", "value": v}),
+        Literal::Float(v) => serde_json::json!({"type": "Float", "value": v}),
+        Literal::Str(s) => serde_json::json!({"type": "String", "value": s}),
+        Literal::Enum(name, None) => serde_json::json!({"type": "Enum", "value": {"name": name}}),
+        other => panic!("unexpected default literal: {other:?}"),
+    }
+}
+
 #[test]
 fn every_hand_written_config_port_has_a_default() {
     let registry = common::registry();
-    let caps = registry
-        .combined_transport_capabilities()
-        .expect("capabilities");
     for (id, fields) in CONFIG_PORTS {
-        let decl = caps
-            .nodes()
-            .get(&NodeId::new(*id))
+        let entry = registry
+            .entry(id)
             .unwrap_or_else(|| panic!("{id} is registered"));
+        let ports = all_config_ports(entry.decl);
         for field in fields.iter() {
-            let port = decl
-                .inputs
+            let port = ports
                 .iter()
                 .find(|port| port.name == *field)
                 .unwrap_or_else(|| panic!("{id} has no input {field}"));
             assert!(
-                port.const_value_json.is_some(),
+                port.default.is_some(),
                 "{id}'s config input {field} has no default"
             );
         }
@@ -269,17 +285,10 @@ fn every_hand_written_config_port_has_a_default() {
 #[test]
 fn a_graph_still_setting_a_removed_config_port_loads() {
     let registry = common::registry();
-    let graph = registry
-        .graph_builder()
-        .expect("builder")
-        .try_node_id(ids::LIVE_MAP, "node")
-        .expect("node")
-        .const_input(
-            &PortHandle::new("node", "map_budget_us"),
-            Some(Value::Int(0)),
-        )
-        .build();
-    common::compile(&registry, graph);
+    let mut b = TestGraph::new();
+    b.add_node(ids::LIVE_MAP, "node");
+    b.set_const("node", "map_budget_us", Lit::Int(0));
+    common::compile(&registry, b.build());
 }
 
 /// Graphs stored before the knob cleanup still set the folded ports (a downstream
@@ -288,41 +297,33 @@ fn a_graph_still_setting_a_removed_config_port_loads() {
 #[test]
 fn graphs_still_setting_folded_ports_load() {
     let registry = common::registry();
-    let folded: &[(&str, &str, Value)] = &[
-        (ids::DENSE_MAP, "window", Value::Int(45)),
-        (ids::DENSE_MAP, "adaptive_spacing", Value::Bool(true)),
+    let folded: &[(&str, &str, Lit)] = &[
+        (ids::DENSE_MAP, "window", Lit::Int(45)),
+        (ids::DENSE_MAP, "adaptive_spacing", Lit::Bool(true)),
         (
             ids::FEATURE_TRACK,
             "detector",
-            Value::String("shi_tomasi".into()),
+            Lit::Str("shi_tomasi".into()),
         ),
-        (ids::FEATURE_TRACK, "replenish_every", Value::Int(5)),
-        (ids::LIVE_MAP, "lk_window", Value::Int(11)),
-        (ids::LIVE_MAP, "placement_step_m", Value::Float(0.002)),
-        (ids::PNP, "algorithm", Value::String("sqpnp".into())),
-        (ids::PNP_RANSAC, "sample", Value::String("p3p".into())),
+        (ids::FEATURE_TRACK, "replenish_every", Lit::Int(5)),
+        (ids::LIVE_MAP, "lk_window", Lit::Int(11)),
+        (ids::LIVE_MAP, "placement_step_m", Lit::Float(0.002)),
+        (ids::PNP, "algorithm", Lit::Str("sqpnp".into())),
+        (ids::PNP_RANSAC, "sample", Lit::Str("p3p".into())),
         (
             ids::SIM3_POSE_GRAPH,
             "function_tolerance",
-            Value::Float(1e-10),
+            Lit::Float(1e-10),
         ),
-        (
-            ids::MULTI_TAG_POSE,
-            "inlier_threshold_px",
-            Value::Float(4.0),
-        ),
-        (ids::QUADS, "subpixel", Value::Bool(true)),
-        (ids::CALIBRATION_CAMERA, "max_views", Value::Int(400)),
+        (ids::MULTI_TAG_POSE, "inlier_threshold_px", Lit::Float(4.0)),
+        (ids::QUADS, "subpixel", Lit::Bool(true)),
+        (ids::CALIBRATION_CAMERA, "max_views", Lit::Int(400)),
     ];
     for (node, port, value) in folded {
-        let graph = registry
-            .graph_builder()
-            .expect("builder")
-            .try_node_id(node, "node")
-            .expect("node")
-            .const_input(&PortHandle::new("node", *port), Some(value.clone()))
-            .build();
-        common::compile(&registry, graph);
+        let mut b = TestGraph::new();
+        b.add_node(node, "node");
+        b.set_const("node", port, value.clone());
+        common::compile(&registry, b.build());
     }
 }
 
@@ -601,19 +602,15 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
 #[test]
 fn composed_effective_defaults_are_pinned() {
     let registry = common::registry();
-    let caps = registry
-        .combined_transport_capabilities()
-        .expect("capabilities");
     for (id, pinned) in PINNED_DEFAULTS {
-        let decl = caps
-            .nodes()
-            .get(&NodeId::new(*id))
+        let entry = registry
+            .entry(id)
             .unwrap_or_else(|| panic!("{id} is registered"));
-        let mut ports: Vec<&str> = decl
-            .inputs
+        let all_ports = all_config_ports(entry.decl);
+        let mut ports: Vec<&str> = all_ports
             .iter()
-            .filter(|port| port.const_value_json.is_some())
-            .map(|port| port.name.as_str())
+            .filter(|port| port.default.is_some())
+            .map(|port| port.name)
             .collect();
         ports.sort_unstable();
         let mut names: Vec<&str> = pinned.iter().map(|(name, _)| *name).collect();
@@ -623,14 +620,11 @@ fn composed_effective_defaults_are_pinned() {
             "{id}: its config ports and the pinned defaults differ"
         );
         for (name, json) in pinned.iter() {
-            let port = decl
-                .inputs
+            let port = all_ports
                 .iter()
                 .find(|port| port.name == *name)
                 .unwrap_or_else(|| panic!("{id} has no input {name}"));
-            let actual: serde_json::Value =
-                serde_json::from_str(port.const_value_json.as_deref().unwrap())
-                    .expect("default is JSON");
+            let actual = literal_to_json(port.default.as_ref().unwrap());
             let expected: serde_json::Value =
                 serde_json::from_str(json).expect("pinned default is JSON");
             assert_eq!(actual, expected, "{id}.{name} has a different default");

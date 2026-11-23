@@ -39,7 +39,8 @@
 //! that is in the map's own frame); `position` and `rotation` stay in the map's frame.
 
 use eidos_core::{
-    BufferPool, ColorSpace, CompanionKind, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution,
+    BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FrameLease, FramePool, MediaFormat,
+    Resolution, packed_layouts,
 };
 use eidos_frame::BorrowedLuma;
 use std::collections::BTreeMap;
@@ -607,7 +608,7 @@ fn run(args: Args) -> Result<(), BoxError> {
     };
     let mut reader = FrameReader::open(&args)?;
     let mut pixels = vec![0u8; size];
-    let frame_pool = BufferPool::lazy(0, 12);
+    let frame_pool: FramePool<()> = FramePool::host(12, BufferSize::new(size.max(1), 0))?;
     let mut previous_frame: Option<FrameLease> = None;
     for _ in 0..args.skip {
         if !reader.next(&mut pixels) {
@@ -684,22 +685,21 @@ fn run(args: Args) -> Result<(), BoxError> {
         // box levels attached to it as a camera stack attaches them; a level
         // that is not a box goes through the copying path, whose check the
         // bench's `--pyramid-trust` selects.
-        let current = (!matches!(args.pyramid, PyramidSource::Bilinear(_))).then(|| {
-            luma_frame(
-                &pixels,
-                args.width,
-                args.height,
-                frame,
-                levels.as_deref().unwrap_or_default(),
-                &frame_pool,
-            )
-        });
+        let current = (!matches!(args.pyramid, PyramidSource::Bilinear(_)))
+            .then(|| luma_frame(&pixels, args.width, args.height, frame, &frame_pool));
         let input = match (&current, args.pyramid_trust) {
-            (Some(current), _) => {
+            (Some(current), trusted) => {
                 let input = FrameInput::new(t_ns, current);
-                match &previous_frame {
+                let input = match &previous_frame {
                     Some(previous) => input.with_previous(previous),
                     None => input,
+                };
+                if views.is_empty() {
+                    input
+                } else if trusted {
+                    input.with_trusted_pyramid(&views)
+                } else {
+                    input.with_pyramid(&views)
                 }
             }
             (None, trusted) => {
@@ -1135,32 +1135,23 @@ fn luma_frame(
     width: usize,
     height: usize,
     frame: usize,
-    levels: &[(Vec<u8>, usize, usize)],
-    pool: &BufferPool,
+    pool: &FramePool,
 ) -> FrameLease {
-    let plane = |pixels: &[u8], width: usize, height: usize| {
-        let mut buffer = pool.lease_sized(pixels.len());
-        buffer.as_mut_slice().copy_from_slice(pixels);
-        let format = MediaFormat::new(
-            FourCc::GREY,
-            Resolution::new(width as u32, height as u32).expect("frame size"),
-            ColorSpace::Unknown,
-        );
-        FrameLease::single_plane(
-            FrameMeta::new(format, frame as u64),
-            buffer,
-            pixels.len(),
-            width,
-        )
-    };
-    let mut lease = plane(pixels, width, height);
-    for (k, (data, width, height)) in levels.iter().enumerate() {
-        lease = lease
-            .with_companion(
-                CompanionKind::Pyramid { level: k as u8 + 1 },
-                plane(data, *width, *height),
-            )
-            .expect("a pyramid level");
+    let format = MediaFormat::new(
+        FourCc::GREY,
+        Resolution::new(width as u32, height as u32).expect("frame size"),
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
+    let layouts = packed_layouts(FourCc::GREY, width as u32, height as u32, None, None)
+        .expect("frame layout");
+    let mut lease = pool
+        .acquire(FrameEntry::new(frame as u64, frame as u64, format, layouts))
+        .expect("frame pool acquire");
+    {
+        let mut planes = lease.write().expect("frame not writable");
+        let plane = planes.plane(0).expect("missing plane 0");
+        plane.data[..pixels.len()].copy_from_slice(pixels);
     }
     lease
 }

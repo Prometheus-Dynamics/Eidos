@@ -29,7 +29,10 @@ use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
+use eidos_core::{
+    BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FrameLease, FramePool, MediaFormat,
+    Resolution, packed_layouts,
+};
 use eidos_daedalus::feature_tracks::{
     FeatureDetector, FeatureLkConfig, FeaturePointsConfig, FeatureTracksState, ReplenishConfig,
     features_track_impl,
@@ -236,22 +239,21 @@ fn load_depth(scene: &Path, index: usize) -> BenchResult<Vec<f32>> {
         .collect())
 }
 
-fn lease(pixels: &[u8], index: u64, pool: &BufferPool, companions: u8) -> BenchResult<FrameLease> {
-    let mut buffer = pool.lease();
-    buffer.resize(pixels.len());
-    buffer.as_mut_slice().copy_from_slice(pixels);
+fn lease(pixels: &[u8], index: u64, pool: &FramePool, _companions: u8) -> BenchResult<FrameLease> {
     let format = MediaFormat::new(
         FourCc::GREY,
         Resolution::new(WIDTH as u32, HEIGHT as u32).ok_or("size")?,
         ColorSpace::Unknown,
         ColorRange::Unknown,
     );
-    let frame =
-        FrameLease::single_plane(FrameMeta::new(format, index), buffer, pixels.len(), WIDTH);
-    if companions == 0 {
-        return Ok(frame);
+    let layouts = packed_layouts(FourCc::GREY, WIDTH as u32, HEIGHT as u32, None, None)?;
+    let mut frame = pool.acquire(FrameEntry::new(index, index, format, layouts))?;
+    {
+        let mut planes = frame.write().ok_or("frame not writable")?;
+        let plane = planes.plane(0).ok_or("missing plane 0")?;
+        plane.data[..pixels.len()].copy_from_slice(pixels);
     }
-    Ok(frame.with_box_pyramid(companions, 1)?)
+    Ok(frame)
 }
 
 /// Nearest-rank percentile of `sorted` (ascending).
@@ -271,7 +273,7 @@ fn main() -> BenchResult<()> {
 
     // Run the node over the frames, keeping each frame's tracks by id.
     let mut raw = File::open(args.scene.join("frames.raw"))?;
-    let pool = BufferPool::with_limits(8, WIDTH * HEIGHT, 8);
+    let pool: FramePool<()> = FramePool::host(8, BufferSize::new(WIDTH * HEIGHT, 0))?;
     let mut state = FeatureTracksState::default();
     let mut pixels = vec![0u8; WIDTH * HEIGHT];
     // Frames before `start` are skipped; the tracks index frames by number,

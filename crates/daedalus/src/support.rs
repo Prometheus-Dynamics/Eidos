@@ -3,42 +3,36 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use daedalus::runtime::NodeError;
+use daedalus_cpu_author::{Ctx, Fault};
 use eidos_core::{EidosError, FrameLease};
-use styx_core::buffer::ProgressWait;
 
 /// How long a node waits for a frame still being written to complete, or
 /// for its next rows.
+#[allow(dead_code)]
 pub(crate) const FRAME_WAIT: Duration = Duration::from_millis(500);
 
-/// Waits for `frame` to be complete when it was handed out while its rows
-/// were still being written (a sliced frame, [`FrameLease::progress`]);
-/// returns at once for any other frame. Every node reading a frame's pixels
-/// calls it first, so no node reads rows that are not final; only
-/// `detectors.track_plan` starts on a sliced frame's first rows. A frame
-/// that fails, or does not complete within [`FRAME_WAIT`], is an error.
-pub(crate) fn wait_complete(frame: &FrameLease) -> Result<(), NodeError> {
-    let Some(progress) = frame.progress() else {
-        return Ok(());
-    };
-    match progress.wait_complete(FRAME_WAIT) {
-        ProgressWait::Complete => Ok(()),
-        ProgressWait::Failed => Err(frame_failed()),
-        ProgressWait::Rows(_) | ProgressWait::TimedOut => Err(frame_stalled()),
-    }
+/// On Styx `next` frames are complete when acquired (no `FrameLease::progress`),
+/// so waiting for completion is a no-op.
+pub(crate) fn wait_complete(_frame: &FrameLease) -> Result<(), Fault> {
+    Ok(())
 }
 
 /// A sliced frame that will not complete.
-pub(crate) fn frame_failed() -> NodeError {
-    NodeError::Handler("the frame failed while its rows were being written".into())
+#[allow(dead_code)]
+pub(crate) fn frame_failed() -> Fault {
+    Fault {
+        code: 1,
+        reason: "the frame failed while its rows were being written",
+    }
 }
 
 /// A sliced frame whose rows stopped arriving.
-pub(crate) fn frame_stalled() -> NodeError {
-    NodeError::Handler(format!(
-        "the frame's rows stopped arriving (nothing new within {} ms)",
-        FRAME_WAIT.as_millis()
-    ))
+#[allow(dead_code)]
+pub(crate) fn frame_stalled() -> Fault {
+    Fault {
+        code: 1,
+        reason: "the frame's rows stopped arriving",
+    }
 }
 
 /// Most outputs a node keeps for reuse; more in flight than this and the
@@ -128,13 +122,32 @@ impl<C: Copy + PartialEq, S> CachedStage<C, S> {
     }
 }
 
-/// An Eidos error as a node error.
-pub(crate) fn node_error(error: EidosError) -> NodeError {
-    NodeError::Handler(error.to_string())
+/// An Eidos error as a node fault, with dynamic detail written to `ctx`.
+pub(crate) fn eidos_fault(ctx: &Ctx, error: EidosError) -> Fault {
+    ctx.detail_fmt(format_args!("{error}"));
+    Fault {
+        code: 1,
+        reason: "eidos operation failed",
+    }
+}
+
+/// A fault with dynamic detail written to `ctx`.
+#[allow(dead_code)]
+pub(crate) fn detail_fault(ctx: &Ctx, reason: &'static str, detail: &str) -> Fault {
+    ctx.detail(detail);
+    Fault { code: 1, reason }
+}
+
+/// An Eidos error as a node fault (without context detail).
+pub(crate) fn node_error(_error: EidosError) -> Fault {
+    Fault {
+        code: 1,
+        reason: "eidos operation failed",
+    }
 }
 
 /// Visible size of `frame` in pixels.
 pub(crate) fn frame_size(frame: &FrameLease) -> (u32, u32) {
-    let resolution = frame.meta().format.resolution;
+    let resolution = frame.format().resolution;
     (resolution.width.get(), resolution.height.get())
 }

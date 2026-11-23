@@ -32,7 +32,7 @@ pub fn run_sampling_luma_bilinear_smoke(
         let y = (i as usize % source_size.height.saturating_sub(1).max(1)) as f32 + 0.75;
         checksum = checksum.saturating_add(sample_luma_bilinear(
             BorderMode::Clamp,
-            rows,
+            &rows,
             source_size.width,
             source_size.height,
             x,
@@ -103,7 +103,7 @@ pub fn run_sampling_aruco_quad_patch_smoke(
     let mut checksum = 0u64;
     for _ in 0..iterations {
         let patch =
-            extract_quad_luma_patch(BorderMode::Clamp, rows, source_size, quad, patch_size)?;
+            extract_quad_luma_patch(BorderMode::Clamp, &rows, source_size, quad, patch_size)?;
         checksum = checksum.saturating_add(patch.pixels.iter().map(|value| *value as u64).sum());
     }
     black_box(checksum);

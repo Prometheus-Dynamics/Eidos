@@ -23,34 +23,26 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use daedalus::engine::{Engine, EngineConfig, HostGraph};
-use daedalus::runtime::handler_registry::HandlerRegistry;
-use daedalus::runtime::plugins::PluginRegistry;
-use eidos_core::{FourCc, FrameLease};
+use daedalus::prelude::{Config, LoadOptions, LoadedHost, Registry, plan};
+use daedalus_cpu::CpuBackend;
+use eidos_core::{
+    ColorRange, ColorSpace, FourCc, MediaFormat, Resolution, frame_from_visible_bytes,
+};
 use eidos_daedalus::aruco::{Dictionary, Lens, PoseConfig};
 use eidos_daedalus::templates::{CameraInput, DetectorTemplate, detector_graph, ports};
 use eidos_daedalus::types::{CameraCalibration, Detections, RefinedCorners, TagPoseSolutions};
-use styx_core::daedalus::shared_frame_payload;
 
-fn compile(
-    dictionary: Dictionary,
-    pose: PoseConfig,
-    camera: CameraCalibration,
-) -> HostGraph<HandlerRegistry> {
-    let mut registry = PluginRegistry::new();
-    eidos_daedalus::install(&mut registry).expect("install plugins");
+fn compile(dictionary: Dictionary, pose: PoseConfig, camera: CameraCalibration) -> LoadedHost {
+    let mut registry = Registry::new();
+    eidos_daedalus::register(&mut registry).expect("register eidos");
     let template = DetectorTemplate {
         pose: Some(pose),
         camera: CameraInput::Constant(camera),
         ..DetectorTemplate::aruco(dictionary)
     };
-    Engine::new(EngineConfig::default())
-        .expect("engine")
-        .compile_registry(
-            &registry,
-            detector_graph(&registry, &template).expect("graph"),
-        )
-        .expect("compile")
+    let graph = detector_graph(&template).expect("graph");
+    let planned = plan(&graph, &registry, &[&CpuBackend], &Config::default()).expect("plan");
+    LoadedHost::load(planned, LoadOptions::default()).expect("load")
 }
 
 /// What one frame produced.
@@ -63,43 +55,46 @@ struct FrameOutput {
 /// One frame through the graph: detections, refined corners and pose
 /// solutions.
 fn run(
-    host: &mut HostGraph<HandlerRegistry>,
+    host: &mut LoadedHost,
     width: u32,
     height: u32,
     pixels: &[u8],
     timestamp: u64,
 ) -> FrameOutput {
-    let mut frame = eidos_frame::from_bytes(FourCc::R8, width, height, pixels).expect("frame");
-    frame.meta_mut().timestamp = timestamp;
-    let frame: FrameLease = frame.with_box_pyramid(1, 1).expect("pyramid");
-    host.push_payload(ports::FRAME, shared_frame_payload(Arc::new(frame)));
-    let telemetry = host.tick().expect("tick");
-    host.recycle_telemetry(telemetry);
+    let resolution = Resolution::new(width, height).expect("resolution");
+    let format = MediaFormat::new(
+        FourCc::R8,
+        resolution,
+        ColorSpace::Unknown,
+        ColorRange::Full,
+    );
+    let frame = frame_from_visible_bytes(format, timestamp, pixels).expect("frame");
+    host.host()
+        .feed_typed(ports::FRAME, Arc::new(frame))
+        .expect("feed frame");
+    host.step().expect("tick");
     let detections = host
-        .take_payload(ports::DETECTIONS)
-        .and_then(|payload| {
-            payload
-                .get_ref::<Detections>()
-                .map(|d| d.detections.clone())
-        })
+        .host()
+        .take::<Detections>(ports::DETECTIONS)
+        .ok()
+        .flatten()
+        .map(|d| d.detections)
         .unwrap_or_default();
-    let _ = host.take_payload(ports::REJECTED);
+    let _ = host.host().take_value(ports::REJECTED);
     let refined = host
-        .take_payload(ports::REFINED_CORNERS)
-        .and_then(|payload| {
-            payload
-                .get_ref::<RefinedCorners>()
-                .map(|r| r.corners.clone())
-        })
+        .host()
+        .take::<RefinedCorners>(ports::REFINED_CORNERS)
+        .ok()
+        .flatten()
+        .map(|r| r.corners)
         .unwrap_or_default();
-    let _ = host.take_payload(ports::POSES);
+    let _ = host.host().take_value(ports::POSES);
     let solutions = host
-        .take_payload(ports::POSE_SOLUTIONS)
-        .and_then(|payload| {
-            payload
-                .get_ref::<TagPoseSolutions>()
-                .map(|s| s.solutions.clone())
-        })
+        .host()
+        .take::<TagPoseSolutions>(ports::POSE_SOLUTIONS)
+        .ok()
+        .flatten()
+        .map(|s| s.solutions)
         .unwrap_or_default();
     FrameOutput {
         detections,

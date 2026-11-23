@@ -77,16 +77,13 @@
 //! own. Single core: nothing in this module spawns threads.
 
 use eidos_frame::BorrowedLuma;
-use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use daedalus::data::daedalus_type::DaedalusTypeExpr;
-use daedalus::data::model::{StructField, StructFieldValue, TypeExpr, Value, ValueType};
-use daedalus::data::to_value::ToValue;
-use daedalus::macros::node;
-use daedalus::runtime::{ExecutionContext, NodeError};
-use daedalus::{DaedalusToValue, NodeConfig};
+use daedalus::host::HostValue;
+use daedalus::prelude::{NodeConfig, node};
+use daedalus_cpu_author::{Ctx, Fault};
+use daedalus_types::{Scalar, TypeExpr, TypeKey, Typed};
 use eidos_calibration::{CameraCalibration as Calibration, Se3Transform};
 use eidos_core::FrameLease;
 use eidos_depth::{
@@ -99,7 +96,7 @@ use eidos_reconstruction::{
 };
 
 use crate::backend::{BackendStatus, ComputeBackend, resolve_backend};
-use crate::mapping::{MapPose, pose_type, pose_value};
+use crate::mapping::{MapPose, POSE_TYPE, pose_value};
 #[cfg(feature = "gpu")]
 use crate::retry::Retry;
 use crate::support::{OutputPool, node_error, wait_complete};
@@ -223,7 +220,7 @@ impl Deadline {
 /// bench run `--sweep-dirs up --fill-planes --max-depth 8` (quarter-size
 /// sweep, coarse-to-fine band 3 over a 1/16-size coarse pass, submaps of 20
 /// keyframes), plus the work and memory limits.
-#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig)]
 pub struct DenseConfig {
     #[port(
         default = 6,
@@ -255,8 +252,7 @@ pub struct DenseConfig {
         label = "Nearest depth",
         unit = "m",
         group = "Sweep",
-        advanced = false,
-        meta(step = 0.01)
+        advanced = false
     )]
     pub min_depth_m: f64,
     #[port(
@@ -267,8 +263,7 @@ pub struct DenseConfig {
         label = "Farthest depth",
         unit = "m",
         group = "Sweep",
-        advanced = false,
-        meta(step = 0.1)
+        advanced = false
     )]
     pub max_depth_m: f64,
     #[port(
@@ -542,75 +537,45 @@ pub struct DenseStatus {
 
 // ---------------------------------------------------------------- type keys
 
-fn entry(name: &str, value: Value) -> StructFieldValue {
-    StructFieldValue {
-        name: name.to_owned(),
-        value,
-    }
+fn entry(name: &str, value: HostValue) -> (String, HostValue) {
+    (name.to_owned(), value)
 }
 
-fn struct_type(fields: &[(&str, TypeExpr)]) -> TypeExpr {
-    TypeExpr::Struct(
-        fields
-            .iter()
-            .map(|(name, ty)| StructField {
-                name: (*name).to_owned(),
-                ty: ty.clone(),
-            })
-            .collect(),
-    )
-}
+const INT: TypeExpr = TypeExpr::Scalar(Scalar::Int);
+const FLOAT: TypeExpr = TypeExpr::Scalar(Scalar::Float);
+const STRING: TypeExpr = TypeExpr::Scalar(Scalar::String);
+const BYTES: TypeExpr = TypeExpr::Scalar(Scalar::Bytes);
 
-fn int() -> TypeExpr {
-    TypeExpr::Scalar(ValueType::Int)
-}
+use crate::types::field_def;
 
-fn float() -> TypeExpr {
-    TypeExpr::Scalar(ValueType::Float)
-}
-
-fn string_type() -> TypeExpr {
-    TypeExpr::Scalar(ValueType::String)
-}
-
-fn bytes_type() -> TypeExpr {
-    TypeExpr::Scalar(ValueType::Bytes)
-}
-
-fn bytes(v: &[u8]) -> Value {
-    Value::Bytes(Cow::Owned(v.to_vec()))
-}
-
-fn list(item: TypeExpr) -> TypeExpr {
-    TypeExpr::List(Box::new(item))
+fn bytes(v: &[u8]) -> HostValue {
+    HostValue::List(v.iter().map(|&b| HostValue::Int(i64::from(b))).collect())
 }
 
 /// The keyed chunk and transform types carry a `u64` as an int: the epoch is
 /// masked to 63 bits, so it stays non-negative.
 const EPOCH_MASK: u64 = i64::MAX as u64;
 
-impl DenseChunk {
-    fn type_expr() -> TypeExpr {
-        struct_type(&[
-            ("submap", int()),
-            ("revision", int()),
-            ("kind", string_type()),
-            ("vertices", int()),
-            ("triangles", int()),
-            ("positions", bytes_type()),
-            ("normals", bytes_type()),
-            ("grey", bytes_type()),
-            ("indices", bytes_type()),
-        ])
-    }
+const DENSE_CHUNK_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("submap", INT),
+    field_def!("revision", INT),
+    field_def!("kind", STRING),
+    field_def!("vertices", INT),
+    field_def!("triangles", INT),
+    field_def!("positions", BYTES),
+    field_def!("normals", BYTES),
+    field_def!("grey", BYTES),
+    field_def!("indices", BYTES),
+]);
 
-    fn to_value(&self) -> Value {
-        Value::Struct(vec![
-            entry("submap", Value::Int(self.submap as i64)),
-            entry("revision", Value::Int(self.revision as i64)),
-            entry("kind", Value::String(Cow::Borrowed(self.kind))),
-            entry("vertices", Value::Int(self.vertices as i64)),
-            entry("triangles", Value::Int(self.triangles as i64)),
+impl DenseChunk {
+    fn to_host_value(&self) -> HostValue {
+        HostValue::Struct(vec![
+            entry("submap", HostValue::Int(self.submap as i64)),
+            entry("revision", HostValue::Int(self.revision as i64)),
+            entry("kind", HostValue::Text(self.kind.to_owned())),
+            entry("vertices", HostValue::Int(self.vertices as i64)),
+            entry("triangles", HostValue::Int(self.triangles as i64)),
             entry("positions", bytes(&self.positions)),
             entry("normals", bytes(&self.normals)),
             entry("grey", bytes(&self.grey)),
@@ -619,68 +584,61 @@ impl DenseChunk {
     }
 }
 
-impl DaedalusTypeExpr for DenseMeshChunks {
-    const TYPE_KEY: &'static str = DENSE_MESH_CHUNKS_TYPE_KEY;
-
-    fn type_expr() -> TypeExpr {
-        struct_type(&[
-            ("frame", int()),
-            ("t_ns", int()),
-            ("epoch", int()),
-            ("chunks", list(DenseChunk::type_expr())),
-        ])
-    }
+impl Typed for DenseMeshChunks {
+    const KEY: TypeKey = TypeKey::new(DENSE_MESH_CHUNKS_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::Struct(&[
+        field_def!("frame", INT),
+        field_def!("t_ns", INT),
+        field_def!("epoch", INT),
+        field_def!("chunks", TypeExpr::List(&DENSE_CHUNK_TYPE)),
+    ]);
 }
 
-impl ToValue for DenseMeshChunks {
-    fn to_value(&self) -> Value {
-        Value::Struct(vec![
-            entry("frame", Value::Int(self.frame as i64)),
-            entry("t_ns", Value::Int(self.t_ns)),
-            entry("epoch", Value::Int(self.epoch as i64)),
+impl DenseMeshChunks {
+    pub fn to_host_value(&self) -> HostValue {
+        HostValue::Struct(vec![
+            entry("frame", HostValue::Int(self.frame as i64)),
+            entry("t_ns", HostValue::Int(self.t_ns)),
+            entry("epoch", HostValue::Int(self.epoch as i64)),
             entry(
                 "chunks",
-                Value::List(self.chunks.iter().map(DenseChunk::to_value).collect()),
+                HostValue::List(self.chunks.iter().map(DenseChunk::to_host_value).collect()),
             ),
         ])
     }
 }
 
-impl DaedalusTypeExpr for DenseTransforms {
-    const TYPE_KEY: &'static str = DENSE_TRANSFORMS_TYPE_KEY;
+const DENSE_TRANSFORM_ENTRY_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("submap", INT),
+    field_def!("revision", INT),
+    field_def!("pose", POSE_TYPE),
+]);
 
-    fn type_expr() -> TypeExpr {
-        struct_type(&[
-            ("frame", int()),
-            ("t_ns", int()),
-            ("epoch", int()),
-            (
-                "entries",
-                list(struct_type(&[
-                    ("submap", int()),
-                    ("revision", int()),
-                    ("pose", pose_type()),
-                ])),
-            ),
-        ])
-    }
+impl Typed for DenseTransforms {
+    const KEY: TypeKey = TypeKey::new(DENSE_TRANSFORMS_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::Struct(&[
+        field_def!("frame", INT),
+        field_def!("t_ns", INT),
+        field_def!("epoch", INT),
+        field_def!("entries", TypeExpr::List(&DENSE_TRANSFORM_ENTRY_TYPE)),
+    ]);
 }
 
-impl ToValue for DenseTransforms {
-    fn to_value(&self) -> Value {
-        Value::Struct(vec![
-            entry("frame", Value::Int(self.frame as i64)),
-            entry("t_ns", Value::Int(self.t_ns)),
-            entry("epoch", Value::Int(self.epoch as i64)),
+impl DenseTransforms {
+    pub fn to_host_value(&self) -> HostValue {
+        HostValue::Struct(vec![
+            entry("frame", HostValue::Int(self.frame as i64)),
+            entry("t_ns", HostValue::Int(self.t_ns)),
+            entry("epoch", HostValue::Int(self.epoch as i64)),
             entry(
                 "entries",
-                Value::List(
+                HostValue::List(
                     self.entries
                         .iter()
                         .map(|e| {
-                            Value::Struct(vec![
-                                entry("submap", Value::Int(e.submap as i64)),
-                                entry("revision", Value::Int(e.revision as i64)),
+                            HostValue::Struct(vec![
+                                entry("submap", HostValue::Int(e.submap as i64)),
+                                entry("revision", HostValue::Int(e.revision as i64)),
                                 entry("pose", pose_value(&e.pose)),
                             ])
                         })
@@ -691,141 +649,132 @@ impl ToValue for DenseTransforms {
     }
 }
 
-impl DaedalusTypeExpr for DenseStatus {
-    const TYPE_KEY: &'static str = DENSE_STATUS_TYPE_KEY;
-
-    fn type_expr() -> TypeExpr {
-        struct_type(&[
-            ("frame", int()),
-            ("t_ns", int()),
-            ("epoch", int()),
-            ("keyframes", int()),
-            ("submaps", int()),
-            ("bytes", int()),
-            ("backend_detail", string_type()),
-            ("lost_volumes", int()),
-        ])
-    }
+impl Typed for DenseStatus {
+    const KEY: TypeKey = TypeKey::new(DENSE_STATUS_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::Struct(&[
+        field_def!("frame", INT),
+        field_def!("t_ns", INT),
+        field_def!("epoch", INT),
+        field_def!("keyframes", INT),
+        field_def!("submaps", INT),
+        field_def!("bytes", INT),
+        field_def!("backend_detail", STRING),
+        field_def!("lost_volumes", INT),
+    ]);
 }
 
-impl ToValue for DenseStatus {
-    fn to_value(&self) -> Value {
-        Value::Struct(vec![
-            entry("frame", Value::Int(self.frame as i64)),
-            entry("t_ns", Value::Int(self.t_ns)),
-            entry("epoch", Value::Int(self.epoch as i64)),
-            entry("keyframes", Value::Int(self.keyframes as i64)),
-            entry("submaps", Value::Int(self.submaps as i64)),
-            entry("bytes", Value::Int(self.bytes as i64)),
+impl DenseStatus {
+    pub fn to_host_value(&self) -> HostValue {
+        HostValue::Struct(vec![
+            entry("frame", HostValue::Int(self.frame as i64)),
+            entry("t_ns", HostValue::Int(self.t_ns)),
+            entry("epoch", HostValue::Int(self.epoch as i64)),
+            entry("keyframes", HostValue::Int(self.keyframes as i64)),
+            entry("submaps", HostValue::Int(self.submaps as i64)),
+            entry("bytes", HostValue::Int(self.bytes as i64)),
             entry(
                 "backend_detail",
-                Value::String(Cow::Owned(String::from(&*self.backend_detail))),
+                HostValue::Text(String::from(&*self.backend_detail)),
             ),
-            entry("lost_volumes", Value::Int(self.lost_volumes as i64)),
+            entry("lost_volumes", HostValue::Int(self.lost_volumes as i64)),
         ])
     }
 }
 
-impl DaedalusTypeExpr for DenseTiming {
-    const TYPE_KEY: &'static str = DENSE_TIMING_TYPE_KEY;
-
-    fn type_expr() -> TypeExpr {
-        struct_type(&[
-            ("frame", int()),
-            ("t_ns", int()),
-            ("state", string_type()),
-            ("processed", int()),
-            ("keyframes", int()),
-            ("dropped_keyframes", int()),
-            ("dropped_no_neighbour", int()),
-            ("pending", int()),
-            ("keyframe_rate", float()),
-            ("sweep_ms", float()),
-            ("fill_ms", float()),
-            ("integrate_ms", float()),
-            ("mesh_ms", float()),
-            ("budget_ms", float()),
-            ("budget_steps", int()),
-            ("spacing", int()),
-            ("cost_ms", float()),
-            ("arrived", int()),
-            ("dropped_blocks", int()),
-            ("submaps", int()),
-            ("blocks", int()),
-            ("volume_bytes", int()),
-            ("backend", string_type()),
-            ("gpu_ms", float()),
-            ("queued_sweeps", int()),
-            ("queued_integrations", int()),
-            ("mesh_pending", int()),
-            ("wait_ms", float()),
-        ])
-    }
+impl Typed for DenseTiming {
+    const KEY: TypeKey = TypeKey::new(DENSE_TIMING_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::Struct(&[
+        field_def!("frame", INT),
+        field_def!("t_ns", INT),
+        field_def!("state", STRING),
+        field_def!("processed", INT),
+        field_def!("keyframes", INT),
+        field_def!("dropped_keyframes", INT),
+        field_def!("dropped_no_neighbour", INT),
+        field_def!("pending", INT),
+        field_def!("keyframe_rate", FLOAT),
+        field_def!("sweep_ms", FLOAT),
+        field_def!("fill_ms", FLOAT),
+        field_def!("integrate_ms", FLOAT),
+        field_def!("mesh_ms", FLOAT),
+        field_def!("budget_ms", FLOAT),
+        field_def!("budget_steps", INT),
+        field_def!("spacing", INT),
+        field_def!("cost_ms", FLOAT),
+        field_def!("arrived", INT),
+        field_def!("dropped_blocks", INT),
+        field_def!("submaps", INT),
+        field_def!("blocks", INT),
+        field_def!("volume_bytes", INT),
+        field_def!("backend", STRING),
+        field_def!("gpu_ms", FLOAT),
+        field_def!("queued_sweeps", INT),
+        field_def!("queued_integrations", INT),
+        field_def!("mesh_pending", INT),
+        field_def!("wait_ms", FLOAT),
+    ]);
 }
 
-impl ToValue for DenseTiming {
-    fn to_value(&self) -> Value {
-        Value::Struct(vec![
-            entry("frame", Value::Int(self.frame as i64)),
-            entry("t_ns", Value::Int(self.t_ns)),
-            entry("state", Value::String(Cow::Borrowed(self.state))),
-            entry("processed", Value::Int(self.processed as i64)),
-            entry("keyframes", Value::Int(self.keyframes as i64)),
+impl DenseTiming {
+    pub fn to_host_value(&self) -> HostValue {
+        HostValue::Struct(vec![
+            entry("frame", HostValue::Int(self.frame as i64)),
+            entry("t_ns", HostValue::Int(self.t_ns)),
+            entry("state", HostValue::Text(self.state.to_owned())),
+            entry("processed", HostValue::Int(self.processed as i64)),
+            entry("keyframes", HostValue::Int(self.keyframes as i64)),
             entry(
                 "dropped_keyframes",
-                Value::Int(self.dropped_keyframes as i64),
+                HostValue::Int(self.dropped_keyframes as i64),
             ),
             entry(
                 "dropped_no_neighbour",
-                Value::Int(self.dropped_no_neighbour as i64),
+                HostValue::Int(self.dropped_no_neighbour as i64),
             ),
-            entry("pending", Value::Int(self.pending as i64)),
-            entry("keyframe_rate", Value::Float(self.keyframe_rate)),
-            entry("sweep_ms", Value::Float(self.sweep_ms)),
-            entry("fill_ms", Value::Float(self.fill_ms)),
-            entry("integrate_ms", Value::Float(self.integrate_ms)),
-            entry("mesh_ms", Value::Float(self.mesh_ms)),
-            entry("budget_ms", Value::Float(self.budget_ms)),
-            entry("budget_steps", Value::Int(self.budget_steps as i64)),
-            entry("spacing", Value::Int(self.spacing as i64)),
-            entry("cost_ms", Value::Float(self.cost_ms)),
-            entry("arrived", Value::Int(self.arrived as i64)),
-            entry("dropped_blocks", Value::Int(self.dropped_blocks as i64)),
-            entry("submaps", Value::Int(self.submaps as i64)),
-            entry("blocks", Value::Int(self.blocks as i64)),
-            entry("volume_bytes", Value::Int(self.volume_bytes as i64)),
-            entry("backend", Value::String(Cow::Borrowed(self.backend))),
-            entry("gpu_ms", Value::Float(self.gpu_ms)),
-            entry("queued_sweeps", Value::Int(self.queued_sweeps as i64)),
+            entry("pending", HostValue::Int(self.pending as i64)),
+            entry("keyframe_rate", HostValue::Float(self.keyframe_rate)),
+            entry("sweep_ms", HostValue::Float(self.sweep_ms)),
+            entry("fill_ms", HostValue::Float(self.fill_ms)),
+            entry("integrate_ms", HostValue::Float(self.integrate_ms)),
+            entry("mesh_ms", HostValue::Float(self.mesh_ms)),
+            entry("budget_ms", HostValue::Float(self.budget_ms)),
+            entry("budget_steps", HostValue::Int(self.budget_steps as i64)),
+            entry("spacing", HostValue::Int(self.spacing as i64)),
+            entry("cost_ms", HostValue::Float(self.cost_ms)),
+            entry("arrived", HostValue::Int(self.arrived as i64)),
+            entry("dropped_blocks", HostValue::Int(self.dropped_blocks as i64)),
+            entry("submaps", HostValue::Int(self.submaps as i64)),
+            entry("blocks", HostValue::Int(self.blocks as i64)),
+            entry("volume_bytes", HostValue::Int(self.volume_bytes as i64)),
+            entry("backend", HostValue::Text(self.backend.to_owned())),
+            entry("gpu_ms", HostValue::Float(self.gpu_ms)),
+            entry("queued_sweeps", HostValue::Int(self.queued_sweeps as i64)),
             entry(
                 "queued_integrations",
-                Value::Int(self.queued_integrations as i64),
+                HostValue::Int(self.queued_integrations as i64),
             ),
-            entry("mesh_pending", Value::Int(self.mesh_pending as i64)),
-            entry("wait_ms", Value::Float(self.wait_ms)),
+            entry("mesh_pending", HostValue::Int(self.mesh_pending as i64)),
+            entry("wait_ms", HostValue::Float(self.wait_ms)),
         ])
     }
 }
 
-impl DaedalusTypeExpr for DenseDepth {
-    const TYPE_KEY: &'static str = DENSE_DEPTH_TYPE_KEY;
-
-    fn type_expr() -> TypeExpr {
-        struct_type(&[
-            ("frame", int()),
-            ("width", int()),
-            ("height", int()),
-            ("inverse_depth", bytes_type()),
-        ])
-    }
+impl Typed for DenseDepth {
+    const KEY: TypeKey = TypeKey::new(DENSE_DEPTH_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::Struct(&[
+        field_def!("frame", INT),
+        field_def!("width", INT),
+        field_def!("height", INT),
+        field_def!("inverse_depth", BYTES),
+    ]);
 }
 
-impl ToValue for DenseDepth {
-    fn to_value(&self) -> Value {
-        Value::Struct(vec![
-            entry("frame", Value::Int(self.frame as i64)),
-            entry("width", Value::Int(self.width as i64)),
-            entry("height", Value::Int(self.height as i64)),
+impl DenseDepth {
+    pub fn to_host_value(&self) -> HostValue {
+        HostValue::Struct(vec![
+            entry("frame", HostValue::Int(self.frame as i64)),
+            entry("width", HostValue::Int(self.width as i64)),
+            entry("height", HostValue::Int(self.height as i64)),
             entry("inverse_depth", bytes(&self.inverse_depth)),
         ])
     }
@@ -1840,8 +1789,8 @@ impl DenseMapper {
         &mut self,
         backend: ComputeBackend,
         now_ns: i64,
-        read: impl FnOnce() -> Result<Option<T>, NodeError>,
-    ) -> Result<Option<Option<T>>, NodeError> {
+        read: impl FnOnce() -> Result<Option<T>, Fault>,
+    ) -> Result<Option<Option<T>>, Fault> {
         let required = backend == ComputeBackend::Gpu;
         if !required && !self.health.context.due(now_ns) {
             return Ok(None);
@@ -3865,19 +3814,18 @@ fn bump_epoch(state: &mut DenseState) {
 /// timing and a depth preview of each tick, and the submap chunks, transforms
 /// and status of the chunked output.
 #[node(
-    id = "dense.map",
+    id = "eidos:dense.map",
     summary = "Dense reconstruction: keyframe plane sweeps from the posed frames, fused into a bounded TSDF with a rate-limited mesh",
-    inputs("frame", "pose", "calibration", config = DenseConfig),
+    inputs(port(name = frame, type_key = "styx:framelease"), "pose", "calibration", config = DenseConfig),
     outputs("timing", "depth", "mesh_chunk", "transforms", "status"),
-    state(DenseState),
-    device_from = "backend"
+    state(DenseState)
 )]
 #[allow(clippy::type_complexity)]
 pub fn dense_map(
-    ctx: &ExecutionContext,
+    ctx: &Ctx,
     frame: Arc<FrameLease>,
     pose: Arc<MapPose>,
-    calibration: Option<CameraCalibration>,
+    calibration: Option<&CameraCalibration>,
     config: DenseConfig,
     state: &mut DenseState,
 ) -> Result<
@@ -3888,10 +3836,10 @@ pub fn dense_map(
         Option<Arc<DenseTransforms>>,
         Arc<DenseStatus>,
     ),
-    NodeError,
+    Fault,
 > {
     // The macro reads the output ports from the tuple written out here.
-    dense_map_tick(Some(ctx), frame, pose, calibration, config, state)
+    dense_map_tick(Some(ctx), frame, pose, calibration.copied(), config, state)
 }
 
 /// The outputs of a `dense.map` tick: timing, depth, mesh chunks,
@@ -3905,21 +3853,20 @@ pub type DenseOutputs = (
 );
 
 /// One tick of `dense.map` (the node's handler), callable without a graph:
-/// `ctx` is the node's execution context, whose GPU the sweep runs on when
-/// the config asks for it (`None`: no GPU).
+/// `ctx` is the node's execution context (`None` outside a graph).
 pub fn dense_map_tick(
-    ctx: Option<&ExecutionContext>,
+    ctx: Option<&Ctx>,
     frame: Arc<FrameLease>,
     pose: Arc<MapPose>,
     calibration: Option<CameraCalibration>,
     config: DenseConfig,
     state: &mut DenseState,
-) -> Result<DenseOutputs, NodeError> {
+) -> Result<DenseOutputs, Fault> {
     wait_complete(&frame)?;
     // Read in place even when the CPU reads the frame uncached: the mapper
     // reads it once, halving it into its own buffer, which is the one copy.
     let image = BorrowedLuma::from_frame(&frame).map_err(node_error)?;
-    let t_ns = frame.meta().timestamp as i64;
+    let t_ns = frame.timestamp_ns() as i64;
 
     // An uncalibrated camera (`fx` or `fy` 0) is no calibration: the node waits.
     let Some(calibration) = calibration.filter(CameraCalibration::is_calibrated) else {
@@ -3940,7 +3887,15 @@ pub fn dense_map_tick(
     if state.built.as_ref() != Some(&key) {
         // A new config or frame size: a new mapper, so a new run.
         let mut mapper = DenseMapper::new(config, &camera, key.width as usize, key.height as usize)
-            .map_err(NodeError::Handler)?;
+            .map_err(|msg| {
+                if let Some(ctx) = ctx {
+                    ctx.detail(&msg);
+                }
+                Fault {
+                    code: 1,
+                    reason: "dense mapper initialization failed",
+                }
+            })?;
         mapper.set_chunked(true);
         state.mapper = Some(Box::new(mapper));
         state.built = Some(key);
@@ -4005,9 +3960,15 @@ pub fn dense_map_tick(
     }
     #[cfg(all(feature = "gpu", target_os = "linux"))]
     let arrived = mapper.arrived();
-    let report = mapper
-        .push(&image, t_ns, posed)
-        .map_err(NodeError::Handler)?;
+    let report = mapper.push(&image, t_ns, posed).map_err(|msg| {
+        if let Some(ctx) = ctx {
+            ctx.detail(&msg);
+        }
+        Fault {
+            code: 1,
+            reason: "dense mapper push failed",
+        }
+    })?;
     // A keyframe accepted on this frame: its reference halved on the GPU
     // from the camera's own frame, when the frame import is on.
     #[cfg(all(feature = "gpu", target_os = "linux"))]
@@ -4055,14 +4016,14 @@ pub fn dense_map_tick(
     let mut depth_out = None;
     if let Some((preview_frame, w, h)) = mapper.take_preview(&mut state.preview) {
         let out = state.depths.fill(
-            || Ok::<_, NodeError>(DenseDepth::default()),
+            || Ok::<_, Fault>(DenseDepth::default()),
             |out| {
                 out.frame = preview_frame;
                 out.width = w as u64;
                 out.height = h as u64;
                 out.inverse_depth.clear();
                 out.inverse_depth.extend_from_slice(&state.preview);
-                Ok::<(), NodeError>(())
+                Ok::<(), Fault>(())
             },
         )?;
         depth_out = Some(out);
@@ -4113,10 +4074,10 @@ fn status_output(
     frame: u64,
     t_ns: i64,
     counts: Option<(u64, u64, u64, Arc<str>, u64)>,
-) -> Result<Arc<DenseStatus>, NodeError> {
+) -> Result<Arc<DenseStatus>, Fault> {
     let epoch = state.epoch.unwrap_or(0);
     state.statuses.fill(
-        || Ok::<_, NodeError>(DenseStatus::default()),
+        || Ok::<_, Fault>(DenseStatus::default()),
         |status| {
             status.frame = frame;
             status.t_ns = t_ns;
@@ -4131,7 +4092,7 @@ fn status_output(
             if !Arc::ptr_eq(&status.backend_detail, &detail) {
                 status.backend_detail = detail;
             }
-            Ok::<(), NodeError>(())
+            Ok::<(), Fault>(())
         },
     )
 }
@@ -4162,9 +4123,9 @@ fn timing_output(
     t_ns: i64,
     name: &'static str,
     counts: Option<TimingCounts>,
-) -> Result<Arc<DenseTiming>, NodeError> {
+) -> Result<Arc<DenseTiming>, Fault> {
     state.timings.fill(
-        || Ok::<_, NodeError>(DenseTiming::default()),
+        || Ok::<_, Fault>(DenseTiming::default()),
         |timing| {
             *timing = DenseTiming {
                 frame,
@@ -4200,7 +4161,7 @@ fn timing_output(
                 timing.wait_ms = c.report.wait_ms;
                 timing.keyframe_rate = c.keyframes as f64 / (frame as f64 + 1.0);
             }
-            Ok::<(), NodeError>(())
+            Ok::<(), Fault>(())
         },
     )
 }

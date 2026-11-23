@@ -1,289 +1,325 @@
-//! The node every catalog op runs as: its declaration from the descriptor
-//! and the handler that runs the op.
+//! The node every catalog op runs as: its [`OwnedDecl`] from the descriptor
+//! and the [`OwnedStep`] that runs the op.
 //!
-//! A node's state (in Daedalus's per-node slot) holds the op built from the
-//! current parameters, the parameter values and the payloads they were read
-//! from, and pooled outputs. Parameters are read again, and the op rebuilt,
-//! only when a parameter payload changes (a patched constant, or a new value
-//! on a connected edge), so a running node allocates nothing in Eidos code
-//! once its outputs have grown.
+//! Each step instance holds the op built from its current parameters, the
+//! parameter values (initialized from graph constants or defaults and updated
+//! when a wired parameter cell's version changes), and pooled outputs. Once
+//! its outputs have grown, a running step allocates nothing in Eidos code per
+//! tick.
 
 use std::any::Any;
-use std::borrow::Cow;
-use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::Arc;
 
-use daedalus::data::model::{EnumVariant, TypeExpr, Value, ValueType};
-use daedalus::registry::capability::{NodeDecl, PortDecl};
-use daedalus::runtime::{ExecutionContext, NodeError, NodeIo, RuntimeNode};
-use daedalus::transport::Payload;
-use eidos_core::FrameLease;
+use daedalus::layers::graph::Lit;
+use daedalus_abi::{OwnedStep, Slot as AbiSlot, SlotState, Slots, Step, StepCx, StepEnd};
+use daedalus_cpu::steps::{CpuStepBody, Setup, field as setup_field};
+use daedalus_registry::{OwnedBody, OwnedDecl, OwnedPort, TypeRef};
+use daedalus_runner::{read_inline, typed_view};
+use daedalus_types::{Literal, Scalar, TypeExpr};
 use eidos_core::catalog::{
     CatalogOp, OpDescriptor, OpInputs, OpOutputs, ParamKind, ParamSpec, ParamValue,
 };
 
 use super::kinds::{Context, OutputSlot, kind_spec};
-use crate::support::{node_error, wait_complete};
 
-/// Most inputs or outputs a catalog op may have; the plugin refuses a
+/// Most inputs or outputs a catalog op may have; registration refuses a
 /// descriptor with more.
 pub const MAX_PORTS: usize = 8;
 
-/// The schema of a parameter's config port.
-fn param_type(spec: &ParamSpec) -> TypeExpr {
+/// The type reference of a parameter's config port.
+fn param_type_ref(spec: &ParamSpec) -> TypeRef {
     match spec.kind {
-        ParamKind::Bool => TypeExpr::Scalar(ValueType::Bool),
-        ParamKind::Int { .. } => TypeExpr::Scalar(ValueType::Int),
-        ParamKind::Float { .. } => TypeExpr::Scalar(ValueType::Float),
-        ParamKind::Enum(variants) => TypeExpr::Enum(
-            variants
-                .iter()
-                .map(|variant| EnumVariant {
-                    name: variant.name.to_owned(),
-                    ty: None,
-                })
-                .collect(),
-        ),
+        ParamKind::Bool => TypeRef::Expr(TypeExpr::Scalar(Scalar::Bool)),
+        ParamKind::Int { .. } => TypeRef::Expr(TypeExpr::Scalar(Scalar::Int)),
+        ParamKind::Float { .. } => TypeRef::Expr(TypeExpr::Scalar(Scalar::Float)),
+        ParamKind::Enum(_) => TypeRef::Expr(TypeExpr::Scalar(Scalar::String)),
     }
 }
 
-/// A parameter value as a graph constant.
-pub(crate) fn param_constant(spec: &ParamSpec, value: ParamValue) -> Value {
-    match (spec.kind, value) {
-        (ParamKind::Enum(variants), ParamValue::Enum(index)) => variants
-            .get(usize::from(index))
-            .map_or(Value::Unit, |variant| {
-                Value::String(Cow::Borrowed(variant.name))
-            }),
-        (_, ParamValue::Bool(value)) => Value::Bool(value),
-        (_, ParamValue::Int(value)) => Value::Int(value),
-        (_, ParamValue::Float(value)) => Value::Float(value),
-        (_, ParamValue::Enum(index)) => Value::Int(i64::from(index)),
-    }
-}
-
-/// The value of parameter `spec` a payload holds: a graph constant (a
-/// variant by name, case-insensitive, or by index) or a typed value from an
-/// edge, coerced to the parameter's kind and range.
-fn read_param(payload: &Payload, spec: &ParamSpec) -> Option<ParamValue> {
-    let value = if let Some(value) = payload.get_ref::<Value>() {
-        match value {
-            Value::Bool(value) => ParamValue::Bool(*value),
-            Value::Int(value) => ParamValue::Int(*value),
-            Value::Float(value) => ParamValue::Float(*value),
-            Value::String(name) => spec.variant(name)?,
-            Value::Enum(variant) if variant.value.is_none() => spec.variant(&variant.name)?,
-            _ => return None,
-        }
-    } else if let Some(value) = payload.get_ref::<bool>() {
-        ParamValue::Bool(*value)
-    } else if let Some(value) = payload.get_ref::<i64>() {
-        ParamValue::Int(*value)
-    } else if let Some(value) = payload.get_ref::<i32>() {
-        ParamValue::Int(i64::from(*value))
-    } else if let Some(value) = payload.get_ref::<u32>() {
-        ParamValue::Int(i64::from(*value))
-    } else if let Some(value) = payload.get_ref::<u8>() {
-        ParamValue::Int(i64::from(*value))
-    } else if let Some(value) = payload.get_ref::<f64>() {
-        ParamValue::Float(*value)
-    } else if let Some(value) = payload.get_ref::<f32>() {
-        ParamValue::Float(f64::from(*value))
-    } else {
-        spec.variant(payload.get_ref::<String>()?)?
+/// Converts a Daedalus plan constant [`Lit`] into a coerced [`ParamValue`].
+fn param_from_lit(lit: &Lit, spec: &ParamSpec) -> Option<ParamValue> {
+    let raw = match lit {
+        Lit::Bool(v) => ParamValue::Bool(*v),
+        Lit::Int(v) => ParamValue::Int(*v),
+        Lit::Float(v) => ParamValue::Float(*v),
+        Lit::Str(s) => spec.variant(s)?,
+        Lit::Enum {
+            name,
+            payload: None,
+        } => spec.variant(name)?,
+        _ => return None,
     };
-    spec.coerce(value)
+    spec.coerce(raw)
 }
 
-/// The declaration of `descriptor`'s node under `id`: its inputs (data
-/// ports, then a config port per parameter, with its default as a
-/// constant), its outputs, and metadata (summary, operation id, and each
-/// parameter's description and range).
-pub(crate) fn node_decl(descriptor: &'static OpDescriptor, id: &str) -> NodeDecl {
-    let mut decl = NodeDecl::new(id).label(descriptor.summary);
-    for port in descriptor.inputs {
-        let kind = kind_spec(port.kind);
-        let mut decl_port = PortDecl::new(port.name, kind.key).schema(kind.schema());
-        if port.optional {
-            decl_port = decl_port.optional();
-        }
-        decl = decl.input(decl_port);
-    }
-    let mut metadata = BTreeMap::new();
-    for spec in descriptor.params {
-        let ty = param_type(spec);
-        let key = daedalus::runtime::transport::typeexpr_transport_key(&ty);
-        decl = decl.input(
-            PortDecl::new(spec.name, key)
-                .schema(ty)
-                .const_value(param_constant(spec, spec.default)),
-        );
-        if !spec.summary.is_empty() {
-            metadata.insert(
-                format!("inputs.{}.description", spec.name),
-                Value::String(Cow::Borrowed(spec.summary)),
-            );
-        }
-        let range = match spec.kind {
-            ParamKind::Int { min, max } => Some((Value::Int(min), Value::Int(max))),
-            ParamKind::Float { min, max } => Some((Value::Float(min), Value::Float(max))),
-            ParamKind::Bool | ParamKind::Enum(_) => None,
-        };
-        if let Some((min, max)) = range {
-            metadata.insert(format!("inputs.{}.min", spec.name), min);
-            metadata.insert(format!("inputs.{}.max", spec.name), max);
-        }
-    }
-    for port in descriptor.outputs {
-        let kind = kind_spec(port.kind);
-        decl = decl.output(PortDecl::new(port.name, kind.key).schema(kind.schema()));
-    }
-    decl = decl
-        .metadata("summary", Value::String(Cow::Borrowed(descriptor.summary)))
-        .metadata(
-            "eidos.operation",
-            Value::String(Cow::Borrowed(descriptor.name)),
-        )
-        .metadata(
-            "eidos.operation_id",
-            Value::Int(i64::from(descriptor.id as u16)),
-        );
-    for (key, value) in metadata {
-        decl = decl.metadata(key, value);
-    }
-    decl
+/// Converts a Daedalus plan constant [`Literal`] into a coerced [`ParamValue`].
+fn param_from_literal(lit: &Literal, spec: &ParamSpec) -> Option<ParamValue> {
+    let raw = match lit {
+        Literal::Bool(v) => ParamValue::Bool(*v),
+        Literal::Int(v) => ParamValue::Int(*v),
+        Literal::Float(v) => ParamValue::Float(*v),
+        Literal::Str(s) => spec.variant(s)?,
+        Literal::Enum(name, None) => spec.variant(name)?,
+        _ => return None,
+    };
+    spec.coerce(raw)
 }
 
-/// A catalog node's state between calls.
-struct NodeState {
+/// Reads a parameter value from a full runtime [`AbiSlot`] cell.
+fn read_param_slot(cell: &AbiSlot, spec: &ParamSpec) -> Option<ParamValue> {
+    if cell.state != SlotState::Full as u32 {
+        return None;
+    }
+    let raw = match spec.kind {
+        ParamKind::Bool => {
+            let v = read_inline::<bool>(cell).or_else(|| typed_view::<bool>(cell).copied())?;
+            ParamValue::Bool(v)
+        }
+        ParamKind::Int { .. } => {
+            let v = read_inline::<i64>(cell)
+                .or_else(|| typed_view::<i64>(cell).copied())
+                .or_else(|| read_inline::<i32>(cell).map(i64::from))
+                .or_else(|| typed_view::<i32>(cell).map(|v| i64::from(*v)))
+                .or_else(|| read_inline::<u32>(cell).map(i64::from))
+                .or_else(|| typed_view::<u32>(cell).map(|v| i64::from(*v)))
+                .or_else(|| read_inline::<u8>(cell).map(i64::from))
+                .or_else(|| typed_view::<u8>(cell).map(|v| i64::from(*v)))?;
+            ParamValue::Int(v)
+        }
+        ParamKind::Float { .. } => {
+            let v = read_inline::<f64>(cell)
+                .or_else(|| typed_view::<f64>(cell).copied())
+                .or_else(|| read_inline::<f32>(cell).map(f64::from))
+                .or_else(|| typed_view::<f32>(cell).map(|v| f64::from(*v)))?;
+            ParamValue::Float(v)
+        }
+        ParamKind::Enum(_) => {
+            if let Some(s) = typed_view::<String>(cell) {
+                spec.variant(s)?
+            } else {
+                let s = core::str::from_utf8(cell.bytes()?).ok()?;
+                spec.variant(s)?
+            }
+        }
+    };
+    spec.coerce(raw)
+}
+
+/// A catalog node's runtime step state.
+struct CatalogStep {
+    descriptor: &'static OpDescriptor,
     op: Option<Box<dyn CatalogOp>>,
-    /// Parameter values, parallel to the descriptor's parameters.
+    /// Baseline values from plan constants (or `spec.default`).
+    defaults: Vec<ParamValue>,
+    /// Active parameter values, parallel to `descriptor.params`.
     values: Vec<ParamValue>,
-    /// The payload each value was read from.
-    sources: Vec<Option<Payload>>,
+    /// Last observed `cell.version` for wired parameter inputs.
+    param_versions: Vec<Option<u32>>,
     outputs: Vec<Box<dyn OutputSlot>>,
 }
 
-impl NodeState {
-    fn new(descriptor: &OpDescriptor) -> Self {
-        Self {
-            op: None,
-            values: descriptor.params.iter().map(|spec| spec.default).collect(),
-            sources: vec![None; descriptor.params.len()],
-            outputs: descriptor
-                .outputs
+impl CatalogStep {
+    fn from_setup(descriptor: &'static OpDescriptor, setup: &Setup<'_>) -> Result<Self, String> {
+        let const_fields = setup.config_fields();
+        let mut defaults = Vec::with_capacity(descriptor.params.len());
+        for spec in descriptor.params {
+            let direct = setup
+                .consts
                 .iter()
-                .map(|port| kind_spec(port.kind).slot())
-                .collect(),
+                .find(|one| one.node == setup.node && one.port == spec.name)
+                .map(|one| one.value);
+            let value = if let Some(lit) = direct {
+                param_from_lit(lit, spec).ok_or_else(|| {
+                    format!(
+                        "{}: invalid constant for parameter `{}`",
+                        descriptor.name, spec.name
+                    )
+                })?
+            } else if let Some(lit) = setup_field(&const_fields, spec.name) {
+                param_from_literal(lit, spec).ok_or_else(|| {
+                    format!(
+                        "{}: invalid constant for parameter `{}`",
+                        descriptor.name, spec.name
+                    )
+                })?
+            } else {
+                spec.default
+            };
+            defaults.push(value);
         }
+        let op = (descriptor.instantiate)(&defaults)
+            .map_err(|e| format!("{}: instantiate failed: {e}", descriptor.name))?;
+        let outputs = descriptor
+            .outputs
+            .iter()
+            .map(|port| kind_spec(port.kind).slot())
+            .collect();
+        Ok(Self {
+            descriptor,
+            op: Some(op),
+            values: defaults.clone(),
+            defaults,
+            param_versions: vec![None; descriptor.params.len()],
+            outputs,
+        })
     }
 
-    /// Reads the parameters when a parameter payload changed, and rebuilds
-    /// the op then (or when there is none yet).
-    fn refresh(&mut self, descriptor: &'static OpDescriptor, io: &NodeIo) -> Result<(), NodeError> {
+    fn refresh(&mut self, param_cells: &[AbiSlot], cx: &mut StepCx) -> Result<(), &'static str> {
         let mut changed = self.op.is_none();
-        for ((spec, value), source) in descriptor
-            .params
-            .iter()
-            .zip(&mut self.values)
-            .zip(&mut self.sources)
-        {
-            let payload = io.get_payload(spec.name);
-            let same = match (payload, source.as_ref()) {
-                (Some(now), Some(before)) => now.shares_storage(before),
-                (None, None) => true,
-                _ => false,
-            };
-            if same {
+        for (idx, spec) in self.descriptor.params.iter().enumerate() {
+            let cell = param_cells.get(idx);
+            let version = cell
+                .filter(|c| c.state == SlotState::Full as u32)
+                .map(|c| c.version);
+            if version == self.param_versions[idx] {
                 continue;
             }
             changed = true;
-            *value = payload
-                .and_then(|payload| read_param(payload, spec))
-                .unwrap_or(spec.default);
-            *source = payload.cloned();
+            self.param_versions[idx] = version;
+            self.values[idx] = cell
+                .and_then(|c| read_param_slot(c, spec))
+                .unwrap_or(self.defaults[idx]);
         }
         if changed {
-            self.op = Some((descriptor.instantiate)(&self.values).map_err(node_error)?);
+            let op = (self.descriptor.instantiate)(&self.values).map_err(|e| {
+                cx.detail_fmt(format_args!("{}: {e}", self.descriptor.name));
+                "eidos catalog op instantiate failed"
+            })?;
+            self.op = Some(op);
         }
         Ok(())
     }
+}
 
-    fn run(&mut self, descriptor: &'static OpDescriptor, io: &mut NodeIo) -> Result<(), NodeError> {
-        self.refresh(descriptor, io)?;
+impl OwnedStep for CatalogStep {
+    fn run(&mut self, slots: &mut Slots, cx: &mut StepCx) -> StepEnd {
+        let data_in_len = self.descriptor.inputs.len();
+        let param_len = self.descriptor.params.len();
+        let total_in = data_in_len + param_len;
+        let out_len = self.descriptor.outputs.len();
+        let all_cells = slots.as_mut_slice();
+        if all_cells.len() < total_in + out_len {
+            cx.fault(None, "eidos catalog op slot count mismatch");
+            return StepEnd::Fault;
+        }
+        let (in_cells, out_cells) = all_cells.split_at_mut(total_in);
+        let (data_cells, param_cells) = in_cells.split_at(data_in_len);
+
+        if let Err(reason) = self.refresh(param_cells, cx) {
+            cx.fault(None, reason);
+            return StepEnd::Fault;
+        }
+
         let mut context = Context::default();
         let mut inputs: [Option<&dyn Any>; MAX_PORTS] = [None; MAX_PORTS];
-        for (port, slot) in descriptor.inputs.iter().zip(&mut inputs) {
-            match io.get_payload(port.name) {
-                Some(payload) => {
-                    // A sliced frame is read once complete.
-                    if let Some(frame) = payload.get_ref::<FrameLease>() {
-                        wait_complete(frame)?;
-                    }
-                    *slot = Some(
-                        kind_spec(port.kind)
-                            .read(payload, &mut context)
-                            .ok_or_else(|| {
-                                NodeError::InvalidInput(format!(
-                                    "{}: input `{}` is not a {} value",
-                                    descriptor.name,
-                                    port.name,
-                                    port.kind.name()
-                                ))
-                            })?,
-                    );
+        for ((port, cell), slot) in self
+            .descriptor
+            .inputs
+            .iter()
+            .zip(data_cells.iter())
+            .zip(inputs.iter_mut())
+        {
+            if cell.state != SlotState::Full as u32 {
+                if port.optional {
+                    continue;
                 }
-                None if port.optional => {}
+                cx.detail_fmt(format_args!(
+                    "{}: missing required input `{}`",
+                    self.descriptor.name, port.name
+                ));
+                cx.fault(None, "missing required input");
+                return StepEnd::Fault;
+            }
+            match kind_spec(port.kind).read_slot(cell, &mut context) {
+                Some(value) => *slot = Some(value),
                 None => {
-                    return Err(NodeError::InvalidInput(format!("missing {}", port.name)));
+                    cx.detail_fmt(format_args!(
+                        "{}: input `{}` is not a {} value",
+                        self.descriptor.name,
+                        port.name,
+                        port.kind.name()
+                    ));
+                    cx.fault(None, "input type mismatch");
+                    return StepEnd::Fault;
                 }
             }
         }
-        let Self { op, outputs, .. } = self;
-        let Some(op) = op else {
-            return Ok(());
+
+        let Some(op) = self.op.as_mut() else {
+            return StepEnd::Done;
         };
+
         let mut placeholders = [(); MAX_PORTS];
         let mut values: [&mut dyn Any; MAX_PORTS] = placeholders
             .each_mut()
             .map(|placeholder| placeholder as &mut dyn Any);
-        for (slot, value) in outputs.iter_mut().zip(values.iter_mut()) {
-            *value = slot.prepare()?;
+        for (slot, value) in self.outputs.iter_mut().zip(values.iter_mut()) {
+            match slot.prepare() {
+                Ok(out_ref) => *value = out_ref,
+                Err(reason) => {
+                    cx.fault(None, reason);
+                    return StepEnd::Fault;
+                }
+            }
         }
-        let input_count = descriptor.inputs.len();
-        let output_count = descriptor.outputs.len();
-        op.apply(
-            &OpInputs::new(&inputs[..input_count]),
-            &mut OpOutputs::new(&mut values[..output_count]),
-        )
-        .map_err(node_error)?;
-        for (port, slot) in descriptor.outputs.iter().zip(outputs.iter_mut()) {
-            slot.push(io, port.name, &context);
+
+        if let Err(err) = op.apply(
+            &OpInputs::new(&inputs[..data_in_len]),
+            &mut OpOutputs::new(&mut values[..out_len]),
+        ) {
+            cx.detail_fmt(format_args!("{}: {err}", self.descriptor.name));
+            cx.fault(None, "eidos catalog op failed");
+            return StepEnd::Fault;
         }
-        Ok(())
+
+        for (slot, out_cell) in self.outputs.iter_mut().zip(out_cells.iter_mut()) {
+            slot.push(out_cell, &context);
+        }
+        StepEnd::Done
     }
 }
 
-/// The handler of a catalog node: runs `descriptor`'s op with the node's
-/// state.
-pub(crate) fn run(
-    descriptor: &'static OpDescriptor,
-    _node: &RuntimeNode,
-    ctx: &ExecutionContext,
-    io: &mut NodeIo,
-) -> Result<(), NodeError> {
-    // `CatalogOp` is `Send`; the mutex makes the state `Sync` for the slot.
-    let mut state = ctx
-        .state
-        .take_node_state::<Mutex<NodeState>>(&ctx.node_id)
-        .unwrap_or_else(|| Mutex::new(NodeState::new(descriptor)));
-    let result = match state.get_mut() {
-        Ok(state) => state.run(descriptor, io),
-        Err(_) => Err(NodeError::Handler(format!(
-            "{}: node state poisoned",
-            descriptor.name
-        ))),
-    };
-    ctx.state.set_node_state(&ctx.node_id, state);
-    result
+/// Builds the [`OwnedDecl`] for `descriptor` under `id`, backed by a
+/// [`CpuStepBody`] on the `"cpu"` backend.
+pub(crate) fn owned_decl(descriptor: &'static OpDescriptor, id: String) -> OwnedDecl {
+    let mut inputs = Vec::with_capacity(descriptor.inputs.len() + descriptor.params.len());
+    for port in descriptor.inputs {
+        let kind = kind_spec(port.kind);
+        inputs.push(OwnedPort {
+            name: port.name.to_owned(),
+            ty: kind.type_ref(),
+            optional: port.optional,
+        });
+    }
+    for spec in descriptor.params {
+        inputs.push(OwnedPort {
+            name: spec.name.to_owned(),
+            ty: param_type_ref(spec),
+            optional: true,
+        });
+    }
+    let outputs = descriptor
+        .outputs
+        .iter()
+        .map(|port| OwnedPort {
+            name: port.name.to_owned(),
+            ty: kind_spec(port.kind).type_ref(),
+            optional: false,
+        })
+        .collect();
+    let body = OwnedBody::code(
+        "cpu",
+        &id,
+        Arc::new(CpuStepBody::new(move |setup| {
+            CatalogStep::from_setup(descriptor, setup).map(Step::boxed)
+        })),
+    );
+    OwnedDecl {
+        id,
+        source: format!("eidos_catalog::{}", descriptor.name),
+        inputs,
+        outputs,
+        body,
+        conversion: None,
+    }
 }

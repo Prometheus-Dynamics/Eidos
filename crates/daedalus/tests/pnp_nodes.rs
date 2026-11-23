@@ -3,39 +3,38 @@
 
 mod common;
 
-use daedalus::registry::capability::NodeDecl;
-use daedalus::registry::ids::NodeId;
+use daedalus_cpu::Ctx;
+use daedalus_registry::{Entry, PortDecl, TypeRef};
 use eidos_calibration::{
     CameraCalibration as SolverCalibration, PnpMethod, PnpRefineConfig, RobustLoss, Se3Transform,
     project_camera_point, solve_pnp, square_object_corners, transform_point,
 };
 use eidos_daedalus::ids;
 use eidos_daedalus::pnp::{
-    PnpConfig, PnpState, PoseRefineConfig, RansacPnpConfig, SquarePnpConfig, pnp_impl,
-    pnp_ransac_impl, pnp_refine_impl, pnp_square_impl,
+    PnpConfig, PnpState, PoseRefineConfig, RansacPnpConfig, SquarePnpConfig, pnp, pnp_ransac,
+    pnp_refine, pnp_square,
 };
 use eidos_daedalus::types::{
     CameraCalibration, ImagePoint, ImagePoints, ObjectPoint, ObjectPoints, PnpPose, Pose3,
     UnitQuaternion, Vector3,
 };
 
-fn decl(id: &str) -> NodeDecl {
+fn entry(id: &str) -> Entry {
     common::registry()
-        .combined_transport_capabilities()
-        .expect("capabilities")
-        .nodes()
-        .get(&NodeId::new(id))
+        .entry(id)
         .unwrap_or_else(|| panic!("node {id} is registered"))
         .clone()
 }
 
-fn port_key(ports: &[daedalus::registry::capability::PortDecl], name: &str) -> String {
-    ports
+fn port_key(entry: &Entry, ports: &[PortDecl], name: &str) -> String {
+    let port = ports
         .iter()
         .find(|port| port.name == name)
-        .unwrap_or_else(|| panic!("port {name}"))
-        .type_key
-        .to_string()
+        .unwrap_or_else(|| panic!("port {name}"));
+    match entry.port_type(port) {
+        TypeRef::Key(k) => k.as_str().to_owned(),
+        other => panic!("port {name}: expected TypeRef::Key, got {other:?}"),
+    }
 }
 
 /// A 640x480 pinhole camera with some radial distortion.
@@ -153,7 +152,9 @@ fn square_pnp_recovers_the_pose_of_a_tag() {
     let pixels = project(&object, &pose, &calibration());
     let corners = to_pixels(&pixels);
     let mut state = PnpState::default();
-    let out = pnp_square_impl(
+    let ctx = Ctx::new();
+    let out = pnp_square(
+        &ctx,
         &corners,
         Some(camera()),
         SquarePnpConfig {
@@ -179,7 +180,9 @@ fn the_solver_recovers_the_pose_of_noise_free_points() {
     let pixels = project(&object, &pose, &calibration());
     let (objects, images) = (to_points(&object), to_pixels(&pixels));
     let mut state = PnpState::default();
-    let out = pnp_impl(
+    let ctx = Ctx::new();
+    let out = pnp(
+        &ctx,
         &objects,
         &images,
         Some(camera()),
@@ -219,7 +222,9 @@ fn ransac_finds_the_inliers_of_a_corrupted_set() {
         pixels[i].v -= 45.0;
     }
     let mut state = PnpState::default();
-    let out = pnp_ransac_impl(
+    let ctx = Ctx::new();
+    let out = pnp_ransac(
+        &ctx,
         &to_points(&object),
         &to_pixels(&pixels),
         Some(camera()),
@@ -254,7 +259,9 @@ fn refinement_pulls_a_perturbed_pose_back() {
         inliers: (0..object.len() as u32).collect(),
     };
     let mut state = PnpState::default();
-    let out = pnp_refine_impl(
+    let ctx = Ctx::new();
+    let out = pnp_refine(
+        &ctx,
         &start,
         &to_points(&object),
         &to_pixels(&pixels),
@@ -276,7 +283,9 @@ fn no_camera_or_an_invalid_pose_is_no_pose() {
     let object = object_grid();
     let pixels = project(&object, &pose, &calibration());
     let mut state = PnpState::default();
-    let out = pnp_impl(
+    let ctx = Ctx::new();
+    let out = pnp(
+        &ctx,
         &to_points(&object),
         &to_pixels(&pixels),
         None,
@@ -287,7 +296,8 @@ fn no_camera_or_an_invalid_pose_is_no_pose() {
     assert!(!out.valid);
     assert!(out.inliers.is_empty());
 
-    let refined = pnp_refine_impl(
+    let refined = pnp_refine(
+        &ctx,
         &PnpPose::default(),
         &to_points(&object),
         &to_pixels(&pixels),
@@ -307,7 +317,8 @@ fn no_camera_or_an_invalid_pose_is_no_pose() {
         ambiguity: 0.25,
         inliers: vec![0, 2, 4],
     };
-    let passed = pnp_refine_impl(
+    let passed = pnp_refine(
+        &ctx,
         &start,
         &to_points(&object),
         &to_pixels(&pixels),
@@ -324,9 +335,11 @@ fn mismatched_point_lists_are_graph_errors() {
     let object = object_grid();
     let pixels = project(&object, &truth(), &calibration());
     let mut state = PnpState::default();
+    let ctx = Ctx::new();
     let short = to_pixels(&pixels[..5]);
     assert!(
-        pnp_impl(
+        pnp(
+            &ctx,
             &to_points(&object),
             &short,
             Some(camera()),
@@ -337,7 +350,8 @@ fn mismatched_point_lists_are_graph_errors() {
     );
     let corners = to_pixels(&pixels[..3]);
     assert!(
-        pnp_square_impl(
+        pnp_square(
+            &ctx,
             &corners,
             Some(camera()),
             SquarePnpConfig::default(),
@@ -349,29 +363,50 @@ fn mismatched_point_lists_are_graph_errors() {
 
 #[test]
 fn pnp_nodes_declare_their_typed_ports() {
-    let square = decl(ids::PNP_SQUARE);
-    assert_eq!(port_key(&square.inputs, "corners"), "eidos:image_points");
+    let square = entry(ids::PNP_SQUARE);
     assert_eq!(
-        port_key(&square.inputs, "camera"),
+        port_key(&square, square.decl.inputs, "corners"),
+        "eidos:image_points"
+    );
+    assert_eq!(
+        port_key(&square, square.decl.inputs, "camera"),
         "eidos:camera_calibration"
     );
-    assert_eq!(port_key(&square.outputs, "pose"), "eidos:pnp_pose");
-
-    let general = decl(ids::PNP);
     assert_eq!(
-        port_key(&general.inputs, "object_points"),
+        port_key(&square, square.decl.outputs, "pose"),
+        "eidos:pnp_pose"
+    );
+
+    let general = entry(ids::PNP);
+    assert_eq!(
+        port_key(&general, general.decl.inputs, "object_points"),
         "eidos:object_points"
     );
     assert_eq!(
-        port_key(&general.inputs, "image_points"),
+        port_key(&general, general.decl.inputs, "image_points"),
         "eidos:image_points"
     );
     // The solver and the RANSAC settings are fixed: no port names them.
-    assert!(general.inputs.iter().all(|port| port.name != "algorithm"));
+    assert!(
+        general
+            .decl
+            .inputs
+            .iter()
+            .all(|port| port.name != "algorithm")
+    );
 
-    let ransac = decl(ids::PNP_RANSAC);
-    assert_eq!(port_key(&ransac.outputs, "pose"), "eidos:pnp_pose");
-    let refine = decl(ids::PNP_REFINE);
-    assert_eq!(port_key(&refine.inputs, "pose"), "eidos:pnp_pose");
-    assert_eq!(port_key(&refine.outputs, "pose"), "eidos:pnp_pose");
+    let ransac = entry(ids::PNP_RANSAC);
+    assert_eq!(
+        port_key(&ransac, ransac.decl.outputs, "pose"),
+        "eidos:pnp_pose"
+    );
+    let refine = entry(ids::PNP_REFINE);
+    assert_eq!(
+        port_key(&refine, refine.decl.inputs, "pose"),
+        "eidos:pnp_pose"
+    );
+    assert_eq!(
+        port_key(&refine, refine.decl.outputs, "pose"),
+        "eidos:pnp_pose"
+    );
 }

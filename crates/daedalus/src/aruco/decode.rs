@@ -3,9 +3,8 @@
 
 use std::sync::Arc;
 
-use daedalus::macros::node;
-use daedalus::runtime::{ExecutionContext, NodeError};
-use daedalus::{DaedalusToValue, NodeConfig};
+use daedalus::prelude::{NodeConfig, node};
+use daedalus_cpu_author::{Ctx, Fault};
 use eidos_aruco::{
     CornerRefineArgs, CornerRefineCornersArgs, CornerRefiner, CornerRefinerConfig, DecodeQuadsArgs,
     DecodeSubpixelQuadsArgs, MarkerValidateArgs, MarkerValidateSubpixelArgs,
@@ -21,20 +20,24 @@ use crate::types::{Detections, Quads, RefinedCorners, RejectedMarkers};
 use eidos_aruco::{ArucoDetection2d, RefinedQuad, RejectedMarker, StageBytes, StageSub};
 
 /// Errors when `frame` is not the frame the coordinates refer to.
-fn check_frame(frame: &FrameLease, width: u32, height: u32) -> Result<(), NodeError> {
+fn check_frame(ctx: &Ctx, frame: &FrameLease, width: u32, height: u32) -> Result<(), Fault> {
     if frame_size(frame) == (width, height) {
         Ok(())
     } else {
-        Err(NodeError::InvalidInput(format!(
+        ctx.detail_fmt(format_args!(
             "frame is {:?} but the markers are in a {width}x{height} frame",
             frame_size(frame)
-        )))
+        ));
+        Err(Fault {
+            code: 1,
+            reason: "frame size does not match marker coordinates",
+        })
     }
 }
 
 /// Bit sampling and dictionary decode (`QuadDetectionDecoder` with a
 /// `QuadDecodePolicy`).
-#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig)]
 pub struct DecodeConfig {
     #[port(
         default = "aruco_4x4_50",
@@ -132,9 +135,9 @@ fn detections_bytes(detections: &Detections) -> (u64, usize) {
 /// Samples each quad's bit grid on the full frame and decodes it
 /// (`eidos:quads` to `eidos:detections`).
 #[node(
-    id = "aruco.decode",
+    id = "eidos:aruco.decode",
     summary = "ArUco/AprilTag decode: bit-grid sampling and dictionary lookup",
-    inputs("frame", "quads", config = DecodeConfig),
+    inputs(port(name = frame, type_key = "styx:framelease"), "quads", config = DecodeConfig),
     outputs("detections"),
     state(DecodeState),
     shareable
@@ -144,11 +147,11 @@ pub fn decode(
     quads: &Quads,
     config: DecodeConfig,
     state: &mut DecodeState,
-    ctx: &ExecutionContext,
-) -> Result<Arc<Detections>, NodeError> {
+    ctx: &Ctx,
+) -> Result<Arc<Detections>, Fault> {
     // A sliced frame is read once complete.
     wait_complete(frame)?;
-    check_frame(frame, quads.frame_width, quads.frame_height)?;
+    check_frame(ctx, frame, quads.frame_width, quads.frame_height)?;
     let DecodeState {
         stage,
         outputs,
@@ -205,7 +208,7 @@ pub fn decode(
 
 /// Marker validation gates (`MarkerValidationConfig`), OpenCV-equivalent
 /// by default.
-#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig)]
 pub struct ValidateConfig {
     #[port(
         default = "aruco_4x4_50",
@@ -309,9 +312,9 @@ pub struct ValidateState {
 /// Validates decoded markers as a stage of its own: the kept detections in
 /// input order, and the rejected ones with the gate that dropped each.
 #[node(
-    id = "aruco.validate",
+    id = "eidos:aruco.validate",
     summary = "ArUco/AprilTag marker validation gates",
-    inputs("frame", "detections", config = ValidateConfig),
+    inputs(port(name = frame, type_key = "styx:framelease"), "detections", config = ValidateConfig),
     outputs("detections", "rejected"),
     state(ValidateState),
     shareable
@@ -321,11 +324,11 @@ pub fn validate(
     detections: &Detections,
     config: ValidateConfig,
     state: &mut ValidateState,
-    ctx: &ExecutionContext,
-) -> Result<(Arc<Detections>, Arc<RejectedMarkers>), NodeError> {
+    ctx: &Ctx,
+) -> Result<(Arc<Detections>, Arc<RejectedMarkers>), Fault> {
     // A sliced frame is read once complete.
     wait_complete(frame)?;
-    check_frame(frame, detections.frame_width, detections.frame_height)?;
+    check_frame(ctx, frame, detections.frame_width, detections.frame_height)?;
     let ValidateState {
         stage,
         validated,
@@ -356,7 +359,7 @@ pub fn validate(
         ),
     }
     .map_err(node_error)?;
-    let kept = kept.fill::<NodeError>(
+    let kept = kept.fill::<Fault>(
         || Ok(Detections::default()),
         |out| {
             out.frame_width = detections.frame_width;
@@ -373,7 +376,7 @@ pub fn validate(
             Ok(())
         },
     )?;
-    let rejected = rejected.fill::<NodeError>(
+    let rejected = rejected.fill::<Fault>(
         || Ok(RejectedMarkers::default()),
         |out| {
             out.items.clear();
@@ -404,7 +407,7 @@ pub fn validate(
 }
 
 /// Sub-pixel corner refinement (`CornerRefinerConfig`).
-#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig)]
 pub struct RefineConfig {
     #[port(
         default = 0.06,
@@ -488,9 +491,9 @@ pub struct RefineState {
 /// (`eidos:detections` to `eidos:refined_corners`, parallel to them),
 /// starting from their sub-pixel corners when they carry them.
 #[node(
-    id = "aruco.refine",
+    id = "eidos:aruco.refine",
     summary = "ArUco/AprilTag sub-pixel corner refinement",
-    inputs("frame", "detections", config = RefineConfig),
+    inputs(port(name = frame, type_key = "styx:framelease"), "detections", config = RefineConfig),
     outputs("refined_corners"),
     state(RefineState),
     shareable
@@ -500,11 +503,11 @@ pub fn refine(
     detections: &Detections,
     config: RefineConfig,
     state: &mut RefineState,
-    ctx: &ExecutionContext,
-) -> Result<Arc<RefinedCorners>, NodeError> {
+    ctx: &Ctx,
+) -> Result<Arc<RefinedCorners>, Fault> {
     // A sliced frame is read once complete.
     wait_complete(frame)?;
-    check_frame(frame, detections.frame_width, detections.frame_height)?;
+    check_frame(ctx, frame, detections.frame_width, detections.frame_height)?;
     let RefineState {
         stage,
         outputs,

@@ -73,7 +73,10 @@ use eidos_calibration::{
     CameraCalibration, CameraIntrinsics, DistortionCoefficients, LensModel, RotationMatrix3,
     Se3Transform, Translation3,
 };
-use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
+use eidos_core::{
+    BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FrameLease, FramePool, MediaFormat,
+    Resolution, packed_layouts,
+};
 use eidos_depth::{
     CensusCost, CoarseToFine, ConsistencyConfig, ConsistencyFilter, DepthFilter, DepthFilterConfig,
     DepthMap, FamilyCombine, FillReport, MAX_SWEEP_DIRECTIONS, Plane, PlaneFill, PlaneFillConfig,
@@ -597,24 +600,23 @@ fn grey_lease(
     pixels: &[u8],
     width: usize,
     height: usize,
-    pool: &BufferPool,
+    pool: &FramePool,
 ) -> Result<FrameLease, BoxError> {
     let size = width * height;
-    let mut buffer = pool.lease();
-    buffer.resize(size);
-    buffer.as_mut_slice().copy_from_slice(&pixels[..size]);
     let format = MediaFormat::new(
         FourCc::GREY,
         Resolution::new(width as u32, height as u32).ok_or("size")?,
         ColorSpace::Unknown,
         ColorRange::Unknown,
     );
-    Ok(FrameLease::single_plane(
-        FrameMeta::new(format, 0),
-        buffer,
-        size,
-        width,
-    ))
+    let layouts = packed_layouts(FourCc::GREY, width as u32, height as u32, None, None)?;
+    let mut frame = pool.acquire(FrameEntry::new(0, 0, format, layouts))?;
+    {
+        let mut planes = frame.write().ok_or("frame not writable")?;
+        let plane = planes.plane(0).ok_or("missing plane 0")?;
+        plane.data[..size].copy_from_slice(&pixels[..size]);
+    }
+    Ok(frame)
 }
 
 /// A depth map at half size again, as inverse depth in 8 bits (near is
@@ -1003,7 +1005,7 @@ fn main() -> Result<(), BoxError> {
         ..integration
     })
     .map_err(|e| format!("{e:?}"))?;
-    let pool = BufferPool::with_limits(4, hw * hh / 4 + 64, 4);
+    let pool: FramePool<()> = FramePool::host(4, BufferSize::new((hw * hh / 4 + 64).max(1), 0))?;
 
     let mut readers: Vec<BufReader<File>> = args
         .raws
@@ -1242,8 +1244,9 @@ fn main() -> Result<(), BoxError> {
                     })
                 })
                 .collect::<Result<Vec<_>, BoxError>>()?;
-            let key_view = SweepView {
-                image: image(key)?,
+            let key_luma = image(key)?;
+            let make_key_view = || SweepView {
+                image: key_luma.as_borrowed(),
                 reference_from_camera: key_pose,
             };
             let warm = keyframe_count >= 10;
@@ -1265,7 +1268,7 @@ fn main() -> Result<(), BoxError> {
                         if args.coarse_band > 0 {
                             sweep.compute_coarse_to_fine(
                                 &half,
-                                key_view,
+                                make_key_view(),
                                 &neighbours,
                                 cpu_target,
                                 args.coarse_band,
@@ -1273,7 +1276,7 @@ fn main() -> Result<(), BoxError> {
                                 args.coarse_planes,
                             )
                         } else {
-                            sweep.compute(&half, key_view, &neighbours, cpu_target)
+                            sweep.compute(&half, make_key_view(), &neighbours, cpu_target)
                         }
                     })?)
                 } else {
@@ -1288,7 +1291,7 @@ fn main() -> Result<(), BoxError> {
                             &mut other_map
                         };
                         let gpu_tick = Instant::now();
-                        gpu.submit(&half, key_view, &neighbours, coarse)?;
+                        gpu.submit(&half, make_key_view(), &neighbours, coarse)?;
                         gpu.wait()?;
                         let report = gpu.take(target).ok_or("GPU sweep not ready")??;
                         if args.gpu_sweep {
@@ -1347,7 +1350,7 @@ fn main() -> Result<(), BoxError> {
                     measured(heap, &mut tally, "fill planes", warm, || {
                         filler.fill(
                             &half,
-                            key_view,
+                            make_key_view(),
                             &neighbours,
                             (args.min_depth, args.max_depth),
                             &mut map,
@@ -1370,7 +1373,7 @@ fn main() -> Result<(), BoxError> {
                 core::mem::swap(&mut map, &mut converged);
             }
             let prior_filled = if args.plane_prior && !planes.is_empty() {
-                prior.fill(&half, key_view, &neighbours, &planes, &mut map)?
+                prior.fill(&half, make_key_view(), &neighbours, &planes, &mut map)?
             } else {
                 0
             };

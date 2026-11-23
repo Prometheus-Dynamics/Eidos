@@ -31,8 +31,8 @@ use eidos_color::{
     YcbcrToRgbFrame,
 };
 use eidos_core::{
-    CvInstrumentedOp, CvOperationMetrics, EdgeFrame, FourCc, FrameLease, HeatMapFrame, LumaFrame,
-    MaskFrame, MotionMask,
+    CvInstrumentedOp, CvOperationMetrics, EdgeFrame, FourCc, FrameLease, FrameLeaseCompat as _,
+    HeatMapFrame, LumaFrame, MaskFrame, MotionMask,
 };
 use eidos_filter::{
     ApplyLut, BilateralConfig, BilateralFilter, BilateralSpatialSupport, BlurConfig, BorderMode,
@@ -369,6 +369,7 @@ impl SharpenFacade {
     }
 }
 
+#[allow(clippy::large_enum_variant)]
 enum ExpandedFilterFacade {
     ConvolveF32(ConvolveLumaF32),
     Local(LocalFilter),
@@ -3750,17 +3751,21 @@ fn binary_mask_from_luma(format: FormatSpec, luma: &GrayImage) -> BenchResult<Ma
 
 fn copy_first_plane_storage(src: &FrameLease, dst: &mut FrameLease) -> BenchResult<()> {
     let source = src
-        .planes()
-        .pop()
+        .read()
+        .ok_or_else(|| invalid_input("source frame is not readable"))?;
+    let source_plane = source
+        .plane(0)
         .ok_or_else(|| invalid_input("source frame has no first plane"))?;
     let mut destination = dst
-        .planes_mut()
-        .pop()
+        .write()
+        .ok_or_else(|| invalid_input("destination frame is not writable"))?;
+    let destination_plane = destination
+        .plane(0)
         .ok_or_else(|| invalid_input("destination frame has no first plane"))?;
-    if source.data().len() != destination.data().len() {
+    if source_plane.data.len() != destination_plane.data.len() {
         return Err(invalid_input("frame storage lengths differ").into());
     }
-    destination.data().copy_from_slice(source.data());
+    destination_plane.data.copy_from_slice(source_plane.data);
     Ok(())
 }
 

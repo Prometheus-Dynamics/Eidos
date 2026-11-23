@@ -6,32 +6,34 @@ mod common;
 use eidos_daedalus::ids;
 use std::sync::Arc;
 
-use daedalus::data::daedalus_type::DaedalusTypeExpr;
-use daedalus::runtime::handles::PortHandle;
-use daedalus::transport::Payload;
-use eidos_core::FrameLease;
+use common::TestGraph;
+use daedalus::layers::value::{Owner, Value};
+use daedalus_cpu::Ctx;
+use daedalus_runner::UNSTAMPED;
+use daedalus_types::Typed;
+use eidos_core::{
+    ColorRange, ColorSpace, FourCc, FrameLease, MediaFormat, Resolution, frame_from_visible_bytes,
+};
 use eidos_daedalus::calibration::{
     CalibrationCameraState, CalibrationConfig, CalibrationFrameView, CalibrationReport,
-    CalibrationTarget, CalibrationViewIds, TargetKind, calibration_camera_impl,
+    CalibrationTarget, CalibrationViewIds, TargetKind, calibration_camera,
 };
 use eidos_daedalus::mapping::LensSetting;
 use eidos_daedalus::templates::ports;
-use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
-use styx_core::daedalus::shared_frame_payload;
 
 const WIDTH: u32 = 640;
 const HEIGHT: u32 = 400;
 
 /// A flat grey frame: no target in it.
 fn blank(index: u64) -> Arc<FrameLease> {
-    let mut frame = FrameFixture::new(FixtureSize {
-        width: WIDTH,
-        height: HEIGHT,
-    })
-    .pattern(FixturePattern::Solid(128))
-    .build()
-    .expect("frame");
-    frame.meta_mut().timestamp = index * 33_000_000;
+    let format = MediaFormat::new(
+        FourCc::R8,
+        Resolution::new(WIDTH, HEIGHT).expect("non-zero resolution"),
+        ColorSpace::Unknown,
+        ColorRange::Full,
+    );
+    let pixels = vec![128u8; (WIDTH * HEIGHT) as usize];
+    let frame = frame_from_visible_bytes(format, index * 33_000_000, &pixels).expect("frame");
     Arc::new(frame)
 }
 
@@ -57,7 +59,9 @@ fn tick(
     Option<eidos_daedalus::types::CameraCalibration>,
     Option<Arc<CalibrationReport>>,
 ) {
-    let (view, _coverage, views, _tilt, calibration, report) = calibration_camera_impl(
+    let ctx = Ctx::new();
+    let (view, _coverage, views, _tilt, calibration, report) = calibration_camera(
+        &ctx,
         frame,
         target,
         None,
@@ -76,14 +80,10 @@ fn tick(
 #[test]
 fn the_node_runs_in_a_graph_with_no_config_set() {
     let registry = common::registry();
-    let node = |port: &str| PortHandle::new("node", port);
-    let mut builder = registry
-        .graph_builder()
-        .expect("builder")
-        .input_typed::<FrameLease>(ports::FRAME)
-        .and_then(|builder| builder.try_node_id(ids::CALIBRATION_CAMERA, "node"))
-        .and_then(|builder| builder.try_connect(ports::FRAME, &node("frame")))
-        .expect("graph");
+    let mut b = TestGraph::new();
+    b.host_frame_input(ports::FRAME, false);
+    b.add_node(ids::CALIBRATION_CAMERA, "node");
+    b.from_host(ports::FRAME, "node", "frame");
     for output in [
         "view",
         "coverage",
@@ -92,27 +92,44 @@ fn the_node_runs_in_a_graph_with_no_config_set() {
         "calibration",
         "report",
     ] {
-        builder = builder
-            .try_connect(&node(output), output)
-            .expect("connect output");
+        b.to_host("node", output, output);
     }
-    let mut host = common::compile(&registry, builder.build());
+    let mut host = common::compile(&registry, b.build());
     for index in 0..2 {
-        host.push_payload(ports::FRAME, shared_frame_payload(blank(index)));
-        let telemetry = host
-            .tick()
+        host.host()
+            .feed_typed(ports::FRAME, blank(index))
+            .expect("feed frame");
+        let report = host
+            .step()
             .unwrap_or_else(|error| panic!("tick {index}: {error}"));
-        host.recycle_telemetry(telemetry);
-        let view = host.take_payload("view").expect("view");
-        let view = view.get_ref::<CalibrationFrameView>().expect("view type");
+        assert_eq!(report.faults, 0, "tick {index} faulted: {report:?}");
+        let view = host
+            .host()
+            .take::<CalibrationFrameView>("view")
+            .expect("take view")
+            .expect("view");
         assert!(!view.accepted);
         assert_eq!(view.reason.as_deref(), Some("no_target"));
-        host.take_payload("coverage").expect("coverage");
-        host.take_payload("views").expect("views");
-        host.take_payload("tilt_spread_deg").expect("tilt");
+        host.host()
+            .take_value("coverage")
+            .expect("take coverage")
+            .expect("coverage");
+        host.host()
+            .take_value("views")
+            .expect("take views")
+            .expect("views");
+        host.host()
+            .take_value("tilt_spread_deg")
+            .expect("take tilt")
+            .expect("tilt");
         // Optional outputs have no payload until a solve gives one.
-        assert!(host.take_payload("calibration").is_none());
-        assert!(host.take_payload("report").is_none());
+        assert!(
+            host.host()
+                .take_value("calibration")
+                .expect("take")
+                .is_none()
+        );
+        assert!(host.host().take_value("report").expect("take").is_none());
     }
 }
 
@@ -190,14 +207,18 @@ fn a_target_constant_deserializes_for_each_kind() {
     )
     .expect("tags");
     assert!(tags.layout.is_none());
-    assert_eq!(CalibrationTarget::TYPE_KEY, "eidos:calibration_target");
+    assert_eq!(CalibrationTarget::KEY.as_str(), "eidos:calibration_target");
 }
 
 /// The target as a host payload type matches its key.
 #[test]
 fn the_target_is_a_payload_of_its_key() {
-    let payload = Payload::owned(CalibrationTarget::TYPE_KEY, tags());
-    assert!(payload.get_ref::<CalibrationTarget>().is_some());
+    let payload = Value {
+        ty: UNSTAMPED.0,
+        space: UNSTAMPED.1,
+        owner: Owner::Typed(Arc::new(tags())),
+    };
+    assert!(payload.typed::<CalibrationTarget>().is_some());
 }
 
 /// A frame the CPU maps uncached (and its half level, which the target is
@@ -223,11 +244,11 @@ fn uncached_frames_give_the_views_of_host_frames() {
             .iter()
             .map(|frame| {
                 let frame = if uncached {
-                    common::uncached(frame)
+                    Arc::new(common::uncached(frame))
                 } else {
-                    common::uncached(frame).materialize_owned()
+                    Arc::new(frame.share())
                 };
-                let (view, ..) = tick(Arc::new(frame), Some(tags()), None, None, None, &mut state);
+                let (view, ..) = tick(frame, Some(tags()), None, None, None, &mut state);
                 (*view).clone()
             })
             .collect::<Vec<_>>()

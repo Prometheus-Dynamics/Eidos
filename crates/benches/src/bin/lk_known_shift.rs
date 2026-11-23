@@ -20,7 +20,10 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 
-use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
+use eidos_core::{
+    BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FrameLease, FramePool, MediaFormat,
+    Resolution, packed_layouts,
+};
 use eidos_features::{GoodFeatures, GoodFeaturesConfig, KeyPoint};
 use eidos_motion::{
     FrameGeneration, MotionPoint, SparseFlowStatus, SparseLucasKanade, SparseLucasKanadeArgs,
@@ -134,23 +137,23 @@ fn lease(
     w: usize,
     h: usize,
     index: u64,
-    pool: &BufferPool,
-    companions: bool,
+    pool: &FramePool,
+    _companions: bool,
 ) -> BenchResult<FrameLease> {
-    let mut buffer = pool.lease();
-    buffer.resize(pixels.len());
-    buffer.as_mut_slice().copy_from_slice(pixels);
     let format = MediaFormat::new(
         FourCc::GREY,
         Resolution::new(w as u32, h as u32).ok_or("size")?,
         ColorSpace::Unknown,
         ColorRange::Unknown,
     );
-    let frame = FrameLease::single_plane(FrameMeta::new(format, index), buffer, pixels.len(), w);
-    if !companions {
-        return Ok(frame);
+    let layouts = packed_layouts(FourCc::GREY, w as u32, h as u32, None, None)?;
+    let mut frame = pool.acquire(FrameEntry::new(index, index, format, layouts))?;
+    {
+        let mut planes = frame.write().ok_or("frame not writable")?;
+        let plane = planes.plane(0).ok_or("missing plane 0")?;
+        plane.data[..pixels.len()].copy_from_slice(pixels);
     }
-    Ok(frame.with_box_pyramid(3, 1)?)
+    Ok(frame)
 }
 
 fn main() -> BenchResult<()> {
@@ -168,8 +171,17 @@ fn main() -> BenchResult<()> {
         min_distance: 8.0,
         ..GoodFeaturesConfig::default()
     });
-    let pool = BufferPool::with_limits(8, size, 8);
+    let pool: FramePool<()> = FramePool::host(8, BufferSize::new(size.max(1), 0))?;
     let original = lease(&pixels, a.width, a.height, 0, &pool, a.companions)?;
+    let original_levels = if a.companions {
+        Some(eidos_frame::pyramid::build_box_pyramid(
+            &original,
+            a.levels as u8,
+            1,
+        )?)
+    } else {
+        None
+    };
     let mut corners: Vec<KeyPoint> = Vec::new();
     good.detect_frame(&original, &mut corners)?;
     let points: Vec<MotionPoint> = corners
@@ -214,12 +226,16 @@ fn main() -> BenchResult<()> {
         let current = lease(&warped, a.width, a.height, 1, &pool, a.companions)?;
         let mut out = Vec::new();
         if a.companions {
+            let current_levels =
+                eidos_frame::pyramid::build_box_pyramid(&current, a.levels as u8, 1)?;
             lk.track_chained_pyramid_into(
                 SparseLucasKanadeArgs {
                     prev: &original,
                     current: &current,
                     points: &points,
                 },
+                original_levels.as_ref(),
+                Some(&current_levels),
                 FrameGeneration(1_000_000 + 2 * a.frame as u64),
                 FrameGeneration(1_000_001 + 2 * a.frame as u64),
                 &mut out,

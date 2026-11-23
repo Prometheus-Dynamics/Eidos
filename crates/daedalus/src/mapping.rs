@@ -67,15 +67,14 @@
 //! The node is stateful and not `shareable`: the mapper owns its map.
 
 use eidos_frame::{BorrowedLuma, RESIDENT_SLOTS};
-use std::borrow::Cow;
 use std::sync::Arc;
 
-use daedalus::data::daedalus_type::DaedalusTypeExpr;
-use daedalus::data::model::{StructField, StructFieldValue, TypeExpr, Value, ValueType};
-use daedalus::data::to_value::ToValue;
-use daedalus::macros::node;
-use daedalus::runtime::NodeError;
-use daedalus::{DaedalusToValue, NodeConfig};
+use daedalus::host::HostValue;
+use daedalus::prelude::{NodeConfig, Type, node};
+use daedalus_cpu_author::Fault;
+use daedalus_types::{
+    Code, Error as TypeError, FromLiteral, Literal, Scalar, TypeExpr, TypeKey, Typed,
+};
 use eidos_calibration::{Se3Transform, se3_quaternion};
 use eidos_core::FrameLease;
 use eidos_detectors::aruco::TrackedTagOutput;
@@ -104,20 +103,8 @@ pub const TRAJECTORY_LOG_TICKS: usize = 240;
 
 /// The lens model the self-calibration estimates (`lens_model` of
 /// `mapping.live_map`).
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    Default,
-    PartialEq,
-    Eq,
-    Hash,
-    daedalus::DaedalusTypeExpr,
-    DaedalusToValue,
-    Serialize,
-    Deserialize,
-)]
-#[daedalus(type_key = "eidos:lens_setting")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Type, Serialize, Deserialize)]
+#[type_key("eidos:lens_setting")]
 pub enum LensSetting {
     /// The lens of an uncalibrated `calibration` input when it has one (its
     /// `lens` is the hint; `unknown` is no hint), else the model chosen from
@@ -131,13 +118,36 @@ pub enum LensSetting {
     Fisheye,
 }
 
+impl FromLiteral for LensSetting {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let name = match value {
+            Literal::Str(s) | Literal::Enum(s, None) => *s,
+            _ => {
+                return Err(TypeError::new(
+                    Code::InvalidLiteral,
+                    "expected \"auto\", \"pinhole\", or \"fisheye\"",
+                ));
+            }
+        };
+        match name.to_ascii_lowercase().as_str() {
+            "auto" => Ok(Self::Auto),
+            "pinhole" => Ok(Self::Pinhole),
+            "fisheye" => Ok(Self::Fisheye),
+            _ => Err(TypeError::new(
+                Code::InvalidLiteral,
+                "unknown LensSetting variant",
+            )),
+        }
+    }
+}
+
 /// Settings of `mapping.live_map`: the tags, the tracker's knobs, the
 /// snapshot rate and the calibration length.
 ///
 /// Self-calibration refits run only when no calibration is supplied (the
 /// `calibration` input unconnected): supply one to turn them off. A refit that
 /// fails is tried again after a backoff capped at 8 s, never given up.
-#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig)]
 pub struct MappingConfig {
     #[port(
         default = 0.1651,
@@ -147,8 +157,7 @@ pub struct MappingConfig {
         label = "Tag size",
         unit = "m",
         group = "Tags",
-        advanced = false,
-        meta(step = 0.0001)
+        advanced = false
     )]
     pub tag_size_m: f64,
     #[port(
@@ -375,200 +384,164 @@ pub struct MapTiming {
 
 // ---------------------------------------------------------------- type keys
 
-fn entry(name: &str, value: Value) -> StructFieldValue {
-    StructFieldValue {
-        name: name.to_owned(),
-        value,
-    }
+fn entry(name: &str, value: HostValue) -> (String, HostValue) {
+    (name.to_owned(), value)
 }
 
-fn struct_type(fields: &[(&str, TypeExpr)]) -> TypeExpr {
-    TypeExpr::Struct(
-        fields
-            .iter()
-            .map(|(name, ty)| StructField {
-                name: (*name).to_owned(),
-                ty: ty.clone(),
-            })
+const INT: TypeExpr = TypeExpr::Scalar(Scalar::Int);
+const FLOAT: TypeExpr = TypeExpr::Scalar(Scalar::Float);
+const BOOL: TypeExpr = TypeExpr::Scalar(Scalar::Bool);
+const STRING: TypeExpr = TypeExpr::Scalar(Scalar::String);
+const BYTES: TypeExpr = TypeExpr::Scalar(Scalar::Bytes);
+const FLOAT_LIST: TypeExpr = TypeExpr::List(&FLOAT);
+const INT_LIST: TypeExpr = TypeExpr::List(&INT);
+
+use crate::types::field_def;
+
+fn bytes_val(v: Vec<u8>) -> HostValue {
+    HostValue::List(
+        v.into_iter()
+            .map(|b| HostValue::Int(i64::from(b)))
             .collect(),
     )
 }
 
-fn int() -> TypeExpr {
-    TypeExpr::Scalar(ValueType::Int)
-}
+const VECTOR_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("x", FLOAT),
+    field_def!("y", FLOAT),
+    field_def!("z", FLOAT),
+]);
 
-fn float() -> TypeExpr {
-    TypeExpr::Scalar(ValueType::Float)
-}
-
-fn bool_type() -> TypeExpr {
-    TypeExpr::Scalar(ValueType::Bool)
-}
-
-fn string_type() -> TypeExpr {
-    TypeExpr::Scalar(ValueType::String)
-}
-
-fn bytes_type() -> TypeExpr {
-    TypeExpr::Scalar(ValueType::Bytes)
-}
-
-fn list(item: TypeExpr) -> TypeExpr {
-    TypeExpr::List(Box::new(item))
-}
-
-fn vector_type() -> TypeExpr {
-    struct_type(&[("x", float()), ("y", float()), ("z", float())])
-}
+const QUAT_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("w", FLOAT),
+    field_def!("x", FLOAT),
+    field_def!("y", FLOAT),
+    field_def!("z", FLOAT),
+]);
 
 /// `{translation, rotation: {w, x, y, z}}`, like the camera poses of the
 /// other nodes.
-pub(crate) fn pose_type() -> TypeExpr {
-    struct_type(&[
-        ("translation", vector_type()),
-        (
-            "rotation",
-            struct_type(&[
-                ("w", float()),
-                ("x", float()),
-                ("y", float()),
-                ("z", float()),
-            ]),
-        ),
-    ])
-}
+pub(crate) const POSE_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("translation", VECTOR_TYPE),
+    field_def!("rotation", QUAT_TYPE),
+]);
 
-pub(crate) fn pose_value(pose: &Se3Transform) -> Value {
+pub(crate) fn pose_value(pose: &Se3Transform) -> HostValue {
     let q = se3_quaternion(pose);
     let t = pose.translation;
-    Value::Struct(vec![
+    HostValue::Struct(vec![
         entry(
             "translation",
-            Value::Struct(vec![
-                entry("x", Value::Float(t.x)),
-                entry("y", Value::Float(t.y)),
-                entry("z", Value::Float(t.z)),
+            HostValue::Struct(vec![
+                entry("x", HostValue::Float(t.x)),
+                entry("y", HostValue::Float(t.y)),
+                entry("z", HostValue::Float(t.z)),
             ]),
         ),
         entry(
             "rotation",
-            Value::Struct(vec![
-                entry("w", Value::Float(q.w)),
-                entry("x", Value::Float(q.x)),
-                entry("y", Value::Float(q.y)),
-                entry("z", Value::Float(q.z)),
+            HostValue::Struct(vec![
+                entry("w", HostValue::Float(q.w)),
+                entry("x", HostValue::Float(q.x)),
+                entry("y", HostValue::Float(q.y)),
+                entry("z", HostValue::Float(q.z)),
             ]),
         ),
     ])
 }
 
 /// The identity pose, for a rig pose that is not there.
-fn identity_pose_value() -> Value {
-    Value::Struct(vec![
+fn identity_pose_value() -> HostValue {
+    HostValue::Struct(vec![
         entry(
             "translation",
-            Value::Struct(vec![
-                entry("x", Value::Float(0.0)),
-                entry("y", Value::Float(0.0)),
-                entry("z", Value::Float(0.0)),
+            HostValue::Struct(vec![
+                entry("x", HostValue::Float(0.0)),
+                entry("y", HostValue::Float(0.0)),
+                entry("z", HostValue::Float(0.0)),
             ]),
         ),
         entry(
             "rotation",
-            Value::Struct(vec![
-                entry("w", Value::Float(1.0)),
-                entry("x", Value::Float(0.0)),
-                entry("y", Value::Float(0.0)),
-                entry("z", Value::Float(0.0)),
+            HostValue::Struct(vec![
+                entry("w", HostValue::Float(1.0)),
+                entry("x", HostValue::Float(0.0)),
+                entry("y", HostValue::Float(0.0)),
+                entry("z", HostValue::Float(0.0)),
             ]),
         ),
     ])
 }
 
-fn sigma_type() -> TypeExpr {
-    struct_type(&[
-        ("position_m", list(float())),
-        ("rotation_deg", list(float())),
-    ])
+const SIGMA_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("position_m", FLOAT_LIST),
+    field_def!("rotation_deg", FLOAT_LIST),
+]);
+
+fn floats(values: &[f64]) -> HostValue {
+    HostValue::List(values.iter().map(|v| HostValue::Float(*v)).collect())
 }
 
-fn floats(values: &[f64]) -> Value {
-    Value::List(values.iter().map(|v| Value::Float(*v)).collect())
-}
-
-fn covariance_value(cov: &[[f64; 6]; 6]) -> Value {
-    Value::List(
+fn covariance_value(cov: &[[f64; 6]; 6]) -> HostValue {
+    HostValue::List(
         cov.iter()
             .flat_map(|row| row.iter())
-            .map(|v| Value::Float(*v))
+            .map(|v| HostValue::Float(*v))
             .collect(),
     )
 }
 
-fn posed_frame_type() -> TypeExpr {
-    struct_type(&[
-        ("frame", int()),
-        ("pose", pose_type()),
-        ("sigma", sigma_type()),
-        ("keyframe", bool_type()),
-    ])
-}
+const POSED_FRAME_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("frame", INT),
+    field_def!("pose", POSE_TYPE),
+    field_def!("sigma", SIGMA_TYPE),
+    field_def!("keyframe", BOOL),
+]);
 
-fn posed_frame_value(p: &mapping::PosedFrame) -> Value {
-    Value::Struct(vec![
-        entry("frame", Value::Int(p.frame as i64)),
+fn posed_frame_value(p: &mapping::PosedFrame) -> HostValue {
+    HostValue::Struct(vec![
+        entry("frame", HostValue::Int(p.frame as i64)),
         entry("pose", pose_value(&p.pose)),
         entry(
             "sigma",
-            Value::Struct(vec![
+            HostValue::Struct(vec![
                 entry("position_m", floats(&p.sigma.position_m)),
                 entry("rotation_deg", floats(&p.sigma.rotation_deg)),
             ]),
         ),
-        entry("keyframe", Value::Bool(p.keyframe)),
+        entry("keyframe", HostValue::Bool(p.keyframe)),
     ])
 }
 
-/// A tag of the map: its pose in the reference frame, the frame that placed
-/// it, and its placement covariance (36 values, row-major, the left
-/// perturbation of `pose`: see `eidos_mapping::TagRecord::covariance`). A
-/// layout entry takes `pose` as its `reference_from_tag`, the snapshot's
-/// `tag_size_m` as its `side` and this covariance as its
-/// `placement_covariance`.
-fn tag_type() -> TypeExpr {
-    struct_type(&[
-        ("id", int()),
-        ("pose", pose_type()),
-        ("placed", int()),
-        ("placement_covariance", list(float())),
-    ])
-}
+const TAG_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("id", INT),
+    field_def!("pose", POSE_TYPE),
+    field_def!("placed", INT),
+    field_def!("placement_covariance", FLOAT_LIST),
+]);
 
-fn tag_value(tag: &mapping::TagRecord) -> Value {
-    Value::Struct(vec![
-        entry("id", Value::Int(i64::from(tag.id))),
+fn tag_value(tag: &mapping::TagRecord) -> HostValue {
+    HostValue::Struct(vec![
+        entry("id", HostValue::Int(i64::from(tag.id))),
         entry("pose", pose_value(&tag.pose)),
-        entry("placed", Value::Int(tag.placed as i64)),
+        entry("placed", HostValue::Int(tag.placed as i64)),
         entry("placement_covariance", covariance_value(&tag.covariance)),
     ])
 }
 
-fn points_type() -> TypeExpr {
-    struct_type(&[
-        ("count", int()),
-        ("min_xyz", list(float())),
-        ("max_xyz", list(float())),
-        ("ids", bytes_type()),
-        ("xyz", bytes_type()),
-        ("observations", bytes_type()),
-        ("grey", bytes_type()),
-    ])
-}
+const POINTS_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("count", INT),
+    field_def!("min_xyz", FLOAT_LIST),
+    field_def!("max_xyz", FLOAT_LIST),
+    field_def!("ids", BYTES),
+    field_def!("xyz", BYTES),
+    field_def!("observations", BYTES),
+    field_def!("grey", BYTES),
+]);
 
 /// The packed point buffer; `summary` counts and bounds come first so an
 /// inspection shows them without the bytes.
-fn points_value(points: &mapping::PointBuffer) -> Value {
+fn points_value(points: &mapping::PointBuffer) -> HostValue {
     let mut min = [f64::INFINITY; 3];
     let mut max = [f64::NEG_INFINITY; 3];
     for row in points.xyz.as_chunks::<3>().0 {
@@ -582,101 +555,80 @@ fn points_value(points: &mapping::PointBuffer) -> Value {
         min = [0.0; 3];
         max = [0.0; 3];
     }
-    Value::Struct(vec![
-        entry("count", Value::Int(points.len() as i64)),
+    HostValue::Struct(vec![
+        entry("count", HostValue::Int(points.len() as i64)),
         entry("min_xyz", floats(&min)),
         entry("max_xyz", floats(&max)),
         entry(
             "ids",
-            Value::Bytes(Cow::Owned(
-                points.ids.iter().flat_map(|v| v.to_le_bytes()).collect(),
-            )),
+            bytes_val(points.ids.iter().flat_map(|v| v.to_le_bytes()).collect()),
         ),
         entry(
             "xyz",
-            Value::Bytes(Cow::Owned(
-                points.xyz.iter().flat_map(|v| v.to_le_bytes()).collect(),
-            )),
+            bytes_val(points.xyz.iter().flat_map(|v| v.to_le_bytes()).collect()),
         ),
         entry(
             "observations",
-            Value::Bytes(Cow::Owned(
+            bytes_val(
                 points
                     .observations
                     .iter()
                     .flat_map(|v| v.to_le_bytes())
                     .collect(),
-            )),
+            ),
         ),
-        entry("grey", Value::Bytes(Cow::Owned(points.grey.clone()))),
+        entry("grey", bytes_val(points.grey.clone())),
     ])
 }
 
-impl DaedalusTypeExpr for MapPoints {
-    const TYPE_KEY: &'static str = MAP_POINTS_TYPE_KEY;
-
-    fn type_expr() -> TypeExpr {
-        points_type()
-    }
+impl Typed for MapPoints {
+    const KEY: TypeKey = TypeKey::new(MAP_POINTS_TYPE_KEY);
+    const EXPR: TypeExpr = POINTS_TYPE;
 }
 
-impl ToValue for MapPoints {
-    fn to_value(&self) -> Value {
+impl MapPoints {
+    pub fn to_host_value(&self) -> HostValue {
         points_value(&self.points)
     }
 }
 
-fn pose_estimate_type() -> TypeExpr {
-    struct_type(&[
-        ("reference_from_camera", pose_type()),
-        ("covariance", list(float())),
-        ("sigma", sigma_type()),
-        ("source", string_type()),
-        ("rms_px", float()),
-        ("points", int()),
-        (
-            "hypotheses",
-            struct_type(&[
-                ("count", int()),
-                ("chosen", int()),
-                ("why", string_type()),
-                ("weights", list(float())),
-            ]),
-        ),
-        (
-            "rig",
-            struct_type(&[
-                ("reference_from_rig", pose_type()),
-                ("covariance", list(float())),
-            ]),
-        ),
-    ])
-}
+const HYPOTHESES_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("count", INT),
+    field_def!("chosen", INT),
+    field_def!("why", STRING),
+    field_def!("weights", FLOAT_LIST),
+]);
 
-/// A weak candidate (`eidos:map_pose`'s `weak`): the pose, its covariance and
-/// sigma as `pose`, and the tag it is posed from, with why it is weak.
-fn weak_pose_type() -> TypeExpr {
-    struct_type(&[
-        ("reference_from_camera", pose_type()),
-        ("covariance", list(float())),
-        ("sigma", sigma_type()),
-        ("source", string_type()),
-        ("tag", int()),
-        ("side_px", float()),
-        ("view_deg", float()),
-        ("rms_px", float()),
-        (
-            "rig",
-            struct_type(&[
-                ("reference_from_rig", pose_type()),
-                ("covariance", list(float())),
-            ]),
-        ),
-    ])
-}
+const RIG_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("reference_from_rig", POSE_TYPE),
+    field_def!("covariance", FLOAT_LIST),
+]);
 
-fn weak_pose_value(weak: &mapping::WeakPose) -> Value {
-    Value::Struct(vec![
+const POSE_ESTIMATE_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("reference_from_camera", POSE_TYPE),
+    field_def!("covariance", FLOAT_LIST),
+    field_def!("sigma", SIGMA_TYPE),
+    field_def!("source", STRING),
+    field_def!("rms_px", FLOAT),
+    field_def!("points", INT),
+    field_def!("hypotheses", HYPOTHESES_TYPE),
+    field_def!("rig", RIG_TYPE),
+]);
+
+const WEAK_POSE_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("reference_from_camera", POSE_TYPE),
+    field_def!("covariance", FLOAT_LIST),
+    field_def!("sigma", SIGMA_TYPE),
+    field_def!("source", STRING),
+    field_def!("tag", INT),
+    field_def!("side_px", FLOAT),
+    field_def!("view_deg", FLOAT),
+    field_def!("rms_px", FLOAT),
+    field_def!("rig", RIG_TYPE),
+]);
+
+fn weak_pose_value(weak: &mapping::WeakPose) -> HostValue {
+    HostValue::Struct(vec![
         entry(
             "reference_from_camera",
             pose_value(&weak.reference_from_camera),
@@ -684,40 +636,40 @@ fn weak_pose_value(weak: &mapping::WeakPose) -> Value {
         entry("covariance", covariance_value(&weak.covariance)),
         entry(
             "sigma",
-            Value::Struct(vec![
+            HostValue::Struct(vec![
                 entry("position_m", floats(&weak.sigma.position_m)),
                 entry("rotation_deg", floats(&weak.sigma.rotation_deg)),
             ]),
         ),
-        entry("source", Value::String(Cow::Borrowed(weak.source))),
-        entry("tag", Value::Int(i64::from(weak.tag))),
-        entry("side_px", Value::Float(weak.side_px)),
-        entry("view_deg", Value::Float(weak.view_deg)),
-        entry("rms_px", Value::Float(weak.rms_px)),
+        entry("source", HostValue::Text(weak.source.to_owned())),
+        entry("tag", HostValue::Int(i64::from(weak.tag))),
+        entry("side_px", HostValue::Float(weak.side_px)),
+        entry("view_deg", HostValue::Float(weak.view_deg)),
+        entry("rms_px", HostValue::Float(weak.rms_px)),
         entry("rig", rig_value(weak.rig.as_ref())),
     ])
 }
 
 /// The rig's pose (`rig` of a pose or a weak candidate); the identity with no
 /// covariance when the rig's offset is not configured.
-fn rig_value(rig: Option<&mapping::RigPose>) -> Value {
+fn rig_value(rig: Option<&mapping::RigPose>) -> HostValue {
     match rig {
-        Some(rig) => Value::Struct(vec![
+        Some(rig) => HostValue::Struct(vec![
             entry("reference_from_rig", pose_value(&rig.reference_from_rig)),
             entry("covariance", covariance_value(&rig.covariance)),
         ]),
-        None => Value::Struct(vec![
+        None => HostValue::Struct(vec![
             entry("reference_from_rig", identity_pose_value()),
-            entry("covariance", Value::List(Vec::new())),
+            entry("covariance", HostValue::List(Vec::new())),
         ]),
     }
 }
 
-fn pose_estimate_value(estimate: &mapping::PoseEstimate) -> Value {
-    let hypotheses = Value::Struct(vec![
-        entry("count", Value::Int(estimate.hypotheses.len() as i64)),
-        entry("chosen", Value::Int(estimate.chosen as i64)),
-        entry("why", Value::String(Cow::Owned(estimate.why.clone()))),
+fn pose_estimate_value(estimate: &mapping::PoseEstimate) -> HostValue {
+    let hypotheses = HostValue::Struct(vec![
+        entry("count", HostValue::Int(estimate.hypotheses.len() as i64)),
+        entry("chosen", HostValue::Int(estimate.chosen as i64)),
+        entry("why", HostValue::Text(estimate.why.clone())),
         entry(
             "weights",
             floats(
@@ -730,7 +682,7 @@ fn pose_estimate_value(estimate: &mapping::PoseEstimate) -> Value {
         ),
     ]);
     let rig = rig_value(estimate.rig.as_ref());
-    Value::Struct(vec![
+    HostValue::Struct(vec![
         entry(
             "reference_from_camera",
             pose_value(&estimate.reference_from_camera),
@@ -738,17 +690,14 @@ fn pose_estimate_value(estimate: &mapping::PoseEstimate) -> Value {
         entry("covariance", covariance_value(&estimate.covariance)),
         entry(
             "sigma",
-            Value::Struct(vec![
+            HostValue::Struct(vec![
                 entry("position_m", floats(&estimate.sigma.position_m)),
                 entry("rotation_deg", floats(&estimate.sigma.rotation_deg)),
             ]),
         ),
-        entry(
-            "source",
-            Value::String(Cow::Owned(estimate.source.to_owned())),
-        ),
-        entry("rms_px", Value::Float(estimate.rms_px)),
-        entry("points", Value::Int(estimate.points as i64)),
+        entry("source", HostValue::Text(estimate.source.to_owned())),
+        entry("rms_px", HostValue::Float(estimate.rms_px)),
+        entry("points", HostValue::Int(estimate.points as i64)),
         entry("hypotheses", hypotheses),
         entry("rig", rig),
     ])
@@ -779,97 +728,93 @@ fn camera_distortion(camera: Option<&eidos_calibration::CameraCalibration>) -> [
     })
 }
 
-impl DaedalusTypeExpr for MapPose {
-    const TYPE_KEY: &'static str = MAP_POSE_TYPE_KEY;
+const MAP_CALIBRATION_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("estimated", BOOL),
+    field_def!("rms_px", FLOAT),
+    field_def!("views", INT),
+    field_def!("frames", INT),
+    field_def!("model", STRING),
+    field_def!("fx", FLOAT),
+    field_def!("fy", FLOAT),
+    field_def!("cx", FLOAT),
+    field_def!("cy", FLOAT),
+    field_def!("distortion", FLOAT_LIST),
+]);
 
-    fn type_expr() -> TypeExpr {
-        struct_type(&[
-            ("frame", int()),
-            ("t_ns", int()),
-            ("state", string_type()),
-            ("reason", string_type()),
-            ("valid", bool_type()),
-            ("pose", pose_estimate_type()),
-            ("weak", TypeExpr::optional(weak_pose_type())),
-            (
-                "calibration",
-                struct_type(&[
-                    ("estimated", bool_type()),
-                    ("rms_px", float()),
-                    ("views", int()),
-                    ("frames", int()),
-                    ("model", string_type()),
-                    ("fx", float()),
-                    ("fy", float()),
-                    ("cx", float()),
-                    ("cy", float()),
-                    ("distortion", list(float())),
-                ]),
-            ),
-            (
-                "alignment",
-                struct_type(&[
-                    ("aligned", bool_type()),
-                    ("matched_tags", int()),
-                    ("residual_m", float()),
-                ]),
-            ),
-        ])
-    }
+const MAP_ALIGNMENT_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("aligned", BOOL),
+    field_def!("matched_tags", INT),
+    field_def!("residual_m", FLOAT),
+]);
+
+impl Typed for MapPose {
+    const KEY: TypeKey = TypeKey::new(MAP_POSE_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::Struct(&[
+        field_def!("frame", INT),
+        field_def!("t_ns", INT),
+        field_def!("state", STRING),
+        field_def!("reason", STRING),
+        field_def!("valid", BOOL),
+        field_def!("pose", POSE_ESTIMATE_TYPE),
+        field_def!("weak", TypeExpr::Optional(&WEAK_POSE_TYPE)),
+        field_def!("calibration", MAP_CALIBRATION_TYPE),
+        field_def!("alignment", MAP_ALIGNMENT_TYPE),
+    ]);
 }
 
-impl ToValue for MapPose {
-    fn to_value(&self) -> Value {
+impl MapPose {
+    pub fn to_host_value(&self) -> HostValue {
         // A pose that is not there reads as the identity with `valid: false`,
         // so the shape never changes.
         let pose = match &self.estimate {
             Some(estimate) => pose_estimate_value(estimate),
-            None => Value::Struct(vec![]),
+            None => HostValue::Struct(vec![]),
         };
-        Value::Struct(vec![
-            entry("frame", Value::Int(self.frame as i64)),
-            entry("t_ns", Value::Int(self.t_ns)),
-            entry("state", Value::String(Cow::Borrowed(self.state))),
-            entry("reason", Value::String(Cow::Owned(self.reason.clone()))),
-            entry("valid", Value::Bool(self.estimate.is_some())),
+        HostValue::Struct(vec![
+            entry("frame", HostValue::Int(self.frame as i64)),
+            entry("t_ns", HostValue::Int(self.t_ns)),
+            entry("state", HostValue::Text(self.state.to_owned())),
+            entry("reason", HostValue::Text(self.reason.clone())),
+            entry("valid", HostValue::Bool(self.estimate.is_some())),
             entry("pose", pose),
             // Unit (absent) when the frame has no weak candidate.
             entry(
                 "weak",
-                self.weak.as_ref().map_or(Value::Unit, weak_pose_value),
+                self.weak.as_ref().map_or(HostValue::Unit, weak_pose_value),
             ),
             entry(
                 "calibration",
-                Value::Struct(vec![
-                    entry("estimated", Value::Bool(self.calibration.estimated)),
-                    entry("rms_px", Value::Float(self.calibration.rms_px)),
-                    entry("views", Value::Int(self.calibration.views as i64)),
-                    entry("frames", Value::Int(self.calibration.frames as i64)),
-                    entry("revision", Value::Int(i64::from(self.calibration.revision))),
-                    entry("converged", Value::Bool(self.calibration.converged)),
-                    entry("width", Value::Int(self.calibration.width as i64)),
-                    entry("height", Value::Int(self.calibration.height as i64)),
-                    // The camera: `model` is "" and the values zero before
-                    // the mapper has one. `distortion` is k1..k6, p1, p2.
+                HostValue::Struct(vec![
+                    entry("estimated", HostValue::Bool(self.calibration.estimated)),
+                    entry("rms_px", HostValue::Float(self.calibration.rms_px)),
+                    entry("views", HostValue::Int(self.calibration.views as i64)),
+                    entry("frames", HostValue::Int(self.calibration.frames as i64)),
+                    entry(
+                        "revision",
+                        HostValue::Int(i64::from(self.calibration.revision)),
+                    ),
+                    entry("converged", HostValue::Bool(self.calibration.converged)),
+                    entry("width", HostValue::Int(self.calibration.width as i64)),
+                    entry("height", HostValue::Int(self.calibration.height as i64)),
                     entry(
                         "model",
-                        Value::String(Cow::Borrowed(camera_model(self.camera.as_ref()))),
+                        HostValue::Text(camera_model(self.camera.as_ref()).to_owned()),
                     ),
                     entry(
                         "fx",
-                        Value::Float(camera_value(self.camera.as_ref(), |c| c.intrinsics.fx)),
+                        HostValue::Float(camera_value(self.camera.as_ref(), |c| c.intrinsics.fx)),
                     ),
                     entry(
                         "fy",
-                        Value::Float(camera_value(self.camera.as_ref(), |c| c.intrinsics.fy)),
+                        HostValue::Float(camera_value(self.camera.as_ref(), |c| c.intrinsics.fy)),
                     ),
                     entry(
                         "cx",
-                        Value::Float(camera_value(self.camera.as_ref(), |c| c.intrinsics.cx)),
+                        HostValue::Float(camera_value(self.camera.as_ref(), |c| c.intrinsics.cx)),
                     ),
                     entry(
                         "cy",
-                        Value::Float(camera_value(self.camera.as_ref(), |c| c.intrinsics.cy)),
+                        HostValue::Float(camera_value(self.camera.as_ref(), |c| c.intrinsics.cy)),
                     ),
                     entry(
                         "distortion",
@@ -879,95 +824,80 @@ impl ToValue for MapPose {
             ),
             entry(
                 "alignment",
-                Value::Struct(vec![
-                    entry("aligned", Value::Bool(self.alignment.aligned)),
+                HostValue::Struct(vec![
+                    entry("aligned", HostValue::Bool(self.alignment.aligned)),
                     entry(
                         "matched_tags",
-                        Value::Int(self.alignment.matched_tags as i64),
+                        HostValue::Int(self.alignment.matched_tags as i64),
                     ),
-                    entry("residual_m", Value::Float(self.alignment.residual_m)),
+                    entry("residual_m", HostValue::Float(self.alignment.residual_m)),
                 ]),
             ),
         ])
     }
 }
 
-fn loop_correction_type() -> TypeExpr {
-    struct_type(&[
-        ("from", int()),
-        ("to", int()),
-        ("miss_m", float()),
-        (
-            "moved",
-            list(struct_type(&[
-                ("frame", int()),
-                ("from", pose_type()),
-                ("to", pose_type()),
-                ("scale", float()),
-            ])),
-        ),
-    ])
-}
+const LOOP_MOVED_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("frame", INT),
+    field_def!("from", POSE_TYPE),
+    field_def!("to", POSE_TYPE),
+    field_def!("scale", FLOAT),
+]);
 
-/// The fields of a delta that are not its sequence and run: the records.
-fn delta_content_types() -> Vec<(&'static str, TypeExpr)> {
-    vec![
-        ("points", points_type()),
-        ("removed_point_ids", list(int())),
-        ("keyframes", list(posed_frame_type())),
-        ("poses", list(posed_frame_type())),
-        ("tags", list(tag_type())),
-        ("loop_corrections", list(loop_correction_type())),
-    ]
-}
+const LOOP_CORRECTION_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("from", INT),
+    field_def!("to", INT),
+    field_def!("miss_m", FLOAT),
+    field_def!("moved", TypeExpr::List(&LOOP_MOVED_TYPE)),
+]);
 
-fn delta_content_values(delta: &MapDelta) -> Vec<StructFieldValue> {
+fn delta_content_values(delta: &MapDelta) -> Vec<(String, HostValue)> {
     vec![
         entry("points", points_value(&delta.points.points)),
         entry(
             "removed_point_ids",
-            Value::List(
+            HostValue::List(
                 delta
                     .removed_point_ids
                     .iter()
-                    .map(|id| Value::Int(i64::from(*id)))
+                    .map(|id| HostValue::Int(i64::from(*id)))
                     .collect(),
             ),
         ),
         entry(
             "keyframes",
-            Value::List(delta.keyframes.iter().map(posed_frame_value).collect()),
+            HostValue::List(delta.keyframes.iter().map(posed_frame_value).collect()),
         ),
         entry(
             "poses",
-            Value::List(delta.poses.iter().map(posed_frame_value).collect()),
+            HostValue::List(delta.poses.iter().map(posed_frame_value).collect()),
         ),
         entry(
             "tags",
-            Value::List(delta.tags.iter().map(tag_value).collect()),
+            HostValue::List(delta.tags.iter().map(tag_value).collect()),
         ),
         entry(
             "loop_corrections",
-            Value::List(
+            HostValue::List(
                 delta
                     .loop_corrections
                     .iter()
                     .map(|c| {
-                        Value::Struct(vec![
-                            entry("from", Value::Int(c.from as i64)),
-                            entry("to", Value::Int(c.to as i64)),
-                            entry("miss_m", Value::Float(c.miss_m)),
+                        HostValue::Struct(vec![
+                            entry("from", HostValue::Int(c.from as i64)),
+                            entry("to", HostValue::Int(c.to as i64)),
+                            entry("miss_m", HostValue::Float(c.miss_m)),
                             entry(
                                 "moved",
-                                Value::List(
+                                HostValue::List(
                                     c.moved
                                         .iter()
                                         .map(|m| {
-                                            Value::Struct(vec![
-                                                entry("frame", Value::Int(m.frame as i64)),
+                                            HostValue::Struct(vec![
+                                                entry("frame", HostValue::Int(m.frame as i64)),
                                                 entry("from", pose_value(&m.from)),
                                                 entry("to", pose_value(&m.to)),
-                                                entry("scale", Value::Float(m.scale)),
+                                                entry("scale", HostValue::Float(m.scale)),
                                             ])
                                         })
                                         .collect(),
@@ -981,198 +911,193 @@ fn delta_content_values(delta: &MapDelta) -> Vec<StructFieldValue> {
     ]
 }
 
-impl DaedalusTypeExpr for MapDelta {
-    const TYPE_KEY: &'static str = MAP_DELTA_TYPE_KEY;
-
-    fn type_expr() -> TypeExpr {
-        let mut fields = vec![("run_id", int()), ("seq", int())];
-        fields.extend(delta_content_types());
-        struct_type(&fields)
-    }
+impl Typed for MapDelta {
+    const KEY: TypeKey = TypeKey::new(MAP_DELTA_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::Struct(&[
+        field_def!("run_id", INT),
+        field_def!("seq", INT),
+        field_def!("points", POINTS_TYPE),
+        field_def!("removed_point_ids", INT_LIST),
+        field_def!("keyframes", TypeExpr::List(&POSED_FRAME_TYPE)),
+        field_def!("poses", TypeExpr::List(&POSED_FRAME_TYPE)),
+        field_def!("tags", TypeExpr::List(&TAG_TYPE)),
+        field_def!("loop_corrections", TypeExpr::List(&LOOP_CORRECTION_TYPE)),
+    ]);
 }
 
-impl ToValue for MapDelta {
-    fn to_value(&self) -> Value {
+impl MapDelta {
+    pub fn to_host_value(&self) -> HostValue {
         let mut fields = vec![
-            entry("run_id", Value::Int(self.run_id as i64)),
-            entry("seq", Value::Int(self.seq as i64)),
+            entry("run_id", HostValue::Int(self.run_id as i64)),
+            entry("seq", HostValue::Int(self.seq as i64)),
         ];
         fields.extend(delta_content_values(self));
-        Value::Struct(fields)
+        HostValue::Struct(fields)
     }
 }
 
-impl DaedalusTypeExpr for MapDeltaLog {
-    const TYPE_KEY: &'static str = MAP_DELTA_LOG_TYPE_KEY;
-
-    fn type_expr() -> TypeExpr {
-        let mut fields = vec![
-            ("run_id", int()),
-            ("from_seq", int()),
-            ("to_seq", int()),
-            ("truncated", bool_type()),
-            ("count", int()),
-        ];
-        fields.extend(delta_content_types());
-        struct_type(&fields)
-    }
+impl Typed for MapDeltaLog {
+    const KEY: TypeKey = TypeKey::new(MAP_DELTA_LOG_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::Struct(&[
+        field_def!("run_id", INT),
+        field_def!("from_seq", INT),
+        field_def!("to_seq", INT),
+        field_def!("truncated", BOOL),
+        field_def!("count", INT),
+        field_def!("points", POINTS_TYPE),
+        field_def!("removed_point_ids", INT_LIST),
+        field_def!("keyframes", TypeExpr::List(&POSED_FRAME_TYPE)),
+        field_def!("poses", TypeExpr::List(&POSED_FRAME_TYPE)),
+        field_def!("tags", TypeExpr::List(&TAG_TYPE)),
+        field_def!("loop_corrections", TypeExpr::List(&LOOP_CORRECTION_TYPE)),
+    ]);
 }
 
-impl ToValue for MapDeltaLog {
-    fn to_value(&self) -> Value {
+impl MapDeltaLog {
+    pub fn to_host_value(&self) -> HostValue {
         let mut fields = vec![
-            entry("run_id", Value::Int(self.run_id as i64)),
-            entry("from_seq", Value::Int(self.from_seq as i64)),
-            entry("to_seq", Value::Int(self.to_seq as i64)),
-            entry("truncated", Value::Bool(self.truncated)),
-            entry("count", Value::Int(self.count as i64)),
+            entry("run_id", HostValue::Int(self.run_id as i64)),
+            entry("from_seq", HostValue::Int(self.from_seq as i64)),
+            entry("to_seq", HostValue::Int(self.to_seq as i64)),
+            entry("truncated", HostValue::Bool(self.truncated)),
+            entry("count", HostValue::Int(self.count as i64)),
         ];
         fields.extend(delta_content_values(&self.changes));
-        Value::Struct(fields)
+        HostValue::Struct(fields)
     }
 }
 
-impl DaedalusTypeExpr for MapSnapshot {
-    const TYPE_KEY: &'static str = MAP_SNAPSHOT_TYPE_KEY;
-
-    fn type_expr() -> TypeExpr {
-        struct_type(&[
-            ("seq", int()),
-            ("run_id", int()),
-            ("tag_size_m", float()),
-            ("aligned", bool_type()),
-            ("estimated", bool_type()),
-            ("keyframes", list(int())),
-            ("keyframe_poses", list(posed_frame_type())),
-            ("points", points_type()),
-            ("tags", list(tag_type())),
-        ])
-    }
+impl Typed for MapSnapshot {
+    const KEY: TypeKey = TypeKey::new(MAP_SNAPSHOT_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::Struct(&[
+        field_def!("seq", INT),
+        field_def!("run_id", INT),
+        field_def!("tag_size_m", FLOAT),
+        field_def!("aligned", BOOL),
+        field_def!("estimated", BOOL),
+        field_def!("keyframes", INT_LIST),
+        field_def!("keyframe_poses", TypeExpr::List(&POSED_FRAME_TYPE)),
+        field_def!("points", POINTS_TYPE),
+        field_def!("tags", TypeExpr::List(&TAG_TYPE)),
+    ]);
 }
 
-impl ToValue for MapSnapshot {
-    fn to_value(&self) -> Value {
+impl MapSnapshot {
+    pub fn to_host_value(&self) -> HostValue {
         let s = &self.snapshot;
-        Value::Struct(vec![
-            entry("seq", Value::Int(s.seq as i64)),
-            entry("run_id", Value::Int(s.run_id as i64)),
-            entry("tag_size_m", Value::Float(s.tag_size_m)),
-            entry("aligned", Value::Bool(s.alignment.aligned)),
-            entry("estimated", Value::Bool(s.calibration.estimated)),
+        HostValue::Struct(vec![
+            entry("seq", HostValue::Int(s.seq as i64)),
+            entry("run_id", HostValue::Int(s.run_id as i64)),
+            entry("tag_size_m", HostValue::Float(s.tag_size_m)),
+            entry("aligned", HostValue::Bool(s.alignment.aligned)),
+            entry("estimated", HostValue::Bool(s.calibration.estimated)),
             entry(
                 "keyframes",
-                Value::List(s.keyframes.iter().map(|f| Value::Int(*f as i64)).collect()),
+                HostValue::List(
+                    s.keyframes
+                        .iter()
+                        .map(|f| HostValue::Int(*f as i64))
+                        .collect(),
+                ),
             ),
             entry(
                 "keyframe_poses",
-                Value::List(s.keyframe_poses.iter().map(posed_frame_value).collect()),
+                HostValue::List(s.keyframe_poses.iter().map(posed_frame_value).collect()),
             ),
             entry("points", points_value(&s.points)),
-            entry("tags", Value::List(s.tags.iter().map(tag_value).collect())),
+            entry(
+                "tags",
+                HostValue::List(s.tags.iter().map(tag_value).collect()),
+            ),
         ])
     }
 }
 
-fn sim3_type() -> TypeExpr {
-    struct_type(&[
-        ("scale", float()),
-        (
-            "rotation",
-            struct_type(&[
-                ("w", float()),
-                ("x", float()),
-                ("y", float()),
-                ("z", float()),
-            ]),
-        ),
-        ("translation", vector_type()),
-    ])
-}
+const SIM3_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("scale", FLOAT),
+    field_def!("rotation", QUAT_TYPE),
+    field_def!("translation", VECTOR_TYPE),
+]);
 
-fn sim3_value(t: &eidos_calibration::Sim3Transform) -> Value {
+fn sim3_value(t: &eidos_calibration::Sim3Transform) -> HostValue {
     let q = eidos_calibration::quaternion_from_rotation_matrix(t.rotation);
     let d = t.translation;
-    Value::Struct(vec![
-        entry("scale", Value::Float(t.scale)),
+    HostValue::Struct(vec![
+        entry("scale", HostValue::Float(t.scale)),
         entry(
             "rotation",
-            Value::Struct(vec![
-                entry("w", Value::Float(q.w)),
-                entry("x", Value::Float(q.x)),
-                entry("y", Value::Float(q.y)),
-                entry("z", Value::Float(q.z)),
+            HostValue::Struct(vec![
+                entry("w", HostValue::Float(q.w)),
+                entry("x", HostValue::Float(q.x)),
+                entry("y", HostValue::Float(q.y)),
+                entry("z", HostValue::Float(q.z)),
             ]),
         ),
         entry(
             "translation",
-            Value::Struct(vec![
-                entry("x", Value::Float(d.x)),
-                entry("y", Value::Float(d.y)),
-                entry("z", Value::Float(d.z)),
+            HostValue::Struct(vec![
+                entry("x", HostValue::Float(d.x)),
+                entry("y", HostValue::Float(d.y)),
+                entry("z", HostValue::Float(d.z)),
             ]),
         ),
     ])
 }
 
-impl DaedalusTypeExpr for MapTrajectory {
-    const TYPE_KEY: &'static str = MAP_TRAJECTORY_TYPE_KEY;
+const TRAJ_POSE_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("frame", INT),
+    field_def!("pose", POSE_TYPE),
+    field_def!("sigma", SIGMA_TYPE),
+    field_def!("keyframe", BOOL),
+    field_def!("revision", INT),
+]);
 
-    fn type_expr() -> TypeExpr {
-        struct_type(&[
-            ("run_id", int()),
-            ("epoch", int()),
-            ("from_seq", int()),
-            ("to_seq", int()),
-            (
-                "poses",
-                list(struct_type(&[
-                    ("frame", int()),
-                    ("pose", pose_type()),
-                    ("sigma", sigma_type()),
-                    ("keyframe", bool_type()),
-                    ("revision", int()),
-                ])),
-            ),
-            (
-                "corrections",
-                list(struct_type(&[
-                    ("epoch", int()),
-                    ("from_seq", int()),
-                    ("to_seq", int()),
-                    ("transform", sim3_type()),
-                    ("revision", int()),
-                ])),
-            ),
-        ])
-    }
+const TRAJ_CORRECTION_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("epoch", INT),
+    field_def!("from_seq", INT),
+    field_def!("to_seq", INT),
+    field_def!("transform", SIM3_TYPE),
+    field_def!("revision", INT),
+]);
+
+impl Typed for MapTrajectory {
+    const KEY: TypeKey = TypeKey::new(MAP_TRAJECTORY_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::Struct(&[
+        field_def!("run_id", INT),
+        field_def!("epoch", INT),
+        field_def!("from_seq", INT),
+        field_def!("to_seq", INT),
+        field_def!("poses", TypeExpr::List(&TRAJ_POSE_TYPE)),
+        field_def!("corrections", TypeExpr::List(&TRAJ_CORRECTION_TYPE)),
+    ]);
 }
 
-impl ToValue for MapTrajectory {
-    fn to_value(&self) -> Value {
-        Value::Struct(vec![
-            entry("run_id", Value::Int(self.run_id as i64)),
-            entry("epoch", Value::Int(self.epoch as i64)),
-            entry("from_seq", Value::Int(self.from_seq as i64)),
-            entry("to_seq", Value::Int(self.to_seq as i64)),
+impl MapTrajectory {
+    pub fn to_host_value(&self) -> HostValue {
+        HostValue::Struct(vec![
+            entry("run_id", HostValue::Int(self.run_id as i64)),
+            entry("epoch", HostValue::Int(self.epoch as i64)),
+            entry("from_seq", HostValue::Int(self.from_seq as i64)),
+            entry("to_seq", HostValue::Int(self.to_seq as i64)),
             entry(
                 "poses",
-                Value::List(
+                HostValue::List(
                     self.changes
                         .poses
                         .iter()
                         .map(|p| {
-                            Value::Struct(vec![
-                                entry("frame", Value::Int(p.frame as i64)),
+                            HostValue::Struct(vec![
+                                entry("frame", HostValue::Int(p.frame as i64)),
                                 entry("pose", pose_value(&p.pose)),
                                 entry(
                                     "sigma",
-                                    Value::Struct(vec![
+                                    HostValue::Struct(vec![
                                         entry("position_m", floats(&p.sigma.position_m)),
                                         entry("rotation_deg", floats(&p.sigma.rotation_deg)),
                                     ]),
                                 ),
-                                entry("keyframe", Value::Bool(p.keyframe)),
-                                entry("revision", Value::Int(p.revision as i64)),
+                                entry("keyframe", HostValue::Bool(p.keyframe)),
+                                entry("revision", HostValue::Int(p.revision as i64)),
                             ])
                         })
                         .collect(),
@@ -1180,17 +1105,17 @@ impl ToValue for MapTrajectory {
             ),
             entry(
                 "corrections",
-                Value::List(
+                HostValue::List(
                     self.changes
                         .corrections
                         .iter()
                         .map(|c| {
-                            Value::Struct(vec![
-                                entry("epoch", Value::Int(self.epoch as i64)),
-                                entry("from_seq", Value::Int(c.from_seq as i64)),
-                                entry("to_seq", Value::Int(c.to_seq as i64)),
+                            HostValue::Struct(vec![
+                                entry("epoch", HostValue::Int(self.epoch as i64)),
+                                entry("from_seq", HostValue::Int(c.from_seq as i64)),
+                                entry("to_seq", HostValue::Int(c.to_seq as i64)),
                                 entry("transform", sim3_value(&c.transform)),
-                                entry("revision", Value::Int(c.revision as i64)),
+                                entry("revision", HostValue::Int(c.revision as i64)),
                             ])
                         })
                         .collect(),
@@ -1200,39 +1125,36 @@ impl ToValue for MapTrajectory {
     }
 }
 
-impl DaedalusTypeExpr for MapTiming {
-    const TYPE_KEY: &'static str = MAP_TIMING_TYPE_KEY;
+const MAP_TIMING_STAGE_TYPE: TypeExpr =
+    TypeExpr::Struct(&[field_def!("name", STRING), field_def!("ms", FLOAT)]);
 
-    fn type_expr() -> TypeExpr {
-        struct_type(&[
-            ("frame", int()),
-            ("t_ns", int()),
-            ("frame_ms", float()),
-            ("map_ms", float()),
-            (
-                "stages",
-                list(struct_type(&[("name", string_type()), ("ms", float())])),
-            ),
-        ])
-    }
+impl Typed for MapTiming {
+    const KEY: TypeKey = TypeKey::new(MAP_TIMING_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::Struct(&[
+        field_def!("frame", INT),
+        field_def!("t_ns", INT),
+        field_def!("frame_ms", FLOAT),
+        field_def!("map_ms", FLOAT),
+        field_def!("stages", TypeExpr::List(&MAP_TIMING_STAGE_TYPE)),
+    ]);
 }
 
-impl ToValue for MapTiming {
-    fn to_value(&self) -> Value {
-        Value::Struct(vec![
-            entry("frame", Value::Int(self.frame as i64)),
-            entry("t_ns", Value::Int(self.t_ns)),
-            entry("frame_ms", Value::Float(self.frame_ms)),
-            entry("map_ms", Value::Float(self.map_ms)),
+impl MapTiming {
+    pub fn to_host_value(&self) -> HostValue {
+        HostValue::Struct(vec![
+            entry("frame", HostValue::Int(self.frame as i64)),
+            entry("t_ns", HostValue::Int(self.t_ns)),
+            entry("frame_ms", HostValue::Float(self.frame_ms)),
+            entry("map_ms", HostValue::Float(self.map_ms)),
             entry(
                 "stages",
-                Value::List(
+                HostValue::List(
                     self.stages
                         .iter()
                         .map(|(name, ms)| {
-                            Value::Struct(vec![
-                                entry("name", Value::String(Cow::Borrowed(name))),
-                                entry("ms", Value::Float(*ms)),
+                            HostValue::Struct(vec![
+                                entry("name", HostValue::Text((*name).to_owned())),
+                                entry("ms", HostValue::Float(*ms)),
                             ])
                         })
                         .collect(),
@@ -1275,7 +1197,7 @@ fn same_map(a: &Option<Arc<Bytes>>, b: &Option<Arc<Bytes>>) -> bool {
 
 /// The mapper a saved map starts (`LiveMapper::with_map`): the camera and the
 /// map come from the file, the settings from the node's config.
-fn load_mapper(key: &BuildKey, map: &Bytes) -> Result<mapping::LiveMapper, NodeError> {
+fn load_mapper(key: &BuildKey, map: &Bytes) -> Result<mapping::LiveMapper, Fault> {
     mapping::LiveMapper::with_map(mapper_config(key), &mut map.bytes.as_slice()).map_err(map_error)
 }
 
@@ -1394,7 +1316,7 @@ fn trajectory_output(
     run_id: u64,
     seq: u64,
     delta: &mapping::TrajectoryDelta,
-) -> Result<Arc<MapTrajectory>, NodeError> {
+) -> Result<Arc<MapTrajectory>, Fault> {
     // The oldest tick's buffers are reused for this one.
     let mut tick = if ticks.len() >= TRAJECTORY_LOG_TICKS {
         ticks.pop_front().map(|(_, d)| d).unwrap_or_default()
@@ -1405,7 +1327,7 @@ fn trajectory_output(
     ticks.push_back((seq, tick));
     let ticks = &*ticks;
     pool.fill(
-        || Ok::<_, NodeError>(MapTrajectory::default()),
+        || Ok::<_, Fault>(MapTrajectory::default()),
         |out| {
             out.run_id = run_id;
             out.epoch = epoch;
@@ -1417,22 +1339,22 @@ fn trajectory_output(
                 out.changes.poses.extend_from_slice(&d.poses);
                 out.changes.corrections.extend_from_slice(&d.corrections);
             }
-            Ok::<(), NodeError>(())
+            Ok::<(), Fault>(())
         },
     )
 }
 
 /// The `trajectory` output of a tick without a mapper: no changes.
-fn empty_trajectory(state: &mut MappingState) -> Result<Arc<MapTrajectory>, NodeError> {
+fn empty_trajectory(state: &mut MappingState) -> Result<Arc<MapTrajectory>, Fault> {
     let epoch = state.epoch;
     state.trajectories.fill(
-        || Ok::<_, NodeError>(MapTrajectory::default()),
+        || Ok::<_, Fault>(MapTrajectory::default()),
         |out| {
             *out = MapTrajectory {
                 epoch,
                 ..MapTrajectory::default()
             };
-            Ok::<(), NodeError>(())
+            Ok::<(), Fault>(())
         },
     )
 }
@@ -1445,7 +1367,7 @@ fn self_cal_prior(
     lens: Option<eidos_calibration::LensModel>,
     width: u32,
     height: u32,
-) -> Result<Option<eidos_calibration::CameraPrior>, NodeError> {
+) -> Result<Option<eidos_calibration::CameraPrior>, Fault> {
     let Some(camera) = calibration.filter(|camera| !camera.is_calibrated()) else {
         return Ok(None);
     };
@@ -1457,7 +1379,10 @@ fn self_cal_prior(
     }
     let prior = spec
         .to_calibration_prior(camera.lens.lens_model(), width, height)
-        .map_err(NodeError::Handler)?;
+        .map_err(|_| Fault {
+            code: 1,
+            reason: "invalid self-calibration camera prior",
+        })?;
     Ok((lens == Some(prior.calibration.lens_model)).then_some(prior))
 }
 
@@ -1509,8 +1434,11 @@ fn mapper_config(key: &BuildKey) -> mapping::MapperConfig {
     config
 }
 
-fn map_error(error: mapping::MapError) -> NodeError {
-    NodeError::Handler(error.to_string())
+fn map_error(_error: mapping::MapError) -> Fault {
+    Fault {
+        code: 1,
+        reason: "mapping operation failed",
+    }
 }
 
 /// Copies the detector ports into `out`, the tags the mapper takes. Without
@@ -1520,12 +1448,13 @@ fn fill_tags(
     detections: Option<&Detections>,
     rejected: Option<&RejectedMarkers>,
     refined: Option<&RefinedCorners>,
-) -> Result<bool, NodeError> {
+) -> Result<bool, Fault> {
     let Some(detections) = detections else {
         if rejected.is_some() || refined.is_some() {
-            return Err(NodeError::Handler(
-                "rejected and refined_corners need the detections they belong to".to_owned(),
-            ));
+            return Err(Fault {
+                code: 1,
+                reason: "rejected and refined_corners need the detections they belong to",
+            });
         }
         return Ok(false);
     };
@@ -1580,9 +1509,9 @@ fn pose_without_mapper(
     frame: u64,
     t_ns: i64,
     reason: String,
-) -> Result<Arc<MapPose>, NodeError> {
+) -> Result<Arc<MapPose>, Fault> {
     poses.fill(
-        || Ok::<_, NodeError>(MapPose::default()),
+        || Ok::<_, Fault>(MapPose::default()),
         |pose| {
             pose.frame = frame;
             pose.t_ns = t_ns;
@@ -1651,10 +1580,10 @@ fn log_output(
     logs: &mut OutputPool<MapDeltaLog>,
     log: &mapping::DeltaLog,
     scratch: &mut mapping::MapDelta,
-) -> Result<Arc<MapDeltaLog>, NodeError> {
+) -> Result<Arc<MapDeltaLog>, Fault> {
     log.write_to(scratch);
     logs.fill(
-        || Ok::<_, NodeError>(MapDeltaLog::default()),
+        || Ok::<_, Fault>(MapDeltaLog::default()),
         |out| {
             out.run_id = log.run_id();
             out.from_seq = log.from_seq();
@@ -1662,56 +1591,38 @@ fn log_output(
             out.truncated = log.truncated();
             out.count = log.deltas() as u64;
             fill_delta(&mut out.changes, scratch);
-            Ok::<(), NodeError>(())
+            Ok::<(), Fault>(())
         },
     )
 }
 
-/// `mapping.live_map`: the live mapper of the frames, with the pose, map
-/// delta, snapshot and timing of each tick.
-/// The frame's attached pyramid levels (companions at levels 1, 2, ...,
-/// finest first), as views for the mapper: each from `resident` (staged by
-/// [`stage_resident`]). The levels stop at the first one missing.
+/// On Styx `next`, frames carry no companion pyramid levels, so the mapper
+/// builds its own pyramid from level 0.
 fn host_pyramid<'a>(
-    frame: &'a FrameLease,
-    resident: &'a ResidentLevels,
-) -> Result<Vec<BorrowedLuma<'a>>, NodeError> {
-    let mut levels = Vec::new();
-    for level in 1..=u8::MAX {
-        let Some(companion) = frame.pyramid_level(level) else {
-            break;
-        };
-        let read = resident.get(usize::from(level), companion);
-        levels.push(BorrowedLuma::from_frame(read).map_err(node_error)?);
-    }
-    Ok(levels)
+    _frame: &'a FrameLease,
+    _resident: &'a ResidentLevels,
+) -> Result<Vec<BorrowedLuma<'a>>, Fault> {
+    Ok(Vec::new())
 }
 
-/// Stages the frame (slot 0) and its pyramid levels (slot `level`) in
-/// `resident`: the mapper reads each many times (calibration, LK, corners),
-/// so an uncached one is read through its host copy, made once per frame
-/// and shared with the other stages; the others are read in place.
-fn stage_resident(frame: &Arc<FrameLease>, resident: &mut ResidentLevels) -> Result<(), NodeError> {
+/// Stages the frame (slot 0) in `resident`: the mapper reads it many times
+/// (calibration, LK, corners), so an uncached one is read through its host
+/// copy, made once per frame and shared with the other stages.
+fn stage_resident(frame: &Arc<FrameLease>, resident: &mut ResidentLevels) -> Result<(), Fault> {
     let mut copies = eidos_core::stage_timing::CopyStats::default();
     let [first, rest @ ..] = &mut resident.copies;
     *first = shared_resident(frame, 0, frame, &mut copies).map_err(node_error)?;
-    for (index, slot) in rest.iter_mut().enumerate() {
-        let level = index as u8 + 1;
-        *slot = match frame.pyramid_level(level) {
-            Some(companion) => {
-                shared_resident(frame, level, companion, &mut copies).map_err(node_error)?
-            }
-            None => None,
-        };
+    for slot in rest.iter_mut() {
+        *slot = None;
     }
     Ok(())
 }
 
 #[node(
-    id = "mapping.live_map",
+    id = "eidos:mapping.live_map",
     summary = "Live mapper: camera pose and a growing map from tags and features, with per-tick deltas and rate-limited snapshots",
     inputs(
-        "frame",
+        port(name = frame, type_key = "styx:framelease"),
         "calibration",
         "detections",
         "rejected",
@@ -1736,12 +1647,12 @@ fn stage_resident(frame: &Arc<FrameLease>, resident: &mut ResidentLevels) -> Res
 #[allow(clippy::type_complexity)]
 pub fn mapping_live_map(
     frame: Arc<FrameLease>,
-    calibration: Option<CameraCalibration>,
+    calibration: Option<&CameraCalibration>,
     detections: Option<Arc<Detections>>,
     rejected: Option<Arc<RejectedMarkers>>,
     refined_corners: Option<Arc<RefinedCorners>>,
-    extrinsics: Option<CameraExtrinsics>,
-    layout: Option<KnownTagPoses>,
+    extrinsics: Option<&CameraExtrinsics>,
+    layout: Option<&KnownTagPoses>,
     map: Option<Arc<Bytes>>,
     save: Option<bool>,
     config: MappingConfig,
@@ -1756,8 +1667,11 @@ pub fn mapping_live_map(
         Option<Arc<Bytes>>,
         Arc<MapTrajectory>,
     ),
-    NodeError,
+    Fault,
 > {
+    let calibration = calibration.copied();
+    let extrinsics = extrinsics.copied();
+    let layout = layout.cloned();
     wait_complete(&frame)?;
     // An uncalibrated camera (`fx` or `fy` 0) is no calibration: the node
     // self-calibrates, with its lens as the hint.
@@ -1766,9 +1680,11 @@ pub fn mapping_live_map(
     let prior = self_cal_prior(calibration.as_ref(), lens, width, height)?;
     let calibration = calibration.filter(CameraCalibration::is_calibrated);
     stage_resident(&frame, &mut state.resident)?;
-    let image = BorrowedLuma::from_frame(state.resident.get(0, &frame)).map_err(node_error)?;
-    let grey = image;
-    let t_ns = frame.meta().timestamp as i64;
+    let (frame_width, frame_height) = {
+        let image = BorrowedLuma::from_frame(state.resident.get(0, &frame)).map_err(node_error)?;
+        (image.width(), image.height())
+    };
+    let t_ns = frame.timestamp_ns() as i64;
     let external = fill_tags(
         &mut state.tags,
         detections.as_deref(),
@@ -1852,15 +1768,16 @@ pub fn mapping_live_map(
     // The internal detector (no detections wired in) reads the frame's own
     // half-size level when the host attaches one and it is a box reduction
     // (checked); with detections the calibrator does not read the frame.
-    let calibration_levels = if tags.is_none() {
-        host_pyramid(&frame, &state.resident)?
-    } else {
-        Vec::new()
-    };
     if let Phase::Calibrating {
         calibrator, frames, ..
     } = &mut state.phase
     {
+        let calibration_levels = if tags.is_none() {
+            host_pyramid(&frame, &state.resident)?
+        } else {
+            Vec::new()
+        };
+        let grey = BorrowedLuma::from_frame(state.resident.get(0, &frame)).map_err(node_error)?;
         calibrator
             .observe_with_pyramid(grey, &calibration_levels, tags, t_ns)
             .map_err(map_error)?;
@@ -1917,21 +1834,21 @@ pub fn mapping_live_map(
     if let Some(reason) = waiting {
         let pose = pose_without_mapper(&mut state.poses, frame_index, t_ns, reason)?;
         let delta = state.deltas.fill(
-            || Ok::<_, NodeError>(MapDelta::default()),
+            || Ok::<_, Fault>(MapDelta::default()),
             |delta| {
                 *delta = MapDelta::default();
-                Ok::<(), NodeError>(())
+                Ok::<(), Fault>(())
             },
         )?;
         let timing = state.timings.fill(
-            || Ok::<_, NodeError>(MapTiming::default()),
+            || Ok::<_, Fault>(MapTiming::default()),
             |timing| {
                 *timing = MapTiming {
                     frame: frame_index,
                     t_ns,
                     ..MapTiming::default()
                 };
-                Ok::<(), NodeError>(())
+                Ok::<(), Fault>(())
             },
         )?;
         let delta_log = log_output(&mut state.logs, &state.log, &mut state.log_scratch)?;
@@ -1952,6 +1869,12 @@ pub fn mapping_live_map(
     // due this frame replaces the mapper's camera, and once it has converged
     // the refiner is dropped.
     if let Some(calibrator) = refiner.as_mut() {
+        let calibration_levels = if tags.is_none() {
+            host_pyramid(&frame, &state.resident)?
+        } else {
+            Vec::new()
+        };
+        let grey = BorrowedLuma::from_frame(state.resident.get(0, &frame)).map_err(node_error)?;
         calibrator
             .observe_with_pyramid(grey, &calibration_levels, tags, t_ns)
             .map_err(map_error)?;
@@ -1969,44 +1892,36 @@ pub fn mapping_live_map(
     // The camera this frame is mapped with (online calibration may refine it
     // within the frame, which the next frame reports).
     let camera = mapper.camera();
-    let (frame_width, frame_height) = (grey.width(), grey.height());
-    // Without a companion, the half-size level a tag stage of this graph
-    // built for the frame (the same box reduction the mapper would build)
-    // is taken instead of building it again.
-    let shared_half = if frame.pyramid_level(1).is_none() {
-        crate::aruco::shared_level(&frame, 1)
-    } else {
-        None
-    };
-    // The frame is read in place (or from its copy, when uncached), and the
-    // tracker reads the last tick's the same way.
-    let input = mapping::FrameInput::new(t_ns, state.resident.get(0, &frame));
-    let previous = if state.previous_copied {
-        Some(state.previous_resident.get(0, &frame))
-    } else {
-        state.previous.as_deref()
-    };
-    let input = match previous {
-        Some(previous) => input.with_previous(previous),
-        None => input,
-    };
-    // The half-size level the mapper reads as a box reduction: the host's
-    // (the frame's pyramid companion) passes the sampled check only when it
-    // is one, and an ISP scaler's level (its own filter, or a truncating box)
-    // makes the mapper build its own. The shared level is a box built here.
-    let input = match (frame.pyramid_level(1), shared_half.as_deref()) {
-        (Some(companion), _) => input.with_half(state.resident.get(1, companion)),
-        (None, Some(level)) => input.with_trusted_half(level),
-        (None, None) => input,
-    };
-    let input = match tags {
-        Some(tags) => input.with_tags(tags),
-        None => input,
-    };
     let processed = if state.inject > 0 {
         state.inject -= 1;
         Err(mapping::MapError::Internal("injected mapper fault".into()))
     } else {
+        // Without a companion, the half-size level a tag stage of this graph
+        // built for the frame (the same box reduction the mapper would build)
+        // is taken instead of building it again.
+        let shared_half = crate::aruco::shared_level(&frame, 1);
+        // The frame is read in place (or from its copy, when uncached), and the
+        // tracker reads the last tick's the same way.
+        let input = mapping::FrameInput::new(t_ns, state.resident.get(0, &frame));
+        let previous = if state.previous_copied {
+            Some(state.previous_resident.get(0, &frame))
+        } else {
+            state.previous.as_deref()
+        };
+        let input = match previous {
+            Some(previous) => input.with_previous(previous),
+            None => input,
+        };
+        // The half-size level the mapper reads as a box reduction: the shared
+        // level is a box built here.
+        let input = match shared_half.as_deref() {
+            Some(level) => input.with_trusted_half(level),
+            None => input,
+        };
+        let input = match tags {
+            Some(tags) => input.with_tags(tags),
+            None => input,
+        };
         mapper.process(input)
     };
     let out = match processed {
@@ -2033,7 +1948,7 @@ pub fn mapping_live_map(
     state.previous = (!state.previous_copied).then(|| Arc::clone(&frame));
 
     let pose = state.poses.fill(
-        || Ok::<_, NodeError>(MapPose::default()),
+        || Ok::<_, Fault>(MapPose::default()),
         |pose| {
             pose.frame = frame_index;
             pose.t_ns = t_ns;
@@ -2052,15 +1967,15 @@ pub fn mapping_live_map(
             pose.calibration.width = frame_width;
             pose.calibration.height = frame_height;
             pose.alignment = out.alignment;
-            Ok::<(), NodeError>(())
+            Ok::<(), Fault>(())
         },
     )?;
     let delta_in = out.delta;
     let delta = state.deltas.fill(
-        || Ok::<_, NodeError>(MapDelta::default()),
+        || Ok::<_, Fault>(MapDelta::default()),
         |delta| {
             fill_delta(delta, delta_in);
-            Ok::<(), NodeError>(())
+            Ok::<(), Fault>(())
         },
     )?;
     state.log.push(delta_in);
@@ -2075,7 +1990,7 @@ pub fn mapping_live_map(
         out.trajectory,
     )?;
     let timing = state.timings.fill(
-        || Ok::<_, NodeError>(MapTiming::default()),
+        || Ok::<_, Fault>(MapTiming::default()),
         |timing| {
             timing.frame = frame_index;
             timing.t_ns = t_ns;
@@ -2083,7 +1998,7 @@ pub fn mapping_live_map(
             timing.map_ms = out.map_ms;
             timing.stages.clear();
             timing.stages.extend_from_slice(out.stage_ms);
-            Ok::<(), NodeError>(())
+            Ok::<(), Fault>(())
         },
     )?;
 
@@ -2093,9 +2008,10 @@ pub fn mapping_live_map(
     state.save_high = saving;
     let saved = if rising {
         let mut bytes = Vec::new();
-        mapper
-            .save_map(&mut bytes)
-            .map_err(|e| NodeError::Handler(format!("saving the map: {e}")))?;
+        mapper.save_map(&mut bytes).map_err(|_| Fault {
+            code: 1,
+            reason: "saving the map failed",
+        })?;
         Some(Arc::new(Bytes { bytes }))
     } else {
         None
@@ -2109,7 +2025,7 @@ pub fn mapping_live_map(
         state.last_snapshot_ns = Some(t_ns);
         Some(state.snapshots.fill(
             || {
-                Ok::<_, NodeError>(MapSnapshot {
+                Ok::<_, Fault>(MapSnapshot {
                     snapshot: mapping::MapSnapshot::empty(
                         mapping::CalibrationInfo::default(),
                         camera,
@@ -2221,9 +2137,9 @@ mod tests {
         assert!(self_cal_prior(Some(&zero_sigma), lens, 640, 400).is_err());
     }
 
-    fn field<'a>(value: &'a Value, name: &str) -> &'a Value {
+    fn field<'a>(value: &'a HostValue, name: &str) -> &'a HostValue {
         match value {
-            Value::Struct(fields) => &fields.iter().find(|f| f.name == name).expect(name).value,
+            HostValue::Struct(fields) => &fields.iter().find(|(k, _)| k == name).expect(name).1,
             other => panic!("not a struct: {other:?}"),
         }
     }
@@ -2232,8 +2148,8 @@ mod tests {
     /// candidate's fields with it; the type declares it optional.
     #[test]
     fn map_pose_exposes_the_weak_candidate() {
-        let absent = MapPose::default().to_value();
-        assert!(matches!(field(&absent, "weak"), Value::Unit));
+        let absent = MapPose::default().to_host_value();
+        assert!(matches!(field(&absent, "weak"), HostValue::Unit));
         let weak = mapping::WeakPose {
             reference_from_camera: se3_identity_pose(),
             covariance: [[0.0; 6]; 6],
@@ -2252,14 +2168,14 @@ mod tests {
             weak: Some(weak),
             ..MapPose::default()
         }
-        .to_value();
+        .to_host_value();
         let value = field(&pose, "weak");
-        assert!(matches!(field(value, "tag"), Value::Int(7)));
+        assert!(matches!(field(value, "tag"), HostValue::Int(7)));
         assert!(
-            matches!(field(value, "source"), Value::String(s) if s == "lone small tag, not mapped")
+            matches!(field(value, "source"), HostValue::Text(s) if s == "lone small tag, not mapped")
         );
-        assert!(matches!(field(value, "side_px"), Value::Float(v) if *v == 22.0));
-        let declared = MapPose::type_expr();
+        assert!(matches!(field(value, "side_px"), HostValue::Float(v) if *v == 22.0));
+        let declared = <MapPose as Typed>::EXPR;
         let TypeExpr::Struct(fields) = declared else {
             panic!("map_pose is a struct")
         };
@@ -2286,7 +2202,7 @@ mod tests {
             rms_px: 0.6,
             rig,
         };
-        let rig_of = |value: &Value| field(field(value, "weak"), "rig").clone();
+        let rig_of = |value: &HostValue| field(field(value, "weak"), "rig").clone();
         let with = MapPose {
             weak: Some(weak(Some(mapping::RigPose {
                 reference_from_rig: se3_identity_pose(),
@@ -2294,19 +2210,21 @@ mod tests {
             }))),
             ..MapPose::default()
         }
-        .to_value();
-        let Value::Struct(fields) = rig_of(&with) else {
+        .to_host_value();
+        let HostValue::Struct(fields) = rig_of(&with) else {
             panic!("rig is a struct")
         };
         assert_eq!(fields.len(), 2);
-        assert!(matches!(field(&rig_of(&with), "covariance"), Value::List(c) if c.len() == 36));
+        assert!(matches!(field(&rig_of(&with), "covariance"), HostValue::List(c) if c.len() == 36));
         let without = MapPose {
             weak: Some(weak(None)),
             ..MapPose::default()
         }
-        .to_value();
-        assert!(matches!(field(&rig_of(&without), "covariance"), Value::List(c) if c.is_empty()));
-        let TypeExpr::Struct(pose_fields) = MapPose::type_expr() else {
+        .to_host_value();
+        assert!(
+            matches!(field(&rig_of(&without), "covariance"), HostValue::List(c) if c.is_empty())
+        );
+        let TypeExpr::Struct(pose_fields) = <MapPose as Typed>::EXPR else {
             panic!("map_pose is a struct")
         };
         let weak_ty = &pose_fields
@@ -2317,7 +2235,7 @@ mod tests {
         let TypeExpr::Optional(inner) = weak_ty else {
             panic!("weak is optional")
         };
-        let TypeExpr::Struct(weak_fields) = inner.as_ref() else {
+        let TypeExpr::Struct(weak_fields) = *inner else {
             panic!("weak is a struct")
         };
         assert!(weak_fields.iter().any(|f| f.name == "rig"));

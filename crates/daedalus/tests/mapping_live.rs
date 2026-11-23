@@ -7,23 +7,22 @@ mod common;
 use eidos_daedalus::ids;
 use std::sync::Arc;
 
-use daedalus::data::daedalus_type::DaedalusTypeExpr;
-use daedalus::data::model::Value;
-use daedalus::data::to_value::ToValue;
-use daedalus::runtime::handles::PortHandle;
-use daedalus::transport::Payload;
+use common::TestGraph;
+use daedalus::host::HostValue;
+use daedalus_types::Typed;
 use eidos_aruco::ArucoDictionaryKind;
-use eidos_core::FrameLease;
+use eidos_core::{
+    ColorRange, ColorSpace, FourCc, FrameLease, FrameLeaseCompat as _, MediaFormat, Resolution,
+    allocate_host_frame, frame_from_visible_bytes,
+};
 use eidos_daedalus::mapping::{
     LensSetting, MapDelta, MapDeltaLog, MapPoints, MapPose, MapSnapshot, MapTrajectory,
-    MappingConfig, MappingState, mapping_live_map_impl,
+    MappingConfig, MappingState, mapping_live_map as mapping_live_map_impl,
 };
 use eidos_daedalus::templates::ports;
 use eidos_daedalus::types::{
     CameraCalibration, KnownTagPoses, KnownTagValue, Pose3, RejectedMarkers,
 };
-use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
-use styx_core::daedalus::shared_frame_payload;
 
 use common::alloc::{CountingAllocator, allocations_during};
 
@@ -115,13 +114,14 @@ fn frame_at(camera_x: f64, index: usize) -> Arc<FrameLease> {
         })
         .collect();
     let (cx, cy) = (f64::from(WIDTH) / 2.0, f64::from(HEIGHT) / 2.0);
-    let mut frame = FrameFixture::new(FixtureSize {
-        width: WIDTH,
-        height: HEIGHT,
-    })
-    .pattern(FixturePattern::Solid(128))
-    .build()
-    .expect("frame");
+    let format = MediaFormat::new(
+        FourCc::R8,
+        Resolution::new(WIDTH, HEIGHT).expect("non-zero resolution"),
+        ColorSpace::Unknown,
+        ColorRange::Full,
+    );
+    let mut frame =
+        allocate_host_frame(format, index as u64 * 500_000_000, None, None).expect("frame");
     frame
         .visible_rows_mut(0)
         .expect("rows")
@@ -145,7 +145,6 @@ fn frame_at(camera_x: f64, index: usize) -> Arc<FrameLease> {
                 };
             }
         });
-    frame.meta_mut().timestamp = index as u64 * 500_000_000;
     Arc::new(frame)
 }
 
@@ -187,12 +186,12 @@ fn run_with(frames: usize, layout: Option<KnownTagPoses>, config: MappingConfig)
         .map(|index| {
             let (pose, delta, snapshot, _timing, log, _saved, trajectory) = mapping_live_map_impl(
                 frame(index),
-                calibration,
+                calibration.as_ref(),
                 None,
                 None,
                 None,
                 None,
-                layout.clone(),
+                layout.as_ref(),
                 None,
                 None,
                 config,
@@ -222,7 +221,7 @@ fn uncached_frames_map_exactly_as_host_frames() {
                 let Ok(host) = Arc::try_unwrap(host) else {
                     unreachable!("a new frame has one owner")
                 };
-                let host = Arc::new(host.with_box_pyramid(3, 1).expect("pyramid"));
+                let host = Arc::new(common::with_half_level(host));
                 let frame = if uncached {
                     Arc::new(common::uncached(&host))
                 } else {
@@ -230,7 +229,7 @@ fn uncached_frames_map_exactly_as_host_frames() {
                 };
                 let (pose, delta, ..) = mapping_live_map_impl(
                     frame,
-                    Some(calibration()),
+                    Some(&calibration()),
                     None,
                     None,
                     None,
@@ -268,7 +267,7 @@ fn a_saved_map_starts_a_run_that_poses_on_its_first_frame() {
         let save = Some(index >= 9);
         let (_, _, _, _, _, out, _) = mapping_live_map_impl(
             frame(index),
-            Some(calibration()),
+            Some(&calibration()),
             None,
             None,
             None,
@@ -393,34 +392,42 @@ fn check_delta_logs(runs: &[Tick]) -> (usize, usize) {
 #[test]
 fn the_node_runs_in_a_graph_with_no_config_set() {
     let registry = common::registry();
-    let node = |port: &str| PortHandle::new("node", port);
-    let mut builder = registry
-        .graph_builder()
-        .expect("builder")
-        .input_typed::<FrameLease>(ports::FRAME)
-        .and_then(|builder| builder.try_node_id(ids::LIVE_MAP, "node"))
-        .and_then(|builder| builder.try_connect(ports::FRAME, &node("frame")))
-        .expect("graph");
+    let mut b = TestGraph::new();
+    b.host_frame_input(ports::FRAME, false);
+    b.add_node(ids::LIVE_MAP, "node");
+    b.from_host(ports::FRAME, "node", "frame");
     for output in ["pose", "delta", "snapshot", "timing", "delta_log"] {
-        builder = builder
-            .try_connect(&node(output), output)
-            .expect("connect output");
+        b.to_host("node", output, output);
     }
-    let mut host = common::compile(&registry, builder.build());
+    let mut host = common::compile(&registry, b.build());
     for index in 0..3 {
-        host.push_payload(ports::FRAME, shared_frame_payload(frame(index)));
-        let telemetry = host
-            .tick()
+        host.host()
+            .feed_typed(ports::FRAME, frame(index))
+            .expect("feed frame");
+        let report = host
+            .step()
             .unwrap_or_else(|error| panic!("tick {index}: {error}"));
-        host.recycle_telemetry(telemetry);
-        let pose = host.take_payload("pose").expect("pose");
-        let pose = pose.get_ref::<MapPose>().expect("pose type");
+        assert_eq!(report.faults, 0, "tick {index} faulted: {report:?}");
+        let pose = host
+            .host()
+            .take::<MapPose>("pose")
+            .expect("take pose")
+            .expect("pose");
         assert_eq!(pose.state, "bootstrapping");
         assert!(pose.reason.starts_with("calibrating"), "{}", pose.reason);
         assert!(pose.estimate.is_none());
-        host.take_payload("delta").expect("delta");
-        host.take_payload("timing").expect("timing");
-        host.take_payload("delta_log").expect("delta_log");
+        host.host()
+            .take_value("delta")
+            .expect("take delta")
+            .expect("delta");
+        host.host()
+            .take_value("timing")
+            .expect("take timing")
+            .expect("timing");
+        host.host()
+            .take_value("delta_log")
+            .expect("take delta_log")
+            .expect("delta_log");
     }
 }
 
@@ -429,34 +436,32 @@ fn the_node_runs_in_a_graph_with_no_config_set() {
 #[test]
 fn a_zero_calibration_input_is_absent_and_the_node_calibrates() {
     let registry = common::registry();
-    let node = |port: &str| PortHandle::new("node", port);
-    let mut builder = registry
-        .graph_builder()
-        .expect("builder")
-        .input_typed::<FrameLease>(ports::FRAME)
-        .and_then(|builder| builder.input_typed::<CameraCalibration>("calibration"))
-        .and_then(|builder| builder.try_node_id(ids::LIVE_MAP, "node"))
-        .and_then(|builder| builder.try_connect(ports::FRAME, &node("frame")))
-        .and_then(|builder| builder.try_connect("calibration", &node("calibration")))
-        .expect("graph");
+    let mut b = TestGraph::new();
+    b.host_frame_input(ports::FRAME, false);
+    b.host_input_typed::<CameraCalibration>("calibration", false);
+    b.add_node(ids::LIVE_MAP, "node");
+    b.from_host(ports::FRAME, "node", "frame");
+    b.from_host("calibration", "node", "calibration");
     for output in ["pose", "delta", "snapshot", "timing", "delta_log"] {
-        builder = builder
-            .try_connect(&node(output), output)
-            .expect("connect output");
+        b.to_host("node", output, output);
     }
-    let mut host = common::compile(&registry, builder.build());
+    let mut host = common::compile(&registry, b.build());
     for index in 0..2 {
-        host.push_payload(ports::FRAME, shared_frame_payload(frame(index)));
-        host.push_payload(
-            "calibration",
-            Payload::owned(CameraCalibration::TYPE_KEY, CameraCalibration::default()),
-        );
-        let telemetry = host
-            .tick()
+        host.host()
+            .feed_typed(ports::FRAME, frame(index))
+            .expect("feed frame");
+        host.host()
+            .feed_typed("calibration", Arc::new(CameraCalibration::default()))
+            .expect("feed calibration");
+        let report = host
+            .step()
             .unwrap_or_else(|error| panic!("tick {index}: {error}"));
-        host.recycle_telemetry(telemetry);
-        let pose = host.take_payload("pose").expect("pose");
-        let pose = pose.get_ref::<MapPose>().expect("pose type");
+        assert_eq!(report.faults, 0, "tick {index} faulted: {report:?}");
+        let pose = host
+            .host()
+            .take::<MapPose>("pose")
+            .expect("take pose")
+            .expect("pose");
         assert!(
             pose.reason
                 .starts_with(&format!("calibrating {}/7200 frames", index + 1)),
@@ -465,9 +470,18 @@ fn a_zero_calibration_input_is_absent_and_the_node_calibrates() {
         );
         assert!(pose.camera.is_none());
         assert!(!pose.calibration.estimated);
-        host.take_payload("delta").expect("delta");
-        host.take_payload("timing").expect("timing");
-        host.take_payload("delta_log").expect("delta_log");
+        host.host()
+            .take_value("delta")
+            .expect("take delta")
+            .expect("delta");
+        host.host()
+            .take_value("timing")
+            .expect("take timing")
+            .expect("timing");
+        host.host()
+            .take_value("delta_log")
+            .expect("take delta_log")
+            .expect("delta_log");
     }
 }
 
@@ -682,10 +696,10 @@ fn the_trajectory_port_rebuilds_the_whole_trajectory() {
         }
     }
     assert!(corrections > 0, "nothing was corrected");
-    let Value::Struct(fields) = runs[39].4.to_value() else {
+    let HostValue::Struct(fields) = runs[39].4.to_host_value() else {
         panic!("trajectory is not a struct");
     };
-    let names: Vec<&str> = fields.iter().map(|f| f.name.as_str()).collect();
+    let names: Vec<&str> = fields.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(
         names,
         [
@@ -697,7 +711,7 @@ fn the_trajectory_port_rebuilds_the_whole_trajectory() {
             "corrections"
         ]
     );
-    assert_eq!(MapTrajectory::TYPE_KEY, "eidos:map_trajectory");
+    assert_eq!(MapTrajectory::KEY.as_str(), "eidos:map_trajectory");
 }
 
 /// The delta log on the default snapshot rate: a log merges the deltas since
@@ -743,7 +757,7 @@ fn rejected_markers_need_their_detections() {
     let mut state = MappingState::default();
     let result = mapping_live_map_impl(
         frame(0),
-        Some(calibration()),
+        Some(&calibration()),
         None,
         Some(Arc::new(RejectedMarkers::default())),
         None,
@@ -774,23 +788,31 @@ fn the_outputs_serialize_to_their_documented_shapes() {
         },
         ..MapDelta::default()
     };
-    let Value::Struct(fields) = delta.to_value() else {
+    let HostValue::Struct(fields) = delta.to_host_value() else {
         panic!("delta is not a struct");
     };
     let points = fields
         .iter()
-        .find(|f| f.name == "points")
-        .and_then(|f| match &f.value {
-            Value::Struct(points) => Some(points),
+        .find(|(name, _)| name == "points")
+        .and_then(|(_, value)| match value {
+            HostValue::Struct(points) => Some(points),
             _ => None,
         })
         .expect("points");
     let bytes = |name: &str| -> Vec<u8> {
         points
             .iter()
-            .find(|f| f.name == name)
-            .and_then(|f| match &f.value {
-                Value::Bytes(b) => Some(b.to_vec()),
+            .find(|(k, _)| k == name)
+            .and_then(|(_, value)| match value {
+                HostValue::List(items) => Some(
+                    items
+                        .iter()
+                        .map(|v| match v {
+                            HostValue::Int(b) => *b as u8,
+                            other => panic!("expected byte int, got {other:?}"),
+                        })
+                        .collect(),
+                ),
                 _ => None,
             })
             .expect(name)
@@ -819,13 +841,13 @@ fn the_outputs_serialize_to_their_documented_shapes() {
     assert_eq!(bytes("grey"), delta.points.points.grey);
 
     let pose = MapPose::default();
-    let Value::Struct(fields) = pose.to_value() else {
+    let HostValue::Struct(fields) = pose.to_host_value() else {
         panic!("pose is not a struct");
     };
     assert!(
         fields
             .iter()
-            .any(|f| f.name == "valid" && f.value == Value::Bool(false))
+            .any(|(name, value)| name == "valid" && *value == HostValue::Bool(false))
     );
 }
 
@@ -838,12 +860,14 @@ fn a_failed_mapper_is_rebuilt_after_its_backoff() {
     state.inject_mapper_faults(3);
     let mut errors = Vec::new();
     for index in 0..25usize {
-        let mut f = Arc::into_inner(frame(index)).expect("one owner");
+        let base = frame(index);
+        let pixels = common::visible_bytes(&base);
         // 100 ms apart.
-        f.meta_mut().timestamp = index as u64 * 100_000_000;
+        let f = frame_from_visible_bytes(*base.format(), index as u64 * 100_000_000, &pixels)
+            .expect("frame");
         let result = mapping_live_map_impl(
             Arc::new(f),
-            Some(calibration()),
+            Some(&calibration()),
             None,
             None,
             None,
@@ -901,7 +925,7 @@ fn tags_and_the_live_map_allocate_nothing_once_warm() {
         let (count, result) = allocations_during(|| {
             mapping_live_map_impl(
                 image,
-                calibration,
+                calibration.as_ref(),
                 None,
                 None,
                 None,

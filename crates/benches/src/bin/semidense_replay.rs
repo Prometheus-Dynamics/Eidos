@@ -33,7 +33,10 @@ use eidos_calibration::{
     CameraCalibration, CameraIntrinsics, DistortionCoefficients, LensModel, RotationMatrix3,
     Se3Transform, Translation3,
 };
-use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
+use eidos_core::{
+    BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FrameLease, FramePool, MediaFormat,
+    Resolution, packed_layouts,
+};
 use eidos_depth::{DepthMap, SemiDenseConfig, SemiDenseFilter, downsample_halvings};
 use eidos_reconstruction::{
     CloudConfig, DepthImage, ExtractionConfig, IntegrationConfig, MeshExtractor, PlyFormat,
@@ -277,24 +280,23 @@ fn grey_lease(
     pixels: &[u8],
     width: usize,
     height: usize,
-    pool: &BufferPool,
+    pool: &FramePool,
 ) -> Result<FrameLease, BoxError> {
     let size = width * height;
-    let mut buffer = pool.lease();
-    buffer.resize(size);
-    buffer.as_mut_slice().copy_from_slice(&pixels[..size]);
     let format = MediaFormat::new(
         FourCc::GREY,
         Resolution::new(width as u32, height as u32).ok_or("size")?,
         ColorSpace::Unknown,
         ColorRange::Unknown,
     );
-    Ok(FrameLease::single_plane(
-        FrameMeta::new(format, 0),
-        buffer,
-        size,
-        width,
-    ))
+    let layouts = packed_layouts(FourCc::GREY, width as u32, height as u32, None, None)?;
+    let mut frame = pool.acquire(FrameEntry::new(0, 0, format, layouts))?;
+    {
+        let mut planes = frame.write().ok_or("frame not writable")?;
+        let plane = planes.plane(0).ok_or("missing plane 0")?;
+        plane.data[..size].copy_from_slice(&pixels[..size]);
+    }
+    Ok(frame)
 }
 
 fn base64(bytes: &[u8]) -> String {
@@ -416,7 +418,7 @@ fn main() -> Result<(), BoxError> {
         ..IntegrationConfig::default()
     })
     .map_err(|e| format!("{e:?}"))?;
-    let pool = BufferPool::with_limits(4, hw * hh / 4 + 64, 4);
+    let pool: FramePool<()> = FramePool::host(4, BufferSize::new((hw * hh / 4 + 64).max(1), 0))?;
 
     let mut readers: Vec<BufReader<File>> = args
         .raws

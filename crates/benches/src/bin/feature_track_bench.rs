@@ -31,7 +31,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
+use eidos_core::{
+    BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FrameLease, FramePool, MediaFormat,
+    Resolution, layouts_from_slice, plane_layout_with_stride,
+};
 use eidos_daedalus::feature_tracks::{
     FeatureDetector, FeatureLkConfig, FeaturePointsConfig, FeatureTracksState, ReplenishConfig,
     features_track_impl,
@@ -145,25 +148,26 @@ impl Frames {
 /// A grey frame lease over `pixels` (tight rows), as the live mapper builds
 /// its frames; with `--stride` the rows are copied into a padded buffer, so the
 /// node reads a stride larger than the width.
-fn lease(args: &Args, pool: &BufferPool, pixels: &[u8], index: u64) -> BenchResult<FrameLease> {
+fn lease(args: &Args, pool: &FramePool, pixels: &[u8], index: u64) -> BenchResult<FrameLease> {
     let stride = args.stride.max(args.width);
-    let len = stride * args.height;
-    let mut buffer = pool.lease();
-    buffer.resize(len);
-    for (row, src) in pixels.chunks_exact(args.width).enumerate() {
-        buffer.as_mut_slice()[row * stride..row * stride + args.width].copy_from_slice(src);
-    }
+    let resolution = Resolution::new(args.width as u32, args.height as u32).ok_or("size")?;
     let format = MediaFormat::new(
         FourCc::GREY,
-        ColorRange::Unknown,
-        Resolution::new(args.width as u32, args.height as u32).ok_or("size")?,
+        resolution,
         ColorSpace::Unknown,
+        ColorRange::Unknown,
     );
-    let frame = FrameLease::single_plane(FrameMeta::new(format, index), buffer, len, stride);
-    if args.companions == 0 {
-        return Ok(frame);
+    let layout = plane_layout_with_stride(resolution.width, resolution.height, stride);
+    let layouts = layouts_from_slice(&[layout])?;
+    let mut frame = pool.acquire(FrameEntry::new(index, index, format, layouts))?;
+    {
+        let mut planes = frame.write().ok_or("frame not writable")?;
+        let plane = planes.plane(0).ok_or("missing plane 0")?;
+        for (row, src) in pixels.chunks_exact(args.width).enumerate() {
+            plane.data[row * stride..row * stride + args.width].copy_from_slice(src);
+        }
     }
-    Ok(frame.with_box_pyramid(args.companions, 1)?)
+    Ok(frame)
 }
 
 /// Nearest-rank percentile of `sorted` (ascending), in the same unit.
@@ -204,7 +208,10 @@ fn main() -> BenchResult<()> {
         next_file: 0,
         current: None,
     };
-    let pool = BufferPool::with_limits(8, size.max(args.stride * args.height), 8);
+    let pool: FramePool<()> = FramePool::host(
+        8,
+        BufferSize::new(size.max(args.stride * args.height).max(1), 0),
+    )?;
     let mut state = FeatureTracksState::default();
     let mut pixels = vec![0u8; size];
 

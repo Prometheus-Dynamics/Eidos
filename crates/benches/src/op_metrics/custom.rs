@@ -16,7 +16,9 @@ use eidos_aruco::{
     CompactRunImage, DecodeQuadsArgs, QuadDetectionDecoder, QuadDetectionDecoderConfig, dictionary,
     scale_coord_between_levels,
 };
-use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
+use eidos_core::{
+    ColorRange, ColorSpace, FourCc, FrameLease, MediaFormat, Resolution, frame_from_visible_bytes,
+};
 use eidos_depth::{StereoBm, StereoBmConfig, StereoSgbm, StereoSgbmConfig};
 use eidos_detectors::aruco::{
     ArucoMaskPrep, ArucoMaskPrepConfig, CandidateQuadFinder, CandidateQuadFinderConfig,
@@ -301,34 +303,24 @@ fn err<E: std::fmt::Debug>(e: E) -> String {
 }
 
 fn grey_frame(data: &[u8], size: BenchFrameSize, index: u64) -> Result<FrameLease, String> {
-    let (w, h) = (size.width as usize, size.height as usize);
-    let pool = BufferPool::with_limits(1, w * h, 1);
-    let mut buffer = pool.lease();
-    buffer.resize(w * h);
-    buffer.as_mut_slice().copy_from_slice(data);
     let format = MediaFormat::new(
-        ColorRange::Unknown,
         FourCc::GREY,
         Resolution::new(size.width, size.height).ok_or("size")?,
         ColorSpace::Unknown,
+        ColorRange::Unknown,
     );
-    Ok(FrameLease::single_plane(
-        FrameMeta::new(format, index),
-        buffer,
-        w * h,
-        w,
-    ))
+    frame_from_visible_bytes(format, index, data).map_err(err)
 }
 
 fn r8_frame(data: &[u8], w: usize, h: usize) -> Result<FrameLease, String> {
     let resolution = Resolution::new(w as u32, h as u32).ok_or("size")?;
-    let format = MediaFormat::new(FourCc::R8, resolution, ColorSpace::Unknown);
-    let mut frame = FrameLease::allocate_host_owned(format, 0).map_err(err)?;
-    let mut rows = frame.visible_rows_mut(0).map_err(err)?;
-    rows.for_each_row_mut(|y, mut row| {
-        row.data()[..w].copy_from_slice(&data[y * w..(y + 1) * w]);
-    });
-    Ok(frame)
+    let format = MediaFormat::new(
+        FourCc::R8,
+        resolution,
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
+    frame_from_visible_bytes(format, 0, data).map_err(err)
 }
 
 fn half(data: &[u8], w: usize, h: usize) -> Vec<u8> {
@@ -358,7 +350,9 @@ fn fast(size: BenchFrameSize, iterations: u64) -> Result<u64, String> {
     let mut keypoints = Vec::new();
     let mut sum = 0;
     for _ in 0..iterations {
-        detector.detect(img, &mut keypoints).map_err(err)?;
+        detector
+            .detect(img.as_borrowed(), &mut keypoints)
+            .map_err(err)?;
         sum += keypoints.len() as u64;
     }
     Ok(sum)
@@ -380,7 +374,9 @@ fn good_features(size: BenchFrameSize, iterations: u64) -> Result<u64, String> {
     let mut corners = Vec::new();
     let mut sum = 0;
     for _ in 0..iterations {
-        detector.detect(img, &mut corners).map_err(err)?;
+        detector
+            .detect(img.as_borrowed(), &mut corners)
+            .map_err(err)?;
         sum += corners.len() as u64;
     }
     Ok(sum)
@@ -391,7 +387,7 @@ fn corner_subpix(size: BenchFrameSize, iterations: u64) -> Result<u64, String> {
     let img = luma(&data, size)?;
     let mut initial = Vec::new();
     GoodFeatures::new(gftt_config())
-        .detect(img, &mut initial)
+        .detect(img.as_borrowed(), &mut initial)
         .map_err(err)?;
     let mut subpix = CornerSubPix::new(CornerSubPixConfig::default());
     let mut corners = Vec::with_capacity(initial.len());
@@ -399,7 +395,9 @@ fn corner_subpix(size: BenchFrameSize, iterations: u64) -> Result<u64, String> {
     for _ in 0..iterations {
         corners.clear();
         corners.extend_from_slice(&initial);
-        subpix.refine(img, &mut corners).map_err(err)?;
+        subpix
+            .refine(img.as_borrowed(), &mut corners)
+            .map_err(err)?;
         sum += corners.len() as u64;
     }
     Ok(sum)
@@ -412,7 +410,7 @@ fn orb(size: BenchFrameSize, iterations: u64) -> Result<u64, String> {
     let (mut keypoints, mut descriptors) = (Vec::new(), BinaryDescriptors::default());
     let mut sum = 0;
     for _ in 0..iterations {
-        orb.detect_and_compute(img, &mut keypoints, &mut descriptors)
+        orb.detect_and_compute(img.as_borrowed(), &mut keypoints, &mut descriptors)
             .map_err(err)?;
         sum += keypoints.len() as u64;
     }
@@ -427,7 +425,7 @@ fn brief(size: BenchFrameSize, iterations: u64) -> Result<u64, String> {
         threshold: 20,
         ..FastConfig::default()
     })
-    .detect(img, &mut points)
+    .detect(img.as_borrowed(), &mut points)
     .map_err(err)?;
     let mut brief = Brief::new(BriefConfig::default());
     let (mut keypoints, mut descriptors): (Vec<KeyPoint>, _) = (
@@ -439,7 +437,7 @@ fn brief(size: BenchFrameSize, iterations: u64) -> Result<u64, String> {
         keypoints.clear();
         keypoints.extend_from_slice(&points);
         brief
-            .compute(img, &mut keypoints, &mut descriptors)
+            .compute(img.as_borrowed(), &mut keypoints, &mut descriptors)
             .map_err(err)?;
         sum += keypoints.len() as u64;
     }
@@ -451,7 +449,7 @@ fn feature_pyramid(size: BenchFrameSize, iterations: u64) -> Result<u64, String>
     let img = luma(&data, size)?;
     let mut sum = 0;
     for _ in 0..iterations {
-        let levels = orb_pyramid(img, 8, 1.2, 31);
+        let levels = orb_pyramid(img.as_borrowed(), 8, 1.2, 31);
         sum += black_box(levels.len()) as u64;
     }
     Ok(sum)
@@ -484,12 +482,8 @@ fn matching(size: BenchFrameSize, iterations: u64) -> Result<u64, String> {
 fn lucas_kanade(size: BenchFrameSize, iterations: u64) -> Result<u64, String> {
     let a = image(Scene::Texture, size);
     let b = image(Scene::Moved, size);
-    let prev = grey_frame(&a, size, 1)?
-        .with_box_pyramid(1, 1)
-        .map_err(err)?;
-    let current = grey_frame(&b, size, 2)?
-        .with_box_pyramid(1, 1)
-        .map_err(err)?;
+    let prev = grey_frame(&a, size, 1)?;
+    let current = grey_frame(&b, size, 2)?;
     let mut corners = Vec::new();
     GoodFeatures::new(GoodFeaturesConfig {
         max_corners: 500,

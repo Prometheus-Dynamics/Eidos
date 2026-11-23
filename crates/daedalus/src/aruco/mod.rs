@@ -15,10 +15,10 @@
 //! | `eidos:detectors.track_plan` | `frame` | `track` (`eidos:track_state`), `full_frame`, `windows` (`eidos:track_windows`), `probation` (`eidos:track_windows`), `search_frame`, `sliced_quads` |
 //! | `eidos:detectors.track_windows` | `frame`, `windows`, `full_quads`, `sliced_quads`, `track` | `quads` |
 //! | `eidos:detectors.track_probation` | `frame`, `track`, `probation` | `detections`, `rejected`, `refined_corners` |
-//! | `eidos:detectors.track_loss` | `frame`, `track`, `windows`, `detections`, `refined_corners`, `probation_*` | `second_frame`, `recovery_windows`, `full_frame` |
-//! | `eidos:detectors.track_coarse` | `frame`, `track`, `windows`, `second_frame`, `detections`, `refined_corners`, `probation_*` | `detections`, `rejected`, `refined_corners` |
+//! | `eidos:detectors.track_loss` | `frame`, `track`, `windows`, `detections`, `refined_corners`, `probation_*` | `second_frame`, `recovery_windows`, `full_frame`, `second_pass` |
+//! | `eidos:detectors.track_coarse` | `frame`, `track`, `windows`, `second_pass`, `detections`, `refined_corners`, `probation_*` | `detections`, `rejected`, `refined_corners` |
 //! | `eidos:detectors.track_fine_windows` | `frame`, `track`, `windows`, `full_frame`, `detections`, `rejected`, `refined_corners` | `detections`, `rejected`, `refined_corners` |
-//! | `eidos:detectors.track_fine_band` | `frame`, `track`, `windows`, `second_frame` | `detections`, `rejected`, `refined_corners` |
+//! | `eidos:detectors.track_fine_band` | `frame`, `track`, `windows`, `second_pass` | `detections`, `rejected`, `refined_corners` |
 //! | `eidos:detectors.track_update` | `track`, `detections`, `rejected`, `refined_corners`, `second_*`, `probation_*`, `coarse_*`, `band_*`, `full_frame`, `full_rejected` | `detections`, `rejected`, `refined_corners` |
 //!
 //! `frame` is a Styx `FrameLease` (`styx:framelease`). Mask prep runs on the
@@ -49,8 +49,8 @@ mod tracked_config;
 mod tracked_stages;
 
 pub use decode::{
-    DecodeConfig, DecodeNode, DecodeNodeHandle, DecodeState, RefineConfig, RefineNode,
-    RefineNodeHandle, RefineState, ValidateConfig, ValidateNode, ValidateNodeHandle, ValidateState,
+    DECODE_NODE, DecodeConfig, DecodeState, REFINE_NODE, RefineConfig, RefineState, VALIDATE_NODE,
+    ValidateConfig, ValidateState, decode, refine, validate,
 };
 pub use group::{
     APRILTAG_DETECTOR_GROUP_ID, APRILTAG_TRACKED_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID,
@@ -58,28 +58,28 @@ pub use group::{
     register_detector_groups, tracked_group_ports, tracked_group_stages,
 };
 pub use mask::{
-    MaskPrepConfig, MaskPrepNode, MaskPrepNodeHandle, MaskPrepRunsNode, MaskPrepRunsNodeHandle,
-    MaskPrepRunsState, MaskPrepState,
+    MASK_PREP_NODE, MASK_PREP_RUNS_NODE, MaskPrepConfig, MaskPrepRunsState, MaskPrepState,
+    mask_prep, mask_prep_runs,
 };
 pub use params::{Dictionary, LossSearch, Sampler};
 pub use pose::{
-    CalibrationUncertainty, Lens, MultiTagPoseConfig, MultiTagPoseNode, MultiTagPoseNodeHandle,
-    MultiTagPoseState, PoseConfig, PoseNode, PoseNodeHandle, PoseState,
+    CalibrationUncertainty, Lens, MULTI_TAG_POSE_NODE, MultiTagPoseConfig, MultiTagPoseState,
+    POSE_NODE, PoseConfig, PoseState, multi_tag_pose, pose,
 };
 pub use quads::{
-    QuadConfig, QuadsFromRunsNode, QuadsFromRunsNodeHandle, QuadsFromRunsState, QuadsNode,
-    QuadsNodeHandle, QuadsState, rescale_quads_to_frame, subpixel_quads_to_frame,
+    QUADS_FROM_RUNS_NODE, QUADS_NODE, QuadConfig, QuadsFromRunsState, QuadsState, quads,
+    quads_from_runs, rescale_quads_to_frame, subpixel_quads_to_frame,
 };
 pub use telemetry::NodeTelemetry;
 pub use tracked_config::TrackedGroupConfig;
 pub use tracked_stages::{
-    PassOutputs, TRACK_STATE_TYPE_KEY, TRACK_WINDOWS_TYPE_KEY, TrackCoarseNode,
-    TrackCoarseNodeHandle, TrackCoarseState, TrackFineBandNode, TrackFineBandNodeHandle,
-    TrackFineBandState, TrackFineWindowsNode, TrackFineWindowsNodeHandle, TrackFineWindowsState,
-    TrackLossNode, TrackLossNodeHandle, TrackLossState, TrackPlanNode, TrackPlanNodeHandle,
-    TrackPlanState, TrackProbationNode, TrackProbationNodeHandle, TrackProbationState, TrackState,
-    TrackUpdateNode, TrackUpdateNodeHandle, TrackUpdateState, TrackWindows, TrackWindowsNode,
-    TrackWindowsNodeHandle, TrackWindowsState,
+    PassOutputs, TRACK_COARSE_NODE, TRACK_FINE_BAND_NODE, TRACK_FINE_WINDOWS_NODE, TRACK_LOSS_NODE,
+    TRACK_PLAN_NODE, TRACK_PROBATION_NODE, TRACK_STATE_TYPE_KEY, TRACK_UPDATE_NODE,
+    TRACK_WINDOWS_NODE, TRACK_WINDOWS_TYPE_KEY, TrackCoarseState, TrackFineBandState,
+    TrackFineWindowsState, TrackLossState, TrackPlanState, TrackProbationState, TrackState,
+    TrackUpdateState, TrackWindows, TrackWindowsConfig, TrackWindowsState, track_coarse,
+    track_fine_band, track_fine_windows, track_loss, track_plan, track_probation, track_update,
+    track_windows,
 };
 
 /// Full node ids of the ArUco stage nodes (and every other hand-written

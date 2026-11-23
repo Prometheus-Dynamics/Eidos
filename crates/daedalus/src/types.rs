@@ -36,15 +36,15 @@
 //! are Eidos values registered under their own keys
 //! ([`crate::catalog::type_key`]).
 
-use std::borrow::Cow;
-
-use daedalus::data::daedalus_type::DaedalusTypeExpr;
-use daedalus::data::model::{StructField, StructFieldValue, TypeExpr, Value, ValueType};
-use daedalus::data::to_value::ToValue;
-use daedalus::type_key;
+use daedalus::host::{HostValue, ValueSerializers};
+use daedalus::prelude::Value;
+use daedalus_types::{
+    Code, Error as TypeError, FromLiteral, Literal, Scalar, TypeExpr, TypeKey, Typed,
+};
 use eidos_aruco::{ArucoDetection2d, ArucoDetections, ArucoQuad, ArucoQuads, CompactRunImage};
-use eidos_core::MaskFrame;
+use eidos_core::{FrameLeaseCompat, MaskFrame};
 
+pub const FRAME_TYPE_KEY: &str = "styx:framelease";
 pub const MASK_TYPE_KEY: &str = "eidos:mask";
 pub const RUNS_TYPE_KEY: &str = "eidos:runs";
 pub const QUADS_TYPE_KEY: &str = "eidos:quads";
@@ -61,6 +61,15 @@ pub const BYTES_TYPE_KEY: &str = "eidos:bytes";
 pub const LUT_TYPE_KEY: &str = "eidos:lut";
 pub const DRAW_PRIMITIVES_TYPE_KEY: &str = "eidos:draw_primitives";
 
+macro_rules! impl_opaque_typed {
+    ($($ty:ty => $key:expr),* $(,)?) => {$(
+        impl Typed for $ty {
+            const KEY: TypeKey = TypeKey::new($key);
+            const EXPR: TypeExpr = TypeExpr::Opaque(TypeKey::new($key));
+        }
+    )*};
+}
+
 /// Where a mask or run image sits in its frame's pyramid.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PyramidPlacement {
@@ -76,20 +85,19 @@ pub struct PyramidPlacement {
 }
 
 impl PyramidPlacement {
-    fn fields(&self) -> [StructFieldValue; 5] {
+    fn fields(&self) -> [(String, HostValue); 5] {
         [
-            field("level", Value::Int(i64::from(self.level))),
-            field("width", Value::Int(i64::from(self.width))),
-            field("height", Value::Int(i64::from(self.height))),
-            field("frame_width", Value::Int(i64::from(self.frame_width))),
-            field("frame_height", Value::Int(i64::from(self.frame_height))),
+            field("level", HostValue::Int(i64::from(self.level))),
+            field("width", HostValue::Int(i64::from(self.width))),
+            field("height", HostValue::Int(i64::from(self.height))),
+            field("frame_width", HostValue::Int(i64::from(self.frame_width))),
+            field("frame_height", HostValue::Int(i64::from(self.frame_height))),
         ]
     }
 }
 
 /// A foreground byte mask (`eidos:mask`): 255 foreground, 0 background, on
 /// one pyramid level of a frame.
-#[type_key(MASK_TYPE_KEY)]
 pub struct Mask {
     pub mask: MaskFrame,
     pub placement: PyramidPlacement,
@@ -97,7 +105,6 @@ pub struct Mask {
 
 /// Foreground runs (`eidos:runs`): per-row `RowRun`s of the same
 /// foreground a [`Mask`] holds, without the mask.
-#[type_key(RUNS_TYPE_KEY)]
 #[derive(Clone, Debug, Default)]
 pub struct Runs {
     pub runs: CompactRunImage,
@@ -194,14 +201,12 @@ pub struct TagPoses {
 }
 
 /// An encoded file's bytes (`eidos:bytes`), for the decoders.
-#[type_key(BYTES_TYPE_KEY)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Bytes {
     pub bytes: Vec<u8>,
 }
 
 /// A 256-entry lookup table (`eidos:lut`).
-#[type_key(LUT_TYPE_KEY)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LookupTable {
     pub table: [u8; 256],
@@ -219,81 +224,85 @@ impl Default for LookupTable {
 }
 
 /// Shapes to draw (`eidos:draw_primitives`).
-#[type_key(DRAW_PRIMITIVES_TYPE_KEY)]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DrawPrimitives {
     pub primitives: Vec<eidos_draw::DrawPrimitive>,
 }
 
-pub(crate) fn field(name: &str, value: Value) -> StructFieldValue {
-    StructFieldValue {
-        name: name.to_owned(),
-        value,
-    }
+impl_opaque_typed! {
+    Mask => MASK_TYPE_KEY,
+    Runs => RUNS_TYPE_KEY,
+    Bytes => BYTES_TYPE_KEY,
+    LookupTable => LUT_TYPE_KEY,
+    DrawPrimitives => DRAW_PRIMITIVES_TYPE_KEY,
 }
 
-pub(crate) fn struct_type(fields: &[(&str, TypeExpr)]) -> TypeExpr {
-    TypeExpr::Struct(
-        fields
-            .iter()
-            .map(|(name, ty)| StructField {
-                name: (*name).to_owned(),
-                ty: ty.clone(),
-            })
-            .collect(),
-    )
+pub(crate) fn field(name: &str, value: HostValue) -> (String, HostValue) {
+    (name.to_owned(), value)
 }
 
-pub(crate) fn int() -> TypeExpr {
-    TypeExpr::Scalar(ValueType::Int)
-}
+pub(crate) const INT_TYPE: TypeExpr = TypeExpr::Scalar(Scalar::Int);
+pub(crate) const FLOAT_TYPE: TypeExpr = TypeExpr::Scalar(Scalar::Float);
+pub(crate) const BOOL_TYPE: TypeExpr = TypeExpr::Scalar(Scalar::Bool);
+pub(crate) const STRING_TYPE: TypeExpr = TypeExpr::Scalar(Scalar::String);
+pub(crate) const FLOAT_LIST_TYPE: TypeExpr = TypeExpr::List(&FLOAT_TYPE);
+pub(crate) const INT_LIST_TYPE: TypeExpr = TypeExpr::List(&INT_TYPE);
+pub(crate) const STRING_LIST_TYPE: TypeExpr = TypeExpr::List(&STRING_TYPE);
 
-pub(crate) fn float() -> TypeExpr {
-    TypeExpr::Scalar(ValueType::Float)
+macro_rules! field_def {
+    ($name:expr, $ty:expr) => {
+        ::daedalus_types::Field {
+            name: $name,
+            ty: $ty,
+        }
+    };
 }
+pub(crate) use field_def;
 
-pub(crate) fn list(item: TypeExpr) -> TypeExpr {
-    TypeExpr::List(Box::new(item))
-}
+const INT_POINT_TYPE: TypeExpr =
+    TypeExpr::Struct(&[field_def!("x", INT_TYPE), field_def!("y", INT_TYPE)]);
+const FLOAT_POINT_TYPE: TypeExpr =
+    TypeExpr::Struct(&[field_def!("x", FLOAT_TYPE), field_def!("y", FLOAT_TYPE)]);
+const INT_CORNERS_TYPE: TypeExpr = TypeExpr::List(&INT_POINT_TYPE);
+const FLOAT_CORNERS_TYPE: TypeExpr = TypeExpr::List(&FLOAT_POINT_TYPE);
 
-fn point_type(component: TypeExpr) -> TypeExpr {
-    struct_type(&[("x", component.clone()), ("y", component)])
-}
+const DETECTION_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("id", INT_TYPE),
+    field_def!("rotation", INT_TYPE),
+    field_def!("hamming_distance", INT_TYPE),
+    field_def!("corners", INT_CORNERS_TYPE),
+]);
 
-fn corners_type(component: TypeExpr) -> TypeExpr {
-    list(point_type(component))
-}
-
-fn int_corners(quad: &ArucoQuad) -> Value {
-    Value::List(
+fn int_corners(quad: &ArucoQuad) -> HostValue {
+    HostValue::List(
         quad.corners
             .iter()
             .map(|corner| {
-                Value::Struct(vec![
-                    field("x", Value::Int(i64::from(corner.x))),
-                    field("y", Value::Int(i64::from(corner.y))),
+                HostValue::Struct(vec![
+                    field("x", HostValue::Int(i64::from(corner.x))),
+                    field("y", HostValue::Int(i64::from(corner.y))),
                 ])
             })
             .collect(),
     )
 }
 
-fn float_corners(corners: &[eidos_aruco::PointF; 4]) -> Value {
-    Value::List(
+fn float_corners(corners: &[eidos_aruco::PointF; 4]) -> HostValue {
+    HostValue::List(
         corners
             .iter()
             .map(|corner| {
-                Value::Struct(vec![
-                    field("x", Value::Float(f64::from(corner.x))),
-                    field("y", Value::Float(f64::from(corner.y))),
+                HostValue::Struct(vec![
+                    field("x", HostValue::Float(f64::from(corner.x))),
+                    field("y", HostValue::Float(f64::from(corner.y))),
                 ])
             })
             .collect(),
     )
 }
 
-fn float_corner_list(corners: &eidos_aruco::RefinedCorners) -> Value {
-    Value::List(
+fn float_corner_list(corners: &eidos_aruco::RefinedCorners) -> HostValue {
+    HostValue::List(
         corners
             .items
             .iter()
@@ -302,105 +311,86 @@ fn float_corner_list(corners: &eidos_aruco::RefinedCorners) -> Value {
     )
 }
 
-fn detection_type() -> TypeExpr {
-    struct_type(&[
-        ("id", int()),
-        ("rotation", int()),
-        ("hamming_distance", int()),
-        ("corners", corners_type(int())),
-    ])
-}
-
-fn detection_value(detection: &ArucoDetection2d) -> Value {
-    Value::Struct(vec![
-        field("id", Value::Int(i64::from(detection.id))),
-        field("rotation", Value::Int(i64::from(detection.rotation))),
+fn detection_value(detection: &ArucoDetection2d) -> HostValue {
+    HostValue::Struct(vec![
+        field("id", HostValue::Int(i64::from(detection.id))),
+        field("rotation", HostValue::Int(i64::from(detection.rotation))),
         field(
             "hamming_distance",
-            Value::Int(i64::from(detection.hamming_distance)),
+            HostValue::Int(i64::from(detection.hamming_distance)),
         ),
         field("corners", int_corners(&detection.quad)),
     ])
 }
 
-impl DaedalusTypeExpr for Quads {
-    const TYPE_KEY: &'static str = QUADS_TYPE_KEY;
-
-    fn type_expr() -> TypeExpr {
-        struct_type(&[
-            ("frame_width", int()),
-            ("frame_height", int()),
-            ("quads", list(corners_type(int()))),
-            ("subpixel", list(corners_type(float()))),
-        ])
-    }
+impl Typed for Quads {
+    const KEY: TypeKey = TypeKey::new(QUADS_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::Struct(&[
+        field_def!("frame_width", INT_TYPE),
+        field_def!("frame_height", INT_TYPE),
+        field_def!("quads", TypeExpr::List(&INT_CORNERS_TYPE)),
+        field_def!("subpixel", TypeExpr::List(&FLOAT_CORNERS_TYPE)),
+    ]);
 }
 
-impl ToValue for Quads {
-    fn to_value(&self) -> Value {
-        Value::Struct(vec![
-            field("frame_width", Value::Int(i64::from(self.frame_width))),
-            field("frame_height", Value::Int(i64::from(self.frame_height))),
+impl Quads {
+    pub fn to_host_value(&self) -> HostValue {
+        HostValue::Struct(vec![
+            field("frame_width", HostValue::Int(i64::from(self.frame_width))),
+            field("frame_height", HostValue::Int(i64::from(self.frame_height))),
             field(
                 "quads",
-                Value::List(self.quads.items.iter().map(int_corners).collect()),
+                HostValue::List(self.quads.items.iter().map(int_corners).collect()),
             ),
             field("subpixel", float_corner_list(&self.subpixel)),
         ])
     }
 }
 
-impl DaedalusTypeExpr for Detections {
-    const TYPE_KEY: &'static str = DETECTIONS_TYPE_KEY;
-
-    fn type_expr() -> TypeExpr {
-        struct_type(&[
-            ("frame_width", int()),
-            ("frame_height", int()),
-            ("detections", list(detection_type())),
-            ("subpixel", list(corners_type(float()))),
-        ])
-    }
+impl Typed for Detections {
+    const KEY: TypeKey = TypeKey::new(DETECTIONS_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::Struct(&[
+        field_def!("frame_width", INT_TYPE),
+        field_def!("frame_height", INT_TYPE),
+        field_def!("detections", TypeExpr::List(&DETECTION_TYPE)),
+        field_def!("subpixel", TypeExpr::List(&FLOAT_CORNERS_TYPE)),
+    ]);
 }
 
-impl ToValue for Detections {
-    fn to_value(&self) -> Value {
-        Value::Struct(vec![
-            field("frame_width", Value::Int(i64::from(self.frame_width))),
-            field("frame_height", Value::Int(i64::from(self.frame_height))),
+impl Detections {
+    pub fn to_host_value(&self) -> HostValue {
+        HostValue::Struct(vec![
+            field("frame_width", HostValue::Int(i64::from(self.frame_width))),
+            field("frame_height", HostValue::Int(i64::from(self.frame_height))),
             field(
                 "detections",
-                Value::List(self.detections.items.iter().map(detection_value).collect()),
+                HostValue::List(self.detections.items.iter().map(detection_value).collect()),
             ),
             field("subpixel", float_corner_list(&self.subpixel)),
         ])
     }
 }
 
-impl DaedalusTypeExpr for RejectedMarkers {
-    const TYPE_KEY: &'static str = REJECTED_MARKERS_TYPE_KEY;
+const REJECTED_MARKER_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("index", INT_TYPE),
+    field_def!("reason", STRING_TYPE),
+    field_def!("detection", DETECTION_TYPE),
+]);
 
-    fn type_expr() -> TypeExpr {
-        list(struct_type(&[
-            ("index", int()),
-            ("reason", TypeExpr::Scalar(ValueType::String)),
-            ("detection", detection_type()),
-        ]))
-    }
+impl Typed for RejectedMarkers {
+    const KEY: TypeKey = TypeKey::new(REJECTED_MARKERS_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::List(&REJECTED_MARKER_TYPE);
 }
 
-impl ToValue for RejectedMarkers {
-    fn to_value(&self) -> Value {
-        Value::List(
+impl RejectedMarkers {
+    pub fn to_host_value(&self) -> HostValue {
+        HostValue::List(
             self.items
                 .iter()
                 .map(|rejected| {
-                    Value::Struct(vec![
-                        field("index", Value::Int(rejected.index as i64)),
-                        field(
-                            "reason",
-                            Value::String(Cow::Owned(format!("{:?}", rejected.reason))),
-                        ),
+                    HostValue::Struct(vec![
+                        field("index", HostValue::Int(rejected.index as i64)),
+                        field("reason", HostValue::Text(format!("{:?}", rejected.reason))),
                         field("detection", detection_value(&rejected.detection)),
                     ])
                 })
@@ -409,35 +399,34 @@ impl ToValue for RejectedMarkers {
     }
 }
 
-impl DaedalusTypeExpr for RefinedCorners {
-    const TYPE_KEY: &'static str = REFINED_CORNERS_TYPE_KEY;
+const REFINED_CORNER_ITEM_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("refined", BOOL_TYPE),
+    field_def!("corners", FLOAT_CORNERS_TYPE),
+]);
 
-    fn type_expr() -> TypeExpr {
-        list(struct_type(&[
-            ("refined", TypeExpr::Scalar(ValueType::Bool)),
-            ("corners", corners_type(float())),
-        ]))
-    }
+impl Typed for RefinedCorners {
+    const KEY: TypeKey = TypeKey::new(REFINED_CORNERS_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::List(&REFINED_CORNER_ITEM_TYPE);
 }
 
-impl ToValue for RefinedCorners {
-    fn to_value(&self) -> Value {
-        Value::List(
+impl RefinedCorners {
+    pub fn to_host_value(&self) -> HostValue {
+        HostValue::List(
             self.corners
                 .items
                 .iter()
                 .map(|quad| {
-                    Value::Struct(vec![
-                        field("refined", Value::Bool(quad.refined)),
+                    HostValue::Struct(vec![
+                        field("refined", HostValue::Bool(quad.refined)),
                         field(
                             "corners",
-                            Value::List(
+                            HostValue::List(
                                 quad.corners
                                     .iter()
                                     .map(|corner| {
-                                        Value::Struct(vec![
-                                            field("x", Value::Float(f64::from(corner.x))),
-                                            field("y", Value::Float(f64::from(corner.y))),
+                                        HostValue::Struct(vec![
+                                            field("x", HostValue::Float(f64::from(corner.x))),
+                                            field("y", HostValue::Float(f64::from(corner.y))),
                                         ])
                                     })
                                     .collect(),
@@ -450,38 +439,37 @@ impl ToValue for RefinedCorners {
     }
 }
 
-impl DaedalusTypeExpr for TagPoses {
-    const TYPE_KEY: &'static str = TAG_POSES_TYPE_KEY;
+const TAG_POSE_ITEM_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("id", INT_TYPE),
+    field_def!("translation", FLOAT_LIST_TYPE),
+    field_def!("rotation", FLOAT_LIST_TYPE),
+    // Optional for older producers: empty when not given.
+    field_def!("covariance", FLOAT_LIST_TYPE),
+]);
 
-    fn type_expr() -> TypeExpr {
-        list(struct_type(&[
-            ("id", int()),
-            ("translation", list(float())),
-            ("rotation", list(float())),
-            // Optional for older producers: empty when not given.
-            ("covariance", list(float())),
-        ]))
-    }
+impl Typed for TagPoses {
+    const KEY: TypeKey = TypeKey::new(TAG_POSES_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::List(&TAG_POSE_ITEM_TYPE);
 }
 
-impl ToValue for TagPoses {
-    fn to_value(&self) -> Value {
+impl TagPoses {
+    pub fn to_host_value(&self) -> HostValue {
         let floats = |values: &[f32]| {
-            Value::List(
+            HostValue::List(
                 values
                     .iter()
-                    .map(|value| Value::Float(f64::from(*value)))
+                    .map(|value| HostValue::Float(f64::from(*value)))
                     .collect(),
             )
         };
-        Value::List(
+        HostValue::List(
             self.poses
                 .items
                 .iter()
                 .enumerate()
                 .map(|(index, pose)| {
-                    Value::Struct(vec![
-                        field("id", Value::Int(i64::from(pose.id))),
+                    HostValue::Struct(vec![
+                        field("id", HostValue::Int(i64::from(pose.id))),
                         field("translation", floats(&pose.translation)),
                         field("rotation", floats(&pose.rotation)),
                         field(
@@ -497,7 +485,7 @@ impl ToValue for TagPoses {
 
 /// Inspection value of a [`Mask`]: its placement and foreground pixel
 /// count, never the pixels.
-pub fn mask_inspection(mask: &Mask) -> Value {
+pub fn mask_inspection(mask: &Mask) -> HostValue {
     let mut foreground = 0u64;
     if let Ok(rows) = mask.mask.as_frame().visible_rows(0) {
         for index in 0..rows.len() {
@@ -507,18 +495,21 @@ pub fn mask_inspection(mask: &Mask) -> Value {
         }
     }
     let mut fields = mask.placement.fields().to_vec();
-    fields.push(field("foreground_pixels", Value::Int(foreground as i64)));
-    Value::Struct(fields)
+    fields.push(field(
+        "foreground_pixels",
+        HostValue::Int(foreground as i64),
+    ));
+    HostValue::Struct(fields)
 }
 
 /// Inspection value of [`Runs`]: their placement and run count.
-pub fn runs_inspection(runs: &Runs) -> Value {
+pub fn runs_inspection(runs: &Runs) -> HostValue {
     let mut fields = runs.placement.fields().to_vec();
     fields.push(field(
         "run_count",
-        Value::Int(runs.runs.runs().len() as i64),
+        HostValue::Int(runs.runs.runs().len() as i64),
     ));
-    Value::Struct(fields)
+    HostValue::Struct(fields)
 }
 
 /// Every detection's full pose solution (`eidos:tag_pose_solutions`): both
@@ -1273,159 +1264,152 @@ pub struct MultiTagPose {
     pub covariance: Option<eidos_aruco::PoseCovarianceMatrix>,
 }
 
-pub(crate) fn bool_type() -> TypeExpr {
-    TypeExpr::Scalar(ValueType::Bool)
-}
-
-pub(crate) fn string_type() -> TypeExpr {
-    TypeExpr::Scalar(ValueType::String)
-}
+const VEC3_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("x", FLOAT_TYPE),
+    field_def!("y", FLOAT_TYPE),
+    field_def!("z", FLOAT_TYPE),
+]);
+const QUAT_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("w", FLOAT_TYPE),
+    field_def!("x", FLOAT_TYPE),
+    field_def!("y", FLOAT_TYPE),
+    field_def!("z", FLOAT_TYPE),
+]);
 
 /// `{translation: {x, y, z}, rotation: {w, x, y, z}}`.
-fn pose_type() -> TypeExpr {
-    struct_type(&[
-        (
-            "translation",
-            struct_type(&[("x", float()), ("y", float()), ("z", float())]),
-        ),
-        (
-            "rotation",
-            struct_type(&[
-                ("w", float()),
-                ("x", float()),
-                ("y", float()),
-                ("z", float()),
-            ]),
-        ),
-    ])
-}
+const POSE_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("translation", VEC3_TYPE),
+    field_def!("rotation", QUAT_TYPE),
+]);
 
-fn pose3_value(pose: &Pose3) -> Value {
+fn pose3_value(pose: &Pose3) -> HostValue {
     let t = pose.translation;
     let q = pose.rotation;
-    Value::Struct(vec![
+    HostValue::Struct(vec![
         field(
             "translation",
-            Value::Struct(vec![
-                field("x", Value::Float(t.x)),
-                field("y", Value::Float(t.y)),
-                field("z", Value::Float(t.z)),
+            HostValue::Struct(vec![
+                field("x", HostValue::Float(t.x)),
+                field("y", HostValue::Float(t.y)),
+                field("z", HostValue::Float(t.z)),
             ]),
         ),
         field(
             "rotation",
-            Value::Struct(vec![
-                field("w", Value::Float(q.w)),
-                field("x", Value::Float(q.x)),
-                field("y", Value::Float(q.y)),
-                field("z", Value::Float(q.z)),
+            HostValue::Struct(vec![
+                field("w", HostValue::Float(q.w)),
+                field("x", HostValue::Float(q.x)),
+                field("y", HostValue::Float(q.y)),
+                field("z", HostValue::Float(q.z)),
             ]),
         ),
     ])
 }
 
-fn pose_value(pose: &eidos_calibration::Se3Transform) -> Value {
+fn pose_value(pose: &eidos_calibration::Se3Transform) -> HostValue {
     pose3_value(&Pose3::from_se3(pose))
 }
 
-fn status_value(status: eidos_calibration::CalibrationStatus) -> Value {
-    Value::String(Cow::Borrowed(status.name()))
+fn status_value(status: eidos_calibration::CalibrationStatus) -> HostValue {
+    HostValue::Text(status.name().to_owned())
 }
 
-impl DaedalusTypeExpr for CameraCalibration {
-    const TYPE_KEY: &'static str = CAMERA_CALIBRATION_TYPE_KEY;
+const CAMERA_SIGMA_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("fx", FLOAT_TYPE),
+    field_def!("fy", FLOAT_TYPE),
+    field_def!("cx", FLOAT_TYPE),
+    field_def!("cy", FLOAT_TYPE),
+    field_def!("distortion", FLOAT_LIST_TYPE),
+]);
 
-    fn type_expr() -> TypeExpr {
-        let mut fields = vec![("lens", string_type())];
-        for name in [
-            "fx", "fy", "cx", "cy", "skew", "k1", "k2", "k3", "k4", "k5", "k6", "p1", "p2",
-        ] {
-            fields.push((name, float()));
-        }
-        fields.push(("width", int()));
-        fields.push(("height", int()));
-        fields.push((
-            "uncertainty",
-            struct_type(&[
-                ("kind", string_type()),
-                ("rms_px", float()),
-                ("views", int()),
-                (
-                    "sigma",
-                    struct_type(&[
-                        ("fx", float()),
-                        ("fy", float()),
-                        ("cx", float()),
-                        ("cy", float()),
-                        ("distortion", list(float())),
-                    ]),
-                ),
-                ("covariance", list(float())),
-            ]),
-        ));
-        fields.push(("prior", camera_prior_type()));
-        struct_type(&fields)
-    }
-}
+const CAMERA_UNCERTAINTY_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("kind", STRING_TYPE),
+    field_def!("rms_px", FLOAT_TYPE),
+    field_def!("views", INT_TYPE),
+    field_def!("sigma", CAMERA_SIGMA_TYPE),
+    field_def!("covariance", FLOAT_LIST_TYPE),
+]);
 
 /// The type of a [`CameraPrior`] (`prior`, and `eidos:camera_prior`).
-pub(crate) fn camera_prior_type() -> TypeExpr {
-    struct_type(&[
-        ("fx", float()),
-        ("fy", float()),
-        ("cx", float()),
-        ("cy", float()),
-        ("k1", float()),
-        ("k2", float()),
-        ("k3", float()),
-        ("k4", float()),
-        ("p1", float()),
-        ("p2", float()),
-        ("width", int()),
-        ("height", int()),
-        ("sigma", float()),
-        ("sigma_principal", float()),
-        ("sigma_distortion", float()),
-    ])
+pub(crate) const CAMERA_PRIOR_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("fx", FLOAT_TYPE),
+    field_def!("fy", FLOAT_TYPE),
+    field_def!("cx", FLOAT_TYPE),
+    field_def!("cy", FLOAT_TYPE),
+    field_def!("k1", FLOAT_TYPE),
+    field_def!("k2", FLOAT_TYPE),
+    field_def!("k3", FLOAT_TYPE),
+    field_def!("k4", FLOAT_TYPE),
+    field_def!("p1", FLOAT_TYPE),
+    field_def!("p2", FLOAT_TYPE),
+    field_def!("width", INT_TYPE),
+    field_def!("height", INT_TYPE),
+    field_def!("sigma", FLOAT_TYPE),
+    field_def!("sigma_principal", FLOAT_TYPE),
+    field_def!("sigma_distortion", FLOAT_TYPE),
+]);
+
+impl Typed for CameraCalibration {
+    const KEY: TypeKey = TypeKey::new(CAMERA_CALIBRATION_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::Struct(&[
+        field_def!("lens", STRING_TYPE),
+        field_def!("fx", FLOAT_TYPE),
+        field_def!("fy", FLOAT_TYPE),
+        field_def!("cx", FLOAT_TYPE),
+        field_def!("cy", FLOAT_TYPE),
+        field_def!("skew", FLOAT_TYPE),
+        field_def!("k1", FLOAT_TYPE),
+        field_def!("k2", FLOAT_TYPE),
+        field_def!("k3", FLOAT_TYPE),
+        field_def!("k4", FLOAT_TYPE),
+        field_def!("k5", FLOAT_TYPE),
+        field_def!("k6", FLOAT_TYPE),
+        field_def!("p1", FLOAT_TYPE),
+        field_def!("p2", FLOAT_TYPE),
+        field_def!("width", INT_TYPE),
+        field_def!("height", INT_TYPE),
+        field_def!("uncertainty", CAMERA_UNCERTAINTY_TYPE),
+        field_def!("prior", CAMERA_PRIOR_TYPE),
+    ]);
 }
 
 /// The prior as a value; an absent one has no focal lengths (the defaults
 /// of [`CameraPrior`] for the sigmas).
-pub(crate) fn prior_value(prior: Option<CameraPrior>) -> Value {
+pub(crate) fn prior_value(prior: Option<CameraPrior>) -> HostValue {
     let p = prior.unwrap_or_default();
-    Value::Struct(vec![
-        field("fx", Value::Float(p.fx)),
-        field("fy", Value::Float(p.fy)),
-        field("cx", Value::Float(p.cx)),
-        field("cy", Value::Float(p.cy)),
-        field("k1", Value::Float(p.k1)),
-        field("k2", Value::Float(p.k2)),
-        field("k3", Value::Float(p.k3)),
-        field("k4", Value::Float(p.k4)),
-        field("p1", Value::Float(p.p1)),
-        field("p2", Value::Float(p.p2)),
-        field("width", Value::Int(i64::from(p.width))),
-        field("height", Value::Int(i64::from(p.height))),
-        field("sigma", Value::Float(p.sigma)),
-        field("sigma_principal", Value::Float(p.sigma_principal)),
-        field("sigma_distortion", Value::Float(p.sigma_distortion)),
+    HostValue::Struct(vec![
+        field("fx", HostValue::Float(p.fx)),
+        field("fy", HostValue::Float(p.fy)),
+        field("cx", HostValue::Float(p.cx)),
+        field("cy", HostValue::Float(p.cy)),
+        field("k1", HostValue::Float(p.k1)),
+        field("k2", HostValue::Float(p.k2)),
+        field("k3", HostValue::Float(p.k3)),
+        field("k4", HostValue::Float(p.k4)),
+        field("p1", HostValue::Float(p.p1)),
+        field("p2", HostValue::Float(p.p2)),
+        field("width", HostValue::Int(i64::from(p.width))),
+        field("height", HostValue::Int(i64::from(p.height))),
+        field("sigma", HostValue::Float(p.sigma)),
+        field("sigma_principal", HostValue::Float(p.sigma_principal)),
+        field("sigma_distortion", HostValue::Float(p.sigma_distortion)),
     ])
 }
 
 /// The uncertainty as a value; an absent one is estimated, with no sigmas.
-fn uncertainty_value(uncertainty: Option<CameraUncertainty>) -> Value {
+fn uncertainty_value(uncertainty: Option<CameraUncertainty>) -> HostValue {
     let u = uncertainty.unwrap_or_default();
-    let distortion: Vec<Value> = u.sigma_distortion[..u.distortion_count as usize]
+    let distortion: Vec<HostValue> = u.sigma_distortion[..u.distortion_count as usize]
         .iter()
-        .map(|&v| Value::Float(v))
+        .map(|&v| HostValue::Float(v))
         .collect();
     let n = 4 + u.distortion_count as usize;
-    let covariance: Vec<Value> = if u.covariance_count == 0 {
+    let covariance: Vec<HostValue> = if u.covariance_count == 0 {
         Vec::new()
     } else {
         u.covariance[..n * n]
             .iter()
-            .map(|&v| Value::Float(v))
+            .map(|&v| HostValue::Float(v))
             .collect()
     };
     let kind = match u.kind {
@@ -1433,26 +1417,26 @@ fn uncertainty_value(uncertainty: Option<CameraUncertainty>) -> Value {
         UncertaintyKind::Known => "known",
         UncertaintyKind::Solved => "solved",
     };
-    Value::Struct(vec![
-        field("kind", Value::String(Cow::Borrowed(kind))),
-        field("rms_px", Value::Float(u.rms_px)),
-        field("views", Value::Int(i64::from(u.views))),
+    HostValue::Struct(vec![
+        field("kind", HostValue::Text(kind.to_owned())),
+        field("rms_px", HostValue::Float(u.rms_px)),
+        field("views", HostValue::Int(i64::from(u.views))),
         field(
             "sigma",
-            Value::Struct(vec![
-                field("fx", Value::Float(u.sigma_fx)),
-                field("fy", Value::Float(u.sigma_fy)),
-                field("cx", Value::Float(u.sigma_cx)),
-                field("cy", Value::Float(u.sigma_cy)),
-                field("distortion", Value::List(distortion)),
+            HostValue::Struct(vec![
+                field("fx", HostValue::Float(u.sigma_fx)),
+                field("fy", HostValue::Float(u.sigma_fy)),
+                field("cx", HostValue::Float(u.sigma_cx)),
+                field("cy", HostValue::Float(u.sigma_cy)),
+                field("distortion", HostValue::List(distortion)),
             ]),
         ),
-        field("covariance", Value::List(covariance)),
+        field("covariance", HostValue::List(covariance)),
     ])
 }
 
-impl ToValue for CameraCalibration {
-    fn to_value(&self) -> Value {
+impl CameraCalibration {
+    pub fn to_host_value(&self) -> HostValue {
         let float_fields = [
             ("fx", self.fx),
             ("fy", self.fy),
@@ -1468,79 +1452,69 @@ impl ToValue for CameraCalibration {
             ("p1", self.p1),
             ("p2", self.p2),
         ];
-        let mut fields = vec![field(
-            "lens",
-            Value::String(Cow::Borrowed(self.lens.name())),
-        )];
+        let mut fields = vec![field("lens", HostValue::Text(self.lens.name().to_owned()))];
         fields.extend(
             float_fields
                 .into_iter()
-                .map(|(name, value)| field(name, Value::Float(value))),
+                .map(|(name, value)| field(name, HostValue::Float(value))),
         );
-        fields.push(field("width", Value::Int(i64::from(self.width))));
-        fields.push(field("height", Value::Int(i64::from(self.height))));
+        fields.push(field("width", HostValue::Int(i64::from(self.width))));
+        fields.push(field("height", HostValue::Int(i64::from(self.height))));
         fields.push(field("uncertainty", uncertainty_value(self.uncertainty)));
         fields.push(field("prior", prior_value(self.prior)));
-        Value::Struct(fields)
+        HostValue::Struct(fields)
     }
 }
 
-impl DaedalusTypeExpr for CameraExtrinsics {
-    const TYPE_KEY: &'static str = CAMERA_EXTRINSICS_TYPE_KEY;
-
-    fn type_expr() -> TypeExpr {
-        struct_type(&[("rig_from_camera", pose_type())])
-    }
+impl Typed for CameraExtrinsics {
+    const KEY: TypeKey = TypeKey::new(CAMERA_EXTRINSICS_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::Struct(&[field_def!("rig_from_camera", POSE_TYPE)]);
 }
 
-impl ToValue for CameraExtrinsics {
-    fn to_value(&self) -> Value {
-        Value::Struct(vec![field(
+impl CameraExtrinsics {
+    pub fn to_host_value(&self) -> HostValue {
+        HostValue::Struct(vec![field(
             "rig_from_camera",
             pose3_value(&self.rig_from_camera),
         )])
     }
 }
 
-impl DaedalusTypeExpr for TagPoseSolutions {
-    const TYPE_KEY: &'static str = TAG_POSE_SOLUTIONS_TYPE_KEY;
+const TAG_POSE_SOLUTION_ITEM_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("id", INT_TYPE),
+    field_def!("best", POSE_TYPE),
+    field_def!("best_error_px", FLOAT_TYPE),
+    field_def!("has_alternative", BOOL_TYPE),
+    field_def!("alternative", POSE_TYPE),
+    field_def!("alternative_error_px", FLOAT_TYPE),
+    field_def!("ambiguity", FLOAT_TYPE),
+    field_def!("covariance", FLOAT_LIST_TYPE),
+    field_def!("alternative_covariance", FLOAT_LIST_TYPE),
+]);
 
-    fn type_expr() -> TypeExpr {
-        struct_type(&[
-            ("status", string_type()),
-            (
-                "tags",
-                list(struct_type(&[
-                    ("id", int()),
-                    ("best", pose_type()),
-                    ("best_error_px", float()),
-                    ("has_alternative", bool_type()),
-                    ("alternative", pose_type()),
-                    ("alternative_error_px", float()),
-                    ("ambiguity", float()),
-                    ("covariance", list(float())),
-                    ("alternative_covariance", list(float())),
-                ])),
-            ),
-        ])
-    }
+impl Typed for TagPoseSolutions {
+    const KEY: TypeKey = TypeKey::new(TAG_POSE_SOLUTIONS_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::Struct(&[
+        field_def!("status", STRING_TYPE),
+        field_def!("tags", TypeExpr::List(&TAG_POSE_SOLUTION_ITEM_TYPE)),
+    ]);
 }
 
 /// A covariance as 36 row-major values, empty when there is none.
-fn covariance_value(covariance: Option<&eidos_aruco::PoseCovarianceMatrix>) -> Value {
-    Value::List(match covariance {
+fn covariance_value(covariance: Option<&eidos_aruco::PoseCovarianceMatrix>) -> HostValue {
+    HostValue::List(match covariance {
         Some(matrix) => matrix
             .iter()
             .flatten()
-            .map(|&value| Value::Float(value))
+            .map(|&value| HostValue::Float(value))
             .collect(),
         None => Vec::new(),
     })
 }
 
-impl ToValue for TagPoseSolutions {
-    fn to_value(&self) -> Value {
-        let tags = Value::List(
+impl TagPoseSolutions {
+    pub fn to_host_value(&self) -> HostValue {
+        let tags = HostValue::List(
             self.solutions
                 .items
                 .iter()
@@ -1548,17 +1522,17 @@ impl ToValue for TagPoseSolutions {
                 .map(|(index, item)| {
                     let solution = &item.solution;
                     let alternative = solution.alternative.unwrap_or(solution.best);
-                    Value::Struct(vec![
-                        field("id", Value::Int(i64::from(item.id))),
+                    HostValue::Struct(vec![
+                        field("id", HostValue::Int(i64::from(item.id))),
                         field("best", pose_value(&solution.best.camera_from_object)),
-                        field("best_error_px", Value::Float(solution.best.rms_px)),
+                        field("best_error_px", HostValue::Float(solution.best.rms_px)),
                         field(
                             "has_alternative",
-                            Value::Bool(solution.alternative.is_some()),
+                            HostValue::Bool(solution.alternative.is_some()),
                         ),
                         field("alternative", pose_value(&alternative.camera_from_object)),
-                        field("alternative_error_px", Value::Float(alternative.rms_px)),
-                        field("ambiguity", Value::Float(solution.ambiguity)),
+                        field("alternative_error_px", HostValue::Float(alternative.rms_px)),
+                        field("ambiguity", HostValue::Float(solution.ambiguity)),
                         field(
                             "covariance",
                             covariance_value(self.covariances.get(index).and_then(Option::as_ref)),
@@ -1575,53 +1549,56 @@ impl ToValue for TagPoseSolutions {
                 })
                 .collect(),
         );
-        Value::Struct(vec![
+        HostValue::Struct(vec![
             field("status", status_value(self.solutions.status)),
             field("tags", tags),
         ])
     }
 }
 
-impl DaedalusTypeExpr for KnownTagPoses {
-    const TYPE_KEY: &'static str = KNOWN_TAG_POSES_TYPE_KEY;
+const KNOWN_TAG_ITEM_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("id", INT_TYPE),
+    field_def!("side", FLOAT_TYPE),
+    field_def!("reference_from_tag", POSE_TYPE),
+    field_def!("placement_covariance", TypeExpr::Optional(&FLOAT_LIST_TYPE)),
+    field_def!("placement_sigma_m", TypeExpr::Optional(&FLOAT_TYPE)),
+    field_def!("placement_sigma_rad", TypeExpr::Optional(&FLOAT_TYPE)),
+]);
 
-    fn type_expr() -> TypeExpr {
-        list(struct_type(&[
-            ("id", int()),
-            ("side", float()),
-            ("reference_from_tag", pose_type()),
-            ("placement_covariance", TypeExpr::optional(list(float()))),
-            ("placement_sigma_m", TypeExpr::optional(float())),
-            ("placement_sigma_rad", TypeExpr::optional(float())),
-        ]))
-    }
+impl Typed for KnownTagPoses {
+    const KEY: TypeKey = TypeKey::new(KNOWN_TAG_POSES_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::List(&KNOWN_TAG_ITEM_TYPE);
 }
 
-impl ToValue for KnownTagPoses {
-    fn to_value(&self) -> Value {
-        Value::List(
+impl KnownTagPoses {
+    pub fn to_host_value(&self) -> HostValue {
+        HostValue::List(
             self.tags
                 .iter()
                 .map(|tag| {
-                    Value::Struct(vec![
-                        field("id", Value::Int(i64::from(tag.id))),
-                        field("side", Value::Float(tag.side)),
+                    HostValue::Struct(vec![
+                        field("id", HostValue::Int(i64::from(tag.id))),
+                        field("side", HostValue::Float(tag.side)),
                         field("reference_from_tag", pose3_value(&tag.reference_from_tag)),
                         field(
                             "placement_covariance",
                             tag.placement_covariance
                                 .as_ref()
-                                .map_or(Value::Unit, |values| {
-                                    Value::List(values.iter().map(|v| Value::Float(*v)).collect())
+                                .map_or(HostValue::Unit, |values| {
+                                    HostValue::List(
+                                        values.iter().map(|v| HostValue::Float(*v)).collect(),
+                                    )
                                 }),
                         ),
                         field(
                             "placement_sigma_m",
-                            tag.placement_sigma_m.map_or(Value::Unit, Value::Float),
+                            tag.placement_sigma_m
+                                .map_or(HostValue::Unit, HostValue::Float),
                         ),
                         field(
                             "placement_sigma_rad",
-                            tag.placement_sigma_rad.map_or(Value::Unit, Value::Float),
+                            tag.placement_sigma_rad
+                                .map_or(HostValue::Unit, HostValue::Float),
                         ),
                     ])
                 })
@@ -1630,48 +1607,44 @@ impl ToValue for KnownTagPoses {
     }
 }
 
-impl DaedalusTypeExpr for MultiTagPose {
-    const TYPE_KEY: &'static str = MULTI_TAG_POSE_TYPE_KEY;
+const MULTI_TAG_ITEM_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("id", INT_TYPE),
+    field_def!("inlier", BOOL_TYPE),
+    field_def!("rms_px", FLOAT_TYPE),
+    field_def!("camera_from_tag", POSE_TYPE),
+    field_def!("single", POSE_TYPE),
+    field_def!("single_error_px", FLOAT_TYPE),
+    field_def!("single_ambiguity", FLOAT_TYPE),
+]);
 
-    fn type_expr() -> TypeExpr {
-        struct_type(&[
-            ("status", string_type()),
-            ("valid", bool_type()),
-            ("camera_from_reference", pose_type()),
-            ("reference_from_camera", pose_type()),
-            ("has_rig", bool_type()),
-            ("reference_from_rig", pose_type()),
-            ("rms_px", float()),
-            ("inlier_tags", int()),
-            ("ambiguity", float()),
-            ("unknown_tags", int()),
-            ("unsolved_tags", int()),
-            (
-                "tags",
-                list(struct_type(&[
-                    ("id", int()),
-                    ("inlier", bool_type()),
-                    ("rms_px", float()),
-                    ("camera_from_tag", pose_type()),
-                    ("single", pose_type()),
-                    ("single_error_px", float()),
-                    ("single_ambiguity", float()),
-                ])),
-            ),
-            ("covariance", list(float())),
-        ])
-    }
+impl Typed for MultiTagPose {
+    const KEY: TypeKey = TypeKey::new(MULTI_TAG_POSE_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::Struct(&[
+        field_def!("status", STRING_TYPE),
+        field_def!("valid", BOOL_TYPE),
+        field_def!("camera_from_reference", POSE_TYPE),
+        field_def!("reference_from_camera", POSE_TYPE),
+        field_def!("has_rig", BOOL_TYPE),
+        field_def!("reference_from_rig", POSE_TYPE),
+        field_def!("rms_px", FLOAT_TYPE),
+        field_def!("inlier_tags", INT_TYPE),
+        field_def!("ambiguity", FLOAT_TYPE),
+        field_def!("unknown_tags", INT_TYPE),
+        field_def!("unsolved_tags", INT_TYPE),
+        field_def!("tags", TypeExpr::List(&MULTI_TAG_ITEM_TYPE)),
+        field_def!("covariance", FLOAT_LIST_TYPE),
+    ]);
 }
 
-impl ToValue for MultiTagPose {
-    fn to_value(&self) -> Value {
+impl MultiTagPose {
+    pub fn to_host_value(&self) -> HostValue {
         let pose = &self.pose;
         let rig = pose
             .reference_from_rig
             .unwrap_or(pose.reference_from_camera);
-        Value::Struct(vec![
+        HostValue::Struct(vec![
             field("status", status_value(pose.status)),
-            field("valid", Value::Bool(pose.valid)),
+            field("valid", HostValue::Bool(pose.valid)),
             field(
                 "camera_from_reference",
                 pose_value(&pose.camera_from_reference),
@@ -1680,27 +1653,33 @@ impl ToValue for MultiTagPose {
                 "reference_from_camera",
                 pose_value(&pose.reference_from_camera),
             ),
-            field("has_rig", Value::Bool(pose.reference_from_rig.is_some())),
+            field(
+                "has_rig",
+                HostValue::Bool(pose.reference_from_rig.is_some()),
+            ),
             field("reference_from_rig", pose_value(&rig)),
-            field("rms_px", Value::Float(pose.rms_px)),
-            field("inlier_tags", Value::Int(i64::from(pose.inlier_tags))),
-            field("ambiguity", Value::Float(pose.ambiguity)),
-            field("unknown_tags", Value::Int(i64::from(pose.unknown_tags))),
-            field("unsolved_tags", Value::Int(i64::from(pose.unsolved_tags))),
+            field("rms_px", HostValue::Float(pose.rms_px)),
+            field("inlier_tags", HostValue::Int(i64::from(pose.inlier_tags))),
+            field("ambiguity", HostValue::Float(pose.ambiguity)),
+            field("unknown_tags", HostValue::Int(i64::from(pose.unknown_tags))),
+            field(
+                "unsolved_tags",
+                HostValue::Int(i64::from(pose.unsolved_tags)),
+            ),
             field(
                 "tags",
-                Value::List(
+                HostValue::List(
                     pose.tags
                         .iter()
                         .map(|tag| {
-                            Value::Struct(vec![
-                                field("id", Value::Int(i64::from(tag.id))),
-                                field("inlier", Value::Bool(tag.inlier)),
-                                field("rms_px", Value::Float(tag.rms_px)),
+                            HostValue::Struct(vec![
+                                field("id", HostValue::Int(i64::from(tag.id))),
+                                field("inlier", HostValue::Bool(tag.inlier)),
+                                field("rms_px", HostValue::Float(tag.rms_px)),
                                 field("camera_from_tag", pose_value(&tag.camera_from_tag)),
                                 field("single", pose_value(&tag.single.best.camera_from_object)),
-                                field("single_error_px", Value::Float(tag.single.best.rms_px)),
-                                field("single_ambiguity", Value::Float(tag.single.ambiguity)),
+                                field("single_error_px", HostValue::Float(tag.single.best.rms_px)),
+                                field("single_ambiguity", HostValue::Float(tag.single.ambiguity)),
                             ])
                         })
                         .collect(),
@@ -2028,132 +2007,111 @@ pub struct Sim3Solution {
     pub poses: Vec<Sim3Pose>,
 }
 
-fn sigma_type() -> TypeExpr {
-    struct_type(&[
-        ("translation", float()),
-        ("rotation", float()),
-        ("scale", float()),
-    ])
-}
+const SIGMA_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("translation", FLOAT_TYPE),
+    field_def!("rotation", FLOAT_TYPE),
+    field_def!("scale", FLOAT_TYPE),
+]);
 
-fn sim3_pose_type() -> TypeExpr {
-    struct_type(&[
-        ("scale", float()),
-        (
-            "rotation",
-            struct_type(&[
-                ("w", float()),
-                ("x", float()),
-                ("y", float()),
-                ("z", float()),
-            ]),
-        ),
-        (
-            "translation",
-            struct_type(&[("x", float()), ("y", float()), ("z", float())]),
-        ),
-    ])
-}
+const SIM3_POSE_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("scale", FLOAT_TYPE),
+    field_def!("rotation", QUAT_TYPE),
+    field_def!("translation", VEC3_TYPE),
+]);
 
-fn sim3_pose_value(pose: &Sim3Pose) -> Value {
+fn sim3_pose_value(pose: &Sim3Pose) -> HostValue {
     let q = pose.rotation;
     let t = pose.translation;
-    Value::Struct(vec![
-        field("scale", Value::Float(pose.scale)),
+    HostValue::Struct(vec![
+        field("scale", HostValue::Float(pose.scale)),
         field(
             "rotation",
-            Value::Struct(vec![
-                field("w", Value::Float(q.w)),
-                field("x", Value::Float(q.x)),
-                field("y", Value::Float(q.y)),
-                field("z", Value::Float(q.z)),
+            HostValue::Struct(vec![
+                field("w", HostValue::Float(q.w)),
+                field("x", HostValue::Float(q.x)),
+                field("y", HostValue::Float(q.y)),
+                field("z", HostValue::Float(q.z)),
             ]),
         ),
         field(
             "translation",
-            Value::Struct(vec![
-                field("x", Value::Float(t.x)),
-                field("y", Value::Float(t.y)),
-                field("z", Value::Float(t.z)),
+            HostValue::Struct(vec![
+                field("x", HostValue::Float(t.x)),
+                field("y", HostValue::Float(t.y)),
+                field("z", HostValue::Float(t.z)),
             ]),
         ),
     ])
 }
 
-fn sigma_value(sigma: &Sigma3) -> Value {
-    Value::Struct(vec![
-        field("translation", Value::Float(sigma.translation)),
-        field("rotation", Value::Float(sigma.rotation)),
-        field("scale", Value::Float(sigma.scale)),
+fn sigma_value(sigma: &Sigma3) -> HostValue {
+    HostValue::Struct(vec![
+        field("translation", HostValue::Float(sigma.translation)),
+        field("rotation", HostValue::Float(sigma.rotation)),
+        field("scale", HostValue::Float(sigma.scale)),
     ])
 }
 
-fn image_size_type() -> TypeExpr {
-    struct_type(&[("width", int()), ("height", int())])
-}
+const IMAGE_SIZE_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("width", INT_TYPE),
+    field_def!("height", INT_TYPE),
+]);
 
-fn image_size_value(size: ImageSize) -> Value {
-    Value::Struct(vec![
-        field("width", Value::Int(i64::from(size.width))),
-        field("height", Value::Int(i64::from(size.height))),
+fn image_size_value(size: ImageSize) -> HostValue {
+    HostValue::Struct(vec![
+        field("width", HostValue::Int(i64::from(size.width))),
+        field("height", HostValue::Int(i64::from(size.height))),
     ])
 }
 
-impl DaedalusTypeExpr for ImagePoints {
-    const TYPE_KEY: &'static str = IMAGE_POINTS_TYPE_KEY;
-
-    fn type_expr() -> TypeExpr {
-        struct_type(&[
-            ("points", list(point_type(float()))),
-            ("image", TypeExpr::optional(image_size_type())),
-        ])
-    }
+impl Typed for ImagePoints {
+    const KEY: TypeKey = TypeKey::new(IMAGE_POINTS_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::Struct(&[
+        field_def!("points", TypeExpr::List(&FLOAT_POINT_TYPE)),
+        field_def!("image", TypeExpr::Optional(&IMAGE_SIZE_TYPE)),
+    ]);
 }
 
-impl ToValue for ImagePoints {
-    fn to_value(&self) -> Value {
-        Value::Struct(vec![
+impl ImagePoints {
+    pub fn to_host_value(&self) -> HostValue {
+        HostValue::Struct(vec![
             field(
                 "points",
-                Value::List(
+                HostValue::List(
                     self.points
                         .iter()
                         .map(|p| {
-                            Value::Struct(vec![
-                                field("x", Value::Float(p.x)),
-                                field("y", Value::Float(p.y)),
+                            HostValue::Struct(vec![
+                                field("x", HostValue::Float(p.x)),
+                                field("y", HostValue::Float(p.y)),
                             ])
                         })
                         .collect(),
                 ),
             ),
-            field("image", self.image.map_or(Value::Unit, image_size_value)),
+            field(
+                "image",
+                self.image.map_or(HostValue::Unit, image_size_value),
+            ),
         ])
     }
 }
 
-impl DaedalusTypeExpr for ObjectPoints {
-    const TYPE_KEY: &'static str = OBJECT_POINTS_TYPE_KEY;
-
-    fn type_expr() -> TypeExpr {
-        list(struct_type(&[
-            ("x", float()),
-            ("y", float()),
-            ("z", float()),
-        ]))
-    }
+impl Typed for ObjectPoints {
+    const KEY: TypeKey = TypeKey::new(OBJECT_POINTS_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::List(&VEC3_TYPE);
 }
 
-impl ToValue for ObjectPoints {
-    fn to_value(&self) -> Value {
-        Value::List(
+impl ObjectPoints {
+    pub fn to_host_value(&self) -> HostValue {
+        HostValue::List(
             self.points
                 .iter()
                 .map(|p| {
-                    Value::Struct(vec![
-                        field("x", Value::Float(p.x)),
-                        field("y", Value::Float(p.y)),
-                        field("z", Value::Float(p.z)),
+                    HostValue::Struct(vec![
+                        field("x", HostValue::Float(p.x)),
+                        field("y", HostValue::Float(p.y)),
+                        field("z", HostValue::Float(p.z)),
                     ])
                 })
                 .collect(),
@@ -2161,33 +2119,30 @@ impl ToValue for ObjectPoints {
     }
 }
 
-impl DaedalusTypeExpr for PnpPose {
-    const TYPE_KEY: &'static str = PNP_POSE_TYPE_KEY;
-
-    fn type_expr() -> TypeExpr {
-        struct_type(&[
-            ("valid", bool_type()),
-            ("pose", pose_type()),
-            ("rms_px", float()),
-            ("ambiguity", float()),
-            ("inliers", list(int())),
-        ])
-    }
+impl Typed for PnpPose {
+    const KEY: TypeKey = TypeKey::new(PNP_POSE_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::Struct(&[
+        field_def!("valid", BOOL_TYPE),
+        field_def!("pose", POSE_TYPE),
+        field_def!("rms_px", FLOAT_TYPE),
+        field_def!("ambiguity", FLOAT_TYPE),
+        field_def!("inliers", INT_LIST_TYPE),
+    ]);
 }
 
-impl ToValue for PnpPose {
-    fn to_value(&self) -> Value {
-        Value::Struct(vec![
-            field("valid", Value::Bool(self.valid)),
+impl PnpPose {
+    pub fn to_host_value(&self) -> HostValue {
+        HostValue::Struct(vec![
+            field("valid", HostValue::Bool(self.valid)),
             field("pose", pose3_value(&self.pose)),
-            field("rms_px", Value::Float(self.rms_px)),
-            field("ambiguity", Value::Float(self.ambiguity)),
+            field("rms_px", HostValue::Float(self.rms_px)),
+            field("ambiguity", HostValue::Float(self.ambiguity)),
             field(
                 "inliers",
-                Value::List(
+                HostValue::List(
                     self.inliers
                         .iter()
-                        .map(|i| Value::Int(i64::from(*i)))
+                        .map(|i| HostValue::Int(i64::from(*i)))
                         .collect(),
                 ),
             ),
@@ -2195,30 +2150,29 @@ impl ToValue for PnpPose {
     }
 }
 
-impl DaedalusTypeExpr for TrackedPoints {
-    const TYPE_KEY: &'static str = TRACKED_POINTS_TYPE_KEY;
+const TRACKED_POINT_ITEM_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("x", FLOAT_TYPE),
+    field_def!("y", FLOAT_TYPE),
+    field_def!("status", STRING_TYPE),
+    field_def!("error", FLOAT_TYPE),
+]);
 
-    fn type_expr() -> TypeExpr {
-        list(struct_type(&[
-            ("x", float()),
-            ("y", float()),
-            ("status", string_type()),
-            ("error", float()),
-        ]))
-    }
+impl Typed for TrackedPoints {
+    const KEY: TypeKey = TypeKey::new(TRACKED_POINTS_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::List(&TRACKED_POINT_ITEM_TYPE);
 }
 
-impl ToValue for TrackedPoints {
-    fn to_value(&self) -> Value {
-        Value::List(
+impl TrackedPoints {
+    pub fn to_host_value(&self) -> HostValue {
+        HostValue::List(
             self.points
                 .iter()
                 .map(|p| {
-                    Value::Struct(vec![
-                        field("x", Value::Float(p.x)),
-                        field("y", Value::Float(p.y)),
-                        field("status", Value::String(Cow::Borrowed(p.status.name()))),
-                        field("error", Value::Float(p.error)),
+                    HostValue::Struct(vec![
+                        field("x", HostValue::Float(p.x)),
+                        field("y", HostValue::Float(p.y)),
+                        field("status", HostValue::Text(p.status.name().to_owned())),
+                        field("error", HostValue::Float(p.error)),
                     ])
                 })
                 .collect(),
@@ -2226,50 +2180,45 @@ impl ToValue for TrackedPoints {
     }
 }
 
-impl DaedalusTypeExpr for FeatureTracks {
-    const TYPE_KEY: &'static str = FEATURE_TRACKS_TYPE_KEY;
+const FEATURE_TRACK_ITEM_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("id", INT_TYPE),
+    field_def!("x", FLOAT_TYPE),
+    field_def!("y", FLOAT_TYPE),
+    field_def!("age", INT_TYPE),
+    field_def!("status", STRING_TYPE),
+]);
 
-    fn type_expr() -> TypeExpr {
-        struct_type(&[
-            (
-                "tracks",
-                list(struct_type(&[
-                    ("id", int()),
-                    ("x", float()),
-                    ("y", float()),
-                    ("age", int()),
-                    ("status", string_type()),
-                ])),
-            ),
-            (
-                "summary",
-                struct_type(&[
-                    ("count", int()),
-                    ("tracked", int()),
-                    ("new", int()),
-                    ("lost", int()),
-                ]),
-            ),
-            ("image", image_size_type()),
-        ])
-    }
+const FEATURE_TRACK_SUMMARY_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("count", INT_TYPE),
+    field_def!("tracked", INT_TYPE),
+    field_def!("new", INT_TYPE),
+    field_def!("lost", INT_TYPE),
+]);
+
+impl Typed for FeatureTracks {
+    const KEY: TypeKey = TypeKey::new(FEATURE_TRACKS_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::Struct(&[
+        field_def!("tracks", TypeExpr::List(&FEATURE_TRACK_ITEM_TYPE)),
+        field_def!("summary", FEATURE_TRACK_SUMMARY_TYPE),
+        field_def!("image", IMAGE_SIZE_TYPE),
+    ]);
 }
 
-impl ToValue for FeatureTracks {
-    fn to_value(&self) -> Value {
-        Value::Struct(vec![
+impl FeatureTracks {
+    pub fn to_host_value(&self) -> HostValue {
+        HostValue::Struct(vec![
             field(
                 "tracks",
-                Value::List(
+                HostValue::List(
                     self.tracks
                         .iter()
                         .map(|t| {
-                            Value::Struct(vec![
-                                field("id", Value::Int(t.id as i64)),
-                                field("x", Value::Float(t.x)),
-                                field("y", Value::Float(t.y)),
-                                field("age", Value::Int(i64::from(t.age))),
-                                field("status", Value::String(Cow::Borrowed(t.status.name()))),
+                            HostValue::Struct(vec![
+                                field("id", HostValue::Int(t.id as i64)),
+                                field("x", HostValue::Float(t.x)),
+                                field("y", HostValue::Float(t.y)),
+                                field("age", HostValue::Int(i64::from(t.age))),
+                                field("status", HostValue::Text(t.status.name().to_owned())),
                             ])
                         })
                         .collect(),
@@ -2277,11 +2226,11 @@ impl ToValue for FeatureTracks {
             ),
             field(
                 "summary",
-                Value::Struct(vec![
-                    field("count", Value::Int(i64::from(self.summary.count))),
-                    field("tracked", Value::Int(i64::from(self.summary.tracked))),
-                    field("new", Value::Int(i64::from(self.summary.new))),
-                    field("lost", Value::Int(i64::from(self.summary.lost))),
+                HostValue::Struct(vec![
+                    field("count", HostValue::Int(i64::from(self.summary.count))),
+                    field("tracked", HostValue::Int(i64::from(self.summary.tracked))),
+                    field("new", HostValue::Int(i64::from(self.summary.new))),
+                    field("lost", HostValue::Int(i64::from(self.summary.lost))),
                 ]),
             ),
             field("image", image_size_value(self.image)),
@@ -2289,49 +2238,44 @@ impl ToValue for FeatureTracks {
     }
 }
 
-impl DaedalusTypeExpr for Sim3Graph {
-    const TYPE_KEY: &'static str = SIM3_GRAPH_TYPE_KEY;
+const SIM3_EDGE_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("from", INT_TYPE),
+    field_def!("to", INT_TYPE),
+    field_def!("measurement", SIM3_POSE_TYPE),
+    field_def!("sigma", SIGMA_TYPE),
+]);
 
-    fn type_expr() -> TypeExpr {
-        struct_type(&[
-            ("nodes", list(sim3_pose_type())),
-            (
-                "edges",
-                list(struct_type(&[
-                    ("from", int()),
-                    ("to", int()),
-                    ("measurement", sim3_pose_type()),
-                    ("sigma", sigma_type()),
-                ])),
-            ),
-            (
-                "anchors",
-                list(struct_type(&[
-                    ("node", int()),
-                    ("pose", sim3_pose_type()),
-                    ("sigma", sigma_type()),
-                ])),
-            ),
-        ])
-    }
+const SIM3_ANCHOR_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("node", INT_TYPE),
+    field_def!("pose", SIM3_POSE_TYPE),
+    field_def!("sigma", SIGMA_TYPE),
+]);
+
+impl Typed for Sim3Graph {
+    const KEY: TypeKey = TypeKey::new(SIM3_GRAPH_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::Struct(&[
+        field_def!("nodes", TypeExpr::List(&SIM3_POSE_TYPE)),
+        field_def!("edges", TypeExpr::List(&SIM3_EDGE_TYPE)),
+        field_def!("anchors", TypeExpr::List(&SIM3_ANCHOR_TYPE)),
+    ]);
 }
 
-impl ToValue for Sim3Graph {
-    fn to_value(&self) -> Value {
-        Value::Struct(vec![
+impl Sim3Graph {
+    pub fn to_host_value(&self) -> HostValue {
+        HostValue::Struct(vec![
             field(
                 "nodes",
-                Value::List(self.nodes.iter().map(sim3_pose_value).collect()),
+                HostValue::List(self.nodes.iter().map(sim3_pose_value).collect()),
             ),
             field(
                 "edges",
-                Value::List(
+                HostValue::List(
                     self.edges
                         .iter()
                         .map(|e| {
-                            Value::Struct(vec![
-                                field("from", Value::Int(i64::from(e.from))),
-                                field("to", Value::Int(i64::from(e.to))),
+                            HostValue::Struct(vec![
+                                field("from", HostValue::Int(i64::from(e.from))),
+                                field("to", HostValue::Int(i64::from(e.to))),
                                 field("measurement", sim3_pose_value(&e.measurement)),
                                 field("sigma", sigma_value(&e.sigma)),
                             ])
@@ -2341,12 +2285,12 @@ impl ToValue for Sim3Graph {
             ),
             field(
                 "anchors",
-                Value::List(
+                HostValue::List(
                     self.anchors
                         .iter()
                         .map(|a| {
-                            Value::Struct(vec![
-                                field("node", Value::Int(i64::from(a.node))),
+                            HostValue::Struct(vec![
+                                field("node", HostValue::Int(i64::from(a.node))),
                                 field("pose", sim3_pose_value(&a.pose)),
                                 field("sigma", sigma_value(&a.sigma)),
                             ])
@@ -2358,33 +2302,470 @@ impl ToValue for Sim3Graph {
     }
 }
 
-impl DaedalusTypeExpr for Sim3Solution {
-    const TYPE_KEY: &'static str = SIM3_SOLUTION_TYPE_KEY;
+impl Typed for Sim3Solution {
+    const KEY: TypeKey = TypeKey::new(SIM3_SOLUTION_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::Struct(&[
+        field_def!("converged", BOOL_TYPE),
+        field_def!("iterations", INT_TYPE),
+        field_def!("accepted_steps", INT_TYPE),
+        field_def!("initial_cost", FLOAT_TYPE),
+        field_def!("final_cost", FLOAT_TYPE),
+        field_def!("poses", TypeExpr::List(&SIM3_POSE_TYPE)),
+    ]);
+}
 
-    fn type_expr() -> TypeExpr {
-        struct_type(&[
-            ("converged", bool_type()),
-            ("iterations", int()),
-            ("accepted_steps", int()),
-            ("initial_cost", float()),
-            ("final_cost", float()),
-            ("poses", list(sim3_pose_type())),
+impl Sim3Solution {
+    pub fn to_host_value(&self) -> HostValue {
+        HostValue::Struct(vec![
+            field("converged", HostValue::Bool(self.converged)),
+            field("iterations", HostValue::Int(i64::from(self.iterations))),
+            field(
+                "accepted_steps",
+                HostValue::Int(i64::from(self.accepted_steps)),
+            ),
+            field("initial_cost", HostValue::Float(self.initial_cost)),
+            field("final_cost", HostValue::Float(self.final_cost)),
+            field(
+                "poses",
+                HostValue::List(self.poses.iter().map(sim3_pose_value).collect()),
+            ),
         ])
     }
 }
 
-impl ToValue for Sim3Solution {
-    fn to_value(&self) -> Value {
-        Value::Struct(vec![
-            field("converged", Value::Bool(self.converged)),
-            field("iterations", Value::Int(i64::from(self.iterations))),
-            field("accepted_steps", Value::Int(i64::from(self.accepted_steps))),
-            field("initial_cost", Value::Float(self.initial_cost)),
-            field("final_cost", Value::Float(self.final_cost)),
-            field(
-                "poses",
-                Value::List(self.poses.iter().map(sim3_pose_value).collect()),
-            ),
-        ])
+// ---------------------------------------------------------------- FromLiteral for graph constants
+
+pub(crate) fn literal_opt_field<T: FromLiteral>(
+    fields: &[(&str, Literal)],
+    name: &str,
+) -> Result<Option<T>, TypeError> {
+    for (k, v) in fields {
+        if *k == name {
+            if matches!(v, Literal::Unit) {
+                return Ok(None);
+            }
+            return T::from_literal(v).map(Some);
+        }
     }
+    Ok(None)
+}
+
+fn literal_list<T: FromLiteral>(value: &Literal) -> Result<Vec<T>, TypeError> {
+    let Literal::List(items) = value else {
+        return Err(TypeError::new(Code::InvalidLiteral, "expected a list"));
+    };
+    items.iter().map(T::from_literal).collect()
+}
+
+impl FromLiteral for Vector3 {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let Literal::Struct(fields) = value else {
+            return Err(TypeError::new(
+                Code::InvalidLiteral,
+                "expected a Vector3 struct",
+            ));
+        };
+        Ok(Self {
+            x: literal_opt_field(fields, "x")?.unwrap_or(0.0),
+            y: literal_opt_field(fields, "y")?.unwrap_or(0.0),
+            z: literal_opt_field(fields, "z")?.unwrap_or(0.0),
+        })
+    }
+}
+
+impl FromLiteral for UnitQuaternion {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let Literal::Struct(fields) = value else {
+            return Err(TypeError::new(
+                Code::InvalidLiteral,
+                "expected a UnitQuaternion struct",
+            ));
+        };
+        Ok(Self {
+            w: literal_opt_field(fields, "w")?.unwrap_or(1.0),
+            x: literal_opt_field(fields, "x")?.unwrap_or(0.0),
+            y: literal_opt_field(fields, "y")?.unwrap_or(0.0),
+            z: literal_opt_field(fields, "z")?.unwrap_or(0.0),
+        })
+    }
+}
+
+impl FromLiteral for Pose3 {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let Literal::Struct(fields) = value else {
+            return Err(TypeError::new(
+                Code::InvalidLiteral,
+                "expected a Pose3 struct",
+            ));
+        };
+        Ok(Self {
+            translation: literal_opt_field(fields, "translation")?.unwrap_or_default(),
+            rotation: literal_opt_field(fields, "rotation")?.unwrap_or_default(),
+        })
+    }
+}
+
+impl FromLiteral for CameraPrior {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let Literal::Struct(fields) = value else {
+            return Err(TypeError::new(
+                Code::InvalidLiteral,
+                "expected a CameraPrior struct",
+            ));
+        };
+        let d = Self::default();
+        Ok(Self {
+            fx: literal_opt_field(fields, "fx")?.unwrap_or(d.fx),
+            fy: literal_opt_field(fields, "fy")?.unwrap_or(d.fy),
+            cx: literal_opt_field(fields, "cx")?.unwrap_or(d.cx),
+            cy: literal_opt_field(fields, "cy")?.unwrap_or(d.cy),
+            k1: literal_opt_field(fields, "k1")?.unwrap_or(d.k1),
+            k2: literal_opt_field(fields, "k2")?.unwrap_or(d.k2),
+            k3: literal_opt_field(fields, "k3")?.unwrap_or(d.k3),
+            k4: literal_opt_field(fields, "k4")?.unwrap_or(d.k4),
+            p1: literal_opt_field(fields, "p1")?.unwrap_or(d.p1),
+            p2: literal_opt_field(fields, "p2")?.unwrap_or(d.p2),
+            width: literal_opt_field(fields, "width")?.unwrap_or(d.width),
+            height: literal_opt_field(fields, "height")?.unwrap_or(d.height),
+            sigma: literal_opt_field(fields, "sigma")?.unwrap_or(d.sigma),
+            sigma_principal: literal_opt_field(fields, "sigma_principal")?
+                .unwrap_or(d.sigma_principal),
+            sigma_distortion: literal_opt_field(fields, "sigma_distortion")?
+                .unwrap_or(d.sigma_distortion),
+        })
+    }
+}
+
+impl FromLiteral for CameraUncertainty {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let Literal::Struct(fields) = value else {
+            return Err(TypeError::new(
+                Code::InvalidLiteral,
+                "expected a CameraUncertainty struct",
+            ));
+        };
+        let mut out = Self::default();
+        if let Some(kind) = literal_opt_field::<String>(fields, "kind")? {
+            out.kind = match kind.as_str() {
+                "estimated" => UncertaintyKind::Estimated,
+                "known" => UncertaintyKind::Known,
+                "solved" => UncertaintyKind::Solved,
+                _ => {
+                    return Err(TypeError::new(
+                        Code::InvalidLiteral,
+                        "unknown CameraUncertainty kind",
+                    ));
+                }
+            };
+        }
+        out.rms_px = literal_opt_field(fields, "rms_px")?.unwrap_or(0.0);
+        out.views = literal_opt_field(fields, "views")?.unwrap_or(0);
+        if let Some((_, Literal::Struct(sigma))) = fields.iter().find(|(k, _)| *k == "sigma") {
+            out.sigma_fx = literal_opt_field(sigma, "fx")?.unwrap_or(0.0);
+            out.sigma_fy = literal_opt_field(sigma, "fy")?.unwrap_or(0.0);
+            out.sigma_cx = literal_opt_field(sigma, "cx")?.unwrap_or(0.0);
+            out.sigma_cy = literal_opt_field(sigma, "cy")?.unwrap_or(0.0);
+            if let Some((_, v)) = sigma.iter().find(|(k, _)| *k == "distortion") {
+                let list = literal_list::<f64>(v)?;
+                let n = list.len().min(MAX_DISTORTION_SIGMAS);
+                out.sigma_distortion[..n].copy_from_slice(&list[..n]);
+                out.distortion_count = n as u8;
+            }
+        }
+        if let Some((_, v)) = fields.iter().find(|(k, _)| *k == "covariance") {
+            let list = literal_list::<f64>(v)?;
+            let n = list.len().min(out.covariance.len());
+            out.covariance[..n].copy_from_slice(&list[..n]);
+            out.covariance_count = n as u8;
+        }
+        Ok(out)
+    }
+}
+
+impl FromLiteral for CameraCalibration {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let Literal::Struct(fields) = value else {
+            return Err(TypeError::new(
+                Code::InvalidLiteral,
+                "expected a CameraCalibration struct",
+            ));
+        };
+        let d = Self::default();
+        let uncertainty = literal_opt_field::<CameraUncertainty>(fields, "uncertainty")?
+            .filter(|u| *u != CameraUncertainty::default());
+        Ok(Self {
+            lens: literal_opt_field(fields, "lens")?.unwrap_or(d.lens),
+            fx: literal_opt_field(fields, "fx")?.unwrap_or(d.fx),
+            fy: literal_opt_field(fields, "fy")?.unwrap_or(d.fy),
+            cx: literal_opt_field(fields, "cx")?.unwrap_or(d.cx),
+            cy: literal_opt_field(fields, "cy")?.unwrap_or(d.cy),
+            skew: literal_opt_field(fields, "skew")?.unwrap_or(d.skew),
+            k1: literal_opt_field(fields, "k1")?.unwrap_or(d.k1),
+            k2: literal_opt_field(fields, "k2")?.unwrap_or(d.k2),
+            k3: literal_opt_field(fields, "k3")?.unwrap_or(d.k3),
+            k4: literal_opt_field(fields, "k4")?.unwrap_or(d.k4),
+            k5: literal_opt_field(fields, "k5")?.unwrap_or(d.k5),
+            k6: literal_opt_field(fields, "k6")?.unwrap_or(d.k6),
+            p1: literal_opt_field(fields, "p1")?.unwrap_or(d.p1),
+            p2: literal_opt_field(fields, "p2")?.unwrap_or(d.p2),
+            width: literal_opt_field(fields, "width")?.unwrap_or(d.width),
+            height: literal_opt_field(fields, "height")?.unwrap_or(d.height),
+            uncertainty,
+            prior: literal_opt_field(fields, "prior")?,
+        })
+    }
+}
+
+impl FromLiteral for CameraExtrinsics {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let Literal::Struct(fields) = value else {
+            return Err(TypeError::new(
+                Code::InvalidLiteral,
+                "expected a CameraExtrinsics struct",
+            ));
+        };
+        Ok(Self {
+            rig_from_camera: literal_opt_field(fields, "rig_from_camera")?.unwrap_or_default(),
+        })
+    }
+}
+
+impl FromLiteral for KnownTagValue {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let Literal::Struct(fields) = value else {
+            return Err(TypeError::new(
+                Code::InvalidLiteral,
+                "expected a KnownTagValue struct",
+            ));
+        };
+        let placement_covariance = match fields.iter().find(|(k, _)| *k == "placement_covariance") {
+            Some((_, Literal::Unit)) | None => None,
+            Some((_, v)) => Some(literal_list::<f64>(v)?),
+        };
+        Ok(Self {
+            id: literal_opt_field(fields, "id")?.unwrap_or(0),
+            side: literal_opt_field(fields, "side")?.unwrap_or(0.0),
+            reference_from_tag: literal_opt_field(fields, "reference_from_tag")?
+                .unwrap_or_default(),
+            placement_covariance,
+            placement_sigma_m: literal_opt_field(fields, "placement_sigma_m")?,
+            placement_sigma_rad: literal_opt_field(fields, "placement_sigma_rad")?,
+        })
+    }
+}
+
+impl FromLiteral for KnownTagPoses {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        Ok(Self {
+            tags: literal_list(value)?,
+        })
+    }
+}
+
+impl FromLiteral for ImagePoint {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let Literal::Struct(fields) = value else {
+            return Err(TypeError::new(
+                Code::InvalidLiteral,
+                "expected an ImagePoint struct",
+            ));
+        };
+        Ok(Self {
+            x: literal_opt_field(fields, "x")?.unwrap_or(0.0),
+            y: literal_opt_field(fields, "y")?.unwrap_or(0.0),
+        })
+    }
+}
+
+impl FromLiteral for ImageSize {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let Literal::Struct(fields) = value else {
+            return Err(TypeError::new(
+                Code::InvalidLiteral,
+                "expected an ImageSize struct",
+            ));
+        };
+        Ok(Self {
+            width: literal_opt_field(fields, "width")?.unwrap_or(0),
+            height: literal_opt_field(fields, "height")?.unwrap_or(0),
+        })
+    }
+}
+
+impl FromLiteral for ImagePoints {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        match value {
+            Literal::List(_) => Ok(Self {
+                points: literal_list(value)?,
+                image: None,
+            }),
+            Literal::Struct(fields) => {
+                let points = match fields.iter().find(|(k, _)| *k == "points") {
+                    Some((_, v)) => literal_list(v)?,
+                    None => Vec::new(),
+                };
+                Ok(Self {
+                    points,
+                    image: literal_opt_field(fields, "image")?,
+                })
+            }
+            _ => Err(TypeError::new(
+                Code::InvalidLiteral,
+                "expected ImagePoints list or struct",
+            )),
+        }
+    }
+}
+
+impl FromLiteral for ObjectPoint {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let Literal::Struct(fields) = value else {
+            return Err(TypeError::new(
+                Code::InvalidLiteral,
+                "expected an ObjectPoint struct",
+            ));
+        };
+        Ok(Self {
+            x: literal_opt_field(fields, "x")?.unwrap_or(0.0),
+            y: literal_opt_field(fields, "y")?.unwrap_or(0.0),
+            z: literal_opt_field(fields, "z")?.unwrap_or(0.0),
+        })
+    }
+}
+
+impl FromLiteral for ObjectPoints {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        Ok(Self {
+            points: literal_list(value)?,
+        })
+    }
+}
+
+impl FromLiteral for Sigma3 {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let Literal::Struct(fields) = value else {
+            return Err(TypeError::new(
+                Code::InvalidLiteral,
+                "expected a Sigma3 struct",
+            ));
+        };
+        let d = Self::default();
+        Ok(Self {
+            translation: literal_opt_field(fields, "translation")?.unwrap_or(d.translation),
+            rotation: literal_opt_field(fields, "rotation")?.unwrap_or(d.rotation),
+            scale: literal_opt_field(fields, "scale")?.unwrap_or(d.scale),
+        })
+    }
+}
+
+impl FromLiteral for Sim3Pose {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let Literal::Struct(fields) = value else {
+            return Err(TypeError::new(
+                Code::InvalidLiteral,
+                "expected a Sim3Pose struct",
+            ));
+        };
+        let d = Self::default();
+        Ok(Self {
+            scale: literal_opt_field(fields, "scale")?.unwrap_or(d.scale),
+            rotation: literal_opt_field(fields, "rotation")?.unwrap_or(d.rotation),
+            translation: literal_opt_field(fields, "translation")?.unwrap_or(d.translation),
+        })
+    }
+}
+
+impl FromLiteral for Sim3Edge {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let Literal::Struct(fields) = value else {
+            return Err(TypeError::new(
+                Code::InvalidLiteral,
+                "expected a Sim3Edge struct",
+            ));
+        };
+        Ok(Self {
+            from: literal_opt_field(fields, "from")?.unwrap_or(0),
+            to: literal_opt_field(fields, "to")?.unwrap_or(0),
+            measurement: literal_opt_field(fields, "measurement")?.unwrap_or_default(),
+            sigma: literal_opt_field(fields, "sigma")?.unwrap_or_default(),
+        })
+    }
+}
+
+impl FromLiteral for Sim3Anchor {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let Literal::Struct(fields) = value else {
+            return Err(TypeError::new(
+                Code::InvalidLiteral,
+                "expected a Sim3Anchor struct",
+            ));
+        };
+        Ok(Self {
+            node: literal_opt_field(fields, "node")?.unwrap_or(0),
+            pose: literal_opt_field(fields, "pose")?.unwrap_or_default(),
+            sigma: literal_opt_field(fields, "sigma")?.unwrap_or_default(),
+        })
+    }
+}
+
+impl FromLiteral for Sim3Graph {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let Literal::Struct(fields) = value else {
+            return Err(TypeError::new(
+                Code::InvalidLiteral,
+                "expected a Sim3Graph struct",
+            ));
+        };
+        let nodes = match fields.iter().find(|(k, _)| *k == "nodes") {
+            Some((_, v)) => literal_list(v)?,
+            None => Vec::new(),
+        };
+        let edges = match fields.iter().find(|(k, _)| *k == "edges") {
+            Some((_, v)) => literal_list(v)?,
+            None => Vec::new(),
+        };
+        let anchors = match fields.iter().find(|(k, _)| *k == "anchors") {
+            Some((_, v)) => literal_list(v)?,
+            None => Vec::new(),
+        };
+        Ok(Self {
+            nodes,
+            edges,
+            anchors,
+        })
+    }
+}
+
+/// Registers host inspection serializers for all Eidos hand-off types.
+pub fn register_serializers(serializers: &mut ValueSerializers) {
+    fn reg<T: Typed + 'static>(serializers: &mut ValueSerializers, f: fn(&T) -> HostValue) {
+        serializers.insert_both_for_key(
+            &T::KEY,
+            Box::new(move |value: &Value| value.typed::<T>().map(f)),
+            Box::new(|_| None),
+        );
+    }
+
+    reg::<Mask>(serializers, mask_inspection);
+    reg::<Runs>(serializers, runs_inspection);
+    reg::<Bytes>(serializers, crate::catalog::bytes_inspection);
+    reg::<LookupTable>(serializers, crate::catalog::lut_inspection);
+    reg::<DrawPrimitives>(serializers, crate::catalog::draw_primitives_inspection);
+    reg::<Quads>(serializers, Quads::to_host_value);
+    reg::<Detections>(serializers, Detections::to_host_value);
+    reg::<RejectedMarkers>(serializers, RejectedMarkers::to_host_value);
+    reg::<RefinedCorners>(serializers, RefinedCorners::to_host_value);
+    reg::<TagPoses>(serializers, TagPoses::to_host_value);
+    reg::<TagPoseSolutions>(serializers, TagPoseSolutions::to_host_value);
+    reg::<KnownTagPoses>(serializers, KnownTagPoses::to_host_value);
+    reg::<CameraCalibration>(serializers, CameraCalibration::to_host_value);
+    reg::<CameraExtrinsics>(serializers, CameraExtrinsics::to_host_value);
+    reg::<MultiTagPose>(serializers, MultiTagPose::to_host_value);
+    reg::<ImagePoints>(serializers, ImagePoints::to_host_value);
+    reg::<ObjectPoints>(serializers, ObjectPoints::to_host_value);
+    reg::<PnpPose>(serializers, PnpPose::to_host_value);
+    reg::<TrackedPoints>(serializers, TrackedPoints::to_host_value);
+    reg::<FeatureTracks>(serializers, FeatureTracks::to_host_value);
+    reg::<Sim3Graph>(serializers, Sim3Graph::to_host_value);
+    reg::<Sim3Solution>(serializers, Sim3Solution::to_host_value);
 }

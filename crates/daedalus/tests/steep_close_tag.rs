@@ -14,12 +14,13 @@ mod common;
 
 use std::sync::Arc;
 
-use common::{compile, registry, run_graph, testing_pgm};
-use daedalus::engine::HostGraph;
-use daedalus::runtime::handler_registry::HandlerRegistry;
-use daedalus::runtime::handles::PortHandle;
+use common::{TestGraph, compile, registry, run_graph, testing_pgm, visible_bytes};
+use daedalus::layers::graph::Lit;
+use daedalus::prelude::LoadedHost;
 use eidos_aruco::{ArucoDictionaryKind, BitGrid, dictionary};
-use eidos_core::{FourCc, FrameLease};
+use eidos_core::{
+    ColorRange, ColorSpace, FourCc, FrameLease, MediaFormat, Resolution, frame_from_visible_bytes,
+};
 use eidos_daedalus::aruco::APRILTAG_TRACKED_DETECTOR_GROUP_ID;
 use eidos_daedalus::templates::ports;
 
@@ -63,28 +64,39 @@ const SPEC_CONSTS: &str = r#"[
   ["dictionary", {"type": "enum", "value": {"name": "apriltag_36h11"}}]
 ]"#;
 
+fn decode_lit(value: &serde_json::Value) -> Lit {
+    match value["type"].as_str().expect("lit type") {
+        "bool" => Lit::Bool(value["value"].as_bool().expect("bool")),
+        "int" => Lit::Int(value["value"].as_i64().expect("int")),
+        "float" => Lit::Float(value["value"].as_f64().expect("float")),
+        "string" => Lit::Str(value["value"].as_str().expect("str").to_owned()),
+        "enum" => Lit::Str(
+            value["value"]["name"]
+                .as_str()
+                .expect("enum name")
+                .to_owned(),
+        ),
+        other => panic!("unexpected spec const type: {other}"),
+    }
+}
+
 /// The staged tracked group as a host graph: the group node by id, frame in,
 /// detections, rejected and refined corners out, every spec const set.
-fn spec_group() -> HostGraph<HandlerRegistry> {
+fn spec_group() -> LoadedHost {
     let registry = registry();
-    let node = |port: &str| PortHandle::new("detector", port);
-    let mut builder = registry
-        .graph_builder()
-        .expect("builder")
-        .input_typed::<FrameLease>(ports::FRAME)
-        .and_then(|b| b.try_node_id(APRILTAG_TRACKED_DETECTOR_GROUP_ID, "detector"))
-        .and_then(|b| b.try_connect(ports::FRAME, &node("frame")))
-        .and_then(|b| b.try_connect(&node("detections"), ports::DETECTIONS))
-        .and_then(|b| b.try_connect(&node("rejected"), ports::REJECTED))
-        .and_then(|b| b.try_connect(&node("refined_corners"), ports::REFINED_CORNERS))
-        .expect("group graph");
+    let mut b = TestGraph::new();
+    b.host_frame_input(ports::FRAME, false);
+    b.add_node(APRILTAG_TRACKED_DETECTOR_GROUP_ID, "detector");
+    b.from_host(ports::FRAME, "detector", "frame");
+    b.to_host("detector", "detections", ports::DETECTIONS);
+    b.to_host("detector", "rejected", ports::REJECTED);
+    b.to_host("detector", "refined_corners", ports::REFINED_CORNERS);
     let consts: serde_json::Value = serde_json::from_str(SPEC_CONSTS).expect("spec consts");
     for pair in consts.as_array().expect("pairs") {
         let port = pair[0].as_str().expect("port");
-        let value = daedalus::data::json::decode_value(&pair[1]).expect("const value");
-        builder = builder.const_input(&node(port), Some(value));
+        b.set_const("detector", port, decode_lit(&pair[1]));
     }
-    compile(&registry, builder.build())
+    compile(&registry, b.build())
 }
 
 /// Runs `frames` (each stamped in turn) through a fresh spec group and
@@ -122,24 +134,20 @@ fn assert_corners(corners: [(i32, i32); 4], expected: [(i32, i32); 4], tolerance
 }
 
 trait CloneLease {
+    fn clone_lease_with_ts(&self, timestamp_ns: u64) -> FrameLease;
     fn clone_lease(&self) -> FrameLease;
 }
 
 impl CloneLease for FrameLease {
+    /// A copy of a one-plane grey frame with a given timestamp.
+    fn clone_lease_with_ts(&self, timestamp_ns: u64) -> FrameLease {
+        let pixels = visible_bytes(self);
+        frame_from_visible_bytes(*self.format(), timestamp_ns, &pixels).expect("frame")
+    }
+
     /// A copy of a one-plane grey frame, keeping its timestamp.
     fn clone_lease(&self) -> FrameLease {
-        let resolution = self.meta().format.resolution;
-        let (width, height) = (resolution.width.get(), resolution.height.get());
-        let stride = self.layouts()[0].stride;
-        let data = self.planes()[0].data();
-        let mut pixels = Vec::with_capacity((width * height) as usize);
-        for row in 0..height as usize {
-            pixels.extend_from_slice(&data[row * stride..row * stride + width as usize]);
-        }
-        let mut frame = eidos_frame::from_bytes(self.meta().format.code, width, height, &pixels)
-            .expect("frame");
-        frame.meta_mut().timestamp = self.meta().timestamp;
-        frame
+        self.clone_lease_with_ts(self.timestamp_ns())
     }
 }
 
@@ -147,11 +155,7 @@ impl CloneLease for FrameLease {
 /// next full search.
 fn stream(frame: &FrameLease) -> Vec<FrameLease> {
     (0..6u64)
-        .map(|index| {
-            let mut copy = frame.clone_lease();
-            copy.meta_mut().timestamp = 1 + index;
-            copy
-        })
+        .map(|index| frame.clone_lease_with_ts(1 + index))
         .collect()
 }
 
@@ -293,14 +297,17 @@ fn the_staged_group_reads_the_steep_tag_recording_when_present() {
         !bytes.is_empty() && bytes.len() % size == 0,
         "whole 1280x800 frames"
     );
+    let format = MediaFormat::new(
+        FourCc::R8,
+        Resolution::new(1280, 800).expect("non-zero resolution"),
+        ColorSpace::Unknown,
+        ColorRange::Full,
+    );
     let frames: Vec<FrameLease> = bytes
         .chunks_exact(size)
         .enumerate()
         .map(|(index, pixels)| {
-            let mut frame =
-                eidos_frame::from_bytes(FourCc::GREY, 1280, 800, pixels).expect("frame");
-            frame.meta_mut().timestamp = 1 + index as u64;
-            frame
+            frame_from_visible_bytes(format, 1 + index as u64, pixels).expect("frame")
         })
         .collect();
     let seen = sightings(&frames, 16);

@@ -83,10 +83,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use daedalus::engine::{Engine, EngineConfig, HostGraph, MetricsLevel};
-use daedalus::runtime::handler_registry::HandlerRegistry;
-use daedalus::runtime::plugins::PluginRegistry;
-use daedalus::runtime::{CustomMetricValue, ExecutionTelemetry, FrameTickSample};
+use daedalus::layers::graph::GraphBody;
+use daedalus::prelude::{Config, LoadOptions, LoadedHost, Registry, plan};
+use daedalus_cpu::CpuBackend;
 use eidos_aruco::{
     ArucoDetections, ArucoMaskPrep, ArucoQuads, CandidateQuadFinder, CompactRunImage,
     CornerRefineCornersArgs, CornerRefiner, DecodeSubpixelQuadsArgs, MarkerValidateSubpixelArgs,
@@ -94,8 +93,8 @@ use eidos_aruco::{
 };
 use eidos_core::stage_timing::instant_ns;
 use eidos_core::{
-    BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution,
-    plane_layout_with_stride,
+    BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FrameLease, FramePool, MediaFormat,
+    Resolution, layouts_from_slice, plane_layout_with_stride,
 };
 use eidos_daedalus::aruco::{
     DecodeConfig, Dictionary, MaskPrepConfig, QuadConfig, RefineConfig, TrackedGroupConfig,
@@ -106,8 +105,14 @@ use eidos_daedalus::templates::{
 };
 use eidos_daedalus::types::{Detections, PyramidPlacement, RefinedCorners as RefinedOutput};
 use eidos_detectors::aruco::{TrackedTagArgs, TrackedTagDetector, TrackedTagOutput};
-use styx_core::buffer::box_downscale_luma_in;
-use styx_core::daedalus::shared_frame_payload;
+use eidos_frame::pyramid::box_downscale_luma;
+
+#[derive(Clone, Copy, Debug)]
+enum MetricsLevel {
+    Off,
+    Basic,
+    Detailed,
+}
 
 // Daedalus's counting allocator, attributing allocations to the runtime,
 // the node handlers and the host-bridge calls (`FrameTickSample::*_allocs`).
@@ -258,7 +263,6 @@ fn ns(duration: Duration) -> u64 {
 
 /// The detector template's stages, called directly.
 struct BareChain {
-    level_pool: BufferPool,
     prep: ArucoMaskPrep,
     finder: CandidateQuadFinder,
     decoder: QuadDetectionDecoder,
@@ -291,7 +295,6 @@ impl BareChain {
             ..ValidateConfig::default()
         };
         Self {
-            level_pool: BufferPool::lazy(0, 4),
             prep: ArucoMaskPrep::new(MaskPrepConfig::default().stage_config()),
             finder: CandidateQuadFinder::new(QuadConfig::default().stage_config()),
             decoder: decode.decoder(),
@@ -309,19 +312,19 @@ impl BareChain {
         }
     }
 
-    fn run(&mut self, frame: &FrameLease) -> BoxResult<()> {
+    fn run(&mut self, frame: &FrameLease, companion_level: Option<&FrameLease>) -> BoxResult<()> {
         let t0 = Instant::now();
         let downscaled;
-        let plane = match frame.pyramid_level(1) {
+        let plane = match companion_level {
             Some(level) => level,
             None => {
-                downscaled = box_downscale_luma_in(frame, 64, &self.level_pool)?;
+                downscaled = box_downscale_luma(frame, 64)?;
                 &downscaled
             }
         };
         let t1 = Instant::now();
         let size = |frame: &FrameLease| {
-            let resolution = frame.meta().format.resolution;
+            let resolution = frame.format().resolution;
             (resolution.width.get(), resolution.height.get())
         };
         let ((width, height), (frame_width, frame_height)) = (size(plane), size(frame));
@@ -372,7 +375,6 @@ impl BareChain {
 
 /// `TrackedTagDetector` called directly.
 struct TrackedBare {
-    level_pool: BufferPool,
     detector: TrackedTagDetector,
     out: TrackedTagOutput,
     /// The last frame was a full search.
@@ -383,7 +385,6 @@ struct TrackedBare {
 impl TrackedBare {
     fn new(config: &TrackedGroupConfig) -> Self {
         Self {
-            level_pool: BufferPool::lazy(0, 4),
             detector: config.detector(),
             out: TrackedTagOutput::default(),
             full: false,
@@ -391,13 +392,13 @@ impl TrackedBare {
         }
     }
 
-    fn run(&mut self, frame: &FrameLease) -> BoxResult<()> {
+    fn run(&mut self, frame: &FrameLease, companion_level: Option<&FrameLease>) -> BoxResult<()> {
         let start = Instant::now();
         let downscaled;
-        let level = match frame.pyramid_level(1) {
+        let level = match companion_level {
             Some(level) => level,
             None => {
-                downscaled = box_downscale_luma_in(frame, 64, &self.level_pool)?;
+                downscaled = box_downscale_luma(frame, 64)?;
                 &downscaled
             }
         };
@@ -413,21 +414,19 @@ impl TrackedBare {
 /// One graph and its per-frame series.
 struct GraphRun {
     name: &'static str,
-    host: HostGraph<HandlerRegistry>,
-    labels: Vec<String>,
+    host: LoadedHost,
+    node_count: usize,
     series: BTreeMap<String, Vec<u64>>,
     counters: BTreeMap<&'static str, u64>,
     mismatches: usize,
 }
 
 impl GraphRun {
-    fn new(name: &'static str, mut host: HostGraph<HandlerRegistry>, window: usize) -> Self {
-        host.enable_frame_overhead(window.max(1));
-        let labels = host.node_labels();
+    fn new(name: &'static str, host: LoadedHost, node_count: usize) -> Self {
         Self {
             name,
             host,
-            labels,
+            node_count,
             series: BTreeMap::new(),
             counters: BTreeMap::new(),
             mismatches: 0,
@@ -439,106 +438,12 @@ impl GraphRun {
     }
 }
 
-fn compile(
-    registry: &PluginRegistry,
-    graph: daedalus::planner::Graph,
-    level: MetricsLevel,
-) -> BoxResult<HostGraph<HandlerRegistry>> {
-    let engine = Engine::new(EngineConfig::default().with_metrics_level(level))?;
-    Ok(engine.compile_registry(registry, graph)?)
-}
-
-/// What one tick cost, from Daedalus's frame-path probe
-/// (`HostGraph::last_frame_tick`, any metrics level, no allocation in the
-/// tick), plus, at `--metrics detailed`, the per-node handler times and the
-/// Eidos nodes' custom metrics from the tick's `ExecutionTelemetry`.
-struct TickSample {
-    frame: FrameTickSample,
-    /// Handler time per node label (`--metrics detailed`).
-    nodes: BTreeMap<String, u64>,
-    /// The nodes' `eidos.stage` records, as JSON (`stage-timing` builds).
-    records: Vec<(String, String)>,
-    /// The nodes' `Duration` custom metrics (`eidos.<stage>.<sub-step>`).
-    sub_steps: Vec<(String, u64)>,
-    /// Copies the Eidos nodes made (`eidos.copies`, `eidos.copy_bytes`).
-    node_copies: u64,
-    node_copy_bytes: u64,
-}
-
-fn tick_sample(
-    host: &HostGraph<HandlerRegistry>,
-    telemetry: &ExecutionTelemetry,
-    labels: &[String],
-) -> TickSample {
-    let mut sample = TickSample {
-        frame: host.last_frame_tick().unwrap_or_default(),
-        nodes: BTreeMap::new(),
-        records: Vec::new(),
-        sub_steps: Vec::new(),
-        node_copies: 0,
-        node_copy_bytes: 0,
-    };
-    for (node, metrics) in telemetry.node_metrics.iter() {
-        let label = labels
-            .get(node)
-            .cloned()
-            .unwrap_or_else(|| format!("node{node}"));
-        for (name, value) in &metrics.custom {
-            match value {
-                CustomMetricValue::Json(record) if name == "eidos.stage" => {
-                    sample.records.push((label.clone(), record.to_string()));
-                }
-                CustomMetricValue::Duration(duration) => {
-                    sample
-                        .sub_steps
-                        .push((format!("{label} {name}"), ns(*duration)));
-                }
-                CustomMetricValue::Counter(n) if name == "eidos.copies" => sample.node_copies += n,
-                CustomMetricValue::Bytes(n) if name == "eidos.copy_bytes" => {
-                    sample.node_copy_bytes += n
-                }
-                _ => {}
-            }
-        }
-        sample.nodes.insert(label, ns(metrics.handler_duration));
-    }
-    sample
-}
-
-/// Time rows of a [`FrameTickSample`], in the order printed.
-fn frame_times(frame: &FrameTickSample) -> [(&'static str, u64); 13] {
-    [
-        ("push", frame.push_ns),
-        ("tick", frame.tick_ns),
-        ("  inject", frame.inject_ns),
-        ("  inputs", frame.inputs_ns),
-        ("  adapters_zero_copy", frame.adapters_zero_copy_ns),
-        ("  adapters_copying", frame.adapters_copying_ns),
-        ("  handlers", frame.handlers_ns),
-        ("  node_io", frame.node_io_ns),
-        ("  drain", frame.drain_ns),
-        ("  dispatch", frame.dispatch_ns),
-        ("take", frame.take_ns),
-        ("graph_overhead (tick - handlers)", frame.graph_overhead_ns),
-        ("queue_wait", frame.queue_wait_ns),
-    ]
-}
-
-/// Per-tick counters of a [`FrameTickSample`].
-fn frame_counters(frame: &FrameTickSample) -> [(&'static str, u64); 11] {
-    [
-        ("nodes", frame.nodes),
-        ("zero_copy_adapts", frame.zero_copy_adapts),
-        ("copies", frame.copies),
-        ("copied_bytes", frame.copied_bytes),
-        ("shared_clones", frame.shared_clones),
-        ("runtime_allocs", frame.runtime_allocs),
-        ("runtime_alloc_bytes", frame.runtime_alloc_bytes),
-        ("node_allocs", frame.node_allocs),
-        ("node_alloc_bytes", frame.node_alloc_bytes),
-        ("host_allocs", frame.host_allocs),
-        ("gpu_transfers", frame.gpu_uploads + frame.gpu_downloads),
-    ]
+fn compile(registry: &Registry, graph: GraphBody) -> BoxResult<(LoadedHost, usize)> {
+    let node_count = graph.nodes.len();
+    let planned =
+        plan(&graph, registry, &[&CpuBackend], &Config::default()).map_err(|e| format!("{e:?}"))?;
+    let host = LoadedHost::load(planned, LoadOptions::default()).map_err(|e| format!("{e:?}"))?;
+    Ok((host, node_count))
 }
 
 fn read_frame(file: &mut impl Read, buffer: &mut [u8]) -> BoxResult<bool> {
@@ -585,31 +490,19 @@ fn print_series(name: &str, values: &mut [u64]) {
 
 fn main() -> BoxResult<()> {
     let args = parse_args()?;
-    let mut registry = PluginRegistry::new();
-    eidos_daedalus::install(&mut registry)?;
-    let window = args.frames.unwrap_or(4096) * args.runs;
+    let mut registry = Registry::new();
+    eidos_daedalus::register(&mut registry)?;
     let mut graphs = Vec::new();
     if args.group {
-        graphs.push(GraphRun::new(
-            "group",
-            compile(
-                &registry,
-                detector_group_graph(&registry, args.dictionary)?,
-                args.metrics,
-            )?,
-            window,
-        ));
+        let (host, nodes) = compile(&registry, detector_group_graph(args.dictionary)?)?;
+        graphs.push(GraphRun::new("group", host, nodes));
     }
     if args.template {
-        graphs.push(GraphRun::new(
-            "template",
-            compile(
-                &registry,
-                detector_graph(&registry, &DetectorTemplate::aruco(args.dictionary))?,
-                args.metrics,
-            )?,
-            window,
-        ));
+        let (host, nodes) = compile(
+            &registry,
+            detector_graph(&DetectorTemplate::aruco(args.dictionary))?,
+        )?;
+        graphs.push(GraphRun::new("template", host, nodes));
     }
     let tracked_config = TrackedGroupConfig {
         dictionary: args.dictionary,
@@ -617,15 +510,11 @@ fn main() -> BoxResult<()> {
         ..TrackedGroupConfig::default()
     };
     if args.tracked {
-        graphs.push(GraphRun::new(
-            "tracked_stages",
-            compile(
-                &registry,
-                tracked_detector_group_graph(&registry, args.dictionary, args.track_every)?,
-                args.metrics,
-            )?,
-            window,
-        ));
+        let (host, nodes) = compile(
+            &registry,
+            tracked_detector_group_graph(args.dictionary, args.track_every)?,
+        )?;
+        graphs.push(GraphRun::new("tracked_stages", host, nodes));
     }
     let mut tracked_bare = args.tracked.then(|| TrackedBare::new(&tracked_config));
     let mut bare = BareChain::new(args.dictionary);
@@ -645,10 +534,12 @@ fn main() -> BoxResult<()> {
         ColorRange::Unknown,
     );
     let layout = plane_layout_with_stride(resolution.width, resolution.height, args.stride);
-    let frame_pool = BufferPool::with_limits(4, frame_bytes.max(layout.len), 4);
-    let pyramid_pool = BufferPool::lazy(0, 4);
+    let layouts = layouts_from_slice(&[layout])?;
+    let frame_pool: FramePool<()> =
+        FramePool::host(4, BufferSize::new(frame_bytes.max(layout.len).max(1), 0))?;
     let mut frames = 0usize;
     let mut line = String::new();
+    let mut raw_buf = vec![0u8; frame_bytes];
     for run in 0..args.runs {
         let mut file = BufReader::with_capacity(frame_bytes * 2, fs::File::open(&args.video)?);
         let (mut index, mut processed) = (0usize, 0usize);
@@ -656,31 +547,30 @@ fn main() -> BoxResult<()> {
             if args.frames.is_some_and(|limit| processed >= limit) {
                 break;
             }
-            let mut buffer = frame_pool.lease();
-            buffer.resize(frame_bytes);
-            if !read_frame(&mut file, buffer.as_mut_slice())? {
+            if !read_frame(&mut file, &mut raw_buf)? {
                 break;
             }
             if index < args.start {
                 index += 1;
                 continue;
             }
-            let mut meta = FrameMeta::new(format, index as u64);
-            meta.backend = Some(styx_core::buffer::BackendFrameMeta::Native(
-                styx_core::buffer::NativeFrameMeta {
-                    sequence: index as u32,
-                    ..Default::default()
-                },
-            ));
-            let mut frame = FrameLease::single_plane(meta, buffer, layout.len, args.stride);
-            if args.companion {
-                frame = frame.with_box_pyramid_in(1, 64, &pyramid_pool)?;
+            let mut frame =
+                frame_pool.acquire(FrameEntry::new(index as u64, index as u64, format, layouts))?;
+            {
+                let mut planes = frame.write().ok_or("frame not writable")?;
+                let plane = planes.plane(0).ok_or("missing plane 0")?;
+                plane.data[..frame_bytes].copy_from_slice(&raw_buf);
             }
+            let companion_level = if args.companion {
+                Some(box_downscale_luma(&frame, 64)?)
+            } else {
+                None
+            };
             let frame = Arc::new(frame);
 
             let (bare_ns, expected, exact, kind) = match tracked_bare.as_mut() {
                 Some(tracked) => {
-                    tracked.run(&frame)?;
+                    tracked.run(&frame, companion_level.as_ref())?;
                     let kind = if tracked.full { "full" } else { "tracked" };
                     bare_series.entry("total").or_default().push(tracked.ns);
                     bare_series
@@ -702,7 +592,7 @@ fn main() -> BoxResult<()> {
                     )
                 }
                 None => {
-                    bare.run(&frame)?;
+                    bare.run(&frame, companion_level.as_ref())?;
                     let bare_ns: u64 = bare.stage_ns.iter().sum();
                     for (stage, value) in BARE_STAGES.iter().zip(bare.stage_ns) {
                         if *stage != "pyramid" || !args.companion {
@@ -726,85 +616,74 @@ fn main() -> BoxResult<()> {
                         args.slices,
                         Duration::from_micros(args.readout_us),
                     )?;
-                    (Arc::new(sliced), Some(camera))
+                    (sliced, Some(camera))
                 } else {
                     (Arc::clone(&frame), None)
                 };
                 let start = Instant::now();
                 graph
                     .host
-                    .push_payload(ports::FRAME, shared_frame_payload(pushed));
-                let telemetry = graph.host.tick()?;
+                    .host()
+                    .feed_typed(ports::FRAME, pushed)
+                    .map_err(|e| format!("{e:?}"))?;
+                let t_push = Instant::now();
+                let _report = graph.host.step().map_err(|e| format!("{e:?}"))?;
+                let t_tick = Instant::now();
                 if let Some(camera) = camera {
                     camera.join().map_err(|_| "the camera thread panicked")?;
                 }
-                if let Some(failure) = telemetry.errors.first() {
+                if let Some(fault) = graph.host.fault_reports().next() {
                     return Err(
-                        format!("node {} failed: {}", failure.node_id, failure.message).into(),
+                        format!("node {:?} failed: {}", fault.node(), fault.reason()).into(),
                     );
                 }
-                let detections = graph.host.take_payload(ports::DETECTIONS);
-                let rejected = graph.host.take_payload(ports::REJECTED);
-                let refined = graph.host.take_payload(ports::REFINED_CORNERS);
-                let wall = ns(start.elapsed());
-                let found = detections
+                let detections = graph
+                    .host
+                    .host()
+                    .take::<Detections>(ports::DETECTIONS)
+                    .map_err(|e| format!("{e:?}"))?;
+                let _rejected = graph
+                    .host
+                    .host()
+                    .take_value(ports::REJECTED)
+                    .map_err(|e| format!("{e:?}"))?;
+                let refined = graph
+                    .host
+                    .host()
+                    .take::<RefinedOutput>(ports::REFINED_CORNERS)
+                    .map_err(|e| format!("{e:?}"))?;
+                let t_take = Instant::now();
+                let push_ns = ns(t_push - start);
+                let tick_ns = ns(t_tick - t_push);
+                let take_ns = ns(t_take - t_tick);
+                let wall = ns(t_take - start);
+                let actual = detections
                     .as_ref()
-                    .and_then(|payload| payload.get_ref::<Detections>());
-                let actual = found
                     .map(|detections| ids(&detections.detections))
                     .unwrap_or_default();
                 let mut differs = actual != expected;
                 if let Some((kept, corners)) = &exact {
-                    let refined = refined
-                        .as_ref()
-                        .and_then(|payload| payload.get_ref::<RefinedOutput>());
-                    differs |= found.map(|found| &found.detections.items) != Some(kept)
-                        || refined.map(|refined| &refined.corners.items) != Some(corners);
+                    differs |= detections.as_ref().map(|found| &found.detections.items)
+                        != Some(kept)
+                        || refined.as_ref().map(|refined| &refined.corners.items) != Some(corners);
                 }
-                drop((detections, rejected, refined));
+                drop((detections, refined));
                 if differs {
                     graph.mismatches += 1;
                 }
-                let sample = tick_sample(&graph.host, &telemetry, &graph.labels);
-                // Handed back so the next tick records into its buffers.
-                graph.host.recycle_telemetry(telemetry);
-                let handlers = sample.frame.handlers_ns;
                 graph.push_series("wall (push + tick + take)", wall);
-                graph.push_series("wall - handlers", wall.saturating_sub(handlers));
                 graph.push_series("wall - bare", wall.saturating_sub(bare_ns));
-                for (name, value) in frame_times(&sample.frame) {
-                    graph.push_series(name, value);
-                }
+                graph.push_series("push", push_ns);
+                graph.push_series("tick", tick_ns);
+                graph.push_series("take", take_ns);
                 if let Some(kind) = kind {
-                    let overhead = sample.frame.graph_overhead_ns;
-                    let nodes = sample.frame.nodes.max(1);
-                    graph.push_series("graph_overhead per node run", overhead / nodes);
                     graph.push_series(&format!("wall [{kind}]"), wall);
                     graph.push_series(
                         &format!("wall - bare [{kind}]"),
                         wall.saturating_sub(bare_ns),
                     );
-                    graph.push_series(&format!("graph_overhead [{kind}]"), overhead);
-                    graph.push_series(
-                        &format!("nodes run (count) [{kind}]"),
-                        sample.frame.nodes * 1000,
-                    );
-                    graph.push_series(
-                        &format!("graph_overhead per node run [{kind}]"),
-                        overhead / nodes,
-                    );
                 }
-                for (label, value) in &sample.nodes {
-                    graph.push_series(&format!("node {label}"), *value);
-                }
-                for (name, value) in &sample.sub_steps {
-                    graph.push_series(&format!("record {name}"), *value);
-                }
-                for (name, value) in frame_counters(&sample.frame) {
-                    *graph.counters.entry(name).or_default() += value;
-                }
-                *graph.counters.entry("node_copies").or_default() += sample.node_copies;
-                *graph.counters.entry("node_copy_bytes").or_default() += sample.node_copy_bytes;
+                *graph.counters.entry("nodes").or_default() += graph.node_count as u64;
                 if run == 0
                     && let Some(out) = jsonl.as_mut()
                 {
@@ -812,34 +691,11 @@ fn main() -> BoxResult<()> {
                     line.clear();
                     let _ = write!(
                         line,
-                        "{{\"frame\":{index},\"seq\":{index},\"ts_ns\":{},\"t0_ns\":{},\"graph\":\"{}\",\"wall_ns\":{wall},\"bare_ns\":{bare_ns},\"tick\":{}",
-                        frame.meta().timestamp,
+                        "{{\"frame\":{index},\"seq\":{index},\"ts_ns\":{},\"t0_ns\":{},\"graph\":\"{}\",\"wall_ns\":{wall},\"bare_ns\":{bare_ns},\"push_ns\":{push_ns},\"tick_ns\":{tick_ns},\"take_ns\":{take_ns}}}\n",
+                        frame.timestamp_ns(),
                         instant_ns(start),
                         graph.name,
-                        serde_json::to_string(&sample.frame)?,
                     );
-                    if !sample.nodes.is_empty() {
-                        line.push_str(",\"nodes\":{");
-                        for (k, (label, value)) in sample.nodes.iter().enumerate() {
-                            let comma = if k > 0 { "," } else { "" };
-                            let _ = write!(line, "{comma}\"{label}\":{value}");
-                        }
-                        line.push('}');
-                    }
-                    let _ = write!(
-                        line,
-                        ",\"node_copies\":{},\"node_copy_bytes\":{}",
-                        sample.node_copies, sample.node_copy_bytes
-                    );
-                    if !sample.records.is_empty() {
-                        line.push_str(",\"records\":{");
-                        for (k, (label, record)) in sample.records.iter().enumerate() {
-                            let comma = if k > 0 { "," } else { "" };
-                            let _ = write!(line, "{comma}\"{label}\":{record}");
-                        }
-                        line.push('}');
-                    }
-                    line.push_str("}\n");
                     out.write_all(line.as_bytes())?;
                 }
             }
@@ -888,21 +744,16 @@ fn main() -> BoxResult<()> {
     for graph in &mut graphs {
         println!(
             "graph {} ({} nodes; detections differ from bare on {} frames):",
-            graph.name,
-            graph.labels.len(),
-            graph.mismatches
+            graph.name, graph.node_count, graph.mismatches
         );
         let first: Vec<String> = [
             "wall (push + tick + take)",
-            "wall - handlers",
             "wall - bare",
+            "push",
+            "tick",
+            "take",
         ]
         .into_iter()
-        .chain(
-            frame_times(&FrameTickSample::default())
-                .into_iter()
-                .map(|(name, _)| name),
-        )
         .map(str::to_owned)
         .collect();
         let rest: Vec<String> = graph
@@ -923,14 +774,6 @@ fn main() -> BoxResult<()> {
             .map(|(name, total)| format!("{name} {:.2}", per_frame(*total)))
             .collect();
         println!("  per tick (mean): {}", counters.join(", "));
-        if args.daedalus_report
-            && let Some(report) = graph.host.frame_overhead()
-        {
-            println!("  Daedalus frame_overhead():");
-            for row in report.to_table().lines() {
-                println!("    {row}");
-            }
-        }
     }
     let mismatched: usize = graphs.iter().map(|graph| graph.mismatches).sum();
     if mismatched > 0 {

@@ -9,6 +9,10 @@
 //! slice at a time, publishing each slice's rows once written, so a node
 //! reading rows that are not final yet would see the garbage.
 #![allow(unsafe_code)]
+// Disabled on Styx `next`: `FrameLease::progress`, `ExternalBacking`,
+// `FrameProgress`, `FrameProgressRef`, `CompanionKind`, and `CpuAccess` are
+// not exposed on Styx `next` (frames are complete on acquisition).
+#![cfg(any())]
 
 mod common;
 

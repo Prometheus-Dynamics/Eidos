@@ -37,7 +37,10 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::time::Instant;
 
-use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
+use eidos_core::{
+    BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FrameLease, FramePool, MediaFormat,
+    Resolution, packed_layouts,
+};
 use eidos_features::{GoodFeatures, GoodFeaturesConfig, KeyPoint};
 use eidos_motion::{
     FrameGeneration, MotionPoint, SparseFlowObservation, SparseFlowStatus, SparseLucasKanade,
@@ -133,28 +136,35 @@ fn read_pair(args: &Args) -> BenchResult<(Vec<u8>, Vec<u8>)> {
 
 /// A grey frame lease over `pixels`, built as the live mapper builds its
 /// frames.
-fn lease(args: &Args, pool: &BufferPool, pixels: &[u8], frame: u64) -> BenchResult<FrameLease> {
+fn lease(args: &Args, pool: &FramePool, pixels: &[u8], frame: u64) -> BenchResult<FrameLease> {
     let size = args.width * args.height;
-    let mut buffer = pool.lease();
-    buffer.resize(size);
-    buffer.as_mut_slice().copy_from_slice(pixels);
     let format = MediaFormat::new(
         FourCc::GREY,
         Resolution::new(args.width as u32, args.height as u32).ok_or("size")?,
         ColorSpace::Unknown,
         ColorRange::Unknown,
     );
-    Ok(
-        FrameLease::single_plane(FrameMeta::new(format, frame), buffer, size, args.width)
-            .with_box_pyramid(1, 1)?,
-    )
+    let layouts = packed_layouts(
+        FourCc::GREY,
+        args.width as u32,
+        args.height as u32,
+        None,
+        None,
+    )?;
+    let mut lease = pool.acquire(FrameEntry::new(frame, frame, format, layouts))?;
+    {
+        let mut planes = lease.write().ok_or("frame not writable")?;
+        let plane = planes.plane(0).ok_or("missing plane 0")?;
+        plane.data[..size].copy_from_slice(&pixels[..size]);
+    }
+    Ok(lease)
 }
 
 fn main() -> BenchResult<()> {
     let args = parse_args()?;
     let size = args.width * args.height;
     let (prev_pixels, current_pixels) = read_pair(&args)?;
-    let pool = BufferPool::with_limits(6, size, 6);
+    let pool: FramePool<()> = FramePool::host(6, BufferSize::new(size.max(1), 0))?;
     let prev = lease(&args, &pool, &prev_pixels, args.frame as u64)?;
     let current = lease(&args, &pool, &current_pixels, args.frame as u64 + 1)?;
 

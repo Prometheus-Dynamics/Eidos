@@ -49,7 +49,7 @@
 //! allocate, so a reused operation keeps its scratch memory between frames.
 //!
 //! ```
-//! use eidos::{FourCc, LumaFrame, filter, frame, geometry, mask};
+//! use eidos::{FourCc, LumaFrame, core::FrameLeaseCompat as _, filter, frame, geometry, mask};
 //!
 //! # fn main() -> eidos::core::EidosResult<()> {
 //! let (width, height) = (64, 48);

@@ -8,15 +8,17 @@ use eidos_daedalus::ids;
 use std::sync::Arc;
 
 use common::{
-    DirectChain, compile, for_each_parallel, marker_scene, registry, run_graph, testing_pgm,
-    webcam_case, with_half_level,
+    DirectChain, compile, for_each_parallel, half_level, marker_scene, registry, run_graph,
+    testing_pgm, webcam_case, with_half_level,
 };
+use daedalus::layers::graph::{GraphBody, GraphDoc, NodeKindDoc, PortRefDoc};
+use daedalus::prelude::LoadedHost;
 use eidos_aruco::{
     ArucoDictionaryKind, IntrinsicsSigma, MultiTagPoseArgs, MultiTagPoseEstimator, PoseArgs,
     PoseUncertainty, RefinedPoseArgs, TagCornersArgs, TagPoseEstimator, multi_tag_covariance,
     multi_tag_covariance_with,
 };
-use eidos_core::FrameLease;
+use eidos_core::{FrameLease, FrameLeaseCompat as _};
 use eidos_daedalus::aruco::{
     CalibrationUncertainty, Dictionary, Lens, MultiTagPoseConfig, PoseConfig,
 };
@@ -61,7 +63,7 @@ fn scene_known_tags() -> KnownTagPoses {
         tags: vec![tag(3, -0.6, 0.0), tag(10, -0.2, 0.1), tag(17, 0.2, 0.0)],
     }
 }
-use styx_core::buffer::box_downscale_luma;
+use eidos_frame::pyramid::box_downscale_luma;
 
 /// Synthetic frames with markers of `kind` at a few positions, each with
 /// its half-size companion.
@@ -87,16 +89,13 @@ fn check_template(
     min_detections: usize,
 ) {
     let registry = registry();
-    let mut host = compile(
-        &registry,
-        detector_graph(&registry, &template).expect("graph"),
-    );
+    let mut host = compile(&registry, detector_graph(&template).expect("graph"));
     let mut direct = DirectChain::new(kind);
     let mut detected = 0;
     // Twice over the frames, so pooled outputs and stage scratch are reused.
     for frame in frames.iter().chain(frames) {
-        let half = frame.pyramid_level(1).expect("half-size companion");
-        let expected = direct.run(frame, half, template.route);
+        let half = half_level(frame);
+        let expected = direct.run(frame, &half, template.route);
         let actual = run_graph(&mut host, frame);
         assert_eq!(actual, expected, "{kind:?} {:?}", template.route);
         detected += actual.detections.items.len();
@@ -163,11 +162,11 @@ fn detector_group_matches_the_stage_template() {
         let frames = synthetic_frames(kind, ids);
         let mut group = compile(
             &registry,
-            detector_group_graph(&registry, dictionary).expect("group graph"),
+            detector_group_graph(dictionary).expect("group graph"),
         );
         let mut stages = compile(
             &registry,
-            detector_graph(&registry, &DetectorTemplate::aruco(dictionary)).expect("graph"),
+            detector_graph(&DetectorTemplate::aruco(dictionary)).expect("graph"),
         );
         for frame in &frames {
             let from_group = run_graph(&mut group, frame);
@@ -181,16 +180,15 @@ fn detector_group_matches_the_stage_template() {
 fn frames_without_a_companion_fall_back() {
     let kind = ArucoDictionaryKind::Aruco4x4_50;
     let frame = Arc::new(marker_scene(kind, &[3, 10, 17], 640, 400, 0, 1));
-    assert!(frame.pyramid_level(1).is_none());
     let registry = registry();
 
     // Default: the node box-downscales the frame itself, like the
     // companion a Styx producer attaches.
     let mut host = compile(
         &registry,
-        detector_graph(&registry, &DetectorTemplate::default()).expect("graph"),
+        detector_graph(&DetectorTemplate::default()).expect("graph"),
     );
-    let half = box_downscale_luma(&frame, 1).expect("downscale");
+    let half = box_downscale_luma(&frame, 16).expect("downscale");
     let expected = DirectChain::new(kind).run(&frame, &half, MaskRoute::Runs);
     assert!(!expected.detections.items.is_empty());
     for _ in 0..2 {
@@ -202,10 +200,7 @@ fn frames_without_a_companion_fall_back() {
         pyramid_level: 0,
         ..DetectorTemplate::default()
     };
-    let mut host = compile(
-        &registry,
-        detector_graph(&registry, &template).expect("graph"),
-    );
+    let mut host = compile(&registry, detector_graph(&template).expect("graph"));
     let expected = DirectChain::new(kind).run(&frame, &frame, MaskRoute::Runs);
     assert_eq!(run_graph(&mut host, &frame), expected);
 }
@@ -220,18 +215,12 @@ fn pose_template_matches_the_pose_stage() {
         ..DetectorTemplate::default()
     };
     let registry = registry();
-    let mut host = compile(
-        &registry,
-        detector_graph(&registry, &template).expect("graph"),
-    );
+    let mut host = compile(&registry, detector_graph(&template).expect("graph"));
     let mut direct = DirectChain::new(kind);
     let mut estimator = TagPoseEstimator::new(pose.tag_size_m as f32);
     for frame in synthetic_frames(kind, &[3, 10, 17]) {
-        let expected = direct.run(
-            &frame,
-            frame.pyramid_level(1).expect("half"),
-            MaskRoute::Runs,
-        );
+        let half = half_level(&frame);
+        let expected = direct.run(&frame, &half, MaskRoute::Runs);
         let mut expected_poses = eidos_aruco::TagPoses::default();
         estimator
             .apply_refined_into(
@@ -246,21 +235,19 @@ fn pose_template_matches_the_pose_stage() {
         let actual = run_graph(&mut host, &frame);
         assert_eq!(actual, expected);
         let poses = host
-            .take_payload(ports::POSES)
+            .host()
+            .take::<TagPoses>(ports::POSES)
+            .expect("take poses")
             .expect("poses output")
-            .get_ref::<TagPoses>()
-            .expect("poses payload")
-            .poses
-            .clone();
+            .poses;
         assert!(!poses.items.is_empty());
         assert_eq!(poses, expected_poses);
         let solutions = host
-            .take_payload(ports::POSE_SOLUTIONS)
+            .host()
+            .take::<TagPoseSolutions>(ports::POSE_SOLUTIONS)
+            .expect("take solutions")
             .expect("solutions output")
-            .get_ref::<TagPoseSolutions>()
-            .expect("solutions payload")
-            .solutions
-            .clone();
+            .solutions;
         let mut expected_solutions = eidos_aruco::TagPoseSolutions::default();
         estimator
             .apply_solutions_into(
@@ -316,22 +303,18 @@ fn multi_tag_pose_template_matches_the_multi_tag_pose_stage() {
         ..DetectorTemplate::default()
     };
     let registry = registry();
-    let mut host = compile(
-        &registry,
-        detector_graph(&registry, &template).expect("graph"),
-    );
+    let mut host = compile(&registry, detector_graph(&template).expect("graph"));
     let mut direct = DirectChain::new(kind);
-    let _ = host.push(ports::CAMERA, camera);
+    host.host()
+        .feed_typed(ports::CAMERA, Arc::new(camera))
+        .expect("feed camera");
     let mut estimator =
         MultiTagPoseEstimator::new(known_tags.to_known_tags(), config.solver_config());
     let extrinsics = rig_extrinsics.extrinsics();
     let mut solved = 0;
     for frame in synthetic_frames(kind, &[3, 10, 17]) {
-        let expected = direct.run(
-            &frame,
-            frame.pyramid_level(1).expect("half"),
-            MaskRoute::Runs,
-        );
+        let half = half_level(&frame);
+        let expected = direct.run(&frame, &half, MaskRoute::Runs);
         let mut expected_pose = eidos_calibration::MultiTagPose::default();
         estimator
             .apply_into(
@@ -349,12 +332,11 @@ fn multi_tag_pose_template_matches_the_multi_tag_pose_stage() {
         let actual = run_graph(&mut host, &frame);
         assert_eq!(actual, expected);
         let pose = host
-            .take_payload(ports::MULTI_TAG_POSE)
+            .host()
+            .take::<MultiTagPose>(ports::MULTI_TAG_POSE)
+            .expect("take multi-tag pose")
             .expect("multi-tag pose output")
-            .get_ref::<MultiTagPose>()
-            .expect("multi-tag pose payload")
-            .pose
-            .clone();
+            .pose;
         assert_eq!(pose, expected_pose);
         assert_eq!(pose.reference_from_rig.is_some(), pose.valid);
         solved += usize::from(pose.valid);
@@ -396,38 +378,32 @@ fn pose_nodes_without_a_calibration_report_uncalibrated() {
             "image_size_mismatch",
         ),
     ] {
-        let mut host = compile(
-            &registry,
-            detector_graph(&registry, template).expect("graph"),
-        );
+        let mut host = compile(&registry, detector_graph(template).expect("graph"));
         for frame in synthetic_frames(kind, &[3, 10]) {
             let actual = run_graph(&mut host, &frame);
             assert!(!actual.detections.items.is_empty());
             let solutions = host
-                .take_payload(ports::POSE_SOLUTIONS)
-                .expect("solutions output")
-                .get_ref::<TagPoseSolutions>()
-                .expect("solutions payload")
-                .clone();
+                .host()
+                .take::<TagPoseSolutions>(ports::POSE_SOLUTIONS)
+                .expect("take solutions")
+                .expect("solutions output");
             assert_eq!(solutions.solutions.status, status);
             assert!(solutions.solutions.items.is_empty());
-            let value = daedalus::data::to_value::ToValue::to_value(&solutions);
+            let value = solutions.to_host_value();
             assert!(format!("{value:?}").contains(name), "{value:?}");
             let poses = host
-                .take_payload(ports::POSES)
+                .host()
+                .take::<TagPoses>(ports::POSES)
+                .expect("take poses")
                 .expect("poses output")
-                .get_ref::<TagPoses>()
-                .expect("poses payload")
-                .poses
-                .clone();
+                .poses;
             assert!(poses.items.is_empty());
             let camera_pose = host
-                .take_payload(ports::MULTI_TAG_POSE)
+                .host()
+                .take::<MultiTagPose>(ports::MULTI_TAG_POSE)
+                .expect("take multi-tag pose")
                 .expect("multi-tag pose output")
-                .get_ref::<MultiTagPose>()
-                .expect("multi-tag pose payload")
-                .pose
-                .clone();
+                .pose;
             assert_eq!(camera_pose.status, status);
             assert!(!camera_pose.valid);
         }
@@ -445,23 +421,20 @@ fn pose_without_refinement_reads_the_decoded_corners() {
         ..DetectorTemplate::default()
     };
     let registry = registry();
-    let graph = detector_graph(&registry, &template).expect("graph");
+    let graph = detector_graph(&template).expect("graph");
     assert!(
         !graph
             .nodes
             .iter()
-            .any(|node| node.id.0 == eidos_daedalus::aruco::ids::REFINE),
+            .any(|node| node.id.as_str() == eidos_daedalus::aruco::ids::REFINE),
         "pose alone adds no refine node"
     );
     let mut host = compile(&registry, graph);
     let mut direct = DirectChain::new(kind);
     let mut estimator = TagPoseEstimator::new(pose.tag_size_m as f32);
     for frame in synthetic_frames(kind, &[3, 10, 17]) {
-        let expected = direct.run(
-            &frame,
-            frame.pyramid_level(1).expect("half"),
-            MaskRoute::Runs,
-        );
+        let half = half_level(&frame);
+        let expected = direct.run(&frame, &half, MaskRoute::Runs);
         let expected_poses = estimator
             .apply(PoseArgs {
                 detections: &expected.detections,
@@ -472,12 +445,11 @@ fn pose_without_refinement_reads_the_decoded_corners() {
         let actual = run_graph(&mut host, &frame);
         assert_eq!(actual.detections, expected.detections);
         let poses = host
-            .take_payload(ports::POSES)
+            .host()
+            .take::<TagPoses>(ports::POSES)
+            .expect("take poses")
             .expect("poses output")
-            .get_ref::<TagPoses>()
-            .expect("poses payload")
-            .poses
-            .clone();
+            .poses;
         assert!(!poses.items.is_empty());
         assert_eq!(poses, expected_poses);
     }
@@ -495,10 +467,9 @@ fn templates_are_documents_that_compile() {
         1,
     )));
     for document in [
-        detector_document(&registry, &DetectorTemplate::default()).expect("document"),
-        detector_group_document(&registry, Dictionary::Aruco4x4_50).expect("document"),
+        detector_document(&DetectorTemplate::default()).expect("document"),
+        detector_group_document(Dictionary::Aruco4x4_50).expect("document"),
         detector_group_document_for(
-            &registry,
             Dictionary::Aruco4x4_50,
             SearchMode::Tracked {
                 full_search_every: 8,
@@ -514,12 +485,9 @@ fn templates_are_documents_that_compile() {
             "{:?}",
             document.requires
         );
-        let json = document.to_json().expect("json");
-        let parsed = daedalus::GraphDocument::from_json(&json).expect("parse");
-        let mut host = daedalus::engine::Engine::new(daedalus::engine::EngineConfig::default())
-            .expect("engine")
-            .compile_document(&registry, parsed)
-            .expect("compile document");
+        let json = serde_json::to_string(&document).expect("json");
+        let parsed: GraphDoc = serde_json::from_str(&json).expect("parse");
+        let mut host = compile(&registry, parsed.graph);
         let output = run_graph(&mut host, &frame);
         assert_eq!(output.detections.items.len(), output.refined.items.len());
     }
@@ -642,7 +610,7 @@ fn detector_outputs_report_corners_in_marker_order() {
     ] {
         let mut host = compile(
             &registry,
-            detector_graph(&registry, &DetectorTemplate::aruco(dictionary)).expect("graph"),
+            detector_graph(&DetectorTemplate::aruco(dictionary)).expect("graph"),
         );
         for angles in [
             [0.0f32, 90.0, 180.0],
@@ -658,25 +626,22 @@ fn detector_outputs_report_corners_in_marker_order() {
                 .collect();
             let (frame, truth) = rotated_marker_scene(kind, &placements, 9.0);
             let frame = Arc::new(with_half_level(frame));
-            host.push_payload(
-                ports::FRAME,
-                styx_core::daedalus::shared_frame_payload(Arc::clone(&frame)),
-            );
-            let telemetry = host.tick().expect("tick");
-            host.recycle_telemetry(telemetry);
+            host.host()
+                .feed_typed(ports::FRAME, Arc::clone(&frame))
+                .expect("feed frame");
+            let report = host.step().expect("tick");
+            assert_eq!(report.faults, 0, "step faulted: {report:?}");
             let detections = host
-                .take_payload(ports::DETECTIONS)
-                .expect("detections output")
-                .get_ref::<eidos_daedalus::types::Detections>()
-                .expect("detections payload")
-                .clone();
+                .host()
+                .take::<eidos_daedalus::types::Detections>(ports::DETECTIONS)
+                .expect("take detections")
+                .expect("detections output");
             let refined = host
-                .take_payload(ports::REFINED_CORNERS)
+                .host()
+                .take::<eidos_daedalus::types::RefinedCorners>(ports::REFINED_CORNERS)
+                .expect("take refined")
                 .expect("refined output")
-                .get_ref::<eidos_daedalus::types::RefinedCorners>()
-                .expect("refined payload")
-                .corners
-                .clone();
+                .corners;
             assert_eq!(
                 detections.detections.items.len(),
                 truth.len(),
@@ -776,12 +741,11 @@ fn tracked_group_reports_what_the_full_group_reports() {
             .collect();
         let mut full = compile(
             &registry,
-            detector_group_graph_for(&registry, dictionary, SearchMode::Full).expect("full"),
+            detector_group_graph_for(dictionary, SearchMode::Full).expect("full"),
         );
         let mut tracked = compile(
             &registry,
-            tracked_detector_graph(&registry, &mask_offset_tracked(dictionary, 4))
-                .expect("tracked"),
+            tracked_detector_graph(&mask_offset_tracked(dictionary, 4)).expect("tracked"),
         );
         for (index, frame) in frames.iter().enumerate() {
             let expected = run_graph(&mut full, frame);
@@ -821,8 +785,7 @@ fn tracked_group_matches_full_search_on_the_webcam_stills() {
     assert!(names.len() >= 70, "{} cases", names.len());
     let mut full = compile(
         &registry,
-        detector_group_graph_for(&registry, Dictionary::AprilTag16h5, SearchMode::Full)
-            .expect("full"),
+        detector_group_graph_for(Dictionary::AprilTag16h5, SearchMode::Full).expect("full"),
     );
     // The full group's reports, one still after the other through one graph.
     let cases: Vec<_> = names
@@ -843,7 +806,7 @@ fn tracked_group_matches_full_search_on_the_webcam_stills() {
         template.tracking.max_tracks = Some(64);
         let mut tracked = compile(
             &registry,
-            tracked_detector_graph(&registry, &template).expect("tracked"),
+            tracked_detector_graph(&template).expect("tracked"),
         );
         let expected = detection_set(expected);
         for pass in ["full search", "tracked frame"] {
@@ -888,47 +851,39 @@ fn tracked_template_takes_the_pose_tails() {
     let registry = registry();
     let mut full = compile(
         &registry,
-        detector_graph(
-            &registry,
-            &DetectorTemplate {
-                pose: Some(pose),
-                multi_tag_pose: Some(multi_tag_pose.clone()),
-                camera: CameraInput::Constant(scene_camera()),
-                ..DetectorTemplate::default()
-            },
-        )
+        detector_graph(&DetectorTemplate {
+            pose: Some(pose),
+            multi_tag_pose: Some(multi_tag_pose.clone()),
+            camera: CameraInput::Constant(scene_camera()),
+            ..DetectorTemplate::default()
+        })
         .expect("full graph"),
     );
     let mut tracked = compile(
         &registry,
-        tracked_detector_graph(
-            &registry,
-            &TrackedDetectorTemplate {
-                pose: Some(pose),
-                multi_tag_pose: Some(multi_tag_pose),
-                camera: CameraInput::Constant(scene_camera()),
-                ..mask_offset_tracked(Dictionary::Aruco4x4_50, 4)
-            },
-        )
+        tracked_detector_graph(&TrackedDetectorTemplate {
+            pose: Some(pose),
+            multi_tag_pose: Some(multi_tag_pose),
+            camera: CameraInput::Constant(scene_camera()),
+            ..mask_offset_tracked(Dictionary::Aruco4x4_50, 4)
+        })
         .expect("tracked graph"),
     );
-    let poses_of = |host: &mut daedalus::engine::HostGraph<_>| {
+    let poses_of = |host: &mut LoadedHost| {
         let mut poses = host
-            .take_payload(ports::POSES)
+            .host()
+            .take::<TagPoses>(ports::POSES)
+            .expect("take poses")
             .expect("poses output")
-            .get_ref::<TagPoses>()
-            .expect("poses payload")
             .poses
-            .items
-            .clone();
+            .items;
         poses.sort_by_key(|pose| pose.id);
         let camera_pose = host
-            .take_payload(ports::MULTI_TAG_POSE)
+            .host()
+            .take::<MultiTagPose>(ports::MULTI_TAG_POSE)
+            .expect("take multi-tag pose")
             .expect("multi-tag pose output")
-            .get_ref::<MultiTagPose>()
-            .expect("multi-tag pose payload")
-            .pose
-            .clone();
+            .pose;
         (poses, camera_pose)
     };
     let mut solved = 0;
@@ -1001,11 +956,11 @@ fn tracked_template_matches_the_default_detector_on_a_real_frame() {
     };
     let mut graph = compile(
         &registry,
-        tracked_detector_graph(&registry, &template(Dictionary::AprilTag16h5)).expect("16h5"),
+        tracked_detector_graph(&template(Dictionary::AprilTag16h5)).expect("16h5"),
     );
     let mut other_family = compile(
         &registry,
-        tracked_detector_graph(&registry, &template(Dictionary::AprilTag36h11)).expect("36h11"),
+        tracked_detector_graph(&template(Dictionary::AprilTag36h11)).expect("36h11"),
     );
     let mut params = TrackedDetectorParams::from_params(&[]);
     params.dictionary = ArucoDictionaryKind::AprilTag16h5;
@@ -1017,12 +972,12 @@ fn tracked_template_matches_the_default_detector_on_a_real_frame() {
             "apriltag16h5_wall/wall.pgm",
             pass + 1,
         )));
-        let level = frame.pyramid_level(1).expect("level");
+        let level = half_level(&frame);
         direct
             .apply_into(
                 TrackedTagArgs {
                     frame: &frame,
-                    level,
+                    level: &level,
                 },
                 &mut out,
             )
@@ -1129,27 +1084,20 @@ fn pose_covariances_are_the_stage_covariances_with_the_configured_uncertainty() 
             ..DetectorTemplate::default()
         };
         let registry = registry();
-        let mut host = compile(
-            &registry,
-            detector_graph(&registry, &template).expect("graph"),
-        );
+        let mut host = compile(&registry, detector_graph(&template).expect("graph"));
         let mut direct = DirectChain::new(kind);
         let mut estimator = TagPoseEstimator::new(pose.tag_size_m as f32);
         let calibration = scene_camera().calibration();
         let mut covered = 0;
         for frame in synthetic_frames(kind, &[3, 10, 17]) {
-            let expected = direct.run(
-                &frame,
-                frame.pyramid_level(1).expect("half"),
-                MaskRoute::Runs,
-            );
+            let half = half_level(&frame);
+            let expected = direct.run(&frame, &half, MaskRoute::Runs);
             run_graph(&mut host, &frame);
             let solutions = host
-                .take_payload(ports::POSE_SOLUTIONS)
-                .expect("solutions output")
-                .get_ref::<TagPoseSolutions>()
-                .expect("solutions payload")
-                .clone();
+                .host()
+                .take::<TagPoseSolutions>(ports::POSE_SOLUTIONS)
+                .expect("take solutions")
+                .expect("solutions output");
             let mut expected_solutions = eidos_aruco::TagPoseSolutions::default();
             estimator
                 .apply_solutions_into(
@@ -1245,21 +1193,17 @@ fn multi_tag_covariance_is_the_stage_covariance_with_the_configured_uncertainty(
             ..DetectorTemplate::default()
         };
         let registry = registry();
-        let mut host = compile(
-            &registry,
-            detector_graph(&registry, &template).expect("graph"),
-        );
-        let _ = host.push(ports::CAMERA, camera);
+        let mut host = compile(&registry, detector_graph(&template).expect("graph"));
+        host.host()
+            .feed_typed(ports::CAMERA, Arc::new(camera))
+            .expect("feed camera");
         let mut direct = DirectChain::new(kind);
         let mut estimator =
             MultiTagPoseEstimator::new(known_tags.to_known_tags(), config.solver_config());
         let mut solved = 0;
         for frame in synthetic_frames(kind, &[3, 10, 17]) {
-            let expected = direct.run(
-                &frame,
-                frame.pyramid_level(1).expect("half"),
-                MaskRoute::Runs,
-            );
+            let half = half_level(&frame);
+            let expected = direct.run(&frame, &half, MaskRoute::Runs);
             let mut expected_pose = eidos_calibration::MultiTagPose::default();
             estimator
                 .apply_into(
@@ -1276,11 +1220,10 @@ fn multi_tag_covariance_is_the_stage_covariance_with_the_configured_uncertainty(
                 .expect("multi-tag pose");
             run_graph(&mut host, &frame);
             let output = host
-                .take_payload(ports::MULTI_TAG_POSE)
-                .expect("multi-tag pose output")
-                .get_ref::<MultiTagPose>()
-                .expect("multi-tag pose payload")
-                .clone();
+                .host()
+                .take::<MultiTagPose>(ports::MULTI_TAG_POSE)
+                .expect("take multi-tag pose")
+                .expect("multi-tag pose output");
             assert_eq!(output.pose, expected_pose);
             let known =
                 eidos_calibration::KnownTagPoses::new(known_tags.to_known_tags().tags.clone());
@@ -1398,26 +1341,19 @@ fn camera_uncertainty_drives_the_pose_covariance() {
             ..DetectorTemplate::default()
         };
         let registry = registry();
-        let mut host = compile(
-            &registry,
-            detector_graph(&registry, &template).expect("graph"),
-        );
+        let mut host = compile(&registry, detector_graph(&template).expect("graph"));
         let mut direct = DirectChain::new(kind);
         let mut estimator = TagPoseEstimator::new(pose.tag_size_m as f32);
         let mut covered = 0;
         for frame in synthetic_frames(kind, &[3, 10, 17]) {
-            let expected = direct.run(
-                &frame,
-                frame.pyramid_level(1).expect("half"),
-                MaskRoute::Runs,
-            );
+            let half = half_level(&frame);
+            let expected = direct.run(&frame, &half, MaskRoute::Runs);
             run_graph(&mut host, &frame);
             let solutions = host
-                .take_payload(ports::POSE_SOLUTIONS)
-                .expect("solutions output")
-                .get_ref::<TagPoseSolutions>()
-                .expect("solutions payload")
-                .clone();
+                .host()
+                .take::<TagPoseSolutions>(ports::POSE_SOLUTIONS)
+                .expect("take solutions")
+                .expect("solutions output");
             let mut expected_solutions = eidos_aruco::TagPoseSolutions::default();
             estimator
                 .apply_solutions_into(
@@ -1523,26 +1459,19 @@ fn pose_output_covariances_are_the_library_defaults() {
         ..DetectorTemplate::default()
     };
     let registry = registry();
-    let mut host = compile(
-        &registry,
-        detector_graph(&registry, &template).expect("graph"),
-    );
+    let mut host = compile(&registry, detector_graph(&template).expect("graph"));
     let mut direct = DirectChain::new(kind);
     let mut estimator = TagPoseEstimator::new(pose.tag_size_m as f32);
     let mut covered = 0;
     for frame in synthetic_frames(kind, &[3, 10, 17]) {
-        let expected = direct.run(
-            &frame,
-            frame.pyramid_level(1).expect("half"),
-            MaskRoute::Runs,
-        );
+        let half = half_level(&frame);
+        let expected = direct.run(&frame, &half, MaskRoute::Runs);
         run_graph(&mut host, &frame);
         let poses = host
-            .take_payload(ports::POSES)
-            .expect("poses output")
-            .get_ref::<TagPoses>()
-            .expect("poses payload")
-            .clone();
+            .host()
+            .take::<TagPoses>(ports::POSES)
+            .expect("take poses")
+            .expect("poses output");
         let mut expected_solutions = eidos_aruco::TagPoseSolutions::default();
         estimator
             .apply_solutions_into(
@@ -1630,19 +1559,17 @@ fn a_layout_tags_placement_reaches_the_joint_covariance_through_the_node() {
             ..DetectorTemplate::default()
         };
         let registry = registry();
-        let mut host = compile(
-            &registry,
-            detector_graph(&registry, &template).expect("graph"),
-        );
-        let _ = host.push(ports::CAMERA, camera);
+        let mut host = compile(&registry, detector_graph(&template).expect("graph"));
+        host.host()
+            .feed_typed(ports::CAMERA, Arc::new(camera))
+            .expect("feed camera");
         let frame = synthetic_frames(kind, &[3]).remove(0);
         run_graph(&mut host, &frame);
         let output = host
-            .take_payload(ports::MULTI_TAG_POSE)
-            .expect("multi-tag pose output")
-            .get_ref::<MultiTagPose>()
-            .expect("multi-tag pose payload")
-            .clone();
+            .host()
+            .take::<MultiTagPose>(ports::MULTI_TAG_POSE)
+            .expect("take multi-tag pose")
+            .expect("multi-tag pose output");
         assert!(output.pose.valid, "the frame should be posed");
         covariances.push(output.covariance.expect("a covariance"));
     }
@@ -1686,12 +1613,13 @@ fn camera_calibration_json_accepts_an_unknown_lens() {
 
 /// `"from -> to"` for every edge of `graph`, sorted, each end `node.port`;
 /// the host bridge's ports read as `host:port`.
-fn wiring(graph: &daedalus::planner::Graph) -> Vec<String> {
-    let end = |port: &daedalus::planner::PortRef| {
-        let node = graph.nodes.get(port.node.0).map(|node| node.id.to_string());
-        match node.as_deref() {
-            Some("io.host_bridge") | None => format!("host:{}", port.port),
-            Some(node) => format!("{}.{}", node, port.port),
+fn wiring(graph: &GraphBody) -> Vec<String> {
+    let end = |port: &PortRefDoc| {
+        let node = graph.nodes.get(port.node as usize);
+        match node {
+            Some(node) if node.kind == NodeKindDoc::HostBridge => format!("host:{}", port.port),
+            None => format!("host:{}", port.port),
+            Some(node) => format!("{}.{}", node.id, port.port),
         }
     };
     let mut edges: Vec<String> = graph
@@ -1710,36 +1638,38 @@ fn mapper_tails_wire_the_live_map_and_the_dense_map_to_the_tracked_tags() {
     use eidos_daedalus::templates::TemplateError;
 
     let registry = registry();
-    let tracked = "eidos:detectors.apriltag_tracked";
     let base = TrackedDetectorTemplate::new(Dictionary::AprilTag36h11, 8);
-    let nodes = |graph: &daedalus::planner::Graph| {
+    let nodes = |graph: &GraphBody| {
         let mut ids: Vec<String> = graph
             .nodes
             .iter()
-            .map(|node| node.id.to_string())
-            .filter(|id| id != "io.host_bridge")
+            .filter(|node| node.kind != NodeKindDoc::HostBridge)
+            .map(|node| node.id.clone())
             .collect();
         ids.sort();
         ids
     };
 
-    // Without mapper tails: the tracked group alone, as before.
-    let plain = tracked_detector_graph(&registry, &base).expect("plain graph");
-    assert_eq!(nodes(&plain), [tracked]);
+    // Without mapper tails: the tracked stages alone.
+    let plain = tracked_detector_graph(&base).expect("plain graph");
+    let plain_nodes = nodes(&plain);
+    assert!(plain_nodes.contains(&String::from("eidos:detectors.track_update")));
+    assert!(!plain_nodes.contains(&String::from(ids::LIVE_MAP)));
+    assert!(!plain_nodes.contains(&String::from(ids::DENSE_MAP)));
 
     // The live mapper on the tracked tags, with its outputs on the host ports.
-    let live = tracked_detector_graph(
-        &registry,
-        &base.clone().with_live_map(MappingConfig::default()),
-    )
-    .expect("live map graph");
-    assert_eq!(nodes(&live), [tracked, ids::LIVE_MAP]);
+    let live = tracked_detector_graph(&base.clone().with_live_map(MappingConfig::default()))
+        .expect("live map graph");
+    let mut expected_live = plain_nodes.clone();
+    expected_live.push(ids::LIVE_MAP.to_owned());
+    expected_live.sort();
+    assert_eq!(nodes(&live), expected_live);
     let live_wiring = wiring(&live);
     for edge in [
         "host:frame -> eidos:mapping.live_map.frame",
-        "eidos:detectors.apriltag_tracked.detections -> eidos:mapping.live_map.detections",
-        "eidos:detectors.apriltag_tracked.rejected -> eidos:mapping.live_map.rejected",
-        "eidos:detectors.apriltag_tracked.refined_corners -> eidos:mapping.live_map.refined_corners",
+        "eidos:detectors.track_update.detections -> eidos:mapping.live_map.detections",
+        "eidos:detectors.track_update.rejected -> eidos:mapping.live_map.rejected",
+        "eidos:detectors.track_update.refined_corners -> eidos:mapping.live_map.refined_corners",
         "eidos:mapping.live_map.pose -> host:map_pose",
         "eidos:mapping.live_map.snapshot -> host:map_snapshot",
         "eidos:mapping.live_map.timing -> host:map_timing",
@@ -1757,14 +1687,16 @@ fn mapper_tails_wire_the_live_map_and_the_dense_map_to_the_tracked_tags() {
 
     // The dense reconstruction on the live mapper's pose.
     let dense = tracked_detector_graph(
-        &registry,
         &base
             .clone()
             .with_live_map(MappingConfig::default())
             .with_dense_map(DenseConfig::default()),
     )
     .expect("dense map graph");
-    assert_eq!(nodes(&dense), [ids::DENSE_MAP, tracked, ids::LIVE_MAP]);
+    let mut expected_dense = expected_live;
+    expected_dense.push(ids::DENSE_MAP.to_owned());
+    expected_dense.sort();
+    assert_eq!(nodes(&dense), expected_dense);
     let dense_wiring = wiring(&dense);
     for edge in [
         "eidos:mapping.live_map.pose -> eidos:dense.map.pose",
@@ -1806,7 +1738,7 @@ fn mapper_tails_wire_the_live_map_and_the_dense_map_to_the_tracked_tags() {
     if let Some(dense) = outputs.dense_map.as_mut() {
         dense.depth_output = true;
     }
-    let on = tracked_detector_graph(&registry, &outputs).expect("opt-in outputs graph");
+    let on = tracked_detector_graph(&outputs).expect("opt-in outputs graph");
     assert_eq!(nodes(&on), nodes(&dense));
     let on_wiring = wiring(&on);
     for edge in [
@@ -1826,10 +1758,7 @@ fn mapper_tails_wire_the_live_map_and_the_dense_map_to_the_tracked_tags() {
     let _host = compile(&registry, on);
 
     // The dense map needs the live map for its pose.
-    let orphan = tracked_detector_graph(
-        &registry,
-        &base.clone().with_dense_map(DenseConfig::default()),
-    );
+    let orphan = tracked_detector_graph(&base.clone().with_dense_map(DenseConfig::default()));
     assert!(matches!(orphan, Err(TemplateError::DenseWithoutLiveMap)));
 
     // Held host inputs for the camera, layout and extrinsics, and the whole
@@ -1842,6 +1771,6 @@ fn mapper_tails_wire_the_live_map_and_the_dense_map_to_the_tracked_tags() {
         live.layout = StructuredInput::GraphInput;
         live.extrinsics = StructuredInput::GraphInput;
     }
-    let graph = tracked_detector_graph(&registry, &held).expect("held inputs graph");
+    let graph = tracked_detector_graph(&held).expect("held inputs graph");
     let _host = compile(&registry, graph);
 }

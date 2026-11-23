@@ -4,9 +4,8 @@
 
 use std::sync::Arc;
 
-use daedalus::macros::node;
-use daedalus::runtime::{ExecutionContext, NodeError};
-use daedalus::{DaedalusToValue, NodeConfig};
+use daedalus::prelude::{NodeConfig, node};
+use daedalus_cpu_author::{Ctx, Fault};
 use eidos_aruco::{
     ArucoQuads, CandidateQuadFinder, CandidateQuadFinderArgs, CandidateQuadFinderConfig,
     RefinedCorners, SUBPIXEL_QUAD_EDGE_OFFSET, rescale_quads_subpixel, scale_coord_between_levels,
@@ -19,7 +18,7 @@ use eidos_aruco::{ArucoQuad, RefinedQuad, StageBytes, StageSub};
 
 /// Candidate quad search (`CandidateQuadFinder`). Sizes are in pixels of
 /// the plane the mask or runs were computed on.
-#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig)]
 pub struct QuadConfig {
     #[port(
         default = 4,
@@ -178,7 +177,7 @@ fn quads_bytes(quads: &Quads) -> (u64, usize) {
 
 /// Candidate quads of a byte mask (`eidos:mask` to `eidos:quads`).
 #[node(
-    id = "aruco.quads",
+    id = "eidos:aruco.quads",
     summary = "ArUco candidate quads from a byte mask",
     inputs("mask", config = QuadConfig),
     outputs("quads"),
@@ -189,8 +188,8 @@ pub fn quads(
     mask: &Mask,
     config: QuadConfig,
     state: &mut QuadsState,
-    ctx: &ExecutionContext,
-) -> Result<Arc<Quads>, NodeError> {
+    ctx: &Ctx,
+) -> Result<Arc<Quads>, Fault> {
     let QuadsState {
         stage,
         outputs,
@@ -204,7 +203,7 @@ pub fn quads(
         .apply(CandidateQuadFinderArgs { mask: &mask.mask })
         .map_err(node_error)?;
     let placement = mask.placement;
-    let out = outputs.fill::<NodeError>(
+    let out = outputs.fill::<Fault>(
         || Ok(Quads::default()),
         |out| {
             out.quads.items.clear();
@@ -242,7 +241,7 @@ pub struct QuadsFromRunsState {
 /// same quads, in the same order, as `aruco.quads` on the mask holding the
 /// same foreground.
 #[node(
-    id = "aruco.quads_from_runs",
+    id = "eidos:aruco.quads_from_runs",
     summary = "ArUco candidate quads from foreground runs",
     inputs("runs", config = QuadConfig),
     outputs("quads"),
@@ -253,8 +252,8 @@ pub fn quads_from_runs(
     runs: &Runs,
     config: QuadConfig,
     state: &mut QuadsFromRunsState,
-    ctx: &ExecutionContext,
-) -> Result<Arc<Quads>, NodeError> {
+    ctx: &Ctx,
+) -> Result<Arc<Quads>, Fault> {
     let QuadsFromRunsState {
         stage,
         outputs,

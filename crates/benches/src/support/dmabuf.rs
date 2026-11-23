@@ -5,9 +5,11 @@
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::sync::Arc;
 
-use eidos_core::FrameLease;
-use styx_core::buffer::{FrameFdPlane, FrameMeta, PlaneLayout};
-use styx_core::format::{ColorSpace, FourCc, MediaFormat, Resolution};
+use eidos_core::{
+    BufferMemory, BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FrameLease, FramePool,
+    MediaFormat, Resolution, packed_layouts,
+};
+use styx_frame::FdMemory;
 
 /// `DMA_HEAP_IOCTL_ALLOC`: `_IOWR('H', 0, struct dma_heap_allocation_data)`.
 const DMA_HEAP_IOCTL_ALLOC: libc::c_ulong = 0xC018_4800;
@@ -20,19 +22,12 @@ struct Allocation {
     heap_flags: u64,
 }
 
-struct Buffer {
-    fd: OwnedFd,
-    map: *mut u8,
-    /// The frame last made over it (free again once no one holds it).
-    frame: Option<Arc<FrameLease>>,
-}
-
 /// A pool of dmabuf grey frames of one size.
 pub struct DmabufFrames {
-    buffers: Vec<Buffer>,
+    pool: FramePool,
     width: u32,
     height: u32,
-    len: usize,
+    next_id: u64,
 }
 
 impl DmabufFrames {
@@ -50,8 +45,10 @@ impl DmabufFrames {
         }
         // SAFETY: `heap` is a descriptor just opened, owned here.
         let heap = unsafe { OwnedFd::from_raw_fd(heap) };
-        let len = (width as usize * height as usize + 256).next_multiple_of(4096);
-        let mut buffers = Vec::new();
+        let payload = width as usize * height as usize;
+        let len = (payload + 256).next_multiple_of(4096);
+        let slack = len - payload;
+        let mut memories: Vec<Box<dyn BufferMemory>> = Vec::with_capacity(count);
         for _ in 0..count {
             let mut request = Allocation {
                 len: len as u64,
@@ -69,77 +66,38 @@ impl DmabufFrames {
             }
             // SAFETY: the kernel gave us this descriptor.
             let fd = unsafe { OwnedFd::from_raw_fd(request.fd as i32) };
-            // SAFETY: a shared writable mapping of the whole dmabuf.
-            let map = unsafe {
-                libc::mmap(
-                    std::ptr::null_mut(),
-                    len,
-                    libc::PROT_READ | libc::PROT_WRITE,
-                    libc::MAP_SHARED,
-                    fd.as_raw_fd(),
-                    0,
-                )
-            };
-            if map == libc::MAP_FAILED {
-                return Err(format!("dmabuf mmap: {}", std::io::Error::last_os_error()));
-            }
-            buffers.push(Buffer {
-                fd,
-                map: map.cast(),
-                frame: None,
-            });
+            let mem = FdMemory::dmabuf(fd, len, true).map_err(|e| format!("dmabuf mmap: {e}"))?;
+            memories.push(Box::new(mem));
         }
+        let pool = FramePool::new(BufferSize::new(payload, slack), memories)
+            .map_err(|e| format!("dmabuf pool: {e}"))?;
         Ok(Self {
-            buffers,
+            pool,
             width,
             height,
-            len,
+            next_id: 0,
         })
     }
 
     /// The frame of `pixels` in a buffer no one holds (a new frame over
     /// it), or an error when every buffer is held.
     pub fn frame(&mut self, pixels: &[u8], t_ns: u64) -> Result<Arc<FrameLease>, String> {
-        let len = self.len;
-        let (width, height) = (self.width, self.height);
-        let buffer = self
-            .buffers
-            .iter_mut()
-            .find(|b| b.frame.as_ref().is_none_or(|f| Arc::strong_count(f) == 1))
-            .ok_or("every dmabuf frame is held")?;
-        buffer.frame = None;
-        let fd = buffer.fd.as_raw_fd();
-        styx_core::buffer::dmabuf_begin_cpu_write(fd).map_err(|e| e.to_string())?;
-        // SAFETY: the mapping holds `len` bytes, more than a frame.
-        unsafe {
-            std::ptr::copy_nonoverlapping(pixels.as_ptr(), buffer.map, pixels.len().min(len));
+        let res = Resolution::new(self.width, self.height).ok_or("frame size")?;
+        let format = MediaFormat::new(FourCc::GREY, res, ColorSpace::Srgb, ColorRange::Unknown);
+        let layouts = packed_layouts(FourCc::GREY, self.width, self.height, None, None)
+            .map_err(|e| e.to_string())?;
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1);
+        let mut frame = self
+            .pool
+            .acquire(FrameEntry::new(id, t_ns, format, layouts))
+            .map_err(|e| format!("every dmabuf frame is held: {e}"))?;
+        {
+            let mut planes = frame.write().ok_or("dmabuf frame not writable")?;
+            let plane = planes.plane(0).ok_or("missing plane 0")?;
+            let copy_len = pixels.len().min(plane.data.len());
+            plane.data[..copy_len].copy_from_slice(&pixels[..copy_len]);
         }
-        styx_core::buffer::dmabuf_end_cpu_write(fd).map_err(|e| e.to_string())?;
-        let res = Resolution::new(width, height).ok_or("frame size")?;
-        let meta = FrameMeta::new(MediaFormat::new(FourCc::GREY, res, ColorSpace::Srgb), t_ns);
-        let plane = FrameFdPlane {
-            fd: buffer.fd.try_clone().map_err(|e| e.to_string())?,
-            offset: 0,
-            len,
-        };
-        let layout = PlaneLayout {
-            offset: 0,
-            len: width as usize * height as usize,
-            stride: width as usize,
-        };
-        let frame = FrameLease::from_dmabuf(meta, [layout].into_iter().collect(), vec![plane])
-            .map_err(|e| format!("{e:?}"))?;
-        let frame = Arc::new(frame);
-        buffer.frame = Some(frame.clone());
-        Ok(frame)
-    }
-}
-
-impl Drop for DmabufFrames {
-    fn drop(&mut self) {
-        for b in &self.buffers {
-            // SAFETY: the mapping made in `new`, of `len` bytes.
-            unsafe { libc::munmap(b.map.cast(), self.len) };
-        }
+        Ok(Arc::new(frame))
     }
 }

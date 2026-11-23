@@ -3,9 +3,11 @@
 //! without `std`; this runs it on the host.)
 
 use eidos::core::{
-    EidosResult, FourCc, FrameLease, FrameMeta, MediaFormat, MemoryRegion, PlaneLayout, Resolution,
+    BufferMemory, BufferSize, EidosResult, FourCc, FrameEntry, FrameLeaseCompat as _, FramePool,
+    Layouts, MediaFormat, PlaneLayout, Resolution,
 };
 use eidos::filter::{BlurConfig, BorderMode, FrameToFrameArgs, GaussianBlur, LumaFrame};
+use eidos::frame::{StaticMemory, StaticMutMemory, frame_in_memory};
 
 const WIDTH: u32 = 64;
 const HEIGHT: u32 = 48;
@@ -16,23 +18,23 @@ static PIXELS: [u8; 64 * 48] = [128; 64 * 48];
 fn blur(out: &'static mut [u8]) -> EidosResult<LumaFrame> {
     // The input, read in place.
     let size = Resolution::new(WIDTH, HEIGHT).expect("non-zero size");
-    let src = FrameLease::from_region(
-        FrameMeta::new(MediaFormat::with_default_color(FourCc::R8, size), 0),
-        core::iter::once(PlaneLayout {
-            offset: 0,
-            len: PIXELS.len(),
-            stride: 64,
-        })
-        .collect(),
-        MemoryRegion::from_static(&PIXELS),
-    );
+    let layouts = Layouts::new(&[PlaneLayout::new(0, 64, PIXELS.len())]).expect("layouts");
+    let src_pool: FramePool<()> = FramePool::new(
+        BufferSize::new(PIXELS.len(), 0),
+        vec![Box::new(StaticMemory::new(&PIXELS)) as Box<dyn BufferMemory>],
+    )?;
+    let src = src_pool.acquire(FrameEntry::new(
+        0,
+        0,
+        MediaFormat::with_defaults(FourCc::R8, size),
+        layouts,
+    ))?;
     // The output, written in place into the caller's buffer.
-    let region = MemoryRegion::from_static_mut(out);
-    let mut dst = LumaFrame::try_from_frame(eidos::frame::frame_in_region(
+    let mut dst = LumaFrame::try_from_frame(frame_in_memory(
         FourCc::R8,
         WIDTH,
         HEIGHT,
-        region,
+        StaticMutMemory::new(out),
     )?)?;
     let config = BlurConfig {
         radius: 2,
@@ -51,7 +53,13 @@ fn blur_writes_caller_memory() {
     let out_ptr = out.as_ptr();
     let dst = blur(out).expect("blur");
     // Still the caller's buffer: the op kept the frame it was given.
-    assert_eq!(dst.as_frame().external_backing_kind(), Some("region"));
+    assert_eq!(
+        dst.as_frame()
+            .memory()
+            .cpu_ptr()
+            .map(|p| p.as_ptr().cast_const()),
+        Some(out_ptr)
+    );
     let rows = dst.as_frame().visible_rows(0).expect("rows");
     assert_eq!(rows.iter().next().expect("row").data().as_ptr(), out_ptr);
     // A flat input blurs to itself.

@@ -16,7 +16,7 @@ use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use eidos_color::{ColorToLuma, ColorToLumaArgs};
-use eidos_core::{EdgeFrame, FourCc, FrameLease, LumaFrame, MaskFrame};
+use eidos_core::{EdgeFrame, FourCc, FrameLease, FrameLeaseCompat as _, LumaFrame, MaskFrame};
 use eidos_filter::{
     BlurConfig, BorderMode, BoxBlur, ConvolutionConfig, ConvolveLuma, EdgeArgs, FrameToFrameArgs,
     GaussianBlur, KernelNormalization, MedianBlur, SobelEdges,

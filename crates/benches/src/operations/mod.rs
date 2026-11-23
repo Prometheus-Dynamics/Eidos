@@ -2,7 +2,7 @@ use crate::{
     BenchFrameSize, BenchMeasurement, BenchReport, BenchReusePolicy, FixtureFormat,
     detect_hardware_info, deterministic_frame_fixture, mask_operation_scenario, selected_harness,
 };
-use eidos_core::{CvInstrumentedOp, CvMetricsLevel, EidosError};
+use eidos_core::{CvInstrumentedOp, CvMetricsLevel, EidosError, FrameLeaseCompat as _};
 use eidos_mask::{ThresholdConfig, ThresholdLuma};
 use std::hint::black_box;
 use std::time::Instant;

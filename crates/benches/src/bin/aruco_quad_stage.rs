@@ -29,7 +29,10 @@ use eidos_aruco::{
     scale_coord_between_levels,
 };
 use eidos_benches::heap_counter;
-use eidos_core::{ColorSpace, FourCc, FrameLease, MaskFrame, MediaFormat, Resolution};
+use eidos_core::{
+    ColorRange, ColorSpace, FourCc, FrameLease, MaskFrame, MediaFormat, Resolution,
+    allocate_host_frame, frame_from_visible_bytes,
+};
 use eidos_detectors::aruco::{
     ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig, CandidateQuadFinder,
     CandidateQuadFinderArgs, CandidateQuadFinderConfig,
@@ -438,22 +441,26 @@ fn downscale2(image: &Gray) -> Gray {
 fn gray_frame(image: &Gray) -> Result<FrameLease, BoxError> {
     let resolution =
         Resolution::new(image.width as u32, image.height as u32).ok_or("invalid resolution")?;
-    let format = MediaFormat::new(FourCc::R8, resolution, ColorSpace::Unknown);
-    let mut frame = FrameLease::allocate_host_owned(format, 0)?;
-    let width = image.width;
-    let mut rows = frame.visible_rows_mut(0)?;
-    rows.for_each_row_mut(|y, mut row| {
-        row.data()[..width].copy_from_slice(&image.data[y * width..(y + 1) * width]);
-    });
-    Ok(frame)
+    let format = MediaFormat::new(
+        FourCc::R8,
+        resolution,
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
+    Ok(frame_from_visible_bytes(format, 0, &image.data)?)
 }
 
 fn mask_frame(width: usize, height: usize) -> Result<MaskFrame, BoxError> {
     let resolution = Resolution::new(width as u32, height as u32).ok_or("invalid resolution")?;
-    let format = MediaFormat::new(FourCc::R8, resolution, ColorSpace::Unknown);
-    Ok(MaskFrame::from_frame_unchecked(
-        FrameLease::allocate_host_owned(format, 0)?,
-    ))
+    let format = MediaFormat::new(
+        FourCc::R8,
+        resolution,
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
+    Ok(MaskFrame::from_frame_unchecked(allocate_host_frame(
+        format, 0, None, None,
+    )?))
 }
 
 /// Parses the replay `truth.json`: `{ "<path>": { "placed": [ids],

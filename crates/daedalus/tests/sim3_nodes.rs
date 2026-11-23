@@ -3,9 +3,11 @@
 
 mod common;
 
+use daedalus_cpu::Ctx;
+use daedalus_registry::{PortDecl, TypeRef};
 use eidos_calibration::{Sim3Transform, sim3_compose, sim3_inverse};
 use eidos_daedalus::ids;
-use eidos_daedalus::sim3::{Sim3SolveConfig, Sim3State, sim3_pose_graph_impl};
+use eidos_daedalus::sim3::{Sim3SolveConfig, Sim3State, sim3_pose_graph};
 use eidos_daedalus::types::{
     Sigma3, Sim3Anchor, Sim3Edge, Sim3Graph, Sim3Pose, UnitQuaternion, Vector3,
 };
@@ -121,7 +123,9 @@ fn the_solve_recovers_the_similarities_from_perturbed_starts() {
         pose.scale *= 1.05;
     }
     let mut state = Sim3State::default();
-    let solution = sim3_pose_graph_impl(
+    let ctx = Ctx::new();
+    let solution = sim3_pose_graph(
+        &ctx,
         &graph(&poses, &initial),
         Sim3SolveConfig::default(),
         &mut state,
@@ -139,33 +143,32 @@ fn the_solve_recovers_the_similarities_from_perturbed_starts() {
 fn a_non_positive_sigma_and_an_unknown_node_are_graph_errors() {
     let poses = truth();
     let mut state = Sim3State::default();
+    let ctx = Ctx::new();
     let mut bad = graph(&poses, &poses);
     bad.edges[0].sigma.rotation = 0.0;
-    assert!(sim3_pose_graph_impl(&bad, Sim3SolveConfig::default(), &mut state).is_err());
+    assert!(sim3_pose_graph(&ctx, &bad, Sim3SolveConfig::default(), &mut state).is_err());
 
     let mut unknown = graph(&poses, &poses);
     unknown.edges[0].to = 9;
-    assert!(sim3_pose_graph_impl(&unknown, Sim3SolveConfig::default(), &mut state).is_err());
+    assert!(sim3_pose_graph(&ctx, &unknown, Sim3SolveConfig::default(), &mut state).is_err());
 }
 
 #[test]
 fn sim3_pose_graph_declares_its_typed_ports() {
     let registry = common::registry();
-    let decl = registry
-        .combined_transport_capabilities()
-        .expect("capabilities")
-        .nodes()
-        .get(&daedalus::registry::ids::NodeId::new(ids::SIM3_POSE_GRAPH))
-        .expect("sim3_pose_graph is registered")
-        .clone();
-    let key = |ports: &[daedalus::registry::capability::PortDecl], name: &str| {
-        ports
+    let entry = registry
+        .entry(ids::SIM3_POSE_GRAPH)
+        .expect("sim3_pose_graph is registered");
+    let key = |ports: &[PortDecl], name: &str| {
+        let port = ports
             .iter()
             .find(|port| port.name == name)
-            .unwrap_or_else(|| panic!("port {name}"))
-            .type_key
-            .to_string()
+            .unwrap_or_else(|| panic!("port {name}"));
+        match entry.port_type(port) {
+            TypeRef::Key(k) => k.as_str().to_owned(),
+            other => panic!("port {name}: expected TypeRef::Key, got {other:?}"),
+        }
     };
-    assert_eq!(key(&decl.inputs, "graph"), "eidos:sim3_graph");
-    assert_eq!(key(&decl.outputs, "solution"), "eidos:sim3_solution");
+    assert_eq!(key(entry.decl.inputs, "graph"), "eidos:sim3_graph");
+    assert_eq!(key(entry.decl.outputs, "solution"), "eidos:sim3_solution");
 }

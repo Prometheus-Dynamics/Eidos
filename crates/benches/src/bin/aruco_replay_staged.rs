@@ -51,7 +51,10 @@ use eidos_aruco::{
     parse_bit_grid_sample_mode, rescale_quads_subpixel, scale_coord_between_levels,
 };
 use eidos_benches::{HeapCallStats, heap_counter};
-use eidos_core::{ColorSpace, FourCc, FrameLease, MaskFrame, MediaFormat, Resolution};
+use eidos_core::{
+    ColorRange, ColorSpace, FourCc, FrameLease, MaskFrame, MediaFormat, Resolution,
+    allocate_host_frame,
+};
 use eidos_detectors::aruco::{
     ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig, CandidateQuadFinder,
     CandidateQuadFinderArgs, CandidateQuadFinderConfig,
@@ -296,10 +299,10 @@ fn run_set(args: &Args, set: &Path) -> BoxResult<()> {
         FourCc::R8,
         Resolution::new(half_w as u32, half_h as u32).ok_or("invalid half resolution")?,
         ColorSpace::Unknown,
+        ColorRange::Unknown,
     );
     let mut mask =
-        MaskFrame::from_frame_unchecked(FrameLease::allocate_host_owned(mask_format, 0)?);
-        ColorRange::Unknown,
+        MaskFrame::from_frame_unchecked(allocate_host_frame(mask_format, 0, None, None)?);
     let mut scaled = ArucoQuads::default();
     let mut detections = ArucoDetections::default();
     let mut refiner = CornerRefiner::default();

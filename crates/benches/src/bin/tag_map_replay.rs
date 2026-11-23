@@ -63,7 +63,10 @@ use eidos_calibration::{
     square_object_corners, triangulate_point, unproject_pixel,
 };
 use eidos_core::catalog::OpParams;
-use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
+use eidos_core::{
+    BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FrameLease, FramePool, MediaFormat,
+    Resolution, packed_layouts,
+};
 use eidos_detectors::aruco::{TrackedTagArgs, TrackedTagOutput};
 use eidos_detectors::catalog::TrackedDetectorParams;
 use eidos_estimation::{
@@ -293,25 +296,24 @@ fn grey_lease(
     pixels: &[u8],
     width: usize,
     height: usize,
-    pool: &BufferPool,
+    pool: &FramePool,
     frame: usize,
 ) -> Result<FrameLease, BoxError> {
     let size = width * height;
-    let mut buffer = pool.lease();
-    buffer.resize(size);
-    buffer.as_mut_slice().copy_from_slice(&pixels[..size]);
     let format = MediaFormat::new(
         FourCc::GREY,
         Resolution::new(width as u32, height as u32).ok_or("size")?,
         ColorSpace::Unknown,
         ColorRange::Unknown,
     );
-    Ok(FrameLease::single_plane(
-        FrameMeta::new(format, frame as u64),
-        buffer,
-        size,
-        width,
-    ))
+    let layouts = packed_layouts(FourCc::GREY, width as u32, height as u32, None, None)?;
+    let mut lease = pool.acquire(FrameEntry::new(frame as u64, frame as u64, format, layouts))?;
+    {
+        let mut planes = lease.write().ok_or("frame not writable")?;
+        let plane = planes.plane(0).ok_or("missing plane 0")?;
+        plane.data[..size].copy_from_slice(&pixels[..size]);
+    }
+    Ok(lease)
 }
 
 /// A frame shrunk by `factor` in each axis (box mean), for the viewer.
@@ -340,21 +342,21 @@ fn detect(args: &Args, frames: &mut Frames) -> Result<Detected, BoxError> {
     params.dictionary = args.dictionary;
     let mut detector = params.detector();
     let mut out = TrackedTagOutput::default();
-    let pool = BufferPool::with_limits(4, frames.size, 4);
-    let thumb_pool = BufferPool::with_limits(4, frames.size / 64 + 64, 4);
+    let pool: FramePool<()> = FramePool::host(4, BufferSize::new(frames.size.max(1), 0))?;
+    let thumb_pool: FramePool<()> =
+        FramePool::host(4, BufferSize::new((frames.size / 64 + 64).max(1), 0))?;
     let mut pixels = vec![0u8; frames.size];
     let mut sightings = Vec::new();
     let mut thumbs = BTreeMap::new();
     let total = frames.total().min(args.frames);
     for frame in 0..total {
         frames.read(frame, &mut pixels)?;
-        let lease =
-            grey_lease(&pixels, args.width, args.height, &pool, frame)?.with_box_pyramid(1, 1)?;
-        let level = lease.pyramid_level(1).ok_or("level")?;
+        let lease = grey_lease(&pixels, args.width, args.height, &pool, frame)?;
+        let level = eidos_frame::pyramid::box_downscale_luma(&lease, 1)?;
         detector.apply_into(
             TrackedTagArgs {
                 frame: &lease,
-                level,
+                level: &level,
             },
             &mut out,
         )?;
@@ -905,7 +907,7 @@ fn main() -> Result<(), BoxError> {
         n_features: 1500,
         ..OrbConfig::default()
     });
-    let pool = BufferPool::with_limits(4, frames_in.size, 4);
+    let pool: FramePool<()> = FramePool::host(4, BufferSize::new(frames_in.size.max(1), 0))?;
     let mut pixels = vec![0u8; frames_in.size];
     let mut keyframe_features: Vec<KeyframeFeatures> = Vec::new();
     let mut last_frame: Option<usize> = None;

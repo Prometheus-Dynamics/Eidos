@@ -10,23 +10,21 @@ mod common;
 use eidos_daedalus::ids;
 use std::sync::Arc;
 
-use daedalus::data::daedalus_type::DaedalusTypeExpr;
-use daedalus::data::model::Value;
-use daedalus::data::to_value::ToValue;
-use daedalus::runtime::handles::PortHandle;
-use daedalus::transport::Payload;
+use common::TestGraph;
+use daedalus::layers::graph::Lit;
 use eidos_calibration::{RotationMatrix3, Se3Transform, Translation3};
-use eidos_core::FrameLease;
+use eidos_core::{
+    ColorRange, ColorSpace, FourCc, FrameLease, FrameLeaseCompat as _, MediaFormat, Resolution,
+    allocate_host_frame,
+};
 use eidos_daedalus::dense::{
     DenseChunk, DenseConfig, DenseDepth, DenseMapper, DenseMeshChunks, DenseState, DenseStatus,
     DenseSubmapTransform, DenseTiming, DenseTransforms, dense_map_tick,
 };
-use eidos_daedalus::mapping::{MAP_POSE_TYPE_KEY, MapPose};
+use eidos_daedalus::mapping::MapPose;
 use eidos_daedalus::templates::ports;
 use eidos_daedalus::types::CameraCalibration;
 use eidos_frame::BorrowedLuma;
-use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
-use styx_core::daedalus::shared_frame_payload;
 
 const WIDTH: u32 = 320;
 const HEIGHT: u32 = 200;
@@ -83,13 +81,14 @@ fn frame(index: usize) -> Arc<FrameLease> {
 fn frame_stepped(index: usize, step_m: f64) -> Arc<FrameLease> {
     let camera_x = index as f64 * step_m;
     let (cx, cy) = (f64::from(WIDTH) / 2.0, f64::from(HEIGHT) / 2.0);
-    let mut frame = FrameFixture::new(FixtureSize {
-        width: WIDTH,
-        height: HEIGHT,
-    })
-    .pattern(FixturePattern::Solid(128))
-    .build()
-    .expect("frame");
+    let format = MediaFormat::new(
+        FourCc::R8,
+        Resolution::new(WIDTH, HEIGHT).expect("non-zero resolution"),
+        ColorSpace::Unknown,
+        ColorRange::Full,
+    );
+    let mut frame =
+        allocate_host_frame(format, index as u64 * FRAME_NS as u64, None, None).expect("frame");
     frame
         .visible_rows_mut(0)
         .expect("rows")
@@ -107,7 +106,6 @@ fn frame_stepped(index: usize, step_m: f64) -> Arc<FrameLease> {
                 };
             }
         });
-    frame.meta_mut().timestamp = index as u64 * FRAME_NS as u64;
     Arc::new(frame)
 }
 
@@ -211,29 +209,21 @@ fn the_node_graph_emits_a_mesh_and_a_preview_on_a_step_budget() {
 /// came, at most `GRAPH_FRAMES` ticks).
 fn node_graph_run(steps: Option<u32>) {
     let registry = common::registry();
-    let node = |port: &str| PortHandle::new("node", port);
-    let mut builder = registry
-        .graph_builder()
-        .expect("builder")
-        .input_typed::<FrameLease>(ports::FRAME)
-        .and_then(|builder| builder.try_node_id(ids::DENSE_MAP, "node"))
-        .and_then(|builder| builder.try_connect(ports::FRAME, &node("frame")))
-        .expect("graph");
-    builder = builder
-        .input_typed::<MapPose>("pose")
-        .and_then(|b| b.input_typed::<CameraCalibration>("calibration"))
-        .and_then(|b| b.try_connect("pose", &node("pose")))
-        .and_then(|b| b.try_connect("calibration", &node("calibration")))
-        .expect("inputs");
+    let mut b = TestGraph::new();
+    b.host_frame_input(ports::FRAME, false);
+    b.host_input_typed::<MapPose>("pose", false);
+    b.host_input_typed::<CameraCalibration>("calibration", false);
+    b.add_node(ids::DENSE_MAP, "node");
+    b.from_host(ports::FRAME, "node", "frame");
+    b.from_host("pose", "node", "pose");
+    b.from_host("calibration", "node", "calibration");
     for output in ["mesh_chunk", "timing", "depth"] {
-        builder = builder
-            .try_connect(&node(output), output)
-            .expect("connect output");
+        b.to_host("node", output, output);
     }
     if let Some(steps) = steps {
-        builder = builder.const_input(&node("budget_steps"), Some(Value::Int(i64::from(steps))));
+        b.set_const("node", "budget_steps", Lit::Int(i64::from(steps)));
     }
-    let mut host = common::compile(&registry, builder.build());
+    let mut host = common::compile(&registry, b.build());
     let mut meshes = 0;
     let mut depths = 0;
     // A keyframe takes several ticks, so the first mesh comes some frames
@@ -242,22 +232,31 @@ fn node_graph_run(steps: Option<u32>) {
     let frames = if check_outputs { GRAPH_FRAMES } else { FRAMES };
     let mut index = 0;
     while index < frames && (meshes == 0 || depths == 0 || !check_outputs) {
-        host.push_payload(ports::FRAME, shared_frame_payload(frame(index)));
-        host.push_payload("pose", Payload::owned(MAP_POSE_TYPE_KEY, map_pose(index)));
-        host.push_payload(
-            "calibration",
-            Payload::owned(CameraCalibration::TYPE_KEY, calibration()),
-        );
-        let telemetry = host
-            .tick()
+        host.host()
+            .feed_typed(ports::FRAME, frame(index))
+            .expect("feed frame");
+        host.host()
+            .feed_typed("pose", Arc::new(map_pose(index)))
+            .expect("feed pose");
+        host.host()
+            .feed_typed("calibration", Arc::new(calibration()))
+            .expect("feed calibration");
+        let report = host
+            .step()
             .unwrap_or_else(|error| panic!("tick {index}: {error}"));
-        host.recycle_telemetry(telemetry);
-        let timing = host.take_payload("timing").expect("timing");
-        let timing = timing.get_ref::<DenseTiming>().expect("timing type");
+        assert_eq!(report.faults, 0, "tick {index} faulted: {report:?}");
+        let timing = host
+            .host()
+            .take::<DenseTiming>("timing")
+            .expect("take timing")
+            .expect("timing");
         assert_eq!(timing.state, "running");
         assert_eq!(timing.frame, index as u64);
-        if let Some(payload) = host.take_payload("mesh_chunk") {
-            let batch = payload.get_ref::<DenseMeshChunks>().expect("chunk type");
+        if let Some(batch) = host
+            .host()
+            .take::<DenseMeshChunks>("mesh_chunk")
+            .expect("take mesh_chunk")
+        {
             for chunk in &batch.chunks {
                 assert_eq!(chunk.positions.len() % 12, 0, "f32 xyz per vertex");
                 assert_eq!(chunk.indices.len() % 12, 0, "u32 triple per triangle");
@@ -265,8 +264,7 @@ fn node_graph_run(steps: Option<u32>) {
             }
             meshes += 1;
         }
-        if let Some(depth) = host.take_payload("depth") {
-            let depth = depth.get_ref::<DenseDepth>().expect("depth type");
+        if let Some(depth) = host.host().take::<DenseDepth>("depth").expect("take depth") {
             assert_eq!(depth.inverse_depth.len() as u64, depth.width * depth.height);
             depths += 1;
         }
@@ -456,13 +454,14 @@ fn full_size_run_refit(
     };
     let frame_at = |index: usize| -> Arc<FrameLease> {
         let camera_x = position(index);
-        let mut frame = FrameFixture::new(FixtureSize {
-            width: W as u32,
-            height: H as u32,
-        })
-        .pattern(FixturePattern::Solid(128))
-        .build()
-        .expect("frame");
+        let format = MediaFormat::new(
+            FourCc::R8,
+            Resolution::new(W as u32, H as u32).expect("non-zero resolution"),
+            ColorSpace::Unknown,
+            ColorRange::Full,
+        );
+        let mut frame =
+            allocate_host_frame(format, index as u64 * frame_ns, None, None).expect("frame");
         frame
             .visible_rows_mut(0)
             .expect("rows")
@@ -480,7 +479,6 @@ fn full_size_run_refit(
                     };
                 }
             });
-        frame.meta_mut().timestamp = index as u64 * frame_ns;
         Arc::new(frame)
     };
     let pose = |index: usize| {
@@ -702,37 +700,21 @@ fn a_short_clip_flushed_at_its_end_emits_a_mesh_with_vertices() {
 #[test]
 fn the_graph_chunk_outputs_digest_for_identity() {
     let registry = common::registry();
-    let node = |port: &str| PortHandle::new("node", port);
-    let mut builder = registry
-        .graph_builder()
-        .expect("builder")
-        .input_typed::<FrameLease>(ports::FRAME)
-        .and_then(|builder| builder.try_node_id(ids::DENSE_MAP, "node"))
-        .and_then(|builder| builder.try_connect(ports::FRAME, &node("frame")))
-        .expect("graph");
-    builder = builder
-        .input_typed::<MapPose>("pose")
-        .and_then(|b| b.input_typed::<CameraCalibration>("calibration"))
-        .and_then(|b| b.try_connect("pose", &node("pose")))
-        .and_then(|b| b.try_connect("calibration", &node("calibration")))
-        .expect("inputs");
+    let mut b = TestGraph::new();
+    b.host_frame_input(ports::FRAME, false);
+    b.host_input_typed::<MapPose>("pose", false);
+    b.host_input_typed::<CameraCalibration>("calibration", false);
+    b.add_node(ids::DENSE_MAP, "node");
+    b.from_host(ports::FRAME, "node", "frame");
+    b.from_host("pose", "node", "pose");
+    b.from_host("calibration", "node", "calibration");
     for output in ["mesh_chunk", "timing"] {
-        builder = builder
-            .try_connect(&node(output), output)
-            .expect("connect output");
+        b.to_host("node", output, output);
     }
     // Whole keyframes, one per tick (no time budget), so the outputs do not
     // depend on how long the machine takes.
-    let config = DenseConfig {
-        budget_ms: 0.0,
-        ..DenseConfig::default()
-    };
-    if let Value::Struct(members) = config.to_value() {
-        for member in members {
-            builder = builder.const_input(&node(&member.name), Some(member.value));
-        }
-    }
-    let mut host = common::compile(&registry, builder.build());
+    b.set_const("node", "budget_ms", Lit::Float(0.0));
+    let mut host = common::compile(&registry, b.build());
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let mut feed = |bytes: &[u8]| {
         for &b in bytes {
@@ -742,23 +724,30 @@ fn the_graph_chunk_outputs_digest_for_identity() {
     };
     let (mut batches, mut last_submaps) = (0usize, 0u64);
     for index in 0..GRAPH_FRAMES {
-        host.push_payload(ports::FRAME, shared_frame_payload(frame(index)));
-        host.push_payload("pose", Payload::owned(MAP_POSE_TYPE_KEY, map_pose(index)));
-        host.push_payload(
-            "calibration",
-            Payload::owned(CameraCalibration::TYPE_KEY, calibration()),
-        );
-        let telemetry = host
-            .tick()
+        host.host()
+            .feed_typed(ports::FRAME, frame(index))
+            .expect("feed frame");
+        host.host()
+            .feed_typed("pose", Arc::new(map_pose(index)))
+            .expect("feed pose");
+        host.host()
+            .feed_typed("calibration", Arc::new(calibration()))
+            .expect("feed calibration");
+        let report = host
+            .step()
             .unwrap_or_else(|error| panic!("tick {index}: {error}"));
-        host.recycle_telemetry(telemetry);
-        let timing = host.take_payload("timing").expect("timing");
-        last_submaps = timing
-            .get_ref::<DenseTiming>()
-            .expect("timing type")
-            .submaps;
-        if let Some(payload) = host.take_payload("mesh_chunk") {
-            let batch = payload.get_ref::<DenseMeshChunks>().expect("chunk type");
+        assert_eq!(report.faults, 0, "tick {index} faulted: {report:?}");
+        let timing = host
+            .host()
+            .take::<DenseTiming>("timing")
+            .expect("take timing")
+            .expect("timing");
+        last_submaps = timing.submaps;
+        if let Some(batch) = host
+            .host()
+            .take::<DenseMeshChunks>("mesh_chunk")
+            .expect("take mesh_chunk")
+        {
             feed(&batch.frame.to_le_bytes());
             feed(&batch.epoch.to_le_bytes());
             for chunk in &batch.chunks {
@@ -802,35 +791,19 @@ fn chunk_bytes(chunk: &DenseChunk) -> u64 {
 #[test]
 fn the_submap_chunks_in_a_graph_are_consistent() {
     let registry = common::registry();
-    let node = |port: &str| PortHandle::new("node", port);
-    let mut builder = registry
-        .graph_builder()
-        .expect("builder")
-        .input_typed::<FrameLease>(ports::FRAME)
-        .and_then(|builder| builder.try_node_id(ids::DENSE_MAP, "node"))
-        .and_then(|builder| builder.try_connect(ports::FRAME, &node("frame")))
-        .expect("graph");
-    builder = builder
-        .input_typed::<MapPose>("pose")
-        .and_then(|b| b.input_typed::<CameraCalibration>("calibration"))
-        .and_then(|b| b.try_connect("pose", &node("pose")))
-        .and_then(|b| b.try_connect("calibration", &node("calibration")))
-        .expect("inputs");
+    let mut b = TestGraph::new();
+    b.host_frame_input(ports::FRAME, false);
+    b.host_input_typed::<MapPose>("pose", false);
+    b.host_input_typed::<CameraCalibration>("calibration", false);
+    b.add_node(ids::DENSE_MAP, "node");
+    b.from_host(ports::FRAME, "node", "frame");
+    b.from_host("pose", "node", "pose");
+    b.from_host("calibration", "node", "calibration");
     for output in ["mesh_chunk", "timing", "transforms", "status"] {
-        builder = builder
-            .try_connect(&node(output), output)
-            .expect("connect output");
+        b.to_host("node", output, output);
     }
-    let config = DenseConfig {
-        budget_ms: 0.0,
-        ..DenseConfig::default()
-    };
-    if let Value::Struct(members) = config.to_value() {
-        for member in members {
-            builder = builder.const_input(&node(&member.name), Some(member.value));
-        }
-    }
-    let mut host = common::compile(&registry, builder.build());
+    b.set_const("node", "budget_ms", Lit::Float(0.0));
+    let mut host = common::compile(&registry, b.build());
 
     let mut frozen: Vec<DenseChunk> = Vec::new();
     let mut poses: Vec<DenseSubmapTransform> = Vec::new();
@@ -843,23 +816,30 @@ fn the_submap_chunks_in_a_graph_are_consistent() {
     let mut last_status: Option<DenseStatus> = None;
     let mut last_timing: Option<DenseTiming> = None;
     for index in 0..GRAPH_FRAMES {
-        host.push_payload(ports::FRAME, shared_frame_payload(frame(index)));
-        host.push_payload("pose", Payload::owned(MAP_POSE_TYPE_KEY, map_pose(index)));
-        host.push_payload(
-            "calibration",
-            Payload::owned(CameraCalibration::TYPE_KEY, calibration()),
-        );
-        let telemetry = host
-            .tick()
+        host.host()
+            .feed_typed(ports::FRAME, frame(index))
+            .expect("feed frame");
+        host.host()
+            .feed_typed("pose", Arc::new(map_pose(index)))
+            .expect("feed pose");
+        host.host()
+            .feed_typed("calibration", Arc::new(calibration()))
+            .expect("feed calibration");
+        let report = host
+            .step()
             .unwrap_or_else(|error| panic!("tick {index}: {error}"));
-        host.recycle_telemetry(telemetry);
-        let timing_payload = host.take_payload("timing").expect("timing");
-        let timing = timing_payload
-            .get_ref::<DenseTiming>()
-            .expect("timing type");
+        assert_eq!(report.faults, 0, "tick {index} faulted: {report:?}");
+        let timing = host
+            .host()
+            .take::<DenseTiming>("timing")
+            .expect("take timing")
+            .expect("timing");
 
-        if let Some(payload) = host.take_payload("mesh_chunk") {
-            let batch = payload.get_ref::<DenseMeshChunks>().expect("chunk type");
+        if let Some(batch) = host
+            .host()
+            .take::<DenseMeshChunks>("mesh_chunk")
+            .expect("take mesh_chunk")
+        {
             batches += 1;
             assert_eq!(batch.frame, index as u64);
             assert!(!batch.chunks.is_empty(), "an empty chunk batch");
@@ -894,10 +874,11 @@ fn the_submap_chunks_in_a_graph_are_consistent() {
             }
         }
 
-        if let Some(payload) = host.take_payload("transforms") {
-            let batch = payload
-                .get_ref::<DenseTransforms>()
-                .expect("transforms type");
+        if let Some(batch) = host
+            .host()
+            .take::<DenseTransforms>("transforms")
+            .expect("take transforms")
+        {
             assert_eq!(*epoch.get_or_insert(batch.epoch), batch.epoch);
             for entry in &batch.entries {
                 assert_eq!(entry.submap, poses.len() as u64, "transform order");
@@ -906,10 +887,11 @@ fn the_submap_chunks_in_a_graph_are_consistent() {
             }
         }
 
-        let status_payload = host.take_payload("status").expect("status");
-        let status = status_payload
-            .get_ref::<DenseStatus>()
-            .expect("status type");
+        let status = host
+            .host()
+            .take::<DenseStatus>("status")
+            .expect("take status")
+            .expect("status");
         assert_eq!(status.frame, index as u64);
         assert_eq!(status.submaps, timing.submaps, "status submaps");
         assert_eq!(status.keyframes, timing.keyframes, "status keyframes");
@@ -919,8 +901,8 @@ fn the_submap_chunks_in_a_graph_are_consistent() {
             "status bytes {} above the largest chunk {max_chunk_bytes}: the node holds frozen geometry",
             status.bytes
         );
-        last_status = Some(status.clone());
-        last_timing = Some(timing.clone());
+        last_status = Some(status);
+        last_timing = Some(timing);
     }
     let timing = last_timing.expect("timing");
     let status = last_status.expect("status");
@@ -978,59 +960,59 @@ fn the_chunk_ports_emit_chunks_transforms_and_a_mesh_on_a_step_budget() {
 /// The chunk graph, as [`node_graph_run`].
 fn chunk_graph_run(steps: Option<u32>) {
     let registry = common::registry();
-    let node = |port: &str| PortHandle::new("node", port);
-    let mut builder = registry
-        .graph_builder()
-        .expect("builder")
-        .input_typed::<FrameLease>(ports::FRAME)
-        .and_then(|builder| builder.try_node_id(ids::DENSE_MAP, "node"))
-        .and_then(|builder| builder.try_connect(ports::FRAME, &node("frame")))
-        .expect("graph");
-    builder = builder
-        .input_typed::<MapPose>("pose")
-        .and_then(|b| b.input_typed::<CameraCalibration>("calibration"))
-        .and_then(|b| b.try_connect("pose", &node("pose")))
-        .and_then(|b| b.try_connect("calibration", &node("calibration")))
-        .expect("inputs");
+    let mut b = TestGraph::new();
+    b.host_frame_input(ports::FRAME, false);
+    b.host_input_typed::<MapPose>("pose", false);
+    b.host_input_typed::<CameraCalibration>("calibration", false);
+    b.add_node(ids::DENSE_MAP, "node");
+    b.from_host(ports::FRAME, "node", "frame");
+    b.from_host("pose", "node", "pose");
+    b.from_host("calibration", "node", "calibration");
     for output in ["mesh_chunk", "transforms", "status"] {
-        builder = builder
-            .try_connect(&node(output), output)
-            .expect("connect output");
+        b.to_host("node", output, output);
     }
     if let Some(steps) = steps {
-        builder = builder.const_input(&node("budget_steps"), Some(Value::Int(i64::from(steps))));
+        b.set_const("node", "budget_steps", Lit::Int(i64::from(steps)));
     }
-    let mut host = common::compile(&registry, builder.build());
+    let mut host = common::compile(&registry, b.build());
     let check_outputs = steps.is_some();
     let frames = if check_outputs { GRAPH_FRAMES } else { FRAMES };
     let (mut batches, mut transforms) = (0, 0);
     let mut epoch = None;
     let mut index = 0;
     while index < frames && (batches == 0 || transforms == 0 || !check_outputs) {
-        host.push_payload(ports::FRAME, shared_frame_payload(frame(index)));
-        host.push_payload("pose", Payload::owned(MAP_POSE_TYPE_KEY, map_pose(index)));
-        host.push_payload(
-            "calibration",
-            Payload::owned(CameraCalibration::TYPE_KEY, calibration()),
-        );
-        let telemetry = host
-            .tick()
+        host.host()
+            .feed_typed(ports::FRAME, frame(index))
+            .expect("feed frame");
+        host.host()
+            .feed_typed("pose", Arc::new(map_pose(index)))
+            .expect("feed pose");
+        host.host()
+            .feed_typed("calibration", Arc::new(calibration()))
+            .expect("feed calibration");
+        let report = host
+            .step()
             .unwrap_or_else(|error| panic!("tick {index}: {error}"));
-        host.recycle_telemetry(telemetry);
-        let status_payload = host.take_payload("status").expect("status");
-        let status = status_payload
-            .get_ref::<DenseStatus>()
-            .expect("status type");
+        assert_eq!(report.faults, 0, "tick {index} faulted: {report:?}");
+        let status = host
+            .host()
+            .take::<DenseStatus>("status")
+            .expect("take status")
+            .expect("status");
         assert_eq!(*epoch.get_or_insert(status.epoch), status.epoch);
-        if let Some(payload) = host.take_payload("mesh_chunk") {
-            let batch = payload.get_ref::<DenseMeshChunks>().expect("chunk type");
+        if let Some(batch) = host
+            .host()
+            .take::<DenseMeshChunks>("mesh_chunk")
+            .expect("take mesh_chunk")
+        {
             assert_eq!(batch.epoch, status.epoch);
             batches += 1;
         }
-        if let Some(payload) = host.take_payload("transforms") {
-            let batch = payload
-                .get_ref::<DenseTransforms>()
-                .expect("transforms type");
+        if let Some(batch) = host
+            .host()
+            .take::<DenseTransforms>("transforms")
+            .expect("take transforms")
+        {
             assert_eq!(batch.epoch, status.epoch);
             for entry in &batch.entries {
                 assert_eq!(entry.revision, 0);

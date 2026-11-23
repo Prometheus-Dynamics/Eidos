@@ -25,7 +25,10 @@ use eidos_aruco::{
     ArucoMaskPrep, ArucoMaskPrepConfig, ArucoQuads, CandidateQuadFinder, CandidateQuadFinderConfig,
     CompactRunImage, CompactRunSlices, RunQuadSlices,
 };
-use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
+use eidos_core::{
+    BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FrameLease, FrameLeaseCompat as _,
+    FramePool, MediaFormat, Resolution, packed_layouts,
+};
 use eidos_detectors::aruco::{
     TrackedTagArgs, TrackedTagConfig, TrackedTagDetector, TrackedTagOutput, TrackedTagSlices,
     TrackedTagStages,
@@ -201,19 +204,23 @@ fn lease(
     pixels: &[u8],
     width: usize,
     height: usize,
-    pool: &BufferPool,
+    pool: &FramePool,
 ) -> Result<FrameLease, BoxError> {
     let resolution = Resolution::new(width as u32, height as u32).ok_or("invalid size")?;
-    let format = MediaFormat::new(FourCc::GREY, resolution, ColorSpace::Unknown);
-    let mut buffer = pool.lease();
-    buffer.resize(width * height);
-    buffer.as_mut_slice().copy_from_slice(pixels);
-    Ok(FrameLease::single_plane(
-        FrameMeta::new(format, 0),
-        buffer,
-        width * height,
-        width,
-    ))
+    let format = MediaFormat::new(
+        FourCc::GREY,
+        resolution,
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
+    let layouts = packed_layouts(FourCc::GREY, width as u32, height as u32, None, None)?;
+    let mut frame = pool.acquire(FrameEntry::new(0, 0, format, layouts))?;
+    {
+        let mut planes = frame.write().ok_or("frame not writable")?;
+        let plane = planes.plane(0).ok_or("missing plane 0")?;
+        plane.data[..pixels.len()].copy_from_slice(pixels);
+    }
+    Ok(frame)
 }
 
 fn half(pixels: &[u8], width: usize, height: usize) -> (Vec<u8>, usize, usize) {
@@ -348,7 +355,7 @@ fn main() -> Result<(), BoxError> {
         expected_runs: CompactRunImage::default(),
         expected_quads: ArucoQuads::default(),
     };
-    let pool = BufferPool::with_limits(8, 4096 * 4096, 8);
+    let pool: FramePool<()> = FramePool::host(8, BufferSize::new(4096 * 4096, 0))?;
     let mut total_mismatches = 0;
     for (path, width, height) in inputs {
         let bytes = std::fs::read(&path)?;

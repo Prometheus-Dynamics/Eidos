@@ -14,18 +14,17 @@
 
 use std::sync::Arc;
 
-use daedalus::macros::node;
-use daedalus::runtime::{ExecutionContext, NodeError};
-use daedalus::{DaedalusToValue, NodeConfig};
+use daedalus::prelude::{NodeConfig, node};
+use daedalus_cpu_author::{Ctx, Fault};
 use eidos_core::FrameLease;
 use eidos_frame::BorrowedLuma;
 
 use crate::backend::{BackendStatus, ComputeBackend, resolve_backend};
-use crate::support::{node_error, wait_complete};
+use crate::support::{eidos_fault, wait_complete};
 use crate::types::Bytes;
 
 /// Settings of `gpu.invert`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, NodeConfig, DaedalusToValue)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, NodeConfig)]
 pub struct InvertConfig {
     #[port(
         default = "cpu",
@@ -111,27 +110,24 @@ fn try_gpu(tries: &mut u64, inject: &mut u32) -> Result<(), String> {
 /// the tick's image comes from the CPU and the GPU is tried again after a
 /// backoff capped at 8 s; `backend = cpu` is the manual off.
 #[node(
-    id = "gpu.invert",
+    id = "eidos:gpu.invert",
     summary = "The grey frame inverted (255 - p), on the CPU or the GPU (config backend); the GPU result comes a tick or more later",
-    inputs("frame", config = InvertConfig),
+    inputs(port(name = frame, type_key = "styx:framelease"), config = InvertConfig),
     outputs("image", "backend"),
-    state(InvertState),
-    device_from = "backend"
+    state(InvertState)
 )]
 pub fn gpu_invert(
-    ctx: &ExecutionContext,
+    ctx: &Ctx,
     frame: Arc<FrameLease>,
     config: InvertConfig,
     state: &mut InvertState,
-) -> Result<(Option<Arc<Bytes>>, String), NodeError> {
+) -> Result<(Option<Arc<Bytes>>, String), Fault> {
     #[cfg(feature = "gpu")]
     if config.backend == ComputeBackend::Gpu && state.device.is_none() {
         state.device =
             Some(crate::gpu::engine_gpu(ctx)?.and_then(crate::gpu::GpuDevice::from_context));
     }
-    #[cfg(not(feature = "gpu"))]
-    let _ = ctx;
-    invert_tick(frame, config, state)
+    invert_tick(ctx, frame, config, state)
 }
 
 /// One tick of `gpu.invert` on the state's device, callable without a graph
@@ -139,16 +135,17 @@ pub fn gpu_invert(
 #[cfg(feature = "gpu")]
 #[doc(hidden)]
 pub fn invert_tick(
+    ctx: &Ctx,
     frame: Arc<FrameLease>,
     config: InvertConfig,
     state: &mut InvertState,
-) -> Result<(Option<Arc<Bytes>>, String), NodeError> {
-    tight_frame(&frame, state)?;
+) -> Result<(Option<Arc<Bytes>>, String), Fault> {
+    tight_frame(ctx, &frame, state)?;
     // `backend = cpu` (the default) is the manual off: the GPU is never tried.
     let has_device = config.backend == ComputeBackend::Gpu && matches!(state.device, Some(Some(_)));
     let status = resolve_backend(config.backend, has_device);
     if has_device {
-        let now = frame.meta().timestamp as i64;
+        let now = frame.timestamp_ns() as i64;
         // A kernel that is up is used until it fails; a failed one is made
         // again once its backoff has passed.
         if state.gpu.is_some() || state.retry.due(now) {
@@ -182,19 +179,20 @@ pub fn invert_tick(
 /// One tick of `gpu.invert` without a GPU build.
 #[cfg(not(feature = "gpu"))]
 fn invert_tick(
+    ctx: &Ctx,
     frame: Arc<FrameLease>,
     config: InvertConfig,
     state: &mut InvertState,
-) -> Result<(Option<Arc<Bytes>>, String), NodeError> {
-    tight_frame(&frame, state)?;
+) -> Result<(Option<Arc<Bytes>>, String), Fault> {
+    tight_frame(ctx, &frame, state)?;
     let status = resolve_backend(config.backend, false);
     Ok((Some(cpu_invert(state)), status_name(status)))
 }
 
 /// The frame's grey rows into `state.tight`.
-fn tight_frame(frame: &FrameLease, state: &mut InvertState) -> Result<(), NodeError> {
+fn tight_frame(ctx: &Ctx, frame: &FrameLease, state: &mut InvertState) -> Result<(), Fault> {
     wait_complete(frame)?;
-    let image = BorrowedLuma::from_frame(frame).map_err(node_error)?;
+    let image = BorrowedLuma::from_frame(frame).map_err(|e| eidos_fault(ctx, e))?;
     image.copy_tight_into(&mut state.tight);
     Ok(())
 }

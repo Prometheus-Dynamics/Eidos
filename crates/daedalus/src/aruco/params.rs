@@ -6,28 +6,17 @@
 //! name (`"aruco_4x4_50"`, case-insensitive), as a `Value::Enum`, or by
 //! index.
 
-use daedalus::data::model::Value;
-use daedalus::data::to_value::ToValue;
-use daedalus::{DaedalusToValue, DaedalusTypeExpr};
+use daedalus::prelude::Type;
+use daedalus_types::{
+    Code, Error as TypeError, FromLiteral, Literal, TypeExpr, TypeKey, Typed, Variant,
+};
 use eidos_aruco::{ArucoDictionaryKind, BitGridSampleMode};
 use serde::{Deserialize, Serialize};
 
 /// Marker dictionary: the ArUco families and the AprilTag families,
 /// which the same stages decode (AprilTag markers are dictionaries of
 /// the same square-marker pipeline).
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    Hash,
-    DaedalusTypeExpr,
-    DaedalusToValue,
-    Serialize,
-    Deserialize,
-)]
-#[daedalus(type_key = "eidos:aruco_dictionary")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Dictionary {
     #[serde(rename = "aruco_4x4_50")]
     Aruco4x4_50,
@@ -75,6 +64,100 @@ pub enum Dictionary {
     AprilTag36h11,
 }
 
+impl Typed for Dictionary {
+    const KEY: TypeKey = TypeKey::new("eidos:aruco_dictionary");
+    const EXPR: TypeExpr = TypeExpr::Enum(&[
+        Variant {
+            name: "aruco_4x4_50",
+            payload: None,
+        },
+        Variant {
+            name: "aruco_4x4_100",
+            payload: None,
+        },
+        Variant {
+            name: "aruco_4x4_250",
+            payload: None,
+        },
+        Variant {
+            name: "aruco_4x4_1000",
+            payload: None,
+        },
+        Variant {
+            name: "aruco_5x5_50",
+            payload: None,
+        },
+        Variant {
+            name: "aruco_5x5_100",
+            payload: None,
+        },
+        Variant {
+            name: "aruco_5x5_250",
+            payload: None,
+        },
+        Variant {
+            name: "aruco_5x5_1000",
+            payload: None,
+        },
+        Variant {
+            name: "aruco_6x6_50",
+            payload: None,
+        },
+        Variant {
+            name: "aruco_6x6_100",
+            payload: None,
+        },
+        Variant {
+            name: "aruco_6x6_250",
+            payload: None,
+        },
+        Variant {
+            name: "aruco_6x6_1000",
+            payload: None,
+        },
+        Variant {
+            name: "aruco_7x7_50",
+            payload: None,
+        },
+        Variant {
+            name: "aruco_7x7_100",
+            payload: None,
+        },
+        Variant {
+            name: "aruco_7x7_250",
+            payload: None,
+        },
+        Variant {
+            name: "aruco_7x7_1000",
+            payload: None,
+        },
+        Variant {
+            name: "aruco_original",
+            payload: None,
+        },
+        Variant {
+            name: "aruco_mip_36h12",
+            payload: None,
+        },
+        Variant {
+            name: "apriltag_16h5",
+            payload: None,
+        },
+        Variant {
+            name: "apriltag_25h9",
+            payload: None,
+        },
+        Variant {
+            name: "apriltag_36h10",
+            payload: None,
+        },
+        Variant {
+            name: "apriltag_36h11",
+            payload: None,
+        },
+    ]);
+}
+
 impl Dictionary {
     /// The Eidos dictionary.
     pub fn kind(self) -> ArucoDictionaryKind {
@@ -106,10 +189,31 @@ impl Dictionary {
 
     /// The variant's stable name (`aruco_4x4_50`).
     pub fn name(self) -> String {
-        match self.to_value() {
-            Value::Enum(variant) => variant.name,
-            _ => String::new(),
+        match self {
+            Self::Aruco4x4_50 => "aruco_4x4_50",
+            Self::Aruco4x4_100 => "aruco_4x4_100",
+            Self::Aruco4x4_250 => "aruco_4x4_250",
+            Self::Aruco4x4_1000 => "aruco_4x4_1000",
+            Self::Aruco5x5_50 => "aruco_5x5_50",
+            Self::Aruco5x5_100 => "aruco_5x5_100",
+            Self::Aruco5x5_250 => "aruco_5x5_250",
+            Self::Aruco5x5_1000 => "aruco_5x5_1000",
+            Self::Aruco6x6_50 => "aruco_6x6_50",
+            Self::Aruco6x6_100 => "aruco_6x6_100",
+            Self::Aruco6x6_250 => "aruco_6x6_250",
+            Self::Aruco6x6_1000 => "aruco_6x6_1000",
+            Self::Aruco7x7_50 => "aruco_7x7_50",
+            Self::Aruco7x7_100 => "aruco_7x7_100",
+            Self::Aruco7x7_250 => "aruco_7x7_250",
+            Self::Aruco7x7_1000 => "aruco_7x7_1000",
+            Self::ArucoOriginal => "aruco_original",
+            Self::ArucoMip36h12 => "aruco_mip_36h12",
+            Self::AprilTag16h5 => "apriltag_16h5",
+            Self::AprilTag25h9 => "apriltag_25h9",
+            Self::AprilTag36h10 => "apriltag_36h10",
+            Self::AprilTag36h11 => "apriltag_36h11",
         }
+        .to_owned()
     }
 
     /// Whether this is one of the AprilTag families.
@@ -121,21 +225,52 @@ impl Dictionary {
     }
 }
 
+impl FromLiteral for Dictionary {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let name = match value {
+            Literal::Str(s) | Literal::Enum(s, None) => *s,
+            _ => {
+                return Err(TypeError::new(
+                    Code::InvalidLiteral,
+                    "expected a dictionary name string",
+                ));
+            }
+        };
+        match name.to_ascii_lowercase().as_str() {
+            "aruco_4x4_50" | "aruco4x4_50" => Ok(Self::Aruco4x4_50),
+            "aruco_4x4_100" | "aruco4x4_100" => Ok(Self::Aruco4x4_100),
+            "aruco_4x4_250" | "aruco4x4_250" => Ok(Self::Aruco4x4_250),
+            "aruco_4x4_1000" | "aruco4x4_1000" => Ok(Self::Aruco4x4_1000),
+            "aruco_5x5_50" | "aruco5x5_50" => Ok(Self::Aruco5x5_50),
+            "aruco_5x5_100" | "aruco5x5_100" => Ok(Self::Aruco5x5_100),
+            "aruco_5x5_250" | "aruco5x5_250" => Ok(Self::Aruco5x5_250),
+            "aruco_5x5_1000" | "aruco5x5_1000" => Ok(Self::Aruco5x5_1000),
+            "aruco_6x6_50" | "aruco6x6_50" => Ok(Self::Aruco6x6_50),
+            "aruco_6x6_100" | "aruco6x6_100" => Ok(Self::Aruco6x6_100),
+            "aruco_6x6_250" | "aruco6x6_250" => Ok(Self::Aruco6x6_250),
+            "aruco_6x6_1000" | "aruco6x6_1000" => Ok(Self::Aruco6x6_1000),
+            "aruco_7x7_50" | "aruco7x7_50" => Ok(Self::Aruco7x7_50),
+            "aruco_7x7_100" | "aruco7x7_100" => Ok(Self::Aruco7x7_100),
+            "aruco_7x7_250" | "aruco7x7_250" => Ok(Self::Aruco7x7_250),
+            "aruco_7x7_1000" | "aruco7x7_1000" => Ok(Self::Aruco7x7_1000),
+            "aruco_original" | "arucooriginal" => Ok(Self::ArucoOriginal),
+            "aruco_mip_36h12" | "arucomip36h12" => Ok(Self::ArucoMip36h12),
+            "apriltag_16h5" | "apriltag16h5" => Ok(Self::AprilTag16h5),
+            "apriltag_25h9" | "apriltag25h9" => Ok(Self::AprilTag25h9),
+            "apriltag_36h10" | "apriltag36h10" => Ok(Self::AprilTag36h10),
+            "apriltag_36h11" | "apriltag36h11" => Ok(Self::AprilTag36h11),
+            _ => Err(TypeError::new(
+                Code::InvalidLiteral,
+                "unknown Dictionary variant",
+            )),
+        }
+    }
+}
+
 /// How the decoder reads each bit cell and picks its threshold
 /// (`BitGridSampleMode`).
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    Hash,
-    DaedalusTypeExpr,
-    DaedalusToValue,
-    Serialize,
-    Deserialize,
-)]
-#[daedalus(type_key = "eidos:aruco_sampler")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Type, Serialize, Deserialize)]
+#[type_key("eidos:aruco_sampler")]
 pub enum Sampler {
     /// One pixel per cell against `threshold`.
     #[serde(rename = "point")]
@@ -187,20 +322,46 @@ impl Sampler {
     }
 }
 
+impl FromLiteral for Sampler {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let name = match value {
+            Literal::Str(s) | Literal::Enum(s, None) => *s,
+            _ => {
+                return Err(TypeError::new(
+                    Code::InvalidLiteral,
+                    "expected a sampler name string",
+                ));
+            }
+        };
+        match name.to_ascii_lowercase().as_str() {
+            "point" => Ok(Self::Point),
+            "cross5_mean" | "cross5mean" => Ok(Self::Cross5Mean),
+            "mean3x3" => Ok(Self::Mean3x3),
+            "mean3x3_otsu" | "mean3x3otsu" => Ok(Self::Mean3x3Otsu),
+            "mean3x3_border_adaptive" | "mean3x3borderadaptive" => Ok(Self::Mean3x3BorderAdaptive),
+            "mean3x3_border_sweep3" | "mean3x3bordersweep3" => Ok(Self::Mean3x3BorderSweep3),
+            "mean3x3_minmax" | "mean3x3minmax" => Ok(Self::Mean3x3MinMax),
+            "mean3x3_threshold_sweep5" | "mean3x3thresholdsweep5" => {
+                Ok(Self::Mean3x3ThresholdSweep5)
+            }
+            "mean3x3_threshold_sweep7" | "mean3x3thresholdsweep7" => {
+                Ok(Self::Mean3x3ThresholdSweep7)
+            }
+            "mean3x3_best_hamming" | "mean3x3besthamming" => Ok(Self::Mean3x3BestHamming),
+            "mean3x3_best_hamming_perspective" | "mean3x3besthammingperspective" => {
+                Ok(Self::Mean3x3BestHammingPerspective)
+            }
+            _ => Err(TypeError::new(
+                Code::InvalidLiteral,
+                "unknown Sampler variant",
+            )),
+        }
+    }
+}
+
 /// When a missed track brings on a full search (`eidos_temporal::LossSearch`).
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    Hash,
-    DaedalusTypeExpr,
-    DaedalusToValue,
-    Serialize,
-    Deserialize,
-)]
-#[daedalus(type_key = "eidos:loss_search")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Type, Serialize, Deserialize)]
+#[type_key("eidos:loss_search")]
 pub enum LossSearch {
     /// A missed track does not change the schedule.
     #[serde(rename = "off")]
@@ -216,6 +377,30 @@ pub enum LossSearch {
     /// `loss_full_search_after` misses; tracks leaving the frame end.
     #[serde(rename = "recover")]
     Recover,
+}
+
+impl FromLiteral for LossSearch {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let name = match value {
+            Literal::Str(s) | Literal::Enum(s, None) => *s,
+            _ => {
+                return Err(TypeError::new(
+                    Code::InvalidLiteral,
+                    "expected a loss search policy string",
+                ));
+            }
+        };
+        match name.to_ascii_lowercase().as_str() {
+            "off" => Ok(Self::Off),
+            "next_frame" | "nextframe" => Ok(Self::NextFrame),
+            "same_frame" | "sameframe" => Ok(Self::SameFrame),
+            "recover" => Ok(Self::Recover),
+            _ => Err(TypeError::new(
+                Code::InvalidLiteral,
+                "unknown LossSearch variant",
+            )),
+        }
+    }
 }
 
 impl LossSearch {

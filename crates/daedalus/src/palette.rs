@@ -1,18 +1,9 @@
-//! What a node palette shows of each Eidos node: a short title (the node
-//! declaration's `label`; the sentence stays in the `summary` metadata),
-//! a `category` metadata key, and for the stages of the tracked detector
-//! groups a `stage_of` key listing the groups they make up, so a palette
-//! can show them under their group rather than as nodes of their own. Float
-//! config inputs also get an `inputs.<name>.step` beside their range.
+//! What a node palette shows of each Eidos node: a short title, a `category`,
+//! and for the stages of the tracked detector groups the `stage_of` groups
+//! they make up, so a palette can show them under their group rather than as
+//! nodes of their own.
 //!
-//! The table is applied at the end of [`crate::EidosPlugin`]'s install,
-//! over every node the plugin registered; a test checks that every one is
-//! listed here.
-
-use daedalus::data::model::Value;
-use daedalus::registry::capability::NodeDecl;
-use daedalus::runtime::plugins::PluginRegistry;
-use std::borrow::Cow;
+//! A test checks that every registered Eidos node is listed here.
 
 /// Palette categories, by `category` value.
 pub const CATEGORIES: &[&str] = &[
@@ -421,80 +412,27 @@ pub fn category(id: &str) -> Option<&'static str> {
     entry(id).map(|entry| entry.category)
 }
 
+/// Whether node `id` is an internal stage of the tracked detector groups.
+pub fn is_tracked_stage(id: &str) -> bool {
+    entry(id).is_some_and(|entry| entry.tracked_stage)
+}
+
+/// The detector groups node `id` is a stage of, or empty if it is a
+/// standalone node.
+pub fn stage_of(id: &str) -> &'static [&'static str] {
+    if is_tracked_stage(id) {
+        TRACKED_GROUPS
+    } else {
+        &[]
+    }
+}
+
 /// A slider step for a float input spanning `min..=max`: the power of ten
 /// that cuts the span into 100 to 1000 steps.
-fn float_step(min: f64, max: f64) -> f64 {
+pub fn float_step(min: f64, max: f64) -> f64 {
     let span = max - min;
     if !(span.is_finite() && span > 0.0) {
         return 0.01;
     }
     10f64.powi((span / 1000.0).log10().ceil() as i32)
-}
-
-/// The number of a declaration's JSON value, `{"type":"Float","value":2.5}`
-/// or `{"type":"Int","value":3}`.
-fn number_value(json: &str) -> Option<f64> {
-    let rest = &json[json.find("\"value\":")? + "\"value\":".len()..];
-    let end = rest
-        .find(|c: char| !(c.is_ascii_digit() || matches!(c, '-' | '+' | '.' | 'e' | 'E')))
-        .unwrap_or(rest.len());
-    rest[..end].trim().parse().ok()
-}
-
-/// `decl` with its palette title as label and the palette metadata.
-pub(crate) fn apply_to(mut decl: NodeDecl) -> NodeDecl {
-    let id = decl.id.to_string();
-    let Some(entry) = entry(&id) else {
-        return decl;
-    };
-    decl.label = Some(entry.title.to_owned());
-    let mut steps = Vec::new();
-    for port in &decl.inputs {
-        let Some(constant) = &port.const_value_json else {
-            continue;
-        };
-        if !constant.contains("\"Float\"") {
-            continue;
-        }
-        let bound = |key: &str| {
-            decl.metadata_json
-                .get(&format!("inputs.{}.{key}", port.name))
-                .and_then(|json| number_value(json))
-        };
-        if let (Some(min), Some(max)) = (bound("min"), bound("max")) {
-            steps.push((format!("inputs.{}.step", port.name), float_step(min, max)));
-        }
-    }
-    let mut decl = decl.metadata("category", Value::String(Cow::Borrowed(entry.category)));
-    if entry.tracked_stage {
-        decl = decl.metadata(
-            "stage_of",
-            Value::List(
-                TRACKED_GROUPS
-                    .iter()
-                    .map(|group| Value::String(Cow::Borrowed(*group)))
-                    .collect(),
-            ),
-        );
-    }
-    for (key, step) in steps {
-        if !decl.metadata_json.contains_key(&key) {
-            decl = decl.metadata(key, Value::Float(step));
-        }
-    }
-    decl
-}
-
-/// Gives every Eidos node in `registry` its palette title and metadata.
-pub(crate) fn apply(registry: &mut PluginRegistry) {
-    let decls: Vec<NodeDecl> = registry
-        .transport_capabilities
-        .nodes()
-        .values()
-        .filter(|decl| decl.id.to_string().starts_with("eidos:"))
-        .cloned()
-        .collect();
-    for decl in decls {
-        registry.transport_capabilities.replace_node(apply_to(decl));
-    }
 }

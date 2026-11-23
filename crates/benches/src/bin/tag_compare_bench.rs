@@ -81,7 +81,8 @@ use std::{
 
 use eidos_core::stage_probe::StageScope;
 use eidos_core::{
-    BufferPool, ColorSpace, CompanionKind, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution,
+    BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FramePool, Layouts, MediaFormat,
+    Resolution, packed_layouts,
 };
 use eidos_daedalus::aruco::{Dictionary, TrackedGroupConfig};
 use eidos_detectors::aruco::{TrackedTagArgs, TrackedTagDetector, TrackedTagOutput};
@@ -221,16 +222,19 @@ fn percentile(sorted: &[f64], q: f64) -> f64 {
 }
 
 struct Runner {
-    pool: BufferPool,
-    level_pool: BufferPool,
+    pool: FramePool,
+    level_pool: FramePool,
     format: MediaFormat,
-    width: usize,
+    layouts: Layouts,
     detector: TrackedTagDetector,
     out: TrackedTagOutput,
     mode: Mode,
     companion: bool,
-    /// The level's format, with `--level`.
-    level_format: Option<MediaFormat>,
+    /// The level's format and layouts, with `--level`.
+    level_format: Option<(MediaFormat, Layouts)>,
+    /// Pre-allocated level layouts for software box downscale.
+    half_format: MediaFormat,
+    half_layouts: Layouts,
     /// Written through before each frame with `--cold` (empty otherwise).
     evict: Vec<u8>,
 }
@@ -244,24 +248,33 @@ impl Runner {
     /// `companion` or a recorded level the detector call alone. Returns
     /// (timed ms, level ms).
     fn frame(&mut self, index: usize, pixels: &[u8], level: &[u8]) -> BoxResult<(f64, f64)> {
-        let mut buffer = self.pool.lease();
-        buffer.resize(pixels.len());
-        buffer.as_mut_slice().copy_from_slice(pixels);
-        let meta = FrameMeta::new(self.format, index as u64);
-        let mut frame = FrameLease::single_plane(meta, buffer, pixels.len(), self.width);
-        if let Some(format) = self.level_format {
-            let mut buffer = self.level_pool.lease();
-            buffer.resize(level.len());
-            buffer.as_mut_slice().copy_from_slice(level);
-            let width = format.resolution.width.get() as usize;
-            let plane = FrameLease::single_plane(
-                FrameMeta::new(format, index as u64),
-                buffer,
-                level.len(),
-                width,
-            );
-            frame = frame.with_companion(CompanionKind::Pyramid { level: 1 }, plane)?;
+        let mut frame = self.pool.acquire(FrameEntry::new(
+            index as u64,
+            index as u64,
+            self.format,
+            self.layouts,
+        ))?;
+        {
+            let mut planes = frame.write().ok_or("frame not writable")?;
+            let plane = planes.plane(0).ok_or("missing plane 0")?;
+            plane.data[..pixels.len()].copy_from_slice(pixels);
         }
+        let preloaded_level = if let Some((format, layouts)) = self.level_format {
+            let mut plane_frame = self.level_pool.acquire(FrameEntry::new(
+                index as u64,
+                index as u64,
+                format,
+                layouts,
+            ))?;
+            {
+                let mut planes = plane_frame.write().ok_or("level not writable")?;
+                let plane = planes.plane(0).ok_or("missing level plane 0")?;
+                plane.data[..level.len()].copy_from_slice(level);
+            }
+            Some(plane_frame)
+        } else {
+            None
+        };
         for byte in self.evict.iter_mut().step_by(64) {
             *byte = byte.wrapping_add(1);
         }
@@ -282,17 +295,24 @@ impl Runner {
             return Ok((t0.elapsed().as_secs_f64() * 1e3, 0.0));
         }
         let level_stage = StageScope::enter("tag.level");
-        let frame = if self.level_format.is_some() {
-            frame
-        } else {
-            frame.with_box_pyramid_in(1, 1, &self.level_pool)?
+        let level_frame = match preloaded_level {
+            Some(level_frame) => level_frame,
+            None => {
+                let mut dst = self.level_pool.acquire(FrameEntry::new(
+                    index as u64,
+                    index as u64,
+                    self.half_format,
+                    self.half_layouts,
+                ))?;
+                eidos_frame::pyramid::box_downscale_luma_into(&frame, &mut dst)?;
+                dst
+            }
         };
         drop(level_stage);
         let t1 = Instant::now();
-        let level = frame.pyramid_level(1).ok_or("frame has no pyramid level")?;
         let args = TrackedTagArgs {
             frame: &frame,
-            level,
+            level: &level_frame,
         };
         let detect_stage = StageScope::enter("tag.detect");
         let report = match self.mode {
@@ -344,25 +364,45 @@ fn main() -> BoxResult<()> {
     } else {
         0
     };
-    let level_format = match args.level {
-        Some(_) => Some(MediaFormat::new(
-            FourCc::GREY,
-            Resolution::new(level_width as u32, level_height as u32)
-                .ok_or("invalid level resolution")?,
-            ColorSpace::Unknown,
-        )),
-        None => None,
-    };
+    let half_format = MediaFormat::new(
+        FourCc::GREY,
+        Resolution::new(level_width as u32, level_height as u32)
+            .ok_or("invalid level resolution")?,
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
+    let half_layouts = packed_layouts(
+        FourCc::GREY,
+        level_width as u32,
+        level_height as u32,
+        None,
+        None,
+    )?;
+    let level_format = args.level.as_ref().map(|_| (half_format, half_layouts));
+    let layouts = packed_layouts(
+        FourCc::GREY,
+        args.width as u32,
+        args.height as u32,
+        None,
+        None,
+    )?;
     let mut runner = Runner {
-        pool: BufferPool::with_limits(2, frame_bytes, 2),
-        level_pool: BufferPool::lazy(0, 2),
-        format: MediaFormat::new(FourCc::GREY, resolution, ColorSpace::Unknown),
-        width: args.width,
+        pool: FramePool::host(2, BufferSize::new(frame_bytes.max(1), 0))?,
+        level_pool: FramePool::host(2, BufferSize::new((level_width * level_height).max(1), 0))?,
+        format: MediaFormat::new(
+            FourCc::GREY,
+            resolution,
+            ColorSpace::Unknown,
+            ColorRange::Unknown,
+        ),
+        layouts,
         detector: detector(args.dictionary),
         out: TrackedTagOutput::default(),
         mode: args.mode,
         companion: args.companion,
         level_format,
+        half_format,
+        half_layouts,
         evict: if args.cold {
             vec![0; EVICT_BYTES]
         } else {

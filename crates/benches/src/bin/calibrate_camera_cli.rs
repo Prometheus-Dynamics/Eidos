@@ -32,8 +32,8 @@ use eidos_calibration::{
     CalibrationPointPair, PixelCoordinate, Point2, TargetSession, TargetView, square_object_corners,
 };
 use eidos_core::{
-    BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution,
-    plane_layout_with_stride,
+    BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FrameLease, FramePool, Layouts,
+    MediaFormat, Resolution, layouts_from_slice, plane_layout_with_stride,
 };
 use eidos_daedalus::calibration::{
     CalibrationConfig, CalibrationTarget, TargetKind, camera_of, judge_views, layout_of, report_of,
@@ -186,9 +186,9 @@ struct Frames {
     images: Vec<PathBuf>,
     next: usize,
     corners: Option<std::io::Lines<BufReader<File>>>,
-    pool: BufferPool,
-    pyramid: BufferPool,
+    pool: FramePool,
     format: MediaFormat,
+    layouts: Layouts,
 }
 
 impl Frames {
@@ -202,6 +202,7 @@ impl Frames {
             ColorRange::Unknown,
         );
         let layout = plane_layout_with_stride(resolution.width, resolution.height, width);
+        let layouts = layouts_from_slice(&[layout])?;
         let mut frames = Self {
             source: args.source,
             width,
@@ -211,9 +212,12 @@ impl Frames {
             images: Vec::new(),
             next: 0,
             corners: None,
-            pool: BufferPool::with_limits(2, (width * height).max(layout.len), 2),
-            pyramid: BufferPool::lazy(0, 2),
+            pool: FramePool::host(
+                2,
+                BufferSize::new((width * height).max(layout.len).max(1), 0),
+            )?,
             format,
+            layouts,
         };
         match args.source {
             Source::Raw => {
@@ -247,55 +251,54 @@ impl Frames {
         Ok(frames)
     }
 
-    /// The next frame as a one-plane grey lease, or `None` at the end.
-    fn next_lease(&mut self) -> BoxResult<Option<FrameLease>> {
+    /// The next frame as a one-plane grey lease and its half-size level, or `None` at the end.
+    fn next_lease(&mut self) -> BoxResult<Option<(FrameLease, FrameLease)>> {
         let len = self.width * self.height;
-        let mut buffer = self.pool.lease();
-        buffer.resize(len);
-        match self.source {
-            Source::Raw => {
-                while self.raw_current < self.raw.len() {
-                    if self.raw[self.raw_current]
-                        .read_exact(buffer.as_mut_slice())
-                        .is_ok()
-                    {
-                        break;
+        let id = self.next as u64;
+        let mut frame = self
+            .pool
+            .acquire(FrameEntry::new(id, id, self.format, self.layouts))?;
+        {
+            let mut planes = frame.write().ok_or("frame not writable")?;
+            let plane = planes.plane(0).ok_or("missing plane 0")?;
+            let buf = &mut plane.data[..len];
+            match self.source {
+                Source::Raw => {
+                    while self.raw_current < self.raw.len() {
+                        if self.raw[self.raw_current].read_exact(buf).is_ok() {
+                            break;
+                        }
+                        self.raw_current += 1;
                     }
-                    self.raw_current += 1;
+                    if self.raw_current == self.raw.len() {
+                        return Ok(None);
+                    }
                 }
-                if self.raw_current == self.raw.len() {
-                    return Ok(None);
+                Source::Images => {
+                    let Some(path) = self.images.get(self.next) else {
+                        return Ok(None);
+                    };
+                    let grey = image::ImageReader::open(path)?.decode()?.to_luma8();
+                    if grey.width() as usize != self.width || grey.height() as usize != self.height
+                    {
+                        return Err(format!(
+                            "{} is {}x{}, --size says {}x{}",
+                            path.display(),
+                            grey.width(),
+                            grey.height(),
+                            self.width,
+                            self.height
+                        )
+                        .into());
+                    }
+                    buf.copy_from_slice(grey.as_raw());
                 }
+                Source::Corners => return Ok(None),
             }
-            Source::Images => {
-                let Some(path) = self.images.get(self.next) else {
-                    return Ok(None);
-                };
-                let grey = image::ImageReader::open(path)?.decode()?.to_luma8();
-                if grey.width() as usize != self.width || grey.height() as usize != self.height {
-                    return Err(format!(
-                        "{} is {}x{}, --size says {}x{}",
-                        path.display(),
-                        grey.width(),
-                        grey.height(),
-                        self.width,
-                        self.height
-                    )
-                    .into());
-                }
-                buffer.as_mut_slice().copy_from_slice(grey.as_raw());
-            }
-            Source::Corners => return Ok(None),
         }
         self.next += 1;
-        let frame = FrameLease::single_plane(
-            FrameMeta::new(self.format, (self.next - 1) as u64),
-            buffer,
-            len,
-            self.width,
-        )
-        .with_box_pyramid_in(1, 1, &self.pyramid)?;
-        Ok(Some(frame))
+        let level = eidos_frame::pyramid::box_downscale_luma(&frame, 1)?;
+        Ok(Some((frame, level)))
     }
 }
 
@@ -420,12 +423,11 @@ fn run() -> BoxResult<()> {
                 corner_views(&line?, args.target.tag_size_m, layout_tags.as_deref())?
             }
             _ => {
-                let Some(frame) = frames.next_lease()? else {
+                let Some((frame, level)) = frames.next_lease()? else {
                     break;
                 };
-                let level = frame.pyramid_level(1).ok_or("no half-size level")?;
                 detector
-                    .detect(&frame, level)
+                    .detect(&frame, &level)
                     .map_err(|e| format!("{e:?}"))?
             }
         };

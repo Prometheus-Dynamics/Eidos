@@ -17,30 +17,27 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::Arc;
 
-use daedalus::data::model::Value;
-use daedalus::engine::{Engine, EngineConfig, HostGraph, RuntimeMode};
-use daedalus::macros::{node, plugin};
-use daedalus::prelude::ToValue;
-use daedalus::runtime::NodeError;
-use daedalus::runtime::handler_registry::HandlerRegistry;
-use daedalus::runtime::handles::PortHandle;
-use daedalus::runtime::plugins::PluginRegistry;
+use common::{TestGraph, half_level};
+use daedalus::layers::graph::Lit;
+use daedalus::prelude::{LoadedHost, Registry, node};
+use daedalus_cpu::Fault;
+use daedalus_types::{TypeExpr, TypeKey, Typed};
 use eidos_aruco::ArucoDictionaryKind;
 use eidos_core::FrameLease;
 use eidos_daedalus::aruco::{
     DecodeConfig, Dictionary, Lens, LossSearch, MaskPrepConfig, MultiTagPoseConfig, PoseConfig,
-    QuadConfig, RefineConfig, Sampler, TrackWindows, TrackedGroupConfig, ValidateConfig,
+    QuadConfig, RefineConfig, Sampler, TrackWindows, TrackWindowsConfig, TrackedGroupConfig,
+    ValidateConfig,
 };
 use eidos_daedalus::templates::{
     CameraInput, DetectorTemplate, MaskRoute, MultiTagPoseTemplate, StructuredInput,
-    detector_graph, ports,
+    TrackedDetectorTemplate, TrackingOverrides, detector_graph, ports, tracked_detector_graph,
 };
 use eidos_daedalus::types::{
     CameraCalibration, CameraExtrinsics, Detections, KnownTagPoses, KnownTagValue, Mask,
     MultiTagPose, Pose3, Quads, RefinedCorners, RejectedMarkers, Runs, TagPoseSolutions, TagPoses,
     Vector3,
 };
-use styx_core::daedalus::{StyxFramesPlugin, shared_frame_payload};
 
 struct CountingAllocator;
 
@@ -150,30 +147,30 @@ fn empty_mask() -> Mask {
     }
 }
 
-#[node(id = "aruco.mask_prep", inputs("frame", config = MaskPrepConfig), outputs("mask"), state(SlotMask))]
+#[node(id = "eidos:aruco.mask_prep", inputs(port(name = frame, type_key = "styx:framelease"), config = MaskPrepConfig), outputs("mask"), state(SlotMask))]
 fn shadow_mask_prep(
     _frame: &FrameLease,
     _config: MaskPrepConfig,
     state: &mut SlotMask,
-) -> Result<Arc<Mask>, NodeError> {
+) -> Result<Arc<Mask>, Fault> {
     Ok(state.get(empty_mask))
 }
 
-#[node(id = "aruco.mask_prep_runs", inputs("frame", config = MaskPrepConfig), outputs("runs"), state(SlotRuns))]
+#[node(id = "eidos:aruco.mask_prep_runs", inputs(port(name = frame, type_key = "styx:framelease"), config = MaskPrepConfig), outputs("runs"), state(SlotRuns))]
 fn shadow_mask_prep_runs(
     _frame: &FrameLease,
     _config: MaskPrepConfig,
     state: &mut SlotRuns,
-) -> Result<Arc<Runs>, NodeError> {
+) -> Result<Arc<Runs>, Fault> {
     Ok(state.get(Runs::default))
 }
 
-#[node(id = "aruco.quads", inputs("mask", config = QuadConfig), outputs("quads"), state(SlotQuads))]
+#[node(id = "eidos:aruco.quads", inputs("mask", config = QuadConfig), outputs("quads"), state(SlotQuads))]
 fn shadow_quads(
     mask: &Mask,
     _config: QuadConfig,
     state: &mut SlotQuads,
-) -> Result<Arc<Quads>, NodeError> {
+) -> Result<Arc<Quads>, Fault> {
     let placement = mask.placement;
     Ok(state.get(|| Quads {
         frame_width: placement.frame_width,
@@ -182,12 +179,12 @@ fn shadow_quads(
     }))
 }
 
-#[node(id = "aruco.quads_from_runs", inputs("runs", config = QuadConfig), outputs("quads"), state(SlotQuads))]
+#[node(id = "eidos:aruco.quads_from_runs", inputs("runs", config = QuadConfig), outputs("quads"), state(SlotQuads))]
 fn shadow_quads_from_runs(
     runs: &Runs,
     _config: QuadConfig,
     state: &mut SlotQuads,
-) -> Result<Arc<Quads>, NodeError> {
+) -> Result<Arc<Quads>, Fault> {
     let placement = runs.placement;
     Ok(state.get(|| Quads {
         frame_width: placement.frame_width,
@@ -196,13 +193,13 @@ fn shadow_quads_from_runs(
     }))
 }
 
-#[node(id = "aruco.decode", inputs("frame", "quads", config = DecodeConfig), outputs("detections"), state(SlotDetections))]
+#[node(id = "eidos:aruco.decode", inputs(port(name = frame, type_key = "styx:framelease"), "quads", config = DecodeConfig), outputs("detections"), state(SlotDetections))]
 fn shadow_decode(
     _frame: &FrameLease,
     _quads: &Quads,
     _config: DecodeConfig,
     state: &mut SlotDetections,
-) -> Result<Arc<Detections>, NodeError> {
+) -> Result<Arc<Detections>, Fault> {
     Ok(state.get(Detections::default))
 }
 
@@ -213,8 +210,8 @@ struct ShadowValidateState {
 }
 
 #[node(
-    id = "aruco.validate",
-    inputs("frame", "detections", config = ValidateConfig),
+    id = "eidos:aruco.validate",
+    inputs(port(name = frame, type_key = "styx:framelease"), "detections", config = ValidateConfig),
     outputs("detections", "rejected"),
     state(ShadowValidateState)
 )]
@@ -223,38 +220,38 @@ fn shadow_validate(
     _detections: &Detections,
     _config: ValidateConfig,
     state: &mut ShadowValidateState,
-) -> Result<(Arc<Detections>, Arc<RejectedMarkers>), NodeError> {
+) -> Result<(Arc<Detections>, Arc<RejectedMarkers>), Fault> {
     Ok((
         state.kept.get(Detections::default),
         state.rejected.get(RejectedMarkers::default),
     ))
 }
 
-#[node(id = "aruco.refine", inputs("frame", "detections", config = RefineConfig), outputs("refined_corners"), state(SlotRefinedCorners))]
+#[node(id = "eidos:aruco.refine", inputs(port(name = frame, type_key = "styx:framelease"), "detections", config = RefineConfig), outputs("refined_corners"), state(SlotRefinedCorners))]
 fn shadow_refine(
     _frame: &FrameLease,
     _detections: &Detections,
     _config: RefineConfig,
     state: &mut SlotRefinedCorners,
-) -> Result<Arc<RefinedCorners>, NodeError> {
+) -> Result<Arc<RefinedCorners>, Fault> {
     Ok(state.get(RefinedCorners::default))
 }
 
-#[node(id = "aruco.pose", inputs("detections", "refined_corners", "camera", config = PoseConfig), outputs("poses", "solutions"), state(ShadowPoseState))]
+#[node(id = "eidos:aruco.pose", inputs("detections", "refined_corners", "camera", config = PoseConfig), outputs("poses", "solutions"), state(ShadowPoseState))]
 fn shadow_pose(
     _detections: &Detections,
     _refined_corners: Option<&RefinedCorners>,
     _camera: Option<CameraCalibration>,
     _config: PoseConfig,
     state: &mut ShadowPoseState,
-) -> Result<(Arc<TagPoses>, Arc<TagPoseSolutions>), NodeError> {
+) -> Result<(Arc<TagPoses>, Arc<TagPoseSolutions>), Fault> {
     Ok((
         state.poses.get(TagPoses::default),
         state.solutions.get(TagPoseSolutions::default),
     ))
 }
 
-#[node(id = "aruco.multi_tag_pose", inputs("detections", "refined_corners", "known_tags", "camera", "extrinsics", config = MultiTagPoseConfig), outputs("camera_pose"), state(SlotMultiTagPose))]
+#[node(id = "eidos:aruco.multi_tag_pose", inputs("detections", "refined_corners", "known_tags", "camera", "extrinsics", config = MultiTagPoseConfig), outputs("camera_pose"), state(SlotMultiTagPose))]
 fn shadow_multi_tag_pose(
     _detections: &Detections,
     _refined_corners: Option<&RefinedCorners>,
@@ -263,7 +260,7 @@ fn shadow_multi_tag_pose(
     _extrinsics: Option<CameraExtrinsics>,
     _config: MultiTagPoseConfig,
     state: &mut SlotMultiTagPose,
-) -> Result<Arc<MultiTagPose>, NodeError> {
+) -> Result<Arc<MultiTagPose>, Fault> {
     Ok(state.get(MultiTagPose::default))
 }
 
@@ -308,9 +305,13 @@ fn scheduled(advance: bool) -> FrameSchedule {
 }
 
 /// Stands in for `TrackState` (same type key).
-#[daedalus::type_key("eidos:track_state")]
 #[derive(Default)]
 struct ShadowTrackState;
+
+impl Typed for ShadowTrackState {
+    const KEY: TypeKey = TypeKey::new("eidos:track_state");
+    const EXPR: TypeExpr = TypeExpr::Opaque(Self::KEY);
+}
 
 #[derive(Default)]
 struct ShadowTrackPlanState {
@@ -320,14 +321,14 @@ struct ShadowTrackPlanState {
 }
 
 #[node(
-    id = "detectors.track_plan",
-    inputs("frame", config = TrackedGroupConfig),
+    id = "eidos:detectors.track_plan",
+    inputs(port(name = frame, type_key = "styx:framelease"), config = TrackedGroupConfig),
     outputs(
         "track",
-        "full_frame",
+        port(name = full_frame, type_key = "styx:framelease"),
         "windows",
         "probation",
-        "search_frame",
+        port(name = search_frame, type_key = "styx:framelease"),
         "sliced_quads",
         "coarse_windows",
         "band_windows"
@@ -350,7 +351,7 @@ fn shadow_track_plan(
         Option<Arc<TrackWindows>>,
         Option<Arc<TrackWindows>>,
     ),
-    NodeError,
+    Fault,
 > {
     let plan = scheduled(true);
     let track = state.track.get(ShadowTrackState::default);
@@ -381,15 +382,14 @@ fn shadow_track_plan(
 }
 
 #[node(
-    id = "detectors.track_windows",
+    id = "eidos:detectors.track_windows",
     inputs(
-        "frame",
+        port(name = frame, type_key = "styx:framelease"),
         "windows",
         "full_quads",
         "sliced_quads",
         "track",
-        config = MaskPrepConfig,
-        config = QuadConfig
+        config = TrackWindowsConfig
     ),
     outputs("quads"),
     state(SlotQuads)
@@ -401,10 +401,9 @@ fn shadow_track_windows(
     full_quads: Option<Arc<Quads>>,
     _sliced_quads: Option<Arc<Quads>>,
     _track: Option<&ShadowTrackState>,
-    _mask: MaskPrepConfig,
-    _quads: QuadConfig,
+    _config: TrackWindowsConfig,
     state: &mut SlotQuads,
-) -> Result<Option<Arc<Quads>>, NodeError> {
+) -> Result<Option<Arc<Quads>>, Fault> {
     Ok(match windows {
         Some(_) => Some(state.get(Quads::default)),
         None => full_quads,
@@ -417,8 +416,8 @@ struct ShadowTrackLossState {
 }
 
 #[node(
-    id = "detectors.track_probation",
-    inputs("frame", "track", "probation"),
+    id = "eidos:detectors.track_probation",
+    inputs(port(name = frame, type_key = "styx:framelease"), "track", "probation"),
     outputs("detections", "rejected", "refined_corners")
 )]
 #[allow(clippy::type_complexity)]
@@ -432,15 +431,15 @@ fn shadow_track_probation(
         Option<Arc<RejectedMarkers>>,
         Option<Arc<RefinedCorners>>,
     ),
-    NodeError,
+    Fault,
 > {
     Ok((None, None, None))
 }
 
 #[node(
-    id = "detectors.track_loss",
+    id = "eidos:detectors.track_loss",
     inputs(
-        "frame",
+        port(name = frame, type_key = "styx:framelease"),
         "track",
         "windows",
         "detections",
@@ -448,7 +447,12 @@ fn shadow_track_probation(
         "probation_detections",
         "probation_refined_corners"
     ),
-    outputs("second_frame", "recovery_windows", "full_frame"),
+    outputs(
+        port(name = second_frame, type_key = "styx:framelease"),
+        "recovery_windows",
+        port(name = full_frame, type_key = "styx:framelease"),
+        "second_pass"
+    ),
     state(ShadowTrackLossState)
 )]
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -466,27 +470,28 @@ fn shadow_track_loss(
         Option<Arc<FrameLease>>,
         Option<Arc<TrackWindows>>,
         Option<Arc<FrameLease>>,
+        bool,
     ),
-    NodeError,
+    Fault,
 > {
     let plan = scheduled(false);
     if plan.recovery {
         let windows = state.windows.get(TrackWindows::default);
-        Ok((Some(frame), Some(windows), None))
+        Ok((Some(frame), Some(windows), None, true))
     } else if plan.same_frame {
-        Ok((Some(Arc::clone(&frame)), None, Some(frame)))
+        Ok((Some(Arc::clone(&frame)), None, Some(frame), true))
     } else {
-        Ok((None, None, None))
+        Ok((None, None, None, false))
     }
 }
 
 #[node(
-    id = "detectors.track_coarse",
+    id = "eidos:detectors.track_coarse",
     inputs(
-        "frame",
+        port(name = frame, type_key = "styx:framelease"),
         "track",
         "windows",
-        "second_frame",
+        "second_pass",
         "detections",
         "refined_corners",
         "probation_detections",
@@ -499,7 +504,7 @@ fn shadow_track_coarse(
     _frame: &FrameLease,
     _track: &ShadowTrackState,
     _windows: &TrackWindows,
-    _second_frame: Option<&FrameLease>,
+    _second_pass: Option<bool>,
     _detections: &Detections,
     _refined_corners: &RefinedCorners,
     _probation_detections: Option<&Detections>,
@@ -510,18 +515,18 @@ fn shadow_track_coarse(
         Option<Arc<RejectedMarkers>>,
         Option<Arc<RefinedCorners>>,
     ),
-    NodeError,
+    Fault,
 > {
     Ok((None, None, None))
 }
 
 #[node(
-    id = "detectors.track_fine_windows",
+    id = "eidos:detectors.track_fine_windows",
     inputs(
-        "frame",
+        port(name = frame, type_key = "styx:framelease"),
         "track",
         "windows",
-        "full_frame",
+        port(name = full_frame, type_key = "styx:framelease"),
         "detections",
         "rejected",
         "refined_corners"
@@ -537,13 +542,18 @@ fn shadow_track_fine_windows(
     detections: Arc<Detections>,
     rejected: Arc<RejectedMarkers>,
     refined_corners: Arc<RefinedCorners>,
-) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), NodeError> {
+) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), Fault> {
     Ok((detections, rejected, refined_corners))
 }
 
 #[node(
-    id = "detectors.track_fine_band",
-    inputs("frame", "track", "windows", "second_frame"),
+    id = "eidos:detectors.track_fine_band",
+    inputs(
+        port(name = frame, type_key = "styx:framelease"),
+        "track",
+        "windows",
+        "second_pass"
+    ),
     outputs("detections", "rejected", "refined_corners")
 )]
 #[allow(clippy::type_complexity)]
@@ -551,20 +561,20 @@ fn shadow_track_fine_band(
     _frame: &FrameLease,
     _track: &ShadowTrackState,
     _windows: &TrackWindows,
-    _second_frame: Option<&FrameLease>,
+    _second_pass: Option<bool>,
 ) -> Result<
     (
         Option<Arc<Detections>>,
         Option<Arc<RejectedMarkers>>,
         Option<Arc<RefinedCorners>>,
     ),
-    NodeError,
+    Fault,
 > {
     Ok((None, None, None))
 }
 
 #[node(
-    id = "detectors.track_update",
+    id = "eidos:detectors.track_update",
     inputs(
         "track",
         "detections",
@@ -583,7 +593,7 @@ fn shadow_track_fine_band(
         "band_detections",
         "band_rejected",
         "band_refined_corners",
-        "full_frame",
+        port(name = full_frame, type_key = "styx:framelease"),
         "full_rejected"
     ),
     outputs("detections", "rejected", "refined_corners"),
@@ -611,7 +621,7 @@ fn shadow_track_update(
     _full_frame: Option<&FrameLease>,
     _full_rejected: Option<&RejectedMarkers>,
     state: &mut ShadowTrackedState,
-) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), NodeError> {
+) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), Fault> {
     let plan = scheduled(false);
     Ok(
         match (
@@ -633,51 +643,32 @@ fn shadow_track_update(
     )
 }
 
-#[plugin(
-    id = "eidos",
-    types(
-        Mask,
-        Runs,
-        Dictionary,
-        Sampler,
-        Lens,
-        LossSearch,
-        ShadowTrackState,
-        TrackWindows
-    ),
-    values(
-        Quads,
-        Detections,
-        RejectedMarkers,
-        RefinedCorners,
-        TagPoses,
-        TagPoseSolutions,
-        KnownTagPoses,
-        CameraCalibration,
-        CameraExtrinsics,
-        MultiTagPose
-    ),
-    nodes(
-        shadow_mask_prep,
-        shadow_mask_prep_runs,
-        shadow_quads,
-        shadow_quads_from_runs,
-        shadow_decode,
-        shadow_validate,
-        shadow_refine,
-        shadow_pose,
-        shadow_multi_tag_pose,
-        shadow_track_plan,
-        shadow_track_windows,
-        shadow_track_loss,
-        shadow_track_probation,
-        shadow_track_coarse,
-        shadow_track_fine_windows,
-        shadow_track_fine_band,
-        shadow_track_update
-    )
-)]
-struct ShadowPlugin;
+fn shadow_registry() -> Registry {
+    let mut registry = Registry::new();
+    for record in [
+        &SHADOW_MASK_PREP_NODE,
+        &SHADOW_MASK_PREP_RUNS_NODE,
+        &SHADOW_QUADS_NODE,
+        &SHADOW_QUADS_FROM_RUNS_NODE,
+        &SHADOW_DECODE_NODE,
+        &SHADOW_VALIDATE_NODE,
+        &SHADOW_REFINE_NODE,
+        &SHADOW_POSE_NODE,
+        &SHADOW_MULTI_TAG_POSE_NODE,
+        &SHADOW_TRACK_PLAN_NODE,
+        &SHADOW_TRACK_WINDOWS_NODE,
+        &SHADOW_TRACK_LOSS_NODE,
+        &SHADOW_TRACK_PROBATION_NODE,
+        &SHADOW_TRACK_COARSE_NODE,
+        &SHADOW_TRACK_FINE_WINDOWS_NODE,
+        &SHADOW_TRACK_FINE_BAND_NODE,
+        &SHADOW_TRACK_UPDATE_NODE,
+    ] {
+        registry.register(record).expect("register shadow node");
+    }
+    eidos_daedalus::register_copy_nodes(&mut registry).expect("register copy nodes");
+    registry
+}
 
 /// The camera of the pose tails, 600 px focal length on the 640x400
 /// scenes.
@@ -707,47 +698,47 @@ fn extrinsics() -> CameraExtrinsics {
     }
 }
 
-fn compile_serial(
-    registry: &PluginRegistry,
-    template: &DetectorTemplate,
-) -> HostGraph<HandlerRegistry> {
-    let host = Engine::new(EngineConfig::default().with_runtime_mode(RuntimeMode::Serial))
-        .expect("engine")
-        .compile_registry(registry, detector_graph(registry, template).expect("graph"))
-        .expect("compile graph");
+fn compile_serial(registry: &Registry, template: &DetectorTemplate) -> LoadedHost {
+    let mut host = common::compile(registry, detector_graph(template).expect("graph"));
     // Held inputs: pushed once, seen every frame.
     if template.camera == CameraInput::GraphInput {
-        let _ = host.push(ports::CAMERA, camera());
+        host.host()
+            .feed_typed(ports::CAMERA, Arc::new(camera()))
+            .expect("feed camera");
     }
     if template
         .multi_tag_pose
         .as_ref()
         .is_some_and(|multi| multi.extrinsics == StructuredInput::GraphInput)
     {
-        let _ = host.push(ports::EXTRINSICS, extrinsics());
+        host.host()
+            .feed_typed(ports::EXTRINSICS, Arc::new(extrinsics()))
+            .expect("feed extrinsics");
     }
     host
 }
 
 /// One frame through `host`: push, tick, take and drop every output.
-fn round_trip(host: &mut HostGraph<HandlerRegistry>, frame: &Arc<FrameLease>) -> usize {
-    host.push_payload(ports::FRAME, shared_frame_payload(Arc::clone(frame)));
-    let telemetry = host.tick().expect("tick");
-    host.recycle_telemetry(telemetry);
+fn round_trip(host: &mut LoadedHost, frame: &Arc<FrameLease>) -> usize {
+    host.host()
+        .feed_typed(ports::FRAME, Arc::clone(frame))
+        .expect("feed frame");
+    let report = host.step().expect("tick");
+    assert_eq!(report.faults, 0, "step faulted: {report:?}");
     let mut detections = 0;
+    if let Ok(Some(found)) = host.host().take_value(ports::DETECTIONS)
+        && let Some(det) = found.typed::<Detections>()
+    {
+        detections = det.detections.items.len();
+    }
     for port in [
-        ports::DETECTIONS,
         ports::REJECTED,
         ports::REFINED_CORNERS,
         ports::POSES,
         ports::POSE_SOLUTIONS,
         ports::MULTI_TAG_POSE,
     ] {
-        if let Some(payload) = host.take_payload(port)
-            && let Some(found) = payload.get_ref::<Detections>()
-        {
-            detections = found.detections.items.len();
-        }
+        let _ = host.host().take_value(port);
     }
     detections
 }
@@ -756,10 +747,7 @@ fn round_trip(host: &mut HostGraph<HandlerRegistry>, frame: &Arc<FrameLease>) ->
 /// alternates between pooled outputs while the graph still holds the last
 /// one, and each pooled output grows to the largest frame it has seen.
 /// Three measured passes, every frame of each: the counts repeat exactly.
-fn allocations_per_frame(
-    host: &mut HostGraph<HandlerRegistry>,
-    frames: &[Arc<FrameLease>],
-) -> (Vec<u64>, usize) {
+fn allocations_per_frame(host: &mut LoadedHost, frames: &[Arc<FrameLease>]) -> (Vec<u64>, usize) {
     for frame in frames.iter().chain(frames) {
         round_trip(host, frame);
     }
@@ -803,15 +791,8 @@ fn detector_graph_allocates_nothing_in_eidos_nodes_per_frame() {
         9,
     )));
 
-    let mut eidos = PluginRegistry::new();
-    eidos_daedalus::install(&mut eidos).expect("install eidos");
-    let mut shadow = PluginRegistry::new();
-    shadow
-        .install(&StyxFramesPlugin::new())
-        .expect("install frames");
-    shadow
-        .install(&ShadowPlugin::new())
-        .expect("install shadow");
+    let eidos = common::registry();
+    let shadow = shadow_registry();
 
     let pose = PoseConfig::default();
     // The scene's markers on a wall 2 m away, for the multi-tag pose tail.
@@ -884,48 +865,19 @@ fn detector_graph_allocates_nothing_in_eidos_nodes_per_frame() {
 
 /// The tracked group (its stage nodes) with `config`'s schedule and loss
 /// policy.
-fn tracked_group_graph(
-    registry: &PluginRegistry,
-    config: &TrackedGroupConfig,
-) -> HostGraph<HandlerRegistry> {
-    let detector = |port: &str| PortHandle::new("detector", port);
-    let loss = match config.loss_search {
-        LossSearch::Off => "off",
-        LossSearch::NextFrame => "next_frame",
-        LossSearch::SameFrame => "same_frame",
-        LossSearch::Recover => "recover",
+fn tracked_group_graph(registry: &Registry, config: &TrackedGroupConfig) -> LoadedHost {
+    let template = TrackedDetectorTemplate {
+        tracking: TrackingOverrides {
+            loss_search: Some(config.loss_search),
+            loss_escalation_change: Some(config.loss_escalation_change),
+            ..TrackingOverrides::default()
+        },
+        ..TrackedDetectorTemplate::new(Dictionary::Aruco4x4_50, config.full_search_every)
     };
-    let graph = registry
-        .graph_builder()
-        .expect("builder")
-        .input_typed::<FrameLease>(ports::FRAME)
-        .and_then(|builder| {
-            builder.try_node_id(
-                eidos_daedalus::aruco::ARUCO_TRACKED_DETECTOR_GROUP_ID,
-                "detector",
-            )
-        })
-        .and_then(|builder| builder.try_connect(ports::FRAME, &detector("frame")))
-        .and_then(|builder| builder.try_connect(&detector("detections"), ports::DETECTIONS))
-        .and_then(|builder| builder.try_connect(&detector("rejected"), ports::REJECTED))
-        .and_then(|builder| {
-            builder.try_connect(&detector("refined_corners"), ports::REFINED_CORNERS)
-        })
-        .expect("tracked group graph")
-        .const_input(
-            &detector("full_search_every"),
-            Some(Value::Int(i64::from(config.full_search_every))),
-        )
-        .const_input(&detector("loss_search"), Some(Value::String(loss.into())))
-        .const_input(
-            &detector("loss_escalation_change"),
-            Some(Value::Float(f64::from(config.loss_escalation_change))),
-        )
-        .build();
-    Engine::new(EngineConfig::default().with_runtime_mode(RuntimeMode::Serial))
-        .expect("engine")
-        .compile_registry(registry, graph)
-        .expect("compile tracked group graph")
+    common::compile(
+        registry,
+        tracked_detector_graph(&template).expect("tracked group graph"),
+    )
 }
 
 #[test]
@@ -957,16 +909,8 @@ fn tracked_stage_nodes_allocate_nothing_in_eidos_code_per_frame() {
             index as u64 + 1,
         ))));
     }
-    let mut eidos = PluginRegistry::new();
-    eidos_daedalus::install(&mut eidos).expect("install eidos");
-    let mut shadow = PluginRegistry::new();
-    shadow
-        .install(&StyxFramesPlugin::new())
-        .expect("install frames");
-    shadow
-        .install(&ShadowPlugin::new())
-        .expect("install shadow");
-    eidos_daedalus::aruco::register_detector_groups(&mut shadow).expect("shadow groups");
+    let eidos = common::registry();
+    let shadow = shadow_registry();
     let uncached: Vec<Arc<FrameLease>> = frames
         .iter()
         .map(|frame| Arc::new(common::uncached(frame)))
@@ -987,10 +931,13 @@ fn tracked_stage_nodes_allocate_nothing_in_eidos_code_per_frame() {
         let schedule: Vec<FrameSchedule> = (0..10)
             .flat_map(|_| frames.iter())
             .map(|frame| {
-                let level = frame.pyramid_level(1).expect("half level");
+                let level = half_level(frame);
                 let report = detector
                     .apply_into(
-                        eidos_detectors::aruco::TrackedTagArgs { frame, level },
+                        eidos_detectors::aruco::TrackedTagArgs {
+                            frame,
+                            level: &level,
+                        },
                         &mut out,
                     )
                     .expect("detector");
@@ -1042,38 +989,29 @@ fn tracked_stage_nodes_allocate_nothing_in_eidos_code_per_frame() {
 // Config ports cost nothing per frame: a node reading a derived config
 // (with an enum constant) allocates exactly what one without config does.
 
-#[node(id = "probe.plain", inputs("frame"), outputs("frame"))]
-fn probe_plain(frame: Arc<FrameLease>) -> Result<Arc<FrameLease>, NodeError> {
+#[node(id = "probe:probe.plain", inputs(port(name = frame, type_key = "styx:framelease")), outputs(port(name = frame, type_key = "styx:framelease")))]
+fn probe_plain(frame: Arc<FrameLease>) -> Result<Arc<FrameLease>, Fault> {
     Ok(frame)
 }
 
-#[node(id = "probe.configured", inputs("frame", config = DecodeConfig), outputs("frame"))]
+#[node(id = "probe:probe.configured", inputs(port(name = frame, type_key = "styx:framelease"), config = DecodeConfig), outputs(port(name = frame, type_key = "styx:framelease")))]
 fn probe_configured(
     frame: Arc<FrameLease>,
     config: DecodeConfig,
-) -> Result<Arc<FrameLease>, NodeError> {
+) -> Result<Arc<FrameLease>, Fault> {
     assert_eq!(config.dictionary, Dictionary::AprilTag36h11);
     assert_eq!(config.sampler, Sampler::Point);
     Ok(frame)
 }
 
-#[plugin(
-    id = "probe",
-    types(Dictionary, Sampler),
-    nodes(probe_plain, probe_configured)
-)]
-struct ProbePlugin;
-
 #[test]
 fn derived_config_ports_allocate_nothing_per_frame() {
     let _serial = serial();
-    let mut registry = PluginRegistry::new();
+    let mut registry = Registry::new();
+    registry.register(&PROBE_PLAIN_NODE).expect("probe plain");
     registry
-        .install(&StyxFramesPlugin::new())
-        .expect("install frames");
-    registry
-        .install(&ProbePlugin::new())
-        .expect("install probe");
+        .register(&PROBE_CONFIGURED_NODE)
+        .expect("probe configured");
     let frame = Arc::new(common::marker_scene(
         ArucoDictionaryKind::Aruco4x4_50,
         &[3],
@@ -1084,35 +1022,23 @@ fn derived_config_ports_allocate_nothing_per_frame() {
     ));
     let mut counts = Vec::new();
     for id in ["probe:probe.plain", "probe:probe.configured"] {
-        let mut builder = registry
-            .graph_builder()
-            .expect("builder")
-            .input_typed::<FrameLease>("frame")
-            .expect("frame input")
-            .try_node_id(id, "probe")
-            .and_then(|builder| builder.try_connect("frame", &PortHandle::new("probe", "frame")))
-            .and_then(|builder| builder.try_connect(&PortHandle::new("probe", "frame"), "out"))
-            .expect("graph");
+        let mut b = TestGraph::new();
+        b.host_frame_input("frame", false);
+        b.add_node(id, "probe");
+        b.from_host("frame", "probe", "frame");
+        b.to_host("probe", "frame", "out");
         if id.ends_with("configured") {
-            builder = builder
-                .const_input(
-                    &PortHandle::new("probe", "dictionary"),
-                    Some(Value::String("apriltag_36h11".into())),
-                )
-                .const_input(
-                    &PortHandle::new("probe", "sampler"),
-                    Some(Value::String("POINT".into())),
-                );
+            b.set_const("probe", "dictionary", Lit::Str("apriltag_36h11".into()));
+            b.set_const("probe", "sampler", Lit::Str("POINT".into()));
         }
-        let mut host = Engine::new(EngineConfig::default().with_runtime_mode(RuntimeMode::Serial))
-            .expect("engine")
-            .compile_registry(&registry, builder.build())
-            .expect("compile");
+        let mut host = common::compile(&registry, b.build());
         let mut step = || {
-            host.push_payload("frame", shared_frame_payload(Arc::clone(&frame)));
-            let telemetry = host.tick().expect("tick");
-            host.recycle_telemetry(telemetry);
-            assert!(host.take_payload("out").is_some());
+            host.host()
+                .feed_typed("frame", Arc::clone(&frame))
+                .expect("feed frame");
+            let report = host.step().expect("tick");
+            assert_eq!(report.faults, 0, "step faulted: {report:?}");
+            assert!(host.host().take_value("out").expect("take").is_some());
         };
         for _ in 0..4 {
             step();
@@ -1130,65 +1056,27 @@ fn derived_config_ports_allocate_nothing_per_frame() {
 }
 
 /// The tracked group, then (with `with_pose`) the tag pose and the multi-tag
-/// pose on its detections; the same ids in the shadow registry.
+/// pose on its detections.
 fn tracked_pose_graph(
-    registry: &PluginRegistry,
+    registry: &Registry,
     known_tags: &KnownTagPoses,
     with_pose: bool,
-) -> HostGraph<HandlerRegistry> {
-    let detector = |port: &str| PortHandle::new("detector", port);
-    let pose = |port: &str| PortHandle::new("pose", port);
-    let multi = |port: &str| PortHandle::new("multi_tag_pose", port);
+) -> LoadedHost {
     let every = TrackedGroupConfig::default().full_search_every;
-    let mut builder = registry
-        .graph_builder()
-        .expect("builder")
-        .input_typed::<FrameLease>(ports::FRAME)
-        .expect("frame input")
-        .try_node_id(
-            eidos_daedalus::aruco::ARUCO_TRACKED_DETECTOR_GROUP_ID,
-            "detector",
-        )
-        .expect("tracked group")
-        .try_connect(ports::FRAME, &detector("frame"))
-        .expect("frame")
-        .try_connect(&detector("detections"), ports::DETECTIONS)
-        .expect("detections")
-        .try_connect(&detector("refined_corners"), ports::REFINED_CORNERS)
-        .expect("refined corners")
-        .const_input(
-            &detector("full_search_every"),
-            Some(Value::Int(i64::from(every))),
-        );
+    let mut template = TrackedDetectorTemplate::new(Dictionary::Aruco4x4_50, every);
     if with_pose {
-        builder = builder
-            .try_node_id(eidos_daedalus::aruco::ids::POSE, "pose")
-            .expect("pose")
-            .try_node_id(eidos_daedalus::aruco::ids::MULTI_TAG_POSE, "multi_tag_pose")
-            .expect("multi tag pose")
-            .try_connect(&detector("detections"), &pose("detections"))
-            .expect("pose detections")
-            .try_connect(&detector("refined_corners"), &pose("refined_corners"))
-            .expect("pose corners")
-            .try_connect(&pose("poses"), ports::POSES)
-            .expect("poses")
-            .try_connect(&pose("solutions"), ports::POSE_SOLUTIONS)
-            .expect("pose solutions")
-            .try_connect(&detector("detections"), &multi("detections"))
-            .expect("multi detections")
-            .try_connect(&detector("refined_corners"), &multi("refined_corners"))
-            .expect("multi corners")
-            .try_connect(&multi("camera_pose"), ports::MULTI_TAG_POSE)
-            .expect("multi pose")
-            .const_input(&pose(ports::CAMERA), Some(camera().to_value()))
-            .const_input(&multi(ports::CAMERA), Some(camera().to_value()))
-            .const_input(&multi(ports::EXTRINSICS), Some(extrinsics().to_value()))
-            .const_input(&multi("known_tags"), Some(known_tags.to_value()));
+        template.pose = Some(PoseConfig::default());
+        template.multi_tag_pose = Some(MultiTagPoseTemplate {
+            config: MultiTagPoseConfig::default(),
+            known_tags: known_tags.clone(),
+            extrinsics: StructuredInput::Constant(extrinsics()),
+        });
+        template.camera = CameraInput::Constant(camera());
     }
-    Engine::new(EngineConfig::default().with_runtime_mode(RuntimeMode::Serial))
-        .expect("engine")
-        .compile_registry(registry, builder.build())
-        .expect("compile tracked pose graph")
+    common::compile(
+        registry,
+        tracked_detector_graph(&template).expect("tracked pose graph"),
+    )
 }
 
 /// The tag pose and multi-tag pose stages add no heap allocation per tick:
@@ -1241,8 +1129,7 @@ fn pose_tails_allocate_nothing_per_tick_over_tracked_group() {
     let known_tags = KnownTagPoses {
         tags: vec![tag(3, -0.6), tag(10, -0.2), tag(17, 0.2), tag(24, 0.6)],
     };
-    let mut eidos = PluginRegistry::new();
-    eidos_daedalus::install(&mut eidos).expect("install eidos");
+    let eidos = common::registry();
 
     let mut with_pose = tracked_pose_graph(&eidos, &known_tags, true);
     let mut group_only = tracked_pose_graph(&eidos, &known_tags, false);

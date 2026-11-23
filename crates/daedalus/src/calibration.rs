@@ -25,12 +25,10 @@
 
 use std::sync::Arc;
 
-use daedalus::data::daedalus_type::DaedalusTypeExpr;
-use daedalus::data::model::{TypeExpr, Value};
-use daedalus::data::to_value::ToValue;
-use daedalus::macros::node;
-use daedalus::runtime::NodeError;
-use daedalus::{DaedalusToValue, NodeConfig};
+use daedalus::host::HostValue;
+use daedalus::prelude::{NodeConfig, node};
+use daedalus_cpu_author::{Ctx, Fault};
+use daedalus_types::{Code, Error as TypeError, FromLiteral, Literal, TypeExpr, TypeKey, Typed};
 use eidos_calibration::Point2;
 use eidos_calibration::{
     LensModel, Outcome, Point3, Se3Transform, SessionConfig, Solution, TargetSession, TargetView,
@@ -46,8 +44,9 @@ use crate::aruco::{Dictionary, LevelSource};
 use crate::mapping::LensSetting;
 use crate::support::{frame_size, node_error, wait_complete};
 use crate::types::{
-    CameraCalibration, CameraPrior, CameraUncertainty, KnownTagPoses, UncertaintyKind, bool_type,
-    camera_prior_type, field, float, int, list, prior_value, string_type, struct_type,
+    BOOL_TYPE, CAMERA_PRIOR_TYPE, CameraCalibration, CameraPrior, CameraUncertainty,
+    FLOAT_LIST_TYPE, FLOAT_TYPE, INT_LIST_TYPE, INT_TYPE, KnownTagPoses, STRING_LIST_TYPE,
+    STRING_TYPE, UncertaintyKind, field, field_def, literal_opt_field, prior_value,
 };
 
 pub const CALIBRATION_TARGET_TYPE_KEY: &str = "eidos:calibration_target";
@@ -208,7 +207,7 @@ pub struct CalibrationReport {
 }
 
 /// The node's settings (`calibration.camera`).
-#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig)]
 pub struct CalibrationConfig {
     #[port(
         default = "auto",
@@ -269,15 +268,15 @@ fn lens_of(setting: LensSetting) -> Option<LensModel> {
 
 /// The layout's tags in their plane: each tag's corners (in its own order) at
 /// the layout position. All tags must lie in one plane.
-pub fn layout_of(layout: &KnownTagPoses) -> Result<Vec<LayoutTag>, NodeError> {
+pub fn layout_of(layout: &KnownTagPoses) -> Result<Vec<LayoutTag>, Fault> {
     let mut tags = Vec::new();
     let mut plane: Option<f64> = None;
     for tag in &layout.tags {
         if !(tag.side.is_finite() && tag.side > 0.0) {
-            return Err(NodeError::Handler(format!(
-                "layout tag {} needs a side above 0",
-                tag.id
-            )));
+            return Err(Fault {
+                code: 1,
+                reason: "layout tag needs a side above 0",
+            });
         }
         let pose: Se3Transform = tag.reference_from_tag.to_se3();
         let corners: [Point3; 4] =
@@ -286,10 +285,10 @@ pub fn layout_of(layout: &KnownTagPoses) -> Result<Vec<LayoutTag>, NodeError> {
         for c in &corners {
             let reference = *plane.get_or_insert(z);
             if (c.z - reference).abs() > 1e-6 * tag.side.max(1e-3) {
-                return Err(NodeError::Handler(
-                    "the tags of a layout must lie in one plane (a target view is planar)"
-                        .to_owned(),
-                ));
+                return Err(Fault {
+                    code: 1,
+                    reason: "the tags of a layout must lie in one plane",
+                });
             }
         }
         tags.push(LayoutTag {
@@ -298,20 +297,23 @@ pub fn layout_of(layout: &KnownTagPoses) -> Result<Vec<LayoutTag>, NodeError> {
         });
     }
     if tags.is_empty() {
-        return Err(NodeError::Handler(
-            "a layout needs at least one tag".to_owned(),
-        ));
+        return Err(Fault {
+            code: 1,
+            reason: "a layout needs at least one tag",
+        });
     }
     Ok(tags)
 }
 
 /// The detector's target from the `target` input.
-pub fn spec_of(target: &CalibrationTarget) -> Result<TargetSpec, NodeError> {
-    let handler = |error: String| NodeError::Handler(error);
+pub fn spec_of(target: &CalibrationTarget) -> Result<TargetSpec, Fault> {
     match target.kind {
         TargetKind::Chessboard => ChessboardBoard::new(target.rows, target.cols, target.square_m)
             .map(TargetSpec::Chessboard)
-            .map_err(|error| handler(format!("{error:?}"))),
+            .map_err(|_| Fault {
+                code: 1,
+                reason: "invalid chessboard target parameters",
+            }),
         TargetKind::Charuco => CharucoBoard::new(
             target.squares_x,
             target.squares_y,
@@ -320,14 +322,20 @@ pub fn spec_of(target: &CalibrationTarget) -> Result<TargetSpec, NodeError> {
             target.dictionary.kind(),
         )
         .map(TargetSpec::Charuco)
-        .map_err(|error| handler(format!("{error:?}"))),
+        .map_err(|_| Fault {
+            code: 1,
+            reason: "invalid ChArUco target parameters",
+        }),
         TargetKind::Tags => {
             let layout = match &target.layout {
                 Some(layout) => Some(layout_of(layout)?),
                 None => None,
             };
             if layout.is_none() && !(target.tag_size_m.is_finite() && target.tag_size_m > 0.0) {
-                return Err(handler("tags need tag_size_m above 0".to_owned()));
+                return Err(Fault {
+                    code: 1,
+                    reason: "tags need tag_size_m above 0",
+                });
             }
             Ok(TargetSpec::Tags {
                 dictionary: target.dictionary.kind(),
@@ -346,14 +354,17 @@ pub fn session_config(
     prior: Option<&CameraPrior>,
     width: u32,
     height: u32,
-) -> Result<SessionConfig, NodeError> {
+) -> Result<SessionConfig, Fault> {
     let mut session = SessionConfig::new(width, height);
     session.lens = lens_of(config.lens_model);
     session.prior = match (prior, session.lens) {
         (Some(prior), Some(lens)) => Some(
             prior
                 .to_calibration_prior(lens, width, height)
-                .map_err(NodeError::Handler)?,
+                .map_err(|_| Fault {
+                    code: 1,
+                    reason: "invalid camera calibration prior",
+                })?,
         ),
         _ => None,
     };
@@ -508,10 +519,10 @@ pub fn judge_views(session: &mut TargetSession, found: &[TargetView]) -> Calibra
 /// `kind` `solved`) with the `report`, pass or fail. With too few kept views,
 /// or no lens fits them, the report has the `error` and no calibration.
 #[node(
-    id = "calibration.camera",
+    id = "eidos:calibration.camera",
     summary = "Camera calibration from a planar target (chessboard, ChArUco or tags, with a layout optional): views kept per frame, coverage, a solve with its checks",
     inputs(
-        "frame",
+        port(name = frame, type_key = "styx:framelease"),
         "target",
         "prior",
         "solve",
@@ -524,6 +535,7 @@ pub fn judge_views(session: &mut TargetSession, found: &[TargetView]) -> Calibra
 )]
 #[allow(clippy::type_complexity)]
 pub fn calibration_camera(
+    _ctx: &Ctx,
     frame: Arc<FrameLease>,
     target: Option<CalibrationTarget>,
     prior: Option<CameraPrior>,
@@ -541,7 +553,7 @@ pub fn calibration_camera(
         Option<CameraCalibration>,
         Option<Arc<CalibrationReport>>,
     ),
-    NodeError,
+    Fault,
 > {
     wait_complete(&frame)?;
     let (width, height) = frame_size(&frame);
@@ -624,249 +636,301 @@ pub fn calibration_camera(
     ))
 }
 
-// Hand-off types: their type expressions and values.
+// Hand-off types: their type expressions, literals and host inspection values.
 
-impl DaedalusTypeExpr for CalibrationTarget {
-    const TYPE_KEY: &'static str = CALIBRATION_TARGET_TYPE_KEY;
-
-    fn type_expr() -> TypeExpr {
-        struct_type(&[
-            ("kind", string_type()),
-            ("cols", int()),
-            ("rows", int()),
-            ("square_m", float()),
-            ("squares_x", int()),
-            ("squares_y", int()),
-            ("marker_m", float()),
-            ("dictionary", string_type()),
-            ("tag_size_m", float()),
-            (
-                "layout",
-                TypeExpr::optional(<KnownTagPoses as DaedalusTypeExpr>::type_expr()),
-            ),
-        ])
+impl FromLiteral for TargetKind {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let name = match value {
+            Literal::Str(s) | Literal::Enum(s, None) => *s,
+            _ => {
+                return Err(TypeError::new(
+                    Code::InvalidLiteral,
+                    "expected \"chessboard\", \"charuco\", or \"tags\"",
+                ));
+            }
+        };
+        match name.to_ascii_lowercase().as_str() {
+            "chessboard" => Ok(Self::Chessboard),
+            "charuco" => Ok(Self::Charuco),
+            "tags" => Ok(Self::Tags),
+            _ => Err(TypeError::new(
+                Code::InvalidLiteral,
+                "unknown TargetKind variant",
+            )),
+        }
     }
 }
 
-impl ToValue for CalibrationTarget {
-    fn to_value(&self) -> Value {
+impl FromLiteral for CalibrationTarget {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let Literal::Struct(fields) = value else {
+            return Err(TypeError::new(
+                Code::InvalidLiteral,
+                "expected a CalibrationTarget struct",
+            ));
+        };
+        let d = Self::default();
+        Ok(Self {
+            kind: literal_opt_field(fields, "kind")?.unwrap_or(d.kind),
+            cols: literal_opt_field(fields, "cols")?.unwrap_or(d.cols),
+            rows: literal_opt_field(fields, "rows")?.unwrap_or(d.rows),
+            square_m: literal_opt_field(fields, "square_m")?.unwrap_or(d.square_m),
+            squares_x: literal_opt_field(fields, "squares_x")?.unwrap_or(d.squares_x),
+            squares_y: literal_opt_field(fields, "squares_y")?.unwrap_or(d.squares_y),
+            marker_m: literal_opt_field(fields, "marker_m")?.unwrap_or(d.marker_m),
+            dictionary: literal_opt_field(fields, "dictionary")?.unwrap_or(d.dictionary),
+            tag_size_m: literal_opt_field(fields, "tag_size_m")?.unwrap_or(d.tag_size_m),
+            layout: literal_opt_field(fields, "layout")?,
+        })
+    }
+}
+
+impl FromLiteral for CalibrationViewIds {
+    fn from_literal(value: &Literal) -> Result<Self, TypeError> {
+        let Literal::Struct(fields) = value else {
+            return Err(TypeError::new(
+                Code::InvalidLiteral,
+                "expected a CalibrationViewIds struct",
+            ));
+        };
+        let views = match fields.iter().find(|(k, _)| *k == "views") {
+            Some((_, Literal::List(items))) => items
+                .iter()
+                .map(u32::from_literal)
+                .collect::<Result<Vec<_>, _>>()?,
+            Some(_) => {
+                return Err(TypeError::new(
+                    Code::InvalidLiteral,
+                    "expected a list of view ids",
+                ));
+            }
+            None => Vec::new(),
+        };
+        Ok(Self { views })
+    }
+}
+
+impl Typed for CalibrationTarget {
+    const KEY: TypeKey = TypeKey::new(CALIBRATION_TARGET_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::Struct(&[
+        field_def!("kind", STRING_TYPE),
+        field_def!("cols", INT_TYPE),
+        field_def!("rows", INT_TYPE),
+        field_def!("square_m", FLOAT_TYPE),
+        field_def!("squares_x", INT_TYPE),
+        field_def!("squares_y", INT_TYPE),
+        field_def!("marker_m", FLOAT_TYPE),
+        field_def!("dictionary", STRING_TYPE),
+        field_def!("tag_size_m", FLOAT_TYPE),
+        field_def!(
+            "layout",
+            TypeExpr::Optional(&<KnownTagPoses as Typed>::EXPR)
+        ),
+    ]);
+}
+
+impl CalibrationTarget {
+    pub fn to_host_value(&self) -> HostValue {
         let kind = match self.kind {
             TargetKind::Chessboard => "chessboard",
             TargetKind::Charuco => "charuco",
             TargetKind::Tags => "tags",
         };
-        Value::Struct(vec![
-            field("kind", Value::String(kind.into())),
-            field("cols", Value::Int(i64::from(self.cols))),
-            field("rows", Value::Int(i64::from(self.rows))),
-            field("square_m", Value::Float(self.square_m)),
-            field("squares_x", Value::Int(i64::from(self.squares_x))),
-            field("squares_y", Value::Int(i64::from(self.squares_y))),
-            field("marker_m", Value::Float(self.marker_m)),
-            field("dictionary", Value::String(self.dictionary.name().into())),
-            field("tag_size_m", Value::Float(self.tag_size_m)),
+        HostValue::Struct(vec![
+            field("kind", HostValue::Text(kind.to_owned())),
+            field("cols", HostValue::Int(i64::from(self.cols))),
+            field("rows", HostValue::Int(i64::from(self.rows))),
+            field("square_m", HostValue::Float(self.square_m)),
+            field("squares_x", HostValue::Int(i64::from(self.squares_x))),
+            field("squares_y", HostValue::Int(i64::from(self.squares_y))),
+            field("marker_m", HostValue::Float(self.marker_m)),
+            field("dictionary", HostValue::Text(self.dictionary.name())),
+            field("tag_size_m", HostValue::Float(self.tag_size_m)),
             field(
                 "layout",
-                self.layout.as_ref().map_or(Value::Unit, |l| l.to_value()),
+                self.layout
+                    .as_ref()
+                    .map_or(HostValue::Unit, KnownTagPoses::to_host_value),
             ),
         ])
     }
 }
 
-impl DaedalusTypeExpr for CalibrationViewIds {
-    const TYPE_KEY: &'static str = CALIBRATION_VIEW_IDS_TYPE_KEY;
-
-    fn type_expr() -> TypeExpr {
-        struct_type(&[("views", list(int()))])
-    }
+impl Typed for CalibrationViewIds {
+    const KEY: TypeKey = TypeKey::new(CALIBRATION_VIEW_IDS_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::Struct(&[field_def!("views", INT_LIST_TYPE)]);
 }
 
-impl ToValue for CalibrationViewIds {
-    fn to_value(&self) -> Value {
-        Value::Struct(vec![field(
+impl CalibrationViewIds {
+    pub fn to_host_value(&self) -> HostValue {
+        HostValue::Struct(vec![field(
             "views",
-            Value::List(
+            HostValue::List(
                 self.views
                     .iter()
-                    .map(|&v| Value::Int(i64::from(v)))
+                    .map(|&v| HostValue::Int(i64::from(v)))
                     .collect(),
             ),
         )])
     }
 }
 
-impl DaedalusTypeExpr for CameraPrior {
-    const TYPE_KEY: &'static str = CAMERA_PRIOR_TYPE_KEY;
-
-    fn type_expr() -> TypeExpr {
-        camera_prior_type()
-    }
+impl Typed for CameraPrior {
+    const KEY: TypeKey = TypeKey::new(CAMERA_PRIOR_TYPE_KEY);
+    const EXPR: TypeExpr = CAMERA_PRIOR_TYPE;
 }
 
-impl ToValue for CameraPrior {
-    fn to_value(&self) -> Value {
+impl CameraPrior {
+    pub fn to_host_value(&self) -> HostValue {
         prior_value(Some(*self))
     }
 }
 
-fn optional_text(value: &Option<String>) -> Value {
+fn optional_text(value: &Option<String>) -> HostValue {
     value
         .as_ref()
-        .map_or(Value::Unit, |text| Value::String(text.clone().into()))
+        .map_or(HostValue::Unit, |text| HostValue::Text(text.clone()))
 }
 
-impl DaedalusTypeExpr for CalibrationFrameView {
-    const TYPE_KEY: &'static str = CALIBRATION_VIEW_TYPE_KEY;
-
-    fn type_expr() -> TypeExpr {
-        struct_type(&[
-            ("detected", bool_type()),
-            ("targets", int()),
-            ("corner_count", int()),
-            ("accepted", bool_type()),
-            ("accepted_count", int()),
-            ("view_id", TypeExpr::optional(int())),
-            ("cells_added", int()),
-            ("sharpness", float()),
-            ("reason", TypeExpr::optional(string_type())),
-        ])
-    }
+impl Typed for CalibrationFrameView {
+    const KEY: TypeKey = TypeKey::new(CALIBRATION_VIEW_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::Struct(&[
+        field_def!("detected", BOOL_TYPE),
+        field_def!("targets", INT_TYPE),
+        field_def!("corner_count", INT_TYPE),
+        field_def!("accepted", BOOL_TYPE),
+        field_def!("accepted_count", INT_TYPE),
+        field_def!("view_id", TypeExpr::Optional(&INT_TYPE)),
+        field_def!("cells_added", INT_TYPE),
+        field_def!("sharpness", FLOAT_TYPE),
+        field_def!("reason", TypeExpr::Optional(&STRING_TYPE)),
+    ]);
 }
 
-impl ToValue for CalibrationFrameView {
-    fn to_value(&self) -> Value {
-        Value::Struct(vec![
-            field("detected", Value::Bool(self.detected)),
-            field("targets", Value::Int(i64::from(self.targets))),
-            field("corner_count", Value::Int(i64::from(self.corner_count))),
-            field("accepted", Value::Bool(self.accepted)),
-            field("accepted_count", Value::Int(i64::from(self.accepted_count))),
+impl CalibrationFrameView {
+    pub fn to_host_value(&self) -> HostValue {
+        HostValue::Struct(vec![
+            field("detected", HostValue::Bool(self.detected)),
+            field("targets", HostValue::Int(i64::from(self.targets))),
+            field("corner_count", HostValue::Int(i64::from(self.corner_count))),
+            field("accepted", HostValue::Bool(self.accepted)),
+            field(
+                "accepted_count",
+                HostValue::Int(i64::from(self.accepted_count)),
+            ),
             field(
                 "view_id",
                 self.view_id
-                    .map_or(Value::Unit, |id| Value::Int(i64::from(id))),
+                    .map_or(HostValue::Unit, |id| HostValue::Int(i64::from(id))),
             ),
-            field("cells_added", Value::Int(i64::from(self.cells_added))),
-            field("sharpness", Value::Float(self.sharpness)),
+            field("cells_added", HostValue::Int(i64::from(self.cells_added))),
+            field("sharpness", HostValue::Float(self.sharpness)),
             field("reason", optional_text(&self.reason)),
         ])
     }
 }
 
-fn counts_value(counts: &[Vec<u32>]) -> Value {
-    Value::List(
+fn counts_value(counts: &[Vec<u32>]) -> HostValue {
+    HostValue::List(
         counts
             .iter()
-            .map(|row| Value::List(row.iter().map(|&c| Value::Int(i64::from(c))).collect()))
+            .map(|row| HostValue::List(row.iter().map(|&c| HostValue::Int(i64::from(c))).collect()))
             .collect(),
     )
 }
 
-impl DaedalusTypeExpr for CalibrationCoverage {
-    const TYPE_KEY: &'static str = CALIBRATION_COVERAGE_TYPE_KEY;
+const INT_GRID_TYPE: TypeExpr = TypeExpr::List(&INT_LIST_TYPE);
 
-    fn type_expr() -> TypeExpr {
-        struct_type(&[
-            ("grid", int()),
-            ("cells", int()),
-            ("counts", list(list(int()))),
-        ])
-    }
+const CALIBRATION_COVERAGE_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("grid", INT_TYPE),
+    field_def!("cells", INT_TYPE),
+    field_def!("counts", INT_GRID_TYPE),
+]);
+
+impl Typed for CalibrationCoverage {
+    const KEY: TypeKey = TypeKey::new(CALIBRATION_COVERAGE_TYPE_KEY);
+    const EXPR: TypeExpr = CALIBRATION_COVERAGE_TYPE;
 }
 
-impl ToValue for CalibrationCoverage {
-    fn to_value(&self) -> Value {
-        Value::Struct(vec![
-            field("grid", Value::Int(i64::from(self.grid))),
-            field("cells", Value::Int(i64::from(self.cells))),
+impl CalibrationCoverage {
+    pub fn to_host_value(&self) -> HostValue {
+        HostValue::Struct(vec![
+            field("grid", HostValue::Int(i64::from(self.grid))),
+            field("cells", HostValue::Int(i64::from(self.cells))),
             field("counts", counts_value(&self.counts)),
         ])
     }
 }
 
-impl DaedalusTypeExpr for CalibrationReport {
-    const TYPE_KEY: &'static str = CALIBRATION_REPORT_TYPE_KEY;
+const VIEW_RMS_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("view_id", INT_TYPE),
+    field_def!("tag", INT_TYPE),
+    field_def!("rms_px", FLOAT_TYPE),
+]);
 
-    fn type_expr() -> TypeExpr {
-        struct_type(&[
-            ("pass", bool_type()),
-            ("reasons", list(string_type())),
-            ("error", TypeExpr::optional(string_type())),
-            ("lens", string_type()),
-            ("lens_source", string_type()),
-            ("views", int()),
-            ("rms_px", float()),
-            ("held_out_px", TypeExpr::optional(float())),
-            ("focal_sigma", TypeExpr::optional(float())),
-            ("principal_sigma_px", TypeExpr::optional(list(float()))),
-            ("focal_asymmetry", float()),
-            ("iterations", int()),
-            ("converged", bool_type()),
-            (
-                "per_view",
-                list(struct_type(&[
-                    ("view_id", int()),
-                    ("tag", int()),
-                    ("rms_px", float()),
-                ])),
-            ),
-            (
-                "coverage",
-                struct_type(&[
-                    ("grid", int()),
-                    ("cells", int()),
-                    ("counts", list(list(int()))),
-                ]),
-            ),
-            ("tilt_max_deg", float()),
-            ("tilt_spread_deg", float()),
-        ])
-    }
+impl Typed for CalibrationReport {
+    const KEY: TypeKey = TypeKey::new(CALIBRATION_REPORT_TYPE_KEY);
+    const EXPR: TypeExpr = TypeExpr::Struct(&[
+        field_def!("pass", BOOL_TYPE),
+        field_def!("reasons", STRING_LIST_TYPE),
+        field_def!("error", TypeExpr::Optional(&STRING_TYPE)),
+        field_def!("lens", STRING_TYPE),
+        field_def!("lens_source", STRING_TYPE),
+        field_def!("views", INT_TYPE),
+        field_def!("rms_px", FLOAT_TYPE),
+        field_def!("held_out_px", TypeExpr::Optional(&FLOAT_TYPE)),
+        field_def!("focal_sigma", TypeExpr::Optional(&FLOAT_TYPE)),
+        field_def!("principal_sigma_px", TypeExpr::Optional(&FLOAT_LIST_TYPE)),
+        field_def!("focal_asymmetry", FLOAT_TYPE),
+        field_def!("iterations", INT_TYPE),
+        field_def!("converged", BOOL_TYPE),
+        field_def!("per_view", TypeExpr::List(&VIEW_RMS_TYPE)),
+        field_def!("coverage", CALIBRATION_COVERAGE_TYPE),
+        field_def!("tilt_max_deg", FLOAT_TYPE),
+        field_def!("tilt_spread_deg", FLOAT_TYPE),
+    ]);
 }
 
-impl ToValue for CalibrationReport {
-    fn to_value(&self) -> Value {
-        let optional_float = |v: Option<f64>| v.map_or(Value::Unit, Value::Float);
-        Value::Struct(vec![
-            field("pass", Value::Bool(self.pass)),
+impl CalibrationReport {
+    pub fn to_host_value(&self) -> HostValue {
+        let optional_float = |v: Option<f64>| v.map_or(HostValue::Unit, HostValue::Float);
+        HostValue::Struct(vec![
+            field("pass", HostValue::Bool(self.pass)),
             field(
                 "reasons",
-                Value::List(
+                HostValue::List(
                     self.reasons
                         .iter()
-                        .map(|r| Value::String(r.clone().into()))
+                        .map(|r| HostValue::Text(r.clone()))
                         .collect(),
                 ),
             ),
             field("error", optional_text(&self.error)),
-            field("lens", Value::String(self.lens.clone().into())),
-            field(
-                "lens_source",
-                Value::String(self.lens_source.clone().into()),
-            ),
-            field("views", Value::Int(i64::from(self.views))),
-            field("rms_px", Value::Float(self.rms_px)),
+            field("lens", HostValue::Text(self.lens.clone())),
+            field("lens_source", HostValue::Text(self.lens_source.clone())),
+            field("views", HostValue::Int(i64::from(self.views))),
+            field("rms_px", HostValue::Float(self.rms_px)),
             field("held_out_px", optional_float(self.held_out_px)),
             field("focal_sigma", optional_float(self.focal_sigma)),
             field(
                 "principal_sigma_px",
-                self.principal_sigma_px.map_or(Value::Unit, |[cx, cy]| {
-                    Value::List(vec![Value::Float(cx), Value::Float(cy)])
+                self.principal_sigma_px.map_or(HostValue::Unit, |[cx, cy]| {
+                    HostValue::List(vec![HostValue::Float(cx), HostValue::Float(cy)])
                 }),
             ),
-            field("focal_asymmetry", Value::Float(self.focal_asymmetry)),
-            field("iterations", Value::Int(i64::from(self.iterations))),
-            field("converged", Value::Bool(self.converged)),
+            field("focal_asymmetry", HostValue::Float(self.focal_asymmetry)),
+            field("iterations", HostValue::Int(i64::from(self.iterations))),
+            field("converged", HostValue::Bool(self.converged)),
             field(
                 "per_view",
-                Value::List(
+                HostValue::List(
                     self.per_view
                         .iter()
                         .map(|v| {
-                            Value::Struct(vec![
-                                field("view_id", Value::Int(i64::from(v.view_id))),
-                                field("tag", Value::Int(i64::from(v.tag))),
-                                field("rms_px", Value::Float(v.rms_px)),
+                            HostValue::Struct(vec![
+                                field("view_id", HostValue::Int(i64::from(v.view_id))),
+                                field("tag", HostValue::Int(i64::from(v.tag))),
+                                field("rms_px", HostValue::Float(v.rms_px)),
                             ])
                         })
                         .collect(),
@@ -874,14 +938,14 @@ impl ToValue for CalibrationReport {
             ),
             field(
                 "coverage",
-                Value::Struct(vec![
-                    field("grid", Value::Int(i64::from(self.coverage.grid))),
-                    field("cells", Value::Int(i64::from(self.coverage.cells))),
+                HostValue::Struct(vec![
+                    field("grid", HostValue::Int(i64::from(self.coverage.grid))),
+                    field("cells", HostValue::Int(i64::from(self.coverage.cells))),
                     field("counts", counts_value(&self.coverage.counts)),
                 ]),
             ),
-            field("tilt_max_deg", Value::Float(self.tilt_max_deg)),
-            field("tilt_spread_deg", Value::Float(self.tilt_spread_deg)),
+            field("tilt_max_deg", HostValue::Float(self.tilt_max_deg)),
+            field("tilt_spread_deg", HostValue::Float(self.tilt_spread_deg)),
         ])
     }
 }

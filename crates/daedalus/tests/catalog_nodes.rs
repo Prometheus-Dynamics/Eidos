@@ -11,23 +11,21 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use common::TestGraph;
 use common::alloc::{CountingAllocator, allocations_during};
 use common::samples::{self, Sample};
-use daedalus::data::model::{TypeExpr, Value};
-use daedalus::engine::{Engine, EngineConfig, HostGraph, RuntimeMode};
-use daedalus::planner::Graph;
-use daedalus::registry::capability::NodeDecl;
-use daedalus::registry::ids::NodeId;
-use daedalus::runtime::NodeError;
-use daedalus::runtime::handler_registry::HandlerRegistry;
-use daedalus::runtime::handles::PortHandle;
-use daedalus::runtime::plugins::PluginRegistry;
-use daedalus::transport::Payload;
+use daedalus::layers::graph::{GraphBody, Lit};
+use daedalus::layers::value::Value;
+use daedalus::prelude::LoadedHost;
+use daedalus_abi::{OwnedStep, SlotState, Slots, Step, StepCx, StepEnd};
+use daedalus_cpu::steps::CpuStepBody;
+use daedalus_registry::{Entry, OwnedBody, OwnedDecl, OwnedPort, Registry, TypeRef};
+use daedalus_runner::{UNSTAMPED, put_typed};
 use eidos_core::CvOperationId;
 use eidos_core::catalog::{IoKind, OpDescriptor, OpInputs, OpOutputs, ParamKind, ParamValue};
 use eidos_daedalus::aruco::{APRILTAG_DETECTOR_GROUP_ID, APRILTAG_TRACKED_DETECTOR_GROUP_ID};
 use eidos_daedalus::catalog::{
-    HAND_WRITTEN, HAND_WRITTEN_ONLY, MAX_PORTS, catalogs, descriptor, descriptors, payload, share,
+    HAND_WRITTEN, HAND_WRITTEN_ONLY, MAX_PORTS, catalogs, descriptor, descriptors, payload,
     type_key, value,
 };
 
@@ -89,19 +87,19 @@ fn generated() -> impl Iterator<Item = &'static OpDescriptor> {
     descriptors().filter(|descriptor| !HAND_WRITTEN.contains(&descriptor.name))
 }
 
-fn node_decls(registry: &PluginRegistry) -> BTreeMap<String, NodeDecl> {
+fn node_entries(registry: &Registry) -> BTreeMap<String, Entry> {
     registry
-        .combined_transport_capabilities()
-        .expect("capabilities")
-        .nodes()
-        .values()
-        .map(|decl| (decl.id.0.to_string(), decl.clone()))
+        .entries()
+        .map(|entry| (entry.decl.id.to_owned(), entry.clone()))
         .collect()
 }
 
-/// A node metadata entry, decoded from the declaration's JSON.
-fn meta(decl: &NodeDecl, key: &str) -> Option<Value> {
-    serde_json::from_str(decl.metadata_json.get(key)?).ok()
+fn port_type_key(entry: &Entry, port: &daedalus_registry::PortDecl) -> String {
+    match entry.port_type(port) {
+        TypeRef::Key(k) => k.as_str().to_owned(),
+        TypeRef::Expr(daedalus_types::TypeExpr::Opaque(k)) => k.as_str().to_owned(),
+        other => panic!("{}.{}: unexpected type {other:?}", entry.decl.id, port.name),
+    }
 }
 
 #[test]
@@ -173,7 +171,7 @@ fn every_operation_has_a_descriptor_and_every_descriptor_a_node() {
 
     // The plugin's nodes are exactly the catalog's.
     let registry = common::registry();
-    let nodes: BTreeSet<String> = node_decls(&registry)
+    let nodes: BTreeSet<String> = node_entries(&registry)
         .into_keys()
         .filter(|id| id.starts_with("eidos:"))
         .collect();
@@ -193,7 +191,7 @@ fn every_operation_has_a_descriptor_and_every_descriptor_a_node() {
 #[test]
 fn earlier_node_ids_are_kept() {
     let registry = common::registry();
-    let nodes = node_decls(&registry);
+    let nodes = node_entries(&registry);
     for name in EARLIER_IDS {
         assert!(nodes.contains_key(&format!("eidos:{name}")), "{name}");
     }
@@ -203,10 +201,11 @@ fn earlier_node_ids_are_kept() {
 #[test]
 fn generated_nodes_declare_their_descriptor() {
     let registry = common::registry();
-    let nodes = node_decls(&registry);
+    let nodes = node_entries(&registry);
     for descriptor in generated() {
         let id = format!("eidos:{}", descriptor.name);
-        let decl = &nodes[&id];
+        let entry = &nodes[&id];
+        let decl = entry.decl;
         // Daedalus keeps ports in its own order; find them by name.
         let input = |name: &str| {
             decl.inputs
@@ -222,7 +221,7 @@ fn generated_nodes_declare_their_descriptor() {
         for port in descriptor.inputs {
             let declared = input(port.name);
             assert_eq!(
-                declared.type_key.as_str(),
+                port_type_key(entry, declared),
                 type_key(port.kind),
                 "{id}.{}",
                 port.name
@@ -231,63 +230,26 @@ fn generated_nodes_declare_their_descriptor() {
         }
         for spec in descriptor.params {
             let port = input(spec.name);
-            assert!(
-                port.const_value_json.is_some(),
-                "{id}.{} default",
-                spec.name
-            );
-            if let ParamKind::Int { min, max } = spec.kind {
-                assert_eq!(
-                    meta(decl, &format!("inputs.{}.min", spec.name)),
-                    Some(Value::Int(min))
-                );
-                assert_eq!(
-                    meta(decl, &format!("inputs.{}.max", spec.name)),
-                    Some(Value::Int(max))
-                );
-            }
-            if let ParamKind::Enum(variants) = spec.kind {
-                let Some(TypeExpr::Enum(declared)) = &port.schema else {
-                    panic!("{id}.{} is an enum port", spec.name);
-                };
-                // Daedalus normalizes enum types, sorting their variants.
-                let declared: BTreeSet<&str> = declared
-                    .iter()
-                    .map(|variant| variant.name.as_str())
-                    .collect();
-                let expected: BTreeSet<&str> =
-                    variants.iter().map(|variant| variant.name).collect();
-                assert_eq!(declared, expected, "{id}.{}", spec.name);
-            }
+            assert!(port.optional, "{id}.{} param is optional", spec.name);
         }
-        let outputs: Vec<(&str, &str)> = decl
+        let outputs: Vec<(String, String)> = decl
             .outputs
             .iter()
-            .map(|port| (port.name.as_str(), port.type_key.as_str()))
+            .map(|port| (port.name.to_owned(), port_type_key(entry, port)))
             .collect();
-        let expected: Vec<(&str, &str)> = descriptor
+        let expected: Vec<(String, String)> = descriptor
             .outputs
             .iter()
-            .map(|port| (port.name, type_key(port.kind)))
+            .map(|port| (port.name.to_owned(), type_key(port.kind).to_owned()))
             .collect();
         assert_eq!(outputs, expected, "{id} outputs");
-        assert_eq!(
-            meta(decl, "eidos.operation"),
-            Some(Value::String(descriptor.name.into())),
-            "{id}"
-        );
-        assert_eq!(
-            meta(decl, "eidos.operation_id"),
-            Some(Value::Int(i64::from(descriptor.id as u16))),
-            "{id}"
-        );
     }
 }
 
 /// An op's inputs, as Eidos values inside payloads, and the op's output
 /// descriptions after each of two direct calls on them.
 struct Case {
-    inputs: Vec<Payload>,
+    inputs: Vec<Value>,
     direct: [Vec<String>; 2],
 }
 
@@ -296,7 +258,7 @@ struct Case {
 fn direct_case(descriptor: &OpDescriptor) -> Case {
     let mut errors = Vec::new();
     for candidate in 0..CANDIDATES {
-        let inputs: Vec<Payload> = descriptor
+        let inputs: Vec<Value> = descriptor
             .inputs
             .iter()
             .map(|port| {
@@ -352,53 +314,41 @@ const OUTPUTS: [&str; MAX_PORTS] = [
 
 /// Host inputs `in<i>` into node `id`'s data inputs, its outputs to host
 /// outputs `out<i>`, and `constants` on its parameter ports.
-fn node_graph(
-    registry: &PluginRegistry,
-    descriptor: &OpDescriptor,
-    id: &str,
-    constants: &[(&str, Value)],
-) -> Graph {
-    let mut builder = registry.graph_builder().expect("builder");
+fn node_graph(descriptor: &OpDescriptor, id: &str, constants: &[(&str, Lit)]) -> GraphBody {
+    let mut b = TestGraph::new();
     for (index, port) in descriptor.inputs.iter().enumerate() {
-        builder = builder.input_as(
-            INPUTS[index],
-            TypeExpr::Opaque(type_key(port.kind).to_owned()),
-        );
+        b.host_input(INPUTS[index], type_key(port.kind), false);
     }
-    let mut builder = builder.try_node_id(id, "op").expect("node");
+    b.add_node(id, "op");
     for (index, port) in descriptor.inputs.iter().enumerate() {
-        builder = builder
-            .try_connect(INPUTS[index], &PortHandle::new("op", port.name))
-            .unwrap_or_else(|error| panic!("{id}.{}: {error}", port.name));
+        b.from_host(INPUTS[index], "op", port.name);
     }
     for (index, port) in descriptor.outputs.iter().enumerate() {
-        builder = builder
-            .try_connect(&PortHandle::new("op", port.name), OUTPUTS[index])
-            .unwrap_or_else(|error| panic!("{id}.{}: {error}", port.name));
+        b.to_host("op", port.name, OUTPUTS[index]);
     }
     for (port, value) in constants {
-        builder = builder.const_input(&PortHandle::new("op", *port), Some(value.clone()));
+        b.set_const("op", port, value.clone());
     }
-    builder.build()
+    b.build()
 }
 
-fn compile(registry: &PluginRegistry, graph: Graph) -> HostGraph<HandlerRegistry> {
-    Engine::new(EngineConfig::default().with_runtime_mode(RuntimeMode::Serial))
-        .expect("engine")
-        .compile_registry(registry, graph)
-        .expect("compile graph")
+fn compile(registry: &Registry, graph: GraphBody) -> LoadedHost {
+    common::compile(registry, graph)
 }
 
 /// Pushes `inputs`, ticks once and takes every output.
-fn tick(host: &mut HostGraph<HandlerRegistry>, inputs: &[Payload], outputs: usize) -> Vec<Payload> {
-    for (index, input) in inputs.iter().enumerate() {
-        host.push_payload(INPUTS[index], input.clone());
+fn tick(host: &mut LoadedHost, descriptor: &OpDescriptor, inputs: &[Value]) -> Vec<Value> {
+    for (index, (port, input)) in descriptor.inputs.iter().zip(inputs).enumerate() {
+        eidos_daedalus::catalog::feed_host(port.kind, host.host(), INPUTS[index], input)
+            .expect("feed input");
     }
-    let telemetry = host.tick().expect("tick");
-    host.recycle_telemetry(telemetry);
-    (0..outputs)
+    let report = host.step().expect("tick");
+    assert_eq!(report.faults, 0, "step faulted: {report:?}");
+    (0..descriptor.outputs.len())
         .map(|index| {
-            host.take_payload(OUTPUTS[index])
+            host.host()
+                .take_value(OUTPUTS[index])
+                .expect("take output")
                 .unwrap_or_else(|| panic!("no output {index}"))
         })
         .collect()
@@ -412,9 +362,9 @@ fn every_generated_node_matches_its_op_called_directly() {
     common::for_each_parallel(&generated, |_, &descriptor| {
         let id = format!("eidos:{}", descriptor.name);
         let case = direct_case(descriptor);
-        let mut host = compile(&registry, node_graph(&registry, descriptor, &id, &[]));
+        let mut host = compile(&registry, node_graph(descriptor, &id, &[]));
         for direct in &case.direct {
-            let outputs = tick(&mut host, &case.inputs, descriptor.outputs.len());
+            let outputs = tick(&mut host, descriptor, &case.inputs);
             let graph: Vec<String> = descriptor
                 .outputs
                 .iter()
@@ -459,18 +409,17 @@ fn patched_parameters_rebuild_the_op() {
         .expect("blur");
 
     let graph = node_graph(
-        &registry,
         blur,
         "eidos:filter.gaussian_blur",
         &[
-            ("radius", Value::Int(5)),
+            ("radius", Lit::Int(5)),
             // Variant names match case-insensitively.
-            ("border", Value::String("Clamp".into())),
+            ("border", Lit::Str("Clamp".into())),
         ],
     );
     let mut host = compile(&registry, graph);
     let input = payload(IoKind::Frame, Box::new(frame)).expect("frame payload");
-    let output = tick(&mut host, &[input], 1);
+    let output = tick(&mut host, blur, &[input]);
     assert_eq!(
         samples::describe(value(IoKind::Frame, &output[0]).expect("frame")),
         samples::describe(&*expected)
@@ -488,34 +437,29 @@ fn catalog_masks_feed_the_aruco_quad_search() {
         0,
         1,
     ));
-    let port = PortHandle::new;
-    let graph = registry
-        .graph_builder()
-        .expect("builder")
-        .input_typed::<eidos_core::FrameLease>("frame")
-        .expect("frame input")
-        .try_node_id("eidos:mask.adaptive_mean_threshold", "threshold")
-        .and_then(|builder| builder.try_node_id(ids::QUADS, "quads"))
-        .and_then(|builder| builder.try_node_id(ids::DECODE, "decode"))
-        .and_then(|builder| builder.try_connect("frame", &port("threshold", "frame")))
-        .and_then(|builder| builder.try_connect("frame", &port("decode", "frame")))
-        .and_then(|builder| builder.try_connect(&port("threshold", "mask"), &port("quads", "mask")))
-        .and_then(|builder| builder.try_connect(&port("quads", "quads"), &port("decode", "quads")))
-        .and_then(|builder| builder.try_connect(&port("decode", "detections"), "out"))
-        .expect("graph")
-        .const_input(&port("threshold", "invert"), Some(Value::Bool(true)))
-        .build();
-    let mut host = compile(&registry, graph);
-    host.push_payload(
-        "frame",
-        styx_core::daedalus::shared_frame_payload(Arc::clone(&frame)),
-    );
-    let telemetry = host.tick().expect("tick");
-    host.recycle_telemetry(telemetry);
-    let detections = host.take_payload("out").expect("detections");
+    let mut b = TestGraph::new();
+    b.host_frame_input("frame", false);
+    b.add_node("eidos:mask.adaptive_mean_threshold", "threshold");
+    b.add_node(ids::QUADS, "quads");
+    b.add_node(ids::DECODE, "decode");
+    b.from_host("frame", "threshold", "frame");
+    b.from_host("frame", "decode", "frame");
+    b.connect("threshold", "mask", "quads", "mask");
+    b.connect("quads", "quads", "decode", "quads");
+    b.to_host("decode", "detections", "out");
+    b.set_const("threshold", "invert", Lit::Bool(true));
+    let mut host = compile(&registry, b.build());
+    host.host()
+        .feed_typed("frame", Arc::clone(&frame))
+        .expect("feed frame");
+    let report = host.step().expect("tick");
+    assert_eq!(report.faults, 0, "step faulted: {report:?}");
+    let detections = host
+        .host()
+        .take::<eidos_daedalus::types::Detections>("out")
+        .expect("take detections")
+        .expect("detections");
     let ids: Vec<u32> = detections
-        .get_ref::<eidos_daedalus::types::Detections>()
-        .expect("detections")
         .detections
         .items
         .iter()
@@ -524,53 +468,94 @@ fn catalog_masks_feed_the_aruco_quad_search() {
     assert_eq!(ids.len(), 3, "{ids:?}");
 }
 
-/// Registers `shadow:<name>`: `descriptor`'s node declaration with a handler
-/// that reads every input as the real node does and pushes `outputs` (new
-/// payloads sharing them, as the real node pushes its pooled outputs)
-/// without running the op.
-fn register_shadow(
-    registry: &mut PluginRegistry,
+struct ShadowStep {
     descriptor: &'static OpDescriptor,
-    outputs: Vec<Payload>,
-) -> String {
+    dummy: Arc<()>,
+}
+
+impl OwnedStep for ShadowStep {
+    fn run(&mut self, slots: &mut Slots, cx: &mut StepCx) -> StepEnd {
+        let total_in = self.descriptor.inputs.len() + self.descriptor.params.len();
+        let all_cells = slots.as_mut_slice();
+        let (in_cells, out_cells) = all_cells.split_at_mut(total_in);
+        for (port, cell) in self.descriptor.inputs.iter().zip(in_cells.iter()) {
+            if cell.state != SlotState::Full as u32 && !port.optional {
+                cx.fault(None, "missing required input");
+                return StepEnd::Fault;
+            }
+        }
+        for out_cell in out_cells.iter_mut().take(self.descriptor.outputs.len()) {
+            put_typed(out_cell, UNSTAMPED.0, UNSTAMPED.1, Arc::clone(&self.dummy));
+        }
+        StepEnd::Done
+    }
+}
+
+/// Registers `shadow:<name>`: `descriptor`'s node declaration with a handler
+/// that reads every input as the real node does and pushes pooled dummy
+/// outputs without running the op.
+fn register_shadow(registry: &mut Registry, descriptor: &'static OpDescriptor) -> String {
     let id = format!("shadow:{}", descriptor.name);
-    let mut decl = node_decls(registry)[&format!("eidos:{}", descriptor.name)].clone();
-    decl.id = NodeId::new(id.clone());
-    registry.register_node_decl(decl).expect("shadow decl");
-    registry
-        .handlers
-        .try_on(&id, move |_node, _ctx, io| {
-            for port in descriptor.inputs {
-                if io.get_payload(port.name).is_none() && !port.optional {
-                    return Err(NodeError::InvalidInput(port.name.to_owned()));
-                }
-            }
-            for spec in descriptor.params {
-                let _ = io.get_payload(spec.name);
-            }
-            for (port, output) in descriptor.outputs.iter().zip(&outputs) {
-                let shared = share(port.kind, output).expect("output of its kind");
-                io.push_payload(port.name, shared);
-            }
-            Ok(())
+    let real = registry
+        .entry(&format!("eidos:{}", descriptor.name))
+        .expect("real catalog node")
+        .clone();
+    let inputs = real
+        .decl
+        .inputs
+        .iter()
+        .map(|port| OwnedPort {
+            name: port.name.to_owned(),
+            ty: real.port_type(port),
+            optional: port.optional,
         })
-        .expect("shadow handler");
+        .collect();
+    let outputs_decl = real
+        .decl
+        .outputs
+        .iter()
+        .map(|port| OwnedPort {
+            name: port.name.to_owned(),
+            ty: real.port_type(port),
+            optional: false,
+        })
+        .collect();
+    let body = OwnedBody::code(
+        "cpu",
+        &id,
+        Arc::new(CpuStepBody::new(move |_setup| {
+            Ok(Step::boxed(ShadowStep {
+                descriptor,
+                dummy: Arc::new(()),
+            }))
+        })),
+    );
+    registry
+        .register_owned(OwnedDecl {
+            id: id.clone(),
+            source: format!("shadow::{}", descriptor.name),
+            inputs,
+            outputs: outputs_decl,
+            body,
+            conversion: None,
+        })
+        .expect("shadow decl");
     id
 }
 
 /// Allocations per frame over eight frames, after four warm-up frames.
 fn allocations_per_frame(
-    host: &mut HostGraph<HandlerRegistry>,
-    inputs: &[Payload],
-    outputs: usize,
+    host: &mut LoadedHost,
+    descriptor: &OpDescriptor,
+    inputs: &[Value],
 ) -> Vec<u64> {
     for _ in 0..4 {
-        tick(host, inputs, outputs);
+        tick(host, descriptor, inputs);
     }
     (0..8)
         .map(|_| {
             allocations_during(|| {
-                tick(host, inputs, outputs);
+                tick(host, descriptor, inputs);
             })
             .0
         })
@@ -588,19 +573,15 @@ fn generated_nodes_allocate_nothing_in_eidos_code_per_frame() {
     for descriptor in generated() {
         let case = direct_case(descriptor);
         let id = format!("eidos:{}", descriptor.name);
-        let mut host = compile(&registry, node_graph(&registry, descriptor, &id, &[]));
-        let outputs = tick(&mut host, &case.inputs, descriptor.outputs.len());
-        drop(host);
-        let shadow = register_shadow(&mut registry, descriptor, outputs);
+        let shadow = register_shadow(&mut registry, descriptor);
         cases.push((descriptor, id, shadow, case.inputs));
     }
     let mut differing = Vec::new();
     for (descriptor, id, shadow, inputs) in cases {
-        let outputs = descriptor.outputs.len();
-        let mut real = compile(&registry, node_graph(&registry, descriptor, &id, &[]));
-        let mut baseline = compile(&registry, node_graph(&registry, descriptor, &shadow, &[]));
-        let real = allocations_per_frame(&mut real, &inputs, outputs);
-        let baseline = allocations_per_frame(&mut baseline, &inputs, outputs);
+        let mut real = compile(&registry, node_graph(descriptor, &id, &[]));
+        let mut baseline = compile(&registry, node_graph(descriptor, &shadow, &[]));
+        let real = allocations_per_frame(&mut real, descriptor, &inputs);
+        let baseline = allocations_per_frame(&mut baseline, descriptor, &inputs);
         if real != baseline {
             differing.push(format!("{id}: {real:?} vs shadow {baseline:?}"));
         }

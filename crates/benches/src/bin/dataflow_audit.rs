@@ -13,8 +13,8 @@ use std::{
 };
 
 use eidos_core::{
-    BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution,
-    dataflow as flow,
+    BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FrameLease, FramePool, MediaFormat,
+    Resolution, dataflow as flow, packed_layouts,
 };
 use eidos_daedalus::aruco::{Dictionary, TrackedGroupConfig};
 use eidos_detectors::aruco::{
@@ -160,9 +160,14 @@ fn main() -> BoxResult<()> {
     }
     let frame_bytes = width * height;
     let resolution = Resolution::new(width as u32, height as u32).ok_or("res")?;
-    let format = MediaFormat::new(FourCc::GREY, resolution, ColorSpace::Unknown);
-    let pool = BufferPool::with_limits(2, frame_bytes, 2);
-    let level_pool = BufferPool::lazy(0, 2);
+    let format = MediaFormat::new(
+        FourCc::GREY,
+        resolution,
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
+    let layouts = packed_layouts(FourCc::GREY, width as u32, height as u32, None, None)?;
+    let pool: FramePool<()> = FramePool::host(2, BufferSize::new(frame_bytes.max(1), 0))?;
     let mut detector: TrackedTagDetector = TrackedGroupConfig {
         dictionary: Dictionary::AprilTag36h11,
         ..TrackedGroupConfig::default()
@@ -180,17 +185,14 @@ fn main() -> BoxResult<()> {
     let mut o = BufWriter::new(fs::File::create(&out)?);
     for index in 0..count {
         file.read_exact(&mut pixels)?;
-        let mut buffer = pool.lease();
-        buffer.resize(pixels.len());
-        buffer.as_mut_slice().copy_from_slice(&pixels);
-        let frame = FrameLease::single_plane(
-            FrameMeta::new(format, index as u64),
-            buffer,
-            frame_bytes,
-            width,
-        );
-        let frame = frame.with_box_pyramid_in(1, 1, &level_pool)?;
-        let level = frame.pyramid_level(1).ok_or("no level")?;
+        let mut frame =
+            pool.acquire(FrameEntry::new(index as u64, index as u64, format, layouts))?;
+        {
+            let mut planes = frame.write().ok_or("frame not writable")?;
+            let plane = planes.plane(0).ok_or("missing plane 0")?;
+            plane.data[..frame_bytes].copy_from_slice(&pixels);
+        }
+        let level = eidos_frame::pyramid::box_downscale_luma(&frame, 1)?;
         {
             let source = luma_source(&frame, LumaPolicy::PreferNative)?;
             flow::register_plane(source.first_plane()?.data());
@@ -198,7 +200,7 @@ fn main() -> BoxResult<()> {
         flow::reset();
         let args = TrackedTagArgs {
             frame: &frame,
-            level,
+            level: &level,
         };
         let report = if mode == "full" {
             detector.apply_still_into(args, &mut result)?

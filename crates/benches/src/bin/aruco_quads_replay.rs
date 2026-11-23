@@ -32,8 +32,8 @@ use std::{
 
 use eidos_aruco::{ArucoQuads, CompactRunImage};
 use eidos_core::{
-    BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution,
-    plane_layout_with_stride,
+    BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FramePool, MediaFormat, Resolution,
+    layouts_from_slice, plane_layout_with_stride,
 };
 use eidos_detectors::aruco::{ArucoMaskPrep, CandidateQuadFinder, CandidateQuadFinderConfig};
 
@@ -156,8 +156,9 @@ fn main() -> BoxResult<()> {
         ColorRange::Unknown,
     );
     let layout = plane_layout_with_stride(resolution.width, resolution.height, args.stride);
-    let frame_pool = BufferPool::with_limits(2, frame_bytes.max(layout.len), 2);
-    let pyramid_pool = BufferPool::lazy(0, 2);
+    let layouts = layouts_from_slice(&[layout])?;
+    let frame_pool: FramePool<()> =
+        FramePool::host(2, BufferSize::new(frame_bytes.max(layout.len).max(1), 0))?;
     let mut mask_prep = ArucoMaskPrep::new(Default::default());
     let mut finder = CandidateQuadFinder::new(args.quads);
     let mut quads = ArucoQuads::default();
@@ -169,27 +170,23 @@ fn main() -> BoxResult<()> {
         if args.frames.is_some_and(|limit| frames.len() >= limit) {
             break;
         }
-        let mut buffer = frame_pool.lease();
-        buffer.resize(frame_bytes);
-        if !read_frame(&mut file, buffer.as_mut_slice())? {
+        let mut frame =
+            frame_pool.acquire(FrameEntry::new(index as u64, index as u64, format, layouts))?;
+        let read_ok = {
+            let mut planes = frame.write().ok_or("frame not writable")?;
+            let plane = planes.plane(0).ok_or("missing plane 0")?;
+            read_frame(&mut file, &mut plane.data[..frame_bytes])?
+        };
+        if !read_ok {
             break;
         }
         if index < args.start {
             index += 1;
             continue;
         }
-        let frame = FrameLease::single_plane(
-            FrameMeta::new(format, index as u64),
-            buffer,
-            layout.len,
-            args.stride,
-        )
-        .with_box_pyramid_in(1, 1, &pyramid_pool)?;
-        let level = frame
-            .pyramid_level(1)
-            .ok_or("frame has no half-size level")?;
+        let level = eidos_frame::pyramid::box_downscale_luma(&frame, 1)?;
         let mut runs = CompactRunImage::default();
-        mask_prep.apply_runs_into(level, &mut runs)?;
+        mask_prep.apply_runs_into(&level, &mut runs)?;
         frames.push(Frame {
             index,
             runs,

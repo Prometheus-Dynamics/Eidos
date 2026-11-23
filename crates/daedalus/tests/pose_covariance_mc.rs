@@ -13,11 +13,10 @@
 
 mod common;
 
-use common::{compile, registry};
-use daedalus::data::model::Value;
-use daedalus::data::to_value::ToValue;
-use daedalus::planner::Graph;
-use daedalus::runtime::handles::PortHandle;
+use std::sync::Arc;
+
+use common::{TestGraph, compile, registry};
+use daedalus::layers::graph::{GraphBody, Lit};
 use eidos_aruco::{
     ArucoDetection2d, ArucoDetections, ArucoQuad, PointF, PointI,
     RefinedCorners as ArucoRefinedCorners, RefinedQuad,
@@ -363,74 +362,87 @@ fn known_tags(placement: Option<(f64, f64)>) -> KnownTagPoses {
     }
 }
 
-/// Every member of a node config as a constant on its port.
-fn with_config(
-    mut builder: daedalus::runtime::graph_builder::GraphBuilder,
-    alias: &str,
-    config: &impl ToValue,
-) -> daedalus::runtime::graph_builder::GraphBuilder {
-    if let Value::Struct(members) = config.to_value() {
-        for member in members {
-            builder =
-                builder.const_input(&PortHandle::new(alias, &member.name), Some(member.value));
-        }
-    }
-    builder
+fn uncertainty_lit(value: CalibrationUncertainty) -> Lit {
+    let name = match value {
+        CalibrationUncertainty::FromCalibration => "from_calibration",
+        CalibrationUncertainty::Estimated => "estimated",
+        CalibrationUncertainty::Known => "known",
+        CalibrationUncertainty::Custom => "custom",
+    };
+    Lit::Str(name.to_owned())
 }
 
 /// The multi-tag pose node with the layout as a constant, its detections,
 /// refined corners and camera as host inputs.
-fn multi_tag_graph(
-    registry: &daedalus::runtime::plugins::PluginRegistry,
-    known: &KnownTagPoses,
-    config: MultiTagPoseConfig,
-) -> Result<Graph, Box<dyn std::error::Error>> {
-    let node = PortHandle::new("multi_tag_pose", "detections");
-    let mut builder = registry
-        .graph_builder()?
-        .input_typed::<Detections>("detections")?
-        .input_typed::<RefinedCorners>("refined_corners")?
-        .input_typed::<CameraCalibration>(ports::CAMERA)?
-        .try_node_id(ids::MULTI_TAG_POSE, "multi_tag_pose")?
-        .try_connect("detections", &node)?
-        .try_connect(
-            "refined_corners",
-            &PortHandle::new("multi_tag_pose", "refined_corners"),
-        )?
-        .try_connect(ports::CAMERA, &PortHandle::new("multi_tag_pose", "camera"))?
-        .try_connect(
-            &PortHandle::new("multi_tag_pose", "camera_pose"),
-            ports::MULTI_TAG_POSE,
-        )?;
-    builder = builder.const_input(
-        &PortHandle::new("multi_tag_pose", "known_tags"),
-        Some(known.to_value()),
+fn multi_tag_graph(known: &KnownTagPoses, config: MultiTagPoseConfig) -> GraphBody {
+    let mut b = TestGraph::new();
+    b.host_input_typed::<Detections>("detections", false);
+    b.host_input_typed::<RefinedCorners>("refined_corners", false);
+    b.host_input_typed::<CameraCalibration>(ports::CAMERA, false);
+    b.add_node(ids::MULTI_TAG_POSE, "multi_tag_pose");
+    b.from_host("detections", "multi_tag_pose", "detections");
+    b.from_host("refined_corners", "multi_tag_pose", "refined_corners");
+    b.from_host(ports::CAMERA, "multi_tag_pose", "camera");
+    b.to_host("multi_tag_pose", "camera_pose", ports::MULTI_TAG_POSE);
+    b.set_const_host("multi_tag_pose", "known_tags", known.to_host_value());
+    b.set_const(
+        "multi_tag_pose",
+        "calibration_uncertainty",
+        uncertainty_lit(config.calibration_uncertainty),
     );
-    builder = with_config(builder, "multi_tag_pose", &config);
-    Ok(builder.build())
+    b.set_const(
+        "multi_tag_pose",
+        "focal_sigma_px",
+        Lit::Float(config.focal_sigma_px),
+    );
+    b.set_const(
+        "multi_tag_pose",
+        "principal_sigma_px",
+        Lit::Float(config.principal_sigma_px),
+    );
+    b.set_const(
+        "multi_tag_pose",
+        "distortion_sigma",
+        Lit::Float(config.distortion_sigma),
+    );
+    b.build()
 }
 
 /// The tag pose node, detections, refined corners and camera as host inputs.
-fn tag_pose_graph(
-    registry: &daedalus::runtime::plugins::PluginRegistry,
-    config: PoseConfig,
-) -> Result<Graph, Box<dyn std::error::Error>> {
-    let mut builder = registry
-        .graph_builder()?
-        .input_typed::<Detections>("detections")?
-        .input_typed::<RefinedCorners>("refined_corners")?
-        .input_typed::<CameraCalibration>(ports::CAMERA)?
-        .try_node_id(ids::POSE, "pose")?
-        .try_connect("detections", &PortHandle::new("pose", "detections"))?
-        .try_connect(
-            "refined_corners",
-            &PortHandle::new("pose", "refined_corners"),
-        )?
-        .try_connect(ports::CAMERA, &PortHandle::new("pose", "camera"))?
-        .try_connect(&PortHandle::new("pose", "poses"), ports::POSES)?
-        .try_connect(&PortHandle::new("pose", "solutions"), ports::POSE_SOLUTIONS)?;
-    builder = with_config(builder, "pose", &config);
-    Ok(builder.build())
+fn tag_pose_graph(config: PoseConfig) -> GraphBody {
+    let mut b = TestGraph::new();
+    b.host_input_typed::<Detections>("detections", false);
+    b.host_input_typed::<RefinedCorners>("refined_corners", false);
+    b.host_input_typed::<CameraCalibration>(ports::CAMERA, false);
+    b.add_node(ids::POSE, "pose");
+    b.from_host("detections", "pose", "detections");
+    b.from_host("refined_corners", "pose", "refined_corners");
+    b.from_host(ports::CAMERA, "pose", "camera");
+    b.to_host("pose", "poses", ports::POSES);
+    b.to_host("pose", "solutions", ports::POSE_SOLUTIONS);
+    b.set_const("pose", "tag_size_m", Lit::Float(config.tag_size_m));
+    b.set_const(
+        "pose",
+        "refine_iterations",
+        Lit::Int(i64::from(config.refine_iterations)),
+    );
+    b.set_const(
+        "pose",
+        "calibration_uncertainty",
+        uncertainty_lit(config.calibration_uncertainty),
+    );
+    b.set_const("pose", "focal_sigma_px", Lit::Float(config.focal_sigma_px));
+    b.set_const(
+        "pose",
+        "principal_sigma_px",
+        Lit::Float(config.principal_sigma_px),
+    );
+    b.set_const(
+        "pose",
+        "distortion_sigma",
+        Lit::Float(config.distortion_sigma),
+    );
+    b.build()
 }
 
 /// Detections and refined corners of the tags in `view`, each corner with
@@ -499,7 +511,7 @@ fn multi_tag_trials(placement: Option<(f64, f64)>, seed: u64) -> Trials {
     };
     let registry = registry();
     let known = known_tags(placement);
-    let graph = multi_tag_graph(&registry, &known, config).expect("graph");
+    let graph = multi_tag_graph(&known, config);
     let mut host = compile(&registry, graph);
     let mut rng = Rng(seed);
     let mut errors = Vec::with_capacity(TRIALS);
@@ -520,17 +532,22 @@ fn multi_tag_trials(placement: Option<(f64, f64)>, seed: u64) -> Trials {
             })
             .collect();
         let (detections, refined) = frame_inputs(&view, CORNER_SIGMA_PX, &mut rng);
-        host.push("detections", detections);
-        host.push("refined_corners", refined);
-        host.push(ports::CAMERA, camera_input);
-        let telemetry = host.tick().expect("tick");
-        host.recycle_telemetry(telemetry);
+        host.host()
+            .feed_typed("detections", Arc::new(detections))
+            .expect("feed detections");
+        host.host()
+            .feed_typed("refined_corners", Arc::new(refined))
+            .expect("feed refined_corners");
+        host.host()
+            .feed_typed(ports::CAMERA, Arc::new(camera_input))
+            .expect("feed camera");
+        let report = host.step().expect("tick");
+        assert_eq!(report.faults, 0, "step faulted: {report:?}");
         let output = host
-            .take_payload(ports::MULTI_TAG_POSE)
-            .expect("multi-tag pose")
-            .get_ref::<MultiTagPose>()
-            .expect("multi-tag pose payload")
-            .clone();
+            .host()
+            .take::<MultiTagPose>(ports::MULTI_TAG_POSE)
+            .expect("take multi-tag pose")
+            .expect("multi-tag pose");
         assert!(output.pose.valid, "every frame should be posed");
         let estimate = Pose::from_se3(&output.pose.reference_from_camera);
         errors.push(left_error(estimate, camera_pose()));
@@ -560,7 +577,7 @@ fn tag_pose_trials(seed: u64) -> (Trials, Trials) {
         ..PoseConfig::default()
     };
     let registry = registry();
-    let graph = tag_pose_graph(&registry, config).expect("graph");
+    let graph = tag_pose_graph(config);
     let mut host = compile(&registry, graph);
     let mut rng = Rng(seed);
     let (mut best, mut alternative) = ((Vec::new(), Vec::new()), (Vec::new(), Vec::new()));
@@ -568,17 +585,23 @@ fn tag_pose_trials(seed: u64) -> (Trials, Trials) {
     // trial's alternative is compared with.
     let truth_alternative = {
         let (detections, refined) = frame_inputs(&[(7, corners)], 0.0, &mut rng);
-        host.push("detections", detections);
-        host.push("refined_corners", refined);
-        host.push(ports::CAMERA, calibration);
-        let telemetry = host.tick().expect("tick");
-        host.recycle_telemetry(telemetry);
+        host.host()
+            .feed_typed("detections", Arc::new(detections))
+            .expect("feed detections");
+        host.host()
+            .feed_typed("refined_corners", Arc::new(refined))
+            .expect("feed refined_corners");
+        host.host()
+            .feed_typed(ports::CAMERA, Arc::new(calibration))
+            .expect("feed camera");
+        let report = host.step().expect("tick");
+        assert_eq!(report.faults, 0, "step faulted: {report:?}");
+        let _ = host.host().take_value(ports::POSES);
         let solutions = host
-            .take_payload(ports::POSE_SOLUTIONS)
-            .expect("solutions")
-            .get_ref::<TagPoseSolutions>()
-            .expect("solutions payload")
-            .clone();
+            .host()
+            .take::<TagPoseSolutions>(ports::POSE_SOLUTIONS)
+            .expect("take solutions")
+            .expect("solutions");
         solutions
             .solutions
             .items
@@ -589,23 +612,27 @@ fn tag_pose_trials(seed: u64) -> (Trials, Trials) {
     for _ in 0..TRIALS {
         let noisy = render(camera_from_tag, &calibration).expect("in view");
         let (detections, refined) = frame_inputs(&[(7, noisy)], CORNER_SIGMA_PX, &mut rng);
-        host.push("detections", detections);
-        host.push("refined_corners", refined);
-        host.push(ports::CAMERA, calibration);
-        let telemetry = host.tick().expect("tick");
-        host.recycle_telemetry(telemetry);
+        host.host()
+            .feed_typed("detections", Arc::new(detections))
+            .expect("feed detections");
+        host.host()
+            .feed_typed("refined_corners", Arc::new(refined))
+            .expect("feed refined_corners");
+        host.host()
+            .feed_typed(ports::CAMERA, Arc::new(calibration))
+            .expect("feed camera");
+        let report = host.step().expect("tick");
+        assert_eq!(report.faults, 0, "step faulted: {report:?}");
         let poses = host
-            .take_payload(ports::POSES)
-            .expect("poses")
-            .get_ref::<TagPoses>()
-            .expect("poses payload")
-            .clone();
+            .host()
+            .take::<TagPoses>(ports::POSES)
+            .expect("take poses")
+            .expect("poses");
         let solutions = host
-            .take_payload(ports::POSE_SOLUTIONS)
-            .expect("solutions")
-            .get_ref::<TagPoseSolutions>()
-            .expect("solutions payload")
-            .clone();
+            .host()
+            .take::<TagPoseSolutions>(ports::POSE_SOLUTIONS)
+            .expect("take solutions")
+            .expect("solutions");
         let item = solutions.solutions.items.first().expect("one solution");
         // The node's `poses` entry is the same covariance as the solution's.
         assert_eq!(poses.covariances.first(), solutions.covariances.first());

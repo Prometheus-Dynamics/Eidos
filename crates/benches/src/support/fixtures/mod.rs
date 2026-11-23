@@ -1,4 +1,25 @@
 use super::*;
+
+fn copy_owned_frame(src: &eidos_core::FrameLease) -> Result<eidos_core::FrameLease, EidosError> {
+    let layouts = *src.layouts();
+    let span = layouts.span().ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "cached fixture layout span overflowed",
+    })?;
+    let pool: eidos_core::FramePool<()> =
+        eidos_core::FramePool::host(1, eidos_core::BufferSize::new(span.max(1), 0))?;
+    let mut dst = pool.acquire(eidos_core::FrameEntry::new(
+        src.id(),
+        src.timestamp_ns(),
+        *src.format(),
+        layouts,
+    ))?;
+    src.copy_into(&mut dst)
+        .map_err(|_| EidosError::IncompatibleFrames {
+            reason: "failed to copy cached fixture frame",
+        })?;
+    Ok(dst)
+}
+
 pub(crate) fn build_frame(
     size: BenchFrameSize,
     fourcc: FourCc,
@@ -20,10 +41,10 @@ pub(crate) fn build_frame(
     FIXTURE_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         if let Some(frame) = cache.iter().find(|(k, _)| *k == key).map(|(_, f)| f) {
-            return Ok(frame.materialize_owned());
+            return copy_owned_frame(frame);
         }
         let frame = deterministic_frame_fixture(size, format, 0).build()?;
-        let copy = frame.materialize_owned();
+        let copy = copy_owned_frame(&frame)?;
         cache.push((key, frame));
         Ok(copy)
     })

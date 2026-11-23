@@ -37,7 +37,7 @@ use eidos_motion::{
 use eidos_sampling::{BorderMode, DenseRemapMap, RemapPoint};
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 
-use super::{marker_scene, size};
+use super::{marker_scene, size, visible_bytes};
 
 pub const WIDTH: u32 = 160;
 pub const HEIGHT: u32 = 96;
@@ -233,7 +233,7 @@ pub fn components() -> (Components, LabelImage) {
 pub fn pgm() -> Vec<u8> {
     let frame = scene(0, 1);
     let mut bytes = format!("P5\n{WIDTH} {HEIGHT}\n255\n").into_bytes();
-    bytes.extend(frame.to_visible_vec().expect("pixels"));
+    bytes.extend(visible_bytes(&frame));
     bytes
 }
 
@@ -241,7 +241,7 @@ pub fn pgm() -> Vec<u8> {
 pub fn ppm() -> Vec<u8> {
     let frame = fixture(FixtureFormat::Rgb3, FixturePattern::HorizontalGradient);
     let mut bytes = format!("P6\n{WIDTH} {HEIGHT}\n255\n").into_bytes();
-    bytes.extend(frame.to_visible_vec().expect("pixels"));
+    bytes.extend(visible_bytes(&frame));
     bytes
 }
 
@@ -524,9 +524,9 @@ pub fn describe(value: &dyn Any) -> String {
 fn describe_frame(frame: &FrameLease) -> String {
     format!(
         "{:?} {:?} {:x?}",
-        frame.meta().format.code,
+        frame.format().code,
         size(frame),
-        checksum(&frame.to_visible_vec().expect("pixels"))
+        checksum(&visible_bytes(frame))
     )
 }
 

@@ -7,6 +7,7 @@
 //! opens, and check the CPU fallback's status otherwise; they never fail for
 //! want of a GPU.
 
+#![cfg(feature = "gpu")]
 #![allow(clippy::print_stderr)] // the backend and the plan are reported
 
 mod common;

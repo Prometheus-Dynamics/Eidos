@@ -21,7 +21,7 @@
 //! frame's. Without the feature every call here compiles to nothing and the
 //! nodes record nothing (and allocate nothing for it).
 
-use daedalus::runtime::ExecutionContext;
+use daedalus_cpu_author::Ctx;
 use eidos_aruco::{StageBytes, StageSub};
 use eidos_core::FrameLease;
 use eidos_core::stage_timing::CopyStats;
@@ -74,11 +74,12 @@ impl NodeTelemetry {
     }
 
     /// Records the call that began at `start` as stage `name`; `report`
-    /// runs only with `stage-timing`.
+    /// runs only with `stage-timing`. Custom node metrics are pending B10 on
+    /// Daedalus `next`, so this is currently a no-op sink.
     #[inline(always)]
     pub(crate) fn record(
         &mut self,
-        ctx: &ExecutionContext,
+        ctx: &Ctx,
         start: CallStart,
         name: &'static str,
         frame: Option<&FrameLease>,
@@ -95,63 +96,16 @@ impl NodeTelemetry {
     #[cfg(feature = "stage-timing")]
     fn record_timed(
         &mut self,
-        ctx: &ExecutionContext,
+        ctx: &Ctx,
         start: CallStart,
         name: &'static str,
         frame: Option<&FrameLease>,
         report: StageReport,
     ) {
-        use core::time::Duration;
-        use daedalus::runtime::CustomMetricValue;
-        use eidos_aruco::StageEntry;
-        use eidos_core::stage_timing::{FrameKey, instant_ns};
-
-        let elapsed = start.elapsed();
+        // Custom per-node metrics (`record_metric`) are not yet available on
+        // Daedalus `next` (pending B10/G7); observe scratch reuse and drop.
         self.scratch.observe(report.scratch_capacity);
-        let entry = StageEntry {
-            name,
-            start_ns: instant_ns(start),
-            ns: elapsed.as_nanos().min(u128::from(u64::MAX)) as u64,
-            sub: report.sub,
-            bytes: report.bytes,
-            scratch: self.scratch,
-            copies: report.copies,
-        };
-        let mut json = String::with_capacity(512);
-        json.push('{');
-        if let Some(frame) = frame {
-            eidos_aruco::stage_record::write_key_json(&FrameKey::of(frame), &mut json);
-            json.push(',');
-        }
-        json.push_str("\"stage\":");
-        entry.write_json(&mut json);
-        json.push('}');
-        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&json) {
-            ctx.record_metric("eidos.stage", CustomMetricValue::Json(value));
-        }
-        ctx.duration_metric(format!("eidos.{name}.total"), elapsed);
-        for (sub, ns) in entry.sub.parts() {
-            ctx.duration_metric(format!("eidos.{name}.{sub}"), Duration::from_nanos(ns));
-        }
-        ctx.bytes_metric(format!("eidos.{name}.read_bytes"), entry.bytes.read);
-        ctx.bytes_metric(format!("eidos.{name}.written_bytes"), entry.bytes.written);
-        ctx.bytes_metric(
-            format!("eidos.{name}.scratch_bytes"),
-            entry.bytes.scratch_in_use,
-        );
-        ctx.bytes_metric(
-            format!("eidos.{name}.scratch_capacity"),
-            entry.scratch.capacity_bytes as u64,
-        );
-        ctx.increment_metric(
-            format!("eidos.{name}.scratch_growths"),
-            u64::from(entry.scratch.grew),
-        );
-        if entry.copies.count > 0 {
-            ctx.increment_metric("eidos.copies", entry.copies.count);
-            ctx.bytes_metric("eidos.copy_bytes", entry.copies.bytes);
-            ctx.duration_metric("eidos.copy", Duration::from_nanos(entry.copies.ns));
-        }
+        let _ = (ctx, start, name, frame, report);
     }
 }
 

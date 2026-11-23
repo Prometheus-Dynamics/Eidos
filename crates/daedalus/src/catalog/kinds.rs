@@ -1,25 +1,25 @@
 //! How each catalog `IoKind` travels in a graph.
 //!
-//! A kind's payloads carry one Rust value, its carrier: the Eidos value
-//! itself (registered under the kind's key as a foreign type), or a wrapper
-//! from [`crate::types`] that adds what the graph needs beside it (a mask's
-//! pyramid placement, the frame size quads and detections refer to). A node
-//! reads an input as the Eidos value inside its carrier and hands the op the
-//! Eidos value inside each output carrier.
+//! A kind's values carry one Rust value, its carrier: the Eidos value
+//! itself, or a wrapper from [`crate::types`] that adds what the graph needs
+//! beside it (a mask's pyramid placement, the frame size quads and detections
+//! refer to). A node reads an input as the Eidos value inside its carrier and
+//! hands the op the Eidos value inside each output carrier.
 //!
 //! Every kind's key is `eidos:<kind name>` (`eidos:contours`), except frames,
-//! which are Styx frames (`styx:framelease`). [`kind_spec`] matches every
-//! kind, so a kind added to the catalog fails to build here until it is
-//! mapped.
+//! which use [`styx_daedalus::FRAME_KEY`] (`"styx:frame"`). [`kind_spec`]
+//! matches every kind, so a kind added to the catalog fails to build here
+//! until it is mapped.
 
 use std::any::Any;
-use std::borrow::Cow;
 use std::sync::Arc;
 
-use daedalus::data::model::{StructFieldValue, TypeExpr, Value};
-use daedalus::runtime::plugins::{PluginRegistry, PluginResult};
-use daedalus::runtime::{NodeError, NodeIo};
-use daedalus::transport::Payload;
+use daedalus::host::{HostValue, ValueSerializers};
+use daedalus::layers::value::{Owner, Value};
+use daedalus_abi::{Slot as AbiSlot, SlotState};
+use daedalus_registry::TypeRef;
+use daedalus_runner::{UNSTAMPED, put_typed, typed_view};
+use daedalus_types::TypeKey;
 use eidos_aruco::catalog::PackedBitGrids;
 use eidos_calibration::ReprojectionResiduals;
 use eidos_calibration::catalog::PointCorrespondences;
@@ -35,12 +35,11 @@ use eidos_mask::{CompactRunImage, Components, LabelImage};
 use eidos_motion::SceneChangeScore;
 use eidos_motion::catalog::FlowObservations;
 use eidos_sampling::{BorderMode, DenseRemapMap};
-use styx_core::daedalus::{FRAME_TYPE_KEY, shared_frame_payload};
 
-use crate::support::{frame_size, node_error};
+use crate::support::frame_size;
 use crate::types::{
-    Bytes, Detections, DrawPrimitives, LookupTable, Mask, PyramidPlacement, Quads, RefinedCorners,
-    RejectedMarkers, Runs, TagPoses,
+    Bytes, Detections, DrawPrimitives, FRAME_TYPE_KEY, LookupTable, Mask, PyramidPlacement, Quads,
+    RefinedCorners, RejectedMarkers, Runs, TagPoses,
 };
 
 /// What a node's inputs tell its outputs: the frame size, where a mask or
@@ -66,7 +65,7 @@ impl Context {
 /// An Eidos value of some kind, type-erased.
 pub type AnyValue = Box<dyn Any + Send + Sync>;
 
-/// A kind's payload value.
+/// A kind's carrier value.
 pub(crate) trait Carrier: Send + Sync + Sized + 'static {
     /// The Eidos value ops read and write.
     type Inner: Any;
@@ -82,9 +81,13 @@ pub(crate) trait Carrier: Send + Sync + Sized + 'static {
     fn note(&self, _context: &mut Context) {}
     /// Completes an output after the op wrote it.
     fn finish(&mut self, _context: &Context) {}
-    /// A payload sharing `carrier`.
-    fn payload(key: &'static str, carrier: Arc<Self>) -> Payload {
-        Payload::shared(key, carrier)
+    /// Wraps `carrier` as a typed Daedalus [`Value`].
+    fn into_value(carrier: Arc<Self>) -> Value {
+        Value {
+            ty: UNSTAMPED.0,
+            space: UNSTAMPED.1,
+            owner: Owner::Typed(carrier),
+        }
     }
 }
 
@@ -204,11 +207,6 @@ impl Carrier for FrameLease {
 
     fn note(&self, context: &mut Context) {
         context.frame.get_or_insert(frame_size(self));
-    }
-
-    /// A Styx frame payload, with its residency and size.
-    fn payload(_key: &'static str, carrier: Arc<Self>) -> Payload {
-        shared_frame_payload(carrier)
     }
 }
 
@@ -406,20 +404,19 @@ const MAX_POOLED: usize = 4;
 /// graph has dropped them.
 pub(crate) trait OutputSlot: Send {
     /// A free carrier's Eidos value, for the op to write.
-    fn prepare(&mut self) -> Result<&mut dyn Any, NodeError>;
-    /// Completes the prepared carrier and pushes it to `port`.
-    fn push(&mut self, io: &mut NodeIo, port: &'static str, context: &Context);
+    fn prepare(&mut self) -> Result<&mut dyn Any, &'static str>;
+    /// Completes the prepared carrier and writes it into `cell`.
+    fn push(&mut self, cell: &mut AbiSlot, context: &Context);
 }
 
-struct Slot<C> {
-    key: &'static str,
+struct PooledSlot<C> {
     pooled: Vec<Arc<C>>,
     current: usize,
     next_replace: usize,
 }
 
-impl<C: Carrier> OutputSlot for Slot<C> {
-    fn prepare(&mut self) -> Result<&mut dyn Any, NodeError> {
+impl<C: Carrier> OutputSlot for PooledSlot<C> {
+    fn prepare(&mut self) -> Result<&mut dyn Any, &'static str> {
         let index = match self
             .pooled
             .iter_mut()
@@ -427,155 +424,199 @@ impl<C: Carrier> OutputSlot for Slot<C> {
         {
             Some(index) => index,
             None if self.pooled.len() < MAX_POOLED => {
-                self.pooled.push(Arc::new(C::empty().map_err(node_error)?));
+                let empty = C::empty().map_err(|_| "eidos output allocation failed")?;
+                self.pooled.push(Arc::new(empty));
                 self.pooled.len() - 1
             }
             None => {
                 let index = self.next_replace % MAX_POOLED;
                 self.next_replace = self.next_replace.wrapping_add(1);
-                self.pooled[index] = Arc::new(C::empty().map_err(node_error)?);
+                let empty = C::empty().map_err(|_| "eidos output allocation failed")?;
+                self.pooled[index] = Arc::new(empty);
                 index
             }
         };
         self.current = index;
         match Arc::get_mut(&mut self.pooled[index]) {
             Some(carrier) => Ok(carrier.inner_mut()),
-            None => Err(NodeError::Handler("pooled output is shared".to_owned())),
+            None => Err("pooled output is shared"),
         }
     }
 
-    fn push(&mut self, io: &mut NodeIo, port: &'static str, context: &Context) {
+    fn push(&mut self, cell: &mut AbiSlot, context: &Context) {
         let Some(carrier) = self.pooled.get_mut(self.current) else {
             return;
         };
         if let Some(value) = Arc::get_mut(carrier) {
             value.finish(context);
         }
-        io.push_payload(port, C::payload(self.key, Arc::clone(carrier)));
+        put_typed(cell, UNSTAMPED.0, UNSTAMPED.1, Arc::clone(carrier));
     }
 }
 
-/// How one kind travels: its key and schema, how a payload reads as the
-/// Eidos value, how outputs are pooled and pushed, and its registration.
+/// How one kind travels: its key, how a cell or value reads as the Eidos
+/// value, how outputs are pooled and pushed, and its serializer registration.
 #[derive(Clone, Copy)]
 pub(crate) struct KindSpec {
     pub key: &'static str,
-    input: for<'a> fn(&'a Payload, &mut Context) -> Option<&'a dyn Any>,
-    wrap: fn(&'static str, AnyValue) -> Result<Payload, AnyValue>,
-    share: fn(&'static str, &Payload) -> Option<Payload>,
-    slot: fn(&'static str) -> Box<dyn OutputSlot>,
-    register: fn(&mut PluginRegistry, &'static str) -> PluginResult<()>,
+    read_slot: for<'a> fn(&'a AbiSlot, &mut Context) -> Option<&'a dyn Any>,
+    read_value: for<'a> fn(&'a Value, &mut Context) -> Option<&'a dyn Any>,
+    wrap: fn(AnyValue) -> Result<Value, AnyValue>,
+    share: fn(&Value) -> Option<Value>,
+    feed_host: fn(&mut daedalus::host::Host<'_>, &str, &Value) -> Result<(), String>,
+    slot: fn() -> Box<dyn OutputSlot>,
+    register_serializer: fn(&mut ValueSerializers, &'static str),
 }
 
 impl KindSpec {
-    /// The port schema: the kind's type, by key.
-    pub fn schema(&self) -> TypeExpr {
-        TypeExpr::Opaque(self.key.to_owned())
+    /// The port's type reference: the kind's key.
+    pub fn type_ref(&self) -> TypeRef {
+        TypeRef::Key(TypeKey::new(self.key))
     }
 
-    /// The Eidos value `payload` carries, noting what it tells the outputs;
+    /// The Eidos value `cell` carries, noting what it tells the outputs;
+    /// `None` when it is empty or carries another type.
+    pub fn read_slot<'a>(&self, cell: &'a AbiSlot, context: &mut Context) -> Option<&'a dyn Any> {
+        (self.read_slot)(cell, context)
+    }
+
+    /// The Eidos value `value` carries, noting what it tells the outputs;
     /// `None` when it carries another type.
-    pub fn read<'a>(&self, payload: &'a Payload, context: &mut Context) -> Option<&'a dyn Any> {
-        (self.input)(payload, context)
+    pub fn read_value<'a>(&self, value: &'a Value, context: &mut Context) -> Option<&'a dyn Any> {
+        (self.read_value)(value, context)
     }
 
-    /// `value`, the kind's Eidos value, in a payload of its carrier; a
+    /// `value`, the kind's Eidos value, in a [`Value`] of its carrier; a
     /// value of another type comes back.
-    pub fn wrap(&self, value: AnyValue) -> Result<Payload, AnyValue> {
-        (self.wrap)(self.key, value)
+    pub fn wrap(&self, value: AnyValue) -> Result<Value, AnyValue> {
+        (self.wrap)(value)
     }
 
-    /// A new payload sharing `payload`'s carrier, as a node re-emitting it
-    /// pushes; `None` when it carries another type.
-    pub fn share(&self, payload: &Payload) -> Option<Payload> {
-        (self.share)(self.key, payload)
+    /// A new [`Value`] sharing `value`'s carrier; `None` when it carries
+    /// another type.
+    pub fn share(&self, value: &Value) -> Option<Value> {
+        (self.share)(value)
+    }
+
+    /// Feeds `value` into `host` on input `port` using the typed feed.
+    pub fn feed_host(
+        &self,
+        host: &mut daedalus::host::Host<'_>,
+        port: &str,
+        value: &Value,
+    ) -> Result<(), String> {
+        (self.feed_host)(host, port, value)
     }
 
     pub fn slot(&self) -> Box<dyn OutputSlot> {
-        (self.slot)(self.key)
+        (self.slot)()
     }
 
-    pub fn register(&self, registry: &mut PluginRegistry) -> PluginResult<()> {
-        (self.register)(registry, self.key)
+    pub fn register_serializer(&self, serializers: &mut ValueSerializers) {
+        (self.register_serializer)(serializers, self.key);
     }
 }
 
-fn read<'a, C: Carrier>(payload: &'a Payload, context: &mut Context) -> Option<&'a dyn Any> {
-    let carrier = payload.get_ref::<C>()?;
+fn read_slot<'a, C: Carrier>(cell: &'a AbiSlot, context: &mut Context) -> Option<&'a dyn Any> {
+    if cell.state != SlotState::Full as u32 {
+        return None;
+    }
+    let carrier = typed_view::<C>(cell)?;
     carrier.note(context);
     Some(carrier.inner())
 }
 
-fn wrap<C: Carrier>(key: &'static str, value: AnyValue) -> Result<Payload, AnyValue> {
+fn read_value<'a, C: Carrier>(value: &'a Value, context: &mut Context) -> Option<&'a dyn Any> {
+    let carrier = value.typed::<C>()?;
+    carrier.note(context);
+    Some(carrier.inner())
+}
+
+fn wrap<C: Carrier>(value: AnyValue) -> Result<Value, AnyValue> {
     let inner = value.downcast::<C::Inner>()?;
-    Ok(C::payload(key, Arc::new(C::wrap(*inner))))
+    Ok(C::into_value(Arc::new(C::wrap(*inner))))
 }
 
-fn share<C: Carrier>(key: &'static str, payload: &Payload) -> Option<Payload> {
-    Some(C::payload(key, payload.get_arc::<C>()?))
+fn share<C: Carrier>(value: &Value) -> Option<Value> {
+    value.typed::<C>()?;
+    Some(value.clone_inline())
 }
 
-fn slot<C: Carrier>(key: &'static str) -> Box<dyn OutputSlot> {
-    Box::new(Slot::<C> {
-        key,
+fn feed_host<C: Carrier>(
+    host: &mut daedalus::host::Host<'_>,
+    port: &str,
+    value: &Value,
+) -> Result<(), String> {
+    let daedalus::layers::value::Owner::Typed(arc) = &value.owner else {
+        return Err(format!("port {port}: value is not typed"));
+    };
+    let typed = Arc::clone(arc)
+        .downcast::<C>()
+        .map_err(|_| format!("port {port}: carrier type mismatch"))?;
+    host.feed_typed(port, typed)
+        .map_err(|err| format!("{err:?}"))?;
+    Ok(())
+}
+
+fn slot<C: Carrier>() -> Box<dyn OutputSlot> {
+    Box::new(PooledSlot::<C> {
         pooled: Vec::new(),
         current: 0,
         next_replace: 0,
     })
 }
 
-/// Registers a bare carrier under its key, with its inspection.
-fn foreign<C: Carrier + Inspect>(
-    registry: &mut PluginRegistry,
-    key: &'static str,
-) -> PluginResult<()> {
-    registry.register_foreign_type::<C>(key)?;
-    registry.register_value_serializer::<C, _>(C::inspect);
-    Ok(())
+/// Registers a bare carrier's inspection serializer under its key.
+fn register_bare<C: Carrier + Inspect>(serializers: &mut ValueSerializers, key: &'static str) {
+    serializers.insert_both_for_key(
+        &TypeKey::new(key),
+        Box::new(|value: &Value| value.typed::<C>().map(C::inspect)),
+        Box::new(|_| None),
+    );
 }
 
-/// Wrappers are registered by the plugin's `types`/`values` lists.
-fn registered_by_plugin(_registry: &mut PluginRegistry, _key: &'static str) -> PluginResult<()> {
-    Ok(())
-}
+/// Wrapper kinds register their serializers in `crate::types::register_serializers`.
+fn registered_elsewhere(_serializers: &mut ValueSerializers, _key: &'static str) {}
 
 fn spec<C: Carrier>(
     key: &'static str,
-    register: fn(&mut PluginRegistry, &'static str) -> PluginResult<()>,
+    register_serializer: fn(&mut ValueSerializers, &'static str),
 ) -> KindSpec {
     KindSpec {
         key,
-        input: read::<C>,
+        read_slot: read_slot::<C>,
+        read_value: read_value::<C>,
         wrap: wrap::<C>,
         share: share::<C>,
+        feed_host: feed_host::<C>,
         slot: slot::<C>,
-        register,
+        register_serializer,
     }
 }
 
 fn bare<C: Carrier + Inspect>(key: &'static str) -> KindSpec {
-    spec::<C>(key, foreign::<C>)
+    spec::<C>(key, register_bare::<C>)
 }
 
 /// The graph mapping of `kind`.
 pub(crate) fn kind_spec(kind: IoKind) -> KindSpec {
     match kind {
-        IoKind::Frame => spec::<FrameLease>(FRAME_TYPE_KEY, registered_by_plugin),
-        IoKind::Mask => spec::<Mask>("eidos:mask", registered_by_plugin),
-        IoKind::Runs => spec::<Runs>("eidos:runs", registered_by_plugin),
-        IoKind::Quads => spec::<Quads>("eidos:quads", registered_by_plugin),
-        IoKind::Detections => spec::<Detections>("eidos:detections", registered_by_plugin),
+        IoKind::Frame => spec::<FrameLease>(FRAME_TYPE_KEY, registered_elsewhere),
+        IoKind::Mask => spec::<Mask>("eidos:mask", registered_elsewhere),
+        IoKind::Runs => spec::<Runs>("eidos:runs", registered_elsewhere),
+        IoKind::Quads => spec::<Quads>("eidos:quads", registered_elsewhere),
+        IoKind::Detections => spec::<Detections>("eidos:detections", registered_elsewhere),
         IoKind::RejectedMarkers => {
-            spec::<RejectedMarkers>("eidos:rejected_markers", registered_by_plugin)
+            spec::<RejectedMarkers>("eidos:rejected_markers", registered_elsewhere)
         }
         IoKind::RefinedCorners => {
-            spec::<RefinedCorners>("eidos:refined_corners", registered_by_plugin)
+            spec::<RefinedCorners>("eidos:refined_corners", registered_elsewhere)
         }
-        IoKind::TagPoses => spec::<TagPoses>("eidos:tag_poses", registered_by_plugin),
-        IoKind::Bytes => spec::<Bytes>("eidos:bytes", registered_by_plugin),
-        IoKind::Lut => spec::<LookupTable>("eidos:lut", registered_by_plugin),
+        IoKind::TagPoses => spec::<TagPoses>("eidos:tag_poses", registered_elsewhere),
+        IoKind::Bytes => spec::<Bytes>("eidos:bytes", registered_elsewhere),
+        IoKind::Lut => spec::<LookupTable>("eidos:lut", registered_elsewhere),
         IoKind::DrawPrimitives => {
-            spec::<DrawPrimitives>("eidos:draw_primitives", registered_by_plugin)
+            spec::<DrawPrimitives>("eidos:draw_primitives", registered_elsewhere)
         }
         IoKind::Contours => bare::<Contours>("eidos:contours"),
         IoKind::ContourMeasurements => bare::<ContourMeasurements>("eidos:contour_measurements"),
@@ -604,43 +645,40 @@ pub(crate) fn kind_spec(kind: IoKind) -> KindSpec {
     }
 }
 
-/// How a bare carrier inspects: what it holds, as a structured value.
+/// How a bare carrier inspects: what it holds, as a structured [`HostValue`].
 pub(crate) trait Inspect {
-    fn inspect(&self) -> Value;
+    fn inspect(&self) -> HostValue;
 }
 
-fn field(name: &str, value: Value) -> StructFieldValue {
-    StructFieldValue {
-        name: name.to_owned(),
-        value,
-    }
+fn field(name: &str, value: HostValue) -> (String, HostValue) {
+    (name.to_owned(), value)
 }
 
-fn record(fields: Vec<StructFieldValue>) -> Value {
-    Value::Struct(fields)
+fn record(fields: Vec<(String, HostValue)>) -> HostValue {
+    HostValue::Struct(fields)
 }
 
-fn int(value: impl TryInto<i64>) -> Value {
-    Value::Int(value.try_into().unwrap_or(i64::MAX))
+fn int(value: impl TryInto<i64>) -> HostValue {
+    HostValue::Int(value.try_into().unwrap_or(i64::MAX))
 }
 
-fn float(value: impl Into<f64>) -> Value {
-    Value::Float(value.into())
+fn float(value: impl Into<f64>) -> HostValue {
+    HostValue::Float(value.into())
 }
 
-fn text(value: String) -> Value {
-    Value::String(Cow::Owned(value))
+fn text(value: String) -> HostValue {
+    HostValue::Text(value)
 }
 
-fn point_i(point: eidos_geometry::PointI) -> Value {
+fn point_i(point: eidos_geometry::PointI) -> HostValue {
     record(vec![field("x", int(point.x)), field("y", int(point.y))])
 }
 
-fn point_f(point: eidos_geometry::PointF) -> Value {
+fn point_f(point: eidos_geometry::PointF) -> HostValue {
     record(vec![field("x", float(point.x)), field("y", float(point.y))])
 }
 
-fn rect(rect: eidos_geometry::RectI) -> Value {
+fn rect(rect: eidos_geometry::RectI) -> HostValue {
     record(vec![
         field("x", int(rect.x)),
         field("y", int(rect.y)),
@@ -649,12 +687,12 @@ fn rect(rect: eidos_geometry::RectI) -> Value {
     ])
 }
 
-fn list<T>(items: impl IntoIterator<Item = T>, each: impl Fn(T) -> Value) -> Value {
-    Value::List(items.into_iter().map(each).collect())
+fn list<T>(items: impl IntoIterator<Item = T>, each: impl Fn(T) -> HostValue) -> HostValue {
+    HostValue::List(items.into_iter().map(each).collect())
 }
 
 impl Inspect for Contours {
-    fn inspect(&self) -> Value {
+    fn inspect(&self) -> HostValue {
         list(&self.items, |contour| {
             record(vec![field(
                 "points",
@@ -665,7 +703,7 @@ impl Inspect for Contours {
 }
 
 impl Inspect for ContourMeasurements {
-    fn inspect(&self) -> Value {
+    fn inspect(&self) -> HostValue {
         list(&self.items, |item| {
             record(vec![
                 field("bounds", rect(item.bounds)),
@@ -676,7 +714,7 @@ impl Inspect for ContourMeasurements {
 }
 
 impl Inspect for ContourAnalyses {
-    fn inspect(&self) -> Value {
+    fn inspect(&self) -> HostValue {
         list(&self.items, |item| {
             record(vec![
                 field("bounds", rect(item.bounds)),
@@ -690,7 +728,7 @@ impl Inspect for ContourAnalyses {
 }
 
 impl Inspect for ContourDefects {
-    fn inspect(&self) -> Value {
+    fn inspect(&self) -> HostValue {
         list(&self.items, |defects| {
             list(&defects.items, |defect| {
                 record(vec![
@@ -705,19 +743,19 @@ impl Inspect for ContourDefects {
 }
 
 impl Inspect for EnclosingCircles {
-    fn inspect(&self) -> Value {
+    fn inspect(&self) -> HostValue {
         list(&self.items, |circle| match circle {
             Some(circle) => record(vec![
                 field("center", point_f(circle.center)),
                 field("radius", float(circle.radius)),
             ]),
-            None => Value::Unit,
+            None => HostValue::Unit,
         })
     }
 }
 
 impl Inspect for QuadCandidates {
-    fn inspect(&self) -> Value {
+    fn inspect(&self) -> HostValue {
         list(&self.items, |candidate| {
             record(vec![
                 field("corners", list(candidate.quad.corners, point_f)),
@@ -730,7 +768,7 @@ impl Inspect for QuadCandidates {
 }
 
 impl Inspect for Components {
-    fn inspect(&self) -> Value {
+    fn inspect(&self) -> HostValue {
         list(&self.items, |component| {
             record(vec![
                 field("label", int(component.label)),
@@ -745,7 +783,7 @@ impl Inspect for Components {
 }
 
 impl Inspect for LabelImage {
-    fn inspect(&self) -> Value {
+    fn inspect(&self) -> HostValue {
         record(vec![
             field("width", int(self.width)),
             field("height", int(self.height)),
@@ -758,7 +796,7 @@ impl Inspect for LabelImage {
 }
 
 impl Inspect for ImagePyramidOutput {
-    fn inspect(&self) -> Value {
+    fn inspect(&self) -> HostValue {
         list(&self.levels, |level| {
             let (width, height) = frame_size(level.as_frame());
             record(vec![
@@ -770,7 +808,7 @@ impl Inspect for ImagePyramidOutput {
 }
 
 impl Inspect for F32KernelConfig {
-    fn inspect(&self) -> Value {
+    fn inspect(&self) -> HostValue {
         record(vec![
             field("width", int(self.width)),
             field("height", int(self.height)),
@@ -784,13 +822,13 @@ impl Inspect for F32KernelConfig {
 }
 
 impl Inspect for PerspectiveTransform {
-    fn inspect(&self) -> Value {
+    fn inspect(&self) -> HostValue {
         list(self.m, |row| list(row, float))
     }
 }
 
 impl Inspect for DenseRemapMap {
-    fn inspect(&self) -> Value {
+    fn inspect(&self) -> HostValue {
         record(vec![
             field("width", int(self.width)),
             field("height", int(self.height)),
@@ -799,7 +837,7 @@ impl Inspect for DenseRemapMap {
 }
 
 impl Inspect for ColorHistogramResult {
-    fn inspect(&self) -> Value {
+    fn inspect(&self) -> HostValue {
         record(vec![
             field("channel_count", int(self.channel_count)),
             field(
@@ -813,7 +851,7 @@ impl Inspect for ColorHistogramResult {
 }
 
 impl Inspect for JointHistogramResult {
-    fn inspect(&self) -> Value {
+    fn inspect(&self) -> HostValue {
         record(vec![
             field("first_channel", int(self.first_channel)),
             field("second_channel", int(self.second_channel)),
@@ -827,7 +865,7 @@ impl Inspect for JointHistogramResult {
 }
 
 impl Inspect for ColorStatsResult {
-    fn inspect(&self) -> Value {
+    fn inspect(&self) -> HostValue {
         let channels = self.channel_count.min(4);
         record(vec![
             field("channel_count", int(self.channel_count)),
@@ -844,7 +882,7 @@ impl Inspect for ColorStatsResult {
 }
 
 impl Inspect for ColorPercentiles {
-    fn inspect(&self) -> Value {
+    fn inspect(&self) -> HostValue {
         let channels = self.channel_count.min(4);
         record(vec![
             field("channel_count", int(self.channel_count)),
@@ -855,7 +893,7 @@ impl Inspect for ColorPercentiles {
 }
 
 impl Inspect for FlowObservations {
-    fn inspect(&self) -> Value {
+    fn inspect(&self) -> HostValue {
         list(&self.items, |observation| {
             let flow = observation.flow;
             record(vec![
@@ -871,7 +909,7 @@ impl Inspect for FlowObservations {
 }
 
 impl Inspect for KeyPoints {
-    fn inspect(&self) -> Value {
+    fn inspect(&self) -> HostValue {
         list(&self.items, |k| {
             text(format!(
                 "x {} y {} size {} angle {} response {} octave {}",
@@ -882,7 +920,7 @@ impl Inspect for KeyPoints {
 }
 
 impl Inspect for BinaryDescriptors {
-    fn inspect(&self) -> Value {
+    fn inspect(&self) -> HostValue {
         list(0..self.len(), |row| {
             let mut bytes = vec![0u8; self.bytes_per_row()];
             self.row_bytes(row, &mut bytes);
@@ -892,7 +930,7 @@ impl Inspect for BinaryDescriptors {
 }
 
 impl Inspect for Matches {
-    fn inspect(&self) -> Value {
+    fn inspect(&self) -> HostValue {
         list(&self.items, |m| {
             text(format!(
                 "query {} train {} distance {}",
@@ -903,7 +941,7 @@ impl Inspect for Matches {
 }
 
 impl Inspect for SceneChangeScore {
-    fn inspect(&self) -> Value {
+    fn inspect(&self) -> HostValue {
         record(vec![
             field("width", int(self.width)),
             field("height", int(self.height)),
@@ -918,13 +956,13 @@ impl Inspect for SceneChangeScore {
 }
 
 impl Inspect for PackedBitGrids {
-    fn inspect(&self) -> Value {
+    fn inspect(&self) -> HostValue {
         list(&self.items, |packed| list(packed, |byte| int(*byte)))
     }
 }
 
 impl Inspect for PointCorrespondences {
-    fn inspect(&self) -> Value {
+    fn inspect(&self) -> HostValue {
         record(vec![
             field("object_points", int(self.object.len())),
             field("image_points", int(self.image.len())),
@@ -933,7 +971,7 @@ impl Inspect for PointCorrespondences {
 }
 
 impl Inspect for ReprojectionResiduals {
-    fn inspect(&self) -> Value {
+    fn inspect(&self) -> HostValue {
         record(vec![
             field("rms", float(self.rms)),
             field(
@@ -944,16 +982,15 @@ impl Inspect for ReprojectionResiduals {
     }
 }
 
-/// Inspection of the wrapper kinds the plugin registers without a
-/// structured schema.
-pub(crate) fn bytes_inspection(bytes: &Bytes) -> Value {
+/// Inspection of the wrapper kinds registered in [`crate::types`].
+pub(crate) fn bytes_inspection(bytes: &Bytes) -> HostValue {
     record(vec![field("len", int(bytes.bytes.len()))])
 }
 
-pub(crate) fn lut_inspection(lut: &LookupTable) -> Value {
+pub(crate) fn lut_inspection(lut: &LookupTable) -> HostValue {
     list(lut.table, int)
 }
 
-pub(crate) fn draw_primitives_inspection(primitives: &DrawPrimitives) -> Value {
+pub(crate) fn draw_primitives_inspection(primitives: &DrawPrimitives) -> HostValue {
     record(vec![field("count", int(primitives.primitives.len()))])
 }

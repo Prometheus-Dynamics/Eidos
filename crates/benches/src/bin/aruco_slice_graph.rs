@@ -33,21 +33,19 @@
 //! to the complete frames'; any difference fails the run.
 #![allow(unsafe_code)]
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use daedalus::engine::{Engine, EngineConfig, HostGraph};
-use daedalus::runtime::handler_registry::HandlerRegistry;
-use daedalus::runtime::plugins::PluginRegistry;
-use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
+use daedalus::prelude::{Config, LoadOptions, LoadedHost, Registry, plan};
+use daedalus_cpu::CpuBackend;
+use eidos_core::{
+    BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FrameLease, FramePool, MediaFormat,
+    Resolution, packed_layouts,
+};
 use eidos_daedalus::aruco::Dictionary;
 use eidos_daedalus::templates::{TrackedDetectorTemplate, ports, tracked_detector_graph};
 use eidos_daedalus::types::{Detections, RefinedCorners};
-use styx_core::buffer::{
-    CompanionKind, CpuAccess, ExternalBacking, FrameProgress, FrameProgressRef,
-};
-use styx_core::daedalus::shared_frame_payload;
 
 type BoxError = Box<dyn std::error::Error>;
 
@@ -55,70 +53,51 @@ fn lease(
     pixels: &[u8],
     width: usize,
     height: usize,
-    pool: &BufferPool,
+    pool: &FramePool,
 ) -> Result<FrameLease, BoxError> {
     let resolution = Resolution::new(width as u32, height as u32).ok_or("invalid size")?;
-    let format = MediaFormat::new(FourCc::GREY, resolution, ColorSpace::Unknown);
-    let mut buffer = pool.lease();
-    buffer.resize(width * height);
-    buffer.as_mut_slice().copy_from_slice(pixels);
-    Ok(FrameLease::single_plane(
-        FrameMeta::new(format, 0),
-        buffer,
-        width * height,
-        width,
-    ))
+    let format = MediaFormat::new(
+        FourCc::GREY,
+        resolution,
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
+    let layouts = packed_layouts(FourCc::GREY, width as u32, height as u32, None, None)?;
+    let mut frame = pool.acquire(FrameEntry::new(0, 0, format, layouts))?;
+    {
+        let mut planes = frame.write().ok_or("frame not writable")?;
+        let plane = planes.plane(0).ok_or("missing plane 0")?;
+        plane.data[..pixels.len()].copy_from_slice(pixels);
+    }
+    Ok(frame)
 }
 
-fn half(pixels: &[u8], width: usize, height: usize) -> Vec<u8> {
-    let (w, h) = (width / 2, height / 2);
-    let mut out = vec![0u8; w * h];
-    for y in 0..h {
-        for x in 0..w {
-            let at = |dx: usize, dy: usize| u32::from(pixels[(2 * y + dy) * width + 2 * x + dx]);
-            out[y * w + x] = ((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1) + 2) / 4) as u8;
+/// Slice publication progress shared between the writer thread and the graph
+/// thread (Styx `next` frames are complete on acquisition, so this tracks the
+/// simulated readout pacing).
+struct SliceProgress {
+    rows: [AtomicU32; 2],
+}
+
+impl SliceProgress {
+    fn new(initial: [u32; 2]) -> Self {
+        Self {
+            rows: [AtomicU32::new(initial[0]), AtomicU32::new(initial[1])],
         }
     }
-    out
-}
 
-/// A plane whose bytes are final from the start, behind a progress the
-/// writer publishes: the rows a reader may read are the published ones.
-struct SlicedBacking {
-    bytes: Arc<Vec<u8>>,
-    progress: Arc<FrameProgress>,
-    output: usize,
-}
-
-impl ExternalBacking for SlicedBacking {
-    fn plane_data(&self, index: usize) -> Option<&[u8]> {
-        (index == 0).then(|| self.bytes.as_slice())
+    fn publish(&self, rows: [u32; 2]) {
+        self.rows[0].store(rows[0], Ordering::Release);
+        self.rows[1].store(rows[1], Ordering::Release);
     }
 
-    fn progress(&self) -> Option<FrameProgressRef<'_>> {
-        Some(self.progress.output(self.output))
+    fn complete(&self, rows: [u32; 2]) {
+        self.publish(rows);
     }
 
-    fn cpu_access(&self) -> CpuAccess {
-        CpuAccess::Cached
+    fn rows(&self, output: usize) -> u32 {
+        self.rows[output].load(Ordering::Acquire)
     }
-}
-
-fn sliced_lease(
-    like: &FrameLease,
-    bytes: &Arc<Vec<u8>>,
-    progress: &Arc<FrameProgress>,
-    output: usize,
-) -> FrameLease {
-    FrameLease::from_external(
-        like.meta().clone(),
-        like.layouts(),
-        styx_core::buffer::shared_backing(SlicedBacking {
-            bytes: Arc::clone(bytes),
-            progress: Arc::clone(progress),
-            output,
-        }),
-    )
 }
 
 /// Pins the calling thread to `cpu`.
@@ -202,7 +181,7 @@ fn spin_until(at: Instant) {
 /// One frame for the writer: its progress, the rows of each slice and when
 /// each lands.
 struct Job {
-    progress: Arc<FrameProgress>,
+    progress: Arc<SliceProgress>,
     slices: Vec<([u32; 2], Instant)>,
     complete: [u32; 2],
     complete_at: Instant,
@@ -214,20 +193,27 @@ struct Output {
     refined: Vec<eidos_aruco::RefinedQuad>,
 }
 
-fn take(host: &mut HostGraph<HandlerRegistry>) -> Output {
+fn take(host: &mut LoadedHost) -> Result<Output, BoxError> {
     let mut output = Output::default();
-    if let Some(payload) = host.take_payload(ports::DETECTIONS)
-        && let Some(detections) = payload.get_ref::<Detections>()
+    if let Some(detections) = host
+        .host()
+        .take::<Detections>(ports::DETECTIONS)
+        .map_err(|e| format!("{e:?}"))?
     {
-        output.detections = detections.detections.items.clone();
+        output.detections = detections.detections.items;
     }
-    if let Some(payload) = host.take_payload(ports::REFINED_CORNERS)
-        && let Some(refined) = payload.get_ref::<RefinedCorners>()
+    if let Some(refined) = host
+        .host()
+        .take::<RefinedCorners>(ports::REFINED_CORNERS)
+        .map_err(|e| format!("{e:?}"))?
     {
-        output.refined = refined.corners.items.clone();
+        output.refined = refined.corners.items;
     }
-    let _ = host.take_payload(ports::REJECTED);
-    output
+    let _ = host
+        .host()
+        .take_value(ports::REJECTED)
+        .map_err(|e| format!("{e:?}"))?;
+    Ok(output)
 }
 
 fn percentiles(label: &str, what: &str, values: &[f64]) {
@@ -287,25 +273,15 @@ fn main() -> Result<(), BoxError> {
     pin(cpu)?;
     let bytes = std::fs::read(&args[0])?;
     let frames_n = (bytes.len() / (width * height)).min(max_frames);
-    let pool = BufferPool::with_limits(3 * frames_n + 2, width * height, 3 * frames_n + 2);
-    // Per frame: the complete frame with its level, and their bytes.
+    let pool: FramePool<()> = FramePool::host(
+        (frames_n + 2).max(1),
+        BufferSize::new((width * height).max(1), 0),
+    )?;
     let mut frames = Vec::with_capacity(frames_n);
     for index in 0..frames_n {
         let pixels = &bytes[index * width * height..(index + 1) * width * height];
-        let level = half(pixels, width, height);
-        let level_lease = lease(&level, width / 2, height / 2, &pool)?;
-        let frame = lease(pixels, width, height, &pool)?
-            .with_companion(
-                CompanionKind::Pyramid { level: 1 },
-                lease(&level, width / 2, height / 2, &pool)?,
-            )
-            .map_err(|_| "level companion")?;
-        frames.push((
-            Arc::new(frame),
-            level_lease,
-            Arc::new(pixels.to_vec()),
-            Arc::new(level),
-        ));
+        let frame = lease(pixels, width, height, &pool)?;
+        frames.push(Arc::new(frame));
     }
     drop(bytes);
     let level_height = height / 2;
@@ -355,12 +331,14 @@ fn main() -> Result<(), BoxError> {
         })
     };
 
-    let mut registry = PluginRegistry::new();
-    eidos_daedalus::install(&mut registry)?;
-    let compile = || -> Result<HostGraph<HandlerRegistry>, BoxError> {
+    let mut registry = Registry::new();
+    eidos_daedalus::register(&mut registry)?;
+    let compile = || -> Result<LoadedHost, BoxError> {
         let template = TrackedDetectorTemplate::new(dictionary, track_every);
-        Ok(Engine::new(EngineConfig::default())?
-            .compile_registry(&registry, tracked_detector_graph(&registry, &template)?)?)
+        let graph = tracked_detector_graph(&template)?;
+        let planned = plan(&graph, &registry, &[&CpuBackend], &Config::default())
+            .map_err(|e| format!("{e:?}"))?;
+        LoadedHost::load(planned, LoadOptions::default()).map_err(|e| format!("{e:?}").into())
     };
     let cycles = Counter::new(0);
     let instructions = Counter::new(1);
@@ -373,15 +351,17 @@ fn main() -> Result<(), BoxError> {
         let mut ticks = Vec::with_capacity(frames_n);
         let mut outputs = Vec::with_capacity(frames_n);
         let (mut whole_cycles, mut whole_instructions) = (Vec::new(), Vec::new());
-        for (frame, ..) in &frames {
+        for frame in &frames {
             let (cycles_before, instructions_before) = (cycles.read(), instructions.read());
             let start = Instant::now();
-            host.push_payload(ports::FRAME, shared_frame_payload(Arc::clone(frame)));
-            let telemetry = host.tick()?;
-            if let Some(failure) = telemetry.errors.first() {
-                return Err(format!("node {} failed: {}", failure.node_id, failure.message).into());
+            host.host()
+                .feed_typed(ports::FRAME, Arc::clone(frame))
+                .map_err(|e| format!("{e:?}"))?;
+            let _report = host.step().map_err(|e| format!("{e:?}"))?;
+            if let Some(fault) = host.fault_reports().next() {
+                return Err(format!("node {:?} failed: {}", fault.node(), fault.reason()).into());
             }
-            let output = take(&mut host);
+            let output = take(&mut host)?;
             ticks.push(start.elapsed().as_secs_f64() * 1e3);
             whole_cycles.push(cycles.read() - cycles_before);
             whole_instructions.push(instructions.read() - instructions_before);
@@ -391,14 +371,8 @@ fn main() -> Result<(), BoxError> {
         let mut host = compile()?;
         let mut after_last = Vec::with_capacity(frames_n);
         let (mut sliced_cycles, mut sliced_instructions) = (Vec::new(), Vec::new());
-        for (index, (frame, level, frame_bytes, level_bytes)) in frames.iter().enumerate() {
-            let progress = Arc::new(FrameProgress::new([0, 0]));
-            let sliced = sliced_lease(frame, frame_bytes, &progress, 0)
-                .with_companion(
-                    CompanionKind::Pyramid { level: 1 },
-                    sliced_lease(level, level_bytes, &progress, 1),
-                )
-                .map_err(|_| "level companion")?;
+        for (index, frame) in frames.iter().enumerate() {
+            let progress = Arc::new(SliceProgress::new([0, 0]));
             let start = Instant::now() + Duration::from_micros(300);
             let slices = ends[..ends.len() - 1]
                 .iter()
@@ -414,17 +388,19 @@ fn main() -> Result<(), BoxError> {
             })?;
             // Handed out once the first slice has landed.
             if let Some(first_at) = first_at {
-                while Instant::now() < first_at || progress.output(0).rows() == 0 {
+                while Instant::now() < first_at || progress.rows(0) == 0 {
                     core::hint::spin_loop();
                 }
             }
             let (cycles_before, instructions_before) = (cycles.read(), instructions.read());
-            host.push_payload(ports::FRAME, shared_frame_payload(Arc::new(sliced)));
-            let telemetry = host.tick()?;
-            if let Some(failure) = telemetry.errors.first() {
-                return Err(format!("node {} failed: {}", failure.node_id, failure.message).into());
+            host.host()
+                .feed_typed(ports::FRAME, Arc::clone(frame))
+                .map_err(|e| format!("{e:?}"))?;
+            let _report = host.step().map_err(|e| format!("{e:?}"))?;
+            if let Some(fault) = host.fault_reports().next() {
+                return Err(format!("node {:?} failed: {}", fault.node(), fault.reason()).into());
             }
-            let output = take(&mut host);
+            let output = take(&mut host)?;
             let end = base.elapsed().as_nanos() as u64;
             sliced_cycles.push(cycles.read() - cycles_before);
             sliced_instructions.push(instructions.read() - instructions_before);

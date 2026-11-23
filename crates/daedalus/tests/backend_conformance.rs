@@ -17,6 +17,7 @@
 //! The report (one line per op and backend: `conformance <op> <backend>
 //! <status> <detail>`) is printed for the CI log.
 
+#![cfg(feature = "gpu")]
 #![allow(clippy::print_stderr)] // the report is the output
 
 use eidos_calibration::{

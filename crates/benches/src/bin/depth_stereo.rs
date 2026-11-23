@@ -83,7 +83,7 @@ fn main() -> Result<(), BoxError> {
             let mut matcher = StereoSgbm::new(sgbm);
             for _ in 0..repeat {
                 let start = Instant::now();
-                matcher.compute(left, right, &mut out)?;
+                matcher.compute(left.as_borrowed(), right.as_borrowed(), &mut out)?;
                 times.push(start.elapsed().as_secs_f64());
             }
         }
@@ -91,7 +91,7 @@ fn main() -> Result<(), BoxError> {
             let mut matcher = StereoBm::new(bm);
             for _ in 0..repeat {
                 let start = Instant::now();
-                matcher.compute(left, right, &mut out)?;
+                matcher.compute(left.as_borrowed(), right.as_borrowed(), &mut out)?;
                 times.push(start.elapsed().as_secs_f64());
             }
         }

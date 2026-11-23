@@ -116,7 +116,8 @@ use eidos_aruco::{
 use eidos_benches::{HeapCallStats, heap_counter};
 use eidos_core::stage_timing::{CopyStats, FrameKey, ScratchUse, instant_ns};
 use eidos_core::{
-    BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MaskFrame, MediaFormat, Resolution,
+    BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FrameLease, FramePool, Layouts,
+    MaskFrame, MediaFormat, Resolution, allocate_host_frame, layouts_from_slice,
     plane_layout_with_stride,
 };
 use eidos_detectors::aruco::{
@@ -474,6 +475,21 @@ struct Outputs {
     unmatched: Option<BufWriter<fs::File>>,
 }
 
+pub(crate) struct VideoFrame {
+    pub(crate) full: FrameLease,
+    pub(crate) levels: eidos_frame::pyramid::FrameLevels,
+}
+
+impl VideoFrame {
+    pub(crate) fn level(&self, level: u8) -> Option<&FrameLease> {
+        if level == 0 {
+            Some(&self.full)
+        } else {
+            self.levels.level(level)
+        }
+    }
+}
+
 struct Pipeline {
     full_width: usize,
     full_height: usize,
@@ -482,7 +498,6 @@ struct Pipeline {
     corners: CornerMode,
     edge_offset: f32,
     predecode: Predecode,
-    pyramid_pool: BufferPool,
     mask_prep: ArucoMaskPrep,
     quad_finder: CandidateQuadFinder,
     predecode_refiner: CornerRefiner,
@@ -526,7 +541,6 @@ impl Pipeline {
             corners: args.corners,
             edge_offset: args.edge_offset,
             predecode: args.predecode,
-            pyramid_pool: BufferPool::lazy(0, 2),
             mask_prep: ArucoMaskPrep::new(args.mask),
             quad_finder: CandidateQuadFinder::new(args.quads),
             predecode_refiner: CornerRefiner::default(),
@@ -561,16 +575,18 @@ impl Pipeline {
     }
 
     /// Attaches the half-size level to `frame` when the run needs it.
-    fn pyramid(&self, frame: FrameLease) -> BoxResult<FrameLease> {
-        if self.level == 0 {
+    fn pyramid(&self, mut frame: VideoFrame) -> BoxResult<VideoFrame> {
+        if self.level == 0 || frame.levels.level(self.level).is_some() {
             return Ok(frame);
         }
-        Ok(frame.with_box_pyramid_in(1, 1, &self.pyramid_pool)?)
+        let half = eidos_frame::pyramid::box_downscale_luma(&frame.full, 1)?;
+        frame.levels.push(half);
+        Ok(frame)
     }
 
-    fn mask(&mut self, frame: &FrameLease) -> BoxResult<()> {
+    fn mask(&mut self, frame: &VideoFrame) -> BoxResult<()> {
         let source = frame
-            .pyramid_level(self.level)
+            .level(self.level)
             .ok_or("frame has no pyramid level")?;
         match self.route {
             Route::Runs => {
@@ -582,13 +598,18 @@ impl Pipeline {
                 self.substage_ns[3] += diagnostics.runs_ns;
             }
             Route::Mask => {
-                let resolution = source.meta().format.resolution;
+                let resolution = source.format().resolution;
                 // Every frame of a video has the same size.
                 if self.mask.is_none() {
-                    let format = MediaFormat::new(FourCc::R8, resolution, ColorSpace::Unknown);
-                    self.mask = Some(MaskFrame::from_frame_unchecked(
-                        FrameLease::allocate_host_owned(format, 0)?,
-                    ));
+                    let format = MediaFormat::new(
+                        FourCc::R8,
+                        resolution,
+                        ColorSpace::Unknown,
+                        ColorRange::Unknown,
+                    );
+                    self.mask = Some(MaskFrame::from_frame_unchecked(allocate_host_frame(
+                        format, 0, None, None,
+                    )?));
                 }
                 let dst = self.mask.as_mut().ok_or("mask missing")?;
                 self.mask_prep
@@ -598,11 +619,11 @@ impl Pipeline {
         Ok(())
     }
 
-    fn quads(&mut self, frame: &FrameLease) -> BoxResult<()> {
+    fn quads(&mut self, frame: &VideoFrame) -> BoxResult<()> {
         let source = frame
-            .pyramid_level(self.level)
+            .level(self.level)
             .ok_or("frame has no pyramid level")?;
-        let resolution = source.meta().format.resolution;
+        let resolution = source.format().resolution;
         let level_size = (
             resolution.width.get() as usize,
             resolution.height.get() as usize,
@@ -757,25 +778,19 @@ impl Pipeline {
     }
 }
 
-/// The frame's metadata: its index as sequence number (native backend
-/// metadata) and, with `--fps`, a stream-relative timestamp; the index as
-/// timestamp otherwise.
-fn frame_meta(format: MediaFormat, index: usize, fps: Option<f64>) -> FrameMeta {
+/// The frame's entry: its index as id and, with `--fps`, a stream-relative
+/// timestamp in nanoseconds; the index as timestamp otherwise.
+fn frame_entry(
+    format: MediaFormat,
+    layouts: Layouts,
+    index: usize,
+    fps: Option<f64>,
+) -> FrameEntry {
     let timestamp = match fps {
         Some(fps) if fps > 0.0 => (index as f64 * 1e9 / fps).round() as u64,
         _ => index as u64,
     };
-    let mut meta = FrameMeta::new(format, timestamp);
-    meta.backend = Some(styx_core::buffer::BackendFrameMeta::Native(
-        styx_core::buffer::NativeFrameMeta {
-            sequence: index as u32,
-            ..Default::default()
-        },
-    ));
-    if fps.is_some() {
-        meta = meta.with_clock(styx_core::buffer::TimestampClock::StreamRelative);
-    }
-    meta
+    FrameEntry::new(index as u64, timestamp, format, layouts)
 }
 
 fn ns(start: Instant, end: Instant) -> u64 {
@@ -787,7 +802,7 @@ fn bytes_of<T>(len: usize) -> u64 {
 }
 
 fn plane_pixels(frame: &FrameLease) -> u64 {
-    let resolution = frame.meta().format.resolution;
+    let resolution = frame.format().resolution;
     u64::from(resolution.width.get()) * u64::from(resolution.height.get())
 }
 
@@ -798,7 +813,7 @@ impl Pipeline {
     fn stage_record(
         &mut self,
         index: usize,
-        frame: &FrameLease,
+        frame: &VideoFrame,
         args: &Args,
         t: [Instant; 8],
     ) -> FrameStageRecord {
@@ -809,14 +824,14 @@ impl Pipeline {
             ..StageEntry::default()
         };
         let mut stages = Vec::with_capacity(7);
-        let level = frame.pyramid_level(self.level);
+        let level = frame.level(self.level);
         let level_pixels = level.map_or(0, plane_pixels);
         if args.level > 0 {
             // The software pyramid: the half-size level box-downscaled here,
             // a copy a camera ISP companion would make unnecessary.
             let mut pyramid = entry("pyramid", t[0], t[1]);
             pyramid.bytes = StageBytes {
-                read: plane_pixels(frame),
+                read: plane_pixels(&frame.full),
                 written: level_pixels,
                 scratch_in_use: 0,
             };
@@ -923,7 +938,7 @@ impl Pipeline {
 
         FrameStageRecord {
             frame: index as u64,
-            key: FrameKey::of(frame),
+            key: FrameKey::of(&frame.full),
             start_ns: instant_ns(t[1]),
             end_ns: instant_ns(t[7]),
             stages,
@@ -986,12 +1001,11 @@ fn main() -> BoxResult<()> {
         ColorRange::Unknown,
     );
     let layout = plane_layout_with_stride(resolution.width, resolution.height, args.stride);
-    let frame_pool = BufferPool::with_limits(
+    let layouts = layouts_from_slice(&[layout])?;
+    let frame_pool: FramePool<()> = FramePool::host(
         RING_FRAMES + 2,
-        frame_bytes.max(layout.len),
-        RING_FRAMES + 2,
-    );
-    let ring_level_pool = BufferPool::lazy(0, RING_FRAMES + 2);
+        BufferSize::new(frame_bytes.max(layout.len).max(1), 0),
+    )?;
     let level_resolution = Resolution::new(args.width as u32 / 2, args.height as u32 / 2)
         .ok_or("invalid level resolution")?;
     let level_format = MediaFormat::new(
@@ -1005,12 +1019,12 @@ fn main() -> BoxResult<()> {
         level_resolution.height,
         args.width / 2,
     );
+    let level_layouts = layouts_from_slice(&[level_layout])?;
     let level_bytes = (args.width / 2) * (args.height / 2);
-    let level_pool = BufferPool::with_limits(
+    let level_pool: FramePool<()> = FramePool::host(
         RING_FRAMES + 2,
-        level_bytes.max(level_layout.len),
-        RING_FRAMES + 2,
-    );
+        BufferSize::new(level_bytes.max(level_layout.len).max(1), 0),
+    )?;
     let mut hasher = args.sha256_prefix.as_ref().map(|_| Sha256::new());
     let mut last_frame = None;
     let mut stage_detail = match &args.stage_detail {
@@ -1043,7 +1057,7 @@ fn main() -> BoxResult<()> {
             CacheMode::Cold => RING_FRAMES,
             CacheMode::Hot => 1,
         };
-        let mut ring: std::collections::VecDeque<(usize, FrameLease)> =
+        let mut ring: std::collections::VecDeque<(usize, VideoFrame)> =
             std::collections::VecDeque::with_capacity(ahead + 1);
         let (mut read_index, mut ended, mut processed) = (0usize, false, 0usize);
         loop {
@@ -1051,57 +1065,68 @@ fn main() -> BoxResult<()> {
                 break;
             }
             while !ended && ring.len() < ahead {
-                let mut buffer = frame_pool.lease();
-                buffer.resize(frame_bytes);
-                if !read_frame(&mut file, buffer.as_mut_slice())? {
+                let index = read_index;
+                let mut full = frame_pool.acquire(frame_entry(format, layouts, index, args.fps))?;
+                let read_ok = {
+                    let mut planes = full.write().ok_or("frame not writable")?;
+                    let plane = planes.plane(0).ok_or("missing plane 0")?;
+                    if !read_frame(&mut file, &mut plane.data[..frame_bytes])? {
+                        false
+                    } else {
+                        if run == 0
+                            && let Some(hasher) = hasher.as_mut()
+                        {
+                            hasher.update(&plane.data[..frame_bytes]);
+                        }
+                        true
+                    }
+                };
+                if !read_ok {
                     ended = true;
                     break;
                 }
                 let level = match level_file.as_mut() {
                     Some(level_file) => {
-                        let mut level = level_pool.lease();
-                        level.resize(level_bytes);
-                        if !read_frame(level_file, level.as_mut_slice())? {
+                        let mut level = level_pool.acquire(frame_entry(
+                            level_format,
+                            level_layouts,
+                            index,
+                            args.fps,
+                        ))?;
+                        let level_ok = {
+                            let mut planes = level.write().ok_or("level not writable")?;
+                            let plane = planes.plane(0).ok_or("missing level plane 0")?;
+                            read_frame(level_file, &mut plane.data[..level_bytes])?
+                        };
+                        if !level_ok {
                             return Err("--level-video ends before the video".into());
                         }
                         Some(level)
                     }
                     None => None,
                 };
-                if run == 0
-                    && let Some(hasher) = hasher.as_mut()
-                {
-                    hasher.update(buffer.as_slice());
-                }
-                let index = read_index;
                 read_index += 1;
                 if index < args.start {
                     continue;
                 }
-                let frame = FrameLease::single_plane(
-                    frame_meta(format, index, args.fps),
-                    buffer,
-                    layout.len,
-                    args.stride,
-                );
-                let frame = match level {
-                    Some(level) => frame.with_companion(
-                        styx_core::prelude::CompanionKind::Pyramid { level: 1 },
-                        FrameLease::single_plane(
-                            frame_meta(level_format, index, args.fps),
-                            level,
-                            level_layout.len,
-                            args.width / 2,
-                        ),
-                    )?,
+                let mut levels = eidos_frame::pyramid::FrameLevels::new();
+                match level {
+                    Some(level) => levels.push(level),
                     // Cold: the level is made as the frame arrives, so it is
                     // as cold as the frame when processed.
                     None if args.cache == CacheMode::Cold && args.level > 0 => {
-                        frame.with_box_pyramid_in(1, 1, &ring_level_pool)?
+                        let mut half = level_pool.acquire(frame_entry(
+                            level_format,
+                            level_layouts,
+                            index,
+                            args.fps,
+                        ))?;
+                        eidos_frame::pyramid::box_downscale_luma_into(&full, &mut half)?;
+                        levels.push(half);
                     }
-                    None => frame,
-                };
-                ring.push_back((index, frame));
+                    None => {}
+                }
+                ring.push_back((index, VideoFrame { full, levels }));
             }
             let Some((index, frame)) = ring.pop_front() else {
                 break;
@@ -1114,13 +1139,13 @@ fn main() -> BoxResult<()> {
             let t2 = Instant::now();
             pipeline.quads(&frame)?;
             let t3 = Instant::now();
-            pipeline.predecode(&frame)?;
+            pipeline.predecode(&frame.full)?;
             let t4 = Instant::now();
-            pipeline.decode(&frame)?;
+            pipeline.decode(&frame.full)?;
             let t5 = Instant::now();
-            pipeline.validate(&frame)?;
+            pipeline.validate(&frame.full)?;
             let t6 = Instant::now();
-            pipeline.refine(&frame)?;
+            pipeline.refine(&frame.full)?;
             let t7 = Instant::now();
 
             if let Some(detail) = stage_detail.as_mut() {
@@ -1150,12 +1175,12 @@ fn main() -> BoxResult<()> {
                     let r1 = Instant::now();
                     pipeline.quads(&frame)?;
                     let r2 = Instant::now();
-                    pipeline.predecode(&frame)?;
+                    pipeline.predecode(&frame.full)?;
                     let r3 = Instant::now();
-                    pipeline.decode(&frame)?;
+                    pipeline.decode(&frame.full)?;
                     let r4 = Instant::now();
-                    pipeline.validate(&frame)?;
-                    pipeline.refine(&frame)?;
+                    pipeline.validate(&frame.full)?;
+                    pipeline.refine(&frame.full)?;
                     let r5 = Instant::now();
                     for (slot, value) in
                         best.iter_mut()
@@ -1200,7 +1225,7 @@ fn main() -> BoxResult<()> {
                     .unwrap_or(&[]);
                 score_frame(
                     index,
-                    &frame,
+                    &frame.full,
                     &pipeline,
                     tags,
                     reference.is_some(),
@@ -1542,8 +1567,9 @@ fn score_frame(
 /// Saves the quad's bounding box, grown by half its size on each side, as a
 /// PNG with the quad's corners marked.
 fn save_crop(frame: &FrameLease, corners: &Corners, path: &std::path::Path) -> BoxResult<()> {
-    let rows = frame.luma_rows()?;
-    let (width, height) = (rows.row_bytes() as f32, rows.len() as f32);
+    let source = eidos_frame::luma_source(frame, eidos_frame::LumaPolicy::PreferNative)?;
+    let rows = source.rows()?;
+    let (width, height) = (rows.width() as f32, rows.len() as f32);
     let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
     for [x, y] in corners {
         x0 = x0.min(*x);
@@ -1560,7 +1586,7 @@ fn save_crop(frame: &FrameLease, corners: &Corners, path: &std::path::Path) -> B
     let scale = (256 / crop_w.max(crop_h)).clamp(1, 8);
     let mut image = image::GrayImage::new((crop_w * scale) as u32, (crop_h * scale) as u32);
     for y in 0..crop_h {
-        let row = rows.row(y0 + y).ok_or("crop row out of range")?;
+        let row = rows.row(y0 + y)?;
         let data = row.data();
         for x in 0..crop_w {
             let value = data[x0 + x];
@@ -1735,7 +1761,7 @@ fn print_errors(name: &str, values: &mut [f64]) {
 
 /// Heap activity of one steady-state call per stage, when the heap counter
 /// shim is preloaded.
-fn print_heap(pipeline: &mut Pipeline, frame: &FrameLease) -> BoxResult<()> {
+fn print_heap(pipeline: &mut Pipeline, frame: &VideoFrame) -> BoxResult<()> {
     let Some(counter) = heap_counter() else {
         return Ok(());
     };
@@ -1751,16 +1777,16 @@ fn print_heap(pipeline: &mut Pipeline, frame: &FrameLease) -> BoxResult<()> {
     let (result, stats) = counter.measure_call(|| pipeline.quads(frame));
     result?;
     report("quads", stats);
-    let (result, stats) = counter.measure_call(|| pipeline.predecode(frame));
+    let (result, stats) = counter.measure_call(|| pipeline.predecode(&frame.full));
     result?;
     report("predecode", stats);
-    let (result, stats) = counter.measure_call(|| pipeline.decode(frame));
+    let (result, stats) = counter.measure_call(|| pipeline.decode(&frame.full));
     result?;
     report("decode", stats);
-    let (result, stats) = counter.measure_call(|| pipeline.validate(frame));
+    let (result, stats) = counter.measure_call(|| pipeline.validate(&frame.full));
     result?;
     report("validate", stats);
-    let (result, stats) = counter.measure_call(|| pipeline.refine(frame));
+    let (result, stats) = counter.measure_call(|| pipeline.refine(&frame.full));
     result?;
     report("refine", stats);
     Ok(())
