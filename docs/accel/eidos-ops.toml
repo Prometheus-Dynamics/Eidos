@@ -488,7 +488,7 @@ platform_calls.copy = [["crates/mask/src/byte_mask_frame_copy.rs", "copy_from_sl
 rvv_ops = ["copy", "reconstruct_morphology"]
 wired_ops.apply_luma_arithmetic = [["crates/mask/src/ops/baseline/grayscale_arithmetic/mod.rs", "map_pair("]]
 wired_ops.combine = [["crates/frame/src/pixels/fallback/grayscale_difference.rs", "neon::combine_binary_mask_row"], ["crates/frame/src/pixels/fallback/grayscale_difference.rs", "x86::combine_binary_mask_row"]]
-wired_ops.fill = [["crates/mask/src/row_threshold_runs.rs", "fill_neon_aarch64("], ["crates/mask/src/ops/basic/mod.rs", "luma_vector::map_in_place"]]
+wired_ops.fill = [["crates/mask/src/ops/basic/mod.rs", "luma_vector::map_in_place"]]
 wired_ops.hit_or_miss = [["crates/mask/src/ops/baseline/hit_or_miss/mod.rs", "dispatch(Row {"]]
 wired_ops.invert = [["crates/mask/src/ops/basic/mod.rs", "luma_vector::map_in_place"], ["crates/mask/src/ops/basic/mod.rs", "luma_vector::native_or_wide"]]
 wired_ops.copy = [["crates/mask/src/byte_mask_frame_copy.rs", "copy_from_slice(&args.mask"]]
@@ -830,7 +830,7 @@ op_dirs = { fast = "fast/", good_features = "response/", orb = "orb/", brief = "
 # (inline assembly, own files) are listed in `armv7_ops` below.
 neon_own_ops = ["good_features", "orb", "brief", "feature_pyramid", "corner_subpix", "response_box_sums", "response_reach_scan"]
 wired_ops.feature_pyramid = [["crates/features/src/pyramid/mod.rs", "neon::plan_row"], ["crates/features/src/pyramid/mod.rs", "blur_row("]]
-wired_ops.corner_subpix = [["crates/features/src/subpix.rs", "refine_corners(image"]]
+wired_ops.corner_subpix = [["crates/features/src/subpix.rs", "refine_corners(&image"]]
 wired_ops.response_box_sums = [["crates/features/src/response/mod.rs", "row_sums3("]]
 wired_ops.response_reach_scan = [["crates/features/src/response/mod.rs", "reach_row(route, cov"]]
 # The reach scan: per-pixel bound marks of each region-search row (`reach_marks`, called from
@@ -1119,7 +1119,7 @@ neon_ops = ["run_quad_tracer"]
 neon_own_ops = ["run_quad_tracer"]
 # x86_64 (2026-11-08): the neighbour codes in AVX2, 32 pixels a step (the RVV lanes' form).
 x86_ops = ["run_quad_tracer"]
-wired_ops.run_quad_tracer = [["crates/contour/src/candidate_quads.rs", "trace_run_outer_contours("]]
+wired_ops.run_quad_tracer = [["crates/contour/src/candidate_quads.rs", "trace_run_outer_contours_with("]]
 
 [[family.variants]]
 # The NEON neighbour codes run on the in-order core class only (see the note above).
