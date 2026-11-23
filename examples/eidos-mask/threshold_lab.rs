@@ -2,7 +2,7 @@
 
 use std::{path::PathBuf, time::Instant};
 
-use eidos::{FrameLease, MaskFrame, mask};
+use eidos::{FrameLease, MaskFrame, core::FrameLeaseCompat as _, mask};
 use eidos_examples::{active_mask_pixels, default_image, load_luma_frame, new_mask};
 use image::GrayImage;
 use minifb::{Key, KeyRepeat, MouseButton, MouseMode, Window, WindowOptions};
