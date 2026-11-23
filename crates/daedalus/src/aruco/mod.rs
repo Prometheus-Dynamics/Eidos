@@ -35,7 +35,7 @@
 mod decode;
 mod group;
 mod mask;
-pub(crate) use mask::{LevelSource, shared_level, shared_resident};
+pub(crate) use mask::{LevelSource, shared_level};
 mod params;
 mod pose;
 mod quads;

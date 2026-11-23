@@ -66,7 +66,7 @@
 //!
 //! The node is stateful and not `shareable`: the mapper owns its map.
 
-use eidos_frame::{BorrowedLuma, RESIDENT_SLOTS};
+use eidos_frame::BorrowedLuma;
 use std::sync::Arc;
 
 use daedalus::host::HostValue;
@@ -81,7 +81,7 @@ use eidos_detectors::aruco::TrackedTagOutput;
 use eidos_mapping as mapping;
 use serde::{Deserialize, Serialize};
 
-use crate::aruco::{Dictionary, shared_resident};
+use crate::aruco::Dictionary;
 use crate::retry::Retry;
 use crate::support::{OutputPool, frame_size, node_error};
 use crate::types::{
@@ -1253,10 +1253,6 @@ pub struct MappingState {
     trajectory_ticks: std::collections::VecDeque<(u64, mapping::TrajectoryDelta)>,
     trajectories: OutputPool<MapTrajectory>,
     snapshots: OutputPool<MapSnapshot>,
-    /// The frame and its levels as the mapper reads them: an uncached one
-    /// as its host copy, made once per frame and shared with the other
-    /// stages; read in place otherwise.
-    resident: ResidentLevels,
     /// A mapper that failed past recovery (or could not be built): rebuilt
     /// after a capped backoff (`crate::retry`), never given up.
     rebuild: Retry,
@@ -1264,11 +1260,8 @@ pub struct MappingState {
     inject: u32,
     builds: u64,
     /// The last frame the mapper took, which its tracker reads on the next
-    /// tick: held when read in place, or as its copy in `previous_resident`
-    /// (`previous_copied`) when the CPU reads it uncached.
+    /// tick.
     previous: Option<Arc<FrameLease>>,
-    previous_resident: ResidentLevels,
-    previous_copied: bool,
 }
 
 impl MappingState {
@@ -1283,25 +1276,6 @@ impl MappingState {
     #[doc(hidden)]
     pub fn mapper_builds(&self) -> u64 {
         self.builds
-    }
-}
-
-/// The host copies of the frame (slot 0) and its pyramid levels (slot
-/// `level`) the CPU reads uncached, for this tick; `None` for the ones read
-/// in place.
-#[derive(Default)]
-struct ResidentLevels {
-    copies: [Option<Arc<FrameLease>>; RESIDENT_SLOTS],
-}
-
-impl ResidentLevels {
-    /// The plane to read for slot `level` (`plane` being the frame or that
-    /// level): its copy when staged uncached, else `plane`.
-    fn get<'a>(&'a self, level: usize, plane: &'a FrameLease) -> &'a FrameLease {
-        self.copies
-            .get(level)
-            .and_then(Option::as_deref)
-            .unwrap_or(plane)
     }
 }
 
@@ -1596,28 +1570,6 @@ fn log_output(
     )
 }
 
-/// On Styx `next`, frames carry no companion pyramid levels, so the mapper
-/// builds its own pyramid from level 0.
-fn host_pyramid<'a>(
-    _frame: &'a FrameLease,
-    _resident: &'a ResidentLevels,
-) -> Result<Vec<BorrowedLuma<'a>>, Fault> {
-    Ok(Vec::new())
-}
-
-/// Stages the frame (slot 0) in `resident`: the mapper reads it many times
-/// (calibration, LK, corners), so an uncached one is read through its host
-/// copy, made once per frame and shared with the other stages.
-fn stage_resident(frame: &Arc<FrameLease>, resident: &mut ResidentLevels) -> Result<(), Fault> {
-    let mut copies = eidos_core::stage_timing::CopyStats::default();
-    let [first, rest @ ..] = &mut resident.copies;
-    *first = shared_resident(frame, 0, frame, &mut copies).map_err(node_error)?;
-    for slot in rest.iter_mut() {
-        *slot = None;
-    }
-    Ok(())
-}
-
 #[node(
     id = "eidos:mapping.live_map",
     summary = "Live mapper: camera pose and a growing map from tags and features, with per-tick deltas and rate-limited snapshots",
@@ -1678,9 +1630,8 @@ pub fn mapping_live_map(
     let (width, height) = frame_size(&frame);
     let prior = self_cal_prior(calibration.as_ref(), lens, width, height)?;
     let calibration = calibration.filter(CameraCalibration::is_calibrated);
-    stage_resident(&frame, &mut state.resident)?;
     let (frame_width, frame_height) = {
-        let image = BorrowedLuma::from_frame(state.resident.get(0, &frame)).map_err(node_error)?;
+        let image = BorrowedLuma::from_frame(&frame).map_err(node_error)?;
         (image.width(), image.height())
     };
     let t_ns = frame.timestamp_ns() as i64;
@@ -1736,7 +1687,6 @@ pub fn mapping_live_map(
         state.builds += 1;
         state.epoch += 1;
         state.previous = None;
-        state.previous_copied = false;
         state.trajectory_ticks.clear();
         state.phase = match (&key.map, key.calibration) {
             (Some(map), _) => Phase::Mapping {
@@ -1764,22 +1714,16 @@ pub fn mapping_live_map(
         };
     }
 
-    // The internal detector (no detections wired in) reads the frame's own
-    // half-size level when the host attaches one and it is a box reduction
-    // (checked); with detections the calibrator does not read the frame.
+    // The internal detector (no detections wired in) builds the half-size
+    // level itself (on Styx `next` a frame carries no pyramid, see
+    // PYRAMID-ONCE in TODO.md); with detections the calibrator does not read
+    // the frame.
     if let Phase::Calibrating {
         calibrator, frames, ..
     } = &mut state.phase
     {
-        let calibration_levels = if tags.is_none() {
-            host_pyramid(&frame, &state.resident)?
-        } else {
-            Vec::new()
-        };
-        let grey = BorrowedLuma::from_frame(state.resident.get(0, &frame)).map_err(node_error)?;
-        calibrator
-            .observe_with_pyramid(grey, &calibration_levels, tags, t_ns)
-            .map_err(map_error)?;
+        let grey = BorrowedLuma::from_frame(&frame).map_err(node_error)?;
+        calibrator.observe(grey, tags, t_ns).map_err(map_error)?;
         *frames += 1;
     }
     let step = match &mut state.phase {
@@ -1868,15 +1812,8 @@ pub fn mapping_live_map(
     // due this frame replaces the mapper's camera, and once it has converged
     // the refiner is dropped.
     if let Some(calibrator) = refiner.as_mut() {
-        let calibration_levels = if tags.is_none() {
-            host_pyramid(&frame, &state.resident)?
-        } else {
-            Vec::new()
-        };
-        let grey = BorrowedLuma::from_frame(state.resident.get(0, &frame)).map_err(node_error)?;
-        calibrator
-            .observe_with_pyramid(grey, &calibration_levels, tags, t_ns)
-            .map_err(map_error)?;
+        let grey = BorrowedLuma::from_frame(&frame).map_err(node_error)?;
+        calibrator.observe(grey, tags, t_ns).map_err(map_error)?;
         if calibrator.refit_due() {
             if let Some(fit) = calibrator.refit().map_err(map_error)? {
                 mapper.update_calibration(fit.calibration);
@@ -1899,15 +1836,9 @@ pub fn mapping_live_map(
         // built for the frame (the same box reduction the mapper would build)
         // is taken instead of building it again.
         let shared_half = crate::aruco::shared_level(&frame, 1);
-        // The frame is read in place (or from its copy, when uncached), and the
-        // tracker reads the last tick's the same way.
-        let input = mapping::FrameInput::new(t_ns, state.resident.get(0, &frame));
-        let previous = if state.previous_copied {
-            Some(state.previous_resident.get(0, &frame))
-        } else {
-            state.previous.as_deref()
-        };
-        let input = match previous {
+        // The frame is read in place, and the tracker reads the last tick's.
+        let input = mapping::FrameInput::new(t_ns, &frame);
+        let input = match state.previous.as_deref() {
             Some(previous) => input.with_previous(previous),
             None => input,
         };
@@ -1942,9 +1873,7 @@ pub fn mapping_live_map(
         log_mapping("mapper recovered");
     }
     // The frame is the tracker's previous one on the next tick.
-    std::mem::swap(&mut state.resident, &mut state.previous_resident);
-    state.previous_copied = eidos_frame::ResidentLuma::is_uncached(&frame);
-    state.previous = (!state.previous_copied).then(|| Arc::clone(&frame));
+    state.previous = Some(Arc::clone(&frame));
 
     let pose = state.poses.fill(
         || Ok::<_, Fault>(MapPose::default()),

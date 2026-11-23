@@ -7,7 +7,6 @@ use daedalus::prelude::{NodeConfig, node};
 use daedalus_cpu_author::Fault;
 use eidos_aruco::{ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig};
 use eidos_core::{EidosError, FrameLease};
-use eidos_frame::ResidentLuma;
 use eidos_frame::pyramid::{box_downscale_luma, box_downscale_luma_into};
 use eidos_mask::AdaptiveThresholdConfig;
 
@@ -82,9 +81,7 @@ impl MaskPrepConfig {
 
 /// Picks the plane a mask stage thresholds: the frame's pyramid companion
 /// at the requested level, else a level downscaled here, else the frame.
-/// A companion or frame the CPU reads uncached is read through its host
-/// copy, made once per frame and shared by every stage (the eidos-frame
-/// `resident` policy); a downscaled level reads its source once, in place.
+/// The frame is read in place; a downscaled level reads its source once.
 #[derive(Default)]
 pub(crate) struct LevelSource {
     /// The levels below the requested one this call built, then the
@@ -109,8 +106,6 @@ struct SharedLevels {
     /// Level `Arc`s no entry uses, to fill again (their buffers belong to
     /// the stages' pools, so only a level replaces them).
     spare: Vec<Arc<FrameLease>>,
-    /// Host copies no entry uses, to refill (their own buffers).
-    spare_copies: Vec<Arc<FrameLease>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,8 +131,6 @@ struct SharedLevel {
     frame: FrameKey,
     level: u8,
     plane: Arc<FrameLease>,
-    /// `plane` is a host copy, not a pool level.
-    copy: bool,
 }
 
 /// Frames in flight whose levels are kept (several graphs or cameras).
@@ -146,7 +139,6 @@ const SHARED_LEVEL_ENTRIES: usize = 8;
 static SHARED_LEVELS: Mutex<SharedLevels> = Mutex::new(SharedLevels {
     entries: Vec::new(),
     spare: Vec::new(),
-    spare_copies: Vec::new(),
 });
 
 impl SharedLevels {
@@ -188,40 +180,7 @@ impl SharedLevels {
             }
             None => Arc::new(box_downscale_luma(src, LEVEL_STRIDE_ALIGNMENT)?),
         };
-        Ok(self.push(frame, level, plane, false))
-    }
-
-    /// The host copy of `plane` (level `level` of `frame`, 0 for the frame
-    /// itself, which the CPU reads uncached), and whether this call made it:
-    /// the first stage to ask copies it, into a spare of the same size when
-    /// one is free, and the others reuse it.
-    fn resident(
-        &mut self,
-        frame: &FrameLease,
-        level: u8,
-        plane: &FrameLease,
-    ) -> Result<(Arc<FrameLease>, bool), EidosError> {
-        if let Some(copy) = self.find(frame, level) {
-            return Ok((copy, false));
-        }
-        self.make_room();
-        let mut refilled = None;
-        for index in 0..self.spare_copies.len() {
-            if !unique(&self.spare_copies[index]) {
-                continue;
-            }
-            if let Some(slot) = Arc::get_mut(&mut self.spare_copies[index])
-                && ResidentLuma::refill(slot, plane)?
-            {
-                refilled = Some(index);
-                break;
-            }
-        }
-        let copy = match refilled {
-            Some(index) => self.spare_copies.swap_remove(index),
-            None => Arc::new(ResidentLuma::host_copy(plane)?),
-        };
-        Ok((self.push(frame, level, copy, true), true))
+        Ok(self.push(frame, level, plane))
     }
 
     /// Reserves the lists once, and frees an entry when they are full,
@@ -232,7 +191,6 @@ impl SharedLevels {
         if self.entries.capacity() == 0 {
             self.entries.reserve_exact(SHARED_LEVEL_ENTRIES);
             self.spare.reserve_exact(2 * SHARED_LEVEL_ENTRIES);
-            self.spare_copies.reserve_exact(2 * SHARED_LEVEL_ENTRIES);
         }
         if self.entries.len() >= SHARED_LEVEL_ENTRIES {
             let index = self
@@ -247,32 +205,19 @@ impl SharedLevels {
 
     /// Records `plane` as level `level` of `frame` (after
     /// [`SharedLevels::make_room`]).
-    fn push(
-        &mut self,
-        frame: &FrameLease,
-        level: u8,
-        plane: Arc<FrameLease>,
-        copy: bool,
-    ) -> Arc<FrameLease> {
+    fn push(&mut self, frame: &FrameLease, level: u8, plane: Arc<FrameLease>) -> Arc<FrameLease> {
         self.entries.push(SharedLevel {
             frame: FrameKey::of(frame),
             level,
             plane: Arc::clone(&plane),
-            copy,
         });
         plane
     }
 
-    /// Keeps `entry`'s `Arc` with the spares of its kind, while there is
-    /// room.
+    /// Keeps `entry`'s `Arc` with the spares, while there is room.
     fn park(&mut self, entry: SharedLevel) {
-        let spares = if entry.copy {
-            &mut self.spare_copies
-        } else {
-            &mut self.spare
-        };
-        if spares.len() < spares.capacity() {
-            spares.push(entry.plane);
+        if self.spare.len() < self.spare.capacity() {
+            self.spare.push(entry.plane);
         }
     }
 }
@@ -287,32 +232,6 @@ pub(crate) fn shared_level(frame: &FrameLease, level: u8) -> Option<Arc<FrameLea
 /// No stage holds `plane`: a spare free to fill again.
 fn unique(plane: &Arc<FrameLease>) -> bool {
     Arc::strong_count(plane) == 1 && Arc::weak_count(plane) == 0
-}
-
-/// `plane` (level `level` of `frame`, 0 for the frame) as the stages read
-/// it: the shared host copy when the CPU reads it uncached
-/// (`ResidentLuma::is_uncached`), made by the first stage to ask for this
-/// frame (with `copies` counting it), else `None`: read in place. `frame`
-/// is complete.
-pub(crate) fn shared_resident(
-    frame: &FrameLease,
-    level: u8,
-    plane: &FrameLease,
-    copies: &mut CopyStats,
-) -> Result<Option<Arc<FrameLease>>, EidosError> {
-    if !ResidentLuma::is_uncached(plane) {
-        return Ok(None);
-    }
-    let (copy, made) = SHARED_LEVELS
-        .lock()
-        .map_err(|_| EidosError::InvalidFrameDescriptor {
-            reason: "shared pyramid levels lock poisoned",
-        })?
-        .resident(frame, level, plane)?;
-    if made {
-        copies.add(plane_pixels(&copy) as usize, 0);
-    }
-    Ok(Some(copy))
 }
 
 /// Pixels of `frame`'s visible plane (one byte each for luma).
@@ -344,11 +263,7 @@ impl LevelSource {
             }
         };
         if level == 0 || !downscale_missing {
-            let read = match shared_resident(frame, 0, frame, &mut self.copies)? {
-                Some(copy) => &**self.shared.insert(copy),
-                None => frame,
-            };
-            return Ok((read, placement(0, read)));
+            return Ok((frame, placement(0, frame)));
         }
         let start: &FrameLease = frame;
         let mut shared = SHARED_LEVELS

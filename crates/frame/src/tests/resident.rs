@@ -1,6 +1,5 @@
-//! ResidentLuma tests: host and mapped dma-buf frames read in place,
-//! unreadable ones are refused, and explicit host_copy / refill reuse memory
-//! without allocation once warm.
+//! ResidentLuma tests: host copies are bit-identical, refill reuses memory
+//! without allocation once warm, and unreadable frames are refused.
 
 use super::borrowed::allocations_during;
 use super::*;
@@ -90,20 +89,6 @@ fn rows_of(frame: &FrameLease) -> Vec<Vec<u8>> {
 }
 
 #[test]
-fn cached_dmabuf_frames_are_read_in_place() {
-    let frame = dmabuf_grey(37, 9, 40, 1);
-    let mut resident = ResidentLuma::new();
-    let read = resident.resident(0, &frame).expect("staged");
-    assert!(core::ptr::eq(read, &frame), "a cached frame is not copied");
-    validate_readable(read).expect("a cached dma-buf is readable");
-
-    let host = host_grey(37, 9, 40, 1);
-    assert!(!ResidentLuma::is_uncached(&host));
-    let read = resident.resident(0, &host).expect("staged");
-    assert!(core::ptr::eq(read, &host), "a host frame is not copied");
-}
-
-#[test]
 fn host_copy_produces_a_bit_identical_host_copy() {
     // Widths around the 128-byte NEON step, with padded rows.
     for (width, stride) in [(4, 6), (127, 128), (200, 256), (1280, 1280), (301, 320)] {
@@ -133,12 +118,8 @@ fn host_copy_produces_a_bit_identical_host_copy() {
 #[test]
 fn unreadable_frames_are_still_refused() {
     let frame = unmapped_dmabuf_grey(16, 4, 16);
-    assert!(!ResidentLuma::is_uncached(&frame));
-    let mut resident = ResidentLuma::new();
-    let read = resident.resident(0, &frame).expect("staged");
-    assert!(core::ptr::eq(read, &frame));
     assert!(matches!(
-        validate_readable(read),
+        validate_readable(&frame),
         Err(EidosError::FrameNotReadable {
             residency: FrameResidency::Dmabuf
         })
@@ -169,7 +150,7 @@ fn shared_host_copies_read_as_the_source_and_refill_in_place() {
     }
 }
 
-/// Copy-once costs on this core:
+/// Host copy costs on this core:
 ///
 /// `cargo test --release -p eidos-frame --lib resident_bench -- --ignored --nocapture`
 #[test]
@@ -192,15 +173,6 @@ fn resident_bench() {
             .fold(f64::MAX, f64::min)
     }
 
-    let mut resident = ResidentLuma::new();
-    let host = host_grey(1280, 800, 1280, 1);
-    let cached = dmabuf_grey(1280, 800, 1280, 1);
-    for (name, frame) in [("host", &host), ("cached dma-buf", &cached)] {
-        let ns = best(1_000_000, |_| {
-            black_box(resident.resident(0, black_box(frame)).expect("staged"));
-        });
-        println!("in place, {name}: {ns:.1} ns per frame");
-    }
     let sizes = [(1280, 800), (640, 400), (320, 200), (160, 100)];
     let frames: Vec<Vec<FrameLease>> = sizes
         .iter()

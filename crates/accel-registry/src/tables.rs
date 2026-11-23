@@ -13970,7 +13970,7 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     },
     Exempt {
         path: "crates/frame/src/resident.rs",
-        reason: "backend plumbing (copy-once host copies of uncached frames (ResidentLuma): one sequential pass, 128-byte NEON64 loads, the platform memcpy elsewhere)",
+        reason: "backend plumbing (host copies of luma planes (ResidentLuma::host_copy, refill): one sequential pass, 128-byte NEON64 loads, the platform memcpy elsewhere)",
     },
     Exempt {
         path: "crates/frame/src/row_kernels/median.rs",

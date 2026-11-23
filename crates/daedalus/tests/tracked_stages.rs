@@ -326,9 +326,9 @@ fn staged_tracked_groups_report_what_the_library_detector_reports() {
     assert!(coverage.detections > coverage.frames, "{coverage:?}");
 }
 
-/// Frames and levels the CPU reads uncached: the staged group reads them
-/// through the one host copy per frame and reports what it reports for the
-/// same frames in host memory.
+/// Frames from the `uncached` helper (on Styx `next`, host copies: no
+/// uncached mapping to mock, ask B3): the staged group reads them in place
+/// and reports what it reports for the same frames in host memory.
 #[test]
 fn staged_group_reads_uncached_frames_as_host_frames() {
     let registry = registry();

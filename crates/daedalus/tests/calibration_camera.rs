@@ -221,9 +221,10 @@ fn the_target_is_a_payload_of_its_key() {
     assert!(payload.typed::<CalibrationTarget>().is_some());
 }
 
-/// A frame the CPU maps uncached (and its half level, which the target is
-/// searched in) is read through a host copy: the views are those of the
-/// same bytes in host memory.
+/// A frame from the `uncached` helper (on Styx `next`, a host copy: no
+/// uncached mapping to mock, ask B3) and its half level, which the target
+/// is searched in, are read in place: the views are those of the same bytes
+/// in host memory.
 #[test]
 fn uncached_frames_give_the_views_of_host_frames() {
     let frames: Vec<FrameLease> = (0..4)

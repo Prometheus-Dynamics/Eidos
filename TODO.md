@@ -159,6 +159,8 @@ Dependency order. The site counts come from the scope note.
   - Why: Styx `next` leaves pyramids to graph work, and the detectors, motion and mapping use levels.
   - Done when: every former companion or pyramid user reads Eidos levels, and detector and tracking outputs are byte-identical to dev.
   - Blocked by: A5.4.
+  - Removed on next (2026-11-23): the always-off `host_pyramid` stub in crates/daedalus/src/mapping.rs (returned an empty Vec, so the mapper's calibrator was never handed levels; it builds its own half level). Comes back as PYRAMID-ONCE below.
+  - [ ] **PYRAMID-ONCE.** One Eidos pyramid value per frame, built once, pool-backed, planner-placed conversion from styx:frame, read by level k by detectors/mapper/LK/dense; replaces SHARED_LEVELS and the four separate downscales; bit-identical 2x2 box.
 
 - [ ] **A11. Static and shared build forms**
   - What: the build forms carried over from the architecture leap, redone for the loader plugin and the in-process crates.
@@ -186,6 +188,7 @@ Asks to send, not sent. Eidos doesn't copy dependency features. Each gap is aske
 - [ ] **B2 (G2), Styx:** row progress on frames, for row-slice detection. It blocks A5.7.
   - Removed on next (2026-11-23): sliced-frame handling in the eidos-daedalus tracked group (plan/windows/fine_windows/fine_band slice paths, aruco/sliced.rs) and tests/sliced_frames.rs; on next the nodes get complete frames (no progress), so they read each frame whole. Comes back with B2: dev 66b14d66 crates/daedalus/src/aruco/sliced.rs, tests/sliced_frames.rs; the `sliced_quads` ports are kept inactive.
 - [ ] **B3 (G4), Styx:** a hint that memory is uncached, for the copy-once path. It is needed by A5.6 and by F1.
+  - Removed on next (2026-11-23): the copy-once path for frames the CPU reads uncached (ResidentLuma slots, is_uncached, mapping previous_copied; also the eidos-daedalus shared host copies it gated: `shared_resident`, `SharedLevels` copy spares, mapping `ResidentLevels`) and three tests of dev 66b14d66 crates/frame/src/tests/resident.rs: uncached_rows_copied_as_they_become_final_match_one_copy, a_slot_follows_its_frame_from_uncached_to_cached, uncached_copies_allocate_nothing_once_warm (plus, on next, cached_dmabuf_frames_are_read_in_place, which tested only the removed slots). This is the Rockchip copy-once path (O-ROCKUNC): a performance loss on boards whose ISP buffers are mapped uncached, not on the Raze (CM5). Comes back with B3. `ResidentLuma::host_copy` and `refill` stay as library functions.
 - [ ] **B4 (G5), Styx:** a safe wrapper for caller-owned or static memory. It is needed by A5.5.
 - [ ] **B5 (G9), Styx:** critical-section support for targets without compare-and-swap (riscv32imc). It is needed by A5.9 and A13.
 - [ ] **B6 (G8), Styx:** turning on Styx's Daedalus support must not pull in wgpu and the shared-memory ring. It blocks A1 in a CPU-only build.

@@ -122,7 +122,7 @@ ops = []
 [[family]]
 id = "frame.resident"
 crate = "frame"
-summary = "copy-once host copies of uncached frames (ResidentLuma): one sequential pass, 128-byte NEON64 loads, the platform memcpy elsewhere"
+summary = "host copies of luma planes (ResidentLuma::host_copy, refill): one sequential pass, 128-byte NEON64 loads, the platform memcpy elsewhere"
 claims = ["frame/src/resident.rs"]
 infrastructure = true
 ops = []
