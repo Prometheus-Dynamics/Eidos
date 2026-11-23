@@ -175,12 +175,10 @@ daedalus = { workspace = true, features = ["std", "runner"], optional = true }
 daedalus-cpu = { workspace = true, features = ["std"], optional = true }
 daedalus-registry = { workspace = true, optional = true }
 eidos-daedalus = { workspace = true, optional = true }
-# `graph`, `gpu` and `stage-metrics` only, bench tooling (no library crate
+# `graph` and `stage-metrics` only, bench tooling (no library crate
 # depends on it; already in the lockfile). `graph`: `aruco_slice_graph` pins
 # its threads. `stage-metrics`: the perf_event_open calls of
-# `stage_metrics::perf_counters`. `gpu`: `dense_map_node_bench --dmabuf 1` allocates its frames from the
-# system dma-heap (`memfd`-free dmabufs) to feed the frame import, and
-# `tests/gpu_frame_import.rs` checks the import with them.
+# `stage_metrics::perf_counters`.
 libc = { version = "0.2", optional = true }
 
 [features]
@@ -199,10 +197,6 @@ graph = [
 ]
 # The live path's finer stages (see eidos-mapping's `stage-trace`).
 stage-trace = ["eidos-mapping/stage-trace"]
-# The GPU paths of the graph nodes (`eidos-daedalus/gpu`, wgpu): `gpu_probe`,
-# and `dense_map_replay --backend gpu`.
-gpu = ["graph", "eidos-daedalus/gpu", "dep:libc"]
-gpu-test-throttle = ["gpu", "eidos-daedalus/gpu-test-throttle"]
 # Per-stage hardware counters (perf_event_open, Linux), heap allocations
 # and analytic bytes at the pipelines' stage boundaries
 # (`eidos_core::stage_probe`): `--stage-metrics OUT.csv` of tag_compare_bench,
@@ -355,11 +349,6 @@ path = "src/bin/lk_known_shift.rs"
 [[bin]]
 name = "stream_bandwidth"
 path = "src/bin/stream_bandwidth.rs"
-
-[[bin]]
-name = "gpu_probe"
-path = "src/bin/gpu_probe.rs"
-required-features = ["gpu"]
 
 [[bin]]
 name = "op_metrics"

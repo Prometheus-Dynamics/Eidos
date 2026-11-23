@@ -1,7 +1,6 @@
 //! The `estimation.solver` case: one step's Schur elimination of the
 //! landmarks (`eidos_estimation::Solver::schur_conformance`, the CPU's
-//! `eliminate` over every landmark) against
-//! `eidos_daedalus::gpu::GpuSchur`, bit for bit: the eliminated system, the
+//! `eliminate` over every landmark), bit for bit: the eliminated system, the
 //! right-hand side and every landmark's damped inverse, or `None` when a
 //! damped landmark block is not positive definite.
 //!
@@ -11,8 +10,8 @@
 //! poses and landmarks fixed, Levenberg-Marquardt damping from zero (no
 //! damping) to large, a landmark seen once with no damping (its block is
 //! singular: the CPU's pivot test refuses it), and landmark blocks whose
-//! diagonal falls below and past the damping clamp. No job is one the GPU
-//! refuses: every input is finite and normal or zero.
+//! diagonal falls below and past the damping clamp. Every input is finite
+//! and normal or zero.
 
 use eidos_calibration::{
     CameraCalibration, CameraIntrinsics, DistortionCoefficients, LensModel, PixelCoordinate,
@@ -25,9 +24,6 @@ use eidos_estimation::{
 };
 
 use super::{Input, Output};
-
-#[cfg(feature = "gpu")]
-type Device = eidos_daedalus::gpu::GpuDevice;
 
 struct Lcg(u64);
 
@@ -249,11 +245,4 @@ fn output(result: Option<SchurOutput>) -> Output {
 
 pub(super) fn schur_cpu(input: &Input) -> Output {
     output(cpu_step(input).1)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn schur_gpu(device: &Device, input: &Input) -> Output {
-    let mut kernel = eidos_daedalus::gpu::GpuSchur::new(device).expect("kernel");
-    let (parts, _) = cpu_step(input);
-    output(kernel.eliminate(device, &parts).expect("eliminate"))
 }

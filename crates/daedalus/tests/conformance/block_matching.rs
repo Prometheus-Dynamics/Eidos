@@ -1,7 +1,6 @@
 //! The `motion.flow` dense block matching case: `eidos_motion`'s
 //! `dense_block_matching` (on frames of each luma layout, tight and
-//! strided) against `eidos_daedalus::gpu::GpuBlockMatching`, vector for
-//! vector with the costs.
+//! strided), vector for vector with the costs.
 //!
 //! The jobs walk the CPU's routes: grid points whose blocks and searches
 //! stay inside the frame (the CPU's row spans) and those that reach past an
@@ -9,17 +8,14 @@
 //! short last grid cell, flat frames (every displacement ties, so the
 //! shortest wins), noise, and a textured frame moved by a whole-pixel shift;
 //! the packed, YUYV, UYVY and NV12 layouts and mixed pairs. No job is one
-//! a block radius past 2047 (its sum could pass the `u32` cost), which both
-//! refuse; every other radius and stride is at least one.
+//! a block radius past 2047 (its sum could pass the `u32` cost), which the
+//! CPU refuses; every other radius and stride is at least one.
 
 use eidos_frame::LumaPolicy;
 use eidos_motion::{DenseBlockMatchingConfig, FlowVector, dense_block_matching};
 
 use super::motion::{Layout, frame_of, layout_bytes, xorshift};
 use super::{Input, Output, texture};
-
-#[cfg(feature = "gpu")]
-type Device = eidos_daedalus::gpu::GpuDevice;
 
 /// Frame pairs (`others[0]` the current frame): noise of awkward sizes, a
 /// flat pair, and a texture moved by (2, -1).
@@ -164,43 +160,6 @@ pub(super) fn block_matching_cpu(input: &Input) -> Output {
             flow.grid_height,
         ];
         out.extend(flow_values(grid, &flow.vectors, &flow.costs));
-    }
-    Output::Floats(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn block_matching_gpu(device: &Device, input: &Input) -> Output {
-    use eidos_daedalus::gpu::{GpuBlockMatching, LumaImage};
-    let mut kernel = GpuBlockMatching::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for job in jobs(input) {
-        let (mut vectors, mut costs) = (Vec::new(), Vec::new());
-        let Ok((grid_width, grid_height)) = kernel.apply(
-            device,
-            job.config,
-            LumaImage {
-                kind: job.layouts.0.kind(),
-                data: &job.prev,
-            },
-            LumaImage {
-                kind: job.layouts.1.kind(),
-                data: &job.cur,
-            },
-            (job.w, job.h),
-            &mut vectors,
-            &mut costs,
-        ) else {
-            out.push(REFUSED);
-            continue;
-        };
-        let grid = [
-            job.w,
-            job.h,
-            job.config.stride as usize,
-            grid_width,
-            grid_height,
-        ];
-        out.extend(flow_values(grid, &vectors, &costs));
     }
     Output::Floats(out)
 }

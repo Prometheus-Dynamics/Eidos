@@ -1,6 +1,5 @@
 //! The `mapping.guided` cases: `eidos_mapping::guided_template` and
-//! `guided_align` against `eidos_daedalus::gpu::GpuGuided`, bit for bit,
-//! over a batch of jobs per input.
+//! `guided_align`, bit for bit, over a batch of jobs per input.
 //!
 //! Each input is a frame pair (a textured scene, then the scene moved,
 //! scaled or rotated, as levels 0 and 1; one with strided rows, one too
@@ -18,9 +17,6 @@ use eidos_frame::BorrowedLuma;
 use eidos_mapping::{GuidedReference, guided_align, guided_template};
 
 use super::{Input, Output};
-
-#[cfg(feature = "gpu")]
-type Device = eidos_daedalus::gpu::GpuDevice;
 
 fn texture(x: f32, y: f32) -> f32 {
     128.0
@@ -287,44 +283,15 @@ pub(super) fn template_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn template_gpu(device: &Device, input: &Input) -> Output {
-    let mut kernel = eidos_daedalus::gpu::GpuGuided::new(device).expect("kernel");
-    let p = pair_of(input);
-    let mut out = Vec::new();
-    for t in kernel
-        .templates(device, &template_jobs(&p))
-        .expect("templates")
-    {
-        push_template(&mut out, t);
-    }
-    Output::Bytes(out)
-}
-
 pub(super) fn align_cpu(input: &Input) -> Output {
     let p = pair_of(input);
     let (l0, l1) = views(&p);
     let mut out = Vec::new();
     for (levels, x, y, warp) in &p.jobs {
-        push_aligned(&mut out, guided_align(levels, *x, *y, *warp, l0, l1));
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn align_gpu(device: &Device, input: &Input) -> Output {
-    use eidos_daedalus::gpu::GuidedAlignJob;
-    let mut kernel = eidos_daedalus::gpu::GpuGuided::new(device).expect("kernel");
-    let p = pair_of(input);
-    let (l0, l1) = views(&p);
-    let jobs: Vec<GuidedAlignJob> = p
-        .jobs
-        .iter()
-        .map(|&(levels, x, y, warp)| GuidedAlignJob { levels, x, y, warp })
-        .collect();
-    let mut out = Vec::new();
-    for r in kernel.align(device, &jobs, l0, l1).expect("align") {
-        push_aligned(&mut out, r);
+        push_aligned(
+            &mut out,
+            guided_align(levels, *x, *y, *warp, l0.as_borrowed(), l1.as_borrowed()),
+        );
     }
     Output::Bytes(out)
 }

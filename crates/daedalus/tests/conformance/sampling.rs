@@ -1,6 +1,6 @@
 //! The `sampling.grid` cases: the grid-centre, cell, homography-grid, dense
 //! remap and patch samplers of eidos-sampling (the reference and this build's
-//! CPU path, tight and strided) against the GPU path, byte for byte.
+//! CPU path, tight and strided), byte for byte.
 //!
 //! A job is listed with whether the CPU must refuse it (a non-finite
 //! coordinate where the op checks, a tap outside the image under `Skip`, a
@@ -25,14 +25,6 @@ use eidos_sampling::{
 use super::filter_ops::{Variant, cases, frame_for, outcome, variants};
 use super::motion::{both_routes, xorshift};
 use super::{Input, Output};
-
-#[cfg(feature = "gpu")]
-use super::filter_ops::luma_image;
-#[cfg(feature = "gpu")]
-use eidos_daedalus::gpu::GpuSampling;
-
-#[cfg(feature = "gpu")]
-type Device = eidos_daedalus::gpu::GpuDevice;
 
 use BorderMode::{Clamp, Constant, Mirror, Reflect101, Repeat, Skip, Transparent};
 use CellSamplerMode::{AdaptiveThreshold, Majority, Max, Mean, Min};
@@ -818,7 +810,7 @@ fn cpu_job(variant: &Variant, job: &Job, direct: bool, pad: usize) -> Vec<u8> {
             interpolation,
         } => run(grid.cells_x * grid.cells_y, &mut |dst| {
             if direct {
-                sample_grid_luma_centers_into(job.border, rows, extent, *grid, *interpolation, dst)
+                sample_grid_luma_centers_into(job.border, &rows, extent, *grid, *interpolation, dst)
             } else {
                 LumaGridSampler::new().sample_centers(
                     job.border,
@@ -833,7 +825,7 @@ fn cpu_job(variant: &Variant, job: &Job, direct: bool, pad: usize) -> Vec<u8> {
             LumaGridSampler::new().sample_points_bilinear(job.border, source, points, dst)
         }),
         Op::Cells { mode, grid, cell } => run(grid.cells_x * grid.cells_y, &mut |dst| {
-            sample_cell_grid_luma_into(*mode, job.border, rows, extent, *grid, *cell, dst)
+            sample_cell_grid_luma_into(*mode, job.border, &rows, extent, *grid, *cell, dst)
         }),
         Op::Homography {
             matrix,
@@ -842,7 +834,7 @@ fn cpu_job(variant: &Variant, job: &Job, direct: bool, pad: usize) -> Vec<u8> {
         } => run(grid.cells_x * grid.cells_y, &mut |dst| {
             sample_homography_grid_luma_centers_into(
                 job.border,
-                rows,
+                &rows,
                 extent,
                 *matrix,
                 *grid,
@@ -903,73 +895,10 @@ fn run_cpu(input: &Input, jobs_of: fn(usize, usize) -> Vec<Job>, direct: bool) -
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-fn gpu_job(kernel: &mut GpuSampling, device: &Device, variant: &Variant, job: &Job) -> Vec<u8> {
-    let src = luma_image(variant);
-    let extent = size(variant.w, variant.h);
-    let border = job.border;
-    let result = match &job.op {
-        Op::Grid {
-            grid,
-            interpolation,
-        } => kernel.sample_centers(device, border, src, extent, *grid, *interpolation),
-        Op::Points(points) => kernel.sample_points_bilinear(device, border, src, extent, points),
-        Op::Cells { mode, grid, cell } => {
-            kernel.sample_cells(device, *mode, border, src, extent, *grid, *cell)
-        }
-        Op::Homography {
-            matrix,
-            grid,
-            interpolation,
-        } => kernel.sample_homography_centers(
-            device,
-            border,
-            src,
-            extent,
-            *matrix,
-            *grid,
-            *interpolation,
-        ),
-        Op::Nearest(map) => kernel.remap_nearest(device, border, src, extent, map),
-        Op::Linear(map) => kernel.remap_bilinear(device, border, src, extent, map),
-        Op::Patch { origin, size } => {
-            kernel.extract_patch(device, border, src, extent, *origin, *size)
-        }
-    };
-    outcome(result)
-}
-
-#[cfg(feature = "gpu")]
-fn run_gpu(device: &Device, input: &Input, jobs_of: fn(usize, usize) -> Vec<Job>) -> Output {
-    use std::cell::RefCell;
-    thread_local! {
-        static KERNEL: core::mem::ManuallyDrop<RefCell<Option<GpuSampling>>> =
-            const { core::mem::ManuallyDrop::new(RefCell::new(None)) };
-    }
-    KERNEL.with(|slot| {
-        let mut slot = slot.borrow_mut();
-        let kernel =
-            slot.get_or_insert_with(|| GpuSampling::new(device).expect("the sampling kernels"));
-        let mut out = Vec::new();
-        for variant in variants(input) {
-            let jobs = jobs_of(variant.w, variant.h);
-            for job in cases(&variant, &jobs) {
-                out.extend(gpu_job(kernel, device, &variant, &job));
-            }
-        }
-        Output::Bytes(out)
-    })
-}
-
 macro_rules! sampling_case {
-    ($jobs:expr, $direct:expr, $cpu:ident, $gpu:ident) => {
+    ($jobs:expr, $direct:expr, $cpu:ident) => {
         pub(super) fn $cpu(input: &Input) -> Output {
             run_cpu(input, $jobs, $direct)
-        }
-
-        #[cfg(feature = "gpu")]
-        pub(super) fn $gpu(device: &Device, input: &Input) -> Output {
-            run_gpu(device, input, $jobs)
         }
     };
 }
@@ -988,25 +917,10 @@ fn linear_remap_jobs(w: usize, h: usize) -> Vec<Job> {
     remap_jobs(w, h, true)
 }
 
-sampling_case!(grid_and_point_jobs, false, sample_grid_cpu, sample_grid_gpu);
-sampling_case!(
-    grid_jobs,
-    true,
-    sample_grid_direct_cpu,
-    sample_grid_direct_gpu
-);
-sampling_case!(cell_jobs, true, sample_cell_grid_cpu, sample_cell_grid_gpu);
-sampling_case!(
-    homography_jobs,
-    true,
-    sample_homography_grid_cpu,
-    sample_homography_grid_gpu
-);
-sampling_case!(nearest_remap_jobs, true, sample_remap_cpu, sample_remap_gpu);
-sampling_case!(
-    linear_remap_jobs,
-    true,
-    sample_remap_linear_cpu,
-    sample_remap_linear_gpu
-);
-sampling_case!(patch_jobs, true, extract_patch_cpu, extract_patch_gpu);
+sampling_case!(grid_and_point_jobs, false, sample_grid_cpu);
+sampling_case!(grid_jobs, true, sample_grid_direct_cpu);
+sampling_case!(cell_jobs, true, sample_cell_grid_cpu);
+sampling_case!(homography_jobs, true, sample_homography_grid_cpu);
+sampling_case!(nearest_remap_jobs, true, sample_remap_cpu);
+sampling_case!(linear_remap_jobs, true, sample_remap_linear_cpu);
+sampling_case!(patch_jobs, true, extract_patch_cpu);

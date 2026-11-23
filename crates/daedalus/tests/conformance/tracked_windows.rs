@@ -1,7 +1,6 @@
 //! The `detectors.tracked` case: `eidos_detectors::aruco::TrackWindowSearch::apply_windows_mask_into`
-//! (the tracked tag detector's window search) against
-//! `eidos_daedalus::gpu::GpuTrackedWindows`, quad for quad in order and the
-//! same pixel count, with the window mask and the full search's mask.
+//! (the tracked tag detector's window search), quad for quad in order and
+//! the same pixel count, with the window mask and the full search's mask.
 //!
 //! The levels are the run quad case's scenes (markers at every size,
 //! turned, at the edges, touching clutter; shapes at the gates' edges)
@@ -12,7 +11,7 @@
 //! overlapping so they merge), and small windows at the corners. The
 //! settings: the default mask prep and finder, a wider radius with other
 //! offsets, radius 1 without inversion, and no solid gate with a loose
-//! finder. No job is one the GPU refuses.
+//! finder.
 
 use eidos_aruco::{ArucoMaskPrepConfig, ArucoQuads, CandidateQuadFinderConfig};
 use eidos_detectors::aruco::{TrackRoi, TrackWindowSearch};
@@ -21,9 +20,6 @@ use eidos_mask::AdaptiveThresholdConfig;
 use super::motion::xorshift;
 use super::run_quads::run_quad_inputs;
 use super::{Input, Output, grey_frame, texture};
-
-#[cfg(feature = "gpu")]
-type Device = eidos_daedalus::gpu::GpuDevice;
 
 fn prep(radius: usize, offset: i16, invert: bool) -> ArucoMaskPrepConfig {
     ArucoMaskPrepConfig {
@@ -155,32 +151,6 @@ pub(super) fn tracked_cpu(input: &Input) -> Output {
                     .apply_windows_mask_into(&level, &windows, frame, full_mask, &mut quads)
                     .expect("window search");
                 push_quads(&mut out, &quads.items, pixels);
-            }
-        }
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn tracked_gpu(device: &Device, input: &Input) -> Output {
-    let mut kernel = eidos_daedalus::gpu::GpuTrackedWindows::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for search in searches() {
-        for (frame, windows) in window_sets(input) {
-            for full_mask in [false, true] {
-                let (quads, pixels) = kernel
-                    .apply(
-                        device,
-                        &search,
-                        &input.grey,
-                        input.width,
-                        input.height,
-                        &windows,
-                        frame,
-                        full_mask,
-                    )
-                    .expect("window search");
-                push_quads(&mut out, &quads, pixels);
             }
         }
     }

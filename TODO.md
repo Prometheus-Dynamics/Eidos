@@ -326,7 +326,12 @@ The alpha is for the Raze (CM5) only. Vision runs on the CPU (decision 4). Timin
 
 Deferred by the user on 2026-11-21 (decision 4): "the alpha runs vision on the CPU". Nothing here starts until the user lifts it.
 
-- [ ] **E1. (D12) The Eidos GPU layer on the next GPU model.** The ~26k-line wgpu layer (`crates/daedalus/src/gpu/`): its own device through `WgpuBackend::adopt`, or recording and shader nodes on `daedalus-wgpu`. Gated on Radeon, NVIDIA and llvmpipe.
+- [ ] **E1. (D12) The Eidos GPU layer on the next GPU model.**
+  - Removed from `next` (2026-11-23, its own commit "Port: remove the deferred GPU layer from next"): the `gpu` and `gpu-test-throttle` features (eidos-daedalus, eidos-benches), `crates/daedalus/src/gpu/` (~26k lines, WGSL shaders included), `src/gpu_invert.rs` (the `gpu.invert` node), every `cfg(feature = "gpu")` block (dense.rs, backend.rs, conformance tests), the GPU tests (`tests/gpu_*.rs`, `dense_map` GPU cases, benches `tests/gpu_frame_import.rs`), `gpu_probe` and the benches' dmabuf import, `scripts/gpu-conformance-adapters.sh`, the `gpu` lane of `scripts/ci-accel.sh`, and the GPU rows of `docs/accel/eidos-ops.toml`.
+  - Where the code is: dev at `66b14d66` (and the local commit `600528d8`). Re-port from there; nothing was rewritten.
+  - Kept for compatibility: `ComputeBackend::Gpu` parses and runs on the CPU (logged once as `cpu_no_gpu_build`); the dense node's `gpu_auto_off`, `timing.gpu_ms`, `status.backend_detail` and `status.lost_volumes` stay, inactive.
+  - What the re-port targets on Daedalus next, in place of `daedalus::gpu`, `transport` and `runtime`: `daedalus-wgpu` (`backends/wgpu`: `WgpuBackend::open/adopt/start`, `with_bytes`, `with_dmabuf`, `HostBytes`, `MappedBytes`, `GpuLease`, `readback`, `transfer`, `shader`, `record`); `daedalus-wgpu-author` (`#[node(backend = daedalus_wgpu_author(..))]`) for GPU node bodies; `daedalus-dmabuf` (`DmaBufMemory`, `DmaBufBacked`) with `with_dmabuf` for frame import; the `Backend` trait in `daedalus-backend` for plan-time choice (E3); `daedalus-vk-sys` for raw Vulkan. References: Daedalus `examples/04_gpu`, `testing/crates/wgpu-conformance`, `gpu-budgets`.
+  - Gated on Radeon, NVIDIA and llvmpipe.
 - [ ] **E2. (G6) Daedalus ask: a persistent GPU pipeline cache.** Only sent once E1 is lifted.
 - [ ] **E3. (D11, GPU half) GPU node bodies and CPU/GPU choice at plan time,** with a replan on fault.
 - [ ] **E4. GPU dense on V3D: the offload gate.** Round 11 is written, untested on board, and needs the v3d19 run.

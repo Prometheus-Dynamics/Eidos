@@ -1,8 +1,8 @@
 //! The `mask.components` cases, and the `mask.filters` area cleanups built
 //! on them: `eidos_mask::ConnectedComponents`, `RemoveSmallNoise` and
 //! `RemoveSmallHoles` (the reference and this build's CPU path, on a strided
-//! mask frame) against `eidos_daedalus::gpu::GpuComponents`: every label,
-//! every component (label, area, box) in order, every mask byte.
+//! mask frame): every label, every component (label, area, box) in order,
+//! every mask byte.
 //!
 //! The jobs walk the CPU's routes: 4- and 8-connected components; the label
 //! image of every algorithm (run length, block 2x2 run length, decision
@@ -12,8 +12,8 @@
 //! released between calls; the component filter at every bound (the dot
 //! grid included); the
 //! cleanups at areas 0, 1, 4, 64 and u32::MAX. The CPU must refuse the
-//! 65536 x 1 mask on every run-length route (16-bit runs) and the GPU with
-//! it; the decision tree and the hole fill take it.
+//! 65536 x 1 mask on every run-length route (16-bit runs); the decision
+//! tree and the hole fill take it.
 
 use eidos_mask::{
     AreaCleanupConfig, Component, ComponentFilterConfig, ConnectedComponents,
@@ -25,14 +25,6 @@ use super::contour::{contour_inputs, drawn, spiral};
 use super::mask::{mask_bytes, mask_frame};
 use super::motion::xorshift;
 use super::{Input, Output};
-
-#[cfg(feature = "gpu")]
-type Device = eidos_daedalus::gpu::GpuDevice;
-
-#[cfg(feature = "gpu")]
-fn kernel(device: &Device) -> eidos_daedalus::gpu::GpuComponents {
-    eidos_daedalus::gpu::GpuComponents::new(device).expect("kernel")
-}
 
 use ConnectedComponentsAlgorithm::{Block2x2RunLength, BlockDecisionTree, FloodFill, RunLength};
 
@@ -113,31 +105,6 @@ fn cpu_labels(
     }
 }
 
-#[cfg(feature = "gpu")]
-fn gpu_labels(
-    gpu: &mut eidos_daedalus::gpu::GpuComponents,
-    device: &Device,
-    algorithm: ConnectedComponentsAlgorithm,
-    connectivity: Connectivity,
-    input: &Input,
-    out: &mut Vec<u8>,
-) {
-    match gpu.label(
-        device,
-        algorithm,
-        connectivity,
-        input.width,
-        input.height,
-        &input.grey,
-    ) {
-        Ok((labels, items)) => {
-            encode_labels(out, &labels);
-            encode_components(out, &items);
-        }
-        Err(_) => out.push(REFUSED),
-    }
-}
-
 pub(super) fn labels_cpu(input: &Input) -> Output {
     let mut out = Vec::new();
     for connectivity in CONNECTIVITIES {
@@ -145,18 +112,6 @@ pub(super) fn labels_cpu(input: &Input) -> Output {
             let mut op =
                 ConnectedComponents::with_algorithm_and_connectivity(algorithm, connectivity);
             cpu_labels(&mut op, input, &mut out, |op, args| op.apply(args).is_ok());
-        }
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn labels_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = kernel(device);
-    let mut out = Vec::new();
-    for connectivity in CONNECTIVITIES {
-        for algorithm in LABEL_ALGORITHMS {
-            gpu_labels(&mut gpu, device, algorithm, connectivity, input, &mut out);
         }
     }
     Output::Bytes(out)
@@ -173,19 +128,6 @@ pub(super) fn stats_cpu(input: &Input) -> Output {
             &mut out,
             op.apply_without_label_image(ConnectedComponentsArgs { mask: &frame })
                 .map(|c| c.items.clone()),
-        );
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn stats_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = kernel(device);
-    let mut out = Vec::new();
-    for connectivity in CONNECTIVITIES {
-        encode(
-            &mut out,
-            gpu.stats(device, connectivity, input.width, input.height, &input.grey),
         );
     }
     Output::Bytes(out)
@@ -221,22 +163,6 @@ pub(super) fn release_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn release_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = kernel(device);
-    let mut out = Vec::new();
-    for connectivity in CONNECTIVITIES {
-        for mask in reuse_masks(input) {
-            encode(
-                &mut out,
-                gpu.stats(device, connectivity, input.width, input.height, &mask),
-            );
-            gpu.release_retained_workspace(device).expect("release");
-        }
-    }
-    Output::Bytes(out)
-}
-
 pub(super) fn block2x2_cpu(input: &Input) -> Output {
     let frame = mask_frame(&input.grey, input.width, input.height);
     let mut out = Vec::new();
@@ -253,27 +179,6 @@ pub(super) fn block2x2_cpu(input: &Input) -> Output {
         cpu_labels(&mut op, input, &mut out, |op, args| {
             op.apply_block2x2_run_length(args).is_ok()
         });
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn block2x2_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = kernel(device);
-    let mut out = Vec::new();
-    for connectivity in CONNECTIVITIES {
-        encode(
-            &mut out,
-            gpu.stats(device, connectivity, input.width, input.height, &input.grey),
-        );
-        gpu_labels(
-            &mut gpu,
-            device,
-            Block2x2RunLength,
-            connectivity,
-            input,
-            &mut out,
-        );
     }
     Output::Bytes(out)
 }
@@ -364,28 +269,6 @@ pub(super) fn filter_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn filter_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = kernel(device);
-    let mut out = Vec::new();
-    for connectivity in CONNECTIVITIES {
-        for filter in filters() {
-            encode(
-                &mut out,
-                gpu.stats_filtered(
-                    device,
-                    connectivity,
-                    filter,
-                    input.width,
-                    input.height,
-                    &input.grey,
-                ),
-            );
-        }
-    }
-    Output::Bytes(out)
-}
-
 // ---------------------------------------------------------------- cleanups
 
 const AREAS: [u32; 5] = [0, 1, 4, 64, u32::MAX];
@@ -404,21 +287,6 @@ fn cleanup_cpu(input: &Input, apply: impl Fn(u32, MaskInPlaceArgs<'_>) -> bool) 
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-fn cleanup_gpu(
-    input: &Input,
-    mut apply: impl FnMut(u32, &[u8]) -> Result<Vec<u8>, String>,
-) -> Output {
-    let mut out = Vec::new();
-    for max_area in AREAS {
-        match apply(max_area, &input.grey) {
-            Ok(mask) => out.extend(mask),
-            Err(_) => out.push(REFUSED),
-        }
-    }
-    Output::Bytes(out)
-}
-
 pub(super) fn noise_cpu(input: &Input) -> Output {
     cleanup_cpu(input, |max_area, args| {
         RemoveSmallNoise::new(AreaCleanupConfig { max_area })
@@ -427,26 +295,10 @@ pub(super) fn noise_cpu(input: &Input) -> Output {
     })
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn noise_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = kernel(device);
-    cleanup_gpu(input, |max_area, mask| {
-        gpu.remove_small_noise(device, max_area, input.width, input.height, mask)
-    })
-}
-
 pub(super) fn holes_cpu(input: &Input) -> Output {
     cleanup_cpu(input, |max_area, args| {
         RemoveSmallHoles::new(AreaCleanupConfig { max_area })
             .apply(args)
             .is_ok()
-    })
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn holes_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = kernel(device);
-    cleanup_gpu(input, |max_area, mask| {
-        gpu.remove_small_holes(device, max_area, input.width, input.height, mask)
     })
 }

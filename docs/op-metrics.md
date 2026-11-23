@@ -80,8 +80,7 @@ $P table --perf perf-x86.csv --cg cg-*.csv --qemu q-*.csv --mca mca.csv \
   write-allocate policy and replacement differ on the real cores).
 - DRAM bandwidth and the bandwidth-bound share of an op on a narrow bus (the
   CM5 rows of stage-metrics.md are the board numbers for the tag stages).
-- GPU kernels (their conformance lane runs on llvmpipe and real adapters;
-  per-op GPU work counts are not part of this page).
+- GPU kernels (the GPU layer is deferred on this line; see docs/gpu.md).
 
 ### Caveats of the counts
 

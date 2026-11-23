@@ -1,7 +1,7 @@
 //! The `contour.tracing` cases: `eidos_contour::ContourFinder` (the
-//! reference and this build's CPU path, on a strided mask frame) against
-//! `eidos_daedalus::gpu::GpuContourTracing`, contour for contour: every
-//! point in order, the hierarchy links and the measurements.
+//! reference and this build's CPU path, on a strided mask frame), contour
+//! for contour: every point in order, the hierarchy links and the
+//! measurements.
 //!
 //! The jobs walk the CPU's routes: each trace algorithm with 4- and
 //! 8-connected components, with and without holes, the chain approximations
@@ -12,7 +12,7 @@
 //! back, ChainApproxSimple, gated), the
 //! cropped CCOMP trace and its 8-, 16- and 32-bit label routes (the dot grid
 //! has more than 32766 borders). No job is one the CPU refuses: every mask
-//! is valid, so both sides must trace it.
+//! is valid, so the CPU must trace it.
 
 use eidos_contour::{
     ContourApproximationMode, ContourConnectivity, ContourFinder, ContourFinderArgs,
@@ -23,9 +23,6 @@ use eidos_contour::{
 use super::mask::mask_frame;
 use super::motion::xorshift;
 use super::{Input, Output, texture};
-
-#[cfg(feature = "gpu")]
-type Device = eidos_daedalus::gpu::GpuDevice;
 
 use ContourApproximationMode::{ChainApproxSimple, None as Plain, Tc89Kcos, Tc89L1};
 use ContourConnectivity::{Eight, Four};
@@ -312,47 +309,21 @@ fn run_cpu(input: &Input, jobs: Vec<ContourFinderConfig>) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-fn run_gpu(device: &Device, input: &Input, jobs: Vec<ContourFinderConfig>) -> Output {
-    let mut gpu = eidos_daedalus::gpu::GpuContourTracing::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for job in jobs {
-        let output = gpu
-            .find(device, job, input.width, input.height, &input.grey)
-            .expect("gpu contours");
-        encode(&mut out, &output);
-    }
-    Output::Bytes(out)
-}
-
 macro_rules! contour_case {
-    ($cpu:ident, $gpu:ident, $jobs:expr) => {
+    ($cpu:ident, $jobs:expr) => {
         pub(super) fn $cpu(input: &Input) -> Output {
             run_cpu(input, $jobs)
-        }
-
-        #[cfg(feature = "gpu")]
-        pub(super) fn $gpu(device: &Device, input: &Input) -> Output {
-            run_gpu(device, input, $jobs)
         }
     };
 }
 
-contour_case!(component_cpu, component_gpu, component_jobs(false));
-contour_case!(
-    component_external_cpu,
-    component_external_gpu,
-    component_jobs(true)
-);
-contour_case!(link_ccomp_cpu, link_ccomp_gpu, link_jobs(false));
-contour_case!(link_external_cpu, link_external_gpu, link_jobs(true));
-contour_case!(raster_cpu, raster_gpu, raster_jobs());
-contour_case!(
-    suzuki_external_cpu,
-    suzuki_external_gpu,
-    suzuki_external_jobs()
-);
-contour_case!(suzuki_ccomp_cpu, suzuki_ccomp_gpu, suzuki_ccomp_jobs());
+contour_case!(component_cpu, component_jobs(false));
+contour_case!(component_external_cpu, component_jobs(true));
+contour_case!(link_ccomp_cpu, link_jobs(false));
+contour_case!(link_external_cpu, link_jobs(true));
+contour_case!(raster_cpu, raster_jobs());
+contour_case!(suzuki_external_cpu, suzuki_external_jobs());
+contour_case!(suzuki_ccomp_cpu, suzuki_ccomp_jobs());
 
 /// The masks a reused finder traces in turn: the input, an empty mask, the
 /// input after releasing the retained scratch, and its complement.
@@ -393,24 +364,6 @@ pub(super) fn ccomp_reuse_cpu(input: &Input) -> Output {
                 finder.release_retained_scratch();
             }
             encode(&mut out, &cpu_trace(&mut finder, mask));
-        }
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn ccomp_reuse_gpu(device: &Device, input: &Input) -> Output {
-    let mut out = Vec::new();
-    for job in reuse_jobs() {
-        let mut gpu = eidos_daedalus::gpu::GpuContourTracing::new(device).expect("kernel");
-        for (i, mask) in reuse_masks(input).iter().enumerate() {
-            if i == 2 {
-                gpu.release_retained_scratch(device).expect("release");
-            }
-            let output = gpu
-                .find(device, job, mask.width, mask.height, &mask.grey)
-                .expect("gpu contours");
-            encode(&mut out, &output);
         }
     }
     Output::Bytes(out)

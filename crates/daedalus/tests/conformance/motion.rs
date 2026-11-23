@@ -1,15 +1,13 @@
 //! The `motion.pixels` cases: each eidos-motion pixel op on frames of every
 //! luma layout (the reference and this build's CPU path, tight and strided),
-//! and its GPU path (`eidos_daedalus::gpu::GpuMotion` and the background
-//! models), byte for byte. Every case lists its inputs once and both paths
-//! walk that list, so nothing is skipped on either side. 4:2:2 and 4:2:0
+//! byte for byte. Every case lists its inputs once and every path walks
+//! that list, so nothing is skipped. 4:2:2 and 4:2:0
 //! layouts exist at even sizes only, so their frames are built at the size
 //! rounded up to even.
 
+use eidos_core::FrameLeaseCompat;
 use eidos_core::{FrameLease, HeatMapFrame, MaskFrame, MotionMask};
 use eidos_frame::{FrameRoi, LumaPolicy};
-#[cfg(feature = "gpu")]
-use eidos_frame::{LumaSourceKind, PackedChannels};
 use eidos_mask::Components;
 use eidos_motion::{
     AbsoluteDifference, AbsoluteDifferenceArgs, AbsoluteDifferenceRoiArgs, BackgroundShadowPolicy,
@@ -25,12 +23,6 @@ use eidos_motion::{
 
 use super::mask::masks;
 use super::{FixtureFormat, FixtureSize, FrameFixture, Input, Output, texture};
-
-#[cfg(feature = "gpu")]
-use eidos_daedalus::gpu::{GpuMotion, GpuRunningAverage, GpuRunningVariance, LumaImage};
-
-#[cfg(feature = "gpu")]
-type Device = eidos_daedalus::gpu::GpuDevice;
 
 const SIZES: [(usize, usize); 8] = [
     (1, 1),
@@ -113,20 +105,6 @@ impl Layout {
             Self::Yuyv => FixtureFormat::Yuyv,
             Self::Uyvy => FixtureFormat::Uyvy,
             Self::Nv12 => FixtureFormat::Nv12,
-        }
-    }
-
-    #[cfg(feature = "gpu")]
-    pub(super) fn kind(self) -> LumaSourceKind {
-        match self {
-            Self::R8 | Self::Grey => LumaSourceKind::Native,
-            Self::Rgb => LumaSourceKind::PackedColor(PackedChannels::Rgb),
-            Self::Bgr => LumaSourceKind::PackedColor(PackedChannels::Bgr),
-            Self::Rgba => LumaSourceKind::PackedColor(PackedChannels::Rgba),
-            Self::Bgra => LumaSourceKind::PackedColor(PackedChannels::Bgra),
-            Self::Yuyv => LumaSourceKind::Yuyv,
-            Self::Uyvy => LumaSourceKind::Uyvy,
-            Self::Nv12 => LumaSourceKind::Nv12,
         }
     }
 
@@ -343,34 +321,6 @@ pub(super) fn absolute_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-fn luma(layout: Layout, data: &[u8]) -> LumaImage<'_> {
-    LumaImage {
-        kind: layout.kind(),
-        data,
-    }
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn absolute_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = GpuMotion::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for (pair, roi) in absolute_cases(input) {
-        out.extend(
-            gpu.absolute_difference(
-                device,
-                luma(pair.prev_layout, &pair.prev),
-                luma(pair.cur_layout, &pair.cur),
-                pair.w,
-                pair.h,
-                roi,
-            )
-            .expect("gpu abs diff"),
-        );
-    }
-    Output::Bytes(out)
-}
-
 // ------------------------------------------------------------------ difference
 
 const MODES: [DifferenceMode; 3] = [
@@ -451,27 +401,6 @@ pub(super) fn difference_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn difference_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = GpuMotion::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for (pair, config, roi) in difference_cases(input) {
-        out.extend(
-            gpu.difference(
-                device,
-                config,
-                luma(pair.prev_layout, &pair.prev),
-                luma(pair.cur_layout, &pair.cur),
-                pair.w,
-                pair.h,
-                roi,
-            )
-            .expect("gpu difference"),
-        );
-    }
-    Output::Bytes(out)
-}
-
 // ------------------------------------------------------- threshold difference
 
 fn threshold_cases(input: &Input) -> Vec<(Pair, ThresholdDifferenceConfig)> {
@@ -517,26 +446,6 @@ pub(super) fn threshold_cpu(input: &Input) -> Output {
                 .expect("threshold difference");
             tight_bytes(dst.as_frame(), w, h)
         }));
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn threshold_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = GpuMotion::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for (pair, config) in threshold_cases(input) {
-        out.extend(
-            gpu.threshold_difference(
-                device,
-                config,
-                luma(pair.prev_layout, &pair.prev),
-                luma(pair.cur_layout, &pair.cur),
-                pair.w,
-                pair.h,
-            )
-            .expect("gpu threshold difference"),
-        );
     }
     Output::Bytes(out)
 }
@@ -616,25 +525,6 @@ pub(super) fn scene_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn scene_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = GpuMotion::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for (pair, config) in scene_cases(input) {
-        let prev = luma(pair.prev_layout, &pair.prev);
-        let cur = luma(pair.cur_layout, &pair.cur);
-        let score = gpu
-            .scene_score(device, config, prev, cur, pair.w, pair.h)
-            .expect("gpu score");
-        score_bytes(&score, &mut out);
-        let report = gpu
-            .scene_report(device, config, prev, cur, pair.w, pair.h)
-            .expect("gpu report");
-        report_bytes(&report, &mut out);
-    }
-    Output::Bytes(out)
-}
-
 // ------------------------------------------------------------------ highlight
 
 const PACKED: [Layout; 4] = [Layout::Rgb, Layout::Bgr, Layout::Rgba, Layout::Bgra];
@@ -656,14 +546,6 @@ const COLORS: [HighlightColor; 3] = [
         b: 255,
     },
 ];
-
-#[cfg(feature = "gpu")]
-fn channels_of(layout: Layout) -> PackedChannels {
-    match layout.kind() {
-        LumaSourceKind::PackedColor(channels) => channels,
-        _ => unreachable!("packed layouts only"),
-    }
-}
 
 fn highlight_cases(input: &Input) -> Vec<(Layout, Vec<u8>, Vec<u8>)> {
     let (binary, valued) = masks(input);
@@ -704,33 +586,6 @@ pub(super) fn highlight_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn highlight_gpu(device: &Device, input: &Input) -> Output {
-    let (w, h) = (input.width, input.height);
-    let mut gpu = GpuMotion::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for (layout, frame, mask) in highlight_cases(input) {
-        for blend in BLENDS {
-            for color in COLORS {
-                out.extend(
-                    gpu.highlight(
-                        device,
-                        color,
-                        blend,
-                        channels_of(layout),
-                        w,
-                        h,
-                        &frame,
-                        &mask,
-                    )
-                    .expect("gpu highlight"),
-                );
-            }
-        }
-    }
-    Output::Bytes(out)
-}
-
 // ------------------------------------------------------------------- heat maps
 
 const DECAYS: [u8; 5] = [0, 1, 8, 128, 255];
@@ -746,19 +601,6 @@ pub(super) fn fade_cpu(input: &Input) -> Output {
                 .expect("fade");
             tight_bytes(heat.as_frame(), w, h)
         }));
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn fade_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = GpuMotion::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for decay in DECAYS {
-        out.extend(
-            gpu.heat_map_fade(device, decay, input.width, input.height, &input.grey)
-                .expect("gpu fade"),
-        );
     }
     Output::Bytes(out)
 }
@@ -786,31 +628,6 @@ pub(super) fn trail_cpu(input: &Input) -> Output {
                 .expect("trail");
                 tight_bytes(heat.as_frame(), w, h)
             }));
-        }
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn trail_gpu(device: &Device, input: &Input) -> Output {
-    let (w, h) = (input.width, input.height);
-    let (binary, valued) = masks(input);
-    let mut gpu = GpuMotion::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for mask in [&binary, &valued] {
-        for (active_increment, inactive_decay) in TRAILS {
-            out.extend(
-                gpu.motion_trail(
-                    device,
-                    active_increment,
-                    inactive_decay,
-                    w,
-                    h,
-                    &input.others[0],
-                    mask,
-                )
-                .expect("gpu trail"),
-            );
         }
     }
     Output::Bytes(out)
@@ -946,27 +763,6 @@ pub(super) fn average_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn average_gpu(device: &Device, input: &Input) -> Output {
-    let mut out = Vec::new();
-    for (layout, config) in average_cases() {
-        let frames = background_frames(layout, input);
-        let mut op = GpuRunningAverage::new(device, config).expect("kernel");
-        for (w, h, frame) in &frames {
-            out.extend(
-                op.apply(device, luma(layout, frame), *w, *h)
-                    .expect("gpu average"),
-            );
-        }
-        // The CPU's confidence of the final model.
-        for background in op.mean(device).expect("mean") {
-            let diff = (200.0 - background).abs();
-            push_f32(&mut out, (1.0 - diff / 255.0).clamp(0.0, 1.0));
-        }
-    }
-    Output::Bytes(out)
-}
-
 /// Full: the rates and sigma on the always-adapt route, then every update
 /// and shadow route over the initial variances and thresholds. Otherwise
 /// the routes once.
@@ -1056,29 +852,6 @@ pub(super) fn variance_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn variance_gpu(device: &Device, input: &Input) -> Output {
-    let mut out = Vec::new();
-    for (layout, config) in variance_cases() {
-        let frames = background_frames(layout, input);
-        let mut op = GpuRunningVariance::new(device, config).expect("kernel");
-        for (w, h, frame) in &frames {
-            out.extend(
-                op.apply(device, luma(layout, frame), *w, *h)
-                    .expect("gpu variance"),
-            );
-        }
-        let mean = op.mean(device).expect("mean");
-        let variance = op.variance(device).expect("variance");
-        for (mean, variance) in mean.iter().zip(&variance) {
-            let normalized = (200.0 - mean).abs() / variance.max(1.0).sqrt().max(1.0);
-            let value = (1.0 - normalized / config.sigma_threshold.max(1.0)).clamp(0.0, 1.0);
-            push_f32(&mut out, value);
-        }
-    }
-    Output::Bytes(out)
-}
-
 // -------------------------------------------------------------------- regions
 
 /// The masks a region run takes: the input's two, a full one, the
@@ -1151,20 +924,6 @@ pub(super) fn regions_cpu(input: &Input) -> Output {
             components_bytes(&output, &mut bytes);
             bytes
         }));
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn regions_gpu(device: &Device, input: &Input) -> Output {
-    let (w, h) = (input.width, input.height);
-    let mut gpu = GpuMotion::new(device).expect("kernel");
-    let mut output = Components::default();
-    let mut out = Vec::new();
-    for mask in region_masks(input) {
-        gpu.regions(device, w, h, &mask, &mut output)
-            .expect("gpu regions");
-        components_bytes(&output, &mut out);
     }
     Output::Bytes(out)
 }

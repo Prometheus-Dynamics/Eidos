@@ -1,7 +1,7 @@
 //! The `mask.threshold` cases: each eidos-mask threshold op on grey frames
-//! (the reference and this build's CPU path), and its GPU path
-//! (`eidos_daedalus::gpu::GpuMaskThreshold`), byte for byte.
+//! (the reference and this build's CPU path), byte for byte.
 
+use eidos_core::FrameLeaseCompat;
 use eidos_mask::{
     AdaptiveGaussianThreshold, AdaptiveMeanThreshold, AdaptiveThresholdConfig,
     BradleyRothThreshold, BradleyRothThresholdConfig, HysteresisThreshold,
@@ -59,11 +59,6 @@ fn mask_of(input: &Input, apply: impl FnOnce(ThresholdArgs<'_>)) -> Vec<u8> {
     out
 }
 
-#[cfg(feature = "gpu")]
-fn gpu_kernel(device: &eidos_daedalus::gpu::GpuDevice) -> eidos_daedalus::gpu::GpuMaskThreshold {
-    eidos_daedalus::gpu::GpuMaskThreshold::new(device).expect("kernel")
-}
-
 const FIXED_LEVELS: [u8; 5] = [0, 1, 77, 128, 255];
 
 pub(super) fn fixed_cpu(input: &Input) -> Output {
@@ -74,19 +69,6 @@ pub(super) fn fixed_cpu(input: &Input) -> Output {
                 .apply(args)
                 .expect("threshold")
         }));
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn fixed_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
-    let mut gpu = gpu_kernel(device);
-    let mut out = Vec::new();
-    for level in FIXED_LEVELS {
-        out.extend(
-            gpu.fixed(device, level, input.width, input.height, &input.grey)
-                .expect("gpu threshold"),
-        );
     }
     Output::Bytes(out)
 }
@@ -120,27 +102,6 @@ pub(super) fn adaptive_mean_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn adaptive_mean_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
-    use eidos_daedalus::gpu::WindowThreshold;
-    let mut gpu = gpu_kernel(device);
-    let mut out = Vec::new();
-    for (radius, offset, inverted) in MEAN_SETTINGS {
-        out.extend(
-            gpu.window(
-                device,
-                WindowThreshold::AdaptiveMean { offset, inverted },
-                radius,
-                input.width,
-                input.height,
-                &input.grey,
-            )
-            .expect("gpu adaptive mean"),
-        );
-    }
-    Output::Bytes(out)
-}
-
 /// (radius, offset): the u64 radii, the first wide one and the widest.
 const GAUSSIAN_SETTINGS: [(usize, i16); 6] = [(1, 0), (3, 7), (7, -9), (14, 3), (15, 5), (63, 2)];
 
@@ -165,26 +126,6 @@ pub(super) fn gaussian_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn gaussian_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
-    let mut gpu = gpu_kernel(device);
-    let mut out = Vec::new();
-    for (radius, offset) in gaussian_settings(input) {
-        out.extend(
-            gpu.gaussian(
-                device,
-                radius,
-                offset,
-                input.width,
-                input.height,
-                &input.grey,
-            )
-            .expect("gpu gaussian"),
-        );
-    }
-    Output::Bytes(out)
-}
-
 const BRADLEY_SETTINGS: [(usize, u16); 4] = [(1, 100), (7, 150), (30, 0), (255, 1000)];
 
 pub(super) fn bradley_cpu(input: &Input) -> Output {
@@ -198,27 +139,6 @@ pub(super) fn bradley_cpu(input: &Input) -> Output {
             .apply(args)
             .expect("bradley-roth")
         }));
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn bradley_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
-    use eidos_daedalus::gpu::WindowThreshold;
-    let mut gpu = gpu_kernel(device);
-    let mut out = Vec::new();
-    for (radius, sensitivity_milli) in BRADLEY_SETTINGS {
-        out.extend(
-            gpu.window(
-                device,
-                WindowThreshold::BradleyRoth { sensitivity_milli },
-                radius,
-                input.width,
-                input.height,
-                &input.grey,
-            )
-            .expect("gpu bradley-roth"),
-        );
     }
     Output::Bytes(out)
 }
@@ -247,25 +167,6 @@ fn local_cpu(input: &Input, which: u8) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-fn local_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input, sauvola: bool) -> Output {
-    use eidos_daedalus::gpu::WindowThreshold;
-    let mut gpu = gpu_kernel(device);
-    let mut out = Vec::new();
-    for (radius, k_milli) in LOCAL_SETTINGS {
-        let rule = if sauvola {
-            WindowThreshold::Sauvola { k_milli }
-        } else {
-            WindowThreshold::Niblack { k_milli }
-        };
-        out.extend(
-            gpu.window(device, rule, radius, input.width, input.height, &input.grey)
-                .expect("gpu local statistics"),
-        );
-    }
-    Output::Bytes(out)
-}
-
 pub(super) fn sauvola_cpu(input: &Input) -> Output {
     local_cpu(input, 0)
 }
@@ -280,16 +181,6 @@ pub(super) fn integral_sauvola_cpu(input: &Input) -> Output {
 
 pub(super) fn integral_niblack_cpu(input: &Input) -> Output {
     local_cpu(input, 3)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn sauvola_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
-    local_gpu(device, input, true)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn niblack_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
-    local_gpu(device, input, false)
 }
 
 const CASCADE_SETTINGS: [MeanSauvolaCascadeThresholdConfig; 4] = [
@@ -331,31 +222,6 @@ pub(super) fn cascade_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn cascade_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
-    use eidos_daedalus::gpu::WindowThreshold;
-    let mut gpu = gpu_kernel(device);
-    let mut out = Vec::new();
-    for config in CASCADE_SETTINGS {
-        out.extend(
-            gpu.window(
-                device,
-                WindowThreshold::MeanSauvolaCascade {
-                    mean_offset: config.mean_offset,
-                    sauvola_k_milli: config.sauvola_k_milli,
-                    confidence_margin: config.confidence_margin,
-                },
-                config.radius,
-                input.width,
-                input.height,
-                &input.grey,
-            )
-            .expect("gpu cascade"),
-        );
-    }
-    Output::Bytes(out)
-}
-
 /// The level, then the mask.
 fn global_cpu(input: &Input, otsu: bool) -> Output {
     let (w, h) = (input.width, input.height);
@@ -391,32 +257,6 @@ pub(super) fn triangle_cpu(input: &Input) -> Output {
     global_cpu(input, false)
 }
 
-#[cfg(feature = "gpu")]
-fn global_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input, otsu: bool) -> Output {
-    use eidos_daedalus::gpu::GlobalLevel;
-    let level = if otsu {
-        GlobalLevel::Otsu
-    } else {
-        GlobalLevel::Triangle
-    };
-    let (level, mask) = gpu_kernel(device)
-        .global(device, level, input.width, input.height, &input.grey)
-        .expect("gpu global level");
-    let mut out = vec![level];
-    out.extend(mask);
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn otsu_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
-    global_gpu(device, input, true)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn triangle_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
-    global_gpu(device, input, false)
-}
-
 const HYSTERESIS_LEVELS: [(u8, u8); 4] = [(64, 128), (200, 90), (0, 255), (120, 120)];
 
 pub(super) fn hysteresis_cpu(input: &Input) -> Output {
@@ -429,125 +269,6 @@ pub(super) fn hysteresis_cpu(input: &Input) -> Output {
         }));
     }
     Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn hysteresis_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
-    let mut gpu = gpu_kernel(device);
-    let mut out = Vec::new();
-    for (low, high) in HYSTERESIS_LEVELS {
-        out.extend(
-            gpu.hysteresis(device, low, high, input.width, input.height, &input.grey)
-                .expect("gpu hysteresis"),
-        );
-    }
-    Output::Bytes(out)
-}
-
-/// Pairs of f64 bits for the soft-f64 check: integers and their ratios as
-/// the kernels make them, values around rounding ties, and scattered bit
-/// patterns of normal numbers.
-pub(super) fn wide_inputs() -> Vec<Input> {
-    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
-    let mut next = move || {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        seed
-    };
-    let mut lhs = Vec::new();
-    let mut rhs = Vec::new();
-    let mut push = |a: f64, b: f64| {
-        lhs.push(a.to_bits());
-        rhs.push(b.to_bits());
-    };
-    for (a, b) in [
-        (0.0, 0.0),
-        (-0.0, -0.0),
-        (1.0, 3.0),
-        (2.0, -2.0),
-        (255.0, 1.0e-3),
-        (f64::EPSILON, 1.0),
-        (9007199254740993.0, 1.0),
-        (1.5, 0.75),
-    ] {
-        push(a, b);
-    }
-    for _ in 0..4000 {
-        let r = next();
-        match r % 4 {
-            0 => {
-                let a = (next() % 2_000_000_000) as f64;
-                let b = (next() % 70_000 + 1) as f64;
-                push(a / b, if r & 4 == 0 { b } else { -a });
-            }
-            1 => push((next() >> 11) as f64, ((next() >> 30) | 1) as f64),
-            2 => {
-                // Exponents within 2^-60 .. 2^60.
-                let bits =
-                    |v: u64| (v & 0x800f_ffff_ffff_ffff) | ((1023 - 60 + (v >> 52) % 121) << 52);
-                push(f64::from_bits(bits(next())), f64::from_bits(bits(next())));
-            }
-            _ => {
-                let a = (next() % 1000) as f64 + 0.5;
-                push(a, a + (next() % 3) as f64);
-            }
-        }
-    }
-    let as_bytes = |v: &[u64]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
-    let mut input = Input::grey(String::from("f64 pairs"), 0, 0, Vec::new());
-    input.others = vec![as_bytes(&lhs), as_bytes(&rhs)];
-    vec![input]
-}
-
-fn wide_pairs(input: &Input) -> (Vec<u64>, Vec<u64>) {
-    let words = |b: &[u8]| {
-        b.as_chunks::<8>()
-            .0
-            .iter()
-            .map(|c| u64::from_le_bytes(*c))
-            .collect()
-    };
-    (words(&input.others[0]), words(&input.others[1]))
-}
-
-pub(super) fn wide_cpu(input: &Input) -> Output {
-    let (lhs, rhs) = wide_pairs(input);
-    let mut out = Vec::new();
-    for (&a, &b) in lhs.iter().zip(&rhs) {
-        let (x, y) = (f64::from_bits(a), f64::from_bits(b));
-        // Subnormal results flush to zero; a NaN's sign is the CPU's own
-        // choice, so NaNs compare in canonical form.
-        let flush = |v: f64| match v {
-            v if v.is_subnormal() => 0.0f64.copysign(v),
-            v if v.is_nan() => f64::NAN,
-            v => v,
-        };
-        for v in [
-            flush(x + y).to_bits(),
-            flush(x - y).to_bits(),
-            flush(x * y).to_bits(),
-            flush(x / y).to_bits(),
-            x.abs().sqrt().to_bits(),
-            u64::from(x < y),
-            (a as f64).to_bits(),
-            u64::from((a as f32).to_bits()),
-            u64::from(((a as u32) as f32).to_bits()),
-        ] {
-            out.extend(v.to_le_bytes());
-        }
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn wide_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
-    let (lhs, rhs) = wide_pairs(input);
-    let out = eidos_daedalus::gpu::GpuWideCheck::new(device)
-        .expect("kernel")
-        .run(device, &lhs, &rhs)
-        .expect("wide check");
-    Output::Bytes(out.iter().flat_map(|v| v.to_le_bytes()).collect())
 }
 
 // ---------------------------------------------------------------- mask.ops
@@ -635,20 +356,6 @@ pub(super) fn combine_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn combine_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
-    let (w, h) = (input.width, input.height);
-    let (a, b) = masks(input);
-    let mut gpu = eidos_daedalus::gpu::GpuMaskOps::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for op in COMBINE_OPS {
-        for (l, r) in [(&a, &b), (&b, &a)] {
-            out.extend(gpu.combine(device, op, w, h, l, r).expect("gpu combine"));
-        }
-    }
-    Output::Bytes(out)
-}
-
 /// Regions: everything, an inner block, the last column, nothing.
 fn regions(w: usize, h: usize) -> Vec<Option<(usize, usize, usize, usize)>> {
     vec![
@@ -694,34 +401,6 @@ pub(super) fn fill_copy_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn fill_copy_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
-    let (w, h) = (input.width, input.height);
-    let (a, b) = masks(input);
-    let mut gpu = eidos_daedalus::gpu::GpuMaskOps::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for (k, region) in regions(w, h).into_iter().enumerate() {
-        // An empty region is an error on the CPU, and the mask is untouched.
-        let empty = region.is_some_and(|(_, _, rw, rh)| rw == 0 || rh == 0);
-        out.push(u8::from(!empty));
-        if empty {
-            out.extend(&a);
-        } else {
-            out.extend(
-                gpu.fill(device, [0u8, 255, 7, 1][k], region, w, h, &a)
-                    .expect("fill"),
-            );
-        }
-        out.push(u8::from(!empty));
-        if empty {
-            out.extend(&a);
-        } else {
-            out.extend(gpu.copy(device, region, w, h, &b, &a).expect("copy"));
-        }
-    }
-    Output::Bytes(out)
-}
-
 const ARITHMETIC_OPS: [GrayscaleArithmeticOp; 5] = [
     GrayscaleArithmeticOp::AbsDiff,
     GrayscaleArithmeticOp::SaturatingAdd,
@@ -757,23 +436,6 @@ pub(super) fn arithmetic_cpu(input: &Input) -> Output {
                 })
                 .expect("arithmetic");
             out.extend(mask_bytes(&dst, w, h));
-        }
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn arithmetic_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
-    let (w, h) = (input.width, input.height);
-    let other = second_luma(input);
-    let mut gpu = eidos_daedalus::gpu::GpuMaskOps::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for op in ARITHMETIC_OPS {
-        for threshold in [None, Some(0), Some(30), Some(255)] {
-            out.extend(
-                gpu.arithmetic(device, op, threshold, w, h, &input.grey, &other)
-                    .expect("gpu arithmetic"),
-            );
         }
     }
     Output::Bytes(out)
@@ -845,25 +507,6 @@ pub(super) fn morphology_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn morphology_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
-    let (w, h) = (input.width, input.height);
-    let (a, b) = masks(input);
-    let mut gpu = eidos_daedalus::gpu::GpuMaskOps::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for source in [&a, &b] {
-        for kernel in morphology_kernels() {
-            for op in MORPHOLOGY_OPS {
-                out.extend(
-                    gpu.morphology(device, op, &kernel, w, h, source)
-                        .expect("gpu morphology"),
-                );
-            }
-        }
-    }
-    Output::Bytes(out)
-}
-
 fn hit_or_miss_kernels() -> Vec<HitOrMissKernel> {
     use HitOrMissValue::{Any, Background as B, Foreground as F};
     vec![
@@ -892,23 +535,6 @@ pub(super) fn hit_or_miss_cpu(input: &Input) -> Output {
                 })
                 .expect("hit-or-miss");
             out.extend(mask_bytes(&dst, w, h));
-        }
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn hit_or_miss_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
-    let (w, h) = (input.width, input.height);
-    let (a, b) = masks(input);
-    let mut gpu = eidos_daedalus::gpu::GpuMaskOps::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for source in [&a, &b] {
-        for kernel in hit_or_miss_kernels() {
-            out.extend(
-                gpu.hit_or_miss(device, &kernel, w, h, source)
-                    .expect("gpu hit-or-miss"),
-            );
         }
     }
     Output::Bytes(out)
@@ -943,22 +569,6 @@ pub(super) fn reconstruct_cpu(input: &Input) -> Output {
                 })
                 .expect("reconstruction");
             out.extend(mask_bytes(&dst, w, h));
-        }
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn reconstruct_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
-    let (w, h) = (input.width, input.height);
-    let mut gpu = eidos_daedalus::gpu::GpuMaskOps::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for (marker, mask) in reconstruction_pairs(input) {
-        for connectivity in [Connectivity::Four, Connectivity::Eight] {
-            out.extend(
-                gpu.reconstruct(device, connectivity, w, h, &marker, &mask)
-                    .expect("gpu reconstruction"),
-            );
         }
     }
     Output::Bytes(out)

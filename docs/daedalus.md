@@ -771,33 +771,14 @@ or `tracked` (followed from the previous frame); `count` is the number of
 tracks listed, `tracked` and `new` split it, and `lost` counts the previous
 tick's tracks that did not follow.
 
-### Compute backend and `gpu.invert`
+### Compute backend
 
-Nodes with a GPU path take `backend: cpu | gpu` (`eidos:compute_backend`) in
-their config, `cpu` by default. The GPU path is compiled with the `gpu`
-feature and runs on the engine's wgpu device (`EngineConfig::gpu`). Without
-either, the node runs on the CPU and says why (`cpu_no_gpu_build`,
-`cpu_no_adapter`). `gpu.invert` (`frame` in; `image`, `eidos:bytes`, and
-`backend` out) is the smallest such node. `dense.map` takes `backend` too: on
-the GPU it sweeps each keyframe there (the CPU's depth to within its f32
-neighbour check), and `timing.backend` and `timing.gpu_ms` say where and how
-long. See [`gpu.md`](gpu.md).
-
-A failing GPU is never given up. A part that fails (a lost device, a failed
-readback, a kernel or volume that cannot be made, `dense.map`'s probe) is
-dropped, the CPU serves meanwhile (`backend` / `timing.backend`
-`cpu_gpu_fault`), and the part is tried again after a backoff of 250 ms,
-doubling to a cap of 8 s, in frame time; the first success is logged as
-recovered. Each transition (failed, tried again, recovered) is one line on
-stderr and in `dense.map`'s `status.backend_detail`, never one a frame.
-`backend = cpu` is the manual off: the GPU is never tried. In `dense.map` a
-failed sweep is redone on the CPU at once; a lost GPU volume closes its submap
-(the mesh it sent stays), a fresh volume goes on on the CPU, and the GPU
-volume comes back at the first empty volume (a freeze) after the backoff
-(`status.lost_volumes` counts them). Under `auto`, a GPU that falls behind its
-measurement (three slow keyframes) goes to the CPU and is measured again after
-the same backoff, on its next keyframe alone; `gpu_auto_off` (false) is the
-explicit policy that keeps it off for the run instead.
+The GPU layer is deferred on this line (it lives on `dev` at 66b14d66; see
+[`gpu.md`](gpu.md)), so every node runs on the CPU. `dense.map` still takes
+`backend` (`eidos:compute_backend`: `auto`, `cpu` or `gpu`) and
+`gpu_auto_off` so existing graphs load; `auto` and `cpu` run on the CPU, and
+`gpu` runs on the CPU too and logs once that the build has no GPU
+(`cpu_no_gpu_build`).
 
 ### Dense reconstruction (`dense.map`)
 
@@ -846,9 +827,9 @@ pipeline of `dense_map_replay`. Inputs: `frame` (GREY), `pose`
   `keyframes` (finished so far), `submaps` (frozen so far) and `bytes` (the
   mesh geometry the node holds: the volume's last piece, bounded by the
   current submap; not the TSDF, which is `timing.volume_bytes`),
-  `backend_detail` (why the node runs where it does, and the last GPU
-  failure, retry or recovery) and `lost_volumes` (GPU volumes lost to a GPU
-  failure). Zero, with the last epoch, while the node waits.
+  `backend_detail` (empty: kept for the GPU layer, which is deferred) and
+  `lost_volumes` (always 0, for the same reason). Zero, with the last epoch,
+  while the node waits.
 
 Epoch: a run's identity. It changes when the node creates a mapper (the first
 calibrated frame, or a new config, width or height) and when it drops one
@@ -868,7 +849,7 @@ Config: `key_every`, `voxel_m`, `min_depth_m`, `max_depth_m`, `planes` (96),
 third more sweep work), `mesh_hz`, `depth_hz`, `budget_ms`, `budget_steps`
 (0: the time budget; else that many steps a tick, the same work on any
 machine, for tests and replays), `end_frame`, `backend` (`auto`),
-`gpu_auto_off` (false).
+`gpu_auto_off` (false; no effect while the GPU layer is deferred).
 Defaults are the bench's quality run (96 planes, the floor family alone; 48
 planes and the ceiling family before), with the budget below. The other
 settings are fixed constants of the node (`dense.rs`): the neighbour window

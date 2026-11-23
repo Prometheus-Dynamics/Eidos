@@ -30,8 +30,6 @@
 #   rvv128 rvv256 rvv512
 #                 qemu-riscv64 -cpu rv64,v=true,vlen=N, std,rvv, built with +v
 #                 (crates with an `rvv` feature)
-#   gpu           eidos-daedalus backend conformance with `gpu` on lavapipe
-#                 (Mesa's CPU Vulkan driver; the default adapter if it is missing)
 #   render        the registry dump and docs/backend-matrix.{md,csv}
 #
 # CRATES (env) narrows the crates of the CPU lanes (default: every crate with
@@ -52,7 +50,7 @@ mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 lanes=("$@")
 if [[ ${#lanes[@]} -eq 0 ]]; then
-    lanes=(scalar x86 aarch64 armv7 a53 a55 rvv128 rvv256 rvv512 gpu render)
+    lanes=(scalar x86 aarch64 armv7 a53 a55 rvv128 rvv256 rvv512 render)
 fi
 
 if [[ -n "${CRATES:-}" ]]; then
@@ -262,35 +260,6 @@ lane_rvv() {
     done
 }
 
-lane_gpu() {
-    local icd
-    icd="$(ls /usr/share/vulkan/icd.d/lvp_icd.*x86_64*.json 2>/dev/null | head -1)"
-    if [[ -n "$icd" ]]; then
-        export VK_ICD_FILENAMES="$icd" VK_DRIVER_FILES="$icd"
-    else
-        echo "note: lavapipe ICD not found; the conformance test uses the default adapter" | tee -a "$out/gpu.log"
-    fi
-    export ACCEL_TARGET=x86_64-unknown-linux-gnu ACCEL_RUNNER=native
-    run gpu eidos-daedalus test --features gpu --test backend_conformance -- --nocapture
-    # Devices opened from many threads at once (the Vulkan loader unloads
-    # drivers while enumerating): lavapipe, then radeon when present.
-    run gpu eidos-daedalus test --features gpu --test gpu_concurrent_open -- --nocapture
-    # The frame import: keyframe references halved on the GPU from dmabuf
-    # frames, each equal to the CPU's half (skips without a dma-heap).
-    run gpu eidos-benches test --features gpu --test gpu_frame_import -- --nocapture
-    local radeon
-    radeon="$(ls /usr/share/vulkan/icd.d/radeon_icd.*x86_64*.json 2>/dev/null | head -1)"
-    if [[ -n "$radeon" ]]; then
-        VK_ICD_FILENAMES="$radeon" VK_DRIVER_FILES="$radeon" \
-            run gpu eidos-daedalus test --features gpu --test gpu_concurrent_open -- --nocapture
-        VK_ICD_FILENAMES="$radeon" VK_DRIVER_FILES="$radeon" \
-            run gpu eidos-benches test --features gpu --test gpu_frame_import -- --nocapture
-    fi
-    # The conformance test passes without an adapter (it skips the GPU
-    # variants, and records nothing for them).
-    grep -q '^conformance gpu adapter' "$out/gpu.log" || echo "LANE-SKIPPED gpu: no Vulkan adapter" | tee -a "$out/gpu.log"
-}
-
 lane_render() {
     ACCEL_REGISTRY_OUT="$out/registry.json" cargo test -q -p eidos-accel-registry >>"$out/render.log" 2>&1 \
         || { echo "LANE-FAILED render: registry dump" | tee -a "$out/render.log"; fail=$((fail + 1)); return; }
@@ -306,7 +275,7 @@ lane_render() {
 
 for lane in "${lanes[@]}"; do
     case "$lane" in
-        scalar | x86 | aarch64 | armv7 | a53 | a55 | gpu | render) : >"$out/$lane.log"; "lane_$lane" ;;
+        scalar | x86 | aarch64 | armv7 | a53 | a55 | render) : >"$out/$lane.log"; "lane_$lane" ;;
         rvv128 | rvv256 | rvv512) : >"$out/$lane.log"; lane_rvv "${lane#rvv}" ;;
         *) echo "unknown lane $lane" >&2; exit 2 ;;
     esac

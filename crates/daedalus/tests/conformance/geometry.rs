@@ -1,6 +1,6 @@
 //! The `geometry.resample` cases: flip, rotate, crop, every resize, remap and
 //! warp of eidos-geometry (the reference and this build's CPU path, tight and
-//! strided) against the GPU path, byte for byte. The job lists walk the CPU's
+//! strided), byte for byte. The job lists walk the CPU's
 //! routes: the exact 2x and 1/2 resizes, integer ratios, general tables, ROI;
 //! the identity and integer-translation copies, axis-aligned maps, transforms
 //! with and without a 16.16 form, sums that saturate, every border, windows,
@@ -21,12 +21,6 @@ use eidos_sampling::BorderMode;
 use super::filter_ops::outcome;
 use super::motion::{Layout, both_routes, frame_of, layout_bytes, tight_bytes, xorshift};
 use super::{Input, Output};
-
-#[cfg(feature = "gpu")]
-use eidos_daedalus::gpu::{GeometryImage, GpuGeometry};
-
-#[cfg(feature = "gpu")]
-type Device = eidos_daedalus::gpu::GpuDevice;
 
 use BorderMode::{Clamp, Constant, Mirror, Reflect101, Repeat, Skip, Transparent};
 use Interpolation::{Area, Cubic, Lanczos3, Linear, LinearFixedPoint, Nearest};
@@ -332,78 +326,6 @@ fn cpu_job(job: &Job, layout: Layout, w: usize, h: usize, bytes: &[u8], pad: usi
     }))
 }
 
-#[cfg(feature = "gpu")]
-fn gpu_job(
-    kernel: &mut GpuGeometry,
-    device: &Device,
-    job: &Job,
-    src: GeometryImage<'_>,
-) -> Vec<u8> {
-    let (dw, dh) = dst_size(job, src.width, src.height);
-    outcome(match job {
-        Job::Flip(axis) => kernel.flip(device, src, *axis),
-        Job::Rotate(rotation) => kernel.rotate(device, src, *rotation),
-        Job::Crop(rect) => kernel.crop(device, src, *rect),
-        Job::Resize { interpolation, .. } => kernel.resize(device, src, dw, dh, *interpolation),
-        Job::ResizeRoi {
-            roi, interpolation, ..
-        } => kernel.resize_roi(device, src, *roi, dw, dh, *interpolation),
-        Job::Remap {
-            map,
-            window,
-            interpolation,
-            border,
-            ..
-        } => kernel.remap(device, src, map, dw, dh, *window, *interpolation, *border),
-        Job::RemapFixed {
-            map,
-            window,
-            interpolation,
-            border,
-            ..
-        } => kernel.remap_fixed(device, src, map, dw, dh, *window, *interpolation, *border),
-        Job::Prepared {
-            plan,
-            window,
-            interpolation,
-            border,
-            ..
-        } => kernel.remap_prepared(device, src, plan, dw, dh, *window, *interpolation, *border),
-        Job::Affine {
-            transform,
-            window,
-            interpolation,
-            border,
-            ..
-        } => kernel.warp_affine(
-            device,
-            src,
-            dw,
-            dh,
-            *window,
-            *transform,
-            *interpolation,
-            *border,
-        ),
-        Job::Perspective {
-            transform,
-            window,
-            interpolation,
-            border,
-            ..
-        } => kernel.warp_perspective(
-            device,
-            src,
-            dw,
-            dh,
-            *window,
-            *transform,
-            *interpolation,
-            *border,
-        ),
-    })
-}
-
 /// Grey on every image, the colour layouts on the small ones.
 fn layouts(input: &Input) -> &'static [Layout] {
     if input.width * input.height <= LARGE {
@@ -434,44 +356,10 @@ fn run_cpu(input: &Input, jobs: &[Job]) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-fn run_gpu(device: &Device, input: &Input, jobs: &[Job]) -> Output {
-    use std::cell::RefCell;
-    // One device serves the whole test; the kernels compile once.
-    thread_local! {
-        static KERNEL: core::mem::ManuallyDrop<RefCell<Option<GpuGeometry>>> =
-            const { core::mem::ManuallyDrop::new(RefCell::new(None)) };
-    }
-    KERNEL.with(|slot| {
-        let mut slot = slot.borrow_mut();
-        let kernel =
-            slot.get_or_insert_with(|| GpuGeometry::new(device).expect("the geometry kernels"));
-        let mut out = Vec::new();
-        for (i, job) in jobs.iter().enumerate() {
-            for &layout in layouts(input) {
-                let bytes = source_bytes(input, layout, i);
-                let src = GeometryImage {
-                    data: &bytes,
-                    width: input.width,
-                    height: input.height,
-                    bpp: layout.bpp(),
-                };
-                out.extend(gpu_job(kernel, device, job, src));
-            }
-        }
-        Output::Bytes(out)
-    })
-}
-
 macro_rules! geometry_case {
-    ($jobs:ident, $cpu:ident, $gpu:ident) => {
+    ($jobs:ident, $cpu:ident) => {
         pub(super) fn $cpu(input: &Input) -> Output {
             run_cpu(input, &$jobs(input))
-        }
-
-        #[cfg(feature = "gpu")]
-        pub(super) fn $gpu(device: &Device, input: &Input) -> Output {
-            run_gpu(device, input, &$jobs(input))
         }
     };
 }
@@ -528,9 +416,9 @@ fn crop_jobs(input: &Input) -> Vec<Job> {
     ]
 }
 
-geometry_case!(flip_jobs, flip_cpu, flip_gpu);
-geometry_case!(rotate_jobs, rotate_cpu, rotate_gpu);
-geometry_case!(crop_jobs, crop_cpu, crop_gpu);
+geometry_case!(flip_jobs, flip_cpu);
+geometry_case!(rotate_jobs, rotate_cpu);
+geometry_case!(crop_jobs, crop_cpu);
 
 // ---------------------------------------------------------------------- resize
 
@@ -650,11 +538,11 @@ fn resize_area_jobs(input: &Input) -> Vec<Job> {
     out
 }
 
-geometry_case!(resize_nearest_jobs, resize_nearest_cpu, resize_nearest_gpu);
-geometry_case!(resize_linear_jobs, resize_linear_cpu, resize_linear_gpu);
-geometry_case!(resize_area_jobs, resize_area_cpu, resize_area_gpu);
-geometry_case!(resize_cubic_jobs, resize_cubic_cpu, resize_cubic_gpu);
-geometry_case!(resize_lanczos_jobs, resize_lanczos_cpu, resize_lanczos_gpu);
+geometry_case!(resize_nearest_jobs, resize_nearest_cpu);
+geometry_case!(resize_linear_jobs, resize_linear_cpu);
+geometry_case!(resize_area_jobs, resize_area_cpu);
+geometry_case!(resize_cubic_jobs, resize_cubic_cpu);
+geometry_case!(resize_lanczos_jobs, resize_lanczos_cpu);
 
 // ----------------------------------------------------------------------- remap
 
@@ -1025,26 +913,14 @@ fn prepared_translation_jobs(input: &Input) -> Vec<Job> {
     })
 }
 
-geometry_case!(remap_jobs, remap_cpu, remap_gpu);
-geometry_case!(remap_linear_jobs, remap_linear_cpu, remap_linear_gpu);
-geometry_case!(remap_cubic_jobs, remap_cubic_cpu, remap_cubic_gpu);
-geometry_case!(remap_lanczos_jobs, remap_lanczos_cpu, remap_lanczos_gpu);
-geometry_case!(
-    remap_general_nearest_jobs,
-    remap_general_nearest_cpu,
-    remap_general_nearest_gpu
-);
-geometry_case!(prepared_fixed_jobs, prepared_fixed_cpu, prepared_fixed_gpu);
-geometry_case!(
-    prepared_compact_jobs,
-    prepared_compact_cpu,
-    prepared_compact_gpu
-);
-geometry_case!(
-    prepared_translation_jobs,
-    prepared_translation_cpu,
-    prepared_translation_gpu
-);
+geometry_case!(remap_jobs, remap_cpu);
+geometry_case!(remap_linear_jobs, remap_linear_cpu);
+geometry_case!(remap_cubic_jobs, remap_cubic_cpu);
+geometry_case!(remap_lanczos_jobs, remap_lanczos_cpu);
+geometry_case!(remap_general_nearest_jobs, remap_general_nearest_cpu);
+geometry_case!(prepared_fixed_jobs, prepared_fixed_cpu);
+geometry_case!(prepared_compact_jobs, prepared_compact_cpu);
+geometry_case!(prepared_translation_jobs, prepared_translation_cpu);
 
 // ------------------------------------------------------------------------ warp
 
@@ -1293,27 +1169,11 @@ fn perspective_lanczos_jobs(input: &Input) -> Vec<Job> {
     perspective_jobs(input, &[Lanczos3])
 }
 
-geometry_case!(identity_copy_jobs, identity_copy_cpu, identity_copy_gpu);
-geometry_case!(
-    translation_nearest_jobs,
-    translation_nearest_cpu,
-    translation_nearest_gpu
-);
-geometry_case!(affine_linear_jobs, affine_linear_cpu, affine_linear_gpu);
-geometry_case!(affine_cubic_jobs, affine_cubic_cpu, affine_cubic_gpu);
-geometry_case!(affine_lanczos_jobs, affine_lanczos_cpu, affine_lanczos_gpu);
-geometry_case!(
-    perspective_linear_jobs,
-    perspective_linear_cpu,
-    perspective_linear_gpu
-);
-geometry_case!(
-    perspective_cubic_jobs,
-    perspective_cubic_cpu,
-    perspective_cubic_gpu
-);
-geometry_case!(
-    perspective_lanczos_jobs,
-    perspective_lanczos_cpu,
-    perspective_lanczos_gpu
-);
+geometry_case!(identity_copy_jobs, identity_copy_cpu);
+geometry_case!(translation_nearest_jobs, translation_nearest_cpu);
+geometry_case!(affine_linear_jobs, affine_linear_cpu);
+geometry_case!(affine_cubic_jobs, affine_cubic_cpu);
+geometry_case!(affine_lanczos_jobs, affine_lanczos_cpu);
+geometry_case!(perspective_linear_jobs, perspective_linear_cpu);
+geometry_case!(perspective_cubic_jobs, perspective_cubic_cpu);
+geometry_case!(perspective_lanczos_jobs, perspective_lanczos_cpu);

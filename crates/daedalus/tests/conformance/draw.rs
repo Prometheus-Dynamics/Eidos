@@ -1,12 +1,11 @@
 //! The `draw.overlays` cases: each eidos-draw op on frames of every format it
-//! writes (the reference and this build's CPU path, tight and strided), and
-//! its GPU path (`eidos_daedalus::gpu::GpuDraw`), byte for byte.
+//! writes (the reference and this build's CPU path, tight and strided), byte
+//! for byte.
 //!
-//! Each op lists its jobs once and both paths walk that list. A job is listed
+//! Each op lists its jobs once and every path walks that list. A job is listed
 //! with whether the CPU must refuse it (a source or mask of the wrong size);
 //! the CPU half asserts that, so no job passes because both sides refused it.
-//! The primitive scenes overlap on purpose: order and blending are what the
-//! tile painter must reproduce.
+//! The primitive scenes overlap on purpose: order and blending are checked.
 
 use eidos_aruco::{ArucoDetection2d, ArucoDetections, ArucoQuad};
 use eidos_calibration::{
@@ -14,6 +13,7 @@ use eidos_calibration::{
     Translation3,
 };
 use eidos_contour::{Contour, Contours};
+use eidos_core::FrameLeaseCompat;
 use eidos_core::{EidosError, FrameLease, HeatMapFrame, MaskFrame, OverlayFrame};
 use eidos_draw::{
     BlendMode, ClipMode, ComponentLabelDrawArgs, ComponentLabelDrawer, ComponentLabelStyle,
@@ -31,14 +31,6 @@ use eidos_motion::{FlowVector, MotionPoint, SparseFlowObservation, SparseFlowSta
 use super::filter_ops::outcome;
 use super::motion::{Layout, both_routes, frame_of, grey_of, layout_bytes, tight_bytes, xorshift};
 use super::{Input, Output};
-
-#[cfg(feature = "gpu")]
-use eidos_daedalus::gpu::{DrawImage, DrawSurface, GpuDraw};
-#[cfg(feature = "gpu")]
-use eidos_frame::PackedChannels;
-
-#[cfg(feature = "gpu")]
-type Device = eidos_daedalus::gpu::GpuDevice;
 
 const SIZES: [(usize, usize); 9] = [
     (1, 1),
@@ -131,53 +123,6 @@ fn run_cpu<P>(
         }));
     }
     Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-fn run_gpu<P>(
-    device: &Device,
-    jobs: &[Job<P>],
-    apply: impl Fn(&mut GpuDraw, &Device, &P, DrawImage<'_>) -> Result<Vec<u8>, String>,
-) -> Output {
-    let mut kernel = GpuDraw::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for (surface, params, _) in jobs {
-        let image = DrawImage {
-            surface: draw_surface(surface.layout),
-            width: surface.w,
-            height: surface.h,
-            data: &surface.bytes,
-        };
-        out.extend(outcome(apply(&mut kernel, device, params, image)));
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-fn channels_of(layout: Layout) -> PackedChannels {
-    match layout {
-        Layout::Rgb => PackedChannels::Rgb,
-        Layout::Bgr => PackedChannels::Bgr,
-        Layout::Rgba => PackedChannels::Rgba,
-        Layout::Bgra => PackedChannels::Bgra,
-        _ => unreachable!("not a packed layout"),
-    }
-}
-
-#[cfg(feature = "gpu")]
-fn draw_surface(layout: Layout) -> DrawSurface {
-    match layout {
-        Layout::Grey | Layout::R8 => DrawSurface::Luma,
-        _ => DrawSurface::Packed(channels_of(layout)),
-    }
-}
-
-#[cfg(feature = "gpu")]
-fn packed_dst(image: DrawImage<'_>) -> (PackedChannels, &[u8]) {
-    let DrawSurface::Packed(channels) = image.surface else {
-        unreachable!("an overlay destination is packed")
-    };
-    (channels, image.data)
 }
 
 fn config(blend: BlendMode, thickness: u32, line_type: LineType) -> DrawConfig {
@@ -634,15 +579,6 @@ fn bpp_of(frame: &FrameLease) -> usize {
     layout_of(frame).bpp()
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn primitives_gpu(device: &Device, input: &Input) -> Output {
-    run_gpu(
-        device,
-        &primitive_jobs(input),
-        |kernel, d, (primitives, cfg), image| kernel.primitives(d, image, primitives, *cfg),
-    )
-}
-
 // ------------------------------------------------------------ frame overlays
 
 fn overlay_frame_jobs(input: &Input) -> Vec<Job<(Surface, BlendMode)>> {
@@ -712,24 +648,6 @@ pub(super) fn overlay_frame_cpu(input: &Input) -> Output {
         );
         Ok(())
     })
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn overlay_frame_gpu(device: &Device, input: &Input) -> Output {
-    run_gpu(
-        device,
-        &overlay_frame_jobs(input),
-        |kernel, d, (src, blend), image| {
-            kernel.overlay_frame(
-                d,
-                (channels_of(src.layout), &src.bytes),
-                packed_dst(image),
-                image.width,
-                image.height,
-                *blend,
-            )
-        },
-    )
 }
 
 // ------------------------------------------------------------- mask overlays
@@ -815,25 +733,6 @@ pub(super) fn overlay_mask_cpu(input: &Input) -> Output {
     )
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn overlay_mask_gpu(device: &Device, input: &Input) -> Output {
-    run_gpu(
-        device,
-        &overlay_mask_jobs(input),
-        |kernel, d, (mask, _, _, color, blend), image| {
-            kernel.overlay_mask(
-                d,
-                mask,
-                packed_dst(image),
-                image.width,
-                image.height,
-                *color,
-                *blend,
-            )
-        },
-    )
-}
-
 // ---------------------------------------------------------- heat, label maps
 
 fn heat_styles() -> Vec<HeatMapStyle> {
@@ -901,25 +800,6 @@ pub(super) fn heat_map_cpu(input: &Input) -> Output {
                 frame,
                 heatmap: &heatmap,
             })
-        },
-    )
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn heat_map_gpu(device: &Device, input: &Input) -> Output {
-    run_gpu(
-        device,
-        &heat_map_jobs(input),
-        |kernel, d, (heat, _, _, style, blend), image| {
-            kernel.heat_map(
-                d,
-                heat,
-                packed_dst(image),
-                image.width,
-                image.height,
-                *style,
-                *blend,
-            )
         },
     )
 }
@@ -1020,28 +900,6 @@ pub(super) fn label_map_cpu(input: &Input) -> Output {
     )
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn label_map_gpu(device: &Device, input: &Input) -> Output {
-    run_gpu(
-        device,
-        &label_map_jobs(input),
-        |kernel, d, (labels, lw, lh, style, blend), image| {
-            if *lw != image.width || *lh != image.height {
-                return Err("draw: label map size".to_string());
-            }
-            kernel.label_map(
-                d,
-                labels,
-                packed_dst(image),
-                image.width,
-                image.height,
-                *style,
-                *blend,
-            )
-        },
-    )
-}
-
 // ------------------------------------------------------ the adapters' scenes
 
 fn scene_configs(small: bool) -> Vec<DrawConfig> {
@@ -1117,16 +975,6 @@ pub(super) fn contours_cpu(input: &Input) -> Output {
     })
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn contours_gpu(device: &Device, input: &Input) -> Output {
-    let contours = contour_scene(input);
-    run_gpu(
-        device,
-        &contour_jobs(input),
-        |kernel, d, (cfg, color), image| kernel.contours(d, image, &contours, *color, *cfg),
-    )
-}
-
 fn detection_scene(input: &Input) -> ArucoDetections {
     let (w, h) = (input.width as i32, input.height as i32);
     let quad = |corners: [PointI; 4]| ArucoDetection2d {
@@ -1169,16 +1017,6 @@ pub(super) fn detections_cpu(input: &Input) -> Output {
             detections: &detections,
         })
     })
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn detections_gpu(device: &Device, input: &Input) -> Output {
-    let detections = detection_scene(input);
-    run_gpu(
-        device,
-        &detection_jobs(input),
-        |kernel, d, (cfg, color), image| kernel.detections(d, image, &detections, *color, *cfg),
-    )
 }
 
 fn component_scene(input: &Input) -> Components {
@@ -1251,19 +1089,6 @@ pub(super) fn component_labels_cpu(input: &Input) -> Output {
     })
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn component_labels_gpu(device: &Device, input: &Input) -> Output {
-    let components = component_scene(input);
-    run_gpu(
-        device,
-        &component_jobs(input),
-        |kernel, d, (cfg, style), image| {
-            let drawer = ComponentLabelDrawer::new(*style, *cfg);
-            kernel.component_labels(d, image, &drawer, &components, *cfg)
-        },
-    )
-}
-
 fn flow(x: f32, y: f32, dx: f32, dy: f32, status: SparseFlowStatus) -> SparseFlowObservation {
     SparseFlowObservation {
         flow: FlowVector {
@@ -1330,16 +1155,6 @@ pub(super) fn flow_vectors_cpu(input: &Input) -> Output {
     })
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn flow_vectors_gpu(device: &Device, input: &Input) -> Output {
-    let observations = flow_scene(input);
-    run_gpu(
-        device,
-        &flow_jobs(input),
-        |kernel, d, (cfg, style), image| kernel.flow_vectors(d, image, &observations, *style, *cfg),
-    )
-}
-
 fn calibration(input: &Input) -> CameraCalibration {
     CameraCalibration {
         intrinsics: CameraIntrinsics {
@@ -1395,14 +1210,4 @@ pub(super) fn pose_axes_cpu(input: &Input) -> Output {
             calibration: cal,
         })
     })
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn pose_axes_gpu(device: &Device, input: &Input) -> Output {
-    let cal = calibration(input);
-    run_gpu(
-        device,
-        &pose_jobs(input),
-        |kernel, d, (cfg, pose), image| kernel.pose_axes(d, image, *pose, cal, pose_style(), *cfg),
-    )
 }

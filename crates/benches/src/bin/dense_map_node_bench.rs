@@ -20,11 +20,8 @@
 //! 40 more once nothing is queued), so the keyframes still queued run their
 //! budget and the last mesh comes out; `tail_frames` counts them.
 //!
-//! `--backend gpu` (feature `gpu`) runs the sweep on the engine's GPU; the summary
-//! then reports `backend`, `gpu_ms_p50` and the sweep's vision-core time per
-//! keyframe (`sweep_ms_per_keyframe`). `--pipeline-cache DIR` gives the
-//! engine Daedalus's disk pipeline cache in DIR (loaded at start, saved as it
-//! grows); the summary reports `first_tick_ms` and the cache's status.
+//! The summary reports `backend` and the sweep's vision-core time per
+//! keyframe (`sweep_ms_per_keyframe`), and `first_tick_ms`.
 //!
 //! The frames are read ahead on a thread (16 frames, so the input's I/O
 //! stays out of the tick loop) and strictly in order, so an input can be a FIFO (give
@@ -33,19 +30,17 @@
 //! late), so work the node defers to later ticks is measured as a camera
 //! would feed it.
 //!
-//! The first tick is the node's setup (`setup_tick_ms`; on the GPU it builds
-//! the whole GPU state there): the real-time schedule starts after it.
+//! The first tick is the node's setup (`setup_tick_ms`): the real-time
+//! schedule starts after it.
 //! `live` in the summary covers the live frames: every input frame after
-//! the first and before the stream's last one, whose tick (`flush_tick`, broken down by stage and
-//! GPU wait) runs every queued keyframe with `--flush 1`; the tail ticks
+//! the first and before the stream's last one, whose tick (`flush_tick`, broken down by stage)
+//! runs every queued keyframe with `--flush 1`; the tail ticks
 //! after it are not counted (`late_frames_tail`). It gives the tick
 //! percentiles and counts over 4, 6 and 8.33 ms, the keyframes submitted and
 //! processed, the depth and mesh outputs delivered (and per second of wall
 //! time), and the depth latency in ticks. The ticks CSV adds per tick the
 //! start lateness, the wall time outside the tick (frame read, frame build),
-//! the queues after it and its GPU wait. With the `gpu` feature `audit`
-//! counts the GPU resources made (in all, after the warm-up) and, with
-//! `EIDOS_GPU_AUDIT=1`, the copies per site.
+//! the queues after it and its device wait.
 //!
 //! Single-core: pin it with `taskset -c N`.
 
@@ -99,16 +94,6 @@ struct Args {
     max_pending: Option<u32>,
     /// Set `end_frame` to the clip's frame count (the stream's end flushes).
     flush: bool,
-    /// `--backend auto`: the node measures, on the engine's GPU.
-    auto: bool,
-    /// `--dmabuf 1`: frames in dmabufs from the system dma-heap (Linux, the
-    /// `gpu` feature), so the GPU frame import has real frames to import.
-    dmabuf: bool,
-    /// `--backend gpu`: the node's `backend` config, on an engine with its
-    /// GPU on (the `gpu` feature).
-    gpu: bool,
-    /// `--pipeline-cache DIR`: the engine's disk pipeline cache.
-    pipeline_cache: Option<String>,
     /// `--realtime 1`: tick `i` starts at `i * frame_ns` of wall time (the
     /// bench sleeps until then), as frames arrive from a camera.
     realtime: bool,
@@ -141,23 +126,14 @@ fn parse_args() -> Result<Args, BoxError> {
         budget_fraction: None,
         adaptive: None,
         max_pending: None,
-        gpu: false,
         flush: false,
-        auto: false,
-        dmabuf: false,
-        pipeline_cache: None,
         realtime: false,
     };
     while let Some(flag) = argv.next() {
         let value = argv.next().ok_or("flag without value")?;
         match flag.as_str() {
             "--frames" => args.frames = value.parse()?,
-            "--pipeline-cache" => args.pipeline_cache = Some(value),
             "--realtime" => args.realtime = value == "1",
-            "--backend" => {
-                args.gpu = value == "gpu" || value == "auto";
-                args.auto = value == "auto";
-            }
             "--out" => args.out = Some(value),
             "--ticks" => args.ticks = Some(value),
             "--step-trace" => args.step_trace = Some(value),
@@ -171,7 +147,6 @@ fn parse_args() -> Result<Args, BoxError> {
             "--flush" => {
                 args.flush = value == "1";
             }
-            "--dmabuf" => args.dmabuf = value == "1",
             _ => return Err(format!("unknown flag {flag}").into()),
         }
     }
@@ -420,17 +395,6 @@ fn main() -> Result<(), BoxError> {
             .consts
             .insert("max_pending".to_owned(), Lit::Int(i64::from(pending)));
     }
-    if args.gpu {
-        #[cfg(not(feature = "gpu"))]
-        return Err("--backend gpu needs the `gpu` feature".into());
-        #[cfg(feature = "gpu")]
-        {
-            let backend = if args.auto { "auto" } else { "gpu" };
-            dense_node
-                .consts
-                .insert("backend".to_owned(), Lit::Str(backend.to_owned()));
-        }
-    }
     let edge = |from: u32, from_port: &str, to: u32, to_port: &str| EdgeDoc {
         from: PortRefDoc {
             node: from,
@@ -502,7 +466,6 @@ fn main() -> Result<(), BoxError> {
     let mut dropped_blocks = 0u64;
     let mut dropped_keyframes = 0u64;
     let mut last_timing: Option<DenseTiming> = None;
-    let mut gpu_ms: Vec<f64> = Vec::new();
     let mut backend = String::new();
     let (mut sweep_total, mut fill_total, mut integrate_total, mut mesh_total) =
         (0.0f64, 0.0f64, 0.0f64, 0.0f64);
@@ -517,27 +480,11 @@ fn main() -> Result<(), BoxError> {
     let mut live = LiveCounts::default();
     let mut flush_tick: Option<serde_json::Value> = None;
     let mut last_end = started;
-    // The real-time schedule starts after the first tick (the node's setup:
-    // on the GPU, its whole GPU state; see `setup_tick_ms`), as a camera
+    // The real-time schedule starts after the first tick (the node's setup;
+    // see `setup_tick_ms`), as a camera
     // would start streaming once the graph is up.
     let mut clock0 = started;
     let mut frame_pool: Vec<Arc<FrameLease>> = Vec::new();
-    #[cfg(all(feature = "gpu", target_os = "linux"))]
-    let mut dmabufs = if args.dmabuf {
-        match eidos_benches::DmabufFrames::new(args.width, args.height, 6) {
-            Ok(pool) => Some(pool),
-            Err(e) => {
-                eprintln!("--dmabuf: {e}; the frames are copied instead");
-                None
-            }
-        }
-    } else {
-        None
-    };
-    #[cfg(not(all(feature = "gpu", target_os = "linux")))]
-    if args.dmabuf {
-        eprintln!("--dmabuf needs Linux and the `gpu` feature; the frames are copied instead");
-    }
     let mut frame_index = 0usize;
     // Ticks after the stream's end (see the module docs).
     let mut tail = 0usize;
@@ -595,19 +542,6 @@ fn main() -> Result<(), BoxError> {
                 }
             }
         }
-        #[cfg(all(feature = "gpu", target_os = "linux"))]
-        let frame = match dmabufs.as_mut().map(|d| d.frame(&pixels, t_ns as u64)) {
-            Some(Ok(frame)) => frame,
-            Some(Err(e)) => return Err(format!("dmabuf frame: {e}").into()),
-            None => grey_frame(
-                &mut frame_pool,
-                &pixels,
-                args.width,
-                args.height,
-                t_ns as u64,
-            ),
-        };
-        #[cfg(not(all(feature = "gpu", target_os = "linux")))]
         let frame = grey_frame(
             &mut frame_pool,
             &pixels,
@@ -659,9 +593,6 @@ fn main() -> Result<(), BoxError> {
             .map_err(|e| format!("take timing: {e}"))?
             .ok_or("timing")?;
         sweep_total += timing.sweep_ms;
-        if timing.gpu_ms > 0.0 && timing.processed > 0 {
-            gpu_ms.push(timing.gpu_ms);
-        }
         fill_total += timing.fill_ms;
         integrate_total += timing.integrate_ms;
         mesh_total += timing.mesh_ms;
@@ -808,23 +739,6 @@ fn main() -> Result<(), BoxError> {
     let keyframes = last_timing.as_ref().map_or(0, |t| t.keyframes);
     let (vertices, triangles, submaps) = last_mesh.unwrap_or_default();
     let tick_sorted = tick_ms.clone();
-    #[cfg(feature = "gpu")]
-    let pipeline_cache = {
-        if let Err(e) = host.save_pipeline_cache() {
-            eprintln!("pipeline cache save: {e:?}");
-        }
-        host.pipeline_cache_status().map(|c| {
-            serde_json::json!({
-                "path": c.path,
-                "loaded_bytes": c.loaded_bytes,
-                "file_bytes": c.file_bytes,
-                "saves": c.saves,
-                "error": c.error,
-            })
-        })
-    };
-    #[cfg(not(feature = "gpu"))]
-    let pipeline_cache: Option<serde_json::Value> = None;
     let pct = |v: &[f64], q: f64| -> f64 {
         let mut v = v.to_vec();
         v.sort_by(f64::total_cmp);
@@ -860,31 +774,17 @@ fn main() -> Result<(), BoxError> {
         "keyframes_per_s": live.processed as f64 / live.wall_s.max(1e-9),
         "queued_at_end": live.queued_last,
     });
-    #[cfg(feature = "gpu")]
-    let audit = {
-        let (after, late) = eidos_daedalus::gpu::creates_after_warm();
-        serde_json::json!({
-            "gpu_creates": eidos_daedalus::gpu::creates(),
-            "gpu_creates_after_warm": after,
-            "after_warm": late,
-            "copies": eidos_daedalus::gpu::copy_report(),
-        })
-    };
-    #[cfg(not(feature = "gpu"))]
-    let audit = serde_json::Value::Null;
     let summary = serde_json::json!({
         "live": live_json,
-        // The vision core's work per keyframe (every tick, the flush's GPU
-        // waits taken out): what the GPU path saves against the CPU's.
+        // The vision core's work per keyframe (every tick, the flush's
+        // device waits taken out).
         "vision_core_ms_per_keyframe": (sweep_total + fill_total + integrate_total + mesh_total - wait_total)
             / (keyframes.max(1) as f64),
         "flush_tick": flush_tick,
         "late_frames_tail": late_tail,
-        "audit": audit,
         "sweep_ms_total": sweep_total,
         "sweep_ms_per_keyframe": sweep_total / (keyframes.max(1) as f64),
         "backend": backend,
-        "gpu_ms_p50": median(&mut gpu_ms.clone()),
         "fill_ms_total": fill_total,
         "integrate_ms_total": integrate_total,
         "mesh_ms_total": mesh_total,
@@ -924,7 +824,6 @@ fn main() -> Result<(), BoxError> {
         "setup_tick_ms": tick_ms.first().copied().unwrap_or(0.0),
         "realtime": args.realtime,
         "late_frames": late_frames,
-        "pipeline_cache": pipeline_cache,
         "wall_s": started.elapsed().as_secs_f64(),
         "peak_rss_mb": peak_mb(),
         "last_timing": last_timing.map(|t| serde_json::json!({

@@ -55,9 +55,6 @@ eidos-test-fixtures = { workspace = true, features = ["std"] }
 
 [features]
 default = []
-# GPU layer is deferred on `next` (owner decision 2026-11-21); alpha runs vision on CPU.
-gpu = []
-gpu-test-throttle = ["gpu"]
 # Load-test support for the `cdylib` export (`eidos-daedalus-plugin`): Daedalus `next` loader.
 dylib = ["dep:daedalus-loader"]
 # Stage records of the ArUco nodes as custom node metrics (sub-step times,

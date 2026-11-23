@@ -22,20 +22,6 @@
 //! `--sweep-repeat N` runs each keyframe's sweep N times and reports the
 //! fastest (timing only; the depth is the same every run).
 //!
-//! With the `gpu` feature, `--backend gpu` runs each keyframe's sweep on the
-//! GPU (`eidos_daedalus::gpu::GpuSweep`, submitted and waited for), and
-//! `--compare-sweep` runs both and prints per keyframe how many of the CPU
-//! sweep's valid pixels the GPU's depth matches within one plane step in
-//! inverse depth (`sweep_compare`), with the totals at the end. The sweep the
-//! run continues with is `--backend`'s. `sweep_ms` is then the GPU path's
-//! wall time (submit, wait and copy out) and `gpu_ms` its submit-to-ready.
-//! `--gpu-form fragment|compute` picks the GPU sweep's form (fragment
-//! passes by default) and `--gpu-sgm lanes|lines` its aggregation kernel
-//! (the device's own by default); `--gpu-profile` prints its GPU time per stage
-//! (timestamp queries). `--gpu-tsdf` runs the TSDF voxel update on the GPU
-//! (`GpuTsdf`; the CPU walks the image and allocates), the updated blocks
-//! read back after each keyframe for the bench's meshes.
-//!
 //! With the `stage-metrics` feature, `--stage-metrics OUT.csv` writes the
 //! per-stage hardware counters, allocations and analytic bytes of the run
 //! (`docs/stage-metrics.md`): each keyframe (`dense.keyframe`) with its
@@ -78,10 +64,10 @@ use eidos_core::{
     Resolution, packed_layouts,
 };
 use eidos_depth::{
-    CensusCost, CoarseToFine, ConsistencyConfig, ConsistencyFilter, DepthFilter, DepthFilterConfig,
-    DepthMap, FamilyCombine, FillReport, MAX_SWEEP_DIRECTIONS, Plane, PlaneFill, PlaneFillConfig,
-    PlanePrior, PlanePriorConfig, PlaneSweep, PlaneSweepConfig, PosedDepth, RansacConfig, SgmPaths,
-    SweepView, downsample_halvings, fit_planes,
+    CensusCost, ConsistencyConfig, ConsistencyFilter, DepthFilter, DepthFilterConfig, DepthMap,
+    FamilyCombine, FillReport, MAX_SWEEP_DIRECTIONS, Plane, PlaneFill, PlaneFillConfig, PlanePrior,
+    PlanePriorConfig, PlaneSweep, PlaneSweepConfig, PosedDepth, RansacConfig, SgmPaths, SweepView,
+    downsample_halvings, fit_planes,
 };
 use eidos_reconstruction::{
     CloudConfig, DepthImage, ExtractionConfig, IntegrationConfig, MeshExtractor, PlanarConfig,
@@ -157,24 +143,6 @@ struct Args {
     sweep_repeat: usize,
     /// Per-stage hardware metrics (`stage-metrics` feature).
     stage_metrics: Option<String>,
-    /// `--backend cpu|gpu`: where the sweep runs (the GPU needs the `gpu` feature).
-    gpu_sweep: bool,
-    /// `--compare-sweep`: run both sweeps and report their agreement.
-    compare_sweep: bool,
-    /// `--gpu-profile`: the GPU time of each stage of the GPU sweep.
-    gpu_profile: bool,
-    /// `--gpu-tsdf`: the TSDF voxel update on the GPU (the CPU walks).
-    gpu_tsdf: bool,
-    /// `--gpu-form fragment|compute`: the GPU sweep's per-pixel stages.
-    #[cfg(feature = "gpu")]
-    sweep_form: eidos_daedalus::gpu::SweepForm,
-    /// `--gpu-sgm lines|lanes`: the GPU sweep's aggregation kernel (the
-    /// device's own, `SgmKernel::for_device`, without).
-    #[cfg(feature = "gpu")]
-    sgm_kernel: Option<eidos_daedalus::gpu::SgmKernel>,
-    /// `--pipeline-cache DIR`: Daedalus's disk pipeline cache for the GPU's
-    /// pipelines, loaded before they are made and saved after.
-    pipeline_cache: Option<String>,
     /// Coarse-to-fine band in planes (`--coarse-band N`, 0: a full search; 3 by default).
     coarse_band: usize,
     /// Halvings of the coarse level (1: half the sweep size, 2: quarter, the default).
@@ -275,15 +243,6 @@ fn parse_args() -> Result<Args, BoxError> {
         depth_dir: String::new(),
         sweep_repeat: 1,
         stage_metrics: None,
-        gpu_sweep: false,
-        compare_sweep: false,
-        gpu_profile: false,
-        gpu_tsdf: false,
-        #[cfg(feature = "gpu")]
-        sweep_form: eidos_daedalus::gpu::SweepForm::Fragment,
-        #[cfg(feature = "gpu")]
-        sgm_kernel: None,
-        pipeline_cache: None,
         views: 2,
         coarse_band: 3,
         coarse_halvings: 2,
@@ -320,18 +279,6 @@ fn parse_args() -> Result<Args, BoxError> {
         }
         if flag == "--sgm-eight" {
             args.sgm_eight = true;
-            continue;
-        }
-        if flag == "--gpu-tsdf" {
-            args.gpu_tsdf = true;
-            continue;
-        }
-        if flag == "--gpu-profile" {
-            args.gpu_profile = true;
-            continue;
-        }
-        if flag == "--compare-sweep" {
-            args.compare_sweep = true;
             continue;
         }
         if flag == "--fill-planes" {
@@ -397,30 +344,6 @@ fn parse_args() -> Result<Args, BoxError> {
                     return Err("--stage-metrics needs the stage-metrics feature (Linux)".into());
                 }
                 args.stage_metrics = Some(value);
-            }
-            #[cfg(feature = "gpu")]
-            "--gpu-form" => {
-                args.sweep_form = match value.as_str() {
-                    "fragment" => eidos_daedalus::gpu::SweepForm::Fragment,
-                    "compute" => eidos_daedalus::gpu::SweepForm::Compute,
-                    other => return Err(format!("--gpu-form {other}: fragment or compute").into()),
-                }
-            }
-            "--pipeline-cache" => args.pipeline_cache = Some(value),
-            #[cfg(feature = "gpu")]
-            "--gpu-sgm" => {
-                args.sgm_kernel = Some(match value.as_str() {
-                    "lines" => eidos_daedalus::gpu::SgmKernel::Lines,
-                    "lanes" => eidos_daedalus::gpu::SgmKernel::Lanes,
-                    other => return Err(format!("--gpu-sgm {other}: lines or lanes").into()),
-                })
-            }
-            "--backend" => {
-                args.gpu_sweep = match value.as_str() {
-                    "cpu" => false,
-                    "gpu" => true,
-                    other => return Err(format!("--backend {other}: cpu or gpu").into()),
-                }
             }
             "--coarse-band" => args.coarse_band = value.parse()?,
             "--coarse-halvings" => args.coarse_halvings = value.parse()?,
@@ -863,49 +786,6 @@ fn write_depth_pgm(path: &str, map: &DepthMap) -> Result<(), BoxError> {
     Ok(())
 }
 
-/// How two sweeps' depths agree (`--compare-sweep`): over the pixels with a
-/// CPU depth, those the GPU's matches within one plane step in inverse depth.
-#[derive(Clone, Copy, Debug, Default)]
-struct SweepCompare {
-    cpu_valid: usize,
-    gpu_valid: usize,
-    both: usize,
-    within: usize,
-    cpu_only: usize,
-    gpu_only: usize,
-}
-
-impl SweepCompare {
-    fn of(cpu: &DepthMap, gpu: &DepthMap, inverse_step: f64) -> Self {
-        let mut c = Self::default();
-        for (&a, &b) in cpu.depth.iter().zip(&gpu.depth) {
-            let (va, vb) = (a > 0.0, b > 0.0);
-            c.cpu_valid += usize::from(va);
-            c.gpu_valid += usize::from(vb);
-            match (va, vb) {
-                (true, true) => {
-                    c.both += 1;
-                    let off = (1.0 / f64::from(a) - 1.0 / f64::from(b)).abs();
-                    c.within += usize::from(off <= inverse_step);
-                }
-                (true, false) => c.cpu_only += 1,
-                (false, true) => c.gpu_only += 1,
-                _ => {}
-            }
-        }
-        c
-    }
-
-    fn add(&mut self, o: &Self) {
-        self.cpu_valid += o.cpu_valid;
-        self.gpu_valid += o.gpu_valid;
-        self.both += o.both;
-        self.within += o.within;
-        self.cpu_only += o.cpu_only;
-        self.gpu_only += o.gpu_only;
-    }
-}
-
 fn main() -> Result<(), BoxError> {
     let args = parse_args()?;
     let (calibration, poses) = load_map(&args.map)?;
@@ -1017,104 +897,6 @@ fn main() -> Result<(), BoxError> {
     let mut kept: VecDeque<Kept> = VecDeque::new();
     let mut pending: VecDeque<usize> = VecDeque::new();
     let mut map = DepthMap::new();
-    // The other backend's depth with `--compare-sweep`, and the totals.
-    let mut other_map = DepthMap::new();
-    let mut compare_total = SweepCompare::default();
-    #[allow(unused_mut)]
-    let mut gpu_ms: Vec<f64> = Vec::new();
-    #[allow(unused_mut)]
-    let mut gpu_stages: Vec<(&'static str, Vec<f64>)> = Vec::new();
-    #[allow(unused_mut)]
-    let (mut gpu_cpu_ms, mut gpu_grid_ms, mut gpu_projected) =
-        (Vec::<f64>::new(), Vec::<f64>::new(), Vec::<f64>::new());
-    #[allow(unused_mut)]
-    let (mut gpu_call_ms, mut gpu_polls) = (Vec::<f64>::new(), Vec::<f64>::new());
-    #[allow(unused_mut)]
-    let (mut gpu_submit_ms, mut gpu_take_ms) = (Vec::<f64>::new(), Vec::<f64>::new());
-    #[allow(unused_mut)]
-    let mut gpu_second_ms: Vec<[f64; 3]> = Vec::new();
-    #[allow(unused_mut)]
-    let mut gpu_step_ms: Vec<[f64; 3]> = Vec::new();
-    // One device for the GPU sweep and the GPU TSDF, with the disk pipeline
-    // cache installed on it before any pipeline is made.
-    #[cfg(feature = "gpu")]
-    let gpu_device = if args.gpu_sweep || args.compare_sweep || args.gpu_tsdf {
-        Some(eidos_daedalus::gpu::GpuDevice::open()?)
-    } else {
-        None
-    };
-    #[cfg(feature = "gpu")]
-    let pipeline_cache = match (&args.pipeline_cache, &gpu_device) {
-        (Some(dir), Some(device)) => {
-            let cache = daedalus::gpu::GpuPipelineCache::open(&device.context, dir)
-                .map_err(|e| format!("pipeline cache {dir}: {e}"))?;
-            eprintln!(
-                "pipeline cache {}: {} bytes loaded",
-                cache.path().display(),
-                cache.loaded_bytes()
-            );
-            cache.install();
-            Some(cache)
-        }
-        _ => None,
-    };
-    #[cfg(feature = "gpu")]
-    let pipelines_start = Instant::now();
-    #[cfg(feature = "gpu")]
-    let mut gpu_sweep = match &gpu_device {
-        Some(device) if args.gpu_sweep || args.compare_sweep => {
-            let mut gpu =
-                eidos_daedalus::gpu::GpuSweep::new(device, *sweep.config(), args.sweep_form)?;
-            if let Some(kernel) = args.sgm_kernel {
-                gpu.set_sgm_kernel(kernel);
-            }
-            eprintln!(
-                "GPU sweep on {} ({:?}), {:?} form, {:?} aggregation",
-                device.info.name,
-                device.info.backend,
-                args.sweep_form,
-                gpu.sgm_kernel()
-            );
-            if args.gpu_profile {
-                gpu.set_profile(true)?;
-            }
-            Some(gpu)
-        }
-        _ => None,
-    };
-    #[cfg(not(feature = "gpu"))]
-    if args.gpu_sweep || args.compare_sweep {
-        return Err("--backend gpu and --compare-sweep need the `gpu` feature".into());
-    }
-    // `--gpu-tsdf`: the voxel update on the GPU.
-    #[cfg(feature = "gpu")]
-    let mut gpu_tsdf = match &gpu_device {
-        Some(device) if args.gpu_tsdf => {
-            Some(eidos_daedalus::gpu::GpuTsdf::new(device, args.sweep_form)?)
-        }
-        _ => None,
-    };
-    #[cfg(feature = "gpu")]
-    if gpu_device.is_some() {
-        eprintln!(
-            "GPU pipelines made in {:.1} ms (the line aggregation's on the first keyframe)",
-            pipelines_start.elapsed().as_secs_f64() * 1e3
-        );
-    }
-    #[cfg(not(feature = "gpu"))]
-    if args.gpu_tsdf {
-        return Err("--gpu-tsdf needs the `gpu` feature".into());
-    }
-    #[allow(unused_mut)]
-    let (mut tsdf_walk_ms, mut tsdf_gpu_ms) = (Vec::<f64>::new(), Vec::<f64>::new());
-    #[allow(unused_mut)]
-    let mut tsdf_submit_ms = Vec::<f64>::new();
-    #[allow(unused_variables)]
-    let coarse = (args.coarse_band > 0).then_some(CoarseToFine {
-        band: args.coarse_band,
-        halvings: args.coarse_halvings,
-        planes: args.coarse_planes,
-    });
     let mut consistency = ConsistencyFilter::new(ConsistencyConfig {
         max_reprojection_px: 3.0,
         max_relative_depth: args.consistency,
@@ -1254,98 +1036,22 @@ fn main() -> Result<(), BoxError> {
             let mut best_ms = f64::INFINITY;
             let mut runs = 0;
             let (report, filled) = loop {
-                #[allow(unused_mut)]
-                let mut tick = Instant::now();
-                // The CPU sweep into `map`, or into `other_map` when the
-                // run continues with the GPU's (and compares).
-                let cpu_target = if args.gpu_sweep {
-                    &mut other_map
-                } else {
-                    &mut map
-                };
-                let cpu_report = if !args.gpu_sweep || args.compare_sweep {
-                    Some(measured(heap, &mut tally, "sweep", warm, || {
-                        if args.coarse_band > 0 {
-                            sweep.compute_coarse_to_fine(
-                                &half,
-                                make_key_view(),
-                                &neighbours,
-                                cpu_target,
-                                args.coarse_band,
-                                args.coarse_halvings,
-                                args.coarse_planes,
-                            )
-                        } else {
-                            sweep.compute(&half, make_key_view(), &neighbours, cpu_target)
-                        }
-                    })?)
-                } else {
-                    None
-                };
-                #[cfg(feature = "gpu")]
-                let gpu_report = match gpu_sweep.as_mut() {
-                    Some(gpu) => {
-                        let target = if args.gpu_sweep {
-                            &mut map
-                        } else {
-                            &mut other_map
-                        };
-                        let gpu_tick = Instant::now();
-                        gpu.submit(&half, make_key_view(), &neighbours, coarse)?;
-                        gpu.wait()?;
-                        let report = gpu.take(target).ok_or("GPU sweep not ready")??;
-                        if args.gpu_sweep {
-                            // The GPU path's own time, not the comparison's CPU sweep.
-                            tick = gpu_tick;
-                        }
-                        let cost = gpu.cost();
-                        gpu_ms.push(cost.gpu_ms);
-                        for &(label, ms) in gpu.profile() {
-                            match gpu_stages.iter_mut().find(|(l, _)| *l == label) {
-                                Some(entry) => entry.1.push(ms),
-                                None => gpu_stages.push((label, vec![ms])),
-                            }
-                        }
-                        gpu_cpu_ms.push(cost.cpu_ms);
-                        gpu_grid_ms.push(cost.grid_ms);
-                        gpu_call_ms.push(cost.max_call_ms);
-                        gpu_submit_ms.push(cost.submit_ms);
-                        gpu_take_ms.push(cost.take_ms);
-                        gpu_second_ms.push(cost.second_ms);
-                        gpu_step_ms.push(cost.step_max_ms);
-                        gpu_polls.push(cost.polls as f64);
-                        gpu_projected.push(cost.projected as f64 / cost.grid_nodes.max(1) as f64);
-                        Some(report)
-                    }
-                    None => None,
-                };
-                #[cfg(not(feature = "gpu"))]
-                let gpu_report: Option<eidos_depth::SweepReport> = None;
-                if args.compare_sweep {
-                    let (cpu, gpu) = if args.gpu_sweep {
-                        (&other_map, &map)
+                let tick = Instant::now();
+                let report = measured(heap, &mut tally, "sweep", warm, || {
+                    if args.coarse_band > 0 {
+                        sweep.compute_coarse_to_fine(
+                            &half,
+                            make_key_view(),
+                            &neighbours,
+                            &mut map,
+                            args.coarse_band,
+                            args.coarse_halvings,
+                            args.coarse_planes,
+                        )
                     } else {
-                        (&map, &other_map)
-                    };
-                    let step =
-                        (1.0 / args.min_depth - 1.0 / args.max_depth) / (args.planes - 1) as f64;
-                    let c = SweepCompare::of(cpu, gpu, step);
-                    eprintln!(
-                        "sweep_compare kf {keyframe_count} frame {key}: cpu valid {}, gpu valid {}, within 1 step {:.3}% of cpu valid, cpu only {}, gpu only {}, both but off {}",
-                        c.cpu_valid,
-                        c.gpu_valid,
-                        100.0 * c.within as f64 / c.cpu_valid.max(1) as f64,
-                        c.cpu_only,
-                        c.gpu_only,
-                        c.both - c.within,
-                    );
-                    compare_total.add(&c);
-                }
-                let report = if args.gpu_sweep {
-                    gpu_report.ok_or("no GPU sweep")?
-                } else {
-                    cpu_report.ok_or("no CPU sweep")?
-                };
+                        sweep.compute(&half, make_key_view(), &neighbours, &mut map)
+                    }
+                })?;
                 let filled = if args.fill_planes {
                     measured(heap, &mut tally, "fill planes", warm, || {
                         filler.fill(
@@ -1398,9 +1104,7 @@ fn main() -> Result<(), BoxError> {
                 write_depth_pgm(&format!("{}/depth_{key:05}.pgm", args.depth_dir), &map)?;
             }
             sweep_ms.push(best_ms);
-            if !args.gpu_sweep {
-                cpu_stages.push(sweep.stage_ms());
-            }
+            cpu_stages.push(sweep.stage_ms());
             let key_grey = &kept.iter().find(|k| k.frame == key).ok_or("key")?.grey;
             let tick = Instant::now();
             let fused = (args.depth_weight > 0.0 || args.grazing_weight)
@@ -1421,51 +1125,10 @@ fn main() -> Result<(), BoxError> {
                 && args.carve_every > 0
                 && keyframe_count.is_multiple_of(args.carve_every);
             let which = if carve { &mut carver } else { &mut integrator };
-            #[cfg(feature = "gpu")]
-            let on_gpu = gpu_tsdf.is_some() && !carve;
-            #[cfg(not(feature = "gpu"))]
-            let on_gpu = false;
-            if on_gpu {
-                // The CPU walk, the GPU voxel update, and the updated blocks
-                // read back (the bench's meshes read the CPU volume).
-                #[cfg(feature = "gpu")]
-                if let Some(gpu) = gpu_tsdf.as_mut() {
-                    which
-                        .begin(&mut volume, &depth, &half, &key_pose)
-                        .map_err(|e| format!("{e:?}"))?;
-                    while !which
-                        .advance_to_update(&mut volume, &depth, usize::MAX)
-                        .map_err(|e| format!("{e:?}"))?
-                    {}
-                    let walk_ms = tick.elapsed().as_secs_f64() * 1e3;
-                    let plan = which.update_plan();
-                    let mut blocks: Vec<u32> = plan.visit.to_vec();
-                    blocks.sort_unstable();
-                    let submit_tick = Instant::now();
-                    gpu.submit(&volume, &plan, &depth, &half)?;
-                    tsdf_submit_ms.push(submit_tick.elapsed().as_secs_f64() * 1e3);
-                    gpu.wait();
-                    which.finish_update(0);
-                    let words: Vec<u32> = gpu
-                        .gather_blocking(&blocks, &[])?
-                        .as_chunks::<4>()
-                        .0
-                        .iter()
-                        .map(|b| u32::from_le_bytes(*b))
-                        .collect();
-                    let per = 2 * eidos_reconstruction::BLOCK_VOXELS;
-                    for (i, &b) in blocks.iter().enumerate() {
-                        volume.set_block_words(b as usize, &words[i * per..(i + 1) * per]);
-                    }
-                    tsdf_walk_ms.push(walk_ms);
-                    tsdf_gpu_ms.push(gpu.gpu_ms());
-                }
-            } else {
-                measured(heap, &mut tally, "integrate", warm, || {
-                    which.integrate(&mut volume, &depth, &half, &key_pose)
-                })
-                .map_err(|e| format!("{e:?}"))?;
-            }
+            measured(heap, &mut tally, "integrate", warm, || {
+                which.integrate(&mut volume, &depth, &half, &key_pose)
+            })
+            .map_err(|e| format!("{e:?}"))?;
             integrate_ms.push(tick.elapsed().as_secs_f64() * 1e3);
             let (preview, pw, ph) = depth_preview(&map, args.max_depth);
             let png = eidos_io::encode_png(&grey_lease(&preview, pw, ph, &pool)?)?;
@@ -1479,11 +1142,7 @@ fn main() -> Result<(), BoxError> {
                 "fill_planes": filled.planes,
                 "textureless": filled.textureless as f64 / report.pixels.max(1) as f64,
                 "sweep_ms": sweep_ms.last(),
-                "cpu_stages_ms": (!args.gpu_sweep).then(|| sweep.stage_ms().iter().map(|(n, ms)| ((*n).to_string(), *ms)).collect::<std::collections::BTreeMap<_, _>>()),
-                "gpu_ms": gpu_ms.last(),
-                "gpu_cpu_ms": gpu_cpu_ms.last(),
-                "gpu_grid_ms": gpu_grid_ms.last(),
-                "gpu_projected": gpu_projected.last(),
+                "cpu_stages_ms": sweep.stage_ms().iter().map(|(n, ms)| ((*n).to_string(), *ms)).collect::<std::collections::BTreeMap<_, _>>(),
                 "integrate_ms": integrate_ms.last(),
                 "depth_png": base64(&png),
             });
@@ -1583,10 +1242,6 @@ fn main() -> Result<(), BoxError> {
                 // extractor's cached meshes of it (the next volume rebuilds
                 // its own, as `DenseMapper` does).
                 volume.release();
-                #[cfg(feature = "gpu")]
-                if let Some(gpu) = gpu_tsdf.as_mut() {
-                    gpu.clear();
-                }
                 extractor = MeshExtractor::new();
                 seen.clear();
                 submaps += 1;
@@ -1662,113 +1317,6 @@ fn main() -> Result<(), BoxError> {
         s.sort_by(f64::total_cmp);
         s.get(s.len() / 2).copied().unwrap_or(0.0)
     };
-    if args.compare_sweep {
-        let c = &compare_total;
-        eprintln!(
-            "sweep_compare total: cpu valid {}, gpu valid {}, within 1 step {} ({:.3}% of cpu valid), cpu only {}, gpu only {}, both but off {}",
-            c.cpu_valid,
-            c.gpu_valid,
-            c.within,
-            100.0 * c.within as f64 / c.cpu_valid.max(1) as f64,
-            c.cpu_only,
-            c.gpu_only,
-            c.both - c.within,
-        );
-    }
-    #[cfg(feature = "gpu")]
-    if let Some(cache) = &pipeline_cache {
-        let bytes = cache
-            .save()
-            .map_err(|e| format!("pipeline cache save: {e}"))?;
-        eprintln!("pipeline cache saved: {bytes} bytes");
-    }
-    if !tsdf_gpu_ms.is_empty() {
-        eprintln!(
-            "GPU TSDF: CPU walk median {:.2} ms, submit median {:.2} max {:.2} ms, GPU update median {:.2} ms (submit to done) over {} keyframes",
-            median(&tsdf_walk_ms),
-            median(&tsdf_submit_ms),
-            tsdf_submit_ms.iter().copied().fold(0.0, f64::max),
-            median(&tsdf_gpu_ms),
-            tsdf_gpu_ms.len()
-        );
-    }
-    if !gpu_stages.is_empty() {
-        let line: Vec<String> = gpu_stages
-            .iter()
-            .map(|(label, v)| format!("{label} {:.2}", median(&v[4.min(v.len())..])))
-            .collect();
-        eprintln!(
-            "GPU sweep stages, ms per keyframe (median after the first 4): {}",
-            line.join(", ")
-        );
-    }
-    if !gpu_ms.is_empty() {
-        eprintln!(
-            "GPU sweep submit to ready: median {:.1} ms, max {:.1} ms over {} keyframes",
-            median(&gpu_ms),
-            gpu_ms.iter().copied().fold(0.0, f64::max),
-            gpu_ms.len()
-        );
-        // The first keyframes compile and size the GPU state: reported apart.
-        let warm = 4.min(gpu_cpu_ms.len());
-        let steady = |v: &[f64]| median(&v[warm..]);
-        eprintln!(
-            "GPU sweep vision-core time (keyframes after the first {warm}): median {:.2} ms (f64 grid nodes {:.2} ms, {:.1}% of the full grid projected), max {:.2} ms; the first {warm}: {:?} ms",
-            steady(&gpu_cpu_ms),
-            steady(&gpu_grid_ms),
-            100.0 * steady(&gpu_projected),
-            gpu_cpu_ms[warm..].iter().copied().fold(0.0, f64::max),
-            gpu_cpu_ms[..warm]
-                .iter()
-                .map(|v| (v * 10.0).round() / 10.0)
-                .collect::<Vec<_>>(),
-        );
-    }
-    if !gpu_call_ms.is_empty() {
-        let warm = 4.min(gpu_call_ms.len());
-        let mut calls = gpu_call_ms[warm..].to_vec();
-        calls.sort_by(f64::total_cmp);
-        let p99 = calls
-            .get((calls.len().saturating_sub(1) as f64 * 0.99).round() as usize)
-            .copied()
-            .unwrap_or(0.0);
-        eprintln!(
-            "GPU sweep longest call per keyframe (after the first {warm}): median {:.2} ms, p99 {:.2} ms, max {:.2} ms (submit median {:.2} max {:.2}, take median {:.2} max {:.2}); polls per keyframe median {:.0}, max {:.0}; the first {warm}: {:?} ms",
-            median(&gpu_call_ms[warm..]),
-            p99,
-            calls.last().copied().unwrap_or(0.0),
-            median(&gpu_submit_ms[warm..]),
-            gpu_submit_ms[warm..].iter().copied().fold(0.0, f64::max),
-            median(&gpu_take_ms[warm..]),
-            gpu_take_ms[warm..].iter().copied().fold(0.0, f64::max),
-            median(&gpu_polls[warm..]),
-            gpu_polls[warm..].iter().copied().fold(0.0, f64::max),
-            gpu_call_ms[..warm]
-                .iter()
-                .map(|v| (v * 10.0).round() / 10.0)
-                .collect::<Vec<_>>(),
-        );
-    }
-    if gpu_second_ms.len() > 4 {
-        let part = |k: usize| {
-            let v: Vec<f64> = gpu_second_ms[4..].iter().map(|s| s[k]).collect();
-            (median(&v), v.iter().copied().fold(0.0, f64::max))
-        };
-        let (e, s, r) = (part(0), part(1), part(2));
-        eprintln!(
-            "GPU sweep second submission (after the first 4): encode median {:.2} max {:.2} ms, submit median {:.2} max {:.2} ms, readback start median {:.2} max {:.2} ms",
-            e.0, e.1, s.0, s.1, r.0, r.1
-        );
-        let step = |k: usize| {
-            let v: Vec<f64> = gpu_step_ms[4..].iter().map(|s| s[k]).collect();
-            (median(&v), v.iter().copied().fold(0.0, f64::max))
-        };
-        let (b, g, st) = (step(0), step(1), step(2));
-        eprintln!(
-            "GPU sweep longest step per keyframe: submission step (rays, coarse, census) median {:.2} max {:.2} ms, bands median {:.2} max {:.2} ms, grid slice (with the second submission after the last) median {:.2} max {:.2} ms",
-            st.0, st.1, b.0, b.1, g.0, g.1
-        );
-    }
     let families = 1 + args.sweep_dirs.len() * if args.opposite { 2 } else { 1 };
     eprintln!(
         "planes per pixel per family {:.2} (of {})",

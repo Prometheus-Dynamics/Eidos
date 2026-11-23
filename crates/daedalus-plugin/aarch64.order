@@ -238,7 +238,6 @@ core::ptr::drop_glue::<core::option::Option<(eidos_daedalus::aruco::tracked_stag
 core::ptr::drop_glue::<eidos_daedalus::aruco::tracked_stages::TrackUpdateState>
 core::ptr::drop_glue::<daedalus_runtime::plugins::PluginRegistry>
 core::ptr::drop_glue::<<eidos_daedalus::pnp::PnpNode>::handler_registry_in::{closure#0}>
-core::ptr::drop_glue::<<eidos_daedalus::gpu_invert::GpuInvertNode>::handler_registry_in::{closure#0}>
 core::ptr::drop_glue::<<daedalus_runtime::plugins::PluginRegistry>::register_branch_payload_adapter<alloc::vec::Vec<u8>, alloc::string::String>::{closure#0}>
 core::ptr::drop_glue::<<daedalus_runtime::plugins::PluginRegistry>::register_numeric_widening<i8, f64>::{closure#0}>
 core::ptr::drop_glue::<<daedalus_runtime::plugins::PluginRegistry>::register_foreign_provider_as<styx_core::buffer::frame::FrameLease, daedalus_transport::foreign_frame::FrameInterface, daedalus_transport::ids::TypeKey>::{closure#0}>
@@ -487,7 +486,6 @@ daedalus_runtime::apply_node_prefix
 core::ptr::drop_glue::<eidos_daedalus::mapping::MappingLiveMapNodeOutputs>
 <eidos_daedalus::aruco::tracked_stages::TrackUpdateNodeInputs>::new
 core::ptr::drop_glue::<eidos_daedalus::aruco::tracked_stages::TrackUpdateNodeInputs>
-core::ptr::drop_glue::<eidos_daedalus::gpu_invert::GpuInvertNodeOutputs>
 core::ptr::drop_glue::<eidos_daedalus::pnp::PnpNodeInputs>
 <eidos_daedalus::pnp::PnpRefineNodeInputs>::new
 core::ptr::drop_glue::<eidos_daedalus::pnp::PnpRefineNodeInputs>
@@ -626,7 +624,6 @@ daedalus_data::model::write_canonical_name
 <daedalus_data::typing::TypeRegistry>::type_expr::<alloc::sync::Arc<eidos_daedalus::mapping::MapPose>>
 <daedalus_transport::boundary_contract::BoundaryTypeContract>::for_schema::<alloc::sync::Arc<eidos_daedalus::mapping::MapPose>, daedalus_transport::ids::TypeKey, alloc::string::String>
 <eidos_daedalus::dense::DenseMapNode>::boundary_contracts_in
-<eidos_daedalus::gpu_invert::GpuInvertNode>::boundary_contracts_in
 <eidos_daedalus::calibration::CalibrationCameraNode>::boundary_contracts_in
 <daedalus_data::typing::TypeRegistry>::type_expr::<f64>
 <eidos_daedalus::aruco::mask::MaskPrepNode as daedalus_runtime::plugins::NodeInstall>::register
@@ -789,7 +786,6 @@ daedalus_runtime::const_coerce::register_default_const_coercer::<eidos_daedalus:
 <daedalus_runtime::plugins::PluginRegistry>::register_stable_port::<eidos_daedalus::dense::DenseStatus>
 <eidos_daedalus::dense::DenseConfig as daedalus_runtime::config::NodeConfig>::register_const_coercers
 daedalus_runtime::const_coerce::register_default_const_coercer::<eidos_daedalus::backend::ComputeBackend>
-<eidos_daedalus::gpu_invert::GpuInvertNode as daedalus_runtime::plugins::NodeInstall>::register
 <eidos_daedalus::calibration::CalibrationCameraNode as daedalus_runtime::plugins::NodeInstall>::register
 <daedalus_runtime::plugins::PluginRegistry>::register_port_type::<eidos_daedalus::calibration::CalibrationViewIds>
 <daedalus_runtime::plugins::PluginRegistry>::register_port_type::<eidos_daedalus::calibration::CalibrationFrameView>
@@ -927,7 +923,6 @@ core::ptr::drop_glue::<eidos_daedalus::aruco::tracked_stages::TrackUpdateNodeHan
 core::ptr::drop_glue::<eidos_daedalus::pnp::PnpRefineNodeHandle>
 core::ptr::drop_glue::<eidos_daedalus::mapping::MappingLiveMapNodeHandle>
 core::ptr::drop_glue::<eidos_daedalus::dense::DenseMapNodeHandle>
-core::ptr::drop_glue::<eidos_daedalus::gpu_invert::GpuInvertNodeHandle>
 core::ptr::drop_glue::<eidos_daedalus::calibration::CalibrationCameraNodeHandle>
 core::slice::sort::stable::driftsort_main::<daedalus_transport::boundary_contract::BoundaryTypeContract, <[daedalus_transport::boundary_contract::BoundaryTypeContract]>::sort_by<<daedalus_registry::capability::declarations::PluginManifest>::normalize::{closure#0}>::{closure#0}, alloc::vec::Vec<daedalus_transport::boundary_contract::BoundaryTypeContract>>
 core::slice::sort::stable::drift::sort::<daedalus_transport::boundary_contract::BoundaryTypeContract, <[daedalus_transport::boundary_contract::BoundaryTypeContract]>::sort_by<<daedalus_registry::capability::declarations::PluginManifest>::normalize::{closure#0}>::{closure#0}>

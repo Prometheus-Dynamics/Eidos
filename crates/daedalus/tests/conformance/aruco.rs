@@ -1,8 +1,7 @@
 //! The `aruco.decode` case: `eidos_aruco::QuadDetectionDecoder`'s decode
-//! (`apply_into` on integer quads, `apply_subpixel_into` on sub-pixel ones)
-//! against `eidos_daedalus::gpu::GpuArucoDecode`, detection for detection
-//! in order with the sub-pixel corners and the report's counters, and the
-//! kernels' libm against this machine's.
+//! (`apply_into` on integer quads, `apply_subpixel_into` on sub-pixel ones),
+//! detection for detection in order with the sub-pixel corners and the
+//! report's counters, and the libm the decode uses against this machine's.
 //!
 //! The frames: rendered scenes of markers from six dictionaries (turned,
 //! mirrored, on steep views, a few pixels wide, blurred, cut by the frame
@@ -18,7 +17,7 @@
 //! The decoders: every sample mode, with and without validation, the
 //! dark-border gate and the weak retry, the dictionaries' own correction
 //! limits and 0 and 1 (the exact and one-bit 4x4 sweeps), a two-cell
-//! border. No job is one the CPU or the GPU refuses.
+//! border. No job is one the CPU refuses.
 
 use eidos_aruco::{
     ArucoDetections, ArucoDictionaryKind, ArucoQuad, ArucoQuads, BitGrid, BitGridSampleMode,
@@ -27,13 +26,11 @@ use eidos_aruco::{
     DecodeSubpixelQuadsArgs, MarkerValidationConfig, PointF, PointI, QuadDecodePolicy,
     QuadDetectionDecoder, QuadDetectionDecoderConfig, RefinedCorners, RefinedQuad, dictionary,
 };
+use eidos_core::FrameLeaseCompat;
 use eidos_detectors::aruco::{TrackRoi, TrackWindowSearch};
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 
 use super::{Input, Output, texture};
-
-#[cfg(feature = "gpu")]
-type Device = eidos_daedalus::gpu::GpuDevice;
 
 fn xorshift(seed: &mut u64) -> u64 {
     *seed ^= *seed << 13;
@@ -43,7 +40,7 @@ fn xorshift(seed: &mut u64) -> u64 {
 }
 
 /// A tight grey frame holding `luma` (the decoder reads a tight plane's
-/// payloads as the GPU does).
+/// payloads).
 fn tight_frame(luma: &[u8], width: usize, height: usize) -> eidos_core::FrameLease {
     let mut frame = FrameFixture::new(FixtureSize {
         width: width as u32,
@@ -1378,35 +1375,6 @@ pub(super) fn aruco_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn aruco_gpu(device: &Device, input: &Input) -> Output {
-    use eidos_daedalus::gpu::GpuDecodeQuads;
-    with_kernel(device, |kernel| {
-        let subpixel = subpixel_quads(input);
-        let integer = integer_quads(&subpixel);
-        let mut out = Vec::new();
-        for decoder in decoders() {
-            for quads in [
-                GpuDecodeQuads::Integer(&integer),
-                GpuDecodeQuads::Subpixel(&subpixel),
-            ] {
-                let d = kernel
-                    .decode(
-                        device,
-                        &decoder,
-                        &input.grey,
-                        input.width,
-                        input.height,
-                        quads,
-                    )
-                    .expect("decode");
-                push_decode(&mut out, &d.detections, &d.corners, d.report);
-            }
-        }
-        Output::Bytes(out)
-    })
-}
-
 // ------------------------------------------------------------ libm probe
 
 /// The probe's pairs: the fit angles' arguments (sums of products of pixel
@@ -1491,37 +1459,6 @@ pub(super) fn libm_cpu(_: &Input) -> Output {
         push_libm(&mut out, [x.atan2(y), x.hypot(y), s.sin(), s.cos()]);
     }
     Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn libm_gpu(device: &Device, _: &Input) -> Output {
-    with_kernel(device, |kernel| {
-        let mut out = Vec::new();
-        for values in kernel.libm(device, &libm_pairs()).expect("libm") {
-            push_libm(&mut out, values);
-        }
-        Output::Bytes(out)
-    })
-}
-
-/// `f` with this thread's decode kernel, built once (its shader is large,
-/// and a driver compiles it slowly).
-#[cfg(feature = "gpu")]
-fn with_kernel(
-    device: &Device,
-    f: impl FnOnce(&mut eidos_daedalus::gpu::GpuArucoDecode) -> Output,
-) -> Output {
-    use std::cell::RefCell;
-    thread_local! {
-        static KERNEL: core::mem::ManuallyDrop<RefCell<Option<eidos_daedalus::gpu::GpuArucoDecode>>> =
-            const { core::mem::ManuallyDrop::new(RefCell::new(None)) };
-    }
-    KERNEL.with(|slot| {
-        let mut slot = slot.borrow_mut();
-        f(slot.get_or_insert_with(|| {
-            eidos_daedalus::gpu::GpuArucoDecode::new(device).expect("the decode kernel")
-        }))
-    })
 }
 
 // ------------------------------------------------------------ corner retry
@@ -1658,30 +1595,6 @@ pub(super) fn retry_cpu(input: &Input) -> Output {
         }
     }
     Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn retry_gpu(device: &Device, input: &Input) -> Output {
-    with_kernel(device, |kernel| {
-        let quads = retry_quads(input);
-        let mut out = Vec::new();
-        for config in retry_configs() {
-            for refined in kernel
-                .retry(
-                    device,
-                    config,
-                    &input.grey,
-                    input.width,
-                    input.height,
-                    &quads,
-                )
-                .expect("retry")
-            {
-                push_retry(&mut out, refined);
-            }
-        }
-        Output::Bytes(out)
-    })
 }
 
 // ------------------------------------------------------------ refine probes
@@ -1965,49 +1878,4 @@ pub(super) fn refine_cpu(input: &Input) -> Output {
         push_refine(&mut out, &refined.items, refiner.last_report());
     }
     Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn refine_gpu(device: &Device, input: &Input) -> Output {
-    use eidos_daedalus::gpu::{GpuCornerRefine, GpuRefineQuads};
-    use std::cell::RefCell;
-    thread_local! {
-        static KERNEL: core::mem::ManuallyDrop<RefCell<Option<GpuCornerRefine>>> =
-            const { core::mem::ManuallyDrop::new(RefCell::new(None)) };
-    }
-    KERNEL.with(|slot| {
-        let mut slot = slot.borrow_mut();
-        let kernel =
-            slot.get_or_insert_with(|| GpuCornerRefine::new(device).expect("the refine kernel"));
-        let subpixel = subpixel_quads(input);
-        let integer = integer_quads(&subpixel);
-        let detections = refine_detections(
-            input,
-            &ArucoQuads {
-                items: integer.clone(),
-            },
-        );
-        let detected: Vec<ArucoQuad> = detections.items.iter().map(|d| d.quad).collect();
-        let mut out = Vec::new();
-        for refiner in refiners() {
-            for quads in [
-                GpuRefineQuads::Integer(&detected),
-                GpuRefineQuads::Integer(&integer),
-                GpuRefineQuads::Corners(&subpixel),
-            ] {
-                let r = kernel
-                    .refine(
-                        device,
-                        &refiner,
-                        &input.grey,
-                        input.width,
-                        input.height,
-                        quads,
-                    )
-                    .expect("refine");
-                push_refine(&mut out, &r.corners, r.report);
-            }
-        }
-        Output::Bytes(out)
-    })
 }

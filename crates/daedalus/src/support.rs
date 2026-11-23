@@ -122,15 +122,6 @@ impl<C: Copy + PartialEq, S> CachedStage<C, S> {
     }
 }
 
-/// An Eidos error as a node fault, with dynamic detail written to `ctx`.
-pub(crate) fn eidos_fault(ctx: &Ctx, error: EidosError) -> Fault {
-    ctx.detail_fmt(format_args!("{error}"));
-    Fault {
-        code: 1,
-        reason: "eidos operation failed",
-    }
-}
-
 /// A fault with dynamic detail written to `ctx`.
 #[allow(dead_code)]
 pub(crate) fn detail_fault(ctx: &Ctx, reason: &'static str, detail: &str) -> Fault {

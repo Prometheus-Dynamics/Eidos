@@ -20,7 +20,7 @@
 #   that backend is a slice copy (`[[path, call], ...]`, which `check` finds in the
 #   code), so the platform memcpy does it and no kernel is written; `platform`
 #   cells are counted apart from gaps;
-# - `rvv_ops` / `gpu_ops`: the ops whose RVV or GPU kernels exist (the files
+# - `rvv_ops`: the ops whose RVV kernels exist (the files
 #   alone cannot say which op of a shared family they serve);
 # - `rvv_wide_ops.<op>`: ops of a vector-layer family whose vector form in an
 #   rvv build is `wide` (eidos_frame::row_kernels::simd) rather than the RVV
@@ -32,8 +32,6 @@
 #   telemetry ledger does not observe;
 # - `neon_own_ops`: ops whose NEON cell is a NEON-only kernel rather than the
 #   family's vector layer, so it implies no armv7 or RVV form;
-# - `gpu_claims`: the GPU host files and shaders (in eidos-daedalus) of the
-#   family's GPU kernels;
 # - `op_dirs`: a path fragment naming the op's own files, where the op name
 #   alone does not (it ranks the kernel source and the test picked per op);
 # - `wired_ops.<op>`: the op's call sites for the `wired` column, as
@@ -51,7 +49,9 @@
 #   that no kernel of the op can use, with the physical reason; its column's
 #   cell is impossible instead of a gap.
 #
-# Backends: scalar, x86, neon (aarch64), armv7 (32-bit NEON), rvv, gpu.
+# Backends: scalar, x86, neon (aarch64), armv7 (32-bit NEON), rvv, gpu. The
+# GPU layer is deferred on this line (it lives on `dev` at 66b14d66), so no
+# family claims GPU kernels and every gpu cell is a gap or impossible.
 #
 # ISA extensions (`extensions.<backend>`): extensions that would materially
 # speed the family up, as candidate extension variants, until the shared
@@ -67,8 +67,8 @@
 # `extension_gain` ranks the expected gain: 1 is the largest.
 #
 # V3D (the CM5's Broadcom GPU, Mesa v3dv): every op with a GPU cell that is
-# not impossible can run there, as a fragment pass (docs/gpu.md);
-# `v3d_today` lists the ops whose GPU kernel already runs on V3D. NPUs (the
+# not impossible could run there as a fragment pass once the GPU layer is
+# ported (docs/gpu.md). NPUs (the
 # K230D KPU, Rockchip NPUs) are out of scope for this release: NPU work waits
 # for model workloads.
 
@@ -101,12 +101,6 @@ armv7_ops = ["vector_layer"]
 # The RVV lanes (frame/src/vector/rvv.rs) give every vector-layer family
 # below an RVV path.
 rvv_ops = ["vector_layer"]
-# The WGSL lanes (daedalus/src/gpu/shaders/lanes.wgsl): the lane traits as
-# packed vec4<u32> registers for GPU kernels; and exact.wgsl, the CPU's
-# unfused f32 arithmetic for GPU kernels.
-gpu_claims = ["daedalus/src/gpu/lanes.rs", "daedalus/src/gpu/shaders/lanes*.wgsl", "daedalus/src/gpu/shaders/exact.wgsl"]
-gpu_ops = ["vector_layer"]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 wired_ops.vector_layer = [["crates/frame/src/vector/mod.rs", "x86::dispatch"], ["crates/frame/src/vector/mod.rs", "neon::run"], ["crates/frame/src/vector/mod.rs", "armv7::run"], ["crates/frame/src/vector/mod.rs", "rvv::run"]]
 
 [[family]]
@@ -150,10 +144,6 @@ neon_ops = ["luma_threshold_rows", "luma_difference_rows", "packed_pixel_io_rows
 armv7_ops = ["luma_threshold_rows", "luma_difference_rows", "packed_pixel_io_rows", "color_downscale_rows", "packed_luma_alpha_rows", "median_rows", "speckle_rows", "window_stats_rows", "source_stats"]
 rvv_ops = ["luma_threshold_rows", "luma_difference_rows", "packed_pixel_io_rows", "color_downscale_rows", "packed_luma_alpha_rows", "median_rows", "speckle_rows", "source_stats"]
 op_dirs = { speckle_rows = "row_kernels/speckle", median_rows = "row_kernels/median" }
-# GPU: daedalus/src/gpu/frame_rows.rs, every row op over a whole image.
-gpu_claims = ["daedalus/src/gpu/frame_rows.rs", "daedalus/src/gpu/shaders/frame_rows.wgsl"]
-gpu_ops = ["luma_threshold_rows", "luma_difference_rows", "packed_pixel_io_rows", "color_downscale_rows", "packed_luma_alpha_rows", "median_rows", "speckle_rows", "window_stats_rows", "source_stats"]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 wired_ops.color_downscale_rows = [["crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "neon::downscale_2x2_u8_row"], ["crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "x86::downscale_2x2_u8_row"], ["crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "rvv::downscale_2x2_u8_row"], ["crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "rvv::source_over_packed4_row"], ["crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "rvv::additive_packed4_row"]]
 wired_ops.luma_difference_rows = [["crates/frame/src/pixels/fallback/grayscale_difference.rs", "neon::abs_diff_packed_luma_row"], ["crates/frame/src/pixels/fallback/grayscale_difference.rs", "rvv::abs_diff_packed_luma_row"]]
 wired_ops.median_rows = [["crates/frame/src/row_kernels/median5_backend.rs", "neon::median_5x5_row_pair"], ["crates/frame/src/row_kernels/median5_backend.rs", "x86::median_5x5_row_pair_avx2"], ["crates/frame/src/row_kernels/median5_backend.rs", "rvv::median_5x5_row_pair"]]
@@ -168,8 +158,6 @@ wired_ops.source_stats = [["crates/frame/src/sources/stats.rs", "sum_abs_diff_na
 # so it became the one kernel; the udot form modelled no better and was removed.
 # In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): the two-step model ceiling is small.
 inorder_shared = ["luma_difference_rows", "color_downscale_rows", "luma_threshold_rows", "median_rows", "packed_luma_alpha_rows", "packed_pixel_io_rows", "source_stats", "speckle_rows", "window_stats_rows"]
-
-
 
 [[family]]
 id = "scratch.bitset"
@@ -186,9 +174,6 @@ x86_ops = ["bitset_row_scan"]
 neon_ops = ["bitset_row_scan"]
 armv7_ops = ["bitset_row_scan"]
 rvv_ops = ["bitset_row_scan"]
-gpu_claims = ["daedalus/src/gpu/bitset.rs", "daedalus/src/gpu/shaders/bitset*.wgsl"]
-gpu_ops = ["bitset_row_scan"]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 # ---------------------------------------------------------------- color
 wired_ops.bitset_row_scan = [["crates/scratch/src/types/mod.rs", "neon::bitset_row_has_any_set"], ["crates/scratch/src/types/mod.rs", "x86::bitset_row_has_any_set"], ["crates/scratch/src/types/mod.rs", "rvv::bitset_row_has_any_set"]]
@@ -221,9 +206,6 @@ ops = [
 ]
 # In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): the two-step model ceiling is small.
 inorder_shared = ["adjust_color", "alpha_premultiply", "alpha_unpremultiply", "apply_mask", "bayer_demosaic_bilinear_3x3_to_rgb", "bayer_demosaic_to_rgb", "channel_swap", "convert_to_luma", "histogram_color", "hls_to_rgb", "hsv_to_rgb", "in_place_channel_swap", "joint_histogram", "lab_to_rgb", "luv_to_rgb", "measure_color_percentiles", "measure_color_stats", "merge_masks", "rgb_to_hls", "rgb_to_hsv", "rgb_to_lab", "rgb_to_luv", "rgb_to_xyz", "rgb_to_ycbcr", "threshold_color", "xyz_to_rgb", "ycbcr_to_rgb", "yuv_to_rgb"]
-gpu_claims = ["daedalus/src/gpu/color.rs", "daedalus/src/gpu/shaders/color.wgsl"]
-gpu_ops = ["adjust_color", "alpha_premultiply", "alpha_unpremultiply", "apply_mask", "bayer_demosaic_bilinear_3x3_to_rgb", "bayer_demosaic_to_rgb", "bayer_to_luma", "channel_swap", "in_place_channel_swap", "convert_to_luma", "rgb_to_hsv", "hsv_to_rgb", "rgb_to_hls", "hls_to_rgb", "rgb_to_lab", "lab_to_rgb", "rgb_to_luv", "luv_to_rgb", "rgb_to_xyz", "xyz_to_rgb", "rgb_to_ycbcr", "ycbcr_to_rgb", "yuv_to_rgb", "threshold_color", "merge_masks", "histogram_color", "joint_histogram", "measure_color_percentiles", "measure_color_stats"]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 # Lab on the vector layer's RVV lanes (native gathers), as on AVX2.
 rvv_ops = ["rgb_to_hls", "hls_to_rgb", "rgb_to_luv", "luv_to_rgb", "histogram_color", "joint_histogram", "measure_color_percentiles"]
 rvv_via.bayer_to_luma = ["frame.row_kernels"]
@@ -287,12 +269,6 @@ ops = [
 ]
 # In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): a recurrence or scalar control flow.
 inorder_shared = ["blur_box", "blur_gaussian", "blur_median", "blur_median_radius2", "denoise_speckles", "filter_bilateral", "filter_fast_guided", "filter_local", "filter_local_range_radius2"]
-gpu_claims = ["daedalus/src/gpu/filter_blur.rs", "daedalus/src/gpu/shaders/filter_blur.wgsl", "daedalus/src/gpu/shaders/filter_guided.wgsl"]
-gpu_ops = [
-  "blur_box", "blur_gaussian", "blur_median", "blur_median_radius2", "denoise_speckles",
-  "filter_bilateral", "filter_fast_guided", "filter_local", "filter_local_range_radius2",
-]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 wired_ops.filter_bilateral = [["crates/filter/src/blur/baseline/bilateral/mod.rs", "bilateral_3x3_interior_row_vector("]]
 wired_ops.filter_fast_guided = [["crates/filter/src/blur/guided.rs", "backend::note_vector_row"]]
 wired_ops.filter_local = [["crates/filter/src/blur/baseline/median_speckle/mod.rs", "median_3x3_vector_route("], ["crates/filter/src/blur/baseline/local_filters/mod.rs", "eidos_frame::fill_u8_row"]]
@@ -309,12 +285,6 @@ ops = [
 ]
 # In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): the two-step model ceiling is small.
 inorder_shared = ["canny", "compute_gradient", "difference_of_gaussians", "edge_luma", "laplacian_of_gaussian", "non_max_suppression", "prewitt_edges", "scharr_edges", "sobel_edges"]
-gpu_claims = ["daedalus/src/gpu/filter_edges.rs", "daedalus/src/gpu/shaders/filter_edges.wgsl"]
-gpu_ops = [
-  "compute_gradient", "sobel_edges", "scharr_edges", "prewitt_edges", "canny",
-  "laplacian_of_gaussian", "difference_of_gaussians", "edge_luma", "non_max_suppression",
-]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 wired_ops.canny = [["crates/filter/src/edges/canny/mod.rs", "backend::note_vector_row"]]
 wired_ops.compute_gradient = [["crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "neon::gradient_3x3_magnitude_u8_clamp_row"], ["crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "x86::gradient_3x3_magnitude_u8_clamp_row"], ["crates/filter/src/edges/baseline/gradient/direct_output/mod.rs", "gradient_orientation_clamp_row_vector("]]
 wired_ops.difference_of_gaussians = [["crates/filter/src/edges/dog/mod.rs", "dog_combine_1_2_clamp_row("], ["crates/filter/src/edges/dog/mod.rs", "eidos_frame::abs_diff_u8_row"]]
@@ -338,9 +308,6 @@ claims = ["filter/src/convolution/**"]
 ops = ["convolve_luma", "convolve_luma_f32"]
 # In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): order fixed by exactness.
 inorder_shared = ["convolve_luma", "convolve_luma_f32"]
-gpu_claims = ["daedalus/src/gpu/filter_convolution.rs", "daedalus/src/gpu/shaders/filter_convolution.wgsl"]
-gpu_ops = ["convolve_luma", "convolve_luma_f32"]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 [[family]]
 id = "filter.adjustments"
@@ -375,15 +342,6 @@ neon_own_ops = ["clahe", "clahe_64bin"]
 # histograms and clip-limit tables stay scalar.
 rvv_ops = ["clahe", "clahe_64bin"]
 wired_ops.clahe_64bin = [["crates/filter/src/clahe/mod.rs", "clahe_64_band("]]
-gpu_claims = ["daedalus/src/gpu/filter_adjust.rs", "daedalus/src/gpu/shaders/filter_adjust.wgsl", "daedalus/src/gpu/shaders/filter_sharpen.wgsl", "daedalus/src/gpu/shaders/filter_window_norm.wgsl"]
-gpu_ops = [
-  "apply_lut", "gamma_correction", "log_intensity_correction", "contrast_stretch",
-  "min_max_normalize", "equalize_histogram", "high_boost_sharpen", "unsharp_mask",
-  "integral_mean_stddev_normalize", "row_ring_mean_stddev_normalize",
-  "tile_mean_gain_map_correction", "tile_mean_stddev_fixed_point_normalize",
-  "tile_mean_stddev_normalize", "tile_percentile_contrast_stretch", "clahe", "clahe_64bin",
-]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 [[family]]
 id = "filter.pyramid"
@@ -393,9 +351,6 @@ claims = ["filter/src/pyramid/**"]
 ops = ["build_pyramid"]
 # In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): the two-step model ceiling is small.
 inorder_shared = ["build_pyramid"]
-gpu_claims = ["daedalus/src/gpu/filter_pyramid.rs", "daedalus/src/gpu/shaders/filter_pyramid.wgsl"]
-gpu_ops = ["build_pyramid"]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 # ---------------------------------------------------------------- geometry
 
@@ -407,16 +362,6 @@ extension_gain = 3
 crate = "geometry"
 summary = "resize, remap, affine and perspective warps, flip, rotate, crop"
 claims = ["geometry/src/**"]
-gpu_claims = ["daedalus/src/gpu/geometry.rs", "daedalus/src/gpu/shaders/geometry.wgsl", "daedalus/src/gpu/shaders/geometry_lanczos.wgsl"]
-gpu_ops = [
-  "resize_nearest", "resize_linear", "resize_area", "resize_cubic",
-  "resize_lanczos3", "remap", "remap_linear", "remap_cubic",
-  "remap_lanczos3", "remap_general_nearest", "remap_prepared_fixed_point_linear", "remap_prepared_compact_fixed_point_linear",
-  "remap_prepared_translation_nearest", "warp_affine_linear", "warp_affine_cubic", "warp_affine_lanczos3",
-  "warp_affine_identity_copy", "warp_affine_translation_nearest", "warp_perspective_linear", "warp_perspective_cubic",
-  "warp_perspective_lanczos3", "flip", "rotate", "crop",
-]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 ops = [
   "resize_nearest", "resize_linear", "resize_area", "resize_cubic", "resize_lanczos3",
   "remap", "remap_linear", "remap_cubic", "remap_lanczos3", "remap_general_nearest",
@@ -503,15 +448,6 @@ ops = [
 # In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): already several steps a step with loads first.
 inorder_shared = ["threshold", "threshold_adaptive_gaussian", "threshold_adaptive_mean", "threshold_adaptive_mean_radius5", "threshold_adaptive_mean_radius8", "threshold_bradley_roth", "threshold_integral_niblack", "threshold_integral_sauvola", "threshold_mean_sauvola_cascade", "threshold_niblack", "threshold_otsu", "threshold_sauvola", "threshold_triangle"]
 rvv_ops = ["threshold_adaptive_mean", "threshold_adaptive_mean_radius5", "threshold_hysteresis"]
-# GPU: daedalus/src/gpu/mask_threshold.rs, every op of the family over whole images.
-gpu_claims = ["daedalus/src/gpu/mask_threshold.rs", "daedalus/src/gpu/shaders/mask_threshold.wgsl"]
-gpu_ops = [
-  "threshold", "threshold_otsu", "threshold_triangle", "threshold_adaptive_mean",
-  "threshold_adaptive_mean_radius5", "threshold_adaptive_mean_radius8", "threshold_adaptive_gaussian", "threshold_bradley_roth",
-  "threshold_sauvola", "threshold_niblack", "threshold_integral_sauvola",
-  "threshold_integral_niblack", "threshold_mean_sauvola_cascade", "threshold_hysteresis",
-]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 wired_ops.threshold_adaptive_mean = [["crates/mask/src/threshold/baseline/adaptive_mean/impl_parts/radius3_radius5_row_runs.rs", "neon::adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_u16"], ["crates/mask/src/threshold/baseline/adaptive_mean/impl_parts/radius3_radius5_row_runs.rs", "x86::adaptive_mean_radius3_offset_threshold_row_compact_runs_u16"]]
 wired_ops.threshold_adaptive_mean_radius5 = [["crates/mask/src/threshold/baseline/adaptive_mean/impl_parts/radius3_radius5_row_runs.rs", "neon::adaptive_mean_box_offset_threshold_row_compact_runs_shrn_u16"], ["crates/mask/src/threshold/baseline/adaptive_mean/impl_parts/radius3_radius5_row_runs.rs", "x86::adaptive_mean_box_offset_threshold_row_compact_runs_u16"]]
 wired_ops.threshold_adaptive_mean_radius8 = [["crates/mask/src/threshold/adaptive/adaptive_mean.rs", "luma_vector::native_lanes"]]
@@ -531,7 +467,6 @@ test = "mask/src/types/runs.rs::zbb_bit_runs_match_the_plain_scan"
 
 [[family]]
 id = "mask.ops"
-v3d_today = []
 crate = "mask"
 summary = "mask logic, morphology, hit-or-miss, grayscale arithmetic, reconstruction"
 claims = ["mask/src/ops/**", "mask/src/byte_mask_pixel_count.rs"]
@@ -548,19 +483,9 @@ rvv_via.fill = ["frame.row_kernels"]
 plan_ops.copy = { armv7 = "@memcpy", rvv = "@memcpy" }
 platform_ops.copy = { x86 = "@platform_memcpy", neon = "@platform_memcpy" }
 platform_calls.copy = [["crates/mask/src/byte_mask_frame_copy.rs", "copy_from_slice(&args.mask[start..start + args.width])"]]
-gpu_claims = [
-  "daedalus/src/gpu/invert.rs", "daedalus/src/gpu_invert.rs", "daedalus/src/gpu/shaders/invert.wgsl",
-  "daedalus/src/gpu/mask_ops.rs", "daedalus/src/gpu/shaders/mask_ops.wgsl",
-]
-gpu_ops = [
-  "invert", "combine", "fill", "copy", "apply_luma_arithmetic", "morphology",
-  "morphology_dilate_rect_radius2", "morphology_erode_rect_radius2", "hit_or_miss",
-  "reconstruct_morphology",
-]
 # Row copies as RVV strips; the binary reconstruction as an RVV scanline fill
 # (mask/src/ops/rvv.rs).
 rvv_ops = ["copy", "reconstruct_morphology"]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 wired_ops.apply_luma_arithmetic = [["crates/mask/src/ops/baseline/grayscale_arithmetic/mod.rs", "map_pair("]]
 wired_ops.combine = [["crates/frame/src/pixels/fallback/grayscale_difference.rs", "neon::combine_binary_mask_row"], ["crates/frame/src/pixels/fallback/grayscale_difference.rs", "x86::combine_binary_mask_row"]]
 wired_ops.fill = [["crates/mask/src/row_threshold_runs.rs", "fill_neon_aarch64("], ["crates/mask/src/ops/basic/mod.rs", "luma_vector::map_in_place"]]
@@ -586,21 +511,6 @@ ops = [
 inorder_shared = ["apply_sparse", "clear_border", "distance_transform", "distance_transform_chessboard", "distance_transform_cityblock", "distance_transform_l2", "distance_transform_signed_l2_bias128", "downscale", "fill_holes", "filter_majority", "flood_fill_luma_tolerance", "flood_fill_seeded", "gate_by_gradient", "prepare_watershed", "prune_sparse", "remove_small_holes", "skeletonize", "skeletonize_zhang_suen"]
 # NEON (mask/src/filters/neon.rs): the raster passes, the distance rows and the flood runs in 16-byte lanes.
 neon_own_ops = ["clear_border", "distance_transform", "distance_transform_chessboard", "distance_transform_cityblock", "distance_transform_l2", "distance_transform_signed_l2_bias128", "flood_fill_luma_tolerance", "flood_fill_seeded", "prepare_watershed", "remove_small_holes"]
-# GPU: daedalus/src/gpu/mask_filters.rs over whole images; the area cleanups
-# (remove_small_holes, remove_small_noise) on the GPU component labelling and
-# statistics of mask.components (daedalus/src/gpu/mask_components.rs).
-gpu_claims = [
-  "daedalus/src/gpu/mask_filters.rs", "daedalus/src/gpu/shaders/mask_filters.wgsl",
-  "daedalus/src/gpu/mask_components.rs", "daedalus/src/gpu/shaders/mask_components.wgsl",
-]
-gpu_ops = [
-  "distance_transform", "distance_transform_chessboard", "distance_transform_cityblock",
-  "distance_transform_l2", "distance_transform_signed_l2_bias128", "prepare_watershed",
-  "skeletonize", "skeletonize_zhang_suen", "fill_holes", "remove_small_holes",
-  "remove_small_noise", "clear_border", "filter_majority", "gate_by_gradient", "downscale",
-  "flood_fill_seeded", "flood_fill_luma_tolerance", "apply_sparse", "prune_sparse",
-]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 plan_ops.flood_fill_seeded = { x86 = "@flood_cpu", neon = "@flood_cpu", armv7 = "@flood_cpu", rvv = "@flood_cpu" }
 plan_ops.flood_fill_luma_tolerance = { x86 = "@flood_cpu", neon = "@flood_cpu", armv7 = "@flood_cpu", rvv = "@flood_cpu" }
 # RVV (mask/src/filters/rvv.rs): the L1/chessboard raster passes, the binary
@@ -676,17 +586,6 @@ neon_ops = [
 ]
 # AArch64 only: the armv7 build keeps the pair skip for the block 2x2 scan.
 neon_own_ops = ["component_stats_block2x2_run_length"]
-# GPU (daedalus/src/gpu/mask_components.rs): labels by tile propagation and
-# pointer jumping to a fixed point, run indices and component ranks (raster
-# order of the first pixel) by prefix sums, the runs sorted by component
-# (bitonic) and summed per component by doubling; no atomics.
-gpu_claims = ["daedalus/src/gpu/mask_components.rs", "daedalus/src/gpu/shaders/mask_components.wgsl"]
-gpu_ops = [
-  "connected_components", "component_stats_run_length",
-  "component_stats_run_length_release_workspace", "component_stats_block2x2_run_length",
-  "component_stats_quad_like_candidates",
-]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 [[family.variants]]
 # Zbb `orc.b` and `ctz` word scans for the foreground runs on riscv64 cores
@@ -733,19 +632,6 @@ wired_ops.link_runs_external_boundaries = [["crates/contour/src/find_contours/ap
 wired_ops.suzuki_abe_ccomp_border_following = [["crates/contour/src/find_contours/api/apply/mod.rs", "self.trace_suzuki_abe_ccomp_borders("]]
 wired_ops.suzuki_abe_ccomp_border_following_release_scratch = [["crates/contour/src/find_contours/api/apply/mod.rs", "self.trace_suzuki_abe_ccomp_borders("]]
 wired_ops.suzuki_abe_external_border_following = [["crates/contour/src/find_contours/api/apply/mod.rs", "self.trace_suzuki_abe_external_borders("]]
-# GPU (daedalus/src/gpu/contour_tracing.rs): components and hole regions
-# labelled by tile propagation, then one invocation per component runs the
-# CPU's traversal of it (its marks stay inside it), each contour recorded at
-# its start key; prefix sums over the keys give the CPU's contour order and
-# point offsets. Every algorithm, point for point, on lavapipe.
-gpu_claims = ["daedalus/src/gpu/contour_tracing.rs", "daedalus/src/gpu/shaders/contour_tracing.wgsl"]
-gpu_ops = [
-  "raster_boundary_scan", "suzuki_abe_external_border_following",
-  "suzuki_abe_ccomp_border_following", "suzuki_abe_ccomp_border_following_release_scratch",
-  "link_runs_external_boundaries", "link_runs_ccomp_boundaries",
-  "connected_component_boundaries", "connected_component_external_boundaries",
-]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 [family.plan]
 x86 = "@border_following_cpu"
 neon = "@border_following_cpu"
@@ -773,13 +659,6 @@ rvv_ops = ["approximate_douglas_peucker", "contour_perimeter", "contour_area_and
 # x86_64 AVX2 (2026-11-07): eight points a load (farthest point, hull extremes with
 # clamped 32-bit sums), eight edge roots a step; timings in the lane log.
 x86_ops = ["approximate_douglas_peucker", "contour_perimeter", "contour_area_and_hull"]
-# GPU (daedalus/src/gpu/contour_analysis.rs), a batch of contours a call: perimeter and area one
-# invocation per contour in the CPU's order; the hull a bitonic sort then the CPU's monotone chain
-# per contour; Douglas-Peucker as split rounds over segments (the CPU's f32 test and first
-# maximum), closed contours split at the CPU's extreme pair and joined on the host.
-gpu_claims = ["daedalus/src/gpu/contour_analysis.rs", "daedalus/src/gpu/shaders/contour_analysis.wgsl"]
-gpu_ops = ["approximate_douglas_peucker", "contour_perimeter", "contour_area_and_hull"]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 # ---------------------------------------------------------------- draw
 
@@ -810,18 +689,6 @@ rvv_via.draw_flow_vectors = ["frame.row_kernels"]
 rvv_via.overlay_frame = ["frame.row_kernels"]
 rvv_via.overlay_frame_source_over = ["frame.row_kernels"]
 rvv_via.overlay_frame_replace = ["frame.row_kernels"]
-# GPU: daedalus/src/gpu/draw.rs. The frame is decoded to a canvas of one RGBA
-# word a pixel; overlays and colourised maps run per pixel. Serial drawing keeps
-# the CPU's order: primitives lower to commands (the CPU's own pixel writes),
-# and one invocation per 32x32 tile walks them in order over its own pixels.
-gpu_claims = ["daedalus/src/gpu/draw.rs", "daedalus/src/gpu/shaders/draw.wgsl"]
-gpu_ops = [
-  "overlay_frame", "overlay_frame_additive", "overlay_frame_replace", "overlay_frame_source_over",
-  "overlay_mask", "overlay_mask_additive", "overlay_mask_replace", "overlay_mask_source_over",
-  "draw_heat_map", "draw_label_map", "draw_contours", "draw_primitives", "draw_pose_axes",
-  "draw_component_labels", "draw_detections", "draw_flow_vectors",
-]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 # ---------------------------------------------------------------- motion
 wired_ops.draw_component_labels = [["crates/draw/src/adapters/mod.rs", "self.draw_bounds(args"]]
@@ -867,17 +734,6 @@ x86_ops = [
   "trail_motion", "extract_regions",
 ]
 op_dirs = { extract_regions = "summary/runs" }
-# GPU: daedalus/src/gpu/motion.rs over whole images on every luma layout: the
-# luma pair ops, both background models (exact f32, kept in GPU buffers), the
-# scene statistics, the highlight, the heat maps and the connected regions
-# (min-label tile propagation; the area and bounds table folded on the host).
-gpu_claims = ["daedalus/src/gpu/motion.rs", "daedalus/src/gpu/shaders/motion.wgsl"]
-gpu_ops = [
-  "absolute_difference", "difference", "threshold_difference", "running_average_background",
-  "running_variance_background", "scene_change", "highlight_motion", "heat_map_fade",
-  "trail_motion", "extract_regions",
-]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 [[family]]
 id = "motion.flow"
@@ -898,16 +754,9 @@ neon_own_ops = ["dense_block_matching"]
 # Cortex-A55, A53 and A76 alike (llvm-mca, 2026-11-11), so they are the one kernel.
 # In-order class, every other op (docs/accel/core-classes.md, "Every remaining op"): the two-step model ceiling is small.
 inorder_shared = ["sparse_lucas_kanade", "dense_block_matching", "lucas_kanade_driver"]
-# GPU dense block matching (daedalus/src/gpu/block_matching.rs): one invocation per grid point,
-# the CPU's search order, tie rule and early stop, on every luma layout of the pair.
-gpu_claims = ["daedalus/src/gpu/lucas_kanade.rs", "daedalus/src/gpu/shaders/lucas_kanade.wgsl", "daedalus/src/gpu/block_matching.rs", "daedalus/src/gpu/shaders/block_matching.wgsl"]
-gpu_ops = ["sparse_lucas_kanade", "lucas_kanade_driver", "dense_block_matching"]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
-
 
 # ---------------------------------------------------------------- sampling
 wired_ops.dense_block_matching = [["crates/motion/src/flow/block_matching/mod.rs", "apply_into("]]
-
 
 [[family]]
 id = "sampling.grid"
@@ -935,12 +784,6 @@ x86_ops = [
   "sample_homography_grid_direct", "sample_remap_linear", "extract_patch",
 ]
 op_dirs = { extract_patch = "patch_rows" }
-gpu_claims = ["daedalus/src/gpu/sampling.rs", "daedalus/src/gpu/shaders/sampling.wgsl"]
-gpu_ops = [
-  "sample_grid", "sample_grid_direct", "sample_cell_grid_direct",
-  "sample_homography_grid_direct", "sample_remap", "sample_remap_linear", "extract_patch",
-]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 # RVV (sampling/src/luma_sampling/rvv.rs): the nearest dense remap rows (strided map
 # loads, RMM rounding, Clamp / Constant borders, vluxei32 gathers).
 rvv_ops = ["sample_remap"]
@@ -972,14 +815,6 @@ ops = ["fast", "good_features", "orb", "brief", "feature_pyramid", "corner_subpi
 # corner_subpix on RVV: the patch rows (features/src/subpix/rvv.rs); the f64 window
 # gradient sums stay scalar (their call site is an ungated cfg arm).
 rvv_ops = ["fast", "orb", "brief", "feature_pyramid", "good_features", "response_box_sums", "response_reach_scan", "corner_subpix"]
-# GPU: daedalus/src/gpu (one kernel file per op).
-# GPU good features (daedalus/src/gpu/good_features.rs): the response maps' running box sums
-# in the CPU's f64 order (soft f64), the quality threshold, the 3x3 peaks, the bitonic
-# strongest-first order, the minimum-distance walk as a fixed point over the CPU's grid
-# cells, and the region search's reach bound with exact box sums.
-gpu_claims = ["daedalus/src/gpu/fast.rs", "daedalus/src/gpu/shaders/fast.wgsl", "daedalus/src/gpu/pyramid.rs", "daedalus/src/gpu/shaders/pyramid.wgsl", "daedalus/src/gpu/subpix.rs", "daedalus/src/gpu/shaders/subpix.wgsl", "daedalus/src/gpu/good_features.rs", "daedalus/src/gpu/shaders/good_features.wgsl"]
-gpu_ops = ["fast", "feature_pyramid", "brief", "orb", "corner_subpix", "good_features", "response_box_sums", "response_reach_scan"]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 # Listed rather than read from the route ledger, which shows corner_subpix missing on neon until
 # the board profile runs again.
 neon_ops = ["fast", "orb", "brief", "feature_pyramid", "good_features", "response_box_sums", "response_reach_scan", "corner_subpix"]
@@ -1063,19 +898,13 @@ summary = "descriptor Hamming distance and brute-force matching"
 claims = ["features/src/distance/**", "features/src/matcher.rs"]
 ops = ["match"]
 rvv_ops = ["match"]
-gpu_claims = ["daedalus/src/gpu/matcher.rs", "daedalus/src/gpu/shaders/match.wgsl"]
-gpu_ops = ["match"]
 # In-order core class (docs/accel/core-classes.md): the Hamming kernels (eight rows a step, one
 # maxv a step in the top two, two byte accumulators) began as the in-order variant and beat the
 # four-row default on Cortex-A55, A53 and A76 alike (llvm-mca, 2026-11-11), so they are the one
 # kernel; the udot widening modelled the same as uadalp and was removed.
 inorder_shared = ["match"]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
-
 
 # ---------------------------------------------------------------- depth
-
-
 
 [[family.variants]]
 # Zbb `cpop` top-two scan on riscv64 (four-word descriptors), picked by riscv_hwprobe.
@@ -1103,7 +932,6 @@ extensions.rvv = ["zbb cpop: census Hamming on 64-bit words (no Zvbb on the C908
 # - fp16: half precision represents integers exactly only up to 2048; aggregated costs exceed it, so no
 #   exact fp16 form exists. fp16 lanes are also no wider than the i16 lanes the neon64 path already uses.
 extension_gain = 1
-v3d_today = ["census_transform", "plane_sweep", "sgm_aggregate"]
 crate = "depth"
 summary = "multi-view plane sweep: census, warped costs over planes, coarse band, SGM, pick"
 claims = [
@@ -1117,9 +945,6 @@ inorder_shared = ["census_transform", "plane_sweep", "sgm_aggregate"]
 x86_ops = ["census_transform", "plane_sweep", "sgm_aggregate"]
 neon_ops = ["census_transform", "plane_sweep", "sgm_aggregate"]
 armv7_ops = ["census_transform", "plane_sweep", "sgm_aggregate"]
-gpu_claims = ["daedalus/src/gpu/sweep.rs", "daedalus/src/gpu/frame_ref.rs", "daedalus/src/gpu/shaders/sweep*.wgsl", "daedalus/src/gpu/shaders/grey_buffer.wgsl"]
-gpu_ops = ["census_transform", "plane_sweep", "sgm_aggregate"]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 wired_ops.census_transform = [["crates/depth/src/census.rs", "vector::census_distances"]]
 wired_ops.plane_sweep = [["crates/depth/src/sweep/mod.rs", "census_planes("], ["crates/depth/src/sweep/mod.rs", "census_planes_rows("]]
 wired_ops.sgm_aggregate = [["crates/depth/src/sgm.rs", "vector::aggregate_band_rows"]]
@@ -1140,9 +965,6 @@ ops = ["fill_planes"]
 inorder_shared = ["fill_planes"]
 neon_ops = ["fill_planes"]
 rvv_ops = ["fill_planes"]
-gpu_claims = ["daedalus/src/gpu/fill.rs", "daedalus/src/gpu/shaders/fill.wgsl"]
-gpu_ops = ["fill_planes"]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 wired_ops.fill_planes = [["crates/daedalus/src/dense.rs", ".begin(&self.half, reference, &job.map)"], ["crates/depth/src/sweep/fill.rs", "rvv::gradient_row("], ["crates/depth/src/sweep/fill.rs", "rvv::textureless_row("]]
 impossible_ext.rvv.zbb = "Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op has no packed bit count: the census distances sum one byte per census bit across the vector lanes, SGM aggregation and the plane fill are adds, minima and compares already in the lanes (the word census Hamming of plane_sweep is the Zbb variant)"
 
@@ -1172,9 +994,6 @@ inorder_shared = ["depth_consistency", "depth_downsample_remap", "depth_temporal
 rvv_ops = ["depth_consistency", "depth_downsample_remap", "depth_temporal_filter", "semidense_depth", "stereo_block_matching", "stereo_sgbm"]
 neon_ops = ["depth_downsample_remap", "stereo_block_matching", "stereo_sgbm", "depth_consistency", "depth_temporal_filter", "semidense_depth"]
 neon_own_ops = ["depth_downsample_remap", "stereo_block_matching", "stereo_sgbm", "depth_consistency", "depth_temporal_filter", "semidense_depth"]
-gpu_claims = ["daedalus/src/gpu/consistency.rs", "daedalus/src/gpu/shaders/consistency.wgsl", "daedalus/src/gpu/temporal.rs", "daedalus/src/gpu/shaders/temporal.wgsl", "daedalus/src/gpu/image.rs", "daedalus/src/gpu/shaders/image.wgsl", "daedalus/src/gpu/semidense.rs", "daedalus/src/gpu/shaders/semidense.wgsl", "daedalus/src/gpu/stereo.rs", "daedalus/src/gpu/shaders/stereo*.wgsl"]
-gpu_ops = ["depth_consistency", "depth_temporal_filter", "depth_downsample_remap", "semidense_depth", "stereo_block_matching", "stereo_sgbm"]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 # ---------------------------------------------------------------- reconstruction
 wired_ops.depth_consistency = [["crates/depth/src/consistency.rs", "project_camera_point_checked("]]
@@ -1191,7 +1010,6 @@ extensions.x86 = ["sse4.2 crc32: block hashing", "avx512: block voxel projection
 extensions.rvv = ["zba: voxel address arithmetic"]
 # Zba: see the filter.blur measurement (a runtime twin loses, the +zba build flag gains ~0.3%).
 extension_gain = 3
-v3d_today = ["tsdf_integrate"]
 crate = "reconstruction"
 summary = "TSDF integration, marching cubes, raycast"
 claims = [
@@ -1209,40 +1027,10 @@ neon_ops = ["tsdf_integrate", "marching_cubes", "tsdf_raycast"]
 neon_own_ops = ["marching_cubes", "tsdf_raycast"]
 armv7_ops = ["tsdf_integrate"]
 rvv_ops = ["marching_cubes", "tsdf_raycast"]
-gpu_claims = ["daedalus/src/gpu/tsdf.rs", "daedalus/src/gpu/shaders/tsdf*.wgsl", "daedalus/src/gpu/raycast.rs", "daedalus/src/gpu/shaders/raycast.wgsl", "daedalus/src/gpu/mesh.rs", "daedalus/src/gpu/shaders/mesh.wgsl"]
-gpu_ops = ["tsdf_integrate", "marching_cubes", "tsdf_raycast"]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
-# ---------------------------------------------------------------- GPU host
 wired_ops.tsdf_integrate = [["crates/reconstruction/src/integrate.rs", "atan_reduced_lanes("]]
 wired_ops.marching_cubes = [["crates/daedalus/src/dense.rs", "self.extractor.begin("], ["crates/reconstruction/src/blocks.rs", "rvv::decode_run("]]
 wired_ops.tsdf_raycast = [["crates/reconstruction/src/raycast.rs", "march("]]
-
-[[family]]
-id = "daedalus.gpu"
-crate = "daedalus"
-summary = "GPU device, readback and the dense node's GPU dispatch (host side of the kernels above)"
-claims = [
-  "daedalus/src/gpu/mod.rs", "daedalus/src/gpu/device.rs", "daedalus/src/gpu/readback.rs",
-  "daedalus/src/gpu/audit.rs", "daedalus/src/gpu/probe.rs", "daedalus/src/gpu/kernel.rs",
-  "daedalus/src/gpu/shaders/camera.wgsl",
-  "daedalus/src/gpu/wide.rs", "daedalus/src/gpu/shaders/wide*.wgsl",
-  "daedalus/src/gpu/shaders/propagate.wgsl",
-  "daedalus/src/gpu/shaders/exact_fma.wgsl",
-  "daedalus/src/gpu/filter_common.rs", "daedalus/src/gpu/shaders/luma_source.wgsl",
-  "daedalus/src/lib.rs", "daedalus/src/backend.rs", "daedalus/src/dense.rs",
-]
-infrastructure = true
-ops = []
-
-# The tests that record each op conform evidence (generated from the wrapping
-# decisions; an op with no entry for a backend has no test of its own yet).
-# A family's other tests are not linked: they do not run this op's kernel.
-
-# ---------------------------------------------------------------- per-frame tracking and tag work
-# The scalar work the tags and live_map tracking run every frame outside the
-# image-op families above (profiled on the K230D pipeline, 2026-11-02:
-# `live_map_node_bench`, about 64 M x86 instructions a frame).
 
 [[family]]
 id = "calibration.pnp"
@@ -1261,13 +1049,6 @@ neon_ops = ["pnp_normal_equations", "pnp_robust_cost"]
 x86_ops = ["pnp_normal_equations"]
 wired_ops.pnp_normal_equations = [["crates/calibration/src/pnp/mod.rs", "normal_equations(object, image, calibration, &pose, config.loss, weights)"]]
 wired_ops.pnp_robust_cost = [["crates/calibration/src/pnp/mod.rs", "robust_cost(object, image, calibration, &pose, config.loss, weights)"]]
-# GPU (daedalus/src/gpu/pnp.rs), every f64 operation in soft f64 in the CPU's order: one invocation
-# per point (projection, Jacobian rows, robust weight or cost), one serial chain per sum over the
-# points; the fisheye atan and the Cauchy ln_1p from the host's libm between dispatches (the
-# CPU's own libm values).
-gpu_claims = ["daedalus/src/gpu/pnp.rs", "daedalus/src/gpu/shaders/pnp.wgsl"]
-gpu_ops = ["pnp_normal_equations", "pnp_robust_cost"]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 [[family]]
 id = "estimation.solver"
@@ -1281,12 +1062,6 @@ rvv_ops = ["schur_eliminate"]
 neon_ops = ["schur_eliminate"]
 neon_own_ops = ["schur_eliminate"]
 wired_ops.schur_eliminate = [["crates/estimation/src/solver.rs", "self.eliminate(l, lambda, true, 1.0, false)"]]
-# GPU (daedalus/src/gpu/schur.rs), soft f64 in the CPU's order: one invocation per landmark
-# (damped Cholesky, pivot test, inverse), one per edge (Y), one serial chain per right-hand side
-# row and per touched system value over its terms in landmark order.
-gpu_claims = ["daedalus/src/gpu/schur.rs", "daedalus/src/gpu/shaders/schur.wgsl"]
-gpu_ops = ["schur_eliminate"]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 [[family]]
 id = "mapping.guided"
@@ -1304,11 +1079,6 @@ neon_ops = ["guided_template_build", "guided_template_align"]
 x86_ops = ["guided_template_build", "guided_template_align"]
 wired_ops.guided_template_build = [["crates/mapping/src/guided.rs", "Template::build(&patch.levels[0], inverse)"]]
 wired_ops.guided_template_align = [["crates/mapping/src/guided.rs", "align_level("]]
-# GPU (daedalus/src/gpu/guided.rs): one invocation per job, the CPU's f32 arithmetic unfused in
-# its order (taps, sums, step rule, clamp, early stop, correlation).
-gpu_claims = ["daedalus/src/gpu/guided.rs", "daedalus/src/gpu/shaders/guided.wgsl"]
-gpu_ops = ["guided_template_build", "guided_template_align"]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 [[family]]
 id = "detectors.tracked"
@@ -1325,12 +1095,6 @@ rvv_via.tracked_window_masks = ["mask.threshold", "contour.runs"]
 neon_via.tracked_window_masks = ["mask.threshold", "contour.runs"]
 neon_own_ops = ["tracked_window_masks"]
 wired_ops.tracked_window_masks = [["crates/detectors/src/aruco/tracked.rs", "apply_windows_mask_into("]]
-# GPU (daedalus/src/gpu/tracked_windows.rs): each level window thresholded (GpuMaskThreshold's
-# adaptive mean), its candidates found by the run quad tracer from that mask (GpuRunQuads), and
-# one kernel rounding, filtering to the trusted interior and moving the quads of every window.
-gpu_claims = ["daedalus/src/gpu/tracked_windows.rs", "daedalus/src/gpu/shaders/tracked_windows.wgsl"]
-gpu_ops = ["tracked_window_masks"]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 [[family]]
 id = "contour.runs"
@@ -1357,14 +1121,6 @@ neon_own_ops = ["run_quad_tracer"]
 x86_ops = ["run_quad_tracer"]
 wired_ops.run_quad_tracer = [["crates/contour/src/candidate_quads.rs", "trace_run_outer_contours("]]
 
-# GPU (daedalus/src/gpu/run_quads.rs): the runs painted (or a byte mask taken), labelled
-# (GpuComponents) and each component's holes counted from its runs' links; the CPU's gate per component; the kept components
-# traced by the byte-mask route (GpuContourTracing), whose contours the run tracer reproduces; the
-# quad stage per contour on GpuContourAnalysis's hulls and Douglas-Peucker lists.
-gpu_claims = ["daedalus/src/gpu/run_quads.rs", "daedalus/src/gpu/shaders/run_mask.wgsl", "daedalus/src/gpu/shaders/run_quads.wgsl"]
-gpu_ops = ["run_quad_tracer"]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
-
 [[family.variants]]
 # The NEON neighbour codes run on the in-order core class only (see the note above).
 backend = "neon"
@@ -1389,11 +1145,6 @@ rvv_ops = ["aruco_decode", "aruco_corner_refine"]
 # x86_64 (2026-11-07): AVX2+FMA decode grids and cells (eight cells a vector, gathered
 # window rows), AVX2 profile samples, SSE4.1 lobe groups (the NEON group in SSE lanes).
 x86_ops = ["aruco_decode", "aruco_corner_refine"]
-# gpu (2026-11-10): one invocation per quad, bit for bit the CPU on this machine's glibc
-# (atan2f, sinf, cosf, hypotf mirrored in shaders/aruco_libm.wgsl); llvmpipe, Radeon, NVIDIA.
-gpu_claims = ["daedalus/src/gpu/aruco.rs", "daedalus/src/gpu/shaders/aruco*.wgsl"]
-gpu_ops = ["aruco_decode", "aruco_corner_refine"]
-named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 wired_ops.aruco_decode = [["crates/aruco/src/detect/decode_quad/detection.rs", "decode_quads_into("]]
 wired_ops.aruco_corner_refine = [["crates/aruco/src/detect/corner_refine.rs", "refine_pass_timed("]]
 

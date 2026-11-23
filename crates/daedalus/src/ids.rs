@@ -32,7 +32,6 @@ pub const FEATURE_TRACK: &str = "eidos:features.track";
 pub const SIM3_POSE_GRAPH: &str = "eidos:estimation.sim3_pose_graph";
 pub const LIVE_MAP: &str = "eidos:mapping.live_map";
 pub const DENSE_MAP: &str = "eidos:dense.map";
-pub const GPU_INVERT: &str = "eidos:gpu.invert";
 
 /// Every id above.
 pub const ALL: &[&str] = &[
@@ -63,5 +62,4 @@ pub const ALL: &[&str] = &[
     SIM3_POSE_GRAPH,
     LIVE_MAP,
     DENSE_MAP,
-    GPU_INVERT,
 ];

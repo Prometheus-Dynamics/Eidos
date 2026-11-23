@@ -1,7 +1,6 @@
 //! The `features.detect` cases: `eidos_features`' corner response maps
 //! (`corner_min_eigen_val`, `corner_harris`), `GoodFeatures::detect` and
-//! `GoodFeatures::detect_region` against `eidos_daedalus::gpu::GpuGoodFeatures`,
-//! value for value.
+//! `GoodFeatures::detect_region`, value for value.
 //!
 //! The jobs walk the CPU's routes: odd and even block sizes from 1 to 31
 //! (an even block's window is anchored at `block / 2`), both measures, images of one
@@ -13,7 +12,7 @@
 //! the reach bound, the image border rows and columns, an infinite negative
 //! threshold that lets every pixel through) and its sub-image route (other
 //! blocks, Harris), with rectangles inside, on the borders, empty and past
-//! the image, and a NaN region threshold, which both refuse.
+//! the image, and a NaN region threshold, which the CPU refuses.
 
 use eidos_features::{
     CornerMeasure, GoodFeatures, GoodFeaturesConfig, KeyPoint, corner_harris, corner_min_eigen_val,
@@ -22,9 +21,6 @@ use eidos_frame::BorrowedLuma;
 
 use super::motion::xorshift;
 use super::{Input, Output, keypoint_output, texture};
-
-#[cfg(feature = "gpu")]
-type Device = eidos_daedalus::gpu::GpuDevice;
 
 /// Noise of awkward sizes, flat and ramp images, periodic blobs (tied
 /// responses), and textured scenes with corners everywhere (one taller than
@@ -91,20 +87,6 @@ pub(super) fn response_map_cpu(input: &Input) -> Output {
     Output::Floats(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn response_map_gpu(device: &Device, input: &Input) -> Output {
-    let mut kernel = eidos_daedalus::gpu::GpuGoodFeatures::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for (block, measure) in map_jobs() {
-        let mut map = Vec::new();
-        kernel
-            .response_map(device, image(input), block, measure, &mut map)
-            .expect("response map");
-        out.extend(map);
-    }
-    Output::Floats(out)
-}
-
 fn config(
     max_corners: u32,
     quality_level: f64,
@@ -142,18 +124,6 @@ pub(super) fn detect_cpu(input: &Input) -> Output {
         let mut points = Vec::new();
         GoodFeatures::new(config)
             .detect(image(input), &mut points)
-            .expect("good features");
-        points
-    }))
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn detect_gpu(device: &Device, input: &Input) -> Output {
-    let mut kernel = eidos_daedalus::gpu::GpuGoodFeatures::new(device).expect("kernel");
-    keypoint_output(detect_jobs().into_iter().map(|config| {
-        let mut points = Vec::new();
-        kernel
-            .detect(device, image(input), config, &mut points)
             .expect("good features");
         points
     }))
@@ -204,29 +174,6 @@ pub(super) fn region_cpu(input: &Input) -> Output {
                 let mut points: Vec<KeyPoint> = Vec::new();
                 match GoodFeatures::new(config).detect_region(
                     image(input),
-                    rect,
-                    threshold,
-                    &mut points,
-                ) {
-                    Ok(()) => points,
-                    Err(_) => refused(),
-                }
-            }),
-    )
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn region_gpu(device: &Device, input: &Input) -> Output {
-    let mut kernel = eidos_daedalus::gpu::GpuGoodFeatures::new(device).expect("kernel");
-    keypoint_output(
-        region_jobs(input)
-            .into_iter()
-            .map(|(config, rect, threshold)| {
-                let mut points = Vec::new();
-                match kernel.detect_region(
-                    device,
-                    image(input),
-                    config,
                     rect,
                     threshold,
                     &mut points,

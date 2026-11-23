@@ -1,6 +1,5 @@
 //! The `mask.filters` cases: each eidos-mask filter on masks made from the
-//! mask inputs (the reference and this build's CPU path), and its GPU path
-//! (`eidos_daedalus::gpu::GpuMaskFilters`), byte for byte.
+//! mask inputs (the reference and this build's CPU path), byte for byte.
 
 use eidos_mask::{
     BorderClear, DistanceMetric, DistanceTransform, DistanceTransformArgs, FloodFillOutputArgs,
@@ -16,14 +15,6 @@ use eidos_core::MaskFrame;
 
 use super::mask::{mask_bytes, mask_frame, masks};
 use super::{Input, Output, grey_frame};
-
-#[cfg(feature = "gpu")]
-type Device = eidos_daedalus::gpu::GpuDevice;
-
-#[cfg(feature = "gpu")]
-fn kernel(device: &Device) -> eidos_daedalus::gpu::GpuMaskFilters {
-    eidos_daedalus::gpu::GpuMaskFilters::new(device).expect("kernel")
-}
 
 /// The masks a filter runs on: the binary and valued masks of the input,
 /// one with every pixel on, and the binary mask's complement.
@@ -76,22 +67,6 @@ pub(super) fn distance_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn distance_gpu(device: &Device, input: &Input) -> Output {
-    let (w, h) = (input.width, input.height);
-    let mut gpu = kernel(device);
-    let mut out = Vec::new();
-    for source in sources(input) {
-        for metric in METRICS {
-            out.extend(
-                gpu.distance_transform(device, metric, w, h, &source)
-                    .expect("gpu distance transform"),
-            );
-        }
-    }
-    Output::Bytes(out)
-}
-
 /// Seed distances: none, the default, the largest cutoff at most 255 (16:
 /// 241) and the first past it.
 const SEED_DISTANCES: [u8; 5] = [0, 1, 2, 16, 17];
@@ -111,22 +86,6 @@ pub(super) fn watershed_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn watershed_gpu(device: &Device, input: &Input) -> Output {
-    let (w, h) = (input.width, input.height);
-    let mut gpu = kernel(device);
-    let mut out = Vec::new();
-    for source in sources(input) {
-        for d in SEED_DISTANCES {
-            out.extend(
-                gpu.watershed_seeds(device, d, w, h, &source)
-                    .expect("gpu watershed"),
-            );
-        }
-    }
-    Output::Bytes(out)
-}
-
 fn skeleton_cpu(input: &Input, algorithm: SkeletonizeAlgorithm) -> Output {
     let (w, h) = (input.width, input.height);
     let mut out = Vec::new();
@@ -140,36 +99,12 @@ fn skeleton_cpu(input: &Input, algorithm: SkeletonizeAlgorithm) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-fn skeleton_gpu(device: &Device, input: &Input, algorithm: SkeletonizeAlgorithm) -> Output {
-    let (w, h) = (input.width, input.height);
-    let mut gpu = kernel(device);
-    let mut out = Vec::new();
-    for source in sources(input) {
-        out.extend(
-            gpu.skeletonize(device, algorithm, w, h, &source)
-                .expect("gpu skeletonize"),
-        );
-    }
-    Output::Bytes(out)
-}
-
 pub(super) fn skeleton_morphology_cpu(input: &Input) -> Output {
     skeleton_cpu(input, SkeletonizeAlgorithm::IterativeMorphology)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn skeleton_morphology_gpu(device: &Device, input: &Input) -> Output {
-    skeleton_gpu(device, input, SkeletonizeAlgorithm::IterativeMorphology)
-}
-
 pub(super) fn skeleton_zhang_suen_cpu(input: &Input) -> Output {
     skeleton_cpu(input, SkeletonizeAlgorithm::ZhangSuenThinning)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn skeleton_zhang_suen_gpu(device: &Device, input: &Input) -> Output {
-    skeleton_gpu(device, input, SkeletonizeAlgorithm::ZhangSuenThinning)
 }
 
 pub(super) fn holes_border_cpu(input: &Input) -> Output {
@@ -182,24 +117,6 @@ pub(super) fn holes_border_cpu(input: &Input) -> Output {
         out.extend(in_place(&source, w, h, |args| {
             BorderClear::new().apply(args).expect("border clear")
         }));
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn holes_border_gpu(device: &Device, input: &Input) -> Output {
-    let (w, h) = (input.width, input.height);
-    let mut gpu = kernel(device);
-    let mut out = Vec::new();
-    for source in sources(input) {
-        out.extend(
-            gpu.fill_holes(device, w, h, &source)
-                .expect("gpu hole fill"),
-        );
-        out.extend(
-            gpu.clear_border(device, w, h, &source)
-                .expect("gpu border clear"),
-        );
     }
     Output::Bytes(out)
 }
@@ -269,40 +186,6 @@ pub(super) fn flood_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn flood_gpu(device: &Device, input: &Input) -> Output {
-    let (w, h) = (input.width, input.height);
-    let mut gpu = kernel(device);
-    let mut out = Vec::new();
-    for source in sources(input) {
-        for seed in seeds(input) {
-            for fill in [0u8, 255, 3] {
-                out.extend(
-                    gpu.flood_fill(device, fill, seed, w, h, &source)
-                        .expect("gpu flood fill"),
-                );
-            }
-            for mode in OUTPUT_MODES {
-                out.extend(
-                    gpu.flood_fill_output(device, mode, seed, w, h, &source)
-                        .expect("gpu flood output"),
-                );
-            }
-        }
-    }
-    for seed in seeds(input) {
-        for tolerance in [0u8, 9, 40, 255] {
-            for mode in OUTPUT_MODES {
-                out.extend(
-                    gpu.flood_fill_luma(device, tolerance, mode, seed, w, h, &input.grey)
-                        .expect("gpu luma flood"),
-                );
-            }
-        }
-    }
-    Output::Bytes(out)
-}
-
 /// (radius, threshold): radius 0, the radius-1 routes, wide windows.
 const WINDOWS: [(u32, u32); 6] = [(0, 0), (1, 0), (1, 4), (2, 0), (3, 7), (9, 30)];
 
@@ -318,24 +201,6 @@ pub(super) fn windows_cpu(input: &Input) -> Output {
             out.extend(in_place(&source, w, h, |args| {
                 SparsePruner::new(config).apply(args).expect("prune")
             }));
-        }
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn windows_gpu(device: &Device, input: &Input) -> Output {
-    let (w, h) = (input.width, input.height);
-    let mut gpu = kernel(device);
-    let mut out = Vec::new();
-    for source in sources(input) {
-        for (radius, threshold) in WINDOWS {
-            let config = NeighborhoodConfig { radius, threshold };
-            out.extend(
-                gpu.majority(device, config, w, h, &source)
-                    .expect("gpu majority"),
-            );
-            out.extend(gpu.prune(device, config, w, h, &source).expect("gpu prune"));
         }
     }
     Output::Bytes(out)
@@ -360,26 +225,6 @@ pub(super) fn gradient_gate_cpu(input: &Input) -> Output {
                 })
                 .expect("gradient gate")
             }));
-        }
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn gradient_gate_gpu(device: &Device, input: &Input) -> Output {
-    let (w, h) = (input.width, input.height);
-    let mut gpu = kernel(device);
-    let mut out = Vec::new();
-    for source in sources(input) {
-        for (radius, min_gradient) in GATES {
-            let config = GradientGateConfig {
-                radius,
-                min_gradient,
-            };
-            out.extend(
-                gpu.gradient_gate(device, config, w, h, &source, &input.grey)
-                    .expect("gpu gradient gate"),
-            );
         }
     }
     Output::Bytes(out)
@@ -417,29 +262,6 @@ pub(super) fn downscale_sparse_cpu(input: &Input) -> Output {
             })
             .expect("sparse apply");
         out.extend(mask_bytes(&dst, w, h));
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn downscale_sparse_gpu(device: &Device, input: &Input) -> Output {
-    let (w, h) = (input.width, input.height);
-    let srcs = sources(input);
-    let mut gpu = kernel(device);
-    let mut out = Vec::new();
-    for source in &srcs {
-        for factor in FACTORS {
-            let (_, _, bytes) = gpu
-                .downscale(device, factor, w, h, source)
-                .expect("gpu downscale");
-            out.extend(bytes);
-        }
-    }
-    for value in [0u8, 255, 5] {
-        out.extend(
-            gpu.sparse_apply(device, value, w, h, &srcs[1], &input.grey)
-                .expect("gpu sparse apply"),
-        );
     }
     Output::Bytes(out)
 }

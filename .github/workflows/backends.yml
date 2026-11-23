@@ -1,8 +1,8 @@
 name: Backends
 # The emulated backend lanes: aarch64 NEON, ARMv7 NEON and RISC-V RVV tests
-# under qemu-user, GPU tests on a software Vulkan adapter, and the acceleration
-# inventory. They run the commands of the local targeted lanes through
-# scripts/ci-backend-lanes.sh (see the lane list there). Kept apart from ci.yml
+# under qemu-user, and the acceleration inventory. They run the commands of
+# the local targeted lanes through scripts/ci-backend-lanes.sh (see the lane
+# list there). Kept apart from ci.yml
 # so they also run on pushes to dev. The toolchain is pinned in
 # rust-toolchain.toml; keep the version below equal to it.
 
@@ -150,46 +150,3 @@ jobs:
 
       - name: Run the RVV tests under qemu
         run: scripts/ci-backend-lanes.sh rvv ${{ matrix.shard }} 4
-
-  gpu-lavapipe:
-    # The gpu feature on lavapipe, Mesa's CPU Vulkan driver: the backend
-    # conformance test, devices opened from many threads, and the frame import
-    # (which skips without a dma-heap). The job fails if no adapter was found,
-    # where the local lane only notes a skip.
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    env:
-      ACCEL_TARGET: x86_64-unknown-linux-gnu
-      ACCEL_RUNNER: native
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.99.0
-
-      - name: Install the software Vulkan driver
-        run: |
-          sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1 vulkan-tools
-          icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
-          echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
-          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
-          echo "ACCEL_RESULTS_DIR=$RUNNER_TEMP/accel" >> "$GITHUB_ENV"
-          VK_ICD_FILENAMES=$icd vulkaninfo --summary | grep -i devicename
-
-      - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          cache-on-failure: true
-
-      - name: Run the GPU tests on lavapipe
-        run: |
-          # Each test runs even after another failed.
-          set -o pipefail
-          fail=0
-          cargo test --locked -p eidos-daedalus --features gpu --test backend_conformance -- --nocapture | tee "$RUNNER_TEMP/gpu.log" || fail=1
-          cargo test --locked -p eidos-daedalus --features gpu --test gpu_concurrent_open -- --nocapture || fail=1
-          cargo test --locked -p eidos-benches --features gpu --test gpu_frame_import -- --nocapture || fail=1
-          # The conformance test passes without an adapter; this job must not.
-          grep -q '^conformance gpu adapter' "$RUNNER_TEMP/gpu.log" || fail=1
-          exit $fail

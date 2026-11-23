@@ -218,7 +218,6 @@ const ENTRIES: &[Entry] = &[
     node("dense.map", "Dense map", "mapping"),
     // Filters.
     node("filter.apply_lut", "Apply LUT", "filter"),
-    node("gpu.invert", "Invert (CPU or GPU)", "filter"),
     node("filter.bilateral", "Bilateral filter", "filter"),
     node("filter.box_blur", "Box blur", "filter"),
     node("filter.canny", "Canny edges", "filter"),

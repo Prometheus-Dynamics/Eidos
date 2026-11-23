@@ -139,7 +139,6 @@ pub const HAND_WRITTEN_ONLY: &[&str] = &[
     "detectors.track_update",
     "mapping.live_map",
     "dense.map",
-    "gpu.invert",
 ];
 
 /// Registers a node (`eidos:<name>`) for every catalog operation not in

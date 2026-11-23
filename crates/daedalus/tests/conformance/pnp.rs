@@ -1,6 +1,6 @@
 //! The `calibration.pnp` cases: `eidos_calibration`'s `pnp_normal_equations`
-//! and `pnp_robust_cost` against `eidos_daedalus::gpu::GpuPnp`, bit for bit
-//! (`None` when a point does not project included).
+//! and `pnp_robust_cost`, bit for bit (`None` when a point does not project
+//! included).
 //!
 //! Each input is one refinement problem (named by its seed in `others`):
 //! pinhole cameras with every distortion coefficient and skew, and fisheye
@@ -11,8 +11,7 @@
 //! denominator, a point behind the camera, a zero weight, a single point and
 //! none, and problems whose every point and pixel sits next to the axis (so
 //! those routes decide the sums). Every problem runs every loss, with and
-//! without weights. No job is one the GPU refuses: every input is finite
-//! and normal.
+//! without weights. Every input is finite and normal.
 
 use eidos_calibration::{
     CameraCalibration, CameraIntrinsics, DistortionCoefficients, LensModel, PixelCoordinate,
@@ -21,9 +20,6 @@ use eidos_calibration::{
 };
 
 use super::{Input, Output};
-
-#[cfg(feature = "gpu")]
-type Device = eidos_daedalus::gpu::GpuDevice;
 
 const LOSSES: [RobustLoss; 4] = [
     RobustLoss::L2,
@@ -312,47 +308,9 @@ pub(super) fn normal_cpu(input: &Input) -> Output {
     })
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn normal_gpu(device: &Device, input: &Input) -> Output {
-    let mut kernel = eidos_daedalus::gpu::GpuPnp::new(device).expect("kernel");
-    jobs(input, |p, loss, weights, out| {
-        let r = kernel
-            .normal_equations(
-                device,
-                &p.object,
-                &p.image,
-                &p.calibration,
-                &p.pose,
-                loss,
-                weights,
-            )
-            .expect("normal equations");
-        push_normal(out, r);
-    })
-}
-
 pub(super) fn cost_cpu(input: &Input) -> Output {
     jobs(input, |p, loss, weights, out| {
         let r = pnp_robust_cost(&p.object, &p.image, &p.calibration, &p.pose, loss, weights);
-        push_cost(out, r);
-    })
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn cost_gpu(device: &Device, input: &Input) -> Output {
-    let mut kernel = eidos_daedalus::gpu::GpuPnp::new(device).expect("kernel");
-    jobs(input, |p, loss, weights, out| {
-        let r = kernel
-            .robust_cost(
-                device,
-                &p.object,
-                &p.image,
-                &p.calibration,
-                &p.pose,
-                loss,
-                weights,
-            )
-            .expect("robust cost");
         push_cost(out, r);
     })
 }

@@ -35,7 +35,7 @@ Two link options fix most of the clean part.
 The table is for `crates/daedalus-plugin/aarch64.order` applied to an
 aarch64 `eidos-daedalus-plugin` (neon, simd, fat LTO), linked by lld. The
 order file holds 343 frame-path functions (395 KB) and 667 setup functions
-(1.1 MB). That build is older than the order file and has no `gpu` feature,
+(1.1 MB). That build is older than the order file and had no GPU code,
 so 90 % of the entries were in it. Expected on the board: about 6.3 → 2.1 MB
 resident after startup and about 3.1 → 0.9 MB while the graph runs, all of
 it clean. Private_Dirty is unchanged.
@@ -125,7 +125,7 @@ declarations and the graph build.
 ```sh
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld CARGO_PROFILE_RELEASE_STRIP=none
 cargo test --release --target aarch64-unknown-linux-musl -p eidos-daedalus \
-    --features neon,simd,gpu --test aruco_graph --no-run
+    --features neon,simd --test aruco_graph --no-run
 BIN=target/aarch64-unknown-linux-musl/release/deps/aruco_graph-<hash>
 (cd crates/daedalus && for t in tracked_template_matches_the_default_detector_on_a_real_frame \
     tracked_template_takes_the_pose_tails; do
@@ -139,8 +139,6 @@ python3 -I tools/link-order/gen_order.py --binary-nm /tmp/test.nm --plugin-nm /t
 
 `--exclude` drops the few generic instantiations whose type names a
 repository word check would refuse; they are setup code, so this costs nothing.
-With `gpu`, a musl static link needs an empty `libdl.a` on the linker's
-search path (`llvm-ar rcs libdl.a`).
 
 The trace runs on qemu, so it covers what the tests run: the tracked
 detector, its group and the pose tails. A function that only a camera stream

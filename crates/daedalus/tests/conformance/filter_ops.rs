@@ -1,12 +1,13 @@
 //! The `filter.convolution`, `filter.edges` and `filter.pyramid` cases: each
 //! eidos-filter op on frames of every luma layout (the reference and this
-//! build's CPU path, tight and strided), and its GPU path, byte for byte.
+//! build's CPU path, tight and strided), byte for byte.
 //! An input's own grey image runs the op's full parameter list; the other
 //! layouts run the first parameters at the sizes where they exist. A
-//! parameter both paths must refuse (a read outside the image under `Skip`)
+//! parameter every path must refuse (a read outside the image under `Skip`)
 //! compares equal as the [`REFUSED`] marker, so nothing is skipped.
 
 use eidos_core::FrameLease;
+use eidos_core::FrameLeaseCompat;
 use eidos_filter::{
     BorderMode, Canny, CannyAperture, CannyConfig, ConvolutionConfig, ConvolveLuma,
     ConvolveLumaF32, DifferenceOfGaussians, DifferenceOfGaussiansConfig, EdgeArgs, EdgeConfig,
@@ -18,12 +19,6 @@ use eidos_filter::{
 
 use super::motion::{Layout, both_routes, frame_of, grey_of, layout_bytes, tight_bytes, xorshift};
 use super::{Input, Output, texture};
-
-#[cfg(feature = "gpu")]
-use eidos_daedalus::gpu::{GpuConvolution, GpuEdges, GpuImagePyramid, LumaImage};
-
-#[cfg(feature = "gpu")]
-type Device = eidos_daedalus::gpu::GpuDevice;
 
 const REFUSED: u8 = 0xee;
 
@@ -170,14 +165,6 @@ pub(super) fn luma_dst(w: usize, h: usize, pad: usize) -> LumaFrame {
     LumaFrame::from_frame_unchecked(grey_of(&vec![0; w * h], w, h, pad))
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn luma_image(variant: &Variant) -> LumaImage<'_> {
-    LumaImage {
-        kind: variant.layout.kind(),
-        data: &variant.bytes,
-    }
-}
-
 // ----------------------------------------------------------------- convolution
 
 const BORDERS: [BorderMode; 6] = [
@@ -239,7 +226,7 @@ fn int_configs() -> Vec<ConvolutionConfig> {
         int_config(&ONE, 1, 1, 2, -1, BorderMode::Clamp, NoNorm),
         // Reads nothing outside the image, so Skip succeeds on the CPU.
         int_config(&ONE, 1, 1, 1, 0, BorderMode::Skip, NoNorm),
-        // A wider kernel under Skip fails on the CPU, and on the GPU.
+        // A wider kernel under Skip fails on the CPU.
         int_config(&BLUR3, 3, 3, 16, 0, BorderMode::Skip, Sum),
     ];
     for border in BORDERS {
@@ -262,24 +249,6 @@ pub(super) fn convolve_int_cpu(input: &Input) -> Output {
                 });
                 outcome(result.map(|_| tight_bytes(dst.as_frame(), variant.w, variant.h)))
             }));
-        }
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn convolve_int_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = GpuConvolution::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for variant in variants(input) {
-        for config in cases(&variant, &int_configs()) {
-            out.extend(outcome(gpu.convolve_luma(
-                device,
-                config,
-                luma_image(&variant),
-                variant.w,
-                variant.h,
-            )));
         }
     }
     Output::Bytes(out)
@@ -387,35 +356,6 @@ pub(super) fn convolve_f32_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn convolve_f32_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = GpuConvolution::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for variant in variants(input) {
-        for config in cases(&variant, &f32_configs()) {
-            out.extend(outcome(gpu.convolve_luma_f32(
-                device,
-                &config,
-                luma_image(&variant),
-                variant.w,
-                variant.h,
-            )));
-        }
-    }
-    // A sum that could overflow to infinity is refused, not diverged on.
-    let huge = f32_kernel(vec![1e38; 9], 3, 3, (1, 1), 1.0, 0.0, BorderMode::Clamp);
-    let image = LumaImage {
-        kind: eidos_frame::LumaSourceKind::Native,
-        data: &input.grey,
-    };
-    assert!(
-        gpu.convolve_luma_f32(device, &huge, image, input.width, input.height)
-            .is_err(),
-        "a kernel past the finite bound must be refused"
-    );
-    Output::Bytes(out)
-}
-
 // ------------------------------------------------------------------- pyramid
 
 fn pyramid_cpu_levels(variant: &Variant, levels: usize, border: BorderMode, pad: usize) -> Vec<u8> {
@@ -462,34 +402,6 @@ pub(super) fn pyramid_cpu(input: &Input) -> Output {
             out.extend(both_routes(|pad| {
                 pyramid_cpu_levels(&variant, levels, border, pad)
             }));
-        }
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn pyramid_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = GpuImagePyramid::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for variant in variants(input) {
-        for (levels, border) in cases(&variant, &pyramid_cases()) {
-            let result = gpu.build(
-                device,
-                levels,
-                border,
-                luma_image(&variant),
-                variant.w,
-                variant.h,
-            );
-            out.extend(outcome(result.map(|output| {
-                let mut bytes = vec![output.len() as u8];
-                for (w, h, data) in output {
-                    bytes.extend((w as u16).to_le_bytes());
-                    bytes.extend((h as u16).to_le_bytes());
-                    bytes.extend(data);
-                }
-                bytes
-            })));
         }
     }
     Output::Bytes(out)
@@ -548,31 +460,8 @@ fn edge_output(input: &Input, config_list: Vec<EdgeConfig>) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-fn edge_gpu_output(device: &Device, input: &Input, config_list: Vec<EdgeConfig>) -> Output {
-    let mut gpu = GpuEdges::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for variant in variants(input) {
-        for config in cases(&variant, &config_list) {
-            out.extend(outcome(gpu.edge_luma(
-                device,
-                config,
-                luma_image(&variant),
-                variant.w,
-                variant.h,
-            )));
-        }
-    }
-    Output::Bytes(out)
-}
-
 pub(super) fn edge_luma_cpu(input: &Input) -> Output {
     edge_output(input, edge_cases(&ALL_EDGES))
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn edge_luma_gpu(device: &Device, input: &Input) -> Output {
-    edge_gpu_output(device, input, edge_cases(&ALL_EDGES))
 }
 
 fn single(kernel: EdgeKernel) -> Vec<EdgeConfig> {
@@ -607,27 +496,12 @@ pub(super) fn sobel_edges_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn sobel_edges_gpu(device: &Device, input: &Input) -> Output {
-    edge_gpu_output(device, input, vec![EdgeConfig::sobel()])
-}
-
 pub(super) fn scharr_edges_cpu(input: &Input) -> Output {
     edge_output(input, single(EdgeKernel::Scharr))
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn scharr_edges_gpu(device: &Device, input: &Input) -> Output {
-    edge_gpu_output(device, input, single(EdgeKernel::Scharr))
-}
-
 pub(super) fn prewitt_edges_cpu(input: &Input) -> Output {
     edge_output(input, single(EdgeKernel::Prewitt))
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn prewitt_edges_gpu(device: &Device, input: &Input) -> Output {
-    edge_gpu_output(device, input, single(EdgeKernel::Prewitt))
 }
 
 const GRADIENT_KERNELS: [EdgeKernel; 3] =
@@ -706,32 +580,6 @@ pub(super) fn gradient_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn gradient_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = GpuEdges::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for variant in variants(input) {
-        for (config, orientation) in cases(&variant, &gradient_cases()) {
-            let result = gpu.gradient_output(
-                device,
-                config,
-                orientation,
-                luma_image(&variant),
-                variant.w,
-                variant.h,
-            );
-            out.extend(outcome(result.map(|images| {
-                let mut bytes = images.magnitude;
-                if let Some(angle) = images.orientation {
-                    bytes.extend(angle);
-                }
-                bytes
-            })));
-        }
-    }
-    Output::Bytes(out)
-}
-
 fn canny_cases() -> Vec<CannyConfig> {
     let config = |low, high, aperture, l2_gradient| CannyConfig {
         low_threshold: low,
@@ -767,24 +615,6 @@ pub(super) fn canny_cpu(input: &Input) -> Output {
                 });
                 outcome(result.map(|_| tight_bytes(dst.as_frame(), variant.w, variant.h)))
             }));
-        }
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn canny_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = GpuEdges::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for variant in variants(input) {
-        for config in cases(&variant, &canny_cases()) {
-            out.extend(outcome(gpu.canny(
-                device,
-                config,
-                luma_image(&variant),
-                variant.w,
-                variant.h,
-            )));
         }
     }
     Output::Bytes(out)
@@ -830,24 +660,6 @@ pub(super) fn log_cpu(input: &Input) -> Output {
                 });
                 outcome(result.map(|_| tight_bytes(dst.as_frame(), variant.w, variant.h)))
             }));
-        }
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn log_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = GpuEdges::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for variant in variants(input) {
-        for config in cases(&variant, &log_cases()) {
-            out.extend(outcome(gpu.laplacian_of_gaussian(
-                device,
-                config,
-                luma_image(&variant),
-                variant.w,
-                variant.h,
-            )));
         }
     }
     Output::Bytes(out)
@@ -903,24 +715,6 @@ pub(super) fn dog_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn dog_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = GpuEdges::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for variant in variants(input) {
-        for config in cases(&variant, &dog_cases()) {
-            out.extend(outcome(gpu.difference_of_gaussians(
-                device,
-                config,
-                luma_image(&variant),
-                variant.w,
-                variant.h,
-            )));
-        }
-    }
-    Output::Bytes(out)
-}
-
 fn nms_thresholds() -> [u8; 4] {
     [0, 32, 200, 255]
 }
@@ -948,24 +742,4 @@ pub(super) fn nms_cpu(input: &Input) -> Output {
 
 fn edge_from(bytes: &[u8], w: usize, h: usize, pad: usize) -> EdgeFrame {
     EdgeFrame::from_frame_unchecked(grey_of(bytes, w, h, pad))
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn nms_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = GpuEdges::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for threshold in nms_thresholds() {
-        out.extend(
-            gpu.non_max_suppression(
-                device,
-                threshold,
-                &input.grey,
-                &input.others[0],
-                input.width,
-                input.height,
-            )
-            .expect("nms"),
-        );
-    }
-    Output::Bytes(out)
 }

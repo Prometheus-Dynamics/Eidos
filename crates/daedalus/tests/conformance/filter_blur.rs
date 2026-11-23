@@ -1,16 +1,16 @@
 //! The `filter.blur` cases: each eidos-filter window filter on frames of
 //! every luma layout (the reference and this build's CPU path, tight and
-//! strided), and its GPU path, byte for byte. Each op's parameter list
+//! strided), byte for byte. Each op's parameter list
 //! covers every CPU route: the fixed radii on Clamp, the sliding-histogram
 //! and direct general radii, every other border, the radius-0 and
-//! threshold-0 identities, and the parameters both paths must refuse
+//! threshold-0 identities, and the parameters every path must refuse
 //! (a read outside the image under `Skip`), which compare as the
 //! [`REFUSED`](super::filter_ops) marker, so nothing is skipped.
 //!
 //! The Gaussian runs each width of its sums on every image, bright ones
 //! included: u32 through radius 6, u64 through 14 and 320 bits to the
 //! documented 63 (the largest on the small images only), and a radius above
-//! it, which both paths refuse.
+//! it, which every path refuses.
 
 use eidos_filter::{
     BilateralConfig, BilateralFilter, BilateralSpatialSupport, BlurConfig, BorderMode, BoxBlur,
@@ -21,14 +21,6 @@ use eidos_filter::{
 use super::filter_ops::{self, Variant, cases, frame_for, luma_dst, outcome, variants};
 use super::motion::{both_routes, tight_bytes, xorshift};
 use super::{Input, Output};
-
-#[cfg(feature = "gpu")]
-use super::filter_ops::luma_image;
-#[cfg(feature = "gpu")]
-use eidos_daedalus::gpu::{GpuBlur, GpuFastGuided};
-
-#[cfg(feature = "gpu")]
-type Device = eidos_daedalus::gpu::GpuDevice;
 
 /// The filter inputs, plus dim, black, flat and saturated frames: the
 /// guided filter's zero-variance windows and the Gaussian's largest sums.
@@ -126,24 +118,6 @@ pub(super) fn box_blur_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn box_blur_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = GpuBlur::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for variant in variants(input) {
-        for config in cases(&variant, &window_configs()) {
-            out.extend(outcome(gpu.box_blur(
-                device,
-                config,
-                luma_image(&variant),
-                variant.w,
-                variant.h,
-            )));
-        }
-    }
-    Output::Bytes(out)
-}
-
 pub(super) fn gaussian_blur_cpu(input: &Input) -> Output {
     let params = gaussian_configs(input);
     let mut out = Vec::new();
@@ -157,25 +131,6 @@ pub(super) fn gaussian_blur_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn gaussian_blur_gpu(device: &Device, input: &Input) -> Output {
-    let params = gaussian_configs(input);
-    let mut gpu = GpuBlur::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for variant in variants(input) {
-        for config in cases(&variant, &params) {
-            out.extend(outcome(gpu.gaussian_blur(
-                device,
-                config,
-                luma_image(&variant),
-                variant.w,
-                variant.h,
-            )));
-        }
-    }
-    Output::Bytes(out)
-}
-
 pub(super) fn median_blur_cpu(input: &Input) -> Output {
     let mut out = Vec::new();
     for variant in variants(input) {
@@ -183,24 +138,6 @@ pub(super) fn median_blur_cpu(input: &Input) -> Output {
             out.extend(cpu_run(&variant, |args| {
                 MedianBlur::new(config).apply(args)
             }));
-        }
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn median_blur_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = GpuBlur::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for variant in variants(input) {
-        for config in cases(&variant, &window_configs()) {
-            out.extend(outcome(gpu.median_blur(
-                device,
-                config,
-                luma_image(&variant),
-                variant.w,
-                variant.h,
-            )));
         }
     }
     Output::Bytes(out)
@@ -239,24 +176,6 @@ pub(super) fn speckle_cpu(input: &Input) -> Output {
             out.extend(cpu_run(&variant, |args| {
                 SpeckleDenoise::new(config).apply(args)
             }));
-        }
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn speckle_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = GpuBlur::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for variant in variants(input) {
-        for config in cases(&variant, &speckle_configs()) {
-            out.extend(outcome(gpu.denoise_speckles(
-                device,
-                config,
-                luma_image(&variant),
-                variant.w,
-                variant.h,
-            )));
         }
     }
     Output::Bytes(out)
@@ -310,24 +229,6 @@ pub(super) fn bilateral_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn bilateral_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = GpuBlur::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for variant in variants(input) {
-        for config in cases(&variant, &bilateral_configs()) {
-            out.extend(outcome(gpu.bilateral(
-                device,
-                config,
-                luma_image(&variant),
-                variant.w,
-                variant.h,
-            )));
-        }
-    }
-    Output::Bytes(out)
-}
-
 fn guided_configs() -> Vec<FastGuidedFilterConfig> {
     use BorderMode::{Clamp, Reflect101};
     let cfg = |radius, epsilon, subsampling, border| FastGuidedFilterConfig {
@@ -363,24 +264,6 @@ pub(super) fn fast_guided_cpu(input: &Input) -> Output {
             out.extend(cpu_run(&variant, |args| {
                 FastGuidedFilter::new(config).apply(args)
             }));
-        }
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn fast_guided_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = GpuFastGuided::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for variant in variants(input) {
-        for config in cases(&variant, &guided_configs()) {
-            out.extend(outcome(gpu.apply(
-                device,
-                config,
-                luma_image(&variant),
-                variant.w,
-                variant.h,
-            )));
         }
     }
     Output::Bytes(out)
@@ -434,24 +317,6 @@ pub(super) fn local_filter_cpu(input: &Input) -> Output {
             out.extend(cpu_run(&variant, |args| {
                 LocalFilter::new(config).apply(args)
             }));
-        }
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn local_filter_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = GpuBlur::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for variant in variants(input) {
-        for config in cases(&variant, &local_configs()) {
-            out.extend(outcome(gpu.local_filter(
-                device,
-                config,
-                luma_image(&variant),
-                variant.w,
-                variant.h,
-            )));
         }
     }
     Output::Bytes(out)

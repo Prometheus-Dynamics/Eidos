@@ -1,7 +1,6 @@
 //! The `contour.analysis` cases: `eidos_contour`'s `polygon_perimeter`,
 //! `polygon_area`, `convex_hull_into` and
-//! `approximate_contour_douglas_peucker_into` against
-//! `eidos_daedalus::gpu::GpuContourAnalysis`, over a batch of contours at
+//! `approximate_contour_douglas_peucker_into`, over a batch of contours at
 //! once, point for point and bit for bit.
 //!
 //! Each input is a batch of contours (`others`, one contour each as i32
@@ -21,9 +20,6 @@ use eidos_contour::{
 };
 
 use super::{Input, Output};
-
-#[cfg(feature = "gpu")]
-type Device = eidos_daedalus::gpu::GpuDevice;
 
 fn xorshift(seed: &mut u64) -> u64 {
     *seed ^= *seed << 13;
@@ -230,41 +226,12 @@ pub(super) fn measures_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn measures_gpu(device: &Device, input: &Input) -> Output {
-    let mut kernel = eidos_daedalus::gpu::GpuContourAnalysis::new(device).expect("kernel");
-    let contours = contours_of(input);
-    let refs: Vec<&[PointI]> = contours.iter().map(Vec::as_slice).collect();
-    let open = kernel.perimeters(device, &refs, false).expect("perimeters");
-    let closed = kernel.perimeters(device, &refs, true).expect("perimeters");
-    let areas = kernel.areas(device, &refs).expect("areas");
-    let mut out = Vec::new();
-    for i in 0..contours.len() {
-        for v in [open[i], closed[i], areas[i]] {
-            out.extend(v.to_bits().to_le_bytes());
-        }
-    }
-    Output::Bytes(out)
-}
-
 pub(super) fn hull_cpu(input: &Input) -> Output {
     let mut out = Vec::new();
     let mut scratch = ConvexHullScratch::default();
     let mut hull = Vec::new();
     for points in contours_of(input) {
         convex_hull_into(&Contour { points }, &mut scratch, &mut hull);
-        push_points(&mut out, &hull);
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn hull_gpu(device: &Device, input: &Input) -> Output {
-    let mut kernel = eidos_daedalus::gpu::GpuContourAnalysis::new(device).expect("kernel");
-    let contours = contours_of(input);
-    let refs: Vec<&[PointI]> = contours.iter().map(Vec::as_slice).collect();
-    let mut out = Vec::new();
-    for hull in kernel.convex_hulls(device, &refs).expect("hulls") {
         push_points(&mut out, &hull);
     }
     Output::Bytes(out)
@@ -298,20 +265,6 @@ pub(super) fn dp_cpu(input: &Input) -> Output {
     for config in dp_configs() {
         for contour in &contours {
             approximate_contour_douglas_peucker_into(contour, config, &mut approx);
-            push_points(&mut out, &approx);
-        }
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn dp_gpu(device: &Device, input: &Input) -> Output {
-    let mut kernel = eidos_daedalus::gpu::GpuContourAnalysis::new(device).expect("kernel");
-    let contours = contours_of(input);
-    let refs: Vec<&[PointI]> = contours.iter().map(Vec::as_slice).collect();
-    let mut out = Vec::new();
-    for config in dp_configs() {
-        for approx in kernel.douglas_peucker(device, &refs, config).expect("dp") {
             push_points(&mut out, &approx);
         }
     }

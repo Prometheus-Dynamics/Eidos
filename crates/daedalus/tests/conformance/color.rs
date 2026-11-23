@@ -1,14 +1,11 @@
 //! The `color.conversions` cases: each eidos-color op on every packed layout
 //! pair, YUV layout, Bayer pattern and config route (the reference and this
 //! build's CPU path, tight and strided; region and prepared routes where the
-//! op has them), and its GPU path, byte for byte.
+//! op has them), byte for byte.
 //!
 //! A job is listed with whether the CPU must refuse it; the CPU half asserts
 //! that, so no job can pass because both sides refused it, and a refused job
-//! compares equal as the [`REFUSED`](super::filter_ops) marker. Layouts the
-//! typed GPU API cannot express refusing (a wrong format) are not listed.
-//! The GPU region jobs crop, convert and paste, which is how a caller runs a
-//! region on the GPU.
+//! compares equal as the [`REFUSED`](super::filter_ops) marker.
 
 use eidos_color::{
     AlphaPremultiply, AlphaUnpremultiply, ApplyMaskArgs, BayerDemosaicAlgorithm,
@@ -23,6 +20,7 @@ use eidos_color::{
     RgbToXyzFrame, RgbToYcbcrFrame, WeightedColorSample, XyzToRgbFrame, YcbcrToRgbFrame, YuvMatrix,
     YuvRange, YuvToRgbArgs, YuvToRgbConfig, YuvToRgbFrame,
 };
+use eidos_core::FrameLeaseCompat;
 use eidos_core::{EidosError, FrameLease, MaskFrame};
 use eidos_frame::{FrameRoi, PackedChannels};
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
@@ -31,14 +29,6 @@ use super::filter_ops::{luma_dst, outcome};
 use super::mask::{mask_bytes, mask_frame};
 use super::motion::{both_routes, tight_bytes};
 use super::{Input, Output};
-
-#[cfg(feature = "gpu")]
-use eidos_daedalus::gpu::{ColorImage, ColorMaskSource, GpuColor, MaskImage, YuvImage, YuvLayout};
-#[cfg(feature = "gpu")]
-use eidos_frame::BayerPattern;
-
-#[cfg(feature = "gpu")]
-type Device = eidos_daedalus::gpu::GpuDevice;
 
 /// The packed layouts the CPU ops take (fourcc aliases included).
 const PACKED: [(FixtureFormat, PackedChannels); 6] = [
@@ -247,38 +237,6 @@ fn roi_of(region: (usize, usize, usize, usize)) -> FrameRoi {
     }
 }
 
-/// `data` (tight, `bpp` per pixel) cropped to `region`.
-#[cfg(feature = "gpu")]
-fn crop(
-    data: &[u8],
-    width: usize,
-    bpp: usize,
-    (x, y, w, h): (usize, usize, usize, usize),
-) -> Vec<u8> {
-    let mut out = Vec::with_capacity(w * h * bpp);
-    for row in y..y + h {
-        out.extend_from_slice(&data[(row * width + x) * bpp..(row * width + x + w) * bpp]);
-    }
-    out
-}
-
-/// `patch` written over zeros at `region` of a `width` x `height` image.
-#[cfg(feature = "gpu")]
-fn paste(
-    patch: &[u8],
-    width: usize,
-    height: usize,
-    bpp: usize,
-    (x, y, w, h): (usize, usize, usize, usize),
-) -> Vec<u8> {
-    let mut out = vec![0; width * height * bpp];
-    for row in 0..h {
-        let at = ((y + row) * width + x) * bpp;
-        out[at..at + w * bpp].copy_from_slice(&patch[row * w * bpp..(row + 1) * w * bpp]);
-    }
-    out
-}
-
 type Convert<'a> = &'a dyn Fn(&FrameLease, &mut FrameLease) -> Result<(), EidosError>;
 type ConvertRoi<'a> = &'a dyn Fn(&FrameLease, &mut FrameLease, FrameRoi) -> Result<(), EidosError>;
 
@@ -315,41 +273,8 @@ fn convert_cpu(
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-fn convert_gpu(
-    device: &Device,
-    input: &Input,
-    run: impl Fn(&mut GpuColor, &Device, ColorImage<'_>, PackedChannels) -> Result<Vec<u8>, String>,
-) -> Output {
-    let (w, h) = (input.width, input.height);
-    let pixels = rgba_pixels(input);
-    let mut gpu = GpuColor::new();
-    let mut out = Vec::new();
-    for (src, dst) in pairs(input) {
-        let bytes = pack(&pixels, src.1);
-        let image = ColorImage {
-            channels: src.1,
-            width: w,
-            height: h,
-            data: &bytes,
-        };
-        out.extend(run(&mut gpu, device, image, dst.1).expect("gpu conversion"));
-        let area = region(w, h);
-        let cropped = crop(&bytes, w, src.1.bytes_per_pixel(), area);
-        let part = ColorImage {
-            channels: src.1,
-            width: area.2,
-            height: area.3,
-            data: &cropped,
-        };
-        let patch = run(&mut gpu, device, part, dst.1).expect("gpu region");
-        out.extend(paste(&patch, w, h, dst.1.bytes_per_pixel(), area));
-    }
-    Output::Bytes(out)
-}
-
 macro_rules! conversion_case {
-    ($cpu:ident, $gpu:ident, $op:ident, $method:ident) => {
+    ($cpu:ident, $op:ident, $method:ident) => {
         pub(super) fn $cpu(input: &Input) -> Output {
             convert_cpu(
                 input,
@@ -362,38 +287,21 @@ macro_rules! conversion_case {
                 }),
             )
         }
-
-        #[cfg(feature = "gpu")]
-        pub(super) fn $gpu(device: &Device, input: &Input) -> Output {
-            convert_gpu(device, input, |gpu, d, image, dst| {
-                gpu.$method(d, image, dst)
-            })
-        }
     };
 }
 
-conversion_case!(rgb_to_hsv_cpu, rgb_to_hsv_gpu, RgbToHsvFrame, rgb_to_hsv);
-conversion_case!(hsv_to_rgb_cpu, hsv_to_rgb_gpu, HsvToRgbFrame, hsv_to_rgb);
-conversion_case!(rgb_to_hls_cpu, rgb_to_hls_gpu, RgbToHlsFrame, rgb_to_hls);
-conversion_case!(hls_to_rgb_cpu, hls_to_rgb_gpu, HlsToRgbFrame, hls_to_rgb);
-conversion_case!(rgb_to_lab_cpu, rgb_to_lab_gpu, RgbToLabFrame, rgb_to_lab);
-conversion_case!(lab_to_rgb_cpu, lab_to_rgb_gpu, LabToRgbFrame, lab_to_rgb);
-conversion_case!(rgb_to_luv_cpu, rgb_to_luv_gpu, RgbToLuvFrame, rgb_to_luv);
-conversion_case!(luv_to_rgb_cpu, luv_to_rgb_gpu, LuvToRgbFrame, luv_to_rgb);
-conversion_case!(rgb_to_xyz_cpu, rgb_to_xyz_gpu, RgbToXyzFrame, rgb_to_xyz);
-conversion_case!(xyz_to_rgb_cpu, xyz_to_rgb_gpu, XyzToRgbFrame, xyz_to_rgb);
-conversion_case!(
-    rgb_to_ycbcr_cpu,
-    rgb_to_ycbcr_gpu,
-    RgbToYcbcrFrame,
-    rgb_to_ycbcr
-);
-conversion_case!(
-    ycbcr_to_rgb_cpu,
-    ycbcr_to_rgb_gpu,
-    YcbcrToRgbFrame,
-    ycbcr_to_rgb
-);
+conversion_case!(rgb_to_hsv_cpu, RgbToHsvFrame, rgb_to_hsv);
+conversion_case!(hsv_to_rgb_cpu, HsvToRgbFrame, hsv_to_rgb);
+conversion_case!(rgb_to_hls_cpu, RgbToHlsFrame, rgb_to_hls);
+conversion_case!(hls_to_rgb_cpu, HlsToRgbFrame, hls_to_rgb);
+conversion_case!(rgb_to_lab_cpu, RgbToLabFrame, rgb_to_lab);
+conversion_case!(lab_to_rgb_cpu, LabToRgbFrame, lab_to_rgb);
+conversion_case!(rgb_to_luv_cpu, RgbToLuvFrame, rgb_to_luv);
+conversion_case!(luv_to_rgb_cpu, LuvToRgbFrame, luv_to_rgb);
+conversion_case!(rgb_to_xyz_cpu, RgbToXyzFrame, rgb_to_xyz);
+conversion_case!(xyz_to_rgb_cpu, XyzToRgbFrame, xyz_to_rgb);
+conversion_case!(rgb_to_ycbcr_cpu, RgbToYcbcrFrame, rgb_to_ycbcr);
+conversion_case!(ycbcr_to_rgb_cpu, YcbcrToRgbFrame, ycbcr_to_rgb);
 
 pub(super) fn channel_swap_cpu(input: &Input) -> Output {
     convert_cpu(
@@ -402,13 +310,6 @@ pub(super) fn channel_swap_cpu(input: &Input) -> Output {
         &|src, dst, roi| ChannelSwap::new().apply_roi(ColorConvertRoiArgs { src, dst, roi }),
         None,
     )
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn channel_swap_gpu(device: &Device, input: &Input) -> Output {
-    convert_gpu(device, input, |gpu, d, image, dst| {
-        gpu.channel_swap(d, image, dst)
-    })
 }
 
 /// An in-place op over each layout, tight and strided.
@@ -430,39 +331,9 @@ fn in_place_cpu(
     out
 }
 
-#[cfg(feature = "gpu")]
-fn in_place_gpu(
-    device: &Device,
-    input: &Input,
-    gpu: &mut GpuColor,
-    run: impl Fn(&mut GpuColor, &Device, ColorImage<'_>) -> Result<Vec<u8>, String>,
-) -> Vec<u8> {
-    let pixels = rgba_pixels(input);
-    let mut out = Vec::new();
-    for layout in layouts(input) {
-        let bytes = pack(&pixels, layout.1);
-        let image = ColorImage {
-            channels: layout.1,
-            width: input.width,
-            height: input.height,
-            data: &bytes,
-        };
-        out.extend(run(gpu, device, image).expect("gpu in place op"));
-    }
-    out
-}
-
 pub(super) fn in_place_swap_cpu(input: &Input) -> Output {
     Output::Bytes(in_place_cpu(input, |frame| {
         InPlaceChannelSwap::new().apply(ColorAdjustArgs { frame })
-    }))
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn in_place_swap_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = GpuColor::new();
-    Output::Bytes(in_place_gpu(device, input, &mut gpu, |g, d, image| {
-        g.in_place_channel_swap(d, image)
     }))
 }
 
@@ -472,25 +343,9 @@ pub(super) fn premultiply_cpu(input: &Input) -> Output {
     }))
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn premultiply_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = GpuColor::new();
-    Output::Bytes(in_place_gpu(device, input, &mut gpu, |g, d, image| {
-        g.alpha_premultiply(d, image)
-    }))
-}
-
 pub(super) fn unpremultiply_cpu(input: &Input) -> Output {
     Output::Bytes(in_place_cpu(input, |frame| {
         AlphaUnpremultiply::new().apply(ColorAdjustArgs { frame })
-    }))
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn unpremultiply_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = GpuColor::new();
-    Output::Bytes(in_place_gpu(device, input, &mut gpu, |g, d, image| {
-        g.alpha_unpremultiply(d, image)
     }))
 }
 
@@ -529,18 +384,6 @@ pub(super) fn adjust_cpu(input: &Input) -> Output {
     for config in adjust_configs() {
         out.extend(in_place_cpu(input, |frame| {
             ColorAdjust::new(config).apply(ColorAdjustArgs { frame })
-        }));
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn adjust_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = GpuColor::new();
-    let mut out = Vec::new();
-    for config in adjust_configs() {
-        out.extend(in_place_gpu(device, input, &mut gpu, |g, d, image| {
-            g.adjust_color(d, image, config)
         }));
     }
     Output::Bytes(out)
@@ -585,50 +428,12 @@ pub(super) fn apply_mask_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn apply_mask_gpu(device: &Device, input: &Input) -> Output {
-    let (w, h) = (input.width, input.height);
-    let pixels = rgba_pixels(input);
-    let mut gpu = GpuColor::new();
-    let mut out = Vec::new();
-    for layout in layouts(input) {
-        let bytes = pack(&pixels, layout.1);
-        for (mw, mh, _) in mask_sizes(w, h) {
-            let plane = test_mask(mw, mh);
-            let image = ColorImage {
-                channels: layout.1,
-                width: w,
-                height: h,
-                data: &bytes,
-            };
-            let mask = MaskImage {
-                width: mw,
-                height: mh,
-                data: &plane,
-            };
-            out.extend(outcome(gpu.apply_mask(device, image, mask)));
-        }
-    }
-    Output::Bytes(out)
-}
-
 const BAYERS: [FixtureFormat; 4] = [
     FixtureFormat::BayerRggb,
     FixtureFormat::BayerBggr,
     FixtureFormat::BayerGbrg,
     FixtureFormat::BayerGrbg,
 ];
-
-#[cfg(feature = "gpu")]
-fn bayer_pattern(format: FixtureFormat) -> BayerPattern {
-    match format {
-        FixtureFormat::BayerRggb => BayerPattern::Rggb,
-        FixtureFormat::BayerBggr => BayerPattern::Bggr,
-        FixtureFormat::BayerGbrg => BayerPattern::Gbrg,
-        FixtureFormat::BayerGrbg => BayerPattern::Grbg,
-        _ => unreachable!("a Bayer format"),
-    }
-}
 
 fn demosaic_jobs(input: &Input) -> Vec<(FixtureFormat, Packed)> {
     let mut out = Vec::new();
@@ -669,26 +474,6 @@ fn demosaic_cpu(input: &Input, make: impl Fn() -> BayerDemosaicToRgb) -> Output 
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-fn demosaic_gpu(device: &Device, input: &Input, algorithm: BayerDemosaicAlgorithm) -> Output {
-    let (w, h) = (input.width, input.height);
-    let bytes = mosaic_bytes(input);
-    let mut gpu = GpuColor::new();
-    let mut out = Vec::new();
-    for (format, dst) in demosaic_jobs(input) {
-        let image = MaskImage {
-            width: w,
-            height: h,
-            data: &bytes,
-        };
-        out.extend(
-            gpu.bayer_demosaic(device, bayer_pattern(format), algorithm, image, dst.1)
-                .expect("gpu demosaic"),
-        );
-    }
-    Output::Bytes(out)
-}
-
 pub(super) fn demosaic_default_cpu(input: &Input) -> Output {
     demosaic_cpu(input, BayerDemosaicToRgb::new)
 }
@@ -697,20 +482,6 @@ pub(super) fn demosaic_bilinear_cpu(input: &Input) -> Output {
     demosaic_cpu(input, || {
         BayerDemosaicToRgb::new_with_algorithm(BayerDemosaicAlgorithm::Bilinear3x3)
     })
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn demosaic_default_gpu(device: &Device, input: &Input) -> Output {
-    demosaic_gpu(
-        device,
-        input,
-        BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3,
-    )
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn demosaic_bilinear_gpu(device: &Device, input: &Input) -> Output {
-    demosaic_gpu(device, input, BayerDemosaicAlgorithm::Bilinear3x3)
 }
 
 pub(super) fn bayer_to_luma_cpu(input: &Input) -> Output {
@@ -729,23 +500,6 @@ pub(super) fn bayer_to_luma_cpu(input: &Input) -> Output {
                 .expect("bayer to luma");
             tight_bytes(dst.as_frame(), w, h)
         }));
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn bayer_to_luma_gpu(device: &Device, input: &Input) -> Output {
-    let (w, h) = (input.width, input.height);
-    let bytes = mosaic_bytes(input);
-    let mut gpu = GpuColor::new();
-    let mut out = Vec::new();
-    for _ in &BAYERS {
-        let image = MaskImage {
-            width: w,
-            height: h,
-            data: &bytes,
-        };
-        out.extend(gpu.bayer_to_luma(device, image).expect("gpu copy"));
     }
     Output::Bytes(out)
 }
@@ -795,46 +549,8 @@ pub(super) fn to_luma_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn to_luma_gpu(device: &Device, input: &Input) -> Output {
-    let (w, h) = (input.width, input.height);
-    let pixels = rgba_pixels(input);
-    let mut gpu = GpuColor::new();
-    let mut out = Vec::new();
-    for layout in layouts(input) {
-        let bytes = pack(&pixels, layout.1);
-        for coefficients in COEFFICIENTS {
-            let image = ColorImage {
-                channels: layout.1,
-                width: w,
-                height: h,
-                data: &bytes,
-            };
-            out.extend(
-                gpu.convert_to_luma(device, image, coefficients)
-                    .expect("gpu luma"),
-            );
-            let area = region(w, h);
-            let cropped = crop(&bytes, w, layout.1.bytes_per_pixel(), area);
-            let part = ColorImage {
-                channels: layout.1,
-                width: area.2,
-                height: area.3,
-                data: &cropped,
-            };
-            let patch = gpu
-                .convert_to_luma(device, part, coefficients)
-                .expect("gpu region luma");
-            out.extend(paste(&patch, w, h, 1, area));
-        }
-    }
-    Output::Bytes(out)
-}
-
 /// One YUV source of the jobs: the layout, the fixture and the tight planes.
 struct YuvJob {
-    #[cfg(feature = "gpu")]
-    layout: YuvLayout,
     format: FixtureFormat,
     w: usize,
     h: usize,
@@ -858,13 +574,6 @@ impl YuvJob {
     fn source(&self, pad: usize) -> FrameLease {
         frame(self.format, self.w, self.h, &self.planes(), pad)
     }
-
-    #[cfg(feature = "gpu")]
-    fn tight(&self) -> Vec<u8> {
-        let mut out = self.luma.clone();
-        out.extend(&self.chroma);
-        out
-    }
 }
 
 /// `input`'s size rounded up to even, in each YUV layout.
@@ -877,12 +586,6 @@ fn yuv_jobs(input: &Input) -> Vec<YuvJob> {
     let mut bytes =
         |n: usize| -> Vec<u8> { (0..n).map(|_| (xorshift(&mut seed) >> 9) as u8).collect() };
     let nv = |format, _kind: u8, bytes: &mut dyn FnMut(usize) -> Vec<u8>| YuvJob {
-        #[cfg(feature = "gpu")]
-        layout: if _kind == 0 {
-            YuvLayout::Nv12
-        } else {
-            YuvLayout::Nv21
-        },
         format,
         w,
         h,
@@ -891,12 +594,6 @@ fn yuv_jobs(input: &Input) -> Vec<YuvJob> {
         luma_row: w,
     };
     let packed = |format, _kind: u8, bytes: &mut dyn FnMut(usize) -> Vec<u8>| YuvJob {
-        #[cfg(feature = "gpu")]
-        layout: if _kind == 0 {
-            YuvLayout::Yuyv
-        } else {
-            YuvLayout::Uyvy
-        },
         format,
         w,
         h,
@@ -956,30 +653,6 @@ pub(super) fn yuv_cpu(input: &Input) -> Output {
                         .expect("yuv to rgb");
                     packed_output(&target, dst, job.w, job.h)
                 }));
-            }
-        }
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn yuv_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = GpuColor::new();
-    let mut out = Vec::new();
-    for job in yuv_jobs(input) {
-        let data = job.tight();
-        for config in YUV_CONFIGS {
-            for dst in yuv_dsts(input) {
-                let image = YuvImage {
-                    layout: job.layout,
-                    width: job.w,
-                    height: job.h,
-                    data: &data,
-                };
-                out.extend(
-                    gpu.yuv_to_rgb(device, image, config, dst.1)
-                        .expect("gpu yuv"),
-                );
             }
         }
     }
@@ -1131,74 +804,6 @@ fn mask_three_routes(
     out
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn color_mask_gpu(device: &Device, input: &Input) -> Output {
-    let (w, h) = (input.width, input.height);
-    let pixels = rgba_pixels(input);
-    let configs = mask_configs();
-    let mut gpu = GpuColor::new();
-    let mut out = Vec::new();
-    for layout in layouts(input) {
-        let bytes = pack(&pixels, layout.1);
-        for config in &configs {
-            let image = ColorImage {
-                channels: layout.1,
-                width: w,
-                height: h,
-                data: &bytes,
-            };
-            out.extend(
-                gpu.threshold_color(device, ColorMaskSource::Packed(image), config)
-                    .expect("gpu color mask"),
-            );
-            let area = region(w, h);
-            let cropped = crop(&bytes, w, layout.1.bytes_per_pixel(), area);
-            let part = ColorImage {
-                channels: layout.1,
-                width: area.2,
-                height: area.3,
-                data: &cropped,
-            };
-            let patch = gpu
-                .threshold_color(device, ColorMaskSource::Packed(part), config)
-                .expect("gpu region mask");
-            out.extend(paste(&patch, w, h, 1, area));
-            for (mw, mh, _) in mask_sizes(w, h) {
-                let plane = test_mask(mw, mh);
-                let gate = MaskImage {
-                    width: mw,
-                    height: mh,
-                    data: &plane,
-                };
-                out.extend(outcome(gpu.threshold_color_masked(
-                    device,
-                    ColorMaskSource::Packed(image),
-                    config,
-                    gate,
-                )));
-            }
-        }
-    }
-    let (w, h) = (w.next_multiple_of(2), h.next_multiple_of(2));
-    for job in yuv_jobs(input) {
-        let data = job.tight();
-        for config in &configs {
-            let image = YuvImage {
-                layout: job.layout,
-                width: w,
-                height: h,
-                data: &data,
-            };
-            out.extend(outcome(gpu.threshold_color(
-                device,
-                ColorMaskSource::Yuv(image),
-                config,
-            )));
-        }
-    }
-    Output::Bytes(out)
-}
-
 /// A mask of a merge job: width, height, bytes.
 type MergeMask = (usize, usize, Vec<u8>);
 
@@ -1253,25 +858,6 @@ pub(super) fn merge_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn merge_gpu(device: &Device, input: &Input) -> Output {
-    let (w, h) = (input.width, input.height);
-    let mut gpu = GpuColor::new();
-    let mut out = Vec::new();
-    for (masks, _) in merge_jobs(w, h) {
-        let images: Vec<MaskImage<'_>> = masks
-            .iter()
-            .map(|(mw, mh, bytes)| MaskImage {
-                width: *mw,
-                height: *mh,
-                data: bytes,
-            })
-            .collect();
-        out.extend(outcome(gpu.merge_masks(device, &images, w, h)));
-    }
-    Output::Bytes(out)
-}
-
 fn histogram_bytes(channel_count: usize, channels: &[[u32; 256]; 4]) -> Vec<u8> {
     let mut out = vec![channel_count as u8];
     for value in channels.iter().flatten() {
@@ -1301,37 +887,6 @@ pub(super) fn histogram_cpu(input: &Input) -> Output {
             joined.extend(histogram_bytes(boxed.channel_count, &boxed.channels));
             joined
         }));
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn histogram_gpu(device: &Device, input: &Input) -> Output {
-    let (w, h) = (input.width, input.height);
-    let pixels = rgba_pixels(input);
-    let mut gpu = GpuColor::new();
-    let mut out = Vec::new();
-    for layout in layouts(input) {
-        let bytes = pack(&pixels, layout.1);
-        let bpp = layout.1.bytes_per_pixel();
-        let image = ColorImage {
-            channels: layout.1,
-            width: w,
-            height: h,
-            data: &bytes,
-        };
-        let full = gpu.histogram_color(device, image).expect("gpu histogram");
-        out.extend(histogram_bytes(bpp, &full));
-        let area = region(w, h);
-        let cropped = crop(&bytes, w, bpp, area);
-        let part = ColorImage {
-            channels: layout.1,
-            width: area.2,
-            height: area.3,
-            data: &cropped,
-        };
-        let boxed = gpu.histogram_color(device, part).expect("gpu region");
-        out.extend(histogram_bytes(bpp, &boxed));
     }
     Output::Bytes(out)
 }
@@ -1382,33 +937,6 @@ pub(super) fn joint_cpu(input: &Input) -> Output {
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn joint_gpu(device: &Device, input: &Input) -> Output {
-    let (w, h) = (input.width, input.height);
-    let pixels = rgba_pixels(input);
-    let mut gpu = GpuColor::new();
-    let mut out = Vec::new();
-    for layout in layouts(input) {
-        let bytes = pack(&pixels, layout.1);
-        let image = ColorImage {
-            channels: layout.1,
-            width: w,
-            height: h,
-            data: &bytes,
-        };
-        for (bins, _) in JOINT_BINS {
-            out.extend(outcome(
-                gpu.joint_histogram(device, image, bins)
-                    .map(|counts| joint_bytes(&counts)),
-            ));
-        }
-        out.extend(joint_bytes(
-            &gpu.joint_histogram(device, image, 256).expect("gpu joint"),
-        ));
-    }
-    Output::Bytes(out)
-}
-
 fn percentile_bytes(channel_count: usize, p50: [u8; 4], p90: [u8; 4]) -> Vec<u8> {
     let mut out = vec![channel_count as u8];
     out.extend(p50);
@@ -1429,32 +957,6 @@ pub(super) fn percentiles_cpu(input: &Input) -> Output {
                 .expect("percentiles");
             percentile_bytes(result.channel_count, result.p50, result.p90)
         }));
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn percentiles_gpu(device: &Device, input: &Input) -> Output {
-    let (w, h) = (input.width, input.height);
-    let pixels = rgba_pixels(input);
-    let mut gpu = GpuColor::new();
-    let mut out = Vec::new();
-    for layout in layouts(input) {
-        let bytes = pack(&pixels, layout.1);
-        let image = ColorImage {
-            channels: layout.1,
-            width: w,
-            height: h,
-            data: &bytes,
-        };
-        let result = gpu
-            .measure_color_percentiles(device, image)
-            .expect("gpu percentiles");
-        out.extend(percentile_bytes(
-            result.channel_count,
-            result.p50,
-            result.p90,
-        ));
     }
     Output::Bytes(out)
 }
@@ -1536,67 +1038,6 @@ pub(super) fn stats_cpu(input: &Input) -> Output {
             .calculate_weighted(&list)
             .expect("weighted stats");
         out.extend(stats_bytes(&result));
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn stats_gpu(device: &Device, input: &Input) -> Output {
-    let (w, h) = (input.width, input.height);
-    let pixels = rgba_pixels(input);
-    let mut gpu = GpuColor::new();
-    let mut out = Vec::new();
-    for layout in layouts(input) {
-        let bytes = pack(&pixels, layout.1);
-        let bpp = layout.1.bytes_per_pixel();
-        let image = ColorImage {
-            channels: layout.1,
-            width: w,
-            height: h,
-            data: &bytes,
-        };
-        out.extend(stats_bytes(
-            &gpu.measure_color_stats(device, image).expect("gpu stats"),
-        ));
-        let area = region(w, h);
-        let cropped = crop(&bytes, w, bpp, area);
-        let part = ColorImage {
-            channels: layout.1,
-            width: area.2,
-            height: area.3,
-            data: &cropped,
-        };
-        out.extend(stats_bytes(
-            &gpu.measure_color_stats(device, part).expect("gpu region"),
-        ));
-        for (mw, mh, _) in mask_sizes(w, h) {
-            let plane = test_mask(mw, mh);
-            let mask = MaskImage {
-                width: mw,
-                height: mh,
-                data: &plane,
-            };
-            out.extend(outcome(
-                gpu.measure_color_stats_masked(device, image, mask)
-                    .map(|s| stats_bytes(&s)),
-            ));
-        }
-        let zeros = vec![0; w * h];
-        let empty = MaskImage {
-            width: w,
-            height: h,
-            data: &zeros,
-        };
-        out.extend(stats_bytes(
-            &gpu.measure_color_stats_masked(device, image, empty)
-                .expect("gpu empty mask"),
-        ));
-    }
-    for list in weighted_lists(&pixels) {
-        out.extend(stats_bytes(
-            &gpu.measure_color_stats_weighted(device, &list)
-                .expect("gpu weighted"),
-        ));
     }
     Output::Bytes(out)
 }

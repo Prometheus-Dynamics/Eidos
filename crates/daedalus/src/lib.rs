@@ -28,10 +28,8 @@
 //! - [`feature_tracks`]: grid-spread corner detection (`features.detect_points`)
 //!   and feature tracks with stable ids that replenish empty cells (`features.track`).
 //! - [`sim3`]: the Sim(3) keyframe pose graph (`estimation.sim3_pose_graph`).
-//! - [`backend`]: the compute backend a node with GPU kernels runs on (its
-//!   config's `backend`, CPU by default), and [`gpu_invert`] (`gpu.invert`),
-//!   the smallest such node. The GPU kernels are in `gpu`, behind the `gpu`
-//!   feature (wgpu).
+//! - [`backend`]: the compute backend a node runs on (its config's
+//!   `backend`): the CPU in this build, whose GPU layer is deferred.
 //! - [`types`]: the hand-off types and their type keys (`eidos:mask`,
 //!   `eidos:runs`, `eidos:quads`, `eidos:detections`, ...).
 //! - [`templates`]: ready-made graphs and graph documents.
@@ -42,9 +40,6 @@ pub mod calibration;
 pub mod catalog;
 pub mod dense;
 pub mod feature_tracks;
-#[cfg(feature = "gpu")]
-pub mod gpu;
-pub mod gpu_invert;
 pub mod ids;
 pub mod mapping;
 pub mod palette;
@@ -91,7 +86,6 @@ pub const STATIC_NODES: &[&NodeRecord] = &[
     &feature_tracks::FEATURES_TRACK_NODE_NODE,
     &mapping::MAPPING_LIVE_MAP_NODE,
     &dense::DENSE_MAP_NODE,
-    &gpu_invert::GPU_INVERT_NODE,
     &calibration::CALIBRATION_CAMERA_NODE,
 ];
 
@@ -193,7 +187,6 @@ impl_config_typed! {
     calibration::CalibrationConfig => "eidos:calibration.config",
     dense::DenseConfig => "eidos:dense.config",
     feature_tracks::FeatureLkConfig => "eidos:features.lk_config",
-    gpu_invert::InvertConfig => "eidos:gpu.invert_config",
     mapping::MappingConfig => "eidos:mapping.config",
     pnp::SquarePnpConfig => "eidos:pnp.square_config",
     pnp::PnpConfig => "eidos:pnp.config",

@@ -1,7 +1,7 @@
 //! The `filter.adjustments` cases: each eidos-filter op on luma frames (the
-//! reference and this build's CPU path, tight and strided), and its GPU path,
-//! byte for byte. Every op covers its CPU routes: the tile sizes that take
-//! the 8x8 and full-scan histogram routes and the merged GPU folds, the
+//! reference and this build's CPU path, tight and strided), byte for byte.
+//! Every op covers its CPU routes: the tile sizes that take the 8x8 and
+//! full-scan histogram routes, the
 //! linear and table sharpening routes and each border. Row-ring normalization
 //! also takes every source layout.
 //!
@@ -26,14 +26,6 @@ use eidos_filter::{
 use super::filter_ops::{Variant, cases, frame_for, luma_dst, outcome, variants};
 use super::motion::{Layout, both_routes, tight_bytes};
 use super::{Input, Output};
-
-#[cfg(feature = "gpu")]
-use super::filter_ops::luma_image;
-#[cfg(feature = "gpu")]
-use eidos_daedalus::gpu::{GpuAdjustments, GpuSharpen, GpuWindowNormalize};
-
-#[cfg(feature = "gpu")]
-type Device = eidos_daedalus::gpu::GpuDevice;
 
 /// A job and whether the CPU must refuse it.
 type Job<P> = (P, bool);
@@ -78,29 +70,6 @@ fn in_place<P: Clone>(
     Output::Bytes(out)
 }
 
-#[cfg(feature = "gpu")]
-fn gpu_in_place<P: Clone, K>(
-    device: &Device,
-    input: &Input,
-    jobs: &[Job<P>],
-    kernel: impl Fn(&Device) -> K,
-    run: impl Fn(&mut K, &Device, &P, &Variant) -> Result<Vec<u8>, String>,
-) -> Output {
-    let mut gpu = kernel(device);
-    let mut out = Vec::new();
-    for variant in luma_variants(input) {
-        for (job, _) in cases(&variant, jobs) {
-            out.extend(outcome(run(&mut gpu, device, &job, &variant)));
-        }
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-fn adjustments(device: &Device) -> GpuAdjustments {
-    GpuAdjustments::new(device).expect("kernel")
-}
-
 fn luts() -> Vec<Job<[u8; 256]>> {
     let mut noise = [0u8; 256];
     let mut state = 37u32;
@@ -124,13 +93,6 @@ pub(super) fn apply_lut_cpu(input: &Input) -> Output {
     })
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn apply_lut_gpu(device: &Device, input: &Input) -> Output {
-    gpu_in_place(device, input, &luts(), adjustments, |gpu, d, table, v| {
-        gpu.apply_lut(d, table, luma_image(v), v.w, v.h)
-    })
-}
-
 fn gammas() -> Vec<Job<GammaConfig>> {
     [1.0, 0.5, 2.2, 0.001, -1.0, f32::NAN, 40.0]
         .iter()
@@ -146,13 +108,6 @@ pub(super) fn gamma_cpu(input: &Input) -> Output {
     })
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn gamma_gpu(device: &Device, input: &Input) -> Output {
-    gpu_in_place(device, input, &gammas(), adjustments, |gpu, d, c, v| {
-        gpu.gamma_correction(d, *c, luma_image(v), v.w, v.h)
-    })
-}
-
 fn log_gains() -> Vec<Job<LogIntensityConfig>> {
     [1.0, 5.0, 0.0, 0.25, 1000.0, -3.0]
         .iter()
@@ -165,13 +120,6 @@ pub(super) fn log_intensity_cpu(input: &Input) -> Output {
         LogIntensityCorrection::new(*config)
             .apply(LumaInPlaceArgs { frame })
             .map(|_| Vec::new())
-    })
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn log_intensity_gpu(device: &Device, input: &Input) -> Output {
-    gpu_in_place(device, input, &log_gains(), adjustments, |gpu, d, c, v| {
-        gpu.log_intensity_correction(d, *c, luma_image(v), v.w, v.h)
     })
 }
 
@@ -197,17 +145,6 @@ pub(super) fn contrast_cpu(input: &Input) -> Output {
     })
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn contrast_gpu(device: &Device, input: &Input) -> Output {
-    gpu_in_place(
-        device,
-        input,
-        &contrast_jobs(),
-        adjustments,
-        |gpu, d, c, v| gpu.contrast_stretch(d, *c, luma_image(v), v.w, v.h),
-    )
-}
-
 pub(super) fn min_max_cpu(input: &Input) -> Output {
     in_place(input, &[((), false)], |_, frame| {
         MinMaxNormalize::new()
@@ -216,38 +153,12 @@ pub(super) fn min_max_cpu(input: &Input) -> Output {
     })
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn min_max_gpu(device: &Device, input: &Input) -> Output {
-    gpu_in_place(
-        device,
-        input,
-        &[((), false)],
-        adjustments,
-        |gpu, d, (), v| {
-            let (mut bytes, (min, max)) = gpu.min_max_normalize(d, luma_image(v), v.w, v.h)?;
-            bytes.extend([min, max]);
-            Ok(bytes)
-        },
-    )
-}
-
 pub(super) fn equalize_cpu(input: &Input) -> Output {
     in_place(input, &[((), false)], |_, frame| {
         EqualizeHistogram::new()
             .apply(LumaInPlaceArgs { frame })
             .map(|_| Vec::new())
     })
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn equalize_gpu(device: &Device, input: &Input) -> Output {
-    gpu_in_place(
-        device,
-        input,
-        &[((), false)],
-        adjustments,
-        |gpu, d, (), v| gpu.equalize_histogram(d, luma_image(v), v.w, v.h),
-    )
 }
 
 fn clahe_jobs() -> Vec<Job<ClaheConfig>> {
@@ -287,25 +198,11 @@ pub(super) fn clahe_cpu(input: &Input) -> Output {
     })
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn clahe_gpu(device: &Device, input: &Input) -> Output {
-    gpu_in_place(device, input, &clahe_jobs(), adjustments, |gpu, d, c, v| {
-        gpu.clahe(d, *c, luma_image(v), v.w, v.h)
-    })
-}
-
 pub(super) fn clahe_64_cpu(input: &Input) -> Output {
     in_place(input, &clahe_jobs(), |config, frame| {
         Clahe64::new(*config)
             .apply(LumaInPlaceArgs { frame })
             .map(|_| Vec::new())
-    })
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn clahe_64_gpu(device: &Device, input: &Input) -> Output {
-    gpu_in_place(device, input, &clahe_jobs(), adjustments, |gpu, d, c, v| {
-        gpu.clahe_64bin(d, *c, luma_image(v), v.w, v.h)
     })
 }
 
@@ -337,17 +234,6 @@ pub(super) fn tile_percentile_cpu(input: &Input) -> Output {
     })
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn tile_percentile_gpu(device: &Device, input: &Input) -> Output {
-    gpu_in_place(
-        device,
-        input,
-        &percentile_jobs(),
-        adjustments,
-        |gpu, d, c, v| gpu.tile_percentile_contrast_stretch(d, *c, luma_image(v), v.w, v.h),
-    )
-}
-
 fn gain_jobs() -> Vec<Job<TileMeanGainMapConfig>> {
     let cfg =
         |tile_width, tile_height, target_mean, min_mean, max_gain_milli| TileMeanGainMapConfig {
@@ -373,13 +259,6 @@ pub(super) fn tile_gain_cpu(input: &Input) -> Output {
         TileMeanGainMapCorrection::new(*config)
             .apply(LumaInPlaceArgs { frame })
             .map(|_| Vec::new())
-    })
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn tile_gain_gpu(device: &Device, input: &Input) -> Output {
-    gpu_in_place(device, input, &gain_jobs(), adjustments, |gpu, d, c, v| {
-        gpu.tile_mean_gain_map_correction(d, *c, luma_image(v), v.w, v.h)
     })
 }
 
@@ -413,34 +292,12 @@ pub(super) fn tile_stddev_cpu(input: &Input) -> Output {
     })
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn tile_stddev_gpu(device: &Device, input: &Input) -> Output {
-    gpu_in_place(
-        device,
-        input,
-        &stddev_jobs(),
-        adjustments,
-        |gpu, d, c, v| gpu.tile_mean_stddev_normalize(d, *c, luma_image(v), v.w, v.h),
-    )
-}
-
 pub(super) fn tile_stddev_q16_cpu(input: &Input) -> Output {
     in_place(input, &stddev_jobs(), |config, frame| {
         TileMeanStddevFixedPointNormalize::new(*config)
             .apply(LumaInPlaceArgs { frame })
             .map(|_| Vec::new())
     })
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn tile_stddev_q16_gpu(device: &Device, input: &Input) -> Output {
-    gpu_in_place(
-        device,
-        input,
-        &stddev_jobs(),
-        adjustments,
-        |gpu, d, c, v| gpu.tile_mean_stddev_fixed_point_normalize(d, *c, luma_image(v), v.w, v.h),
-    )
 }
 
 /// `(radius, factor, border, refused)`: the sharpening routes. From radius 7
@@ -517,17 +374,6 @@ pub(super) fn unsharp_cpu(input: &Input) -> Output {
     })
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn unsharp_gpu(device: &Device, input: &Input) -> Output {
-    gpu_in_place(
-        device,
-        input,
-        &unsharp_jobs(input),
-        |d| GpuSharpen::new(d).expect("kernel"),
-        |gpu, d, c, v| gpu.unsharp_mask(d, *c, luma_image(v), v.w, v.h),
-    )
-}
-
 fn high_boost_jobs(input: &Input) -> Vec<Job<HighBoostConfig>> {
     let mut out: Vec<Job<HighBoostConfig>> = sharpen_jobs(input, [1.5, 2.0, 1.2])
         .into_iter()
@@ -563,17 +409,6 @@ pub(super) fn high_boost_cpu(input: &Input) -> Output {
             .apply(LumaInPlaceArgs { frame })
             .map(|_| Vec::new())
     })
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn high_boost_gpu(device: &Device, input: &Input) -> Output {
-    gpu_in_place(
-        device,
-        input,
-        &high_boost_jobs(input),
-        |d| GpuSharpen::new(d).expect("kernel"),
-        |gpu, d, c, v| gpu.high_boost(d, *c, luma_image(v), v.w, v.h),
-    )
 }
 
 fn window_jobs() -> Vec<Job<(usize, u8, u8, u8)>> {
@@ -658,37 +493,6 @@ pub(super) fn integral_norm_cpu(input: &Input) -> Output {
     with_bytes(out, more)
 }
 
-#[cfg(feature = "gpu")]
-pub(super) fn integral_norm_gpu(device: &Device, input: &Input) -> Output {
-    let out = gpu_in_place(
-        device,
-        input,
-        &window_jobs(),
-        |d| GpuWindowNormalize::new(d).expect("kernel"),
-        |gpu, d, job, v| {
-            gpu.integral_mean_stddev_normalize(d, integral_config(*job), luma_image(v), v.w, v.h)
-        },
-    );
-    let mut more = Vec::new();
-    let mut gpu = GpuWindowNormalize::new(device).expect("kernel");
-    for job in past_u32_jobs(input) {
-        let (w, h) = PAST_U32;
-        let luma = past_u32_frame();
-        let image = eidos_daedalus::gpu::LumaImage {
-            kind: Layout::Grey.kind(),
-            data: &luma,
-        };
-        more.extend(outcome(gpu.integral_mean_stddev_normalize(
-            device,
-            integral_config(job),
-            image,
-            w,
-            h,
-        )));
-    }
-    with_bytes(out, more)
-}
-
 pub(super) fn row_ring_cpu(input: &Input) -> Output {
     let mut out = Vec::new();
     for variant in variants(input) {
@@ -704,24 +508,6 @@ pub(super) fn row_ring_cpu(input: &Input) -> Output {
                 assert_eq!(result.is_err(), refused, "{}: refusal", input.name);
                 outcome(result.map(|_| tight_bytes(dst.as_frame(), variant.w, variant.h)))
             }));
-        }
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn row_ring_gpu(device: &Device, input: &Input) -> Output {
-    let mut gpu = GpuWindowNormalize::new(device).expect("kernel");
-    let mut out = Vec::new();
-    for variant in variants(input) {
-        for (job, _) in cases(&variant, &window_jobs()) {
-            out.extend(outcome(gpu.row_ring_mean_stddev_normalize(
-                device,
-                row_ring_config(job),
-                luma_image(&variant),
-                variant.w,
-                variant.h,
-            )));
         }
     }
     Output::Bytes(out)

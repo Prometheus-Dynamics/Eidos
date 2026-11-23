@@ -1,7 +1,6 @@
 //! The `contour.runs` case: `eidos_contour::ContourCandidateQuadFinder::apply_runs_quads_into`
-//! (the run quad tracer) against `eidos_daedalus::gpu::GpuRunQuads`,
-//! candidate for candidate and bit for bit, under several finder settings
-//! per input.
+//! (the run quad tracer), candidate for candidate and bit for bit, under
+//! several finder settings per input.
 //!
 //! The inputs are the contour cases' masks (noise, rings, a spiral, holes
 //! touching the outer border, a checkerboard, all set, all clear, blobs, dot grids) and marker scenes:
@@ -16,8 +15,7 @@
 //! finder, every contour point kept, no solid gate (with and without the
 //! hull fallback), Douglas-Peucker off (the hull route) with a minimum
 //! side, and a loose finder (1 px sides, no Douglas-Peucker floor, a coarse
-//! fraction). No job is one the GPU refuses: every run image comes from a
-//! mask.
+//! fraction). Every run image comes from a mask.
 
 use eidos_contour::{ContourCandidateQuadFinder, ContourCandidateQuadFinderConfig, QuadCandidate};
 use eidos_mask::CompactRunImage;
@@ -26,9 +24,6 @@ use super::contour::{contour_inputs, drawn};
 use super::mask::mask_frame;
 use super::motion::xorshift;
 use super::{Input, Output, texture};
-
-#[cfg(feature = "gpu")]
-type Device = eidos_daedalus::gpu::GpuDevice;
 
 /// The finder settings every input runs.
 fn configs() -> [ContourCandidateQuadFinderConfig; 6] {
@@ -396,21 +391,6 @@ pub(super) fn run_quads_cpu(input: &Input) -> Output {
         finder
             .apply_runs_quads_into(&runs, &mut candidates)
             .expect("run quads");
-        push_candidates(&mut out, &candidates);
-    }
-    Output::Bytes(out)
-}
-
-#[cfg(feature = "gpu")]
-pub(super) fn run_quads_gpu(device: &Device, input: &Input) -> Output {
-    let mut kernel = eidos_daedalus::gpu::GpuRunQuads::new(device).expect("kernel");
-    let runs = runs_of(input);
-    let mut out = Vec::new();
-    for config in configs() {
-        let route = ContourCandidateQuadFinder::new(config)
-            .run_quad_route()
-            .expect("the run route");
-        let candidates = kernel.apply(device, route, &runs).expect("run quads");
         push_candidates(&mut out, &candidates);
     }
     Output::Bytes(out)

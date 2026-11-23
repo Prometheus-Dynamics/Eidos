@@ -50,7 +50,6 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
         ],
     ),
     (ids::SIM3_POSE_GRAPH, &["max_iterations"]),
-    (ids::GPU_INVERT, &["backend"]),
     (ids::DETECT_POINTS, &[]),
     (
         ids::FEATURE_TRACK,
