@@ -66,6 +66,12 @@ echo "==> Running tests"
 # (scripts/pool-slots.sh: N slots, N test threads); run alone they are unchanged.
 "$root_dir/scripts/pool-slots.sh" "${EIDOS_HOST_TEST_SLOTS:-4}" cargo test --workspace
 
+echo "==> Running the acceleration inventory's generator tests"
+# daedalus-accel's tests cover its matrix generator, built only with `generator`
+# (host tooling); the default-feature workspace run above builds none of them.
+"$root_dir/scripts/pool-slots.sh" "${EIDOS_HOST_TEST_SLOTS:-4}" \
+    cargo test -p daedalus-accel --features generator
+
 echo "==> Running the row-parallel tests with Rayon"
 "$root_dir/scripts/pool-slots.sh" "${EIDOS_RAYON_TEST_SLOTS:-4}" \
     cargo test -p eidos-filter -p eidos-mask -p eidos-motion -p eidos-draw --features rayon

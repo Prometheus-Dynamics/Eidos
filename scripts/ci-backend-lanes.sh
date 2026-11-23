@@ -65,8 +65,10 @@ shard=${2:-0}
 nshards=${3:-1}
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-# Crates that carry no backend tests of their own or need the whole graph.
-skip=" benches nostd-smoke nostd-firmware daedalus daedalus-plugin eidos accel-registry macros test-fixtures "
+# Crates that carry no backend tests of their own or need the whole graph. `accel`
+# (daedalus-accel): its tests are the host-only matrix generator's (feature `generator`,
+# run by scripts/ci.sh); its conformance recorder runs inside each op crate's lane tests.
+skip=" benches nostd-smoke nostd-firmware daedalus daedalus-plugin eidos accel accel-registry macros test-fixtures "
 heavy=(detectors aruco features mapping depth reconstruction estimation motion contour)
 
 dirs=("${heavy[@]}")

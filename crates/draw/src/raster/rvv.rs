@@ -18,7 +18,6 @@
 
 use super::{DrawRows, EidosResult, PointI, RectI, Rgba8};
 use crate::BlendMode;
-use eidos_core::FrameLeaseCompat as _;
 use eidos_frame::PackedChannels;
 
 /// Per-strip work: set every channel, blend it, or add to it.
@@ -234,6 +233,7 @@ mod tests {
     use crate::raster::draw_point;
     use crate::{DrawConfig, pixels::DrawRows};
     use eidos_core::FrameLease;
+    use eidos_core::FrameLeaseCompat as _;
     use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
     use std::vec::Vec;
 
