@@ -20,7 +20,7 @@
 //! libm in the last bit (within 1 ulp, `tanh` within 3; see
 //! `tests::transcendental_agree`).
 
-pub use styx_core::math::Float;
+pub use styx_math::Float;
 
 #[cfg(test)]
 mod tests {

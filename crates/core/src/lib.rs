@@ -16,23 +16,30 @@
 // `no_std` paths.
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
 
-pub use styx_core::{
-    buffer::{
-        BufferPool, CompanionKind, CpuAccess, ExternalBacking, FrameAllocation, FrameLease,
-        FrameLeaseDescriptor, FrameMeta, FrameMutability, FramePlaneDescriptor, FramePlaneShape,
-        FrameResidency, FrameValidationError, MemoryRegion, Plane, PlaneLayout, PlaneMut,
-        RegionHooks, VisibleRow, VisibleRowMut, VisibleRows, VisibleRowsMut, box_downscale_luma_in,
-        plane_layout_from_dims, plane_layout_with_stride,
-    },
-    format::{
-        BitDepth, Channel, ChromaSubsampling, ColorSpace, FourCc, FrameLayoutInfo,
-        FrameStorageKind, MediaFormat, PackedChannelOrder, PackedPixelSchema, PlaneSchema,
-        Resolution,
-    },
-    // One row of `box_downscale_luma_in`: lets a level arriving by rows be
-    // downscaled row by row into the same pixels.
-    simd::box2_row,
+pub use styx_format::{
+    BitDepth, CfaOrder, Channel, ChromaSubsampling, ColorRange, ColorSpace, FormatInfo, FourCc,
+    LayoutError, MAX_PLANES, MediaFormat, PackedChannelOrder, PackedPixel, PlaneGeometry,
+    PlaneSize, Planes, Resolution, Storage, plane_geometry, plane_sizes,
 };
+pub use styx_frame::{
+    AcquireError, BufferMemory, BufferSize, CopyError, CpuAccess, CpuRead, FrameEntry, FrameLease,
+    FramePool, HostMemory, Layouts, MemoryKind, Plane, PlaneLayout, PlaneMut, PlanesMut, PoolError,
+    SetError, packed_layouts,
+};
+// One row of `box_downscale_luma_in`: lets a level arriving by rows be
+// downscaled row by row into the same pixels.
+pub use styx_simd::box2_row;
+
+/// Whether a frame's backing bytes can be written by the CPU (sole lease over writable memory)
+/// or are read-only (shared or read-only backing).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FrameMutability {
+    Mutable,
+    ReadOnly,
+}
+
+/// Alias for Styx `next`'s [`MemoryKind`] (`Host`, `Memfd`, `Dmabuf`, `Gpu`).
+pub type FrameResidency = MemoryKind;
 
 extern crate alloc;
 // The catalog derives name `::eidos_core`, also when used in this crate.
@@ -41,6 +48,7 @@ extern crate self as eidos_core;
 pub mod catalog;
 pub mod dataflow;
 mod features;
+pub mod frame_compat;
 pub mod math;
 mod metrics;
 pub mod prelude;
@@ -63,6 +71,7 @@ pub mod __private {
 /// `#[derive(eidos_core::OpParams)]` reads naturally.
 pub use eidos_macros::{OpParams, ParamEnum};
 pub use features::*;
+pub use frame_compat::*;
 pub use metrics::*;
 pub use values::*;
 
