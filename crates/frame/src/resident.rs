@@ -39,9 +39,11 @@
 //! at the mean than reading the copy, while copying a cached level only
 //! adds the copy (about 35 us a frame).
 
-use eidos_core::{BufferPool, CpuAccess, FourCc, FrameMeta, MediaFormat};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+use eidos_core::{BufferSize, FourCc, FrameEntry, FramePool, Layouts, MediaFormat, PlaneLayout};
 
-use crate::{EidosError, EidosResult, FrameLease, FrameMutability, FrameResidency};
+use crate::{EidosError, EidosResult, FrameLease, FrameMutability};
 
 /// Slots a [`ResidentLuma`] keeps: one per frame a consumer reads at once
 /// (pyramid levels 0 to 7, say).
@@ -80,8 +82,13 @@ impl ResidentLuma {
 
     /// Whether the CPU reads `frame`'s luma uncached, so that a consumer
     /// reading it more than once copies it first.
-    pub fn is_uncached(frame: &FrameLease) -> bool {
-        frame.cpu_access() == CpuAccess::Uncached && frame.has_luma_plane()
+    ///
+    /// Upstream ask B3 / G4: Styx `next`'s `BufferMemory` does not yet expose
+    /// cached vs uncached CPU mapping (`styx_frame::CpuAccess` is now the sync
+    /// bracket direction `{ Read, Write }`). Until Styx exposes cacheability on
+    /// `BufferMemory`, this returns `false` and frames are read in place.
+    pub fn is_uncached(_frame: &FrameLease) -> bool {
+        false
     }
 
     /// Prepares `slot` for `frame`, whose rows are final: an uncached frame's
@@ -116,7 +123,15 @@ impl ResidentLuma {
             return Ok(());
         }
         match &mut entry.copy {
-            Some(copy) if fits(copy, frame)? => *copy.meta_mut() = host_meta(frame.meta()),
+            Some(copy) if fits(copy, frame)? => {
+                let rows = frame.luma_rows()?;
+                let (stride, width, height) = (rows.stride(), rows.row_bytes(), rows.len());
+                let len = span_end(stride, width, height, height);
+                copy.set_entry(host_entry(frame.entry(), stride, len)?)
+                    .map_err(|_| EidosError::FrameNotWritable {
+                        mutability: FrameMutability::ReadOnly,
+                    })?;
+            }
             // A new size: one buffer, kept for the frames after it.
             copy => *copy = Some(empty_copy(frame)?),
         }
@@ -141,7 +156,14 @@ impl ResidentLuma {
         if !fits(copy, frame)? {
             return Ok(false);
         }
-        *copy.meta_mut() = host_meta(frame.meta());
+        let rows = frame.luma_rows()?;
+        let (stride, width, height) = (rows.stride(), rows.row_bytes(), rows.len());
+        let len = span_end(stride, width, height, height);
+        drop(rows);
+        copy.set_entry(host_entry(frame.entry(), stride, len)?)
+            .map_err(|_| EidosError::FrameNotWritable {
+                mutability: FrameMutability::ReadOnly,
+            })?;
         copy_all(copy, frame)?;
         Ok(true)
     }
@@ -172,9 +194,12 @@ impl ResidentLuma {
             .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "resident luma slot was not begun",
             })?;
-        let dst = copy
-            .plane_data_mut(0)
-            .and_then(|plane| plane.get_mut(start..end))
+        let mut planes = copy.write().ok_or(EidosError::FrameNotWritable {
+            mutability: FrameMutability::ReadOnly,
+        })?;
+        let dst = planes
+            .plane(0)
+            .and_then(|plane| plane.data.get_mut(start..end))
             .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "resident luma copy is smaller than its source",
             })?;
@@ -197,14 +222,23 @@ impl ResidentLuma {
     }
 }
 
-/// Whether `copy` can hold `frame`'s luma copy: the same format and plane
-/// span.
+/// Whether `copy` can hold `frame`'s luma copy: sole owner, the same format
+/// and plane span.
 fn fits(copy: &FrameLease, frame: &FrameLease) -> EidosResult<bool> {
+    if !copy.is_sole_owner() {
+        return Ok(false);
+    }
     let rows = frame.luma_rows()?;
     let (stride, width, height) = (rows.stride(), rows.row_bytes(), rows.len());
     let len = span_end(stride, width, height, height);
-    let format = host_meta(frame.meta()).format;
-    Ok(copy.meta().format == format
+    let src_fmt = *frame.format();
+    let format = MediaFormat::new(
+        FourCc::GREY,
+        src_fmt.resolution,
+        src_fmt.color,
+        src_fmt.range,
+    );
+    Ok(*copy.format() == format
         && copy
             .layout_slice()
             .first()
@@ -216,13 +250,8 @@ fn empty_copy(frame: &FrameLease) -> EidosResult<FrameLease> {
     let rows = frame.luma_rows()?;
     let (stride, width, height) = (rows.stride(), rows.row_bytes(), rows.len());
     let len = span_end(stride, width, height, height);
-    let buffer = BufferPool::lazy(0, 1).lease_sized(len);
-    Ok(FrameLease::single_plane(
-        host_meta(frame.meta()),
-        buffer,
-        len,
-        stride,
-    ))
+    let pool: FramePool<()> = FramePool::host(1, BufferSize::new(len.max(1), 0))?;
+    Ok(pool.acquire(host_entry(frame.entry(), stride, len)?)?)
 }
 
 /// Copies all of `frame`'s luma rows into `copy` (sized by [`fits`]).
@@ -231,9 +260,12 @@ fn copy_all(copy: &mut FrameLease, frame: &FrameLease) -> EidosResult<()> {
     let (stride, width, height) = (source.stride(), source.row_bytes(), source.len());
     let end = span_end(stride, width, height, height);
     let bytes = source.as_bytes();
-    let dst = copy
-        .plane_data_mut(0)
-        .and_then(|plane| plane.get_mut(..end))
+    let mut planes = copy.write().ok_or(EidosError::FrameNotWritable {
+        mutability: FrameMutability::ReadOnly,
+    })?;
+    let dst = planes
+        .plane(0)
+        .and_then(|plane| plane.data.get_mut(..end))
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "resident luma copy is smaller than its source",
         })?;
@@ -253,14 +285,26 @@ fn span_end(stride: usize, width: usize, height: usize, rows: usize) -> usize {
     }
 }
 
-/// The copy's metadata: the source's (timestamp, clocks, crop), as a GREY
-/// frame in host memory.
-fn host_meta(source: &FrameMeta) -> FrameMeta {
-    let mut meta = source.clone();
-    meta.format = MediaFormat::new(FourCc::GREY, source.format.resolution, source.format.color);
-    meta.residency = Some(FrameResidency::HostOwned);
-    meta.mutability = FrameMutability::ReadOnly;
-    meta
+/// The copy's entry: the source's id, timestamp, resolution, color space and
+/// range, as a single-plane GREY frame.
+fn host_entry(source: &FrameEntry, stride: usize, len: usize) -> EidosResult<FrameEntry> {
+    let format = MediaFormat::new(
+        FourCc::GREY,
+        source.format.resolution,
+        source.format.color,
+        source.format.range,
+    );
+    let layouts = Layouts::new(&[PlaneLayout::new(0, stride, len)]).ok_or(
+        EidosError::InvalidFrameDescriptor {
+            reason: "resident luma single-plane layout failed",
+        },
+    )?;
+    Ok(FrameEntry::new(
+        source.id,
+        source.timestamp_ns,
+        format,
+        layouts,
+    ))
 }
 
 /// Copies `src` into `dst` (equal lengths) in one sequential pass.

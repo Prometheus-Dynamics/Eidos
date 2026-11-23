@@ -141,19 +141,20 @@ fn bayer_source_rejects_non_bayer_and_gpu_only_frames() {
         ColorSpace::Unknown,
         ColorRange::Unknown,
     );
-    let gpu_only = FrameLease::from_external(
-        FrameMeta::new(format, 0),
-        smallvec![PlaneLayout {
+    let gpu_only = external_frame(
+        format,
+        0,
+        &[PlaneLayout {
             offset: 0,
             len: 4,
             stride: 2,
         }],
-        Arc::new(GpuOnlyBacking),
+        Box::new(GpuOnlyBacking(4)),
     );
     assert!(matches!(
         bayer_source(&gpu_only),
         Err(EidosError::FrameNotReadable {
-            residency: FrameResidency::GpuTexture
+            residency: FrameResidency::Gpu
         })
     ));
 }
@@ -218,20 +219,8 @@ fn output_alias_helpers_report_and_enforce_policy() {
         FrameOutputAliasState::Separate
     );
 
-    let format = MediaFormat::new(
-        FourCc::R8,
-        Resolution::new(4, 2).expect("resolution"),
-        ColorSpace::Unknown,
-    );
-    let layouts = smallvec![PlaneLayout {
-        offset: 0,
-        len: 8,
-        stride: 4,
-    }];
-    let backing: Arc<dyn ExternalBacking> = Arc::new(GpuOnlyBacking);
-    let left =
-        FrameLease::from_external(FrameMeta::new(format, 0), layouts.clone(), backing.clone());
-    let right = FrameLease::from_external(FrameMeta::new(format, 0), layouts, backing);
+    let left = frame(FourCc::R8, 4, 2, 4);
+    let right = left.share();
 
     assert_eq!(
         output_alias_state(&left, &right).expect("shared backing aliases"),
@@ -278,7 +267,7 @@ fn stride_padding_visible_rows_exclude_padding_for_single_plane_formats() {
                 for padding in [0usize, 1, 3, 8] {
                     let stride = row_bytes + padding;
                     let mut frame = frame(fourcc, width, height, stride);
-                    frame.planes_mut().pop().expect("plane").data().fill(0xA5);
+                    fill_plane(&mut frame, 0, 0xA5);
 
                     let mut rows = frame.visible_rows_mut(0).expect("visible rows");
                     assert_eq!(rows.row_bytes(), row_bytes);

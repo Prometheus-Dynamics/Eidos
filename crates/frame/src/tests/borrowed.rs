@@ -6,7 +6,8 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use crate::{
-    BorrowedLuma, EidosError, FourCc, LumaPolicy, LumaSourceKind, from_bytes, luma_source,
+    BorrowedLuma, EidosError, FourCc, FrameLeaseCompat as _, LumaPolicy, LumaSourceKind,
+    from_bytes, luma_source,
 };
 
 struct CountingAllocator;

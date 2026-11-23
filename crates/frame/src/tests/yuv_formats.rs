@@ -90,7 +90,7 @@ fn every_yuv_format_reads_the_same_luma() {
             luma[2 * width + 1],
             "{fourcc}"
         );
-        let (min, max) = min_max_luma_rows(rows).expect("min max");
+        let (min, max) = min_max_luma_rows(&rows).expect("min max");
         assert_eq!(
             (min, max),
             (
@@ -100,7 +100,7 @@ fn every_yuv_format_reads_the_same_luma() {
             "{fourcc}"
         );
         let mut histogram = [0u32; 256];
-        build_luma_histogram_rows(rows, &mut histogram).expect("histogram");
+        build_luma_histogram_rows(&rows, &mut histogram).expect("histogram");
         let mut expected = [0u32; 256];
         luma.iter().for_each(|value| expected[*value as usize] += 1);
         assert_eq!(histogram, expected, "{fourcc}");

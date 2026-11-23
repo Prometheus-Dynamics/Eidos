@@ -17,6 +17,8 @@ use crate::{
     luma_source,
     row_execution::{self, ExecutionSummary, RowExecutionWorkHint},
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 /// A reusable R8 frame holding the decoded luma of the last derived source.
 #[derive(Default)]
@@ -40,7 +42,7 @@ impl DerivedLumaPlane {
     /// frame: light routes pass [`RowExecutionWorkHint::LightNative`] so that
     /// where one core saturates memory (AArch64) they keep their serial
     /// derived-luma rings.
-    pub fn applies(src: LumaRows<'_>, hint: RowExecutionWorkHint) -> bool {
+    pub fn applies(src: &LumaRows<'_>, hint: RowExecutionWorkHint) -> bool {
         matches!(
             src.kind(),
             LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_)
@@ -57,7 +59,7 @@ impl DerivedLumaPlane {
     /// read.
     pub fn decode(
         &mut self,
-        src: LumaRows<'_>,
+        src: &LumaRows<'_>,
         hint: RowExecutionWorkHint,
     ) -> EidosResult<ExecutionSummary> {
         self.decode_if(true, src, hint)
@@ -68,7 +70,7 @@ impl DerivedLumaPlane {
     pub fn decode_if(
         &mut self,
         wanted: bool,
-        src: LumaRows<'_>,
+        src: &LumaRows<'_>,
         hint: RowExecutionWorkHint,
     ) -> EidosResult<ExecutionSummary> {
         self.active = false;
@@ -81,7 +83,7 @@ impl DerivedLumaPlane {
     /// Copies (decoding if derived) every row of `src` into the plane on the
     /// row executor, whatever its kind; in-place operations use this to keep
     /// the source rows their windows read.
-    pub fn copy(&mut self, src: LumaRows<'_>) -> EidosResult<ExecutionSummary> {
+    pub fn copy(&mut self, src: &LumaRows<'_>) -> EidosResult<ExecutionSummary> {
         self.active = false;
         let (width, height) = (src.width(), src.len());
         let reusable = self.frame.as_ref().is_some_and(|frame| {

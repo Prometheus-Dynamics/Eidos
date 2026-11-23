@@ -13,15 +13,7 @@ fn creates_luma_source_for_packed_color_without_copy() {
 
 #[test]
 fn creates_luma_sources_for_every_first_class_format() {
-    let nv12 = FrameLease::allocate_host_owned(
-        MediaFormat::new(
-            FourCc::NV12,
-            Resolution::new(4, 2).expect("resolution"),
-            ColorSpace::Unknown,
-        ),
-        0,
-    )
-    .expect("nv12");
+    let nv12 = host_nv12(4, 2);
     nv12.validate_plane_layouts().expect("nv12 layout");
 
     let cases = [
@@ -95,15 +87,7 @@ fn contiguous_source_data_exposes_tight_encoded_planes_and_rejects_padding() {
         assert!(rows.contiguous_source_data().is_none(), "padded {fourcc:?}");
     }
 
-    let mut nv12 = FrameLease::allocate_host_owned(
-        MediaFormat::new(
-            FourCc::NV12,
-            Resolution::new(4, 4).expect("resolution"),
-            ColorSpace::Unknown,
-        ),
-        0,
-    )
-    .expect("NV12");
+    let mut nv12 = host_nv12(4, 4);
     let mut expected = Vec::with_capacity(16);
     nv12.visible_rows_mut(0)
         .expect("NV12 Y rows")
@@ -136,38 +120,28 @@ fn native_gray_and_nv12_luma_rows_borrow_plane_data_without_copy() {
             });
         let plane = frame.planes().pop().expect("plane");
         let plane_ptr = plane.data().as_ptr();
-        let row = luma_source(&frame, LumaPolicy::PreferNative)
+        let rows = luma_source(&frame, LumaPolicy::PreferNative)
             .expect("source")
             .rows()
-            .expect("rows")
-            .row(0)
-            .expect("row");
+            .expect("rows");
+        let row = rows.row(0).expect("row");
 
         assert_eq!(row.kind(), LumaSourceKind::Native);
         assert_eq!(row.data().as_ptr(), plane_ptr);
         assert_eq!(row.data(), &[1, 2, 3, 4]);
     }
 
-    let mut nv12 = FrameLease::allocate_host_owned(
-        MediaFormat::new(
-            FourCc::NV12,
-            Resolution::new(4, 2).expect("resolution"),
-            ColorSpace::Unknown,
-        ),
-        0,
-    )
-    .expect("nv12");
+    let mut nv12 = host_nv12(4, 2);
     nv12.visible_rows_mut(0)
         .expect("y rows")
         .for_each_row_mut(|_, mut row| row.data().copy_from_slice(&[10, 20, 30, 40]));
     let y_plane = nv12.planes().into_iter().next().expect("y plane");
     let y_ptr = y_plane.data().as_ptr();
-    let row = luma_source(&nv12, LumaPolicy::PreferNative)
+    let rows = luma_source(&nv12, LumaPolicy::PreferNative)
         .expect("source")
         .rows()
-        .expect("rows")
-        .row(0)
-        .expect("row");
+        .expect("rows");
+    let row = rows.row(0).expect("row");
 
     assert_eq!(row.kind(), LumaSourceKind::Nv12);
     assert_eq!(row.data().as_ptr(), y_ptr);
@@ -187,15 +161,17 @@ fn packed_and_planar_row_borrow_apis_expose_original_plane_storage() {
         .expect("plane")
         .data()
         .as_ptr();
-    let packed_rows = packed_color_source(&bgr)
-        .expect("source")
-        .rows()
-        .expect("rows");
-    let packed_row = packed_rows.row(0).expect("row");
+    {
+        let packed_rows = packed_color_source(&bgr)
+            .expect("source")
+            .rows()
+            .expect("rows");
+        let packed_row = packed_rows.row(0).expect("row");
 
-    assert_eq!(packed_rows.channels(), PackedChannels::Bgr);
-    assert_eq!(packed_row.data().as_ptr(), packed_ptr);
-    assert_eq!(packed_row.data(), &[3, 5, 7, 11, 13, 17]);
+        assert_eq!(packed_rows.channels(), PackedChannels::Bgr);
+        assert_eq!(packed_row.data().as_ptr(), packed_ptr);
+        assert_eq!(packed_row.data(), &[3, 5, 7, 11, 13, 17]);
+    }
 
     {
         let sink = packed_color_sink(&mut bgr).expect("sink");
@@ -234,15 +210,7 @@ fn packed_and_planar_row_borrow_apis_expose_original_plane_storage() {
         29
     );
 
-    let mut nv12 = FrameLease::allocate_host_owned(
-        MediaFormat::new(
-            FourCc::NV12,
-            Resolution::new(4, 2).expect("resolution"),
-            ColorSpace::Unknown,
-        ),
-        0,
-    )
-    .expect("nv12");
+    let mut nv12 = host_nv12(4, 2);
     nv12.visible_rows_mut(0)
         .expect("y rows")
         .for_each_row_mut(|_, mut row| row.data().copy_from_slice(&[1, 2, 3, 4]));
@@ -254,12 +222,14 @@ fn packed_and_planar_row_borrow_apis_expose_original_plane_storage() {
         (planes[0].data().as_ptr(), planes[1].data().as_ptr())
     };
 
-    let y_rows = plane_rows(&nv12, 0).expect("y rows");
-    let uv_rows = plane_rows(&nv12, 1).expect("uv rows");
-    assert_eq!(y_rows.plane_index(), 0);
-    assert_eq!(uv_rows.plane_index(), 1);
-    assert_eq!(y_rows.row(0).expect("y row").data().as_ptr(), y_ptr);
-    assert_eq!(uv_rows.row(0).expect("uv row").data().as_ptr(), uv_ptr);
+    {
+        let y_rows = plane_rows(&nv12, 0).expect("y rows");
+        let uv_rows = plane_rows(&nv12, 1).expect("uv rows");
+        assert_eq!(y_rows.plane_index(), 0);
+        assert_eq!(uv_rows.plane_index(), 1);
+        assert_eq!(y_rows.row(0).expect("y row").data().as_ptr(), y_ptr);
+        assert_eq!(uv_rows.row(0).expect("uv row").data().as_ptr(), uv_ptr);
+    }
 
     {
         let mut uv_rows = plane_rows_mut(&mut nv12, 1).expect("uv rows mut");
@@ -288,12 +258,11 @@ fn luma_row_copy_uses_shared_layout_rules() {
         .for_each_row_mut(|_, mut row| {
             row.data().copy_from_slice(&[7, 11, 13]);
         });
-    let row = luma_source(&native, LumaPolicy::PreferNative)
+    let rows = luma_source(&native, LumaPolicy::PreferNative)
         .expect("source")
         .rows()
-        .expect("rows")
-        .row(0)
-        .expect("row");
+        .expect("rows");
+    let row = rows.row(0).expect("row");
     let mut dst = [0u8; 5];
     assert_eq!(row.copy_luma_to(&mut dst).expect("copy"), 3);
     assert_eq!(&dst, &[7, 11, 13, 0, 0]);
@@ -304,12 +273,11 @@ fn luma_row_copy_uses_shared_layout_rules() {
         .for_each_row_mut(|_, mut row| {
             row.data().copy_from_slice(&[10, 90, 20, 91, 30, 92]);
         });
-    let row = luma_source(&yuyv, LumaPolicy::PreferNative)
+    let rows = luma_source(&yuyv, LumaPolicy::PreferNative)
         .expect("source")
         .rows()
-        .expect("rows")
-        .row(0)
-        .expect("row");
+        .expect("rows");
+    let row = rows.row(0).expect("row");
     let mut dst = [0u8; 4];
     assert_eq!(row.copy_luma_to(&mut dst).expect("copy"), 3);
     assert_eq!(&dst, &[10, 20, 30, 0]);
@@ -320,12 +288,11 @@ fn luma_row_copy_uses_shared_layout_rules() {
         .for_each_row_mut(|_, mut row| {
             row.data().copy_from_slice(&[3, 5, 7, 11, 13, 17]);
         });
-    let row = luma_source(&bgr, LumaPolicy::PreferNative)
+    let rows = luma_source(&bgr, LumaPolicy::PreferNative)
         .expect("source")
         .rows()
-        .expect("rows")
-        .row(0)
-        .expect("row");
+        .expect("rows");
+    let row = rows.row(0).expect("row");
     let expected = [
         rgb8_luma(Rgb8 { r: 7, g: 5, b: 3 }),
         rgb8_luma(Rgb8 {
@@ -375,11 +342,11 @@ fn luma_row_ring_fill_reuses_tagged_slots_across_formats() {
             b: 31,
         }),
     ];
-    let row = ensure_luma_row_ring_row(rows, 1, &mut ring, &mut tags).expect("fill row 1");
+    let row = ensure_luma_row_ring_row(&rows, 1, &mut ring, &mut tags).expect("fill row 1");
     assert_eq!(row, expected_row_1);
     assert_eq!(tags, &[usize::MAX, 1]);
 
-    let row = ensure_luma_row_ring_row(rows, 1, &mut ring, &mut tags).expect("reuse row 1");
+    let row = ensure_luma_row_ring_row(&rows, 1, &mut ring, &mut tags).expect("reuse row 1");
     assert_eq!(row, expected_row_1);
     assert_eq!(tags, &[usize::MAX, 1]);
 
@@ -395,12 +362,12 @@ fn luma_row_ring_fill_reuses_tagged_slots_across_formats() {
             b: 51,
         }),
     ];
-    let row = ensure_luma_row_ring_row(rows, 2, &mut ring, &mut tags).expect("fill row 2");
+    let row = ensure_luma_row_ring_row(&rows, 2, &mut ring, &mut tags).expect("fill row 2");
     assert_eq!(row, expected_row_2);
     assert_eq!(tags, &[2, 1]);
 
-    assert!(ensure_luma_row_ring_row(rows, 0, &mut [], &mut []).is_err());
-    assert!(ensure_luma_row_ring_row(rows, 0, &mut [0], &mut [usize::MAX; 2]).is_err());
+    assert!(ensure_luma_row_ring_row(&rows, 0, &mut [], &mut []).is_err());
+    assert!(ensure_luma_row_ring_row(&rows, 0, &mut [0], &mut [usize::MAX; 2]).is_err());
 }
 
 #[test]
@@ -551,7 +518,7 @@ fn luma_histogram_rows_use_shared_layout_rules() {
         .rows()
         .expect("rows");
     let mut histogram = [0u32; 256];
-    build_luma_histogram_rows(rows, &mut histogram).expect("histogram");
+    build_luma_histogram_rows(&rows, &mut histogram).expect("histogram");
     assert_eq!(histogram.iter().sum::<u32>(), 3);
     assert_eq!(histogram[rgb8_luma(Rgb8 { r: 7, g: 5, b: 3 }) as usize], 1);
     assert_eq!(
@@ -599,7 +566,7 @@ fn min_max_luma_rows_use_shared_layout_rules() {
         }),
     ];
     assert_eq!(
-        min_max_luma_rows(rows).expect("min max"),
+        min_max_luma_rows(&rows).expect("min max"),
         (
             *expected.iter().min().expect("min"),
             *expected.iter().max().expect("max")
@@ -610,12 +577,7 @@ fn min_max_luma_rows_use_shared_layout_rules() {
 #[test]
 fn min_max_luma_rows_preserve_extrema_semantics_across_row_layouts() {
     fn fill_padding(frame: &mut FrameLease, value: u8) {
-        frame
-            .planes_mut()
-            .first_mut()
-            .expect("plane")
-            .data()
-            .fill(value);
+        fill_plane(frame, 0, value);
     }
 
     fn assert_padding(frame: &FrameLease, row_bytes: usize, stride: usize, height: usize) {
@@ -647,7 +609,7 @@ fn min_max_luma_rows_preserve_extrema_semantics_across_row_layouts() {
             .expect("native source")
             .rows()
             .expect("native rows");
-        assert_eq!(min_max_luma_rows(rows).expect("native min/max"), (0, 255));
+        assert_eq!(min_max_luma_rows(&rows).expect("native min/max"), (0, 255));
         assert_padding(&native, 4, 8, 3);
     }
 
@@ -670,7 +632,7 @@ fn min_max_luma_rows_preserve_extrema_semantics_across_row_layouts() {
         .expect("YUYV source")
         .rows()
         .expect("YUYV rows");
-    assert_eq!(min_max_luma_rows(rows).expect("YUYV min/max"), (0, 255));
+    assert_eq!(min_max_luma_rows(&rows).expect("YUYV min/max"), (0, 255));
     assert_padding(&yuyv, 8, 12, 3);
 
     let mut bgr = frame(FourCc::BGR3, 4, 3, 16);
@@ -691,18 +653,10 @@ fn min_max_luma_rows_preserve_extrema_semantics_across_row_layouts() {
         .expect("BGR source")
         .rows()
         .expect("BGR rows");
-    assert_eq!(min_max_luma_rows(rows).expect("BGR min/max"), (0, 255));
+    assert_eq!(min_max_luma_rows(&rows).expect("BGR min/max"), (0, 255));
     assert_padding(&bgr, 12, 16, 3);
 
-    let mut nv12 = FrameLease::allocate_host_owned(
-        MediaFormat::new(
-            FourCc::NV12,
-            Resolution::new(4, 4).expect("resolution"),
-            ColorSpace::Unknown,
-        ),
-        0,
-    )
-    .expect("NV12");
+    let mut nv12 = host_nv12(4, 4);
     nv12.visible_rows_mut(0)
         .expect("NV12 Y rows")
         .for_each_row_mut(|y, mut row| {
@@ -717,7 +671,7 @@ fn min_max_luma_rows_preserve_extrema_semantics_across_row_layouts() {
         .expect("NV12 source")
         .rows()
         .expect("NV12 rows");
-    assert_eq!(min_max_luma_rows(rows).expect("NV12 min/max"), (0, 255));
+    assert_eq!(min_max_luma_rows(&rows).expect("NV12 min/max"), (0, 255));
 
     let mut tiny = frame(FourCc::R8, 1, 1, 1);
     tiny.visible_rows_mut(0)
@@ -727,7 +681,7 @@ fn min_max_luma_rows_preserve_extrema_semantics_across_row_layouts() {
         .expect("tiny source")
         .rows()
         .expect("tiny rows");
-    assert_eq!(min_max_luma_rows(rows).expect("tiny min/max"), (73, 73));
+    assert_eq!(min_max_luma_rows(&rows).expect("tiny min/max"), (73, 73));
 }
 
 #[test]
@@ -871,15 +825,7 @@ fn exposes_format_policy_for_chroma_and_alpha() {
     assert!(policy.alpha.has_alpha);
     assert_eq!(policy.chroma, ChromaPolicy::NONE);
 
-    let nv12 = FrameLease::allocate_host_owned(
-        MediaFormat::new(
-            FourCc::NV12,
-            Resolution::new(4, 4).expect("resolution"),
-            ColorSpace::Unknown,
-        ),
-        0,
-    )
-    .expect("nv12");
+    let nv12 = host_nv12(4, 4);
     let policy = format_policy(&nv12);
     assert_eq!(policy.chroma, ChromaPolicy::NV12_420);
     assert_eq!(policy.alpha.policy, AlphaPolicy::None);

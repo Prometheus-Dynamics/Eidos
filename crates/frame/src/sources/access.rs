@@ -21,7 +21,7 @@ pub fn luma_source<'a>(frame: &'a FrameLease, _policy: LumaPolicy) -> EidosResul
         FrameFormatClass::Uyvy => LumaSourceKind::Uyvy,
         _ => {
             return Err(EidosError::UnsupportedFormat {
-                fourcc: frame.meta().format.code,
+                fourcc: frame.format().code,
             });
         }
     };
@@ -34,7 +34,7 @@ pub fn packed_color_source(frame: &FrameLease) -> EidosResult<PackedColorSource<
         FrameFormatClass::PackedColor(channels) => channels,
         _ => {
             return Err(EidosError::UnsupportedFormat {
-                fourcc: frame.meta().format.code,
+                fourcc: frame.format().code,
             });
         }
     };
@@ -43,14 +43,14 @@ pub fn packed_color_source(frame: &FrameLease) -> EidosResult<PackedColorSource<
 
 pub fn bayer_source(frame: &FrameLease) -> EidosResult<BayerSource<'_>> {
     validate_host_readable_layout(frame)?;
-    let info = match FrameFormatClass::from_fourcc(frame.meta().format.code) {
+    let info = match FrameFormatClass::from_fourcc(frame.format().code) {
         FrameFormatClass::Bayer(pattern) => BayerInfo {
             pattern,
             bytes_per_sample: 1,
         },
         _ => {
             return Err(EidosError::UnsupportedFormat {
-                fourcc: frame.meta().format.code,
+                fourcc: frame.format().code,
             });
         }
     };
@@ -63,7 +63,7 @@ pub fn packed_color_sink(frame: &mut FrameLease) -> EidosResult<PackedColorSink<
         FrameFormatClass::PackedColor(channels) => channels,
         _ => {
             return Err(EidosError::UnsupportedFormat {
-                fourcc: writable.frame().meta().format.code,
+                fourcc: writable.frame().format().code,
             });
         }
     };
@@ -101,7 +101,7 @@ fn visible_plane_row_bytes(frame: &FrameLease, plane_index: usize) -> EidosResul
     if plane_index != 0 {
         return Ok(shape.width);
     }
-    match FrameFormatClass::from_fourcc(frame.meta().format.code) {
+    match FrameFormatClass::from_fourcc(frame.format().code) {
         FrameFormatClass::Luma8
         | FrameFormatClass::Bayer(_)
         | FrameFormatClass::Nv12
@@ -141,7 +141,7 @@ pub fn sample_yuv_chroma(frame: &FrameLease, x: usize, y: usize) -> EidosResult<
         FrameFormatClass::Yuyv => sample_yuyv_chroma(frame, x, y),
         FrameFormatClass::Uyvy => sample_macropixel_chroma(frame, x, y, 0, 2),
         _ => Err(EidosError::UnsupportedFormat {
-            fourcc: frame.meta().format.code,
+            fourcc: frame.format().code,
         }),
     }
 }
@@ -238,7 +238,7 @@ pub fn sample_nv12_chroma(frame: &FrameLease, x: usize, y: usize) -> EidosResult
     let readable = validate_readable(frame)?;
     if !matches!(readable.format_class(), FrameFormatClass::Nv12) {
         return Err(EidosError::UnsupportedFormat {
-            fourcc: frame.meta().format.code,
+            fourcc: frame.format().code,
         });
     }
     let descriptor = frame.descriptor();
@@ -268,7 +268,7 @@ pub fn sample_yuyv_chroma(frame: &FrameLease, x: usize, y: usize) -> EidosResult
     let readable = validate_readable(frame)?;
     if !matches!(readable.format_class(), FrameFormatClass::Yuyv) {
         return Err(EidosError::UnsupportedFormat {
-            fourcc: frame.meta().format.code,
+            fourcc: frame.format().code,
         });
     }
     let descriptor = frame.descriptor();

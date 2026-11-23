@@ -39,10 +39,7 @@ fn serial_executor_visits_tightly_packed_visible_rows() {
 fn serial_executor_preserves_stride_padding() {
     const PADDING: u8 = 0xa5;
     let mut dst = frame(FourCc::R8, 5, 3, 9);
-    {
-        let mut planes = dst.planes_mut();
-        planes[0].data().fill(PADDING);
-    }
+    fill_plane(&mut dst, 0, PADDING);
 
     for_each_visible_row_mut_with_policy(&mut dst, 0, RowExecutionPolicy::Serial, |y, row| {
         row.fill(10 + y as u8);
@@ -65,7 +62,7 @@ fn paired_executor_visits_odd_tail_once_and_preserves_stride_padding() {
     const STRIDE: usize = 9;
     const PADDING: u8 = 0xa5;
     let mut dst = frame(FourCc::R8, WIDTH as u32, HEIGHT as u32, STRIDE);
-    dst.planes_mut()[0].data().fill(PADDING);
+    fill_plane(&mut dst, 0, PADDING);
 
     let report = for_each_visible_row_pair_mut_with_state(
         &mut dst,
@@ -99,8 +96,8 @@ fn visible_plane_copy_handles_tight_and_strided_rows_without_touching_padding() 
     for (src_stride, dst_stride) in [(5usize, 5usize), (9, 11)] {
         let mut src = frame(FourCc::R8, 5, 3, src_stride);
         let mut dst = frame(FourCc::R8, 5, 3, dst_stride);
-        src.planes_mut()[0].data().fill(0x3c);
-        dst.planes_mut()[0].data().fill(0xa5);
+        fill_plane(&mut src, 0, 0x3c);
+        fill_plane(&mut dst, 0, 0xa5);
         src.visible_rows_mut(0)
             .expect("source rows")
             .for_each_row_mut(|y, mut row| row.data().fill((y + 7) as u8));
@@ -155,8 +152,8 @@ fn visible_plane_window_serial_covers_all_direct_layout_aliases_and_strides() {
                 WINDOW_HEIGHT as u32,
                 destination_stride,
             );
-            source.planes_mut()[0].data().fill(SOURCE_GUARD);
-            destination.planes_mut()[0].data().fill(DESTINATION_GUARD);
+            fill_plane(&mut source, 0, SOURCE_GUARD);
+            fill_plane(&mut destination, 0, DESTINATION_GUARD);
             source
                 .visible_rows_mut(0)
                 .expect("source rows")
@@ -213,7 +210,7 @@ fn visible_plane_window_serial_covers_all_direct_layout_aliases_and_strides() {
 #[test]
 fn visible_plane_window_handles_tiny_windows_at_zero_and_last_edges() {
     let mut source = frame(FourCc::R8, 2, 2, 5);
-    source.planes_mut()[0].data().fill(0xd1);
+    fill_plane(&mut source, 0, 0xd1);
     source
         .visible_rows_mut(0)
         .expect("source rows")
@@ -224,7 +221,7 @@ fn visible_plane_window_handles_tiny_windows_at_zero_and_last_edges() {
 
     for (source_x, source_y, expected) in [(0usize, 0usize, 3u8), (1, 1, 19)] {
         let mut destination = frame(FourCc::R8, 1, 1, 4);
-        destination.planes_mut()[0].data().fill(0xa5);
+        fill_plane(&mut destination, 0, 0xa5);
         let report = copy_visible_plane_window(&source, &mut destination, 0, source_x, source_y)
             .expect("tiny visible window");
         assert_eq!(report.mode(), RowExecutionMode::Serial);
@@ -240,7 +237,7 @@ fn visible_plane_window_rejects_alias_bounds_and_overflow_without_writes() {
     let source = frame(FourCc::R8, 5, 4, 8);
     for (source_x, source_y) in [(3usize, 0usize), (0, 3), (usize::MAX, 0), (0, usize::MAX)] {
         let mut destination = frame(FourCc::R8, 3, 2, 7);
-        destination.planes_mut()[0].data().fill(0xa5);
+        fill_plane(&mut destination, 0, 0xa5);
         let before = destination.planes()[0].data().to_vec();
         let error = copy_visible_plane_window_with_policy(
             &source,
@@ -255,20 +252,8 @@ fn visible_plane_window_rejects_alias_bounds_and_overflow_without_writes() {
         assert_eq!(destination.planes()[0].data(), before);
     }
 
-    let format = MediaFormat::new(
-        FourCc::R8,
-        Resolution::new(2, 2).expect("resolution"),
-        ColorSpace::Unknown,
-    );
-    let layouts = smallvec![PlaneLayout {
-        offset: 0,
-        len: 4,
-        stride: 2,
-    }];
-    let backing: Arc<dyn ExternalBacking> = Arc::new(GpuOnlyBacking);
-    let source =
-        FrameLease::from_external(FrameMeta::new(format, 0), layouts.clone(), backing.clone());
-    let mut destination = FrameLease::from_external(FrameMeta::new(format, 0), layouts, backing);
+    let source = frame(FourCc::R8, 2, 2, 2);
+    let mut destination = source.share();
     assert!(matches!(
         copy_visible_plane_window(&source, &mut destination, 0, 0, 0),
         Err(EidosError::IncompatibleFrames { .. })
@@ -422,7 +407,7 @@ fn serial_stateful_rows_reuse_one_scratch_and_fold_ignores_padding() {
     const STRIDE: usize = 24;
     const PADDING: u8 = 0xee;
     let mut frame = frame(FourCc::R8, WIDTH as u32, HEIGHT as u32, STRIDE);
-    frame.planes_mut()[0].data().fill(PADDING);
+    fill_plane(&mut frame, 0, PADDING);
     let initializations = AtomicUsize::new(0);
     let report = for_each_visible_row_mut_with_policy_and_state(
         &mut frame,
@@ -479,7 +464,7 @@ fn serial_auxiliary_rows_are_typed_aligned_and_preserve_frame_padding() {
     const STRIDE: usize = 9;
     const AUX_WIDTH: usize = 4;
     let mut frame = frame(FourCc::R8, WIDTH as u32, HEIGHT as u32, STRIDE);
-    frame.planes_mut()[0].data().fill(0xa5);
+    fill_plane(&mut frame, 0, 0xa5);
     let mut auxiliary = vec![0i32; AUX_WIDTH * HEIGHT];
 
     let report = for_each_visible_row_mut_with_policy_and_aux(
@@ -600,10 +585,7 @@ fn auto_policy_uses_active_local_rayon_pool() {
         .build()
         .expect("local Rayon pool");
     let mut dst = frame(FourCc::R8, 512, 512, 520);
-    {
-        let mut planes = dst.planes_mut();
-        planes[0].data().fill(0x7b);
-    }
+    fill_plane(&mut dst, 0, 0x7b);
     let arrivals = AtomicUsize::new(0);
     let seen_workers = AtomicUsize::new(0);
     let first_two = Barrier::new(2);
@@ -658,7 +640,7 @@ fn visible_plane_window_forced_rayon_preserves_rows_padding_and_source() {
         SOURCE_HEIGHT as u32,
         SOURCE_STRIDE,
     );
-    source.planes_mut()[0].data().fill(0xd1);
+    fill_plane(&mut source, 0, 0xd1);
     source
         .visible_rows_mut(0)
         .expect("source rows")
@@ -674,7 +656,7 @@ fn visible_plane_window_forced_rayon_preserves_rows_padding_and_source() {
         WINDOW_HEIGHT as u32,
         DESTINATION_STRIDE,
     );
-    destination.planes_mut()[0].data().fill(0xa5);
+    fill_plane(&mut destination, 0, 0xa5);
 
     let report = pool
         .install(|| {
@@ -723,7 +705,7 @@ fn forced_rayon_stateful_rows_and_read_only_fold_match_serial() {
         .build()
         .expect("local Rayon pool");
     let mut frame = frame(FourCc::R8, WIDTH as u32, HEIGHT as u32, STRIDE);
-    frame.planes_mut()[0].data().fill(0xa5);
+    fill_plane(&mut frame, 0, 0xa5);
     let initializations = AtomicUsize::new(0);
     let report = pool
         .install(|| {
@@ -795,7 +777,7 @@ fn forced_rayon_two_auxiliary_rows_update_disjoint_typed_models() {
         .build()
         .expect("local Rayon pool");
     let mut frame = frame(FourCc::R8, WIDTH as u32, HEIGHT as u32, STRIDE);
-    frame.planes_mut()[0].data().fill(0xa5);
+    fill_plane(&mut frame, 0, 0xa5);
     let mut first = vec![0f32; WIDTH * HEIGHT];
     let mut second = vec![0u32; WIDTH * HEIGHT];
 

@@ -243,7 +243,7 @@ pub fn luma_row_pair_delta_histogram_stats(
 }
 
 pub fn build_luma_histogram_rows(
-    rows: LumaRows<'_>,
+    rows: &LumaRows<'_>,
     histogram: &mut [u32; 256],
 ) -> EidosResult<()> {
     histogram.fill(0);
@@ -323,7 +323,7 @@ pub fn build_luma_histogram_rows(
     Ok(())
 }
 
-pub fn min_max_luma_rows(rows: LumaRows<'_>) -> EidosResult<(u8, u8)> {
+pub fn min_max_luma_rows(rows: &LumaRows<'_>) -> EidosResult<(u8, u8)> {
     let width = rows.width();
     let mut min_value = u8::MAX;
     let mut max_value = u8::MIN;
@@ -396,7 +396,7 @@ pub fn min_max_luma_rows(rows: LumaRows<'_>) -> EidosResult<(u8, u8)> {
 }
 
 pub fn ensure_luma_row_ring_row<'a>(
-    rows: LumaRows<'_>,
+    rows: &LumaRows<'_>,
     y: usize,
     ring: &'a mut [u8],
     tags: &mut [usize],

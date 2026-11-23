@@ -1,10 +1,11 @@
 use super::*;
+use core::ptr::NonNull;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{
-    BufferPool, FrameMeta, MediaFormat, Resolution, Rgb8, Rgba8, plane_layout_with_stride,
+    BufferMemory, BufferSize, ColorRange, FrameEntry, FramePool, Layouts, MediaFormat, MemoryKind,
+    Resolution, Rgb8, Rgba8, allocate_host_frame, layouts_from_slice, plane_layout_with_stride,
 };
-use smallvec::smallvec;
-use std::sync::Arc;
-use styx_core::buffer::{CpuAccess, ExternalBacking};
 mod allocation;
 mod backend_tally;
 mod borrowed;
@@ -28,65 +29,106 @@ mod vector;
 mod vector_bench;
 mod yuv_formats;
 
-struct GpuOnlyBacking;
+struct GpuOnlyBacking(usize);
 
-impl ExternalBacking for GpuOnlyBacking {
-    fn plane_data(&self, _index: usize) -> Option<&[u8]> {
+#[allow(unsafe_code)]
+// SAFETY: `cpu_ptr` is always `None`; no CPU pointer is ever dereferenced.
+unsafe impl BufferMemory for GpuOnlyBacking {
+    fn kind(&self) -> MemoryKind {
+        MemoryKind::Gpu
+    }
+
+    fn len(&self) -> usize {
+        self.0
+    }
+
+    fn cpu_ptr(&self) -> Option<NonNull<u8>> {
         None
     }
+}
 
-    fn residency(&self) -> FrameResidency {
-        FrameResidency::GpuTexture
+/// A dma-buf the CPU has mapped read-only, as Styx maps ISP output: its planes
+/// read like heap memory.
+struct MappedDmabufBacking(Box<[u8]>);
+
+impl MappedDmabufBacking {
+    fn new(bytes: Vec<u8>) -> Self {
+        Self(bytes.into_boxed_slice())
     }
 }
 
-/// A dma-buf the CPU has mapped, as Styx maps ISP output: its planes read like
-/// heap memory.
-struct MappedDmabufBacking(Vec<u8>);
-
-impl ExternalBacking for MappedDmabufBacking {
-    fn plane_data(&self, index: usize) -> Option<&[u8]> {
-        (index == 0).then_some(self.0.as_slice())
+#[allow(unsafe_code)]
+// SAFETY: `self.0` is a heap-allocated `Box<[u8]>` owned by this value, never
+// resized or mutated, and `cpu_writable()` is `false`.
+unsafe impl BufferMemory for MappedDmabufBacking {
+    fn kind(&self) -> MemoryKind {
+        MemoryKind::Dmabuf
     }
 
-    fn residency(&self) -> FrameResidency {
-        FrameResidency::Dmabuf
+    fn len(&self) -> usize {
+        self.0.len()
     }
 
-    fn cpu_access(&self) -> CpuAccess {
-        CpuAccess::Cached
-    }
-}
-
-/// A dma-buf mapped with `access` (Styx reports a soft-ISP dma-heap lease as
-/// `Cached`, an ISP buffer mapped write-combined as `Uncached`).
-struct DmabufWithAccess(Vec<u8>, CpuAccess);
-
-impl ExternalBacking for DmabufWithAccess {
-    fn plane_data(&self, index: usize) -> Option<&[u8]> {
-        (index == 0).then_some(self.0.as_slice())
-    }
-
-    fn residency(&self) -> FrameResidency {
-        FrameResidency::Dmabuf
-    }
-
-    fn cpu_access(&self) -> CpuAccess {
-        self.1
+    fn cpu_ptr(&self) -> Option<NonNull<u8>> {
+        NonNull::new(self.0.as_ptr() as *mut u8)
     }
 }
 
 /// A dma-buf the CPU has not mapped: no plane bytes.
-struct UnmappedDmabufBacking;
+struct UnmappedDmabufBacking(usize);
 
-impl ExternalBacking for UnmappedDmabufBacking {
-    fn plane_data(&self, _index: usize) -> Option<&[u8]> {
+#[allow(unsafe_code)]
+// SAFETY: `cpu_ptr` is always `None`; no CPU pointer is ever dereferenced.
+unsafe impl BufferMemory for UnmappedDmabufBacking {
+    fn kind(&self) -> MemoryKind {
+        MemoryKind::Dmabuf
+    }
+
+    fn len(&self) -> usize {
+        self.0
+    }
+
+    fn cpu_ptr(&self) -> Option<NonNull<u8>> {
         None
     }
+}
 
-    fn residency(&self) -> FrameResidency {
-        FrameResidency::Dmabuf
+/// Host memory that is read-only to the CPU.
+struct ReadOnlyHostBacking(Box<[u8]>);
+
+#[allow(unsafe_code)]
+// SAFETY: `self.0` is a heap-allocated `Box<[u8]>` owned by this value, never
+// resized or mutated, and `cpu_writable()` is `false`.
+unsafe impl BufferMemory for ReadOnlyHostBacking {
+    fn kind(&self) -> MemoryKind {
+        MemoryKind::Host
     }
+
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn cpu_ptr(&self) -> Option<NonNull<u8>> {
+        NonNull::new(self.0.as_ptr() as *mut u8)
+    }
+}
+
+fn external_frame(
+    format: MediaFormat,
+    timestamp_ns: u64,
+    planes: &[PlaneLayout],
+    memory: Box<dyn BufferMemory>,
+) -> FrameLease {
+    let layouts = layouts_from_slice(planes).expect("layouts");
+    let size = BufferSize::new(memory.len().max(1), 0);
+    let pool: FramePool<()> = FramePool::new(size, vec![memory]).expect("pool");
+    pool.acquire(FrameEntry::new(0, timestamp_ns, format, layouts))
+        .expect("acquire")
+}
+
+fn fill_plane(frame: &mut FrameLease, plane_index: usize, value: u8) {
+    let mut planes = frame.write().expect("writable frame");
+    planes.plane(plane_index).expect("plane").data.fill(value);
 }
 
 fn frame(fourcc: FourCc, width: u32, height: u32, stride: usize) -> FrameLease {
@@ -103,13 +145,30 @@ fn frame_with_mutability(
     let resolution = Resolution::new(width, height).expect("resolution");
     let format = MediaFormat::new(fourcc, resolution, ColorSpace::Srgb, ColorRange::Full);
     let layout = plane_layout_with_stride(resolution.width, resolution.height, stride);
-    let pool = BufferPool::with_limits(1, layout.len, 1);
-    FrameLease::single_plane(
-        FrameMeta::new(format, 0).with_mutability(mutability),
-        pool.lease(),
-        layout.len,
-        stride,
-    )
+    let layouts = Layouts::new(&[layout]).expect("single plane layout");
+    let size = BufferSize::new(layout.len.max(1), 0);
+    let pool: FramePool<()> = match mutability {
+        FrameMutability::Mutable => FramePool::host(1, size).expect("host pool"),
+        FrameMutability::ReadOnly => FramePool::new(
+            size,
+            vec![Box::new(ReadOnlyHostBacking(
+                vec![0u8; size.payload].into_boxed_slice(),
+            )) as Box<dyn BufferMemory>],
+        )
+        .expect("readonly pool"),
+    };
+    pool.acquire(FrameEntry::new(0, 0, format, layouts))
+        .expect("acquire")
+}
+
+fn host_nv12(width: u32, height: u32) -> FrameLease {
+    let format = MediaFormat::new(
+        FourCc::NV12,
+        Resolution::new(width, height).expect("resolution"),
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
+    allocate_host_frame(format, 0, None, None).expect("nv12")
 }
 
 fn gradient_3x3_oracle(

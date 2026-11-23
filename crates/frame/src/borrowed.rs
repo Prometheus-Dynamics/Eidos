@@ -6,15 +6,33 @@
 
 use crate::{
     EidosError, EidosResult, FourCc, FrameFormatClass, FrameLease, LumaPolicy, LumaSourceKind,
-    luma_source,
+    PlaneView, luma_source,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+
+#[derive(Debug)]
+enum LumaBacking<'a> {
+    Slice(&'a [u8]),
+    Frame(PlaneView<'a>),
+}
+
+impl LumaBacking<'_> {
+    #[inline]
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Slice(data) => data,
+            Self::Frame(plane) => plane.data(),
+        }
+    }
+}
 
 /// A borrowed one-byte luma plane: GREY or R8, or the Y plane of NV12, NV21,
 /// I420 or YV12. Row `y` starts `stride` bytes after row `y - 1`, and its
 /// first `width` bytes are pixels. The bytes are read in place.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub struct BorrowedLuma<'a> {
-    data: &'a [u8],
+    backing: LumaBacking<'a>,
     fourcc: FourCc,
     kind: LumaSourceKind,
     width: usize,
@@ -36,35 +54,13 @@ impl<'a> BorrowedLuma<'a> {
         stride: usize,
     ) -> EidosResult<Self> {
         let kind = luma_kind(fourcc)?;
-        if width == 0 || height == 0 {
-            return Err(EidosError::InvalidFrameDescriptor {
-                reason: "luma width and height must be non-zero",
-            });
-        }
-        let (width, height) = (width as usize, height as usize);
-        // One byte per pixel, so a row is `width` bytes.
-        if stride < width {
-            return Err(EidosError::InvalidFrameDescriptor {
-                reason: "luma stride is shorter than a row",
-            });
-        }
-        let required = (height - 1)
-            .checked_mul(stride)
-            .and_then(|bytes| bytes.checked_add(width))
-            .ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "luma plane size overflowed",
-            })?;
-        if data.len() < required {
-            return Err(EidosError::InvalidFrameDescriptor {
-                reason: "luma data is shorter than its rows",
-            });
-        }
+        validate_luma_bounds(data.len(), width, height, stride)?;
         Ok(Self {
-            data,
+            backing: LumaBacking::Slice(data),
             fourcc,
             kind,
-            width,
-            height,
+            width: width as usize,
+            height: height as usize,
             stride,
         })
     }
@@ -99,18 +95,36 @@ impl<'a> BorrowedLuma<'a> {
     /// tight or strided). Nothing is copied.
     pub fn from_frame(frame: &'a FrameLease) -> EidosResult<BorrowedLuma<'a>> {
         let source = luma_source(frame, LumaPolicy::PreferNative)?;
-        let fourcc = frame.meta().format.code;
+        let fourcc = frame.format().code;
         if !matches!(source.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
             return Err(EidosError::UnsupportedFormat { fourcc });
         }
-        let rows = source.rows()?;
+        let shape = frame.plane_shape(0)?;
         let plane = source.first_plane()?;
-        let dims = || EidosError::InvalidFrameDescriptor {
-            reason: "luma dimensions exceed u32",
-        };
-        let width = u32::try_from(rows.width()).map_err(|_| dims())?;
-        let height = u32::try_from(rows.len()).map_err(|_| dims())?;
-        Self::new(fourcc, plane.data(), width, height, plane.stride())
+        let width = shape.width;
+        let height = shape.height;
+        let stride = plane.stride();
+        validate_luma_bounds(plane.data().len(), width as u32, height as u32, stride)?;
+        Ok(Self {
+            backing: LumaBacking::Frame(plane),
+            fourcc,
+            kind: source.kind(),
+            width,
+            height,
+            stride,
+        })
+    }
+
+    /// Borrows this view as a slice-backed [`BorrowedLuma`].
+    pub fn as_borrowed(&self) -> BorrowedLuma<'_> {
+        BorrowedLuma {
+            backing: LumaBacking::Slice(self.data()),
+            fourcc: self.fourcc,
+            kind: self.kind,
+            width: self.width,
+            height: self.height,
+            stride: self.stride,
+        }
     }
 
     /// The same checks as [`BorrowedLuma::new`], over `len` bytes at `ptr`,
@@ -169,35 +183,35 @@ impl<'a> BorrowedLuma<'a> {
     }
 
     /// The bytes from the first pixel on; rows are `stride` bytes apart.
-    pub fn data(&self) -> &'a [u8] {
-        self.data
+    pub fn data(&self) -> &[u8] {
+        self.backing.as_slice()
     }
 
     /// Row `y`: its `width` pixels, or `None` past the last row.
-    pub fn row(&self, y: usize) -> Option<&'a [u8]> {
+    pub fn row(&self, y: usize) -> Option<&[u8]> {
         if y >= self.height {
             return None;
         }
         let start = y * self.stride;
-        self.data.get(start..start + self.width)
+        self.data().get(start..start + self.width)
     }
 
     /// Row `y`: its `width` pixels. Panics past the last row, as slice
     /// indexing does; the hot loops use it where `y` is already in range.
     #[inline]
-    pub fn line(&self, y: usize) -> &'a [u8] {
+    pub fn line(&self, y: usize) -> &[u8] {
         let start = y * self.stride;
-        &self.data[start..start + self.width]
+        &self.data()[start..start + self.width]
     }
 
     /// Pixel `(x, y)`. Panics outside the plane, as slice indexing does.
     #[inline]
     pub fn at(&self, x: usize, y: usize) -> u8 {
-        self.data[y * self.stride + x]
+        self.data()[y * self.stride + x]
     }
 
     /// Every row, top to bottom, as `width` pixels each.
-    pub fn rows(&self) -> impl Iterator<Item = &'a [u8]> + '_ {
+    pub fn rows(&self) -> impl Iterator<Item = &[u8]> + '_ {
         (0..self.height).filter_map(move |y| self.row(y))
     }
 
@@ -215,7 +229,7 @@ impl<'a> BorrowedLuma<'a> {
     pub fn copy_tight_into(&self, out: &mut alloc::vec::Vec<u8>) {
         out.clear();
         if self.stride == self.width {
-            out.extend_from_slice(&self.data[..self.width * self.height]);
+            out.extend_from_slice(&self.data()[..self.width * self.height]);
         } else {
             out.reserve(self.width * self.height);
             for row in self.rows() {
@@ -223,6 +237,37 @@ impl<'a> BorrowedLuma<'a> {
             }
         }
     }
+}
+
+fn validate_luma_bounds(
+    data_len: usize,
+    width: u32,
+    height: u32,
+    stride: usize,
+) -> EidosResult<()> {
+    if width == 0 || height == 0 {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "luma width and height must be non-zero",
+        });
+    }
+    let (width, height) = (width as usize, height as usize);
+    if stride < width {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "luma stride is shorter than a row",
+        });
+    }
+    let required = (height - 1)
+        .checked_mul(stride)
+        .and_then(|bytes| bytes.checked_add(width))
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "luma plane size overflowed",
+        })?;
+    if data_len < required {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "luma data is shorter than its rows",
+        });
+    }
+    Ok(())
 }
 
 fn luma_kind(fourcc: FourCc) -> EidosResult<LumaSourceKind> {

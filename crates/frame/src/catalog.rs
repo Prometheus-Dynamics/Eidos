@@ -37,7 +37,7 @@ use crate::{EidosResult, FourCc, FrameLease, LumaPolicy, MaskFrame};
 
 /// Visible size of `frame` in pixels.
 pub fn frame_size(frame: &FrameLease) -> (u32, u32) {
-    let resolution = frame.meta().format.resolution;
+    let resolution = frame.format().resolution;
     (resolution.width.get(), resolution.height.get())
 }
 
@@ -49,7 +49,7 @@ pub fn ensure_frame(
     width: u32,
     height: u32,
 ) -> EidosResult<()> {
-    if dst.meta().format.code != fourcc || frame_size(dst) != (width, height) {
+    if dst.format().code != fourcc || frame_size(dst) != (width, height) {
         *dst = crate::allocate(fourcc, width, height)?;
     }
     Ok(())
@@ -63,8 +63,8 @@ pub fn ensure_resized_like(
     width: u32,
     height: u32,
 ) -> EidosResult<()> {
-    let format = src.meta().format;
-    let dst_format = dst.meta().format;
+    let format = *src.format();
+    let dst_format = *dst.format();
     if dst_format.code != format.code
         || dst_format.color != format.color
         || frame_size(dst) != (width, height)
@@ -83,9 +83,7 @@ pub fn ensure_like(dst: &mut FrameLease, src: &FrameLease) -> EidosResult<()> {
 /// Makes `dst` a `width` x `height` mask, reallocating only when it is not
 /// one already.
 pub fn ensure_mask(dst: &mut MaskFrame, width: u32, height: u32) -> EidosResult<()> {
-    if dst.as_frame().meta().format.code != FourCc::R8
-        || frame_size(dst.as_frame()) != (width, height)
-    {
+    if dst.as_frame().format().code != FourCc::R8 || frame_size(dst.as_frame()) != (width, height) {
         *dst = crate::allocate_mask(width, height)?;
     }
     Ok(())
@@ -93,7 +91,9 @@ pub fn ensure_mask(dst: &mut MaskFrame, width: u32, height: u32) -> EidosResult<
 
 /// Copies `src`'s timestamp to `dst`.
 pub fn stamp(dst: &mut FrameLease, src: &FrameLease) {
-    dst.meta_mut().timestamp = src.meta().timestamp;
+    let mut entry = *dst.entry();
+    entry.timestamp_ns = src.timestamp_ns();
+    let _ = dst.set_entry(entry);
 }
 
 /// Copies the luma of `src` (any luma source: R8, GREY, NV12, YUYV or

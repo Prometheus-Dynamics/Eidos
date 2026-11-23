@@ -402,28 +402,29 @@ pub fn copy_visible_plane_with_policy(
     crate::validate_no_alias_if_required(src, dst)?;
     let src_shape = src.plane_shape(plane_index)?;
     let dst_shape = dst.plane_shape(plane_index)?;
+    let height = src_shape.height;
     if src_shape.row_bytes != dst_shape.row_bytes || src_shape.height != dst_shape.height {
         return Err(EidosError::IncompatibleFrames {
             reason: "visible plane dimensions differ",
         });
     }
 
-    let visible_bytes = src_shape.row_bytes.saturating_mul(src_shape.height);
+    let visible_bytes = src_shape.row_bytes.saturating_mul(height);
     let (mode, worker_threads) = selected_mode_with_hint(
         policy,
-        src_shape.height,
+        height,
         visible_bytes,
         RowExecutionWorkHint::BandwidthBound,
     )?;
     if mode == RowExecutionMode::Serial
         && let Some(src_data) = src.try_as_contiguous_visible_plane(plane_index)?
-        && let Some(dst_data) = dst.try_as_contiguous_visible_plane_mut(plane_index)?
+        && let Some(mut dst_data) = dst.try_as_contiguous_visible_plane_mut(plane_index)?
     {
-        copy_in_chunks(dst_data, src_data);
+        copy_in_chunks(dst_data.data(), src_data.data());
         return Ok(RowExecutionReport {
             mode,
             worker_threads,
-            rows: src_shape.height,
+            rows: height,
             visible_bytes,
         });
     }
@@ -441,12 +442,15 @@ pub fn copy_visible_plane_with_policy(
             let (count, stride) = (band.len(), band.stride());
             let data = band.data_mut();
             if stride == row_bytes
-                && let Some(src) = src_tight
+                && let Some(ref src) = src_tight
             {
                 let span = start * row_bytes..(start + count) * row_bytes;
-                let src = src.get(span).ok_or(EidosError::InvalidFrameDescriptor {
-                    reason: "visible plane copy source is shorter than its visible span",
-                })?;
+                let src = src
+                    .data()
+                    .get(span)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "visible plane copy source is shorter than its visible span",
+                    })?;
                 copy_in_chunks(&mut data[..count * row_bytes], src);
                 return Ok(());
             }
@@ -663,14 +667,16 @@ fn copy_visible_plane_window_validated_with_policy(
         );
     }
 
-    let mut destination_planes = dst.planes_mut();
+    let mut destination_planes = dst.write().ok_or(EidosError::FrameNotWritable {
+        mutability: crate::FrameMutability::ReadOnly,
+    })?;
     let destination_plane =
         destination_planes
-            .get_mut(plane_index)
+            .plane(plane_index)
             .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "visible plane window destination plane is missing",
             })?;
-    let destination_data = destination_plane.data();
+    let destination_data = destination_plane.data;
     let destination_span = destination_data
         .get_mut(..destination_span_len)
         .ok_or_else(|| EidosError::InvalidFrameLayout {
@@ -707,29 +713,31 @@ where
     F: Fn(usize, &mut [u8]) -> EidosResult<()> + Sync,
 {
     let shape = frame.plane_shape(plane_index)?;
+    let height = shape.height;
     {
         // This performs Styx's writability and complete layout validation and
         // grows owned storage when a valid lease has not materialized it yet.
         let rows = frame.visible_rows_mut(plane_index)?;
-        debug_assert_eq!(rows.len(), shape.height);
+        debug_assert_eq!(rows.len(), height);
         debug_assert_eq!(rows.row_bytes(), shape.row_bytes);
         debug_assert_eq!(rows.stride(), shape.stride);
     }
 
-    let visible_bytes = shape.row_bytes.saturating_mul(shape.height);
-    let (mode, worker_threads) =
-        selected_mode_with_hint(policy, shape.height, visible_bytes, hint)?;
-    let required_len = required_plane_span(shape.height, shape.row_bytes, shape.stride)?;
+    let visible_bytes = shape.row_bytes.saturating_mul(height);
+    let (mode, worker_threads) = selected_mode_with_hint(policy, height, visible_bytes, hint)?;
+    let required_len = required_plane_span(height, shape.row_bytes, shape.stride)?;
 
-    let mut planes = frame.planes_mut();
+    let mut planes = frame.write().ok_or(EidosError::FrameNotWritable {
+        mutability: crate::FrameMutability::ReadOnly,
+    })?;
     let plane = planes
-        .get_mut(plane_index)
+        .plane(plane_index)
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "mutable row execution plane is missing",
         })?;
-    let actual_len = plane.data().len();
+    let actual_len = plane.data.len();
     let data = plane
-        .data()
+        .data
         .get_mut(..required_len)
         .ok_or_else(|| EidosError::InvalidFrameLayout {
             reason: format!(
@@ -739,13 +747,13 @@ where
 
     match mode {
         RowExecutionMode::Serial => {
-            run_serial_rows(data, shape.height, shape.row_bytes, shape.stride, &row_fn)?;
+            run_serial_rows(data, height, shape.row_bytes, shape.stride, &row_fn)?;
         }
         RowExecutionMode::Rayon => {
             #[cfg(feature = "rayon")]
             run_rayon_rows(
                 data,
-                shape.height,
+                height,
                 shape.row_bytes,
                 shape.stride,
                 worker_threads,
@@ -759,7 +767,7 @@ where
     Ok(RowExecutionReport {
         mode,
         worker_threads,
-        rows: shape.height,
+        rows: height,
         visible_bytes,
     })
 }
@@ -806,32 +814,35 @@ where
     F: Fn(usize, &mut [u8], &mut [T]) -> EidosResult<()> + Sync,
 {
     let shape = frame.plane_shape(plane_index)?;
+    let height = shape.height;
     {
         let rows = frame.visible_rows_mut(plane_index)?;
-        debug_assert_eq!(rows.len(), shape.height);
+        debug_assert_eq!(rows.len(), height);
         debug_assert_eq!(rows.row_bytes(), shape.row_bytes);
         debug_assert_eq!(rows.stride(), shape.stride);
     }
     validate_auxiliary_layout(
         auxiliary.len(),
         auxiliary_row_elements,
-        shape.height,
+        height,
         "first auxiliary row width must be non-zero",
         "first auxiliary storage length does not match its row layout",
     )?;
 
-    let visible_bytes = shape.row_bytes.saturating_mul(shape.height);
-    let (mode, worker_threads) = selected_mode(policy, shape.height, visible_bytes)?;
-    let required_len = required_plane_span(shape.height, shape.row_bytes, shape.stride)?;
-    let mut planes = frame.planes_mut();
+    let visible_bytes = shape.row_bytes.saturating_mul(height);
+    let (mode, worker_threads) = selected_mode(policy, height, visible_bytes)?;
+    let required_len = required_plane_span(height, shape.row_bytes, shape.stride)?;
+    let mut planes = frame.write().ok_or(EidosError::FrameNotWritable {
+        mutability: crate::FrameMutability::ReadOnly,
+    })?;
     let plane = planes
-        .get_mut(plane_index)
+        .plane(plane_index)
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "auxiliary mutable row execution plane is missing",
         })?;
-    let actual_len = plane.data().len();
+    let actual_len = plane.data.len();
     let data = plane
-        .data()
+        .data
         .get_mut(..required_len)
         .ok_or_else(|| EidosError::InvalidFrameLayout {
             reason: format!(
@@ -842,7 +853,7 @@ where
     match mode {
         RowExecutionMode::Serial => run_serial_rows_with_aux(
             data,
-            shape.height,
+            height,
             shape.row_bytes,
             shape.stride,
             auxiliary,
@@ -853,7 +864,7 @@ where
             #[cfg(feature = "rayon")]
             run_rayon_rows_with_aux(
                 data,
-                shape.height,
+                height,
                 shape.row_bytes,
                 shape.stride,
                 auxiliary,
@@ -869,7 +880,7 @@ where
     Ok(RowExecutionReport {
         mode,
         worker_threads,
-        rows: shape.height,
+        rows: height,
         visible_bytes,
     })
 }
@@ -920,39 +931,42 @@ where
     F: Fn(usize, &mut [u8], &mut [A], &mut [B]) -> EidosResult<()> + Sync,
 {
     let shape = frame.plane_shape(plane_index)?;
+    let height = shape.height;
     {
         let rows = frame.visible_rows_mut(plane_index)?;
-        debug_assert_eq!(rows.len(), shape.height);
+        debug_assert_eq!(rows.len(), height);
         debug_assert_eq!(rows.row_bytes(), shape.row_bytes);
         debug_assert_eq!(rows.stride(), shape.stride);
     }
     validate_auxiliary_layout(
         first_auxiliary.len(),
         first_row_elements,
-        shape.height,
+        height,
         "first auxiliary row width must be non-zero",
         "first auxiliary storage length does not match its row layout",
     )?;
     validate_auxiliary_layout(
         second_auxiliary.len(),
         second_row_elements,
-        shape.height,
+        height,
         "second auxiliary row width must be non-zero",
         "second auxiliary storage length does not match its row layout",
     )?;
 
-    let visible_bytes = shape.row_bytes.saturating_mul(shape.height);
-    let (mode, worker_threads) = selected_mode(policy, shape.height, visible_bytes)?;
-    let required_len = required_plane_span(shape.height, shape.row_bytes, shape.stride)?;
-    let mut planes = frame.planes_mut();
+    let visible_bytes = shape.row_bytes.saturating_mul(height);
+    let (mode, worker_threads) = selected_mode(policy, height, visible_bytes)?;
+    let required_len = required_plane_span(height, shape.row_bytes, shape.stride)?;
+    let mut planes = frame.write().ok_or(EidosError::FrameNotWritable {
+        mutability: crate::FrameMutability::ReadOnly,
+    })?;
     let plane = planes
-        .get_mut(plane_index)
+        .plane(plane_index)
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "two-auxiliary mutable row execution plane is missing",
         })?;
-    let actual_len = plane.data().len();
+    let actual_len = plane.data.len();
     let data = plane
-        .data()
+        .data
         .get_mut(..required_len)
         .ok_or_else(|| EidosError::InvalidFrameLayout {
             reason: format!(
@@ -963,7 +977,7 @@ where
     match mode {
         RowExecutionMode::Serial => run_serial_rows_with_two_aux(
             data,
-            shape.height,
+            height,
             shape.row_bytes,
             shape.stride,
             first_auxiliary,
@@ -976,7 +990,7 @@ where
             #[cfg(feature = "rayon")]
             run_rayon_rows_with_two_aux(
                 data,
-                shape.height,
+                height,
                 shape.row_bytes,
                 shape.stride,
                 first_auxiliary,
@@ -994,7 +1008,7 @@ where
     Ok(RowExecutionReport {
         mode,
         worker_threads,
-        rows: shape.height,
+        rows: height,
         visible_bytes,
     })
 }
@@ -1039,25 +1053,28 @@ where
     F: Fn(&mut State, usize, &mut [u8]) -> EidosResult<()> + Sync,
 {
     let shape = frame.plane_shape(plane_index)?;
+    let height = shape.height;
     {
         let rows = frame.visible_rows_mut(plane_index)?;
-        debug_assert_eq!(rows.len(), shape.height);
+        debug_assert_eq!(rows.len(), height);
         debug_assert_eq!(rows.row_bytes(), shape.row_bytes);
         debug_assert_eq!(rows.stride(), shape.stride);
     }
 
-    let visible_bytes = shape.row_bytes.saturating_mul(shape.height);
-    let (mode, worker_threads) = selected_mode(policy, shape.height, visible_bytes)?;
-    let required_len = required_plane_span(shape.height, shape.row_bytes, shape.stride)?;
-    let mut planes = frame.planes_mut();
+    let visible_bytes = shape.row_bytes.saturating_mul(height);
+    let (mode, worker_threads) = selected_mode(policy, height, visible_bytes)?;
+    let required_len = required_plane_span(height, shape.row_bytes, shape.stride)?;
+    let mut planes = frame.write().ok_or(EidosError::FrameNotWritable {
+        mutability: crate::FrameMutability::ReadOnly,
+    })?;
     let plane = planes
-        .get_mut(plane_index)
+        .plane(plane_index)
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "stateful mutable row execution plane is missing",
         })?;
-    let actual_len = plane.data().len();
+    let actual_len = plane.data.len();
     let data = plane
-        .data()
+        .data
         .get_mut(..required_len)
         .ok_or_else(|| EidosError::InvalidFrameLayout {
             reason: format!(
@@ -1070,7 +1087,7 @@ where
             let mut state = init();
             run_serial_rows_with_state(
                 data,
-                shape.height,
+                height,
                 shape.row_bytes,
                 shape.stride,
                 &mut state,
@@ -1081,7 +1098,7 @@ where
             #[cfg(feature = "rayon")]
             run_rayon_rows_with_state(
                 data,
-                shape.height,
+                height,
                 shape.row_bytes,
                 shape.stride,
                 worker_threads,
@@ -1096,7 +1113,7 @@ where
     Ok(RowExecutionReport {
         mode,
         worker_threads,
-        rows: shape.height,
+        rows: height,
         visible_bytes,
     })
 }
@@ -1119,26 +1136,28 @@ where
     F: Fn(&mut State, usize, &mut [u8], Option<&mut [u8]>) -> EidosResult<()> + Sync,
 {
     let shape = frame.plane_shape(plane_index)?;
+    let height = shape.height;
     {
         let rows = frame.visible_rows_mut(plane_index)?;
-        debug_assert_eq!(rows.len(), shape.height);
+        debug_assert_eq!(rows.len(), height);
         debug_assert_eq!(rows.row_bytes(), shape.row_bytes);
         debug_assert_eq!(rows.stride(), shape.stride);
     }
 
-    let visible_bytes = shape.row_bytes.saturating_mul(shape.height);
-    let (mode, worker_threads) =
-        selected_mode(RowExecutionPolicy::Auto, shape.height, visible_bytes)?;
-    let required_len = required_plane_span(shape.height, shape.row_bytes, shape.stride)?;
-    let mut planes = frame.planes_mut();
+    let visible_bytes = shape.row_bytes.saturating_mul(height);
+    let (mode, worker_threads) = selected_mode(RowExecutionPolicy::Auto, height, visible_bytes)?;
+    let required_len = required_plane_span(height, shape.row_bytes, shape.stride)?;
+    let mut planes = frame.write().ok_or(EidosError::FrameNotWritable {
+        mutability: crate::FrameMutability::ReadOnly,
+    })?;
     let plane = planes
-        .get_mut(plane_index)
+        .plane(plane_index)
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "paired mutable row execution plane is missing",
         })?;
-    let actual_len = plane.data().len();
+    let actual_len = plane.data.len();
     let data = plane
-        .data()
+        .data
         .get_mut(..required_len)
         .ok_or_else(|| EidosError::InvalidFrameLayout {
             reason: format!(
@@ -1151,7 +1170,7 @@ where
             let mut state = init();
             run_serial_row_pairs_with_state(
                 data,
-                shape.height,
+                height,
                 shape.row_bytes,
                 shape.stride,
                 &mut state,
@@ -1162,7 +1181,7 @@ where
             #[cfg(feature = "rayon")]
             run_rayon_row_pairs_with_state(
                 data,
-                shape.height,
+                height,
                 shape.row_bytes,
                 shape.stride,
                 worker_threads,
@@ -1177,7 +1196,7 @@ where
     Ok(RowExecutionReport {
         mode,
         worker_threads,
-        rows: shape.height,
+        rows: height,
         visible_bytes,
     })
 }
@@ -1281,28 +1300,30 @@ where
     F: Fn(&mut State, usize, BandRowsMut<'_>) -> EidosResult<()> + Sync,
 {
     let shape = frame.plane_shape(plane_index)?;
+    let height = shape.height;
     {
         let rows = frame.visible_rows_mut(plane_index)?;
-        debug_assert_eq!(rows.len(), shape.height);
+        debug_assert_eq!(rows.len(), height);
     }
-    let visible_bytes = shape.row_bytes.saturating_mul(shape.height);
-    let (mode, worker_threads) =
-        selected_mode_with_hint(policy, shape.height, visible_bytes, hint)?;
+    let visible_bytes = shape.row_bytes.saturating_mul(height);
+    let (mode, worker_threads) = selected_mode_with_hint(policy, height, visible_bytes, hint)?;
     let band_rows = match mode {
-        RowExecutionMode::Rayon => band_rows(shape.height, visible_bytes, Some(worker_threads)),
-        RowExecutionMode::Serial => band_rows(shape.height, visible_bytes, None),
+        RowExecutionMode::Rayon => band_rows(height, visible_bytes, Some(worker_threads)),
+        RowExecutionMode::Serial => band_rows(height, visible_bytes, None),
     }
     .max(1);
-    let required_len = required_plane_span(shape.height, shape.row_bytes, shape.stride)?;
-    let mut planes = frame.planes_mut();
+    let required_len = required_plane_span(height, shape.row_bytes, shape.stride)?;
+    let mut planes = frame.write().ok_or(EidosError::FrameNotWritable {
+        mutability: crate::FrameMutability::ReadOnly,
+    })?;
     let plane = planes
-        .get_mut(plane_index)
+        .plane(plane_index)
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "band row execution plane is missing",
         })?;
-    let actual_len = plane.data().len();
+    let actual_len = plane.data.len();
     let data = plane
-        .data()
+        .data
         .get_mut(..required_len)
         .ok_or_else(|| EidosError::InvalidFrameLayout {
             reason: format!(
@@ -1312,11 +1333,11 @@ where
     let band_span = band_rows.saturating_mul(shape.stride);
     let band = |start: usize, data| BandRowsMut {
         data,
-        rows: band_rows.min(shape.height - start),
+        rows: band_rows.min(height - start),
         row_bytes: shape.row_bytes,
         stride: shape.stride,
     };
-    if shape.height > 0 && shape.row_bytes > 0 {
+    if height > 0 && shape.row_bytes > 0 {
         match mode {
             RowExecutionMode::Serial => {
                 let mut state = init();
@@ -1350,7 +1371,7 @@ where
     Ok(RowExecutionReport {
         mode,
         worker_threads,
-        rows: shape.height,
+        rows: height,
         visible_bytes,
     })
 }
@@ -1432,15 +1453,16 @@ where
     #[cfg(not(feature = "rayon"))]
     let _ = &reduce;
     let shape = frame.plane_shape(plane_index)?;
+    let height = shape.height;
     {
         let rows = frame.visible_rows(plane_index)?;
-        debug_assert_eq!(rows.len(), shape.height);
+        debug_assert_eq!(rows.len(), height);
         debug_assert_eq!(rows.row_bytes(), shape.row_bytes);
         debug_assert_eq!(rows.stride(), shape.stride);
     }
-    let visible_bytes = shape.row_bytes.saturating_mul(shape.height);
-    let (mode, worker_threads) = selected_mode(policy, shape.height, visible_bytes)?;
-    let required_len = required_plane_span(shape.height, shape.row_bytes, shape.stride)?;
+    let visible_bytes = shape.row_bytes.saturating_mul(height);
+    let (mode, worker_threads) = selected_mode(policy, height, visible_bytes)?;
+    let required_len = required_plane_span(height, shape.row_bytes, shape.stride)?;
     let planes = frame.planes();
     let plane = planes
         .get(plane_index)
@@ -1462,7 +1484,7 @@ where
             let mut state = init();
             run_serial_fold(
                 data,
-                shape.height,
+                height,
                 shape.row_bytes,
                 shape.stride,
                 &mut state,
@@ -1475,7 +1497,7 @@ where
             {
                 run_rayon_fold(
                     data,
-                    shape.height,
+                    height,
                     shape.row_bytes,
                     shape.stride,
                     &init,
@@ -1492,7 +1514,7 @@ where
         RowExecutionReport {
             mode,
             worker_threads,
-            rows: shape.height,
+            rows: height,
             visible_bytes,
         },
     ))
@@ -2191,12 +2213,9 @@ where
     F: Fn(usize, &mut [u8]) -> EidosResult<()> + Sync,
 {
     let shape = frame.plane_shape(plane_index)?;
+    let height = shape.height;
     if policy == RowExecutionPolicy::Auto
-        && auto_prefers_rayon_with_hint(
-            shape.height,
-            shape.row_bytes.saturating_mul(shape.height),
-            hint,
-        )
+        && auto_prefers_rayon_with_hint(height, shape.row_bytes.saturating_mul(height), hint)
     {
         return for_each_visible_row_mut_with_policy_and_hint(
             frame,

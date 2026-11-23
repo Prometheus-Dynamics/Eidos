@@ -55,7 +55,7 @@ pub fn validate_host_readable_layout(frame: &FrameLease) -> EidosResult<()> {
 /// `CpuAccess`, and GPU textures as unreadable. Compressed packets carry no
 /// pixel planes, so Eidos never reads them as frames.
 fn cpu_readable(frame: &FrameLease) -> bool {
-    frame.residency() != FrameResidency::CompressedPacket && frame.can_read_planes()
+    !frame.format().code.is_compressed() && frame.can_read_planes()
 }
 
 pub fn validate_writable(frame: &mut FrameLease) -> EidosResult<WritableFrame<'_>> {
@@ -63,11 +63,14 @@ pub fn validate_writable(frame: &mut FrameLease) -> EidosResult<WritableFrame<'_
     let format_class = FrameFormatClass::from_fourcc(descriptor.fourcc);
     let residency = frame.residency();
     let mutability = frame.mutability();
+    if frame.format().code.is_compressed() {
+        return Err(EidosError::FrameNotReadable { residency });
+    }
     match residency {
-        FrameResidency::HostOwned => {}
-        // Caller memory the frame writes in place (a writable Styx
-        // `MemoryRegion`, this frame its one owner).
-        FrameResidency::HostExternal | FrameResidency::Dmabuf if frame.can_write_planes() => {}
+        FrameResidency::Host => {}
+        // Caller or shared memory the frame writes in place (this frame its
+        // sole owner and mapped CPU-writable).
+        FrameResidency::Memfd | FrameResidency::Dmabuf if frame.can_write_planes() => {}
         residency => return Err(EidosError::FrameNotReadable { residency }),
     }
     if mutability != FrameMutability::Mutable {
@@ -250,10 +253,10 @@ pub fn validate_frame_layout(frame: &FrameLease) -> EidosResult<()> {
 }
 
 pub fn format_policy(frame: &FrameLease) -> FormatPolicy {
-    let format_class = FrameFormatClass::from_fourcc(frame.meta().format.code);
+    let format_class = FrameFormatClass::from_fourcc(frame.format().code);
     FormatPolicy {
         format_class,
-        color_space: frame.meta().format.color,
+        color_space: frame.format().color,
         chroma: chroma_policy(format_class),
         alpha: alpha_policy(format_class),
     }
@@ -282,7 +285,7 @@ pub fn alpha_policy(format_class: FrameFormatClass) -> AlphaInfo {
 }
 
 pub fn validate_subsampled_roi_alignment(frame: &FrameLease, roi: FrameRoi) -> EidosResult<()> {
-    let policy = chroma_policy(FrameFormatClass::from_fourcc(frame.meta().format.code));
+    let policy = chroma_policy(FrameFormatClass::from_fourcc(frame.format().code));
     if !policy.requires_roi_alignment() {
         return Ok(());
     }
@@ -309,11 +312,11 @@ pub fn validate_nonzero_dimensions(width: u32, height: u32) -> EidosResult<()> {
 }
 
 pub fn visible_payload_bytes(frame: &FrameLease) -> EidosResult<usize> {
-    Ok(frame.visible_payload_bytes()?)
+    frame.visible_payload_bytes()
 }
 
 pub fn is_tightly_packed(frame: &FrameLease) -> EidosResult<bool> {
-    Ok(frame.is_tightly_packed()?)
+    frame.is_tightly_packed()
 }
 
 fn validate_eidos_semantic_layout(frame: &FrameLease) -> EidosResult<()> {

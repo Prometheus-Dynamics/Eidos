@@ -143,13 +143,8 @@ fn roi_luma_row_view_slices_packed_and_yuyv_storage() {
         },
     )
     .expect("roi");
-    let row = roi
-        .luma_rows(LumaPolicy::PreferNative)
-        .expect("rows")
-        .row(0)
-        .expect("row")
-        .as_luma_row()
-        .expect("luma row");
+    let rows = roi.luma_rows(LumaPolicy::PreferNative).expect("rows");
+    let row = rows.row(0).expect("row").as_luma_row().expect("luma row");
     assert_eq!(row.kind(), LumaSourceKind::Yuyv);
     assert_eq!(row.data(), &[20, 91, 30, 92]);
     let mut yuyv_luma = [0u8; 2];
@@ -173,13 +168,8 @@ fn roi_luma_row_view_slices_packed_and_yuyv_storage() {
         },
     )
     .expect("roi");
-    let row = roi
-        .luma_rows(LumaPolicy::PreferNative)
-        .expect("rows")
-        .row(0)
-        .expect("row")
-        .as_luma_row()
-        .expect("luma row");
+    let rows = roi.luma_rows(LumaPolicy::PreferNative).expect("rows");
+    let row = rows.row(0).expect("row").as_luma_row().expect("luma row");
     assert_eq!(
         row.kind(),
         LumaSourceKind::PackedColor(PackedChannels::Bgra)
@@ -206,15 +196,7 @@ fn roi_luma_row_view_slices_packed_and_yuyv_storage() {
 
 #[test]
 fn roi_luma_view_reads_subsampled_luma_without_touching_chroma() {
-    let mut frame = FrameLease::allocate_host_owned(
-        MediaFormat::new(
-            FourCc::NV12,
-            Resolution::new(4, 4).expect("resolution"),
-            ColorSpace::Unknown,
-        ),
-        0,
-    )
-    .expect("nv12");
+    let mut frame = host_nv12(4, 4);
     frame
         .visible_rows_mut(0)
         .expect("y rows")
@@ -241,15 +223,7 @@ fn roi_luma_view_reads_subsampled_luma_without_touching_chroma() {
 
 #[test]
 fn aligned_roi_view_rejects_subsampled_chroma_misalignment() {
-    let nv12 = FrameLease::allocate_host_owned(
-        MediaFormat::new(
-            FourCc::NV12,
-            Resolution::new(4, 4).expect("resolution"),
-            ColorSpace::Unknown,
-        ),
-        0,
-    )
-    .expect("nv12");
+    let nv12 = host_nv12(4, 4);
 
     let err = match aligned_roi_view(
         &nv12,
@@ -283,15 +257,7 @@ fn aligned_roi_view_rejects_subsampled_chroma_misalignment() {
 
 #[test]
 fn multi_plane_roi_maps_nv12_chroma_plane_extents() {
-    let frame = FrameLease::allocate_host_owned(
-        MediaFormat::new(
-            FourCc::NV12,
-            Resolution::new(8, 6).expect("resolution"),
-            ColorSpace::Unknown,
-        ),
-        0,
-    )
-    .expect("nv12");
+    let frame = host_nv12(8, 6);
 
     let roi = multi_plane_roi(
         &frame,
@@ -426,15 +392,7 @@ fn samples_yuyv_chroma_from_shared_macropixels() {
 
 #[test]
 fn samples_nv12_chroma_from_subsampled_uv_plane() {
-    let mut frame = FrameLease::allocate_host_owned(
-        MediaFormat::new(
-            FourCc::NV12,
-            Resolution::new(4, 4).expect("resolution"),
-            ColorSpace::Unknown,
-        ),
-        0,
-    )
-    .expect("nv12");
+    let mut frame = host_nv12(4, 4);
     frame
         .visible_rows_mut(1)
         .expect("uv rows")

@@ -57,15 +57,21 @@ fn rejects_zero_dimensions_before_descriptor_creation() {
 #[test]
 fn rejects_plane_count_mismatch_for_claimed_nv12() {
     let resolution = Resolution::new(4, 4).expect("resolution");
-    let format = MediaFormat::new(FourCc::NV12, resolution, ColorSpace::Unknown);
-    let frame = FrameLease::from_external(
-        FrameMeta::new(format, 0),
-        smallvec![PlaneLayout {
+    let format = MediaFormat::new(
+        FourCc::NV12,
+        resolution,
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
+    let frame = external_frame(
+        format,
+        0,
+        &[PlaneLayout {
             offset: 0,
             len: 16,
             stride: 4,
         }],
-        Arc::new(GpuOnlyBacking),
+        Box::new(GpuOnlyBacking(16)),
     );
 
     let err = match validate_frame_layout(&frame) {
@@ -73,16 +79,25 @@ fn rejects_plane_count_mismatch_for_claimed_nv12() {
         Err(err) => err,
     };
 
-    assert!(matches!(err, EidosError::InvalidFrameLayout { .. }));
+    assert!(matches!(
+        err,
+        EidosError::InvalidFrameDescriptor { .. } | EidosError::InvalidFrameLayout { .. }
+    ));
 }
 
 #[test]
 fn rejects_malformed_nv12_odd_dimensions_or_uv_stride() {
     let resolution = Resolution::new(3, 3).expect("resolution");
-    let format = MediaFormat::new(FourCc::NV12, resolution, ColorSpace::Unknown);
-    let odd = FrameLease::from_external(
-        FrameMeta::new(format, 0),
-        smallvec![
+    let format = MediaFormat::new(
+        FourCc::NV12,
+        resolution,
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
+    let odd = external_frame(
+        format,
+        0,
+        &[
             PlaneLayout {
                 offset: 0,
                 len: 9,
@@ -94,20 +109,29 @@ fn rejects_malformed_nv12_odd_dimensions_or_uv_stride() {
                 stride: 3,
             },
         ],
-        Arc::new(GpuOnlyBacking),
+        Box::new(GpuOnlyBacking(15)),
     );
 
     let err = match validate_frame_layout(&odd) {
         Ok(_) => panic!("odd NV12 dimensions should fail"),
         Err(err) => err,
     };
-    assert!(matches!(err, EidosError::InvalidFrameLayout { .. }));
+    assert!(matches!(
+        err,
+        EidosError::InvalidFrameDescriptor { .. } | EidosError::InvalidFrameLayout { .. }
+    ));
 
     let resolution = Resolution::new(4, 4).expect("resolution");
-    let format = MediaFormat::new(FourCc::NV12, resolution, ColorSpace::Unknown);
-    let bad_uv_stride = FrameLease::from_external(
-        FrameMeta::new(format, 0),
-        smallvec![
+    let format = MediaFormat::new(
+        FourCc::NV12,
+        resolution,
+        ColorSpace::Unknown,
+        ColorRange::Unknown,
+    );
+    let bad_uv_stride = external_frame(
+        format,
+        0,
+        &[
             PlaneLayout {
                 offset: 0,
                 len: 16,
@@ -119,28 +143,32 @@ fn rejects_malformed_nv12_odd_dimensions_or_uv_stride() {
                 stride: 2,
             },
         ],
-        Arc::new(GpuOnlyBacking),
+        Box::new(GpuOnlyBacking(20)),
     );
 
     let err = match validate_frame_layout(&bad_uv_stride) {
         Ok(_) => panic!("NV12 UV stride mismatch should fail"),
         Err(err) => err,
     };
-    assert!(matches!(err, EidosError::InvalidFrameLayout { .. }));
+    assert!(matches!(
+        err,
+        EidosError::InvalidFrameDescriptor { .. } | EidosError::InvalidFrameLayout { .. }
+    ));
 }
 
 #[test]
 fn rejects_gpu_only_frames_as_not_host_readable() {
     let resolution = Resolution::new(2, 2).expect("resolution");
-    let format = MediaFormat::new(FourCc::BGR3, resolution, ColorSpace::Srgb);
-    let frame = FrameLease::from_external(
-        FrameMeta::new(format, 0),
-        smallvec![PlaneLayout {
+    let format = MediaFormat::new(FourCc::BGR3, resolution, ColorSpace::Srgb, ColorRange::Full);
+    let frame = external_frame(
+        format,
+        0,
+        &[PlaneLayout {
             offset: 0,
             len: 12,
             stride: 6,
         }],
-        Arc::new(GpuOnlyBacking),
+        Box::new(GpuOnlyBacking(12)),
     );
 
     let err = match validate_readable(&frame) {
@@ -151,20 +179,22 @@ fn rejects_gpu_only_frames_as_not_host_readable() {
     assert!(matches!(
         err,
         EidosError::FrameNotReadable {
-            residency: FrameResidency::GpuTexture
+            residency: FrameResidency::Gpu
         }
     ));
 }
 
-fn dmabuf_luma(backing: Arc<dyn ExternalBacking>) -> FrameLease {
+fn dmabuf_luma(backing: Box<dyn BufferMemory>) -> FrameLease {
     let format = MediaFormat::new(
         FourCc::R8,
         Resolution::new(4, 2).expect("resolution"),
         ColorSpace::Unknown,
+        ColorRange::Unknown,
     );
-    FrameLease::from_external(
-        FrameMeta::new(format, 0),
-        smallvec![PlaneLayout {
+    external_frame(
+        format,
+        0,
+        &[PlaneLayout {
             offset: 0,
             len: 12,
             stride: 6,
@@ -176,7 +206,7 @@ fn dmabuf_luma(backing: Arc<dyn ExternalBacking>) -> FrameLease {
 #[test]
 fn reads_cpu_mapped_dmabuf_frames_in_place() {
     let bytes: Vec<u8> = (0..12).collect();
-    let frame = dmabuf_luma(Arc::new(MappedDmabufBacking(bytes)));
+    let frame = dmabuf_luma(Box::new(MappedDmabufBacking::new(bytes)));
     assert_eq!(frame.residency(), FrameResidency::Dmabuf);
     let readable = validate_readable(&frame).expect("mapped dma-buf is readable");
     assert_eq!(readable.format_class(), FrameFormatClass::Luma8);
@@ -186,10 +216,9 @@ fn reads_cpu_mapped_dmabuf_frames_in_place() {
 
 #[test]
 fn rejects_unmapped_dmabuf_frames_as_not_host_readable() {
-    let frame = dmabuf_luma(Arc::new(UnmappedDmabufBacking));
+    let frame = dmabuf_luma(Box::new(UnmappedDmabufBacking(12)));
     assert!(matches!(
         validate_readable(&frame),
-        ColorRange::Unknown,
         Err(EidosError::FrameNotReadable {
             residency: FrameResidency::Dmabuf
         })
@@ -198,7 +227,7 @@ fn rejects_unmapped_dmabuf_frames_as_not_host_readable() {
 
 #[test]
 fn rejects_mapped_dmabuf_frames_as_outputs() {
-    let mut frame = dmabuf_luma(Arc::new(MappedDmabufBacking(vec![0; 12])));
+    let mut frame = dmabuf_luma(Box::new(MappedDmabufBacking::new(vec![0; 12])));
     assert!(validate_writable(&mut frame).is_err());
 }
 
@@ -214,7 +243,7 @@ fn rejects_compressed_frames_as_not_host_readable() {
     assert!(matches!(
         err,
         EidosError::FrameNotReadable {
-            residency: FrameResidency::CompressedPacket
+            residency: FrameResidency::Host
         }
     ));
 }

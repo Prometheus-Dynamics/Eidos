@@ -2,10 +2,12 @@ use crate::{
     BayerInfo, BayerRow, BayerRows, BayerSource, EidosError, EidosResult, FrameFormatClass,
     FrameLease, FrameRoi, FrameRoiView, LumaPolicy, LumaRow, LumaRows, LumaSource, LumaSourceKind,
     PackedChannels, PackedColorRow, PackedColorRowMut, PackedColorRows, PackedColorRowsMut,
-    PackedColorSink, PackedColorSource, Plane, PlaneRow, PlaneRowMut, PlaneRows, PlaneRowsMut,
+    PackedColorSink, PackedColorSource, PlaneRow, PlaneRowMut, PlaneRows, PlaneRowsMut, PlaneView,
     RoiLumaRow, RoiLumaRows, RoiPackedColorRow, RoiPackedColorRows, luma_strided_row, packed_luma,
     packed_luma_row,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 mod access;
 mod stats;
@@ -32,7 +34,7 @@ impl<'a> LumaSource<'a> {
         self.kind
     }
 
-    pub fn first_plane(self) -> EidosResult<Plane<'a>> {
+    pub fn first_plane(self) -> EidosResult<PlaneView<'a>> {
         self.frame
             .planes()
             .into_iter()
@@ -46,6 +48,7 @@ impl<'a> LumaSource<'a> {
         let visible = self.frame.visible_rows(0)?;
         let shape = self.frame.plane_shape(0)?;
         Ok(LumaRows {
+            frame: self.frame,
             rows: visible.len(),
             visible,
             width: shape.width,
@@ -120,7 +123,7 @@ impl<'a> PackedColorSink<'a> {
     }
 }
 
-impl<'a> PackedColorRows<'a> {
+impl PackedColorRows<'_> {
     pub fn len(&self) -> usize {
         self.visible.len()
     }
@@ -137,7 +140,7 @@ impl<'a> PackedColorRows<'a> {
         self.channels
     }
 
-    pub fn row(&self, index: usize) -> EidosResult<PackedColorRow<'a>> {
+    pub fn row(&self, index: usize) -> EidosResult<PackedColorRow<'_>> {
         let row = self
             .visible
             .row(index)
@@ -185,7 +188,7 @@ impl<'a> PackedColorRow<'a> {
     }
 }
 
-impl<'a> BayerRows<'a> {
+impl BayerRows<'_> {
     pub fn len(&self) -> usize {
         self.visible.len()
     }
@@ -202,7 +205,7 @@ impl<'a> BayerRows<'a> {
         self.info
     }
 
-    pub fn row(&self, index: usize) -> EidosResult<BayerRow<'a>> {
+    pub fn row(&self, index: usize) -> EidosResult<BayerRow<'_>> {
         let row = self
             .visible
             .row(index)
@@ -320,7 +323,7 @@ impl<'a> PackedColorRowMut<'a> {
     }
 }
 
-impl<'a> PlaneRows<'a> {
+impl PlaneRows<'_> {
     pub fn len(&self) -> usize {
         self.visible.len()
     }
@@ -337,7 +340,7 @@ impl<'a> PlaneRows<'a> {
         self.width_bytes
     }
 
-    pub fn row(&self, index: usize) -> EidosResult<PlaneRow<'a>> {
+    pub fn row(&self, index: usize) -> EidosResult<PlaneRow<'_>> {
         let row = self
             .visible
             .row(index)
@@ -446,7 +449,7 @@ impl<'a> FrameRoiView<'a> {
     }
 }
 
-impl<'a> RoiLumaRows<'a> {
+impl RoiLumaRows<'_> {
     pub fn len(&self) -> usize {
         self.roi.height as usize
     }
@@ -463,7 +466,7 @@ impl<'a> RoiLumaRows<'a> {
         self.rows.kind()
     }
 
-    pub fn row(&self, index: usize) -> EidosResult<RoiLumaRow<'a>> {
+    pub fn row(&self, index: usize) -> EidosResult<RoiLumaRow<'_>> {
         if index >= self.len() {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "ROI row is outside ROI bounds",
@@ -529,7 +532,7 @@ impl<'a> RoiLumaRow<'a> {
     }
 }
 
-impl<'a> RoiPackedColorRows<'a> {
+impl RoiPackedColorRows<'_> {
     pub fn len(&self) -> usize {
         self.roi.height as usize
     }
@@ -546,7 +549,7 @@ impl<'a> RoiPackedColorRows<'a> {
         self.rows.channels()
     }
 
-    pub fn row(&self, index: usize) -> EidosResult<RoiPackedColorRow<'a>> {
+    pub fn row(&self, index: usize) -> EidosResult<RoiPackedColorRow<'_>> {
         if index >= self.len() {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "ROI row is outside ROI bounds",
@@ -609,8 +612,10 @@ impl<'a> LumaRows<'a> {
                 reason: "luma window is outside the rows",
             });
         }
+        let visible = self.frame.visible_rows(0)?;
         Ok(Self {
-            visible: self.visible,
+            frame: self.frame,
+            visible,
             width,
             kind: self.kind,
             row_start: self.row_start + y,
@@ -648,7 +653,7 @@ impl<'a> LumaRows<'a> {
     // head-to-head: aruco_decode -21% out of line, -17% inlined).
     #[inline(never)]
     #[allow(clippy::unnecessary_lazy_evaluations)]
-    pub fn row(&self, index: usize) -> EidosResult<LumaRow<'a>> {
+    pub fn row(&self, index: usize) -> EidosResult<LumaRow<'_>> {
         let outside = || EidosError::InvalidFrameDescriptor {
             reason: "luma row is outside plane data",
         };
@@ -677,8 +682,7 @@ impl<'a> LumaRows<'a> {
         })
     }
 
-    #[allow(unsafe_code)]
-    pub fn contiguous_data(&self) -> Option<&'a [u8]> {
+    pub fn contiguous_data(&self) -> Option<&[u8]> {
         if self.windowed() {
             return None;
         }
@@ -688,12 +692,8 @@ impl<'a> LumaRows<'a> {
         if self.visible.is_empty() {
             return Some(&[]);
         }
-        let first = self.visible.row(0)?.data();
         let len = self.visible.visible_len();
-        // SAFETY: VisibleRows validated that every visible row lies inside the
-        // backing plane. When stride equals row_bytes, the visible rows form one
-        // contiguous byte range starting at row 0.
-        Some(unsafe { core::slice::from_raw_parts(first.as_ptr(), len) })
+        self.visible.as_bytes().get(..len)
     }
 
     /// Returns the complete tight first-plane source bytes in their native
@@ -702,8 +702,7 @@ impl<'a> LumaRows<'a> {
     /// Unlike [`Self::contiguous_data`], this includes packed-color or YUYV
     /// bytes rather than promising one byte per luma sample. Callers retain
     /// [`Self::kind`] to interpret the returned storage.
-    #[allow(unsafe_code)]
-    pub fn contiguous_source_data(&self) -> Option<&'a [u8]> {
+    pub fn contiguous_source_data(&self) -> Option<&[u8]> {
         let bytes_per_pixel = match self.kind {
             LumaSourceKind::Native | LumaSourceKind::Nv12 => 1usize,
             LumaSourceKind::Yuyv | LumaSourceKind::Uyvy => 2usize,
@@ -719,12 +718,8 @@ impl<'a> LumaRows<'a> {
         if self.visible.is_empty() {
             return Some(&[]);
         }
-        let first = self.visible.row(0)?.data();
         let len = row_bytes.checked_mul(self.visible.len())?;
-        // SAFETY: VisibleRows validated that every visible row lies inside the
-        // backing plane. Equal stride and row width make those rows one
-        // contiguous source-encoded byte range starting at row 0.
-        Some(unsafe { core::slice::from_raw_parts(first.as_ptr(), len) })
+        self.visible.as_bytes().get(..len)
     }
 }
 

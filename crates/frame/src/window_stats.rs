@@ -346,13 +346,13 @@ impl WindowStatsBuffers {
 
 /// Luma rows read in order: native planes borrowed, other layouts
 /// materialized into a ring of `slots` rows.
-struct LumaRing<'a> {
-    src: LumaRows<'a>,
+struct LumaRing<'a, 'r> {
+    src: &'a LumaRows<'r>,
     ring: &'a mut [u8],
     tags: &'a mut [usize],
 }
 
-impl LumaRing<'_> {
+impl LumaRing<'_, '_> {
     fn native(&self) -> bool {
         matches!(
             self.src.kind(),
@@ -399,7 +399,7 @@ impl LumaRing<'_> {
 pub fn box_window_rows<R: WindowRule>(
     rule: R,
     radius: usize,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut VisibleRowsMut<'_>,
     buffers: &mut WindowStatsBuffers,
 ) -> EidosResult<()> {
@@ -566,7 +566,7 @@ impl<'a> IntegralRows<'a> {
 pub fn integral_window_rows<R: WindowRule>(
     rule: R,
     radius: usize,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut VisibleRowsMut<'_>,
     buffers: &mut WindowStatsBuffers,
 ) -> EidosResult<()> {
@@ -612,7 +612,7 @@ pub fn integral_window_rows<R: WindowRule>(
 pub fn box_window_rows_parallel<R: WindowRule + Sync>(
     rule: R,
     radius: usize,
-    src: LumaRows<'_>,
+    src: &LumaRows<'_>,
     dst: &mut crate::FrameLease,
     pool: &WorkerScratchPool<Vec<i32>>,
 ) -> EidosResult<crate::row_execution::RowExecutionReport> {
@@ -719,7 +719,7 @@ impl ParallelWindowStats {
         &mut self,
         rule: R,
         radius: usize,
-        src: LumaRows<'_>,
+        src: &LumaRows<'_>,
         dst: &mut crate::FrameLease,
     ) -> EidosResult<Option<crate::row_execution::ExecutionSummary>> {
         let (width, height) = (src.width(), src.len());
@@ -734,14 +734,23 @@ impl ParallelWindowStats {
         let mut executor = self
             .luma
             .decode(src, crate::row_execution::RowExecutionWorkHint::Balanced)?;
-        let rows = self.luma.rows_or(src)?;
-        executor.merge(box_window_rows_parallel(
-            rule,
-            radius,
-            rows,
-            dst,
-            &self.words,
-        )?);
+        if let Some(decoded) = self.luma.rows()? {
+            executor.merge(box_window_rows_parallel(
+                rule,
+                radius,
+                &decoded,
+                dst,
+                &self.words,
+            )?);
+        } else {
+            executor.merge(box_window_rows_parallel(
+                rule,
+                radius,
+                src,
+                dst,
+                &self.words,
+            )?);
+        }
         Ok(Some(executor))
     }
     /// [`Self::run`] for an in-place luma frame: its rows are first copied
@@ -759,14 +768,15 @@ impl ParallelWindowStats {
         {
             return Ok(None);
         }
-        let mut executor = self.luma.copy(src)?;
+        let mut executor = self.luma.copy(&src)?;
+        drop(src);
         let Some(rows) = self.luma.rows()? else {
             return Ok(None);
         };
         executor.merge(box_window_rows_parallel(
             rule,
             radius,
-            rows,
+            &rows,
             frame,
             &self.words,
         )?);
