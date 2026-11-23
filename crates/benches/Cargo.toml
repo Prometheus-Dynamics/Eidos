@@ -166,10 +166,14 @@ image = { workspace = true, features = ["jpeg", "png", "pnm"] }
 rayon = { workspace = true, optional = true }
 serde_json.workspace = true
 sha2.workspace = true
-styx-core = { workspace = true, features = ["std"] }
-# `graph` only: the Daedalus host graph of `aruco_graph_overhead`, with
-# executor metrics (`MetricsLevel::Detailed`).
-daedalus = { workspace = true, features = ["engine", "plugins", "metrics"], optional = true }
+styx-controls.workspace = true
+styx-daedalus = { workspace = true, features = ["daedalus"], optional = true }
+styx-format = { workspace = true, features = ["std"] }
+styx-frame = { workspace = true, features = ["std", "linux"] }
+# `graph` only: the Daedalus host graph of `aruco_graph_overhead`.
+daedalus = { workspace = true, features = ["std", "runner"], optional = true }
+daedalus-cpu = { workspace = true, features = ["std"], optional = true }
+daedalus-registry = { workspace = true, optional = true }
 eidos-daedalus = { workspace = true, optional = true }
 # `graph`, `gpu` and `stage-metrics` only, bench tooling (no library crate
 # depends on it; already in the lockfile). `graph`: `aruco_slice_graph` pins
@@ -185,7 +189,14 @@ default = []
 # `dataflow` module), off in every other build.
 dataflow-counters = ["eidos-core/dataflow-counters"]
 # `aruco_graph_overhead`: the ArUco stages in a Daedalus host graph.
-graph = ["dep:daedalus", "dep:eidos-daedalus", "dep:libc"]
+graph = [
+    "dep:daedalus",
+    "dep:daedalus-cpu",
+    "dep:daedalus-registry",
+    "dep:eidos-daedalus",
+    "dep:styx-daedalus",
+    "dep:libc",
+]
 # The live path's finer stages (see eidos-mapping's `stage-trace`).
 stage-trace = ["eidos-mapping/stage-trace"]
 # The GPU paths of the graph nodes (`eidos-daedalus/gpu`, wgpu): `gpu_probe`,

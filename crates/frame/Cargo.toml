@@ -12,7 +12,8 @@ description = "FrameLease validation and access helpers for Eidos."
 eidos-core.workspace = true
 rayon = { workspace = true, optional = true }
 smallvec.workspace = true
-styx-core.workspace = true
+styx-format.workspace = true
+styx-frame.workspace = true
 wide = { workspace = true, optional = true }
 
 [dev-dependencies]
@@ -22,7 +23,7 @@ eidos-accel-conform.workspace = true
 
 [features]
 default = ["std"]
-std = ["eidos-core/std"]
+std = ["eidos-core/std", "styx-format/std", "styx-frame/std"]
 rayon = ["std", "dep:rayon"]
 simd = ["dep:wide"]
 neon = []

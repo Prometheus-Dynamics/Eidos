@@ -52,7 +52,7 @@ temporal = ["std", "dep:eidos-temporal"]
 io = ["std", "dep:eidos-io"]
 # Eidos operations as Daedalus graph nodes (`eidos::daedalus`): the ArUco and
 # AprilTag stages, the detector node groups and graph templates. Pulls in
-# Daedalus and turns on `styx-core-rs/daedalus`.
+# Daedalus and turns on `styx-daedalus/daedalus`.
 daedalus = ["std", "dep:eidos-daedalus"]
 ccl-root-hit-diagnostics = [
     "ccl-run-counters",

@@ -15,11 +15,8 @@ crate-type = ["cdylib"]
 doctest = false
 
 [dependencies]
-# Direct, so a build can turn on Daedalus features for the library (the load
-# test adds `daedalus/engine`, as its host has it).
-daedalus = { workspace = true, features = ["dylib-plugins"] }
-# `dylib`, like a host that loads the library through `eidos-daedalus`, so
-# both sides build `eidos-daedalus` (and its types) identically.
+daedalus = { workspace = true, features = ["std"] }
+daedalus-loader.workspace = true
 eidos-daedalus = { workspace = true, features = ["dylib"] }
 
 [features]

@@ -26,7 +26,8 @@ eidos-contour.workspace = true
 eidos-draw.workspace = true
 eidos-color.workspace = true
 eidos-motion.workspace = true
-styx-core = { workspace = true, features = ["neon", "x86"] }
+styx-format.workspace = true
+styx-frame.workspace = true
 
 [features]
 default = []

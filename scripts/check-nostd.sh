@@ -132,7 +132,7 @@ for features in "" "x86,simd"; do
     selected "${section//,/-}" || continue
     echo "==> host tests without std [${features:-scalar}]"
     if cargo tree --locked -e features --no-default-features --features "$features" "${host_args[@]}" \
-        | grep -E '(eidos-[a-z-]+|styx-core-rs) feature "std"'; then
+        | grep -E '(eidos-[a-z-]+|styx-format|styx-frame|styx-simd) feature "std"'; then
         echo "a no_std host test build turns std on (above)" >&2
         exit 1
     fi

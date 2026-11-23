@@ -9,7 +9,15 @@ rust-version.workspace = true
 description = "Every Eidos operation as a Daedalus graph node, from the op catalogs; ArUco/AprilTag stages, detector groups, templates."
 
 [dependencies]
-daedalus = { workspace = true, features = ["plugins"] }
+daedalus = { workspace = true, features = ["std"] }
+daedalus-abi.workspace = true
+daedalus-cpu = { workspace = true, features = ["std"] }
+daedalus-cpu-author = { workspace = true, features = ["std"] }
+daedalus-dmabuf.workspace = true
+daedalus-loader = { workspace = true, optional = true }
+daedalus-registry.workspace = true
+daedalus-runner.workspace = true
+daedalus-types.workspace = true
 eidos-aruco.workspace = true
 eidos-calibration = { workspace = true, features = ["std"] }
 eidos-color = { workspace = true, features = ["std"] }
@@ -31,34 +39,27 @@ eidos-reconstruction = { workspace = true, features = ["std"] }
 eidos-sampling = { workspace = true, features = ["std"] }
 eidos-temporal.workspace = true
 serde.workspace = true
-styx-core = { workspace = true, features = ["std", "neon", "x86", "daedalus"] }
+styx-daedalus = { workspace = true, features = ["daedalus"] }
+styx-format = { workspace = true, features = ["std"] }
+styx-frame = { workspace = true, features = ["std"] }
 thiserror.workspace = true
-# `stage-timing` only: the nodes' `eidos.stage` Json metric. `alloc`, as
-# Daedalus has it (see the dev-dependency below).
+# `stage-timing` only: the nodes' `eidos.stage` Json metric.
 serde_json = { version = "1.0.149", default-features = false, features = ["alloc"], optional = true }
 
 [dev-dependencies]
 # Conformance evidence for the acceleration inventory (eidos-accel-registry).
 daedalus-accel.workspace = true
-# `alloc` only, like Daedalus: `std` would change the features of a crate
-# `FrameLease` depends on, so the test host's frame type would differ from
-# the one in the separately built plugin library (`tests/dylib_load.rs`).
 serde_json = { version = "1.0.151", default-features = false, features = ["alloc"] }
-daedalus = { workspace = true, features = ["engine", "plugins"] }
+daedalus = { workspace = true, features = ["std", "runner", "alloc-probe"] }
 eidos-test-fixtures = { workspace = true, features = ["std"] }
 
 [features]
 default = []
-# GPU variants of the heavy nodes (`dense.map.gpu`, `gpu.invert`), each with
-# its CPU node as the fallback: Daedalus's wgpu backend (Vulkan, Metal,
-# DX12), opt-in like `neon` and `x86`. The default build has no wgpu.
-gpu = ["daedalus/gpu-wgpu", "daedalus/gpu-dmabuf"]
-# Compiles in EIDOS_GPU_THROTTLE, which repeats the sweep's census window to
-# simulate a slow GPU: timing experiments only. No shipped build reads it.
+# GPU layer is deferred on `next` (owner decision 2026-11-21); alpha runs vision on CPU.
+gpu = []
 gpu-test-throttle = ["gpu"]
-# Load-test support for the `cdylib` export (`eidos-daedalus-plugin`): the
-# host side of Daedalus's native plugin loader.
-dylib = ["daedalus/dylib-plugins"]
+# Load-test support for the `cdylib` export (`eidos-daedalus-plugin`): Daedalus `next` loader.
+dylib = ["dep:daedalus-loader"]
 # Stage records of the ArUco nodes as custom node metrics (sub-step times,
 # bytes, scratch, copies; see `docs/stage-timing.md`).
 stage-timing = ["eidos-aruco/stage-timing", "eidos-detectors/stage-timing", "dep:serde_json"]

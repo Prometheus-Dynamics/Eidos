@@ -13,13 +13,31 @@ eidos-core.workspace = true
 eidos-frame.workspace = true
 eidos-geometry.workspace = true
 smallvec.workspace = true
-styx-core = { workspace = true, features = ["neon", "x86"] }
+styx-format.workspace = true
+styx-frame.workspace = true
 
 [features]
 default = ["std"]
 # Without it the crate is `no_std` + `alloc` and leaves `std` off the crates
 # it builds on, so a crate under test without std stays without it.
-std = ["eidos-core/std", "eidos-frame/std", "eidos-geometry/std", "styx-core/std"]
+std = ["eidos-core/std", "eidos-frame/std", "eidos-geometry/std", "styx-format/std", "styx-frame/std"]
 
-[lints]
-workspace = true
+# The workspace lints, except that synthetic `BufferMemory` fixtures (GPU-only
+# and read-only host backings) require `unsafe impl BufferMemory` (allowed on
+# those impls alone, with SAFETY notes).
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+unused_lifetimes = "deny"
+unused_attributes = "deny"
+
+[lints.clippy]
+too_many_arguments = "allow"
+needless_range_loop = "allow"
+manual_checked_ops = "allow"
+chunks_exact_to_as_chunks = "allow"
+dbg_macro = "deny"
+print_stderr = "deny"
+print_stdout = "deny"
+todo = "deny"
+unimplemented = "deny"
