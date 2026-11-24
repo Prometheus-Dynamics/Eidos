@@ -42,7 +42,7 @@ them (bare targets: `scripts/check-nostd.sh` with `NOSTD_CHECK_ONLY=1`, no
 lints, no firmware link). It catches a lane broken through a caller or a
 dependent crate, which the files' own cfgs do not show (a generic helper's
 signature changed under a NEON kernel; a 64-bit atomic in a crate the
-32-bit bare targets build). It is recorded as `compiled`: never `passed`,
+32-bit bare targets build). It is recorded as `not-run(compiled-only)`: never `passed`,
 the lane stays behind for tests, and release-check does not accept it.
 
 Its limit: it does not run anything. A change that compiles everywhere but

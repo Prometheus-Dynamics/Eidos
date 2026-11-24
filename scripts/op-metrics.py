@@ -514,14 +514,19 @@ def icount_cache_dir():
 
 def icount_keys(icount, binary, cpu, size, case_ids):
     """A case's count is a deterministic function of the guest binary, the
-    counter, the emulator and its CPU model, the case and its size: the key
-    hashes exactly those, so an equal key may reuse the count (the baseline
+    counter, the emulator and its CPU model, the case and its size, and the
+    scripts that run and read it: the key hashes exactly those, so an equal key may reuse the count (the baseline
     comparison still runs on it)."""
     h = hashlib.sha256()
     for path in (binary, icount):
         with open(path, "rb") as fh:
             for chunk in iter(lambda: fh.read(1 << 20), b""):
                 h.update(chunk)
+        h.update(b"\0")
+    # The scripts that run and read the count: editing any of them recounts every case.
+    here = Path(__file__).resolve().parent
+    for script in ("op-metrics.py", "op-icount-check.sh", "gate_case.py", "gate.py"):
+        h.update((here / script).read_bytes())
         h.update(b"\0")
     q = run([qemu_cmd("aarch64", cpu)[0], "--version"]).stdout.strip()
     h.update(f"{q}\0{cpu}\0{size}\0".encode())

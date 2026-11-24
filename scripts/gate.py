@@ -35,9 +35,13 @@ LANES_CHECK_ONLY; bare: check-nostd.sh NOSTD_CHECK_ONLY): a lane broken
 through a caller or a dependent crate fails the gate. It runs nothing, so a
 behaviour change that compiles is left to the lane's catch-up.
 
-Record. A run writes, per variant, passed (ran green), reused (every run of
-it reused a green run of equal content key), compiled (cross check only, still
-behind), failed, check-failed, or not-run (and why), to
+Record. A green run writes, per variant, one of the three values the deps
+share in Gate-Lanes: passed (ran green), passed(N-of-M-reused) (N of its M
+runs reused a green run of equal content key; M-of-M when all did), or
+not-run(WHY) (behind, dropped:REASON, nothing-to-check, no-baseline-op-in-CRATES, compiled-only:
+the cross check alone, still behind; release-check refuses every not-run).
+A red run, which makes no commit, also records failed and check-failed. All
+go to
 the records dir (EIDOS_GATE_RECORDS, default ~/.local/state/eidos-gate) as one
 line per gate in gates.tsv, keyed by the tested tree. `gate.sh --trailer`
 prints the commit trailers for the current tree's green record:
@@ -320,7 +324,13 @@ def is_text(path, code):
 
 # --- history: trailers, catch-ups, blocks ----------------------------------------
 
-STATUS_OK = ("passed", "reused")
+COMPILED = "not-run(compiled-only)"
+
+
+def lane_ok(value):
+    """A Gate-Lanes value that counts as passed: `passed` or `passed(N-of-M-reused)`
+    (the shared grammar), or `reused`, which trailers written before it carry."""
+    return value == "passed" or value.startswith("passed(") or value == "reused"
 
 
 def parse_trailer(msg):
@@ -357,14 +367,14 @@ def behind(rev=UPSTREAM):
         commits.append((h, int(ct), parse_trailer(body)))
     caught = {}
     for commit, variant, status, _ in catchups():
-        if status in STATUS_OK:
+        if lane_ok(status):
             caught.setdefault(commit, set()).add(variant)
     now = time.time()
     out = {}
     for v in ALL:
         last, n = None, 0
         for h, ct, lanes in commits:
-            if lanes.get(v, "").split("(")[0] in STATUS_OK or v in caught.get(h, ()):
+            if lane_ok(lanes.get(v, "")) or v in caught.get(h, ()):
                 last = h
                 break
             n += 1
@@ -572,7 +582,7 @@ def icount_crates(crates):
 
 
 def run_selection(selected, crates, tree, logdir, check=()):
-    """CHECK: variants not selected that get the compile-only cross check (status `compiled`)."""
+    """CHECK: variants not selected that get the compile-only cross check (status `not-run(compiled-only)`)."""
     """Run the selected variants; returns {variant: status}. Two tracks side by side under one
     budget of job slots when EIDOS_GATE_PARALLEL=1 (until its proofs land, the default runs every
     step one after another, as before):
@@ -617,7 +627,7 @@ def run_selection(selected, crates, tree, logdir, check=()):
             if f"bare:{v}" in check:
                 rc = runner.piece(f"check-nostd-{BARE_SECTION[v]}", ["scripts/check-nostd.sh", BARE_SECTION[v]],
                                   dict(env, NOSTD_CHECK_ONLY="1"))
-                status[f"bare:{v}"] = "compiled" if rc == 0 else "check-failed"
+                status[f"bare:{v}"] = COMPILED if rc == 0 else "check-failed"
 
     def check_piece(lane):
         """The compile-only cross check of a lane none of whose variants run (scripts/ci-backend-lanes.sh
@@ -632,7 +642,7 @@ def run_selection(selected, crates, tree, logdir, check=()):
         rc = runner.piece(f"check-{lane}", ["scripts/ci-backend-lanes.sh", lane, "0", "1"], lenv)
         for v in variants:
             # Exit 3: no crate of the list builds for this lane (nothing to check): not run, never compiled.
-            status[f"{lane}:{v}"] = ("compiled" if rc == 0 else
+            status[f"{lane}:{v}"] = (COMPILED if rc == 0 else
                                      "not-run(nothing-to-check)" if rc == 3 else "check-failed")
 
     def lane_piece(lane):
@@ -652,7 +662,7 @@ def run_selection(selected, crates, tree, logdir, check=()):
         for v in LANES[lane]:
             if v not in variants and f"{lane}:{v}" in check:
                 # The lane's build is the same for every variant: this one compiled, did not run.
-                status[f"{lane}:{v}"] = "compiled" if rc == 0 else "check-failed"
+                status[f"{lane}:{v}"] = COMPILED if rc == 0 else "check-failed"
         for v in variants:
             # not-run rows: crates with no tests of their own (built, not run).
             mine = [r[5] for r in rows if r[1] in (v, "*") and r[5] != "not-run"]
@@ -660,8 +670,9 @@ def run_selection(selected, crates, tree, logdir, check=()):
                 # A failed step outside the runs (`*`), or a failure the lane
                 # did not attribute, fails every selected variant of the lane.
                 st = "failed"
-            elif mine and all(s == "reused" for s in mine):
-                st = "reused"
+            elif any(s == "reused" for s in mine):
+                # The shared grammar: N of the variant's M runs reused a green run's result.
+                st = f"passed({sum(s == 'reused' for s in mine)}-of-{len(mine)}-reused)"
             else:
                 st = "passed"
             status[f"{lane}:{v}"] = st
@@ -766,7 +777,7 @@ def variant_bases(fallback, limit=200):
             continue
         lanes = parse_trailer(msg)
         for v in ALL:
-            if v not in bases and lanes.get(v, "").split("(")[0] in STATUS_OK:
+            if v not in bases and lane_ok(lanes.get(v, "")):
                 bases[v] = c
     if fallback:
         for v in ALL:
@@ -847,7 +858,7 @@ def cmd_run(a):
     # (a caller or a dependent can break a lane the files do not name).
     check = [] if a.catch_up or not crates else [v for v in ALL if v not in selected and v not in dropped]
     if check:
-        print(f"  compile-only cross check (status `compiled`): {' '.join(check)}")
+        print(f"  compile-only cross check (status `not-run(compiled-only)`): {' '.join(check)}")
     if "aarch64:a76" in selected:
         print(f"  op-icount counts the ops of: {' '.join(icount_crates(crates))}")
     if a.dry_run:
@@ -862,20 +873,20 @@ def cmd_run(a):
         status[v] = "not-run(dropped:" + re.sub(r"[^A-Za-z0-9_.,/-]+", "_", reason) + ")"
     for v in ALL:
         status.setdefault(v, "not-run(behind)")
-    green = all(status[v] in STATUS_OK for v in selected) and "check-failed" not in status.values()
+    green = all(lane_ok(status[v]) for v in selected) and "check-failed" not in status.values()
     if a.catch_up:
         head = git("rev-parse", "HEAD").strip()
         with open(os.path.join(records_dir(), "catchup.tsv"), "a") as f:
             for v in selected:
                 f.write(f"{head}\t{v}\t{status[v]}\t{datetime.datetime.now().isoformat(timespec='seconds')}\n")
         for v in selected:
-            if status[v] in STATUS_OK:
+            if lane_ok(status[v]):
                 clear_block(v)
             else:
                 bisect(v, behind_now[v][0], head, crates, logdir)
     else:
         for v in selected:
-            if status[v] in STATUS_OK:
+            if lane_ok(status[v]):
                 clear_block(v)
     trailer = trailer_of(status)
     write_record(tree, base, trailer, green)
@@ -903,7 +914,7 @@ def bisect(variant, good, bad, crates, logdir):
             git("checkout", "-q", "--detach", revs[mid])
             st = run_selection([variant], crates, worktree_tree(), logdir).get(variant)
             print(f"gate: bisect {variant}: {revs[mid][:12]} {st}", flush=True)
-            if st in STATUS_OK:
+            if lane_ok(st):
                 lo = mid + 1
             else:
                 hi = mid
@@ -1028,8 +1039,8 @@ def cmd_behind(a):
 def cmd_release_check(a):
     commit = git("rev-parse", a.commit).strip()
     lanes = parse_trailer(git("log", "-1", "--format=%B", commit))
-    caught = {v for c, v, s, _ in catchups() if c == commit and s in STATUS_OK}
-    missing = [v for v in ALL if lanes.get(v, "").split("(")[0] not in STATUS_OK and v not in caught]
+    caught = {v for c, v, s, _ in catchups() if c == commit and lane_ok(s)}
+    missing = [v for v in ALL if not lane_ok(lanes.get(v, "")) and v not in caught]
     if missing:
         print(f"release-check: REFUSED for {commit[:12]}: not passed at this commit: {' '.join(missing)}")
         print("  (the user's tagging step runs `scripts/gate.sh --lanes all` on this exact commit first)")
