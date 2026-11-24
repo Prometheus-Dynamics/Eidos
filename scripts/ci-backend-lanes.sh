@@ -144,7 +144,7 @@ if [ "$runner" = nextest ]; then
         --part "rustc $(rustc -vV 2>&1)"
         --part "qemu $(sha256sum "$(command -v $qemu)" 2>&1)"
         --part "host $(uname -srm) $(grep -m1 'model name' /proc/cpuinfo)"
-        --part "scripts $(cat scripts/ci-backend-lanes.sh scripts/qemu-token.sh scripts/qemu-arm.sh scripts/qemu-riscv64.sh scripts/gate_keys.py | sha256sum)")
+        --part "scripts $(cat scripts/ci-backend-lanes.sh scripts/qemu-token.sh scripts/qemu-arm.sh scripts/qemu-riscv64.sh scripts/gate_keys.py scripts/gate.py scripts/gate_case.py | sha256sum)")
 fi
 result() { [ -n "${LANES_RESULT_FILE:-}" ] && printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$lane" "$@" >>"$LANES_RESULT_FILE"; return 0; }
 case "$lane" in

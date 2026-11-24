@@ -169,24 +169,14 @@ asm_check() {
             || { echo "LANE-FAILED $lane $crate: registry dump" | tee -a "$out/$lane.log"; fail=$((fail + 1)); return; }
     fi
     # Only this crate's kernels (their tests live in it).
-    python3 -c 'import json, sys
-d = json.load(open(sys.argv[1]))
-prefix = sys.argv[3].replace("-", "_") + "::"
-d["kernels"] = [k for k in d["kernels"] if k.get("symbol") and k["test"].startswith(prefix)]
-json.dump(d, open(sys.argv[2], "w"))
-print(len(d["kernels"]))' "$registry" "$subset" "$crate" >"$out/asm-count" || return
+    python3 scripts/accel_registry_subset.py "$registry" "$subset" "$crate" >"$out/asm-count" \
+        || { echo "LANE-FAILED $lane $crate: registry subset" | tee -a "$out/$lane.log"; fail=$((fail + 1)); return; }
     [[ "$(cat "$out/asm-count")" == 0 ]] && return
     local matrix bins
     matrix="$(accel_matrix)"
     bins=$(cargo test -p "$crate" --target "$target" "$@" --no-run --message-format=json 2>>"$out/$lane.log" \
-        | python3 -c 'import json, sys
-for line in sys.stdin:
-    try:
-        m = json.loads(line)
-    except ValueError:
-        continue
-    if m.get("executable") and m.get("target", {}).get("kind") == ["lib"]:
-        print(m["executable"])')
+        | python3 scripts/cargo_executables.py --lib) \
+        || { echo "LANE-FAILED $lane $crate: no lib test binary" | tee -a "$out/$lane.log"; fail=$((fail + 1)); return; }
     for bin in $bins; do
         echo "### $lane $crate: asm check of $bin" | tee -a "$out/$lane.log"
         "$matrix" asm --registry "$subset" --binary "$bin" --target "$target" --out "$out/results/$lane" \

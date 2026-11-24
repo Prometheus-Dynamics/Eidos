@@ -126,5 +126,21 @@ class VerifyPush(unittest.TestCase):
         self.assert_refused(self.verify(), "differs from the record")
 
 
+class LaneGrammar(unittest.TestCase):
+    """Gate-Lanes values: the three shared forms, plus `reused` from older trailers."""
+
+    def test_values(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "gate", pathlib.Path(__file__).resolve().parents[1] / "gate.py")
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
+        for value in ("passed", "passed(3-of-5-reused)", "passed(5-of-5-reused)", "reused"):
+            self.assertTrue(gate.lane_ok(value), value)
+        for value in (gate.COMPILED, "not-run(behind)", "failed", "check-failed", "compiled", ""):
+            self.assertFalse(gate.lane_ok(value), value)
+        self.assertTrue(gate.COMPILED.startswith("not-run("))
+
+
 if __name__ == "__main__":
     unittest.main()
