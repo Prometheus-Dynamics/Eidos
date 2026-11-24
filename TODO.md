@@ -1,12 +1,8 @@
 # Eidos `next`: the work list
 
-One list for the `next` line. `next` was cut from dev 66b14d66 on 2026-11-21. Nothing on this list has started.
+One list for the `next` line. `next` was cut from dev 66b14d66 on 2026-11-21. The port (A1 to A10, with the follow-up fixes) is committed and goes out with the gate-green push of 2026-11-23; the DO queue below is the order from there.
 
-**Targets.** The port goes to the `next` heads of Styx and Daedalus as of 2026-11-21:
-
-- Styx `next` is at 19a86551.
-- Daedalus `next` is at bc8c8ca5.
-- Styx `next` pins Daedalus at e556c523. Eidos uses the Daedalus rev that Styx pins, so the graph holds one Daedalus and one type registry. It moves only when Styx moves.
+**Targets.** The port as pushed builds on Styx `next` d7bf1233 and Daedalus `next` 5d9007e4. The next bump (DO-2) is the pair Daedalus `next` 0ceb8b08 exactly with the Styx `next` head (at or after e0b27255), whose lock must resolve Daedalus to 0ceb8b08. Eidos uses the Daedalus rev that Styx pins, so the graph holds one Daedalus and one type registry; the two pins move together, only as a pair.
 
 **Detail behind section A.** The detail is in the scope note, `$S/gate-speed/styx-next-scope.md`, with file:line for every site. `$S` is `/mnt/nvme-wd/eidos-session`, outside the repository. That note was taken against Styx c6569b44 and Daedalus 576790e6. Since then Styx has moved 16 commits and Daedalus 42, so DO-2 rechecks it against the heads above.
 
@@ -21,26 +17,28 @@ One list for the `next` line. `next` was cut from dev 66b14d66 on 2026-11-21. No
 
 ## DO queue
 
-1. C1 GATE-BOUNDS: finish and land.
-2. A0: recheck the scope note against today's heads.
-3. B1, B6: send the two asks that block the frame work (graph frame layouts, and the Daedalus feature without wgpu).
-4. A1 pins and manifests.
-5. A2 re-exports.
-6. A3 renames.
-7. A4 compat trait.
-8. A9 accel move.
-9. A5.1 to A5.9, the frame model, in order.
-10. A10 pyramids.
-11. A6 eidos-daedalus.
-12. A7 plugin on the loader.
-13. A8 CPU-only node bodies.
-14. A11 build forms.
-15. A12 API review.
-16. D1 to D10, the alpha rows.
-17. C2 to C11, gate work.
-18. A13 no_std tags for MCUs.
+Done: A0 to A10 as committed (see each item's state), B2/B3 dead paths removed, the op-icount regressions of the port fixed, the backend matrix regenerated without the GPU column (E1).
 
-The other B asks go out with DO-3 and are tracked in section B. Sections E, F and G are not queued.
+1. Push `next`: the port commits plus fixes, after a green full gate.
+2. The bump to Daedalus `next` 0ceb8b08 plus the Styx `next` head (see Targets), in one change:
+   - hand-built NodeDecl gets `provider: daedalus_registry::provider!()`; hand-built StepUnit `patch: None`; CPU Setup `readers: None`; hand-built ConfigDecl `self_check: daedalus_registry::self_check::nothing`;
+   - `registry.config_faults()` replaces `config_defaults_match_their_port_defaults` (kept only for fields the helper skips, named);
+   - audit templates and goldens for a graph constant on a wired input (now refused by name); `#[derive(WireForm)]` on linked types a plugin or worker reads;
+   - the fanned-edge policy rule (per_tick for "this frame's" input into a stage that may skip ticks, latest_only for inputs read every tick, FIFO only for backlog) on all six points incl. templates, written once in the graph-author docs, with a skipped-then-fired tick test per graph; the untracked group under a host FIFO edge first;
+   - stage timing back on Daedalus node metrics (B10);
+   - B15: `step` back on the 10 fields via `#[port(min, max, step)]`, the catalog step half restored, and the PR B list (templates, goldens, defaults, test constants and declared defaults that PR B would refuse);
+   - `downscale_missing` description fixed (next frames carry no companion); the graph-overhead benches re-baselined.
+3. PYRAMID-ONCE (under A10).
+4. The following pair (feed_typed type check, codec conversions, the `#[node]` plugin export): fill the plugin node table (A7).
+5. FOLLOWUPS (approved 2026-11-22, `$S/antigravity/FOLLOWUPS.md`): fast PR gate vs milestone qemu gate; emulated-lane test runtime; workspace and test-binary consolidation; file-size split of mega-files; drop wgpu from CPU-only eidos-daedalus once B6 lands. (Item 3, one `CpuRead` per op with a `Copy` `RowSlice` in kernels, landed with the op-icount fixes.)
+6. C1 GATE-BOUNDS: land.
+7. A11 build forms.
+8. A12 API review.
+9. D1 to D10, the alpha rows.
+10. C2 to C11, gate work.
+11. A13 no_std tags for MCUs.
+
+The open B asks are tracked in section B. Sections E, F and G are not queued.
 
 ## A. The port to Styx next and Daedalus next
 
@@ -53,57 +51,62 @@ Dependency order. The site counts come from the scope note.
   - Blocked by: nothing.
   - Done 2026-11-21: rechecked against Styx `19a86551` and Daedalus `bc8c8ca5` (pinned `e556c523`); zero changes in `styx-{format,frame,math,simd,daedalus}` or Daedalus CPU/node/loader crates; all A counts and B1–B10 asks still agree.
 
-- [ ] **A1. MV-PINS: pins and manifests**
+- [x] **A1. MV-PINS: pins and manifests**
+  - State: Done 2026-11-23 (Styx d7bf1233, Daedalus 5d9007e4); next pair in DO-2.
   - What: drop the unused `styx` facade dependency. Replace `styx-core-rs` with the Styx `next` leaf crates (`styx-frame`, `styx-format`, `styx-math` and the rest). Replace `daedalus-rs` with `daedalus` at the rev Styx pins. Change the root and crate manifests and the feature wiring.
   - Why: every other port item builds on the new crates.
   - Done when: the workspace resolves one Styx and one Daedalus, with no dev-line crate left in `Cargo.lock`.
   - Blocked by: A0.
 
-- [ ] **A2. MV-REEXP: core re-exports**
+- [x] **A2. MV-REEXP: core re-exports**
+  - State: Done 2026-11-23.
   - What: `eidos-core` re-exports the format and math types from the Styx `next` crates (`crates/core/src/lib.rs`, `math.rs`, `time.rs`, `sync.rs`).
   - Why: about 2,500 uses of renamed types (`FourCc`, `Resolution`, `ColorSpace`, `Float`) then need no per-site edit.
   - Done when: those types resolve through `eidos-core` with no site edits outside it.
   - Blocked by: A1.
 
-- [ ] **A3. MV-RENAME: renames with a shape change**
+- [x] **A3. MV-RENAME: renames with a shape change**
+  - State: Done 2026-11-23.
   - What: `MediaFormat::new` gains a colour-range argument (83 sites), and `FrameLayoutInfo` becomes `FormatInfo` (60 sites).
   - Why: these don't go through the re-exports.
   - Done when: no site uses the old forms.
   - Blocked by: A2.
 
-- [ ] **A4. MV-COMPAT: the frame compat trait**
+- [x] **A4. MV-COMPAT: the frame compat trait**
+  - State: Done 2026-11-23; views slice their plane once and kernels take a `Copy` `RowSlice` (op-icount fixes).
   - What: a trait in `eidos-frame` that gives ops plane and row access over Styx `next` frames.
   - Why: it absorbs about 1,800 plane and row access lines without editing each op.
   - Done when: ops reach planes and rows only through it, and every op's tests pass unchanged.
   - Blocked by: A3.
 
-- [ ] **A5. MV-FRAME: the frame model, D1 to D9.** One line each:
-  - [ ] **A5.1 (D1) Frames from a pool.**
+- [x] **A5. MV-FRAME: the frame model, D1 to D9.** One line each:
+  - State: Done 2026-11-23 for D1 to D6, D8, D9. Removed rather than ported, until their asks land: crop reuse (B7), the uncached copy-once path (B3), row progress and the sliced paths (B2).
+  - [x] **A5.1 (D1) Frames from a pool.**
     - What: `next` has no frames built from bytes, only `FramePool::acquire`. Op outputs, decoded images, fixtures and readbacks get a pool owner kept in scratch.
     - Why: every frame-producing site breaks otherwise.
     - Done when: no site builds a frame outside a pool, and the zero-alloc tests (`crates/daedalus/tests/zero_alloc.rs`) still pass.
     - Blocked by: A4.
-  - [ ] **A5.2 (D2) Metadata split.**
+  - [x] **A5.2 (D2) Metadata split.**
     - What: `FrameMeta` becomes `FrameEntry` plus the pool's metadata type. Eidos carries crop itself, because `next` has no crop.
     - Why: the detectors read `meta().crop` (coarse.rs, tracked.rs).
     - Done when: crop and the other metadata Eidos needs travel with the frame, through Eidos's metadata type.
     - Blocked by: A5.1. Crop is the ask in B7.
-  - [ ] **A5.3 (D3) Scratch buffers.**
+  - [x] **A5.3 (D3) Scratch buffers.**
     - What: dev's growable `BufferPool` becomes Eidos-owned scratch in `eidos-scratch`, or a fixed `FramePool` sized per graph.
     - Why: `next` has only fixed pools that refuse when full.
     - Done when: no op depends on a growing Styx pool.
     - Blocked by: A5.1.
-  - [ ] **A5.4 (D4) Levels beside the frame.**
+  - [x] **A5.4 (D4) Levels beside the frame.**
     - What: companion and pyramid data moves off the frame into an Eidos value beside it. An ISP-made level is paired with its frame by entry id.
     - Why: `next` frames carry none (247 lines, 50 files).
     - Done when: no site reads levels from the frame. Section A10 holds the pyramid op itself.
     - Blocked by: A5.1.
-  - [ ] **A5.5 (D5) Caller-owned memory.**
+  - [x] **A5.5 (D5) Caller-owned memory.**
     - What: `ExternalBacking` and static regions become `unsafe impl BufferMemory`, with a SAFETY invariant, `debug_assert` and Miri. The firmware's static-flash frame needs a read-only form.
     - Why: `next` makes this trait unsafe, and `eidos-frame` denies unsafe code.
     - Done when: each impl carries its proof, and the no_std smoke tests pass.
     - Blocked by: A5.1. A safe wrapper is the ask in B4.
-  - [ ] **A5.6 (D6) Residency and CPU access.**
+  - [x] **A5.6 (D6) Residency and CPU access.**
     - What: `FrameResidency`, `FrameMutability` and `CpuAccess` map to `MemoryKind` plus sole ownership.
     - Why: `next`'s `CpuAccess` means read or write direction under the same name. That is a silent rename trap.
     - Done when: no site uses the old meaning. The copy-once path for uncached memory is kept, keyed on whatever B3 provides.
@@ -113,18 +116,20 @@ Dependency order. The site counts come from the scope note.
     - Why: `next` frames are complete when acquired, so the sliced path loses its input.
     - Done when: the sliced path has a progress source again, from Styx (ask B2) or produced by Eidos beside the frame, and its tests pass.
     - Blocked by: B2, or a decision to produce progress in Eidos.
-  - [ ] **A5.8 (D8) Clocks.**
+  - [x] **A5.8 (D8) Clocks.**
     - What: `TimestampClock`, `PlatformClock` and `CaptureInstant` are gone; timestamps are monotonic ns. `eidos_core::time::Instant` without std needs a new clock hook.
     - Why: no_std timing and the `stage_timing` join keys depend on them.
     - Done when: no_std builds keep a clock, and stage timing joins without the clock name.
     - Blocked by: A5.1. A Styx hook is the ask in B8.
-  - [ ] **A5.9 (D9) sync.**
+  - [x] **A5.9 (D9) sync.**
     - What: `eidos_core::sync` takes `portable-atomic` and `portable-atomic-util` directly. Those are third-party crates, not a Styx copy.
     - Why: `next` has no sync module.
     - Done when: core builds on every bare target in `scripts/check-nostd.sh`. The riscv32imc lane keeps Styx frames only if B5 lands, and otherwise is recorded as frame-less.
     - Blocked by: A1.
 
-- [ ] **A6. MV-DAED: eidos-daedalus on Daedalus next**
+- [x] **A6. MV-DAED: eidos-daedalus on Daedalus next**
+  - [ ] **A6.1 Nodes take `styx:frame`.** The nodes declare `styx:framelease`; a Styx camera graph delivers `styx:frame`. Move the frame ports to `styx:frame` (or a planner conversion between the two) so Eidos nodes run behind a Styx source. Blocked by B1.
+  - State: Done 2026-11-23; stage timing removed until node metrics are wired (DO-2, B10).
   - What: port `crates/daedalus` (321 lines in 62 files):
     - `#[node]`, `NodeConfig` and `alloc_probe` carry over almost as renames;
     - `ExecutionContext` becomes `Ctx`, and `NodeError` becomes `Fault`;
@@ -135,13 +140,15 @@ Dependency order. The site counts come from the scope note.
   - Blocked by: A5, and B1 for frame plane access.
 
 - [ ] **A7. MV-D10: the plugin on the loader (decision 3)**
+  - State: On the loader 2026-11-23 with an empty NodeDef table; filled by Daedalus's `#[node]` plugin export (DO-4).
   - What: rebuild `crates/daedalus-plugin` with `daedalus_loader::export_plugin!`, `PluginDef` and `NodeDef`, with only fixed-layout data across the boundary. Every value type that crosses gets a structural form. Rewrite `crates/daedalus/tests/dylib_load.rs`.
   - Why: `next` has no Rust-ABI dylibs and no plugin registry.
   - Done when: a host loads the plugin, runs a tag graph, and gets the same output as in-process.
   - Blocked by: A6. The frame crossing the boundary is the ask in B9.
   - Open question for the consumer app, not for Eidos: does it load Eidos as a library through the loader, or compile its nodes in? The in-process path needs none of the flattening.
 
-- [ ] **A8. MV-D11, CPU half: node bodies**
+- [x] **A8. MV-D11, CPU half: node bodies**
+  - State: Done 2026-11-23.
   - What: drop the run-time device switch (`device_from`, `NodeDevice`, `ComputeAffinity`) for CPU-only bodies on `next`.
   - Why: the alpha runs vision on the CPU, and `next` picks bodies at plan time. The GPU half is in E.
   - Done when: no node carries the device switch, and the failure policy holds per node on `next`.
@@ -155,12 +162,17 @@ Dependency order. The site counts come from the scope note.
   - Done 2026-11-21: moved `daedalus-accel` (`5a1404c`) in-repo at `crates/accel`, dropped external git pin, updated `scripts/ci-accel.sh`, `docs/accel/eidos-ops.toml`, and `crates/accel-registry/src/tables.rs`.
 
 - [ ] **A10. Pyramids (decision 1)**
+  - State: `eidos_frame::pyramid` (box levels) landed 2026-11-23; PYRAMID-ONCE below is what is left (DO-3).
   - What: Eidos's own pyramid and level op, and the value that carries levels with a frame through graphs (see A5.4). It may build on `styx_simd::box2_row` for the downscale row.
   - Why: Styx `next` leaves pyramids to graph work, and the detectors, motion and mapping use levels.
   - Done when: every former companion or pyramid user reads Eidos levels, and detector and tracking outputs are byte-identical to dev.
   - Blocked by: A5.4.
   - Removed on next (2026-11-23): the always-off `host_pyramid` stub in crates/daedalus/src/mapping.rs (returned an empty Vec, so the mapper's calibrator was never handed levels; it builds its own half level). Comes back as PYRAMID-ONCE below.
   - [ ] **PYRAMID-ONCE.** One Eidos pyramid value per frame, built once, pool-backed, planner-placed conversion from styx:frame, read by level k by detectors/mapper/LK/dense; replaces SHARED_LEVELS and the four separate downscales; bit-identical 2x2 box.
+    - How: `#[node(.., conversion(cost = ..), state(..))]` from the frame type the nodes read (`styx:framelease` until A6.1, then `styx:frame`) to the pyramid type; every reader borrows `&Pyramid` so Daedalus's CONVERT-ONCE (0ceb8b08) shares one conversion and one state per source output; each reader's edge is latest_only or per_tick (a FIFO would hold pool levels).
+    - Done when: outputs bit-identical (goldens do not move); level buffers from a fixed pool, an empty pool is a counted skip, never an allocation or a block; plain styx:frame readers unchanged; the cost shows as the conversion's own node-metrics time; Explain `added` shows the one shared node with its readers.
+    - After it, separate and off by default: the hardware isp_second standing in for level 1, labelled and measured against the box result.
+    - Blocked by: DO-2.
 
 - [ ] **A11. Static and shared build forms**
   - What: the build forms carried over from the architecture leap, redone for the loader plugin and the in-process crates.
@@ -182,27 +194,31 @@ Dependency order. The site counts come from the scope note.
 
 ## B. Upstream asks
 
-Asks to send, not sent. Eidos doesn't copy dependency features. Each gap is asked of its owner.
+Eidos doesn't copy dependency features; each gap is asked of its owner. Ask texts are in `$S/antigravity/asks/`. State checked against Styx `next` d80afe0c and Daedalus `next` on 2026-11-23. Confirmed sent (2026-11-23): B10, B12, B13, B15 to Daedalus (each has a Daedalus commit). Not confirmed sent: B1, B2, B3, B4, B6, B7, B9 to Styx and B11, B14 to Daedalus; the coordinator takes the Styx asks and A6.1 up with Styx when work resumes.
 
-- [ ] **B1 (G1), Styx:** the graph frame (`StyxFrame`) exposes plane layouts and a way back to the frame. It blocks A6.
+- [ ] **B1 (G1), Styx:** the graph frame (`StyxFrame`) exposes plane layouts and a way back to the frame. Open, no Styx commit. On next the Eidos nodes take `styx:framelease` (crates/daedalus/src/types.rs:47), so a Styx graph's `styx:frame` does not reach them until this lands (see A6.1).
 - [ ] **B2 (G2), Styx:** row progress on frames, for row-slice detection. It blocks A5.7.
   - Removed on next (2026-11-23): sliced-frame handling in the eidos-daedalus tracked group (plan/windows/fine_windows/fine_band slice paths, aruco/sliced.rs) and tests/sliced_frames.rs; on next the nodes get complete frames (no progress), so they read each frame whole. Comes back with B2: dev 66b14d66 crates/daedalus/src/aruco/sliced.rs, tests/sliced_frames.rs; the `sliced_quads` ports are kept inactive.
 - [ ] **B3 (G4), Styx:** a hint that memory is uncached, for the copy-once path. It is needed by A5.6 and by F1.
   - Removed on next (2026-11-23): the copy-once path for frames the CPU reads uncached (ResidentLuma slots, is_uncached, mapping previous_copied; also the eidos-daedalus shared host copies it gated: `shared_resident`, `SharedLevels` copy spares, mapping `ResidentLevels`) and three tests of dev 66b14d66 crates/frame/src/tests/resident.rs: uncached_rows_copied_as_they_become_final_match_one_copy, a_slot_follows_its_frame_from_uncached_to_cached, uncached_copies_allocate_nothing_once_warm (plus, on next, cached_dmabuf_frames_are_read_in_place, which tested only the removed slots). This is the Rockchip copy-once path (O-ROCKUNC): a performance loss on boards whose ISP buffers are mapped uncached, not on the Raze (CM5). Comes back with B3. `ResidentLuma::host_copy` and `refill` stay as library functions.
 - [ ] **B4 (G5), Styx:** a safe wrapper for caller-owned or static memory. It is needed by A5.5.
-- [ ] **B5 (G9), Styx:** critical-section support for targets without compare-and-swap (riscv32imc). It is needed by A5.9 and A13.
+- [x] **B5 (G9), Styx:** critical-section support for targets without compare-and-swap (riscv32imc). Landed: Styx d3638daa (styx-frame `critical-section` feature, bare:riscv32imc lane).
 - [ ] **B6 (G8), Styx:** turning on Styx's Daedalus support must not pull in wgpu and the shared-memory ring. It blocks A1 in a CPU-only build.
 - [ ] **B7 (G10), Styx:** frame crop. It is needed by A5.2.
-- [ ] **B8 (G11), Styx:** a clock hook without std. It is needed by A5.8.
+- [x] **B8 (G11), Styx:** a clock hook without std. Superseded: the clock is Eidos-owned (`eidos_core::time` keeps the platform clock hook, A5.8).
 - [ ] **B9 (G12), Styx:** a C-ABI form of the frame for loader plugins. It is needed by A7.
-- [ ] **B10 (G7), Daedalus:** a per-node custom metric for the stage records. It is needed by A6, for stage timing.
+- [x] **B10 (G7), Daedalus:** a per-node custom metric for the stage records. Landed: Daedalus 5718e20f (node metrics, PR 344) and 24bfd9db (metrics off). The Eidos wiring is DO-2.
+- [ ] **B11, Daedalus:** host input policy `Held` ignored for single-consumer slots. No Daedalus commit found; recheck at DO-2 (per-reader queues, 2f939017, may cover it).
+- [x] **B12, Daedalus:** a const may set one config field through group expansion. Landed: Daedalus e7fdb59b.
+- [x] **B13, Daedalus:** a per-edge policy for group-internal connects. Landed: Daedalus 9fab4fec.
+- [ ] **B14, Daedalus:** fan-out host inputs treated as held, so the domain skips ticking. No Daedalus commit found; recheck at DO-2 (per-reader queues may cover it).
   - Removed on next (2026-11-23): eidos-daedalus `stage-timing` and the NodeTelemetry bridge (was a no-op sink); wire back as its own commit when B10 lands; dev 66b14d66 has the original bridge (crates/daedalus/src/aruco/telemetry.rs).
 
 ## C. Gate work
 
 The gate scripts are shared with dev. Items land on dev, and `next` takes them by merge.
 
-- [ ] **B15, Daedalus: a per-port `step`, with `min`/`max`, on PortDecl and `#[port(...)]`.** A downstream app's catalog and pipeline controls read min, max and step. Ask: `asks/B15-daedalus-port-step-range.md` (approved 2026-11-23; PR A `PortDecl.rule: PortRule { min, max, step, odd, policy }`, PR B plan-time enforcement).
+- [ ] **B15, Daedalus: a per-port `step`, with `min`/`max`, on PortDecl and `#[port(...)]`.** PR A landed (Daedalus eebfca79, `PortDecl.rule`); PR B (plan-time enforcement) waits on the Eidos list from DO-2. A downstream app's catalog and pipeline controls read min, max and step. Ask: `asks/B15-daedalus-port-step-range.md` (approved 2026-11-23; PR A `PortDecl.rule: PortRule { min, max, step, odd, policy }`, PR B plan-time enforcement).
   - Removed on next by the port: the `meta(step = ...)` of 10 config fields (dev 66b14d66: pose.rs 207/227/235/405/413, tracked_config.rs 363, dense.rs 259/271, mapping.rs 151, pnp.rs 109) and the step half of `crates/daedalus/tests/catalog.rs` `metre_and_pixel_ports_step_finely_and_enums_expose_their_options` (now `enums_expose_their_options`).
   - When it lands: put `step` back on those 10 fields, move `min`/`max` to `#[port(min, max, step)]`, restore the step assertions, and list every constant in templates, goldens, defaults and tests that the plan-time range and `#[validate]` checks would refuse (Daedalus PR B waits on that list).
 - [ ] **C1. GATE-BOUNDS (GS-BOUNDS-1 to 5)**
