@@ -303,7 +303,11 @@ def code_files():
 
 
 def is_text(path, code):
-    if not (path.startswith("docs/") or path.endswith(".md") or path.startswith("LICENSE")):
+    if is_notes(path):
+        # Markdown and licences are text even when a script names them: no
+        # build, test or lane reads them (the text checks do).
+        return True
+    if not path.startswith("docs/"):
         return False
     name = os.path.basename(path)
     for p in code:
@@ -707,11 +711,53 @@ def green_record(tree):
     return None
 
 
+def variant_bases(fallback, limit=200):
+    """Per variant, the nearest first-parent ancestor of HEAD whose gate
+    trailers say it passed (or reused) there and whose tree has a green
+    record: the change is everything since then. A variant with no such
+    ancestor within LIMIT commits takes FALLBACK (the merge-base with
+    UPSTREAM)."""
+    bases = {}
+    for c in git("rev-list", "--first-parent", f"--max-count={limit}", "HEAD").split():
+        if len(bases) == len(ALL):
+            break
+        msg = git("log", "-1", "--format=%B", c)
+        trees = [l for l in msg.splitlines() if l.startswith("Gate-Tree:")]
+        if not trees:
+            continue
+        tree = trees[-1].split(":", 1)[1].strip()
+        if tree != git("rev-parse", f"{c}^{{tree}}").strip() or not green_record(tree):
+            continue
+        lanes = parse_trailer(msg)
+        for v in ALL:
+            if v not in bases and lanes.get(v, "").split("(")[0] in STATUS_OK:
+                bases[v] = c
+    if fallback:
+        for v in ALL:
+            bases.setdefault(v, fallback)
+    return bases
+
+
+def select_since(bases):
+    """select_default per distinct base; each variant keeps its own base's verdict."""
+    picks, crates, cache = {}, set(), {}
+    for v in ALL:
+        b = bases[v]
+        if b not in cache:
+            cache[b] = select_default(b)
+        p, c, _ = cache[b]
+        if v in p:
+            picks[v] = p[v]
+            crates |= set(c)
+    return picks, sorted(crates)
+
+
 def cmd_run(a):
     if UPSTREAM == "origin/dev":
         git("fetch", "-q", "origin", check=False)
     base = git("merge-base", UPSTREAM, "HEAD").strip()
-    picks, crates, _ = select_default(base)
+    bases = variant_bases(base) if not a.catch_up else {v: base for v in ALL}
+    picks, crates = select_since(bases)
     behind_now = behind(UPSTREAM)
     blocked = blocks()
     forced = {}
@@ -749,7 +795,8 @@ def cmd_run(a):
                 dropped[v] = reason
     added = expand(a.lanes.replace(",", " ").split()) if a.lanes else []
     selected = ordered([v for v in default if v not in dropped] + added)
-    print("gate: base", base[:12])
+    print("gate: base", base[:12], "| per-lane bases:",
+          " ".join(sorted({f"{bases[v][:9]}" for v in ALL})))
     for v in ALL:
         if v in selected:
             why = "; ".join(sorted(default.get(v, {"--lanes"})))[:200]
