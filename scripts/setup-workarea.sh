@@ -8,7 +8,9 @@
 #
 # Layout (EIDOS_AREA, default /mnt/nvme-wd/eidos):
 #   wt/       worktrees (one stable path per line of work: cargo keys builds by path)
-#   target/   build output (CARGO_TARGET_DIR)
+#   target-sv/  build output of the host steps and op-icount (CARGO_TARGET_DIR),
+#               a btrfs subvolume of its own; target-sv/inlined-intrinsics is one too
+#   lanes-sv/   build output of the emulated lanes (EIDOS_LANES_TARGET_DIR), one too
 #   cache/    disposable caches (safe to delete; rebuilt on demand)
 #   logs/     gate and lane logs (EIDOS_GATE_LOGS)
 # The gate's green-run records stay in ~/.local/state/eidos-gate
@@ -17,7 +19,29 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 AREA=${EIDOS_AREA:-/mnt/nvme-wd/eidos}
 
-mkdir -p "$AREA"/{wt,target,cache,logs}
+mkdir -p "$AREA"/{wt,cache,logs}
+
+# Build output in btrfs subvolumes of its own: compilers writing into the
+# shared tree queue on its b-tree lock (btrfs_tree_read_lock), which io
+# pressure does not show. Styx measured a one-line core edit's rebuild at
+# 62.7 s in the shared tree and 18.9 s in a subvolume (median of 6, load
+# 90-137). No sudo and no mount change: `btrfs subvolume create` needs
+# only write access, and `rm -rf` removes one. Elsewhere, plain dirs.
+# They start empty: never seed them from an old target. rustc lists deps/ on
+# every invocation, and an old target's deps/ (tens of thousands of stale
+# entries) costs more than the subvolume saves (Orion: a reflink-seeded
+# subvolume 66 s, a fresh one 46 s, the shared tree 178 s; load 91-192).
+subvol() {
+    [ -e "$1" ] && return 0
+    if [ "$(stat -f -c %T "$(dirname "$1")")" = btrfs ] && command -v btrfs >/dev/null 2>&1; then
+        btrfs subvolume create "$1" >/dev/null
+    else
+        mkdir -p "$1"
+    fi
+}
+subvol "$AREA/target-sv"
+subvol "$AREA/target-sv/inlined-intrinsics"
+subvol "$AREA/lanes-sv"
 
 missing=()
 need() { command -v "$1" >/dev/null 2>&1 || missing+=("$1 ($2)"); }
@@ -40,10 +64,12 @@ fi
 
 cat >"$AREA/env.sh" <<EOF
 # Written by scripts/setup-workarea.sh; source it.
-export EIDOS_AREA="$AREA"
-export CARGO_TARGET_DIR="$AREA/target"
-export EIDOS_GATE_LOGS="$AREA/logs/gate"
-export OPM_TMP="$AREA/cache/opm"
+# Defaults only: a caller's own setting wins (an experiment's own target dir).
+export EIDOS_AREA="\${EIDOS_AREA:-$AREA}"
+export CARGO_TARGET_DIR="\${CARGO_TARGET_DIR:-$AREA/target-sv}"
+export EIDOS_LANES_TARGET_DIR="\${EIDOS_LANES_TARGET_DIR:-$AREA/lanes-sv}"
+export EIDOS_GATE_LOGS="\${EIDOS_GATE_LOGS:-$AREA/logs/gate}"
+export OPM_TMP="\${OPM_TMP:-$AREA/cache/opm}"
 EOF
 mkdir -p "$AREA/logs/gate" "$AREA/cache/opm"
 

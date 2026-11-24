@@ -5,6 +5,7 @@
 #
 #   scripts/nice-run.sh cargo test -p eidos-mask
 #   NICE_RUN_MEM=16G scripts/nice-run.sh scripts/gate.sh
+#   CARGO_TARGET_DIR=/elsewhere scripts/nice-run.sh cargo build   # the caller's own dir wins
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 AREA=${EIDOS_AREA:-/mnt/nvme-wd/eidos}
