@@ -4,7 +4,7 @@ One list for the `next` line. `next` was cut from dev 66b14d66 on 2026-11-21. Th
 
 **Targets.** The port as pushed builds on Styx `next` d7bf1233 and Daedalus `next` 5d9007e4. The next bump (DO-2) is the pair Daedalus `next` 0ceb8b08 exactly with the Styx `next` head (at or after e0b27255), whose lock must resolve Daedalus to 0ceb8b08. Eidos uses the Daedalus rev that Styx pins, so the graph holds one Daedalus and one type registry; the two pins move together, only as a pair.
 
-**Detail behind section A.** The detail is in the scope note, `$S/gate-speed/styx-next-scope.md`, with file:line for every site. `$S` is `/mnt/nvme-wd/eidos-session`, outside the repository. That note was taken against Styx c6569b44 and Daedalus 576790e6. Since then Styx has moved 16 commits and Daedalus 42, so DO-2 rechecks it against the heads above.
+**Detail behind section A.** The scope note it cited was deleted with the scratch area in the 2026-11-23 cleanup; section A is done except the items still open below, and each open item carries its own detail.
 
 **The user's decisions, 2026-11-21.** The list is built on these:
 
@@ -19,7 +19,13 @@ One list for the `next` line. `next` was cut from dev 66b14d66 on 2026-11-21. Th
 
 Done: A0 to A10 as committed (see each item's state), B2/B3 dead paths removed, the op-icount regressions of the port fixed, the backend matrix regenerated without the GPU column (E1).
 
-1. Push `next`: the port commits plus fixes, after a green full gate.
+0. **SPEED, the only work now (user rule 2026-11-24, the one-minute rule):** every build, check, gate, simulation and emulation finishes in under 60 s wall, also at machine load 100. Cuts K0 to K9 from the time inventory (`/mnt/ssd-samsung/coordinator/time-inventory/eidos.md`), landed in batches, each gated once, measured (median wall and load) against the 2026-11-23 numbers: full gate 8,988 s, TODO re-gate 1,525 s, op-icount 1,275 s, host 712 s.
+   - Batch 1: K0 docs/notes push without a gate; K1 per-lane selection bases; K2 op-icount content keys; C1 GATE-BOUNDS (86ea71b1); the working area and its setup script (`scripts/setup-workarea.sh`, `scripts/nice-run.sh`).
+   - Batch 2: K7 side-by-side tracks, K8 host nextest and split slow host tests.
+   - Batch 3: K6 emulated opt-level 2, K3 qemu counting plugin, K9 CARGO_INCREMENTAL=0.
+   - Batch 4: K4 pipeline tests per ISA (kernel conformance on all 7 variants with the exact inputs the pipelines produce; a change to a variant's code runs its full pipeline; the all-7 sweep nightly), K5 small fixtures that reach the same code paths (full size kept on the host).
+   The items below wait until speed is done.
+1. Push `next`: done 2026-11-23 (37fed761).
 2. The bump to Daedalus `next` 0ceb8b08 plus the Styx `next` head (see Targets), in one change:
    - hand-built NodeDecl gets `provider: daedalus_registry::provider!()`; hand-built StepUnit `patch: None`; CPU Setup `readers: None`; hand-built ConfigDecl `self_check: daedalus_registry::self_check::nothing`;
    - `registry.config_faults()` replaces `config_defaults_match_their_port_defaults` (kept only for fields the helper skips, named);
@@ -30,7 +36,7 @@ Done: A0 to A10 as committed (see each item's state), B2/B3 dead paths removed, 
    - `downscale_missing` description fixed (next frames carry no companion); the graph-overhead benches re-baselined.
 3. PYRAMID-ONCE (under A10).
 4. The following pair (feed_typed type check, codec conversions, the `#[node]` plugin export): fill the plugin node table (A7).
-5. FOLLOWUPS (approved 2026-11-22, `$S/antigravity/FOLLOWUPS.md`): fast PR gate vs milestone qemu gate; emulated-lane test runtime; workspace and test-binary consolidation; file-size split of mega-files; drop wgpu from CPU-only eidos-daedalus once B6 lands. (Item 3, one `CpuRead` per op with a `Copy` `RowSlice` in kernels, landed with the op-icount fixes.)
+5. FOLLOWUPS (approved 2026-11-22; the list is this line): fast PR gate vs milestone qemu gate; emulated-lane test runtime; workspace and test-binary consolidation; file-size split of mega-files; drop wgpu from CPU-only eidos-daedalus once B6 lands. (Item 3, one `CpuRead` per op with a `Copy` `RowSlice` in kernels, landed with the op-icount fixes.)
 6. C1 GATE-BOUNDS: land.
 7. A11 build forms.
 8. A12 API review.
@@ -194,7 +200,7 @@ Dependency order. The site counts come from the scope note.
 
 ## B. Upstream asks
 
-Eidos doesn't copy dependency features; each gap is asked of its owner. Ask texts are in `$S/antigravity/asks/`. State checked against Styx `next` d80afe0c and Daedalus `next` on 2026-11-23. Confirmed sent (2026-11-23): B10, B12, B13, B15 to Daedalus (each has a Daedalus commit). Not confirmed sent: B1, B2, B3, B4, B6, B7, B9 to Styx and B11, B14 to Daedalus; the coordinator takes the Styx asks and A6.1 up with Styx when work resumes.
+Eidos doesn't copy dependency features; each gap is asked of its owner. Ask texts are in `docs/upstream-asks.md`. State checked against Styx `next` d80afe0c and Daedalus `next` on 2026-11-23. Confirmed sent (2026-11-23): B10, B12, B13, B15 to Daedalus (each has a Daedalus commit). Not confirmed sent: B1, B2, B3, B4, B6, B7, B9 to Styx and B11, B14 to Daedalus; the coordinator takes the Styx asks and A6.1 up with Styx when work resumes.
 
 - [ ] **B1 (G1), Styx:** the graph frame (`StyxFrame`) exposes plane layouts and a way back to the frame. Open, no Styx commit. On next the Eidos nodes take `styx:framelease` (crates/daedalus/src/types.rs:47), so a Styx graph's `styx:frame` does not reach them until this lands (see A6.1).
 - [ ] **B2 (G2), Styx:** row progress on frames, for row-slice detection. It blocks A5.7.
@@ -324,14 +330,14 @@ The alpha is for the Raze (CM5) only. Vision runs on the CPU (decision 4). Timin
   - What: recover the run-proposal cost, then the flat-tile skip (2b) and 2c. Recall never drops.
   - Why: detector speed under recall-before-speed.
   - Done when: the cost is at or below dev, with no tag lost on any gate.
-  - Blocked by: nothing for code. This is a paused lane, on branch `archive/wt-2026-11-19/decode-quads`.
+  - Blocked by: nothing for code. The paused work is commit b99b765f, archived, unbranched.
 - [ ] **D8. A76 remap_cubic regression**
   - What: 72.8M to 76.9M instructions after f71afb54.
   - Why: an open rise on the board core.
   - Done when: it is explained, then fixed or accepted.
   - Blocked by: nothing.
 - [ ] **D9. CM5 measurement backlog**
-  - What: the board timings queued in `$S/cm5-pending.md`: live_map, covariance, coasting, forward-backward, map ticks and others. The kit is at `$S/board-kit-2026-11-16`.
+  - What: the board timings listed in `docs/cm5-backlog.md`. The board kit was deleted in the 2026-11-23 cleanup; rebuild it as a script in this repo when this starts.
   - Why: x86 underestimates the board, by about 3x on refine.
   - Done when: each entry is run or retired.
   - Blocked by: a CM5 slot.
@@ -368,7 +374,7 @@ Deferred by the user on 2026-11-21 (decision 4): "the alpha runs vision on the C
 The code is written or not needed. Timing or conformance waits on the board.
 
 - [ ] **F1. Uncached frames on Rockchip: copy-once path.** Written; [board: Rockchip]; needs B3 on `next`.
-- [ ] **F2. RVV kernels: what's left.** Written. Also the paused Canny RVV (branch `archive/wt-2026-11-19/op-bounds`, lint fixes unbuilt) and Lab, median r2, HSV, luv_to_rgb RVV and the heat map. Timing needs [board: K230D].
+- [ ] **F2. RVV kernels: what's left.** Written. Also Lab, median r2, HSV, luv_to_rgb RVV and the heat map. Timing needs [board: K230D].
 - [ ] **F3. armv7 NEON for LK and features.** Timing needs [board: Flame].
 - [ ] **F4. In-order A53 and A55 NEON variants.** Written; [board: Rockchip].
 - [ ] **F5. Rockchip tiers (RK3576, RK3588S, RK3562, RK3566).** A measurement only; [board: Rockchip].
@@ -408,7 +414,7 @@ Superseded by `next` or by the 2026-11-21 decisions:
 These are run only when the user calls a release:
 
 - the full gate green on the commit, with its `Gate-Lanes` record and `scripts/release-check.sh`;
-- the mapper gate (`$S/seeds/gate10.py`) and the relocalization checks;
+- the mapper gate (10 seeds, statistically; its script was deleted with the scratch area and is rebuilt in `scripts/` before the next release) and the relocalization checks;
 - the tracked aruco signature;
 - the dense quality gate;
 - `accel-matrix render --release`;
