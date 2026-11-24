@@ -45,9 +45,13 @@ prints the commit trailers for the current tree's green record:
   Gate-Lanes: host:checks=passed host:main=passed ... armv7:neon0=not-run(behind)
   Gate-Tree: <tree id>
 
-`gate.py verify-push` (safe_push.sh) refuses a push whose tip has no trailers,
-whose trailers differ from a green record of their tree, or whose tree differs
-from it other than by files the push's base moved and the change did not touch.
+`gate.py verify-push` (safe_push.sh) refuses a push whose trailers differ from
+a green record of their tree, or whose CODE tree differs from it other than by
+files the push's base moved and the change did not touch. Docs and notes
+(Markdown, licences: `is_notes`) are not code: commits above the gated commit
+that change only those push without a gate run, after the text checks
+(ci.sh checks). The trailers are read from the nearest first-parent commit
+that has them.
 
 Behind. `lanes-behind.sh [REV]` reads the trailers of REV's first-parent
 history and the catch-up records: per variant, the last commit it passed at
@@ -846,13 +850,60 @@ def cmd_trailer(a):
     print(f"Gate-Tree: {tree}")
 
 
+def is_notes(path):
+    """Docs and notes: Markdown anywhere and the licence texts. No build, test
+    or lane reads them (the text checks do, and verify-push runs those), so a
+    commit that changes only these never costs a gate run. Data under docs/
+    (eidos-ops.toml, the op-icount baseline, the matrix CSV) is code."""
+    name = os.path.basename(path)
+    return path.endswith(".md") or name.startswith("LICENSE")
+
+
+def code_paths(paths):
+    return {p for p in paths if not is_notes(p)}
+
+
+def gated_ancestor(head, limit=64):
+    """The nearest first-parent commit with gate trailers, and the commits
+    above it (newest first)."""
+    above = []
+    for c in git("rev-list", "--first-parent", f"--max-count={limit}", head).split():
+        msg = git("log", "-1", "--format=%B", c)
+        lanes = [l for l in msg.splitlines() if l.startswith("Gate-Lanes:")]
+        trees = [l for l in msg.splitlines() if l.startswith("Gate-Tree:")]
+        if lanes and trees:
+            return c, lanes[-1], trees[-1].split(":", 1)[1].strip(), above
+        above.append(c)
+    return None, None, None, above
+
+
+def run_text_checks():
+    """The text checks a notes-only change needs (ci.sh checks: formatting,
+    file sizes, names, inventory, gate settings). Seconds, not a gate."""
+    if os.environ.get("EIDOS_VERIFY_PUSH_NO_TEXT_CHECKS") == "1":  # unit tests only
+        return
+    r = subprocess.run([os.path.join(ROOT, "scripts", "ci.sh"), "checks"], cwd=ROOT)
+    if r.returncode:
+        sys.exit("REFUSED: the text checks failed on the notes-only commits (scripts/ci.sh checks)")
+
+
 def cmd_verify_push(a):
     head = git("rev-parse", a.rev).strip()
-    msg = git("log", "-1", "--format=%B", head)
-    lanes_line = [l for l in msg.splitlines() if l.startswith("Gate-Lanes:")]
-    tree_line = [l for l in msg.splitlines() if l.startswith("Gate-Tree:")]
-    if not lanes_line or not tree_line:
-        sys.exit("REFUSED: the tip commit has no Gate-Lanes/Gate-Tree trailers (scripts/gate.sh --trailer)")
+    gated, lanes_trailer, tested_trailer, above = gated_ancestor(head)
+    if gated is None:
+        sys.exit("REFUSED: no commit in the tip's first-parent history has Gate-Lanes/Gate-Tree trailers (scripts/gate.sh --trailer)")
+    lanes_line = [lanes_trailer]
+    tree_line = [f"Gate-Tree: {tested_trailer}"]
+    notes_only = False
+    if above:
+        changed = set(git("diff", "--name-only", gated, head).split())
+        code = code_paths(changed)
+        if code:
+            sys.exit(f"REFUSED: the commits above the gated commit {gated[:12]} change code, not only docs and notes "
+                     f"({' '.join(sorted(code)[:5])}); gate the tip (scripts/gate.sh --trailer)")
+        run_text_checks()
+        notes_only = True
+        print(f"gate: {len(above)} docs/notes-only commit(s) above gated {gated[:12]}; text checks passed, no gate run needed")
     tested = tree_line[-1].split(":", 1)[1].strip()
     rec = green_record(tested)
     if not rec:
@@ -862,16 +913,22 @@ def cmd_verify_push(a):
                  f"  commit: {lanes_line[-1]}\n  record: {rec[5]}")
     tree = git("rev-parse", f"{head}^{{tree}}").strip()
     if tree != tested:
+        # Compare the CODE trees: docs and notes never need a gate.
         base = rec[1]
-        moved = set(git("diff", "--name-only", base, a.onto).split())
-        mine = set(git("diff", "--name-only", base, tested).split())
-        differs = set(git("diff", "--name-only", tested, tree).split())
-        if moved & mine:
-            sys.exit(f"REFUSED: dev changed files the change also changes ({' '.join(sorted(moved & mine)[:5])}); rerun the gate")
-        if not differs <= moved:
-            sys.exit(f"REFUSED: the pushed tree differs from the tested one in files dev did not move "
-                     f"({' '.join(sorted(differs - moved)[:5])}); rerun the gate")
-        print(f"gate: tested tree {tested[:12]}, pushed after a rebase over {len(differs)} files dev moved")
+        moved = code_paths(git("diff", "--name-only", base, a.onto).split())
+        mine = code_paths(git("diff", "--name-only", base, tested).split())
+        differs = code_paths(git("diff", "--name-only", tested, tree).split())
+        if not differs:
+            if not notes_only:
+                run_text_checks()
+            print(f"gate: tested tree {tested[:12]}; the pushed tree differs only in docs and notes")
+        else:
+            if moved & mine:
+                sys.exit(f"REFUSED: dev changed files the change also changes ({' '.join(sorted(moved & mine)[:5])}); rerun the gate")
+            if not differs <= moved:
+                sys.exit(f"REFUSED: the pushed tree differs from the tested one in files dev did not move "
+                         f"({' '.join(sorted(differs - moved)[:5])}); rerun the gate")
+            print(f"gate: tested tree {tested[:12]}, pushed after a rebase over {len(differs)} files dev moved")
     bl = blocks()
     for v in bl:
         if rec[5].find(f"{v}=passed") < 0 and rec[5].find(f"{v}=reused") < 0:

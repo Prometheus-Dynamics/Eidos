@@ -5,8 +5,8 @@ root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root_dir"
 
 # `scripts/ci.sh checks` runs only the text checks (formatting, file sizes,
-# names, the acceleration inventory): what a change to documentation alone
-# needs (scripts/gate.sh). With no argument everything runs.
+# names, the acceleration inventory) and the push check's unit test: what a
+# change to documentation alone needs (scripts/gate.sh, gate.py verify-push). With no argument everything runs.
 case "${1:-all}" in
     all | checks) only=${1:-all} ;;
     *) echo "usage: scripts/ci.sh [checks]" >&2; exit 2 ;;
@@ -38,6 +38,9 @@ python3 "$root_dir/scripts/accel_inventory.py" check
 
 echo "==> Checking that no code reads the gate's own settings (EIDOS_GATE_*, EIDOS_LANES_*)"
 "$root_dir/scripts/check-gate-env.sh"
+
+echo "==> Testing the gate's push check (verify-push: docs and notes cost no gate run)"
+python3 -m unittest -q "$root_dir/scripts/tests/test_gate_verify_push.py"
 
 if [ "$only" = checks ]; then
     exit 0
