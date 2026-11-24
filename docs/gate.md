@@ -113,15 +113,21 @@ warning). Only processes of the case's own tree are ever signalled.
 The gate runs beside other work on the machine through `scripts/nice-run.sh`:
 
 ```
-systemd-run --user --scope -q -p CPUWeight=1 -p MemoryMax=8G -p MemorySwapMax=0 \
+systemd-run --user --scope -q -p CPUWeight=100 -p MemoryMax=8G -p MemorySwapMax=0 \
     taskset -c 6-31 nice -n 10 scripts/gate.sh
 ```
 
-Nice 10 is the one level all heavy work of every dep on this machine runs
-at. `nice` only orders processes within one cgroup and every scope is its own
-cgroup, so across scopes the scope's `CPUWeight` decides the share: at 1 the
-gate yields to every scope at the default 100. Under it wall time means
-nothing; the bounds above use CPU time and progress only.
+CPU weight 100 (the default) with nice 10 inside the scope is what every
+dep's heavy work on this machine runs at: `nice` only orders processes within
+one cgroup and every scope is its own cgroup, so between scopes the weight
+decides the share, and one weight for all keeps any dep from starving
+another's runs. Wall time still varies with the load; the bounds above use CPU
+time and progress only.
+
+Logs: every gate writes its own directory under `EIDOS_GATE_LOGS` (default
+`$EIDOS_AREA/logs/gate`, `/mnt/nvme-wd/eidos/logs/gate`), never a temporary
+or session directory, so a landed gate's logs can always be checked again by
+their end markers.
 
 ## Reuse
 

@@ -919,7 +919,11 @@ def cmd_run(a):
     if not selected and not check:
         sys.exit("gate: nothing selected")
     tree = worktree_tree()
-    logdir = tempfile.mkdtemp(prefix="eidos-gate.", dir=os.environ.get("EIDOS_GATE_LOGS"))
+    # Kept for re-checking a landed gate by its end markers: never a temporary dir.
+    logs = os.environ.get("EIDOS_GATE_LOGS") or os.path.join(
+        os.environ.get("EIDOS_AREA", "/mnt/nvme-wd/eidos"), "logs", "gate")
+    os.makedirs(logs, exist_ok=True)
+    logdir = tempfile.mkdtemp(prefix="eidos-gate.", dir=logs)
     print("gate: logs in", logdir)
     status = run_selection(selected, crates, tree, logdir, check=check)
     for v, reason in dropped.items():
