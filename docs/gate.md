@@ -110,15 +110,17 @@ alone:
 A case's tree must be gone when it ends: leftovers are killed and named (a
 warning). Only processes of the case's own tree are ever signalled.
 
-The gate runs at idle CPU weight beside other work on the machine:
+The gate runs beside other work on the machine through `scripts/nice-run.sh`:
 
 ```
 systemd-run --user --scope -q -p CPUWeight=1 -p MemoryMax=8G -p MemorySwapMax=0 \
-    taskset -c 6-31 nice -n 19 scripts/gate.sh
+    taskset -c 6-31 nice -n 10 scripts/gate.sh
 ```
 
-`nice` only orders processes within one cgroup and every scope is its own
-cgroup, so the scope's `CPUWeight=1` is what yields. Under it wall time means
+Nice 10 is the one level all heavy work of every dep on this machine runs
+at. `nice` only orders processes within one cgroup and every scope is its own
+cgroup, so across scopes the scope's `CPUWeight` decides the share: at 1 the
+gate yields to every scope at the default 100. Under it wall time means
 nothing; the bounds above use CPU time and progress only.
 
 ## Reuse
