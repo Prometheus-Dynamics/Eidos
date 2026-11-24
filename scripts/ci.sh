@@ -39,10 +39,11 @@ python3 "$root_dir/scripts/accel_inventory.py" check
 echo "==> Checking that no code reads the gate's own settings (EIDOS_GATE_*, EIDOS_LANES_*)"
 "$root_dir/scripts/check-gate-env.sh"
 
-echo "==> Testing the gate's push check (verify-push: docs and notes cost no gate run)"
-python3 -m unittest -q "$root_dir/scripts/tests/test_gate_verify_push.py"
+echo "==> Testing the gate: verify-push (docs and notes cost no gate run), and no false pass"
+python3 -m unittest -q "$root_dir/scripts/tests/test_gate_verify_push.py" "$root_dir/scripts/tests/test_gate_false_pass.py"
 
 if [ "$only" = checks ]; then
+    echo "CI_DONE checks"
     exit 0
 fi
 
@@ -78,3 +79,4 @@ echo "==> Running the acceleration inventory's generator tests"
 echo "==> Running the row-parallel tests with Rayon"
 "$root_dir/scripts/pool-slots.sh" "${EIDOS_RAYON_TEST_SLOTS:-4}" \
     cargo test -p eidos-filter -p eidos-mask -p eidos-motion -p eidos-draw --features rayon
+echo "CI_DONE all"

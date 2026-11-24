@@ -516,6 +516,13 @@ class Runner:
             if self.pool:
                 self.pool.give(held)
         wall = time.monotonic() - t0
+        marker = end_marker(cmd)
+        if rc == 0 and marker:
+            with open(log, errors="replace") as f:
+                if not re.search(marker, f.read(), re.M):
+                    with self.lock:
+                        print(f"==> gate: {name}: exit 0 without its end marker ({marker}): failed", flush=True)
+                    rc = 1
         try:
             u, s_ = open(log + ".time").read().split()[-2:]
             cpu = float(u) + float(s_)
@@ -613,7 +620,7 @@ def run_selection(selected, crates, tree, logdir, check=()):
             rcs = [runner.piece("ci", ["scripts/ci.sh"], env)]
             for section in ("host-scalar", "host-x86-simd", "smoke"):
                 rcs.append(runner.piece(f"nostd-{section}", ["scripts/check-nostd.sh", section], env))
-            mark(["host:main"], max(rcs))
+            mark(["host:main"], steps_rc(rcs))
             mark(["host:checks"], rcs[0])  # ci.sh runs the checks first
         elif "host:checks" in sel:
             mark(["host:checks"], runner.piece("ci-checks", ["scripts/ci.sh", "checks"], env))
@@ -655,7 +662,6 @@ def run_selection(selected, crates, tree, logdir, check=()):
         open(results, "w").close()
         rc = runner.piece(f"lane-{lane}", ["scripts/ci-backend-lanes.sh", lane, "0", "1"], lenv)
         rows = [l.rstrip("\n").split("\t") for l in open(results) if l.strip()]
-        any_fail = any(r[5] == "fail" for r in rows)
         nokey = sum(1 for r in rows if r[1] != "*" and r[6] == "-" and r[5] != "not-run")
         if nokey:
             print(f"==> gate: lane-{lane}: {nokey} of {len(rows)} runs had no content key (not reusable; see the lane log)")
@@ -663,18 +669,11 @@ def run_selection(selected, crates, tree, logdir, check=()):
             if v not in variants and f"{lane}:{v}" in check:
                 # The lane's build is the same for every variant: this one compiled, did not run.
                 status[f"{lane}:{v}"] = COMPILED if rc == 0 else "check-failed"
-        for v in variants:
-            # not-run rows: crates with no tests of their own (built, not run).
-            mine = [r[5] for r in rows if r[1] in (v, "*") and r[5] != "not-run"]
-            if "fail" in mine or (rc != 0 and not any_fail):
-                # A failed step outside the runs (`*`), or a failure the lane
-                # did not attribute, fails every selected variant of the lane.
-                st = "failed"
-            elif any(s == "reused" for s in mine):
-                # The shared grammar: N of the variant's M runs reused a green run's result.
-                st = f"passed({sum(s == 'reused' for s in mine)}-of-{len(mine)}-reused)"
-            else:
-                st = "passed"
+        # The starved rerun's log, when there was one, holds the run that counted.
+        logs = [os.path.join(logdir, f"lane-{lane}{sfx}.log") for sfx in (" (rerun, starved)", "")]
+        log = next((l for l in logs if os.path.exists(l)), "")
+        done = lane_done(open(log, errors="replace").read() if log else "")
+        for v, st in variant_statuses(variants, rows, rc, done).items():
             status[f"{lane}:{v}"] = st
         if lane == "aarch64":
             icount = icount_crates(crates)
@@ -721,6 +720,60 @@ def run_selection(selected, crates, tree, logdir, check=()):
     print(f"==> gate: {'serial' if serial else 'two tracks'}: wall {wall:.0f}s cpu {cpu:.0f}s"
           f" (pieces summed wall {sum(r[2] for r in runner.rows):.0f}s)")
     return status
+
+
+# The line each gate script prints as its last, after every step it runs passed:
+# a step whose log lacks it did not run to its end, whatever its exit status.
+END_MARKERS = {
+    "ci.sh": r"^CI_DONE ",
+    "check-nostd.sh": r"^no_std checks passed",
+    "ci-backend-lanes.sh": r"^LANE_DONE ",
+    "op-icount-check.sh": r"^OP_ICOUNT_DONE fail=0 ",
+}
+
+
+def end_marker(cmd):
+    return END_MARKERS.get(os.path.basename(cmd[0])) if cmd else None
+
+
+def steps_rc(rcs):
+    """The exit status of a lane made of several steps: 0 only when every step
+    returned exactly 0. A step whose process was killed returns a negative
+    status from subprocess, so max() would have passed it."""
+    return 0 if rcs and all(rc == 0 for rc in rcs) else 1
+
+
+def lane_done(text):
+    """The `fail=N` of the lane script's last LANE_DONE line, or None when the
+    script did not reach its end (scripts/ci-backend-lanes.sh prints it last)."""
+    found = None
+    for line in text.splitlines():
+        m = re.match(r"LANE_DONE .* fail=(\d+)\s*$", line)
+        if m:
+            found = int(m.group(1))
+    return found
+
+
+def variant_statuses(variants, rows, rc, done):
+    """Each selected variant's status from the lane's result rows (lane,
+    variant, crate, kind, name, pass|fail|reused|not-run, key), the lane's exit
+    status and its LANE_DONE fail count. A variant passes only when it has rows,
+    none failed, and the lane proved it finished: LANE_DONE printed with a fail
+    count equal to the fail rows (a run the rows do not show fails everything)."""
+    fails = sum(1 for r in rows if r[5] == "fail")
+    whole = done is not None and done == fails and (rc == 0) == (fails == 0)
+    out = {}
+    for v in variants:
+        # not-run rows: crates with no tests of their own (built, not run).
+        mine = [r[5] for r in rows if r[1] in (v, "*") and r[5] != "not-run"]
+        if not whole or not mine or "fail" in mine:
+            out[v] = "failed"
+        elif any(s == "reused" for s in mine):
+            # The shared grammar: N of the variant's M runs reused a green run's result.
+            out[v] = f"passed({sum(s == 'reused' for s in mine)}-of-{len(mine)}-reused)"
+        else:
+            out[v] = "passed"
+    return out
 
 
 def trailer_of(status):

@@ -267,6 +267,7 @@ def run(a):
         say(f"==> bound: {a.key}: {verdict.upper()} ({detail}); wall {wall:.0f}s")
     path = records_file()
     if rc == 0 and path:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "a") as f:
             f.write(f"{a.key}\t{cpu:.1f}\t{wall:.1f}\t{time.strftime('%Y-%m-%dT%H:%M:%S')}\n")
     return rc
