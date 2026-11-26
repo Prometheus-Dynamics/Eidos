@@ -20,6 +20,7 @@ mod packed_color_rows;
 mod portable_simd;
 mod pyramid;
 mod resident;
+mod rgb565;
 mod roi_chroma;
 mod row_blend_border;
 mod row_core;

@@ -58,6 +58,7 @@ mod output;
 mod pixels;
 pub mod pyramid;
 mod resident;
+pub mod rgb565;
 #[doc(hidden)]
 pub mod row_execution;
 #[doc(hidden)]
