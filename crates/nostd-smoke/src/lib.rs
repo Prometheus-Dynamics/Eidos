@@ -54,6 +54,8 @@ use eidos_core::{
 };
 use eidos_mask::{Components, LabelImage};
 
+#[cfg(test)]
+mod minimal;
 mod ops_calibration;
 pub mod ops_color;
 mod ops_contour;
@@ -869,5 +871,32 @@ mod tests {
         let rows = frame.visible_rows(0).unwrap();
         let first = rows.iter().next().unwrap();
         assert_eq!(first.data().as_ptr(), PIXELS.as_ptr());
+    }
+
+    #[test]
+    fn minimal_direct_pipeline_runs() {
+        let edge_buf: &'static mut [u8] =
+            Box::leak(vec![0u8; minimal::FRAME_BYTES].into_boxed_slice());
+        let mask_buf: &'static mut [u8] =
+            Box::leak(vec![0u8; minimal::FRAME_BYTES].into_boxed_slice());
+        let summary = minimal::run_direct(edge_buf, mask_buf).expect("minimal direct pipeline");
+        assert!(
+            summary.otsu_level > 60 && summary.otsu_level < 220,
+            "unexpected Otsu level: {}",
+            summary.otsu_level
+        );
+        assert!(
+            summary.keypoint_count >= 4,
+            "expected corners on nested squares, got {}",
+            summary.keypoint_count
+        );
+        assert_ne!(summary.rgb565_hash, 0);
+        // Second run on fresh buffers must be byte-identical.
+        let edge_buf2: &'static mut [u8] =
+            Box::leak(vec![0u8; minimal::FRAME_BYTES].into_boxed_slice());
+        let mask_buf2: &'static mut [u8] =
+            Box::leak(vec![0u8; minimal::FRAME_BYTES].into_boxed_slice());
+        let summary2 = minimal::run_direct(edge_buf2, mask_buf2).expect("second run");
+        assert_eq!(summary, summary2);
     }
 }

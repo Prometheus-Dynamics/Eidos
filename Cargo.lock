@@ -970,6 +970,7 @@ dependencies = [
  "eidos-contour",
  "eidos-core",
  "eidos-draw",
+ "eidos-features",
  "eidos-filter",
  "eidos-frame",
  "eidos-geometry",
