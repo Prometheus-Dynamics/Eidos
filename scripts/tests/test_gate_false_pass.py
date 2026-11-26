@@ -165,5 +165,23 @@ class Steps(unittest.TestCase):
         self.assertNotEqual(gate.steps_rc(rcs), 0, rcs)
 
 
+class Keys(unittest.TestCase):
+    """The working area's own variables never stop a run from getting a content key."""
+
+    def test_area_is_not_a_test_input(self):
+        spec = importlib.util.spec_from_file_location("gate_keys", ROOT / "scripts" / "gate_keys.py")
+        keys = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(keys)
+        old = os.environ.get("EIDOS_AREA")
+        os.environ["EIDOS_AREA"] = str(ROOT)  # a directory, as env.sh sets it
+        try:
+            self.assertNotIn("EIDOS_AREA", keys.env_names())
+        finally:
+            if old is None:
+                os.environ.pop("EIDOS_AREA")
+            else:
+                os.environ["EIDOS_AREA"] = old
+
+
 if __name__ == "__main__":
     unittest.main()
