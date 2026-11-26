@@ -49,7 +49,8 @@ ENV_PREFIXES = ("EIDOS_", "ACCEL_", "ARM_", "RVV_", "QEMU_", "CARGO_", "RUST", "
                 "VK_", "LD_", "RAYON_")
 # The gate's bookkeeping: where tokens and records live, and how many jobs build
 # (a build's output is keyed by content already).
-ENV_SKIP = {"EIDOS_QEMU_TOKENS", "CARGO_BUILD_JOBS", "CARGO_MAKEFLAGS"}
+# EIDOS_AREA: the working area (scripts/setup-workarea.sh), a directory no test reads.
+ENV_SKIP = {"EIDOS_QEMU_TOKENS", "EIDOS_AREA", "CARGO_BUILD_JOBS", "CARGO_MAKEFLAGS"}
 # The gate's and the lanes' own settings (records, logs, upstream, target dirs,
 # selection): no test reads them.
 ENV_SKIP_PREFIXES = ("EIDOS_GATE_", "EIDOS_LANES_")
