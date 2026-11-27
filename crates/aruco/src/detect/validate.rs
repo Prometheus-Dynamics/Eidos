@@ -140,6 +140,12 @@ pub struct MarkerValidateSubpixelArgs<'a> {
     pub corners: &'a RefinedCorners,
 }
 
+#[derive(Default)]
+struct ValidateBandWorker {
+    verdicts: Vec<(usize, Result<(), MarkerRejectReason>)>,
+    active: bool,
+}
+
 /// Validation as a separate stage, for detections from any decoder. It
 /// samples each detection's full bit grid (border ring and payload) as 3x3
 /// means, exactly as `QuadDetectionDecoder` does when its own validation is
@@ -149,6 +155,7 @@ pub struct MarkerValidator {
     dictionary: &'static ArucoDictionary,
     config: MarkerValidationConfig,
     border_bits: u8,
+    band_workers: Vec<eidos_core::sync::Mutex<ValidateBandWorker>>,
 }
 
 impl MarkerValidator {
@@ -158,6 +165,7 @@ impl MarkerValidator {
             dictionary,
             config,
             border_bits: 1,
+            band_workers: Vec::new(),
         }
     }
 
@@ -296,60 +304,94 @@ impl MarkerValidator {
         let dictionary = self.dictionary;
         let config = self.config;
         let border_bits = self.border_bits;
-        let frame = args.frame;
+        let source = GridSource::from_frame(args.frame)?;
         let dets = &args.detections.items;
         let cors = &args.corners.items;
-        let bands = eidos_core::sync::Mutex::new(Vec::<(
+        let needed_workers = exec.worker_count();
+        if self.band_workers.len() < needed_workers {
+            self.band_workers.resize_with(needed_workers, || {
+                eidos_core::sync::Mutex::new(ValidateBandWorker::default())
+            });
+        }
+        for slot in &mut self.band_workers {
+            let w = match slot.get_mut() {
+                Ok(w) => w,
+                Err(p) => p.into_inner(),
+            };
+            w.active = false;
+            w.verdicts.clear();
+        }
+        let workers_ref = &self.band_workers;
+        let overflow = eidos_core::sync::Mutex::new(Vec::<(
             usize,
             Vec<(usize, Result<(), MarkerRejectReason>)>,
         )>::new());
         let first_err = eidos_core::sync::Mutex::new(None::<eidos_core::EidosError>);
 
         exec.run_bands(len, |band_idx, range| {
-            let source = match GridSource::from_frame(frame) {
-                Ok(s) => s,
-                Err(err) => {
-                    let mut g = match first_err.lock() {
-                        Ok(g) => g,
-                        Err(p) => p.into_inner(),
-                    };
-                    if g.is_none() {
-                        *g = Some(err);
-                    }
-                    return;
-                }
-            };
             let mut grid = [0u8; MAX_GRID_CELLS];
-            let mut local = Vec::with_capacity(range.len());
-            for index in range {
-                match validate_with_perspective_retry(
-                    dictionary,
-                    config,
-                    border_bits,
-                    &source,
-                    frame_size,
-                    &dets[index],
-                    cors[index].corners,
-                    &mut grid,
-                ) {
-                    Ok(verdict) => local.push((index, verdict)),
-                    Err(err) => {
-                        let mut g = match first_err.lock() {
-                            Ok(g) => g,
-                            Err(p) => p.into_inner(),
-                        };
-                        if g.is_none() {
-                            *g = Some(err);
+            if let Some(slot) = workers_ref.get(band_idx) {
+                let mut w = match slot.lock() {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+                for index in range {
+                    match validate_with_perspective_retry(
+                        dictionary,
+                        config,
+                        border_bits,
+                        &source,
+                        frame_size,
+                        &dets[index],
+                        cors[index].corners,
+                        &mut grid,
+                    ) {
+                        Ok(verdict) => w.verdicts.push((index, verdict)),
+                        Err(err) => {
+                            let mut g = match first_err.lock() {
+                                Ok(g) => g,
+                                Err(p) => p.into_inner(),
+                            };
+                            if g.is_none() {
+                                *g = Some(err);
+                            }
+                            return;
                         }
-                        return;
                     }
                 }
+                w.active = true;
+            } else {
+                let mut local = Vec::with_capacity(range.len());
+                for index in range {
+                    match validate_with_perspective_retry(
+                        dictionary,
+                        config,
+                        border_bits,
+                        &source,
+                        frame_size,
+                        &dets[index],
+                        cors[index].corners,
+                        &mut grid,
+                    ) {
+                        Ok(verdict) => local.push((index, verdict)),
+                        Err(err) => {
+                            let mut g = match first_err.lock() {
+                                Ok(g) => g,
+                                Err(p) => p.into_inner(),
+                            };
+                            if g.is_none() {
+                                *g = Some(err);
+                            }
+                            return;
+                        }
+                    }
+                }
+                let mut guard = match overflow.lock() {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+                guard.push((band_idx, local));
             }
-            let mut guard = match bands.lock() {
-                Ok(g) => g,
-                Err(p) => p.into_inner(),
-            };
-            guard.push((band_idx, local));
         });
 
         if let Some(err) = match first_err.into_inner() {
@@ -358,13 +400,8 @@ impl MarkerValidator {
         } {
             return Err(err);
         }
-        let mut collected = match bands.into_inner() {
-            Ok(v) => v,
-            Err(p) => p.into_inner(),
-        };
-        collected.sort_unstable_by_key(|(idx, _)| *idx);
-        for (_, items) in collected {
-            for (index, verdict) in items {
+        let mut emit = |items: &[(usize, Result<(), MarkerRejectReason>)]| {
+            for &(index, verdict) in items {
                 match verdict {
                     Ok(()) => {
                         out.kept.items.push(dets[index]);
@@ -376,6 +413,25 @@ impl MarkerValidator {
                         reason,
                     }),
                 }
+            }
+        };
+        for slot in &mut self.band_workers {
+            let w = match slot.get_mut() {
+                Ok(w) => w,
+                Err(p) => p.into_inner(),
+            };
+            if w.active {
+                emit(&w.verdicts);
+            }
+        }
+        let mut extra = match overflow.into_inner() {
+            Ok(v) => v,
+            Err(p) => p.into_inner(),
+        };
+        if !extra.is_empty() {
+            extra.sort_unstable_by_key(|(idx, _)| *idx);
+            for (_, items) in extra {
+                emit(&items);
             }
         }
         drop_repeated_tags(&mut out.kept.items, &mut kept_corners.items);

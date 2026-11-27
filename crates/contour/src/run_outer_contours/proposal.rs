@@ -83,6 +83,37 @@ where
 /// never meet it.
 const NO_SLOTS: i32 = i32::MIN;
 
+type ProposalDecision = (u32, u8, Option<(u32, QuadCandidate)>);
+
+/// Persistent per-worker scratch for [`ProposalScratch::classify_quads_with_executor`],
+/// eliminating per-frame `ContourQuadExtractor` / `hull` / output `Vec`
+/// allocations and heap spinlock contention across multi-core workers.
+#[derive(Default)]
+struct ProposalWorkerScratch {
+    extractor: Option<crate::ContourQuadExtractor>,
+    config: crate::ContourQuadExtractionConfig,
+    hull: Vec<PointI>,
+    out: Vec<ProposalDecision>,
+    active: bool,
+}
+
+#[derive(Default)]
+struct ProposalWorkerPool(Vec<eidos_core::sync::Mutex<ProposalWorkerScratch>>);
+
+impl core::fmt::Debug for ProposalWorkerPool {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("ProposalWorkerPool")
+            .field("workers", &self.0.len())
+            .finish()
+    }
+}
+
+impl Clone for ProposalWorkerPool {
+    fn clone(&self) -> Self {
+        Self(Vec::new())
+    }
+}
+
 /// Scratch of the proposals. A traced component that gets one reserves a
 /// slot per row of its box when it passes the gate; its runs fill the slots
 /// as they are gathered (each kept run's root comes with it from the
@@ -116,6 +147,11 @@ pub(crate) struct ProposalScratch {
     /// Component roots parallel to `walk`, when some component was dropped or
     /// accepted.
     walk_roots: Vec<u32>,
+    /// Reusable per-proposed `(root, slot_start, rows_len)` ranges for parallel
+    /// classification.
+    ranges: Vec<(u32, usize, usize)>,
+    /// Persistent per-worker scratch for parallel proposal classification.
+    workers: ProposalWorkerPool,
     /// Smallest larger box side with a proposal.
     min_side: u32,
     /// No component was dropped or accepted: the walk is every kept run.
@@ -258,21 +294,18 @@ impl ProposalScratch {
     }
 
     /// Parallel [`Self::classify`] dispatching proposal classification across
-    /// `exec` when there are enough kept components, merging decisions in exact
-    /// scan order for bit-for-bit determinism with serial.
-    pub(crate) fn classify_with_executor<F>(
+    /// `exec` using persistent per-worker scratch (zero steady-state heap
+    /// allocations), merging decisions in exact scan order for bit-for-bit
+    /// determinism with serial.
+    pub(crate) fn classify_quads_with_executor(
         &mut self,
+        all_runs: &[RowRun],
+        offsets: &[usize],
         kept: &[(u32, u32)],
         size_of_root: impl Fn(u32) -> (u32, u32),
-        propose_range: F,
+        extractor_config: crate::ContourQuadExtractionConfig,
         exec: &impl eidos_core::BandExecutor,
-    ) where
-        F: Fn(
-                &[[i32; 3]],
-                &[(u32, usize, usize)],
-                &mut Vec<(u32, u8, Option<(u32, QuadCandidate)>)>,
-            ) + Sync,
-    {
+    ) {
         let Self {
             roots,
             decision,
@@ -281,42 +314,130 @@ impl ProposalScratch {
             accepted,
             walk,
             walk_roots,
+            ranges,
+            workers,
             all_walk,
             ..
         } = self;
-        let mut ranges: Vec<(u32, usize, usize)> = Vec::with_capacity(proposed.len());
+        ranges.clear();
+        ranges.reserve(proposed.len());
         let mut from = 1usize;
         for &root in proposed.iter() {
             let rows_len = size_of_root(root).1 as usize;
             ranges.push((root, from, rows_len));
             from += rows_len;
         }
-        let bands = eidos_core::sync::Mutex::new(Vec::<(
-            usize,
-            Vec<(u32, u8, Option<(u32, QuadCandidate)>)>,
-        )>::new());
-        let slots_ref: &[[i32; 3]] = slots;
-        let ranges_ref: &[(u32, usize, usize)] = &ranges;
-        exec.run_bands(ranges_ref.len(), |band_idx, range| {
-            let mut local = Vec::with_capacity(range.len());
-            propose_range(slots_ref, &ranges_ref[range], &mut local);
-            let mut guard = match bands.lock() {
-                Ok(g) => g,
+        let needed_workers = exec.worker_count();
+        if workers.0.len() < needed_workers {
+            workers.0.resize_with(needed_workers, || {
+                eidos_core::sync::Mutex::new(ProposalWorkerScratch::default())
+            });
+        }
+        for slot in &mut workers.0 {
+            let w = match slot.get_mut() {
+                Ok(w) => w,
                 Err(p) => p.into_inner(),
             };
-            guard.push((band_idx, local));
-        });
-        let mut collected = match bands.into_inner() {
-            Ok(v) => v,
-            Err(p) => p.into_inner(),
+            w.active = false;
+            w.out.clear();
+        }
+        let overflow = eidos_core::sync::Mutex::new(Vec::<(usize, Vec<ProposalDecision>)>::new());
+        let slots_ref: &[[i32; 3]] = slots;
+        let ranges_ref: &[(u32, usize, usize)] = ranges;
+        let workers_ref = &workers.0;
+        let run_range = |worker_ext: &mut crate::ContourQuadExtractor,
+                         worker_hull: &mut Vec<PointI>,
+                         worker_out: &mut Vec<ProposalDecision>,
+                         sub: &[(u32, usize, usize)]| {
+            for &(root, start, rows_len) in sub {
+                let rows = &slots_ref[start..start + rows_len];
+                hull_of_rows(rows, worker_hull);
+                let (code, opt_cand) = match crate::candidate_quads::propose_quad_component(
+                    worker_ext,
+                    &RunComponent {
+                        rows,
+                        hull: worker_hull,
+                    },
+                ) {
+                    Decision::Walk => (0u8, None),
+                    Decision::Skip => (1u8, None),
+                    Decision::Accept(candidate) => {
+                        let y = rows[0][0] as usize;
+                        let row = &all_runs[offsets[y]..offsets[y + 1]];
+                        let at = row.partition_point(|run| i32::from(run.start_x) < rows[0][1]);
+                        debug_assert_eq!(i32::from(row[at].start_x), rows[0][1]);
+                        (2u8, Some(((offsets[y] + at) as u32, candidate)))
+                    }
+                };
+                worker_out.push((root, code, opt_cand));
+            }
         };
-        collected.sort_unstable_by_key(|(idx, _)| *idx);
-        for (_, items) in collected {
-            for (root, code, opt_cand) in items {
+        exec.run_bands(ranges_ref.len(), |band_idx, range| {
+            if let Some(slot) = workers_ref.get(band_idx) {
+                let mut w = match slot.lock() {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+                if w.extractor.is_none() || w.config != extractor_config {
+                    w.extractor = Some(crate::ContourQuadExtractor::new(extractor_config));
+                    w.config = extractor_config;
+                }
+                let ProposalWorkerScratch {
+                    extractor,
+                    hull,
+                    out,
+                    active,
+                    ..
+                } = &mut *w;
+                let ext = extractor.as_mut().expect("extractor initialized");
+                run_range(ext, hull, out, &ranges_ref[range]);
+                *active = true;
+            } else {
+                let mut local_ext = crate::ContourQuadExtractor::new(extractor_config);
+                let mut local_hull = Vec::new();
+                let mut local_out = Vec::with_capacity(range.len());
+                run_range(
+                    &mut local_ext,
+                    &mut local_hull,
+                    &mut local_out,
+                    &ranges_ref[range],
+                );
+                let mut guard = match overflow.lock() {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+                guard.push((band_idx, local_out));
+            }
+        });
+        for slot in &mut workers.0 {
+            let w = match slot.get_mut() {
+                Ok(w) => w,
+                Err(p) => p.into_inner(),
+            };
+            if !w.active {
+                continue;
+            }
+            for &(root, code, opt_cand) in &w.out {
                 decision[root as usize] = code;
                 *all_walk &= code == 0;
                 if let Some((first_run_key, candidate)) = opt_cand {
                     accepted.push((first_run_key, candidate));
+                }
+            }
+        }
+        let mut extra = match overflow.into_inner() {
+            Ok(v) => v,
+            Err(p) => p.into_inner(),
+        };
+        if !extra.is_empty() {
+            extra.sort_unstable_by_key(|(idx, _)| *idx);
+            for (_, items) in extra {
+                for (root, code, opt_cand) in items {
+                    decision[root as usize] = code;
+                    *all_walk &= code == 0;
+                    if let Some((first_run_key, candidate)) = opt_cand {
+                        accepted.push((first_run_key, candidate));
+                    }
                 }
             }
         }
@@ -376,33 +497,20 @@ pub(crate) type WalkParts<'a> = (
 /// the convex chain of the first pixels top to bottom followed by the
 /// convex chain of the last pixels bottom to top: each point is pushed
 /// once (the same hull as a monotone chain over all the extremes).
-pub(crate) fn hull_of_rows(rows: &[[i32; 3]], hull: &mut Vec<PointI>) {
-    hull.clear();
-    let cross = |o: PointI, a: PointI, b: PointI| -> i64 {
-        i64::from(a.x - o.x) * i64::from(b.y - o.y) - i64::from(a.y - o.y) * i64::from(b.x - o.x)
-    };
-    let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
-        return;
-    };
-    if rows.len() == 1 {
-        hull.push(PointI {
-            x: first[1],
-            y: first[0],
-        });
-        if first[2] != first[1] {
-            hull.push(PointI {
-                x: first[2],
-                y: first[0],
-            });
-        }
-        return;
-    }
+#[inline(always)]
+fn hull_of_rows_with(
+    rows: &[[i32; 3]],
+    first: &[i32; 3],
+    last: &[i32; 3],
+    hull: &mut Vec<PointI>,
+    cross_nonneg: impl Fn(PointI, PointI, PointI) -> bool,
+) {
     for row in rows {
         let p = PointI {
             x: row[1],
             y: row[0],
         };
-        while hull.len() >= 2 && cross(hull[hull.len() - 2], hull[hull.len() - 1], p) >= 0 {
+        while hull.len() >= 2 && cross_nonneg(hull[hull.len() - 2], hull[hull.len() - 1], p) {
             hull.pop();
         }
         hull.push(p);
@@ -419,7 +527,7 @@ pub(crate) fn hull_of_rows(rows: &[[i32; 3]], hull: &mut Vec<PointI>) {
             x: row[2],
             y: row[0],
         };
-        while hull.len() > left && cross(hull[hull.len() - 2], hull[hull.len() - 1], p) >= 0 {
+        while hull.len() > left && cross_nonneg(hull[hull.len() - 2], hull[hull.len() - 1], p) {
             hull.pop();
         }
         hull.push(p);
@@ -430,7 +538,7 @@ pub(crate) fn hull_of_rows(rows: &[[i32; 3]], hull: &mut Vec<PointI>) {
     }
     // A closing vertex collinear with its neighbours (the wrap at the
     // start) goes, as in a monotone chain.
-    while hull.len() >= 3 && cross(hull[hull.len() - 2], hull[hull.len() - 1], hull[0]) >= 0 {
+    while hull.len() >= 3 && cross_nonneg(hull[hull.len() - 2], hull[hull.len() - 1], hull[0]) {
         hull.pop();
     }
     // Down the first pixels and up the last ones has negative doubled area
@@ -439,6 +547,42 @@ pub(crate) fn hull_of_rows(rows: &[[i32; 3]], hull: &mut Vec<PointI>) {
     // same first point.
     if hull.len() >= 3 {
         hull[1..].reverse();
+    }
+}
+
+pub(crate) fn hull_of_rows(rows: &[[i32; 3]], hull: &mut Vec<PointI>) {
+    hull.clear();
+    let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
+        return;
+    };
+    if rows.len() == 1 {
+        hull.push(PointI {
+            x: first[1],
+            y: first[0],
+        });
+        if first[2] != first[1] {
+            hull.push(PointI {
+                x: first[2],
+                y: first[0],
+            });
+        }
+        return;
+    }
+    let y_span = last[0].saturating_sub(first[0]);
+    if y_span < 16_384
+        && rows
+            .iter()
+            .all(|r| (0..16_384).contains(&r[1]) && (0..16_384).contains(&r[2]))
+    {
+        hull_of_rows_with(rows, first, last, hull, |o, a, b| {
+            (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x) >= 0
+        });
+    } else {
+        hull_of_rows_with(rows, first, last, hull, |o, a, b| {
+            i64::from(a.x - o.x) * i64::from(b.y - o.y)
+                - i64::from(a.y - o.y) * i64::from(b.x - o.x)
+                >= 0
+        });
     }
 }
 

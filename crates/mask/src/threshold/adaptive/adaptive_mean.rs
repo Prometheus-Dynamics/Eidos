@@ -592,6 +592,13 @@ impl AdaptiveMeanThreshold {
                 if dst.runs.capacity() < total_runs {
                     dst.runs.reserve(total_runs - dst.runs.len());
                 }
+                let mirror_cap = dst.runs.capacity();
+                if worker.runs.runs.capacity() < mirror_cap {
+                    worker
+                        .runs
+                        .runs
+                        .reserve(mirror_cap - worker.runs.runs.len());
+                }
                 swapped_first = true;
             } else {
                 let base = dst.runs.len();
@@ -842,6 +849,13 @@ impl AdaptiveMeanThreshold {
                 row_cursor = band_h;
                 if dst.runs.capacity() < total_runs {
                     dst.runs.reserve(total_runs - dst.runs.len());
+                }
+                let mirror_cap = dst.runs.capacity();
+                if worker.runs.runs.capacity() < mirror_cap {
+                    worker
+                        .runs
+                        .runs
+                        .reserve(mirror_cap - worker.runs.runs.len());
                 }
                 swapped_first = true;
             } else {

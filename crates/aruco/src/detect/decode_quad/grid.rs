@@ -285,14 +285,27 @@ pub(crate) fn sample_full_grid_mean3x3_at(
                 step_y[gx] = (dy * FP) as i32;
             }
             let mut index = 0usize;
-            for _gy in 0..sample_size {
-                for gx in 0..sample_size {
-                    let sx = (cur_x[gx] + 0x8000) >> 16;
-                    let sy = (cur_y[gx] + 0x8000) >> 16;
-                    cur_x[gx] = cur_x[gx].wrapping_add(step_x[gx]);
-                    cur_y[gx] = cur_y[gx].wrapping_add(step_y[gx]);
-                    values[index] = plane.mean3x3_interior(sx, sy);
-                    index += 1;
+            if plane.is_bayer() {
+                for _gy in 0..sample_size {
+                    for gx in 0..sample_size {
+                        let sx = (cur_x[gx] + 0x8000) >> 16;
+                        let sy = (cur_y[gx] + 0x8000) >> 16;
+                        cur_x[gx] = cur_x[gx].wrapping_add(step_x[gx]);
+                        cur_y[gx] = cur_y[gx].wrapping_add(step_y[gx]);
+                        values[index] = plane.mean3x3_interior_bayer(sx, sy);
+                        index += 1;
+                    }
+                }
+            } else {
+                for _gy in 0..sample_size {
+                    for gx in 0..sample_size {
+                        let sx = (cur_x[gx] + 0x8000) >> 16;
+                        let sy = (cur_y[gx] + 0x8000) >> 16;
+                        cur_x[gx] = cur_x[gx].wrapping_add(step_x[gx]);
+                        cur_y[gx] = cur_y[gx].wrapping_add(step_y[gx]);
+                        values[index] = plane.mean3x3_interior_r8(sx, sy);
+                        index += 1;
+                    }
                 }
             }
             return Ok(count);

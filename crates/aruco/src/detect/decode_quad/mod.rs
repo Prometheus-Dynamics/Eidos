@@ -119,13 +119,19 @@ struct CorrectionIndex {
     chunks: Vec<(u32, u32)>,
     /// Start of each chunk's buckets in `bucket_starts`.
     chunk_bases: Vec<usize>,
-    /// Per chunk value, the start of its entries in `entries`; one past
-    /// the last value holds the end.
+    /// Per chunk value, the start of its entries in `entries` (or
+    /// `compact_entries` on `no_std` / 32-bit targets); one past the last
+    /// value holds the end.
     bucket_starts: Vec<u32>,
-    /// Indices into `exact_keys` / `exact_meta`, ascending within each bucket.
+    /// Indices into `exact_keys` / `exact_meta`, ascending within each bucket
+    /// (desktop 64-bit `std` path).
     entries: Vec<u32>,
-    /// `exact_keys[entries[i]]`, so a bucket scan reads keys in order.
+    /// `exact_keys[entries[i]]`, so a bucket scan reads keys in order (desktop
+    /// 64-bit `std` path).
     keys: Vec<u64>,
+    /// Compact `u16` indices into `exact_keys` / `exact_meta` for `no_std` /
+    /// 32-bit MCUs (~33 KiB for AprilTag 36h11 instead of ~197 KiB).
+    compact_entries: Vec<u16>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

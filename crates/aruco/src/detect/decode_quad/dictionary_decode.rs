@@ -444,20 +444,39 @@ fn decode_packed_key_with_tables(
     }
     if exact_hit.is_none() && max_correction_bits > 0 && !tables.pop_order.is_empty() {
         let cand_pop = fast_popcount(candidate_key, tables.key_bits) as u8;
-        let scan_limit = max_correction_bits.saturating_add(4);
-        let lo = usize::from(cand_pop.saturating_sub(scan_limit));
-        let hi = usize::from(cand_pop.saturating_add(scan_limit).min(64));
-        let start = usize::from(tables.pop_buckets[lo]);
-        let end = usize::from(tables.pop_buckets[hi + 1]);
+        let scan_limit = max_correction_bits.saturating_add(3);
         let mut best_distance = u8::MAX;
         let mut best_index = usize::MAX;
         let key_bits = tables.key_bits;
-        for &idx_u16 in &tables.pop_order[start..end] {
-            let index = usize::from(idx_u16);
-            let distance = fast_popcount(candidate_key ^ tables.exact_keys[index], key_bits) as u8;
-            if distance < best_distance || (distance == best_distance && index < best_index) {
-                best_distance = distance;
-                best_index = index;
+        let scan_pop = |pop: usize, best_distance: &mut u8, best_index: &mut usize| {
+            let start = usize::from(tables.pop_buckets[pop]);
+            let end = usize::from(tables.pop_buckets[pop + 1]);
+            for &idx_u16 in &tables.pop_order[start..end] {
+                let index = usize::from(idx_u16);
+                let distance =
+                    fast_popcount(candidate_key ^ tables.exact_keys[index], key_bits) as u8;
+                if distance < *best_distance || (distance == *best_distance && index < *best_index)
+                {
+                    *best_distance = distance;
+                    *best_index = index;
+                }
+            }
+        };
+        // Outward popcount-bucket scan (`delta = 0, +1, -1, +2, -2, ...`):
+        // since `popcount(a ^ b) >= |pop(a) - pop(b)|`, once `delta > best_distance`
+        // no farther bucket can improve `best_distance` (or tie at a lower index).
+        scan_pop(usize::from(cand_pop), &mut best_distance, &mut best_index);
+        for delta in 1..=scan_limit {
+            if delta > best_distance {
+                break;
+            }
+            if let Some(hi) = cand_pop.checked_add(delta)
+                && hi <= 64
+            {
+                scan_pop(usize::from(hi), &mut best_distance, &mut best_index);
+            }
+            if let Some(lo) = cand_pop.checked_sub(delta) {
+                scan_pop(usize::from(lo), &mut best_distance, &mut best_index);
             }
         }
         if best_distance > max_correction_bits {
@@ -741,14 +760,16 @@ fn exact_lookup_key(bytes: [u8; 7], byte_count: usize) -> u64 {
 impl CorrectionIndex {
     /// Index for searches up to `max_correction_bits + 1` bits, or `None`
     /// when chunks would be narrower than four bits (a linear scan is then
-    /// as fast) or on `no_std` / 32-bit MCU targets where the ~194–283 KiB
-    /// multi-index table exceeds low-SRAM budgets.
+    /// as fast). On `no_std` / 32-bit MCU targets, builds a compact `u16`
+    /// index (~33 KiB for AprilTag 36h11, 6x smaller than the desktop table)
+    /// without duplicating the 64-bit key array.
     fn new(exact_keys: &[u64], max_correction_bits: u8) -> Option<Self> {
-        if cfg!(any(not(feature = "std"), target_pointer_width = "32")) {
-            return None;
-        }
+        let compact = cfg!(any(not(feature = "std"), target_pointer_width = "32"));
         if max_correction_bits < 2 || exact_keys.len() < 256 || exact_keys.len() > u32::MAX as usize
         {
+            return None;
+        }
+        if compact && exact_keys.len() > u16::MAX as usize {
             return None;
         }
         let used = exact_keys.iter().fold(0u64, |bits, &key| bits | key);
@@ -770,7 +791,45 @@ impl CorrectionIndex {
         }
         let mut chunk_bases = Vec::with_capacity(chunks.len());
         let mut bucket_starts = Vec::new();
-        let mut entries = Vec::with_capacity(exact_keys.len() * chunks.len());
+        let total_entries = exact_keys.len().checked_mul(chunks.len())?;
+        if compact {
+            let mut compact_entries = Vec::with_capacity(total_entries);
+            for &(shift, width) in &chunks {
+                let values = 1usize << width;
+                let mask = (values - 1) as u64;
+                chunk_bases.push(bucket_starts.len());
+                let mut counts = vec![0u32; values];
+                for &key in exact_keys {
+                    counts[((key >> shift) & mask) as usize] += 1;
+                }
+                let base = compact_entries.len() as u32;
+                let mut start = base;
+                let first_bucket = bucket_starts.len();
+                for count in &counts {
+                    bucket_starts.push(start);
+                    start += count;
+                }
+                bucket_starts.push(start);
+                compact_entries.resize(start as usize, 0);
+                let mut fill: Vec<u32> =
+                    bucket_starts[first_bucket..first_bucket + values].to_vec();
+                for (index, &key) in exact_keys.iter().enumerate() {
+                    let value = ((key >> shift) & mask) as usize;
+                    compact_entries[fill[value] as usize] = index as u16;
+                    fill[value] += 1;
+                }
+            }
+            return Some(Self {
+                chunks,
+                chunk_bases,
+                bucket_starts,
+                entries: Vec::new(),
+                keys: Vec::new(),
+                compact_entries,
+            });
+        }
+
+        let mut entries = Vec::with_capacity(total_entries);
         for &(shift, width) in &chunks {
             let values = 1usize << width;
             let mask = (values - 1) as u64;
@@ -805,6 +864,7 @@ impl CorrectionIndex {
             bucket_starts,
             entries,
             keys,
+            compact_entries: Vec::new(),
         })
     }
 
@@ -816,22 +876,58 @@ impl CorrectionIndex {
         key: u64,
         max_correction_bits: u8,
     ) -> Result<DecodedMarker, DecodeReject> {
-        // First the nearest distance over the candidate buckets (a branch-free
-        // scan of contiguous keys), then, only for a decode, the lowest
-        // `exact_keys` index at that distance, as the linear scan picks it.
         let bucket = |chunk: usize| {
             let (shift, width) = self.chunks[chunk];
             let value = ((key >> shift) & ((1u64 << width) - 1)) as usize;
             let bucket = self.chunk_bases[chunk] + value;
             self.bucket_starts[bucket] as usize..self.bucket_starts[bucket + 1] as usize
         };
+        let exact_limit = self.chunks.len() as u32 - 1;
+        if !self.compact_entries.is_empty() {
+            let key_bits = tables.key_bits;
+            let exact_keys = &tables.exact_keys;
+            let mut best_distance = u32::MAX;
+            let mut best_index = u32::MAX;
+            for chunk in 0..self.chunks.len() {
+                for &idx_u16 in &self.compact_entries[bucket(chunk)] {
+                    let idx = usize::from(idx_u16);
+                    let dist = fast_popcount(key ^ exact_keys[idx], key_bits);
+                    if dist < best_distance
+                        || (dist == best_distance && u32::from(idx_u16) < best_index)
+                    {
+                        best_distance = dist;
+                        best_index = u32::from(idx_u16);
+                    }
+                }
+            }
+            if best_distance > exact_limit {
+                return Err(DecodeReject::TooManyCorrections {
+                    best_distance: (exact_limit + 1) as u8,
+                    max: max_correction_bits,
+                });
+            }
+            if best_distance > u32::from(max_correction_bits) {
+                return Err(DecodeReject::TooManyCorrections {
+                    best_distance: best_distance as u8,
+                    max: max_correction_bits,
+                });
+            }
+            let entry = tables.entry(best_index as usize);
+            return Ok(DecodedMarker {
+                id: entry.id,
+                rotation: entry.rotation,
+                hamming_distance: best_distance as u8,
+            });
+        }
+        // First the nearest distance over the candidate buckets (a branch-free
+        // scan of contiguous keys), then, only for a decode, the lowest
+        // `exact_keys` index at that distance, as the linear scan picks it.
         let mut best_distance = u32::MAX;
         for chunk in 0..self.chunks.len() {
             best_distance = best_distance.min(min_distance(&self.keys[bucket(chunk)], key));
         }
         // Every code within `chunks.len() - 1` bits shares a chunk with the
         // key, so a farther best is only known to be at least that far.
-        let exact_limit = self.chunks.len() as u32 - 1;
         if best_distance > exact_limit {
             return Err(DecodeReject::TooManyCorrections {
                 best_distance: (exact_limit + 1) as u8,

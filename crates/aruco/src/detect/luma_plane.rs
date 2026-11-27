@@ -259,28 +259,54 @@ impl<'a> StridedLuma<'a> {
     /// plane (no clamping needed, so none is done).
     #[inline(always)]
     pub(crate) fn mean3x3_interior(&self, sx: i32, sy: i32) -> u8 {
+        if self.bayer {
+            self.mean3x3_interior_bayer(sx, sy)
+        } else {
+            self.mean3x3_interior_r8(sx, sy)
+        }
+    }
+
+    /// Monomorphized R8 interior 3x3 mean (avoids per-cell `self.bayer` check).
+    #[inline(always)]
+    pub(crate) fn mean3x3_interior_r8(&self, sx: i32, sy: i32) -> u8 {
         let top = (sy as usize - 1) * self.stride + sx as usize - 1;
         let rows = &self.data[top..top + 2 * self.stride + 3];
         eidos_core::dataflow::add(eidos_core::dataflow::SAMPLES, 1);
         for k in 0..3 {
             eidos_core::dataflow::touch_at(rows, k * self.stride, 3);
         }
-        if self.bayer {
-            let s = self.stride;
-            let r0 = u16::from(rows[0]) + (u16::from(rows[1]) << 1) + u16::from(rows[2]);
-            let r1 = u16::from(rows[s]) + (u16::from(rows[s + 1]) << 1) + u16::from(rows[s + 2]);
-            let r2 = u16::from(rows[2 * s])
-                + (u16::from(rows[2 * s + 1]) << 1)
-                + u16::from(rows[2 * s + 2]);
-            return ((r0 + (r1 << 1) + r2 + 8) >> 4) as u8;
-        }
-        let row = |offset: usize| {
-            u16::from(rows[offset]) + u16::from(rows[offset + 1]) + u16::from(rows[offset + 2])
-        };
-        let sum = row(0) + row(self.stride) + row(2 * self.stride);
+        let s = self.stride;
+        let s2 = s * 2;
+        let sum = u16::from(rows[0])
+            + u16::from(rows[1])
+            + u16::from(rows[2])
+            + u16::from(rows[s])
+            + u16::from(rows[s + 1])
+            + u16::from(rows[s + 2])
+            + u16::from(rows[s2])
+            + u16::from(rows[s2 + 1])
+            + u16::from(rows[s2 + 2]);
         // Exact reciprocal of 9 for all `sum + 4 <= 2299` (max 9*255 + 4 = 2299):
         // floor(x * 7282 / 65536) == floor(x / 9) with zero hardware division.
         ((u32::from(sum + 4) * 7282) >> 16) as u8
+    }
+
+    /// Monomorphized raw Bayer8 interior 3x3 `(1,2,1)x(1,2,1)/16` tent luma
+    /// (exact 1/4 weight per CFA phase, avoids per-cell `self.bayer` check).
+    #[inline(always)]
+    pub(crate) fn mean3x3_interior_bayer(&self, sx: i32, sy: i32) -> u8 {
+        let top = (sy as usize - 1) * self.stride + sx as usize - 1;
+        let rows = &self.data[top..top + 2 * self.stride + 3];
+        eidos_core::dataflow::add(eidos_core::dataflow::SAMPLES, 1);
+        for k in 0..3 {
+            eidos_core::dataflow::touch_at(rows, k * self.stride, 3);
+        }
+        let s = self.stride;
+        let s2 = s * 2;
+        let r0 = u16::from(rows[0]) + (u16::from(rows[1]) << 1) + u16::from(rows[2]);
+        let r1 = u16::from(rows[s]) + (u16::from(rows[s + 1]) << 1) + u16::from(rows[s + 2]);
+        let r2 = u16::from(rows[s2]) + (u16::from(rows[s2 + 1]) << 1) + u16::from(rows[s2 + 2]);
+        ((r0 + (r1 << 1) + r2 + 8) >> 4) as u8
     }
 
     /// The plane's bytes, row stride, width and height, for lane kernels
@@ -639,6 +665,9 @@ impl<'a> StridedLuma<'a> {
 
     #[inline]
     fn bayer_bilinear_steps_q22(&self, start: (f32, f32), step: (f32, f32), out: &mut [i32]) {
+        if out.is_empty() {
+            return;
+        }
         const SCALE: f32 = 65_536.0;
         let mut x = (start.0 * SCALE) as i32;
         let mut y = (start.1 * SCALE) as i32;
@@ -648,6 +677,56 @@ impl<'a> StridedLuma<'a> {
         let s = self.stride;
         let s2 = s * 2;
         let s3 = s * 3;
+        let last = (out.len() - 1) as i32;
+        let end_x = x.wrapping_add(dx.wrapping_mul(last));
+        let end_y = y.wrapping_add(dy.wrapping_mul(last));
+        let min_x0 = (x >> 16).min(end_x >> 16);
+        let max_x0 = (x >> 16).max(end_x >> 16);
+        let min_y0 = (y >> 16).min(end_y >> 16);
+        let max_y0 = (y >> 16).max(end_y >> 16);
+        let all_in_bounds = min_x0 >= 1
+            && min_y0 >= 1
+            && (max_x0 as usize) + 2 < self.width
+            && (max_y0 as usize) + 2 < self.height
+            && (max_y0 as usize - 1) * s + (max_x0 as usize - 1) + s3 + 4 <= data.len();
+        if all_in_bounds {
+            let ptr = data.as_ptr();
+            for value in out {
+                let x0 = (x >> 16) as usize;
+                let y0 = (y >> 16) as usize;
+                let fx = (x >> 5) & 0x7ff;
+                let fy = (y >> 5) & 0x7ff;
+                let base = (y0 - 1) * s + (x0 - 1);
+                #[allow(unsafe_code)]
+                // SAFETY: `all_in_bounds` verified linear endpoints `(min/max_x0, min/max_y0)`
+                // lie strictly within `[1..width-2) x [1..height-2)` and `base + s3 + 4 <= data.len()`.
+                let (h00, h01, h10, h11, h20, h21, h30, h31) = unsafe {
+                    let p = ptr.add(base);
+                    let hp = |off: usize| -> (i32, i32) {
+                        let a = i32::from(*p.add(off));
+                        let b = i32::from(*p.add(off + 1));
+                        let c = i32::from(*p.add(off + 2));
+                        let d = i32::from(*p.add(off + 3));
+                        (a + (b << 1) + c, b + (c << 1) + d)
+                    };
+                    let (a0, a1) = hp(0);
+                    let (b0, b1) = hp(s);
+                    let (c0, c1) = hp(s2);
+                    let (d0, d1) = hp(s3);
+                    (a0, a1, b0, b1, c0, c1, d0, d1)
+                };
+                let t00 = h00 + (h10 << 1) + h20;
+                let t10 = h01 + (h11 << 1) + h21;
+                let t01 = h10 + (h20 << 1) + h30;
+                let t11 = h11 + (h21 << 1) + h31;
+                let top = (t00 << 7) + (((t10 - t00) * fx) >> 4);
+                let bot = (t01 << 7) + (((t11 - t01) * fx) >> 4);
+                *value = (top << 11) + (bot - top) * fy;
+                x = x.wrapping_add(dx);
+                y = y.wrapping_add(dy);
+            }
+            return;
+        }
         for value in out {
             let x0 = (x >> 16) as usize;
             let y0 = (y >> 16) as usize;

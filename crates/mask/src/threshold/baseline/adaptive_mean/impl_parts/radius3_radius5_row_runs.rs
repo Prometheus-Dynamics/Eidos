@@ -1569,6 +1569,7 @@ fn radius3_fused_interior_scalar<const INVERT: bool>(
     ),
     test
 ))]
+#[allow(clippy::manual_isolate_lowest_one)]
 #[inline(always)]
 fn ctz32_nonzero(x: u32) -> usize {
     #[cfg(all(target_arch = "riscv32", not(target_feature = "zbb")))]

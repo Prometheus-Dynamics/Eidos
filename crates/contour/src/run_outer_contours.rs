@@ -130,6 +130,35 @@ impl RunBounds {
     }
 }
 
+/// Persistent per-worker scratch for parallel contour tracing + DP quad
+/// extraction inside [`trace_run_outer_contours_quads_with_executor`].
+#[derive(Default)]
+struct TraceWorkerScratch {
+    contour: Contour,
+    chain: Vec<PointI>,
+    extractor: Option<crate::ContourQuadExtractor>,
+    config: crate::ContourQuadExtractionConfig,
+    out: Vec<(u32, crate::QuadCandidate)>,
+    active: bool,
+}
+
+#[derive(Default)]
+struct TraceWorkerPool(Vec<eidos_core::sync::Mutex<TraceWorkerScratch>>);
+
+impl core::fmt::Debug for TraceWorkerPool {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("TraceWorkerPool")
+            .field("workers", &self.0.len())
+            .finish()
+    }
+}
+
+impl Clone for TraceWorkerPool {
+    fn clone(&self) -> Self {
+        Self(Vec::new())
+    }
+}
+
 /// Reusable scratch for [`trace_run_outer_contours_with`]; steady state makes no
 /// heap allocations once it has seen the largest frame, run count and
 /// contour.
@@ -149,9 +178,16 @@ pub(crate) struct RunOuterContourScratch {
     slice: SliceTrace,
     /// Run proposals of the kept components.
     proposal: proposal::ProposalScratch,
-    /// Unique untraced walk starts `(first_run_index, y, root)` in scan order
-    /// for parallel contour tracing across a [`eidos_core::BandExecutor`].
+    /// Unique untraced walk starts `(first_run_index, y, root)` for parallel
+    /// contour tracing across a [`eidos_core::BandExecutor`].
     walk_starts: Vec<(u32, u32, u32)>,
+    /// Perimeter-balanced reorder buffer for [`Self::walk_starts`].
+    balanced_starts: Vec<(u32, u32, u32)>,
+    /// Merged traced quad candidates keyed by `first_run_index` before scan-order
+    /// merge with accepted proposals.
+    traced_out: Vec<(u32, crate::QuadCandidate)>,
+    /// Persistent per-worker scratch for parallel contour tracing.
+    trace_workers: TraceWorkerPool,
 }
 
 /// The state of [`trace_closed_components_with`] over one image: the roots not
@@ -791,10 +827,13 @@ pub(crate) fn trace_run_outer_contours_quads_with_executor(
         contour,
         proposal,
         walk_starts,
+        balanced_starts,
+        traced_out,
+        trace_workers,
         ..
     } = scratch;
     let mut clock = PhaseClock::start();
-    let root_count = tables.join_rows(all_runs, offsets, 0..height, 0);
+    let root_count = tables.join_rows_with_executor(all_runs, offsets, height, exec);
     let (label, parent, bounds) = (tables.label(), tables.parent(), tables.bounds());
     clock.lap(&mut report.substage_ns.join);
     let run_count = all_runs.len();
@@ -861,35 +900,12 @@ pub(crate) fn trace_run_outer_contours_quads_with_executor(
     let kept = &kept[..kept_runs];
     proposal.fill(all_runs, kept);
     if proposal.proposed.len() >= 4 {
-        proposal.classify_with_executor(
+        proposal.classify_quads_with_executor(
+            all_runs,
+            offsets,
             kept,
             |root| bounds[root as usize].size(),
-            |slots, ranges, out| {
-                let mut local_extractor = crate::ContourQuadExtractor::new(extractor_config);
-                let mut local_hull = Vec::new();
-                for &(root, from, rows_len) in ranges {
-                    let rows = &slots[from..from + rows_len];
-                    proposal::hull_of_rows(rows, &mut local_hull);
-                    let (code, opt_cand) = match crate::candidate_quads::propose_quad_component(
-                        &mut local_extractor,
-                        &RunComponent {
-                            rows,
-                            hull: &local_hull,
-                        },
-                    ) {
-                        Decision::Walk => (0u8, None),
-                        Decision::Skip => (1u8, None),
-                        Decision::Accept(candidate) => {
-                            let y = rows[0][0] as usize;
-                            let row = &all_runs[offsets[y]..offsets[y + 1]];
-                            let at = row.partition_point(|run| i32::from(run.start_x) < rows[0][1]);
-                            debug_assert_eq!(i32::from(row[at].start_x), rows[0][1]);
-                            (2u8, Some(((offsets[y] + at) as u32, candidate)))
-                        }
-                    };
-                    out.push((root, code, opt_cand));
-                }
-            },
+            extractor_config,
             exec,
         );
     } else {
@@ -925,80 +941,169 @@ pub(crate) fn trace_run_outer_contours_quads_with_executor(
     }
     report.contours = walk_starts.len();
 
-    if walk_starts.len() >= 2 {
+    if walk_starts.len() >= 2 && exec.worker_count() > 1 {
         let planes_ref: &BitPlanes = planes;
-        let starts_ref: &[(u32, u32, u32)] = walk_starts;
         let bounds_ref = &bounds[..root_count];
-        let bands =
+        // Perimeter-balanced ordering: sort by approximate bounding-box
+        // half-perimeter descending, then interleave across worker halves so
+        // giant background border contours don't all pile onto worker 0.
+        let starts_ref: &[(u32, u32, u32)] = if walk_starts.len() >= 4 {
+            walk_starts.sort_unstable_by(|a, b| {
+                let (wa, ha) = bounds_ref[a.2 as usize].size();
+                let (wb, hb) = bounds_ref[b.2 as usize].size();
+                (wb + hb).cmp(&(wa + ha))
+            });
+            balanced_starts.clear();
+            balanced_starts.reserve(walk_starts.len());
+            let w_count = exec.worker_count().max(2);
+            for bucket in 0..w_count {
+                let mut i = bucket;
+                while i < walk_starts.len() {
+                    balanced_starts.push(walk_starts[i]);
+                    i += w_count;
+                }
+            }
+            balanced_starts.as_slice()
+        } else {
+            walk_starts.as_slice()
+        };
+
+        let needed_workers = exec.worker_count();
+        if trace_workers.0.len() < needed_workers {
+            trace_workers.0.resize_with(needed_workers, || {
+                eidos_core::sync::Mutex::new(TraceWorkerScratch::default())
+            });
+        }
+        for slot in &mut trace_workers.0 {
+            let w = match slot.get_mut() {
+                Ok(w) => w,
+                Err(p) => p.into_inner(),
+            };
+            w.active = false;
+            w.out.clear();
+        }
+        let workers_ref = &trace_workers.0;
+        let overflow =
             eidos_core::sync::Mutex::new(Vec::<(usize, Vec<(u32, crate::QuadCandidate)>)>::new());
-        exec.run_bands(starts_ref.len(), |band_idx, range| {
-            let mut local_contour = Contour::default();
-            let mut local_chain = Vec::new();
-            let mut local_extractor = crate::ContourQuadExtractor::new(extractor_config);
-            let mut local_out = Vec::new();
+
+        let trace_range = |worker_contour: &mut Contour,
+                           worker_chain: &mut Vec<PointI>,
+                           worker_ext: &mut crate::ContourQuadExtractor,
+                           worker_out: &mut Vec<(u32, crate::QuadCandidate)>,
+                           sub: &[(u32, u32, u32)]| {
             let mut local_clock = PhaseClock::start();
             let mut local_ns = RunQuadsSubstageNs::default();
-            for &(index, y, root) in &starts_ref[range] {
+            for &(index, y, root) in sub {
                 let run = all_runs[index as usize];
                 let start = (i32::from(run.start_x), y as i32);
-                local_contour.points.clear();
+                worker_contour.points.clear();
                 if chain_approx_simple {
                     planes_ref.trace_with_chain::<true>(
                         start,
                         WEST,
-                        &mut local_chain,
-                        &mut local_contour.points,
+                        worker_chain,
+                        &mut worker_contour.points,
                     );
                 } else {
                     planes_ref.trace_with_chain::<false>(
                         start,
                         WEST,
-                        &mut local_chain,
-                        &mut local_contour.points,
+                        worker_chain,
+                        &mut worker_contour.points,
                     );
                 }
                 let measurement = ContourMeasurement {
                     bounds: bounds_ref[root as usize].rect(),
-                    point_count: local_contour.points.len(),
+                    point_count: worker_contour.points.len(),
                 };
-                if let Some(candidate) = local_extractor.candidate_no_report_timed(
-                    &local_contour,
+                if let Some(candidate) = worker_ext.candidate_no_report_timed(
+                    worker_contour,
                     measurement,
                     &mut local_clock,
                     &mut local_ns,
                 ) {
-                    local_out.push((index, candidate));
+                    worker_out.push((index, candidate));
                 }
             }
-            let mut guard = match bands.lock() {
-                Ok(g) => g,
+        };
+
+        exec.run_bands(starts_ref.len(), |band_idx, range| {
+            if let Some(slot) = workers_ref.get(band_idx) {
+                let mut w = match slot.lock() {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+                if w.extractor.is_none() || w.config != extractor_config {
+                    w.extractor = Some(crate::ContourQuadExtractor::new(extractor_config));
+                    w.config = extractor_config;
+                }
+                let TraceWorkerScratch {
+                    contour,
+                    chain,
+                    extractor,
+                    out,
+                    active,
+                    ..
+                } = &mut *w;
+                let ext = extractor.as_mut().expect("extractor initialized");
+                trace_range(contour, chain, ext, out, &starts_ref[range]);
+                *active = true;
+            } else {
+                let mut local_contour = Contour::default();
+                let mut local_chain = Vec::new();
+                let mut local_ext = crate::ContourQuadExtractor::new(extractor_config);
+                let mut local_out = Vec::new();
+                trace_range(
+                    &mut local_contour,
+                    &mut local_chain,
+                    &mut local_ext,
+                    &mut local_out,
+                    &starts_ref[range],
+                );
+                let mut guard = match overflow.lock() {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+                guard.push((band_idx, local_out));
+            }
+        });
+
+        traced_out.clear();
+        for slot in &mut trace_workers.0 {
+            let w = match slot.get_mut() {
+                Ok(w) => w,
                 Err(p) => p.into_inner(),
             };
-            guard.push((band_idx, local_out));
-        });
-        let mut collected = match bands.into_inner() {
+            if w.active {
+                traced_out.extend_from_slice(&w.out);
+            }
+        }
+        let extra = match overflow.into_inner() {
             Ok(v) => v,
             Err(p) => p.into_inner(),
         };
-        collected.sort_unstable_by_key(|(idx, _)| *idx);
+        for (_, items) in extra {
+            traced_out.extend_from_slice(&items);
+        }
+        // Restore exact scan order by unique `first_run_index` key.
+        traced_out.sort_unstable_by_key(|&(idx, _)| idx);
+
         let mut next_accepted = 0usize;
         let mut next_key = accepted.first().map_or(u32::MAX, |&(key, _)| key);
-        for (_, items) in collected {
-            for (index, candidate) in items {
-                if index > next_key {
-                    while let Some(&(key, acc)) = accepted.get(next_accepted) {
-                        if key > index {
-                            break;
-                        }
-                        dst.push(acc);
-                        next_accepted += 1;
+        for &(index, candidate) in traced_out.iter() {
+            if index > next_key {
+                while let Some(&(key, acc)) = accepted.get(next_accepted) {
+                    if key > index {
+                        break;
                     }
-                    next_key = accepted
-                        .get(next_accepted)
-                        .map_or(u32::MAX, |&(key, _)| key);
+                    dst.push(acc);
+                    next_accepted += 1;
                 }
-                dst.push(candidate);
+                next_key = accepted
+                    .get(next_accepted)
+                    .map_or(u32::MAX, |&(key, _)| key);
             }
+            dst.push(candidate);
         }
         for &(_, acc) in &accepted[next_accepted..] {
             dst.push(acc);
@@ -1142,10 +1247,31 @@ mod join_tables {
     /// give wrong sets, never an access outside the tables. The unchecked
     /// reads below rest on this alone.
     #[derive(Clone, Debug, Default)]
+    struct JoinBandWorker {
+        label: Vec<u32>,
+        parent: Vec<u32>,
+        bounds: Vec<RunBounds>,
+        y_start: usize,
+        y_end: usize,
+        root_count: usize,
+        active: bool,
+    }
+
+    #[derive(Debug, Default)]
+    struct JoinWorkerPool(Vec<eidos_core::sync::Mutex<JoinBandWorker>>);
+
+    impl Clone for JoinWorkerPool {
+        fn clone(&self) -> Self {
+            Self(Vec::new())
+        }
+    }
+
+    #[derive(Clone, Debug, Default)]
     pub(crate) struct JoinTables {
         label: Vec<u32>,
         parent: Vec<u32>,
         bounds: Vec<RunBounds>,
+        workers: JoinWorkerPool,
     }
 
     impl JoinTables {
@@ -1222,6 +1348,297 @@ mod join_tables {
                 root_count = self.join_row(runs, offsets, y, root_count);
             }
             root_count
+        }
+
+        /// Parallel row-band run-CCL across `exec`: each worker joins its row
+        /// band independently in persistent worker scratch, band 0 is swapped
+        /// zero-copy into `self`, subsequent bands are offset into place, and
+        /// only the single seam row between adjacent bands is stitched on the
+        /// calling thread (updating `RunBounds.excess` by exact seam link count
+        /// so `has_hole()` and component roots match serial bit-for-bit).
+        pub(crate) fn join_rows_with_executor(
+            &mut self,
+            runs: &[RowRun],
+            offsets: &[usize],
+            height: usize,
+            exec: &impl eidos_core::BandExecutor,
+        ) -> usize {
+            if exec.worker_count() <= 1 || height < 32 || runs.len() < 128 {
+                return self.join_rows(runs, offsets, 0..height, 0);
+            }
+            let needed = exec.worker_count();
+            if self.workers.0.len() < needed {
+                self.workers.0.resize_with(needed, || {
+                    eidos_core::sync::Mutex::new(JoinBandWorker::default())
+                });
+            }
+            for slot in &mut self.workers.0 {
+                let w = match slot.get_mut() {
+                    Ok(w) => w,
+                    Err(p) => p.into_inner(),
+                };
+                w.active = false;
+            }
+            let workers_ref = &self.workers.0;
+            let overflow = eidos_core::sync::Mutex::new(Vec::<(usize, JoinBandWorker)>::new());
+
+            let run_band = |worker: &mut JoinBandWorker, y_range: core::ops::Range<usize>| {
+                worker.y_start = y_range.start;
+                worker.y_end = y_range.end;
+                let run_base = offsets[y_range.start];
+                let run_end = offsets[y_range.end];
+                let band_runs = run_end - run_base;
+                if worker.label.len() < band_runs {
+                    worker.label.resize(band_runs, 0);
+                }
+                let mut root_count = 0usize;
+                for y in y_range.clone() {
+                    let row_start = offsets[y];
+                    let row_end = offsets[y + 1];
+                    let row = &runs[row_start..row_end];
+                    let (above_start, above_end) = if y == y_range.start {
+                        (row_start, row_start)
+                    } else {
+                        (offsets[y - 1], row_start)
+                    };
+                    let above_runs = &runs[above_start..above_end];
+                    let need_sets = root_count + row.len();
+                    if worker.parent.len() < need_sets {
+                        worker.parent.resize(need_sets, 0);
+                        worker.bounds.resize(need_sets, RunBounds::default());
+                    }
+                    let local_row_start = row_start - run_base;
+                    let local_above_start = above_start - run_base;
+                    let (done, row_labels) = worker.label.split_at_mut(local_row_start);
+                    let above_labels = &done[local_above_start..];
+                    let row_labels = &mut row_labels[..row.len()];
+                    let mut sets = Sets {
+                        parent: &mut worker.parent,
+                        bounds: &mut worker.bounds,
+                    };
+                    let mut first_above = 0usize;
+                    for (&run, row_label) in row.iter().zip(row_labels.iter_mut()) {
+                        while first_above < above_runs.len()
+                            && above_runs[first_above].end_x < run.start_x
+                        {
+                            first_above += 1;
+                        }
+                        let mut above = first_above;
+                        if above < above_runs.len() && above_runs[above].start_x <= run.end_x {
+                            let mut root = sets.find_root(above_labels[above]);
+                            above += 1;
+                            while above < above_runs.len() && above_runs[above].start_x <= run.end_x
+                            {
+                                let other = sets.find_root(above_labels[above]);
+                                if other != root {
+                                    let (low, high) = (root.min(other), root.max(other));
+                                    sets.set_parent(high, low);
+                                    let merged = *sets.bounds_mut(high);
+                                    sets.bounds_mut(low).merge(&merged);
+                                    root = low;
+                                }
+                                above += 1;
+                            }
+                            *row_label = root;
+                            let entry = sets.bounds_mut(root);
+                            *entry = entry.with_run(run, y, above - first_above);
+                        } else {
+                            sets.create(root_count, run, y);
+                            *row_label = root_count as u32;
+                            root_count += 1;
+                        }
+                    }
+                }
+                worker.root_count = root_count;
+                worker.active = true;
+            };
+
+            exec.run_bands(height, |band_idx, y_range| {
+                if let Some(slot) = workers_ref.get(band_idx) {
+                    let mut w = match slot.lock() {
+                        Ok(g) => g,
+                        Err(p) => p.into_inner(),
+                    };
+                    run_band(&mut w, y_range);
+                } else {
+                    let mut local = JoinBandWorker::default();
+                    run_band(&mut local, y_range);
+                    let mut guard = match overflow.lock() {
+                        Ok(g) => g,
+                        Err(p) => p.into_inner(),
+                    };
+                    guard.push((band_idx, local));
+                }
+            });
+
+            let mut extra = match overflow.into_inner() {
+                Ok(v) => v,
+                Err(p) => p.into_inner(),
+            };
+            if !extra.is_empty() {
+                extra.sort_unstable_by_key(|(idx, _)| *idx);
+            }
+
+            let mut total_roots = 0usize;
+            for slot in &mut self.workers.0 {
+                let w = match slot.get_mut() {
+                    Ok(w) => w,
+                    Err(p) => p.into_inner(),
+                };
+                if w.active {
+                    total_roots += w.root_count;
+                }
+            }
+            for (_, w) in &extra {
+                total_roots += w.root_count;
+            }
+
+            let mut base_root = 0usize;
+            let mut swapped_first = false;
+            let mut seams = [0usize; 16];
+            let mut seam_count = 0usize;
+            let mut extra_seams = Vec::new();
+            let mut push_seam = |y: usize| {
+                if y > 0 {
+                    if seam_count < seams.len() {
+                        seams[seam_count] = y;
+                        seam_count += 1;
+                    } else {
+                        extra_seams.push(y);
+                    }
+                }
+            };
+
+            let Self {
+                label,
+                parent,
+                bounds,
+                workers,
+            } = self;
+            for slot in &mut workers.0 {
+                let w = match slot.get_mut() {
+                    Ok(w) => w,
+                    Err(p) => p.into_inner(),
+                };
+                if !w.active {
+                    continue;
+                }
+                if !swapped_first {
+                    core::mem::swap(label, &mut w.label);
+                    core::mem::swap(parent, &mut w.parent);
+                    core::mem::swap(bounds, &mut w.bounds);
+                    if label.len() < runs.len() {
+                        label.resize(runs.len(), 0);
+                    }
+                    if parent.len() < total_roots {
+                        parent.resize(total_roots, 0);
+                        bounds.resize(total_roots, RunBounds::default());
+                    }
+                    let mirror_labels = label.capacity();
+                    if w.label.capacity() < mirror_labels {
+                        w.label.reserve(mirror_labels - w.label.len());
+                    }
+                    let mirror_sets = parent.capacity();
+                    if w.parent.capacity() < mirror_sets {
+                        w.parent.reserve(mirror_sets - w.parent.len());
+                        w.bounds.reserve(mirror_sets - w.bounds.len());
+                    }
+                    base_root = w.root_count;
+                    swapped_first = true;
+                } else {
+                    push_seam(w.y_start);
+                    let run_base = offsets[w.y_start];
+                    let run_end = offsets[w.y_end];
+                    let base_u32 = base_root as u32;
+                    for (dst, &src) in label[run_base..run_end]
+                        .iter_mut()
+                        .zip(&w.label[..run_end - run_base])
+                    {
+                        *dst = src + base_u32;
+                    }
+                    let rc = w.root_count;
+                    for (dst, &src) in parent[base_root..base_root + rc]
+                        .iter_mut()
+                        .zip(&w.parent[..rc])
+                    {
+                        *dst = src + base_u32;
+                    }
+                    bounds[base_root..base_root + rc].copy_from_slice(&w.bounds[..rc]);
+                    base_root += rc;
+                }
+            }
+            if !swapped_first {
+                if label.len() < runs.len() {
+                    label.resize(runs.len(), 0);
+                }
+                if parent.len() < total_roots {
+                    parent.resize(total_roots, 0);
+                    bounds.resize(total_roots, RunBounds::default());
+                }
+            }
+            for (_, w) in &extra {
+                push_seam(w.y_start);
+                let run_base = offsets[w.y_start];
+                let run_end = offsets[w.y_end];
+                let base_u32 = base_root as u32;
+                for (dst, &src) in label[run_base..run_end]
+                    .iter_mut()
+                    .zip(&w.label[..run_end - run_base])
+                {
+                    *dst = src + base_u32;
+                }
+                let rc = w.root_count;
+                for (dst, &src) in parent[base_root..base_root + rc]
+                    .iter_mut()
+                    .zip(&w.parent[..rc])
+                {
+                    *dst = src + base_u32;
+                }
+                bounds[base_root..base_root + rc].copy_from_slice(&w.bounds[..rc]);
+                base_root += rc;
+            }
+
+            // Stitch each inter-band seam row `y` against `y - 1`.
+            let mut sets = Sets { parent, bounds };
+            let stitch_seam = |sets: &mut Sets<'_>, seam_y: usize| {
+                let above_start = offsets[seam_y - 1];
+                let row_start = offsets[seam_y];
+                let row_end = offsets[seam_y + 1];
+                let above_runs = &runs[above_start..row_start];
+                let row_runs = &runs[row_start..row_end];
+                let mut first_above = 0usize;
+                for (i, &run) in row_runs.iter().enumerate() {
+                    while first_above < above_runs.len()
+                        && above_runs[first_above].end_x < run.start_x
+                    {
+                        first_above += 1;
+                    }
+                    let mut above = first_above;
+                    if above < above_runs.len() && above_runs[above].start_x <= run.end_x {
+                        let mut root = sets.find_root(label[row_start + i]);
+                        while above < above_runs.len() && above_runs[above].start_x <= run.end_x {
+                            let other = sets.find_root(label[above_start + above]);
+                            if other != root {
+                                let (low, high) = (root.min(other), root.max(other));
+                                sets.set_parent(high, low);
+                                let merged = *sets.bounds_mut(high);
+                                sets.bounds_mut(low).merge(&merged);
+                                root = low;
+                            }
+                            above += 1;
+                        }
+                        let links = above - first_above;
+                        sets.bounds_mut(root).excess += links as i32;
+                    }
+                }
+            };
+            for &seam_y in &seams[..seam_count] {
+                stitch_seam(&mut sets, seam_y);
+            }
+            for &seam_y in &extra_seams {
+                stitch_seam(&mut sets, seam_y);
+            }
+            total_roots
         }
 
         #[inline(always)]
@@ -1853,6 +2270,15 @@ impl BitPlanes {
 fn window_at(foreground: &[u8], pitch: usize, bit: usize) -> usize {
     let left = bit - 1;
     let (byte, shift) = (left >> 3, left & 7);
+    if shift <= 5 {
+        // 75% of horizontal pixels (and 100% of vertical runs at shift <= 5):
+        // all 3 bits fit inside a single byte per row (3 byte loads instead of 6).
+        let block = &foreground[byte - pitch..][..2 * pitch + 1];
+        let r0 = (usize::from(block[0]) >> shift) & 0b111;
+        let r1 = (usize::from(block[pitch]) >> shift) & 0b111;
+        let r2 = (usize::from(block[2 * pitch]) >> shift) & 0b111;
+        return r0 | (r1 << 3) | (r2 << 6);
+    }
     // The three rows' byte pairs as one block, checked once: its pairs sit
     // at 0, `pitch` and `2 * pitch`, inside a block `2 * pitch + 2` long.
     let block = &foreground[byte - pitch..][..2 * pitch + 2];

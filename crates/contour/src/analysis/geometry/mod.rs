@@ -324,12 +324,28 @@ fn fills_too_little(contour: &[PointI], quad: &[PointI]) -> bool {
 
 /// Twice the signed area in `i128`: a term reaches 2^63 and the sum of `n`
 /// terms `n` times that, past `i64`; every sum `i64` holds is unchanged.
+/// Uses an exact `i32` term / `i64` accumulator fast path whenever coordinates
+/// fit in `[-16384, 16383]` (all camera frames), avoiding 128-bit arithmetic
+/// and `__floatuntisf` on 32-bit MCUs.
 fn signed_area2(points: &[PointI]) -> i128 {
-    let cross = |a: PointI, b: PointI| {
-        i128::from(i64::from(a.x) * i64::from(b.y)) - i128::from(i64::from(b.x) * i64::from(a.y))
-    };
     let (Some(&first), Some(&last)) = (points.first(), points.last()) else {
         return 0;
+    };
+    if points.len() < 1_000_000
+        && points
+            .iter()
+            .all(|p| (-16_384..16_384).contains(&p.x) && (-16_384..16_384).contains(&p.y))
+    {
+        let mut sum = 0i64;
+        for pair in points.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            sum += i64::from(a.x * b.y - b.x * a.y);
+        }
+        sum += i64::from(last.x * first.y - first.x * last.y);
+        return i128::from(sum);
+    }
+    let cross = |a: PointI, b: PointI| {
+        i128::from(i64::from(a.x) * i64::from(b.y)) - i128::from(i64::from(b.x) * i64::from(a.y))
     };
     // The closing edge last: the same integer sum as indexing `(i + 1) %
     // len`, without a division per point.

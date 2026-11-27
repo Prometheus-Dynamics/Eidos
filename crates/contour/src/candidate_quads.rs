@@ -70,14 +70,13 @@ pub(crate) fn propose_quad_component(
         // The outward normal of a positive-area side is (dy, -dx).
         let (nx, ny) = (dy * inv, -dx * inv);
         lines[k] = (nx, ny, -(nx * ax + ny * ay));
-        edges[k] = (ax, ay, dx, dy, if l2 > 0.0 { 1.0 / l2 } else { 0.0 });
+        edges[k] = (ax, ay, dx, dy, if l2 > 0.0 { inv * inv } else { 0.0 });
     }
     let eps_sq = eps * eps;
-    let near = |p: PointI| {
-        let (px, py) = (p.x as f32, p.y as f32);
+    let near_row_x = |px: f32, py: f32, row_c: &[f32; 4]| {
         let mut d = f32::MIN;
-        for &(nx, ny, c) in &lines {
-            d = d.max(nx * px + ny * py + c);
+        for k in 0..4 {
+            d = d.max(lines[k].0 * px + row_c[k]);
         }
         if d <= 0.0 {
             d >= -eps
@@ -92,13 +91,14 @@ pub(crate) fn propose_quad_component(
         }
     };
     let supported = component.rows.iter().all(|row| {
-        near(PointI {
-            x: row[1],
-            y: row[0],
-        }) && near(PointI {
-            x: row[2],
-            y: row[0],
-        })
+        let py = row[0] as f32;
+        let row_c = [
+            lines[0].1 * py + lines[0].2,
+            lines[1].1 * py + lines[1].2,
+            lines[2].1 * py + lines[2].2,
+            lines[3].1 * py + lines[3].2,
+        ];
+        near_row_x(row[1] as f32, py, &row_c) && near_row_x(row[2] as f32, py, &row_c)
     });
     if supported {
         Decision::Accept(candidate)
