@@ -1523,3 +1523,264 @@ fn direct_relock_velocity_extrapolation_fast_pan_stop_reversal_and_clamp() {
         }
     }
 }
+
+/// Renders a raw 8-bit Bayer mosaic (`FourCc::RGGB`/`BGGR`/`GRBG`/`GBRG`/`BA81`)
+/// directly with realistic unbalanced CMOS sensor channel gains (`R=0.78`,
+/// `G=1.00`, `B=0.68`) and optional textured background clutter — no R8 buffer.
+fn multi_tag_bayer8_scene(
+    fourcc: FourCc,
+    kind: ArucoDictionaryKind,
+    width: usize,
+    height: usize,
+    tags: &[(u32, usize, usize, usize)],
+    textured: bool,
+) -> FrameLease {
+    let pattern = eidos_frame::BayerPattern::from_fourcc(fourcc).expect("bayer8");
+    let dict = eidos_aruco::dictionary(kind);
+    let cells = usize::from(dict.marker_size) + 2;
+    let mut pixels = vec![0u8; width * height];
+    let gain = |x: usize, y: usize| -> u32 {
+        match pattern.sample_color(x, y) {
+            eidos_frame::BayerSampleColor::Red => 78,
+            eidos_frame::BayerSampleColor::Green => 100,
+            eidos_frame::BayerSampleColor::Blue => 68,
+        }
+    };
+    for y in 0..height {
+        let row = &mut pixels[y * width..(y + 1) * width];
+        for (x, px) in row.iter_mut().enumerate() {
+            let base: u32 = if textured {
+                let hash =
+                    ((x as u32).wrapping_mul(73856093) ^ (y as u32).wrapping_mul(19349663)) >> 24;
+                let tile = ((x / 16) ^ (y / 16)) & 1;
+                if tile == 0 {
+                    155 + (hash & 63)
+                } else {
+                    115 + (hash & 63)
+                }
+            } else {
+                232
+            };
+            *px = ((base * gain(x, y) + 50) / 100).min(255) as u8;
+        }
+    }
+    for &(id, ox, oy, cell) in tags {
+        let grid = eidos_aruco::BitGrid::from_marker(dict, id, 0).expect("marker grid");
+        let side = cells * cell;
+        let qz = cell;
+        for y in oy.saturating_sub(qz)..(oy + side + qz).min(height) {
+            for x in ox.saturating_sub(qz)..(ox + side + qz).min(width) {
+                pixels[y * width + x] = ((236 * gain(x, y) + 50) / 100).min(255) as u8;
+            }
+        }
+        for cy in 0..cells {
+            for cx in 0..cells {
+                let is_border = cx == 0 || cy == 0 || cx + 1 == cells || cy + 1 == cells;
+                let base: u32 = if !is_border && grid.bit(cx - 1, cy - 1) {
+                    236
+                } else {
+                    24
+                };
+                for dy in 0..cell {
+                    let y = oy + cy * cell + dy;
+                    if y >= height {
+                        continue;
+                    }
+                    for dx in 0..cell {
+                        let x = ox + cx * cell + dx;
+                        if x < width {
+                            pixels[y * width + x] = ((base * gain(x, y) + 50) / 100).min(255) as u8;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    eidos_frame::from_bytes(fourcc, width as u32, height as u32, &pixels).expect("bayer8 frame")
+}
+
+#[test]
+fn bayer8_zero_copy_full_and_direct_relock_all_four_patterns_subpixel_accurate() {
+    let assert_bayer_corners = |out: &TrackedTagOutput,
+                                id: u32,
+                                x: usize,
+                                y: usize,
+                                side: usize,
+                                label: &str| {
+        let idx = out
+            .validated
+            .kept
+            .items
+            .iter()
+            .position(|d| d.id == id)
+            .unwrap_or_else(|| panic!("{label}: missing tag {id}"));
+        let c = out.refined.items[idx].corners;
+        let expected = [
+            (x as f32 - 0.5, y as f32 - 0.5),
+            (x as f32 - 0.5 + side as f32, y as f32 - 0.5),
+            (x as f32 - 0.5 + side as f32, y as f32 - 0.5 + side as f32),
+            (x as f32 - 0.5, y as f32 - 0.5 + side as f32),
+        ];
+        for (got, (ex, ey)) in c.iter().zip(expected) {
+            let err = ((got.x - ex).powi(2) + (got.y - ey).powi(2)).sqrt();
+            assert!(
+                err <= 0.15,
+                "{label}: tag {id} corner error {err:.3} px > 0.15 px (got={got:?}, exp=({ex},{ey}))"
+            );
+        }
+    };
+
+    // Verify ALL 4 Bayer CFA orders (+ BA81 alias) across 480p s=1 (16h5) and 720p s=2 (36h11).
+    for (fourcc, kind, dict, cell, w, h, shift) in [
+        (
+            FourCc::RGGB,
+            ArucoDictionaryKind::AprilTag16h5,
+            &eidos_aruco::dictionaries::DICT_APRILTAG_16H5,
+            16usize,
+            640usize,
+            480usize,
+            1u8,
+        ),
+        (
+            FourCc::BGGR,
+            ArucoDictionaryKind::AprilTag36h11,
+            &eidos_aruco::dictionaries::DICT_APRILTAG_36H11,
+            12usize,
+            1280usize,
+            720usize,
+            2u8,
+        ),
+        (
+            FourCc::GRBG,
+            ArucoDictionaryKind::AprilTag16h5,
+            &eidos_aruco::dictionaries::DICT_APRILTAG_16H5,
+            16usize,
+            640usize,
+            480usize,
+            1u8,
+        ),
+        (
+            FourCc::GBRG,
+            ArucoDictionaryKind::AprilTag36h11,
+            &eidos_aruco::dictionaries::DICT_APRILTAG_36H11,
+            12usize,
+            1280usize,
+            720usize,
+            2u8,
+        ),
+        (
+            FourCc::BA81,
+            ArucoDictionaryKind::AprilTag16h5,
+            &eidos_aruco::dictionaries::DICT_APRILTAG_16H5,
+            16usize,
+            640usize,
+            480usize,
+            1u8,
+        ),
+    ] {
+        let side = (usize::from(dict.marker_size) + 2) * cell;
+        let step = 28usize;
+        let (x0, y0, x1, y1) = (100usize, 100usize, w - 260, h - 220);
+        let f0 = multi_tag_bayer8_scene(
+            fourcc,
+            kind,
+            w,
+            h,
+            &[(0, x0, y0, cell), (1, x1, y1, cell)],
+            false,
+        );
+        let f1 = multi_tag_bayer8_scene(
+            fourcc,
+            kind,
+            w,
+            h,
+            &[(0, x0 + step, y0, cell), (1, x1 - step, y1, cell)],
+            false,
+        );
+        let f2 = multi_tag_bayer8_scene(
+            fourcc,
+            kind,
+            w,
+            h,
+            &[(0, x0 + 2 * step, y0, cell), (1, x1 - 2 * step, y1, cell)],
+            false,
+        );
+        let f_occ =
+            multi_tag_bayer8_scene(fourcc, kind, w, h, &[(1, x1 - 2 * step, y1, cell)], false);
+
+        let mut cfg = TrackedTagConfig::FAST_TRACK;
+        cfg.tracking.full_search_every = 16;
+        let mut det =
+            TrackedTagDetector::new(TrackedTagStages::fast(dict), cfg).with_level_shift(shift);
+        let mut out = TrackedTagOutput::default();
+
+        // 1. FULL acquisition directly from raw Bayer8
+        let r0 = det.apply_frame_into(&f0, &mut out).expect("bayer f0");
+        assert!(r0.plan.full_search.is_some());
+        assert_eq!(out.validated.kept.items.len(), 2, "{fourcc:?} f0");
+        assert_bayer_corners(&out, 0, x0, y0, side, "bayer f0");
+        assert_bayer_corners(&out, 1, x1, y1, side, "bayer f0");
+
+        // 2. First pan step establishes velocity via same-frame ROI fallback
+        let r1 = det.apply_frame_into(&f1, &mut out).expect("bayer f1");
+        assert!(r1.tracked_pass);
+        assert_eq!(out.validated.kept.items.len(), 2, "{fourcc:?} f1");
+        assert_bayer_corners(&out, 0, x0 + step, y0, side, "bayer f1");
+
+        // 3. Sustained +28 px/frame pan stays on direct_relock with 0 level_pixels
+        //    AND skips the whole-frame change-cue scan (`r2.change.is_none()`).
+        let r2 = det.apply_frame_into(&f2, &mut out).expect("bayer f2");
+        assert!(r2.tracked_pass);
+        assert_eq!(r2.direct_relock_hits, 2, "{fourcc:?} f2 relock");
+        assert_eq!(r2.level_pixels, 0, "{fourcc:?} f2 px");
+        assert!(
+            r2.change.is_none(),
+            "{fourcc:?} f2 should defer/skip whole-frame change cue when all tracks relock"
+        );
+        assert_bayer_corners(&out, 0, x0 + 2 * step, y0, side, "bayer f2");
+        assert_bayer_corners(&out, 1, x1 - 2 * step, y1, side, "bayer f2");
+
+        // 4. Sudden stop stays on direct_relock with 0 level_pixels and <= 0.15 px accuracy.
+        let r_stop = det.apply_frame_into(&f2, &mut out).expect("bayer stop");
+        assert_eq!(r_stop.direct_relock_hits, 2, "{fourcc:?} stop");
+        assert_eq!(r_stop.level_pixels, 0);
+        assert!(r_stop.change.is_none());
+        assert_bayer_corners(&out, 0, x0 + 2 * step, y0, side, "bayer stop");
+
+        // 5. Occlusion of tag 0: 0 hallucinations, deferred change cue runs on miss.
+        let r_occ = det.apply_frame_into(&f_occ, &mut out).expect("bayer occ");
+        assert_eq!(r_occ.direct_relock_hits, 1, "{fourcc:?} occ");
+        assert!(
+            r_occ.change.is_some(),
+            "{fourcc:?} deferred change cue should run when a track misses"
+        );
+        let ids: Vec<u32> = out.validated.kept.items.iter().map(|d| d.id).collect();
+        assert_eq!(ids, vec![1], "{fourcc:?} hallucinated occluded tag 0");
+    }
+
+    // 6. Textured Bayer8 FULL + tracked multi-core bit-for-bit determinism across
+    //    parallel level + mask + contour/proposals + decode + validate + refine!
+    let f_tex = multi_tag_bayer8_scene(
+        FourCc::RGGB,
+        ArucoDictionaryKind::AprilTag36h11,
+        1280,
+        720,
+        &[(0, 140, 120, 12), (1, 900, 420, 12), (2, 520, 260, 12)],
+        true,
+    );
+    let dict = &eidos_aruco::dictionaries::DICT_APRILTAG_36H11;
+    let mut serial = TrackedTagDetector::new_fast_coarse(dict);
+    let mut want = TrackedTagOutput::default();
+    let sr = serial.apply_frame_into(&f_tex, &mut want).expect("serial");
+    assert_eq!(want.validated.kept.items.len(), 3);
+    for weights in [&[1u32][..], &[1, 1], &[5, 3, 1]] {
+        let mut par = TrackedTagDetector::new_fast_coarse(dict);
+        let mut got = TrackedTagOutput::default();
+        let pr = par
+            .apply_frame_into_with_executor(&f_tex, &mut got, &TestScopedExecutor(weights))
+            .expect("par");
+        assert_eq!(got.validated.kept, want.validated.kept, "tex {weights:?}");
+        assert_eq!(got.refined, want.refined, "tex ref {weights:?}");
+        assert_eq!(pr.candidate_quads, sr.candidate_quads, "tex q {weights:?}");
+    }
+}

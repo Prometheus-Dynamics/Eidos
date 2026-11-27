@@ -116,11 +116,12 @@ use eidos_aruco::{
 };
 use eidos_core::prelude::*;
 use eidos_core::stage_probe::StageScope;
-use eidos_core::{EidosError, FrameLease, box2_row, box4_row};
+use eidos_core::{EidosError, FrameLease};
 use eidos_frame::FrameRoi;
 use eidos_frame::pyramid::{
     box_downscale_luma, box_downscale_luma_into_with_executor, box_downscale_luma_with_executor,
-    box4_downscale_luma_into_with_executor, box4_downscale_luma_with_executor,
+    box2_row_aligned, box4_downscale_luma_into_with_executor, box4_downscale_luma_with_executor,
+    box4_row_aligned, is_box_downscale_luma_source,
 };
 use eidos_temporal::{
     ChangeCueSlices, FrameChangeCue, FramePlan, FullSearchReason, LossSearch, TagTracker,
@@ -1192,18 +1193,25 @@ impl TrackedTagDetector {
         }
         let tracking = self.tracker.config();
         let plan_stage = StageScope::enter("tag.plan");
+        // When `direct_relock` is enabled with active locked tracks (`missed == 0`)
+        // and no periodic/pending full search is due, defer the whole-frame
+        // change-cue PSRAM scan until AFTER `direct_relock`: if every active
+        // track cleanly re-locks on the full-res plane, skip the 480–1,920
+        // scattered PSRAM reads completely (saving 5–6 ms on 720p/1080p MCUs!).
+        // If any track fails direct relock, measure the change cue before
+        // recovery/update so `loss_escalation_change` behaves identically.
+        let defer_change_cue = self.direct_relock
+            && slices.is_none()
+            && tracking.change_threshold > 0.0
+            && !self.tracker.full_search_due(None)
+            && !self.tracker.tracks().is_empty()
+            && self.tracker.tracks().iter().all(|t| t.missed == 0);
         let change = match slices.as_deref_mut() {
             // Measured as the level's rows arrived.
             Some(slices) => self.finish_change(level.level(), slices)?,
-            None if tracking.change_threshold > 0.0 => match level {
-                LevelInput::Given(given) => self.measure_change(given)?,
-                LevelInput::Lazy { frame, lazy } => {
-                    let rows =
-                        eidos_frame::luma_source(frame, eidos_frame::LumaPolicy::PreferNative)?
-                            .rows()?;
-                    self.cue.measure_box_luma_shifted(rows, lazy.shift)?
-                }
-            },
+            None if tracking.change_threshold > 0.0 && !defer_change_cue => {
+                self.measure_level_change(level)?
+            }
             None => None,
         };
         let plan = self.tracker.plan_frame(frame_size.0, frame_size.1, change);
@@ -1245,6 +1253,11 @@ impl TrackedTagDetector {
                 report.rois = self.search.rois().len();
                 false
             };
+            if defer_change_cue && !all_relocked {
+                let deferred = self.measure_level_change(level)?;
+                self.tracker.set_change(deferred);
+                report.change = deferred;
+            }
             if !all_relocked
                 && tracking.loss_search == LossSearch::Recover
                 && self.tracker.fill_recovery_rois(detection_pairs(out)) > 0
@@ -1388,7 +1401,7 @@ impl TrackedTagDetector {
         // On a full-search frame the level misses what only the frame shows:
         // the small tracks are searched in their predicted windows on the
         // frame, and what they add is merged in.
-        if plan.full_search.is_some() {
+        if plan.full_search.is_some() && frame.has_luma_plane() {
             eidos_core::dataflow::set_pass(eidos_core::dataflow::P_FINE_WINDOWS);
             // Reads the frame only.
             let args = TrackedTagArgs {
@@ -1420,6 +1433,7 @@ impl TrackedTagDetector {
         // that runs no other extra pass ([`fine_band_fits`], no recovery pass,
         // no coarse pass), so new small tags are found within a sweep.
         if self.fine.is_some()
+            && frame.has_luma_plane()
             && self.tracker.plan().full_search.is_none()
             && fine_room
             && !report.recovery_pass
@@ -1450,6 +1464,41 @@ impl TrackedTagDetector {
         report.plan = self.tracker.plan();
         report.tracks = self.tracker.tracks().len();
         Ok(report)
+    }
+
+    /// Measures the change cue of `level`, supporting both native luma planes
+    /// and raw Bayer8 frames (`RGGB`/`BGGR`/`GRBG`/`GBRG`/`BA81`) zero-copy.
+    fn measure_level_change(&mut self, level: &LevelInput<'_>) -> EidosResult<Option<f32>> {
+        match level {
+            LevelInput::Given(given) => self.measure_change(given),
+            LevelInput::Lazy { frame, lazy } => {
+                if eidos_frame::BayerPattern::from_fourcc(frame.format().code).is_some() {
+                    let bayer = eidos_frame::bayer_source(frame)?;
+                    let (w, h) = {
+                        let rows = bayer.rows()?;
+                        (rows.width(), rows.len())
+                    };
+                    let planes = frame.planes();
+                    let Some(plane) = planes.first() else {
+                        return Err(EidosError::InvalidFrameDescriptor {
+                            reason: "Bayer8 frame plane missing",
+                        });
+                    };
+                    self.cue.measure_box_plane_shifted(
+                        plane.data(),
+                        plane.stride(),
+                        w,
+                        h,
+                        lazy.shift,
+                    )
+                } else {
+                    let rows =
+                        eidos_frame::luma_source(frame, eidos_frame::LumaPolicy::PreferNative)?
+                            .rows()?;
+                    self.cue.measure_box_luma_shifted(rows, lazy.shift)
+                }
+            }
+        }
     }
 
     /// The change measure ([`FrameChangeCue::measure`]) of the complete
@@ -1567,11 +1616,14 @@ impl TrackedTagDetector {
         {
             CoarseSearch::defer_quads(&mut slices.coarse);
         }
-        let source = frame
-            .luma_rows()
-            .map_err(|_| EidosError::InvalidFrameDescriptor {
-                reason: "tracked detector frame has no luma rows",
-            })?;
+        let source = if is_box_downscale_luma_source(frame) {
+            frame.visible_rows(0)
+        } else {
+            frame.luma_rows()
+        }
+        .map_err(|_| EidosError::InvalidFrameDescriptor {
+            reason: "tracked detector frame has no luma or Bayer8 rows",
+        })?;
         let (width, height) = size_of_frame(level);
         let (width, height) = (width as usize, height as usize);
         let mut done = 0;
@@ -1595,7 +1647,7 @@ impl TrackedTagDetector {
                         });
                     };
                     let row = &mut data[y * stride..y * stride + width];
-                    box2_row(top.data(), bottom.data(), row, width);
+                    box2_row_aligned(top.data(), bottom.data(), row, width);
                 }
             }
             done = end;
@@ -2508,7 +2560,7 @@ impl DecodeStages {
             flow::add(flow::WEAK, r.weak_refine_count as u64);
         }
         eidos_core::dataflow::set_sub(eidos_core::dataflow::S_VALIDATE);
-        self.validator.apply_subpixel_into(
+        self.validator.apply_subpixel_into_with_executor(
             MarkerValidateSubpixelArgs {
                 frame,
                 detections: &self.decoded,
@@ -2516,6 +2568,7 @@ impl DecodeStages {
             },
             &mut out.validated,
             &mut out.corners,
+            exec,
         )?;
         drop(stage);
         let _stage = StageScope::enter("tag.refine");
@@ -3811,7 +3864,8 @@ impl TrackWindowSearch {
             .apply_runs_with_executor(level, &mut self.runs, exec)?;
         drop(stage);
         let _stage = StageScope::enter("tag.quads");
-        self.quad_finder.apply_runs_into(&self.runs, quads)?;
+        self.quad_finder
+            .apply_runs_into_with_executor(&self.runs, quads, exec)?;
         let (width, height) = size_of_frame(level);
         Ok(u64::from(width) * u64::from(height))
     }
@@ -4243,11 +4297,14 @@ impl LazyLevel {
             return Ok(());
         }
         let _stage = StageScope::enter("tag.level");
-        let source = frame
-            .luma_rows()
-            .map_err(|_| EidosError::InvalidFrameDescriptor {
-                reason: "tracked detector frame has no luma rows",
-            })?;
+        let source = if is_box_downscale_luma_source(frame) {
+            frame.visible_rows(0)
+        } else {
+            frame.luma_rows()
+        }
+        .map_err(|_| EidosError::InvalidFrameDescriptor {
+            reason: "tracked detector frame has no luma or Bayer8 rows",
+        })?;
         let Some(level) = self.level.as_mut() else {
             return Ok(());
         };
@@ -4283,7 +4340,7 @@ impl LazyLevel {
                     missing &= !tile_span(start, count);
                     let x0 = start * tile;
                     let x1 = ((start + count) * tile).min(width);
-                    box4_row(
+                    box4_row_aligned(
                         &r0.data()[4 * x0..],
                         &r1.data()[4 * x0..],
                         &r2.data()[4 * x0..],
@@ -4304,7 +4361,7 @@ impl LazyLevel {
                     missing &= !tile_span(start, count);
                     let x0 = start * tile;
                     let x1 = ((start + count) * tile).min(width);
-                    box2_row(
+                    box2_row_aligned(
                         &top.data()[2 * x0..],
                         &bottom.data()[2 * x0..],
                         &mut data[y * stride + x0..y * stride + x1],

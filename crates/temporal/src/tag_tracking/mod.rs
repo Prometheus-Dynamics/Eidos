@@ -442,6 +442,13 @@ impl TagTracker {
         self.plan
     }
 
+    /// Records the frame's measured change cue after [`Self::plan_frame`] was
+    /// called with `None` (used when `direct_relock` defers the whole-frame
+    /// change-cue scan until a track misses).
+    pub fn set_change(&mut self, change: Option<f32>) {
+        self.change = change;
+    }
+
     /// Whether [`Self::plan_frame`] would plan the next frame as a full
     /// search for this `change` measure, without planning it. A full search
     /// that is due without the change measure (a start, the schedule, a
@@ -1116,6 +1123,56 @@ impl FrameChangeCue {
                         .saturating_add(u32::from(value.abs_diff(core::mem::replace(old, value))));
                 }
             }
+        }
+        self.size = Some((width, height));
+        Ok(previous.map(|()| total as f32 / count.max(1) as f32))
+    }
+
+    /// Sparse level-equivalent change cue directly from a single-byte-per-pixel
+    /// strided plane (including raw Bayer8 `RGGB`/`BGGR`/`GRBG`/`GBRG`/`BA81`
+    /// where every aligned 2×2 block holds `R + 2G + B`) for `shift` in `1..=2`.
+    pub fn measure_box_plane_shifted(
+        &mut self,
+        data: &[u8],
+        stride: usize,
+        frame_width: usize,
+        frame_height: usize,
+        shift: u8,
+    ) -> eidos_core::EidosResult<Option<f32>> {
+        let shift = shift.clamp(1, 2);
+        let width = frame_width >> shift;
+        let height = frame_height >> shift;
+        let step = self.step;
+        let previous = (self.size == Some((width, height))).then_some(());
+        let per_row = width.div_ceil(step);
+        let count = per_row * height.div_ceil(step);
+        if previous.is_none() {
+            self.samples.clear();
+            self.samples.resize(count, 0);
+        }
+        let scale = 1usize << shift;
+        let frame_w = width * scale;
+        let stride_x = step * scale;
+        let mut total = 0u32;
+        for (index, y) in (0..height).step_by(step).enumerate() {
+            let fy = y * scale;
+            let top_start = fy * stride;
+            let bot_start = (fy + 1) * stride;
+            let t = &data[top_start..top_start + frame_w];
+            let b = &data[bot_start..bot_start + frame_w];
+            let samples = &mut self.samples[index * per_row..(index + 1) * per_row];
+            let mut row_total = 0u32;
+            for ((old, tc), bc) in samples
+                .iter_mut()
+                .zip(t.chunks(stride_x))
+                .zip(b.chunks(stride_x))
+            {
+                let sum = u16::from(tc[0]) + u16::from(tc[1]) + u16::from(bc[0]) + u16::from(bc[1]);
+                let value = ((sum + 2) >> 2) as u8;
+                row_total += u32::from(value.abs_diff(*old));
+                *old = value;
+            }
+            total = total.saturating_add(row_total);
         }
         self.size = Some((width, height));
         Ok(previous.map(|()| total as f32 / count.max(1) as f32))
