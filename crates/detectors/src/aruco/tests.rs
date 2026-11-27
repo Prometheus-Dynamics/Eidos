@@ -760,3 +760,77 @@ fn tracked_new_fast_ncore_matches_serial_bit_for_bit() {
         assert_eq!(got1.refined, want1.refined, "f1 ref {weights:?}");
     }
 }
+
+#[test]
+fn fast_track_tight_roi_keeps_full_recall_under_constant_velocity_and_abrupt_acceleration() {
+    for (kind, dict, cell) in [
+        (
+            ArucoDictionaryKind::AprilTag36h11,
+            &eidos_aruco::dictionaries::DICT_APRILTAG_36H11,
+            12usize,
+        ),
+        (
+            ArucoDictionaryKind::AprilTag16h5,
+            &eidos_aruco::dictionaries::DICT_APRILTAG_16H5,
+            16usize,
+        ),
+    ] {
+        // 1. Steady 2x 96px tags: verify tight ROI shrinks well below old 30,752 px.
+        let mut cfg = TrackedTagConfig::FAST_TRACK;
+        cfg.tracking.full_search_every = 1000;
+        let mut det = TrackedTagDetector::new(TrackedTagStages::fast(dict), cfg);
+        let mut out = TrackedTagOutput::default();
+        let steady = multi_tag_scene(kind, 640, 480, &[(0, 80, 96, cell), (1, 464, 240, cell)]);
+        let _ = det.apply_frame_into(&steady, &mut out).expect("f0");
+        let rep = det.apply_frame_into(&steady, &mut out).expect("f1");
+        assert!(rep.tracked_pass);
+        assert_eq!(out.validated.kept.items.len(), 2);
+        assert!(
+            rep.level_pixels <= 14_000,
+            "{kind:?} expected compact ROI <= 14,000 px, got {}",
+            rep.level_pixels
+        );
+
+        // 2. Constant velocity (+4, +8, +16 px/frame), sudden start, sudden stop,
+        //    and sudden reversal (+16 -> -16 px/frame): 100% recall on every tracked frame.
+        let deltas: &[isize] = &[
+            0, 0, // steady
+            4, 4, 4, // +4 px/frame
+            8, 8, 8, // +8 px/frame
+            16, 16, 16, // +16 px/frame
+            0, 0, // abrupt stop from +16
+            16, 16, // abrupt start from 0 -> +16
+            -16, -16, // abrupt reversal +16 -> -16
+        ];
+        det.reset();
+        let mut x0 = 80isize;
+        let mut y0 = 60isize;
+        let mut x1 = 440isize;
+        let mut y1 = 320isize;
+        for (step, &dx) in deltas.iter().enumerate() {
+            x0 += dx;
+            y0 += dx / 4;
+            x1 -= dx;
+            y1 -= dx / 4;
+            let frame = multi_tag_scene(
+                kind,
+                640,
+                480,
+                &[
+                    (0, x0 as usize, y0 as usize, cell),
+                    (1, x1 as usize, y1 as usize, cell),
+                ],
+            );
+            let rep = det.apply_frame_into(&frame, &mut out).expect("step");
+            if step > 0 {
+                assert!(rep.tracked_pass, "{kind:?} step={step} expected tracked");
+            }
+            assert_eq!(
+                out.validated.kept.items.len(),
+                2,
+                "{kind:?} step={step} (dx={dx}) missed tag! rois={:?}",
+                det.last_rois()
+            );
+        }
+    }
+}

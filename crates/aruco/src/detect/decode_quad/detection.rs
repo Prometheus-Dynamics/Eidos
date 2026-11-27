@@ -717,6 +717,23 @@ fn decode_quads_into(
                     &mut clock,
                     &mut phases,
                 );
+                // Compute the nearest-code distance at most once for dictionaries
+                // correcting fewer than two bits (e.g. AprilTag 16h5, Aruco 4x4_50);
+                // skip entirely when `otsu` is `None` (zero-contrast uniform patch).
+                let mut low_corr_nearest: Option<u32> = None;
+                let mut measure_low_corr_nearest = || -> Option<u32> {
+                    let dark_level = i16::from(otsu?);
+                    Some(*low_corr_nearest.get_or_insert_with(|| {
+                        let key = payload_key_above(
+                            &grid[..grid_count],
+                            sample_size,
+                            border_bits,
+                            marker_size,
+                            dark_level,
+                        );
+                        decoder.nearest_distance(key)
+                    }))
+                };
                 if placement == CellPlacement::Bilinear {
                     near_miss = match &first {
                         Ok(_) => true,
@@ -724,57 +741,41 @@ fn decode_quads_into(
                             if *max >= 2 {
                                 *best_distance <= max.saturating_add(PERSPECTIVE_RETRY_SLACK_BITS)
                             } else {
-                                let dark_level =
-                                    otsu.map_or(i16::from(sampler.config.threshold) - 1, i16::from);
-                                let key = payload_key_above(
-                                    &grid[..grid_count],
-                                    sample_size,
-                                    border_bits,
-                                    marker_size,
-                                    dark_level,
-                                );
-                                decoder.nearest_distance(key)
-                                    <= u32::from(*max) + u32::from(PERSPECTIVE_RETRY_SLACK_BITS)
+                                measure_low_corr_nearest().is_some_and(|dist| {
+                                    dist <= u32::from(*max)
+                                        + u32::from(PERSPECTIVE_RETRY_SLACK_BITS)
+                                })
                             }
                         }
                         Err(_) => false,
                     };
                 }
-                let weak = match &first {
-                    Ok(decoded) => decoded.hamming_distance > retry_above,
-                    // Only the full correction search reports a measured best
-                    // distance; the exact and one-bit lookups do not, so a
-                    // dictionary correcting fewer than two bits (16h5 corrects
-                    // none) measures its nearest code here.
-                    Err(DecodeReject::TooManyCorrections { best_distance, max }) => {
-                        if *max >= 2 {
-                            *best_distance <= max.saturating_add(1)
-                        } else {
-                            let dark_level =
-                                otsu.map_or(i16::from(sampler.config.threshold) - 1, i16::from);
-                            let key = payload_key_above(
-                                &grid[..grid_count],
-                                sample_size,
-                                border_bits,
-                                marker_size,
-                                dark_level,
-                            );
-                            decoder.nearest_distance(key)
-                                <= u32::from(*max) + LOW_CORRECTION_RETRY_SLACK
+                let can_weak_refine = weak_refine.is_some()
+                    && source.plane().is_some()
+                    && border_mostly_dark(otsu, &grid[..grid_count], sample_size, border_bits);
+                let weak = if !can_weak_refine {
+                    false
+                } else {
+                    match &first {
+                        Ok(decoded) => decoded.hamming_distance > retry_above,
+                        // Only the full correction search reports a measured best
+                        // distance; the exact and one-bit lookups do not, so a
+                        // dictionary correcting fewer than two bits (16h5 corrects
+                        // none) measures its nearest code here.
+                        Err(DecodeReject::TooManyCorrections { best_distance, max }) => {
+                            if *max >= 2 {
+                                *best_distance <= max.saturating_add(1)
+                            } else {
+                                measure_low_corr_nearest().is_some_and(|dist| {
+                                    dist <= u32::from(*max) + LOW_CORRECTION_RETRY_SLACK
+                                })
+                            }
                         }
+                        Err(_) => false,
                     }
-                    Err(_) => false,
                 };
                 let decoded = match (first, weak_refine, source.plane()) {
-                    (first, Some(config), Some(plane))
-                        if weak
-                            && border_mostly_dark(
-                                otsu,
-                                &grid[..grid_count],
-                                sample_size,
-                                border_bits,
-                            ) =>
-                    {
+                    (first, Some(config), Some(plane)) if weak => {
                         report.weak_refine_count = report.weak_refine_count.saturating_add(1);
                         match *weak_refined.get_or_insert_with(|| {
                             crate::decode::corner_refine::refine_corners(

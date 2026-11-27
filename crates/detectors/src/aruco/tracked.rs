@@ -150,31 +150,41 @@ impl TrackedTagStages {
     /// dictionary table (e.g. `&eidos_aruco::dictionaries::DICT_APRILTAG_36H11`),
     /// allowing bare-metal linkers to dead-strip unused dictionary tables.
     pub fn for_dictionary(dictionary: &'static ArucoDictionary) -> Self {
-        Self::with_refiner(dictionary, CornerRefinerConfig::DEFAULT)
+        Self::with_refiner(dictionary, CornerRefinerConfig::DEFAULT, None)
     }
 
     /// Builds high-FPS tracked stages directly from a static dictionary table
-    /// using [`CornerRefinerConfig::FAST`] (single-pass parabolic edge fit,
-    /// skipping multi-pass centroid/lobe polishing).
+    /// using [`CornerRefinerConfig::FAST`] for both corner refinement and
+    /// weak-decode retry (single-pass parabolic edge fit, skipping multi-pass
+    /// centroid/lobe polishing).
     pub fn fast(dictionary: &'static ArucoDictionary) -> Self {
-        Self::with_refiner(dictionary, CornerRefinerConfig::FAST)
+        Self::with_refiner(
+            dictionary,
+            CornerRefinerConfig::FAST,
+            Some(CornerRefinerConfig::FAST),
+        )
     }
 
     fn with_refiner(
         dictionary: &'static ArucoDictionary,
         refiner_config: CornerRefinerConfig,
+        weak_refine_override: Option<CornerRefinerConfig>,
     ) -> Self {
+        let mut decoder = QuadDetectionDecoder::new_with_policy(
+            dictionary,
+            dictionary.max_correction_bits,
+            QuadDecodePolicy {
+                validation: None,
+                ..QuadDecodePolicy::ADAPTIVE
+            },
+        );
+        if let Some(weak) = weak_refine_override {
+            decoder = decoder.with_weak_decode_refine(Some(weak));
+        }
         Self {
             mask: ArucoMaskPrepConfig::default(),
             quads: CandidateQuadFinderConfig::default(),
-            decoder: QuadDetectionDecoder::new_with_policy(
-                dictionary,
-                dictionary.max_correction_bits,
-                QuadDecodePolicy {
-                    validation: None,
-                    ..QuadDecodePolicy::ADAPTIVE
-                },
-            ),
+            decoder,
             validator: MarkerValidator::new(dictionary, MarkerValidationConfig::DEFAULT),
             refiner: CornerRefiner::new(refiner_config),
             edge_offset: SUBPIXEL_QUAD_EDGE_OFFSET,
@@ -231,13 +241,15 @@ impl TrackedTagConfig {
         fine_pass: true,
     };
 
-    /// High-FPS ROI-only tracking preset (`coarse_pass: false`, `fine_pass: false`).
+    /// High-FPS ROI-only tracking preset (`TagTrackerConfig::FAST_TRACK`,
+    /// `change_step: 16`, `coarse_pass: false`, `fine_pass: false`).
     ///
-    /// Avoids the per-tracked-frame 112-row full-resolution `fine_pass` sweep
-    /// and the post-full-search `coarse_pass` rebuild so tracked frames stay
-    /// strictly `O(tag_roi_area)` plus the sparse change-cue probe, while
-    /// periodic full-search frames still pick up newly entering tags.
+    /// Uses a tight velocity-adaptive ROI margin (~2.4x fewer ROI pixels on
+    /// steady tags with 3x `LossSearch::Recover` widening on abrupt motion)
+    /// and skips the per-tracked-frame full-resolution `fine_pass` sweep and
+    /// `coarse_pass` rebuild so tracked frames stay compact and `O(ROI)`.
     pub const FAST_TRACK: Self = Self {
+        tracking: TagTrackerConfig::FAST_TRACK,
         change_step: 16,
         coarse_pass: false,
         fine_pass: false,

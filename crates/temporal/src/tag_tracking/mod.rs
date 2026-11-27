@@ -216,6 +216,20 @@ impl TagTrackerConfig {
         velocity_damping: 1.0,
         match_distance_sides: 1.0,
     };
+
+    /// Tight velocity-adaptive tracking preset for high-FPS streams: uses a
+    /// compact window margin (`10 px + 0.12 * side + 1.0 * travel`) around
+    /// the last and predicted corners so steady or constant-velocity tags
+    /// search ~2.4x fewer ROI pixels, while [`LossSearch::Recover`]
+    /// (`recovery_margin_scale: 3.0`) immediately widens on the same frame
+    /// if a tag accelerates abruptly.
+    pub const FAST_TRACK: Self = Self {
+        roi_margin: 10.0,
+        roi_margin_side: 0.12,
+        roi_margin_velocity: 1.0,
+        recovery_margin_scale: 3.0,
+        ..Self::DEFAULT
+    };
 }
 
 impl Default for TagTrackerConfig {
