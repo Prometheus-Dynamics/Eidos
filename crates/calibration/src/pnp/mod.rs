@@ -72,12 +72,32 @@ pub struct PnpRefineConfig {
     pub loss: RobustLoss,
 }
 
+impl PnpRefineConfig {
+    /// Default high-accuracy refinement (up to 20 L2 Levenberg-Marquardt steps).
+    pub const DEFAULT: Self = Self {
+        max_iterations: 20,
+        loss: RobustLoss::L2,
+    };
+
+    /// Bounded low-latency refinement (up to 4 L2 Levenberg-Marquardt steps),
+    /// intended for real-time tracking loops and 32-bit MCU targets where the
+    /// IPPE initialization is already close to the optimum.
+    pub const FAST: Self = Self {
+        max_iterations: 4,
+        loss: RobustLoss::L2,
+    };
+
+    /// Skip Levenberg-Marquardt refinement and keep the closed-form IPPE
+    /// solution directly (`max_iterations: 0`).
+    pub const NONE: Self = Self {
+        max_iterations: 0,
+        loss: RobustLoss::L2,
+    };
+}
+
 impl Default for PnpRefineConfig {
     fn default() -> Self {
-        Self {
-            max_iterations: 20,
-            loss: RobustLoss::L2,
-        }
+        Self::DEFAULT
     }
 }
 
@@ -449,13 +469,14 @@ fn refine_pose_lm_impl(
                     lambda = (lambda * 0.1).max(1e-12);
                     // Converged: the step no longer moves the pose, the
                     // cost no longer falls, or the points fit exactly.
-                    let t = &pose.translation;
-                    let scale = 1.0 + (t.x * t.x + t.y * t.y + t.z * t.z).sqrt();
-                    let rotation_step =
-                        (step[0] * step[0] + step[1] * step[1] + step[2] * step[2]).sqrt();
-                    let translation_step =
-                        (step[3] * step[3] + step[4] * step[4] + step[5] * step[5]).sqrt();
-                    if (rotation_step < 1e-10 && translation_step < 1e-10 * scale)
+                    let rot_sq = step[0] * step[0] + step[1] * step[1] + step[2] * step[2];
+                    let small_step = rot_sq < 1e-20 && {
+                        let t = &pose.translation;
+                        let scale = 1.0 + (t.x * t.x + t.y * t.y + t.z * t.z).sqrt();
+                        let trans_sq = step[3] * step[3] + step[4] * step[4] + step[5] * step[5];
+                        trans_sq < (1e-10 * scale) * (1e-10 * scale)
+                    };
+                    if small_step
                         || improvement <= CONVERGED_IMPROVEMENT * cost
                         || cost <= 1e-20 * object.len() as f64
                     {
@@ -472,7 +493,11 @@ fn refine_pose_lm_impl(
             }
         }
     }
-    let rms_px = (sum_sq / object.len() as f64).sqrt();
+    let rms_px = if iterations == 0 {
+        initial_rms_px
+    } else {
+        (sum_sq / object.len() as f64).sqrt()
+    };
     Some(PnpRefineResult {
         camera_from_object: pose,
         rms_px,
@@ -1055,8 +1080,11 @@ fn point_rows(
     };
     let (pixel, jp) = project_camera_point_with_jacobian(camera, calibration)?;
     let r = [i.u - pixel.u, i.v - pixel.v];
-    let weight = weights.map_or(1.0, |w| w[n])
-        * robust_loss_weight((r[0] * r[0] + r[1] * r[1]).sqrt(), loss);
+    let loss_weight = match loss {
+        RobustLoss::L2 => 1.0,
+        _ => robust_loss_weight((r[0] * r[0] + r[1] * r[1]).sqrt(), loss),
+    };
+    let weight = weights.map_or(1.0, |w| w[n]) * loss_weight;
     // d camera / d omega = -[R X]x, so column k is e_k x (R X).
     let q = rotated;
     let d_rot = [[0.0, q[2], -q[1]], [-q[2], 0.0, q[0]], [q[1], -q[0], 0.0]];

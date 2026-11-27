@@ -86,8 +86,7 @@ pub fn so3_exp(phi: Vector3) -> RotationMatrix3 {
     let kx = phi[0] / theta;
     let ky = phi[1] / theta;
     let kz = phi[2] / theta;
-    let c = theta.cos();
-    let s = theta.sin();
+    let (s, c) = theta.sin_cos();
     let v = 1.0 - c;
     RotationMatrix3 {
         m: [

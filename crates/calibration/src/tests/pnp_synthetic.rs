@@ -1046,3 +1046,61 @@ fn unit_weights_refine_like_the_plain_refinement() {
         refine_pose_lm_weighted(&object, &image, &calibration, start, config, &ones[1..]).is_none()
     );
 }
+
+#[test]
+fn fast_and_none_pnp_presets_recover_distorted_square_poses() {
+    let side = 0.16;
+    let truth = Se3Transform {
+        rotation: rodrigues_to_matrix(RodriguesVector {
+            x: 0.25,
+            y: -0.35,
+            z: 0.15,
+        }),
+        translation: Translation3 {
+            x: 0.18,
+            y: -0.11,
+            z: 1.4,
+        },
+    };
+    for calibration in [pinhole_camera(), fisheye_camera()] {
+        let mut rng = Rng(0x5eed_0010);
+        let mut corners = render(&truth, side, &calibration).expect("visible");
+        add_noise(&mut corners, &mut rng, 0.15);
+
+        let sol_default =
+            solve_square_pnp(&corners, side, &calibration, PnpRefineConfig::DEFAULT).expect("def");
+        let sol_fast =
+            solve_square_pnp(&corners, side, &calibration, PnpRefineConfig::FAST).expect("fast");
+        let sol_none =
+            solve_square_pnp(&corners, side, &calibration, PnpRefineConfig::NONE).expect("none");
+
+        // FAST (4 iters) matches DEFAULT (20 iters) to sub-millimetre / sub-0.05 deg.
+        assert!(
+            translation_error(
+                &sol_fast.best.camera_from_object,
+                &sol_default.best.camera_from_object
+            ) < 1e-4,
+            "fast vs default trans delta too large"
+        );
+        assert!(
+            rotation_angle_between(
+                &sol_fast.best.camera_from_object.rotation,
+                &sol_default.best.camera_from_object.rotation
+            )
+            .to_degrees()
+                < 0.05,
+            "fast vs default rot delta too large"
+        );
+        // NONE (IPPE-only) stays close to truth even with 0.15 px noise + lens distortion.
+        assert!(
+            translation_error(&sol_none.best.camera_from_object, &truth) < 0.02,
+            "none vs truth trans error too large"
+        );
+        assert!(
+            rotation_angle_between(&sol_none.best.camera_from_object.rotation, &truth.rotation)
+                .to_degrees()
+                < 3.0,
+            "none vs truth rot error too large"
+        );
+    }
+}
