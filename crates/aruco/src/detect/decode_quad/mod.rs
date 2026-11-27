@@ -329,6 +329,14 @@ struct ParallelDecodeOutcome {
     sampled: Result<DecodedMarker, DecodeReject>,
 }
 
+#[derive(Default)]
+pub(super) struct DecodeBandWorker {
+    pub(super) detections: ArucoDetections,
+    pub(super) corners: RefinedCorners,
+    pub(super) report: DecodeQuadsReport,
+    pub(super) active: bool,
+}
+
 pub struct QuadDetectionDecoder {
     decoder: QuadDecoder,
     sampler: BitGridSampler,
@@ -337,6 +345,7 @@ pub struct QuadDetectionDecoder {
     require_dark_border: bool,
     detections: ArucoDetections,
     last_report: DecodeQuadsReport,
+    band_workers: Vec<eidos_core::sync::Mutex<DecodeBandWorker>>,
 }
 
 /// The settings and lookup tables of [`QuadDetectionDecoder`]'s decode

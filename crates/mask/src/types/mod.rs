@@ -840,6 +840,13 @@ impl CompactRunSlices {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct AdaptiveBandWorkerScratch {
+    pub(crate) scratch: Scratch,
+    pub(crate) runs: CompactRunImage,
+    pub(crate) active: bool,
+}
+
 pub struct AdaptiveMeanThreshold {
     pub(crate) config: AdaptiveThresholdConfig,
     pub(crate) scratch: Scratch,
@@ -848,6 +855,7 @@ pub struct AdaptiveMeanThreshold {
     pub(crate) luma_row_tags: Vec<usize>,
     pub(crate) diagnostics: AdaptiveMeanThresholdDiagnostics,
     pub(crate) parallel: crate::threshold::ParallelWindow,
+    pub(crate) band_workers: Vec<eidos_core::sync::Mutex<AdaptiveBandWorkerScratch>>,
     pub(crate) metrics: CvMetricsState,
 }
 

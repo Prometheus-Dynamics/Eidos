@@ -336,6 +336,103 @@ fn steady_state_refine_does_not_allocate() {
 }
 
 #[test]
+fn steady_state_multiband_mask_decode_and_refine_do_not_allocate() {
+    struct SyncMultiBandExecutor(&'static [u32]);
+    impl eidos_core::BandExecutor for SyncMultiBandExecutor {
+        fn worker_count(&self) -> usize {
+            self.0.len()
+        }
+        fn run_bands<F>(&self, total_rows: usize, f: F)
+        where
+            F: Fn(usize, core::ops::Range<usize>) + Sync,
+        {
+            eidos_core::for_each_weighted_band(total_rows, self.0, f);
+        }
+        fn run_bands_mut<F>(&self, total_rows: usize, dst_stride: usize, dst: &mut [u8], f: F)
+        where
+            F: Fn(usize, core::ops::Range<usize>, &mut [u8]) + Sync,
+        {
+            eidos_core::for_each_weighted_band_mut(total_rows, dst_stride, dst, self.0, f);
+        }
+    }
+
+    let exec = SyncMultiBandExecutor(&[3, 2, 1]);
+    let frame = square_frame(160, 20, 140, 9);
+    let mut mask_prep = crate::ArucoMaskPrep::new(crate::ArucoMaskPrepConfig::default());
+    let mut runs = crate::CompactRunImage::default();
+    let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
+    let mut decoder = crate::QuadDetectionDecoder::new(dict, dict.max_correction_bits);
+    let mut decoded = ArucoDetections::default();
+    let mut refiner = CornerRefiner::default();
+    let mut refined = RefinedCorners::default();
+    let quads = ArucoQuads {
+        items: vec![
+            quad([(21, 19), (138, 21), (141, 139), (19, 140)]),
+            quad([(20, 20), (140, 20), (140, 140), (20, 140)]),
+            quad([(19, 21), (141, 19), (139, 141), (21, 139)]),
+        ],
+    };
+
+    // Warm up persistent worker pools and outputs.
+    mask_prep
+        .apply_runs_with_executor(&frame, &mut runs, &exec)
+        .expect("warmup runs");
+    decoder
+        .apply_into_with_executor(
+            crate::DecodeQuadsArgs {
+                frame: &frame,
+                quads: &quads,
+            },
+            &mut decoded,
+            &exec,
+        )
+        .expect("warmup decode");
+    refiner
+        .apply_quads_into_with_executor(
+            CornerRefineQuadsArgs {
+                frame: &frame,
+                quads: &quads,
+            },
+            &mut refined,
+            &exec,
+        )
+        .expect("warmup refine");
+
+    let before = thread_allocations();
+    for _ in 0..4 {
+        mask_prep
+            .apply_runs_with_executor(&frame, &mut runs, &exec)
+            .expect("runs");
+        decoder
+            .apply_into_with_executor(
+                crate::DecodeQuadsArgs {
+                    frame: &frame,
+                    quads: &quads,
+                },
+                &mut decoded,
+                &exec,
+            )
+            .expect("decode");
+        refiner
+            .apply_quads_into_with_executor(
+                CornerRefineQuadsArgs {
+                    frame: &frame,
+                    quads: &quads,
+                },
+                &mut refined,
+                &exec,
+            )
+            .expect("refine");
+    }
+    assert_eq!(
+        thread_allocations(),
+        before,
+        "steady-state multi-band mask/decode/refine must not allocate"
+    );
+    assert_eq!(refined.items.len(), 3);
+}
+
+#[test]
 fn refined_pose_matches_integer_pose_for_unrefined_corners() {
     let detections = ArucoDetections {
         items: vec![ArucoDetection2d {

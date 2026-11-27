@@ -1,4 +1,5 @@
 use super::*;
+use crate::types::AdaptiveBandWorkerScratch;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
@@ -12,6 +13,7 @@ impl AdaptiveMeanThreshold {
             luma_row_tags: Vec::new(),
             diagnostics: AdaptiveMeanThresholdDiagnostics::default(),
             parallel: ParallelWindow::new(),
+            band_workers: Vec::new(),
             metrics: eidos_core::CvMetricsState::new(CvOperationId::MaskAdaptiveMeanThreshold),
         }
     }
@@ -400,33 +402,90 @@ impl AdaptiveMeanThreshold {
 
         self.diagnostics = AdaptiveMeanThresholdDiagnostics::default();
         let config = self.config;
-        let bands = eidos_core::sync::Mutex::new(Vec::<(usize, CompactRunImage)>::new());
+        let needed_workers = exec.worker_count();
+        if self.band_workers.len() < needed_workers {
+            self.band_workers.resize_with(needed_workers, || {
+                eidos_core::sync::Mutex::new(AdaptiveBandWorkerScratch::default())
+            });
+        }
+        for slot in &mut self.band_workers {
+            let worker = match slot.get_mut() {
+                Ok(w) => w,
+                Err(p) => p.into_inner(),
+            };
+            worker.active = false;
+        }
+        let workers = &self.band_workers;
+        let overflow = eidos_core::sync::Mutex::new(Vec::<(usize, CompactRunImage)>::new());
         let first_err = eidos_core::sync::Mutex::new(None::<EidosError>);
 
         exec.run_bands(height, |band_idx, y_range| {
-            let mut local_op = Self::new(config);
-            let mut local_runs = CompactRunImage::default();
-            match local_op.apply_compact_runs_range_with_polarity(
-                src,
-                &mut local_runs,
-                polarity,
-                y_range.start,
-                y_range.end,
-            ) {
-                Ok(()) => {
-                    let mut guard = match bands.lock() {
-                        Ok(g) => g,
-                        Err(p) => p.into_inner(),
-                    };
-                    guard.push((band_idx, local_runs));
+            let Ok(band_src) = luma_source(src, LumaPolicy::PreferNative) else {
+                return;
+            };
+            let Ok(band_rows) = band_src.rows() else {
+                return;
+            };
+            let mut local_diag = AdaptiveMeanThresholdDiagnostics::default();
+            if let Some(slot) = workers.get(band_idx) {
+                let mut worker = match slot.lock() {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+                let AdaptiveBandWorkerScratch {
+                    scratch,
+                    runs,
+                    active,
+                } = &mut *worker;
+                match adaptive_mean_threshold_compact_runs_range(
+                    config,
+                    polarity,
+                    band_rows,
+                    y_range.start,
+                    y_range.end,
+                    runs,
+                    scratch,
+                    &mut local_diag,
+                ) {
+                    Ok(()) => *active = true,
+                    Err(err) => {
+                        let mut guard = match first_err.lock() {
+                            Ok(g) => g,
+                            Err(p) => p.into_inner(),
+                        };
+                        if guard.is_none() {
+                            *guard = Some(err);
+                        }
+                    }
                 }
-                Err(err) => {
-                    let mut guard = match first_err.lock() {
-                        Ok(g) => g,
-                        Err(p) => p.into_inner(),
-                    };
-                    if guard.is_none() {
-                        *guard = Some(err);
+            } else {
+                let mut local_scratch = Scratch::new();
+                let mut local_runs = CompactRunImage::default();
+                match adaptive_mean_threshold_compact_runs_range(
+                    config,
+                    polarity,
+                    band_rows,
+                    y_range.start,
+                    y_range.end,
+                    &mut local_runs,
+                    &mut local_scratch,
+                    &mut local_diag,
+                ) {
+                    Ok(()) => {
+                        let mut guard = match overflow.lock() {
+                            Ok(g) => g,
+                            Err(p) => p.into_inner(),
+                        };
+                        guard.push((band_idx, local_runs));
+                    }
+                    Err(err) => {
+                        let mut guard = match first_err.lock() {
+                            Ok(g) => g,
+                            Err(p) => p.into_inner(),
+                        };
+                        if guard.is_none() {
+                            *guard = Some(err);
+                        }
                     }
                 }
             }
@@ -439,18 +498,34 @@ impl AdaptiveMeanThreshold {
             return Err(err);
         }
 
-        let mut collected = match bands.into_inner() {
+        let mut extra = match overflow.into_inner() {
             Ok(v) => v,
             Err(p) => p.into_inner(),
         };
-        collected.sort_unstable_by_key(|(idx, _)| *idx);
+        if !extra.is_empty() {
+            extra.sort_unstable_by_key(|(idx, _)| *idx);
+        }
 
         dst.reset_dimensions(width as u32, height as u32)?;
-        let total_runs: usize = collected.iter().map(|(_, b)| b.runs.len()).sum();
-        dst.runs.reserve(total_runs);
+        let mut total_runs = 0usize;
+        for slot in &mut self.band_workers {
+            let worker = match slot.get_mut() {
+                Ok(w) => w,
+                Err(p) => p.into_inner(),
+            };
+            if worker.active {
+                total_runs += worker.runs.runs.len();
+            }
+        }
+        for (_, band) in &extra {
+            total_runs += band.runs.len();
+        }
+        if dst.runs.capacity() < total_runs {
+            dst.runs.reserve(total_runs - dst.runs.len());
+        }
         let mut row_cursor = 0usize;
         dst.row_offsets[0] = 0;
-        for (_, band) in collected {
+        let mut append_band = |band: &CompactRunImage| {
             let base = dst.runs.len();
             dst.runs.extend_from_slice(&band.runs);
             let band_h = band.height as usize;
@@ -458,6 +533,18 @@ impl AdaptiveMeanThreshold {
                 dst.row_offsets[row_cursor + y + 1] = base + band.row_offsets[y + 1];
             }
             row_cursor += band_h;
+        };
+        for slot in &mut self.band_workers {
+            let worker = match slot.get_mut() {
+                Ok(w) => w,
+                Err(p) => p.into_inner(),
+            };
+            if worker.active {
+                append_band(&worker.runs);
+            }
+        }
+        for (_, band) in &extra {
+            append_band(band);
         }
         dst.current_row_start = dst.row_offsets[height.saturating_sub(1)];
         Ok(())
@@ -506,6 +593,13 @@ impl AdaptiveMeanThreshold {
 
         self.diagnostics = AdaptiveMeanThresholdDiagnostics::default();
         let config = self.config;
+        let needed_workers = exec.worker_count();
+        if self.band_workers.len() < needed_workers {
+            self.band_workers.resize_with(needed_workers, || {
+                eidos_core::sync::Mutex::new(AdaptiveBandWorkerScratch::default())
+            });
+        }
+        let workers = &self.band_workers;
         let src = args.src;
         let mut write = args
             .dst
@@ -521,33 +615,79 @@ impl AdaptiveMeanThreshold {
         let dst_data = dst_plane.data;
         let first_err = eidos_core::sync::Mutex::new(None::<EidosError>);
 
-        exec.run_bands_mut(height, dst_stride, dst_data, |_idx, y_range, dst_band| {
-            let mut local_op = Self::new(config);
-            let mut local_runs = CompactRunImage::default();
-            if let Err(err) = local_op.apply_compact_runs_range_with_polarity(
-                src,
-                &mut local_runs,
-                polarity,
-                y_range.start,
-                y_range.end,
-            ) {
-                let mut guard = match first_err.lock() {
-                    Ok(g) => g,
-                    Err(p) => p.into_inner(),
+        exec.run_bands_mut(
+            height,
+            dst_stride,
+            dst_data,
+            |band_idx, y_range, dst_band| {
+                let Ok(band_src) = luma_source(src, LumaPolicy::PreferNative) else {
+                    return;
                 };
-                if guard.is_none() {
-                    *guard = Some(err);
+                let Ok(band_rows) = band_src.rows() else {
+                    return;
+                };
+                let mut local_diag = AdaptiveMeanThresholdDiagnostics::default();
+                let mut write_runs = |runs: &CompactRunImage| {
+                    for local_y in 0..y_range.len() {
+                        let row = &mut dst_band[local_y * dst_stride..local_y * dst_stride + width];
+                        row.fill(0);
+                        for run in runs.row_runs(local_y as u32) {
+                            row[usize::from(run.start_x)..usize::from(run.end_x)].fill(255);
+                        }
+                    }
+                };
+                if let Some(slot) = workers.get(band_idx) {
+                    let mut worker = match slot.lock() {
+                        Ok(g) => g,
+                        Err(p) => p.into_inner(),
+                    };
+                    let AdaptiveBandWorkerScratch { scratch, runs, .. } = &mut *worker;
+                    if let Err(err) = adaptive_mean_threshold_compact_runs_range(
+                        config,
+                        polarity,
+                        band_rows,
+                        y_range.start,
+                        y_range.end,
+                        runs,
+                        scratch,
+                        &mut local_diag,
+                    ) {
+                        let mut guard = match first_err.lock() {
+                            Ok(g) => g,
+                            Err(p) => p.into_inner(),
+                        };
+                        if guard.is_none() {
+                            *guard = Some(err);
+                        }
+                        return;
+                    }
+                    write_runs(runs);
+                } else {
+                    let mut local_scratch = Scratch::new();
+                    let mut local_runs = CompactRunImage::default();
+                    if let Err(err) = adaptive_mean_threshold_compact_runs_range(
+                        config,
+                        polarity,
+                        band_rows,
+                        y_range.start,
+                        y_range.end,
+                        &mut local_runs,
+                        &mut local_scratch,
+                        &mut local_diag,
+                    ) {
+                        let mut guard = match first_err.lock() {
+                            Ok(g) => g,
+                            Err(p) => p.into_inner(),
+                        };
+                        if guard.is_none() {
+                            *guard = Some(err);
+                        }
+                        return;
+                    }
+                    write_runs(&local_runs);
                 }
-                return;
-            }
-            for local_y in 0..y_range.len() {
-                let row = &mut dst_band[local_y * dst_stride..local_y * dst_stride + width];
-                row.fill(0);
-                for run in local_runs.row_runs(local_y as u32) {
-                    row[usize::from(run.start_x)..usize::from(run.end_x)].fill(255);
-                }
-            }
-        });
+            },
+        );
 
         if let Some(err) = match first_err.into_inner() {
             Ok(e) => e,

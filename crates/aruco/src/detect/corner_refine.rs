@@ -180,15 +180,24 @@ pub struct CornerRefineReport {
     pub substage_ns: crate::RefineSubstageNs,
 }
 
+#[derive(Default)]
+struct RefineBandWorker {
+    items: Vec<RefinedQuad>,
+    report: CornerRefineReport,
+    active: bool,
+}
+
 /// Sub-pixel corner refinement stage. Holds no per-frame state besides the
-/// last report; the caller holds the output, and a call makes no heap
-/// allocation once `out.items` has grown to the input count.
+/// last report and reusable per-worker band buffers; the caller holds the
+/// output, and steady-state calls (single- or multi-core) make no heap
+/// allocations once outputs and band buffers have grown to the input count.
 pub struct CornerRefiner {
     config: CornerRefinerConfig,
     last_report: CornerRefineReport,
     /// Cells across a marker's black square (border included) for the
     /// clipping correction of decoded corners; 0 skips it.
     marker_cells: u8,
+    band_workers: Vec<eidos_core::sync::Mutex<RefineBandWorker>>,
 }
 
 impl CornerRefiner {
@@ -197,6 +206,7 @@ impl CornerRefiner {
             config,
             last_report: CornerRefineReport::default(),
             marker_cells: 0,
+            band_workers: Vec::new(),
         }
     }
 
@@ -285,37 +295,85 @@ impl CornerRefiner {
         let plane = plane_guard.as_strided();
         let config = self.config;
         let quads = &args.quads.items;
-        let parts =
+        let needed_workers = exec.worker_count();
+        if self.band_workers.len() < needed_workers {
+            self.band_workers.resize_with(needed_workers, || {
+                eidos_core::sync::Mutex::new(RefineBandWorker::default())
+            });
+        }
+        for slot in &mut self.band_workers {
+            let worker = match slot.get_mut() {
+                Ok(w) => w,
+                Err(p) => p.into_inner(),
+            };
+            worker.active = false;
+        }
+        let workers = &self.band_workers;
+        let overflow =
             eidos_core::sync::Mutex::new(
                 Vec::<(usize, Vec<RefinedQuad>, CornerRefineReport)>::new(),
             );
 
         exec.run_bands(quads.len(), |band_idx, range| {
-            let mut local_report = CornerRefineReport::default();
-            let mut local_out = Vec::with_capacity(range.len());
-            for quad in &quads[range] {
-                local_out.push(refine_quad(plane, quad, config, &mut local_report));
+            if let Some(slot) = workers.get(band_idx) {
+                let mut worker = match slot.lock() {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+                let RefineBandWorker {
+                    items,
+                    report,
+                    active,
+                } = &mut *worker;
+                items.clear();
+                *report = CornerRefineReport::default();
+                for quad in &quads[range] {
+                    items.push(refine_quad(plane, quad, config, report));
+                }
+                *active = true;
+            } else {
+                let mut local_report = CornerRefineReport::default();
+                let mut local_out = Vec::with_capacity(range.len());
+                for quad in &quads[range] {
+                    local_out.push(refine_quad(plane, quad, config, &mut local_report));
+                }
+                let mut guard = match overflow.lock() {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+                guard.push((band_idx, local_out, local_report));
             }
-            let mut guard = match parts.lock() {
-                Ok(g) => g,
-                Err(p) => p.into_inner(),
-            };
-            guard.push((band_idx, local_out, local_report));
         });
 
-        let mut collected = match parts.into_inner() {
+        let mut extra = match overflow.into_inner() {
             Ok(v) => v,
             Err(p) => p.into_inner(),
         };
-        collected.sort_unstable_by_key(|(idx, ..)| *idx);
+        if !extra.is_empty() {
+            extra.sort_unstable_by_key(|(idx, ..)| *idx);
+        }
         out.items.clear();
-        out.items.reserve(quads.len());
+        if out.items.capacity() < quads.len() {
+            out.items.reserve(quads.len() - out.items.len());
+        }
         let mut merged = CornerRefineReport {
             input_count: quads.len(),
             ..CornerRefineReport::default()
         };
-        for (_, items, rep) in collected {
-            out.items.extend_from_slice(&items);
+        for slot in &mut self.band_workers {
+            let worker = match slot.get_mut() {
+                Ok(w) => w,
+                Err(p) => p.into_inner(),
+            };
+            if worker.active {
+                out.items.extend_from_slice(&worker.items);
+                merged.refined_count += worker.report.refined_count;
+                merged.unrefined_count += worker.report.unrefined_count;
+                merged.polish_fallback_count += worker.report.polish_fallback_count;
+            }
+        }
+        for (_, items, rep) in &extra {
+            out.items.extend_from_slice(items);
             merged.refined_count += rep.refined_count;
             merged.unrefined_count += rep.unrefined_count;
             merged.polish_fallback_count += rep.polish_fallback_count;
@@ -368,44 +426,95 @@ impl CornerRefiner {
         let config = self.config;
         let marker_cells = self.marker_cells;
         let corners = &args.corners.items;
-        let parts =
+        let needed_workers = exec.worker_count();
+        if self.band_workers.len() < needed_workers {
+            self.band_workers.resize_with(needed_workers, || {
+                eidos_core::sync::Mutex::new(RefineBandWorker::default())
+            });
+        }
+        for slot in &mut self.band_workers {
+            let worker = match slot.get_mut() {
+                Ok(w) => w,
+                Err(p) => p.into_inner(),
+            };
+            worker.active = false;
+        }
+        let workers = &self.band_workers;
+        let overflow =
             eidos_core::sync::Mutex::new(
                 Vec::<(usize, Vec<RefinedQuad>, CornerRefineReport)>::new(),
             );
 
         exec.run_bands(corners.len(), |band_idx, range| {
-            let mut local_report = CornerRefineReport::default();
-            let mut local_out = Vec::with_capacity(range.len());
-            for input in &corners[range] {
-                let mut refined = refine_from(plane, *input, config, &mut local_report);
+            let refine_one = |input: &RefinedQuad, report: &mut CornerRefineReport| {
+                let mut refined = refine_from(plane, *input, config, report);
                 if marker_cells > 2
                     && refined.refined
                     && let Some(corrected) = clip_correct(plane, refined.corners, marker_cells)
                 {
                     refined.corners = corrected;
                 }
-                local_out.push(refined);
-            }
-            let mut guard = match parts.lock() {
-                Ok(g) => g,
-                Err(p) => p.into_inner(),
+                refined
             };
-            guard.push((band_idx, local_out, local_report));
+            if let Some(slot) = workers.get(band_idx) {
+                let mut worker = match slot.lock() {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+                let RefineBandWorker {
+                    items,
+                    report,
+                    active,
+                } = &mut *worker;
+                items.clear();
+                *report = CornerRefineReport::default();
+                for input in &corners[range] {
+                    items.push(refine_one(input, report));
+                }
+                *active = true;
+            } else {
+                let mut local_report = CornerRefineReport::default();
+                let mut local_out = Vec::with_capacity(range.len());
+                for input in &corners[range] {
+                    local_out.push(refine_one(input, &mut local_report));
+                }
+                let mut guard = match overflow.lock() {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+                guard.push((band_idx, local_out, local_report));
+            }
         });
 
-        let mut collected = match parts.into_inner() {
+        let mut extra = match overflow.into_inner() {
             Ok(v) => v,
             Err(p) => p.into_inner(),
         };
-        collected.sort_unstable_by_key(|(idx, ..)| *idx);
+        if !extra.is_empty() {
+            extra.sort_unstable_by_key(|(idx, ..)| *idx);
+        }
         out.items.clear();
-        out.items.reserve(corners.len());
+        if out.items.capacity() < corners.len() {
+            out.items.reserve(corners.len() - out.items.len());
+        }
         let mut merged = CornerRefineReport {
             input_count: corners.len(),
             ..CornerRefineReport::default()
         };
-        for (_, items, rep) in collected {
-            out.items.extend_from_slice(&items);
+        for slot in &mut self.band_workers {
+            let worker = match slot.get_mut() {
+                Ok(w) => w,
+                Err(p) => p.into_inner(),
+            };
+            if worker.active {
+                out.items.extend_from_slice(&worker.items);
+                merged.refined_count += worker.report.refined_count;
+                merged.unrefined_count += worker.report.unrefined_count;
+                merged.polish_fallback_count += worker.report.polish_fallback_count;
+            }
+        }
+        for (_, items, rep) in &extra {
+            out.items.extend_from_slice(items);
             merged.refined_count += rep.refined_count;
             merged.unrefined_count += rep.unrefined_count;
             merged.polish_fallback_count += rep.polish_fallback_count;

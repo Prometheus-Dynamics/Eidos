@@ -86,6 +86,7 @@ impl QuadDetectionDecoder {
             require_dark_border: false,
             detections: ArucoDetections::default(),
             last_report: DecodeQuadsReport::default(),
+            band_workers: Vec::new(),
         }
     }
 
@@ -182,6 +183,7 @@ impl QuadDetectionDecoder {
             QuadInputs::Integer(&args.quads.items),
             detections,
             None,
+            &mut self.band_workers,
             exec,
         )?;
         Ok(())
@@ -240,6 +242,7 @@ impl QuadDetectionDecoder {
             QuadInputs::Subpixel(&args.quads.items),
             detections,
             Some(corners),
+            &mut self.band_workers,
             exec,
         )?;
         Ok(())
@@ -301,11 +304,26 @@ fn decode_quads_into_with_executor(
     quads: QuadInputs<'_>,
     detections: &mut ArucoDetections,
     mut corners: Option<&mut RefinedCorners>,
+    band_workers: &mut Vec<eidos_core::sync::Mutex<DecodeBandWorker>>,
     exec: &impl eidos_core::BandExecutor,
 ) -> EidosResult<DecodeQuadsReport> {
     let total = quads.len();
     let emit_corners = corners.is_some();
-    let parts = eidos_core::sync::Mutex::new(Vec::<(
+    let needed_workers = exec.worker_count();
+    if band_workers.len() < needed_workers {
+        band_workers.resize_with(needed_workers, || {
+            eidos_core::sync::Mutex::new(DecodeBandWorker::default())
+        });
+    }
+    for slot in band_workers.iter_mut() {
+        let worker = match slot.get_mut() {
+            Ok(w) => w,
+            Err(p) => p.into_inner(),
+        };
+        worker.active = false;
+    }
+    let workers = &*band_workers;
+    let overflow = eidos_core::sync::Mutex::new(Vec::<(
         usize,
         ArucoDetections,
         RefinedCorners,
@@ -315,34 +333,71 @@ fn decode_quads_into_with_executor(
 
     exec.run_bands(total, |band_idx, range| {
         let mut local_sampler = BitGridSampler::new(sampler_config);
-        let mut local_det = ArucoDetections::default();
-        let mut local_corners = RefinedCorners::default();
-        let res = decode_quads_into(
-            decoder,
-            &mut local_sampler,
-            validation,
-            weak_refine,
-            require_dark_border,
-            frame,
-            quads.slice(range),
-            &mut local_det,
-            emit_corners.then_some(&mut local_corners),
-        );
-        match res {
-            Ok(report) => {
-                let mut guard = match parts.lock() {
-                    Ok(g) => g,
-                    Err(p) => p.into_inner(),
-                };
-                guard.push((band_idx, local_det, local_corners, report));
+        if let Some(slot) = workers.get(band_idx) {
+            let mut worker = match slot.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            let DecodeBandWorker {
+                detections: local_det,
+                corners: local_corners,
+                report: local_rep,
+                active,
+            } = &mut *worker;
+            match decode_quads_into(
+                decoder,
+                &mut local_sampler,
+                validation,
+                weak_refine,
+                require_dark_border,
+                frame,
+                quads.slice(range),
+                local_det,
+                emit_corners.then_some(local_corners),
+            ) {
+                Ok(report) => {
+                    *local_rep = report;
+                    *active = true;
+                }
+                Err(err) => {
+                    let mut guard = match first_err.lock() {
+                        Ok(g) => g,
+                        Err(p) => p.into_inner(),
+                    };
+                    if guard.is_none() {
+                        *guard = Some(err);
+                    }
+                }
             }
-            Err(err) => {
-                let mut guard = match first_err.lock() {
-                    Ok(g) => g,
-                    Err(p) => p.into_inner(),
-                };
-                if guard.is_none() {
-                    *guard = Some(err);
+        } else {
+            let mut local_det = ArucoDetections::default();
+            let mut local_corners = RefinedCorners::default();
+            match decode_quads_into(
+                decoder,
+                &mut local_sampler,
+                validation,
+                weak_refine,
+                require_dark_border,
+                frame,
+                quads.slice(range),
+                &mut local_det,
+                emit_corners.then_some(&mut local_corners),
+            ) {
+                Ok(report) => {
+                    let mut guard = match overflow.lock() {
+                        Ok(g) => g,
+                        Err(p) => p.into_inner(),
+                    };
+                    guard.push((band_idx, local_det, local_corners, report));
+                }
+                Err(err) => {
+                    let mut guard = match first_err.lock() {
+                        Ok(g) => g,
+                        Err(p) => p.into_inner(),
+                    };
+                    if guard.is_none() {
+                        *guard = Some(err);
+                    }
                 }
             }
         }
@@ -355,11 +410,13 @@ fn decode_quads_into_with_executor(
         return Err(err);
     }
 
-    let mut collected = match parts.into_inner() {
+    let mut extra = match overflow.into_inner() {
         Ok(v) => v,
         Err(p) => p.into_inner(),
     };
-    collected.sort_unstable_by_key(|(idx, ..)| *idx);
+    if !extra.is_empty() {
+        extra.sort_unstable_by_key(|(idx, ..)| *idx);
+    }
 
     detections.items.clear();
     if let Some(out_corners) = corners.as_deref_mut() {
@@ -370,7 +427,7 @@ fn decode_quads_into_with_executor(
         packed_marker_scratch_bytes: core::mem::size_of::<[u8; 7]>(),
         ..DecodeQuadsReport::default()
     };
-    for (_, det, cor, rep) in collected {
+    let mut merge_part = |det: &ArucoDetections, cor: &RefinedCorners, rep: DecodeQuadsReport| {
         detections.items.extend_from_slice(&det.items);
         if let Some(out_corners) = corners.as_deref_mut() {
             out_corners.items.extend_from_slice(&cor.items);
@@ -385,6 +442,18 @@ fn decode_quads_into_with_executor(
         merged.weak_refine_count += rep.weak_refine_count;
         merged.weak_refine_improved_count += rep.weak_refine_improved_count;
         merged.border_reject_count += rep.border_reject_count;
+    };
+    for slot in band_workers.iter_mut() {
+        let worker = match slot.get_mut() {
+            Ok(w) => w,
+            Err(p) => p.into_inner(),
+        };
+        if worker.active {
+            merge_part(&worker.detections, &worker.corners, worker.report);
+        }
+    }
+    for (_, det, cor, rep) in &extra {
+        merge_part(det, cor, *rep);
     }
     merged.output_capacity = detections.items.capacity();
     merged.output_capacity_bytes =
