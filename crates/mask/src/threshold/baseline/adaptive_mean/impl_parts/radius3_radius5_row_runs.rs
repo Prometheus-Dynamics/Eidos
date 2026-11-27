@@ -834,6 +834,84 @@ pub(crate) fn radius3_row_bits_into_runs<const STRIDE: usize>(
         (0, (-shift).min(i32::from(u16::MAX)) as u16)
     };
     let count = count as u16;
+    #[cfg(not(any(
+        all(feature = "rvv", target_arch = "riscv64"),
+        all(feature = "neon", target_arch = "arm", target_os = "linux")
+    )))]
+    if STRIDE == 1 {
+        let middle_start = from.max(interior_start).min(to);
+        let middle_end = to.min(interior_end).max(middle_start);
+        if middle_start > from {
+            let mut bits = 0u32;
+            for px in from..middle_start {
+                bits |= u32::from(pixel(px)) << (px - from);
+            }
+            append_bit_runs_u32(bits, middle_start - from, from, run_start, runs);
+        }
+        if middle_end > middle_start {
+            let sums = &column_sums[middle_start - RADIUS..middle_end + RADIUS];
+            let src = &src_data[middle_start..middle_end];
+            if invert != 0 {
+                if count == 49 {
+                    radius3_interior_sliding_to_runs::<true, 49>(
+                        src,
+                        sums,
+                        49,
+                        half,
+                        raise,
+                        lower,
+                        middle_start,
+                        run_start,
+                        runs,
+                    );
+                } else {
+                    radius3_interior_sliding_to_runs::<true, 0>(
+                        src,
+                        sums,
+                        count,
+                        half,
+                        raise,
+                        lower,
+                        middle_start,
+                        run_start,
+                        runs,
+                    );
+                }
+            } else if count == 49 {
+                radius3_interior_sliding_to_runs::<false, 49>(
+                    src,
+                    sums,
+                    49,
+                    half,
+                    raise,
+                    lower,
+                    middle_start,
+                    run_start,
+                    runs,
+                );
+            } else {
+                radius3_interior_sliding_to_runs::<false, 0>(
+                    src,
+                    sums,
+                    count,
+                    half,
+                    raise,
+                    lower,
+                    middle_start,
+                    run_start,
+                    runs,
+                );
+            }
+        }
+        if to > middle_end {
+            let mut bits = 0u32;
+            for px in middle_end..to {
+                bits |= u32::from(pixel(px)) << (px - middle_end);
+            }
+            append_bit_runs_u32(bits, to - middle_end, middle_end, run_start, runs);
+        }
+        return;
+    }
     let mut bytes = [0u8; CHUNK];
     let mut x = from;
     while x < to {
@@ -980,6 +1058,153 @@ fn radius3_interior_bytes_sliding32<const STRIDE: usize>(
     }
     let threshold = i32::from(src[last * STRIDE]) * count_i32;
     out[last] = u8::from(adj_window < threshold) ^ invert;
+}
+
+/// Fused single-pass sliding-window radius-3 interior threshold directly into
+/// `CompactRunImage` runs via 32-bit word accumulation.
+///
+/// Eliminates the intermediate `bytes[256]` stack buffer, byte-to-bit packing,
+/// saturating arithmetic, and 64-bit word shifts; fast-skips uniform background
+/// (`word == 0`) and uniform foreground (`word == u32::MAX`) 32-pixel spans in
+/// a single branch. Bit-exact to [`radius3_interior_bytes`] + [`pack_groups`].
+#[cfg(not(any(
+    all(feature = "rvv", target_arch = "riscv64"),
+    all(feature = "neon", target_arch = "arm", target_os = "linux")
+)))]
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn radius3_interior_sliding_to_runs<const INVERT: bool, const FIXED_COUNT: i32>(
+    src: &[u8],
+    sums: &[u16],
+    count: u16,
+    half: u16,
+    raise: u16,
+    lower: u16,
+    base_x: usize,
+    run_start: &mut usize,
+    runs: &mut CompactRunImage,
+) {
+    const NO_RUN: usize = usize::MAX;
+    let n = src.len();
+    if n == 0 {
+        return;
+    }
+    let count_i32 = if FIXED_COUNT != 0 {
+        FIXED_COUNT
+    } else {
+        i32::from(count)
+    };
+    let mut adj_window = i32::from(sums[0])
+        + i32::from(sums[1])
+        + i32::from(sums[2])
+        + i32::from(sums[3])
+        + i32::from(sums[4])
+        + i32::from(sums[5])
+        + i32::from(sums[6])
+        + i32::from(half)
+        - (i32::from(raise) - i32::from(lower));
+
+    let last = n - 1;
+    let leave = &sums[..last];
+    let enter = &sums[7..7 + last];
+    let chunks = last / 32;
+    let mut pos = 0usize;
+    for _ in 0..chunks {
+        let s_chunk: &[u8; 32] = src[pos..pos + 32].try_into().expect("32 src bytes");
+        let l_chunk: &[u16; 32] = leave[pos..pos + 32].try_into().expect("32 leave sums");
+        let e_chunk: &[u16; 32] = enter[pos..pos + 32].try_into().expect("32 enter sums");
+        let mut word = 0u32;
+        for b in 0..32 {
+            let threshold = i32::from(s_chunk[b]) * count_i32;
+            let fg = if INVERT {
+                adj_window >= threshold
+            } else {
+                adj_window < threshold
+            };
+            word |= u32::from(fg) << b;
+            adj_window += i32::from(e_chunk[b]) - i32::from(l_chunk[b]);
+        }
+        let x = base_x + pos;
+        if word == 0 {
+            if *run_start != NO_RUN {
+                runs.push_run_reserved(crate::types::RowRun {
+                    start_x: *run_start as u16,
+                    end_x: x as u16,
+                });
+                *run_start = NO_RUN;
+            }
+        } else if word == u32::MAX {
+            if *run_start == NO_RUN {
+                *run_start = x;
+            }
+        } else {
+            append_bit_runs_u32(word, 32, x, run_start, runs);
+        }
+        pos += 32;
+    }
+
+    let rem = n - pos;
+    let mut word = 0u32;
+    for b in 0..(rem - 1) {
+        let k = pos + b;
+        let threshold = i32::from(src[k]) * count_i32;
+        let fg = if INVERT {
+            adj_window >= threshold
+        } else {
+            adj_window < threshold
+        };
+        word |= u32::from(fg) << b;
+        adj_window += i32::from(enter[k]) - i32::from(leave[k]);
+    }
+    let last_threshold = i32::from(src[last]) * count_i32;
+    let last_fg = if INVERT {
+        adj_window >= last_threshold
+    } else {
+        adj_window < last_threshold
+    };
+    word |= u32::from(last_fg) << (rem - 1);
+    append_bit_runs_u32(word, rem, base_x + pos, run_start, runs);
+}
+
+#[cfg(not(any(
+    all(feature = "rvv", target_arch = "riscv64"),
+    all(feature = "neon", target_arch = "arm", target_os = "linux")
+)))]
+#[inline(always)]
+fn append_bit_runs_u32(
+    bits: u32,
+    lanes: usize,
+    base_x: usize,
+    run_start: &mut usize,
+    runs: &mut CompactRunImage,
+) {
+    const NO_RUN: usize = usize::MAX;
+    if lanes == 0 {
+        return;
+    }
+    let lane_mask = if lanes >= 32 {
+        u32::MAX
+    } else {
+        (1u32 << lanes) - 1
+    };
+    let bits = bits & lane_mask;
+    let mut open = *run_start != NO_RUN;
+    let mut flips = (bits ^ ((bits << 1) | u32::from(open))) & lane_mask;
+    let mut start = *run_start;
+    while flips != 0 {
+        let x = base_x + flips.trailing_zeros() as usize;
+        if open {
+            runs.push_run_reserved(crate::types::RowRun {
+                start_x: start as u16,
+                end_x: x as u16,
+            });
+        } else {
+            start = x;
+        }
+        open = !open;
+        flips &= flips - 1;
+    }
+    *run_start = if open { start } else { NO_RUN };
 }
 
 /// Packs the first `groups` 64-byte groups of `bytes` into `words`, one word
@@ -1353,6 +1578,57 @@ mod scalar32_tests {
                 pack_bytes_to_bits(&bytes),
                 "trial={trial}"
             );
+        }
+    }
+
+    #[test]
+    fn column_rows_u16_swar32_matches_scalar_at_max_u16_range() {
+        let mut state = 0xD1B5_4A32_D192_ED03u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for width in [0usize, 1, 2, 3, 4, 5, 7, 15, 31, 32, 33, 67] {
+            let add: Vec<u8> = (0..width).map(|_| next() as u8).collect();
+            let sub: Vec<u8> = (0..width).map(|_| next() as u8).collect();
+            // Include boundary values up to `u16::MAX - add[i] + sub[i]` and `sub[i]`.
+            let base: Vec<u16> = (0..width)
+                .map(|i| match i % 4 {
+                    0 => u16::from(sub[i]),
+                    1 => u16::MAX - u16::from(add[i]),
+                    2 => u16::from(sub[i]) + (next() % 1500) as u16,
+                    _ => (u16::MAX - u16::from(add[i])).max(u16::from(sub[i])),
+                })
+                .collect();
+
+            // ADD only (starting from <= u16::MAX - 255)
+            let mut want_add: Vec<u16> = base.iter().map(|&v| v.min(u16::MAX - 255)).collect();
+            let mut got_add = want_add.clone();
+            for (s, &a) in want_add.iter_mut().zip(&add) {
+                *s += u16::from(a);
+            }
+            super::column_rows_u16_swar32::<true, false>(&mut got_add, &add, &[]);
+            assert_eq!(got_add, want_add, "ADD width={width}");
+
+            // SUB only (starting from >= sub[i])
+            let mut want_sub = base.clone();
+            let mut got_sub = base.clone();
+            for (s, &b) in want_sub.iter_mut().zip(&sub) {
+                *s -= u16::from(b);
+            }
+            super::column_rows_u16_swar32::<false, true>(&mut got_sub, &[], &sub);
+            assert_eq!(got_sub, want_sub, "SUB width={width}");
+
+            // ADD + SUB (starting from >= sub[i] and <= u16::MAX - add[i] + sub[i])
+            let mut want_both = base.clone();
+            let mut got_both = base.clone();
+            for ((s, &a), &b) in want_both.iter_mut().zip(&add).zip(&sub) {
+                *s = *s - u16::from(b) + u16::from(a);
+            }
+            super::column_rows_u16_swar32::<true, true>(&mut got_both, &add, &sub);
+            assert_eq!(got_both, want_both, "ADD+SUB width={width}");
         }
     }
 }
