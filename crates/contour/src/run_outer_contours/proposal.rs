@@ -79,9 +79,9 @@ where
 }
 
 /// The offset of a component without row slots: its runs go to slot 0.
-/// Real offsets (`slot - first row`) are at least `-(u32::MAX)`, so they
+/// Real offsets (`slot - first row`) stay well above `i32::MIN`, so they
 /// never meet it.
-const NO_SLOTS: i64 = i64::MIN;
+const NO_SLOTS: i32 = i32::MIN;
 
 /// Scratch of the proposals. A traced component that gets one reserves a
 /// slot per row of its box when it passes the gate; its runs fill the slots
@@ -97,7 +97,7 @@ pub(crate) struct ProposalScratch {
     pub(crate) root_of_set: Vec<u32>,
     /// Per traced root: its first row slot less its first row, or
     /// [`NO_SLOTS`]; a run on row `y` lands in slot `offset + y`.
-    offset: Vec<i64>,
+    offset: Vec<i32>,
     /// Per traced root: 0 walk, 1 dropped, 2 accepted. Only traced roots'
     /// entries are read.
     decision: Vec<u8>,
@@ -121,8 +121,11 @@ pub(crate) struct ProposalScratch {
 
 impl ProposalScratch {
     pub(crate) fn capacity_bytes(&self) -> usize {
-        (self.roots.capacity() + self.root_of_set.capacity() + self.proposed.capacity()) * 4
-            + self.offset.capacity() * 8
+        (self.roots.capacity()
+            + self.root_of_set.capacity()
+            + self.proposed.capacity()
+            + self.offset.capacity())
+            * 4
             + self.decision.capacity()
             + self.accepted.capacity() * size_of::<(u32, QuadCandidate)>()
             + self.slots.capacity() * size_of::<[i32; 3]>()
@@ -156,7 +159,7 @@ impl ProposalScratch {
             self.offset[r] = NO_SLOTS;
             return;
         }
-        self.offset[r] = self.slots.len() as i64 - i64::from(min_y);
+        self.offset[r] = self.slots.len() as i32 - min_y as i32;
         self.proposed.push(root);
         self.slots
             .extend((min_y..=max_y).map(|y| [y as i32, i32::MAX, i32::MIN]));
@@ -178,11 +181,7 @@ impl ProposalScratch {
         for (&(index, y), &root) in kept.iter().zip(&roots[..kept.len()]) {
             let run = all_runs[index as usize];
             let base = offset[root as usize];
-            let at = if base == NO_SLOTS {
-                0
-            } else {
-                base + i64::from(y)
-            };
+            let at = if base == NO_SLOTS { 0 } else { base + y as i32 };
             let slot = &mut slots[at as usize];
             slot[1] = slot[1].min(i32::from(run.start_x));
             slot[2] = slot[2].max(i32::from(run.end_x) - 1);

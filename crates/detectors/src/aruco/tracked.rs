@@ -562,7 +562,11 @@ impl TrackedTagDetector {
             window_quads: ArucoQuads::default(),
             window_subpixel: RefinedCorners::default(),
             probation: Vec::with_capacity(max_tracks),
-            full_pairs: Vec::with_capacity(config.tracking.max_tracks),
+            full_pairs: if config.full_window_pass {
+                Vec::with_capacity(config.tracking.max_tracks)
+            } else {
+                Vec::new()
+            },
             coarse: config
                 .coarse_pass
                 .then(|| CoarseSearch::new(stages.mask, stages.quads)),

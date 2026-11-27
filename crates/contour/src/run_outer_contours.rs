@@ -59,8 +59,8 @@ pub(crate) struct RunComponentGate {
 struct RunBounds {
     min_x: u16,
     max_x: u16,
-    min_y: u32,
-    max_y: u32,
+    min_y: u16,
+    max_y: u16,
     /// Pairs of 8-adjacent runs in neighbouring rows less runs of the
     /// component: the component's union of closed pixel squares is
     /// homotopic to that run graph (runs of one row never touch, and runs
@@ -88,7 +88,9 @@ impl RunBounds {
             u32::from(self.max_x)
                 .wrapping_sub(u32::from(self.min_x))
                 .wrapping_add(1),
-            self.max_y.wrapping_sub(self.min_y).wrapping_add(1),
+            u32::from(self.max_y)
+                .wrapping_sub(u32::from(self.min_y))
+                .wrapping_add(1),
         )
     }
 
@@ -98,8 +100,8 @@ impl RunBounds {
         Self {
             min_x: run.start_x,
             max_x: run.end_x - 1,
-            min_y: y as u32,
-            max_y: y as u32,
+            min_y: y as u16,
+            max_y: y as u16,
             excess: -1,
         }
     }
@@ -112,7 +114,7 @@ impl RunBounds {
             min_x: self.min_x.min(run.start_x),
             max_x: self.max_x.max(run.end_x - 1),
             min_y: self.min_y,
-            max_y: y as u32,
+            max_y: y as u16,
             excess: self.excess + links as i32 - 1,
         }
     }
@@ -319,7 +321,7 @@ pub(crate) fn trace_closed_components_with<S: ComponentSink>(
             return false;
         }
         let bounds = bounds[index];
-        if !finished && bounds.max_y >= last_row {
+        if !finished && u32::from(bounds.max_y) >= last_row {
             return true;
         }
         let (box_width, box_height) = bounds.size();
@@ -334,8 +336,13 @@ pub(crate) fn trace_closed_components_with<S: ComponentSink>(
             report.kept_components += 1;
             closing[index] = true;
             closed_kept += 1;
-            first_row = first_row.min(bounds.min_y);
-            proposal.add_root(start, bounds.min_y, bounds.max_y, (box_width, box_height));
+            first_row = first_row.min(u32::from(bounds.min_y));
+            proposal.add_root(
+                start,
+                u32::from(bounds.min_y),
+                u32::from(bounds.max_y),
+                (box_width, box_height),
+            );
         }
         false
     });
@@ -610,15 +617,15 @@ pub(crate) fn trace_run_outer_contours_with<S: ComponentSink>(
             if traced {
                 proposal.add_root(
                     set as u32,
-                    bounds.min_y,
-                    bounds.max_y,
+                    u32::from(bounds.min_y),
+                    u32::from(bounds.max_y),
                     (box_width, box_height),
                 );
                 eidos_core::dataflow::push_box(
                     u32::from(bounds.min_x),
-                    bounds.min_y,
+                    u32::from(bounds.min_y),
                     u32::from(bounds.max_x),
-                    bounds.max_y,
+                    u32::from(bounds.max_y),
                 );
             }
             components += usize::from(root);
@@ -634,22 +641,15 @@ pub(crate) fn trace_run_outer_contours_with<S: ComponentSink>(
         return report;
     }
 
-    // The kept components' runs, in scan order, gathered without a branch
-    // (every run is written, the count moves only for kept ones), so the
-    // paint and trace loops below visit only them.
-    if kept.len() < run_count {
-        kept.resize(run_count, (0, 0));
-    }
-    if proposal.roots.len() < run_count {
-        proposal.roots.resize(run_count, 0);
-    }
+    // Gather only kept components' runs in scan order without allocating
+    // `run_count` capacity for rejected clutter runs.
     let kept_runs = gather_kept_runs(
         offsets,
         height,
         &label[..run_count],
         &proposal.root_of_set[..root_count],
-        &mut kept[..run_count],
-        &mut proposal.roots[..run_count],
+        kept,
+        &mut proposal.roots,
     );
     let kept = &kept[..kept_runs];
     proposal.fill(all_runs, kept);
@@ -747,51 +747,39 @@ pub(crate) fn trace_run_outer_contours_with<S: ComponentSink>(
 /// `roots.len()` (both `label.len()`), and every label read was written by
 /// the frame's join, so is below its set count, `root_of_set.len()`. The
 /// loop's reads and writes are unchecked on that argument.
-#[allow(unsafe_code)]
+/// Gathers only kept components' runs (`root_of_set[label[i]] != u32::MAX`)
+/// in scan order into `kept` and `roots`, sizing both to the actual kept run
+/// count instead of the total foreground run count.
 fn gather_kept_runs(
     offsets: &[usize],
     height: usize,
     label: &[u32],
     root_of_set: &[u32],
-    kept: &mut [(u32, u32)],
-    roots: &mut [u32],
+    kept: &mut Vec<(u32, u32)>,
+    roots: &mut Vec<u32>,
 ) -> usize {
     let run_count = label.len();
     assert!(
-        kept.len() == run_count
-            && roots.len() == run_count
-            && offsets.len() == height + 1
+        offsets.len() == height + 1
             && offsets[0] == 0
             && offsets[height] == run_count
             && offsets.windows(2).all(|pair| pair[0] <= pair[1]),
         "row offsets run from 0 to the run count without decreasing"
     );
-    let mut kept_runs = 0usize;
+    kept.clear();
+    roots.clear();
     for y in 0..height {
-        // SAFETY: `offsets[y] <= offsets[y + 1] <= run_count` (the check
-        // above), so the row is inside `label`.
         let rows = offsets[y]..offsets[y + 1];
-        let row = unsafe { label.get_unchecked(rows.clone()) };
+        let row = &label[rows.clone()];
         for (index, &set) in rows.zip(row) {
-            debug_assert!(kept_runs <= index && index < kept.len() && index < roots.len());
-            debug_assert!(
-                (set as usize) < root_of_set.len(),
-                "label {set} not a set of this join"
-            );
-            // SAFETY: the rows tile `0..run_count` in order (the check
-            // above), so `kept_runs`, which grows at most once per run
-            // before it, is at most `index < run_count`, the length of
-            // `kept` and `roots`; and `set`, a label the frame's join wrote,
-            // is one of its sets, below `root_of_set.len()`.
-            unsafe {
-                let root = *root_of_set.get_unchecked(set as usize);
-                *kept.get_unchecked_mut(kept_runs) = (index as u32, y as u32);
-                *roots.get_unchecked_mut(kept_runs) = root;
-                kept_runs += usize::from(root != u32::MAX);
+            let root = root_of_set[set as usize];
+            if root != u32::MAX {
+                kept.push((index as u32, y as u32));
+                roots.push(root);
             }
         }
     }
-    kept_runs
+    kept.len()
 }
 
 /// `runs` covers every pixel of its image (the whole-frame call's special
@@ -864,16 +852,22 @@ mod join_tables {
                 + self.bounds.capacity() * size_of::<RunBounds>()
         }
 
-        /// Grows all three tables to at least `len` entries.
-        fn grow(&mut self, len: usize) {
+        /// Grows `label` to at least `len` entries.
+        fn grow_labels(&mut self, len: usize) {
             if self.label.len() < len {
                 self.label.resize(len, 0);
-                self.parent.resize(len, 0);
-                self.bounds.resize(len, RunBounds::default());
             }
-            debug_assert!(
-                self.label.len() == self.parent.len() && self.parent.len() == self.bounds.len()
-            );
+        }
+
+        /// Grows `parent` and `bounds` together to at least `set_cap` entries so
+        /// `parent.len() == bounds.len()` holds and set storage tracks actual
+        /// root count rather than total foreground run count.
+        fn grow_sets(&mut self, set_cap: usize) {
+            if self.parent.len() < set_cap {
+                self.parent.resize(set_cap, 0);
+                self.bounds.resize(set_cap, RunBounds::default());
+            }
+            debug_assert!(self.parent.len() == self.bounds.len());
         }
 
         /// Joins rows `rows` of `runs` (row `y`'s runs are
@@ -904,7 +898,7 @@ mod join_tables {
             rows: core::ops::Range<usize>,
             mut root_count: usize,
         ) -> usize {
-            self.grow(runs.len());
+            self.grow_labels(runs.len());
             for y in rows {
                 root_count = self.join_row(runs, offsets, y, root_count);
             }
@@ -927,6 +921,8 @@ mod join_tables {
             };
             let row = &runs[row_start..offsets[y + 1]];
             let above_runs = &runs[above_start..above_end];
+            // A row can start at most `row.len()` new sets.
+            self.grow_sets(root_count + row.len());
             let (done, row_labels) = self.label.split_at_mut(row_start);
             let above_labels = &done[above_start..];
             let row_labels = &mut row_labels[..row.len()];
@@ -1132,32 +1128,38 @@ impl BitPlanes {
         self.right.clear();
         self.right.resize(words, 0);
         let pitch = self.words_per_row * 64;
-        if self.steps_pitch != pitch || self.steps.len() != NEXT_DIRECTION.len() {
+        self.codes_on = self.lanes();
+        // On `no_std` / 32-bit targets without SIMD neighbour-code lanes,
+        // read `(right_examined << 3) | direction` directly from the static
+        // flash table `NEXT_DIRECTION` with an 8-element stack delta array,
+        // avoiding all 24 KiB of heap step tables (`steps` + `steps8`).
+        let need_steps = self.codes_on || !COMPACT_FLASH_STEPS;
+        if need_steps
+            && (self.steps_pitch != pitch
+                || self.steps.len() != NEXT_DIRECTION.len()
+                || (self.codes_on && self.steps8.len() != STEP8_TABLE_LEN))
+        {
             self.steps.clear();
-            self.steps.extend(
-                NEXT_DIRECTION
-                    .iter()
-                    .enumerate()
-                    .map(|(index, &direction)| {
-                        let (dx, dy) = DIRECTIONS[usize::from(direction)];
-                        let examined = right_examined(index & 7, usize::from(direction));
-                        (dx + dy * pitch as i32) * 16
-                            + i32::from(examined) * 8
-                            + i32::from(direction)
-                    }),
-            );
-            self.steps8.clear();
-            self.steps8.extend(
-                (0..256usize)
-                    .flat_map(|code| {
-                        let window = window_of_code(code as u8);
-                        (0..8).map(move |back| (window << 3) | back)
-                    })
-                    .map(|index| self.steps[index]),
-            );
+            self.steps
+                .extend(NEXT_DIRECTION.iter().copied().map(|entry| {
+                    let direction = usize::from(entry & 7);
+                    let examined = (entry >> 3) & 1;
+                    let (dx, dy) = DIRECTIONS[direction];
+                    (dx + dy * pitch as i32) * 16 + i32::from(examined) * 8 + direction as i32
+                }));
+            if self.codes_on {
+                self.steps8.clear();
+                self.steps8.extend(
+                    (0..256usize)
+                        .flat_map(|code| {
+                            let window = window_of_code(code as u8);
+                            (0..8).map(move |back| (window << 3) | back)
+                        })
+                        .map(|index| self.steps[index]),
+                );
+            }
             self.steps_pitch = pitch;
         }
-        self.codes_on = self.lanes();
         if self.codes_on && self.codes.len() < pitch * (height + 2) {
             self.codes.resize(pitch * (height + 2), 0);
         }
@@ -1345,13 +1347,26 @@ impl BitPlanes {
         // emitted segment, for chain compression.
         let mut incoming = NO_DIRECTION;
         let mut segment = NO_DIRECTION;
+        let bit_deltas = bit_deltas_for_pitch(pitch as isize);
         loop {
             // `back` itself is foreground, so the search always succeeds.
-            let step_code = self.steps[(window << 3) | back];
-            let direction = (step_code & 7) as usize;
-            let next_bit = current_bit.wrapping_add_signed((step_code >> 4) as isize);
-            self.right[current_bit >> 6] |=
-                u64::from((step_code >> 3) as u8 & 1) << (current_bit & 63);
+            let (direction, next_bit, examined_bit) = if COMPACT_FLASH_STEPS && !self.codes_on {
+                let entry = NEXT_DIRECTION[((window << 3) | back) & (STEP_TABLE_LEN - 1)];
+                let dir = usize::from(entry & 7);
+                (
+                    dir,
+                    current_bit.wrapping_add_signed(bit_deltas[dir]),
+                    (entry >> 3) & 1,
+                )
+            } else {
+                let step_code = self.steps[(window << 3) | back];
+                (
+                    (step_code & 7) as usize,
+                    current_bit.wrapping_add_signed((step_code >> 4) as isize),
+                    (step_code >> 3) as u8 & 1,
+                )
+            };
+            self.right[current_bit >> 6] |= u64::from(examined_bit) << (current_bit & 63);
             if EMIT {
                 if CHAIN_APPROX_SIMPLE {
                     push_chain_point(points, point_i(current), incoming, &mut segment);
@@ -1403,10 +1418,11 @@ impl BitPlanes {
         // (this runs out of line for the same reason: inlined into the quad
         // search, its state spilled to the stack).
         let pitch = self.words_per_row * 8;
+        let bit_deltas = bit_deltas_for_pitch((self.words_per_row * 64) as isize);
         let foreground = self.foreground.as_slice();
         let visited = self.visited.as_mut_slice();
         let right = self.right.as_mut_slice();
-        let steps = step_table(&self.steps);
+        let steps = self.steps.as_slice();
         let codes = self.codes.as_slice();
         let steps8 = step8_table(&self.steps8, CODES);
         let mut current_bit = start_bit;
@@ -1423,10 +1439,29 @@ impl BitPlanes {
         'walk: loop {
             let buffer = chain.as_mut_slice();
             loop {
-                let step_code = if CODES {
-                    steps8[((window << 3) | back) & (STEP8_TABLE_LEN - 1)]
+                let (direction, next_bit, examined_bit) = if CODES {
+                    let step_code = steps8[((window << 3) | back) & (STEP8_TABLE_LEN - 1)];
+                    (
+                        (step_code & 7) as usize,
+                        current_bit.wrapping_add_signed((step_code >> 4) as isize),
+                        (step_code >> 3) as u8 & 1,
+                    )
+                } else if COMPACT_FLASH_STEPS {
+                    let entry = NEXT_DIRECTION[((window << 3) | back) & (STEP_TABLE_LEN - 1)];
+                    let dir = usize::from(entry & 7);
+                    (
+                        dir,
+                        current_bit.wrapping_add_signed(bit_deltas[dir]),
+                        (entry >> 3) & 1,
+                    )
                 } else {
-                    steps[((window << 3) | back) & (STEP_TABLE_LEN - 1)]
+                    let table = step_table(steps);
+                    let step_code = table[((window << 3) | back) & (STEP_TABLE_LEN - 1)];
+                    (
+                        (step_code & 7) as usize,
+                        current_bit.wrapping_add_signed((step_code >> 4) as isize),
+                        (step_code >> 3) as u8 & 1,
+                    )
                 };
                 let index = len - usize::from(incoming == previous);
                 let Some(slot) = buffer.get_mut(index) else {
@@ -1434,10 +1469,7 @@ impl BitPlanes {
                 };
                 *slot = PointI { x, y };
                 len = index + 1;
-                let direction = (step_code & 7) as usize;
-                let next_bit = current_bit.wrapping_add_signed((step_code >> 4) as isize);
-                right[current_bit >> 6] |=
-                    u64::from((step_code >> 3) as u8 & 1) << (current_bit & 63);
+                right[current_bit >> 6] |= u64::from(examined_bit) << (current_bit & 63);
                 if next_bit == start_bit && current_bit == first_bit {
                     break 'walk;
                 }
@@ -1473,26 +1505,45 @@ impl BitPlanes {
         mut window: usize,
     ) {
         let pitch = self.words_per_row * 8;
+        let bit_deltas = bit_deltas_for_pitch((self.words_per_row * 64) as isize);
         let foreground = self.foreground.as_slice();
         let visited = self.visited.as_mut_slice();
         let right = self.right.as_mut_slice();
-        let steps = step_table(&self.steps);
+        let steps = self.steps.as_slice();
         let codes = self.codes.as_slice();
         let steps8 = step8_table(&self.steps8, CODES);
         let mut current_bit = start_bit;
         let mut back = first_direction;
         loop {
-            let step_code = if CODES {
-                steps8[((window << 3) | back) & (STEP8_TABLE_LEN - 1)]
+            let (direction, next_bit, examined_bit) = if CODES {
+                let step_code = steps8[((window << 3) | back) & (STEP8_TABLE_LEN - 1)];
+                (
+                    (step_code & 7) as usize,
+                    current_bit.wrapping_add_signed((step_code >> 4) as isize),
+                    (step_code >> 3) as u8 & 1,
+                )
+            } else if COMPACT_FLASH_STEPS {
+                let entry = NEXT_DIRECTION[((window << 3) | back) & (STEP_TABLE_LEN - 1)];
+                let dir = usize::from(entry & 7);
+                (
+                    dir,
+                    current_bit.wrapping_add_signed(bit_deltas[dir]),
+                    (entry >> 3) & 1,
+                )
             } else {
-                steps[((window << 3) | back) & (STEP_TABLE_LEN - 1)]
+                let table = step_table(steps);
+                let step_code = table[((window << 3) | back) & (STEP_TABLE_LEN - 1)];
+                (
+                    (step_code & 7) as usize,
+                    current_bit.wrapping_add_signed((step_code >> 4) as isize),
+                    (step_code >> 3) as u8 & 1,
+                )
             };
-            let next_bit = current_bit.wrapping_add_signed((step_code >> 4) as isize);
-            right[current_bit >> 6] |= u64::from((step_code >> 3) as u8 & 1) << (current_bit & 63);
+            right[current_bit >> 6] |= u64::from(examined_bit) << (current_bit & 63);
             if next_bit == start_bit && current_bit == first_bit {
                 break;
             }
-            back = ((step_code & 7) as usize + 4) & 7;
+            back = (direction + 4) & 7;
             current_bit = next_bit;
             window = if CODES {
                 usize::from(codes[current_bit])
@@ -1540,6 +1591,25 @@ fn window_at(foreground: &[u8], pitch: usize, bit: usize) -> usize {
         (usize::from(u16::from_le_bytes(pair)) >> shift) & 0b111
     };
     row(0) | (row(pitch) << 3) | (row(2 * pitch) << 6)
+}
+
+/// Whether to read border-trace directions directly from flash `NEXT_DIRECTION`
+/// with an 8-element stack delta array instead of allocating 16 KiB of heap
+/// `steps` on `no_std` / 32-bit MCU targets.
+const COMPACT_FLASH_STEPS: bool = cfg!(any(not(feature = "std"), target_pointer_width = "32"));
+
+#[inline(always)]
+fn bit_deltas_for_pitch(pitch: isize) -> [isize; 8] {
+    [
+        1,
+        1 + pitch,
+        pitch,
+        -1 + pitch,
+        -1,
+        -1 - pitch,
+        -pitch,
+        1 - pitch,
+    ]
 }
 
 /// Entries of [`NEXT_DIRECTION`] and of the planes' step table.
@@ -1602,10 +1672,11 @@ fn lanes_available() -> bool {
     }
 }
 
-/// Next border direction for a 3x3 window (as packed by
-/// [`BitPlanes::window`]) and the direction `back` to the previous border
-/// pixel: the first foreground neighbour counter-clockwise from `back + 1`.
-/// Entries whose window has no foreground neighbour are never read.
+/// Next border direction (`bits 0..=2`) and `right_examined` flag (`bit 3`)
+/// for a 3x3 window (as packed by [`BitPlanes::window`]) and the direction
+/// `back` to the previous border pixel: the first foreground neighbour
+/// counter-clockwise from `back + 1`. Entries whose window has no foreground
+/// neighbour are never read.
 const NEXT_DIRECTION: [u8; STEP_TABLE_LEN] = next_direction_table();
 
 const fn next_direction_table() -> [u8; 512 * 8] {
@@ -1618,8 +1689,9 @@ const fn next_direction_table() -> [u8; 512 * 8] {
             let search = (back + 1) & 7;
             let rotated = around.rotate_right(search as u32);
             if rotated != 0 {
-                table[(window << 3) | back] =
-                    ((search + rotated.trailing_zeros() as usize) & 7) as u8;
+                let dir = (search + rotated.trailing_zeros() as usize) & 7;
+                let examined = right_examined(back, dir);
+                table[(window << 3) | back] = ((examined as u8) << 3) | (dir as u8);
             }
             back += 1;
         }
