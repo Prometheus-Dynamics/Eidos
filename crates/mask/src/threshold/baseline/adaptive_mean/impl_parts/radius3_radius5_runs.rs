@@ -215,21 +215,32 @@ pub(crate) fn adaptive_mean_radius3_strided_compact_runs_u16<const STRIDE: usize
         return Ok(());
     }
 
-    // Stack fast-path for tracked ROIs and small frames (`width <= 256`):
-    // bypasses `Scratch::named_u16s`'s 10-map capacity scan and double lookup.
-    let mut stack_sums = [0u16; 256];
+    // Stack fast-path for tracked ROIs and MCU full frames (`width <= 512`,
+    // covering 320px 480p/720p and 480px 1080p s=2): bypasses `Scratch` lookup.
+    let mut stack_sums = [0u16; 512];
     let column_sums: &mut [u16] = if width <= stack_sums.len() {
         &mut stack_sums[..width]
     } else {
-        let sums = scratch.named_u16s("adaptive-radius3-column-sums", width);
-        sums.fill(0);
-        sums
+        scratch.named_u16s("adaptive-radius3-column-sums", width)
     };
     #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
     let column_init_start = eidos_core::time::Instant::now();
     let mut summed_y_min = 0usize;
     let mut summed_y_max = RADIUS.min(height.saturating_sub(1));
-    for yy in summed_y_min..=summed_y_max {
+    {
+        let row0 = src.row(0)?;
+        let row0_data = row0.data();
+        if STRIDE == 1 {
+            for (dst_sum, &px) in column_sums.iter_mut().zip(&row0_data[..width]) {
+                *dst_sum = u16::from(px);
+            }
+        } else {
+            for (x, dst_sum) in column_sums.iter_mut().enumerate() {
+                *dst_sum = u16::from(row0_data[x * STRIDE]);
+            }
+        }
+    }
+    for yy in 1..=summed_y_max {
         let src_row = src.row(yy)?;
         add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
     }
@@ -244,6 +255,37 @@ pub(crate) fn adaptive_mean_radius3_strided_compact_runs_u16<const STRIDE: usize
         dst.begin_row(y);
         let y_min = y.saturating_sub(RADIUS);
         let y_max = y.saturating_add(RADIUS).min(height.saturating_sub(1));
+        #[cfg(all(
+            target_pointer_width = "32",
+            not(all(feature = "neon", target_arch = "arm", target_os = "linux"))
+        ))]
+        if STRIDE == 1
+            && width > RADIUS * 2
+            && summed_y_min + 1 == y_min
+            && summed_y_max + 1 == y_max
+            && y_max - y_min == 2 * RADIUS
+        {
+            let old_row = src.row(summed_y_min)?;
+            let new_row = src.row(y_max)?;
+            let src_row = src.row(y)?;
+            adaptive_mean_radius3_fused_row_compact_runs_scalar(
+                src_row.data(),
+                new_row.data(),
+                old_row.data(),
+                column_sums,
+                width,
+                config.offset,
+                polarity,
+                dst,
+            );
+            summed_y_min = y_min;
+            summed_y_max = y_max;
+            #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+            {
+                diagnostics.rows_processed = diagnostics.rows_processed.saturating_add(1);
+            }
+            continue;
+        }
         #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
         let column_update_start = eidos_core::time::Instant::now();
         while summed_y_min < y_min && summed_y_max < y_max {

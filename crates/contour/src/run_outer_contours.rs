@@ -38,9 +38,7 @@ const DIRECTIONS: [(i32, i32); 8] = [
     (0, -1),
     (1, -1),
 ];
-const EAST: usize = 0;
 const WEST: usize = 4;
-const NO_DIRECTION: usize = usize::MAX;
 
 /// Gate applied before a component is traced: its bounding box (each side
 /// and the larger one), and with `solid_max_side` its holes.
@@ -92,6 +90,18 @@ impl RunBounds {
                 .wrapping_sub(u32::from(self.min_y))
                 .wrapping_add(1),
         )
+    }
+
+    /// The bounding box as a `RectI`.
+    #[inline(always)]
+    fn rect(&self) -> RectI {
+        let (width, height) = self.size();
+        RectI {
+            x: i32::from(self.min_x),
+            y: i32::from(self.min_y),
+            width,
+            height,
+        }
     }
 
     /// The box of a run on row `y`, a set of its own.
@@ -152,7 +162,6 @@ pub(crate) struct SliceTrace {
     roots_seen: usize,
     /// Per set: the root of a kept set closed in this call.
     closing: Vec<bool>,
-    planes_ready: bool,
     report: RunOuterContourReport,
 }
 
@@ -173,7 +182,6 @@ impl RunOuterContourScratch {
         let slice = &mut self.slice;
         slice.open.clear();
         slice.roots_seen = 0;
-        slice.planes_ready = false;
         slice.report = RunOuterContourReport::default();
     }
 
@@ -367,60 +375,59 @@ pub(crate) fn trace_closed_components_with<S: ComponentSink>(
             kept_runs += usize::from(closing[root as usize]);
         }
     }
-    if !slice.planes_ready {
-        planes.reset(width, height);
-        slice.planes_ready = true;
-    }
     let kept = &kept[..kept_runs];
     proposal.fill(all_runs, kept);
-    {
-        let bounds = tables.bounds();
-        proposal.classify(
-            all_runs,
-            offsets,
-            kept,
-            |root| bounds[root as usize].size(),
-            sink,
-        );
-    }
-    let walk = proposal.walk(kept);
-    planes.paint_runs(all_runs, walk);
+    let bounds = tables.bounds();
+    proposal.classify(
+        all_runs,
+        offsets,
+        kept,
+        |root| bounds[root as usize].size(),
+        sink,
+    );
+    let (accepted, walk, walk_roots, decision) = proposal.walk_parts(kept);
     if !walk.is_empty() {
+        planes.ensure_size(width, height);
+        planes.paint_runs(all_runs, walk);
         planes.refresh_codes(first_row as usize..rows_done);
     }
     clock.lap(&mut report.substage_ns.paint);
     // Accepted candidates are keyed by their first run: the order is the
     // caller's sort.
-    for &(key, candidate) in &proposal.accepted {
+    for &(key, candidate) in accepted {
         sink.accepted(key, candidate);
     }
-    for &(index, y) in walk {
+    for (&(index, y), &root) in walk.iter().zip(walk_roots) {
+        let slot = &mut decision[root as usize];
+        if *slot != 0 {
+            continue;
+        }
+        *slot = 3;
         let run = all_runs[index as usize];
-        let y = y as usize;
         let start = (i32::from(run.start_x), y as i32);
-        if !planes.is_visited(start) {
-            contour.points.clear();
-            if chain_approx_simple {
-                planes.trace::<true, true>(start, WEST, &mut contour.points);
-            } else {
-                planes.trace::<true, false>(start, WEST, &mut contour.points);
-            }
-            report.contours += 1;
-            let measurement = measure_points(&contour.points);
-            clock.lap(&mut report.substage_ns.trace);
-            sink.contour(
-                index,
-                contour,
-                measurement,
-                &mut clock,
-                &mut report.substage_ns,
-            );
-            clock.lap(&mut report.substage_ns.extract);
+        contour.points.clear();
+        if chain_approx_simple {
+            planes.trace::<true>(start, WEST, &mut contour.points);
+        } else {
+            planes.trace::<false>(start, WEST, &mut contour.points);
         }
-        let end = (i32::from(run.end_x) - 1, y as i32);
-        if !planes.is_right_examined(end) {
-            planes.trace::<false, false>(end, EAST, &mut contour.points);
-        }
+        report.contours += 1;
+        let measurement = ContourMeasurement {
+            bounds: bounds[root as usize].rect(),
+            point_count: contour.points.len(),
+        };
+        clock.lap(&mut report.substage_ns.trace);
+        sink.contour(
+            index,
+            contour,
+            measurement,
+            &mut clock,
+            &mut report.substage_ns,
+        );
+        clock.lap(&mut report.substage_ns.extract);
+    }
+    if !walk.is_empty() {
+        planes.unpaint_runs(all_runs, walk);
     }
     clock.lap(&mut report.substage_ns.trace);
     for &root in &proposal.roots[..kept.len()] {
@@ -435,7 +442,6 @@ impl RunOuterContourScratch {
             + self.proposal.capacity_bytes()
             + self.kept.capacity() * size_of::<(u32, u32)>()
             + self.planes.foreground.capacity()
-            + self.planes.visited.capacity() * size_of::<u64>()
             + self.planes.steps.capacity() * size_of::<i32>()
             + self.planes.steps8.capacity() * size_of::<i32>()
             + self.planes.codes.capacity()
@@ -660,9 +666,9 @@ pub(crate) fn trace_run_outer_contours_with<S: ComponentSink>(
         |root| bounds[root as usize].size(),
         sink,
     );
-    let walk = proposal.walk(kept);
+    let (accepted, walk, walk_roots, decision) = proposal.walk_parts(kept);
     if !walk.is_empty() {
-        planes.reset(width, height);
+        planes.ensure_size(width, height);
         {
             use eidos_core::dataflow as flow;
             flow::add(flow::KEPT_RUNS, kept_runs as u64);
@@ -673,10 +679,7 @@ pub(crate) fn trace_run_outer_contours_with<S: ComponentSink>(
                     })
                     .sum()
             });
-            flow::add(
-                flow::PLANE_BYTES,
-                (planes.foreground.len() + planes.visited.len() * 8) as u64,
-            );
+            flow::add(flow::PLANE_BYTES, planes.foreground.len() as u64);
         }
         planes.paint_runs(all_runs, walk);
         if let (Some(&(_, first)), Some(&(_, last))) = (walk.first(), walk.last()) {
@@ -686,51 +689,54 @@ pub(crate) fn trace_run_outer_contours_with<S: ComponentSink>(
     clock.lap(&mut report.substage_ns.paint);
     // Walked contours and accepted candidates merge in first-run order.
     let mut next_accepted = 0usize;
-    let mut next_key = proposal.accepted.first().map_or(u32::MAX, |&(key, _)| key);
-    for &(index, y) in walk {
+    let mut next_key = accepted.first().map_or(u32::MAX, |&(key, _)| key);
+    for (&(index, y), &root) in walk.iter().zip(walk_roots) {
+        let slot = &mut decision[root as usize];
+        if *slot != 0 {
+            continue;
+        }
+        *slot = 3;
         if index > next_key {
-            while let Some(&(key, candidate)) = proposal.accepted.get(next_accepted) {
+            while let Some(&(key, candidate)) = accepted.get(next_accepted) {
                 if key > index {
                     break;
                 }
                 sink.accepted(key, candidate);
                 next_accepted += 1;
             }
-            next_key = proposal
-                .accepted
+            next_key = accepted
                 .get(next_accepted)
                 .map_or(u32::MAX, |&(key, _)| key);
         }
         let run = all_runs[index as usize];
-        let y = y as usize;
         let start = (i32::from(run.start_x), y as i32);
-        if !planes.is_visited(start) {
-            contour.points.clear();
-            if chain_approx_simple {
-                planes.trace::<true, true>(start, WEST, &mut contour.points);
-            } else {
-                planes.trace::<true, false>(start, WEST, &mut contour.points);
-            }
-            report.contours += 1;
-            eidos_core::dataflow::add(eidos_core::dataflow::CONTOURS, 1);
-            eidos_core::dataflow::add(eidos_core::dataflow::POINTS, contour.points.len() as u64);
-            let measurement = measure_points(&contour.points);
-            clock.lap(&mut report.substage_ns.trace);
-            sink.contour(
-                index,
-                contour,
-                measurement,
-                &mut clock,
-                &mut report.substage_ns,
-            );
-            clock.lap(&mut report.substage_ns.extract);
+        contour.points.clear();
+        if chain_approx_simple {
+            planes.trace::<true>(start, WEST, &mut contour.points);
+        } else {
+            planes.trace::<false>(start, WEST, &mut contour.points);
         }
-        let end = (i32::from(run.end_x) - 1, y as i32);
-        if !planes.is_right_examined(end) {
-            planes.trace::<false, false>(end, EAST, &mut contour.points);
-        }
+        report.contours += 1;
+        eidos_core::dataflow::add(eidos_core::dataflow::CONTOURS, 1);
+        eidos_core::dataflow::add(eidos_core::dataflow::POINTS, contour.points.len() as u64);
+        let measurement = ContourMeasurement {
+            bounds: bounds[root as usize].rect(),
+            point_count: contour.points.len(),
+        };
+        clock.lap(&mut report.substage_ns.trace);
+        sink.contour(
+            index,
+            contour,
+            measurement,
+            &mut clock,
+            &mut report.substage_ns,
+        );
+        clock.lap(&mut report.substage_ns.extract);
     }
-    for &(key, candidate) in &proposal.accepted[next_accepted..] {
+    if !walk.is_empty() {
+        planes.unpaint_runs(all_runs, walk);
+    }
+    for &(key, candidate) in &accepted[next_accepted..] {
         sink.accepted(key, candidate);
     }
     clock.lap(&mut report.substage_ns.trace);
@@ -1086,19 +1092,17 @@ const fn neighbour_bits_table() -> [u8; 512] {
 }
 
 /// One bit per pixel, with a one-pixel background border so neighbour reads
-/// never leave the plane: `foreground` holds the surviving components and
-/// `visited` the pixels already walked by a border trace. Both have the same
-/// row pitch, a whole number of 64-bit words; `foreground` is kept as bytes
+/// never leave the plane: `foreground` holds the surviving components being
+/// walked, cleared back to zero after each batch via [`Self::unpaint_runs`] so
+/// steady-state frames of the same size avoid full-plane zeroing. `foreground`
+/// has a row pitch of a whole number of 64-bit words and is stored as bytes
 /// (bit `k` of a row is bit `k % 8` of its byte `k / 8`), so a 3x3 window is
 /// three two-byte loads at one shift.
 #[derive(Clone, Debug, Default)]
 struct BitPlanes {
     words_per_row: usize,
+    last_size: (usize, usize),
     foreground: Vec<u8>,
-    visited: Vec<u64>,
-    /// The pixels whose right neighbour a trace's search examined (a zero
-    /// pixel): a run end marked here starts no hole trace.
-    right: Vec<u64>,
     /// [`NEXT_DIRECTION`] with the step baked in for this row pitch:
     /// `bit delta * 8 + direction`, rebuilt when the pitch changes.
     steps: Vec<i32>,
@@ -1119,7 +1123,15 @@ struct BitPlanes {
 }
 
 impl BitPlanes {
-    fn reset(&mut self, width: usize, height: usize) {
+    /// Ensures `foreground` and the step tables are sized for `width x height`.
+    /// Because [`Self::unpaint_runs`] clears every painted run after each
+    /// trace batch, steady-state frames of the same size skip full-plane
+    /// zeroing completely.
+    fn ensure_size(&mut self, width: usize, height: usize) {
+        let codes_on = self.lanes();
+        if self.last_size == (width, height) && self.codes_on == codes_on {
+            return;
+        }
         // Two border columns plus spare bits, so a three-pixel window that
         // starts in a row's last bits can always read the next word.
         self.words_per_row = (width + 3).div_ceil(64);
@@ -1127,16 +1139,12 @@ impl BitPlanes {
         self.foreground.clear();
         // One spare byte, so a window read never leaves the plane.
         self.foreground.resize(words * 8 + 1, 0);
-        self.visited.clear();
-        self.visited.resize(words, 0);
-        self.right.clear();
-        self.right.resize(words, 0);
         let pitch = self.words_per_row * 64;
-        self.codes_on = self.lanes();
+        self.codes_on = codes_on;
         // On `no_std` / 32-bit targets without SIMD neighbour-code lanes,
-        // read `(right_examined << 3) | direction` directly from the static
-        // flash table `NEXT_DIRECTION` with an 8-element stack delta array,
-        // avoiding all 24 KiB of heap step tables (`steps` + `steps8`).
+        // read `direction` directly from the static flash table
+        // `NEXT_DIRECTION` with an 8-element stack delta array, avoiding all
+        // 24 KiB of heap step tables (`steps` + `steps8`).
         let need_steps = self.codes_on || !COMPACT_FLASH_STEPS;
         if need_steps
             && (self.steps_pitch != pitch
@@ -1147,9 +1155,8 @@ impl BitPlanes {
             self.steps
                 .extend(NEXT_DIRECTION.iter().copied().map(|entry| {
                     let direction = usize::from(entry & 7);
-                    let examined = (entry >> 3) & 1;
                     let (dx, dy) = DIRECTIONS[direction];
-                    (dx + dy * pitch as i32) * 16 + i32::from(examined) * 8 + direction as i32
+                    (dx + dy * pitch as i32) * 8 + direction as i32
                 }));
             if self.codes_on {
                 self.steps8.clear();
@@ -1167,6 +1174,7 @@ impl BitPlanes {
         if self.codes_on && self.codes.len() < pitch * (height + 2) {
             self.codes.resize(pitch * (height + 2), 0);
         }
+        self.last_size = (width, height);
     }
 
     /// The RVV lanes run (and, in tests, are not turned off).
@@ -1256,39 +1264,31 @@ impl BitPlanes {
         }
     }
 
-    #[inline]
-    fn bit_index(&self, (x, y): (i32, i32)) -> (usize, u32) {
-        let column = x as usize + 1;
-        (
-            (y as usize + 1) * self.words_per_row + column / 64,
-            (column % 64) as u32,
-        )
+    /// Clears every 64-bit word touched by `kept`, restoring `foreground` to
+    /// all-zero after tracing the batch without zeroing untouched rows.
+    fn unpaint_runs(&mut self, all_runs: &[RowRun], kept: &[(u32, u32)]) {
+        let words_per_row = self.words_per_row;
+        let foreground = self.foreground.as_mut_slice();
+        for &(index, y) in kept {
+            let run = all_runs[index as usize];
+            let row = (y as usize + 1) * words_per_row;
+            let (start, last) = (usize::from(run.start_x) + 1, usize::from(run.end_x));
+            let (first_word, last_word) = (row + start / 64, row + last / 64);
+            foreground[first_word * 8..(last_word + 1) * 8].fill(0);
+        }
     }
 
-    #[inline]
-    fn is_visited(&self, point: (i32, i32)) -> bool {
-        let (word, bit) = self.bit_index(point);
-        (self.visited[word] >> bit) & 1 != 0
-    }
-
-    #[inline]
-    fn is_right_examined(&self, point: (i32, i32)) -> bool {
-        let (word, bit) = self.bit_index(point);
-        (self.right[word] >> bit) & 1 != 0
-    }
-
-    /// Suzuki-Abe border following from `start`, whose neighbour in
+    /// Suzuki-Abe outer-border following from `start`, whose neighbour in
     /// direction `from` is background: find the first foreground neighbour
     /// clockwise from `from`, then repeatedly search counter-clockwise from
     /// the previous pixel until the walk returns to `start` from that first
-    /// neighbour. Every pixel on the walk is marked visited, and right-examined when the search passed its right neighbour; with `EMIT` the
-    /// walk is also pushed to `points`.
+    /// neighbour, pushing points to `points`.
     ///
     /// The walk keeps the current pixel as a linear bit index into the
-    /// planes, reads its 3x3 window without branches and takes the next
-    /// direction from [`NEXT_DIRECTION`], so a step is a short dependency
+    /// foreground plane, reads its 3x3 window without branches and takes the
+    /// next direction from [`NEXT_DIRECTION`], so a step is a short dependency
     /// chain of loads and adds.
-    fn trace<const EMIT: bool, const CHAIN_APPROX_SIMPLE: bool>(
+    fn trace<const CHAIN_APPROX_SIMPLE: bool>(
         &mut self,
         start: (i32, i32),
         from: usize,
@@ -1298,22 +1298,17 @@ impl BitPlanes {
         let start_bit = self.bit_position(start);
         let mut window = self.window(start_bit);
         let around = NEIGHBOUR_BITS[window];
-        self.mark_bit(start_bit);
         let Some(first_direction) = (0..8)
             .map(|step| (from + 8 - step) & 7)
             .find(|&direction| around & (1 << direction) != 0)
         else {
-            // A lone pixel: the search examined its right neighbour.
-            self.right[start_bit >> 6] |= 1 << (start_bit & 63);
-            if EMIT {
-                points.push(point_i(start));
-            }
+            points.push(point_i(start));
             return;
         };
         let (first_dx, first_dy) = DIRECTIONS[first_direction];
         let first_bit =
             start_bit.wrapping_add_signed(first_dx as isize + first_dy as isize * pitch as isize);
-        if EMIT && CHAIN_APPROX_SIMPLE {
+        if CHAIN_APPROX_SIMPLE {
             if self.codes_on {
                 self.trace_chain::<true>(
                     start_bit,
@@ -1335,71 +1330,45 @@ impl BitPlanes {
             }
             return;
         }
-        if !EMIT {
-            if self.codes_on {
-                self.trace_marking::<true>(start_bit, first_bit, first_direction, around.into());
-            } else {
-                self.trace_marking::<false>(start_bit, first_bit, first_direction, window);
-            }
-            return;
-        }
         let mut current_bit = start_bit;
         let mut current = start;
         // Direction from `current` to the previous border pixel.
         let mut back = first_direction;
-        // Direction of the step that reached `current`, and of the last
-        // emitted segment, for chain compression.
-        let mut incoming = NO_DIRECTION;
-        let mut segment = NO_DIRECTION;
         let bit_deltas = bit_deltas_for_pitch(pitch as isize);
         loop {
             // `back` itself is foreground, so the search always succeeds.
-            let (direction, next_bit, examined_bit) = if COMPACT_FLASH_STEPS && !self.codes_on {
-                let entry = NEXT_DIRECTION[((window << 3) | back) & (STEP_TABLE_LEN - 1)];
-                let dir = usize::from(entry & 7);
-                (
-                    dir,
-                    current_bit.wrapping_add_signed(bit_deltas[dir]),
-                    (entry >> 3) & 1,
-                )
+            let (direction, next_bit) = if COMPACT_FLASH_STEPS && !self.codes_on {
+                let dir =
+                    usize::from(NEXT_DIRECTION[((window << 3) | back) & (STEP_TABLE_LEN - 1)] & 7);
+                (dir, current_bit.wrapping_add_signed(bit_deltas[dir]))
             } else {
                 let step_code = self.steps[(window << 3) | back];
                 (
                     (step_code & 7) as usize,
-                    current_bit.wrapping_add_signed((step_code >> 4) as isize),
-                    (step_code >> 3) as u8 & 1,
+                    current_bit.wrapping_add_signed((step_code >> 3) as isize),
                 )
             };
-            self.right[current_bit >> 6] |= u64::from(examined_bit) << (current_bit & 63);
-            if EMIT {
-                if CHAIN_APPROX_SIMPLE {
-                    push_chain_point(points, point_i(current), incoming, &mut segment);
-                } else {
-                    points.push(point_i(current));
-                }
-            }
+            points.push(point_i(current));
             if next_bit == start_bit && current_bit == first_bit {
                 break;
             }
             back = (direction + 4) & 7;
-            incoming = direction;
             current_bit = next_bit;
             current = step(current, direction);
             window = self.window(current_bit);
-            self.mark_bit(current_bit);
         }
     }
 
     /// The emitting, chain-compressed walk of [`Self::trace`] from its first
     /// step on, without a branch on the compression: the byte-mask
     /// tracer's rule (a point reached in the direction of the last emitted
-    /// segment replaces that segment's end, see [`push_chain_point`]) comes
-    /// down to "point `k >= 2` replaces point `k - 1` when it was reached in
-    /// the direction that reached point `k - 1`", so every point is stored
-    /// at `len - same` and `len` moves to one past it. Staircase borders
-    /// alternate directions at random, so this saves a mispredicted branch
-    /// on about every other step. Points go to `self.chain`, which only
-    /// grows, then to `points` in one copy.
+    /// segment replaces that segment's end) comes down to "point `k >= 2`
+    /// replaces point `k - 1` when it was reached in the direction that
+    /// reached point `k - 1`", so every point is stored at `len - same` and
+    /// `len` moves to one past it. Staircase borders alternate directions at
+    /// random, so this saves a mispredicted branch on about every other step.
+    /// Points go to `self.chain`, which only grows, then to `points` in one
+    /// copy.
     ///
     /// With `CODES`, `window` and the per-step reads are neighbour codes
     /// (see `codes`) and the table is `steps8`.
@@ -1418,14 +1387,11 @@ impl BitPlanes {
             chain.resize(64, PointI { x: 0, y: 0 });
         }
         // The planes and the table as locals, so the walk keeps them in
-        // registers rather than reloading them after every visited-bit store
-        // (this runs out of line for the same reason: inlined into the quad
-        // search, its state spilled to the stack).
+        // registers (this runs out of line for the same reason: inlined into
+        // the quad search, its state spilled to the stack).
         let pitch = self.words_per_row * 8;
         let bit_deltas = bit_deltas_for_pitch((self.words_per_row * 64) as isize);
         let foreground = self.foreground.as_slice();
-        let visited = self.visited.as_mut_slice();
-        let right = self.right.as_mut_slice();
         let steps = self.steps.as_slice();
         let codes = self.codes.as_slice();
         let steps8 = step8_table(&self.steps8, CODES);
@@ -1443,28 +1409,23 @@ impl BitPlanes {
         'walk: loop {
             let buffer = chain.as_mut_slice();
             loop {
-                let (direction, next_bit, examined_bit) = if CODES {
+                let (direction, next_bit) = if CODES {
                     let step_code = steps8[((window << 3) | back) & (STEP8_TABLE_LEN - 1)];
                     (
                         (step_code & 7) as usize,
-                        current_bit.wrapping_add_signed((step_code >> 4) as isize),
-                        (step_code >> 3) as u8 & 1,
+                        current_bit.wrapping_add_signed((step_code >> 3) as isize),
                     )
                 } else if COMPACT_FLASH_STEPS {
-                    let entry = NEXT_DIRECTION[((window << 3) | back) & (STEP_TABLE_LEN - 1)];
-                    let dir = usize::from(entry & 7);
-                    (
-                        dir,
-                        current_bit.wrapping_add_signed(bit_deltas[dir]),
-                        (entry >> 3) & 1,
-                    )
+                    let dir = usize::from(
+                        NEXT_DIRECTION[((window << 3) | back) & (STEP_TABLE_LEN - 1)] & 7,
+                    );
+                    (dir, current_bit.wrapping_add_signed(bit_deltas[dir]))
                 } else {
                     let table = step_table(steps);
                     let step_code = table[((window << 3) | back) & (STEP_TABLE_LEN - 1)];
                     (
                         (step_code & 7) as usize,
-                        current_bit.wrapping_add_signed((step_code >> 4) as isize),
-                        (step_code >> 3) as u8 & 1,
+                        current_bit.wrapping_add_signed((step_code >> 3) as isize),
                     )
                 };
                 let index = len - usize::from(incoming == previous);
@@ -1473,7 +1434,6 @@ impl BitPlanes {
                 };
                 *slot = PointI { x, y };
                 len = index + 1;
-                right[current_bit >> 6] |= u64::from(examined_bit) << (current_bit & 63);
                 if next_bit == start_bit && current_bit == first_bit {
                     break 'walk;
                 }
@@ -1489,7 +1449,6 @@ impl BitPlanes {
                 } else {
                     window_at(foreground, pitch, current_bit)
                 };
-                visited[current_bit >> 6] |= 1 << (current_bit & 63);
             }
             let grown = chain.len() * 2;
             chain.resize(grown, PointI { x: 0, y: 0 });
@@ -1498,75 +1457,10 @@ impl BitPlanes {
         self.chain = chain;
     }
 
-    /// The marking walk of [`Self::trace`] (a hole border: no points), out
-    /// of line with its state in registers, as [`Self::trace_chain`].
-    #[inline(never)]
-    fn trace_marking<const CODES: bool>(
-        &mut self,
-        start_bit: usize,
-        first_bit: usize,
-        first_direction: usize,
-        mut window: usize,
-    ) {
-        let pitch = self.words_per_row * 8;
-        let bit_deltas = bit_deltas_for_pitch((self.words_per_row * 64) as isize);
-        let foreground = self.foreground.as_slice();
-        let visited = self.visited.as_mut_slice();
-        let right = self.right.as_mut_slice();
-        let steps = self.steps.as_slice();
-        let codes = self.codes.as_slice();
-        let steps8 = step8_table(&self.steps8, CODES);
-        let mut current_bit = start_bit;
-        let mut back = first_direction;
-        loop {
-            let (direction, next_bit, examined_bit) = if CODES {
-                let step_code = steps8[((window << 3) | back) & (STEP8_TABLE_LEN - 1)];
-                (
-                    (step_code & 7) as usize,
-                    current_bit.wrapping_add_signed((step_code >> 4) as isize),
-                    (step_code >> 3) as u8 & 1,
-                )
-            } else if COMPACT_FLASH_STEPS {
-                let entry = NEXT_DIRECTION[((window << 3) | back) & (STEP_TABLE_LEN - 1)];
-                let dir = usize::from(entry & 7);
-                (
-                    dir,
-                    current_bit.wrapping_add_signed(bit_deltas[dir]),
-                    (entry >> 3) & 1,
-                )
-            } else {
-                let table = step_table(steps);
-                let step_code = table[((window << 3) | back) & (STEP_TABLE_LEN - 1)];
-                (
-                    (step_code & 7) as usize,
-                    current_bit.wrapping_add_signed((step_code >> 4) as isize),
-                    (step_code >> 3) as u8 & 1,
-                )
-            };
-            right[current_bit >> 6] |= u64::from(examined_bit) << (current_bit & 63);
-            if next_bit == start_bit && current_bit == first_bit {
-                break;
-            }
-            back = (direction + 4) & 7;
-            current_bit = next_bit;
-            window = if CODES {
-                usize::from(codes[current_bit])
-            } else {
-                window_at(foreground, pitch, current_bit)
-            };
-            visited[current_bit >> 6] |= 1 << (current_bit & 63);
-        }
-    }
-
-    /// Linear bit index of pixel `(x, y)` in the padded planes.
+    /// Linear bit index of pixel `(x, y)` in the padded plane.
     #[inline(always)]
     fn bit_position(&self, (x, y): (i32, i32)) -> usize {
         (y as usize + 1) * self.words_per_row * 64 + x as usize + 1
-    }
-
-    #[inline(always)]
-    fn mark_bit(&mut self, bit: usize) {
-        self.visited[bit >> 6] |= 1 << (bit & 63);
     }
 
     /// The 3x3 foreground window around linear bit `bit`, packed as
@@ -1725,22 +1619,6 @@ fn point_i(point: (i32, i32)) -> PointI {
 fn step(point: (i32, i32), direction: usize) -> (i32, i32) {
     let (dx, dy) = DIRECTIONS[direction];
     (point.0 + dx, point.1 + dy)
-}
-
-/// The byte-mask tracer's chain compression with the step direction known:
-/// a point reached in the direction of the last emitted segment replaces
-/// that segment's end.
-#[inline]
-fn push_chain_point(points: &mut Vec<PointI>, point: PointI, incoming: usize, segment: &mut usize) {
-    if points.len() >= 2 && incoming != NO_DIRECTION && *segment == incoming {
-        let last = points.len() - 1;
-        points[last] = point;
-        return;
-    }
-    if !points.is_empty() {
-        *segment = incoming;
-    }
-    points.push(point);
 }
 
 fn measure_points(points: &[PointI]) -> ContourMeasurement {

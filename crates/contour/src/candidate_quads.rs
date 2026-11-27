@@ -20,21 +20,6 @@ use eidos_mask::{
     CompactRunRoiTraceSelectScratch, CompactRunRoiTraceSelector,
 };
 
-/// Distance from `p` to the segment `a`-`b`.
-fn segment_distance(p: PointI, a: PointI, b: PointI) -> f32 {
-    let (px, py) = (p.x as f32, p.y as f32);
-    let (ax, ay, bx, by) = (a.x as f32, a.y as f32, b.x as f32, b.y as f32);
-    let (dx, dy) = (bx - ax, by - ay);
-    let l2 = dx * dx + dy * dy;
-    let t = if l2 > 0.0 {
-        (((px - ax) * dx + (py - ay) * dy) / l2).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    let (cx, cy) = (ax + t * dx - px, ay + t * dy - py);
-    (cx * cx + cy * cy).sqrt()
-}
-
 /// The quad sink of the run route: each large enough component is first
 /// judged from its runs ([`RunComponent`]), and only the undecided ones are
 /// walked and go through the extractor.
@@ -94,14 +79,19 @@ impl<P: FnMut(u32, QuadCandidate)> ComponentSink for QuadSink<'_, P> {
             .sum();
         let sign = if area2 >= 0 { 1.0f32 } else { -1.0 };
         let mut lines = [(0f32, 0f32, 0f32); 4];
-        for (k, line) in lines.iter_mut().enumerate() {
+        let mut edges = [(0f32, 0f32, 0f32, 0f32, 0f32); 4];
+        for k in 0..4 {
             let (a, b) = (q[k], q[(k + 1) % 4]);
+            let (ax, ay) = (a.x as f32, a.y as f32);
             let (dx, dy) = ((b.x - a.x) as f32, (b.y - a.y) as f32);
-            let inv = sign / (dx * dx + dy * dy).sqrt().max(f32::MIN_POSITIVE);
+            let l2 = dx * dx + dy * dy;
+            let inv = sign / l2.sqrt().max(f32::MIN_POSITIVE);
             // The outward normal of a positive-area side is (dy, -dx).
             let (nx, ny) = (dy * inv, -dx * inv);
-            *line = (nx, ny, -(nx * a.x as f32 + ny * a.y as f32));
+            lines[k] = (nx, ny, -(nx * ax + ny * ay));
+            edges[k] = (ax, ay, dx, dy, if l2 > 0.0 { 1.0 / l2 } else { 0.0 });
         }
+        let eps_sq = eps * eps;
         let near = |p: PointI| {
             let (px, py) = (p.x as f32, p.y as f32);
             let mut d = f32::MIN;
@@ -111,7 +101,13 @@ impl<P: FnMut(u32, QuadCandidate)> ComponentSink for QuadSink<'_, P> {
             if d <= 0.0 {
                 d >= -eps
             } else {
-                d <= eps && (0..4).any(|k| segment_distance(p, q[k], q[(k + 1) % 4]) <= eps)
+                d <= eps
+                    && edges.iter().any(|&(ax, ay, dx, dy, inv_l2)| {
+                        let t = (((px - ax) * dx + (py - ay) * dy) * inv_l2).clamp(0.0, 1.0);
+                        let cx = ax + t * dx - px;
+                        let cy = ay + t * dy - py;
+                        cx * cx + cy * cy <= eps_sq
+                    })
             }
         };
         let supported = component.rows.iter().all(|row| {

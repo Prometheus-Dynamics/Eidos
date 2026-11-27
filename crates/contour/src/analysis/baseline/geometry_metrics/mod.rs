@@ -188,7 +188,13 @@ pub(crate) fn douglas_peucker_budget(
 }
 
 /// Lanes of [`farthest_from_line`].
-#[cfg_attr(all(feature = "neon", target_arch = "aarch64"), allow(dead_code))]
+#[cfg_attr(
+    any(
+        all(feature = "neon", target_arch = "aarch64"),
+        target_pointer_width = "32"
+    ),
+    allow(dead_code)
+)]
 const LINE_LANES: usize = 8;
 
 /// The largest squared line numerator `|dy * x - dx * y + line_term|^2`
@@ -220,14 +226,22 @@ fn farthest_from_line(points: &[PointI], dx: f32, dy: f32, line_term: f32) -> (f
             return found;
         }
     }
-    let numerator_sq = |point: PointI| {
-        let numerator = ((dy * point.x as f32) - (dx * point.y as f32) + line_term).abs();
-        numerator * numerator
-    };
+    // Maximize `|dy * x - dx * y + line_term|` instead of its square per point,
+    // squaring once at the end (strictly monotone for non-negative `f32`).
+    let numerator_abs =
+        |point: PointI| ((dy * point.x as f32) - (dx * point.y as f32) + line_term).abs();
     // On AArch64 the lanes are merged on the vector unit too.
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     let (mut max, mut index, offset) = neon::farthest_lanes(points, dx, dy, line_term);
-    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+    #[cfg(all(
+        not(all(feature = "neon", target_arch = "aarch64")),
+        target_pointer_width = "32"
+    ))]
+    let (mut max, mut index, offset) = (0.0f32, 0usize, 0usize);
+    #[cfg(all(
+        not(all(feature = "neon", target_arch = "aarch64")),
+        not(target_pointer_width = "32")
+    ))]
     let (mut max, mut index, offset) = {
         let chunks = points.chunks_exact(LINE_LANES);
         let offset = points.len() - chunks.remainder().len();
@@ -236,7 +250,7 @@ fn farthest_from_line(points: &[PointI], dx: f32, dy: f32, line_term: f32) -> (f
         for (chunk_index, chunk) in chunks.enumerate() {
             let base = (chunk_index * LINE_LANES) as u32;
             for lane in 0..LINE_LANES {
-                let value = numerator_sq(chunk[lane]);
+                let value = numerator_abs(chunk[lane]);
                 let above = value > lane_max[lane];
                 lane_max[lane] = if above { value } else { lane_max[lane] };
                 lane_index[lane] = if above {
@@ -257,14 +271,29 @@ fn farthest_from_line(points: &[PointI], dx: f32, dy: f32, line_term: f32) -> (f
         }
         (max, index, offset)
     };
-    for (i, point) in points[offset..].iter().enumerate() {
-        let value = numerator_sq(*point);
-        if value > max {
-            max = value;
-            index = offset + i;
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    {
+        for (i, point) in points[offset..].iter().enumerate() {
+            let n = numerator_abs(*point);
+            let value = n * n;
+            if value > max {
+                max = value;
+                index = offset + i;
+            }
         }
+        return (max, index);
     }
-    (max, index)
+    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+    {
+        for (i, point) in points[offset..].iter().enumerate() {
+            let value = numerator_abs(*point);
+            if value > max {
+                max = value;
+                index = offset + i;
+            }
+        }
+        (max * max, index)
+    }
 }
 
 #[inline(always)]
@@ -286,14 +315,22 @@ pub(crate) fn perpendicular_distance(point: PointI, start: PointI, end: PointI) 
         / (dx * dx + dy * dy).sqrt()
 }
 
-/// `(b - a) x (c - a)`, exact for every `i32` point: the differences are
-/// taken in `i64` and their products in `i128`.
+/// `(b - a) x (c - a)`, exact for every `i32` point: uses `i64` products when
+/// differences fit in `i32` (all image coordinates) and widens to `i128` only
+/// for full-range `i32` extremes.
+#[inline]
 pub(crate) fn cross(a: PointI, b: PointI, c: PointI) -> i128 {
     let abx = i64::from(b.x) - i64::from(a.x);
     let aby = i64::from(b.y) - i64::from(a.y);
     let acx = i64::from(c.x) - i64::from(a.x);
     let acy = i64::from(c.y) - i64::from(a.y);
-    i128::from(abx) * i128::from(acy) - i128::from(aby) * i128::from(acx)
+    if (abx.unsigned_abs() | aby.unsigned_abs() | acx.unsigned_abs() | acy.unsigned_abs())
+        <= 0x3FFF_FFFF
+    {
+        i128::from(abx * acy - aby * acx)
+    } else {
+        i128::from(abx) * i128::from(acy) - i128::from(aby) * i128::from(acx)
+    }
 }
 
 pub(crate) fn normalized_central(mu: f64, m00: f64, order: i32) -> f64 {
@@ -335,9 +372,22 @@ pub(crate) fn open_path_length(points: &[PointI]) -> f32 {
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     return neon::open_path_length(points);
     #[allow(unreachable_code)]
-    let mut sum = 0.0;
+    let mut sum = 0.0f32;
     for pair in points.windows(2) {
-        sum += distance(pair[0], pair[1]);
+        let dx = ((pair[0].x as f32) - (pair[1].x as f32)).abs();
+        let dy = ((pair[0].y as f32) - (pair[1].y as f32)).abs();
+        // 8-connected contour chains are strictly axis-aligned or 45-degree
+        // diagonal; handle them without calling `sqrt`.
+        let seg = if dx == 0.0 {
+            dy
+        } else if dy == 0.0 {
+            dx
+        } else if dx == dy {
+            dx * core::f32::consts::SQRT_2
+        } else {
+            (dx * dx + dy * dy).sqrt()
+        };
+        sum += seg;
     }
     sum
 }

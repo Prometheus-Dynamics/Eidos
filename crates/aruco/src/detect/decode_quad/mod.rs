@@ -70,6 +70,18 @@ pub(super) struct DecodeTables {
     pub(super) exact_meta: Vec<u32>,
     exact_hash: ExactLookupHash,
     hamming1_first_lookup: Hamming1FirstLookup,
+    /// Smallest and largest bit population count across `exact_keys`, for O(1)
+    /// Hamming lower-bound rejection before scanning.
+    pub(super) min_pop: u8,
+    pub(super) max_pop: u8,
+    /// Highest bit width (`1..=64`) used by any code in `exact_keys`.
+    pub(super) key_bits: u8,
+    /// Start offsets in `pop_order` for each popcount `0..=64` (length 66,
+    /// last entry holds `pop_order.len()`).
+    pub(super) pop_buckets: [u16; 66],
+    /// Indices into `exact_keys` grouped by popcount (ascending index within
+    /// each bucket); empty when `exact_keys.len() < 64` or `> u16::MAX`.
+    pub(super) pop_order: Vec<u16>,
 }
 
 impl DecodeTables {

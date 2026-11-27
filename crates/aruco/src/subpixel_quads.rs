@@ -85,9 +85,10 @@ pub(crate) fn offset_outline(corners: [PointF; 4], offset: f32) -> [PointF; 4] {
         if length.is_nan() || length <= 0.01 {
             return corners;
         }
+        let inv_length = 1.0 / length;
         let dir = PointF {
-            x: dx / length,
-            y: dy / length,
+            x: dx * inv_length,
+            y: dy * inv_length,
         };
         *line = (
             PointF {

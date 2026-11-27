@@ -224,12 +224,13 @@ pub(crate) fn sample_full_grid_mean3x3_at(
         return sample_perspective_mean3x3(source, corners, sample_size, weights, values);
     }
     let (p00, p10, p11, p01) = (corners[0], corners[1], corners[2], corners[3]);
+    let inv_n = 1.0 / sample_size as f32;
     let mut top_x = [0.0f32; 9];
     let mut top_y = [0.0f32; 9];
     let mut bottom_x = [0.0f32; 9];
     let mut bottom_y = [0.0f32; 9];
     for gx in 0..sample_size {
-        let u = (gx as f32 + 0.5) / sample_size as f32;
+        let u = (gx as f32 + 0.5) * inv_n;
         top_x[gx] = lerp(p00.x, p10.x, u);
         top_y[gx] = lerp(p00.y, p10.y, u);
         bottom_x[gx] = lerp(p01.x, p11.x, u);
@@ -560,50 +561,100 @@ pub(crate) fn otsu_dark_level(values: &[u8]) -> Option<u8> {
 }
 
 /// [`otsu_dark_level`] in scalar code, one split at a time.
+///
+/// On non-NEON-AArch64 targets this uses pure integer arithmetic (zero float
+/// divisions): maximizing `w_d * w_b * (S_d / w_d - (S - S_d) / w_b)^2` is
+/// algebraically identical to maximizing `(S_d * N - S * w_d)^2 / (w_d * (N - w_d))`.
+/// For `N <= 81`, `num <= 6.83e11`, `denom <= 1640`, and
+/// `num * best_denom <= 1.12e15 << u64::MAX`.
+///
+/// On AArch64 with `neon` enabled, this keeps the `f32` formulation so
+/// `dispatched_otsu_matches_the_scalar_sweep` remains bit-identical to
+/// [`super::grid_neon::otsu_dark_level`] on exact variance ties.
+#[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
 pub(crate) fn otsu_dark_level_scalar(values: &[u8]) -> Option<u8> {
     let count = values.len();
     if count > MAX_GRID_CELLS {
         return None;
     }
-    // A counting sort: the distinct values in ascending order are the set
-    // bits of `present`, with their counts in `counts`. The splits, sums and
-    // floating-point steps are those of sweeping the sorted values.
+    let mut present = [0u32; 8];
+    let mut counts = [0u8; 256];
+    let mut sum_all = 0u32;
+    for &value in values {
+        present[usize::from(value >> 5)] |= 1u32 << (value & 31);
+        counts[usize::from(value)] += 1;
+        sum_all += u32::from(value);
+    }
+    let total = count as u32;
+    let mut sum_dark = 0u32;
+    let mut split = 0u32;
+    let mut best_level = None;
+    let mut best_num = 0u64;
+    let mut best_denom = 1u64;
+    let mut previous: Option<u8> = None;
+    for (word_index, mut word) in present.into_iter().enumerate() {
+        while word != 0 {
+            let value = (word_index * 32 + word.trailing_zeros() as usize) as u8;
+            word &= word - 1;
+            // A split between the previous distinct value and this one.
+            if let Some(level) = previous {
+                let diff = (sum_dark * total).abs_diff(sum_all * split);
+                let num = u64::from(diff) * u64::from(diff);
+                let denom = u64::from(split * (total - split));
+                if num * best_denom > best_num * denom {
+                    best_num = num;
+                    best_denom = denom;
+                    best_level = Some(level);
+                }
+            }
+            let n = u32::from(counts[usize::from(value)]);
+            split += n;
+            sum_dark += u32::from(value) * n;
+            previous = Some(value);
+        }
+    }
+    best_level
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+pub(crate) fn otsu_dark_level_scalar(values: &[u8]) -> Option<u8> {
+    let count = values.len();
+    if count > MAX_GRID_CELLS {
+        return None;
+    }
     let mut present = [0u64; 4];
     let mut counts = [0u8; 256];
     let mut sum_all = 0u32;
     for value in values {
-        present[usize::from(*value >> 6)] |= 1 << (value & 63);
+        present[usize::from(*value >> 6)] |= 1u64 << (*value & 63);
         counts[usize::from(*value)] += 1;
         sum_all += u32::from(*value);
     }
     let total = count as f32;
     let mut sum_dark = 0u32;
-    let mut split = 0usize;
+    let mut split = 0u32;
     let mut best_level = None;
-    let mut best_between = 0f32;
+    let mut best_between = 0.0f32;
     let mut previous: Option<u8> = None;
     for (word_index, mut word) in present.into_iter().enumerate() {
         while word != 0 {
             let value = (word_index * 64 + word.trailing_zeros() as usize) as u8;
             word &= word - 1;
-            // A split between the previous distinct value and this one.
             if let Some(level) = previous {
                 let weight_dark = split as f32;
                 let weight_bright = total - weight_dark;
                 let mean_dark = sum_dark as f32 / weight_dark;
                 let mean_bright = (sum_all - sum_dark) as f32 / weight_bright;
-                let between = weight_dark
-                    * weight_bright
-                    * (mean_dark - mean_bright)
-                    * (mean_dark - mean_bright);
+                let diff = mean_dark - mean_bright;
+                let between = weight_dark * weight_bright * diff * diff;
                 if between > best_between {
                     best_between = between;
                     best_level = Some(level);
                 }
             }
-            let n = usize::from(counts[usize::from(value)]);
+            let n = u32::from(counts[usize::from(value)]);
             split += n;
-            sum_dark += u32::from(value) * n as u32;
+            sum_dark += u32::from(value) * n;
             previous = Some(value);
         }
     }
@@ -668,33 +719,61 @@ pub(crate) fn key_bit_for_index(index: usize, byte_count: usize) -> u64 {
 mod tests {
     use super::*;
 
-    /// The sorted-sweep Otsu the counting form replaces.
+    /// The sorted-sweep Otsu the counting form replaces (exact integer
+    /// cross-multiply on scalar targets, `f32` on AArch64 NEON to match
+    /// `grid_neon::otsu_dark_level`).
     fn otsu_by_sorting(values: &[u8]) -> Option<u8> {
         let mut sorted = values.to_vec();
         sorted.sort_unstable();
         let count = sorted.len();
         let sum_all: u32 = sorted.iter().map(|value| u32::from(*value)).sum();
-        let total = count as f32;
-        let mut sum_dark = 0u32;
-        let mut best_level = None;
-        let mut best_between = 0f32;
-        for split in 1..count {
-            sum_dark += u32::from(sorted[split - 1]);
-            if sorted[split] == sorted[split - 1] {
-                continue;
+        #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+        {
+            let total = count as u32;
+            let mut sum_dark = 0u32;
+            let mut best_level = None;
+            let mut best_num = 0u64;
+            let mut best_denom = 1u64;
+            for split in 1..count {
+                sum_dark += u32::from(sorted[split - 1]);
+                if sorted[split] == sorted[split - 1] {
+                    continue;
+                }
+                let diff = (sum_dark * total).abs_diff(sum_all * split as u32);
+                let num = u64::from(diff) * u64::from(diff);
+                let denom = u64::from(split as u32 * (total - split as u32));
+                if num * best_denom > best_num * denom {
+                    best_num = num;
+                    best_denom = denom;
+                    best_level = Some(sorted[split - 1]);
+                }
             }
-            let weight_dark = split as f32;
-            let weight_bright = total - weight_dark;
-            let mean_dark = sum_dark as f32 / weight_dark;
-            let mean_bright = (sum_all - sum_dark) as f32 / weight_bright;
-            let between =
-                weight_dark * weight_bright * (mean_dark - mean_bright) * (mean_dark - mean_bright);
-            if between > best_between {
-                best_between = between;
-                best_level = Some(sorted[split - 1]);
-            }
+            best_level
         }
-        best_level
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        {
+            let total = count as f32;
+            let mut sum_dark = 0u32;
+            let mut best_level = None;
+            let mut best_between = 0.0f32;
+            for split in 1..count {
+                sum_dark += u32::from(sorted[split - 1]);
+                if sorted[split] == sorted[split - 1] {
+                    continue;
+                }
+                let weight_dark = split as f32;
+                let weight_bright = total - weight_dark;
+                let mean_dark = sum_dark as f32 / weight_dark;
+                let mean_bright = (sum_all - sum_dark) as f32 / weight_bright;
+                let diff = mean_dark - mean_bright;
+                let between = weight_dark * weight_bright * diff * diff;
+                if between > best_between {
+                    best_between = between;
+                    best_level = Some(sorted[split - 1]);
+                }
+            }
+            best_level
+        }
     }
 
     /// The ring count reads the same cells as testing every cell with

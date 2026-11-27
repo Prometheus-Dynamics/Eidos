@@ -23,8 +23,7 @@ pub fn box2_row_swar32(top: &[u8], bottom: &[u8], dst: &mut [u8], width: usize) 
     fn avg2(t: u32, b: u32) -> u32 {
         let lo = (t & 0x00FF_00FF) + (b & 0x00FF_00FF);
         let hi = ((t >> 8) & 0x00FF_00FF) + ((b >> 8) & 0x00FF_00FF);
-        let sum = lo + hi + 0x0002_0002;
-        (sum >> 2) & 0x00FF_00FF
+        (lo + hi + 0x0002_0002) >> 2
     }
 
     for ((d, t), b) in d_chunks
@@ -83,9 +82,9 @@ pub fn box2_row(top: &[u8], bottom: &[u8], dst: &mut [u8], width: usize) -> Simd
 /// Safe 32-bit SWAR 4×4 box average: computes `dst[x] = ((sum of 4×4 block at
 /// 4x..4x+4 across r0..r3) + 8) >> 4` for `0..width`.
 ///
-/// Reads four 32-bit words per output pixel (16 input bytes in 4 loads) with
-/// zero `unsafe` and zero intermediate 2× buffer, ideal for 32-bit MCUs
-/// (`riscv32`, `xtensa`, `thumbv7em`).
+/// Processes 4 output pixels (16 input bytes per row) per iteration into a
+/// single packed `u32` store with zero `unsafe` and zero intermediate 2×
+/// buffer, ideal for 32-bit MCUs (`riscv32`, `xtensa`, `thumbv7em`).
 #[inline]
 pub fn box4_row_swar32(r0: &[u8], r1: &[u8], r2: &[u8], r3: &[u8], dst: &mut [u8], width: usize) {
     let span = width * 4;
@@ -95,13 +94,8 @@ pub fn box4_row_swar32(r0: &[u8], r1: &[u8], r2: &[u8], r3: &[u8], dst: &mut [u8
     let r3 = &r3[..span];
     let dst = &mut dst[..width];
 
-    for ((((d, c0), c1), c2), c3) in dst
-        .iter_mut()
-        .zip(r0.chunks_exact(4))
-        .zip(r1.chunks_exact(4))
-        .zip(r2.chunks_exact(4))
-        .zip(r3.chunks_exact(4))
-    {
+    #[inline(always)]
+    fn avg4_one(c0: &[u8], c1: &[u8], c2: &[u8], c3: &[u8]) -> u32 {
         let w0 = u32::from_le_bytes([c0[0], c0[1], c0[2], c0[3]]);
         let w1 = u32::from_le_bytes([c1[0], c1[1], c1[2], c1[3]]);
         let w2 = u32::from_le_bytes([c2[0], c2[1], c2[2], c2[3]]);
@@ -114,8 +108,40 @@ pub fn box4_row_swar32(r0: &[u8], r1: &[u8], r2: &[u8], r3: &[u8], dst: &mut [u8
             + ((w2 >> 8) & 0x00FF_00FF)
             + ((w3 >> 8) & 0x00FF_00FF);
         let pairs = lo + hi;
-        let total = (pairs & 0xFFFF) + (pairs >> 16);
-        *d = ((total + 8) >> 4) as u8;
+        // High 16 bits of `pairs + (pairs << 16)` hold `(pairs & 0xFFFF) + (pairs >> 16)`.
+        let total = pairs.wrapping_add(pairs << 16) >> 16;
+        (total + 8) >> 4
+    }
+
+    let mut d_chunks = dst.chunks_exact_mut(4);
+    let mut c0_chunks = r0.chunks_exact(16);
+    let mut c1_chunks = r1.chunks_exact(16);
+    let mut c2_chunks = r2.chunks_exact(16);
+    let mut c3_chunks = r3.chunks_exact(16);
+    for ((((d, c0), c1), c2), c3) in d_chunks
+        .by_ref()
+        .zip(c0_chunks.by_ref())
+        .zip(c1_chunks.by_ref())
+        .zip(c2_chunks.by_ref())
+        .zip(c3_chunks.by_ref())
+    {
+        let p0 = avg4_one(&c0[0..4], &c1[0..4], &c2[0..4], &c3[0..4]);
+        let p1 = avg4_one(&c0[4..8], &c1[4..8], &c2[4..8], &c3[4..8]);
+        let p2 = avg4_one(&c0[8..12], &c1[8..12], &c2[8..12], &c3[8..12]);
+        let p3 = avg4_one(&c0[12..16], &c1[12..16], &c2[12..16], &c3[12..16]);
+        let packed = p0 | (p1 << 8) | (p2 << 16) | (p3 << 24);
+        d.copy_from_slice(&packed.to_le_bytes());
+    }
+
+    for ((((d, c0), c1), c2), c3) in d_chunks
+        .into_remainder()
+        .iter_mut()
+        .zip(c0_chunks.remainder().chunks_exact(4))
+        .zip(c1_chunks.remainder().chunks_exact(4))
+        .zip(c2_chunks.remainder().chunks_exact(4))
+        .zip(c3_chunks.remainder().chunks_exact(4))
+    {
+        *d = avg4_one(c0, c1, c2, c3) as u8;
     }
 }
 

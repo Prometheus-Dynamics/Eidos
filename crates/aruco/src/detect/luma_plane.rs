@@ -193,7 +193,9 @@ impl<'a> StridedLuma<'a> {
             u16::from(rows[offset]) + u16::from(rows[offset + 1]) + u16::from(rows[offset + 2])
         };
         let sum = row(0) + row(self.stride) + row(2 * self.stride);
-        ((sum + 4) / 9) as u8
+        // Exact reciprocal of 9 for all `sum + 4 <= 2299` (max 9*255 + 4 = 2299):
+        // floor(x * 7282 / 65536) == floor(x / 9) with zero hardware division.
+        ((u32::from(sum + 4) * 7282) >> 16) as u8
     }
 
     /// The plane's bytes, row stride, width and height, for lane kernels

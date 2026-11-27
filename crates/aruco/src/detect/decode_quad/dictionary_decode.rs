@@ -62,11 +62,17 @@ impl QuadDecoder {
             let exact_hash = ExactLookupHash::new(&exact_keys);
             let hamming1_first_lookup =
                 Hamming1FirstLookup::new(dictionary, &exact_hash, &exact_keys, &exact_meta);
+            let (min_pop, max_pop, key_bits, pop_buckets, pop_order) = build_pop_index(&exact_keys);
             DecodeTables {
                 exact_keys,
                 exact_meta,
                 exact_hash,
                 hamming1_first_lookup,
+                min_pop,
+                max_pop,
+                key_bits,
+                pop_buckets,
+                pop_order,
             }
         });
         let correction_index =
@@ -107,16 +113,32 @@ impl QuadDecoder {
     /// is at most `max_correction_bits + 1`, and a lower bound above that
     /// when the dictionary has a correction index.
     pub(crate) fn decode_packed_key(&self, key: u64) -> Result<DecodedMarker, DecodeReject> {
+        if let Some(entry) = self.tables.lookup_exact(key) {
+            return Ok(DecodedMarker {
+                id: entry.id,
+                rotation: entry.rotation,
+                hamming_distance: 0,
+            });
+        }
+        if !self.tables.exact_keys.is_empty() {
+            let cand_pop = fast_popcount(key, self.tables.key_bits) as u8;
+            let pop_lb = self
+                .tables
+                .min_pop
+                .saturating_sub(cand_pop)
+                .max(cand_pop.saturating_sub(self.tables.max_pop));
+            // Keep misses exact up to `max_correction_bits + 1` (weak-refine
+            // near-miss contract), short-circuiting immediately past that.
+            if pop_lb > self.max_correction_bits.saturating_add(1) {
+                return Err(DecodeReject::TooManyCorrections {
+                    best_distance: pop_lb,
+                    max: self.max_correction_bits,
+                });
+            }
+        }
         if let Some(index) = &*self.correction_index
             && self.max_correction_bits > 1
         {
-            if let Some(entry) = self.tables.lookup_exact(key) {
-                return Ok(DecodedMarker {
-                    id: entry.id,
-                    rotation: entry.rotation,
-                    hamming_distance: 0,
-                });
-            }
             return index.nearest(&self.tables, key, self.max_correction_bits);
         }
         decode_packed_key_with_tables(self.dictionary, self.max_correction_bits, &self.tables, key)
@@ -283,6 +305,56 @@ fn decode_packed_bytes_with_tables(
     Ok(best)
 }
 
+const NIBBLE_POP: [u8; 16] = [0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4];
+
+#[inline(always)]
+fn fast_popcount(x: u64, key_bits: u8) -> u32 {
+    if key_bits <= 32 {
+        (x as u32).count_ones()
+    } else if key_bits <= 36 {
+        (x as u32).count_ones() + u32::from(NIBBLE_POP[((x >> 32) as usize) & 15])
+    } else {
+        x.count_ones()
+    }
+}
+
+fn build_pop_index(exact_keys: &[u64]) -> (u8, u8, u8, [u16; 66], Vec<u16>) {
+    if exact_keys.is_empty() {
+        return (0, 0, 0, [0u16; 66], Vec::new());
+    }
+    let mut used = 0u64;
+    let mut min_pop = u8::MAX;
+    let mut max_pop = 0u8;
+    let mut counts = [0u16; 65];
+    for &key in exact_keys {
+        used |= key;
+        let pop = key.count_ones() as u8;
+        min_pop = min_pop.min(pop);
+        max_pop = max_pop.max(pop);
+        counts[usize::from(pop)] = counts[usize::from(pop)].saturating_add(1);
+    }
+    let key_bits = (64 - used.leading_zeros()) as u8;
+    if exact_keys.len() < 64 || exact_keys.len() > usize::from(u16::MAX) {
+        return (min_pop, max_pop, key_bits, [0u16; 66], Vec::new());
+    }
+    let mut buckets = [0u16; 66];
+    let mut acc = 0u16;
+    for p in 0..=64 {
+        buckets[p] = acc;
+        acc = acc.wrapping_add(counts[p]);
+    }
+    buckets[65] = acc;
+    let mut fill = buckets;
+    let mut order = vec![0u16; exact_keys.len()];
+    for (idx, &key) in exact_keys.iter().enumerate() {
+        let p = key.count_ones() as usize;
+        let pos = usize::from(fill[p]);
+        order[pos] = idx as u16;
+        fill[p] += 1;
+    }
+    (min_pop, max_pop, key_bits, buckets, order)
+}
+
 fn decode_packed_key_with_tables(
     dictionary: &ArucoDictionary,
     max_correction_bits: u8,
@@ -301,6 +373,37 @@ fn decode_packed_key_with_tables(
         return Err(DecodeReject::TooManyCorrections {
             best_distance: 2,
             max: 1,
+        });
+    }
+    if exact_hit.is_none() && max_correction_bits > 0 && !tables.pop_order.is_empty() {
+        let cand_pop = fast_popcount(candidate_key, tables.key_bits) as u8;
+        let scan_limit = max_correction_bits.saturating_add(4);
+        let lo = usize::from(cand_pop.saturating_sub(scan_limit));
+        let hi = usize::from(cand_pop.saturating_add(scan_limit).min(64));
+        let start = usize::from(tables.pop_buckets[lo]);
+        let end = usize::from(tables.pop_buckets[hi + 1]);
+        let mut best_distance = u8::MAX;
+        let mut best_index = usize::MAX;
+        let key_bits = tables.key_bits;
+        for &idx_u16 in &tables.pop_order[start..end] {
+            let index = usize::from(idx_u16);
+            let distance = fast_popcount(candidate_key ^ tables.exact_keys[index], key_bits) as u8;
+            if distance < best_distance || (distance == best_distance && index < best_index) {
+                best_distance = distance;
+                best_index = index;
+            }
+        }
+        if best_distance > max_correction_bits {
+            return Err(DecodeReject::TooManyCorrections {
+                best_distance: best_distance.min(scan_limit.saturating_add(1)),
+                max: max_correction_bits,
+            });
+        }
+        let meta = tables.exact_meta[best_index];
+        return Ok(DecodedMarker {
+            id: meta >> 2,
+            rotation: (meta & 3) as u8,
+            hamming_distance: best_distance,
         });
     }
     decode_packed_key_with_exact_hit(

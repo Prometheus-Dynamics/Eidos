@@ -40,14 +40,36 @@ pub fn polygon_area(points: &[PointI]) -> f32 {
     if points.len() < 3 {
         return 0.0;
     }
-    // In `i128`: a term reaches 2^63 and the sum of `n` terms `n` times
-    // that, past `i64`; every sum `i64` holds is unchanged.
-    let mut sum = 0i128;
-    for i in 0..points.len() {
-        let a = points[i];
-        let b = points[(i + 1) % points.len()];
-        sum += i128::from(a.x) * i128::from(b.y) - i128::from(b.x) * i128::from(a.y);
+    // Fast path for image-range coordinates (`|coord| < 32768`): every cross
+    // term fits in `i32` and the full sum fits in `i64`, avoiding `i128`
+    // (`__multi3` / `__floatuntisf`) on 32-bit MCUs.
+    if points
+        .iter()
+        .all(|p| (p.x.unsigned_abs() | p.y.unsigned_abs()) < 32_768)
+        && points.len() <= 1_000_000
+    {
+        let mut sum = 0i64;
+        for pair in points.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            sum += i64::from(a.x * b.y - b.x * a.y);
+        }
+        let a = points[points.len() - 1];
+        let b = points[0];
+        sum += i64::from(a.x * b.y - b.x * a.y);
+        return sum.unsigned_abs() as f32 * 0.5;
     }
+    // Full `i32` range fallback in `i128`: a term reaches 2^63 and the sum of
+    // `n` terms `n` times that, past `i64`.
+    let mut sum = 0i128;
+    for pair in points.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        sum += i128::from(i64::from(a.x) * i64::from(b.y))
+            - i128::from(i64::from(b.x) * i64::from(a.y));
+    }
+    let a = points[points.len() - 1];
+    let b = points[0];
+    sum +=
+        i128::from(i64::from(a.x) * i64::from(b.y)) - i128::from(i64::from(b.x) * i64::from(a.y));
     sum.unsigned_abs() as f32 * 0.5
 }
 
@@ -359,12 +381,72 @@ fn approximate_quad_douglas_peucker_timed<C: eidos_core::stage_timing::StageLap>
             rejection: Some(QuadRejectionReason::NotFourHullPoints),
         };
     }
-    approximate_contour_douglas_peucker_with_work(
-        &contour.points,
-        config,
-        &mut scratch.output,
-        &mut scratch.work,
-    );
+    if config.closed {
+        let eps = douglas_peucker_epsilon(&contour.points, config);
+        scratch.output.clear();
+        if eps <= 0.0 {
+            scratch.output.extend_from_slice(&contour.points);
+        } else {
+            // Closed DP begins with 2 endpoints and adds 1 vertex per split.
+            // Stop once the vertex count already exceeds any accepted quad or
+            // hull-fallback window (with 2-split safety margin for dedup).
+            let mut splits = if hull_fallback == HullFallback::Off {
+                4u32
+            } else {
+                8u32
+            };
+            let (start, end) = farthest_point_pair(&contour.points);
+            let mut within = douglas_peucker_budget(
+                &contour.points[start..=end],
+                eps,
+                &mut scratch.output,
+                &mut splits,
+            );
+            if within {
+                if scratch.output.len() > 1 {
+                    scratch.output.dedup();
+                }
+                if !scratch.output.is_empty() {
+                    scratch.output.pop();
+                }
+                let len_before = scratch.output.len();
+                scratch.work.clear();
+                scratch.work.extend_from_slice(&contour.points[end..]);
+                scratch.work.extend_from_slice(&contour.points[..=start]);
+                within =
+                    douglas_peucker_budget(&scratch.work, eps, &mut scratch.output, &mut splits);
+                if within {
+                    if scratch.output.len() > len_before + 1 {
+                        scratch.output.dedup();
+                    }
+                    if !scratch.output.is_empty() {
+                        scratch.output.pop();
+                    }
+                    if let Some(first_index) = scratch
+                        .output
+                        .iter()
+                        .position(|point| *point == contour.points[0])
+                    {
+                        scratch.output.rotate_left(first_index);
+                    }
+                }
+            }
+            if !within {
+                clock.lap(&mut phases.douglas_peucker);
+                return QuadExtraction {
+                    candidate: None,
+                    rejection: Some(QuadRejectionReason::NotFourHullPoints),
+                };
+            }
+        }
+    } else {
+        approximate_contour_douglas_peucker_with_work(
+            &contour.points,
+            config,
+            &mut scratch.output,
+            &mut scratch.work,
+        );
+    }
     clock.lap(&mut phases.douglas_peucker);
     if hull_fallback != HullFallback::Off && (5..=8).contains(&scratch.output.len()) {
         hull_quad_into(contour, config, scratch);
@@ -860,43 +942,72 @@ fn extreme_indices_scalar(points: &[PointI]) -> [u32; 8] {
     if let Some(first) = x86::extreme_indices(points) {
         return first;
     }
-    let sum = |point: &PointI| point.x.saturating_add(point.y);
-    let difference = |point: &PointI| point.x.saturating_sub(point.y);
-    let (mut low_x, mut high_x) = (i32::MAX, i32::MIN);
-    let (mut low_y, mut high_y) = (i32::MAX, i32::MIN);
-    let (mut low_sum, mut high_sum) = (i32::MAX, i32::MIN);
-    let (mut low_difference, mut high_difference) = (i32::MAX, i32::MIN);
-    for point in points {
-        low_x = low_x.min(point.x);
-        high_x = high_x.max(point.x);
-        low_y = low_y.min(point.y);
-        high_y = high_y.max(point.y);
-        low_sum = low_sum.min(sum(point));
-        high_sum = high_sum.max(sum(point));
-        low_difference = low_difference.min(difference(point));
-        high_difference = high_difference.max(difference(point));
-    }
-    let mut first = [u32::MAX; 8];
-    for (index, point) in points.iter().enumerate() {
-        let index = index as u32;
-        let at = |reached: bool| if reached { index } else { u32::MAX };
-        first[0] = first[0].min(at(point.x == low_x));
-        first[1] = first[1].min(at(point.x == high_x));
-        first[2] = first[2].min(at(point.y == low_y));
-        first[3] = first[3].min(at(point.y == high_y));
-        first[4] = first[4].min(at(sum(point) == low_sum));
-        first[5] = first[5].min(at(sum(point) == high_sum));
-        first[6] = first[6].min(at(difference(point) == low_difference));
-        first[7] = first[7].min(at(difference(point) == high_difference));
+    let Some(&p0) = points.first() else {
+        return [u32::MAX; 8];
+    };
+    let mut low_x = p0.x;
+    let mut high_x = p0.x;
+    let mut low_y = p0.y;
+    let mut high_y = p0.y;
+    let mut low_sum = p0.x.saturating_add(p0.y);
+    let mut high_sum = low_sum;
+    let mut low_diff = p0.x.saturating_sub(p0.y);
+    let mut high_diff = low_diff;
+    let mut first = [0u32; 8];
+    for (idx, point) in points.iter().enumerate().skip(1) {
+        let i = idx as u32;
+        let px = point.x;
+        let py = point.y;
+        let s = px.saturating_add(py);
+        let d = px.saturating_sub(py);
+        if px < low_x {
+            low_x = px;
+            first[0] = i;
+        }
+        if px > high_x {
+            high_x = px;
+            first[1] = i;
+        }
+        if py < low_y {
+            low_y = py;
+            first[2] = i;
+        }
+        if py > high_y {
+            high_y = py;
+            first[3] = i;
+        }
+        if s < low_sum {
+            low_sum = s;
+            first[4] = i;
+        }
+        if s > high_sum {
+            high_sum = s;
+            first[5] = i;
+        }
+        if d < low_diff {
+            low_diff = d;
+            first[6] = i;
+        }
+        if d > high_diff {
+            high_diff = d;
+            first[7] = i;
+        }
     }
     first
 }
 
-/// Exact for every `i32` pair: differences in `i64`, squares in `i128`.
+/// Exact for every `i32` pair: uses `i64` products when differences fit in
+/// `i32` (all image coordinates) and widens to `i128` only for extreme `i32`
+/// differences.
+#[inline]
 fn squared_distance(a: PointI, b: PointI) -> i128 {
-    let dx = i128::from(i64::from(a.x) - i64::from(b.x));
-    let dy = i128::from(i64::from(a.y) - i64::from(b.y));
-    dx * dx + dy * dy
+    let dx = i64::from(a.x) - i64::from(b.x);
+    let dy = i64::from(a.y) - i64::from(b.y);
+    if (dx.unsigned_abs() | dy.unsigned_abs()) <= 0x3FFF_FFFF {
+        i128::from(dx * dx + dy * dy)
+    } else {
+        i128::from(dx) * i128::from(dx) + i128::from(dy) * i128::from(dy)
+    }
 }
 
 fn douglas_peucker_append(points: &[PointI], epsilon: f32, output: &mut Vec<PointI>) {

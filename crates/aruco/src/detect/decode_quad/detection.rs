@@ -1086,7 +1086,9 @@ fn decode_quads_into(
                     grid_max = grid_max.max(v);
                 }
                 let grid_contrast = grid_max.saturating_sub(grid_min);
-                let otsu = if grid_contrast == 0 {
+                let skip_otsu = grid_contrast == 0
+                    || validation.is_some_and(|cfg| grid_contrast < cfg.min_contrast);
+                let otsu = if skip_otsu {
                     None
                 } else {
                     otsu_dark_level(&grid[..grid_count])
@@ -1550,8 +1552,13 @@ fn otsu_level_decode_timed<C: eidos_core::stage_timing::StageLap>(
 ) -> Result<DecodedMarker, DecodeReject> {
     if require_dark_border
         && let Some(level) = otsu
-        && bright_border_percent_above(grid, sample_size, border_bits, level)
-            > MAX_BRIGHT_BORDER_PERCENT
+        && border_exceeds_bright_percent(
+            grid,
+            sample_size,
+            border_bits,
+            level,
+            MAX_BRIGHT_BORDER_PERCENT,
+        )
     {
         clock.lap(&mut phases.otsu);
         return Err(DecodeReject::BorderNotDark);
@@ -2117,17 +2124,19 @@ fn threshold_key_from_values(values: &[u8], threshold: u8, byte_count: usize) ->
 /// rejects it without a dictionary lookup.
 pub const MAX_BRIGHT_BORDER_PERCENT: u32 = 50;
 
-/// Share of the border ring of a sampled full grid, in percent, that is
-/// brighter than `dark_level`.
-fn bright_border_percent_above(
+/// Whether more than `max_percent` of the border ring of a sampled full grid
+/// is brighter than `dark_level` (zero hardware division).
+#[inline]
+fn border_exceeds_bright_percent(
     grid: &[u8],
     sample_size: usize,
     border_bits: usize,
     dark_level: u8,
-) -> u32 {
+    max_percent: u32,
+) -> bool {
     let (cells, bright) =
         super::grid::border_bright_count(grid, sample_size, border_bits, dark_level);
-    (bright * 100).checked_div(cells).unwrap_or(0)
+    cells > 0 && bright * 100 > max_percent * cells
 }
 
 /// Whether at most [`WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT`] of the

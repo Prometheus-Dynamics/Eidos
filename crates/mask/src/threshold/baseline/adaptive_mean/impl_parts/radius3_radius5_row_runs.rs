@@ -1182,6 +1182,221 @@ fn radius_interior_sliding_to_runs<
     append_bit_runs_u32(word, rem, base_x + pos, run_start, runs);
 }
 
+/// Single-pass 32-bit MCU steady-state radius-3 row kernel (`vertical_count == 7`,
+/// `STRIDE == 1`, `width > 6`): updates `column_sums[x] += new_row[x] - old_row[x]`
+/// on the fly as the 7-column sliding window advances, cutting `column_sums`
+/// memory traffic in half on scalar 32-bit MCUs without blocking auto-vectorization
+/// on wider SIMD targets.
+#[cfg(any(
+    all(
+        target_pointer_width = "32",
+        not(all(feature = "neon", target_arch = "arm", target_os = "linux"))
+    ),
+    test
+))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn adaptive_mean_radius3_fused_row_compact_runs_scalar(
+    src_data: &[u8],
+    new_row: &[u8],
+    old_row: &[u8],
+    column_sums: &mut [u16],
+    width: usize,
+    offset: i16,
+    polarity: ThresholdPolarity,
+    runs: &mut CompactRunImage,
+) {
+    const RADIUS: usize = 3;
+    const WINDOW_W: usize = 7;
+    const COUNT: i32 = 49;
+    const HALF: i32 = 24;
+    const NO_RUN: usize = usize::MAX;
+
+    eidos_frame::backend_tally::note(eidos_core::CvBackendKind::ScalarSpecialized, width);
+    runs.reserve_runs(width / 2 + 2);
+
+    // 1. Update the initial 7 column sums and emit left edge columns `0..3`.
+    let column_sums = &mut column_sums[..width];
+    let new_row = &new_row[..width];
+    let old_row = &old_row[..width];
+    let src_data = &src_data[..width];
+    for x in 0..WINDOW_W {
+        column_sums[x] = column_sums[x]
+            .wrapping_add(u16::from(new_row[x]))
+            .wrapping_sub(u16::from(old_row[x]));
+    }
+    let invert = polarity == ThresholdPolarity::BinaryInv;
+    let invert_u8 = u8::from(invert);
+    let mut run_start = NO_RUN;
+    let mut left_bits = 0u32;
+    for x in 0..RADIUS {
+        let (window_sum, horizontal_count) = radius3_box_edge_window_u16(column_sums, width, x);
+        let thresholded = rounded_mean_threshold_value(
+            src_data[x],
+            window_sum,
+            horizontal_count * 7,
+            offset,
+        );
+        left_bits |= u32::from(u8::from(thresholded != 0) ^ invert_u8) << x;
+    }
+    append_bit_runs_u32(left_bits, RADIUS, 0, &mut run_start, runs);
+
+    // 2. Fused interior sweep (`3..width - 3`): updates `column_sums[x + 4]`
+    //    as each column enters the 7-wide sliding window.
+    let adj_shift = (i32::from(offset) + 1) * COUNT;
+    let mut adj_window = HALF - adj_shift;
+    for &s in &column_sums[..WINDOW_W] {
+        adj_window += i32::from(s);
+    }
+    if invert {
+        radius3_fused_interior_scalar::<true>(
+            src_data,
+            new_row,
+            old_row,
+            column_sums,
+            width,
+            adj_window,
+            &mut run_start,
+            runs,
+        );
+    } else {
+        radius3_fused_interior_scalar::<false>(
+            src_data,
+            new_row,
+            old_row,
+            column_sums,
+            width,
+            adj_window,
+            &mut run_start,
+            runs,
+        );
+    }
+
+    // 3. Emit right edge columns `width - 3..width` using the updated sums.
+    let interior_end = width - RADIUS;
+    let mut right_bits = 0u32;
+    for x in interior_end..width {
+        let (window_sum, horizontal_count) = radius3_box_edge_window_u16(column_sums, width, x);
+        let thresholded = rounded_mean_threshold_value(
+            src_data[x],
+            window_sum,
+            horizontal_count * 7,
+            offset,
+        );
+        right_bits |= u32::from(u8::from(thresholded != 0) ^ invert_u8) << (x - interior_end);
+    }
+    append_bit_runs_u32(right_bits, RADIUS, interior_end, &mut run_start, runs);
+    if run_start != NO_RUN {
+        runs.push_run_reserved(crate::types::RowRun {
+            start_x: run_start as u16,
+            end_x: width as u16,
+        });
+    }
+}
+
+#[cfg(any(
+    all(
+        target_pointer_width = "32",
+        not(all(feature = "neon", target_arch = "arm", target_os = "linux"))
+    ),
+    test
+))]
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn radius3_fused_interior_scalar<const INVERT: bool>(
+    src_data: &[u8],
+    new_row: &[u8],
+    old_row: &[u8],
+    column_sums: &mut [u16],
+    width: usize,
+    mut adj_window: i32,
+    run_start: &mut usize,
+    runs: &mut CompactRunImage,
+) {
+    const RADIUS: usize = 3;
+    const WINDOW_W: usize = 7;
+    const COUNT: i32 = 49;
+    const NO_RUN: usize = usize::MAX;
+
+    let n = width - 2 * RADIUS;
+    let last = n - 1;
+    let src = &src_data[RADIUS..RADIUS + n];
+    let chunks = last / 32;
+    let mut pos = 0usize;
+    for _ in 0..chunks {
+        let s_chunk: &[u8; 32] = src[pos..pos + 32].try_into().expect("32 src bytes");
+        let n_chunk: &[u8; 32] = new_row[pos + WINDOW_W..pos + WINDOW_W + 32]
+            .try_into()
+            .expect("32 new bytes");
+        let o_chunk: &[u8; 32] = old_row[pos + WINDOW_W..pos + WINDOW_W + 32]
+            .try_into()
+            .expect("32 old bytes");
+        let cs: &mut [u16; 32 + WINDOW_W] = (&mut column_sums[pos..pos + 32 + WINDOW_W])
+            .try_into()
+            .expect("39 column sums");
+        let mut word = 0u32;
+        for b in 0..32 {
+            let threshold = i32::from(s_chunk[b]) * COUNT;
+            let fg = if INVERT {
+                adj_window >= threshold
+            } else {
+                adj_window < threshold
+            };
+            word |= u32::from(fg) << b;
+            let leave_val = cs[b];
+            let enter_val = cs[b + WINDOW_W]
+                .wrapping_add(u16::from(n_chunk[b]))
+                .wrapping_sub(u16::from(o_chunk[b]));
+            cs[b + WINDOW_W] = enter_val;
+            adj_window += i32::from(enter_val) - i32::from(leave_val);
+        }
+        let x = RADIUS + pos;
+        if word == 0 {
+            if *run_start != NO_RUN {
+                runs.push_run_reserved(crate::types::RowRun {
+                    start_x: *run_start as u16,
+                    end_x: x as u16,
+                });
+                *run_start = NO_RUN;
+            }
+        } else if word == u32::MAX {
+            if *run_start == NO_RUN {
+                *run_start = x;
+            }
+        } else {
+            append_bit_runs_u32(word, 32, x, run_start, runs);
+        }
+        pos += 32;
+    }
+
+    let rem = n - pos;
+    let mut word = 0u32;
+    for b in 0..(rem - 1) {
+        let k = pos + b;
+        let threshold = i32::from(src[k]) * COUNT;
+        let fg = if INVERT {
+            adj_window >= threshold
+        } else {
+            adj_window < threshold
+        };
+        word |= u32::from(fg) << b;
+        let leave_val = column_sums[k];
+        let enter_idx = k + WINDOW_W;
+        let enter_val = column_sums[enter_idx]
+            .wrapping_add(u16::from(new_row[enter_idx]))
+            .wrapping_sub(u16::from(old_row[enter_idx]));
+        column_sums[enter_idx] = enter_val;
+        adj_window += i32::from(enter_val) - i32::from(leave_val);
+    }
+    let last_threshold = i32::from(src[last]) * COUNT;
+    let last_fg = if INVERT {
+        adj_window >= last_threshold
+    } else {
+        adj_window < last_threshold
+    };
+    word |= u32::from(last_fg) << (rem - 1);
+    append_bit_runs_u32(word, rem, RADIUS + pos, run_start, runs);
+}
+
 #[cfg(any(
     all(
         target_pointer_width = "32",
@@ -1207,23 +1422,36 @@ fn append_bit_runs_u32(
         (1u32 << lanes) - 1
     };
     let bits = bits & lane_mask;
-    let mut open = *run_start != NO_RUN;
+    let open = *run_start != NO_RUN;
     let mut flips = (bits ^ ((bits << 1) | u32::from(open))) & lane_mask;
     let mut start = *run_start;
-    while flips != 0 {
-        let x = base_x + flips.trailing_zeros() as usize;
-        if open {
-            runs.push_run_reserved(crate::types::RowRun {
-                start_x: start as u16,
-                end_x: x as u16,
-            });
-        } else {
-            start = x;
+    if open {
+        if flips == 0 {
+            return;
         }
-        open = !open;
+        let end_x = base_x + flips.trailing_zeros() as usize;
+        runs.push_run_reserved(crate::types::RowRun {
+            start_x: start as u16,
+            end_x: end_x as u16,
+        });
         flips &= flips - 1;
+        start = NO_RUN;
     }
-    *run_start = if open { start } else { NO_RUN };
+    while flips != 0 {
+        let s = base_x + flips.trailing_zeros() as usize;
+        flips &= flips - 1;
+        if flips == 0 {
+            *run_start = s;
+            return;
+        }
+        let e = base_x + flips.trailing_zeros() as usize;
+        flips &= flips - 1;
+        runs.push_run_reserved(crate::types::RowRun {
+            start_x: s as u16,
+            end_x: e as u16,
+        });
+    }
+    *run_start = start;
 }
 
 /// Packs the first `groups` 64-byte groups of `bytes` into `words`, one word
@@ -1934,6 +2162,73 @@ mod scalar32_tests {
                             "r5 width={width} vc={vertical_count} offset={offset} invert={invert}"
                         );
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn radius3_fused_row_scalar_matches_reference() {
+        let mut state = 0x517C_C1B7_2722_0A95u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for width in [7usize, 8, 9, 37, 38, 39, 70, 71, 160, 240, 350] {
+            let src: Vec<u8> = (0..width).map(|_| next() as u8).collect();
+            let old_row: Vec<u8> = (0..width).map(|_| next() as u8).collect();
+            let new_row: Vec<u8> = (0..width).map(|_| next() as u8).collect();
+            let base_sums: Vec<u16> = (0..width)
+                .map(|x| u16::from(old_row[x]) + (next() % (6 * 255 + 1)) as u16)
+                .collect();
+            for offset in [-10i16, -1, 0, 3, 7, 15] {
+                for polarity in [ThresholdPolarity::Binary, ThresholdPolarity::BinaryInv] {
+                    let mut ref_sums = base_sums.clone();
+                    for x in 0..width {
+                        ref_sums[x] = ref_sums[x]
+                            .wrapping_add(u16::from(new_row[x]))
+                            .wrapping_sub(u16::from(old_row[x]));
+                    }
+                    let mut want = CompactRunImage::default();
+                    want.reset_dimensions(width as u32, 1).unwrap();
+                    want.begin_row(0);
+                    adaptive_mean_radius3_threshold_luma_row_compact_runs_u16::<1>(
+                        &src,
+                        &ref_sums,
+                        width,
+                        7,
+                        offset,
+                        polarity,
+                        &mut want,
+                    );
+                    want.finish_rows();
+
+                    let mut got_sums = base_sums.clone();
+                    let mut got = CompactRunImage::default();
+                    got.reset_dimensions(width as u32, 1).unwrap();
+                    got.begin_row(0);
+                    adaptive_mean_radius3_fused_row_compact_runs_scalar(
+                        &src,
+                        &new_row,
+                        &old_row,
+                        &mut got_sums,
+                        width,
+                        offset,
+                        polarity,
+                        &mut got,
+                    );
+                    got.finish_rows();
+
+                    assert_eq!(
+                        got_sums, ref_sums,
+                        "sums width={width} offset={offset} polarity={polarity:?}"
+                    );
+                    assert_eq!(
+                        got, want,
+                        "runs width={width} offset={offset} polarity={polarity:?}"
+                    );
                 }
             }
         }

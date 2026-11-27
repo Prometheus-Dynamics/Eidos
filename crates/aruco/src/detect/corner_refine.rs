@@ -597,6 +597,7 @@ fn refine_from(
         coarse.corners,
         Pass::Wide(STAGE_WIDE_DENSITY),
         config,
+        config.polish_radius > 0.0,
         &mut clock,
         phases,
     ) else {
@@ -645,7 +646,7 @@ fn polish<C: StageLapLive>(
     phases: &mut crate::RefineSubstageNs,
 ) -> Option<[PointF; 4]> {
     let pass = Pass::Centroid(config.polish_radius);
-    let mut current = refine_pass_timed(plane, corners, pass, config, clock, phases)?.0;
+    let mut current = refine_pass_timed(plane, corners, pass, config, false, clock, phases)?.0;
     let perimeter = (0..4)
         .map(|k| distance(current[k], current[(k + 1) % 4]))
         .sum::<f32>();
@@ -655,7 +656,7 @@ fn polish<C: StageLapLive>(
         POLISH_PASSES
     };
     for _ in 1..passes {
-        match refine_pass_timed(plane, current, pass, config, clock, phases) {
+        match refine_pass_timed(plane, current, pass, config, false, clock, phases) {
             Some((next, _)) => current = next,
             None => break,
         }
@@ -732,6 +733,7 @@ fn refine_pass(
         corners,
         pass,
         config,
+        false,
         &mut eidos_core::stage_timing::NoLapClock,
         &mut crate::RefineSubstageNs::default(),
     )
@@ -747,6 +749,7 @@ fn refine_pass_timed<C: StageLapLive>(
     corners: [PointF; 4],
     pass: Pass,
     config: CornerRefinerConfig,
+    need_ramp: bool,
     clock: &mut C,
     phases: &mut crate::RefineSubstageNs,
 ) -> Option<([PointF; 4], f32)> {
@@ -830,7 +833,8 @@ fn refine_pass_timed<C: StageLapLive>(
                 .min(1.0 - acute_trim(b, corners[(side + 2) % 4], a, side_radius, length));
             (first, span) = (start, end - start);
         }
-        let measure_ramp = wide && config.polish_radius > 0.0;
+        let measure_ramp = wide && need_ramp;
+        let needed = samples / 2 + 1;
         let inv_denom = 1.0 / (samples - 1) as f32;
         let dx_ab = b.x - a.x;
         let dy_ab = b.y - a.y;
@@ -839,7 +843,7 @@ fn refine_pass_timed<C: StageLapLive>(
         let mut py = dy_ab * first + a.y;
         let step_px = dx_ab * step_t;
         let step_py = dy_ab * step_t;
-        for _ in 0..samples {
+        for sample_idx in 0..samples {
             let p = PointF { x: px, y: py };
             px += step_px;
             py += step_py;
@@ -865,10 +869,15 @@ fn refine_pass_timed<C: StageLapLive>(
                 };
                 weights[count] = if centroid { weight } else { 1.0 };
                 count += 1;
+            } else if count + (samples - 1 - sample_idx) < needed {
+                // Even if every remaining sample succeeded we could not reach
+                // `needed`; reject this clutter/occluded side immediately.
+                clock.lap(&mut phases.edges);
+                return None;
             }
         }
         clock.lap(&mut phases.edges);
-        if count < samples / 2 + 1 {
+        if count < needed {
             return None;
         }
         lines[side] = fit_line(&points[..count], &weights[..count]);

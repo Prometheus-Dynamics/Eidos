@@ -113,6 +113,9 @@ pub(crate) struct ProposalScratch {
     /// The walked components' runs in scan order, when some component was
     /// dropped or accepted.
     walk: Vec<(u32, u32)>,
+    /// Component roots parallel to `walk`, when some component was dropped or
+    /// accepted.
+    walk_roots: Vec<u32>,
     /// Smallest larger box side with a proposal.
     min_side: u32,
     /// No component was dropped or accepted: the walk is every kept run.
@@ -124,7 +127,8 @@ impl ProposalScratch {
         (self.roots.capacity()
             + self.root_of_set.capacity()
             + self.proposed.capacity()
-            + self.offset.capacity())
+            + self.offset.capacity()
+            + self.walk_roots.capacity())
             * 4
             + self.decision.capacity()
             + self.accepted.capacity() * size_of::<(u32, QuadCandidate)>()
@@ -208,6 +212,7 @@ impl ProposalScratch {
             accepted,
             hull,
             walk,
+            walk_roots,
             all_walk,
             ..
         } = self;
@@ -235,26 +240,55 @@ impl ProposalScratch {
             *all_walk &= code == 0;
         }
         walk.clear();
+        walk_roots.clear();
         if *all_walk {
             return;
         }
         // Every run is written, the count moves for walked ones.
         walk.resize(kept.len(), (0, 0));
+        walk_roots.resize(kept.len(), 0);
         let mut walked = 0usize;
         for (&entry, &root) in kept.iter().zip(&roots[..kept.len()]) {
             walk[walked] = entry;
+            walk_roots[walked] = root;
             walked += usize::from(decision[root as usize] == 0);
         }
         walk.truncate(walked);
+        walk_roots.truncate(walked);
     }
 
-    /// The runs to walk, in scan order: every kept run when nothing was
-    /// dropped or accepted.
+    /// The accepted proposals and the runs to walk (in scan order) with their
+    /// component roots and mutable `decision` flags (0 = untraced walk, 3 =
+    /// already traced).
     #[inline]
-    pub(crate) fn walk<'a>(&'a self, kept: &'a [(u32, u32)]) -> &'a [(u32, u32)] {
-        if self.all_walk { kept } else { &self.walk }
+    pub(crate) fn walk_parts<'a>(&'a mut self, kept: &'a [(u32, u32)]) -> WalkParts<'a> {
+        if self.all_walk {
+            (
+                &self.accepted,
+                kept,
+                &self.roots[..kept.len()],
+                &mut self.decision,
+            )
+        } else {
+            (
+                &self.accepted,
+                &self.walk,
+                &self.walk_roots,
+                &mut self.decision,
+            )
+        }
     }
 }
+
+/// Borrowed slices returned by [`Proposals::walk_parts`]: accepted proposals,
+/// scan-order runs to walk, parallel component roots, and mutable `decision`
+/// flags.
+pub(crate) type WalkParts<'a> = (
+    &'a [(u32, QuadCandidate)],
+    &'a [(u32, u32)],
+    &'a [u32],
+    &'a mut [u8],
+);
 
 /// The convex hull of the rows' extreme pixels, in the traced contours'
 /// winding, starting at the first row's first pixel; collinear points are
