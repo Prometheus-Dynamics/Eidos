@@ -236,6 +236,24 @@ pub struct TrackedTagConfig {
     /// exact ROI threshold + CCL + contour + recovery pass, preventing both
     /// false positives and missed tracks.
     pub direct_relock: bool,
+    /// Opt-in clamped temporal corner-velocity extrapolation before
+    /// [`Self::direct_relock`]: predicts
+    /// `c_next = c_t + clamp(c_t - c_{t-1}, relock_max_velocity_px)` per
+    /// corner so fast pan/motion (`> 16 px/frame`, e.g. `+24..+48 px/frame`)
+    /// stays on the direct corner-relock fast path without falling back to
+    /// ROI thresholding.
+    ///
+    /// When enabled and an extrapolated seed fails direct relock (e.g. a
+    /// sudden stop), the detector automatically attempts a zero-velocity
+    /// retry at `c_t` (same strict validation gates) before falling back on
+    /// the same frame to ROI + recovery for reversals or occlusions. When
+    /// `false`, direct relock seeds strictly at `c_t`.
+    pub relock_velocity_extrapolation: bool,
+    /// Maximum per-corner Euclidean displacement (in full-frame pixels)
+    /// allowed by [`Self::relock_velocity_extrapolation`]. Velocity vectors
+    /// longer than this bound are clamped along their direction so noisy or
+    /// stale velocities cannot overshoot wildly.
+    pub relock_max_velocity_px: f32,
 }
 
 impl TrackedTagConfig {
@@ -252,24 +270,29 @@ impl TrackedTagConfig {
         coarse_pass: true,
         fine_pass: true,
         direct_relock: false,
+        relock_velocity_extrapolation: false,
+        relock_max_velocity_px: 48.0,
     };
 
     /// High-FPS embedded tracking preset (`TagTrackerConfig::FAST_TRACK`,
     /// `change_step: 16`, `coarse_pass: false`, `fine_pass: false`,
-    /// `direct_relock: true`).
+    /// `direct_relock: true`, `relock_velocity_extrapolation: true`,
+    /// `relock_max_velocity_px: 48.0`).
     ///
     /// On locked frames, attempts direct corner-relock + validated decode on
-    /// the full-resolution luma plane (skipping level downscale, ROI adaptive
-    /// thresholding, CCL, and contour tracing), and falls back automatically on
-    /// the same frame to a tight velocity-adaptive ROI pass (with 3x
-    /// `LossSearch::Recover` widening on abrupt motion) for any track that does
-    /// not cleanly re-lock.
+    /// the full-resolution luma plane using clamped temporal corner-velocity
+    /// extrapolation (with zero-velocity sudden-stop retry, skipping level
+    /// downscale, ROI adaptive thresholding, CCL, and contour tracing), and
+    /// falls back automatically on the same frame to a tight velocity-adaptive
+    /// ROI pass (with 3x `LossSearch::Recover` widening on abrupt motion or
+    /// reversals) for any track that does not cleanly re-lock.
     pub const FAST_TRACK: Self = Self {
         tracking: TagTrackerConfig::FAST_TRACK,
         change_step: 16,
         coarse_pass: false,
         fine_pass: false,
         direct_relock: true,
+        relock_velocity_extrapolation: true,
         ..Self::DEFAULT
     };
 }
@@ -530,10 +553,17 @@ pub struct TrackedTagDetector {
     /// Opt-in direct corner-relock + validated decode fast path on locked
     /// tracked frames ([`TrackedTagConfig::direct_relock`]).
     direct_relock: bool,
+    /// Opt-in clamped temporal corner-velocity extrapolation before direct
+    /// relock ([`TrackedTagConfig::relock_velocity_extrapolation`]).
+    relock_velocity_extrapolation: bool,
+    /// Maximum per-corner Euclidean displacement (px) for relock velocity
+    /// extrapolation ([`TrackedTagConfig::relock_max_velocity_px`]).
+    relock_max_velocity_px: f32,
     /// Reusable direct-relock scratch buffers (preallocated to `max_tracks`
     /// when `direct_relock` is enabled; zero per-frame heap allocation).
     relock_candidates: Vec<RelockCandidate>,
-    relock_track_indices: Vec<usize>,
+    /// Parallel to `relock_candidates`: `(track_index, shifted_by_velocity)`.
+    relock_track_indices: Vec<(usize, bool)>,
     relock_matched: Vec<usize>,
     relock_hit_flags: Vec<bool>,
     relock_fallback_rois: Vec<TrackRoi>,
@@ -607,6 +637,8 @@ impl TrackedTagDetector {
             lazy_level: None,
             level_shift: 1,
             direct_relock: config.direct_relock,
+            relock_velocity_extrapolation: config.relock_velocity_extrapolation,
+            relock_max_velocity_px: config.relock_max_velocity_px,
             relock_candidates: if config.direct_relock {
                 Vec::with_capacity(max_tracks)
             } else {
@@ -694,6 +726,39 @@ impl TrackedTagDetector {
     /// Whether the direct corner-relock fast path is enabled.
     pub fn direct_relock(&self) -> bool {
         self.direct_relock
+    }
+
+    /// Enables or disables clamped temporal corner-velocity extrapolation
+    /// before direct corner relock
+    /// ([`TrackedTagConfig::relock_velocity_extrapolation`]).
+    pub fn with_relock_velocity_extrapolation(mut self, enabled: bool) -> Self {
+        self.relock_velocity_extrapolation = enabled;
+        self
+    }
+
+    /// Whether clamped temporal corner-velocity extrapolation before direct
+    /// corner relock is enabled.
+    pub fn relock_velocity_extrapolation(&self) -> bool {
+        self.relock_velocity_extrapolation
+    }
+
+    /// Sets the maximum per-corner Euclidean displacement (in full-frame
+    /// pixels) for direct-relock velocity extrapolation
+    /// ([`TrackedTagConfig::relock_max_velocity_px`]). Non-finite or negative
+    /// values clamp to `0.0`.
+    pub fn with_relock_max_velocity(mut self, max_velocity_px: f32) -> Self {
+        self.relock_max_velocity_px = if max_velocity_px.is_finite() {
+            max_velocity_px.max(0.0)
+        } else {
+            0.0
+        };
+        self
+    }
+
+    /// Returns the maximum per-corner displacement (px) for direct-relock
+    /// velocity extrapolation.
+    pub fn relock_max_velocity(&self) -> f32 {
+        self.relock_max_velocity_px
     }
 
     /// Convenience constructor for high-resolution (720p / 1080p) high-FPS
@@ -1709,14 +1774,20 @@ impl TrackedTagDetector {
                 continue;
             };
             if track.missed == 0 && !self.tracker.leaving_frame(track) {
-                let predicted = self.tracker.predicted_corners(track, frame_index);
+                let (seed, shifted) = clamped_relock_corners(
+                    &self.tracker,
+                    track,
+                    frame_index,
+                    self.relock_velocity_extrapolation,
+                    self.relock_max_velocity_px,
+                );
                 let max_jump = (0.25 * track.side()).clamp(6.0, 18.0);
                 self.relock_candidates.push(RelockCandidate {
                     expected_id: track.id,
-                    corners: predicted,
+                    corners: seed,
                     max_corner_jump: max_jump,
                 });
-                self.relock_track_indices.push(roi.track);
+                self.relock_track_indices.push((roi.track, shifted));
             }
         }
 
@@ -1735,13 +1806,101 @@ impl TrackedTagDetector {
             )?;
             out.refined.items.extend_from_slice(&out.corners.items);
             for &cand_idx in &self.relock_matched {
-                if let Some(&track_idx) = self.relock_track_indices.get(cand_idx)
+                if let Some(&(track_idx, _)) = self.relock_track_indices.get(cand_idx)
                     && let Some(slot) = self.relock_hit_flags.get_mut(track_idx)
                 {
                     *slot = true;
                 }
             }
             report.direct_relock_hits = out.validated.kept.items.len();
+        }
+
+        // Sudden-stop fast-path: if an extrapolated track (displaced > 2 px
+        // from `c_t`) missed direct relock, attempt one zero-velocity direct
+        // relock at `c_t` (same strict 5-gate validation) before falling back
+        // to ROI thresholding.
+        if self.relock_velocity_extrapolation {
+            self.relock_candidates.clear();
+            let mut retry_count = 0usize;
+            for i in 0..self.relock_track_indices.len() {
+                let (track_idx, shifted) = self.relock_track_indices[i];
+                if !shifted
+                    || self
+                        .relock_hit_flags
+                        .get(track_idx)
+                        .copied()
+                        .unwrap_or(false)
+                {
+                    continue;
+                }
+                let Some(track) = self.tracker.tracks().get(track_idx) else {
+                    continue;
+                };
+                let max_jump = (0.25 * track.side()).clamp(6.0, 18.0);
+                self.relock_candidates.push(RelockCandidate {
+                    expected_id: track.id,
+                    corners: track.corners,
+                    max_corner_jump: max_jump,
+                });
+                self.relock_track_indices[retry_count] = (track_idx, false);
+                retry_count += 1;
+            }
+            self.relock_track_indices.truncate(retry_count);
+            if !self.relock_candidates.is_empty() {
+                let _stage = StageScope::enter("tag.relock");
+                let mut retry_out = core::mem::take(&mut self.recovered);
+                retry_out.validated.kept.items.clear();
+                retry_out.validated.rejected.clear();
+                retry_out.corners.items.clear();
+                retry_out.refined.items.clear();
+                let res = self.stages.decoder.relock_subpixel_into_with_executor(
+                    frame,
+                    &self.relock_candidates,
+                    self.stages.refiner.config(),
+                    self.stages.refiner.marker_cells(),
+                    self.stages.validator.config(),
+                    &mut retry_out.validated.kept,
+                    &mut retry_out.corners,
+                    &mut self.relock_matched,
+                    exec,
+                );
+                if let Err(err) = res {
+                    self.recovered = retry_out;
+                    return Err(err);
+                }
+                retry_out
+                    .refined
+                    .items
+                    .extend_from_slice(&retry_out.corners.items);
+                if out.validated.kept.items.is_empty() {
+                    core::mem::swap(out, &mut retry_out);
+                    for &cand_idx in &self.relock_matched {
+                        if let Some(&(track_idx, _)) = self.relock_track_indices.get(cand_idx)
+                            && let Some(slot) = self.relock_hit_flags.get_mut(track_idx)
+                        {
+                            *slot = true;
+                        }
+                    }
+                } else {
+                    for (k, &cand_idx) in self.relock_matched.iter().enumerate() {
+                        let single = TrackedDetections {
+                            kept: &retry_out.validated.kept.items[k..k + 1],
+                            corners: &retry_out.corners.items[k..k + 1],
+                            refined: &retry_out.refined.items[k..k + 1],
+                            rejected: &[],
+                        };
+                        let added = merge_new_detections(TrackedDetectionsMut::of(out), single);
+                        if added > 0
+                            && let Some(&(track_idx, _)) = self.relock_track_indices.get(cand_idx)
+                            && let Some(slot) = self.relock_hit_flags.get_mut(track_idx)
+                        {
+                            *slot = true;
+                        }
+                    }
+                }
+                self.recovered = retry_out;
+                report.direct_relock_hits = out.validated.kept.items.len();
+            }
         }
 
         for roi in self.tracker.rois() {
@@ -3026,6 +3185,69 @@ pub fn merge_new_detections(out: TrackedDetectionsMut<'_>, extra: TrackedDetecti
     added
 }
 
+/// Computes the direct-relock seed corners for `track` at `frame_index`.
+///
+/// When `extrapolate` is `true`, predicts
+/// `c_next[k] = track.corners[k] + clamp(track.velocity[k] * scale, max_velocity_px)`
+/// with per-corner Euclidean clamping so fast motion (`+24..+48 px/frame`)
+/// stays on the direct corner-relock fast path without runaway overshoot.
+/// Returns `(seed_corners, shifted)` where `shifted` is `true` whenever
+/// extrapolation moved at least one corner by more than `2.0 px` from
+/// `track.corners` (signaling that a zero-velocity sudden-stop retry at
+/// `track.corners` is worthwhile if the extrapolated seed misses).
+fn clamped_relock_corners(
+    tracker: &TagTracker,
+    track: &eidos_temporal::TagTrack,
+    frame_index: u64,
+    extrapolate: bool,
+    max_velocity_px: f32,
+) -> ([PointF; 4], bool) {
+    if !extrapolate {
+        return (track.corners, false);
+    }
+    let max_v = if max_velocity_px.is_finite() {
+        max_velocity_px.max(0.0)
+    } else {
+        0.0
+    };
+    if max_v <= 0.0 {
+        return (track.corners, false);
+    }
+    let cfg = tracker.config();
+    let horizon = u64::from(cfg.prediction_horizon_frames.max(1));
+    let gap = (frame_index.saturating_sub(track.last_seen).min(horizon) as u32) as f32;
+    let damping = if cfg.velocity_damping.is_finite() {
+        cfg.velocity_damping.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let scale = gap * damping;
+    let max_v_sq = max_v * max_v;
+    let mut max_disp_sq = 0.0f32;
+    let corners = core::array::from_fn(|k| {
+        let mut dx = track.velocity[k].x * scale;
+        let mut dy = track.velocity[k].y * scale;
+        if !dx.is_finite() || !dy.is_finite() {
+            dx = 0.0;
+            dy = 0.0;
+        }
+        let d2 = dx * dx + dy * dy;
+        if d2 > max_v_sq {
+            let inv = max_v / d2.sqrt();
+            dx *= inv;
+            dy *= inv;
+            max_disp_sq = max_v_sq;
+        } else if d2 > max_disp_sq {
+            max_disp_sq = d2;
+        }
+        PointF {
+            x: track.corners[k].x + dx,
+            y: track.corners[k].y + dy,
+        }
+    });
+    (corners, max_disp_sq > 4.0)
+}
+
 /// After a recovery pass: marks every track of `tracker`'s (recovery)
 /// windows that has a candidate quad of the recovery pass (`quads`,
 /// full-frame sub-pixel corners) at its predicted centre (within half a
@@ -3853,8 +4075,9 @@ impl LevelInput<'_> {
         match self {
             Self::Given(level) => Ok(level),
             Self::Lazy { frame, lazy } => {
-                if exec.worker_count() > 1
-                    && lazy.built.iter().any(|&bits| bits != u64::MAX)
+                let none_built = lazy.built.iter().all(|&bits| bits == 0);
+                if (none_built
+                    || (exec.worker_count() > 1 && lazy.built.iter().any(|&bits| bits != u64::MAX)))
                     && let Some(level_mut) = lazy.level.as_mut()
                 {
                     let _stage = StageScope::enter("tag.level");
@@ -3974,13 +4197,13 @@ impl LazyLevel {
             self.level = None;
             let _stage = StageScope::enter("tag.level");
             let built_level = if shift == 2 {
-                box4_downscale_luma_with_executor(frame, 1, exec).map_err(|_| {
+                box4_downscale_luma_with_executor(frame, 4, exec).map_err(|_| {
                     EidosError::InvalidFrameDescriptor {
                         reason: "quarter level could not be built from the frame",
                     }
                 })?
             } else {
-                box_downscale_luma_with_executor(frame, 1, exec).map_err(|_| {
+                box_downscale_luma_with_executor(frame, 4, exec).map_err(|_| {
                     EidosError::InvalidFrameDescriptor {
                         reason: "half level could not be built from the frame",
                     }

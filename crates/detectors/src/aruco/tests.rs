@@ -1195,3 +1195,331 @@ fn fast_coarse_acquires_and_tracks_on_quarter_res_level_and_matches_parallel() {
         assert_eq!(got1.refined, want1.refined, "f1 ref {weights:?}");
     }
 }
+
+#[test]
+fn direct_relock_velocity_extrapolation_fast_pan_stop_reversal_and_clamp() {
+    let assert_tag_corners = |out: &TrackedTagOutput,
+                              id: u32,
+                              x: usize,
+                              y: usize,
+                              side: usize,
+                              label: &str| {
+        let idx = out
+            .validated
+            .kept
+            .items
+            .iter()
+            .position(|d| d.id == id)
+            .unwrap_or_else(|| panic!("{label}: missing tag {id}"));
+        let c = out.refined.items[idx].corners;
+        let expected = [
+            (x as f32 - 0.5, y as f32 - 0.5),
+            (x as f32 - 0.5 + side as f32, y as f32 - 0.5),
+            (x as f32 - 0.5 + side as f32, y as f32 - 0.5 + side as f32),
+            (x as f32 - 0.5, y as f32 - 0.5 + side as f32),
+        ];
+        for (got, (ex, ey)) in c.iter().zip(expected) {
+            let err = ((got.x - ex).powi(2) + (got.y - ey).powi(2)).sqrt();
+            assert!(
+                err <= 0.15,
+                "{label}: tag {id} corner error {err:.3} px > 0.15 px (got={got:?}, exp=({ex},{ey}))"
+            );
+        }
+    };
+
+    for (kind, dict, cell, w, h, shift, steps) in [
+        (
+            ArucoDictionaryKind::AprilTag16h5,
+            &eidos_aruco::dictionaries::DICT_APRILTAG_16H5,
+            16usize,
+            640usize,
+            480usize,
+            1u8,
+            &[24usize, 32][..],
+        ),
+        (
+            ArucoDictionaryKind::AprilTag36h11,
+            &eidos_aruco::dictionaries::DICT_APRILTAG_36H11,
+            12usize,
+            1280usize,
+            720usize,
+            2u8,
+            &[24usize, 32, 40][..],
+        ),
+    ] {
+        let side = (usize::from(dict.marker_size) + 2) * cell;
+        for &step in steps {
+            let x0 = 120usize;
+            let y0 = 110usize;
+            let x1 = w - 280;
+            let y1 = h - 220;
+            let f0 = multi_tag_scene(kind, w, h, &[(0, x0, y0, cell), (1, x1, y1, cell)]);
+            let f1 = multi_tag_scene(
+                kind,
+                w,
+                h,
+                &[(0, x0 + step, y0, cell), (1, x1 - step, y1, cell)],
+            );
+            let f2 = multi_tag_scene(
+                kind,
+                w,
+                h,
+                &[(0, x0 + 2 * step, y0, cell), (1, x1 - 2 * step, y1, cell)],
+            );
+            let f3 = multi_tag_scene(
+                kind,
+                w,
+                h,
+                &[(0, x0 + 3 * step, y0, cell), (1, x1 - 3 * step, y1, cell)],
+            );
+            // Sudden reversal from f3 (`+step -> -step`): back to f2 positions.
+            let f4_rev = f2.clone();
+            // Continued reversed pan (`-step` again): back to f1 positions.
+            let f5_rev = f1.clone();
+
+            // 1. Extrapolation ON (FAST_TRACK default): fast pan stays on direct_relock
+            //    with 0 level_pixels and <= 0.15 px accuracy, AND sudden stop stays on
+            //    direct_relock with 0 level_pixels and <= 0.15 px accuracy!
+            let mut cfg = TrackedTagConfig::FAST_TRACK;
+            cfg.tracking.full_search_every = 16;
+            let mut det =
+                TrackedTagDetector::new(TrackedTagStages::fast(dict), cfg).with_level_shift(shift);
+            assert!(det.relock_velocity_extrapolation());
+            assert_eq!(det.relock_max_velocity(), 48.0);
+            let mut out = TrackedTagOutput::default();
+
+            let r0 = det.apply_frame_into(&f0, &mut out).expect("f0");
+            assert!(r0.plan.full_search.is_some());
+            assert_eq!(out.validated.kept.items.len(), 2);
+
+            let r1 = det.apply_frame_into(&f1, &mut out).expect("f1");
+            assert!(r1.tracked_pass);
+            assert_eq!(out.validated.kept.items.len(), 2);
+            assert_tag_corners(&out, 0, x0 + step, y0, side, "f1");
+            assert_tag_corners(&out, 1, x1 - step, y1, side, "f1");
+
+            let r2 = det.apply_frame_into(&f2, &mut out).expect("f2");
+            assert!(r2.tracked_pass);
+            assert_eq!(
+                r2.direct_relock_hits, 2,
+                "{kind:?} step={step} f2 should direct-relock both tags"
+            );
+            assert_eq!(r2.level_pixels, 0, "{kind:?} step={step} f2 level_pixels");
+            assert_eq!(r2.rois, 0);
+            assert_tag_corners(&out, 0, x0 + 2 * step, y0, side, "f2");
+            assert_tag_corners(&out, 1, x1 - 2 * step, y1, side, "f2");
+
+            let r3 = det.apply_frame_into(&f3, &mut out).expect("f3");
+            assert!(r3.tracked_pass);
+            assert_eq!(r3.direct_relock_hits, 2, "{kind:?} step={step} f3");
+            assert_eq!(r3.level_pixels, 0);
+            assert_tag_corners(&out, 0, x0 + 3 * step, y0, side, "f3");
+            assert_tag_corners(&out, 1, x1 - 3 * step, y1, side, "f3");
+
+            // Sudden stop: hold f3 positions while velocity is +/- step.
+            let r_stop = det.apply_frame_into(&f3, &mut out).expect("f_stop");
+            assert!(r_stop.tracked_pass);
+            assert_eq!(
+                r_stop.direct_relock_hits, 2,
+                "{kind:?} step={step} sudden stop should direct-relock via zero-velocity retry"
+            );
+            assert_eq!(
+                r_stop.level_pixels, 0,
+                "{kind:?} step={step} sudden stop px"
+            );
+            assert_eq!(out.validated.kept.items.len(), 2);
+            assert_tag_corners(&out, 0, x0 + 3 * step, y0, side, "stop");
+            assert_tag_corners(&out, 1, x1 - 3 * step, y1, side, "stop");
+
+            // 2. Sudden reversal (`+step -> -step`): 0 hallucinations, 100% same-frame
+            //    recovery with <= 0.15 px accuracy, then immediate re-lock on next -step!
+            det.reset();
+            let _ = det.apply_frame_into(&f0, &mut out).expect("rev f0");
+            let _ = det.apply_frame_into(&f1, &mut out).expect("rev f1");
+            let _ = det.apply_frame_into(&f2, &mut out).expect("rev f2");
+            let _ = det.apply_frame_into(&f3, &mut out).expect("rev f3");
+            let r_rev = det.apply_frame_into(&f4_rev, &mut out).expect("rev f4");
+            assert!(r_rev.tracked_pass);
+            assert_eq!(
+                r_rev.direct_relock_hits, 0,
+                "{kind:?} step={step} reversal must not hallucinate"
+            );
+            assert_eq!(out.validated.kept.items.len(), 2);
+            assert_tag_corners(&out, 0, x0 + 2 * step, y0, side, "rev");
+            assert_tag_corners(&out, 1, x1 - 2 * step, y1, side, "rev");
+
+            let r_rev_next = det.apply_frame_into(&f5_rev, &mut out).expect("rev f5");
+            assert!(r_rev_next.tracked_pass);
+            assert_eq!(
+                r_rev_next.direct_relock_hits, 2,
+                "{kind:?} step={step} post-reversal steady pan should direct-relock"
+            );
+            assert_eq!(r_rev_next.level_pixels, 0);
+            assert_tag_corners(&out, 0, x0 + step, y0, side, "rev_next");
+            assert_tag_corners(&out, 1, x1 - step, y1, side, "rev_next");
+
+            // 3. Occlusion during fast pan: tag 0 vanishes while moving at +step,
+            //    with distractors at BOTH `c_t` (f2) and extrapolated `c_next` (f3).
+            //    Must report ONLY tag 1 (0 hallucinations!).
+            let f_occ_base = multi_tag_scene(kind, w, h, &[(1, x1 - 3 * step, y1, cell)]);
+            let f_occ_dark = patch_rect_luma(&f_occ_base, x0 + 3 * step, y0, side, side, |_, _| 20);
+            let f_occ_check = patch_rect_luma(
+                &patch_rect_luma(&f_occ_base, x0 + 2 * step, y0, side, side, |dx, dy| {
+                    if ((dx / 4) ^ (dy / 4)) & 1 == 0 {
+                        22
+                    } else {
+                        232
+                    }
+                }),
+                x0 + 3 * step,
+                y0,
+                side,
+                side,
+                |dx, dy| {
+                    if ((dx / 4) ^ (dy / 4)) & 1 == 0 {
+                        22
+                    } else {
+                        232
+                    }
+                },
+            );
+            for (occ_i, occ_frame) in [&f_occ_base, &f_occ_dark, &f_occ_check].iter().enumerate() {
+                det.reset();
+                let _ = det.apply_frame_into(&f0, &mut out).expect("occ f0");
+                let _ = det.apply_frame_into(&f1, &mut out).expect("occ f1");
+                let _ = det.apply_frame_into(&f2, &mut out).expect("occ f2");
+                let r_occ = det.apply_frame_into(occ_frame, &mut out).expect("occ f3");
+                assert!(r_occ.tracked_pass);
+                assert_eq!(
+                    r_occ.direct_relock_hits, 1,
+                    "{kind:?} step={step} occ={occ_i}"
+                );
+                let ids: Vec<u32> = out.validated.kept.items.iter().map(|d| d.id).collect();
+                assert_eq!(
+                    ids,
+                    vec![1],
+                    "{kind:?} step={step} occ={occ_i} hallucinated tag 0!"
+                );
+            }
+
+            // 4. Opt-in toggle OFF: `with_relock_velocity_extrapolation(false)` seeds at
+            //    `c_t`, so fast pan (`>= 24 px/frame > max_jump=18`) falls back to ROI.
+            let mut det_off = TrackedTagDetector::new(TrackedTagStages::fast(dict), cfg)
+                .with_level_shift(shift)
+                .with_relock_velocity_extrapolation(false);
+            assert!(!det_off.relock_velocity_extrapolation());
+            let _ = det_off.apply_frame_into(&f0, &mut out).expect("off f0");
+            let _ = det_off.apply_frame_into(&f1, &mut out).expect("off f1");
+            let r2_off = det_off.apply_frame_into(&f2, &mut out).expect("off f2");
+            assert!(r2_off.tracked_pass);
+            assert_eq!(r2_off.direct_relock_hits, 0);
+            assert!(r2_off.level_pixels > 0);
+            assert_eq!(out.validated.kept.items.len(), 2);
+            assert_tag_corners(&out, 0, x0 + 2 * step, y0, side, "off f2");
+
+            // 5. Velocity clamping: capping `relock_max_velocity` to 10 px on a >= 32 px
+            //    pan leaves >= 22 px error (> max_jump 18), proving the clamp bounds
+            //    extrapolation cleanly while ROI fallback still recovers both tags.
+            if step >= 32 {
+                let mut det_clamp = TrackedTagDetector::new(TrackedTagStages::fast(dict), cfg)
+                    .with_level_shift(shift)
+                    .with_relock_max_velocity(10.0);
+                assert_eq!(det_clamp.relock_max_velocity(), 10.0);
+                let _ = det_clamp.apply_frame_into(&f0, &mut out).expect("cl f0");
+                let _ = det_clamp.apply_frame_into(&f1, &mut out).expect("cl f1");
+                let r2_cl = det_clamp.apply_frame_into(&f2, &mut out).expect("cl f2");
+                assert!(r2_cl.tracked_pass);
+                assert_eq!(r2_cl.direct_relock_hits, 0);
+                assert!(r2_cl.level_pixels > 0);
+                assert_eq!(out.validated.kept.items.len(), 2);
+                assert_tag_corners(&out, 0, x0 + 2 * step, y0, side, "clamp f2");
+            }
+        }
+    }
+
+    // 6. Multi-core bit-for-bit determinism across fast pan + sudden stop + reversal.
+    let dict = &eidos_aruco::dictionaries::DICT_APRILTAG_16H5;
+    let cell = 14usize;
+    let seq = [
+        multi_tag_scene(
+            ArucoDictionaryKind::AprilTag16h5,
+            640,
+            480,
+            &[(0, 80, 90, cell), (1, 440, 260, cell)],
+        ),
+        multi_tag_scene(
+            ArucoDictionaryKind::AprilTag16h5,
+            640,
+            480,
+            &[(0, 108, 90, cell), (1, 412, 260, cell)],
+        ),
+        multi_tag_scene(
+            ArucoDictionaryKind::AprilTag16h5,
+            640,
+            480,
+            &[(0, 136, 90, cell), (1, 384, 260, cell)],
+        ),
+        // Sudden stop
+        multi_tag_scene(
+            ArucoDictionaryKind::AprilTag16h5,
+            640,
+            480,
+            &[(0, 136, 90, cell), (1, 384, 260, cell)],
+        ),
+        // Move again then sudden reversal
+        multi_tag_scene(
+            ArucoDictionaryKind::AprilTag16h5,
+            640,
+            480,
+            &[(0, 164, 90, cell), (1, 356, 260, cell)],
+        ),
+        multi_tag_scene(
+            ArucoDictionaryKind::AprilTag16h5,
+            640,
+            480,
+            &[(0, 136, 90, cell), (1, 384, 260, cell)],
+        ),
+    ];
+    let mut cfg = TrackedTagConfig::FAST_TRACK;
+    cfg.tracking.full_search_every = 16;
+    let mut serial = TrackedTagDetector::new(TrackedTagStages::fast(dict), cfg);
+    let mut serial_outs = Vec::new();
+    let mut serial_reps = Vec::new();
+    for f in &seq {
+        let mut o = TrackedTagOutput::default();
+        let r = serial.apply_frame_into(f, &mut o).expect("serial");
+        serial_outs.push(o);
+        serial_reps.push(r);
+    }
+    assert_eq!(serial_reps[2].direct_relock_hits, 2);
+    assert_eq!(serial_reps[2].level_pixels, 0);
+    assert_eq!(serial_reps[3].direct_relock_hits, 2);
+    assert_eq!(serial_reps[3].level_pixels, 0);
+
+    for weights in [&[1u32][..], &[1, 1], &[5, 3, 1]] {
+        let mut par = TrackedTagDetector::new(TrackedTagStages::fast(dict), cfg);
+        let exec = TestScopedExecutor(weights);
+        for (i, f) in seq.iter().enumerate() {
+            let mut o = TrackedTagOutput::default();
+            let r = par
+                .apply_frame_into_with_executor(f, &mut o, &exec)
+                .expect("par");
+            assert_eq!(
+                o.validated.kept, serial_outs[i].validated.kept,
+                "frame {i} {weights:?}"
+            );
+            assert_eq!(
+                o.refined, serial_outs[i].refined,
+                "frame {i} ref {weights:?}"
+            );
+            assert_eq!(
+                r.direct_relock_hits, serial_reps[i].direct_relock_hits,
+                "frame {i} hits {weights:?}"
+            );
+            assert_eq!(
+                r.level_pixels, serial_reps[i].level_pixels,
+                "frame {i} px {weights:?}"
+            );
+        }
+    }
+}

@@ -689,6 +689,8 @@ impl TrackedGroupConfig {
             coarse_pass: TrackedTagConfig::DEFAULT.coarse_pass,
             fine_pass: TrackedTagConfig::DEFAULT.fine_pass,
             direct_relock: TrackedTagConfig::DEFAULT.direct_relock,
+            relock_velocity_extrapolation: TrackedTagConfig::DEFAULT.relock_velocity_extrapolation,
+            relock_max_velocity_px: TrackedTagConfig::DEFAULT.relock_max_velocity_px,
         }
     }
 
