@@ -30,7 +30,7 @@ pub use styx_frame::{
 // downscaled row by row into the same pixels (SIMD on host, safe 32-bit SWAR
 // on 32-bit MCUs).
 pub mod box2;
-pub use box2::box2_row;
+pub use box2::{box2_row, box4_row};
 
 /// Whether a frame's backing bytes can be written by the CPU (sole lease over writable memory)
 /// or are read-only (shared or read-only backing).

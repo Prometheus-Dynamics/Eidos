@@ -834,3 +834,51 @@ fn fast_track_tight_roi_keeps_full_recall_under_constant_velocity_and_abrupt_acc
         }
     }
 }
+
+#[test]
+fn fast_coarse_acquires_and_tracks_on_quarter_res_level_and_matches_parallel() {
+    let f0 = multi_tag_scene(
+        ArucoDictionaryKind::AprilTag36h11,
+        1280,
+        720,
+        &[(0, 160, 140, 12), (1, 920, 420, 12)],
+    );
+    let f1 = multi_tag_scene(
+        ArucoDictionaryKind::AprilTag36h11,
+        1280,
+        720,
+        &[(0, 168, 144, 12), (1, 912, 416, 12)],
+    );
+    let mut det =
+        TrackedTagDetector::new_fast_coarse(&eidos_aruco::dictionaries::DICT_APRILTAG_36H11);
+    assert_eq!(det.level_shift(), 2);
+    let mut want0 = TrackedTagOutput::default();
+    let mut want1 = TrackedTagOutput::default();
+    let r0 = det.apply_frame_into(&f0, &mut want0).expect("f0");
+    let r1 = det.apply_frame_into(&f1, &mut want1).expect("f1");
+    assert!(r0.plan.full_search.is_some());
+    assert_eq!(r0.level_pixels, (1280 / 4) * (720 / 4));
+    assert_eq!(want0.validated.kept.items.len(), 2);
+    assert!(r1.tracked_pass);
+    assert!(
+        r1.level_pixels <= 4_500,
+        "expected compact 4x tracked ROI <= 4,500 px, got {}",
+        r1.level_pixels
+    );
+    assert_eq!(want1.validated.kept.items.len(), 2);
+
+    for weights in [&[1u32, 1][..], &[5, 3, 1]] {
+        let mut par =
+            TrackedTagDetector::new_fast_coarse(&eidos_aruco::dictionaries::DICT_APRILTAG_36H11);
+        let mut got0 = TrackedTagOutput::default();
+        let mut got1 = TrackedTagOutput::default();
+        par.apply_frame_into_with_executor(&f0, &mut got0, &TestScopedExecutor(weights))
+            .expect("p0");
+        par.apply_frame_into_with_executor(&f1, &mut got1, &TestScopedExecutor(weights))
+            .expect("p1");
+        assert_eq!(got0.validated.kept, want0.validated.kept, "f0 {weights:?}");
+        assert_eq!(got0.refined, want0.refined, "f0 ref {weights:?}");
+        assert_eq!(got1.validated.kept, want1.validated.kept, "f1 {weights:?}");
+        assert_eq!(got1.refined, want1.refined, "f1 ref {weights:?}");
+    }
+}

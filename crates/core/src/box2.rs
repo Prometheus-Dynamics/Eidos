@@ -80,6 +80,45 @@ pub fn box2_row(top: &[u8], bottom: &[u8], dst: &mut [u8], width: usize) -> Simd
     }
 }
 
+/// Safe 32-bit SWAR 4×4 box average: computes `dst[x] = ((sum of 4×4 block at
+/// 4x..4x+4 across r0..r3) + 8) >> 4` for `0..width`.
+///
+/// Reads four 32-bit words per output pixel (16 input bytes in 4 loads) with
+/// zero `unsafe` and zero intermediate 2× buffer, ideal for 4× quarter-res
+/// acquisition on 720p/1080p frames.
+#[inline]
+pub fn box4_row(r0: &[u8], r1: &[u8], r2: &[u8], r3: &[u8], dst: &mut [u8], width: usize) {
+    let span = width * 4;
+    let r0 = &r0[..span];
+    let r1 = &r1[..span];
+    let r2 = &r2[..span];
+    let r3 = &r3[..span];
+    let dst = &mut dst[..width];
+
+    for ((((d, c0), c1), c2), c3) in dst
+        .iter_mut()
+        .zip(r0.chunks_exact(4))
+        .zip(r1.chunks_exact(4))
+        .zip(r2.chunks_exact(4))
+        .zip(r3.chunks_exact(4))
+    {
+        let w0 = u32::from_le_bytes([c0[0], c0[1], c0[2], c0[3]]);
+        let w1 = u32::from_le_bytes([c1[0], c1[1], c1[2], c1[3]]);
+        let w2 = u32::from_le_bytes([c2[0], c2[1], c2[2], c2[3]]);
+        let w3 = u32::from_le_bytes([c3[0], c3[1], c3[2], c3[3]]);
+        // Each 16-bit half accumulates 4 bytes (<= 1020), then `lo + hi`
+        // accumulates 8 bytes (<= 2040 < 65536) with zero cross-lane carry.
+        let lo = (w0 & 0x00FF_00FF) + (w1 & 0x00FF_00FF) + (w2 & 0x00FF_00FF) + (w3 & 0x00FF_00FF);
+        let hi = ((w0 >> 8) & 0x00FF_00FF)
+            + ((w1 >> 8) & 0x00FF_00FF)
+            + ((w2 >> 8) & 0x00FF_00FF)
+            + ((w3 >> 8) & 0x00FF_00FF);
+        let pairs = lo + hi;
+        let total = (pairs & 0xFFFF) + (pairs >> 16);
+        *d = ((total + 8) >> 4) as u8;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,5 +165,37 @@ mod tests {
                 assert_eq!(got, want, "a={a} b={b}");
             }
         }
+    }
+
+    #[test]
+    fn box4_row_matches_exact_4x4_average() {
+        for width in [0usize, 1, 2, 3, 4, 7, 15, 33, 64] {
+            let make_row = |seed: usize| -> Vec<u8> {
+                (0..width * 4)
+                    .map(|i| ((i.wrapping_mul(37 + seed * 13) + seed * 53) & 0xff) as u8)
+                    .collect()
+            };
+            let (r0, r1, r2, r3) = (make_row(0), make_row(1), make_row(2), make_row(3));
+            let mut got = vec![0x55u8; width];
+            box4_row(&r0, &r1, &r2, &r3, &mut got, width);
+            for x in 0..width {
+                let mut sum = 0u32;
+                for dx in 0..4 {
+                    sum += u32::from(r0[x * 4 + dx])
+                        + u32::from(r1[x * 4 + dx])
+                        + u32::from(r2[x * 4 + dx])
+                        + u32::from(r3[x * 4 + dx]);
+                }
+                assert_eq!(got[x], ((sum + 8) >> 4) as u8, "width={width} x={x}");
+            }
+        }
+        // Extreme 0 and 255 boundaries.
+        let zeros = [0u8; 16];
+        let maxes = [255u8; 16];
+        let mut out = [0u8; 4];
+        box4_row(&zeros, &zeros, &zeros, &zeros, &mut out, 4);
+        assert_eq!(out, [0; 4]);
+        box4_row(&maxes, &maxes, &maxes, &maxes, &mut out, 4);
+        assert_eq!(out, [255; 4]);
     }
 }

@@ -4,7 +4,7 @@
 use eidos_core::prelude::*;
 use eidos_core::{
     EidosError, EidosResult, FourCc, FrameLease, FrameMutability, MediaFormat, Resolution,
-    allocate_host_frame, box2_row,
+    allocate_host_frame, box2_row, box4_row,
 };
 
 /// A sequence of downscaled pyramid levels (1-based indexing: level 1 is half
@@ -248,6 +248,131 @@ pub fn box_downscale_luma_into_with_executor(
     Ok(())
 }
 
+/// Downscales `src`'s luma plane 4x in a single pass using a 4x4 box average
+/// into a newly allocated host-backed `GREY` frame, dispatching row bands
+/// through `exec`.
+pub fn box4_downscale_luma_with_executor(
+    src: &FrameLease,
+    stride_align: usize,
+    exec: &impl eidos_core::BandExecutor,
+) -> EidosResult<FrameLease> {
+    if !src.has_luma_plane() {
+        return Err(EidosError::UnsupportedFormat {
+            fourcc: src.format().code,
+        });
+    }
+    let src_fmt = *src.format();
+    let dst_w = src_fmt.resolution.width.get() / 4;
+    let dst_h = src_fmt.resolution.height.get() / 4;
+    let dst_res = Resolution::new(dst_w, dst_h).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "source frame is too small to downscale 4x",
+    })?;
+    let dst_fmt = MediaFormat::new(FourCc::GREY, dst_res, src_fmt.color, src_fmt.range);
+    let align = (stride_align > 1).then_some(stride_align);
+    let mut dst = allocate_host_frame(dst_fmt, src.timestamp_ns(), align, None)?;
+    box4_downscale_luma_into_with_executor(src, &mut dst, exec)?;
+    Ok(dst)
+}
+
+/// Downscales `src`'s luma plane 4x in a single pass into pre-allocated `dst`
+/// (`src_w / 4` x `src_h / 4`), dispatching disjoint destination row bands
+/// through `exec`.
+pub fn box4_downscale_luma_into_with_executor(
+    src: &FrameLease,
+    dst: &mut FrameLease,
+    exec: &impl eidos_core::BandExecutor,
+) -> EidosResult<()> {
+    if !src.has_luma_plane() {
+        return Err(EidosError::UnsupportedFormat {
+            fourcc: src.format().code,
+        });
+    }
+    if !dst.has_luma_plane() {
+        return Err(EidosError::UnsupportedFormat {
+            fourcc: dst.format().code,
+        });
+    }
+    let src_shape = src.plane_shape(0)?;
+    let src_w = src_shape.row_bytes;
+    let src_h = src_shape.height;
+    let dst_w = src_w / 4;
+    let dst_h = src_h / 4;
+    if dst_w == 0 || dst_h == 0 {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "source frame is too small to downscale 4x",
+        });
+    }
+    let dst_shape = dst.plane_shape(0)?;
+    if dst_shape.row_bytes != dst_w || dst_shape.height != dst_h {
+        return Err(EidosError::IncompatibleFrames {
+            reason: "downscale destination dimensions do not match quarter of source",
+        });
+    }
+    let src_planes = src.planes();
+    let Some(src_plane) = src_planes.first() else {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "downscale source plane is missing",
+        });
+    };
+    let src_stride = src_plane.stride();
+    let src_data = src_plane.data();
+    let needed_src = (dst_h * 4 - 1)
+        .checked_mul(src_stride)
+        .and_then(|o| o.checked_add(dst_w * 4))
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "downscale source plane bounds overflow",
+        })?;
+    if src_data.len() < needed_src {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "downscale source plane is smaller than declared dimensions",
+        });
+    }
+    let mut entry = *dst.entry();
+    entry.timestamp_ns = src.timestamp_ns();
+    dst.set_entry(entry)
+        .map_err(|_| EidosError::FrameNotWritable {
+            mutability: FrameMutability::ReadOnly,
+        })?;
+    let mut write = dst.write().ok_or(EidosError::FrameNotWritable {
+        mutability: FrameMutability::ReadOnly,
+    })?;
+    let dst_plane = write.plane(0).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "downscale destination plane is missing",
+    })?;
+    let dst_stride = dst_plane.stride;
+    let dst_data = dst_plane.data;
+    let needed_dst = (dst_h - 1)
+        .checked_mul(dst_stride)
+        .and_then(|o| o.checked_add(dst_w))
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "downscale destination plane bounds overflow",
+        })?;
+    if dst_data.len() < needed_dst {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "downscale destination plane is smaller than declared dimensions",
+        });
+    }
+    let src_row_width = dst_w * 4;
+    exec.run_bands_mut(dst_h, dst_stride, dst_data, |_idx, y_range, dst_band| {
+        for (local_y, y) in y_range.enumerate() {
+            let r0 = (y * 4) * src_stride;
+            let r1 = (y * 4 + 1) * src_stride;
+            let r2 = (y * 4 + 2) * src_stride;
+            let r3 = (y * 4 + 3) * src_stride;
+            let out_start = local_y * dst_stride;
+            box4_row(
+                &src_data[r0..r0 + src_row_width],
+                &src_data[r1..r1 + src_row_width],
+                &src_data[r2..r2 + src_row_width],
+                &src_data[r3..r3 + src_row_width],
+                &mut dst_band[out_start..out_start + dst_w],
+                dst_w,
+            );
+        }
+    });
+    Ok(())
+}
+
 /// Builds `levels` sequential 2x box-downscaled luma levels starting from `src`.
 pub fn build_box_pyramid(
     src: &FrameLease,
@@ -336,6 +461,47 @@ mod executor_tests {
             for weights in [&[1u32, 1][..], &[9, 1], &[5, 3, 1], &[1, 1, 1, 1]] {
                 let got =
                     box_downscale_luma_with_executor(&src, align, &TestScopedExecutor(weights))
+                        .expect("ncore")
+                        .to_visible_vec()
+                        .expect("visible");
+                assert_eq!(got, want, "align={align} weights={weights:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn box4_downscale_with_executor_matches_exact_4x4_average() {
+        let (w, h) = (131u32, 99u32);
+        let pixels: Vec<u8> = (0..(w * h) as usize)
+            .map(|i| ((i * 53 + (i / w as usize) * 29) & 0xff) as u8)
+            .collect();
+        let src = crate::from_bytes(FourCc::R8, w, h, &pixels).expect("src");
+        let dst_w = (w / 4) as usize;
+        let dst_h = (h / 4) as usize;
+        let mut want = Vec::with_capacity(dst_w * dst_h);
+        for y in 0..dst_h {
+            for x in 0..dst_w {
+                let mut sum = 0u32;
+                for dy in 0..4 {
+                    let row = (y * 4 + dy) * w as usize;
+                    for dx in 0..4 {
+                        sum += u32::from(pixels[row + x * 4 + dx]);
+                    }
+                }
+                want.push(((sum + 8) >> 4) as u8);
+            }
+        }
+        for align in [1usize, 16] {
+            let inline =
+                box4_downscale_luma_with_executor(&src, align, &eidos_core::InlineExecutor)
+                    .expect("inline")
+                    .to_visible_vec()
+                    .expect("visible");
+            assert_eq!(inline, want);
+
+            for weights in [&[1u32, 1][..], &[9, 1], &[5, 3, 1], &[1, 1, 1, 1]] {
+                let got =
+                    box4_downscale_luma_with_executor(&src, align, &TestScopedExecutor(weights))
                         .expect("ncore")
                         .to_visible_vec()
                         .expect("visible");

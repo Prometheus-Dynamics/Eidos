@@ -116,10 +116,11 @@ use eidos_aruco::{
 };
 use eidos_core::prelude::*;
 use eidos_core::stage_probe::StageScope;
-use eidos_core::{EidosError, FrameLease, box2_row};
+use eidos_core::{EidosError, FrameLease, box2_row, box4_row};
 use eidos_frame::FrameRoi;
 use eidos_frame::pyramid::{
     box_downscale_luma, box_downscale_luma_into_with_executor, box_downscale_luma_with_executor,
+    box4_downscale_luma_into_with_executor, box4_downscale_luma_with_executor,
 };
 use eidos_temporal::{
     ChangeCueSlices, FrameChangeCue, FramePlan, FullSearchReason, LossSearch, TagTracker,
@@ -497,10 +498,15 @@ pub struct TrackedTagDetector {
     /// image to image, and its sliced state.
     still_level: Option<FrameLease>,
     still_slices: TrackedTagSlices,
-    /// The half level [`Self::apply_frame_into`] builds where a frame's
+    /// The half/quarter level [`Self::apply_frame_into`] builds where a frame's
     /// passes read it, reused from frame to frame (`None` until the first
     /// such frame, and while one runs).
     lazy_level: Option<LazyLevel>,
+    /// Power-of-two downscale shift for [`Self::apply_frame_into`] (`1` = 2×
+    /// half-res default, `2` = 4× quarter-res for high-resolution 720p/1080p
+    /// acquisition and tracking; decoding and corner refinement still run on
+    /// the full-resolution frame).
+    level_shift: u8,
 }
 
 /// Half-level rows [`TrackedTagDetector::apply_still_frame_into`] builds and
@@ -565,6 +571,7 @@ impl TrackedTagDetector {
             still_level: None,
             still_slices: TrackedTagSlices::default(),
             lazy_level: None,
+            level_shift: 1,
             fine: config.fine_pass.then(|| FineSearch {
                 search: TrackWindowSearch::new(stages.mask, window_mask, stages.quads, max_tracks),
                 small: Vec::with_capacity(max_tracks),
@@ -590,6 +597,31 @@ impl TrackedTagDetector {
             TrackedTagStages::fast(dictionary),
             TrackedTagConfig::FAST_TRACK,
         )
+    }
+
+    /// Selects the power-of-two downscale level shift for
+    /// [`Self::apply_frame_into`] and [`Self::apply_frame_into_with_executor`]:
+    /// `1` = 2× half-resolution (default), `2` = 4× quarter-resolution (4×
+    /// fewer full-search and ROI mask pixels on 720p/1080p streams, with
+    /// decode and corner refinement still running on the full-resolution
+    /// frame). Values outside `1..=2` are clamped.
+    pub fn with_level_shift(mut self, shift: u8) -> Self {
+        self.level_shift = shift.clamp(1, 2);
+        self.lazy_level = None;
+        self
+    }
+
+    /// Returns the configured level downscale shift (`1` = 2×, `2` = 4×).
+    pub fn level_shift(&self) -> u8 {
+        self.level_shift
+    }
+
+    /// Convenience constructor for high-resolution (720p / 1080p) high-FPS
+    /// tracking: combines [`Self::new_fast`] with 4× quarter-resolution
+    /// acquisition and ROI search ([`Self::with_level_shift`]`(2)`), keeping
+    /// full-resolution decode and sub-pixel corner refinement.
+    pub fn new_fast_coarse(dictionary: &'static ArucoDictionary) -> Self {
+        Self::new_fast(dictionary).with_level_shift(2)
     }
 
     pub fn tracker(&self) -> &TagTracker {
@@ -978,7 +1010,8 @@ impl TrackedTagDetector {
     ) -> EidosResult<TrackedFrameReport> {
         self.slice_generation = self.slice_generation.wrapping_add(1);
         let mut lazy = self.lazy_level.take().unwrap_or_default();
-        let result = match lazy.begin_with_executor(frame, exec) {
+        let shift = self.level_shift;
+        let result = match lazy.begin_with_executor(frame, shift, exec) {
             Ok(()) => self.frame_into(
                 frame,
                 &mut LevelInput::Lazy {
@@ -3334,7 +3367,11 @@ impl LevelInput<'_> {
                     && let Some(level_mut) = lazy.level.as_mut()
                 {
                     let _stage = StageScope::enter("tag.level");
-                    box_downscale_luma_into_with_executor(frame, level_mut, exec)?;
+                    if lazy.shift == 2 {
+                        box4_downscale_luma_into_with_executor(frame, level_mut, exec)?;
+                    } else {
+                        box_downscale_luma_into_with_executor(frame, level_mut, exec)?;
+                    }
                     lazy.built.fill(u64::MAX);
                     return Ok(lazy.level());
                 }
@@ -3379,10 +3416,13 @@ impl LevelInput<'_> {
     }
 }
 
-/// A half-size box level built region by region from its frame: per level
-/// row, a bit per column tile already built this frame.
+/// A half-size (shift 1) or quarter-size (shift 2) box level built region by
+/// region from its frame: per level row, a bit per column tile already built
+/// this frame.
 struct LazyLevel {
     level: Option<FrameLease>,
+    /// Power-of-two downscale shift (`1` = 2×, `2` = 4×).
+    shift: u8,
     /// Per level row, the tiles built (bit `t`: columns `t * tile` to
     /// `(t + 1) * tile`).
     built: Vec<u64>,
@@ -3395,6 +3435,7 @@ impl Default for LazyLevel {
     fn default() -> Self {
         Self {
             level: None,
+            shift: 1,
             built: Vec::new(),
             tile: 16,
             rois: Vec::new(),
@@ -3410,41 +3451,53 @@ impl LazyLevel {
     }
 
     /// Starts a frame: the buffer of the last frame is reused when the
-    /// sizes match (and nothing of it counts as built); otherwise a new
-    /// level is built whole, as [`TrackedTagDetector::apply_still_frame_into`]
-    /// does.
+    /// sizes and shift match (and nothing of it counts as built); otherwise a
+    /// new level is built whole.
     fn begin_with_executor(
         &mut self,
         frame: &FrameLease,
+        shift: u8,
         exec: &impl eidos_core::BandExecutor,
     ) -> EidosResult<()> {
+        let shift = shift.clamp(1, 2);
         let (width, height) = size_of_frame(frame);
-        let reuse = self
-            .level
-            .as_ref()
-            .is_some_and(|level| size_of_frame(level) == (width / 2, height / 2));
-        let built =
-            if reuse {
-                // Debug builds poison the pixels nothing has built yet, so a
-                // pass reading one shows in the tests.
-                #[cfg(debug_assertions)]
-                if let Some(level) = self.level.as_mut()
-                    && let Some(mut planes) = level.write()
-                    && let Some(plane) = planes.plane(0)
-                {
-                    plane.data.fill(0xa5);
-                }
-                0
+        let target_size = (width >> shift, height >> shift);
+        let reuse = self.shift == shift
+            && self
+                .level
+                .as_ref()
+                .is_some_and(|level| size_of_frame(level) == target_size);
+        self.shift = shift;
+        let built = if reuse {
+            // Debug builds poison the pixels nothing has built yet, so a
+            // pass reading one shows in the tests.
+            #[cfg(debug_assertions)]
+            if let Some(level) = self.level.as_mut()
+                && let Some(mut planes) = level.write()
+                && let Some(plane) = planes.plane(0)
+            {
+                plane.data.fill(0xa5);
+            }
+            0
+        } else {
+            self.level = None;
+            let _stage = StageScope::enter("tag.level");
+            let built_level = if shift == 2 {
+                box4_downscale_luma_with_executor(frame, 1, exec).map_err(|_| {
+                    EidosError::InvalidFrameDescriptor {
+                        reason: "quarter level could not be built from the frame",
+                    }
+                })?
             } else {
-                self.level = None;
-                let _stage = StageScope::enter("tag.level");
-                self.level = Some(box_downscale_luma_with_executor(frame, 1, exec).map_err(
-                    |_| EidosError::InvalidFrameDescriptor {
+                box_downscale_luma_with_executor(frame, 1, exec).map_err(|_| {
+                    EidosError::InvalidFrameDescriptor {
                         reason: "half level could not be built from the frame",
-                    },
-                )?);
-                u64::MAX
+                    }
+                })?
             };
+            self.level = Some(built_level);
+            u64::MAX
+        };
         let (level_width, level_height) = size_of_frame(self.level());
         self.tile = (level_width as usize)
             .div_ceil(64)
@@ -3460,6 +3513,7 @@ impl LazyLevel {
         if roi.width == 0 || roi.height == 0 {
             return Ok(());
         }
+        let shift = self.shift;
         let tile = self.tile;
         let (first, last) = (
             roi.x as usize / tile,
@@ -3497,23 +3551,51 @@ impl LazyLevel {
                 continue;
             }
             self.built[y] |= need;
-            let (Some(top), Some(bottom)) = (source.row(2 * y), source.row(2 * y + 1)) else {
-                return Err(EidosError::InvalidFrameDescriptor {
-                    reason: "tracked detector frame rows missing",
-                });
-            };
-            while missing != 0 {
-                let start = missing.trailing_zeros() as usize;
-                let count = (missing >> start).trailing_ones() as usize;
-                missing &= !tile_span(start, count);
-                let x0 = start * tile;
-                let x1 = ((start + count) * tile).min(width);
-                box2_row(
-                    &top.data()[2 * x0..],
-                    &bottom.data()[2 * x0..],
-                    &mut data[y * stride + x0..y * stride + x1],
-                    x1 - x0,
-                );
+            if shift == 2 {
+                let (Some(r0), Some(r1), Some(r2), Some(r3)) = (
+                    source.row(4 * y),
+                    source.row(4 * y + 1),
+                    source.row(4 * y + 2),
+                    source.row(4 * y + 3),
+                ) else {
+                    return Err(EidosError::InvalidFrameDescriptor {
+                        reason: "tracked detector frame rows missing",
+                    });
+                };
+                while missing != 0 {
+                    let start = missing.trailing_zeros() as usize;
+                    let count = (missing >> start).trailing_ones() as usize;
+                    missing &= !tile_span(start, count);
+                    let x0 = start * tile;
+                    let x1 = ((start + count) * tile).min(width);
+                    box4_row(
+                        &r0.data()[4 * x0..],
+                        &r1.data()[4 * x0..],
+                        &r2.data()[4 * x0..],
+                        &r3.data()[4 * x0..],
+                        &mut data[y * stride + x0..y * stride + x1],
+                        x1 - x0,
+                    );
+                }
+            } else {
+                let (Some(top), Some(bottom)) = (source.row(2 * y), source.row(2 * y + 1)) else {
+                    return Err(EidosError::InvalidFrameDescriptor {
+                        reason: "tracked detector frame rows missing",
+                    });
+                };
+                while missing != 0 {
+                    let start = missing.trailing_zeros() as usize;
+                    let count = (missing >> start).trailing_ones() as usize;
+                    missing &= !tile_span(start, count);
+                    let x0 = start * tile;
+                    let x1 = ((start + count) * tile).min(width);
+                    box2_row(
+                        &top.data()[2 * x0..],
+                        &bottom.data()[2 * x0..],
+                        &mut data[y * stride + x0..y * stride + x1],
+                        x1 - x0,
+                    );
+                }
             }
         }
         Ok(())
