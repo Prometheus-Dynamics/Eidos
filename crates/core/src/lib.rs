@@ -47,6 +47,7 @@ extern crate self as eidos_core;
 
 pub mod catalog;
 pub mod dataflow;
+pub mod executor;
 mod features;
 pub mod frame_compat;
 pub mod math;
@@ -70,6 +71,11 @@ pub mod __private {
 /// The catalog derives (`eidos_core::catalog::params`), also at the root so
 /// `#[derive(eidos_core::OpParams)]` reads naturally.
 pub use eidos_macros::{OpParams, ParamEnum};
+#[cfg(feature = "std")]
+pub use executor::ScopedThreadExecutor;
+pub use executor::{
+    BandExecutor, InlineExecutor, for_each_weighted_band, for_each_weighted_band_mut,
+};
 pub use features::*;
 pub use frame_compat::*;
 pub use metrics::*;
