@@ -660,24 +660,28 @@ pub(crate) fn trace_run_outer_contours_with<S: ComponentSink>(
         |root| bounds[root as usize].size(),
         sink,
     );
-    planes.reset(width, height);
-    {
-        use eidos_core::dataflow as flow;
-        flow::add(flow::KEPT_RUNS, kept_runs as u64);
-        flow::add_with(flow::PAINT_PX, || {
-            kept.iter()
-                .map(|&(i, _)| u64::from(all_runs[i as usize].end_x - all_runs[i as usize].start_x))
-                .sum()
-        });
-        flow::add(
-            flow::PLANE_BYTES,
-            (planes.foreground.len() + planes.visited.len() * 8) as u64,
-        );
-    }
     let walk = proposal.walk(kept);
-    planes.paint_runs(all_runs, walk);
-    if let (Some(&(_, first)), Some(&(_, last))) = (walk.first(), walk.last()) {
-        planes.refresh_codes(first as usize..last as usize + 1);
+    if !walk.is_empty() {
+        planes.reset(width, height);
+        {
+            use eidos_core::dataflow as flow;
+            flow::add(flow::KEPT_RUNS, kept_runs as u64);
+            flow::add_with(flow::PAINT_PX, || {
+                kept.iter()
+                    .map(|&(i, _)| {
+                        u64::from(all_runs[i as usize].end_x - all_runs[i as usize].start_x)
+                    })
+                    .sum()
+            });
+            flow::add(
+                flow::PLANE_BYTES,
+                (planes.foreground.len() + planes.visited.len() * 8) as u64,
+            );
+        }
+        planes.paint_runs(all_runs, walk);
+        if let (Some(&(_, first)), Some(&(_, last))) = (walk.first(), walk.last()) {
+            planes.refresh_codes(first as usize..last as usize + 1);
+        }
     }
     clock.lap(&mut report.substage_ns.paint);
     // Walked contours and accepted candidates merge in first-run order.

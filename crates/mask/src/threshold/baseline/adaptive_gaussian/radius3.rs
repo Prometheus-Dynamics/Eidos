@@ -99,6 +99,11 @@ pub(crate) fn rounded_mean_threshold_value(
     if adjusted < 0 {
         return 0;
     }
+    if count <= 4096 {
+        let rounded_numerator = window_sum + (count >> 1);
+        let upper = (adjusted as u32 + 1).saturating_mul(count);
+        return if rounded_numerator < upper { 255 } else { 0 };
+    }
     let rounded_numerator = u64::from(window_sum) + u64::from(count / 2);
     let upper = (adjusted as u64 + 1).saturating_mul(u64::from(count));
     if rounded_numerator < upper { 255 } else { 0 }

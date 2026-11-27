@@ -215,10 +215,18 @@ pub(crate) fn adaptive_mean_radius3_strided_compact_runs_u16<const STRIDE: usize
         return Ok(());
     }
 
-    let column_sums = scratch.named_u16s("adaptive-radius3-column-sums", width);
+    // Stack fast-path for tracked ROIs and small frames (`width <= 256`):
+    // bypasses `Scratch::named_u16s`'s 10-map capacity scan and double lookup.
+    let mut stack_sums = [0u16; 256];
+    let column_sums: &mut [u16] = if width <= stack_sums.len() {
+        &mut stack_sums[..width]
+    } else {
+        let sums = scratch.named_u16s("adaptive-radius3-column-sums", width);
+        sums.fill(0);
+        sums
+    };
     #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
     let column_init_start = eidos_core::time::Instant::now();
-    column_sums.fill(0);
     let mut summed_y_min = 0usize;
     let mut summed_y_max = RADIUS.min(height.saturating_sub(1));
     for yy in summed_y_min..=summed_y_max {
@@ -523,10 +531,18 @@ pub(crate) fn adaptive_mean_radius3_strided_compact_runs_range_u16<const STRIDE:
         return Ok(());
     }
 
-    let column_sums = scratch.named_u16s("adaptive-radius3-column-sums", width);
+    // Stack fast-path for tracked ROIs and small frames (`width <= 256`):
+    // bypasses `Scratch::named_u16s`'s 10-map capacity scan and double lookup.
+    let mut stack_sums = [0u16; 256];
+    let column_sums: &mut [u16] = if width <= stack_sums.len() {
+        &mut stack_sums[..width]
+    } else {
+        let sums = scratch.named_u16s("adaptive-radius3-column-sums", width);
+        sums.fill(0);
+        sums
+    };
     #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
     let column_init_start = eidos_core::time::Instant::now();
-    column_sums.fill(0);
     let mut summed_y_min = row_start.saturating_sub(RADIUS);
     let mut summed_y_max = row_start
         .saturating_add(RADIUS)

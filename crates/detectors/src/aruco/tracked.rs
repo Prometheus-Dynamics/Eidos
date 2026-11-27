@@ -1056,11 +1056,11 @@ impl TrackedTagDetector {
             Some(slices) => self.finish_change(level.level(), slices)?,
             None if tracking.change_threshold > 0.0 => match level {
                 LevelInput::Given(given) => self.measure_change(given)?,
-                LevelInput::Lazy { frame, .. } => {
+                LevelInput::Lazy { frame, lazy } => {
                     let rows =
                         eidos_frame::luma_source(frame, eidos_frame::LumaPolicy::PreferNative)?
                             .rows()?;
-                    self.cue.measure_box2_luma(rows)?
+                    self.cue.measure_box_luma_shifted(rows, lazy.shift)?
                 }
             },
             None => None,
@@ -3503,10 +3503,11 @@ impl LazyLevel {
             u64::MAX
         };
         let (level_width, level_height) = size_of_frame(self.level());
+        let min_tile = if shift == 2 { 8 } else { 16 };
         self.tile = (level_width as usize)
             .div_ceil(64)
-            .next_multiple_of(16)
-            .max(16);
+            .next_multiple_of(min_tile)
+            .max(min_tile);
         self.built.clear();
         self.built.resize(level_height as usize, built);
         Ok(())

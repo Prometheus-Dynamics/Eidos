@@ -909,6 +909,27 @@ pub(crate) fn radius3_row_bits_into_runs<const STRIDE: usize>(
         }
         return;
     }
+    if to - from <= 64 {
+        let mut bytes = [0u8; 64];
+        let middle_start = from.max(interior_start).min(to);
+        let middle_end = to.min(interior_end).max(middle_start);
+        for px in from..middle_start {
+            bytes[px - from] = pixel(px);
+        }
+        if middle_end > middle_start {
+            let sums = &column_sums[middle_start - RADIUS..middle_end + RADIUS];
+            let src = &src_data[middle_start * STRIDE..];
+            let out = &mut bytes[middle_start - from..middle_end - from];
+            radius3_interior_bytes::<STRIDE>(src, sums, count, half, raise, lower, invert, out);
+        }
+        for px in middle_end..to {
+            bytes[px - from] = pixel(px);
+        }
+        let mut word = [0u64; 1];
+        pack_groups(&bytes, 1, &mut word);
+        crate::types::append_bit_runs(word[0], to - from, from, run_start, runs);
+        return;
+    }
     let mut bytes = [0u8; CHUNK];
     let mut x = from;
     while x < to {

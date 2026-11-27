@@ -1053,8 +1053,20 @@ impl FrameChangeCue {
         &mut self,
         frame_rows: LumaRows<'_>,
     ) -> eidos_core::EidosResult<Option<f32>> {
-        let width = frame_rows.width() / 2;
-        let height = frame_rows.len() / 2;
+        self.measure_box_luma_shifted(frame_rows, 1)
+    }
+
+    /// Sparse level-equivalent change cue directly from full-resolution
+    /// `frame_rows` for either `shift == 1` (2× half-res) or `shift == 2`
+    /// (4× quarter-res, 4× fewer sampled blocks and cache-line touches).
+    pub fn measure_box_luma_shifted(
+        &mut self,
+        frame_rows: LumaRows<'_>,
+        shift: u8,
+    ) -> eidos_core::EidosResult<Option<f32>> {
+        let shift = shift.clamp(1, 2);
+        let width = frame_rows.width() >> shift;
+        let height = frame_rows.len() >> shift;
         let step = self.step;
         let previous = (self.size == Some((width, height))).then_some(());
         let per_row = width.div_ceil(step);
@@ -1067,12 +1079,14 @@ impl FrameChangeCue {
             frame_rows.kind(),
             eidos_frame::LumaSourceKind::Native | eidos_frame::LumaSourceKind::Nv12
         );
-        let frame_w = width * 2;
-        let stride_x = step * 2;
+        let scale = 1usize << shift;
+        let frame_w = width * scale;
+        let stride_x = step * scale;
         let mut total = 0u32;
         for (index, y) in (0..height).step_by(step).enumerate() {
-            let top = frame_rows.row(2 * y)?;
-            let bot = frame_rows.row(2 * y + 1)?;
+            let fy = y * scale;
+            let top = frame_rows.row(fy)?;
+            let bot = frame_rows.row(fy + 1)?;
             let samples = &mut self.samples[index * per_row..(index + 1) * per_row];
             if native && top.data().len() >= frame_w && bot.data().len() >= frame_w {
                 let t = &top.data()[..frame_w];
@@ -1092,7 +1106,7 @@ impl FrameChangeCue {
                 total = total.saturating_add(row_total);
             } else {
                 for (old, x) in samples.iter_mut().zip((0..width).step_by(step)) {
-                    let fx = 2 * x;
+                    let fx = x * scale;
                     let sum = u16::from(top.value(fx)?)
                         + u16::from(top.value(fx + 1)?)
                         + u16::from(bot.value(fx)?)
