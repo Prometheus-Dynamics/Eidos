@@ -520,6 +520,51 @@ mod tests {
         });
     }
 
+    /// The caller's split into passes of nine (`StridedLuma::mean3x3_cells`)
+    /// against the scalar sampler, bit for bit: every count from 10 to 81
+    /// (49 and 64 among them, the 7x7 and 8x8 grids), so every short last
+    /// pass of 1 to 8 cells runs, not only through end-to-end decodes.
+    #[test]
+    fn rvv_cells_caller_passes_match_scalar_exactly() {
+        crate::accel::conform_rvv(&["eidos.aruco.aruco_decode"], || {
+            if !available() {
+                return;
+            }
+            let mut state = 0x9e37_79b9_7f4a_7c15u64;
+            let mut next = |bound: u64| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state % bound.max(1)
+            };
+            for n in 10..=81usize {
+                for case in 0..4 {
+                    let width = 6 + next(80) as usize;
+                    let height = 6 + next(60) as usize;
+                    let stride = width + next(5) as usize;
+                    let data: Vec<u8> = (0..stride * height).map(|_| next(256) as u8).collect();
+                    let plane = StridedLuma::new(&data, stride, width, height).expect("plane");
+                    let mut coord = |size: usize| {
+                        let span = (size - 3) as f32;
+                        if case % 2 == 0 {
+                            1.0 + next((span * 2.0) as u64) as f32 * 0.5
+                        } else {
+                            1.0 + next(1 << 20) as f32 / (1u64 << 20) as f32 * span
+                        }
+                    };
+                    let xs: Vec<f32> = (0..n).map(|_| coord(width)).collect();
+                    let ys: Vec<f32> = (0..n).map(|_| coord(height)).collect();
+                    let want: Vec<u8> = (0..n)
+                        .map(|k| plane.mean3x3_interior(xs[k].round() as i32, ys[k].round() as i32))
+                        .collect();
+                    let mut got = vec![0u8; n];
+                    assert!(plane.mean3x3_cells(&xs, &ys, &mut got), "n {n} case {case}");
+                    assert_eq!(want, got, "n {n} case {case}");
+                }
+            }
+        });
+    }
+
     /// Profile samples against the scalar walk, bit for bit: random planes
     /// and strides, every direction, lengths 1 to 64 (every lane tail at
     /// each VLEN), positions up to the plane's last interior pixel.

@@ -444,6 +444,9 @@ lane_rvv() {
             fi
             step cargo clippy --target $t --all-targets --no-default-features --features "${std}rvv" -p "$c" -- -D warnings
             build_tests $t --no-default-features --features "${std}rvv" -p "$c"
+            # Known gap: no vlen=1024 point (no targeted board runs RVV at 1024, and a
+            # lane costs gate time). Its strip boundaries would be covered by the
+            # kernel tests' existing lengths 1000, 1281 and 1283 if one were added.
             for run in "v128:rv64,v=true,vlen=128:1" "v256:rv64,v=true,vlen=256:1" "v512:rv64,v=true,vlen=512:1" "voff:rv64,v=false:0"; do
                 variant=${run%%:*}
                 cpu=${run#*:}
