@@ -341,19 +341,21 @@ fn row_candidates_16_fast(
     for i in 0..len {
         let v = i32::from(centre[i]);
         let lo = v - t;
-        // Any 9-arc on the 16-point circle must include point 0 or point 8
-        // (otherwise the longest contiguous run is 7). `(c - lo) as u32 <= 2*t`
-        // holds iff `v - t <= c <= v + t`.
-        let p0 = i32::from(r_bot[i]);
-        let p8 = i32::from(r_top[i]);
-        let d0 = (p0 - lo) as u32;
-        let d8 = (p8 - lo) as u32;
-        if (d0 <= span) & (d8 <= span) {
+        // Any 9-arc on the 16-point circle must include point 4 or point 12
+        // (otherwise the longest contiguous run is 7). Testing the horizontal
+        // compass pair first keeps rejected pixels on a single row (`rows[3]`,
+        // one sequential cache/flash-XIP line) and saves two row-pointer adds.
+        // `(c - lo) as u32 <= 2*t` holds iff `v - t <= c <= v + t`.
+        let p12 = i32::from(r_left[i]);
+        let p4 = i32::from(r_right[i]);
+        let d12 = (p12 - lo) as u32;
+        let d4 = (p4 - lo) as u32;
+        if (d12 <= span) & (d4 <= span) {
             continue;
         }
         let hi = v + t;
-        let p4 = i32::from(r_right[i]);
-        let p12 = i32::from(r_left[i]);
+        let p0 = i32::from(r_bot[i]);
+        let p8 = i32::from(r_top[i]);
         let dark = ((p0 < lo) | (p8 < lo)) & ((p4 < lo) | (p12 < lo));
         let bright = ((p0 > hi) | (p8 > hi)) & ((p4 > hi) | (p12 > hi));
         if dark | bright {
