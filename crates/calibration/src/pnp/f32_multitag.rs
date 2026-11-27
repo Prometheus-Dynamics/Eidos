@@ -92,7 +92,7 @@ pub struct MultiTagPoseSolutionF32 {
 
 /// Computes the 4 tag corners in the field frame from `field_pose` with 6 muls.
 #[inline]
-fn tag_field_corners(pose: &TagFieldPoseF32) -> [[f32; 3]; 4] {
+pub(super) fn tag_field_corners(pose: &TagFieldPoseF32) -> [[f32; 3]; 4] {
     let half = pose.tag_size_m * 0.5;
     let r = pose.field_from_tag.rotation;
     let t = pose.field_from_tag.translation;
@@ -209,7 +209,7 @@ fn eval_multitag_cost(
 /// using range halving + matrix squaring for large rotations (`|omega| > 1 rad`).
 /// Accurate to `< 1 ULP` in `f32` with zero `libm` trig or `sqrt` calls.
 #[inline]
-fn so3_exp_f32(omega: [f32; 3]) -> [[f32; 3]; 3] {
+pub(super) fn so3_exp_f32(omega: [f32; 3]) -> [[f32; 3]; 3] {
     let [wx, wy, wz] = omega;
     let theta2 = wx * wx + wy * wy + wz * wz;
     if theta2 > 1.0 {
@@ -241,7 +241,7 @@ fn so3_exp_f32(omega: [f32; 3]) -> [[f32; 3]; 3] {
 }
 
 #[inline]
-fn mat3_mul_f32(a: [[f32; 3]; 3], b: [[f32; 3]; 3]) -> [[f32; 3]; 3] {
+pub(super) fn mat3_mul_f32(a: [[f32; 3]; 3], b: [[f32; 3]; 3]) -> [[f32; 3]; 3] {
     let mut out = [[0.0f32; 3]; 3];
     for i in 0..3 {
         for j in 0..3 {
@@ -254,7 +254,7 @@ fn mat3_mul_f32(a: [[f32; 3]; 3], b: [[f32; 3]; 3]) -> [[f32; 3]; 3] {
 /// Gram-Schmidt re-orthonormalization of a 3x3 rotation matrix in pure `f32`
 /// (`det(R) == +1`), preventing numerical drift after iterative updates.
 #[inline]
-fn orthonormalize_rot_f32(r: [[f32; 3]; 3]) -> [[f32; 3]; 3] {
+pub(super) fn orthonormalize_rot_f32(r: [[f32; 3]; 3]) -> [[f32; 3]; 3] {
     let c0_sq = r[0][0] * r[0][0] + r[1][0] * r[1][0] + r[2][0] * r[2][0];
     if !c0_sq.is_finite() || c0_sq <= 1e-12 {
         return r;
@@ -290,7 +290,7 @@ fn orthonormalize_rot_f32(r: [[f32; 3]; 3]) -> [[f32; 3]; 3] {
 /// Solves symmetric positive-definite `6x6` system `A x = b` via pure-`f32`
 /// Cholesky `L L^T` using `rsqrt_positive_f32` (zero `fdiv.s`, zero `libm`).
 /// Only reads the lower triangle (`i >= j`) of `a`.
-fn cholesky_solve_6x6_f32(a: &[[f32; 6]; 6], b: &[f32; 6]) -> Option<[f32; 6]> {
+pub(super) fn cholesky_solve_6x6_f32(a: &[[f32; 6]; 6], b: &[f32; 6]) -> Option<[f32; 6]> {
     let mut l = [[0.0f32; 6]; 6];
     let mut inv_diag = [0.0f32; 6];
     for i in 0..6 {

@@ -67,12 +67,14 @@ pub use detection_dedup::{
     variant_detections_support_each_other,
 };
 pub use eidos_calibration::{
-    CalibrationStatus, CameraCalibration, CameraCalibrationF32, CameraExtrinsics, CameraIntrinsics,
-    DistortionCoefficients, KnownTag, KnownTagPoses, LensModel, MultiTagConfigF32, MultiTagPose,
-    MultiTagPoseConfig, MultiTagPoseSolutionF32, MultiTagTagPose, PnpRefineConfig, PoseCandidate,
-    PoseCandidateF32, PreparedCameraF32, Se3F32, Se3TransformF32, SquarePoseSolution,
-    SquarePoseSolutionF32, TagFieldObservationF32, TagFieldPoseF32, estimate_multitag_pose_f32,
-    placement_sigma_covariance,
+    CalibrationStatus, CameraCalibration, CameraCalibrationF32, CameraExtrinsicF32,
+    CameraExtrinsics, CameraIntrinsics, DistortionCoefficients, KnownTag, KnownTagPoses, LensModel,
+    MultiCamConfigF32, MultiCamPoseSolutionF32, MultiCamTagObservationF32, MultiTagConfigF32,
+    MultiTagPose, MultiTagPoseConfig, MultiTagPoseSolutionF32, MultiTagTagPose,
+    OneEuroPoseConfigF32, PnpRefineConfig, PoseCandidate, PoseCandidateF32, PreparedCameraF32,
+    Se3F32, Se3OneEuroFilterF32, Se3TransformF32, SquarePoseSolution, SquarePoseSolutionF32,
+    TagFieldObservationF32, TagFieldPoseF32, estimate_multicam_field_pose_f32,
+    estimate_multitag_pose_f32, placement_sigma_covariance,
 };
 use eidos_core::EidosError;
 use eidos_core::sync::{Mutex, OnceLock};

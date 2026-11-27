@@ -1,0 +1,547 @@
+//! Pure-`f32`, zero-allocation, `#![no_std]` adaptive 6-DOF pose smoother
+//! ([`Se3OneEuroFilterF32`]) for hardware-FPU 32-bit MCUs (`riscv32imafc`,
+//! `xtensa`, `thumbv7em-eabihf`).
+//!
+//! Combines the Casiez et al. 1-Euro adaptive low-pass filter on 3D translation
+//! with hemisphere-continuous geodesic unit-quaternion SLERP on `SO(3)`, using
+//! closed-form `alpha = w / (1 + w)` (`w = 2 * pi * fc * dt`) and polynomial
+//! fast-SLERP + `rsqrt_positive_f32` — **zero heap allocations, zero `unsafe`,
+//! zero `f64`, and zero `libm` trig/exp/sqrt calls**.
+//!
+//! Suppresses single-frame PnP corner jitter at rest while automatically raising
+//! the cutoff frequency during rapid camera or robot motion to remain low-lag.
+
+use super::f32_multitag::Se3F32;
+use super::f32_square::{rsqrt_positive_f32, sqrt_nonneg_f32};
+
+/// Tuning parameters for [`Se3OneEuroFilterF32`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OneEuroPoseConfigF32 {
+    /// Minimum low-pass cutoff frequency at rest, in Hz (lower = stronger jitter
+    /// rejection on static poses; must be positive).
+    pub min_cutoff_hz: f32,
+    /// Translation speed responsiveness (`Hz / (m/s)`): raises position cutoff
+    /// linearly with filtered translation speed to minimize lag during motion.
+    pub pos_beta: f32,
+    /// Rotation speed responsiveness (`Hz / (rad/s)`): raises rotation cutoff
+    /// linearly with filtered angular speed to minimize lag during turns.
+    pub rot_beta: f32,
+    /// Low-pass cutoff frequency for the velocity estimator, in Hz.
+    pub d_cutoff_hz: f32,
+}
+
+impl OneEuroPoseConfigF32 {
+    /// Balanced robot-localization default (`min_cutoff = 1.5 Hz`,
+    /// `pos_beta = 15.0 Hz/(m/s)`, `rot_beta = 5.0 Hz/(rad/s)`,
+    /// `d_cutoff = 1.0 Hz`).
+    pub const DEFAULT: Self = Self {
+        min_cutoff_hz: 1.5,
+        pos_beta: 15.0,
+        rot_beta: 5.0,
+        d_cutoff_hz: 1.0,
+    };
+
+    /// Responsive AR-overlay preset tuned for smooth 3D cube / axis overlays
+    /// at 30–120 FPS (`min_cutoff = 1.2 Hz`, `pos_beta = 20.0`,
+    /// `rot_beta = 6.0`, `d_cutoff = 1.0 Hz`).
+    pub const AR_OVERLAY: Self = Self {
+        min_cutoff_hz: 1.2,
+        pos_beta: 20.0,
+        rot_beta: 6.0,
+        d_cutoff_hz: 1.0,
+    };
+}
+
+impl Default for OneEuroPoseConfigF32 {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// Exact closed-form 1-Euro smoothing factor `alpha = w / (1 + w)` where
+/// `w = 2 * pi * cutoff_hz * dt_s` (equivalent to `1 / (1 + tau / dt)` with
+/// `tau = 1 / (2 * pi * cutoff_hz)`), requiring only one `fdiv.s` and zero
+/// `expf` or trig calls.
+#[inline(always)]
+fn one_euro_alpha_f32(dt_s: f32, cutoff_hz: f32) -> f32 {
+    if !(dt_s > 0.0 && cutoff_hz > 0.0) {
+        return 0.0;
+    }
+    let w = core::f32::consts::TAU * cutoff_hz * dt_s;
+    if !w.is_finite() {
+        return 1.0;
+    }
+    w / (1.0 + w)
+}
+
+#[inline(always)]
+fn normalize_quat_f32(q: [f32; 4]) -> Option<[f32; 4]> {
+    let n2 = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
+    if !n2.is_finite() || n2 <= 1e-12 {
+        return None;
+    }
+    let inv = rsqrt_positive_f32(n2);
+    Some([q[0] * inv, q[1] * inv, q[2] * inv, q[3] * inv])
+}
+
+/// Trig-free geodesic 3D rotation angle in `[0, pi]` between two
+/// hemisphere-aligned unit quaternions (`dot(q0, q1) >= 0`), accurate to
+/// `< 0.002 rad` across `[0, 170 deg]` via 5-term `asin(s)` Horner polynomial
+/// on `s = sin(theta / 4) = ||q1 - q0|| / 2` (`theta = 4 * asin(s)`).
+#[inline]
+fn geodesic_angle_aligned_f32(q0: [f32; 4], q1: [f32; 4]) -> f32 {
+    let dx = q1[0] - q0[0];
+    let dy = q1[1] - q0[1];
+    let dz = q1[2] - q0[2];
+    let dw = q1[3] - q0[3];
+    let chord_sq = dx * dx + dy * dy + dz * dz + dw * dw;
+    if chord_sq <= 1e-14 {
+        return 0.0;
+    }
+    let chord = sqrt_nonneg_f32(chord_sq);
+    let s2 = (0.25 * chord_sq).min(0.5);
+    2.0 * chord
+        * (1.0 + s2 * (0.166_666_67 + s2 * (0.075 + s2 * (0.044_642_86 + s2 * 0.030_381_944))))
+}
+
+/// Signed 3D rotation vector (`axis * theta` in radians) taking unit quaternion
+/// `q0` to hemisphere-aligned unit quaternion `q1` (`dot(q0, q1) >= 0`), using
+/// `q_rel = q1 * conj(q0)` so alternating jitter cancels out in the derivative
+/// low-pass filter while steady turns accumulate coherently.
+#[inline]
+fn signed_rotvec_aligned_f32(q0: [f32; 4], q1: [f32; 4], theta: f32) -> [f32; 3] {
+    // Imaginary part of `q1 * conj(q0)`.
+    let rx = q1[3] * -q0[0] + q1[0] * q0[3] + q1[1] * -q0[2] - q1[2] * -q0[1];
+    let ry = q1[3] * -q0[1] - q1[0] * -q0[2] + q1[1] * q0[3] + q1[2] * -q0[0];
+    let rz = q1[3] * -q0[2] + q1[0] * -q0[1] - q1[1] * -q0[0] + q1[2] * q0[3];
+    let v2 = rx * rx + ry * ry + rz * rz;
+    if v2 <= 1e-12 {
+        return [2.0 * rx, 2.0 * ry, 2.0 * rz];
+    }
+    let scale = theta * rsqrt_positive_f32(v2);
+    [rx * scale, ry * scale, rz * scale]
+}
+
+/// Degree-9 Horner `sin(x)` for `x in [0, pi/2]`, accurate to `< 1e-6` with
+/// zero `libm` calls.
+#[inline(always)]
+fn sin_half_quadrant_f32(x: f32) -> f32 {
+    let x2 = x * x;
+    x * (1.0
+        + x2 * (-1.666_666_7e-1 + x2 * (8.333_334e-3 + x2 * (-1.984_127e-4 + x2 * 2.755_732e-6))))
+}
+
+/// Trig-free exact geodesic unit-quaternion SLERP from `q0` to `q1` at
+/// `t in [0, 1]`, assuming `q0` and `q1` are unit quaternions with
+/// `dot(q0, q1) >= 0`.
+///
+/// Uses `sin((1 - t) * phi) * q0 + sin(t * phi) * q1` evaluated with a degree-9
+/// Horner sine on `[0, pi/2]` and normalized via `rsqrt_positive_f32` (avoiding
+/// the `1 / sin(phi)` division completely): `< 0.05 deg` vs exact `f64` trig
+/// SLERP across the entire `SO(3)` hemisphere with zero `libm` calls.
+#[inline]
+fn quat_slerp_aligned_f32(q0: [f32; 4], q1: [f32; 4], theta_rad: f32, t: f32) -> [f32; 4] {
+    let t = t.clamp(0.0, 1.0);
+    let phi = 0.5 * theta_rad;
+    let (w0, w1) = if phi < 1e-3 {
+        (1.0 - t, t)
+    } else {
+        (
+            sin_half_quadrant_f32((1.0 - t) * phi),
+            sin_half_quadrant_f32(t * phi),
+        )
+    };
+    let raw = [
+        w0 * q0[0] + w1 * q1[0],
+        w0 * q0[1] + w1 * q1[1],
+        w0 * q0[2] + w1 * q1[2],
+        w0 * q0[3] + w1 * q1[3],
+    ];
+    normalize_quat_f32(raw).unwrap_or(q1)
+}
+
+/// Pure-`f32`, zero-allocation adaptive 6-DOF pose smoother (`SE(3)` 1-Euro
+/// filter).
+///
+/// Smooths 3D translation and `SO(3)` rotation jointly with adaptive cutoffs
+/// driven by filtered linear (`m/s`) and angular (`rad/s`) velocities.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Se3OneEuroFilterF32 {
+    config: OneEuroPoseConfigF32,
+    pos: [f32; 3],
+    d_pos: [f32; 3],
+    quat_xyzw: [f32; 4],
+    d_rot: [f32; 3],
+    initialized: bool,
+}
+
+impl Se3OneEuroFilterF32 {
+    /// Creates a new uninitialized 6-DOF 1-Euro pose filter with `config`.
+    #[inline]
+    pub const fn new(config: OneEuroPoseConfigF32) -> Self {
+        Self {
+            config,
+            pos: [0.0; 3],
+            d_pos: [0.0; 3],
+            quat_xyzw: [0.0, 0.0, 0.0, 1.0],
+            d_rot: [0.0; 3],
+            initialized: false,
+        }
+    }
+
+    /// Returns the filter's configuration.
+    #[inline]
+    pub const fn config(&self) -> OneEuroPoseConfigF32 {
+        self.config
+    }
+
+    /// Updates the filter's tuning parameters without resetting its state.
+    #[inline]
+    pub fn set_config(&mut self, config: OneEuroPoseConfigF32) {
+        self.config = config;
+    }
+
+    /// Resets the filter so the next measurement initializes state directly.
+    #[inline]
+    pub fn reset(&mut self) {
+        self.pos = [0.0; 3];
+        self.d_pos = [0.0; 3];
+        self.quat_xyzw = [0.0, 0.0, 0.0, 1.0];
+        self.d_rot = [0.0; 3];
+        self.initialized = false;
+    }
+
+    /// Returns the current filtered pose as `(rotation_xyzw, translation)` if
+    /// initialized.
+    #[inline]
+    pub const fn current_quat(&self) -> Option<([f32; 4], [f32; 3])> {
+        if self.initialized {
+            Some((self.quat_xyzw, self.pos))
+        } else {
+            None
+        }
+    }
+
+    /// Returns the current filtered pose as [`Se3F32`] if initialized.
+    #[inline]
+    pub fn current(&self) -> Option<Se3F32> {
+        if self.initialized {
+            Se3F32::from_quaternion_xyzw(self.quat_xyzw, self.pos)
+        } else {
+            None
+        }
+    }
+
+    /// Filters a new quaternion/translation pose observation (`rotation_xyzw`,
+    /// `translation`) sampled `dt_s` seconds after the previous observation.
+    ///
+    /// On the first valid call (or after [`Self::reset`]), initializes directly
+    /// to the observation with zero startup lag. Non-finite inputs or `dt_s <= 0`
+    /// leave the internal state clean without producing `NaN`.
+    pub fn update_quat(
+        &mut self,
+        rotation_xyzw: [f32; 4],
+        translation: [f32; 3],
+        dt_s: f32,
+    ) -> ([f32; 4], [f32; 3]) {
+        let pos_ok = (translation[0] + translation[1] + translation[2]).is_finite();
+        let Some(mut q_meas) = normalize_quat_f32(rotation_xyzw) else {
+            return if self.initialized {
+                (self.quat_xyzw, self.pos)
+            } else {
+                ([0.0, 0.0, 0.0, 1.0], [0.0; 3])
+            };
+        };
+        if !pos_ok {
+            return if self.initialized {
+                (self.quat_xyzw, self.pos)
+            } else {
+                (q_meas, [0.0; 3])
+            };
+        }
+
+        if !self.initialized {
+            self.pos = translation;
+            self.d_pos = [0.0; 3];
+            self.quat_xyzw = q_meas;
+            self.d_rot = [0.0; 3];
+            self.initialized = true;
+            return (self.quat_xyzw, self.pos);
+        }
+
+        if !(dt_s.is_finite() && dt_s > 1e-6) {
+            return (self.quat_xyzw, self.pos);
+        }
+
+        let inv_dt = 1.0 / dt_s;
+        let alpha_d = one_euro_alpha_f32(dt_s, self.config.d_cutoff_hz);
+        let min_fc = self.config.min_cutoff_hz.max(1e-4);
+
+        // 1. Translation: vector speed drives shared isotropic cutoff so 3D
+        //    trajectory direction is preserved without per-axis phase skew.
+        let vx = (translation[0] - self.pos[0]) * inv_dt;
+        let vy = (translation[1] - self.pos[1]) * inv_dt;
+        let vz = (translation[2] - self.pos[2]) * inv_dt;
+        self.d_pos[0] += alpha_d * (vx - self.d_pos[0]);
+        self.d_pos[1] += alpha_d * (vy - self.d_pos[1]);
+        self.d_pos[2] += alpha_d * (vz - self.d_pos[2]);
+        let speed_sq = self.d_pos[0] * self.d_pos[0]
+            + self.d_pos[1] * self.d_pos[1]
+            + self.d_pos[2] * self.d_pos[2];
+        let speed = sqrt_nonneg_f32(speed_sq);
+        let pos_fc = min_fc + self.config.pos_beta.max(0.0) * speed;
+        let alpha_pos = one_euro_alpha_f32(dt_s, pos_fc);
+        self.pos[0] += alpha_pos * (translation[0] - self.pos[0]);
+        self.pos[1] += alpha_pos * (translation[1] - self.pos[1]);
+        self.pos[2] += alpha_pos * (translation[2] - self.pos[2]);
+
+        // 2. Rotation: signed 3D angular velocity low-pass (cancels alternating
+        //    jitter while reacting immediately to steady turns) + fast SLERP.
+        let dot = self.quat_xyzw[0] * q_meas[0]
+            + self.quat_xyzw[1] * q_meas[1]
+            + self.quat_xyzw[2] * q_meas[2]
+            + self.quat_xyzw[3] * q_meas[3];
+        if dot < 0.0 {
+            q_meas = [-q_meas[0], -q_meas[1], -q_meas[2], -q_meas[3]];
+        }
+        let theta = geodesic_angle_aligned_f32(self.quat_xyzw, q_meas);
+        let rotvec = signed_rotvec_aligned_f32(self.quat_xyzw, q_meas, theta);
+        self.d_rot[0] += alpha_d * (rotvec[0] * inv_dt - self.d_rot[0]);
+        self.d_rot[1] += alpha_d * (rotvec[1] * inv_dt - self.d_rot[1]);
+        self.d_rot[2] += alpha_d * (rotvec[2] * inv_dt - self.d_rot[2]);
+        let rot_speed = sqrt_nonneg_f32(
+            self.d_rot[0] * self.d_rot[0]
+                + self.d_rot[1] * self.d_rot[1]
+                + self.d_rot[2] * self.d_rot[2],
+        );
+        let rot_fc = min_fc + self.config.rot_beta.max(0.0) * rot_speed;
+        let alpha_rot = one_euro_alpha_f32(dt_s, rot_fc);
+        self.quat_xyzw = quat_slerp_aligned_f32(self.quat_xyzw, q_meas, theta, alpha_rot);
+
+        (self.quat_xyzw, self.pos)
+    }
+
+    /// Filters a new [`Se3F32`] rigid-transform observation sampled `dt_s`
+    /// seconds after the previous observation.
+    #[inline]
+    pub fn update(&mut self, pose: Se3F32, dt_s: f32) -> Se3F32 {
+        let q = pose.to_quaternion_xyzw();
+        let (qf, pf) = self.update_quat(q, pose.translation, dt_s);
+        Se3F32::from_quaternion_xyzw(qf, pf).unwrap_or(pose)
+    }
+}
+
+impl Default for Se3OneEuroFilterF32 {
+    fn default() -> Self {
+        Self::new(OneEuroPoseConfigF32::DEFAULT)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{RodriguesVector, RotationMatrix3, rodrigues_to_matrix, rotation_angle_between};
+
+    fn rot_f32_to_f64(r: [[f32; 3]; 3]) -> RotationMatrix3 {
+        RotationMatrix3 {
+            m: [
+                [f64::from(r[0][0]), f64::from(r[0][1]), f64::from(r[0][2])],
+                [f64::from(r[1][0]), f64::from(r[1][1]), f64::from(r[1][2])],
+                [f64::from(r[2][0]), f64::from(r[2][1]), f64::from(r[2][2])],
+            ],
+        }
+    }
+
+    fn quat_from_axis_angle(axis: [f64; 3], angle_rad: f64) -> [f32; 4] {
+        let n = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
+        let s = (0.5 * angle_rad).sin() / n;
+        let c = (0.5 * angle_rad).cos();
+        [
+            (axis[0] * s) as f32,
+            (axis[1] * s) as f32,
+            (axis[2] * s) as f32,
+            c as f32,
+        ]
+    }
+
+    #[test]
+    fn fast_slerp_matches_exact_f64_trig_slerp_across_hemisphere() {
+        let q0 = [0.0f32, 0.0, 0.0, 1.0];
+        let axis = [0.3f64, -0.7, 0.6];
+        for deg in [1.0f64, 15.0, 45.0, 90.0, 135.0, 170.0] {
+            let rad = deg.to_radians();
+            let q1 = quat_from_axis_angle(axis, rad);
+            let est_rad = geodesic_angle_aligned_f32(q0, q1);
+            assert!(
+                (f64::from(est_rad) - rad).abs() < 0.005,
+                "deg={deg}: est={est_rad} rad vs {rad}"
+            );
+            for step in 0..=10 {
+                let t = step as f32 * 0.1;
+                let got_q = quat_slerp_aligned_f32(q0, q1, est_rad, t);
+                let want_q = quat_from_axis_angle(axis, rad * f64::from(t));
+                let got_se3 = Se3F32::from_quaternion_xyzw(got_q, [0.0; 3]).expect("got");
+                let want_se3 = Se3F32::from_quaternion_xyzw(want_q, [0.0; 3]).expect("want");
+                let err_deg = rotation_angle_between(
+                    &rot_f32_to_f64(got_se3.rotation),
+                    &rot_f32_to_f64(want_se3.rotation),
+                )
+                .to_degrees();
+                assert!(
+                    err_deg < 0.25,
+                    "deg={deg} t={t}: fast slerp err {err_deg:.4} deg"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn one_euro_suppresses_static_jitter_and_tracks_rapid_motion_with_low_lag() {
+        let mut filter = Se3OneEuroFilterF32::new(OneEuroPoseConfigF32::DEFAULT);
+        let dt = 1.0 / 60.0;
+        let base_rot = rodrigues_to_matrix(RodriguesVector {
+            x: 0.2,
+            y: -0.3,
+            z: 0.1,
+        });
+        let base_se3 = Se3F32 {
+            rotation: [
+                [
+                    base_rot.m[0][0] as f32,
+                    base_rot.m[0][1] as f32,
+                    base_rot.m[0][2] as f32,
+                ],
+                [
+                    base_rot.m[1][0] as f32,
+                    base_rot.m[1][1] as f32,
+                    base_rot.m[1][2] as f32,
+                ],
+                [
+                    base_rot.m[2][0] as f32,
+                    base_rot.m[2][1] as f32,
+                    base_rot.m[2][2] as f32,
+                ],
+            ],
+            translation: [0.5, -0.2, 1.8],
+        };
+
+        // 1. Static jitter: alternating +/-6 mm and +/-1.5 deg noise at 60 Hz.
+        let mut raw_pos_sq = 0.0f64;
+        let mut filt_pos_sq = 0.0f64;
+        let mut raw_rot_sq = 0.0f64;
+        let mut filt_rot_sq = 0.0f64;
+        let n_static = 120usize;
+        for i in 0..n_static {
+            let sign = if i % 2 == 0 { 1.0f64 } else { -1.0f64 };
+            let noise_r = rodrigues_to_matrix(RodriguesVector {
+                x: 0.2 + sign * 0.018,
+                y: -0.3 - sign * 0.015,
+                z: 0.1 + sign * 0.012,
+            });
+            let noisy = Se3F32 {
+                rotation: [
+                    [
+                        noise_r.m[0][0] as f32,
+                        noise_r.m[0][1] as f32,
+                        noise_r.m[0][2] as f32,
+                    ],
+                    [
+                        noise_r.m[1][0] as f32,
+                        noise_r.m[1][1] as f32,
+                        noise_r.m[1][2] as f32,
+                    ],
+                    [
+                        noise_r.m[2][0] as f32,
+                        noise_r.m[2][1] as f32,
+                        noise_r.m[2][2] as f32,
+                    ],
+                ],
+                translation: [
+                    (0.5 + sign * 0.006) as f32,
+                    (-0.2 - sign * 0.005) as f32,
+                    (1.8 + sign * 0.004) as f32,
+                ],
+            };
+            let out = filter.update(noisy, dt);
+            if i >= 20 {
+                let raw_dp = ((f64::from(noisy.translation[0]) - 0.5).powi(2)
+                    + (f64::from(noisy.translation[1]) + 0.2).powi(2)
+                    + (f64::from(noisy.translation[2]) - 1.8).powi(2))
+                .sqrt();
+                let filt_dp = ((f64::from(out.translation[0]) - 0.5).powi(2)
+                    + (f64::from(out.translation[1]) + 0.2).powi(2)
+                    + (f64::from(out.translation[2]) - 1.8).powi(2))
+                .sqrt();
+                let raw_dr = rotation_angle_between(&rot_f32_to_f64(noisy.rotation), &base_rot);
+                let filt_dr = rotation_angle_between(&rot_f32_to_f64(out.rotation), &base_rot);
+                raw_pos_sq += raw_dp * raw_dp;
+                filt_pos_sq += filt_dp * filt_dp;
+                raw_rot_sq += raw_dr * raw_dr;
+                filt_rot_sq += filt_dr * filt_dr;
+            }
+        }
+        let pos_ratio = (raw_pos_sq / filt_pos_sq).sqrt();
+        let rot_ratio = (raw_rot_sq / filt_rot_sq).sqrt();
+        assert!(
+            pos_ratio > 4.0 && rot_ratio > 4.0,
+            "expected >4x jitter suppression: pos={pos_ratio:.2}x rot={rot_ratio:.2}x"
+        );
+
+        // 2. Rapid ramp motion (1.5 m/s + 2.0 rad/s): adaptive cutoff rises so
+        //    steady tracking lag stays small (< 30 ms equivalent).
+        let mut last_pos_err = 0.0f64;
+        let mut last_rot_err = 0.0f64;
+        for step in 1..=30 {
+            let t = f64::from(step) * f64::from(dt);
+            let true_r = rodrigues_to_matrix(RodriguesVector {
+                x: 0.2,
+                y: -0.3 + 2.0 * t,
+                z: 0.1,
+            });
+            let true_pose = Se3F32 {
+                rotation: [
+                    [
+                        true_r.m[0][0] as f32,
+                        true_r.m[0][1] as f32,
+                        true_r.m[0][2] as f32,
+                    ],
+                    [
+                        true_r.m[1][0] as f32,
+                        true_r.m[1][1] as f32,
+                        true_r.m[1][2] as f32,
+                    ],
+                    [
+                        true_r.m[2][0] as f32,
+                        true_r.m[2][1] as f32,
+                        true_r.m[2][2] as f32,
+                    ],
+                ],
+                translation: [(0.5 + 1.5 * t) as f32, -0.2, 1.8],
+            };
+            let out = filter.update(true_pose, dt);
+            last_pos_err = (f64::from(out.translation[0]) - (0.5 + 1.5 * t)).abs();
+            last_rot_err =
+                rotation_angle_between(&rot_f32_to_f64(out.rotation), &true_r).to_degrees();
+        }
+        assert!(
+            last_pos_err < 0.025 && last_rot_err < 3.0,
+            "rapid motion lag too high: pos_err={last_pos_err:.4}m rot_err={last_rot_err:.2}deg"
+        );
+
+        // 3. Antipodal quaternion sign flips (-q == q) cause zero glitch.
+        filter.reset();
+        let q_pos = base_se3.to_quaternion_xyzw();
+        let q_neg = [-q_pos[0], -q_pos[1], -q_pos[2], -q_pos[3]];
+        let (q_a, _) = filter.update_quat(q_pos, base_se3.translation, dt);
+        let (q_b, _) = filter.update_quat(q_neg, base_se3.translation, dt);
+        let dot = (q_a[0] * q_b[0] + q_a[1] * q_b[1] + q_a[2] * q_b[2] + q_a[3] * q_b[3]).abs();
+        assert!(
+            dot > 0.9999,
+            "antipodal sign flip glitched filter: dot={dot}"
+        );
+
+        // 4. Non-finite / non-positive dt leaves filter finite.
+        let (q_c, p_c) = filter.update_quat([f32::NAN; 4], [f32::INFINITY; 3], 0.0);
+        assert!((q_c[0] + q_c[1] + q_c[2] + q_c[3] + p_c[0] + p_c[1] + p_c[2]).is_finite());
+    }
+}

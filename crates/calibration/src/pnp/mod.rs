@@ -32,6 +32,8 @@ use crate::{
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
+pub mod f32_filter;
+pub mod f32_multicam;
 pub mod f32_multitag;
 mod f32_square;
 mod general;
@@ -42,6 +44,11 @@ mod rvv;
 #[cfg(all(feature = "x86", target_arch = "x86_64"))]
 mod x86;
 
+pub use f32_filter::{OneEuroPoseConfigF32, Se3OneEuroFilterF32};
+pub use f32_multicam::{
+    CameraExtrinsicF32, MultiCamConfigF32, MultiCamPoseSolutionF32, MultiCamTagObservationF32,
+    estimate_multicam_field_pose_f32,
+};
 pub use f32_multitag::{
     MultiTagConfigF32, MultiTagPoseSolutionF32, Se3F32, TagFieldObservationF32, TagFieldPoseF32,
     estimate_multitag_pose_f32,

@@ -43,6 +43,8 @@ pub struct ArucoSmokeSummary {
     pub pose_f32_cube: Option<[(f32, f32); 8]>,
     #[cfg(feature = "aruco-pose-f32")]
     pub multitag_f32_z_mm: Option<i32>,
+    #[cfg(feature = "aruco-pose-f32")]
+    pub multicam_f32_z_mm: Option<i32>,
 }
 
 /// Renders a crisp synthetic `WIDTH x HEIGHT` `R8` frame containing a single
@@ -168,7 +170,7 @@ pub fn run_aruco_smoke() -> EidosResult<ArucoSmokeSummary> {
         });
 
     #[cfg(feature = "aruco-pose-f32")]
-    let (pose_f32_z_mm, pose_f32_axes, pose_f32_cube, multitag_f32_z_mm) = {
+    let (pose_f32_z_mm, pose_f32_axes, pose_f32_cube, multitag_f32_z_mm, multicam_f32_z_mm) = {
         let cal = eidos_aruco::CameraCalibrationF32::pinhole(180.0, 180.0, 80.0, 60.0);
         let mut batch = alloc::vec::Vec::new();
         let _ = eidos_aruco::estimate_tag_poses_f32_with_executor(
@@ -179,26 +181,52 @@ pub fn run_aruco_smoke() -> EidosResult<ArucoSmokeSummary> {
             &eidos_core::InlineExecutor,
             &mut batch,
         );
-        let mt_z = batch.first().and_then(|sol| {
-            let prep = eidos_aruco::PreparedCameraF32::new(&cal)?;
-            let obs = [eidos_aruco::TagFieldObservationF32 {
-                field_pose: eidos_aruco::TagFieldPoseF32 {
+        let (mt_z, mc_z) = batch
+            .first()
+            .and_then(|sol| {
+                let prep = eidos_aruco::PreparedCameraF32::new(&cal)?;
+                let id_se3 = eidos_aruco::Se3F32 {
+                    rotation: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                    translation: [0.0, 0.0, 0.0],
+                };
+                let fp = eidos_aruco::TagFieldPoseF32 {
                     tag_id: sol.id as u16,
                     tag_size_m: 0.16,
-                    field_from_tag: eidos_aruco::Se3F32 {
-                        rotation: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-                        translation: [0.0, 0.0, 0.0],
-                    },
-                },
-                corners: sol.corners,
-            }];
-            let mt = eidos_aruco::estimate_multitag_pose_f32(
-                &obs,
-                &prep,
-                &eidos_aruco::MultiTagConfigF32::DEFAULT,
-            )?;
-            Some((mt.camera_from_field.translation[2] * 1000.0) as i32)
-        });
+                    field_from_tag: id_se3,
+                };
+                let obs = [eidos_aruco::TagFieldObservationF32 {
+                    field_pose: fp,
+                    corners: sol.corners,
+                }];
+                let mt = eidos_aruco::estimate_multitag_pose_f32(
+                    &obs,
+                    &prep,
+                    &eidos_aruco::MultiTagConfigF32::DEFAULT,
+                )?;
+                let cams = [eidos_aruco::CameraExtrinsicF32 {
+                    camera_id: 0,
+                    robot_from_camera: id_se3,
+                    camera: prep,
+                }];
+                let mc_obs = [eidos_aruco::MultiCamTagObservationF32 {
+                    camera_id: 0,
+                    field_pose: fp,
+                    corners: sol.corners,
+                }];
+                let mc = eidos_aruco::estimate_multicam_field_pose_f32(
+                    &cams,
+                    &mc_obs,
+                    &eidos_aruco::MultiCamConfigF32::DEFAULT,
+                )?;
+                let mut filter = eidos_aruco::Se3OneEuroFilterF32::default();
+                let _ = filter.update(mt.camera_from_field, 1.0 / 60.0);
+                let smoothed = filter.update(mc.robot_from_field, 1.0 / 60.0);
+                Some((
+                    (mt.camera_from_field.translation[2] * 1000.0) as i32,
+                    (smoothed.translation[2] * 1000.0) as i32,
+                ))
+            })
+            .map_or((None, None), |(a, b)| (Some(a), Some(b)));
         batch
             .first()
             .and_then(|sol| {
@@ -207,8 +235,8 @@ pub fn run_aruco_smoke() -> EidosResult<ArucoSmokeSummary> {
                 let cube = eidos_aruco::project_tag_cube_f32(&pose, &cal, 0.16)?;
                 Some(((pose.translation[2] * 1000.0) as i32, axes, cube))
             })
-            .map_or((None, None, None, mt_z), |(z, a, c)| {
-                (Some(z), Some(a), Some(c), mt_z)
+            .map_or((None, None, None, mt_z, mc_z), |(z, a, c)| {
+                (Some(z), Some(a), Some(c), mt_z, mc_z)
             })
     };
 
@@ -230,5 +258,7 @@ pub fn run_aruco_smoke() -> EidosResult<ArucoSmokeSummary> {
         pose_f32_cube,
         #[cfg(feature = "aruco-pose-f32")]
         multitag_f32_z_mm,
+        #[cfg(feature = "aruco-pose-f32")]
+        multicam_f32_z_mm,
     })
 }
