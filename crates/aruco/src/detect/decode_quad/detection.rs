@@ -305,7 +305,19 @@ impl QuadDetectionDecoder {
         let descriptor = frame.descriptor();
         let frame_size = (descriptor.width, descriptor.height);
         let grid_source = GridSource::Plane(plane_guard);
-        if exec.worker_count() <= 1 || candidates.len() <= 1 {
+        let worker_count = exec.worker_count();
+        // When `N` is not divisible by `worker_count` (e.g. 1, 3, or 5 tags on
+        // 2 cores) and single-pass `FAST` refinement (`polish_radius == 0.0`) is
+        // active, split the `4 * N` independent quad sides evenly across cores
+        // (e.g. 10 + 10 instead of 12 + 8 for 5 tags) so no core sits idle on
+        // the extra tag, then verify the already-refined quads.
+        const MAX_SIDE_BALANCED_TAGS: usize = 16;
+        let use_side_balance = worker_count > 1
+            && refiner_config.polish_radius == 0.0
+            && candidates.len() <= MAX_SIDE_BALANCED_TAGS
+            && !candidates.len().is_multiple_of(worker_count);
+
+        if worker_count <= 1 || (candidates.len() <= 1 && !use_side_balance) {
             relock_range_into(
                 &self.decoder,
                 self.sampler.config().border_bits,
@@ -314,6 +326,7 @@ impl QuadDetectionDecoder {
                 frame_size,
                 candidates,
                 0..candidates.len(),
+                None,
                 refiner_config,
                 marker_cells,
                 validation,
@@ -329,12 +342,143 @@ impl QuadDetectionDecoder {
             return Ok(());
         }
 
-        let needed_workers = exec.worker_count();
+        let needed_workers = worker_count;
         if self.band_workers.len() < needed_workers {
             self.band_workers.resize_with(needed_workers, || {
                 eidos_core::sync::Mutex::new(DecodeBandWorker::default())
             });
         }
+
+        let mut pre_refined_buf = [RefinedQuad {
+            corners: [PointF::default(); 4],
+            refined: false,
+        }; MAX_SIDE_BALANCED_TAGS];
+        let pre_refined: Option<&[RefinedQuad]> = if use_side_balance {
+            let n_tags = candidates.len();
+            let total_sides = n_tags * 4;
+            for slot in self.band_workers.iter_mut() {
+                let worker = match slot.get_mut() {
+                    Ok(w) => w,
+                    Err(p) => p.into_inner(),
+                };
+                worker.side_lines.clear();
+            }
+            let plane = grid_source.plane().expect("GridSource::Plane has plane");
+            let workers = &self.band_workers;
+            let side_overflow = eidos_core::sync::Mutex::new(Vec::<(
+                usize,
+                Option<(crate::decode::corner_refine::Line, f32)>,
+            )>::new());
+
+            exec.run_bands(total_sides, |band_idx, side_range| {
+                let eval_side = |s: usize| -> Option<(crate::decode::corner_refine::Line, f32)> {
+                    let cand = &candidates[s >> 2];
+                    let pred_side_sq_sum = relock_side_sq_sum(&cand.corners);
+                    let max_jump_sq = cand.max_corner_jump * cand.max_corner_jump;
+                    if !pred_side_sq_sum.is_finite()
+                        || pred_side_sq_sum < 4.0 * 64.0
+                        || !max_jump_sq.is_finite()
+                    {
+                        return None;
+                    }
+                    crate::decode::corner_refine::refine_wide_side_plane(
+                        plane,
+                        cand.corners,
+                        s & 3,
+                        refiner_config,
+                    )
+                };
+                if let Some(slot) = workers.get(band_idx) {
+                    let mut worker = match slot.lock() {
+                        Ok(g) => g,
+                        Err(p) => p.into_inner(),
+                    };
+                    for s in side_range {
+                        worker.side_lines.push((s, eval_side(s)));
+                    }
+                } else {
+                    let mut guard = match side_overflow.lock() {
+                        Ok(g) => g,
+                        Err(p) => p.into_inner(),
+                    };
+                    for s in side_range {
+                        guard.push((s, eval_side(s)));
+                    }
+                }
+            });
+
+            let mut all_sides = [None; MAX_SIDE_BALANCED_TAGS * 4];
+            for slot in self.band_workers.iter_mut() {
+                let worker = match slot.get_mut() {
+                    Ok(w) => w,
+                    Err(p) => p.into_inner(),
+                };
+                for &(s, line) in &worker.side_lines {
+                    if s < total_sides {
+                        all_sides[s] = line;
+                    }
+                }
+            }
+            for &(s, line) in &match side_overflow.into_inner() {
+                Ok(v) => v,
+                Err(p) => p.into_inner(),
+            } {
+                if s < total_sides {
+                    all_sides[s] = line;
+                }
+            }
+            for i in 0..n_tags {
+                let base = i * 4;
+                let sides = [
+                    all_sides[base],
+                    all_sides[base + 1],
+                    all_sides[base + 2],
+                    all_sides[base + 3],
+                ];
+                if let Some(refined) =
+                    crate::decode::corner_refine::intersect_wide_sides(candidates[i].corners, sides)
+                {
+                    pre_refined_buf[i] = RefinedQuad {
+                        corners: refined,
+                        refined: true,
+                    };
+                } else {
+                    pre_refined_buf[i] = RefinedQuad {
+                        corners: candidates[i].corners,
+                        refined: false,
+                    };
+                }
+            }
+            Some(&pre_refined_buf[..n_tags])
+        } else {
+            None
+        };
+
+        if candidates.len() <= 1 {
+            relock_range_into(
+                &self.decoder,
+                self.sampler.config().border_bits,
+                self.require_dark_border,
+                &grid_source,
+                frame_size,
+                candidates,
+                0..candidates.len(),
+                pre_refined,
+                refiner_config,
+                marker_cells,
+                validation,
+                detections,
+                corners,
+                matched_indices,
+            )?;
+            drop_repeated_and_nested_indexed(
+                &mut detections.items,
+                &mut corners.items,
+                matched_indices,
+            );
+            return Ok(());
+        }
+
         for slot in self.band_workers.iter_mut() {
             let worker = match slot.get_mut() {
                 Ok(w) => w,
@@ -374,6 +518,7 @@ impl QuadDetectionDecoder {
                     frame_size,
                     candidates,
                     range,
+                    pre_refined,
                     refiner_config,
                     marker_cells,
                     validation,
@@ -404,6 +549,7 @@ impl QuadDetectionDecoder {
                     frame_size,
                     candidates,
                     range,
+                    pre_refined,
                     refiner_config,
                     marker_cells,
                     validation,
@@ -723,6 +869,7 @@ fn relock_range_into(
     frame_size: (u32, u32),
     candidates: &[RelockCandidate],
     range: core::ops::Range<usize>,
+    pre_refined: Option<&[RefinedQuad]>,
     refiner_config: crate::CornerRefinerConfig,
     marker_cells: u8,
     validation: MarkerValidationConfig,
@@ -756,16 +903,21 @@ fn relock_range_into(
         {
             continue;
         }
-        // Gate 1: sub-pixel edge refinement on the single-lock luma/Bayer8 plane.
-        let refined = crate::decode::corner_refine::refine_one_plane(
-            plane,
-            RefinedQuad {
-                corners: cand.corners,
-                refined: false,
-            },
-            refiner_config,
-            marker_cells,
-        );
+        // Gate 1: sub-pixel edge refinement on the single-lock luma/Bayer8 plane
+        // (reuses side-balanced pre-refined corners when provided).
+        let refined = if let Some(pre) = pre_refined {
+            pre[range.start + local_idx]
+        } else {
+            crate::decode::corner_refine::refine_one_plane(
+                plane,
+                RefinedQuad {
+                    corners: cand.corners,
+                    refined: false,
+                },
+                refiner_config,
+                marker_cells,
+            )
+        };
         if !refined.refined {
             continue;
         }

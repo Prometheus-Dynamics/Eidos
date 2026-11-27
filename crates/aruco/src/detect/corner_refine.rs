@@ -717,9 +717,116 @@ enum Pass {
 
 /// A fitted line: a point on it and its unit direction.
 #[derive(Clone, Copy)]
-struct Line {
+pub(crate) struct Line {
     point: PointF,
     dir: PointF,
+}
+
+/// Fits one side `side in 0..4` of `corners` using `Pass::Wide(STAGE_WIDE_DENSITY)`
+/// (`polish_radius == 0.0`, no ramp measurement), returning `(fitted_line, side_radius)`.
+///
+/// Bit-identical to the corresponding side iteration of [`refine_one_plane`] so
+/// multi-core executors can balance `4 * N` independent sides evenly across cores
+/// when `N` is not divisible by `worker_count` (e.g. 1, 3, or 5 tags on 2 cores).
+pub(crate) fn refine_wide_side_plane(
+    plane: StridedLuma<'_>,
+    corners: [PointF; 4],
+    side: usize,
+    config: CornerRefinerConfig,
+) -> Option<(Line, f32)> {
+    let max_samples = config.max_side_samples.clamp(4, MAX_SIDE_SAMPLES);
+    let centre = PointF {
+        x: (corners[0].x + corners[1].x + corners[2].x + corners[3].x) * 0.25,
+        y: (corners[0].y + corners[1].y + corners[2].y + corners[3].y) * 0.25,
+    };
+    let (a, b) = (corners[side], corners[(side + 1) % 4]);
+    let length = distance(a, b);
+    if length.is_nan() || length < MIN_SIDE_LENGTH {
+        return None;
+    }
+    let dir = PointF {
+        x: (b.x - a.x) / length,
+        y: (b.y - a.y) / length,
+    };
+    let mut normal = PointF {
+        x: -dir.y,
+        y: dir.x,
+    };
+    let mid = PointF {
+        x: (a.x + b.x) * 0.5,
+        y: (a.y + b.y) * 0.5,
+    };
+    if (mid.x - centre.x) * normal.x + (mid.y - centre.y) * normal.y < 0.0 {
+        normal = PointF {
+            x: -normal.x,
+            y: -normal.y,
+        };
+    }
+    let side_radius = (config.search_rate * length)
+        .clamp(config.min_radius, config.max_radius)
+        .min(((MAX_PROFILE - 1) as f32 * PROFILE_STEP) * 0.5);
+    let samples = ((length * STAGE_WIDE_DENSITY) as usize).clamp(4, max_samples);
+    let span = 0.7f32;
+    let first = (1.0 - span) * 0.5;
+    let needed = samples / 2 + 1;
+    let inv_denom = 1.0 / (samples - 1) as f32;
+    let dx_ab = b.x - a.x;
+    let dy_ab = b.y - a.y;
+    let step_t = span * inv_denom;
+    let mut px = dx_ab * first + a.x;
+    let mut py = dy_ab * first + a.y;
+    let step_px = dx_ab * step_t;
+    let step_py = dy_ab * step_t;
+    let mut points = [PointF::default(); MAX_SIDE_SAMPLES];
+    let weights = [1.0f32; MAX_SIDE_SAMPLES];
+    let mut count = 0usize;
+    for sample_idx in 0..samples {
+        let p = PointF { x: px, y: py };
+        px += step_px;
+        py += step_py;
+        if let Some((offset, _, _)) =
+            edge_offset(plane, p, normal, side_radius, config.min_step, false, false)
+        {
+            points[count] = PointF {
+                x: normal.x * offset + p.x,
+                y: normal.y * offset + p.y,
+            };
+            count += 1;
+        } else if count + (samples - 1 - sample_idx) < needed {
+            return None;
+        }
+    }
+    if count < needed {
+        return None;
+    }
+    Some((fit_line(&points[..count], &weights[..count]), side_radius))
+}
+
+/// Intersects the 4 independently fitted sides from [`refine_wide_side_plane`]
+/// and checks the `2 * max_radius` corner displacement bound (bit-identical to
+/// [`refine_pass_timed`]).
+pub(crate) fn intersect_wide_sides(
+    corners: [PointF; 4],
+    sides: [Option<(Line, f32)>; 4],
+) -> Option<[PointF; 4]> {
+    let (l0, r0) = sides[0]?;
+    let (l1, r1) = sides[1]?;
+    let (l2, r2) = sides[2]?;
+    let (l3, r3) = sides[3]?;
+    let lines = [l0, l1, l2, l3];
+    let max_radius = r0.max(r1).max(r2).max(r3);
+    let mut refined = [PointF::default(); 4];
+    let max_disp_sq = (2.0 * max_radius) * (2.0 * max_radius);
+    for corner in 0..4 {
+        let point = intersect(lines[(corner + 3) % 4], lines[corner])?;
+        refined[corner] = point;
+        let dx = refined[corner].x - corners[corner].x;
+        let dy = refined[corner].y - corners[corner].y;
+        if dx * dx + dy * dy > max_disp_sq {
+            return None;
+        }
+    }
+    Some(refined)
 }
 
 fn refine_pass(

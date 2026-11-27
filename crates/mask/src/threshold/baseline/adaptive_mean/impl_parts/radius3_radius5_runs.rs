@@ -2,14 +2,14 @@
 use eidos_core::prelude::*;
 #[repr(align(4))]
 struct AlignedStackSums {
-    data: [core::mem::MaybeUninit<u16>; 644],
+    data: [core::mem::MaybeUninit<u16>; 656],
 }
 
 impl AlignedStackSums {
     #[inline(always)]
     fn uninit() -> Self {
         Self {
-            data: [core::mem::MaybeUninit::uninit(); 644],
+            data: [core::mem::MaybeUninit::uninit(); 656],
         }
     }
 

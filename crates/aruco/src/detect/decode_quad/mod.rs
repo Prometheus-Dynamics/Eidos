@@ -381,6 +381,7 @@ pub(super) struct DecodeBandWorker {
     pub(super) detections: ArucoDetections,
     pub(super) corners: RefinedCorners,
     pub(super) matched: Vec<usize>,
+    pub(super) side_lines: Vec<(usize, Option<(crate::decode::corner_refine::Line, f32)>)>,
     pub(super) report: DecodeQuadsReport,
     pub(super) active: bool,
 }
