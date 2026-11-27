@@ -4320,6 +4320,7 @@ impl LazyLevel {
                 src_fmt.color,
                 src_fmt.range,
             );
+            #[allow(unused_mut)]
             let mut built_level =
                 eidos_core::allocate_host_frame(dst_fmt, frame.timestamp_ns(), Some(4), Some(16))?;
             #[cfg(debug_assertions)]
