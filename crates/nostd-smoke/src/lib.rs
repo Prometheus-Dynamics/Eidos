@@ -55,6 +55,8 @@ use eidos_core::{
 use eidos_mask::{Components, LabelImage};
 
 #[cfg(test)]
+mod aruco_smoke;
+#[cfg(test)]
 mod minimal;
 mod ops_calibration;
 pub mod ops_color;
@@ -1013,6 +1015,18 @@ mod tests {
         assert!(
             contours_ext_cap <= 64 * 1024,
             "unexpected external ContourFinder scratch: {contours_ext_cap} B"
+        );
+    }
+
+    #[test]
+    fn nostd_aruco_and_tracked_tag_detector_decode_synthetic_tags() {
+        let summary = super::aruco_smoke::run_aruco_smoke().expect("aruco smoke");
+        assert_eq!(summary.aruco_id, Some(7));
+        assert_eq!(summary.tracked_full_id, Some(3));
+        assert_eq!(summary.tracked_roi_id, Some(3));
+        assert!(
+            summary.frame1_was_tracked,
+            "expected frame 1 to take tracked ROI pass, got {summary:?}"
         );
     }
 }

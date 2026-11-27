@@ -27,6 +27,9 @@ eidos-contour.workspace = true
 eidos-draw.workspace = true
 eidos-color.workspace = true
 eidos-motion.workspace = true
+eidos-aruco.workspace = true
+eidos-temporal.workspace = true
+eidos-detectors.workspace = true
 styx-format.workspace = true
 styx-frame.workspace = true
 
@@ -48,6 +51,9 @@ std = [
     "eidos-draw/std",
     "eidos-color/std",
     "eidos-motion/std",
+    "eidos-aruco/std",
+    "eidos-temporal/std",
+    "eidos-detectors/std",
 ]
 simd = ["eidos-frame/simd", "eidos-mask/simd", "eidos-sampling/simd", "eidos-filter/simd", "eidos-features/simd", "eidos-geometry/simd", "eidos-contour/simd", "eidos-draw/simd", "eidos-color/simd", "eidos-motion/simd"]
 neon = ["eidos-frame/neon", "eidos-mask/neon", "eidos-sampling/neon", "eidos-scratch/neon", "eidos-filter/neon", "eidos-features/neon", "eidos-geometry/neon", "eidos-contour/neon", "eidos-draw/neon", "eidos-color/neon", "eidos-motion/neon"]
@@ -75,6 +81,13 @@ bench = false
 [[bin]]
 name = "eidos-nostd-minimal"
 path = "src/bin/minimal.rs"
+required-features = ["firmware"]
+test = false
+bench = false
+
+[[bin]]
+name = "eidos-nostd-aruco"
+path = "src/bin/aruco.rs"
 required-features = ["firmware"]
 test = false
 bench = false

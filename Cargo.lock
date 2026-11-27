@@ -965,10 +965,12 @@ dependencies = [
 name = "eidos-nostd-smoke"
 version = "1.0.1-dev"
 dependencies = [
+ "eidos-aruco",
  "eidos-calibration",
  "eidos-color",
  "eidos-contour",
  "eidos-core",
+ "eidos-detectors",
  "eidos-draw",
  "eidos-features",
  "eidos-filter",
@@ -978,6 +980,7 @@ dependencies = [
  "eidos-motion",
  "eidos-sampling",
  "eidos-scratch",
+ "eidos-temporal",
  "styx-format",
  "styx-frame",
 ]
