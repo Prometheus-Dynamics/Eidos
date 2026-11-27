@@ -170,8 +170,8 @@ fn f32_bits(value: f32) -> i32 {
 
 fn support_region(ares: &[ApproxItem], i: usize) -> usize {
     let len = ares.len();
-    let mut d_num = 0i64;
-    let mut l = 0i64;
+    let mut d_num = 0.0f32;
+    let mut l = 0.0f32;
     let mut k = 1usize;
     loop {
         if k > len {
@@ -181,15 +181,15 @@ fn support_region(ares: &[ApproxItem], i: usize) -> usize {
         }
         let i1 = back(i, k, len);
         let i2 = ahead(i, k, len);
-        let dx = i64::from(ares[i2].pt.x - ares[i1].pt.x);
-        let dy = i64::from(ares[i2].pt.y - ares[i1].pt.y);
+        let dx = (ares[i2].pt.x as f32) - (ares[i1].pt.x as f32);
+        let dy = (ares[i2].pt.y as f32) - (ares[i1].pt.y as f32);
         // Squared length of the chord p(i-k) p(i+k).
         let lk = dx * dx + dy * dy;
         // Signed distance numerator of p(i) from that chord.
-        let dk_num = i64::from(ares[i].pt.x - ares[i1].pt.x) * dy
-            - i64::from(ares[i].pt.y - ares[i1].pt.y) * dx;
-        let d = f32_bits((d_num as f64 * lk as f64 - dk_num as f64 * l as f64) as f32);
-        if k > 1 && (l >= lk || (d_num > 0 && d <= 0) || (d_num < 0 && d >= 0)) {
+        let dk_num = ((ares[i].pt.x as f32) - (ares[i1].pt.x as f32)) * dy
+            - ((ares[i].pt.y as f32) - (ares[i1].pt.y as f32)) * dx;
+        let d = f32_bits(d_num * lk - dk_num * l);
+        if k > 1 && (l >= lk || (d_num > 0.0 && d <= 0) || (d_num < 0.0 && d >= 0)) {
             break;
         }
         d_num = dk_num;
@@ -215,12 +215,10 @@ fn k_cosine(ares: &[ApproxItem], i: usize) -> i32 {
         if (dx1 | dy1) == 0 || (dx2 | dy2) == 0 {
             break;
         }
-        let dot = f64::from(dx1 * dx2 + dy1 * dy2);
-        let norms = ((f64::from(dx1) * f64::from(dx1) + f64::from(dy1) * f64::from(dy1))
-            * (f64::from(dx2) * f64::from(dx2) + f64::from(dy2) * f64::from(dy2)))
-        .sqrt();
-        let cosine = f64::from((dot / norms) as f32);
-        let sk = f32_bits((cosine + 1.1) as f32);
+        let (fx1, fy1, fx2, fy2) = (dx1 as f32, dy1 as f32, dx2 as f32, dy2 as f32);
+        let dot = fx1 * fx2 + fy1 * fy2;
+        let norms = ((fx1 * fx1 + fy1 * fy1) * (fx2 * fx2 + fy2 * fy2)).sqrt();
+        let sk = f32_bits(dot / norms + 1.1);
         if j < k && sk <= s {
             break;
         }

@@ -851,52 +851,49 @@ pub(crate) fn radius3_row_bits_into_runs<const STRIDE: usize>(
         if middle_end > middle_start {
             let sums = &column_sums[middle_start - RADIUS..middle_end + RADIUS];
             let src = &src_data[middle_start..middle_end];
+            let adj_shift = i32::from(raise) - i32::from(lower);
             if invert != 0 {
                 if count == 49 {
-                    radius3_interior_sliding_to_runs::<true, 49>(
+                    radius_interior_sliding_to_runs::<7, true, 49>(
                         src,
                         sums,
                         49,
-                        half,
-                        raise,
-                        lower,
+                        i32::from(half),
+                        adj_shift,
                         middle_start,
                         run_start,
                         runs,
                     );
                 } else {
-                    radius3_interior_sliding_to_runs::<true, 0>(
+                    radius_interior_sliding_to_runs::<7, true, 0>(
                         src,
                         sums,
-                        count,
-                        half,
-                        raise,
-                        lower,
+                        i32::from(count),
+                        i32::from(half),
+                        adj_shift,
                         middle_start,
                         run_start,
                         runs,
                     );
                 }
             } else if count == 49 {
-                radius3_interior_sliding_to_runs::<false, 49>(
+                radius_interior_sliding_to_runs::<7, false, 49>(
                     src,
                     sums,
                     49,
-                    half,
-                    raise,
-                    lower,
+                    i32::from(half),
+                    adj_shift,
                     middle_start,
                     run_start,
                     runs,
                 );
             } else {
-                radius3_interior_sliding_to_runs::<false, 0>(
+                radius_interior_sliding_to_runs::<7, false, 0>(
                     src,
                     sums,
-                    count,
-                    half,
-                    raise,
-                    lower,
+                    i32::from(count),
+                    i32::from(half),
+                    adj_shift,
                     middle_start,
                     run_start,
                     runs,
@@ -1060,13 +1057,14 @@ fn radius3_interior_bytes_sliding32<const STRIDE: usize>(
     out[last] = u8::from(adj_window < threshold) ^ invert;
 }
 
-/// Fused single-pass sliding-window radius-3 interior threshold directly into
-/// `CompactRunImage` runs via 32-bit word accumulation.
+/// Fused single-pass sliding-window interior threshold directly into
+/// `CompactRunImage` runs via 32-bit word accumulation (shared by radius-3
+/// `WINDOW_W = 7` and radius-5 `WINDOW_W = 11` on 32-bit targets).
 ///
-/// Eliminates the intermediate `bytes[256]` stack buffer, byte-to-bit packing,
+/// Eliminates intermediate byte buffers, byte-to-bit packing, LUT lookups,
 /// saturating arithmetic, and 64-bit word shifts; fast-skips uniform background
 /// (`word == 0`) and uniform foreground (`word == u32::MAX`) 32-pixel spans in
-/// a single branch. Bit-exact to [`radius3_interior_bytes`] + [`pack_groups`].
+/// a single branch. Bit-exact to the rounded-mean threshold rule.
 #[cfg(any(
     all(
         target_pointer_width = "32",
@@ -1076,13 +1074,16 @@ fn radius3_interior_bytes_sliding32<const STRIDE: usize>(
 ))]
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-fn radius3_interior_sliding_to_runs<const INVERT: bool, const FIXED_COUNT: i32>(
+fn radius_interior_sliding_to_runs<
+    const WINDOW_W: usize,
+    const INVERT: bool,
+    const FIXED_COUNT: i32,
+>(
     src: &[u8],
     sums: &[u16],
-    count: u16,
-    half: u16,
-    raise: u16,
-    lower: u16,
+    count: i32,
+    half: i32,
+    adj_shift: i32,
     base_x: usize,
     run_start: &mut usize,
     runs: &mut CompactRunImage,
@@ -1092,24 +1093,15 @@ fn radius3_interior_sliding_to_runs<const INVERT: bool, const FIXED_COUNT: i32>(
     if n == 0 {
         return;
     }
-    let count_i32 = if FIXED_COUNT != 0 {
-        FIXED_COUNT
-    } else {
-        i32::from(count)
-    };
-    let mut adj_window = i32::from(sums[0])
-        + i32::from(sums[1])
-        + i32::from(sums[2])
-        + i32::from(sums[3])
-        + i32::from(sums[4])
-        + i32::from(sums[5])
-        + i32::from(sums[6])
-        + i32::from(half)
-        - (i32::from(raise) - i32::from(lower));
+    let count_i32 = if FIXED_COUNT != 0 { FIXED_COUNT } else { count };
+    let mut adj_window = half - adj_shift;
+    for &s in &sums[..WINDOW_W] {
+        adj_window += i32::from(s);
+    }
 
     let last = n - 1;
     let leave = &sums[..last];
-    let enter = &sums[7..7 + last];
+    let enter = &sums[WINDOW_W..WINDOW_W + last];
     let chunks = last / 32;
     let mut pos = 0usize;
     for _ in 0..chunks {
@@ -1397,32 +1389,92 @@ pub(crate) fn adaptive_mean_radius5_threshold_luma_row_compact_runs_u16<const ST
                 .sum::<u32>();
         }
         if x < interior_end {
-            let upper_table = rounded_threshold_upper_table(count, offset);
-            while x < interior_end {
-                let thresholded = rounded_mean_threshold_value_with_table(
-                    src_data[x * STRIDE],
-                    window_sum,
-                    half_count,
-                    &upper_table,
-                );
-                let foreground = (thresholded != 0) ^ invert;
-                if foreground {
-                    if run_start == NO_RUN {
-                        run_start = x;
+            #[cfg(all(
+                target_pointer_width = "32",
+                not(all(feature = "neon", target_arch = "arm", target_os = "linux"))
+            ))]
+            if STRIDE == 1 {
+                let sums = &column_sums[x - RADIUS..interior_end + RADIUS];
+                let src = &src_data[x..interior_end];
+                let count_i32 = count as i32;
+                let adj_shift = (i32::from(offset) + 1) * count_i32;
+                if invert {
+                    if count_i32 == 121 {
+                        radius_interior_sliding_to_runs::<11, true, 121>(
+                            src,
+                            sums,
+                            121,
+                            half_count as i32,
+                            adj_shift,
+                            x,
+                            &mut run_start,
+                            runs,
+                        );
+                    } else {
+                        radius_interior_sliding_to_runs::<11, true, 0>(
+                            src,
+                            sums,
+                            count_i32,
+                            half_count as i32,
+                            adj_shift,
+                            x,
+                            &mut run_start,
+                            runs,
+                        );
                     }
-                } else if run_start != NO_RUN {
-                    runs.push_run_reserved(RowRun {
-                        start_x: run_start as u16,
-                        end_x: x as u16,
-                    });
-                    run_start = NO_RUN;
+                } else if count_i32 == 121 {
+                    radius_interior_sliding_to_runs::<11, false, 121>(
+                        src,
+                        sums,
+                        121,
+                        half_count as i32,
+                        adj_shift,
+                        x,
+                        &mut run_start,
+                        runs,
+                    );
+                } else {
+                    radius_interior_sliding_to_runs::<11, false, 0>(
+                        src,
+                        sums,
+                        count_i32,
+                        half_count as i32,
+                        adj_shift,
+                        x,
+                        &mut run_start,
+                        runs,
+                    );
                 }
-                if x + 1 < interior_end {
-                    window_sum = window_sum
-                        .saturating_sub(u32::from(column_sums[x - RADIUS]))
-                        .saturating_add(u32::from(column_sums[x + RADIUS + 1]));
+                x = interior_end;
+            }
+            if x < interior_end {
+                let upper_table = rounded_threshold_upper_table(count, offset);
+                while x < interior_end {
+                    let thresholded = rounded_mean_threshold_value_with_table(
+                        src_data[x * STRIDE],
+                        window_sum,
+                        half_count,
+                        &upper_table,
+                    );
+                    let foreground = (thresholded != 0) ^ invert;
+                    if foreground {
+                        if run_start == NO_RUN {
+                            run_start = x;
+                        }
+                    } else if run_start != NO_RUN {
+                        runs.push_run_reserved(RowRun {
+                            start_x: run_start as u16,
+                            end_x: x as u16,
+                        });
+                        run_start = NO_RUN;
+                    }
+                    if x + 1 < interior_end {
+                        window_sum = window_sum
+                            .saturating_sub(u32::from(column_sums[x - RADIUS]))
+                            .saturating_add(u32::from(column_sums[x + RADIUS + 1]));
+                    }
+                    x += 1;
                 }
-                x += 1;
             }
         }
     }
@@ -1697,23 +1749,52 @@ mod scalar32_tests {
                         got.reset_dimensions((width + 10) as u32, 1).unwrap();
                         got.begin_row(0);
                         let mut rs = usize::MAX;
+                        let adj_shift = i32::from(raise) - i32::from(lower);
                         if invert != 0 {
                             if count == 49 {
-                                radius3_interior_sliding_to_runs::<true, 49>(
-                                    &src, &sums, 49, half, raise, lower, 3, &mut rs, &mut got,
+                                radius_interior_sliding_to_runs::<7, true, 49>(
+                                    &src,
+                                    &sums,
+                                    49,
+                                    i32::from(half),
+                                    adj_shift,
+                                    3,
+                                    &mut rs,
+                                    &mut got,
                                 );
                             } else {
-                                radius3_interior_sliding_to_runs::<true, 0>(
-                                    &src, &sums, count, half, raise, lower, 3, &mut rs, &mut got,
+                                radius_interior_sliding_to_runs::<7, true, 0>(
+                                    &src,
+                                    &sums,
+                                    i32::from(count),
+                                    i32::from(half),
+                                    adj_shift,
+                                    3,
+                                    &mut rs,
+                                    &mut got,
                                 );
                             }
                         } else if count == 49 {
-                            radius3_interior_sliding_to_runs::<false, 49>(
-                                &src, &sums, 49, half, raise, lower, 3, &mut rs, &mut got,
+                            radius_interior_sliding_to_runs::<7, false, 49>(
+                                &src,
+                                &sums,
+                                49,
+                                i32::from(half),
+                                adj_shift,
+                                3,
+                                &mut rs,
+                                &mut got,
                             );
                         } else {
-                            radius3_interior_sliding_to_runs::<false, 0>(
-                                &src, &sums, count, half, raise, lower, 3, &mut rs, &mut got,
+                            radius_interior_sliding_to_runs::<7, false, 0>(
+                                &src,
+                                &sums,
+                                i32::from(count),
+                                i32::from(half),
+                                adj_shift,
+                                3,
+                                &mut rs,
+                                &mut got,
                             );
                         }
                         if rs != usize::MAX {
@@ -1726,6 +1807,110 @@ mod scalar32_tests {
                         assert_eq!(
                             got, want,
                             "width={width} vc={vertical_count} offset={offset} invert={invert}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn radius5_sliding_to_runs_matches_reference() {
+        let mut state = 0x2545_F491_4F6C_DD1Du64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for width in [1usize, 2, 11, 31, 32, 33, 64, 131] {
+            let src: Vec<u8> = (0..width).map(|_| next() as u8).collect();
+            let sums: Vec<u16> = (0..width + 10)
+                .map(|_| (next() % (11 * 255 + 1)) as u16)
+                .collect();
+            for vertical_count in [6u32, 11] {
+                let count = 11 * vertical_count;
+                let half = (count / 2) as i32;
+                for offset in [-260i16, -15, -1, 0, 7, 15, 260] {
+                    let adj_shift = (i32::from(offset) + 1) * count as i32;
+                    for invert in [false, true] {
+                        let mut want = CompactRunImage::default();
+                        want.reset_dimensions((width + 16) as u32, 1).unwrap();
+                        want.begin_row(0);
+                        let mut rs = usize::MAX;
+                        for i in 0..width {
+                            let wsum: u32 = sums[i..i + 11].iter().map(|&v| u32::from(v)).sum();
+                            let fg =
+                                (rounded_mean_threshold_value(src[i], wsum, count, offset) != 0)
+                                    ^ invert;
+                            let x = 5 + i;
+                            if fg {
+                                if rs == usize::MAX {
+                                    rs = x;
+                                }
+                            } else if rs != usize::MAX {
+                                want.push_run_reserved(crate::types::RowRun {
+                                    start_x: rs as u16,
+                                    end_x: x as u16,
+                                });
+                                rs = usize::MAX;
+                            }
+                        }
+                        if rs != usize::MAX {
+                            want.push_run_reserved(crate::types::RowRun {
+                                start_x: rs as u16,
+                                end_x: (5 + width) as u16,
+                            });
+                        }
+                        want.finish_rows();
+
+                        let mut got = CompactRunImage::default();
+                        got.reset_dimensions((width + 16) as u32, 1).unwrap();
+                        got.begin_row(0);
+                        let mut rs = usize::MAX;
+                        if invert {
+                            if count == 121 {
+                                radius_interior_sliding_to_runs::<11, true, 121>(
+                                    &src, &sums, 121, half, adj_shift, 5, &mut rs, &mut got,
+                                );
+                            } else {
+                                radius_interior_sliding_to_runs::<11, true, 0>(
+                                    &src,
+                                    &sums,
+                                    count as i32,
+                                    half,
+                                    adj_shift,
+                                    5,
+                                    &mut rs,
+                                    &mut got,
+                                );
+                            }
+                        } else if count == 121 {
+                            radius_interior_sliding_to_runs::<11, false, 121>(
+                                &src, &sums, 121, half, adj_shift, 5, &mut rs, &mut got,
+                            );
+                        } else {
+                            radius_interior_sliding_to_runs::<11, false, 0>(
+                                &src,
+                                &sums,
+                                count as i32,
+                                half,
+                                adj_shift,
+                                5,
+                                &mut rs,
+                                &mut got,
+                            );
+                        }
+                        if rs != usize::MAX {
+                            got.push_run_reserved(crate::types::RowRun {
+                                start_x: rs as u16,
+                                end_x: (5 + width) as u16,
+                            });
+                        }
+                        got.finish_rows();
+                        assert_eq!(
+                            got, want,
+                            "r5 width={width} vc={vertical_count} offset={offset} invert={invert}"
                         );
                     }
                 }
