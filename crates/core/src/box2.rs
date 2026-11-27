@@ -84,10 +84,10 @@ pub fn box2_row(top: &[u8], bottom: &[u8], dst: &mut [u8], width: usize) -> Simd
 /// 4x..4x+4 across r0..r3) + 8) >> 4` for `0..width`.
 ///
 /// Reads four 32-bit words per output pixel (16 input bytes in 4 loads) with
-/// zero `unsafe` and zero intermediate 2× buffer, ideal for 4× quarter-res
-/// acquisition on 720p/1080p frames.
+/// zero `unsafe` and zero intermediate 2× buffer, ideal for 32-bit MCUs
+/// (`riscv32`, `xtensa`, `thumbv7em`).
 #[inline]
-pub fn box4_row(r0: &[u8], r1: &[u8], r2: &[u8], r3: &[u8], dst: &mut [u8], width: usize) {
+pub fn box4_row_swar32(r0: &[u8], r1: &[u8], r2: &[u8], r3: &[u8], dst: &mut [u8], width: usize) {
     let span = width * 4;
     let r0 = &r0[..span];
     let r1 = &r1[..span];
@@ -116,6 +116,83 @@ pub fn box4_row(r0: &[u8], r1: &[u8], r2: &[u8], r3: &[u8], dst: &mut [u8], widt
         let pairs = lo + hi;
         let total = (pairs & 0xFFFF) + (pairs >> 16);
         *d = ((total + 8) >> 4) as u8;
+    }
+}
+
+/// Auto-vectorizing 4×4 box average for 64-bit / SIMD targets: vertically sums
+/// 32-byte row chunks into `u16` lanes and horizontally reduces 8 output pixels
+/// per iteration with bit-exact `((sum + 8) >> 4) as u8` rounding.
+#[cfg(any(
+    test,
+    not(all(
+        target_pointer_width = "32",
+        not(all(target_arch = "arm", target_os = "linux"))
+    ))
+))]
+#[inline]
+fn box4_row_wide(r0: &[u8], r1: &[u8], r2: &[u8], r3: &[u8], dst: &mut [u8], width: usize) {
+    let span = width * 4;
+    let r0 = &r0[..span];
+    let r1 = &r1[..span];
+    let r2 = &r2[..span];
+    let r3 = &r3[..span];
+    let dst = &mut dst[..width];
+
+    let mut d_chunks = dst.chunks_exact_mut(8);
+    let mut c0_chunks = r0.chunks_exact(32);
+    let mut c1_chunks = r1.chunks_exact(32);
+    let mut c2_chunks = r2.chunks_exact(32);
+    let mut c3_chunks = r3.chunks_exact(32);
+
+    for ((((d, c0), c1), c2), c3) in d_chunks
+        .by_ref()
+        .zip(c0_chunks.by_ref())
+        .zip(c1_chunks.by_ref())
+        .zip(c2_chunks.by_ref())
+        .zip(c3_chunks.by_ref())
+    {
+        let mut v = [0u16; 32];
+        for i in 0..32 {
+            v[i] = u16::from(c0[i]) + u16::from(c1[i]) + u16::from(c2[i]) + u16::from(c3[i]);
+        }
+        for k in 0..8 {
+            let b = k * 4;
+            let sum = v[b] + v[b + 1] + v[b + 2] + v[b + 3];
+            d[k] = ((sum + 8) >> 4) as u8;
+        }
+    }
+
+    let d_rem = d_chunks.into_remainder();
+    if !d_rem.is_empty() {
+        box4_row_swar32(
+            c0_chunks.remainder(),
+            c1_chunks.remainder(),
+            c2_chunks.remainder(),
+            c3_chunks.remainder(),
+            d_rem,
+            d_rem.len(),
+        );
+    }
+}
+
+/// One row of single-pass 4×4 box downscale: uses [`box4_row_swar32`] on 32-bit
+/// bare-metal / MCU targets and the auto-vectorizing wide kernel on 64-bit /
+/// SIMD hosts, with bit-exact `((sum + 8) >> 4) as u8` agreement.
+#[inline]
+pub fn box4_row(r0: &[u8], r1: &[u8], r2: &[u8], r3: &[u8], dst: &mut [u8], width: usize) {
+    #[cfg(all(
+        target_pointer_width = "32",
+        not(all(target_arch = "arm", target_os = "linux"))
+    ))]
+    {
+        box4_row_swar32(r0, r1, r2, r3, dst, width);
+    }
+    #[cfg(not(all(
+        target_pointer_width = "32",
+        not(all(target_arch = "arm", target_os = "linux"))
+    )))]
+    {
+        box4_row_wide(r0, r1, r2, r3, dst, width);
     }
 }
 
@@ -177,7 +254,11 @@ mod tests {
             };
             let (r0, r1, r2, r3) = (make_row(0), make_row(1), make_row(2), make_row(3));
             let mut got = vec![0x55u8; width];
+            let mut got_swar = vec![0x55u8; width];
+            let mut got_wide = vec![0x55u8; width];
             box4_row(&r0, &r1, &r2, &r3, &mut got, width);
+            box4_row_swar32(&r0, &r1, &r2, &r3, &mut got_swar, width);
+            box4_row_wide(&r0, &r1, &r2, &r3, &mut got_wide, width);
             for x in 0..width {
                 let mut sum = 0u32;
                 for dx in 0..4 {
@@ -186,7 +267,10 @@ mod tests {
                         + u32::from(r2[x * 4 + dx])
                         + u32::from(r3[x * 4 + dx]);
                 }
-                assert_eq!(got[x], ((sum + 8) >> 4) as u8, "width={width} x={x}");
+                let want = ((sum + 8) >> 4) as u8;
+                assert_eq!(got[x], want, "box4_row width={width} x={x}");
+                assert_eq!(got_swar[x], want, "box4_row_swar32 width={width} x={x}");
+                assert_eq!(got_wide[x], want, "box4_row_wide width={width} x={x}");
             }
         }
         // Extreme 0 and 255 boundaries.
