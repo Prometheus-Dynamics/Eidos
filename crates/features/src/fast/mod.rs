@@ -211,6 +211,117 @@ impl FastDetector {
         self.detect_routed(image, FourCc::R8, out, Route::best())
     }
 
+    /// Detects corners whose row `y` lies in `y_range` (clamped to
+    /// `3..image.height() - 3`), replacing `out`.
+    ///
+    /// Automatically includes the 1-row NMS halo above and below `y_range`, so
+    /// splitting an image across N [`FastDetector`] instances and concatenating
+    /// their outputs in band order matches [`Self::detect`] bit-for-bit in
+    /// row-major order.
+    pub fn detect_band(
+        &mut self,
+        image: &BorrowedLuma<'_>,
+        y_range: core::ops::Range<usize>,
+        out: &mut Vec<KeyPoint>,
+    ) -> EidosResult<()> {
+        if y_range.start > y_range.end || y_range.end > image.height() {
+            return Err(eidos_core::EidosError::InvalidFrameDescriptor {
+                reason: "FAST band y_range is outside image height",
+            });
+        }
+        let config = self.config;
+        let scratch = &mut self.scratch;
+        let route = Route::best();
+        self.metrics
+            .measure(FourCc::R8, FourCc::R8, grey_dimensions(image), || {
+                let backend = detect_fast_band(image, y_range, config, scratch, route, out);
+                let mut run = CvRun::new(CvPathKind::Native, backend);
+                run.input_pixels = (image.width() * image.height()) as u64;
+                run.output_pixels = out.len() as u64;
+                Ok(((), run))
+            })
+    }
+
+    /// Detects corners over `image` using `exec` to dispatch row bands across
+    /// one or more homogeneous or heterogeneous workers, replacing `out`.
+    ///
+    /// Reassembles per-band outputs in strictly increasing row-band order so
+    /// the returned keypoints match [`Self::detect`] bit-for-bit regardless of
+    /// worker count, band weights, or completion order.
+    pub fn detect_with_executor(
+        &mut self,
+        image: &BorrowedLuma<'_>,
+        exec: &impl eidos_core::BandExecutor,
+        out: &mut Vec<KeyPoint>,
+    ) -> EidosResult<()> {
+        if exec.worker_count() <= 1 {
+            return self.detect(image.as_borrowed(), out);
+        }
+        let width = image.width();
+        let height = image.height();
+        let stride = image.stride();
+        let data = image.data();
+        let config = self.config;
+        let route = Route::best();
+
+        self.metrics
+            .measure(FourCc::R8, FourCc::R8, grey_dimensions(image), || {
+                out.clear();
+                if width < 7 || height < 7 {
+                    let mut run = CvRun::new(CvPathKind::Native, CvBackendKind::Scalar);
+                    run.input_pixels = (width * height) as u64;
+                    return Ok(((), run));
+                }
+                let bands = eidos_core::sync::Mutex::new(Vec::<(usize, Vec<KeyPoint>)>::new());
+                let backend_slot = eidos_core::sync::Mutex::new(CvBackendKind::Scalar);
+                exec.run_bands(height, |band_idx, y_range| {
+                    let Ok(view) = BorrowedLuma::grey(data, width, height, stride) else {
+                        return;
+                    };
+                    let mut local_scratch = FastScratch::default();
+                    let mut local_out = Vec::new();
+                    let band_backend = detect_fast_band(
+                        &view,
+                        y_range,
+                        config,
+                        &mut local_scratch,
+                        route,
+                        &mut local_out,
+                    );
+                    if band_idx == 0 {
+                        let mut b = match backend_slot.lock() {
+                            Ok(g) => g,
+                            Err(p) => p.into_inner(),
+                        };
+                        *b = band_backend;
+                    }
+                    let mut guard = match bands.lock() {
+                        Ok(g) => g,
+                        Err(p) => p.into_inner(),
+                    };
+                    guard.push((band_idx, local_out));
+                });
+                let mut collected = match bands.into_inner() {
+                    Ok(v) => v,
+                    Err(p) => p.into_inner(),
+                };
+                collected.sort_unstable_by_key(|(idx, _)| *idx);
+                let total: usize = collected.iter().map(|(_, v)| v.len()).sum();
+                out.reserve(total);
+                for (_, kps) in collected {
+                    out.extend_from_slice(&kps);
+                }
+                let backend = match backend_slot.into_inner() {
+                    Ok(b) => b,
+                    Err(p) => p.into_inner(),
+                };
+                let mut run = CvRun::new(CvPathKind::Native, backend);
+                run.input_pixels = (width * height) as u64;
+                run.output_pixels = out.len() as u64;
+                Ok(((), run))
+            })
+    }
+
     /// [`detect`](Self::detect) on the luma plane of `frame` (see
     /// [`BorrowedLuma::from_frame`]).
     pub fn detect_frame(&mut self, frame: &FrameLease, out: &mut Vec<KeyPoint>) -> EidosResult<()> {
@@ -566,11 +677,30 @@ pub(crate) fn detect_fast(
     route: Route,
     out: &mut Vec<KeyPoint>,
 ) -> CvBackendKind {
+    detect_fast_band(image, 0..image.height(), config, scratch, route, out)
+}
+
+/// Runs FAST over `y_range` (clamped to `3..height - 3`) with a 1-row NMS halo
+/// on each side so band splits match full-frame [`detect_fast`] identically.
+pub(crate) fn detect_fast_band(
+    image: &BorrowedLuma<'_>,
+    y_range: core::ops::Range<usize>,
+    config: FastConfig,
+    scratch: &mut FastScratch,
+    route: Route,
+    out: &mut Vec<KeyPoint>,
+) -> CvBackendKind {
     out.clear();
     let (width, height) = (image.width(), image.height());
     if width < 7 || height < 7 {
         return CvBackendKind::Scalar;
     }
+    let emit_start = y_range.start.max(3);
+    let emit_end = y_range.end.min(height - 3);
+    if emit_start >= emit_end {
+        return CvBackendKind::Scalar;
+    }
+    let scan_start = emit_start.saturating_sub(1).max(3);
     for i in 0..3 {
         scratch.scores[i].clear();
         scratch.scores[i].resize(width, 0);
@@ -578,8 +708,8 @@ pub(crate) fn detect_fast(
     }
     let mut vector_pixels = 0usize;
     let mut backend = CvBackendKind::Scalar;
-    for y in 3..height - 2 {
-        let slot = (y - 3) % 3;
+    for y in scan_start..=emit_end {
+        let slot = (y - scan_start) % 3;
         // Only clear the sparse candidate positions written on the previous
         // cycle of this ring slot rather than zeroing the entire row.
         for &x in &scratch.corners[slot] {
@@ -615,11 +745,15 @@ pub(crate) fn detect_fast(
                 }
             }
         }
-        if y == 3 {
+        if y == scan_start {
             continue;
         }
-        let prev = (y - 4) % 3;
-        let pprev = (y - 2) % 3;
+        let prev_y = y - 1;
+        if prev_y < emit_start || prev_y >= emit_end {
+            continue;
+        }
+        let prev = (y - 1 - scan_start) % 3;
+        let pprev = (y + 1 - scan_start) % 3;
         let (curr, prev_scores, pprev_scores) = (
             &scratch.scores[slot],
             &scratch.scores[prev],
@@ -640,13 +774,14 @@ pub(crate) fn detect_fast(
                     & (score > curr[x])
                     & (score > curr[x + 1]));
             if keep {
-                let mut keypoint = KeyPoint::new(x as f32, (y - 1) as f32, 7.0);
+                let mut keypoint = KeyPoint::new(x as f32, prev_y as f32, 7.0);
                 keypoint.response = f32::from(score);
                 out.push(keypoint);
             }
         }
     }
-    let tested = (width - 6) * (height - 6);
+    let scanned_rows = (emit_end + 1).min(height - 3).saturating_sub(scan_start);
+    let tested = (width - 6) * scanned_rows;
     if vector_pixels > 0 {
         route::note(backend, vector_pixels);
     }
@@ -712,6 +847,93 @@ fn row_candidates(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct TestScopedExecutor(&'static [u32]);
+
+    impl eidos_core::BandExecutor for TestScopedExecutor {
+        fn worker_count(&self) -> usize {
+            self.0.iter().filter(|&&w| w > 0).count().max(1)
+        }
+
+        fn run_bands<F>(&self, total_rows: usize, f: F)
+        where
+            F: Fn(usize, core::ops::Range<usize>) + Sync,
+        {
+            std::thread::scope(|s| {
+                eidos_core::for_each_weighted_band(total_rows, self.0, |idx, range| {
+                    let f_ref = &f;
+                    s.spawn(move || f_ref(idx, range));
+                });
+            });
+        }
+
+        fn run_bands_mut<F>(&self, total_rows: usize, dst_stride: usize, dst: &mut [u8], f: F)
+        where
+            F: Fn(usize, core::ops::Range<usize>, &mut [u8]) + Sync,
+        {
+            std::thread::scope(|s| {
+                eidos_core::for_each_weighted_band_mut(
+                    total_rows,
+                    dst_stride,
+                    dst,
+                    self.0,
+                    |idx, range, slice| {
+                        let f_ref = &f;
+                        s.spawn(move || f_ref(idx, range, slice));
+                    },
+                );
+            });
+        }
+    }
+
+    /// Splitting an image into bands manually or via a symmetric/heterogeneous
+    /// N-core [`eidos_core::BandExecutor`] produces bit-identical keypoints in
+    /// row-major order across every split row, including boundaries right on
+    /// corners (testing the 1-row NMS halo).
+    #[test]
+    fn detect_band_and_ncore_executor_match_full_frame_identically() {
+        let (width, height) = (79, 61);
+        let pixels = image(width, height, 0, 0xBEEF_1234_5678_9ABC);
+        let luma = BorrowedLuma::tight_grey(&pixels, width, height).expect("luma");
+        for nms in [true, false] {
+            let config = FastConfig {
+                threshold: 25,
+                nonmax_suppression: nms,
+                kind: FastType::Type9_16,
+            };
+            let mut full_det = FastDetector::new(config);
+            let mut want = Vec::new();
+            full_det
+                .detect(luma.as_borrowed(), &mut want)
+                .expect("full");
+            assert!(!want.is_empty());
+
+            let mut d0 = FastDetector::new(config);
+            let mut d1 = FastDetector::new(config);
+            let (mut k0, mut k1) = (Vec::new(), Vec::new());
+            for mid in [0usize, 3, 4, 5, height / 2, height - 4, height - 3, height] {
+                d0.detect_band(&luma, 0..mid, &mut k0).expect("band 0");
+                d1.detect_band(&luma, mid..height, &mut k1).expect("band 1");
+                let mut combined = k0.clone();
+                combined.extend_from_slice(&k1);
+                assert_eq!(combined, want, "nms={nms} mid={mid}");
+            }
+
+            let mut exec_det = FastDetector::new(config);
+            let mut got = Vec::new();
+            exec_det
+                .detect_with_executor(&luma, &eidos_core::InlineExecutor, &mut got)
+                .expect("inline");
+            assert_eq!(got, want, "nms={nms} inline");
+
+            for weights in [&[1u32, 1][..], &[9, 1], &[5, 3, 1], &[1, 1, 1, 1]] {
+                exec_det
+                    .detect_with_executor(&luma, &TestScopedExecutor(weights), &mut got)
+                    .expect("ncore");
+                assert_eq!(got, want, "nms={nms} weights={weights:?}");
+            }
+        }
+    }
 
     /// Exhaustively checks [`has_circular_run9_16`] against a naive circular
     /// run counter over all 65,536 16-bit masks.
