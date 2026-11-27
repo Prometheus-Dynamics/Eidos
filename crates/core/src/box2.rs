@@ -57,6 +57,36 @@ pub fn box2_row_swar32(top: &[u8], bottom: &[u8], dst: &mut [u8], width: usize) 
     }
 }
 
+/// Safe aligned-word 32-bit SWAR 2×2 box average over native `&[u32]` rows:
+/// processes 4 output pixels per `dst` word from 2 `top` words and 2 `bottom`
+/// words (native `lw`/`sw` on strict-alignment 32-bit MCUs such as RV32IMAFC
+/// without `+unaligned-scalar-mem`).
+#[inline]
+pub fn box2_row_u32(top: &[u32], bottom: &[u32], dst: &mut [u32]) {
+    let words = dst.len();
+    let top = &top[..words * 2];
+    let bottom = &bottom[..words * 2];
+
+    #[inline(always)]
+    fn avg2(t: u32, b: u32) -> u32 {
+        let lo = (t & 0x00FF_00FF) + (b & 0x00FF_00FF);
+        let hi = ((t >> 8) & 0x00FF_00FF) + ((b >> 8) & 0x00FF_00FF);
+        (lo + hi + 0x0002_0002) >> 2
+    }
+
+    for ((d, t), b) in dst
+        .iter_mut()
+        .zip(top.chunks_exact(2))
+        .zip(bottom.chunks_exact(2))
+    {
+        let a0 = avg2(u32::from_le(t[0]), u32::from_le(b[0]));
+        let a1 = avg2(u32::from_le(t[1]), u32::from_le(b[1]));
+        let packed =
+            (a0 & 0xFF) | ((a0 >> 8) & 0xFF00) | ((a1 & 0xFF) << 16) | ((a1 & 0x00FF_0000) << 8);
+        *d = packed.to_le();
+    }
+}
+
 /// One row of 2×2 box downscale: delegates to `styx_simd::box2_row` on targets
 /// with SIMD backends (x86/AArch64/RV64/ARMv7-Linux) and uses [`box2_row_swar32`]
 /// on 32-bit bare-metal / scalar targets.
@@ -142,6 +172,66 @@ pub fn box4_row_swar32(r0: &[u8], r1: &[u8], r2: &[u8], r3: &[u8], dst: &mut [u8
         .zip(c3_chunks.remainder().chunks_exact(4))
     {
         *d = avg4_one(c0, c1, c2, c3) as u8;
+    }
+}
+
+/// Safe aligned-word 32-bit SWAR 4×4 box average over native `&[u32]` rows:
+/// processes 4 output pixels per `dst` word from 4 words of each of `r0..r3`
+/// (native `lw`/`sw` on strict-alignment 32-bit MCUs such as RV32IMAFC
+/// without `+unaligned-scalar-mem`).
+#[inline]
+pub fn box4_row_u32(r0: &[u32], r1: &[u32], r2: &[u32], r3: &[u32], dst: &mut [u32]) {
+    let words = dst.len();
+    let span = words * 4;
+    let r0 = &r0[..span];
+    let r1 = &r1[..span];
+    let r2 = &r2[..span];
+    let r3 = &r3[..span];
+
+    #[inline(always)]
+    fn avg4_words(w0: u32, w1: u32, w2: u32, w3: u32) -> u32 {
+        let lo = (w0 & 0x00FF_00FF) + (w1 & 0x00FF_00FF) + (w2 & 0x00FF_00FF) + (w3 & 0x00FF_00FF);
+        let hi = ((w0 >> 8) & 0x00FF_00FF)
+            + ((w1 >> 8) & 0x00FF_00FF)
+            + ((w2 >> 8) & 0x00FF_00FF)
+            + ((w3 >> 8) & 0x00FF_00FF);
+        let pairs = lo + hi;
+        let total = pairs.wrapping_add(pairs << 16) >> 16;
+        (total + 8) >> 4
+    }
+
+    for ((((d, c0), c1), c2), c3) in dst
+        .iter_mut()
+        .zip(r0.chunks_exact(4))
+        .zip(r1.chunks_exact(4))
+        .zip(r2.chunks_exact(4))
+        .zip(r3.chunks_exact(4))
+    {
+        let p0 = avg4_words(
+            u32::from_le(c0[0]),
+            u32::from_le(c1[0]),
+            u32::from_le(c2[0]),
+            u32::from_le(c3[0]),
+        );
+        let p1 = avg4_words(
+            u32::from_le(c0[1]),
+            u32::from_le(c1[1]),
+            u32::from_le(c2[1]),
+            u32::from_le(c3[1]),
+        );
+        let p2 = avg4_words(
+            u32::from_le(c0[2]),
+            u32::from_le(c1[2]),
+            u32::from_le(c2[2]),
+            u32::from_le(c3[2]),
+        );
+        let p3 = avg4_words(
+            u32::from_le(c0[3]),
+            u32::from_le(c1[3]),
+            u32::from_le(c2[3]),
+            u32::from_le(c3[3]),
+        );
+        *d = (p0 | (p1 << 8) | (p2 << 16) | (p3 << 24)).to_le();
     }
 }
 
@@ -307,5 +397,46 @@ mod tests {
         assert_eq!(out, [0; 4]);
         box4_row(&maxes, &maxes, &maxes, &maxes, &mut out, 4);
         assert_eq!(out, [255; 4]);
+    }
+
+    #[test]
+    fn box2_and_box4_row_u32_match_byte_kernels() {
+        for words in [0usize, 1, 2, 3, 7, 16] {
+            let width = words * 4;
+            let make_words = |n: usize, seed: u32| -> Vec<u32> {
+                (0..n)
+                    .map(|i| {
+                        let b = |k: u32| (i as u32 * 31 + seed * 17 + k * 53) & 0xff;
+                        (b(0) | (b(1) << 8) | (b(2) << 16) | (b(3) << 24)).to_le()
+                    })
+                    .collect()
+            };
+            let to_bytes =
+                |ws: &[u32]| -> Vec<u8> { ws.iter().flat_map(|w| w.to_ne_bytes()).collect() };
+            let t_w = make_words(words * 2, 1);
+            let b_w = make_words(words * 2, 2);
+            let mut d_w = vec![0u32; words];
+            box2_row_u32(&t_w, &b_w, &mut d_w);
+            let mut want = vec![0u8; width];
+            box2_row_swar32(&to_bytes(&t_w), &to_bytes(&b_w), &mut want, width);
+            assert_eq!(to_bytes(&d_w), want, "box2_row_u32 words={words}");
+
+            let r0_w = make_words(words * 4, 3);
+            let r1_w = make_words(words * 4, 4);
+            let r2_w = make_words(words * 4, 5);
+            let r3_w = make_words(words * 4, 6);
+            let mut d4_w = vec![0u32; words];
+            box4_row_u32(&r0_w, &r1_w, &r2_w, &r3_w, &mut d4_w);
+            let mut want4 = vec![0u8; width];
+            box4_row_swar32(
+                &to_bytes(&r0_w),
+                &to_bytes(&r1_w),
+                &to_bytes(&r2_w),
+                &to_bytes(&r3_w),
+                &mut want4,
+                width,
+            );
+            assert_eq!(to_bytes(&d4_w), want4, "box4_row_u32 words={words}");
+        }
     }
 }

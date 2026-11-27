@@ -624,37 +624,84 @@ pub(crate) fn column_rows_u16_swar32<const ADD: bool, const SUB: bool>(
     add: &[u8],
     sub: &[u8],
 ) {
-    let body = (sums.len() / 4) * 4;
-    for (k, block) in sums[..body].chunks_exact_mut(4).enumerate() {
-        let base = k * 4;
-        let a = if ADD {
-            u32::from_le_bytes([add[base], add[base + 1], add[base + 2], add[base + 3]])
-        } else {
-            0
-        };
-        let b = if SUB {
-            u32::from_le_bytes([sub[base], sub[base + 1], sub[base + 2], sub[base + 3]])
-        } else {
-            0
-        };
-        let mut s01 = u32::from(block[0]) | (u32::from(block[1]) << 16);
-        let mut s23 = u32::from(block[2]) | (u32::from(block[3]) << 16);
-        if SUB {
-            let b01 = (b & 0x00ff) | ((b & 0xff00) << 8);
-            let b23 = ((b >> 16) & 0x00ff) | ((b >> 8) & 0x00ff_0000);
-            s01 = s01.wrapping_sub(b01);
-            s23 = s23.wrapping_sub(b23);
+    let words = sums.len() / 4;
+    let body = words * 4;
+    let add_aligned = !ADD || (add.as_ptr() as usize) & 3 == 0;
+    let sub_aligned = !SUB || (sub.as_ptr() as usize) & 3 == 0;
+    if words > 0 && add_aligned && sub_aligned {
+        #[allow(unsafe_code)]
+        {
+            // SAFETY: When `ADD`/`SUB` is true, pointers are verified 4-byte aligned
+            // and `body <= sums.len() <= add.len()/sub.len()` is a multiple of 4.
+            let add_w: &[u32] = if ADD {
+                let (pre, mid, _) = unsafe { add[..body].align_to::<u32>() };
+                debug_assert!(pre.is_empty());
+                mid
+            } else {
+                &[]
+            };
+            let sub_w: &[u32] = if SUB {
+                let (pre, mid, _) = unsafe { sub[..body].align_to::<u32>() };
+                debug_assert!(pre.is_empty());
+                mid
+            } else {
+                &[]
+            };
+            for (k, block) in sums[..body].chunks_exact_mut(4).enumerate() {
+                let a = if ADD { u32::from_le(add_w[k]) } else { 0 };
+                let b = if SUB { u32::from_le(sub_w[k]) } else { 0 };
+                let mut s01 = u32::from(block[0]) | (u32::from(block[1]) << 16);
+                let mut s23 = u32::from(block[2]) | (u32::from(block[3]) << 16);
+                if SUB {
+                    let b01 = (b & 0x00ff) | ((b & 0xff00) << 8);
+                    let b23 = ((b >> 16) & 0x00ff) | ((b >> 8) & 0x00ff_0000);
+                    s01 = s01.wrapping_sub(b01);
+                    s23 = s23.wrapping_sub(b23);
+                }
+                if ADD {
+                    let a01 = (a & 0x00ff) | ((a & 0xff00) << 8);
+                    let a23 = ((a >> 16) & 0x00ff) | ((a >> 8) & 0x00ff_0000);
+                    s01 = s01.wrapping_add(a01);
+                    s23 = s23.wrapping_add(a23);
+                }
+                block[0] = s01 as u16;
+                block[1] = (s01 >> 16) as u16;
+                block[2] = s23 as u16;
+                block[3] = (s23 >> 16) as u16;
+            }
         }
-        if ADD {
-            let a01 = (a & 0x00ff) | ((a & 0xff00) << 8);
-            let a23 = ((a >> 16) & 0x00ff) | ((a >> 8) & 0x00ff_0000);
-            s01 = s01.wrapping_add(a01);
-            s23 = s23.wrapping_add(a23);
+    } else {
+        for (k, block) in sums[..body].chunks_exact_mut(4).enumerate() {
+            let base = k * 4;
+            let a = if ADD {
+                u32::from_le_bytes([add[base], add[base + 1], add[base + 2], add[base + 3]])
+            } else {
+                0
+            };
+            let b = if SUB {
+                u32::from_le_bytes([sub[base], sub[base + 1], sub[base + 2], sub[base + 3]])
+            } else {
+                0
+            };
+            let mut s01 = u32::from(block[0]) | (u32::from(block[1]) << 16);
+            let mut s23 = u32::from(block[2]) | (u32::from(block[3]) << 16);
+            if SUB {
+                let b01 = (b & 0x00ff) | ((b & 0xff00) << 8);
+                let b23 = ((b >> 16) & 0x00ff) | ((b >> 8) & 0x00ff_0000);
+                s01 = s01.wrapping_sub(b01);
+                s23 = s23.wrapping_sub(b23);
+            }
+            if ADD {
+                let a01 = (a & 0x00ff) | ((a & 0xff00) << 8);
+                let a23 = ((a >> 16) & 0x00ff) | ((a >> 8) & 0x00ff_0000);
+                s01 = s01.wrapping_add(a01);
+                s23 = s23.wrapping_add(a23);
+            }
+            block[0] = s01 as u16;
+            block[1] = (s01 >> 16) as u16;
+            block[2] = s23 as u16;
+            block[3] = (s23 >> 16) as u16;
         }
-        block[0] = s01 as u16;
-        block[1] = (s01 >> 16) as u16;
-        block[2] = s23 as u16;
-        block[3] = (s23 >> 16) as u16;
     }
     for i in body..sums.len() {
         if SUB {

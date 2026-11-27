@@ -1320,52 +1320,148 @@ fn radius3_fused_interior_scalar<const INVERT: bool>(
     let n = width - 2 * RADIUS;
     let last = n - 1;
     let src = &src_data[RADIUS..RADIUS + n];
-    let chunks = last / 32;
     let mut pos = 0usize;
-    for _ in 0..chunks {
-        let s_chunk: &[u8; 32] = src[pos..pos + 32].try_into().expect("32 src bytes");
-        let n_chunk: &[u8; 32] = new_row[pos + WINDOW_W..pos + WINDOW_W + 32]
-            .try_into()
-            .expect("32 new bytes");
-        let o_chunk: &[u8; 32] = old_row[pos + WINDOW_W..pos + WINDOW_W + 32]
-            .try_into()
-            .expect("32 old bytes");
-        let cs: &mut [u16; 32 + WINDOW_W] = (&mut column_sums[pos..pos + 32 + WINDOW_W])
-            .try_into()
-            .expect("39 column sums");
-        let mut word = 0u32;
-        for b in 0..32 {
-            let threshold = i32::from(s_chunk[b]) * COUNT;
-            let fg = if INVERT {
-                adj_window >= threshold
-            } else {
-                adj_window < threshold
-            };
-            word |= u32::from(fg) << b;
-            let leave_val = cs[b];
-            let enter_val = cs[b + WINDOW_W]
-                .wrapping_add(u16::from(n_chunk[b]))
-                .wrapping_sub(u16::from(o_chunk[b]));
-            cs[b + WINDOW_W] = enter_val;
-            adj_window += i32::from(enter_val) - i32::from(leave_val);
-        }
-        let x = RADIUS + pos;
-        if word == 0 {
-            if *run_start != NO_RUN {
-                runs.push_run_reserved(crate::types::RowRun {
-                    start_x: *run_start as u16,
-                    end_x: x as u16,
-                });
-                *run_start = NO_RUN;
-            }
-        } else if word == u32::MAX {
-            if *run_start == NO_RUN {
-                *run_start = x;
-            }
+
+    // Fast path when `src_data`, `new_row`, and `old_row` are all 4-byte aligned
+    // and there is at least one 32-pixel chunk starting at `x = 4` (`pos = 1`):
+    // emit pixel `x = 3` (`pos = 0`) so `src_data[4..]`, `new_row[8..]`, and
+    // `old_row[8..]` are all 4-byte aligned, then load 4 bytes per native `lw`.
+    if last >= 33
+        && (src_data.as_ptr() as usize) & 3 == 0
+        && (new_row.as_ptr() as usize) & 3 == 0
+        && (old_row.as_ptr() as usize) & 3 == 0
+    {
+        let fg0 = if INVERT {
+            adj_window >= i32::from(src[0]) * COUNT
         } else {
-            append_bit_runs_u32(word, 32, x, run_start, runs);
+            adj_window < i32::from(src[0]) * COUNT
+        };
+        append_bit_runs_u32(u32::from(fg0), 1, RADIUS, run_start, runs);
+        let leave0 = column_sums[0];
+        let enter0 = column_sums[WINDOW_W]
+            .wrapping_add(u16::from(new_row[WINDOW_W]))
+            .wrapping_sub(u16::from(old_row[WINDOW_W]));
+        column_sums[WINDOW_W] = enter0;
+        adj_window += i32::from(enter0) - i32::from(leave0);
+        pos = 1;
+
+        let chunks = (last - 1) / 32;
+        let aligned_bytes = chunks * 32;
+        #[allow(unsafe_code)]
+        // SAFETY: `src_data`, `new_row`, and `old_row` are 4-byte aligned,
+        // offsets `RADIUS + 1 == 4` and `WINDOW_W + 1 == 8` are multiples of 4,
+        // and `aligned_bytes` is a multiple of 32 within each slice's bounds.
+        let (s_words, n_words, o_words) = unsafe {
+            let (sp, sw, _) = src_data[4..4 + aligned_bytes].align_to::<u32>();
+            let (np, nw, _) = new_row[8..8 + aligned_bytes].align_to::<u32>();
+            let (op, ow, _) = old_row[8..8 + aligned_bytes].align_to::<u32>();
+            debug_assert!(sp.is_empty() && np.is_empty() && op.is_empty());
+            (sw, nw, ow)
+        };
+        for chunk in 0..chunks {
+            let sw8: &[u32; 8] = s_words[chunk * 8..chunk * 8 + 8]
+                .try_into()
+                .expect("8 src words");
+            let nw8: &[u32; 8] = n_words[chunk * 8..chunk * 8 + 8]
+                .try_into()
+                .expect("8 new words");
+            let ow8: &[u32; 8] = o_words[chunk * 8..chunk * 8 + 8]
+                .try_into()
+                .expect("8 old words");
+            let cs: &mut [u16; 32 + WINDOW_W] = (&mut column_sums[pos..pos + 32 + WINDOW_W])
+                .try_into()
+                .expect("39 column sums");
+            let mut word = 0u32;
+            for w in 0..8 {
+                let mut sv = u32::from_le(sw8[w]);
+                let mut nv = u32::from_le(nw8[w]);
+                let mut ov = u32::from_le(ow8[w]);
+                let base_b = w * 4;
+                for sub in 0..4 {
+                    let b = base_b + sub;
+                    let threshold = (sv & 0xff) as i32 * COUNT;
+                    let fg = if INVERT {
+                        adj_window >= threshold
+                    } else {
+                        adj_window < threshold
+                    };
+                    word |= u32::from(fg) << b;
+                    let leave_val = cs[b];
+                    let enter_val = cs[b + WINDOW_W]
+                        .wrapping_add((nv & 0xff) as u16)
+                        .wrapping_sub((ov & 0xff) as u16);
+                    cs[b + WINDOW_W] = enter_val;
+                    adj_window += i32::from(enter_val) - i32::from(leave_val);
+                    sv >>= 8;
+                    nv >>= 8;
+                    ov >>= 8;
+                }
+            }
+            let x = RADIUS + pos;
+            if word == 0 {
+                if *run_start != NO_RUN {
+                    runs.push_run_reserved(crate::types::RowRun {
+                        start_x: *run_start as u16,
+                        end_x: x as u16,
+                    });
+                    *run_start = NO_RUN;
+                }
+            } else if word == u32::MAX {
+                if *run_start == NO_RUN {
+                    *run_start = x;
+                }
+            } else {
+                append_bit_runs_u32(word, 32, x, run_start, runs);
+            }
+            pos += 32;
         }
-        pos += 32;
+    } else {
+        let chunks = last / 32;
+        for _ in 0..chunks {
+            let s_chunk: &[u8; 32] = src[pos..pos + 32].try_into().expect("32 src bytes");
+            let n_chunk: &[u8; 32] = new_row[pos + WINDOW_W..pos + WINDOW_W + 32]
+                .try_into()
+                .expect("32 new bytes");
+            let o_chunk: &[u8; 32] = old_row[pos + WINDOW_W..pos + WINDOW_W + 32]
+                .try_into()
+                .expect("32 old bytes");
+            let cs: &mut [u16; 32 + WINDOW_W] = (&mut column_sums[pos..pos + 32 + WINDOW_W])
+                .try_into()
+                .expect("39 column sums");
+            let mut word = 0u32;
+            for b in 0..32 {
+                let threshold = i32::from(s_chunk[b]) * COUNT;
+                let fg = if INVERT {
+                    adj_window >= threshold
+                } else {
+                    adj_window < threshold
+                };
+                word |= u32::from(fg) << b;
+                let leave_val = cs[b];
+                let enter_val = cs[b + WINDOW_W]
+                    .wrapping_add(u16::from(n_chunk[b]))
+                    .wrapping_sub(u16::from(o_chunk[b]));
+                cs[b + WINDOW_W] = enter_val;
+                adj_window += i32::from(enter_val) - i32::from(leave_val);
+            }
+            let x = RADIUS + pos;
+            if word == 0 {
+                if *run_start != NO_RUN {
+                    runs.push_run_reserved(crate::types::RowRun {
+                        start_x: *run_start as u16,
+                        end_x: x as u16,
+                    });
+                    *run_start = NO_RUN;
+                }
+            } else if word == u32::MAX {
+                if *run_start == NO_RUN {
+                    *run_start = x;
+                }
+            } else {
+                append_bit_runs_u32(word, 32, x, run_start, runs);
+            }
+            pos += 32;
+        }
     }
 
     let rem = n - pos;
