@@ -34,9 +34,21 @@ impl ArucoDetector {
         Ok(detections)
     }
 
+    /// Runs [`Self::apply`] dispatching adaptive thresholding and quad decoding
+    /// through `exec`.
+    pub fn apply_with_executor(
+        &mut self,
+        frame: &FrameLease,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<ArucoDetections> {
+        let mut detections = ArucoDetections::default();
+        self.apply_into_with_executor(frame, &mut detections, exec)?;
+        Ok(detections)
+    }
+
     pub fn apply_with_report(&mut self, frame: &FrameLease) -> EidosResult<ArucoDetectorOutput> {
         let mut detections = ArucoDetections::default();
-        self.apply_inner_into(frame, None, &mut detections)?;
+        self.apply_inner_into(frame, None, &mut detections, &eidos_core::InlineExecutor)?;
         Ok(ArucoDetectorOutput {
             detections,
             report: self.report.clone(),
@@ -52,7 +64,20 @@ impl ArucoDetector {
         frame: &FrameLease,
         detections: &mut ArucoDetections,
     ) -> EidosResult<()> {
-        self.apply_inner_into(frame, None, detections)
+        self.apply_inner_into(frame, None, detections, &eidos_core::InlineExecutor)
+    }
+
+    /// Runs [`Self::apply_into`] dispatching disjoint row bands of adaptive
+    /// thresholding and disjoint candidate quad ranges of decoding through
+    /// `exec`, matching [`Self::apply_into`] bit-for-bit regardless of worker
+    /// count or heterogeneous band weights.
+    pub fn apply_into_with_executor(
+        &mut self,
+        frame: &FrameLease,
+        detections: &mut ArucoDetections,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<()> {
+        self.apply_inner_into(frame, None, detections, exec)
     }
 
     pub fn apply_into_with_report(
@@ -60,7 +85,7 @@ impl ArucoDetector {
         frame: &FrameLease,
         detections: &mut ArucoDetections,
     ) -> EidosResult<DetectorPipelineReport> {
-        self.apply_inner_into(frame, None, detections)?;
+        self.apply_inner_into(frame, None, detections, &eidos_core::InlineExecutor)?;
         Ok(self.report.clone())
     }
 
@@ -76,7 +101,12 @@ impl ArucoDetector {
     ) -> EidosResult<ArucoDetectorOutput> {
         validate_detector_roi(args.frame, args.roi)?;
         let mut detections = ArucoDetections::default();
-        self.apply_inner_into(args.frame, Some(args.roi), &mut detections)?;
+        self.apply_inner_into(
+            args.frame,
+            Some(args.roi),
+            &mut detections,
+            &eidos_core::InlineExecutor,
+        )?;
         Ok(ArucoDetectorOutput {
             detections,
             report: self.report.clone(),
@@ -89,7 +119,12 @@ impl ArucoDetector {
         detections: &mut ArucoDetections,
     ) -> EidosResult<()> {
         validate_detector_roi(args.frame, args.roi)?;
-        self.apply_inner_into(args.frame, Some(args.roi), detections)
+        self.apply_inner_into(
+            args.frame,
+            Some(args.roi),
+            detections,
+            &eidos_core::InlineExecutor,
+        )
     }
 
     pub fn apply_roi_into_with_report(
@@ -98,7 +133,12 @@ impl ArucoDetector {
         detections: &mut ArucoDetections,
     ) -> EidosResult<DetectorPipelineReport> {
         validate_detector_roi(args.frame, args.roi)?;
-        self.apply_inner_into(args.frame, Some(args.roi), detections)?;
+        self.apply_inner_into(
+            args.frame,
+            Some(args.roi),
+            detections,
+            &eidos_core::InlineExecutor,
+        )?;
         Ok(self.report.clone())
     }
 
@@ -107,6 +147,7 @@ impl ArucoDetector {
         frame: &FrameLease,
         candidate_roi: Option<FrameRoi>,
         detections: &mut ArucoDetections,
+        exec: &impl eidos_core::BandExecutor,
     ) -> EidosResult<()> {
         let report = &mut self.report;
         report.clear();
@@ -119,10 +160,13 @@ impl ArucoDetector {
             })?;
 
         let timer = StageTimer::start(DetectorStage::Preprocess);
-        self.mask_prep.apply(ArucoMaskPrepArgs {
-            src: frame,
-            dst: mask,
-        })?;
+        self.mask_prep.apply_with_executor(
+            ArucoMaskPrepArgs {
+                src: frame,
+                dst: mask,
+            },
+            exec,
+        )?;
         report.push_timing(timer.finish());
         report.push_breakdown(StageBreakdown {
             stage: DetectorStage::Preprocess,
@@ -169,8 +213,11 @@ impl ArucoDetector {
         });
 
         let timer = StageTimer::start(DetectorStage::Decode);
-        self.decoder
-            .apply_into(DecodeQuadsArgs { frame, quads }, detections)?;
+        self.decoder.apply_into_with_executor(
+            DecodeQuadsArgs { frame, quads },
+            detections,
+            exec,
+        )?;
         report.push_timing(timer.finish());
         report.push_breakdown(StageBreakdown {
             stage: DetectorStage::Decode,

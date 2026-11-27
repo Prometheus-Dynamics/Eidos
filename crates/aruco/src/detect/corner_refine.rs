@@ -270,6 +270,60 @@ impl CornerRefiner {
         Ok(())
     }
 
+    /// Runs [`Self::apply_quads_into`] dispatching disjoint quad ranges through
+    /// `exec`, reassembling refined corners in exact input order.
+    pub fn apply_quads_into_with_executor(
+        &mut self,
+        args: CornerRefineQuadsArgs<'_>,
+        out: &mut RefinedCorners,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<()> {
+        if exec.worker_count() <= 1 || args.quads.items.len() <= 1 {
+            return self.apply_quads_into(args, out);
+        }
+        let plane_guard = refine_plane(args.frame)?;
+        let plane = plane_guard.as_strided();
+        let config = self.config;
+        let quads = &args.quads.items;
+        let parts =
+            eidos_core::sync::Mutex::new(
+                Vec::<(usize, Vec<RefinedQuad>, CornerRefineReport)>::new(),
+            );
+
+        exec.run_bands(quads.len(), |band_idx, range| {
+            let mut local_report = CornerRefineReport::default();
+            let mut local_out = Vec::with_capacity(range.len());
+            for quad in &quads[range] {
+                local_out.push(refine_quad(plane, quad, config, &mut local_report));
+            }
+            let mut guard = match parts.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            guard.push((band_idx, local_out, local_report));
+        });
+
+        let mut collected = match parts.into_inner() {
+            Ok(v) => v,
+            Err(p) => p.into_inner(),
+        };
+        collected.sort_unstable_by_key(|(idx, ..)| *idx);
+        out.items.clear();
+        out.items.reserve(quads.len());
+        let mut merged = CornerRefineReport {
+            input_count: quads.len(),
+            ..CornerRefineReport::default()
+        };
+        for (_, items, rep) in collected {
+            out.items.extend_from_slice(&items);
+            merged.refined_count += rep.refined_count;
+            merged.unrefined_count += rep.unrefined_count;
+            merged.polish_fallback_count += rep.polish_fallback_count;
+        }
+        self.last_report = merged;
+        Ok(())
+    }
+
     /// [`Self::apply_quads_into`] starting from sub-pixel corners. An entry
     /// whose refinement fails keeps its input corners and `refined` flag.
     pub fn apply_corners_into(
@@ -295,6 +349,68 @@ impl CornerRefiner {
             }
             out.items.push(refined);
         }
+        Ok(())
+    }
+
+    /// Runs [`Self::apply_corners_into`] dispatching disjoint corner ranges
+    /// through `exec`, reassembling refined corners in exact input order.
+    pub fn apply_corners_into_with_executor(
+        &mut self,
+        args: CornerRefineCornersArgs<'_>,
+        out: &mut RefinedCorners,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<()> {
+        if exec.worker_count() <= 1 || args.corners.items.len() <= 1 {
+            return self.apply_corners_into(args, out);
+        }
+        let plane_guard = refine_plane(args.frame)?;
+        let plane = plane_guard.as_strided();
+        let config = self.config;
+        let marker_cells = self.marker_cells;
+        let corners = &args.corners.items;
+        let parts =
+            eidos_core::sync::Mutex::new(
+                Vec::<(usize, Vec<RefinedQuad>, CornerRefineReport)>::new(),
+            );
+
+        exec.run_bands(corners.len(), |band_idx, range| {
+            let mut local_report = CornerRefineReport::default();
+            let mut local_out = Vec::with_capacity(range.len());
+            for input in &corners[range] {
+                let mut refined = refine_from(plane, *input, config, &mut local_report);
+                if marker_cells > 2
+                    && refined.refined
+                    && let Some(corrected) = clip_correct(plane, refined.corners, marker_cells)
+                {
+                    refined.corners = corrected;
+                }
+                local_out.push(refined);
+            }
+            let mut guard = match parts.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            guard.push((band_idx, local_out, local_report));
+        });
+
+        let mut collected = match parts.into_inner() {
+            Ok(v) => v,
+            Err(p) => p.into_inner(),
+        };
+        collected.sort_unstable_by_key(|(idx, ..)| *idx);
+        out.items.clear();
+        out.items.reserve(corners.len());
+        let mut merged = CornerRefineReport {
+            input_count: corners.len(),
+            ..CornerRefineReport::default()
+        };
+        for (_, items, rep) in collected {
+            out.items.extend_from_slice(&items);
+            merged.refined_count += rep.refined_count;
+            merged.unrefined_count += rep.unrefined_count;
+            merged.polish_fallback_count += rep.polish_fallback_count;
+        }
+        self.last_report = merged;
         Ok(())
     }
 }

@@ -161,6 +161,32 @@ impl QuadDetectionDecoder {
         Ok(())
     }
 
+    /// Runs [`Self::apply_into`] dispatching disjoint quad ranges through
+    /// `exec`, reassembling detections in exact input quad order.
+    pub fn apply_into_with_executor(
+        &mut self,
+        args: DecodeQuadsArgs<'_>,
+        detections: &mut ArucoDetections,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<()> {
+        if exec.worker_count() <= 1 || args.quads.items.len() <= 1 {
+            return self.apply_into(args, detections);
+        }
+        self.last_report = decode_quads_into_with_executor(
+            &self.decoder,
+            self.sampler.config(),
+            self.validation,
+            self.weak_refine,
+            self.require_dark_border,
+            args.frame,
+            QuadInputs::Integer(&args.quads.items),
+            detections,
+            None,
+            exec,
+        )?;
+        Ok(())
+    }
+
     /// Decodes quads with sub-pixel corners. `detections.items[k].quad` holds
     /// the rounded corners of the `k`-th decode and `corners.items[k]` its
     /// sub-pixel corners (marked `refined` as they were in the input), both
@@ -187,6 +213,34 @@ impl QuadDetectionDecoder {
             QuadInputs::Subpixel(&args.quads.items),
             detections,
             Some(corners),
+        )?;
+        Ok(())
+    }
+
+    /// Runs [`Self::apply_subpixel_into`] dispatching disjoint quad ranges
+    /// through `exec`, reassembling detections and sub-pixel corners in exact
+    /// input quad order.
+    pub fn apply_subpixel_into_with_executor(
+        &mut self,
+        args: DecodeSubpixelQuadsArgs<'_>,
+        detections: &mut ArucoDetections,
+        corners: &mut RefinedCorners,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<()> {
+        if exec.worker_count() <= 1 || args.quads.items.len() <= 1 {
+            return self.apply_subpixel_into(args, detections, corners);
+        }
+        self.last_report = decode_quads_into_with_executor(
+            &self.decoder,
+            self.sampler.config(),
+            self.validation,
+            self.weak_refine,
+            self.require_dark_border,
+            args.frame,
+            QuadInputs::Subpixel(&args.quads.items),
+            detections,
+            Some(corners),
+            exec,
         )?;
         Ok(())
     }
@@ -227,6 +281,115 @@ impl QuadInputs<'_> {
             }
         }
     }
+
+    fn slice(self, range: core::ops::Range<usize>) -> Self {
+        match self {
+            Self::Integer(quads) => Self::Integer(&quads[range]),
+            Self::Subpixel(quads) => Self::Subpixel(&quads[range]),
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn decode_quads_into_with_executor(
+    decoder: &QuadDecoder,
+    sampler_config: BitGridSamplerConfig,
+    validation: Option<MarkerValidationConfig>,
+    weak_refine: Option<crate::CornerRefinerConfig>,
+    require_dark_border: bool,
+    frame: &FrameLease,
+    quads: QuadInputs<'_>,
+    detections: &mut ArucoDetections,
+    mut corners: Option<&mut RefinedCorners>,
+    exec: &impl eidos_core::BandExecutor,
+) -> EidosResult<DecodeQuadsReport> {
+    let total = quads.len();
+    let emit_corners = corners.is_some();
+    let parts = eidos_core::sync::Mutex::new(Vec::<(
+        usize,
+        ArucoDetections,
+        RefinedCorners,
+        DecodeQuadsReport,
+    )>::new());
+    let first_err = eidos_core::sync::Mutex::new(None::<EidosError>);
+
+    exec.run_bands(total, |band_idx, range| {
+        let mut local_sampler = BitGridSampler::new(sampler_config);
+        let mut local_det = ArucoDetections::default();
+        let mut local_corners = RefinedCorners::default();
+        let res = decode_quads_into(
+            decoder,
+            &mut local_sampler,
+            validation,
+            weak_refine,
+            require_dark_border,
+            frame,
+            quads.slice(range),
+            &mut local_det,
+            emit_corners.then_some(&mut local_corners),
+        );
+        match res {
+            Ok(report) => {
+                let mut guard = match parts.lock() {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+                guard.push((band_idx, local_det, local_corners, report));
+            }
+            Err(err) => {
+                let mut guard = match first_err.lock() {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+                if guard.is_none() {
+                    *guard = Some(err);
+                }
+            }
+        }
+    });
+
+    if let Some(err) = match first_err.into_inner() {
+        Ok(e) => e,
+        Err(p) => p.into_inner(),
+    } {
+        return Err(err);
+    }
+
+    let mut collected = match parts.into_inner() {
+        Ok(v) => v,
+        Err(p) => p.into_inner(),
+    };
+    collected.sort_unstable_by_key(|(idx, ..)| *idx);
+
+    detections.items.clear();
+    if let Some(out_corners) = corners.as_deref_mut() {
+        out_corners.items.clear();
+    }
+    let mut merged = DecodeQuadsReport {
+        input_count: total,
+        packed_marker_scratch_bytes: core::mem::size_of::<[u8; 7]>(),
+        ..DecodeQuadsReport::default()
+    };
+    for (_, det, cor, rep) in collected {
+        detections.items.extend_from_slice(&det.items);
+        if let Some(out_corners) = corners.as_deref_mut() {
+            out_corners.items.extend_from_slice(&cor.items);
+        }
+        merged.decoded_count += rep.decoded_count;
+        merged.rejected_count += rep.rejected_count;
+        merged.sampler_out_of_bounds_count += rep.sampler_out_of_bounds_count;
+        merged.correction_reject_count += rep.correction_reject_count;
+        merged.empty_dictionary_reject_count += rep.empty_dictionary_reject_count;
+        merged.wrong_size_reject_count += rep.wrong_size_reject_count;
+        merged.validation_reject_count += rep.validation_reject_count;
+        merged.weak_refine_count += rep.weak_refine_count;
+        merged.weak_refine_improved_count += rep.weak_refine_improved_count;
+        merged.border_reject_count += rep.border_reject_count;
+    }
+    merged.output_capacity = detections.items.capacity();
+    merged.output_capacity_bytes =
+        detections.items.capacity() * core::mem::size_of::<ArucoDetection2d>();
+    Ok(merged)
 }
 
 /// `corners` rounded to the nearest pixel centre.

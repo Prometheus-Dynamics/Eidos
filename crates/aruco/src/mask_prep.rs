@@ -63,6 +63,22 @@ impl ArucoMaskPrep {
         Ok(())
     }
 
+    /// Runs [`Self::apply`] dispatching disjoint row bands through `exec`.
+    pub fn apply_with_executor(
+        &mut self,
+        args: ArucoMaskPrepArgs<'_>,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<()> {
+        self.threshold.apply_with_polarity_and_executor(
+            ThresholdArgs {
+                src: args.src,
+                dst: args.dst,
+            },
+            self.polarity(),
+            exec,
+        )
+    }
+
     /// Thresholds `src` straight into per-row foreground runs, without
     /// writing a byte mask.
     ///
@@ -78,6 +94,17 @@ impl ArucoMaskPrep {
     ) -> EidosResult<()> {
         self.threshold
             .apply_compact_runs_with_polarity(src, dst, self.polarity())
+    }
+
+    /// Runs [`Self::apply_runs_into`] dispatching disjoint row bands through `exec`.
+    pub fn apply_runs_with_executor(
+        &mut self,
+        src: &FrameLease,
+        dst: &mut CompactRunImage,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<()> {
+        self.threshold
+            .apply_compact_runs_with_executor(src, dst, self.polarity(), exec)
     }
 
     /// Starts [`ArucoMaskPrep::apply_runs_into`] over a frame whose rows

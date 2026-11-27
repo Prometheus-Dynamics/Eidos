@@ -475,3 +475,187 @@ fn bordered_marker_frame(id: u32, rotation: u8) -> FrameLease {
         });
     frame
 }
+
+struct TestScopedExecutor(&'static [u32]);
+
+impl eidos_core::BandExecutor for TestScopedExecutor {
+    fn worker_count(&self) -> usize {
+        self.0.iter().filter(|&&w| w > 0).count().max(1)
+    }
+
+    fn run_bands<F>(&self, total_rows: usize, f: F)
+    where
+        F: Fn(usize, core::ops::Range<usize>) + Sync,
+    {
+        std::thread::scope(|s| {
+            eidos_core::for_each_weighted_band(total_rows, self.0, |idx, range| {
+                let f_ref = &f;
+                s.spawn(move || f_ref(idx, range));
+            });
+        });
+    }
+
+    fn run_bands_mut<F>(&self, total_rows: usize, dst_stride: usize, dst: &mut [u8], f: F)
+    where
+        F: Fn(usize, core::ops::Range<usize>, &mut [u8]) + Sync,
+    {
+        std::thread::scope(|s| {
+            eidos_core::for_each_weighted_band_mut(
+                total_rows,
+                dst_stride,
+                dst,
+                self.0,
+                |idx, range, slice| {
+                    let f_ref = &f;
+                    s.spawn(move || f_ref(idx, range, slice));
+                },
+            );
+        });
+    }
+}
+
+fn multi_tag_scene(
+    kind: ArucoDictionaryKind,
+    width: usize,
+    height: usize,
+    tags: &[(u32, usize, usize, usize)],
+) -> FrameLease {
+    let dict = dictionary(kind);
+    let total_cells = usize::from(dict.marker_size) + 2;
+    let mut pixels = vec![235u8; width * height];
+    for &(id, ox, oy, cell_px) in tags {
+        let grid = eidos_aruco::BitGrid::from_marker(dict, id, 0).expect("marker grid");
+        for cy in 0..total_cells {
+            for cx in 0..total_cells {
+                let border = cx == 0 || cy == 0 || cx + 1 == total_cells || cy + 1 == total_cells;
+                let val = if !border && grid.bit(cx - 1, cy - 1) {
+                    240u8
+                } else {
+                    16u8
+                };
+                for py in 0..cell_px {
+                    let y = oy + cy * cell_px + py;
+                    if y >= height {
+                        continue;
+                    }
+                    let row = y * width;
+                    for px in 0..cell_px {
+                        let x = ox + cx * cell_px + px;
+                        if x < width {
+                            pixels[row + x] = val;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    eidos_frame::from_bytes(eidos_core::FourCc::R8, width as u32, height as u32, &pixels)
+        .expect("scene frame")
+}
+
+#[test]
+fn aruco_and_tracked_detectors_with_ncore_executor_match_serial_bit_for_bit() {
+    let tags0 = [
+        (3, 24, 20, 10),
+        (11, 180, 24, 10),
+        (27, 30, 130, 10),
+        (42, 190, 128, 10),
+    ];
+    let tags1 = [
+        (3, 26, 21, 10),
+        (11, 182, 25, 10),
+        (27, 32, 131, 10),
+        (42, 192, 129, 10),
+    ];
+    let frame0 = multi_tag_scene(ArucoDictionaryKind::AprilTag36h11, 320, 240, &tags0);
+    let frame1 = multi_tag_scene(ArucoDictionaryKind::AprilTag36h11, 320, 240, &tags1);
+
+    let dict = dictionary(ArucoDictionaryKind::AprilTag36h11);
+
+    // 1. ArucoDetector
+    let det_cfg = ArucoDetectorConfig {
+        dictionary: ArucoDictionaryKind::AprilTag36h11,
+        max_correction_bits: dict.max_correction_bits,
+        mask: ArucoMaskPrepConfig::default(),
+        quads: CandidateQuadFinderConfig::default(),
+        decode: QuadDecodePolicy::ADAPTIVE,
+    };
+    let mut serial_det = ArucoDetector::new(det_cfg);
+    let want_aruco = serial_det.apply(&frame0).expect("serial aruco");
+    assert_eq!(want_aruco.items.len(), 4);
+
+    for weights in [&[1u32][..], &[1, 1], &[9, 1], &[5, 3, 1], &[1, 1, 1, 1]] {
+        let mut exec_det = ArucoDetector::new(det_cfg);
+        let got = exec_det
+            .apply_with_executor(&frame0, &TestScopedExecutor(weights))
+            .expect("ncore aruco");
+        assert_eq!(got, want_aruco, "ArucoDetector weights={weights:?}");
+    }
+
+    // 2. TrackedTagDetector (frame 0 full search + frame 1 tracked ROI)
+    let make_tracked = || {
+        TrackedTagDetector::new(
+            TrackedTagStages {
+                mask: ArucoMaskPrepConfig::default(),
+                quads: CandidateQuadFinderConfig::default(),
+                decoder: eidos_aruco::QuadDetectionDecoder::new_with_policy(
+                    dict,
+                    dict.max_correction_bits,
+                    QuadDecodePolicy {
+                        validation: None,
+                        ..QuadDecodePolicy::ADAPTIVE
+                    },
+                ),
+                validator: eidos_aruco::MarkerValidator::new(
+                    dict,
+                    eidos_aruco::MarkerValidationConfig::DEFAULT,
+                ),
+                refiner: eidos_aruco::CornerRefiner::default(),
+                edge_offset: eidos_aruco::SUBPIXEL_QUAD_EDGE_OFFSET,
+            },
+            TrackedTagConfig::default(),
+        )
+    };
+
+    let mut serial_tracked = make_tracked();
+    let mut want0 = TrackedTagOutput::default();
+    let mut want1 = TrackedTagOutput::default();
+    serial_tracked
+        .apply_frame_into(&frame0, &mut want0)
+        .expect("serial tracked 0");
+    let rep1 = serial_tracked
+        .apply_frame_into(&frame1, &mut want1)
+        .expect("serial tracked 1");
+    assert_eq!(want0.validated.kept.items.len(), 4);
+    assert_eq!(want1.validated.kept.items.len(), 4);
+    assert!(rep1.tracked_pass && rep1.plan.full_search.is_none());
+
+    for weights in [&[1u32][..], &[1, 1], &[9, 1], &[5, 3, 1], &[1, 1, 1, 1]] {
+        let exec = TestScopedExecutor(weights);
+        let mut exec_tracked = make_tracked();
+        let mut got0 = TrackedTagOutput::default();
+        let mut got1 = TrackedTagOutput::default();
+        exec_tracked
+            .apply_frame_into_with_executor(&frame0, &mut got0, &exec)
+            .expect("ncore tracked 0");
+        exec_tracked
+            .apply_frame_into_with_executor(&frame1, &mut got1, &exec)
+            .expect("ncore tracked 1");
+        assert_eq!(
+            got0.validated.kept, want0.validated.kept,
+            "Tracked frame0 kept weights={weights:?}"
+        );
+        assert_eq!(
+            got0.refined, want0.refined,
+            "Tracked frame0 refined weights={weights:?}"
+        );
+        assert_eq!(
+            got1.validated.kept, want1.validated.kept,
+            "Tracked frame1 kept weights={weights:?}"
+        );
+        assert_eq!(
+            got1.refined, want1.refined,
+            "Tracked frame1 refined weights={weights:?}"
+        );
+    }
+}
