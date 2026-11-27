@@ -14,6 +14,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -168,19 +169,28 @@ class Steps(unittest.TestCase):
 class Keys(unittest.TestCase):
     """The working area's own variables never stop a run from getting a content key."""
 
-    def test_area_is_not_a_test_input(self):
+    def test_area_variables_are_not_test_inputs(self):
+        # Every variable the working area's env.sh exports (each names a directory),
+        # read from scripts/setup-workarea.sh, so a new one is covered too: none may
+        # be a keyed directory variable, or every run loses its key (EIDOS_AREA in
+        # batch 1, then OPM_TMP, which EIDOS_AREA had hidden).
         spec = importlib.util.spec_from_file_location("gate_keys", ROOT / "scripts" / "gate_keys.py")
         keys = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(keys)
-        old = os.environ.get("EIDOS_AREA")
-        os.environ["EIDOS_AREA"] = str(ROOT)  # a directory, as env.sh sets it
+        text = (ROOT / "scripts" / "setup-workarea.sh").read_text()
+        exported = re.findall(r"^export ([A-Z0-9_]+)=", text, re.M)
+        self.assertIn("OPM_TMP", exported)
+        saved = {n: os.environ.get(n) for n in exported}
+        os.environ.update({n: str(ROOT) for n in exported})  # a directory, as env.sh sets them
         try:
-            self.assertNotIn("EIDOS_AREA", keys.env_names())
+            keyed = [n for n in keys.env_names() if n in exported and not n.startswith(("CARGO", "RUST"))]
+            self.assertEqual(keyed, [])
         finally:
-            if old is None:
-                os.environ.pop("EIDOS_AREA")
-            else:
-                os.environ["EIDOS_AREA"] = old
+            for n, v in saved.items():
+                if v is None:
+                    os.environ.pop(n)
+                else:
+                    os.environ[n] = v
 
 
 if __name__ == "__main__":
