@@ -7,6 +7,7 @@ mod pose_camera;
 mod rig;
 mod sim3;
 mod stereo;
+mod undistort_fixed_point;
 mod undistort_remap;
 
 fn assert_close(a: f64, b: f64) {

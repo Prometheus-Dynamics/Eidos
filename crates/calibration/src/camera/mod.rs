@@ -311,8 +311,17 @@ pub fn undistort_iter(
     let mut point = distorted;
     for _ in 0..iters.clamp(1, 32) {
         let projected = distort_norm(point, dist, lens_model);
-        point.x -= projected.x - distorted.x;
-        point.y -= projected.y - distorted.y;
+        let next = Point2 {
+            x: point.x - (projected.x - distorted.x),
+            y: point.y - (projected.y - distorted.y),
+        };
+        // Each step is a pure function of `point`, so once a step leaves it
+        // unchanged bit for bit every later step would too: stopping here
+        // returns exactly what running all `iters` steps returns.
+        if next.x.to_bits() == point.x.to_bits() && next.y.to_bits() == point.y.to_bits() {
+            break;
+        }
+        point = next;
     }
     point
 }
