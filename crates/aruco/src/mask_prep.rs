@@ -159,6 +159,19 @@ impl ArucoMaskPrep {
             .apply_compact_runs_roi_with_polarity(src, roi, dst, self.polarity())
     }
 
+    /// Runs [`Self::apply_runs_roi_into`] dispatching disjoint row bands of
+    /// `roi` through `exec`.
+    pub fn apply_runs_roi_with_executor(
+        &mut self,
+        src: &FrameLease,
+        roi: FrameRoi,
+        dst: &mut CompactRunImage,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<()> {
+        self.threshold
+            .apply_compact_runs_roi_with_executor(src, roi, dst, self.polarity(), exec)
+    }
+
     /// The threshold settings and polarity (a GPU route's).
     #[doc(hidden)]
     pub fn config(&self) -> ArucoMaskPrepConfig {

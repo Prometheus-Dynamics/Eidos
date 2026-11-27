@@ -382,22 +382,63 @@ impl AdaptiveMeanThreshold {
         polarity: ThresholdPolarity,
         exec: &impl eidos_core::BandExecutor,
     ) -> EidosResult<()> {
+        self.apply_compact_runs_opt_roi_with_executor(src, None, dst, polarity, exec)
+    }
+
+    /// Thresholds the `roi` window of `src` into per-row foreground runs in
+    /// `dst` using `exec` to dispatch disjoint row bands across one or more
+    /// workers.
+    ///
+    /// Produces run-for-run identical output to
+    /// [`Self::apply_compact_runs_roi_with_polarity`] regardless of worker
+    /// count or band weights.
+    pub fn apply_compact_runs_roi_with_executor(
+        &mut self,
+        src: &FrameLease,
+        roi: eidos_frame::FrameRoi,
+        dst: &mut CompactRunImage,
+        polarity: ThresholdPolarity,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<()> {
+        self.apply_compact_runs_opt_roi_with_executor(src, Some(roi), dst, polarity, exec)
+    }
+
+    fn apply_compact_runs_opt_roi_with_executor(
+        &mut self,
+        src: &FrameLease,
+        roi: Option<eidos_frame::FrameRoi>,
+        dst: &mut CompactRunImage,
+        polarity: ThresholdPolarity,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<()> {
+        let run_serial = |this: &mut Self, dst: &mut CompactRunImage| match roi {
+            Some(r) => this.apply_compact_runs_roi_with_polarity(src, r, dst, polarity),
+            None => this.apply_compact_runs_with_polarity(src, dst, polarity),
+        };
         if exec.worker_count() <= 1 {
-            return self.apply_compact_runs_with_polarity(src, dst, polarity);
+            return run_serial(self, dst);
         }
         let source = luma_source(src, LumaPolicy::PreferNative)?;
         if !matches!(
             source.kind(),
             LumaSourceKind::Native | LumaSourceKind::Nv12 | LumaSourceKind::Yuyv
         ) {
-            return self.apply_compact_runs_with_polarity(src, dst, polarity);
+            return run_serial(self, dst);
         }
-        let source_rows = source.rows()?;
+        let source_rows = match roi {
+            Some(r) => source.rows()?.window(
+                r.x as usize,
+                r.y as usize,
+                r.width as usize,
+                r.height as usize,
+            )?,
+            None => source.rows()?,
+        };
         let width = source_rows.width();
         let height = source_rows.len();
         drop(source_rows);
         if height < exec.worker_count().saturating_mul(4) {
-            return self.apply_compact_runs_with_polarity(src, dst, polarity);
+            return run_serial(self, dst);
         }
 
         self.diagnostics = AdaptiveMeanThresholdDiagnostics::default();
@@ -423,7 +464,18 @@ impl AdaptiveMeanThreshold {
             let Ok(band_src) = luma_source(src, LumaPolicy::PreferNative) else {
                 return;
             };
-            let Ok(band_rows) = band_src.rows() else {
+            let Ok(full_rows) = band_src.rows() else {
+                return;
+            };
+            let Ok(band_rows) = (match roi {
+                Some(r) => full_rows.window(
+                    r.x as usize,
+                    r.y as usize,
+                    r.width as usize,
+                    r.height as usize,
+                ),
+                None => Ok(full_rows),
+            }) else {
                 return;
             };
             let mut local_diag = AdaptiveMeanThresholdDiagnostics::default();

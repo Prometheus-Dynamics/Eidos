@@ -718,3 +718,45 @@ fn sparse_box2_change_cue_matches_downscaled_level_cue_bit_for_bit() {
         }
     }
 }
+
+#[test]
+fn tracked_new_fast_ncore_matches_serial_bit_for_bit() {
+    let frame0 = multi_tag_scene(
+        ArucoDictionaryKind::AprilTag36h11,
+        640,
+        480,
+        &[(0, 60, 80, 12), (1, 440, 260, 12)],
+    );
+    let frame1 = multi_tag_scene(
+        ArucoDictionaryKind::AprilTag36h11,
+        640,
+        480,
+        &[(0, 66, 84, 12), (1, 434, 256, 12)],
+    );
+
+    let mut serial = TrackedTagDetector::new_fast(&eidos_aruco::dictionaries::DICT_APRILTAG_36H11);
+    let mut want0 = TrackedTagOutput::default();
+    let mut want1 = TrackedTagOutput::default();
+    let r0 = serial.apply_frame_into(&frame0, &mut want0).expect("s0");
+    let r1 = serial.apply_frame_into(&frame1, &mut want1).expect("s1");
+    assert_eq!(want0.validated.kept.items.len(), 2);
+    assert_eq!(want1.validated.kept.items.len(), 2);
+    assert!(!r0.tracked_pass);
+    assert!(r1.tracked_pass);
+    assert_eq!(r1.fine_pixels, 0);
+    assert_eq!(r1.coarse_pixels, 0);
+
+    for weights in [&[1u32][..], &[1, 1], &[9, 1], &[5, 3, 1], &[1, 1, 1, 1]] {
+        let mut par = TrackedTagDetector::new_fast(&eidos_aruco::dictionaries::DICT_APRILTAG_36H11);
+        let mut got0 = TrackedTagOutput::default();
+        let mut got1 = TrackedTagOutput::default();
+        par.apply_frame_into_with_executor(&frame0, &mut got0, &TestScopedExecutor(weights))
+            .expect("p0");
+        par.apply_frame_into_with_executor(&frame1, &mut got1, &TestScopedExecutor(weights))
+            .expect("p1");
+        assert_eq!(got0.validated.kept, want0.validated.kept, "f0 {weights:?}");
+        assert_eq!(got0.refined, want0.refined, "f0 ref {weights:?}");
+        assert_eq!(got1.validated.kept, want1.validated.kept, "f1 {weights:?}");
+        assert_eq!(got1.refined, want1.refined, "f1 ref {weights:?}");
+    }
+}

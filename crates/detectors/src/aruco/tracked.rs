@@ -107,11 +107,12 @@ use super::CoarseSearch;
 use super::coarse::CoarseSlices;
 use crate::EidosResult;
 use eidos_aruco::{
-    ArucoDetection2d, ArucoDetections, ArucoMaskPrep, ArucoMaskPrepConfig, ArucoQuad, ArucoQuads,
-    CandidateQuadFinder, CandidateQuadFinderConfig, CompactRunImage, CompactRunSlices,
-    CornerRefineCornersArgs, CornerRefiner, DecodeSubpixelQuadsArgs, MarkerValidateSubpixelArgs,
-    MarkerValidator, PointF, QuadDetectionDecoder, RefinedCorners, RefinedQuad, RunQuadSlices,
-    ValidatedDetections, rescale_quads_subpixel,
+    ArucoDetection2d, ArucoDetections, ArucoDictionary, ArucoMaskPrep, ArucoMaskPrepConfig,
+    ArucoQuad, ArucoQuads, CandidateQuadFinder, CandidateQuadFinderConfig, CompactRunImage,
+    CompactRunSlices, CornerRefineCornersArgs, CornerRefiner, CornerRefinerConfig,
+    DecodeSubpixelQuadsArgs, MarkerValidateSubpixelArgs, MarkerValidationConfig, MarkerValidator,
+    PointF, QuadDecodePolicy, QuadDetectionDecoder, RefinedCorners, RefinedQuad, RunQuadSlices,
+    SUBPIXEL_QUAD_EDGE_OFFSET, ValidatedDetections, rescale_quads_subpixel,
 };
 use eidos_core::prelude::*;
 use eidos_core::stage_probe::StageScope;
@@ -142,6 +143,43 @@ pub struct TrackedTagStages {
     pub refiner: CornerRefiner,
     /// Outward offset of the sub-pixel quad outline (`rescale_quads_subpixel`).
     pub edge_offset: f32,
+}
+
+impl TrackedTagStages {
+    /// Builds default high-accuracy tracked stages directly from a static
+    /// dictionary table (e.g. `&eidos_aruco::dictionaries::DICT_APRILTAG_36H11`),
+    /// allowing bare-metal linkers to dead-strip unused dictionary tables.
+    pub fn for_dictionary(dictionary: &'static ArucoDictionary) -> Self {
+        Self::with_refiner(dictionary, CornerRefinerConfig::DEFAULT)
+    }
+
+    /// Builds high-FPS tracked stages directly from a static dictionary table
+    /// using [`CornerRefinerConfig::FAST`] (single-pass parabolic edge fit,
+    /// skipping multi-pass centroid/lobe polishing).
+    pub fn fast(dictionary: &'static ArucoDictionary) -> Self {
+        Self::with_refiner(dictionary, CornerRefinerConfig::FAST)
+    }
+
+    fn with_refiner(
+        dictionary: &'static ArucoDictionary,
+        refiner_config: CornerRefinerConfig,
+    ) -> Self {
+        Self {
+            mask: ArucoMaskPrepConfig::default(),
+            quads: CandidateQuadFinderConfig::default(),
+            decoder: QuadDetectionDecoder::new_with_policy(
+                dictionary,
+                dictionary.max_correction_bits,
+                QuadDecodePolicy {
+                    validation: None,
+                    ..QuadDecodePolicy::ADAPTIVE
+                },
+            ),
+            validator: MarkerValidator::new(dictionary, MarkerValidationConfig::DEFAULT),
+            refiner: CornerRefiner::new(refiner_config),
+            edge_offset: SUBPIXEL_QUAD_EDGE_OFFSET,
+        }
+    }
 }
 
 /// Configuration of [`TrackedTagDetector`] besides its stages.
@@ -527,6 +565,18 @@ impl TrackedTagDetector {
                 band: 0,
             }),
         }
+    }
+
+    /// Convenience constructor for high-FPS MCU / embedded tag tracking:
+    /// combines [`TrackedTagStages::fast`] ([`CornerRefinerConfig::FAST`]) with
+    /// [`TrackedTagConfig::FAST_TRACK`] (`O(ROI)` tracked frames, no full-res
+    /// `fine_pass` band sweep or `coarse_pass`), referencing only `dictionary`
+    /// so bare-metal linkers dead-strip all unused dictionary tables.
+    pub fn new_fast(dictionary: &'static ArucoDictionary) -> Self {
+        Self::new(
+            TrackedTagStages::fast(dictionary),
+            TrackedTagConfig::FAST_TRACK,
+        )
     }
 
     pub fn tracker(&self) -> &TagTracker {
@@ -985,7 +1035,8 @@ impl TrackedTagDetector {
                 frame,
                 level: level.windows(&self.search, self.tracker.rois(), frame_size)?,
             };
-            report.level_pixels = self.windows_pass(args, false, early, &mut report, out)?;
+            report.level_pixels =
+                self.windows_pass_with_executor(args, false, early, &mut report, out, exec)?;
             report.rois = self.search.rois().len();
             if tracking.loss_search == LossSearch::Recover
                 && self.tracker.fill_recovery_rois(detection_pairs(out)) > 0
@@ -999,7 +1050,14 @@ impl TrackedTagDetector {
                     frame,
                     level: level.windows(&self.search, self.tracker.rois(), frame_size)?,
                 };
-                let result = self.windows_pass(args, true, None, &mut report, &mut recovered);
+                let result = self.windows_pass_with_executor(
+                    args,
+                    true,
+                    None,
+                    &mut report,
+                    &mut recovered,
+                    exec,
+                );
                 report.level_pixels += *result.as_ref().unwrap_or(&0);
                 report.recovery_rois = self.search.rois().len();
                 report.rois += self.search.rois().len();
@@ -1478,13 +1536,14 @@ impl TrackedTagDetector {
     /// in. At the window offset, or the mask offset
     /// with `full_mask`. Returns the level pixels thresholded; the
     /// frame pixels go to `report.fine_pixels`.
-    fn windows_pass(
+    fn windows_pass_with_executor(
         &mut self,
         args: TrackedTagArgs<'_>,
         full_mask: bool,
         early: Option<&mut TrackedTagSlices>,
         report: &mut TrackedFrameReport,
         out: &mut TrackedTagOutput,
+        exec: &impl eidos_core::BandExecutor,
     ) -> EidosResult<u64> {
         let _stage = StageScope::enter("tag.windows");
         eidos_core::dataflow::set_pass(if full_mask {
@@ -1499,27 +1558,29 @@ impl TrackedTagDetector {
             None => (None, None),
         };
         let Some(fine) = self.fine.as_mut() else {
-            let pixels = self.search.apply_windows_mask_with(
+            let pixels = self.search.apply_windows_mask_with_executor(
                 args.level,
                 self.tracker.rois(),
                 frame_size,
                 full_mask,
                 &mut self.level_quads,
                 early,
+                exec,
             )?;
-            self.decode_chain(args.frame, level_size, frame_size, out)?;
+            self.decode_chain_with_executor(args.frame, level_size, frame_size, out, exec)?;
             return Ok(pixels);
         };
         fine.split_tracked(&self.tracker);
-        let pixels = self.search.apply_windows_mask_with(
+        let pixels = self.search.apply_windows_mask_with_executor(
             args.level,
             &fine.level,
             frame_size,
             full_mask,
             &mut self.level_quads,
             early,
+            exec,
         )?;
-        self.decode_chain(args.frame, level_size, frame_size, out)?;
+        self.decode_chain_with_executor(args.frame, level_size, frame_size, out, exec)?;
         let Some(fine) = self.fine.as_mut() else {
             return Ok(pixels);
         };
@@ -1773,24 +1834,8 @@ impl TrackedTagDetector {
         result.map(|()| pixels)
     }
 
-    /// Searches the tracker's windows into `level_quads`
-    /// ([`TrackWindowSearch::apply_windows_into`]).
-    fn decode_chain(
-        &mut self,
-        frame: &FrameLease,
-        level_size: (u32, u32),
-        frame_size: (u32, u32),
-        out: &mut TrackedTagOutput,
-    ) -> EidosResult<()> {
-        self.decode_chain_with_executor(
-            frame,
-            level_size,
-            frame_size,
-            out,
-            &eidos_core::InlineExecutor,
-        )
-    }
-
+    /// Rescales `level_quads` to sub-pixel frame coordinates, decodes,
+    /// validates, and refines corners using `exec`.
     fn decode_chain_with_executor(
         &mut self,
         frame: &FrameLease,
@@ -2836,6 +2881,17 @@ impl TrackWindowSearch {
         full_mask: bool,
         quads: &mut Vec<ArucoQuad>,
     ) -> EidosResult<()> {
+        self.window_quads_with_executor(level, roi, full_mask, quads, &eidos_core::InlineExecutor)
+    }
+
+    fn window_quads_with_executor(
+        &mut self,
+        level: &FrameLease,
+        roi: FrameRoi,
+        full_mask: bool,
+        quads: &mut Vec<ArucoQuad>,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<()> {
         let level_size = size_of_frame(level);
         let band = self.band();
         let mask = if full_mask {
@@ -2844,7 +2900,7 @@ impl TrackWindowSearch {
             &mut self.mask_prep
         };
         let stage = StageScope::enter("tag.mask");
-        mask.apply_runs_roi_into(level, roi, &mut self.runs)?;
+        mask.apply_runs_roi_with_executor(level, roi, &mut self.runs, exec)?;
         drop(stage);
         let stage = StageScope::enter("tag.quads");
         self.quad_finder
@@ -2877,9 +2933,28 @@ impl TrackWindowSearch {
         quads: &mut ArucoQuads,
         early: Option<&WindowSlices>,
     ) -> EidosResult<u64> {
-        if early.is_none() {
-            return self.apply_windows_mask_into(level, windows, frame_size, full_mask, quads);
-        }
+        self.apply_windows_mask_with_executor(
+            level,
+            windows,
+            frame_size,
+            full_mask,
+            quads,
+            early,
+            &eidos_core::InlineExecutor,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_windows_mask_with_executor(
+        &mut self,
+        level: &FrameLease,
+        windows: &[TrackRoi],
+        frame_size: (u32, u32),
+        full_mask: bool,
+        quads: &mut ArucoQuads,
+        early: Option<&WindowSlices>,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<u64> {
         let level_size = size_of_frame(level);
         let mut rois = core::mem::take(&mut self.rois);
         self.level_window_rois(level_size, windows, frame_size, &mut rois);
@@ -2892,7 +2967,13 @@ impl TrackWindowSearch {
             match early.and_then(|early| early.found(index)) {
                 Some(found) => quads.items.extend_from_slice(found),
                 None => {
-                    result = self.window_quads(level, *roi, full_mask, &mut quads.items);
+                    result = self.window_quads_with_executor(
+                        level,
+                        *roi,
+                        full_mask,
+                        &mut quads.items,
+                        exec,
+                    );
                     if result.is_err() {
                         break;
                     }

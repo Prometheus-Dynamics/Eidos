@@ -138,6 +138,22 @@ impl CornerRefinerConfig {
         min_step: 4.0,
         max_side_samples: 32,
     };
+
+    /// High-FPS single-pass corner refinement preset (`polish_radius: 0.0`,
+    /// `max_radius: 6.0`, `max_side_samples: 12`).
+    ///
+    /// Runs only the parabolic-peak `Pass::Wide` edge fit (skipping the
+    /// multi-pass gradient-centroid and lobe polish passes), giving ~3.3x-8.7x
+    /// faster refinement while keeping ~0.11-0.15 px RMS corner accuracy on
+    /// sharp/oblique tags (~0.28 px on heavy blur).
+    pub const FAST: Self = Self {
+        search_rate: 0.06,
+        min_radius: 3.0,
+        max_radius: 6.0,
+        polish_radius: 0.0,
+        min_step: 4.0,
+        max_side_samples: 12,
+    };
 }
 
 impl Default for CornerRefinerConfig {
