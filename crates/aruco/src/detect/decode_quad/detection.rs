@@ -502,12 +502,15 @@ fn decode_quads_into(
     mut corners_out: Option<&mut RefinedCorners>,
 ) -> EidosResult<DecodeQuadsReport> {
     detections.items.clear();
-    if detections.items.capacity() < quads.len() {
-        detections.items.reserve(quads.len());
+    let reserve = quads.len().min(16);
+    if detections.items.capacity() < reserve {
+        detections.items.reserve(reserve);
     }
     if let Some(out) = corners_out.as_mut() {
         out.items.clear();
-        out.items.reserve(quads.len());
+        if out.items.capacity() < reserve {
+            out.items.reserve(reserve);
+        }
     }
     let mut report = DecodeQuadsReport {
         input_count: quads.len(),
@@ -1554,7 +1557,7 @@ fn best_threshold_decode_exact16(
             key &= !(1u16 << (15 - sorted[off_start].1));
             off_start += 1;
         }
-        if let Some(entry) = decoder.tables.exact_hash.lookup(u64::from(key)) {
+        if let Some(entry) = decoder.tables.lookup_exact(u64::from(key)) {
             return Ok(DecodedMarker {
                 id: entry.id,
                 rotation: entry.rotation,
@@ -1570,7 +1573,7 @@ fn best_threshold_decode_exact16(
             key128 |= 1u16 << (15 - index);
         }
     }
-    if let Some(entry) = decoder.tables.exact_hash.lookup(u64::from(key128)) {
+    if let Some(entry) = decoder.tables.lookup_exact(u64::from(key128)) {
         return Ok(DecodedMarker {
             id: entry.id,
             rotation: entry.rotation,
@@ -1632,10 +1635,7 @@ fn best_threshold_decode_hamming1_exact16(
             return Ok(decoded);
         }
         if first_hamming.is_none()
-            && let Some(decoded) = decoder
-                .tables
-                .hamming1_first_lookup
-                .lookup(u64::from(key), &decoder.tables.exact_hash)
+            && let Some(decoded) = decoder.tables.lookup_hamming1(u64::from(key))
         {
             first_hamming = Some(decoded);
         }
@@ -1652,10 +1652,7 @@ fn best_threshold_decode_hamming1_exact16(
         return Ok(decoded);
     }
     if first_hamming.is_none()
-        && let Some(decoded) = decoder
-            .tables
-            .hamming1_first_lookup
-            .lookup(u64::from(key128), &decoder.tables.exact_hash)
+        && let Some(decoded) = decoder.tables.lookup_hamming1(u64::from(key128))
     {
         first_hamming = Some(decoded);
     }
@@ -1703,8 +1700,7 @@ fn exact16_lookup_minmax_threshold(decoder: &QuadDecoder, values: &[u8]) -> Opti
 fn exact16_lookup_key(decoder: &QuadDecoder, key: u16) -> Option<DecodedMarker> {
     decoder
         .tables
-        .exact_hash
-        .lookup(u64::from(key))
+        .lookup_exact(u64::from(key))
         .map(|entry| DecodedMarker {
             id: entry.id,
             rotation: entry.rotation,

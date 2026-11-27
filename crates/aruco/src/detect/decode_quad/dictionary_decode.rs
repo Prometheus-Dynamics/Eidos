@@ -58,13 +58,13 @@ impl QuadDecoder {
     /// with the next ones.
     pub fn new(dictionary: &'static ArucoDictionary) -> Self {
         let tables = shared(&DECODE_TABLES, (dictionary, 0), || {
-            let exact_lookup = build_exact_lookup(dictionary);
-            let exact_hash = ExactLookupHash::new(&exact_lookup);
-            let hamming1_first_lookup = Hamming1FirstLookup::new(dictionary, &exact_hash);
-            let exact_keys = exact_lookup.iter().map(|entry| entry.key).collect();
+            let (exact_keys, exact_meta) = build_exact_tables(dictionary);
+            let exact_hash = ExactLookupHash::new(&exact_keys);
+            let hamming1_first_lookup =
+                Hamming1FirstLookup::new(dictionary, &exact_hash, &exact_keys, &exact_meta);
             DecodeTables {
-                exact_lookup,
                 exact_keys,
+                exact_meta,
                 exact_hash,
                 hamming1_first_lookup,
             }
@@ -94,10 +94,11 @@ impl QuadDecoder {
     }
 
     pub fn decode_packed_bytes(&self, bytes: [u8; 7]) -> Result<DecodedMarker, DecodeReject> {
-        decode_packed_bytes_with_lookup(
+        decode_packed_bytes_with_tables(
             self.dictionary,
             self.max_correction_bits,
-            &self.tables.exact_lookup,
+            &self.tables.exact_keys,
+            &self.tables.exact_meta,
             bytes,
         )
     }
@@ -109,23 +110,16 @@ impl QuadDecoder {
         if let Some(index) = &*self.correction_index
             && self.max_correction_bits > 1
         {
-            if let Some(entry) = self.tables.exact_hash.lookup(key) {
+            if let Some(entry) = self.tables.lookup_exact(key) {
                 return Ok(DecodedMarker {
                     id: entry.id,
                     rotation: entry.rotation,
                     hamming_distance: 0,
                 });
             }
-            return index.nearest(&self.tables.exact_lookup, key, self.max_correction_bits);
+            return index.nearest(&self.tables, key, self.max_correction_bits);
         }
-        decode_packed_key_with_lookup_and_hash(
-            self.dictionary,
-            self.max_correction_bits,
-            &self.tables.exact_lookup,
-            &self.tables.exact_hash,
-            &self.tables.hamming1_first_lookup,
-            key,
-        )
+        decode_packed_key_with_tables(self.dictionary, self.max_correction_bits, &self.tables, key)
     }
 
     pub fn decode_bits(&self, bits: &BitGrid) -> Result<DecodedMarker, DecodeReject> {
@@ -194,7 +188,7 @@ fn correction_index(
     shared(
         &CORRECTION_INDEXES,
         (dictionary, max_correction_bits),
-        || CorrectionIndex::new(&tables.exact_lookup, max_correction_bits),
+        || CorrectionIndex::new(&tables.exact_keys, max_correction_bits),
     )
 }
 
@@ -203,14 +197,21 @@ pub fn decode_packed_bytes(
     max_correction_bits: u8,
     candidate: [u8; 7],
 ) -> Result<DecodedMarker, DecodeReject> {
-    let exact_lookup = build_exact_lookup(dictionary);
-    decode_packed_bytes_with_lookup(dictionary, max_correction_bits, &exact_lookup, candidate)
+    let (exact_keys, exact_meta) = build_exact_tables(dictionary);
+    decode_packed_bytes_with_tables(
+        dictionary,
+        max_correction_bits,
+        &exact_keys,
+        &exact_meta,
+        candidate,
+    )
 }
 
-fn decode_packed_bytes_with_lookup(
+fn decode_packed_bytes_with_tables(
     dictionary: &ArucoDictionary,
     max_correction_bits: u8,
-    exact_lookup: &[ExactLookupEntry],
+    exact_keys: &[u64],
+    exact_meta: &[u32],
     candidate: [u8; 7],
 ) -> Result<DecodedMarker, DecodeReject> {
     if dictionary.marker_len() == 0 {
@@ -218,12 +219,22 @@ fn decode_packed_bytes_with_lookup(
     }
     let byte_count = packed_marker_bytes(dictionary.marker_size);
     let candidate_key = exact_lookup_key(candidate, byte_count);
-    if !exact_lookup.is_empty() {
-        return decode_packed_key_with_lookup(
+    if !exact_keys.is_empty() {
+        let exact_hit = exact_keys.binary_search(&candidate_key).ok().map(|i| {
+            let meta = exact_meta[i];
+            ExactLookupEntry {
+                key: exact_keys[i],
+                id: meta >> 2,
+                rotation: (meta & 3) as u8,
+            }
+        });
+        return decode_packed_key_with_exact_hit(
             dictionary,
             max_correction_bits,
-            exact_lookup,
+            exact_keys,
+            exact_meta,
             candidate_key,
+            exact_hit,
         );
     }
     if max_correction_bits == 0 {
@@ -272,39 +283,19 @@ fn decode_packed_bytes_with_lookup(
     Ok(best)
 }
 
-fn decode_packed_key_with_lookup(
+fn decode_packed_key_with_tables(
     dictionary: &ArucoDictionary,
     max_correction_bits: u8,
-    exact_lookup: &[ExactLookupEntry],
+    tables: &DecodeTables,
     candidate_key: u64,
 ) -> Result<DecodedMarker, DecodeReject> {
-    decode_packed_key_with_exact_hit(
-        dictionary,
-        max_correction_bits,
-        exact_lookup,
-        candidate_key,
-        exact_lookup
-            .binary_search_by_key(&candidate_key, |entry| entry.key)
-            .ok()
-            .map(|index| exact_lookup[index]),
-    )
-}
-
-fn decode_packed_key_with_lookup_and_hash(
-    dictionary: &ArucoDictionary,
-    max_correction_bits: u8,
-    exact_lookup: &[ExactLookupEntry],
-    exact_hash: &ExactLookupHash,
-    hamming1_first_lookup: &Hamming1FirstLookup,
-    candidate_key: u64,
-) -> Result<DecodedMarker, DecodeReject> {
-    let exact_hit = exact_hash.lookup(candidate_key);
+    let exact_hit = tables.lookup_exact(candidate_key);
     if exact_hit.is_none()
         && max_correction_bits == 1
         && dictionary.marker_size == 4
         && packed_marker_bytes(dictionary.marker_size) == 2
     {
-        if let Some(decoded) = hamming1_first_lookup.lookup(candidate_key, exact_hash) {
+        if let Some(decoded) = tables.lookup_hamming1(candidate_key) {
             return Ok(decoded);
         }
         return Err(DecodeReject::TooManyCorrections {
@@ -315,7 +306,8 @@ fn decode_packed_key_with_lookup_and_hash(
     decode_packed_key_with_exact_hit(
         dictionary,
         max_correction_bits,
-        exact_lookup,
+        &tables.exact_keys,
+        &tables.exact_meta,
         candidate_key,
         exact_hit,
     )
@@ -324,7 +316,8 @@ fn decode_packed_key_with_lookup_and_hash(
 fn decode_packed_key_with_exact_hit(
     dictionary: &ArucoDictionary,
     max_correction_bits: u8,
-    exact_lookup: &[ExactLookupEntry],
+    exact_keys: &[u64],
+    exact_meta: &[u32],
     candidate_key: u64,
     exact_hit: Option<ExactLookupEntry>,
 ) -> Result<DecodedMarker, DecodeReject> {
@@ -345,95 +338,143 @@ fn decode_packed_key_with_exact_hit(
         });
     }
 
-    let mut best = DecodedMarker {
-        id: 0,
-        rotation: 0,
-        hamming_distance: u8::MAX,
-    };
-    for entry in exact_lookup {
-        let distance = (candidate_key ^ entry.key).count_ones() as u8;
-        if distance < best.hamming_distance {
-            best = DecodedMarker {
-                id: entry.id,
-                rotation: entry.rotation,
-                hamming_distance: distance,
-            };
+    let mut best_distance = u8::MAX;
+    let mut best_index = 0usize;
+    for (index, &entry_key) in exact_keys.iter().enumerate() {
+        let distance = (candidate_key ^ entry_key).count_ones() as u8;
+        if distance < best_distance {
+            best_distance = distance;
+            best_index = index;
             if distance == 0 {
-                return Ok(best);
+                let meta = exact_meta[index];
+                return Ok(DecodedMarker {
+                    id: meta >> 2,
+                    rotation: (meta & 3) as u8,
+                    hamming_distance: 0,
+                });
             }
         }
     }
-    if best.hamming_distance > max_correction_bits {
+    if best_distance > max_correction_bits {
         return Err(DecodeReject::TooManyCorrections {
-            best_distance: best.hamming_distance,
+            best_distance,
             max: max_correction_bits,
         });
     }
-    Ok(best)
+    let meta = exact_meta[best_index];
+    Ok(DecodedMarker {
+        id: meta >> 2,
+        rotation: (meta & 3) as u8,
+        hamming_distance: best_distance,
+    })
 }
 
 impl ExactLookupHash {
-    fn new(entries: &[ExactLookupEntry]) -> Self {
-        if entries.is_empty() {
+    fn new(exact_keys: &[u64]) -> Self {
+        if exact_keys.is_empty() {
             return Self::default();
         }
-        let slot_count = entries.len().saturating_mul(2).next_power_of_two().max(1);
-        let mut table = Self {
-            slots: vec![ExactLookupHashSlot::default(); slot_count],
-            mask: slot_count - 1,
+        let slot_count = exact_keys
+            .len()
+            .saturating_mul(2)
+            .next_power_of_two()
+            .max(1);
+        let mask = slot_count - 1;
+        let slots = if exact_keys.len() < usize::from(u16::MAX) {
+            let mut table = vec![u16::MAX; slot_count];
+            for (entry_idx, &key) in exact_keys.iter().enumerate() {
+                let mut index = exact_hash_index(key) & mask;
+                loop {
+                    let slot = table[index];
+                    if slot == u16::MAX {
+                        table[index] = entry_idx as u16;
+                        break;
+                    }
+                    if exact_keys[usize::from(slot)] == key {
+                        break;
+                    }
+                    index = (index + 1) & mask;
+                }
+            }
+            ExactLookupHashSlots::Compact16(table)
+        } else {
+            let mut table = vec![u32::MAX; slot_count];
+            for (entry_idx, &key) in exact_keys.iter().enumerate() {
+                let mut index = exact_hash_index(key) & mask;
+                loop {
+                    let slot = table[index];
+                    if slot == u32::MAX {
+                        table[index] = entry_idx as u32;
+                        break;
+                    }
+                    if exact_keys[slot as usize] == key {
+                        break;
+                    }
+                    index = (index + 1) & mask;
+                }
+            }
+            ExactLookupHashSlots::Wide32(table)
         };
-        for entry in entries.iter().copied() {
-            table.insert(entry);
-        }
-        table
+        Self { slots, mask }
     }
 
     #[inline(always)]
-    pub(crate) fn lookup(&self, key: u64) -> Option<ExactLookupEntry> {
-        if self.slots.is_empty() {
-            return None;
-        }
+    pub(crate) fn lookup(
+        &self,
+        key: u64,
+        exact_keys: &[u64],
+        exact_meta: &[u32],
+    ) -> Option<ExactLookupEntry> {
         let mut index = exact_hash_index(key) & self.mask;
-        loop {
-            let slot = &self.slots[index];
-            if !slot.occupied {
-                return None;
-            }
-            if slot.key == key {
-                return Some(ExactLookupEntry {
-                    key: slot.key,
-                    id: slot.id,
-                    rotation: slot.rotation,
-                });
-            }
-            index = (index + 1) & self.mask;
-        }
-    }
-
-    fn insert(&mut self, entry: ExactLookupEntry) {
-        let mut index = exact_hash_index(entry.key) & self.mask;
-        loop {
-            let slot = &mut self.slots[index];
-            if !slot.occupied {
-                *slot = ExactLookupHashSlot {
-                    key: entry.key,
-                    id: entry.id,
-                    rotation: entry.rotation,
-                    occupied: true,
-                };
-                return;
-            }
-            if slot.key == entry.key {
-                return;
-            }
-            index = (index + 1) & self.mask;
+        match &self.slots {
+            ExactLookupHashSlots::Empty => None,
+            ExactLookupHashSlots::Compact16(slots) => loop {
+                let slot = slots[index];
+                if slot == u16::MAX {
+                    return None;
+                }
+                let entry_idx = usize::from(slot);
+                if exact_keys[entry_idx] == key {
+                    let meta = exact_meta[entry_idx];
+                    return Some(ExactLookupEntry {
+                        key,
+                        id: meta >> 2,
+                        rotation: (meta & 3) as u8,
+                    });
+                }
+                index = (index + 1) & self.mask;
+            },
+            ExactLookupHashSlots::Wide32(slots) => loop {
+                let slot = slots[index];
+                if slot == u32::MAX {
+                    return None;
+                }
+                let entry_idx = slot as usize;
+                if exact_keys[entry_idx] == key {
+                    let meta = exact_meta[entry_idx];
+                    return Some(ExactLookupEntry {
+                        key,
+                        id: meta >> 2,
+                        rotation: (meta & 3) as u8,
+                    });
+                }
+                index = (index + 1) & self.mask;
+            },
         }
     }
 }
 
 impl Hamming1FirstLookup {
-    fn new(dictionary: &ArucoDictionary, exact_hash: &ExactLookupHash) -> Self {
-        if dictionary.marker_size != 4 || packed_marker_bytes(dictionary.marker_size) != 2 {
+    fn new(
+        dictionary: &ArucoDictionary,
+        exact_hash: &ExactLookupHash,
+        exact_keys: &[u64],
+        exact_meta: &[u32],
+    ) -> Self {
+        if dictionary.marker_size != 4
+            || packed_marker_bytes(dictionary.marker_size) != 2
+            || dictionary.max_correction_bits == 0
+        {
             return Self::default();
         }
         // Skip the 512 KiB 65,536-entry table on `no_std` or 32-bit MCU targets;
@@ -448,7 +489,8 @@ impl Hamming1FirstLookup {
         for key in 0u64..(1u64 << 16) {
             let mut bit = 0u32;
             while bit < 16 {
-                if let Some(entry) = exact_hash.lookup(key ^ (1u64 << bit)) {
+                if let Some(entry) = exact_hash.lookup(key ^ (1u64 << bit), exact_keys, exact_meta)
+                {
                     table.slots[key as usize] = Hamming1FirstLookupSlot {
                         id: entry.id,
                         rotation: entry.rotation,
@@ -467,11 +509,14 @@ impl Hamming1FirstLookup {
         &self,
         candidate_key: u64,
         exact_hash: &ExactLookupHash,
+        exact_keys: &[u64],
+        exact_meta: &[u32],
     ) -> Option<DecodedMarker> {
         if self.slots.is_empty() {
             let key = candidate_key & 0xffff;
             for bit in 0u32..16 {
-                if let Some(entry) = exact_hash.lookup(key ^ (1u64 << bit)) {
+                if let Some(entry) = exact_hash.lookup(key ^ (1u64 << bit), exact_keys, exact_meta)
+                {
                     return Some(DecodedMarker {
                         id: entry.id,
                         rotation: entry.rotation,
@@ -495,20 +540,24 @@ fn exact_hash_index(key: u64) -> usize {
     key.wrapping_mul(0x9E37_79B9_7F4A_7C15) as usize
 }
 
-fn build_exact_lookup(dictionary: &ArucoDictionary) -> Vec<ExactLookupEntry> {
+fn build_exact_tables(dictionary: &ArucoDictionary) -> (Vec<u64>, Vec<u32>) {
     let byte_count = packed_marker_bytes(dictionary.marker_size);
-    let mut lookup = Vec::with_capacity(dictionary.marker_len().saturating_mul(4));
+    let cap = dictionary.marker_len().saturating_mul(4);
+    let mut pairs = Vec::with_capacity(cap);
     for marker in dictionary.marker_iter() {
         for (rotation, marker_bytes) in marker.rotations.iter().enumerate() {
-            lookup.push(ExactLookupEntry {
-                key: exact_lookup_key(*marker_bytes, byte_count),
-                id: marker.id,
-                rotation: rotation as u8,
-            });
+            let meta = (marker.id << 2) | (rotation as u32 & 3);
+            pairs.push((exact_lookup_key(*marker_bytes, byte_count), meta));
         }
     }
-    lookup.sort_unstable_by_key(|entry| entry.key);
-    lookup
+    pairs.sort_unstable_by_key(|&(key, _)| key);
+    let mut keys = Vec::with_capacity(pairs.len());
+    let mut meta = Vec::with_capacity(pairs.len());
+    for (k, m) in pairs {
+        keys.push(k);
+        meta.push(m);
+    }
+    (keys, meta)
 }
 
 fn exact_lookup_key(bytes: [u8; 7], byte_count: usize) -> u64 {
@@ -522,17 +571,17 @@ fn exact_lookup_key(bytes: [u8; 7], byte_count: usize) -> u64 {
 impl CorrectionIndex {
     /// Index for searches up to `max_correction_bits + 1` bits, or `None`
     /// when chunks would be narrower than four bits (a linear scan is then
-    /// as fast).
-    fn new(exact_lookup: &[ExactLookupEntry], max_correction_bits: u8) -> Option<Self> {
-        if max_correction_bits < 2
-            || exact_lookup.len() < 256
-            || exact_lookup.len() > u32::MAX as usize
+    /// as fast) or on `no_std` / 32-bit MCU targets where the ~194–283 KiB
+    /// multi-index table exceeds low-SRAM budgets.
+    fn new(exact_keys: &[u64], max_correction_bits: u8) -> Option<Self> {
+        if cfg!(any(not(feature = "std"), target_pointer_width = "32")) {
+            return None;
+        }
+        if max_correction_bits < 2 || exact_keys.len() < 256 || exact_keys.len() > u32::MAX as usize
         {
             return None;
         }
-        let used = exact_lookup
-            .iter()
-            .fold(0u64, |bits, entry| bits | entry.key);
+        let used = exact_keys.iter().fold(0u64, |bits, &key| bits | key);
         if used == 0 {
             return None;
         }
@@ -551,14 +600,14 @@ impl CorrectionIndex {
         }
         let mut chunk_bases = Vec::with_capacity(chunks.len());
         let mut bucket_starts = Vec::new();
-        let mut entries = Vec::with_capacity(exact_lookup.len() * chunks.len());
+        let mut entries = Vec::with_capacity(exact_keys.len() * chunks.len());
         for &(shift, width) in &chunks {
             let values = 1usize << width;
             let mask = (values - 1) as u64;
             chunk_bases.push(bucket_starts.len());
             let mut counts = vec![0u32; values];
-            for entry in exact_lookup {
-                counts[((entry.key >> shift) & mask) as usize] += 1;
+            for &key in exact_keys {
+                counts[((key >> shift) & mask) as usize] += 1;
             }
             let base = entries.len() as u32;
             let mut start = base;
@@ -570,15 +619,15 @@ impl CorrectionIndex {
             bucket_starts.push(start);
             entries.resize(start as usize, 0);
             let mut fill: Vec<u32> = bucket_starts[first_bucket..first_bucket + values].to_vec();
-            for (index, entry) in exact_lookup.iter().enumerate() {
-                let value = ((entry.key >> shift) & mask) as usize;
+            for (index, &key) in exact_keys.iter().enumerate() {
+                let value = ((key >> shift) & mask) as usize;
                 entries[fill[value] as usize] = index as u32;
                 fill[value] += 1;
             }
         }
         let keys = entries
             .iter()
-            .map(|&index| exact_lookup[index as usize].key)
+            .map(|&index| exact_keys[index as usize])
             .collect();
         Some(Self {
             chunks,
@@ -590,16 +639,16 @@ impl CorrectionIndex {
     }
 
     /// The code nearest `key` among those sharing a chunk with it; ties go
-    /// to the lowest `exact_lookup` index, as in the linear scan.
+    /// to the lowest `exact_keys` index, as in the linear scan.
     fn nearest(
         &self,
-        exact_lookup: &[ExactLookupEntry],
+        tables: &DecodeTables,
         key: u64,
         max_correction_bits: u8,
     ) -> Result<DecodedMarker, DecodeReject> {
         // First the nearest distance over the candidate buckets (a branch-free
         // scan of contiguous keys), then, only for a decode, the lowest
-        // `exact_lookup` index at that distance, as the linear scan picks it.
+        // `exact_keys` index at that distance, as the linear scan picks it.
         let bucket = |chunk: usize| {
             let (shift, width) = self.chunks[chunk];
             let value = ((key >> shift) & ((1u64 << width) - 1)) as usize;
@@ -634,7 +683,7 @@ impl CorrectionIndex {
                 }
             }
         }
-        let entry = exact_lookup[best_index as usize];
+        let entry = tables.entry(best_index as usize);
         Ok(DecodedMarker {
             id: entry.id,
             rotation: entry.rotation,

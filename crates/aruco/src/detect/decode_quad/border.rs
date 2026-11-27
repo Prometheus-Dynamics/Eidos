@@ -3,8 +3,10 @@
 //! unknown rather than errors: the codeword is the nearest one over the
 //! payload cells that were read, and it must be unique.
 
+#[cfg(test)]
+use super::ExactLookupEntry;
 use super::grid::{MAX_GRID_CELLS, is_border_cell, key_bit_for_index, otsu_dark_level};
-use super::{DecodeReject, DecodedMarker, ExactLookupEntry, QuadDecoder};
+use super::{DecodeReject, DecodedMarker, QuadDecoder};
 use crate::decode::validate::{MarkerValidationConfig, off_frame_usable};
 use crate::dictionary::packed_marker_bytes;
 
@@ -19,13 +21,12 @@ const MIN_KNOWN_PAYLOAD_PERCENT: usize = 75;
 /// keys, each a plain reduction the compiler runs on vector lanes: the
 /// smallest masked distance, then (only when that is within `allowed`) how
 /// many codes reach it and the first one.
-pub(crate) fn nearest_unique<'a>(
-    codes: &'a [ExactLookupEntry],
+pub(crate) fn nearest_unique_index(
     keys: &[u64],
     read: u64,
     known: u64,
     allowed: u32,
-) -> Option<(u32, &'a ExactLookupEntry)> {
+) -> Option<(u32, usize)> {
     let distance = |key: u64| ((key ^ read) & known).count_ones();
     let best = keys.iter().map(|&key| distance(key)).min()?;
     if best > allowed {
@@ -40,6 +41,18 @@ pub(crate) fn nearest_unique<'a>(
     if count != 1 {
         return None;
     }
+    Some((best, first))
+}
+
+#[cfg(test)]
+pub(crate) fn nearest_unique<'a>(
+    codes: &'a [ExactLookupEntry],
+    keys: &[u64],
+    read: u64,
+    known: u64,
+    allowed: u32,
+) -> Option<(u32, &'a ExactLookupEntry)> {
+    let (best, first) = nearest_unique_index(keys, read, known, allowed)?;
     codes.get(first).map(|entry| (best, entry))
 }
 
@@ -66,8 +79,8 @@ pub(crate) fn decode_masked_border(
         best_distance: u8::MAX,
         max: allowed,
     };
-    let (codes, keys) = (&decoder.tables.exact_lookup, &decoder.tables.exact_keys);
-    if codes.is_empty() {
+    let keys = &decoder.tables.exact_keys;
+    if keys.is_empty() {
         return Err(DecodeReject::EmptyDictionary);
     }
     let count = sample_size * sample_size;
@@ -160,10 +173,11 @@ pub(crate) fn decode_masked_border(
             _ => Err(reject),
         };
     }
-    let Some((distance, entry)) = nearest_unique(codes, keys, read, known_bits, u32::from(allowed))
+    let Some((distance, index)) = nearest_unique_index(keys, read, known_bits, u32::from(allowed))
     else {
         return Err(reject);
     };
+    let entry = decoder.tables.entry(index);
     Ok(DecodedMarker {
         id: entry.id,
         rotation: entry.rotation,

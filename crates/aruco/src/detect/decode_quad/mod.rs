@@ -62,13 +62,38 @@ pub struct QuadDecoder {
 
 /// The lookup tables of one dictionary, which never change once built.
 pub(super) struct DecodeTables {
-    pub(super) exact_lookup: Vec<ExactLookupEntry>,
-    /// The keys of `exact_lookup`, in its order, for the masked border search
-    /// ([`border::nearest_unique`]): a plain key array lets that scan run on
-    /// vector lanes.
+    /// Sorted unique code keys of every marker and rotation, in ascending key
+    /// order, shared across exact hashing, border masked search, and linear
+    /// Hamming scans without duplicating the 8-byte keys.
     pub(super) exact_keys: Vec<u64>,
+    /// Packed `(id << 2) | (rotation & 3)` parallel to `exact_keys` (4 B/entry).
+    pub(super) exact_meta: Vec<u32>,
     exact_hash: ExactLookupHash,
     hamming1_first_lookup: Hamming1FirstLookup,
+}
+
+impl DecodeTables {
+    #[inline(always)]
+    pub(super) fn entry(&self, index: usize) -> ExactLookupEntry {
+        let meta = self.exact_meta[index];
+        ExactLookupEntry {
+            key: self.exact_keys[index],
+            id: meta >> 2,
+            rotation: (meta & 3) as u8,
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn lookup_exact(&self, key: u64) -> Option<ExactLookupEntry> {
+        self.exact_hash
+            .lookup(key, &self.exact_keys, &self.exact_meta)
+    }
+
+    #[inline(always)]
+    pub(super) fn lookup_hamming1(&self, key: u64) -> Option<DecodedMarker> {
+        self.hamming1_first_lookup
+            .lookup(key, &self.exact_hash, &self.exact_keys, &self.exact_meta)
+    }
 }
 
 /// Multi-index search for the nearest code: the used key bits are split
@@ -85,9 +110,9 @@ struct CorrectionIndex {
     /// Per chunk value, the start of its entries in `entries`; one past
     /// the last value holds the end.
     bucket_starts: Vec<u32>,
-    /// Indices into `exact_lookup`, ascending within each bucket.
+    /// Indices into `exact_keys` / `exact_meta`, ascending within each bucket.
     entries: Vec<u32>,
-    /// `exact_lookup[entries[i]].key`, so a bucket scan reads keys in order.
+    /// `exact_keys[entries[i]]`, so a bucket scan reads keys in order.
     keys: Vec<u64>,
 }
 
@@ -99,17 +124,21 @@ pub(super) struct ExactLookupEntry {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct ExactLookupHash {
-    slots: Vec<ExactLookupHashSlot>,
-    mask: usize,
+enum ExactLookupHashSlots {
+    #[default]
+    Empty,
+    /// Compact 2-byte index into `exact_keys`/`exact_meta` (`u16::MAX` = empty),
+    /// covering all dictionaries with `< 65,535` rotated codes (e.g. AprilTag36h11,
+    /// ArUco 4x4..7x7 up to 1000 markers) at 8x smaller RAM than 16-byte slots.
+    Compact16(Vec<u16>),
+    /// 4-byte index for very large dictionaries (`>= 65,535` rotated codes, `u32::MAX` = empty).
+    Wide32(Vec<u32>),
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct ExactLookupHashSlot {
-    key: u64,
-    id: u32,
-    rotation: u8,
-    occupied: bool,
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct ExactLookupHash {
+    slots: ExactLookupHashSlots,
+    mask: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -390,10 +419,11 @@ impl QuadDetectionDecoder {
             validation: self.validation,
             weak_refine: self.weak_refine,
             require_dark_border: self.require_dark_border,
-            codes: tables
-                .exact_lookup
-                .iter()
-                .map(|entry| (entry.key, entry.id, entry.rotation))
+            codes: (0..tables.exact_keys.len())
+                .map(|i| {
+                    let entry = tables.entry(i);
+                    (entry.key, entry.id, entry.rotation)
+                })
                 .collect(),
             index_exact_limit: (*self.decoder.correction_index)
                 .as_ref()
