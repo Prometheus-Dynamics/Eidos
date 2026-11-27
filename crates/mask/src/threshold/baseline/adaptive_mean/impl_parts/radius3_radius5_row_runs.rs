@@ -896,21 +896,90 @@ fn radius3_interior_bytes<const STRIDE: usize>(
         super::armv7::radius3_interior_bytes(src, STRIDE, sums, count, half, raise, lower, invert, out);
     #[cfg(not(all(feature = "neon", target_arch = "arm", target_os = "linux")))]
     let done = 0usize;
-    let n = out.len();
-    let (c0, c1, c2, c3) = (
-        &sums[..n],
-        &sums[1..n + 1],
-        &sums[2..n + 2],
-        &sums[3..n + 3],
-    );
-    let (c4, c5, c6) = (&sums[4..n + 4], &sums[5..n + 5], &sums[6..n + 6]);
-    for k in done..n {
-        let window = c0[k] + c1[k] + c2[k] + c3[k] + c4[k] + c5[k] + c6[k] + half;
-        let threshold = (u16::from(src[k * STRIDE]) * count)
-            .saturating_add(raise)
-            .saturating_sub(lower);
-        out[k] = u8::from(window < threshold) ^ invert;
+    #[cfg(all(
+        target_pointer_width = "32",
+        not(all(feature = "neon", target_arch = "arm", target_os = "linux"))
+    ))]
+    {
+        radius3_interior_bytes_sliding32::<STRIDE>(
+            src,
+            sums,
+            count,
+            half,
+            raise,
+            lower,
+            invert,
+            &mut out[done..],
+        );
+        return;
     }
+    #[allow(unreachable_code)]
+    {
+        let n = out.len();
+        let (c0, c1, c2, c3) = (
+            &sums[..n],
+            &sums[1..n + 1],
+            &sums[2..n + 2],
+            &sums[3..n + 3],
+        );
+        let (c4, c5, c6) = (&sums[4..n + 4], &sums[5..n + 5], &sums[6..n + 6]);
+        for k in done..n {
+            let window = c0[k] + c1[k] + c2[k] + c3[k] + c4[k] + c5[k] + c6[k] + half;
+            let threshold = (u16::from(src[k * STRIDE]) * count)
+                .saturating_add(raise)
+                .saturating_sub(lower);
+            out[k] = u8::from(window < threshold) ^ invert;
+        }
+    }
+}
+
+/// 32-bit scalar sliding-window interior kernel for radius-3 adaptive mean:
+/// 2 `u16` loads + 2 adds per pixel (instead of 7 loads + 7 adds) and zero
+/// saturating arithmetic (valid because `window <= 12_519 < u16::MAX` and
+/// at most one of `raise`/`lower` is non-zero).
+#[cfg(any(
+    all(
+        target_pointer_width = "32",
+        not(all(feature = "neon", target_arch = "arm", target_os = "linux"))
+    ),
+    test
+))]
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn radius3_interior_bytes_sliding32<const STRIDE: usize>(
+    src: &[u8],
+    sums: &[u16],
+    count: u16,
+    half: u16,
+    raise: u16,
+    lower: u16,
+    invert: u8,
+    out: &mut [u8],
+) {
+    let n = out.len();
+    if n == 0 {
+        return;
+    }
+    let count_i32 = i32::from(count);
+    let mut adj_window = i32::from(sums[0])
+        + i32::from(sums[1])
+        + i32::from(sums[2])
+        + i32::from(sums[3])
+        + i32::from(sums[4])
+        + i32::from(sums[5])
+        + i32::from(sums[6])
+        + i32::from(half)
+        - (i32::from(raise) - i32::from(lower));
+    let last = n - 1;
+    let leave = &sums[..last];
+    let enter = &sums[7..7 + last];
+    for k in 0..last {
+        let threshold = i32::from(src[k * STRIDE]) * count_i32;
+        out[k] = u8::from(adj_window < threshold) ^ invert;
+        adj_window += i32::from(enter[k]) - i32::from(leave[k]);
+    }
+    let threshold = i32::from(src[last * STRIDE]) * count_i32;
+    out[last] = u8::from(adj_window < threshold) ^ invert;
 }
 
 /// Packs the first `groups` 64-byte groups of `bytes` into `words`, one word
@@ -939,14 +1008,39 @@ fn pack_groups(bytes: &[u8], groups: usize, words: &mut [u64]) {
 /// Bit `i` set when byte `i` of `bytes` is 1 (every byte is 0 or 1).
 #[inline(always)]
 fn pack_bytes_to_bits(bytes: &[u8]) -> u64 {
-    let mut bits = 0u64;
-    for (k, chunk) in bytes.chunks_exact(8).take(8).enumerate() {
-        let word = u64::from_le_bytes(chunk.try_into().expect("an 8-byte chunk"));
-        // Byte `i`'s low bit lands on bit `56 + i`; the eight products
-        // never overlap and nothing carries into the top byte.
-        bits |= (word.wrapping_mul(0x0102_0408_1020_4080) >> 56) << (8 * k);
+    #[cfg(target_pointer_width = "32")]
+    {
+        return pack_bytes_to_bits_u32(bytes);
     }
-    bits
+    #[allow(unreachable_code)]
+    {
+        let mut bits = 0u64;
+        for (k, chunk) in bytes.chunks_exact(8).take(8).enumerate() {
+            let word = u64::from_le_bytes(chunk.try_into().expect("an 8-byte chunk"));
+            // Byte `i`'s low bit lands on bit `56 + i`; the eight products
+            // never overlap and nothing carries into the top byte.
+            bits |= (word.wrapping_mul(0x0102_0408_1020_4080) >> 56) << (8 * k);
+        }
+        bits
+    }
+}
+
+/// 32-bit SWAR version of [`pack_bytes_to_bits`]: uses 32-bit single-cycle
+/// multiplies (`0x0102_0408`) instead of 64-bit software multiplies on 32-bit MCUs.
+#[cfg(any(target_pointer_width = "32", test))]
+#[inline(always)]
+fn pack_bytes_to_bits_u32(bytes: &[u8]) -> u64 {
+    let mut lo = 0u32;
+    for (k, chunk) in bytes[..32].chunks_exact(4).enumerate() {
+        let word = u32::from_le_bytes(chunk.try_into().expect("a 4-byte chunk"));
+        lo |= (word.wrapping_mul(0x0102_0408) >> 24) << (4 * k);
+    }
+    let mut hi = 0u32;
+    for (k, chunk) in bytes[32..64].chunks_exact(4).enumerate() {
+        let word = u32::from_le_bytes(chunk.try_into().expect("a 4-byte chunk"));
+        hi |= (word.wrapping_mul(0x0102_0408) >> 24) << (4 * k);
+    }
+    u64::from(lo) | (u64::from(hi) << 32)
 }
 
 pub(crate) fn adaptive_mean_radius5_threshold_luma_row_compact_runs_u16<const STRIDE: usize>(
@@ -1197,4 +1291,68 @@ fn radius5_interior_rvv_runs(
         x = end;
     }
     to
+}
+
+#[cfg(test)]
+mod scalar32_tests {
+    use super::*;
+
+    #[test]
+    fn radius3_sliding32_and_pack_u32_match_64bit_bit_for_bit() {
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for width in [1usize, 2, 7, 31, 64, 129] {
+            let src: Vec<u8> = (0..width).map(|_| next() as u8).collect();
+            let sums: Vec<u16> = (0..width + 6).map(|_| (next() % (7 * 255 + 1)) as u16).collect();
+            for vertical_count in [4u32, 7] {
+                let count = (7 * vertical_count) as u16;
+                let half = count / 2;
+                for offset in [-260i16, -20, -1, 0, 7, 25, 260] {
+                    let shift = (i32::from(offset) + 1) * i32::from(count);
+                    let (raise, lower) = if shift >= 0 {
+                        (shift.min(i32::from(u16::MAX)) as u16, 0)
+                    } else {
+                        (0, (-shift).min(i32::from(u16::MAX)) as u16)
+                    };
+                    for invert in [0u8, 1] {
+                        let mut want = vec![0u8; width];
+                        let mut got = vec![0u8; width];
+                        radius3_interior_bytes::<1>(
+                            &src, &sums, count, half, raise, lower, invert, &mut want,
+                        );
+                        radius3_interior_bytes_sliding32::<1>(
+                            &src, &sums, count, half, raise, lower, invert, &mut got,
+                        );
+                        assert_eq!(
+                            got, want,
+                            "width={width} vc={vertical_count} offset={offset} invert={invert}"
+                        );
+                    }
+                }
+            }
+        }
+        // Exhaustive bit-packing check on random & corner 64-byte chunks.
+        for trial in 0..128 {
+            let mut bytes = [0u8; 64];
+            for (i, b) in bytes.iter_mut().enumerate() {
+                *b = match trial {
+                    0 => 0,
+                    1 => 1,
+                    2 => (i & 1) as u8,
+                    3 => ((i + 1) & 1) as u8,
+                    _ => (next() & 1) as u8,
+                };
+            }
+            assert_eq!(
+                pack_bytes_to_bits_u32(&bytes),
+                pack_bytes_to_bits(&bytes),
+                "trial={trial}"
+            );
+        }
+    }
 }

@@ -283,39 +283,140 @@ impl<'a> StridedLuma<'a> {
 
     /// [`Self::bilinear_interior_steps`]' walk from the 16.16 position
     /// `(x, y)` in 16.16 steps `(dx, dy)`.
+    ///
+    /// Uses fixed-point integer bilinear interpolation with a single slice
+    /// borrow per sample, eliminating 4 per-tap `u8 -> f32` conversions and
+    /// floating-point interpolation ops (on 32-bit MCUs, stays in native `i32`
+    /// with 11-bit fractional weights so soft-float calls drop from 11 to 2 per
+    /// sample with zero overflow).
     #[inline(always)]
-    fn bilinear_steps_scalar(
+    fn bilinear_steps_scalar(&self, (x, y): (i64, i64), (dx, dy): (i64, i64), out: &mut [f32]) {
+        #[cfg(target_pointer_width = "32")]
+        {
+            if let (Ok(x32), Ok(y32), Ok(dx32), Ok(dy32)) = (
+                i32::try_from(x),
+                i32::try_from(y),
+                i32::try_from(dx),
+                i32::try_from(dy),
+            ) {
+                self.bilinear_steps_scalar_i32((x32, y32), (dx32, dy32), out);
+                return;
+            }
+        }
+        self.bilinear_steps_scalar_i64((x, y), (dx, dy), out);
+    }
+
+    #[inline(always)]
+    fn bilinear_steps_scalar_i64(
         &self,
         (mut x, mut y): (i64, i64),
         (dx, dy): (i64, i64),
         out: &mut [f32],
     ) {
-        const INV_ONE: f32 = 1.0 / 65536.0;
+        const INV_ONE_SQ: f32 = 1.0 / 4_294_967_296.0;
+        let data = self.data;
+        let stride = self.stride;
         for value in out {
             let x0 = (x >> 16) as usize;
             let y0 = (y >> 16) as usize;
-            let fx = (x & 0xffff) as f32 * INV_ONE;
-            let fy = (y & 0xffff) as f32 * INV_ONE;
-            *value = self.bilinear_taps(x0, y0, fx, fy);
+            let fx = x & 0xffff;
+            let fy = y & 0xffff;
+            let base = y0 * stride + x0;
+            let rows = &data[base..base + stride + 2];
+            eidos_core::dataflow::add(eidos_core::dataflow::SAMPLES, 1);
+            eidos_core::dataflow::touch(rows.as_ptr(), 2);
+            eidos_core::dataflow::touch(rows[stride..].as_ptr(), 2);
+            let p00 = i64::from(rows[0]);
+            let p10 = i64::from(rows[1]);
+            let p01 = i64::from(rows[stride]);
+            let p11 = i64::from(rows[stride + 1]);
+            let top = (p00 << 16) + (p10 - p00) * fx;
+            let bot = (p01 << 16) + (p11 - p01) * fx;
+            let val = (top << 16) + (bot - top) * fy;
+            *value = (val as f32) * INV_ONE_SQ;
             x += dx;
             y += dy;
         }
     }
 
+    #[cfg(any(target_pointer_width = "32", test))]
     #[inline(always)]
-    fn bilinear_taps(&self, x0: usize, y0: usize, fx: f32, fy: f32) -> f32 {
-        let index = y0 * self.stride + x0;
-        let top_row = &self.data[index..index + 2];
-        let bottom_row = &self.data[index + self.stride..index + self.stride + 2];
-        eidos_core::dataflow::add(eidos_core::dataflow::SAMPLES, 1);
-        eidos_core::dataflow::touch(top_row.as_ptr(), 2);
-        eidos_core::dataflow::touch(bottom_row.as_ptr(), 2);
-        let p00 = f32::from(top_row[0]);
-        let p10 = f32::from(top_row[1]);
-        let p01 = f32::from(bottom_row[0]);
-        let p11 = f32::from(bottom_row[1]);
-        let top = (p10 - p00) * fx + p00;
-        let bottom = (p11 - p01) * fx + p01;
-        (bottom - top) * fy + top
+    fn bilinear_steps_scalar_i32(
+        &self,
+        (mut x, mut y): (i32, i32),
+        (dx, dy): (i32, i32),
+        out: &mut [f32],
+    ) {
+        // 11-bit symmetric fractional weights (1/2048 px):
+        // top, bot in 0..=522_240; |bot - top| * 2047 <= 1_069_025_280;
+        // val in 0..=1_069_547_520 < i32::MAX -> guaranteed overflow-free in i32.
+        const INV_SHIFT22: f32 = 1.0 / 4_194_304.0;
+        let data = self.data;
+        let stride = self.stride;
+        for value in out {
+            let x0 = (x >> 16) as usize;
+            let y0 = (y >> 16) as usize;
+            let fx = (x >> 5) & 0x7ff;
+            let fy = (y >> 5) & 0x7ff;
+            let base = y0 * stride + x0;
+            let rows = &data[base..base + stride + 2];
+            eidos_core::dataflow::add(eidos_core::dataflow::SAMPLES, 1);
+            eidos_core::dataflow::touch(rows.as_ptr(), 2);
+            eidos_core::dataflow::touch(rows[stride..].as_ptr(), 2);
+            let p00 = i32::from(rows[0]);
+            let p10 = i32::from(rows[1]);
+            let p01 = i32::from(rows[stride]);
+            let p11 = i32::from(rows[stride + 1]);
+            let top = (p00 << 11) + (p10 - p00) * fx;
+            let bot = (p01 << 11) + (p11 - p01) * fx;
+            let val = (top << 11) + (bot - top) * fy;
+            *value = (val as f32) * INV_SHIFT22;
+            x = x.wrapping_add(dx);
+            y = y.wrapping_add(dy);
+        }
+    }
+}
+
+#[cfg(test)]
+mod bilinear_scalar_tests {
+    use super::*;
+
+    #[test]
+    fn fixed_point_bilinear_i64_and_i32_match_float_reference() {
+        let (w, h, stride) = (48usize, 40usize, 52usize);
+        let mut data = vec![0u8; h * stride];
+        for y in 0..h {
+            for x in 0..w {
+                data[y * stride + x] = ((x * 7 + y * 13 + ((x ^ y) & 15) * 9) & 0xff) as u8;
+            }
+        }
+        let plane = StridedLuma::new(&data, stride, w, h).expect("plane");
+        let start = (4.37f32, 6.81f32);
+        let step = (0.41f32, 0.29f32);
+        let x = (start.0 * 65536.0).round() as i64;
+        let y = (start.1 * 65536.0).round() as i64;
+        let dx = (step.0 * 65536.0).round() as i64;
+        let dy = (step.1 * 65536.0).round() as i64;
+
+        let mut got64 = [0.0f32; 48];
+        let mut got32 = [0.0f32; 48];
+        plane.bilinear_steps_scalar_i64((x, y), (dx, dy), &mut got64);
+        plane.bilinear_steps_scalar_i32((x as i32, y as i32), (dx as i32, dy as i32), &mut got32);
+
+        for j in 0..48 {
+            let px = (x + dx * j as i64) as f32 / 65536.0;
+            let py = (y + dy * j as i64) as f32 / 65536.0;
+            let want = plane.bilinear(px, py);
+            assert!(
+                (got64[j] - want).abs() <= 1e-4,
+                "i64 j={j}: got={} want={want}",
+                got64[j]
+            );
+            assert!(
+                (got32[j] - want).abs() <= 0.15,
+                "i32 j={j}: got={} want={want}",
+                got32[j]
+            );
+        }
     }
 }
