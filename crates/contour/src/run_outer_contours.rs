@@ -1534,14 +1534,14 @@ mod join_tables {
                         parent.resize(total_roots, 0);
                         bounds.resize(total_roots, RunBounds::default());
                     }
-                    let mirror_labels = label.capacity();
-                    if w.label.capacity() < mirror_labels {
-                        w.label.reserve(mirror_labels - w.label.len());
+                    if w.label.capacity() < runs.len() {
+                        w.label.reserve_exact(runs.len() - w.label.len());
                     }
-                    let mirror_sets = parent.capacity();
-                    if w.parent.capacity() < mirror_sets {
-                        w.parent.reserve(mirror_sets - w.parent.len());
-                        w.bounds.reserve(mirror_sets - w.bounds.len());
+                    if w.parent.capacity() < total_roots {
+                        w.parent.reserve_exact(total_roots - w.parent.len());
+                    }
+                    if w.bounds.capacity() < total_roots {
+                        w.bounds.reserve_exact(total_roots - w.bounds.len());
                     }
                     base_root = w.root_count;
                     swapped_first = true;
@@ -1639,6 +1639,30 @@ mod join_tables {
                 stitch_seam(&mut sets, seam_y);
             }
             total_roots
+        }
+
+        #[cfg(test)]
+        pub(crate) fn debug_capacities(
+            &mut self,
+        ) -> ((usize, usize, usize), Vec<(usize, usize, usize)>) {
+            let main = (
+                self.label.capacity(),
+                self.parent.capacity(),
+                self.bounds.capacity(),
+            );
+            let workers = self
+                .workers
+                .0
+                .iter_mut()
+                .map(|s| {
+                    let w = match s.get_mut() {
+                        Ok(w) => w,
+                        Err(p) => p.into_inner(),
+                    };
+                    (w.label.capacity(), w.parent.capacity(), w.bounds.capacity())
+                })
+                .collect();
+            (main, workers)
         }
 
         #[inline(always)]
@@ -2446,5 +2470,89 @@ fn measure_points(points: &[PointI]) -> ContourMeasurement {
             height: (max_y - min_y + 1) as u32,
         },
         point_count: points.len(),
+    }
+}
+
+#[cfg(test)]
+mod capacity_tests {
+    use super::join_tables::JoinTables;
+    use super::*;
+
+    struct TwoCoreExec;
+
+    impl eidos_core::BandExecutor for TwoCoreExec {
+        fn worker_count(&self) -> usize {
+            2
+        }
+
+        fn run_bands<F>(&self, total_rows: usize, f: F)
+        where
+            F: Fn(usize, core::ops::Range<usize>) + Sync,
+        {
+            std::thread::scope(|s| {
+                eidos_core::for_each_weighted_band(total_rows, &[1, 1], |idx, range| {
+                    let f_ref = &f;
+                    s.spawn(move || f_ref(idx, range));
+                });
+            });
+        }
+
+        fn run_bands_mut<F>(&self, total_rows: usize, dst_stride: usize, dst: &mut [u8], f: F)
+        where
+            F: Fn(usize, core::ops::Range<usize>, &mut [u8]) + Sync,
+        {
+            std::thread::scope(|s| {
+                eidos_core::for_each_weighted_band_mut(
+                    total_rows,
+                    dst_stride,
+                    dst,
+                    &[1, 1],
+                    |idx, range, slice| {
+                        let f_ref = &f;
+                        s.spawn(move || f_ref(idx, range, slice));
+                    },
+                );
+            });
+        }
+    }
+
+    #[test]
+    fn repeated_parallel_join_rows_keep_capacities_strictly_flat() {
+        let mut runs = CompactRunImage::default();
+        let mut rows = Vec::new();
+        for y in 0..96u32 {
+            let shift = y & 1;
+            for x in (0..120u32).step_by(8) {
+                rows.push((y, x + shift, x + shift + 4));
+            }
+        }
+        runs.rebuild_from_sorted_row_runs(128, 96, rows)
+            .expect("rebuild");
+
+        let mut join = JoinTables::default();
+        let mut baseline_main = (0usize, 0usize, 0usize);
+        let mut baseline_workers = Vec::new();
+        for frame in 0..50 {
+            let _ = join.join_rows_with_executor(
+                runs.runs(),
+                runs.row_offsets(),
+                runs.height() as usize,
+                &TwoCoreExec,
+            );
+            let (main_caps, worker_caps) = join.debug_capacities();
+            if frame == 2 {
+                baseline_main = main_caps;
+                baseline_workers = worker_caps;
+            } else if frame > 2 {
+                assert_eq!(
+                    main_caps, baseline_main,
+                    "join main capacities grew on frame {frame}"
+                );
+                assert_eq!(
+                    worker_caps, baseline_workers,
+                    "join worker capacities grew on frame {frame}"
+                );
+            }
+        }
     }
 }

@@ -590,14 +590,13 @@ impl AdaptiveMeanThreshold {
                 dst.row_offsets[1..=band_h].copy_from_slice(&worker.runs.row_offsets[1..=band_h]);
                 row_cursor = band_h;
                 if dst.runs.capacity() < total_runs {
-                    dst.runs.reserve(total_runs - dst.runs.len());
+                    dst.runs.reserve_exact(total_runs - dst.runs.len());
                 }
-                let mirror_cap = dst.runs.capacity();
-                if worker.runs.runs.capacity() < mirror_cap {
+                if worker.runs.runs.capacity() < total_runs {
                     worker
                         .runs
                         .runs
-                        .reserve(mirror_cap - worker.runs.runs.len());
+                        .reserve_exact(total_runs - worker.runs.runs.len());
                 }
                 swapped_first = true;
             } else {
@@ -848,14 +847,13 @@ impl AdaptiveMeanThreshold {
                 dst.row_offsets[1..=band_h].copy_from_slice(&worker.runs.row_offsets[1..=band_h]);
                 row_cursor = band_h;
                 if dst.runs.capacity() < total_runs {
-                    dst.runs.reserve(total_runs - dst.runs.len());
+                    dst.runs.reserve_exact(total_runs - dst.runs.len());
                 }
-                let mirror_cap = dst.runs.capacity();
-                if worker.runs.runs.capacity() < mirror_cap {
+                if worker.runs.runs.capacity() < total_runs {
                     worker
                         .runs
                         .runs
-                        .reserve(mirror_cap - worker.runs.runs.len());
+                        .reserve_exact(total_runs - worker.runs.runs.len());
                 }
                 swapped_first = true;
             } else {
@@ -1437,6 +1435,98 @@ mod executor_tests {
                         got_mask.as_frame().to_visible_vec().expect("visible"),
                         want_bytes,
                         "mask radius={radius} polarity={polarity:?} weights={weights:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn repeated_full_executor_calls_keep_run_capacities_strictly_flat() {
+        let (w, h) = (160usize, 120usize);
+        let pixels: Vec<u8> = (0..w * h)
+            .map(|i| {
+                let (x, y) = (i % w, i / w);
+                if ((x / 6) + (y / 6)) % 2 == 0 {
+                    25
+                } else {
+                    230
+                }
+            })
+            .collect();
+        let src = eidos_frame::from_bytes(FourCc::R8, w as u32, h as u32, &pixels).expect("src");
+        let exec = TestScopedExecutor(&[1, 1]);
+        let cfg = AdaptiveThresholdConfig {
+            radius: 3,
+            offset: 7,
+        };
+
+        // 1. Direct multi-band compact runs.
+        let mut op = AdaptiveMeanThreshold::new(cfg);
+        let mut dst = CompactRunImage::default();
+        let mut baseline_dst_cap = 0usize;
+        let mut baseline_worker_caps = Vec::new();
+        for frame in 0..50 {
+            op.apply_compact_runs_with_executor(
+                &src,
+                &mut dst,
+                ThresholdPolarity::BinaryInv,
+                &exec,
+            )
+            .expect("compact runs");
+            let worker_caps: Vec<usize> = op
+                .band_workers
+                .iter_mut()
+                .map(|s| s.get_mut().unwrap().runs.runs.capacity())
+                .collect();
+            if frame == 2 {
+                baseline_dst_cap = dst.runs.capacity();
+                baseline_worker_caps = worker_caps;
+            } else if frame > 2 {
+                assert_eq!(
+                    dst.runs.capacity(),
+                    baseline_dst_cap,
+                    "dst.runs capacity grew on frame {frame}"
+                );
+                assert_eq!(
+                    worker_caps, baseline_worker_caps,
+                    "worker run capacities grew on frame {frame}"
+                );
+            }
+        }
+
+        // 2. Fused box-downscale (shift=1 and shift=2) multi-band compact runs.
+        for shift in [1u32, 2] {
+            let mut op = AdaptiveMeanThreshold::new(cfg);
+            let mut dst = CompactRunImage::default();
+            let mut baseline_dst_cap = 0usize;
+            let mut baseline_worker_caps = Vec::new();
+            for frame in 0..50 {
+                op.apply_box_downscaled_compact_runs_with_executor(
+                    &src,
+                    shift,
+                    &mut dst,
+                    ThresholdPolarity::BinaryInv,
+                    &exec,
+                )
+                .expect("fused box compact runs");
+                let worker_caps: Vec<usize> = op
+                    .band_workers
+                    .iter_mut()
+                    .map(|s| s.get_mut().unwrap().runs.runs.capacity())
+                    .collect();
+                if frame == 2 {
+                    baseline_dst_cap = dst.runs.capacity();
+                    baseline_worker_caps = worker_caps;
+                } else if frame > 2 {
+                    assert_eq!(
+                        dst.runs.capacity(),
+                        baseline_dst_cap,
+                        "fused shift={shift} dst.runs capacity grew on frame {frame}"
+                    );
+                    assert_eq!(
+                        worker_caps, baseline_worker_caps,
+                        "fused shift={shift} worker run capacities grew on frame {frame}"
                     );
                 }
             }
