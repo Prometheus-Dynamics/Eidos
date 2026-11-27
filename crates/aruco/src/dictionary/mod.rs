@@ -3,7 +3,10 @@ use crate::{
     DictionaryCollision, DictionaryLookupEntry, DictionaryLookupTable, DictionaryValidationReport,
     MarkerMetadata,
 };
-use std::collections::HashSet;
+use alloc::collections::BTreeSet;
+use alloc::vec::Vec;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 impl ArucoDictionary {
     pub(crate) fn marker_iter(&self) -> impl Iterator<Item = &ArucoMarker> {
@@ -33,7 +36,7 @@ impl ArucoDictionary {
     }
 
     pub fn validate(&self) -> DictionaryValidationReport {
-        let mut seen_ids = HashSet::new();
+        let mut seen_ids = BTreeSet::new();
         let mut duplicate_ids = Vec::new();
         let mut seen_bytes: Vec<([u8; 7], u32, u8)> = Vec::new();
         let mut collisions = Vec::new();

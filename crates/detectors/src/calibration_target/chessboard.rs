@@ -43,6 +43,8 @@ use super::image::{
 use crate::EidosResult;
 use eidos_calibration::PixelCoordinate;
 use eidos_core::FrameLease;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::BorrowedLuma;
 
 const SADDLE_SCALES: [f64; 3] = [2.0, 3.0, 4.5];
@@ -480,9 +482,9 @@ fn grow(
     seed: [usize; 4],
     cap: usize,
 ) -> Option<Vec<(usize, (i32, i32))>> {
-    use std::collections::{HashMap, VecDeque};
-    let mut at: HashMap<usize, (i32, i32)> = HashMap::new();
-    let mut owner: HashMap<(i32, i32), usize> = HashMap::new();
+    use alloc::collections::{BTreeMap, VecDeque};
+    let mut at: BTreeMap<usize, (i32, i32)> = BTreeMap::new();
+    let mut owner: BTreeMap<(i32, i32), usize> = BTreeMap::new();
     let mut queue = VecDeque::new();
     let placements = [
         (seed[0], (0, 0)),
@@ -534,14 +536,14 @@ impl ChessboardDetector {
         cands: &[Candidate],
         (image_w, image_h): (usize, usize),
     ) -> Option<(usize, usize, Vec<Option<usize>>)> {
-        use std::collections::HashMap;
+        use alloc::collections::BTreeMap;
         let min_r = placed.iter().map(|p| p.1.0).min()?;
         let max_r = placed.iter().map(|p| p.1.0).max()?;
         let min_c = placed.iter().map(|p| p.1.1).min()?;
         let max_c = placed.iter().map(|p| p.1.1).max()?;
         let height = (max_r - min_r + 1) as usize;
         let width = (max_c - min_c + 1) as usize;
-        let mut occupied: HashMap<(i32, i32), usize> = HashMap::with_capacity(placed.len());
+        let mut occupied: BTreeMap<(i32, i32), usize> = BTreeMap::new();
         for &(index, (r, c)) in placed {
             occupied.insert((r - min_r, c - min_c), index);
         }

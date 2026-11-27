@@ -8,6 +8,8 @@ use eidos_calibration::catalog::CameraParams;
 use eidos_core::catalog::{
     CatalogOp, IoKind, OpDescriptor, OpInputs, OpOutputs, OpParams, OpPort, boxed, no_paths,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{CvOperationId, EidosError, FrameLease, MaskFrame};
 use eidos_frame::catalog::frame_to_mask;
 

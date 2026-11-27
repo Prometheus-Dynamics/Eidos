@@ -8,6 +8,8 @@ use eidos_contour::{
     ContourCandidateQuadRunsReport, ContourCandidateQuadTiming, PointF, QuadCandidate,
     RunQuadSlices,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_core::{CvMetricsLevel, MaskFrame};
 use eidos_frame::FrameRoi;
 use eidos_geometry::HalfOpenBoxU;

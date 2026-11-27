@@ -12,6 +12,8 @@ use eidos_calibration::{
     CameraCalibration, DistortionCoefficients, INTRINSIC_PARAMETERS, LensModel, Point2, Point3,
     RotationMatrix3, Se3Transform, distort_norm_with_jacobian, project_camera_point_with_jacobian,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 /// The 2 x 3 derivative of a pixel with respect to the camera-frame point it
 /// projects from.

@@ -1,5 +1,7 @@
 use crate::geometry::{quad_area, quad_center};
 use crate::{ArucoDetection2d, ArucoDetections, ArucoQuad, ArucoQuads};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_geometry::{
     point_quad_i_center_x4, point_quad_i_min_cyclic_corner_dist2, point_quad_i_near_center_x4,
     point_quad_i_passes_basic_filters, point_quad_i_within_frame_slop, translate_point_quad_i,

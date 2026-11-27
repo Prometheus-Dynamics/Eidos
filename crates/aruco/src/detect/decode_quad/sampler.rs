@@ -2,6 +2,8 @@ use super::grid::{
     GridSource, MAX_GRID_CELLS, otsu_dark_level, payload_bytes_above, sample_full_grid_mean3x3,
 };
 use super::*;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 impl BitGridSampler {
     pub fn new(config: BitGridSamplerConfig) -> Self {

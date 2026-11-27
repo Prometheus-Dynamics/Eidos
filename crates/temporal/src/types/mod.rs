@@ -1,4 +1,6 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 use eidos_aruco::ArucoDetection2d;
 #[cfg(feature = "serde")]
@@ -49,8 +51,8 @@ pub struct DetectionTrack {
 
 pub struct DetectionSmoother {
     pub(crate) config: SmoothingConfig,
-    pub(crate) tracks: HashMap<u32, DetectionTrack>,
-    pub(crate) seen_ids: HashSet<u32>,
+    pub(crate) tracks: BTreeMap<u32, DetectionTrack>,
+    pub(crate) seen_ids: BTreeSet<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -119,8 +121,8 @@ pub struct ObservationTrack {
 
 pub struct ObservationSmoother {
     pub(crate) config: ObservationSmoothingConfig,
-    pub(crate) tracks: HashMap<u64, ObservationTrack>,
-    pub(crate) seen_ids: HashSet<u64>,
+    pub(crate) tracks: BTreeMap<u64, ObservationTrack>,
+    pub(crate) seen_ids: BTreeSet<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -174,8 +176,8 @@ pub struct PoseObservationTrack {
 pub struct PoseObservationSmoother {
     pub(crate) config: PoseSmoothingConfig,
     pub(crate) max_missing_frames: u32,
-    pub(crate) tracks: HashMap<u64, PoseObservationTrack>,
-    pub(crate) seen_ids: HashSet<u64>,
+    pub(crate) tracks: BTreeMap<u64, PoseObservationTrack>,
+    pub(crate) seen_ids: BTreeSet<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -227,8 +229,8 @@ pub struct StabilizedTrack {
 
 pub struct TrackStabilizer {
     pub(crate) config: TrackStabilizationConfig,
-    pub(crate) tracks: HashMap<u64, StabilizedTrack>,
-    pub(crate) seen_ids: HashSet<u64>,
+    pub(crate) tracks: BTreeMap<u64, StabilizedTrack>,
+    pub(crate) seen_ids: BTreeSet<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -276,7 +278,7 @@ pub struct ObservationConsensus {
     pub(crate) config: ConsensusConfig,
     pub(crate) frames: VecDeque<Vec<StructuredObservation>>,
     pub(crate) spare_frames: Vec<Vec<StructuredObservation>>,
-    pub(crate) grouped_indices: HashMap<u64, Vec<(usize, usize)>>,
+    pub(crate) grouped_indices: BTreeMap<u64, Vec<(usize, usize)>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

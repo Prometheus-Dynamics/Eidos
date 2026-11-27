@@ -1,5 +1,6 @@
 use crate::{PointF, PointI};
-use std::collections::HashMap;
+use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, eidos_core::ParamEnum)]
 pub enum ArucoDictionaryKind {
@@ -236,7 +237,7 @@ pub struct SpatialMergeConfig {
 pub struct SpatialMergeScratch {
     pub(crate) centers: Vec<(f32, f32)>,
     pub(crate) areas: Vec<f32>,
-    pub(crate) grid: HashMap<(i32, i32), Vec<usize>>,
+    pub(crate) grid: BTreeMap<(i32, i32), Vec<usize>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

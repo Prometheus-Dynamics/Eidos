@@ -31,13 +31,12 @@
 //!
 //! ## Features and `no_std`
 //!
-//! The default features keep every namespace. Without `std` the facade is
-//! `no_std` + `alloc` and re-exports only the crates that build without std:
-//! `core`, `frame`, `sampling`, `filter`, `color`, `geometry`, `mask`,
-//! `contour`, `draw`, `features`, `motion`, `calibration`, `estimation`,
-//! `depth` and `reconstruction`.
-//! `aruco`, `detectors`, `temporal`, `io` and `daedalus` are features of their own
-//! (all but `daedalus` in `default`), and each implies `std`.
+//! Without `std` the facade is `no_std` + `alloc` and re-exports the crates
+//! that build without std: `core`, `frame`, `sampling`, `filter`, `color`,
+//! `geometry`, `mask`, `contour`, `draw`, `features`, `motion`, `calibration`,
+//! `estimation`, `depth` and `reconstruction`, plus optional `aruco`,
+//! `detectors` and `temporal` (all enabled in `default` alongside `std`).
+//! `io` and `daedalus` imply `std`.
 //!
 //! The facade does not implement CV kernels or detector orchestration. It keeps
 //! stable APIs grouped by owning crate so callers can see where each method lives.

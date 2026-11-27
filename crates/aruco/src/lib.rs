@@ -44,7 +44,15 @@
 //! Decode, validation and refinement read one-byte luma planes (R8, GREY,
 //! NV12 luma) in place, tight or strided. The `rayon` feature is optional;
 //! without it the crate does not link rayon.
+//!
+//! Without the default `std` feature the crate is `no_std` + `alloc`.
+// Unit tests link std (the harness) while the code under test takes the
+// `no_std` paths.
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
 
+extern crate alloc;
+
+use alloc::string::String;
 pub use detection_dedup::{
     DetectionDedupMeta, LatticeExtrapolatedQuadConfig, QuadDedupConfig,
     append_lattice_extrapolated_detection_quads, dedup_detection_metas_overlapping_any_id,
@@ -65,8 +73,8 @@ pub use eidos_calibration::{
     placement_sigma_covariance,
 };
 use eidos_core::EidosError;
+use eidos_core::sync::{Mutex, OnceLock};
 pub use eidos_geometry::{PointF, PointI};
-use std::sync::{Mutex, OnceLock};
 
 pub type EidosResult<T> = Result<T, EidosError>;
 

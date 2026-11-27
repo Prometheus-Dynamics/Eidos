@@ -6,6 +6,8 @@ use crate::{
     ArucoDetection2d, ArucoDetections, ArucoQuads, DetectionAreaFilterConfig,
     DetectionIdFilterConfig, DetectionSelectMode, SpatialMergeConfig, SpatialMergeScratch,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_geometry::PointI;
 
 fn prepare_spatial_scratch(scratch: &mut SpatialMergeScratch, total: usize) {

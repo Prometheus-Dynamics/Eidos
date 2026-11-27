@@ -9,7 +9,8 @@ use super::*;
 use crate::decode::validate::{
     allowed_correction_bits, is_border_quad, off_frame_usable, validate_marker,
 };
-use eidos_core::FrameLeaseCompat as _;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 impl QuadDetectionDecoder {
     /// Decoder with the default per-quad adaptive policy,
@@ -774,8 +775,8 @@ fn decode_quads_into(
     report.substage_ns = phases;
     report.output_capacity = detections.items.capacity();
     report.output_capacity_bytes =
-        detections.items.capacity() * std::mem::size_of::<ArucoDetection2d>();
-    report.packed_marker_scratch_bytes = std::mem::size_of::<[u8; 7]>();
+        detections.items.capacity() * core::mem::size_of::<ArucoDetection2d>();
+    report.packed_marker_scratch_bytes = core::mem::size_of::<[u8; 7]>();
     Ok(report)
 }
 
@@ -1023,8 +1024,8 @@ fn decode_quads_into_parallel_adaptive_contiguous(
 
     report.output_capacity = detections.items.capacity();
     report.output_capacity_bytes =
-        detections.items.capacity() * std::mem::size_of::<ArucoDetection2d>();
-    report.packed_marker_scratch_bytes = std::mem::size_of::<[u8; 7]>();
+        detections.items.capacity() * core::mem::size_of::<ArucoDetection2d>();
+    report.packed_marker_scratch_bytes = core::mem::size_of::<[u8; 7]>();
     Ok(report)
 }
 
@@ -1364,7 +1365,10 @@ fn best_threshold_decode_hamming1_exact16(
             return Ok(decoded);
         }
         if first_hamming.is_none()
-            && let Some(decoded) = decoder.tables.hamming1_first_lookup.lookup(u64::from(key))
+            && let Some(decoded) = decoder
+                .tables
+                .hamming1_first_lookup
+                .lookup(u64::from(key), &decoder.tables.exact_hash)
         {
             first_hamming = Some(decoded);
         }
@@ -1384,7 +1388,7 @@ fn best_threshold_decode_hamming1_exact16(
         && let Some(decoded) = decoder
             .tables
             .hamming1_first_lookup
-            .lookup(u64::from(key128))
+            .lookup(u64::from(key128), &decoder.tables.exact_hash)
     {
         first_hamming = Some(decoded);
     }

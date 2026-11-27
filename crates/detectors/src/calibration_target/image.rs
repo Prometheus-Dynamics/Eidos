@@ -3,6 +3,8 @@
 //! saddle response that marks chessboard corners, gradient images, and
 //! sub-pixel corner refinement.
 
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::BorrowedLuma;
 
 /// Float luma, row-major and tight.

@@ -23,6 +23,8 @@ use eidos_calibration::{
 };
 use eidos_core::FrameLease;
 use eidos_core::catalog::OpParams;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::BorrowedLuma;
 
 /// The target a session detects.

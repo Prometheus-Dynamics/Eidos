@@ -37,6 +37,8 @@
 //! from the idea.
 
 use crate::decode::luma_plane::{StridedLuma, StridedLumaGuard};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
 #[cfg(all(feature = "x86", target_arch = "x86_64"))]

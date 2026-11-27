@@ -37,6 +37,8 @@ use eidos_calibration::{
     CalibrationPointPair, PixelCoordinate, Point2, apply_homography, estimate_homography_normalized,
 };
 use eidos_core::FrameLease;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::BorrowedLuma;
 
 #[derive(Clone, Copy, Debug, PartialEq)]

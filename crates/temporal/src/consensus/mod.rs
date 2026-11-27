@@ -1,4 +1,6 @@
-use std::collections::{HashMap, VecDeque};
+use alloc::collections::{BTreeMap, VecDeque};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 use crate::{
     ConsensusConfig, ConsensusRejectReason, ConsensusRejectedObservation, ConsensusResult,
@@ -22,7 +24,7 @@ impl ObservationConsensus {
             config: normalized_consensus_config(config),
             frames: Default::default(),
             spare_frames: Vec::new(),
-            grouped_indices: HashMap::new(),
+            grouped_indices: BTreeMap::new(),
         }
     }
 
@@ -95,7 +97,7 @@ impl ObservationConsensus {
     }
 
     pub fn evaluate_into(&self, result: &mut ConsensusResult) {
-        let mut grouped: HashMap<u64, Vec<&StructuredObservation>> = HashMap::new();
+        let mut grouped: BTreeMap<u64, Vec<&StructuredObservation>> = BTreeMap::new();
         for frame in &self.frames {
             for observation in frame {
                 grouped.entry(observation.id).or_default().push(observation);

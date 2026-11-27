@@ -1,5 +1,7 @@
 use super::*;
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use alloc::vec;
+use alloc::vec::Vec;
+use eidos_core::sync::{Arc, Mutex, PoisonError, Weak};
 
 impl BitGrid {
     pub fn new(size: u8, bits: Vec<bool>) -> Result<Self, DecodeReject> {
@@ -302,7 +304,7 @@ fn decode_packed_key_with_lookup_and_hash(
         && dictionary.marker_size == 4
         && packed_marker_bytes(dictionary.marker_size) == 2
     {
-        if let Some(decoded) = hamming1_first_lookup.lookup(candidate_key) {
+        if let Some(decoded) = hamming1_first_lookup.lookup(candidate_key, exact_hash) {
             return Ok(decoded);
         }
         return Err(DecodeReject::TooManyCorrections {
@@ -434,6 +436,12 @@ impl Hamming1FirstLookup {
         if dictionary.marker_size != 4 || packed_marker_bytes(dictionary.marker_size) != 2 {
             return Self::default();
         }
+        // Skip the 512 KiB 65,536-entry table on `no_std` or 32-bit MCU targets;
+        // `lookup` falls back to 16 single-bit probes into `exact_hash` with
+        // identical tie-breaking and zero heap overhead.
+        if cfg!(any(not(feature = "std"), target_pointer_width = "32")) {
+            return Self::default();
+        }
         let mut table = Self {
             slots: vec![Hamming1FirstLookupSlot::default(); 1usize << 16],
         };
@@ -455,7 +463,24 @@ impl Hamming1FirstLookup {
     }
 
     #[inline(always)]
-    pub(super) fn lookup(&self, candidate_key: u64) -> Option<DecodedMarker> {
+    pub(super) fn lookup(
+        &self,
+        candidate_key: u64,
+        exact_hash: &ExactLookupHash,
+    ) -> Option<DecodedMarker> {
+        if self.slots.is_empty() {
+            let key = candidate_key & 0xffff;
+            for bit in 0u32..16 {
+                if let Some(entry) = exact_hash.lookup(key ^ (1u64 << bit)) {
+                    return Some(DecodedMarker {
+                        id: entry.id,
+                        rotation: entry.rotation,
+                        hamming_distance: 1,
+                    });
+                }
+            }
+            return None;
+        }
         let slot = self.slots.get((candidate_key & 0xffff) as usize)?;
         slot.occupied.then_some(DecodedMarker {
             id: slot.id,

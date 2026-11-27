@@ -9,14 +9,14 @@ rust-version.workspace = true
 description = "ArUco dictionaries, marker decode, and pose support for Eidos."
 
 [dependencies]
-eidos-calibration = { workspace = true, features = ["std"] }
-eidos-contour = { workspace = true, features = ["std"] }
-eidos-core = { workspace = true, features = ["std"] }
-eidos-frame = { workspace = true, features = ["std"] }
-eidos-geometry = { workspace = true, features = ["std"] }
-eidos-mask = { workspace = true, features = ["std"] }
-eidos-sampling = { workspace = true, features = ["std"] }
-eidos-scratch = { workspace = true, features = ["std"] }
+eidos-calibration.workspace = true
+eidos-contour.workspace = true
+eidos-core.workspace = true
+eidos-frame.workspace = true
+eidos-geometry.workspace = true
+eidos-mask.workspace = true
+eidos-sampling.workspace = true
+eidos-scratch.workspace = true
 rayon = { workspace = true, optional = true }
 smallvec.workspace = true
 
@@ -24,13 +24,23 @@ smallvec.workspace = true
 # Conformance evidence for the acceleration inventory (eidos-accel-registry).
 daedalus-accel.workspace = true
 eidos-accel-conform.workspace = true
-eidos-test-fixtures = { workspace = true, features = ["std"] }
+eidos-test-fixtures.workspace = true
 
 [features]
-default = []
+default = ["std"]
+std = [
+    "eidos-calibration/std",
+    "eidos-contour/std",
+    "eidos-core/std",
+    "eidos-frame/std",
+    "eidos-geometry/std",
+    "eidos-mask/std",
+    "eidos-sampling/std",
+    "eidos-scratch/std",
+]
 ccl-root-hit-diagnostics = ["ccl-run-counters", "eidos-mask/ccl-root-hit-diagnostics"]
 ccl-run-counters = ["eidos-mask/ccl-run-counters"]
-rayon = ["dep:rayon", "eidos-contour/rayon", "eidos-frame/rayon", "eidos-geometry/rayon", "eidos-mask/rayon", "eidos-sampling/rayon"]
+rayon = ["std", "dep:rayon", "eidos-contour/rayon", "eidos-frame/rayon", "eidos-geometry/rayon", "eidos-mask/rayon", "eidos-sampling/rayon"]
 threshold-substage-timing = ["eidos-mask/threshold-substage-timing"]
 # Sub-step timers of every ArUco stage (mask prep, quads, decode, refine),
 # reported in the stage reports and `stage_record`; zero cost when off.
@@ -39,7 +49,7 @@ simd = ["eidos-contour/simd", "eidos-frame/simd", "eidos-geometry/simd", "eidos-
 neon = ["eidos-contour/neon", "eidos-frame/neon", "eidos-geometry/neon", "eidos-mask/neon", "eidos-sampling/neon", "eidos-scratch/neon", "eidos-calibration/neon"]
 rvv = ["simd", "eidos-contour/rvv", "eidos-frame/rvv", "eidos-geometry/rvv", "eidos-mask/rvv", "eidos-sampling/rvv", "eidos-scratch/rvv"]
 x86 = ["eidos-contour/x86", "eidos-frame/x86", "eidos-geometry/x86", "eidos-mask/x86", "eidos-sampling/x86", "eidos-scratch/x86", "eidos-calibration/x86"]
-backend-test-override = ["eidos-frame/backend-test-override", "eidos-scratch/backend-test-override"]
+backend-test-override = ["std", "eidos-frame/backend-test-override", "eidos-scratch/backend-test-override"]
 
 [lints.rust]
 unsafe_code = "deny"

@@ -99,6 +99,8 @@
 //! disappearing never allocate.
 
 use eidos_aruco::PointF;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_frame::LumaRows;
 
 use crate::PredictionMode;

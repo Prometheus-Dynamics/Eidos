@@ -2,6 +2,8 @@ use crate::{
     ConfidenceWeightedSmoothingConfig, ObservationPoint, ObservationSmoother,
     ObservationSmoothingConfig, ObservationTrack, StructuredObservation, TemporalObservation,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 impl StructuredObservation {
     pub fn new(id: u64, points: Vec<ObservationPoint>) -> Self {
@@ -89,7 +91,6 @@ impl ObservationSmoother {
 
     fn apply_at(&mut self, observations: &mut [StructuredObservation], frame_index: Option<u64>) {
         self.seen_ids.clear();
-        self.seen_ids.reserve(observations.len());
         for observation in observations.iter_mut() {
             // A non-finite observation is passed through as it came, not
             // smoothed and not stored: it counts as a missed frame of its

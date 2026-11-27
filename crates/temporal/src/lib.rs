@@ -19,6 +19,13 @@
 //!   on that plan is `eidos_detectors::aruco::TrackedTagDetector`; the
 //!   [`tag_tracking`] module docs state what a tracked frame guarantees
 //!   against full search.
+//!
+//! Without the default `std` feature the crate is `no_std` + `alloc`.
+// Unit tests link std (the harness) while the code under test takes the
+// `no_std` paths.
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
+
+extern crate alloc;
 
 mod association;
 mod consensus;

@@ -13,9 +13,11 @@
 //! left) at `x` in `[(col - 1) s, col s]`, `y` in `[(row - 1) s, row s]`. See
 //! [`CharucoLayout`] for which squares are black and which carry markers.
 
+use core::fmt;
 use eidos_aruco::{ArucoDictionaryKind, dictionary};
 use eidos_calibration::{CheckerboardPattern, Point2, Point3};
-use std::fmt;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 /// Why a board description is refused.
 #[derive(Clone, Debug, PartialEq)]
@@ -92,7 +94,7 @@ impl fmt::Display for BoardError {
     }
 }
 
-impl std::error::Error for BoardError {}
+impl core::error::Error for BoardError {}
 
 fn check_size(name: &'static str, value: f64) -> Result<(), BoardError> {
     if value.is_finite() && value > 0.0 {

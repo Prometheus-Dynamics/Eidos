@@ -3,6 +3,8 @@ use crate::{
     RotationSmoothingConfig,
 };
 use eidos_aruco::TagPose;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 pub fn smooth_tag_pose(config: PoseSmoothingConfig, previous: &TagPose, current: &mut TagPose) {
     let alpha = config.alpha.clamp(0.0, 1.0);
@@ -60,7 +62,6 @@ impl PoseObservationSmoother {
 
     fn apply_at(&mut self, observations: &mut [PoseObservation], frame_index: Option<u64>) {
         self.seen_ids.clear();
-        self.seen_ids.reserve(observations.len());
         for observation in observations.iter_mut() {
             // A non-finite observation is passed through as it came, not
             // smoothed and not stored: it counts as a missed frame of its
@@ -154,6 +155,6 @@ fn align_quaternion_hemisphere(previous: &[f32; 4], current: &mut [f32; 4]) {
 }
 
 fn wrap_angle_radians(angle: f32) -> f32 {
-    let tau = std::f32::consts::TAU;
-    (angle + std::f32::consts::PI).rem_euclid(tau) - std::f32::consts::PI
+    let tau = core::f32::consts::TAU;
+    (angle + core::f32::consts::PI).rem_euclid(tau) - core::f32::consts::PI
 }

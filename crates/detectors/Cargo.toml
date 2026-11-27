@@ -10,25 +10,35 @@ description = "Composed detector pipelines built from Eidos CV primitives."
 
 [dependencies]
 eidos-aruco.workspace = true
-eidos-calibration = { workspace = true, features = ["std"] }
-eidos-contour = { workspace = true, features = ["std"] }
-eidos-core = { workspace = true, features = ["std"] }
-eidos-frame = { workspace = true, features = ["std"] }
-eidos-mask = { workspace = true, features = ["std"] }
+eidos-calibration.workspace = true
+eidos-contour.workspace = true
+eidos-core.workspace = true
+eidos-frame.workspace = true
+eidos-mask.workspace = true
 eidos-temporal.workspace = true
 
 [dev-dependencies]
 # Conformance evidence for the acceleration inventory (eidos-accel-registry).
 daedalus-accel.workspace = true
 eidos-accel-conform.workspace = true
-eidos-test-fixtures = { workspace = true, features = ["std"] }
+eidos-test-fixtures.workspace = true
 
 [features]
-default = []
+default = ["std"]
+std = [
+    "eidos-aruco/std",
+    "eidos-calibration/std",
+    "eidos-contour/std",
+    "eidos-core/std",
+    "eidos-frame/std",
+    "eidos-mask/std",
+    "eidos-temporal/std",
+]
 # Bench-only hooks (`tag_compare_bench --fine-start`): not part of the
 # detector's configuration.
 bench-hooks = []
 rayon = [
+    "std",
     "eidos-aruco/rayon",
     "eidos-contour/rayon",
     "eidos-frame/rayon",
@@ -62,7 +72,7 @@ x86 = [
     "eidos-frame/x86",
     "eidos-mask/x86",
 ]
-backend-test-override = ["eidos-frame/backend-test-override"]
+backend-test-override = ["std", "eidos-frame/backend-test-override"]
 
 [lints.rust]
 unsafe_code = "deny"

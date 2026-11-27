@@ -59,6 +59,8 @@ use eidos_calibration::{
     project_camera_point, se3_inverse, solve_square_pnp, square_object_corners, unproject_pixel,
 };
 use eidos_core::EidosError;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 use jacobian::{
     add_covariance_terms, add_weighted, apply, intrinsic_derivatives, left_rows, point_jacobian,
@@ -287,7 +289,7 @@ impl TagPoseSolution {
     /// residuals / (8 - 6))`, which is `sqrt(2)` times the RMS of
     /// [`Self::reprojection_error_px`].
     pub fn residual_corner_sigma_px(&self) -> f64 {
-        std::f64::consts::SQRT_2 * self.solution.best.rms_px
+        core::f64::consts::SQRT_2 * self.solution.best.rms_px
     }
 }
 
@@ -1134,7 +1136,7 @@ fn rotation_log(r: [[f64; 3]; 3]) -> [f64; 3] {
     if angle < 1e-9 {
         return [0.0; 3];
     }
-    if std::f64::consts::PI - angle < 1e-6 {
+    if core::f64::consts::PI - angle < 1e-6 {
         // Near pi the skew part vanishes: the axis from the diagonal.
         let b = [
             [

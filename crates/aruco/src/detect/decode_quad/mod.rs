@@ -4,6 +4,9 @@ pub(crate) use crate::{
     ArucoDetection2d, ArucoDetections, ArucoDictionary, ArucoQuad, ArucoQuads, EidosResult, PointF,
     RefinedCorners, RefinedQuad,
 };
+use alloc::boxed::Box;
+use alloc::vec::Vec;
+use eidos_core::sync::Arc;
 pub(crate) use eidos_core::{EidosError, FrameLease};
 pub(crate) use eidos_frame::{LumaPolicy, LumaRows, luma_source};
 pub(crate) use eidos_sampling::{
@@ -11,7 +14,6 @@ pub(crate) use eidos_sampling::{
 };
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;
-use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BitGrid {
@@ -233,7 +235,7 @@ impl Default for QuadDecodePolicy {
 
 pub fn parse_bit_grid_sample_mode(
     value: &str,
-) -> Result<BitGridSampleMode, Box<dyn std::error::Error>> {
+) -> Result<BitGridSampleMode, Box<dyn core::error::Error>> {
     match value {
         "point" | "single" => Ok(BitGridSampleMode::Point),
         "cross5" | "cross-5" | "cross" => Ok(BitGridSampleMode::Cross5Mean),

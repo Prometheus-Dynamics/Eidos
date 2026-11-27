@@ -29,7 +29,8 @@ use crate::{
     RefinedCorners, RefinedQuad,
 };
 use eidos_core::FrameLease;
-use eidos_core::FrameLeaseCompat as _;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 /// Thresholds of the marker validation gates; see the module table for the
 /// OpenCV parameter each one mirrors. Rates are integers (per mille or

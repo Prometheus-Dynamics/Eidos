@@ -653,7 +653,8 @@ fn spatial_merge_can_reuse_side_scratch() {
     ArucoQuads::merge_spatial_with_scratch(&[&source], config, &mut out, &mut scratch);
     let centers_capacity = scratch.centers.capacity();
     let areas_capacity = scratch.areas.capacity();
-    let grid_capacity = scratch.grid.capacity();
+    let grid_len = scratch.grid.len();
+    let bucket_capacities: Vec<usize> = scratch.grid.values().map(Vec::capacity).collect();
 
     out.items.clear();
     ArucoQuads::merge_spatial_with_scratch(&[&source], config, &mut out, &mut scratch);
@@ -661,7 +662,11 @@ fn spatial_merge_can_reuse_side_scratch() {
     assert_eq!(out.items, source.items);
     assert_eq!(scratch.centers.capacity(), centers_capacity);
     assert_eq!(scratch.areas.capacity(), areas_capacity);
-    assert_eq!(scratch.grid.capacity(), grid_capacity);
+    assert_eq!(scratch.grid.len(), grid_len);
+    assert_eq!(
+        scratch.grid.values().map(Vec::capacity).collect::<Vec<_>>(),
+        bucket_capacities
+    );
 }
 
 #[test]

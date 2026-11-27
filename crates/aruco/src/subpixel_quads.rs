@@ -10,6 +10,8 @@
 //! corners about 1.5 px off, enough to sample bit cells of their neighbours.
 
 use crate::{ArucoQuads, PointF, RefinedCorners, RefinedQuad};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 /// Outline offset [`rescale_quads_subpixel`] callers use by default: each
 /// side of the quad is moved this far outward, in pixels of the level the

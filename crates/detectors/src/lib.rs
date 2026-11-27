@@ -10,6 +10,13 @@
 //! approximation, contour filtering, quad extraction, sampling kernels, or
 //! decode algorithms. If a detector needs one of those operations, add it to the
 //! primitive crate first and call it from here.
+//!
+//! Without the default `std` feature the crate is `no_std` + `alloc`.
+// Unit tests link std (the harness) while the code under test takes the
+// `no_std` paths.
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
+
+extern crate alloc;
 
 use eidos_core::EidosError;
 

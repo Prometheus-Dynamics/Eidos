@@ -3,6 +3,8 @@
 
 use super::*;
 use crate::decode::luma_plane::{StridedLuma, StridedLumaGuard};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 /// Largest sampled grid: a 7x7 payload plus a one-cell border on each side.
 pub(crate) const MAX_GRID_CELLS: usize = 81;
@@ -642,7 +644,6 @@ pub(crate) fn key_bit_for_index(index: usize, byte_count: usize) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eidos_core::FrameLeaseCompat as _;
 
     /// The sorted-sweep Otsu the counting form replaces.
     fn otsu_by_sorting(values: &[u8]) -> Option<u8> {

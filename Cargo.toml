@@ -47,7 +47,7 @@ authors = ["Mathias Petersen"]
 [workspace.dependencies]
 eidos = { path = "crates/eidos", version = "1.0.1-dev", default-features = false }
 eidos-accel-conform = { path = "crates/accel-conform", version = "1.0.1-dev" }
-eidos-aruco = { path = "crates/aruco", version = "1.0.1-dev" }
+eidos-aruco = { path = "crates/aruco", version = "1.0.1-dev", default-features = false }
 eidos-benches = { path = "crates/benches", version = "1.0.1-dev" }
 eidos-calibration = { path = "crates/calibration", version = "1.0.1-dev", default-features = false }
 eidos-color = { path = "crates/color", version = "1.0.1-dev", default-features = false }
@@ -55,7 +55,7 @@ eidos-contour = { path = "crates/contour", version = "1.0.1-dev", default-featur
 eidos-core = { path = "crates/core", version = "1.0.1-dev", default-features = false }
 eidos-daedalus = { path = "crates/daedalus", version = "1.0.1-dev" }
 eidos-depth = { path = "crates/depth", version = "1.0.1-dev", default-features = false }
-eidos-detectors = { path = "crates/detectors", version = "1.0.1-dev" }
+eidos-detectors = { path = "crates/detectors", version = "1.0.1-dev", default-features = false }
 eidos-draw = { path = "crates/draw", version = "1.0.1-dev", default-features = false }
 eidos-estimation = { path = "crates/estimation", version = "1.0.1-dev", default-features = false }
 eidos-features = { path = "crates/features", version = "1.0.1-dev", default-features = false }
@@ -70,7 +70,7 @@ eidos-motion = { path = "crates/motion", version = "1.0.1-dev", default-features
 eidos-reconstruction = { path = "crates/reconstruction", version = "1.0.1-dev", default-features = false }
 eidos-sampling = { path = "crates/sampling", version = "1.0.1-dev", default-features = false }
 eidos-scratch = { path = "crates/scratch", version = "1.0.1-dev", default-features = false }
-eidos-temporal = { path = "crates/temporal", version = "1.0.1-dev" }
+eidos-temporal = { path = "crates/temporal", version = "1.0.1-dev", default-features = false }
 eidos-test-fixtures = { path = "crates/test-fixtures", version = "1.0.1-dev", default-features = false }
 csv = "1.4"
 # The acceleration inventory (no dependencies, no_std): owned in-repo under

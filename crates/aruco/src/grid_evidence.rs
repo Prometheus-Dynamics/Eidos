@@ -1,4 +1,6 @@
 use crate::{ArucoQuad, DictionaryLookupTable};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use eidos_geometry::point_quad_i_sample_bilinear;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

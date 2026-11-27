@@ -33,12 +33,11 @@ eidos-daedalus = { workspace = true, optional = true }
 
 [features]
 default = ["std", "aruco", "detectors", "temporal", "io"]
-# Without `std` the facade is `no_std` + `alloc` and re-exports only the
-# crates that build without std: core, frame, sampling, filter, color,
-# geometry, mask, contour, draw (without its marker drawing), features,
-# motion, calibration, estimation, depth and reconstruction. The namespaces
-# below need std and so imply it.
-std = ["eidos-core/std", "eidos-frame/std", "eidos-sampling/std", "eidos-filter/std", "eidos-color/std", "eidos-geometry/std", "eidos-mask/std", "eidos-contour/std", "eidos-draw/std", "eidos-features/std", "eidos-motion/std", "eidos-calibration/std", "eidos-estimation/std", "eidos-depth/std", "eidos-reconstruction/std"]
+# Without `std` the facade is `no_std` + `alloc` and re-exports every
+# `no_std` crate: core, frame, sampling, filter, color, geometry, mask,
+# contour, draw, features, motion, calibration, estimation, depth,
+# reconstruction, plus optional aruco, detectors and temporal.
+std = ["eidos-aruco?/std", "eidos-detectors?/std", "eidos-temporal?/std", "eidos-core/std", "eidos-frame/std", "eidos-sampling/std", "eidos-filter/std", "eidos-color/std", "eidos-geometry/std", "eidos-mask/std", "eidos-contour/std", "eidos-draw/std", "eidos-features/std", "eidos-motion/std", "eidos-calibration/std", "eidos-estimation/std", "eidos-depth/std", "eidos-reconstruction/std"]
 # Targets without compare-and-swap (e.g. riscv32imc): route `Arc`, `Weak`, and
 # spin locks through `portable-atomic` (for single-core platforms such as
 # `esp-hal` ESP32-C3 that enable `portable-atomic/unsafe-assume-single-core`).
@@ -47,11 +46,11 @@ portable-atomic = ["eidos-core/portable-atomic"]
 # spin locks go through the platform's critical section.
 critical-section = ["eidos-core/critical-section"]
 # `eidos::aruco`, and marker / tag-pose drawing in `eidos::draw`.
-aruco = ["std", "dep:eidos-aruco", "eidos-draw/aruco"]
+aruco = ["dep:eidos-aruco", "eidos-draw/aruco"]
 # `eidos::detectors`: the composed detector pipelines.
-detectors = ["std", "dep:eidos-detectors"]
+detectors = ["dep:eidos-detectors"]
 # `eidos::temporal`: smoothing, prediction and observation lifecycles.
-temporal = ["std", "dep:eidos-temporal"]
+temporal = ["dep:eidos-temporal"]
 # `eidos::io`: debug reports, raw planes and PGM/PPM inspection.
 io = ["std", "dep:eidos-io"]
 # Eidos operations as Daedalus graph nodes (`eidos::daedalus`): the ArUco and
