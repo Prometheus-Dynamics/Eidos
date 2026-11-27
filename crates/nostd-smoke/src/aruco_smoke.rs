@@ -33,6 +33,8 @@ pub struct ArucoSmokeSummary {
     pub frame1_level_pixels: u64,
     #[cfg(feature = "aruco-pose")]
     pub pose_z_mm: Option<i32>,
+    #[cfg(feature = "aruco-pose-f32")]
+    pub pose_f32_z_mm: Option<i32>,
 }
 
 /// Renders a crisp synthetic `WIDTH x HEIGHT` `R8` frame containing a single
@@ -152,6 +154,19 @@ pub fn run_aruco_smoke() -> EidosResult<ArucoSmokeSummary> {
             Some((sol.solution.best.camera_from_object.translation.z * 1000.0) as i32)
         });
 
+    #[cfg(feature = "aruco-pose-f32")]
+    let pose_f32_z_mm = tracked_out
+        .validated
+        .kept
+        .items
+        .first()
+        .zip(tracked_out.refined.items.first())
+        .and_then(|(det, quad)| {
+            let cal = eidos_aruco::CameraCalibrationF32::pinhole(180.0, 180.0, 80.0, 60.0);
+            let pose = eidos_aruco::estimate_tag_pose_f32(det.id, quad.corners, &cal, 0.16)?;
+            Some((pose.translation[2] * 1000.0) as i32)
+        });
+
     Ok(ArucoSmokeSummary {
         aruco_id,
         tracked_full_id,
@@ -160,5 +175,7 @@ pub fn run_aruco_smoke() -> EidosResult<ArucoSmokeSummary> {
         frame1_level_pixels: rep1.level_pixels,
         #[cfg(feature = "aruco-pose")]
         pose_z_mm,
+        #[cfg(feature = "aruco-pose-f32")]
+        pose_f32_z_mm,
     })
 }

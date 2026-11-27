@@ -1104,3 +1104,104 @@ fn fast_and_none_pnp_presets_recover_distorted_square_poses() {
         );
     }
 }
+
+#[test]
+fn f32_ippe_square_pnp_matches_f64_across_pinhole_and_fisheye_poses() {
+    let side = 0.16f64;
+    let undist_pinhole = CameraCalibration {
+        intrinsics: CameraIntrinsics::new(910.0, 908.0, 637.0, 402.0),
+        distortion: DistortionCoefficients::default(),
+        undistort_iters: 5,
+        lens_model: LensModel::Pinhole,
+    };
+    let cameras = [
+        ("pinhole_undist", undist_pinhole),
+        ("pinhole_dist", pinhole_camera()),
+        ("fisheye_dist", fisheye_camera()),
+    ];
+    for (name, cal64) in cameras {
+        let cal32 = CameraCalibrationF32::from_calibration(&cal64);
+        let mut rng = Rng(0x5eed_f320);
+        let mut tested = 0usize;
+        let mut max_trans_mm = 0.0f64;
+        let mut max_rot_deg = 0.0f64;
+        let mut max_quat_err = 0.0f64;
+        while tested < 60 {
+            let truth = random_tag_pose(&mut rng, (0.5, 2.5), 0.35, 0.75);
+            let Some(mut corners64) = render(&truth, side, &cal64) else {
+                continue;
+            };
+            add_noise(&mut corners64, &mut rng, 0.15);
+            let sol64 =
+                solve_square_pnp(&corners64, side, &cal64, PnpRefineConfig::NONE).expect("f64");
+            // Skip near-flip ambiguous poses where 1e-6 RMS noise flips which branch wins.
+            if sol64.ambiguity > 0.7 {
+                continue;
+            }
+            let corners32 = [
+                [corners64[0].u as f32, corners64[0].v as f32],
+                [corners64[1].u as f32, corners64[1].v as f32],
+                [corners64[2].u as f32, corners64[2].v as f32],
+                [corners64[3].u as f32, corners64[3].v as f32],
+            ];
+            let sol32 = solve_square_pnp_f32(&corners32, side as f32, &cal32).expect("f32");
+
+            let p64 = &sol64.best.camera_from_object;
+            let p32 = &sol32.best.camera_from_object;
+            let r32_as_64 = RotationMatrix3 {
+                m: [
+                    [
+                        f64::from(p32.rotation[0][0]),
+                        f64::from(p32.rotation[0][1]),
+                        f64::from(p32.rotation[0][2]),
+                    ],
+                    [
+                        f64::from(p32.rotation[1][0]),
+                        f64::from(p32.rotation[1][1]),
+                        f64::from(p32.rotation[1][2]),
+                    ],
+                    [
+                        f64::from(p32.rotation[2][0]),
+                        f64::from(p32.rotation[2][1]),
+                        f64::from(p32.rotation[2][2]),
+                    ],
+                ],
+            };
+            let t32_as_64 = Se3Transform {
+                rotation: r32_as_64,
+                translation: Translation3 {
+                    x: f64::from(p32.translation[0]),
+                    y: f64::from(p32.translation[1]),
+                    z: f64::from(p32.translation[2]),
+                },
+            };
+            let dt_mm = translation_error(&t32_as_64, p64) * 1000.0;
+            let dr_deg = rotation_angle_between(&r32_as_64, &p64.rotation).to_degrees();
+            max_trans_mm = max_trans_mm.max(dt_mm);
+            max_rot_deg = max_rot_deg.max(dr_deg);
+
+            // Quaternion agreement up to sign.
+            let q64 = quaternion_from_rotation_matrix(p64.rotation);
+            let q32 = p32.to_quaternion_xyzw();
+            let dot = (q64.x * f64::from(q32[0])
+                + q64.y * f64::from(q32[1])
+                + q64.z * f64::from(q32[2])
+                + q64.w * f64::from(q32[3]))
+            .abs();
+            max_quat_err = max_quat_err.max((1.0 - dot).max(0.0));
+            tested += 1;
+        }
+        assert!(
+            max_trans_mm < 0.5,
+            "{name}: f32 vs f64 max translation delta = {max_trans_mm:.4} mm"
+        );
+        assert!(
+            max_rot_deg < 0.15,
+            "{name}: f32 vs f64 max rotation delta = {max_rot_deg:.4} deg"
+        );
+        assert!(
+            max_quat_err < 1e-4,
+            "{name}: f32 vs f64 quaternion dot error = {max_quat_err:.6}"
+        );
+    }
+}

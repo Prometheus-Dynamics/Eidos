@@ -32,6 +32,7 @@ use crate::{
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
+mod f32_square;
 mod general;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
@@ -40,6 +41,10 @@ mod rvv;
 #[cfg(all(feature = "x86", target_arch = "x86_64"))]
 mod x86;
 
+pub use f32_square::{
+    CameraCalibrationF32, PoseCandidateF32, Se3TransformF32, SquarePoseSolutionF32,
+    ippe_square_f32, project_camera_point_f32, solve_square_pnp_f32, unproject_pixel_f32,
+};
 pub use general::{
     P3pSolutions, PnpMethod, PnpRansacConfig, PnpRansacResult, PnpRansacSample, PnpSolver, epnp,
     p3p, solve_pnp, solve_pnp_ransac, sqpnp,

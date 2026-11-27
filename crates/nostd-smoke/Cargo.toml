@@ -71,6 +71,7 @@ minimal-contours = []
 minimal-motion = []
 # Optional 6-DOF tag pose estimation stage for `eidos-nostd-aruco` flash/RAM delta measurement.
 aruco-pose = []
+aruco-pose-f32 = []
 backend-test-override = ["eidos-frame/backend-test-override", "eidos-scratch/backend-test-override"]
 
 [[bin]]

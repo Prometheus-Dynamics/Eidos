@@ -67,10 +67,10 @@ pub use detection_dedup::{
     variant_detections_support_each_other,
 };
 pub use eidos_calibration::{
-    CalibrationStatus, CameraCalibration, CameraExtrinsics, CameraIntrinsics,
+    CalibrationStatus, CameraCalibration, CameraCalibrationF32, CameraExtrinsics, CameraIntrinsics,
     DistortionCoefficients, KnownTag, KnownTagPoses, LensModel, MultiTagPose, MultiTagPoseConfig,
-    MultiTagTagPose, PnpRefineConfig, PoseCandidate, SquarePoseSolution,
-    placement_sigma_covariance,
+    MultiTagTagPose, PnpRefineConfig, PoseCandidate, PoseCandidateF32, Se3TransformF32,
+    SquarePoseSolution, SquarePoseSolutionF32, placement_sigma_covariance,
 };
 use eidos_core::EidosError;
 use eidos_core::sync::{Mutex, OnceLock};
@@ -166,7 +166,7 @@ pub use mask_prep::{ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig};
 pub use pose::{
     IntrinsicsSigma, MultiTagCovarianceScratch, MultiTagPoseArgs, MultiTagPoseEstimator, PoseArgs,
     PoseCovarianceMatrix, PoseUncertainty, TagCornersArgs, TagPose, TagPoseEstimator,
-    TagPoseSolution, TagPoseSolutions, TagPoses, left_perturbation_covariance,
+    TagPoseSolution, TagPoseSolutionF32, TagPoseSolutions, TagPoses, left_perturbation_covariance,
     multi_tag_covariance_with, multi_tag_covariance_with_scratch, pose_covariance_with,
 };
 pub use pose::{RefinedPoseArgs, pose_covariance};
@@ -189,8 +189,10 @@ pub use dictionary::detector_boundary;
 pub use pose::estimate_tag_homography;
 pub use pose::estimate_tag_homography_from_corners;
 pub use pose::estimate_tag_pose;
+pub use pose::estimate_tag_pose_f32;
 pub use pose::estimate_tag_pose_from_corners;
 pub use pose::estimate_tag_pose_solution;
+pub use pose::estimate_tag_pose_solution_f32;
 pub use pose::multi_tag_covariance;
 pub use pose::project_tag_corners;
 pub use types::ArucoDetectorBoundary;

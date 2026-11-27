@@ -1033,5 +1033,12 @@ mod tests {
             summary.pose_z_mm.is_some_and(|z| (200..600).contains(&z)),
             "expected realistic tag z distance in mm, got {summary:?}"
         );
+        #[cfg(feature = "aruco-pose-f32")]
+        assert!(
+            summary
+                .pose_f32_z_mm
+                .is_some_and(|z| (200..600).contains(&z)),
+            "expected realistic f32 tag z distance in mm, got {summary:?}"
+        );
     }
 }

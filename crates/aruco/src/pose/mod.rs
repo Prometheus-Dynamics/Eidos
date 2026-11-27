@@ -52,11 +52,12 @@ use crate::{
     ArucoDetection2d, ArucoDetections, ArucoQuad, EidosResult, PointF, PointI, RefinedCorners,
 };
 use eidos_calibration::{
-    CalibrationPointPair, CalibrationStatus, CameraCalibration, CameraExtrinsics, Homography3,
-    INTRINSIC_PARAMETERS, KnownTagPoses, MultiTagPose, MultiTagPoseConfig, MultiTagPoseSolver,
-    PixelCoordinate, PnpRefineConfig, Point2, Point3, RotationMatrix3, Se3Transform,
-    SquarePoseSolution, TagCorners, Translation3, estimate_homography, placement_sigma_covariance,
-    project_camera_point, se3_inverse, solve_square_pnp, square_object_corners, unproject_pixel,
+    CalibrationPointPair, CalibrationStatus, CameraCalibration, CameraCalibrationF32,
+    CameraExtrinsics, Homography3, INTRINSIC_PARAMETERS, KnownTagPoses, MultiTagPose,
+    MultiTagPoseConfig, MultiTagPoseSolver, PixelCoordinate, PnpRefineConfig, Point2, Point3,
+    RotationMatrix3, Se3Transform, SquarePoseSolution, SquarePoseSolutionF32, TagCorners,
+    Translation3, estimate_homography, placement_sigma_covariance, project_camera_point,
+    se3_inverse, solve_square_pnp, solve_square_pnp_f32, square_object_corners, unproject_pixel,
 };
 use eidos_core::EidosError;
 #[allow(unused_imports)]
@@ -676,6 +677,62 @@ pub fn estimate_tag_pose_solution(
         corners: pixels,
         solution,
     })
+}
+
+/// Single-precision full IPPE pose solution for `id`, with zero heap
+/// allocations and zero `f64` math (hardware-FPU fast-path for 32-bit MCUs).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TagPoseSolutionF32 {
+    pub id: u32,
+    pub corners: [[f32; 2]; 4],
+    pub solution: SquarePoseSolutionF32,
+}
+
+impl TagPoseSolutionF32 {
+    /// Extracts the best pose as [`TagPose`] (`translation` in metres and
+    /// unit quaternion `[x, y, z, w]`) in pure `f32`.
+    pub fn best_tag_pose(&self) -> TagPose {
+        let best = self.solution.best.camera_from_object;
+        TagPose {
+            id: self.id,
+            translation: best.translation,
+            rotation: best.to_quaternion_xyzw(),
+        }
+    }
+}
+
+/// Pure-`f32` closed-form IPPE full tag pose solution from sub-pixel corners
+/// in marker corner order. Zero heap allocations and zero `f64` operations.
+pub fn estimate_tag_pose_solution_f32(
+    id: u32,
+    corners: [PointF; 4],
+    calibration: &CameraCalibrationF32,
+    tag_size_meters: f32,
+) -> Option<TagPoseSolutionF32> {
+    let px = [
+        [corners[0].x, corners[0].y],
+        [corners[1].x, corners[1].y],
+        [corners[2].x, corners[2].y],
+        [corners[3].x, corners[3].y],
+    ];
+    let solution = solve_square_pnp_f32(&px, tag_size_meters, calibration)?;
+    Some(TagPoseSolutionF32 {
+        id,
+        corners: px,
+        solution,
+    })
+}
+
+/// Pure-`f32` closed-form IPPE [`TagPose`] from sub-pixel corners in marker
+/// corner order. Zero heap allocations and zero `f64` operations.
+pub fn estimate_tag_pose_f32(
+    id: u32,
+    corners: [PointF; 4],
+    calibration: &CameraCalibrationF32,
+    tag_size_meters: f32,
+) -> Option<TagPose> {
+    estimate_tag_pose_solution_f32(id, corners, calibration, tag_size_meters)
+        .map(|sol| sol.best_tag_pose())
 }
 
 pub fn project_tag_corners(
