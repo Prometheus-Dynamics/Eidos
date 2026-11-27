@@ -834,10 +834,10 @@ pub(crate) fn radius3_row_bits_into_runs<const STRIDE: usize>(
         (0, (-shift).min(i32::from(u16::MAX)) as u16)
     };
     let count = count as u16;
-    #[cfg(not(any(
-        all(feature = "rvv", target_arch = "riscv64"),
-        all(feature = "neon", target_arch = "arm", target_os = "linux")
-    )))]
+    #[cfg(all(
+        target_pointer_width = "32",
+        not(all(feature = "neon", target_arch = "arm", target_os = "linux"))
+    ))]
     if STRIDE == 1 {
         let middle_start = from.max(interior_start).min(to);
         let middle_end = to.min(interior_end).max(middle_start);
@@ -1067,10 +1067,13 @@ fn radius3_interior_bytes_sliding32<const STRIDE: usize>(
 /// saturating arithmetic, and 64-bit word shifts; fast-skips uniform background
 /// (`word == 0`) and uniform foreground (`word == u32::MAX`) 32-pixel spans in
 /// a single branch. Bit-exact to [`radius3_interior_bytes`] + [`pack_groups`].
-#[cfg(not(any(
-    all(feature = "rvv", target_arch = "riscv64"),
-    all(feature = "neon", target_arch = "arm", target_os = "linux")
-)))]
+#[cfg(any(
+    all(
+        target_pointer_width = "32",
+        not(all(feature = "neon", target_arch = "arm", target_os = "linux"))
+    ),
+    test
+))]
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
 fn radius3_interior_sliding_to_runs<const INVERT: bool, const FIXED_COUNT: i32>(
@@ -1166,10 +1169,13 @@ fn radius3_interior_sliding_to_runs<const INVERT: bool, const FIXED_COUNT: i32>(
     append_bit_runs_u32(word, rem, base_x + pos, run_start, runs);
 }
 
-#[cfg(not(any(
-    all(feature = "rvv", target_arch = "riscv64"),
-    all(feature = "neon", target_arch = "arm", target_os = "linux")
-)))]
+#[cfg(any(
+    all(
+        target_pointer_width = "32",
+        not(all(feature = "neon", target_arch = "arm", target_os = "linux"))
+    ),
+    test
+))]
 #[inline(always)]
 fn append_bit_runs_u32(
     bits: u32,
@@ -1629,6 +1635,101 @@ mod scalar32_tests {
             }
             super::column_rows_u16_swar32::<true, true>(&mut got_both, &add, &sub);
             assert_eq!(got_both, want_both, "ADD+SUB width={width}");
+        }
+    }
+
+    #[test]
+    fn radius3_sliding_to_runs_matches_byte_pack_reference() {
+        let mut state = 0x517C_C1B7_2722_0A95u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for width in [1usize, 2, 7, 31, 32, 33, 63, 64, 65, 131] {
+            let src: Vec<u8> = (0..width).map(|_| next() as u8).collect();
+            let sums: Vec<u16> = (0..width + 6)
+                .map(|_| (next() % (7 * 255 + 1)) as u16)
+                .collect();
+            for vertical_count in [4u32, 7] {
+                let count = (7 * vertical_count) as u16;
+                let half = count / 2;
+                for offset in [-260i16, -7, 0, 7, 260] {
+                    let shift = (i32::from(offset) + 1) * i32::from(count);
+                    let (raise, lower) = if shift >= 0 {
+                        (shift.min(i32::from(u16::MAX)) as u16, 0)
+                    } else {
+                        (0, (-shift).min(i32::from(u16::MAX)) as u16)
+                    };
+                    for invert in [0u8, 1] {
+                        let mut bytes = vec![0u8; width];
+                        radius3_interior_bytes::<1>(
+                            &src, &sums, count, half, raise, lower, invert, &mut bytes,
+                        );
+                        let mut want = CompactRunImage::default();
+                        want.reset_dimensions((width + 10) as u32, 1).unwrap();
+                        want.begin_row(0);
+                        let mut rs = usize::MAX;
+                        for (i, &b) in bytes.iter().enumerate() {
+                            let x = 3 + i;
+                            if b != 0 {
+                                if rs == usize::MAX {
+                                    rs = x;
+                                }
+                            } else if rs != usize::MAX {
+                                want.push_run_reserved(crate::types::RowRun {
+                                    start_x: rs as u16,
+                                    end_x: x as u16,
+                                });
+                                rs = usize::MAX;
+                            }
+                        }
+                        if rs != usize::MAX {
+                            want.push_run_reserved(crate::types::RowRun {
+                                start_x: rs as u16,
+                                end_x: (3 + width) as u16,
+                            });
+                        }
+                        want.finish_rows();
+
+                        let mut got = CompactRunImage::default();
+                        got.reset_dimensions((width + 10) as u32, 1).unwrap();
+                        got.begin_row(0);
+                        let mut rs = usize::MAX;
+                        if invert != 0 {
+                            if count == 49 {
+                                radius3_interior_sliding_to_runs::<true, 49>(
+                                    &src, &sums, 49, half, raise, lower, 3, &mut rs, &mut got,
+                                );
+                            } else {
+                                radius3_interior_sliding_to_runs::<true, 0>(
+                                    &src, &sums, count, half, raise, lower, 3, &mut rs, &mut got,
+                                );
+                            }
+                        } else if count == 49 {
+                            radius3_interior_sliding_to_runs::<false, 49>(
+                                &src, &sums, 49, half, raise, lower, 3, &mut rs, &mut got,
+                            );
+                        } else {
+                            radius3_interior_sliding_to_runs::<false, 0>(
+                                &src, &sums, count, half, raise, lower, 3, &mut rs, &mut got,
+                            );
+                        }
+                        if rs != usize::MAX {
+                            got.push_run_reserved(crate::types::RowRun {
+                                start_x: rs as u16,
+                                end_x: (3 + width) as u16,
+                            });
+                        }
+                        got.finish_rows();
+                        assert_eq!(
+                            got, want,
+                            "width={width} vc={vertical_count} offset={offset} invert={invert}"
+                        );
+                    }
+                }
+            }
         }
     }
 }
