@@ -6,6 +6,10 @@ use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
+#[cfg(feature = "minimal-contours")]
+use eidos_contour::{ContourFinder, ContourFinderArgs, ContourFinderConfig};
+#[cfg(feature = "minimal-motion")]
+use eidos_core::MotionMask;
 use eidos_core::{
     BufferMemory, BufferSize, EdgeFrame, EidosResult, FourCc, FrameEntry, FramePool, Layouts,
     MediaFormat, PlaneLayout, Resolution,
@@ -14,11 +18,15 @@ use eidos_features::{FastConfig, FastDetector, KeyPoint};
 #[cfg(feature = "minimal-canny")]
 use eidos_filter::{Canny, CannyConfig};
 use eidos_filter::{EdgeArgs, SobelEdges};
-use eidos_frame::rgb565::{Rgb565ByteOrder, Rgb565Lut, pack_frame_row_bytes};
+use eidos_frame::rgb565::{Rgb565ByteOrder, Rgb565FramePacker, Rgb565Lut};
 use eidos_frame::{StaticMemory, StaticMutMemory, frame_in_memory, mask_in_memory};
 #[cfg(feature = "minimal-adaptive")]
 use eidos_mask::{AdaptiveMeanThreshold, AdaptiveThresholdConfig, ThresholdArgs};
+#[cfg(feature = "minimal-ccl")]
+use eidos_mask::{ConnectedComponents, ConnectedComponentsArgs};
 use eidos_mask::{OtsuThreshold, OtsuThresholdArgs};
+#[cfg(feature = "minimal-motion")]
+use eidos_motion::{FrameDifference, FrameDifferenceArgs, FrameDifferenceConfig};
 
 pub const WIDTH: u32 = 64;
 pub const HEIGHT: u32 = 48;
@@ -111,25 +119,24 @@ pub fn run_direct(
     //    scanline RGB565 big-endian buffer (as sent to an SPI ST7789 panel).
     let mut hash: u64 = 0xCBF2_9CE4_8422_2325;
     let mut scanline = [0u8; (WIDTH as usize) * 2];
-    for y in 0..HEIGHT as usize {
-        pack_frame_row_bytes(
-            edges.as_frame(),
-            y,
-            Rgb565ByteOrder::BigEndian,
-            Some(&Rgb565Lut::HEAT),
-            &mut scanline,
-        )?;
-        hash = fnv1a_update(hash, &scanline);
+    {
+        let packer = Rgb565FramePacker::new(edges.as_frame())?;
+        for y in 0..HEIGHT as usize {
+            packer.pack_row_bytes(
+                y,
+                Rgb565ByteOrder::BigEndian,
+                Some(&Rgb565Lut::HEAT),
+                &mut scanline,
+            )?;
+            hash = fnv1a_update(hash, &scanline);
+        }
     }
-    for y in 0..HEIGHT as usize {
-        pack_frame_row_bytes(
-            mask.as_frame(),
-            y,
-            Rgb565ByteOrder::BigEndian,
-            None,
-            &mut scanline,
-        )?;
-        hash = fnv1a_update(hash, &scanline);
+    {
+        let packer = Rgb565FramePacker::new(mask.as_frame())?;
+        for y in 0..HEIGHT as usize {
+            packer.pack_row_bytes(y, Rgb565ByteOrder::BigEndian, None, &mut scanline)?;
+            hash = fnv1a_update(hash, &scanline);
+        }
     }
 
     #[cfg(feature = "minimal-adaptive")]
@@ -142,14 +149,9 @@ pub fn run_direct(
             src: &src,
             dst: &mut mask,
         })?;
+        let packer = Rgb565FramePacker::new(mask.as_frame())?;
         for y in 0..HEIGHT as usize {
-            pack_frame_row_bytes(
-                mask.as_frame(),
-                y,
-                Rgb565ByteOrder::BigEndian,
-                None,
-                &mut scanline,
-            )?;
+            packer.pack_row_bytes(y, Rgb565ByteOrder::BigEndian, None, &mut scanline)?;
             hash = fnv1a_update(hash, &scanline);
         }
     }
@@ -160,14 +162,56 @@ pub fn run_direct(
             src: &src,
             dst: &mut edges,
         })?;
+        let packer = Rgb565FramePacker::new(edges.as_frame())?;
         for y in 0..HEIGHT as usize {
-            pack_frame_row_bytes(
-                edges.as_frame(),
-                y,
-                Rgb565ByteOrder::BigEndian,
-                None,
-                &mut scanline,
-            )?;
+            packer.pack_row_bytes(y, Rgb565ByteOrder::BigEndian, None, &mut scanline)?;
+            hash = fnv1a_update(hash, &scanline);
+        }
+    }
+
+    #[cfg(feature = "minimal-ccl")]
+    {
+        let mut ccl = ConnectedComponents::new();
+        let components = ccl.apply_without_label_image(ConnectedComponentsArgs { mask: &mask })?;
+        for component in &components.items {
+            let bytes = [
+                component.min_x as u8,
+                component.min_y as u8,
+                component.max_x as u8,
+                component.max_y as u8,
+            ];
+            hash = fnv1a_update(hash, &bytes);
+        }
+    }
+
+    #[cfg(feature = "minimal-contours")]
+    {
+        let mut finder = ContourFinder::new(ContourFinderConfig {
+            external_only: true,
+            ..ContourFinderConfig::default()
+        });
+        let contours = finder.apply(ContourFinderArgs { mask: &mask })?;
+        for contour in &contours.items {
+            let len = contour.points.len() as u32;
+            hash = fnv1a_update(hash, &len.to_le_bytes());
+        }
+    }
+
+    #[cfg(feature = "minimal-motion")]
+    {
+        let mut motion = MotionMask::try_from_frame(mask.into_frame())?;
+        FrameDifference::new(FrameDifferenceConfig {
+            threshold: 20,
+            ..FrameDifferenceConfig::default()
+        })
+        .apply(FrameDifferenceArgs {
+            prev: &src,
+            current: edges.as_frame(),
+            dst: &mut motion,
+        })?;
+        let packer = Rgb565FramePacker::new(motion.as_frame())?;
+        for y in 0..HEIGHT as usize {
+            packer.pack_row_bytes(y, Rgb565ByteOrder::BigEndian, None, &mut scanline)?;
             hash = fnv1a_update(hash, &scanline);
         }
     }

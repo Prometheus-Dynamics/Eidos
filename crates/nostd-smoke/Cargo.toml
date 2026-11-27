@@ -60,6 +60,9 @@ firmware = []
 # Optional stages for `eidos-nostd-minimal` flash/RAM delta measurement.
 minimal-adaptive = []
 minimal-canny = []
+minimal-ccl = []
+minimal-contours = []
+minimal-motion = []
 backend-test-override = ["eidos-frame/backend-test-override", "eidos-scratch/backend-test-override"]
 
 [[bin]]

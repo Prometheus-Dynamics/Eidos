@@ -951,4 +951,68 @@ mod tests {
             "unexpected canny scratch capacity: {canny_cap} B"
         );
     }
+
+    #[test]
+    fn motion_ccl_and_contours_fit_mcu_ram_at_160x160() {
+        // Two 160x160 frames with 4 moving blobs so motion -> CCL -> contours
+        // exercise realistic blob/contour counts.
+        let mut prev_px = vec![32u8; 160 * 160];
+        let mut curr_px = vec![32u8; 160 * 160];
+        for (bx, by) in [(20usize, 20usize), (90, 25), (30, 95), (105, 100)] {
+            for dy in 0..24 {
+                for dx in 0..24 {
+                    prev_px[(by + dy) * 160 + (bx + dx)] = 220;
+                    curr_px[(by + dy + 8) * 160 + (bx + dx + 8)] = 220;
+                }
+            }
+        }
+        let prev = eidos_frame::from_bytes(FourCc::R8, 160, 160, &prev_px).expect("prev");
+        let curr = eidos_frame::from_bytes(FourCc::R8, 160, 160, &curr_px).expect("curr");
+        let mut motion_mask = eidos_core::MotionMask::try_from_frame(
+            eidos_frame::allocate(FourCc::R8, 160, 160).expect("motion"),
+        )
+        .expect("motion mask");
+
+        let mut diff = eidos_motion::FrameDifference::new(eidos_motion::FrameDifferenceConfig {
+            threshold: 20,
+            ..eidos_motion::FrameDifferenceConfig::default()
+        });
+        diff.apply(eidos_motion::FrameDifferenceArgs {
+            prev: &prev,
+            current: &curr,
+            dst: &mut motion_mask,
+        })
+        .expect("frame diff");
+
+        let mask = MaskFrame::try_from_frame(motion_mask.into_frame()).expect("mask");
+
+        let mut ccl = eidos_mask::ConnectedComponents::new();
+        let blobs = ccl
+            .apply_without_label_image(eidos_mask::ConnectedComponentsArgs { mask: &mask })
+            .expect("ccl without labels");
+        // Each shifted 24x24 square produces 2 disjoint L-shaped diff blobs
+        // (leading + trailing edges) -> 8 components total.
+        assert_eq!(blobs.items.len(), 8);
+        let ccl_no_labels = ccl.scratch_capacity_bytes();
+        assert_eq!(ccl.label_capacity_bytes(), 0);
+        assert!(
+            ccl_no_labels <= 16 * 1024,
+            "unexpected CCL (no label image) scratch: {ccl_no_labels} B"
+        );
+
+        let mut finder_ext =
+            eidos_contour::ContourFinder::new(eidos_contour::ContourFinderConfig {
+                external_only: true,
+                ..eidos_contour::ContourFinderConfig::default()
+            });
+        let contours_ext = finder_ext
+            .apply(eidos_contour::ContourFinderArgs { mask: &mask })
+            .expect("contours external");
+        assert_eq!(contours_ext.items.len(), 8);
+        let contours_ext_cap = finder_ext.scratch_capacity_bytes();
+        assert!(
+            contours_ext_cap <= 64 * 1024,
+            "unexpected external ContourFinder scratch: {contours_ext_cap} B"
+        );
+    }
 }
