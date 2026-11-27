@@ -1024,6 +1024,70 @@ impl FrameChangeCue {
         Ok(previous.map(|()| total as f32 / count.max(1) as f32))
     }
 
+    /// Sparse 2×2 box-averaged equivalent of [`Self::measure`] directly on the
+    /// full-resolution `frame_rows` (whose half-resolution box level has size
+    /// `(frame_rows.width() / 2, frame_rows.len() / 2)`).
+    ///
+    /// Reads only the `step`-spaced 2×2 blocks directly from `frame_rows`
+    /// without downscaling or writing entire half-resolution rows, producing
+    /// the bit-exact same change value as downscaling the level and calling
+    /// [`Self::measure`].
+    pub fn measure_box2_luma(
+        &mut self,
+        frame_rows: LumaRows<'_>,
+    ) -> eidos_core::EidosResult<Option<f32>> {
+        let width = frame_rows.width() / 2;
+        let height = frame_rows.len() / 2;
+        let step = self.step;
+        let previous = (self.size == Some((width, height))).then_some(());
+        let per_row = width.div_ceil(step);
+        let count = per_row * height.div_ceil(step);
+        if previous.is_none() {
+            self.samples.clear();
+            self.samples.resize(count, 0);
+        }
+        let native = matches!(
+            frame_rows.kind(),
+            eidos_frame::LumaSourceKind::Native | eidos_frame::LumaSourceKind::Nv12
+        );
+        let frame_w = width * 2;
+        let stride_x = step * 2;
+        let mut total = 0u64;
+        for (index, y) in (0..height).step_by(step).enumerate() {
+            let top = frame_rows.row(2 * y)?;
+            let bot = frame_rows.row(2 * y + 1)?;
+            let samples = &mut self.samples[index * per_row..(index + 1) * per_row];
+            if native && top.data().len() >= frame_w && bot.data().len() >= frame_w {
+                let t = &top.data()[..frame_w];
+                let b = &bot.data()[..frame_w];
+                let mut row_total = 0u64;
+                for (i, old) in samples.iter_mut().enumerate() {
+                    let fx = i * stride_x;
+                    let sum = u16::from(t[fx])
+                        + u16::from(t[fx + 1])
+                        + u16::from(b[fx])
+                        + u16::from(b[fx + 1]);
+                    let value = ((sum + 2) >> 2) as u8;
+                    row_total += u64::from(value.abs_diff(*old));
+                    *old = value;
+                }
+                total += row_total;
+            } else {
+                for (old, x) in samples.iter_mut().zip((0..width).step_by(step)) {
+                    let fx = 2 * x;
+                    let sum = u16::from(top.value(fx)?)
+                        + u16::from(top.value(fx + 1)?)
+                        + u16::from(bot.value(fx)?)
+                        + u16::from(bot.value(fx + 1)?);
+                    let value = ((sum + 2) >> 2) as u8;
+                    total += u64::from(value.abs_diff(core::mem::replace(old, value)));
+                }
+            }
+        }
+        self.size = Some((width, height));
+        Ok(previous.map(|()| total as f32 / count.max(1) as f32))
+    }
+
     /// Starts [`Self::measure`] on a `width` x `height` frame whose rows
     /// arrive top to bottom: [`Self::advance_slices`] measures them as they
     /// come, [`Self::finish_slices`] the rest. Until it finishes, the

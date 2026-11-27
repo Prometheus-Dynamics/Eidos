@@ -659,3 +659,62 @@ fn aruco_and_tracked_detectors_with_ncore_executor_match_serial_bit_for_bit() {
         );
     }
 }
+
+#[test]
+fn sparse_box2_change_cue_matches_downscaled_level_cue_bit_for_bit() {
+    for (w, h) in [(64usize, 48usize), (131, 99), (320, 240)] {
+        let p0: Vec<u8> = (0..w * h)
+            .map(|i| ((i * 17 + (i / w) * 31) & 0xff) as u8)
+            .collect();
+        let p1: Vec<u8> = (0..w * h)
+            .map(|i| ((i * 23 + (i / w) * 13 + 47) & 0xff) as u8)
+            .collect();
+        let f0 =
+            eidos_frame::from_bytes(eidos_core::FourCc::R8, w as u32, h as u32, &p0).expect("f0");
+        let f1 =
+            eidos_frame::from_bytes(eidos_core::FourCc::R8, w as u32, h as u32, &p1).expect("f1");
+        let l0 = eidos_frame::pyramid::box_downscale_luma(&f0, 1).expect("l0");
+        let l1 = eidos_frame::pyramid::box_downscale_luma(&f1, 1).expect("l1");
+
+        for step in [1usize, 4, 8, 13] {
+            let mut cue_level = eidos_temporal::FrameChangeCue::new(step);
+            let mut cue_direct = eidos_temporal::FrameChangeCue::new(step);
+
+            let r0_level = cue_level
+                .measure(
+                    eidos_frame::luma_source(&l0, eidos_frame::LumaPolicy::PreferNative)
+                        .expect("src")
+                        .rows()
+                        .expect("rows"),
+                )
+                .expect("m0");
+            let r0_direct = cue_direct
+                .measure_box2_luma(
+                    eidos_frame::luma_source(&f0, eidos_frame::LumaPolicy::PreferNative)
+                        .expect("src")
+                        .rows()
+                        .expect("rows"),
+                )
+                .expect("d0");
+            assert_eq!(r0_direct, r0_level, "frame0 {w}x{h} step={step}");
+
+            let r1_level = cue_level
+                .measure(
+                    eidos_frame::luma_source(&l1, eidos_frame::LumaPolicy::PreferNative)
+                        .expect("src")
+                        .rows()
+                        .expect("rows"),
+                )
+                .expect("m1");
+            let r1_direct = cue_direct
+                .measure_box2_luma(
+                    eidos_frame::luma_source(&f1, eidos_frame::LumaPolicy::PreferNative)
+                        .expect("src")
+                        .rows()
+                        .expect("rows"),
+                )
+                .expect("d1");
+            assert_eq!(r1_direct, r1_level, "frame1 {w}x{h} step={step}");
+        }
+    }
+}

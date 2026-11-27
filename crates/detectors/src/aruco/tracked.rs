@@ -192,6 +192,18 @@ impl TrackedTagConfig {
         coarse_pass: true,
         fine_pass: true,
     };
+
+    /// High-FPS ROI-only tracking preset (`coarse_pass: false`, `fine_pass: false`).
+    ///
+    /// Avoids the per-tracked-frame 112-row full-resolution `fine_pass` sweep
+    /// and the post-full-search `coarse_pass` rebuild so tracked frames stay
+    /// strictly `O(tag_roi_area)` plus the sparse change-cue probe, while
+    /// periodic full-search frames still pick up newly entering tags.
+    pub const FAST_TRACK: Self = Self {
+        coarse_pass: false,
+        fine_pass: false,
+        ..Self::DEFAULT
+    };
 }
 
 impl Default for TrackedTagConfig {
@@ -942,10 +954,15 @@ impl TrackedTagDetector {
         let change = match slices.as_deref_mut() {
             // Measured as the level's rows arrived.
             Some(slices) => self.finish_change(level.level(), slices)?,
-            None if tracking.change_threshold > 0.0 => {
-                let level = level.cue_samples(self.cue.step())?;
-                self.measure_change(level)?
-            }
+            None if tracking.change_threshold > 0.0 => match level {
+                LevelInput::Given(given) => self.measure_change(given)?,
+                LevelInput::Lazy { frame, .. } => {
+                    let rows =
+                        eidos_frame::luma_source(frame, eidos_frame::LumaPolicy::PreferNative)?
+                            .rows()?;
+                    self.cue.measure_box2_luma(rows)?
+                }
+            },
             None => None,
         };
         let plan = self.tracker.plan_frame(frame_size.0, frame_size.1, change);
@@ -3266,18 +3283,6 @@ impl LevelInput<'_> {
             }
         }
     }
-
-    /// The level with the change cue's rows, every `step` rows, built
-    /// ([`FrameChangeCue::measure`] reads no others).
-    fn cue_samples(&mut self, step: usize) -> EidosResult<&FrameLease> {
-        match self {
-            Self::Given(level) => Ok(level),
-            Self::Lazy { frame, lazy } => {
-                lazy.cue_samples(frame, step)?;
-                Ok(lazy.level())
-            }
-        }
-    }
 }
 
 /// A half-size box level built region by region from its frame: per level
@@ -3418,66 +3423,6 @@ impl LazyLevel {
             }
         }
         Ok(())
-    }
-
-    /// Builds every `step`-th row whole (the change cue's sampled rows): a
-    /// vector box over the row reads the same frame lines as picking the
-    /// samples one by one, in fewer instructions.
-    fn cue_samples(&mut self, frame: &FrameLease, step: usize) -> EidosResult<()> {
-        let step = step.max(1);
-        let all = tile_span(0, self.tiles());
-        if self
-            .built
-            .iter()
-            .step_by(step)
-            .all(|&built| built & all == all)
-        {
-            return Ok(());
-        }
-        let _stage = StageScope::enter("tag.level");
-        let source = frame
-            .luma_rows()
-            .map_err(|_| EidosError::InvalidFrameDescriptor {
-                reason: "tracked detector frame has no luma rows",
-            })?;
-        let Some(level) = self.level.as_mut() else {
-            return Ok(());
-        };
-        let (width, height) = size_of_frame(level);
-        let (width, height) = (width as usize, height as usize);
-        let mut planes = level.write().ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "lazy level buffer is not writable",
-        })?;
-        let plane = planes.plane(0).ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "lazy level plane missing",
-        })?;
-        let stride = plane.stride;
-        let data = plane.data;
-        for y in (0..height).step_by(step) {
-            if self.built[y] & all == all {
-                continue;
-            }
-            let (Some(top), Some(bottom)) = (source.row(2 * y), source.row(2 * y + 1)) else {
-                return Err(EidosError::InvalidFrameDescriptor {
-                    reason: "tracked detector frame rows missing",
-                });
-            };
-            box2_row(
-                top.data(),
-                bottom.data(),
-                &mut data[y * stride..y * stride + width],
-                width,
-            );
-            self.built[y] = u64::MAX;
-        }
-        Ok(())
-    }
-
-    /// Column tiles of a level row (at most 64).
-    fn tiles(&self) -> usize {
-        self.level.as_ref().map_or(1, |level| {
-            (size_of_frame(level).0 as usize).div_ceil(self.tile).max(1)
-        })
     }
 }
 
