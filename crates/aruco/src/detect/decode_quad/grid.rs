@@ -429,7 +429,7 @@ pub(crate) fn sample_full_grid_point_at(
 /// elsewhere, bit for bit the same.
 fn bilinear_cells(plane: StridedLuma<'_>, xs: &[f32], ys: &[f32], values: &mut [u8]) {
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    if super::grid_neon::bilinear_cells(plane, xs, ys, values) {
+    if !plane.is_bayer() && super::grid_neon::bilinear_cells(plane, xs, ys, values) {
         return;
     }
     for ((value, &x), &y) in values.iter_mut().zip(xs).zip(ys) {

@@ -264,6 +264,124 @@ impl MarkerValidator {
         drop_nested_reads(&mut out.kept.items, &mut kept_corners.items);
         Ok(())
     }
+
+    /// Parallel [`Self::apply_subpixel_into`]: dispatches per-marker grid
+    /// sampling and validation across `exec` when there are multiple markers,
+    /// reassembling kept and rejected markers in exact input order before
+    /// deduplication for bit-for-bit determinism with serial.
+    pub fn apply_subpixel_into_with_executor(
+        &mut self,
+        args: MarkerValidateSubpixelArgs<'_>,
+        out: &mut ValidatedDetections,
+        kept_corners: &mut RefinedCorners,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<()> {
+        let len = args.detections.items.len();
+        if exec.worker_count() <= 1 || len <= 1 {
+            return self.apply_subpixel_into(args, out, kept_corners);
+        }
+        if args.corners.items.len() != len {
+            return Err(eidos_core::EidosError::InvalidFrameDescriptor {
+                reason: "subpixel validation needs one corner set per detection",
+            });
+        }
+        out.kept.items.clear();
+        out.rejected.clear();
+        kept_corners.items.clear();
+        out.kept.items.reserve(len);
+        out.rejected.reserve(len);
+        kept_corners.items.reserve(len);
+        let descriptor = args.frame.descriptor();
+        let frame_size = (descriptor.width, descriptor.height);
+        let dictionary = self.dictionary;
+        let config = self.config;
+        let border_bits = self.border_bits;
+        let frame = args.frame;
+        let dets = &args.detections.items;
+        let cors = &args.corners.items;
+        let bands = eidos_core::sync::Mutex::new(Vec::<(
+            usize,
+            Vec<(usize, Result<(), MarkerRejectReason>)>,
+        )>::new());
+        let first_err = eidos_core::sync::Mutex::new(None::<eidos_core::EidosError>);
+
+        exec.run_bands(len, |band_idx, range| {
+            let source = match GridSource::from_frame(frame) {
+                Ok(s) => s,
+                Err(err) => {
+                    let mut g = match first_err.lock() {
+                        Ok(g) => g,
+                        Err(p) => p.into_inner(),
+                    };
+                    if g.is_none() {
+                        *g = Some(err);
+                    }
+                    return;
+                }
+            };
+            let mut grid = [0u8; MAX_GRID_CELLS];
+            let mut local = Vec::with_capacity(range.len());
+            for index in range {
+                match validate_with_perspective_retry(
+                    dictionary,
+                    config,
+                    border_bits,
+                    &source,
+                    frame_size,
+                    &dets[index],
+                    cors[index].corners,
+                    &mut grid,
+                ) {
+                    Ok(verdict) => local.push((index, verdict)),
+                    Err(err) => {
+                        let mut g = match first_err.lock() {
+                            Ok(g) => g,
+                            Err(p) => p.into_inner(),
+                        };
+                        if g.is_none() {
+                            *g = Some(err);
+                        }
+                        return;
+                    }
+                }
+            }
+            let mut guard = match bands.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            guard.push((band_idx, local));
+        });
+
+        if let Some(err) = match first_err.into_inner() {
+            Ok(e) => e,
+            Err(p) => p.into_inner(),
+        } {
+            return Err(err);
+        }
+        let mut collected = match bands.into_inner() {
+            Ok(v) => v,
+            Err(p) => p.into_inner(),
+        };
+        collected.sort_unstable_by_key(|(idx, _)| *idx);
+        for (_, items) in collected {
+            for (index, verdict) in items {
+                match verdict {
+                    Ok(()) => {
+                        out.kept.items.push(dets[index]);
+                        kept_corners.items.push(cors[index]);
+                    }
+                    Err(reason) => out.rejected.push(RejectedMarker {
+                        index,
+                        detection: dets[index],
+                        reason,
+                    }),
+                }
+            }
+        }
+        drop_repeated_tags(&mut out.kept.items, &mut kept_corners.items);
+        drop_nested_reads(&mut out.kept.items, &mut kept_corners.items);
+        Ok(())
+    }
 }
 
 /// Drops the second of two detections of one tag (same id, centres within

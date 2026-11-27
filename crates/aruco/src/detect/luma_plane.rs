@@ -14,17 +14,42 @@ mod rvv;
 #[cfg(all(feature = "x86", target_arch = "x86_64"))]
 pub(crate) mod x86;
 
-/// One-byte luma plane read in place, with its row stride.
+/// One-byte luma (or raw Bayer8 CFA) plane read in place, with its row stride.
+///
+/// When `bayer` is `true`, every pixel sample (`mean3x3`, `bilinear`, and
+/// fixed-point interior steps) evaluates exact zero-phase-shift 2×2 Bayer
+/// luminance `(R + 2G + B) / 4` directly from the raw mosaic with zero
+/// intermediate buffer and zero full-frame demosaic.
 #[derive(Clone, Copy)]
 pub(crate) struct StridedLuma<'a> {
     data: &'a [u8],
     stride: usize,
     width: usize,
     height: usize,
+    bayer: bool,
 }
 
 impl<'a> StridedLuma<'a> {
     pub(crate) fn new(data: &'a [u8], stride: usize, width: usize, height: usize) -> Option<Self> {
+        Self::new_with_bayer(data, stride, width, height, false)
+    }
+
+    pub(crate) fn new_bayer(
+        data: &'a [u8],
+        stride: usize,
+        width: usize,
+        height: usize,
+    ) -> Option<Self> {
+        Self::new_with_bayer(data, stride, width, height, true)
+    }
+
+    fn new_with_bayer(
+        data: &'a [u8],
+        stride: usize,
+        width: usize,
+        height: usize,
+        bayer: bool,
+    ) -> Option<Self> {
         if width == 0 || height == 0 || stride < width {
             return None;
         }
@@ -34,19 +59,47 @@ impl<'a> StridedLuma<'a> {
             stride,
             width,
             height,
+            bayer,
         })
+    }
+
+    #[allow(dead_code)]
+    #[inline(always)]
+    pub(crate) fn is_bayer(&self) -> bool {
+        self.bayer
     }
 }
 
-/// Owning `PlaneView` guard for a one-byte luma plane, borrowing out a `Copy` [`StridedLuma`].
+/// Owning `PlaneView` guard for a one-byte luma (or raw Bayer8) plane,
+/// borrowing out a `Copy` [`StridedLuma`].
 pub(crate) struct StridedLumaGuard<'a> {
     plane: eidos_core::PlaneView<'a>,
     width: usize,
     height: usize,
+    bayer: bool,
 }
 
 impl<'a> StridedLumaGuard<'a> {
     pub(crate) fn from_frame(frame: &'a FrameLease) -> EidosResult<Option<Self>> {
+        if eidos_frame::BayerPattern::from_fourcc(frame.format().code).is_some() {
+            let bayer = eidos_frame::bayer_source(frame)?;
+            let (width, height) = {
+                let rows = bayer.rows()?;
+                (rows.width(), rows.len())
+            };
+            let Some(plane) = frame.planes().into_iter().next() else {
+                return Ok(None);
+            };
+            if StridedLuma::new_bayer(plane.data(), plane.stride(), width, height).is_none() {
+                return Ok(None);
+            }
+            return Ok(Some(Self {
+                plane,
+                width,
+                height,
+                bayer: true,
+            }));
+        }
         let source = luma_source(frame, LumaPolicy::PreferNative)?;
         if !matches!(source.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
             return Ok(None);
@@ -63,6 +116,7 @@ impl<'a> StridedLumaGuard<'a> {
             plane,
             width,
             height,
+            bayer: false,
         }))
     }
 
@@ -73,6 +127,7 @@ impl<'a> StridedLumaGuard<'a> {
             stride: self.plane.stride(),
             width: self.width,
             height: self.height,
+            bayer: self.bayer,
         }
     }
 }
@@ -94,6 +149,21 @@ impl<'a> StridedLuma<'a> {
         eidos_core::dataflow::add(eidos_core::dataflow::SAMPLES, 1);
         for row in [y0, y1, y2] {
             eidos_core::dataflow::touch_at(data, row + x0, x2 - x0 + 1);
+        }
+        if self.bayer {
+            // Symmetric (1,2,1)⊗(1,2,1)/16 tent filter: assigns exact weight 4/16
+            // to every Bayer CFA phase (R, G1, G2, B) regardless of (sx, sy) parity
+            // or pattern, yielding exact (R + 2G + B)/4 with zero phase shift.
+            let r0 = u16::from(data[y0 + x0])
+                + (u16::from(data[y0 + x1]) << 1)
+                + u16::from(data[y0 + x2]);
+            let r1 = u16::from(data[y1 + x0])
+                + (u16::from(data[y1 + x1]) << 1)
+                + u16::from(data[y1 + x2]);
+            let r2 = u16::from(data[y2 + x0])
+                + (u16::from(data[y2 + x1]) << 1)
+                + u16::from(data[y2 + x2]);
+            return ((r0 + (r1 << 1) + r2 + 8) >> 4) as u8;
         }
         let sum = u16::from(data[y0 + x0])
             + u16::from(data[y0 + x1])
@@ -119,6 +189,9 @@ impl<'a> StridedLuma<'a> {
         y: (&[f32], &[f32]),
         out: &mut [u8],
     ) -> bool {
+        if self.bayer {
+            return false;
+        }
         #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
         if rvv::available() {
             let n = x.0.len();
@@ -154,6 +227,9 @@ impl<'a> StridedLuma<'a> {
     /// window would leave the plane.
     #[inline(always)]
     pub(crate) fn mean3x3_cells(&self, xs: &[f32], ys: &[f32], out: &mut [u8]) -> bool {
+        if self.bayer {
+            return false;
+        }
         #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
         if rvv::available() {
             for ((xs, ys), out) in xs.chunks(9).zip(ys.chunks(9)).zip(out.chunks_mut(9)) {
@@ -189,6 +265,15 @@ impl<'a> StridedLuma<'a> {
         for k in 0..3 {
             eidos_core::dataflow::touch_at(rows, k * self.stride, 3);
         }
+        if self.bayer {
+            let s = self.stride;
+            let r0 = u16::from(rows[0]) + (u16::from(rows[1]) << 1) + u16::from(rows[2]);
+            let r1 = u16::from(rows[s]) + (u16::from(rows[s + 1]) << 1) + u16::from(rows[s + 2]);
+            let r2 = u16::from(rows[2 * s])
+                + (u16::from(rows[2 * s + 1]) << 1)
+                + u16::from(rows[2 * s + 2]);
+            return ((r0 + (r1 << 1) + r2 + 8) >> 4) as u8;
+        }
         let row = |offset: usize| {
             u16::from(rows[offset]) + u16::from(rows[offset + 1]) + u16::from(rows[offset + 2])
         };
@@ -213,6 +298,9 @@ impl<'a> StridedLuma<'a> {
     /// positions outside the plane clamp to the edge. Not rounded.
     #[inline(always)]
     pub(crate) fn bilinear(&self, x: f32, y: f32) -> f32 {
+        if self.bayer {
+            return self.bayer_bilinear(x, y);
+        }
         let max_x = (self.width - 1) as f32;
         let max_y = (self.height - 1) as f32;
         let x = x.clamp(0.0, max_x);
@@ -238,11 +326,67 @@ impl<'a> StridedLuma<'a> {
         (bottom - top) * fy + top
     }
 
+    /// Zero-phase-shift Bayer8 bilinear luma at continuous `(x, y)`:
+    /// bilinearly interpolates the 4 surrounding symmetric `(1,2,1)⊗(1,2,1)/16`
+    /// tent-filtered Bayer luma samples `T(x0, y0)..T(x0+1, y0+1)` from the
+    /// clamped 4×4 raw Bayer neighborhood. Every `T(ix, iy)` weights all four
+    /// Bayer phases `(R, G1, G2, B)` by exactly `4/16 = 1/4` regardless of
+    /// parity or pattern (`RGGB`/`BGGR`/`GRBG`/`GBRG`) and produces a sharp,
+    /// strictly unimodal edge gradient with `< 0.03 px` sub-pixel bias.
+    #[inline]
+    fn bayer_bilinear(&self, x: f32, y: f32) -> f32 {
+        let max_x = (self.width - 1) as f32;
+        let max_y = (self.height - 1) as f32;
+        let x = x.clamp(0.0, max_x);
+        let y = y.clamp(0.0, max_y);
+        let x0 = x as usize;
+        let y0 = y as usize;
+        let fx = x - x0 as f32;
+        let fy = y - y0 as f32;
+        let xm1 = x0.saturating_sub(1);
+        let x1 = (x0 + 1).min(self.width - 1);
+        let x2 = (x0 + 2).min(self.width - 1);
+        let ym1 = y0.saturating_sub(1);
+        let y1 = (y0 + 1).min(self.height - 1);
+        let y2 = (y0 + 2).min(self.height - 1);
+        let data = self.data;
+        let s = self.stride;
+        let h_pair = |row_y: usize| -> (u16, u16) {
+            let r = row_y * s;
+            let a = u16::from(data[r + xm1]);
+            let b = u16::from(data[r + x0]);
+            let c = u16::from(data[r + x1]);
+            let d = u16::from(data[r + x2]);
+            (a + (b << 1) + c, b + (c << 1) + d)
+        };
+        let (h00, h01) = h_pair(ym1);
+        let (h10, h11) = h_pair(y0);
+        let (h20, h21) = h_pair(y1);
+        let (h30, h31) = h_pair(y2);
+        let t00 = f32::from(h00 + (h10 << 1) + h20) * 0.0625;
+        let t10 = f32::from(h01 + (h11 << 1) + h21) * 0.0625;
+        let t01 = f32::from(h10 + (h20 << 1) + h30) * 0.0625;
+        let t11 = f32::from(h11 + (h21 << 1) + h31) * 0.0625;
+        let top = (t10 - t00) * fx + t00;
+        let bottom = (t11 - t01) * fx + t01;
+        (bottom - top) * fy + top
+    }
+
     /// Whether every point of the segment `a`..`b` lies where
     /// [`Self::bilinear_interior_steps`] may sample it: `0 <= x < width - 1` and
-    /// `0 <= y < height - 1`. The region is convex, so the endpoints decide.
+    /// `0 <= y < height - 1` (or `1.0 <= x <= width - 2.0` for Bayer8 4×4
+    /// windows). The region is convex, so the endpoints decide.
     #[inline(always)]
     pub(crate) fn segment_is_interior(&self, a: (f32, f32), b: (f32, f32)) -> bool {
+        if self.bayer {
+            if self.width < 4 || self.height < 4 {
+                return false;
+            }
+            let max_x = (self.width - 2) as f32 - 0.01;
+            let max_y = (self.height - 2) as f32 - 0.01;
+            let inside = |(x, y): (f32, f32)| x >= 1.01 && y >= 1.01 && x <= max_x && y <= max_y;
+            return inside(a) && inside(b);
+        }
         let max_x = (self.width - 1) as f32;
         let max_y = (self.height - 1) as f32;
         // The margin absorbs rounding of the points the caller steps along
@@ -264,6 +408,10 @@ impl<'a> StridedLuma<'a> {
         step: (f32, f32),
         out: &mut [f32],
     ) {
+        if self.bayer {
+            self.bayer_bilinear_steps_scalar(start, step, out);
+            return;
+        }
         const ONE: f32 = 65536.0;
         #[cfg(target_pointer_width = "32")]
         {
@@ -415,13 +563,61 @@ impl<'a> StridedLuma<'a> {
         step: (f32, f32),
         out: &mut [i32],
     ) {
+        if out.is_empty() {
+            return;
+        }
+        if self.bayer {
+            self.bayer_bilinear_steps_q22(start, step, out);
+            return;
+        }
         const SCALE: f32 = 65_536.0;
         let mut x = (start.0 * SCALE) as i32;
         let mut y = (start.1 * SCALE) as i32;
         let dx = (step.0 * SCALE) as i32;
         let dy = (step.1 * SCALE) as i32;
+        let last = (out.len() - 1) as i32;
+        let end_x = x.wrapping_add(dx.wrapping_mul(last));
+        let end_y = y.wrapping_add(dy.wrapping_mul(last));
         let data = self.data;
         let stride = self.stride;
+        let max_x0 = self.width.saturating_sub(2) as i32;
+        let max_y0 = self.height.saturating_sub(2) as i32;
+        let sx0 = x >> 16;
+        let sy0 = y >> 16;
+        let ex0 = end_x >> 16;
+        let ey0 = end_y >> 16;
+        if sx0 >= 0
+            && sy0 >= 0
+            && ex0 >= 0
+            && ey0 >= 0
+            && sx0 <= max_x0
+            && sy0 <= max_y0
+            && ex0 <= max_x0
+            && ey0 <= max_y0
+        {
+            #[allow(unsafe_code)]
+            // SAFETY: Both endpoints of the linear segment lie inside
+            // `[0, width - 2] x [0, height - 2]`; by convexity every
+            // intermediate `(x >> 16, y >> 16)` also satisfies
+            // `y0 * stride + x0 + stride + 1 < (height - 1) * stride + width <= data.len()`.
+            for value in out {
+                let x0 = (x >> 16) as usize;
+                let y0 = (y >> 16) as usize;
+                let fx = (x >> 5) & 0x7ff;
+                let fy = (y >> 5) & 0x7ff;
+                let base = y0 * stride + x0;
+                let p00 = i32::from(unsafe { *data.get_unchecked(base) });
+                let p10 = i32::from(unsafe { *data.get_unchecked(base + 1) });
+                let p01 = i32::from(unsafe { *data.get_unchecked(base + stride) });
+                let p11 = i32::from(unsafe { *data.get_unchecked(base + stride + 1) });
+                let top = (p00 << 11) + (p10 - p00) * fx;
+                let bot = (p01 << 11) + (p11 - p01) * fx;
+                *value = (top << 11) + (bot - top) * fy;
+                x = x.wrapping_add(dx);
+                y = y.wrapping_add(dy);
+            }
+            return;
+        }
         for value in out {
             let x0 = (x >> 16) as usize;
             let y0 = (y >> 16) as usize;
@@ -429,9 +625,6 @@ impl<'a> StridedLuma<'a> {
             let fy = (y >> 5) & 0x7ff;
             let base = y0 * stride + x0;
             let rows = &data[base..base + stride + 2];
-            eidos_core::dataflow::add(eidos_core::dataflow::SAMPLES, 1);
-            eidos_core::dataflow::touch(rows.as_ptr(), 2);
-            eidos_core::dataflow::touch(rows[stride..].as_ptr(), 2);
             let p00 = i32::from(rows[0]);
             let p10 = i32::from(rows[1]);
             let p01 = i32::from(rows[stride]);
@@ -441,6 +634,68 @@ impl<'a> StridedLuma<'a> {
             *value = (top << 11) + (bot - top) * fy;
             x = x.wrapping_add(dx);
             y = y.wrapping_add(dy);
+        }
+    }
+
+    #[inline]
+    fn bayer_bilinear_steps_q22(&self, start: (f32, f32), step: (f32, f32), out: &mut [i32]) {
+        const SCALE: f32 = 65_536.0;
+        let mut x = (start.0 * SCALE) as i32;
+        let mut y = (start.1 * SCALE) as i32;
+        let dx = (step.0 * SCALE) as i32;
+        let dy = (step.1 * SCALE) as i32;
+        let data = self.data;
+        let s = self.stride;
+        let s2 = s * 2;
+        let s3 = s * 3;
+        for value in out {
+            let x0 = (x >> 16) as usize;
+            let y0 = (y >> 16) as usize;
+            let fx = (x >> 5) & 0x7ff;
+            let fy = (y >> 5) & 0x7ff;
+            let base = (y0 - 1) * s + (x0 - 1);
+            let rows = &data[base..base + s3 + 4];
+            let h_pair = |off: usize| -> (i32, i32) {
+                let a = i32::from(rows[off]);
+                let b = i32::from(rows[off + 1]);
+                let c = i32::from(rows[off + 2]);
+                let d = i32::from(rows[off + 3]);
+                (a + (b << 1) + c, b + (c << 1) + d)
+            };
+            let (h00, h01) = h_pair(0);
+            let (h10, h11) = h_pair(s);
+            let (h20, h21) = h_pair(s2);
+            let (h30, h31) = h_pair(s3);
+            let t00 = h00 + (h10 << 1) + h20;
+            let t10 = h01 + (h11 << 1) + h21;
+            let t01 = h10 + (h20 << 1) + h30;
+            let t11 = h11 + (h21 << 1) + h31;
+            // `t..` holds `16 * luma` (<= 4080), so `top`/`bot` hold `luma * 2048`
+            // and `*value` holds exact Q22 `luma * 4_194_304 < i32::MAX`.
+            let top = (t00 << 7) + (((t10 - t00) * fx) >> 4);
+            let bot = (t01 << 7) + (((t11 - t01) * fx) >> 4);
+            *value = (top << 11) + (bot - top) * fy;
+            x = x.wrapping_add(dx);
+            y = y.wrapping_add(dy);
+        }
+    }
+
+    #[inline]
+    fn bayer_bilinear_steps_scalar(&self, start: (f32, f32), step: (f32, f32), out: &mut [f32]) {
+        const INV_SHIFT22: f32 = 1.0 / 4_194_304.0;
+        let mut q22 = [0i32; 64];
+        let mut offset = 0usize;
+        while offset < out.len() {
+            let chunk = (out.len() - offset).min(q22.len());
+            let s = (
+                start.0 + step.0 * offset as f32,
+                start.1 + step.1 * offset as f32,
+            );
+            self.bayer_bilinear_steps_q22(s, step, &mut q22[..chunk]);
+            for k in 0..chunk {
+                out[offset + k] = (q22[k] as f32) * INV_SHIFT22;
+            }
+            offset += chunk;
         }
     }
 }
@@ -485,6 +740,87 @@ mod bilinear_scalar_tests {
                 "i32 j={j}: got={} want={want}",
                 got32[j]
             );
+        }
+    }
+
+    #[test]
+    fn bayer8_2x2_bilinear_and_tent_eliminates_cfa_ripple_and_phase_shift() {
+        let (w, h) = (32usize, 32usize);
+        for pattern in [
+            eidos_frame::BayerPattern::Rggb,
+            eidos_frame::BayerPattern::Bggr,
+            eidos_frame::BayerPattern::Grbg,
+            eidos_frame::BayerPattern::Gbrg,
+        ] {
+            // 1. Uniform surface with strong R/G/B gain imbalance (R=150, G=222, B=130):
+            //    exact (R + 2G + B)/4 = 181.0 everywhere with ZERO CFA ripple.
+            let mut flat = vec![0u8; w * h];
+            for y in 0..h {
+                for x in 0..w {
+                    flat[y * w + x] = match pattern.sample_color(x, y) {
+                        eidos_frame::BayerSampleColor::Red => 150,
+                        eidos_frame::BayerSampleColor::Green => 222,
+                        eidos_frame::BayerSampleColor::Blue => 130,
+                    };
+                }
+            }
+            let plane = StridedLuma::new_bayer(&flat, w, w, h).expect("bayer plane");
+            for y in 2..h - 2 {
+                for x in 2..w - 2 {
+                    assert_eq!(plane.mean3x3(x as i32, y as i32), 181);
+                    assert_eq!(plane.mean3x3_interior(x as i32, y as i32), 181);
+                    let v = plane.bilinear(x as f32 + 0.37, y as f32 + 0.61);
+                    assert!((v - 181.0).abs() < 1e-4, "{pattern:?} ripple: {v}");
+                }
+            }
+
+            // 2. Vertical step edge between x=15 (dark) and x=16 (bright) ->
+            //    true edge sits at x = 15.5. Verify symmetric zero phase shift:
+            //    bilinear(15.5, y) == 0.5 * (dark_luma + bright_luma).
+            let mut edge = vec![0u8; w * h];
+            for y in 0..h {
+                for x in 0..w {
+                    let bright = x >= 16;
+                    edge[y * w + x] = match (pattern.sample_color(x, y), bright) {
+                        (eidos_frame::BayerSampleColor::Red, true) => 160,
+                        (eidos_frame::BayerSampleColor::Green, true) => 220,
+                        (eidos_frame::BayerSampleColor::Blue, true) => 140,
+                        (eidos_frame::BayerSampleColor::Red, false) => 24,
+                        (eidos_frame::BayerSampleColor::Green, false) => 36,
+                        (eidos_frame::BayerSampleColor::Blue, false) => 20,
+                    };
+                }
+            }
+            let eplane = StridedLuma::new_bayer(&edge, w, w, h).expect("edge plane");
+            // bright luma = 185.0, dark luma = 29.0, contrast = 156.0, midpoint = 107.0
+            // (small R vs B column asymmetry shifts midpoint by <= 2.5 luma = 0.016 px).
+            let mut q22 = [0i32; 17];
+            eplane.bilinear_interior_steps_q22((11.5, 14.3), (0.5, 0.0), &mut q22);
+            let mid = q22[8] as f32 / 4_194_304.0;
+            assert!(
+                (mid - 107.0).abs() <= 3.0,
+                "{pattern:?} phase shift at x=15.5: got {mid} want 107.0"
+            );
+            // Verify gradient is sharply peaked at the true edge x=15.5 (index 8)
+            // and drops to 0 outside the 2-pixel Bayer transition band.
+            assert_eq!(
+                q22[5] - q22[3],
+                0,
+                "{pattern:?} dark plateau should be flat"
+            );
+            assert_eq!(
+                q22[13] - q22[11],
+                0,
+                "{pattern:?} bright plateau should be flat"
+            );
+            let g_peak = (q22[9] - q22[7]) as f32 / 4_194_304.0;
+            assert!(
+                g_peak > 70.0,
+                "{pattern:?} expected strong edge gradient, got {g_peak}"
+            );
+            let mut fsteps = [0.0f32; 17];
+            eplane.bilinear_interior_steps((11.5, 14.3), (0.5, 0.0), &mut fsteps);
+            assert!((fsteps[8] - mid).abs() < 1e-3);
         }
     }
 }

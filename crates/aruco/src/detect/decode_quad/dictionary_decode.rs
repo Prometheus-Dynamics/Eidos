@@ -90,6 +90,73 @@ impl QuadDecoder {
         min_distance(&self.tables.exact_keys, key)
     }
 
+    /// O(1) verification of a single expected marker ID (its 4 rotations) for
+    /// `direct_relock`. Because every dictionary's `max_correction_bits` lies
+    /// strictly inside its unique Voronoi radius (`2 * max_correction_bits <
+    /// min_hamming_distance`), any match with `best_dist <= min(max_correction_bits,
+    /// dictionary.max_correction_bits)` and no self-rotation tie is guaranteed
+    /// unique across the entire dictionary by the triangle inequality. Falls
+    /// back to [`Self::decode_packed_key`] outside that radius, and returns
+    /// `Err(best_dist)` on mismatch.
+    pub(crate) fn verify_expected_id(
+        &self,
+        key: u64,
+        expected_id: u32,
+        max_correction_bits: u8,
+    ) -> Result<DecodedMarker, u8> {
+        let base = (expected_id as usize).saturating_mul(4);
+        let mut best_rot = 0u8;
+        let mut best_dist = u8::MAX;
+        let mut tied = false;
+        if base + 4 <= self.tables.exact_keys.len()
+            && (self.tables.exact_meta[base] >> 2) == expected_id
+        {
+            for r in 0..4usize {
+                let d = fast_popcount(key ^ self.tables.exact_keys[base + r], self.tables.key_bits)
+                    as u8;
+                if d < best_dist {
+                    best_dist = d;
+                    best_rot = (self.tables.exact_meta[base + r] & 3) as u8;
+                    tied = false;
+                } else if d == best_dist {
+                    tied = true;
+                }
+            }
+        } else {
+            for (i, &meta) in self.tables.exact_meta.iter().enumerate() {
+                if (meta >> 2) != expected_id {
+                    continue;
+                }
+                let d = fast_popcount(key ^ self.tables.exact_keys[i], self.tables.key_bits) as u8;
+                if d < best_dist {
+                    best_dist = d;
+                    best_rot = (meta & 3) as u8;
+                    tied = false;
+                } else if d == best_dist {
+                    tied = true;
+                }
+            }
+        }
+        if best_dist > max_correction_bits {
+            return Err(best_dist);
+        }
+        if !tied && best_dist <= self.dictionary.max_correction_bits {
+            return Ok(DecodedMarker {
+                id: expected_id,
+                rotation: best_rot,
+                hamming_distance: best_dist,
+            });
+        }
+        match self.decode_packed_key(key) {
+            Ok(decoded)
+                if decoded.id == expected_id && decoded.hamming_distance <= max_correction_bits =>
+            {
+                Ok(decoded)
+            }
+            _ => Err(best_dist),
+        }
+    }
+
     pub fn max_correction_bits(mut self, max_correction_bits: u8) -> Self {
         if max_correction_bits != self.max_correction_bits {
             self.correction_index =

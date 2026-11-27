@@ -149,6 +149,9 @@ pub(crate) struct RunOuterContourScratch {
     slice: SliceTrace,
     /// Run proposals of the kept components.
     proposal: proposal::ProposalScratch,
+    /// Unique untraced walk starts `(first_run_index, y, root)` in scan order
+    /// for parallel contour tracing across a [`eidos_core::BandExecutor`].
+    walk_starts: Vec<(u32, u32, u32)>,
 }
 
 /// The state of [`trace_closed_components_with`] over one image: the roots not
@@ -743,6 +746,312 @@ pub(crate) fn trace_run_outer_contours_with<S: ComponentSink>(
     report
 }
 
+/// Parallel version of [`trace_run_outer_contours_with`] for quad extraction:
+/// dispatches run-proposal classification (when `>= 4` kept components) and
+/// Suzuki-Abe outer-border tracing + Douglas-Peucker quad extraction (when
+/// `>= 2` walked components) across `exec`, using the immutable painted
+/// `BitPlanes` foreground plane, and merges accepted + walked candidates in
+/// exact first-run order for bit-for-bit determinism with serial.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn trace_run_outer_contours_quads_with_executor(
+    runs: &CompactRunImage,
+    gate: RunComponentGate,
+    chain_approx_simple: bool,
+    extractor_config: crate::ContourQuadExtractionConfig,
+    scratch: &mut RunOuterContourScratch,
+    dst: &mut Vec<crate::QuadCandidate>,
+    exec: &impl eidos_core::BandExecutor,
+) -> RunOuterContourReport {
+    let width = runs.width() as usize;
+    let height = runs.height() as usize;
+    let all_runs = runs.runs();
+    let offsets = runs.row_offsets();
+    let mut report = RunOuterContourReport::default();
+    if all_runs.is_empty() || offsets.len() != height + 1 {
+        return report;
+    }
+    if is_all_foreground(all_runs, width, height) {
+        let mut extractor = crate::ContourQuadExtractor::new(extractor_config);
+        return trace_run_outer_contours_with(
+            runs,
+            gate,
+            chain_approx_simple,
+            scratch,
+            &mut crate::candidate_quads::QuadSink {
+                extractor: &mut extractor,
+                push: |_, candidate| dst.push(candidate),
+            },
+        );
+    }
+
+    let RunOuterContourScratch {
+        tables,
+        kept,
+        planes,
+        contour,
+        proposal,
+        walk_starts,
+        ..
+    } = scratch;
+    let mut clock = PhaseClock::start();
+    let root_count = tables.join_rows(all_runs, offsets, 0..height, 0);
+    let (label, parent, bounds) = (tables.label(), tables.parent(), tables.bounds());
+    clock.lap(&mut report.substage_ns.join);
+    let run_count = all_runs.len();
+
+    let proposal_min_side = match extractor_config.hull_fallback_min_side {
+        0 => u32::MAX,
+        side => side,
+    };
+    let (mut components, mut kept_components) = (0usize, 0usize);
+    {
+        let parent = &parent[..root_count];
+        let bounds = &bounds[..root_count];
+        proposal.begin(root_count, proposal_min_side);
+        if proposal.root_of_set.len() < root_count {
+            proposal.root_of_set.resize(root_count, 0);
+        }
+        for set in 0..root_count {
+            let b = bounds[set];
+            let up = parent[set];
+            let root = up == set as u32;
+            let (box_width, box_height) = b.size();
+            let solid_too_large =
+                (gate.solid_max_side > 0) & (box_width.max(box_height) >= gate.solid_max_side);
+            let traced = root
+                & (box_width.max(box_height) >= gate.min_side)
+                & (box_width >= gate.min_width)
+                & (box_height >= gate.min_height)
+                & !(solid_too_large & !b.has_hole());
+            let set_root = if traced {
+                set as u32
+            } else if root {
+                u32::MAX
+            } else {
+                proposal.root_of_set[up as usize]
+            };
+            proposal.root_of_set[set] = set_root;
+            if traced {
+                proposal.add_root(
+                    set as u32,
+                    u32::from(b.min_y),
+                    u32::from(b.max_y),
+                    (box_width, box_height),
+                );
+            }
+            components += usize::from(root);
+            kept_components += usize::from(traced);
+        }
+    }
+    report.components = components;
+    report.kept_components = kept_components;
+    clock.lap(&mut report.substage_ns.bounds);
+    if report.kept_components == 0 {
+        return report;
+    }
+
+    let kept_runs = gather_kept_runs(
+        offsets,
+        height,
+        &label[..run_count],
+        &proposal.root_of_set[..root_count],
+        kept,
+        &mut proposal.roots,
+    );
+    let kept = &kept[..kept_runs];
+    proposal.fill(all_runs, kept);
+    if proposal.proposed.len() >= 4 {
+        proposal.classify_with_executor(
+            kept,
+            |root| bounds[root as usize].size(),
+            |slots, ranges, out| {
+                let mut local_extractor = crate::ContourQuadExtractor::new(extractor_config);
+                let mut local_hull = Vec::new();
+                for &(root, from, rows_len) in ranges {
+                    let rows = &slots[from..from + rows_len];
+                    proposal::hull_of_rows(rows, &mut local_hull);
+                    let (code, opt_cand) = match crate::candidate_quads::propose_quad_component(
+                        &mut local_extractor,
+                        &RunComponent {
+                            rows,
+                            hull: &local_hull,
+                        },
+                    ) {
+                        Decision::Walk => (0u8, None),
+                        Decision::Skip => (1u8, None),
+                        Decision::Accept(candidate) => {
+                            let y = rows[0][0] as usize;
+                            let row = &all_runs[offsets[y]..offsets[y + 1]];
+                            let at = row.partition_point(|run| i32::from(run.start_x) < rows[0][1]);
+                            debug_assert_eq!(i32::from(row[at].start_x), rows[0][1]);
+                            (2u8, Some(((offsets[y] + at) as u32, candidate)))
+                        }
+                    };
+                    out.push((root, code, opt_cand));
+                }
+            },
+            exec,
+        );
+    } else {
+        let mut extractor = crate::ContourQuadExtractor::new(extractor_config);
+        proposal.classify(
+            all_runs,
+            offsets,
+            kept,
+            |root| bounds[root as usize].size(),
+            &mut crate::candidate_quads::QuadSink {
+                extractor: &mut extractor,
+                push: |_, candidate| dst.push(candidate),
+            },
+        );
+    }
+    let (accepted, walk, walk_roots, decision) = proposal.walk_parts(kept);
+    if !walk.is_empty() {
+        planes.ensure_size(width, height);
+        planes.paint_runs(all_runs, walk);
+        if let (Some(&(_, first)), Some(&(_, last))) = (walk.first(), walk.last()) {
+            planes.refresh_codes(first as usize..last as usize + 1);
+        }
+    }
+    clock.lap(&mut report.substage_ns.paint);
+
+    walk_starts.clear();
+    for (&(index, y), &root) in walk.iter().zip(walk_roots) {
+        let slot = &mut decision[root as usize];
+        if *slot == 0 {
+            *slot = 3;
+            walk_starts.push((index, y, root));
+        }
+    }
+    report.contours = walk_starts.len();
+
+    if walk_starts.len() >= 2 {
+        let planes_ref: &BitPlanes = planes;
+        let starts_ref: &[(u32, u32, u32)] = walk_starts;
+        let bounds_ref = &bounds[..root_count];
+        let bands =
+            eidos_core::sync::Mutex::new(Vec::<(usize, Vec<(u32, crate::QuadCandidate)>)>::new());
+        exec.run_bands(starts_ref.len(), |band_idx, range| {
+            let mut local_contour = Contour::default();
+            let mut local_chain = Vec::new();
+            let mut local_extractor = crate::ContourQuadExtractor::new(extractor_config);
+            let mut local_out = Vec::new();
+            let mut local_clock = PhaseClock::start();
+            let mut local_ns = RunQuadsSubstageNs::default();
+            for &(index, y, root) in &starts_ref[range] {
+                let run = all_runs[index as usize];
+                let start = (i32::from(run.start_x), y as i32);
+                local_contour.points.clear();
+                if chain_approx_simple {
+                    planes_ref.trace_with_chain::<true>(
+                        start,
+                        WEST,
+                        &mut local_chain,
+                        &mut local_contour.points,
+                    );
+                } else {
+                    planes_ref.trace_with_chain::<false>(
+                        start,
+                        WEST,
+                        &mut local_chain,
+                        &mut local_contour.points,
+                    );
+                }
+                let measurement = ContourMeasurement {
+                    bounds: bounds_ref[root as usize].rect(),
+                    point_count: local_contour.points.len(),
+                };
+                if let Some(candidate) = local_extractor.candidate_no_report_timed(
+                    &local_contour,
+                    measurement,
+                    &mut local_clock,
+                    &mut local_ns,
+                ) {
+                    local_out.push((index, candidate));
+                }
+            }
+            let mut guard = match bands.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            guard.push((band_idx, local_out));
+        });
+        let mut collected = match bands.into_inner() {
+            Ok(v) => v,
+            Err(p) => p.into_inner(),
+        };
+        collected.sort_unstable_by_key(|(idx, _)| *idx);
+        let mut next_accepted = 0usize;
+        let mut next_key = accepted.first().map_or(u32::MAX, |&(key, _)| key);
+        for (_, items) in collected {
+            for (index, candidate) in items {
+                if index > next_key {
+                    while let Some(&(key, acc)) = accepted.get(next_accepted) {
+                        if key > index {
+                            break;
+                        }
+                        dst.push(acc);
+                        next_accepted += 1;
+                    }
+                    next_key = accepted
+                        .get(next_accepted)
+                        .map_or(u32::MAX, |&(key, _)| key);
+                }
+                dst.push(candidate);
+            }
+        }
+        for &(_, acc) in &accepted[next_accepted..] {
+            dst.push(acc);
+        }
+    } else {
+        let mut extractor = crate::ContourQuadExtractor::new(extractor_config);
+        let mut next_accepted = 0usize;
+        let mut next_key = accepted.first().map_or(u32::MAX, |&(key, _)| key);
+        for &(index, y, root) in walk_starts.iter() {
+            if index > next_key {
+                while let Some(&(key, acc)) = accepted.get(next_accepted) {
+                    if key > index {
+                        break;
+                    }
+                    dst.push(acc);
+                    next_accepted += 1;
+                }
+                next_key = accepted
+                    .get(next_accepted)
+                    .map_or(u32::MAX, |&(key, _)| key);
+            }
+            let run = all_runs[index as usize];
+            let start = (i32::from(run.start_x), y as i32);
+            contour.points.clear();
+            if chain_approx_simple {
+                planes.trace::<true>(start, WEST, &mut contour.points);
+            } else {
+                planes.trace::<false>(start, WEST, &mut contour.points);
+            }
+            let measurement = ContourMeasurement {
+                bounds: bounds[root as usize].rect(),
+                point_count: contour.points.len(),
+            };
+            if let Some(candidate) = extractor.candidate_no_report_timed(
+                contour,
+                measurement,
+                &mut clock,
+                &mut report.substage_ns,
+            ) {
+                dst.push(candidate);
+            }
+        }
+        for &(_, acc) in &accepted[next_accepted..] {
+            dst.push(acc);
+        }
+    }
+    if !walk.is_empty() {
+        planes.unpaint_runs(all_runs, walk);
+    }
+    clock.lap(&mut report.substage_ns.trace);
+    report
+}
+
 /// The whole-frame call's kept runs as `(run index, row)` in scan order
 /// into `kept`, and each one's traced root into `roots` at the same place,
 /// gathered without a branch (every run is written, the count moves only
@@ -1240,6 +1549,35 @@ impl BitPlanes {
     fn paint_runs(&mut self, all_runs: &[RowRun], kept: &[(u32, u32)]) {
         let words_per_row = self.words_per_row;
         let foreground = self.foreground.as_mut_slice();
+        #[cfg(target_pointer_width = "32")]
+        #[allow(unsafe_code)]
+        if (foreground.as_ptr() as usize) & 3 == 0 {
+            let word_bytes = foreground.len() & !3;
+            // SAFETY: `foreground` is verified 4-byte aligned, `word_bytes` is a
+            // multiple of 4 within `foreground.len()`, and `u32` accepts all bit patterns.
+            let (pre, fg32, _) = unsafe { foreground[..word_bytes].align_to_mut::<u32>() };
+            debug_assert!(pre.is_empty());
+            let words32_per_row = words_per_row * 2;
+            for &(index, y) in kept {
+                let run = all_runs[index as usize];
+                let row = (y as usize + 1) * words32_per_row;
+                let (start, last) = (usize::from(run.start_x) + 1, usize::from(run.end_x));
+                let (first_word, last_word) = (row + start / 32, row + last / 32);
+                let low_mask = u32::MAX << (start & 31);
+                let high_mask = u32::MAX >> (31 - (last & 31));
+                if first_word == last_word {
+                    fg32[first_word] =
+                        (u32::from_le(fg32[first_word]) | (low_mask & high_mask)).to_le();
+                } else {
+                    fg32[first_word] = (u32::from_le(fg32[first_word]) | low_mask).to_le();
+                    for w in &mut fg32[first_word + 1..last_word] {
+                        *w = u32::MAX;
+                    }
+                    fg32[last_word] = (u32::from_le(fg32[last_word]) | high_mask).to_le();
+                }
+            }
+            return;
+        }
         let mut or_word = |word: usize, bits: u64| {
             let bytes: &mut [u8; 8] = (&mut foreground[word * 8..word * 8 + 8])
                 .try_into()
@@ -1264,11 +1602,31 @@ impl BitPlanes {
         }
     }
 
-    /// Clears every 64-bit word touched by `kept`, restoring `foreground` to
+    /// Clears every word touched by `kept`, restoring `foreground` to
     /// all-zero after tracing the batch without zeroing untouched rows.
     fn unpaint_runs(&mut self, all_runs: &[RowRun], kept: &[(u32, u32)]) {
         let words_per_row = self.words_per_row;
         let foreground = self.foreground.as_mut_slice();
+        #[cfg(target_pointer_width = "32")]
+        #[allow(unsafe_code)]
+        if (foreground.as_ptr() as usize) & 3 == 0 {
+            let word_bytes = foreground.len() & !3;
+            // SAFETY: `foreground` is verified 4-byte aligned, `word_bytes` is a
+            // multiple of 4 within `foreground.len()`, and `u32` accepts all bit patterns.
+            let (pre, fg32, _) = unsafe { foreground[..word_bytes].align_to_mut::<u32>() };
+            debug_assert!(pre.is_empty());
+            let words32_per_row = words_per_row * 2;
+            for &(index, y) in kept {
+                let run = all_runs[index as usize];
+                let row = (y as usize + 1) * words32_per_row;
+                let (start, last) = (usize::from(run.start_x) + 1, usize::from(run.end_x));
+                let (first_word, last_word) = (row + start / 32, row + last / 32);
+                for w in &mut fg32[first_word..=last_word] {
+                    *w = 0;
+                }
+            }
+            return;
+        }
         for &(index, y) in kept {
             let run = all_runs[index as usize];
             let row = (y as usize + 1) * words_per_row;
@@ -1294,6 +1652,18 @@ impl BitPlanes {
         from: usize,
         points: &mut Vec<PointI>,
     ) {
+        let mut chain = core::mem::take(&mut self.chain);
+        self.trace_with_chain::<CHAIN_APPROX_SIMPLE>(start, from, &mut chain, points);
+        self.chain = chain;
+    }
+
+    fn trace_with_chain<const CHAIN_APPROX_SIMPLE: bool>(
+        &self,
+        start: (i32, i32),
+        from: usize,
+        chain: &mut Vec<PointI>,
+        points: &mut Vec<PointI>,
+    ) {
         let pitch = self.words_per_row * 64;
         let start_bit = self.bit_position(start);
         let mut window = self.window(start_bit);
@@ -1316,6 +1686,7 @@ impl BitPlanes {
                     first_direction,
                     around.into(),
                     start,
+                    chain,
                     points,
                 );
             } else {
@@ -1325,6 +1696,7 @@ impl BitPlanes {
                     first_direction,
                     window,
                     start,
+                    chain,
                     points,
                 );
             }
@@ -1373,16 +1745,17 @@ impl BitPlanes {
     /// With `CODES`, `window` and the per-step reads are neighbour codes
     /// (see `codes`) and the table is `steps8`.
     #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
     fn trace_chain<const CODES: bool>(
-        &mut self,
+        &self,
         start_bit: usize,
         first_bit: usize,
         first_direction: usize,
         mut window: usize,
         start: (i32, i32),
+        chain: &mut Vec<PointI>,
         points: &mut Vec<PointI>,
     ) {
-        let mut chain = core::mem::take(&mut self.chain);
         if chain.len() < 64 {
             chain.resize(64, PointI { x: 0, y: 0 });
         }
@@ -1454,7 +1827,6 @@ impl BitPlanes {
             chain.resize(grown, PointI { x: 0, y: 0 });
         }
         points.extend_from_slice(&chain[..len]);
-        self.chain = chain;
     }
 
     /// Linear bit index of pixel `(x, y)` in the padded plane.

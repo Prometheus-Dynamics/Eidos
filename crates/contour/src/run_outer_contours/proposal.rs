@@ -102,7 +102,7 @@ pub(crate) struct ProposalScratch {
     /// entries are read.
     decision: Vec<u8>,
     /// The roots with slots, in order of their first run.
-    proposed: Vec<u32>,
+    pub(crate) proposed: Vec<u32>,
     /// Slot 0 (the runs of components without slots), then the row slots
     /// `[y, first x, last x]` of `proposed` in order.
     slots: Vec<[i32; 3]>,
@@ -245,6 +245,86 @@ impl ProposalScratch {
             return;
         }
         // Every run is written, the count moves for walked ones.
+        walk.resize(kept.len(), (0, 0));
+        walk_roots.resize(kept.len(), 0);
+        let mut walked = 0usize;
+        for (&entry, &root) in kept.iter().zip(&roots[..kept.len()]) {
+            walk[walked] = entry;
+            walk_roots[walked] = root;
+            walked += usize::from(decision[root as usize] == 0);
+        }
+        walk.truncate(walked);
+        walk_roots.truncate(walked);
+    }
+
+    /// Parallel [`Self::classify`] dispatching proposal classification across
+    /// `exec` when there are enough kept components, merging decisions in exact
+    /// scan order for bit-for-bit determinism with serial.
+    pub(crate) fn classify_with_executor<F>(
+        &mut self,
+        kept: &[(u32, u32)],
+        size_of_root: impl Fn(u32) -> (u32, u32),
+        propose_range: F,
+        exec: &impl eidos_core::BandExecutor,
+    ) where
+        F: Fn(
+                &[[i32; 3]],
+                &[(u32, usize, usize)],
+                &mut Vec<(u32, u8, Option<(u32, QuadCandidate)>)>,
+            ) + Sync,
+    {
+        let Self {
+            roots,
+            decision,
+            proposed,
+            slots,
+            accepted,
+            walk,
+            walk_roots,
+            all_walk,
+            ..
+        } = self;
+        let mut ranges: Vec<(u32, usize, usize)> = Vec::with_capacity(proposed.len());
+        let mut from = 1usize;
+        for &root in proposed.iter() {
+            let rows_len = size_of_root(root).1 as usize;
+            ranges.push((root, from, rows_len));
+            from += rows_len;
+        }
+        let bands = eidos_core::sync::Mutex::new(Vec::<(
+            usize,
+            Vec<(u32, u8, Option<(u32, QuadCandidate)>)>,
+        )>::new());
+        let slots_ref: &[[i32; 3]] = slots;
+        let ranges_ref: &[(u32, usize, usize)] = &ranges;
+        exec.run_bands(ranges_ref.len(), |band_idx, range| {
+            let mut local = Vec::with_capacity(range.len());
+            propose_range(slots_ref, &ranges_ref[range], &mut local);
+            let mut guard = match bands.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            guard.push((band_idx, local));
+        });
+        let mut collected = match bands.into_inner() {
+            Ok(v) => v,
+            Err(p) => p.into_inner(),
+        };
+        collected.sort_unstable_by_key(|(idx, _)| *idx);
+        for (_, items) in collected {
+            for (root, code, opt_cand) in items {
+                decision[root as usize] = code;
+                *all_walk &= code == 0;
+                if let Some((first_run_key, candidate)) = opt_cand {
+                    accepted.push((first_run_key, candidate));
+                }
+            }
+        }
+        walk.clear();
+        walk_roots.clear();
+        if *all_walk {
+            return;
+        }
         walk.resize(kept.len(), (0, 0));
         walk_roots.resize(kept.len(), 0);
         let mut walked = 0usize;

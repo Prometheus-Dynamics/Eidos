@@ -1536,7 +1536,8 @@ fn lobe_edges(
     buffers: &mut LobeBuffers,
 ) -> [Option<LobeEdge>; 4] {
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    if let Ok(four) = <&[PointF; 4]>::try_from(centres)
+    if !plane.is_bayer()
+        && let Ok(four) = <&[PointF; 4]>::try_from(centres)
         && let Some(edges) = neon::lobe_edges(
             plane,
             four,
@@ -1551,7 +1552,8 @@ fn lobe_edges(
         return edges;
     }
     #[cfg(all(feature = "x86", target_arch = "x86_64"))]
-    if let Ok(four) = <&[PointF; 4]>::try_from(centres)
+    if !plane.is_bayer()
+        && let Ok(four) = <&[PointF; 4]>::try_from(centres)
         && let Some(edges) = x86::lobe_edges(
             plane,
             four,

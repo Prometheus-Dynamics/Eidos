@@ -371,20 +371,10 @@ struct ParallelDecodeOutcome {
 }
 
 #[derive(Default)]
-pub(super) struct RelockScratch {
-    pub(super) quads: Vec<RefinedQuad>,
-    pub(super) local_indices: Vec<usize>,
-    pub(super) raw_detections: ArucoDetections,
-    pub(super) raw_corners: RefinedCorners,
-    pub(super) raw_indices: Vec<usize>,
-}
-
-#[derive(Default)]
 pub(super) struct DecodeBandWorker {
     pub(super) detections: ArucoDetections,
     pub(super) corners: RefinedCorners,
     pub(super) matched: Vec<usize>,
-    pub(super) relock: RelockScratch,
     pub(super) report: DecodeQuadsReport,
     pub(super) active: bool,
 }
@@ -397,7 +387,6 @@ pub struct QuadDetectionDecoder {
     require_dark_border: bool,
     detections: ArucoDetections,
     last_report: DecodeQuadsReport,
-    relock_scratch: RelockScratch,
     band_workers: Vec<eidos_core::sync::Mutex<DecodeBandWorker>>,
 }
 

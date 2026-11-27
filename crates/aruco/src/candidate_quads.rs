@@ -106,6 +106,29 @@ impl CandidateQuadFinder {
         Ok(report)
     }
 
+    /// Parallel [`Self::apply_runs_into`]: dispatches run-proposal
+    /// classification and Suzuki-Abe contour tracing + Douglas-Peucker quad
+    /// extraction across `exec`, producing bit-identical quads in serial order.
+    pub fn apply_runs_into_with_executor(
+        &mut self,
+        runs: &CompactRunImage,
+        dst: &mut ArucoQuads,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<CandidateQuadRunsReport> {
+        if exec.worker_count() <= 1 {
+            return self.apply_runs_into(runs, dst);
+        }
+        self.candidate_buffer.clear();
+        let report = self.inner.apply_runs_quads_into_with_executor(
+            runs,
+            &mut self.candidate_buffer,
+            exec,
+        )?;
+        dst.items.clear();
+        append_candidates_to_quads(self.candidate_buffer.as_slice(), dst)?;
+        Ok(report)
+    }
+
     /// The settings of [`CandidateQuadFinder::apply_runs_into`]'s run route
     /// (a GPU route's), `None` where it refuses the run route.
     #[doc(hidden)]

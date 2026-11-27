@@ -106,7 +106,7 @@ impl BayerPattern {
     pub fn from_fourcc(fourcc: FourCc) -> Option<Self> {
         match fourcc {
             FourCc::RGGB => Some(Self::Rggb),
-            FourCc::BGGR => Some(Self::Bggr),
+            FourCc::BGGR | FourCc::BA81 => Some(Self::Bggr),
             FourCc::GBRG => Some(Self::Gbrg),
             FourCc::GRBG => Some(Self::Grbg),
             _ => None,

@@ -100,7 +100,6 @@ impl QuadDetectionDecoder {
             require_dark_border: false,
             detections: ArucoDetections::default(),
             last_report: DecodeQuadsReport::default(),
-            relock_scratch: RelockScratch::default(),
             band_workers: Vec::new(),
         }
     }
@@ -302,7 +301,7 @@ impl QuadDetectionDecoder {
         if exec.worker_count() <= 1 || candidates.len() <= 1 {
             relock_range_into(
                 &self.decoder,
-                &mut self.sampler,
+                self.sampler.config().border_bits,
                 self.require_dark_border,
                 frame,
                 candidates,
@@ -310,7 +309,6 @@ impl QuadDetectionDecoder {
                 refiner_config,
                 marker_cells,
                 validation,
-                &mut self.relock_scratch,
                 detections,
                 corners,
                 matched_indices,
@@ -337,7 +335,7 @@ impl QuadDetectionDecoder {
             worker.active = false;
         }
         let decoder = &self.decoder;
-        let sampler_config = self.sampler.config();
+        let border_bits = self.sampler.config().border_bits;
         let require_dark_border = self.require_dark_border;
         let workers = &self.band_workers;
         let overflow =
@@ -347,7 +345,6 @@ impl QuadDetectionDecoder {
         let first_err = eidos_core::sync::Mutex::new(None::<EidosError>);
 
         exec.run_bands(candidates.len(), |band_idx, range| {
-            let mut local_sampler = BitGridSampler::new(sampler_config);
             if let Some(slot) = workers.get(band_idx) {
                 let mut worker = match slot.lock() {
                     Ok(g) => g,
@@ -357,13 +354,12 @@ impl QuadDetectionDecoder {
                     detections: local_det,
                     corners: local_corners,
                     matched: local_matched,
-                    relock: scratch,
                     active,
                     ..
                 } = &mut *worker;
                 match relock_range_into(
                     decoder,
-                    &mut local_sampler,
+                    border_bits,
                     require_dark_border,
                     frame,
                     candidates,
@@ -371,7 +367,6 @@ impl QuadDetectionDecoder {
                     refiner_config,
                     marker_cells,
                     validation,
-                    scratch,
                     local_det,
                     local_corners,
                     local_matched,
@@ -391,10 +386,9 @@ impl QuadDetectionDecoder {
                 let mut local_det = ArucoDetections::default();
                 let mut local_corners = RefinedCorners::default();
                 let mut local_matched = Vec::new();
-                let mut scratch = RelockScratch::default();
                 match relock_range_into(
                     decoder,
-                    &mut local_sampler,
+                    border_bits,
                     require_dark_border,
                     frame,
                     candidates,
@@ -402,7 +396,6 @@ impl QuadDetectionDecoder {
                     refiner_config,
                     marker_cells,
                     validation,
-                    &mut scratch,
                     &mut local_det,
                     &mut local_corners,
                     &mut local_matched,
@@ -713,7 +706,7 @@ const PERSPECTIVE_RETRY_SLACK_BITS: u8 = 3;
 #[allow(clippy::too_many_arguments)]
 fn relock_range_into(
     decoder: &QuadDecoder,
-    sampler: &mut BitGridSampler,
+    border_bits: u8,
     require_dark_border: bool,
     frame: &FrameLease,
     candidates: &[RelockCandidate],
@@ -721,7 +714,6 @@ fn relock_range_into(
     refiner_config: crate::CornerRefinerConfig,
     marker_cells: u8,
     validation: MarkerValidationConfig,
-    scratch: &mut RelockScratch,
     detections: &mut ArucoDetections,
     corners: &mut RefinedCorners,
     matched_indices: &mut Vec<usize>,
@@ -729,107 +721,254 @@ fn relock_range_into(
     detections.items.clear();
     corners.items.clear();
     matched_indices.clear();
-    scratch.quads.clear();
-    scratch.local_indices.clear();
-
-    // 1. Refine every candidate in `range` on the full-res luma plane in one
-    //    lock, enforcing Gate 1 (edge lock) and Gate 2 (displacement & scale).
-    {
-        let plane_guard =
-            StridedLumaGuard::from_frame(frame)?.ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "direct corner-relock needs a one-byte luma plane (R8, GREY or NV12)",
-            })?;
-        let plane = plane_guard.as_strided();
-        for (local_idx, cand) in candidates[range.clone()].iter().enumerate() {
-            let pred_side = relock_mean_side(&cand.corners);
-            let max_jump_sq = cand.max_corner_jump * cand.max_corner_jump;
-            if !pred_side.is_finite() || pred_side < 8.0 || !max_jump_sq.is_finite() {
-                continue;
-            }
-            let refined = crate::decode::corner_refine::refine_one_plane(
-                plane,
-                RefinedQuad {
-                    corners: cand.corners,
-                    refined: false,
-                },
-                refiner_config,
-                marker_cells,
-            );
-            if !refined.refined {
-                continue;
-            }
-            if !corners_within_jump(&refined.corners, &cand.corners, max_jump_sq) {
-                continue;
-            }
-            let ref_side = relock_mean_side(&refined.corners);
-            if !ref_side.is_finite() || ref_side < pred_side * 0.75 || ref_side > pred_side * 1.33 {
-                continue;
-            }
-            scratch.quads.push(refined);
-            scratch.local_indices.push(local_idx);
-        }
-    }
-
-    if scratch.quads.is_empty() {
+    if range.is_empty() {
         return Ok(());
     }
 
-    // 2. Decode + validate surviving refined quads in one pass, reusing the
-    //    presampled bit grid (zero second grid sample) with weak-refine off so
-    //    occluded or mismatched tracks fail fast to the ROI fallback.
-    decode_quads_into(
-        decoder,
-        sampler,
-        Some(validation),
-        None,
-        require_dark_border,
-        frame,
-        QuadInputs::Subpixel(&scratch.quads),
-        &mut scratch.raw_detections,
-        Some(&mut scratch.raw_corners),
-        Some(&mut scratch.raw_indices),
-    )?;
+    let plane_guard =
+        StridedLumaGuard::from_frame(frame)?.ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "direct corner-relock needs a one-byte luma or Bayer8 plane",
+        })?;
+    let descriptor = frame.descriptor();
+    let frame_size = (descriptor.width, descriptor.height);
+    let width_i32 = descriptor.width as i32;
+    let height_i32 = descriptor.height as i32;
+    let marker_size = usize::from(decoder.dictionary.marker_size);
+    let border_usize = usize::from(border_bits);
+    let sample_size = marker_size + border_usize * 2;
+    let allowed = crate::decode::validate::allowed_correction_bits(decoder.dictionary, validation);
+    let grid_source = GridSource::Plane(plane_guard);
+    let plane = grid_source.plane().expect("GridSource::Plane has plane");
+    let mut grid = [0u8; MAX_GRID_CELLS];
 
-    // 3. Gate 5: accept only when decoded ID matches `expected_id` and every
-    //    final marker-ordered corner stays within `max_corner_jump`.
-    for ((&det, &cor), &emitted_idx) in scratch
-        .raw_detections
-        .items
-        .iter()
-        .zip(&scratch.raw_corners.items)
-        .zip(&scratch.raw_indices)
-    {
-        let local_idx = scratch.local_indices[emitted_idx];
-        let cand_idx = range.start + local_idx;
-        let cand = &candidates[cand_idx];
-        if det.id != cand.expected_id {
-            continue;
-        }
+    for (local_idx, cand) in candidates[range.clone()].iter().enumerate() {
+        // Gate 0: reject degenerate predicted quad without calling `sqrtf`.
+        let pred_side_sq_sum = relock_side_sq_sum(&cand.corners);
         let max_jump_sq = cand.max_corner_jump * cand.max_corner_jump;
-        if !corners_within_jump(&cor.corners, &cand.corners, max_jump_sq) {
+        if !pred_side_sq_sum.is_finite()
+            || pred_side_sq_sum < 4.0 * 64.0
+            || !max_jump_sq.is_finite()
+        {
             continue;
         }
-        detections.items.push(det);
-        corners.items.push(RefinedQuad {
-            corners: cor.corners,
-            refined: true,
-        });
-        matched_indices.push(cand_idx);
+        // Gate 1: sub-pixel edge refinement on the single-lock luma/Bayer8 plane.
+        let refined = crate::decode::corner_refine::refine_one_plane(
+            plane,
+            RefinedQuad {
+                corners: cand.corners,
+                refined: false,
+            },
+            refiner_config,
+            marker_cells,
+        );
+        if !refined.refined {
+            continue;
+        }
+        // Gate 2: displacement and scale consistency (0.75^2..1.33^2, zero `sqrtf`).
+        if !corners_within_jump(&refined.corners, &cand.corners, max_jump_sq) {
+            continue;
+        }
+        let ref_side_sq_sum = relock_side_sq_sum(&refined.corners);
+        if !ref_side_sq_sum.is_finite()
+            || ref_side_sq_sum < pred_side_sq_sum * 0.5625
+            || ref_side_sq_sum > pred_side_sq_sum * 1.7689
+        {
+            continue;
+        }
+
+        let mut sample_corners = refined.corners;
+        if crate::corner_order::is_counter_clockwise(sample_corners) {
+            sample_corners = crate::corner_order::reverse_winding(sample_corners);
+        }
+        let quad_value = ArucoQuad {
+            corners: sample_corners.map(|p| crate::PointI {
+                x: p.x.round() as i32,
+                y: p.y.round() as i32,
+            }),
+        };
+        if quad_value
+            .corners
+            .iter()
+            .any(|p| p.x < 0 || p.y < 0 || p.x >= width_i32 || p.y >= height_i32)
+        {
+            continue;
+        }
+
+        // Gates 3 & 4: sample grid once on the already-open plane, verify dark
+        // border, O(1) expected-ID Hamming match (4 rotations, triangle-inequality
+        // sound), and every MarkerValidationConfig gate. Retry perspective once on
+        // near-miss oblique views.
+        let mut near_miss = true;
+        for placement in [CellPlacement::Bilinear, CellPlacement::Perspective] {
+            if placement == CellPlacement::Perspective {
+                let perspective_differs = match projective_weights(sample_corners) {
+                    None => false,
+                    Some([w1, w2, w3]) => {
+                        (w1 - 1.0).abs().max((w2 - 1.0).abs()).max((w3 - 1.0).abs()) >= 1.0e-3
+                            || cell_pitch(sample_corners, sample_size)
+                                < PERSPECTIVE_POINT_MAX_CELL_PX
+                    }
+                };
+                if !near_miss || !perspective_differs {
+                    break;
+                }
+            }
+            let count = sample_full_grid_mean3x3_at(
+                &grid_source,
+                sample_corners,
+                sample_size,
+                placement,
+                &mut grid,
+            )?;
+            let mut decoded = relock_verify_grid(
+                decoder,
+                &grid[..count],
+                sample_size,
+                border_usize,
+                marker_size,
+                require_dark_border,
+                validation,
+                cand.expected_id,
+                allowed,
+                &mut near_miss,
+            );
+            let mut grid_count = count;
+            if decoded.is_none()
+                && cell_pitch(sample_corners, sample_size) < POINT_SAMPLE_MAX_CELL_PX
+            {
+                let pt_count = sample_full_grid_point_at(
+                    plane,
+                    sample_corners,
+                    sample_size,
+                    placement,
+                    &mut grid,
+                )?;
+                let mut pt_near = false;
+                if let Some(d) = relock_verify_grid(
+                    decoder,
+                    &grid[..pt_count],
+                    sample_size,
+                    border_usize,
+                    marker_size,
+                    require_dark_border,
+                    validation,
+                    cand.expected_id,
+                    allowed,
+                    &mut pt_near,
+                ) {
+                    decoded = Some(d);
+                    grid_count = pt_count;
+                } else {
+                    near_miss |= pt_near;
+                }
+            }
+            let Some(decoded) = decoded else {
+                continue;
+            };
+            let candidate = ArucoDetection2d {
+                id: decoded.id,
+                rotation: decoded.rotation,
+                hamming_distance: decoded.hamming_distance,
+                quad: quad_value,
+            };
+            let verdict = validate_marker(
+                decoder.dictionary,
+                validation,
+                border_bits,
+                &grid_source,
+                frame_size,
+                &candidate,
+                sample_corners,
+                placement,
+                &mut grid,
+                grid_count,
+            )?;
+            if verdict.is_err() {
+                continue;
+            }
+            // Gate 5: marker-ordered corners must stay within `max_corner_jump`.
+            let ordered_corners =
+                crate::corner_order::marker_order(sample_corners, decoded.rotation);
+            if !corners_within_jump(&ordered_corners, &cand.corners, max_jump_sq) {
+                continue;
+            }
+            detections
+                .items
+                .push(crate::corner_order::marker_detection(decoded, quad_value));
+            corners.items.push(RefinedQuad {
+                corners: ordered_corners,
+                refined: true,
+            });
+            matched_indices.push(range.start + local_idx);
+            break;
+        }
     }
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 #[inline]
-fn relock_mean_side(corners: &[PointF; 4]) -> f32 {
+fn relock_verify_grid(
+    decoder: &QuadDecoder,
+    grid: &[u8],
+    sample_size: usize,
+    border_bits: usize,
+    marker_size: usize,
+    require_dark_border: bool,
+    validation: MarkerValidationConfig,
+    expected_id: u32,
+    allowed: u8,
+    near_miss: &mut bool,
+) -> Option<DecodedMarker> {
+    let (mut min_v, mut max_v) = (u8::MAX, 0u8);
+    for &v in grid {
+        min_v = min_v.min(v);
+        max_v = max_v.max(v);
+    }
+    if max_v.saturating_sub(min_v) < validation.min_contrast {
+        *near_miss = false;
+        return None;
+    }
+    let dark_level = otsu_dark_level(grid)?;
+    if require_dark_border
+        && border_exceeds_bright_percent(
+            grid,
+            sample_size,
+            border_bits,
+            dark_level,
+            u32::from(validation.max_border_error_percent),
+        )
+    {
+        *near_miss = false;
+        return None;
+    }
+    let key = payload_key_above(
+        grid,
+        sample_size,
+        border_bits,
+        marker_size,
+        i16::from(dark_level),
+    );
+    match decoder.verify_expected_id(key, expected_id, allowed) {
+        Ok(decoded) => Some(decoded),
+        Err(best_dist) => {
+            *near_miss = best_dist <= allowed.saturating_add(PERSPECTIVE_RETRY_SLACK_BITS);
+            None
+        }
+    }
+}
+
+#[inline]
+fn relock_side_sq_sum(corners: &[PointF; 4]) -> f32 {
     let mut sum = 0.0f32;
     for k in 0..4 {
         let a = corners[k];
         let b = corners[(k + 1) & 3];
         let dx = b.x - a.x;
         let dy = b.y - a.y;
-        sum += (dx * dx + dy * dy).sqrt();
+        sum += dx * dx + dy * dy;
     }
-    sum * 0.25
+    sum
 }
 
 #[inline]
