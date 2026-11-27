@@ -268,7 +268,7 @@ fn chess_poses() -> Vec<([f64; 3], [f64; 3])> {
 /// the board's own.
 fn assert_charuco_detects(label: &str, board: &CharucoBoard, lens: LensModel, count: usize) {
     let mut detector = CharucoDetector::new(board.clone());
-    let sim = Sim::new(camera(lens), W, H);
+    let sim = Sim::shared(camera(lens), W, H);
     let (centre, extent) = squares_frame(board.squares_x(), board.squares_y(), board.square_size());
     for (index, (rvec, t)) in spread_poses(lens, centre, extent)
         .into_iter()
@@ -311,7 +311,7 @@ fn assert_charuco_detects(label: &str, board: &CharucoBoard, lens: LensModel, co
 /// positions checked against the truth.
 fn assert_chessboard_detects(label: &str, board: ChessboardBoard, lens: LensModel, count: usize) {
     let detector = ChessboardDetector::new(board);
-    let sim = Sim::new(camera(lens), W, H);
+    let sim = Sim::shared(camera(lens), W, H);
     let squares = (board.inner_cols() + 1, board.inner_rows() + 1);
     let (centre, extent) = squares_frame(squares.0, squares.1, board.square_size());
     for (index, (rvec, t)) in spread_poses(lens, centre, extent)
@@ -350,7 +350,7 @@ fn assert_charuco_refused(
     lens: LensModel,
 ) {
     let mut detector = CharucoDetector::new(described.clone());
-    let sim = Sim::new(camera(lens), W, H);
+    let sim = Sim::shared(camera(lens), W, H);
     let (centre, extent) = squares_frame(truth.squares_x(), truth.squares_y(), truth.square_size());
     for (index, (rvec, t)) in spread_poses(lens, centre, extent)
         .into_iter()
@@ -375,7 +375,7 @@ fn assert_chessboard_refused(
     lens: LensModel,
 ) {
     let detector = ChessboardDetector::new(described);
-    let sim = Sim::new(camera(lens), W, H);
+    let sim = Sim::shared(camera(lens), W, H);
     let squares = (truth.inner_cols() + 1, truth.inner_rows() + 1);
     let (centre, extent) = squares_frame(squares.0, squares.1, truth.square_size());
     for (index, (rvec, t)) in spread_poses(lens, centre, extent)
@@ -625,7 +625,7 @@ fn intrinsics_do_not_depend_on_the_length_unit() {
     // The same exact projections, with the board in metres and in millimetres
     // (object points times 1000): the intrinsics and distortion agree, and
     // the translations come out 1000 times larger.
-    let sim = Sim::new(camera(LensModel::Pinhole), W, H);
+    let sim = Sim::shared(camera(LensModel::Pinhole), W, H);
     let board = chess_board();
     let (centre, extent) = squares_frame(
         board.inner_cols() + 1,
@@ -693,7 +693,7 @@ fn intrinsics_do_not_depend_on_the_length_unit() {
 fn pinhole_chessboard_corners_are_sub_pixel_and_ordered() {
     let board = chess_board();
     let detector = ChessboardDetector::new(board);
-    let sim = Sim::new(camera(LensModel::Pinhole), W, H);
+    let sim = Sim::shared(camera(LensModel::Pinhole), W, H);
     for (index, (rvec, t)) in chess_poses().into_iter().take(4).enumerate() {
         let p = pose(rvec, t);
         let luma = chess_render(&sim, &p, board, 17 + index as u64);
@@ -714,7 +714,7 @@ fn pinhole_chessboard_corners_are_sub_pixel_and_ordered() {
 fn fisheye_chessboard_corners_are_sub_pixel() {
     let board = chess_board();
     let detector = ChessboardDetector::new(board);
-    let sim = Sim::new(camera(LensModel::Fisheye), W, H);
+    let sim = Sim::shared(camera(LensModel::Fisheye), W, H);
     for (index, (rvec, t)) in chess_poses().into_iter().take(4).enumerate() {
         let p = pose(rvec, t);
         let luma = chess_render(&sim, &p, board, 31 + index as u64);
@@ -783,7 +783,7 @@ fn images_without_a_board_give_no_detection() {
         .collect();
     assert!(detector.detect_luma(luma_of(&noise)).is_none());
     // A board cut short by the frame edge is not the full board.
-    let sim = Sim::new(camera(LensModel::Pinhole), W, H);
+    let sim = Sim::shared(camera(LensModel::Pinhole), W, H);
     let p = pose([0.1, -0.12, 0.03], [-0.13, -0.09, 0.50]);
     let mut cut = chess_render(&sim, &p, board, 5);
     for y in 0..H {
@@ -800,7 +800,7 @@ fn images_without_a_board_give_no_detection() {
 fn charuco_corners_and_ids_are_sub_pixel() {
     let board = charuco_board();
     let mut detector = CharucoDetector::new(board.clone());
-    let sim = Sim::new(camera(LensModel::Pinhole), W, H);
+    let sim = Sim::shared(camera(LensModel::Pinhole), W, H);
     let shade = charuco_shade(&board);
     for (index, (rvec, t)) in chess_poses().into_iter().take(4).enumerate() {
         let p = pose(rvec, t);
@@ -916,7 +916,7 @@ fn charuco_gives_no_detection_without_board() {
 fn charuco_partial_and_occluded_boards_keep_the_visible_corners() {
     let board = charuco_board();
     let mut detector = CharucoDetector::new(board.clone());
-    let sim = Sim::new(camera(LensModel::Pinhole), W, H);
+    let sim = Sim::shared(camera(LensModel::Pinhole), W, H);
     let shade = charuco_shade(&board);
     // The board runs off the right edge of the frame.
     let p = pose([0.15, -0.20, 0.05], [0.10, -0.06, 0.45]);
@@ -1060,7 +1060,7 @@ fn calibrate_chessboard(
 ) {
     let detector = ChessboardDetector::new(board);
     let truth = camera(lens);
-    let sim = Sim::new(truth, W, H);
+    let sim = Sim::shared(truth, W, H);
     let squares = (board.inner_cols() + 1, board.inner_rows() + 1);
     let (centre, extent) = squares_frame(squares.0, squares.1, board.square_size());
     let mut views = Vec::new();
@@ -1088,7 +1088,7 @@ fn calibrate_charuco(
 ) {
     let mut detector = CharucoDetector::new(board.clone());
     let truth = camera(lens);
-    let sim = Sim::new(truth, W, H);
+    let sim = Sim::shared(truth, W, H);
     let (centre, extent) = squares_frame(board.squares_x(), board.squares_y(), board.square_size());
     let mut views = Vec::new();
     for (index, (rvec, t)) in spread_poses(lens, centre, extent).into_iter().enumerate() {
@@ -1116,7 +1116,7 @@ fn chessboard_views_calibrate_pinhole_intrinsics_and_distortion() {
     let board = chess_board();
     let detector = ChessboardDetector::new(board);
     let truth = camera(LensModel::Pinhole);
-    let sim = Sim::new(truth, W, H);
+    let sim = Sim::shared(truth, W, H);
     let mut views = Vec::new();
     for (index, (rvec, t)) in chess_poses().into_iter().enumerate() {
         let luma = chess_render(&sim, &pose(rvec, t), board, 100 + index as u64);
@@ -1135,7 +1135,7 @@ fn chessboard_views_calibrate_fisheye_intrinsics_and_distortion() {
     let board = chess_board();
     let detector = ChessboardDetector::new(board);
     let truth = camera(LensModel::Fisheye);
-    let sim = Sim::new(truth, W, H);
+    let sim = Sim::shared(truth, W, H);
     let mut views = Vec::new();
     for (index, (rvec, t)) in wide_poses().into_iter().enumerate() {
         let luma = chess_render(&sim, &pose(rvec, t), board, 100 + index as u64);
@@ -1163,7 +1163,7 @@ fn charuco_views_calibrate_with_partial_boards() {
     let board = charuco_board();
     let mut detector = CharucoDetector::new(board.clone());
     let truth = camera(LensModel::Pinhole);
-    let sim = Sim::new(truth, W, H);
+    let sim = Sim::shared(truth, W, H);
     let shade = charuco_shade(&board);
     let mut views = Vec::new();
     for (index, (rvec, t)) in chess_poses().into_iter().enumerate() {
@@ -1204,7 +1204,7 @@ fn even_sum_chessboard_is_found_with_unresolved_orientation() {
     // orientation is reported unresolved; the corners are a rigid placement.
     let board = ChessboardBoard::new(7, 7, 0.03).expect("board");
     let detector = ChessboardDetector::new(board);
-    let sim = Sim::new(camera(LensModel::Pinhole), W, H);
+    let sim = Sim::shared(camera(LensModel::Pinhole), W, H);
     let p = pose([0.10, -0.12, 0.03], [-0.13, -0.09, 0.50]);
     let luma = chess_render(&sim, &p, board, 41);
     let detection = detector.detect_luma(luma_of(&luma)).expect("found");
@@ -1221,7 +1221,7 @@ fn even_sum_chessboard_is_found_with_unresolved_orientation() {
 fn chessboard_frame_entry_matches_luma_entry() {
     let board = chess_board();
     let detector = ChessboardDetector::new(board);
-    let sim = Sim::new(camera(LensModel::Pinhole), W, H);
+    let sim = Sim::shared(camera(LensModel::Pinhole), W, H);
     let (rvec, t) = chess_poses()[0];
     let luma = chess_render(&sim, &pose(rvec, t), board, 3);
     let from_luma = detector.detect_luma(luma_of(&luma)).expect("luma");
@@ -1237,7 +1237,7 @@ fn chessboard_views_feed_the_existing_baseline_solver() {
     // The chessboard glue also yields the solver's CheckerboardObservation.
     let board = chess_board();
     let detector = ChessboardDetector::new(board);
-    let sim = Sim::new(camera(LensModel::Pinhole), W, H);
+    let sim = Sim::shared(camera(LensModel::Pinhole), W, H);
     let (rvec, t) = chess_poses()[0];
     let luma = chess_render(&sim, &pose(rvec, t), board, 8);
     let detection = detector.detect_luma(luma_of(&luma)).expect("found");
