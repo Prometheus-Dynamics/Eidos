@@ -413,9 +413,10 @@ impl CornerRefiner {
         };
         out.items.clear();
         out.items.reserve(args.corners.items.len());
+        let run_clip = self.marker_cells > 2 && self.config.polish_radius > 0.0;
         for input in &args.corners.items {
             let mut refined = refine_from(plane, *input, self.config, &mut self.last_report);
-            if self.marker_cells > 2
+            if run_clip
                 && refined.refined
                 && let Some(corrected) = clip_correct(plane, refined.corners, self.marker_cells)
             {
@@ -461,10 +462,11 @@ impl CornerRefiner {
                 Vec::<(usize, Vec<RefinedQuad>, CornerRefineReport)>::new(),
             );
 
+        let run_clip = marker_cells > 2 && config.polish_radius > 0.0;
         exec.run_bands(corners.len(), |band_idx, range| {
             let refine_one = |input: &RefinedQuad, report: &mut CornerRefineReport| {
                 let mut refined = refine_from(plane, *input, config, report);
-                if marker_cells > 2
+                if run_clip
                     && refined.refined
                     && let Some(corrected) = clip_correct(plane, refined.corners, marker_cells)
                 {
@@ -808,12 +810,19 @@ fn refine_pass_timed<C: StageLapLive>(
                 .min(1.0 - acute_trim(b, corners[(side + 2) % 4], a, side_radius, length));
             (first, span) = (start, end - start);
         }
-        for k in 0..samples {
-            let t = first + span * k as f32 / (samples - 1) as f32;
-            let p = PointF {
-                x: (b.x - a.x) * t + a.x,
-                y: (b.y - a.y) * t + a.y,
-            };
+        let measure_ramp = wide && config.polish_radius > 0.0;
+        let inv_denom = 1.0 / (samples - 1) as f32;
+        let dx_ab = b.x - a.x;
+        let dy_ab = b.y - a.y;
+        let step_t = span * inv_denom;
+        let mut px = dx_ab * first + a.x;
+        let mut py = dy_ab * first + a.y;
+        let step_px = dx_ab * step_t;
+        let step_py = dy_ab * step_t;
+        for _ in 0..samples {
+            let p = PointF { x: px, y: py };
+            px += step_px;
+            py += step_py;
             if C::LIVE {
                 // Four plane bytes per bilinear profile sample.
                 phases.sample_loads +=
@@ -826,7 +835,7 @@ fn refine_pass_timed<C: StageLapLive>(
                 side_radius,
                 config.min_step,
                 centroid,
-                wide,
+                measure_ramp,
             ) {
                 ramp_sum += ramp;
                 ramp_n += 1;
@@ -846,13 +855,16 @@ fn refine_pass_timed<C: StageLapLive>(
         clock.lap(&mut phases.fit);
     }
     let mut refined = [PointF::default(); 4];
+    let max_disp_sq = (2.0 * max_radius) * (2.0 * max_radius);
     for corner in 0..4 {
         let Some(point) = intersect(lines[(corner + 3) % 4], lines[corner]) else {
             clock.lap(&mut phases.intersect);
             return None;
         };
         refined[corner] = point;
-        if distance(refined[corner], corners[corner]) > 2.0 * max_radius {
+        let dx = refined[corner].x - corners[corner].x;
+        let dy = refined[corner].y - corners[corner].y;
+        if dx * dx + dy * dy > max_disp_sq {
             clock.lap(&mut phases.intersect);
             return None;
         }
@@ -913,7 +925,6 @@ fn edge_offset(
     if n < 3 {
         return None;
     }
-    let mut values = [0.0f32; MAX_PROFILE];
     let start = PointF {
         x: p.x - normal.x * radius,
         y: p.y - normal.y * radius,
@@ -924,7 +935,46 @@ fn edge_offset(
     };
     let last = (n - 1) as f32;
     let end = (step.x * last + start.x, step.y * last + start.y);
-    if plane.segment_is_interior((start.x, start.y), end) {
+    let interior = plane.segment_is_interior((start.x, start.y), end);
+    // Pure integer Q22 fast-path for `CornerRefinerConfig::FAST` (`!centroid && !ramp`):
+    // avoids converting all `n` profile samples to `f32`, doing central differences and
+    // argmax in `i32` and casting only the 3-point parabolic stencil to `f32`.
+    if interior && !centroid && !ramp {
+        const Q22_SCALE: f32 = 4_194_304.0;
+        const INV_Q22: f32 = 1.0 / Q22_SCALE;
+        let mut q22 = [0i32; MAX_PROFILE];
+        plane.bilinear_interior_steps_q22((start.x, start.y), (step.x, step.y), &mut q22[..n]);
+        let gradient_len = n - 2;
+        let mut best = 0usize;
+        let mut peak = q22[2] - q22[0];
+        for g in 1..gradient_len {
+            let value = q22[g + 2] - q22[g];
+            if value >= peak {
+                peak = value;
+                best = g;
+            }
+        }
+        let min_step_q22 = (min_step * Q22_SCALE) as i32;
+        if peak < min_step_q22 {
+            return None;
+        }
+        let mut shift = 0.0f32;
+        if best > 0 && best + 1 < gradient_len {
+            let left = q22[best + 1] - q22[best - 1];
+            let right = q22[best + 3] - q22[best + 1];
+            let denom = (left - 2 * peak + right) as f32;
+            if denom.abs() > 1.0 {
+                shift = (0.5 * (left - right) as f32 / denom).clamp(-0.5, 0.5);
+            }
+        }
+        return Some((
+            -radius + ((best + 1) as f32 + shift) * PROFILE_STEP,
+            peak as f32 * INV_Q22,
+            0.0,
+        ));
+    }
+    let mut values = [0.0f32; MAX_PROFILE];
+    if interior {
         plane.bilinear_interior_steps((start.x, start.y), (step.x, step.y), &mut values[..n]);
     } else {
         for (j, value) in values.iter_mut().enumerate().take(n) {

@@ -401,6 +401,46 @@ impl<'a> StridedLuma<'a> {
             y = y.wrapping_add(dy);
         }
     }
+
+    /// Samples an interior segment directly into Q22 `i32` fixed-point values
+    /// (`luma * 4_194_304`, range `0..=1_069_547_520 < i32::MAX`), avoiding
+    /// per-sample `i32 -> f32` conversion and float scaling when callers only
+    /// need linear differences and a scale-invariant peak ratio.
+    #[inline]
+    pub(crate) fn bilinear_interior_steps_q22(
+        &self,
+        start: (f32, f32),
+        step: (f32, f32),
+        out: &mut [i32],
+    ) {
+        const SCALE: f32 = 65_536.0;
+        let mut x = (start.0 * SCALE) as i32;
+        let mut y = (start.1 * SCALE) as i32;
+        let dx = (step.0 * SCALE) as i32;
+        let dy = (step.1 * SCALE) as i32;
+        let data = self.data;
+        let stride = self.stride;
+        for value in out {
+            let x0 = (x >> 16) as usize;
+            let y0 = (y >> 16) as usize;
+            let fx = (x >> 5) & 0x7ff;
+            let fy = (y >> 5) & 0x7ff;
+            let base = y0 * stride + x0;
+            let rows = &data[base..base + stride + 2];
+            eidos_core::dataflow::add(eidos_core::dataflow::SAMPLES, 1);
+            eidos_core::dataflow::touch(rows.as_ptr(), 2);
+            eidos_core::dataflow::touch(rows[stride..].as_ptr(), 2);
+            let p00 = i32::from(rows[0]);
+            let p10 = i32::from(rows[1]);
+            let p01 = i32::from(rows[stride]);
+            let p11 = i32::from(rows[stride + 1]);
+            let top = (p00 << 11) + (p10 - p00) * fx;
+            let bot = (p01 << 11) + (p11 - p01) * fx;
+            *value = (top << 11) + (bot - top) * fy;
+            x = x.wrapping_add(dx);
+            y = y.wrapping_add(dy);
+        }
+    }
 }
 
 #[cfg(test)]

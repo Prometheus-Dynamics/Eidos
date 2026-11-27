@@ -628,16 +628,32 @@ pub(crate) fn check_geometry(
 ) -> Result<(), MarkerRejectReason> {
     let corners = quad.corners;
     if config.require_convex {
-        let mut sign = 0i128;
-        for i in 0..4 {
-            let (a, b, c) = (corners[i], corners[(i + 1) % 4], corners[(i + 2) % 4]);
-            // Exact: `i64` differences, `i128` products.
-            let d = |p: i32, q: i32| i128::from(i64::from(p) - i64::from(q));
-            let cross = d(b.x, a.x) * d(c.y, b.y) - d(b.y, a.y) * d(c.x, b.x);
-            if cross == 0 || (sign != 0 && cross.signum() != sign) {
-                return Err(MarkerRejectReason::NotConvex);
+        let small_coords = corners
+            .iter()
+            .all(|c| c.x.unsigned_abs() < (1 << 29) && c.y.unsigned_abs() < (1 << 29));
+        if small_coords {
+            let mut sign = 0i64;
+            for i in 0..4 {
+                let (a, b, c) = (corners[i], corners[(i + 1) % 4], corners[(i + 2) % 4]);
+                let cross = i64::from(b.x - a.x) * i64::from(c.y - b.y)
+                    - i64::from(b.y - a.y) * i64::from(c.x - b.x);
+                if cross == 0 || (sign != 0 && cross.signum() != sign) {
+                    return Err(MarkerRejectReason::NotConvex);
+                }
+                sign = cross.signum();
             }
-            sign = cross.signum();
+        } else {
+            let mut sign = 0i128;
+            for i in 0..4 {
+                let (a, b, c) = (corners[i], corners[(i + 1) % 4], corners[(i + 2) % 4]);
+                // Exact fallback for extreme i32 coordinates.
+                let d = |p: i32, q: i32| i128::from(i64::from(p) - i64::from(q));
+                let cross = d(b.x, a.x) * d(c.y, b.y) - d(b.y, a.y) * d(c.x, b.x);
+                if cross == 0 || (sign != 0 && cross.signum() != sign) {
+                    return Err(MarkerRejectReason::NotConvex);
+                }
+                sign = cross.signum();
+            }
         }
     }
     let mut perimeter = 0.0f32;
@@ -691,14 +707,14 @@ pub(crate) fn check_grid(
             expected_key & key_bit_for_index(index, byte_count) != 0
         }
     };
-    let (mut bright_sum, mut bright_count) = (0u64, 0u64);
-    let (mut dark_sum, mut dark_count) = (0u64, 0u64);
+    let (mut bright_sum, mut bright_count) = (0u32, 0u32);
+    let (mut dark_sum, mut dark_count) = (0u32, 0u32);
     for gy in 0..sample_size {
         for gx in 0..sample_size {
             if is_unknown(gy * sample_size + gx) {
                 continue;
             }
-            let value = u64::from(values[gy * sample_size + gx]);
+            let value = u32::from(values[gy * sample_size + gx]);
             if expects_bright(gx, gy) {
                 bright_sum += value;
                 bright_count += 1;
@@ -711,10 +727,11 @@ pub(crate) fn check_grid(
     if bright_count == 0 || dark_count == 0 {
         return Err(MarkerRejectReason::LowContrast);
     }
-    // Class means scaled by both counts, to stay in integers.
+    // Class means scaled by both counts, to stay in 32-bit integers
+    // (`sample_size <= 9`, so `sum <= 20_655` and `value * scale2 <= 836_400`).
     let bright_scaled = bright_sum * dark_count;
     let dark_scaled = dark_sum * bright_count;
-    let min_delta = u64::from(config.min_contrast) * bright_count * dark_count;
+    let min_delta = u32::from(config.min_contrast) * bright_count * dark_count;
     if bright_scaled < dark_scaled + min_delta {
         return Err(MarkerRejectReason::LowContrast);
     }
@@ -730,7 +747,7 @@ pub(crate) fn check_grid(
             if is_unknown(gy * sample_size + gx) {
                 continue;
             }
-            let reads_bright = u64::from(values[gy * sample_size + gx]) * scale2 >= midpoint2;
+            let reads_bright = u32::from(values[gy * sample_size + gx]) * scale2 >= midpoint2;
             if is_border_cell(gx, gy, sample_size, border_bits) {
                 border_cells += 1;
                 border_errors += u32::from(reads_bright);
