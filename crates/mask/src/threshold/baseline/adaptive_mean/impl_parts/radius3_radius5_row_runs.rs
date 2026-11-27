@@ -846,7 +846,10 @@ pub(crate) fn radius3_row_bits_into_runs<const STRIDE: usize>(
             for px in from..middle_start {
                 bits |= u32::from(pixel(px)) << (px - from);
             }
-            append_bit_runs_u32(bits, middle_start - from, from, run_start, runs);
+            let len = middle_start - from;
+            runs.with_reserved_row(len / 2 + 2, |writer| {
+                append_bit_runs_u32(bits, len, from, run_start, writer);
+            });
         }
         if middle_end > middle_start {
             let sums = &column_sums[middle_start - RADIUS..middle_end + RADIUS];
@@ -905,7 +908,10 @@ pub(crate) fn radius3_row_bits_into_runs<const STRIDE: usize>(
             for px in middle_end..to {
                 bits |= u32::from(pixel(px)) << (px - middle_end);
             }
-            append_bit_runs_u32(bits, to - middle_end, middle_end, run_start, runs);
+            let len = to - middle_end;
+            runs.with_reserved_row(len / 2 + 2, |writer| {
+                append_bit_runs_u32(bits, len, middle_end, run_start, writer);
+            });
         }
         return;
     }
