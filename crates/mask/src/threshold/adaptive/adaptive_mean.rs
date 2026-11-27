@@ -366,6 +366,198 @@ impl AdaptiveMeanThreshold {
         )
     }
 
+    /// Thresholds `src` into per-row foreground runs in `dst` using `exec` to
+    /// dispatch disjoint row bands across one or more homogeneous or
+    /// heterogeneous workers.
+    ///
+    /// Produces run-for-run identical output to
+    /// [`Self::apply_compact_runs_with_polarity`] regardless of worker count or
+    /// band weights.
+    pub fn apply_compact_runs_with_executor(
+        &mut self,
+        src: &FrameLease,
+        dst: &mut CompactRunImage,
+        polarity: ThresholdPolarity,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<()> {
+        if exec.worker_count() <= 1 {
+            return self.apply_compact_runs_with_polarity(src, dst, polarity);
+        }
+        let source = luma_source(src, LumaPolicy::PreferNative)?;
+        if !matches!(
+            source.kind(),
+            LumaSourceKind::Native | LumaSourceKind::Nv12 | LumaSourceKind::Yuyv
+        ) {
+            return self.apply_compact_runs_with_polarity(src, dst, polarity);
+        }
+        let source_rows = source.rows()?;
+        let width = source_rows.width();
+        let height = source_rows.len();
+        drop(source_rows);
+        if height < exec.worker_count().saturating_mul(4) {
+            return self.apply_compact_runs_with_polarity(src, dst, polarity);
+        }
+
+        self.diagnostics = AdaptiveMeanThresholdDiagnostics::default();
+        let config = self.config;
+        let bands = eidos_core::sync::Mutex::new(Vec::<(usize, CompactRunImage)>::new());
+        let first_err = eidos_core::sync::Mutex::new(None::<EidosError>);
+
+        exec.run_bands(height, |band_idx, y_range| {
+            let mut local_op = Self::new(config);
+            let mut local_runs = CompactRunImage::default();
+            match local_op.apply_compact_runs_range_with_polarity(
+                src,
+                &mut local_runs,
+                polarity,
+                y_range.start,
+                y_range.end,
+            ) {
+                Ok(()) => {
+                    let mut guard = match bands.lock() {
+                        Ok(g) => g,
+                        Err(p) => p.into_inner(),
+                    };
+                    guard.push((band_idx, local_runs));
+                }
+                Err(err) => {
+                    let mut guard = match first_err.lock() {
+                        Ok(g) => g,
+                        Err(p) => p.into_inner(),
+                    };
+                    if guard.is_none() {
+                        *guard = Some(err);
+                    }
+                }
+            }
+        });
+
+        if let Some(err) = match first_err.into_inner() {
+            Ok(e) => e,
+            Err(p) => p.into_inner(),
+        } {
+            return Err(err);
+        }
+
+        let mut collected = match bands.into_inner() {
+            Ok(v) => v,
+            Err(p) => p.into_inner(),
+        };
+        collected.sort_unstable_by_key(|(idx, _)| *idx);
+
+        dst.reset_dimensions(width as u32, height as u32)?;
+        let total_runs: usize = collected.iter().map(|(_, b)| b.runs.len()).sum();
+        dst.runs.reserve(total_runs);
+        let mut row_cursor = 0usize;
+        dst.row_offsets[0] = 0;
+        for (_, band) in collected {
+            let base = dst.runs.len();
+            dst.runs.extend_from_slice(&band.runs);
+            let band_h = band.height as usize;
+            for y in 0..band_h {
+                dst.row_offsets[row_cursor + y + 1] = base + band.row_offsets[y + 1];
+            }
+            row_cursor += band_h;
+        }
+        dst.current_row_start = dst.row_offsets[height.saturating_sub(1)];
+        Ok(())
+    }
+
+    /// Thresholds `args.src` into `args.dst` with `polarity`, dispatching
+    /// disjoint row bands through `exec`.
+    ///
+    /// Produces byte-identical output to [`Self::apply_with_polarity`]
+    /// regardless of worker count or heterogeneous band weights.
+    pub fn apply_with_polarity_and_executor(
+        &mut self,
+        args: ThresholdArgs<'_>,
+        polarity: ThresholdPolarity,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<()> {
+        if exec.worker_count() <= 1 {
+            return self.apply_with_polarity(args, polarity);
+        }
+        let source = luma_source(args.src, LumaPolicy::PreferNative)?;
+        if !matches!(
+            source.kind(),
+            LumaSourceKind::Native | LumaSourceKind::Nv12 | LumaSourceKind::Yuyv
+        ) {
+            return self.apply_with_polarity(args, polarity);
+        }
+        validate_same_dimensions(args.src, args.dst.as_frame())?;
+        validate_mask_dst(args.dst)?;
+        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+        validate_writable(args.dst.as_frame_mut())?;
+
+        let source_rows = source.rows()?;
+        let width = source_rows.width();
+        let height = source_rows.len();
+        drop(source_rows);
+        if height < exec.worker_count().saturating_mul(4) {
+            return self.apply_with_polarity(args, polarity);
+        }
+
+        let dst_shape = args.dst.as_frame().plane_shape(0)?;
+        if height != dst_shape.height || width != dst_shape.row_bytes {
+            return Err(EidosError::IncompatibleFrames {
+                reason: "adaptive threshold source luma shape and destination mask shape differ",
+            });
+        }
+
+        self.diagnostics = AdaptiveMeanThresholdDiagnostics::default();
+        let config = self.config;
+        let src = args.src;
+        let mut write = args
+            .dst
+            .as_frame_mut()
+            .write()
+            .ok_or(EidosError::FrameNotWritable {
+                mutability: eidos_core::FrameMutability::ReadOnly,
+            })?;
+        let dst_plane = write.plane(0).ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "adaptive threshold destination plane is missing",
+        })?;
+        let dst_stride = dst_plane.stride;
+        let dst_data = dst_plane.data;
+        let first_err = eidos_core::sync::Mutex::new(None::<EidosError>);
+
+        exec.run_bands_mut(height, dst_stride, dst_data, |_idx, y_range, dst_band| {
+            let mut local_op = Self::new(config);
+            let mut local_runs = CompactRunImage::default();
+            if let Err(err) = local_op.apply_compact_runs_range_with_polarity(
+                src,
+                &mut local_runs,
+                polarity,
+                y_range.start,
+                y_range.end,
+            ) {
+                let mut guard = match first_err.lock() {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+                if guard.is_none() {
+                    *guard = Some(err);
+                }
+                return;
+            }
+            for local_y in 0..y_range.len() {
+                let row = &mut dst_band[local_y * dst_stride..local_y * dst_stride + width];
+                row.fill(0);
+                for run in local_runs.row_runs(local_y as u32) {
+                    row[usize::from(run.start_x)..usize::from(run.end_x)].fill(255);
+                }
+            }
+        });
+
+        if let Some(err) = match first_err.into_inner() {
+            Ok(e) => e,
+            Err(p) => p.into_inner(),
+        } {
+            return Err(err);
+        }
+        Ok(())
+    }
+
     pub fn apply_compact_runs_mask_range_with_polarity(
         &mut self,
         src: &FrameLease,
@@ -661,4 +853,120 @@ fn adaptive_mean_threshold_value(value: u8, window_sum: u32, count: u32, offset:
     let rounded_numerator = u64::from(window_sum) + u64::from(count / 2);
     let upper = (adjusted as u64 + 1).saturating_mul(u64::from(count));
     if rounded_numerator < upper { 255 } else { 0 }
+}
+
+#[cfg(test)]
+mod executor_tests {
+    use super::*;
+
+    struct TestScopedExecutor(&'static [u32]);
+
+    impl eidos_core::BandExecutor for TestScopedExecutor {
+        fn worker_count(&self) -> usize {
+            self.0.iter().filter(|&&w| w > 0).count().max(1)
+        }
+
+        fn run_bands<F>(&self, total_rows: usize, f: F)
+        where
+            F: Fn(usize, core::ops::Range<usize>) + Sync,
+        {
+            std::thread::scope(|s| {
+                eidos_core::for_each_weighted_band(total_rows, self.0, |idx, range| {
+                    let f_ref = &f;
+                    s.spawn(move || f_ref(idx, range));
+                });
+            });
+        }
+
+        fn run_bands_mut<F>(&self, total_rows: usize, dst_stride: usize, dst: &mut [u8], f: F)
+        where
+            F: Fn(usize, core::ops::Range<usize>, &mut [u8]) + Sync,
+        {
+            std::thread::scope(|s| {
+                eidos_core::for_each_weighted_band_mut(
+                    total_rows,
+                    dst_stride,
+                    dst,
+                    self.0,
+                    |idx, range, slice| {
+                        let f_ref = &f;
+                        s.spawn(move || f_ref(idx, range, slice));
+                    },
+                );
+            });
+        }
+    }
+
+    #[test]
+    fn adaptive_mean_compact_runs_and_mask_with_executor_match_serial() {
+        let (w, h) = (97usize, 79usize);
+        let pixels: Vec<u8> = (0..w * h)
+            .map(|i| {
+                let (x, y) = (i % w, i / w);
+                if (16..64).contains(&x) && (12..56).contains(&y) {
+                    if ((x / 8) + (y / 8)) % 2 == 0 {
+                        20
+                    } else {
+                        235
+                    }
+                } else {
+                    ((x * 5 + y * 11) % 190 + 30) as u8
+                }
+            })
+            .collect();
+        let src = eidos_frame::from_bytes(FourCc::R8, w as u32, h as u32, &pixels).expect("src");
+
+        for radius in [1usize, 3, 5] {
+            for polarity in [ThresholdPolarity::Binary, ThresholdPolarity::BinaryInv] {
+                let cfg = AdaptiveThresholdConfig { radius, offset: 7 };
+                let mut serial_op = AdaptiveMeanThreshold::new(cfg);
+                let mut want_runs = CompactRunImage::default();
+                serial_op
+                    .apply_compact_runs_with_polarity(&src, &mut want_runs, polarity)
+                    .expect("serial runs");
+                let mut want_mask = eidos_frame::allocate_mask(w as u32, h as u32).expect("mask");
+                serial_op
+                    .apply_with_polarity(
+                        ThresholdArgs {
+                            src: &src,
+                            dst: &mut want_mask,
+                        },
+                        polarity,
+                    )
+                    .expect("serial mask");
+                let want_bytes = want_mask.as_frame().to_visible_vec().expect("visible");
+
+                let mut exec_op = AdaptiveMeanThreshold::new(cfg);
+                for weights in [&[1u32][..], &[1, 1], &[9, 1], &[5, 3, 1], &[1, 1, 1, 1]] {
+                    let exec = TestScopedExecutor(weights);
+                    let mut got_runs = CompactRunImage::default();
+                    exec_op
+                        .apply_compact_runs_with_executor(&src, &mut got_runs, polarity, &exec)
+                        .expect("exec runs");
+                    assert_eq!(
+                        got_runs, want_runs,
+                        "runs radius={radius} polarity={polarity:?} weights={weights:?}"
+                    );
+
+                    let mut got_mask =
+                        eidos_frame::allocate_mask(w as u32, h as u32).expect("mask");
+                    exec_op
+                        .apply_with_polarity_and_executor(
+                            ThresholdArgs {
+                                src: &src,
+                                dst: &mut got_mask,
+                            },
+                            polarity,
+                            &exec,
+                        )
+                        .expect("exec mask");
+                    assert_eq!(
+                        got_mask.as_frame().to_visible_vec().expect("visible"),
+                        want_bytes,
+                        "mask radius={radius} polarity={polarity:?} weights={weights:?}"
+                    );
+                }
+            }
+        }
+    }
 }
