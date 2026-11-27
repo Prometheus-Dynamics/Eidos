@@ -601,12 +601,19 @@ fn decode_quads_into(
                 sample_corners = crate::corner_order::reverse_winding(sample_corners);
             }
             if placement == CellPlacement::Perspective {
-                // Only grids read by cells, and only quads with a perspective
-                // (a degenerate or non-convex quad reads the same again).
-                if !grid_sample_mode
-                    || grid_source.is_none()
-                    || !near_miss
-                    || projective_weights(sample_corners).is_none()
+                // Only grids read by cells, and only quads with a meaningful
+                // perspective shift (a degenerate, non-convex, or near-planar
+                // parallelogram quad reads the same cells again unless it is
+                // small enough to switch to point sampling).
+                let perspective_differs = match projective_weights(sample_corners) {
+                    None => false,
+                    Some([w1, w2, w3]) => {
+                        (w1 - 1.0).abs().max((w2 - 1.0).abs()).max((w3 - 1.0).abs()) >= 1.0e-3
+                            || cell_pitch(sample_corners, sample_size)
+                                < PERSPECTIVE_POINT_MAX_CELL_PX
+                    }
+                };
+                if !grid_sample_mode || grid_source.is_none() || !near_miss || !perspective_differs
                 {
                     break;
                 }
@@ -702,9 +709,22 @@ fn decode_quads_into(
                     )?,
                 };
                 clock.lap(&mut phases.sample);
-                // The grid's Otsu level, read once: the decode, the near-miss
-                // and weak tests and the dark-border test all split this grid.
-                let otsu = otsu_dark_level(&grid[..grid_count]);
+                // The grid's min/max span and Otsu level, read once: uniform
+                // interior cell blobs (`grid_contrast == 0`) skip the 256-bin
+                // Otsu sweep entirely, and flat patches (`grid_contrast < 8`)
+                // skip expensive low-correction nearest-code scans and retries.
+                let mut grid_min = u8::MAX;
+                let mut grid_max = 0u8;
+                for &v in &grid[..grid_count] {
+                    grid_min = grid_min.min(v);
+                    grid_max = grid_max.max(v);
+                }
+                let grid_contrast = grid_max.saturating_sub(grid_min);
+                let otsu = if grid_contrast == 0 {
+                    None
+                } else {
+                    otsu_dark_level(&grid[..grid_count])
+                };
                 let first = otsu_level_decode_timed(
                     decoder,
                     &grid[..grid_count],
@@ -719,9 +739,12 @@ fn decode_quads_into(
                 );
                 // Compute the nearest-code distance at most once for dictionaries
                 // correcting fewer than two bits (e.g. AprilTag 16h5, Aruco 4x4_50);
-                // skip entirely when `otsu` is `None` (zero-contrast uniform patch).
+                // skip when `otsu` is `None` or contrast is flat (`< 8`).
                 let mut low_corr_nearest: Option<u32> = None;
                 let mut measure_low_corr_nearest = || -> Option<u32> {
+                    if grid_contrast < 8 {
+                        return None;
+                    }
                     let dark_level = i16::from(otsu?);
                     Some(*low_corr_nearest.get_or_insert_with(|| {
                         let key = payload_key_above(
@@ -738,7 +761,9 @@ fn decode_quads_into(
                     near_miss = match &first {
                         Ok(_) => true,
                         Err(DecodeReject::TooManyCorrections { best_distance, max }) => {
-                            if *max >= 2 {
+                            if grid_contrast < 8 {
+                                false
+                            } else if *max >= 2 {
                                 *best_distance <= max.saturating_add(PERSPECTIVE_RETRY_SLACK_BITS)
                             } else {
                                 measure_low_corr_nearest().is_some_and(|dist| {
@@ -750,9 +775,16 @@ fn decode_quads_into(
                         Err(_) => false,
                     };
                 }
-                let can_weak_refine = weak_refine.is_some()
-                    && source.plane().is_some()
-                    && border_mostly_dark(otsu, &grid[..grid_count], sample_size, border_bits);
+                // `otsu_level_decode_timed` already checked `bright <= 50%`
+                // (identical to `WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT`) when
+                // `require_dark_border` is true and did not return `BorderNotDark`.
+                let border_dark_enough = if require_dark_border {
+                    otsu.is_some() && !matches!(first, Err(DecodeReject::BorderNotDark))
+                } else {
+                    border_mostly_dark(otsu, &grid[..grid_count], sample_size, border_bits)
+                };
+                let can_weak_refine =
+                    weak_refine.is_some() && source.plane().is_some() && border_dark_enough;
                 let weak = if !can_weak_refine {
                     false
                 } else {
@@ -763,7 +795,9 @@ fn decode_quads_into(
                         // dictionary correcting fewer than two bits (16h5 corrects
                         // none) measures its nearest code here.
                         Err(DecodeReject::TooManyCorrections { best_distance, max }) => {
-                            if *max >= 2 {
+                            if grid_contrast < 8 {
+                                false
+                            } else if *max >= 2 {
                                 *best_distance <= max.saturating_add(1)
                             } else {
                                 measure_low_corr_nearest().is_some_and(|dist| {
