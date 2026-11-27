@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg(not(target_pointer_width = "32"))]
 const HISTOGRAM_LANES: usize = 8;
 
 /// Identifies where the luma samples live after the histogram pass.
@@ -13,14 +14,17 @@ pub(crate) enum GlobalThresholdLumaLocation {
     Destination,
 }
 
+#[cfg(not(target_pointer_width = "32"))]
 trait HistogramCounter: Copy {
     const ZERO: Self;
 
     fn increment(&mut self);
     fn as_u64(self) -> u64;
+    #[cfg(feature = "rayon")]
     fn from_u64(value: u64) -> Self;
 }
 
+#[cfg(not(target_pointer_width = "32"))]
 impl HistogramCounter for u32 {
     const ZERO: Self = 0;
 
@@ -34,11 +38,13 @@ impl HistogramCounter for u32 {
         u64::from(self)
     }
 
+    #[cfg(feature = "rayon")]
     fn from_u64(value: u64) -> Self {
         value.min(u64::from(u32::MAX)) as u32
     }
 }
 
+#[cfg(not(target_pointer_width = "32"))]
 impl HistogramCounter for u64 {
     const ZERO: Self = 0;
 
@@ -52,15 +58,18 @@ impl HistogramCounter for u64 {
         self
     }
 
+    #[cfg(feature = "rayon")]
     fn from_u64(value: u64) -> Self {
         value
     }
 }
 
+#[cfg(not(target_pointer_width = "32"))]
 struct SplitHistogram<Counter: HistogramCounter> {
     lanes: [[Counter; 256]; HISTOGRAM_LANES],
 }
 
+#[cfg(not(target_pointer_width = "32"))]
 impl<Counter: HistogramCounter> SplitHistogram<Counter> {
     #[inline]
     fn new() -> Self {
@@ -92,6 +101,7 @@ impl<Counter: HistogramCounter> SplitHistogram<Counter> {
         }
     }
 
+    #[cfg(feature = "rayon")]
     fn merge(&mut self, other: &Self) {
         for (lane, other) in self.lanes.iter_mut().zip(&other.lanes) {
             for (count, other) in lane.iter_mut().zip(other) {
@@ -116,22 +126,137 @@ impl<Counter: HistogramCounter> SplitHistogram<Counter> {
     }
 }
 
+/// Accumulates directly into `histogram` with zero extra stack space.
+/// Used on 32-bit targets (where `SplitHistogram`'s 8 KB stack table risks
+/// overflowing MCU task stacks and hurts in-order cache locality) and for
+/// small frames (`<= 65,536` pixels) where zeroing+merging 8 KB costs more
+/// than direct accumulation.
+fn build_global_threshold_histogram_direct(
+    rows: &eidos_frame::LumaRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+    histogram: &mut [u32; 256],
+) -> EidosResult<GlobalThresholdLumaLocation> {
+    histogram.fill(0);
+    match rows.kind() {
+        LumaSourceKind::Native | LumaSourceKind::Nv12 => {
+            if let Some(data) = rows.contiguous_data() {
+                for &v in data {
+                    histogram[usize::from(v)] += 1;
+                }
+            } else {
+                let width = rows.width();
+                for y in 0..rows.len() {
+                    let row = rows.row(y)?;
+                    let data = row.data().get(..width).ok_or(
+                        EidosError::InvalidFrameDescriptor {
+                            reason: "native global-threshold histogram row is shorter than visible width",
+                        },
+                    )?;
+                    for &v in data {
+                        histogram[usize::from(v)] += 1;
+                    }
+                }
+            }
+            Ok(GlobalThresholdLumaLocation::Source)
+        }
+        LumaSourceKind::Yuyv => {
+            let width = rows.width();
+            let required = width
+                .checked_mul(2)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "YUYV global-threshold row byte count overflowed",
+                })?;
+            let mut result: EidosResult<()> = Ok(());
+            dst.for_each_row_mut(|y, mut dst_row| {
+                if result.is_err() {
+                    return;
+                }
+                let outcome = (|| -> EidosResult<()> {
+                    let src_row = rows.row(y)?;
+                    let src = src_row.data().get(..required).ok_or(
+                        EidosError::InvalidFrameDescriptor {
+                            reason: "YUYV global-threshold row is shorter than visible width",
+                        },
+                    )?;
+                    let dst = dst_row.data().get_mut(..width).ok_or(
+                        EidosError::InvalidFrameDescriptor {
+                            reason: "global threshold destination row is shorter than visible width",
+                        },
+                    )?;
+                    for (pixel, out) in src.chunks_exact(2).zip(dst.iter_mut()) {
+                        let v = pixel[0];
+                        *out = v;
+                        histogram[usize::from(v)] += 1;
+                    }
+                    Ok(())
+                })();
+                if let Err(error) = outcome {
+                    result = Err(error);
+                }
+            });
+            result?;
+            Ok(GlobalThresholdLumaLocation::Destination)
+        }
+        LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_) => {
+            let width = rows.width();
+            let mut result: EidosResult<()> = Ok(());
+            dst.for_each_row_mut(|y, mut dst_row| {
+                if result.is_err() {
+                    return;
+                }
+                let outcome = (|| -> EidosResult<()> {
+                    let src_row = rows.row(y)?;
+                    let dst = dst_row.data().get_mut(..width).ok_or(
+                        EidosError::InvalidFrameDescriptor {
+                            reason: "global threshold destination row is shorter than visible width",
+                        },
+                    )?;
+                    let copied = src_row.copy_luma_to(dst)?;
+                    if copied != width {
+                        return Err(EidosError::InvalidFrameDescriptor {
+                            reason: "packed global-threshold luma materialization was shorter than visible width",
+                        });
+                    }
+                    for &v in dst.iter() {
+                        histogram[usize::from(v)] += 1;
+                    }
+                    Ok(())
+                })();
+                if let Err(error) = outcome {
+                    result = Err(error);
+                }
+            });
+            result?;
+            Ok(GlobalThresholdLumaLocation::Destination)
+        }
+    }
+}
+
 pub(crate) fn build_global_threshold_histogram(
     rows: &eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
     histogram: &mut [u32; 256],
 ) -> EidosResult<GlobalThresholdLumaLocation> {
-    let use_u32_counters = rows
-        .width()
-        .checked_mul(rows.len())
-        .is_some_and(|pixels| pixels <= u32::MAX as usize);
-    if use_u32_counters {
-        build_global_threshold_histogram_with::<u32>(rows, dst, histogram)
-    } else {
-        build_global_threshold_histogram_with::<u64>(rows, dst, histogram)
+    #[cfg(target_pointer_width = "32")]
+    {
+        build_global_threshold_histogram_direct(rows, dst, histogram)
+    }
+    #[cfg(not(target_pointer_width = "32"))]
+    {
+        let pixels = rows.width().checked_mul(rows.len());
+        if pixels.is_some_and(|n| n <= 65_536) {
+            return build_global_threshold_histogram_direct(rows, dst, histogram);
+        }
+        let use_u32_counters = pixels.is_some_and(|n| n <= u32::MAX as usize);
+        if use_u32_counters {
+            build_global_threshold_histogram_with::<u32>(rows, dst, histogram)
+        } else {
+            build_global_threshold_histogram_with::<u64>(rows, dst, histogram)
+        }
     }
 }
 
+#[cfg(not(target_pointer_width = "32"))]
 fn build_global_threshold_histogram_with<Counter: HistogramCounter>(
     rows: &eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -157,6 +282,7 @@ fn build_global_threshold_histogram_with<Counter: HistogramCounter>(
     }
 }
 
+#[cfg(not(target_pointer_width = "32"))]
 fn materialize_packed_rows_then_histogram<Counter: HistogramCounter>(
     rows: &eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -194,6 +320,7 @@ fn materialize_packed_rows_then_histogram<Counter: HistogramCounter>(
     Ok(())
 }
 
+#[cfg(not(target_pointer_width = "32"))]
 fn accumulate_native_rows<Counter: HistogramCounter>(
     rows: &eidos_frame::LumaRows<'_>,
     histogram: &mut SplitHistogram<Counter>,
@@ -216,6 +343,7 @@ fn accumulate_native_rows<Counter: HistogramCounter>(
     Ok(())
 }
 
+#[cfg(not(target_pointer_width = "32"))]
 fn materialize_yuyv_rows<Counter: HistogramCounter>(
     rows: &eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::VisibleRowsMut<'_>,
@@ -257,6 +385,7 @@ fn materialize_yuyv_rows<Counter: HistogramCounter>(
     result
 }
 
+#[cfg(not(target_pointer_width = "32"))]
 #[inline]
 fn materialize_yuyv_row<Counter: HistogramCounter>(
     src: &[u8],
@@ -310,11 +439,13 @@ pub(crate) fn threshold_materialized_luma_rows(
 }
 
 /// A worker's histogram shard; it merges into `sink` when its task ends.
+#[cfg(all(feature = "rayon", not(target_pointer_width = "32")))]
 struct HistogramShard<'a> {
     split: SplitHistogram<u32>,
     sink: &'a eidos_core::sync::Mutex<SplitHistogram<u32>>,
 }
 
+#[cfg(all(feature = "rayon", not(target_pointer_width = "32")))]
 impl Drop for HistogramShard<'_> {
     fn drop(&mut self) {
         let mut sink = self
@@ -330,6 +461,18 @@ impl Drop for HistogramShard<'_> {
 /// histograms fold source rows; derived luma is materialized into the
 /// destination by the histogram pass and thresholded there in place, as the
 /// serial route does. Counts are integers, so shard order never matters.
+#[cfg(not(all(feature = "rayon", not(target_pointer_width = "32"))))]
+pub(crate) fn histogram_threshold_parallel(
+    _src: &eidos_core::FrameLease,
+    _rows: &eidos_frame::LumaRows<'_>,
+    _dst: &mut eidos_core::FrameLease,
+    _histogram: &mut [u32; 256],
+    _level_for_histogram: fn(&[u32; 256]) -> u8,
+) -> EidosResult<Option<(u8, eidos_frame::row_execution::ExecutionSummary)>> {
+    Ok(None)
+}
+
+#[cfg(all(feature = "rayon", not(target_pointer_width = "32")))]
 pub(crate) fn histogram_threshold_parallel(
     src: &eidos_core::FrameLease,
     rows: &eidos_frame::LumaRows<'_>,
