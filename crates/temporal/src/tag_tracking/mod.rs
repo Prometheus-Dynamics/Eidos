@@ -1178,6 +1178,127 @@ impl FrameChangeCue {
         Ok(previous.map(|()| total as f32 / count.max(1) as f32))
     }
 
+    /// Sparse level-equivalent change cue directly from any [`eidos_frame::DirectLumaFormat`]
+    /// strided plane (`Plane1Bpp`, `Bayer8`, `Yuyv`, `Uyvy`, `Rgb565Le`, `Rgb565Be`)
+    /// for `shift` in `1..=2`, with zero intermediate conversion buffer.
+    pub fn measure_box_direct_shifted(
+        &mut self,
+        fmt: eidos_frame::DirectLumaFormat,
+        data: &[u8],
+        stride: usize,
+        frame_width: usize,
+        frame_height: usize,
+        shift: u8,
+    ) -> eidos_core::EidosResult<Option<f32>> {
+        if matches!(
+            fmt,
+            eidos_frame::DirectLumaFormat::Plane1Bpp | eidos_frame::DirectLumaFormat::Bayer8
+        ) {
+            return self.measure_box_plane_shifted(data, stride, frame_width, frame_height, shift);
+        }
+        let shift = shift.clamp(1, 2);
+        let width = frame_width >> shift;
+        let height = frame_height >> shift;
+        let step = self.step;
+        let previous = (self.size == Some((width, height))).then_some(());
+        let per_row = width.div_ceil(step);
+        let count = per_row * height.div_ceil(step);
+        if previous.is_none() {
+            self.samples.clear();
+            self.samples.resize(count, 0);
+        }
+        let scale = 1usize << shift;
+        let frame_w_bytes = width * scale * 2;
+        let stride_x_bytes = step * scale * 2;
+        let mut total = 0u32;
+        for (index, y) in (0..height).step_by(step).enumerate() {
+            let fy = y * scale;
+            let top_start = fy * stride;
+            let bot_start = (fy + 1) * stride;
+            let t = &data[top_start..top_start + frame_w_bytes];
+            let b = &data[bot_start..bot_start + frame_w_bytes];
+            let samples = &mut self.samples[index * per_row..(index + 1) * per_row];
+            let mut row_total = 0u32;
+            match fmt {
+                eidos_frame::DirectLumaFormat::Yuyv => {
+                    for ((old, tc), bc) in samples
+                        .iter_mut()
+                        .zip(t.chunks(stride_x_bytes))
+                        .zip(b.chunks(stride_x_bytes))
+                    {
+                        let sum = u16::from(tc[0])
+                            + u16::from(tc[2])
+                            + u16::from(bc[0])
+                            + u16::from(bc[2]);
+                        let value = ((sum + 2) >> 2) as u8;
+                        row_total += u32::from(value.abs_diff(*old));
+                        *old = value;
+                    }
+                }
+                eidos_frame::DirectLumaFormat::Uyvy => {
+                    for ((old, tc), bc) in samples
+                        .iter_mut()
+                        .zip(t.chunks(stride_x_bytes))
+                        .zip(b.chunks(stride_x_bytes))
+                    {
+                        let sum = u16::from(tc[1])
+                            + u16::from(tc[3])
+                            + u16::from(bc[1])
+                            + u16::from(bc[3]);
+                        let value = ((sum + 2) >> 2) as u8;
+                        row_total += u32::from(value.abs_diff(*old));
+                        *old = value;
+                    }
+                }
+                eidos_frame::DirectLumaFormat::Rgb565Le => {
+                    for ((old, tc), bc) in samples
+                        .iter_mut()
+                        .zip(t.chunks(stride_x_bytes))
+                        .zip(b.chunks(stride_x_bytes))
+                    {
+                        let sum = u16::from(eidos_frame::rgb565::rgb565_to_luma_u8(
+                            u16::from_le_bytes([tc[0], tc[1]]),
+                        )) + u16::from(eidos_frame::rgb565::rgb565_to_luma_u8(
+                            u16::from_le_bytes([tc[2], tc[3]]),
+                        )) + u16::from(eidos_frame::rgb565::rgb565_to_luma_u8(
+                            u16::from_le_bytes([bc[0], bc[1]]),
+                        )) + u16::from(eidos_frame::rgb565::rgb565_to_luma_u8(
+                            u16::from_le_bytes([bc[2], bc[3]]),
+                        ));
+                        let value = ((sum + 2) >> 2) as u8;
+                        row_total += u32::from(value.abs_diff(*old));
+                        *old = value;
+                    }
+                }
+                eidos_frame::DirectLumaFormat::Rgb565Be => {
+                    for ((old, tc), bc) in samples
+                        .iter_mut()
+                        .zip(t.chunks(stride_x_bytes))
+                        .zip(b.chunks(stride_x_bytes))
+                    {
+                        let sum = u16::from(eidos_frame::rgb565::rgb565_to_luma_u8(
+                            u16::from_be_bytes([tc[0], tc[1]]),
+                        )) + u16::from(eidos_frame::rgb565::rgb565_to_luma_u8(
+                            u16::from_be_bytes([tc[2], tc[3]]),
+                        )) + u16::from(eidos_frame::rgb565::rgb565_to_luma_u8(
+                            u16::from_be_bytes([bc[0], bc[1]]),
+                        )) + u16::from(eidos_frame::rgb565::rgb565_to_luma_u8(
+                            u16::from_be_bytes([bc[2], bc[3]]),
+                        ));
+                        let value = ((sum + 2) >> 2) as u8;
+                        row_total += u32::from(value.abs_diff(*old));
+                        *old = value;
+                    }
+                }
+                eidos_frame::DirectLumaFormat::Plane1Bpp
+                | eidos_frame::DirectLumaFormat::Bayer8 => unreachable!(),
+            }
+            total = total.saturating_add(row_total);
+        }
+        self.size = Some((width, height));
+        Ok(previous.map(|()| total as f32 / count.max(1) as f32))
+    }
+
     /// Starts [`Self::measure`] on a `width` x `height` frame whose rows
     /// arrive top to bottom: [`Self::advance_slices`] measures them as they
     /// come, [`Self::finish_slices`] the rest. Until it finishes, the

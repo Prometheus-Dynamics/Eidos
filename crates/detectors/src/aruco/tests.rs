@@ -1784,3 +1784,250 @@ fn bayer8_zero_copy_full_and_direct_relock_all_four_patterns_subpixel_accurate()
         assert_eq!(pr.candidate_quads, sr.candidate_quads, "tex q {weights:?}");
     }
 }
+
+/// Converts an R8 grayscale frame into packed 4:2:2 YUV (`YUYV`/`YVYU`/`UYVY`/`VYUY`)
+/// with non-trivial varying chroma bytes, or packed 16-bit RGB565 (`FOURCC_RGB565` /
+/// `FOURCC_RGB565_BE`) with slight color tint, returning `(packed_frame, r8_ref)`.
+fn pack_r8_to_direct_format(r8: &FrameLease, fourcc: FourCc) -> (FrameLease, FrameLease) {
+    let desc = r8.descriptor();
+    let (w, h) = (desc.width as usize, desc.height as usize);
+    let gray = r8.to_visible_vec().expect("r8 visible");
+    let mut packed = vec![0u8; w * h * 2];
+    let mut ref_luma = vec![0u8; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let idx = y * w + x;
+            let luma = gray[idx];
+            let chroma = (((x * 13 + y * 29) & 0x7f) + 64) as u8;
+            match fourcc {
+                FourCc::YUYV | FourCc::YVYU => {
+                    packed[idx * 2] = luma;
+                    packed[idx * 2 + 1] = chroma;
+                    ref_luma[idx] = luma;
+                }
+                FourCc::UYVY | FourCc::VYUY => {
+                    packed[idx * 2] = chroma;
+                    packed[idx * 2 + 1] = luma;
+                    ref_luma[idx] = luma;
+                }
+                c if c == eidos_frame::FOURCC_RGB565 || c == eidos_frame::FOURCC_RGB565_BE => {
+                    // Slight warm tint around luma so R, G, B are distinct channels.
+                    let r = luma.saturating_add(4);
+                    let g = luma;
+                    let b = luma.saturating_sub(6);
+                    let px = eidos_frame::rgb565::pack_rgb888(r, g, b);
+                    let bytes = if c == eidos_frame::FOURCC_RGB565 {
+                        px.to_le_bytes()
+                    } else {
+                        px.to_be_bytes()
+                    };
+                    packed[idx * 2..idx * 2 + 2].copy_from_slice(&bytes);
+                    ref_luma[idx] = eidos_frame::rgb565::rgb565_to_luma_u8(px);
+                }
+                other => panic!("unexpected fourcc {other:?}"),
+            }
+        }
+    }
+    let packed_frame =
+        eidos_frame::from_bytes(fourcc, desc.width, desc.height, &packed).expect("packed frame");
+    let ref_frame =
+        eidos_frame::from_bytes(FourCc::R8, desc.width, desc.height, &ref_luma).expect("ref r8");
+    (packed_frame, ref_frame)
+}
+
+#[test]
+fn yuyv_uyvy_rgb565_zero_copy_full_relock_occlusion_and_r8_parity() {
+    let assert_parity = |got: &TrackedTagOutput, want: &TrackedTagOutput, label: &str| {
+        assert_eq!(
+            got.validated.kept.items.len(),
+            want.validated.kept.items.len(),
+            "{label}: tag count mismatch"
+        );
+        for (wi, wd) in want.validated.kept.items.iter().enumerate() {
+            let gi = got
+                .validated
+                .kept
+                .items
+                .iter()
+                .position(|d| d.id == wd.id)
+                .unwrap_or_else(|| panic!("{label}: missing tag {}", wd.id));
+            let gc = got.refined.items[gi].corners;
+            let wc = want.refined.items[wi].corners;
+            for (g, w) in gc.iter().zip(wc.iter()) {
+                let err = ((g.x - w.x).powi(2) + (g.y - w.y).powi(2)).sqrt();
+                assert!(
+                    err <= 0.15,
+                    "{label}: tag {} corner parity error {err:.4} px > 0.15 px (got={g:?}, r8={w:?})",
+                    wd.id
+                );
+            }
+        }
+    };
+
+    for (fourcc, kind, dict, cell, w, h, shift) in [
+        (
+            FourCc::YUYV,
+            ArucoDictionaryKind::AprilTag16h5,
+            &eidos_aruco::dictionaries::DICT_APRILTAG_16H5,
+            16usize,
+            640usize,
+            480usize,
+            1u8,
+        ),
+        (
+            FourCc::UYVY,
+            ArucoDictionaryKind::AprilTag36h11,
+            &eidos_aruco::dictionaries::DICT_APRILTAG_36H11,
+            12usize,
+            1280usize,
+            720usize,
+            2u8,
+        ),
+        (
+            FourCc::YVYU,
+            ArucoDictionaryKind::AprilTag16h5,
+            &eidos_aruco::dictionaries::DICT_APRILTAG_16H5,
+            16usize,
+            640usize,
+            480usize,
+            1u8,
+        ),
+        (
+            FourCc::VYUY,
+            ArucoDictionaryKind::AprilTag16h5,
+            &eidos_aruco::dictionaries::DICT_APRILTAG_16H5,
+            16usize,
+            640usize,
+            480usize,
+            1u8,
+        ),
+        (
+            eidos_frame::FOURCC_RGB565,
+            ArucoDictionaryKind::AprilTag36h11,
+            &eidos_aruco::dictionaries::DICT_APRILTAG_36H11,
+            12usize,
+            1280usize,
+            720usize,
+            2u8,
+        ),
+        (
+            eidos_frame::FOURCC_RGB565_BE,
+            ArucoDictionaryKind::AprilTag16h5,
+            &eidos_aruco::dictionaries::DICT_APRILTAG_16H5,
+            16usize,
+            640usize,
+            480usize,
+            1u8,
+        ),
+    ] {
+        let (x0, y0) = (100usize, 100usize);
+        let (x1, y1) = (w - 260, h - 220);
+        let step = 28usize;
+
+        let r8_0 = multi_tag_scene(kind, w, h, &[(0, x0, y0, cell), (1, x1, y1, cell)]);
+        let r8_1 = multi_tag_scene(
+            kind,
+            w,
+            h,
+            &[(0, x0 + step, y0, cell), (1, x1 - step, y1, cell)],
+        );
+        let r8_2 = multi_tag_scene(
+            kind,
+            w,
+            h,
+            &[(0, x0 + 2 * step, y0, cell), (1, x1 - 2 * step, y1, cell)],
+        );
+        let r8_occ = multi_tag_scene(kind, w, h, &[(1, x1 - 2 * step, y1, cell)]);
+
+        let (f0, ref0) = pack_r8_to_direct_format(&r8_0, fourcc);
+        let (f1, ref1) = pack_r8_to_direct_format(&r8_1, fourcc);
+        let (f2, ref2) = pack_r8_to_direct_format(&r8_2, fourcc);
+        let (f_occ, ref_occ) = pack_r8_to_direct_format(&r8_occ, fourcc);
+
+        let make_det = || {
+            let mut cfg = TrackedTagConfig::FAST_TRACK;
+            cfg.tracking.full_search_every = 16;
+            TrackedTagDetector::new(TrackedTagStages::fast(dict), cfg).with_level_shift(shift)
+        };
+
+        let mut det = make_det();
+        let mut ref_det = make_det();
+        let mut out = TrackedTagOutput::default();
+        let mut ref_out = TrackedTagOutput::default();
+
+        // 1. FULL discovery via fused box-downscale adaptive-mean: exact parity vs R8.
+        let r0 = det.apply_frame_into(&f0, &mut out).expect("f0");
+        let _ = ref_det.apply_frame_into(&ref0, &mut ref_out).expect("ref0");
+        assert!(r0.plan.full_search.is_some());
+        assert_eq!(out.validated.kept.items.len(), 2, "{fourcc:?} f0 count");
+        assert_parity(&out, &ref_out, &format!("{fourcc:?} f0"));
+
+        // 2. First pan step establishes velocity via ROI fallback, with exact parity vs R8.
+        let r1 = det.apply_frame_into(&f1, &mut out).expect("f1");
+        let _ = ref_det.apply_frame_into(&ref1, &mut ref_out).expect("ref1");
+        assert!(r1.tracked_pass);
+        assert_eq!(out.validated.kept.items.len(), 2, "{fourcc:?} f1 count");
+        assert_parity(&out, &ref_out, &format!("{fourcc:?} f1"));
+
+        // 3. Sustained pan stays on direct_relock: 0 level_pixels, deferred change cue skipped.
+        let r2 = det.apply_frame_into(&f2, &mut out).expect("f2");
+        let _ = ref_det.apply_frame_into(&ref2, &mut ref_out).expect("ref2");
+        assert!(r2.tracked_pass);
+        assert_eq!(r2.direct_relock_hits, 2, "{fourcc:?} f2 relock");
+        assert_eq!(r2.level_pixels, 0, "{fourcc:?} f2 px");
+        assert!(r2.change.is_none(), "{fourcc:?} f2 change");
+        assert_parity(&out, &ref_out, &format!("{fourcc:?} f2"));
+
+        // 4. Sudden stop stays on direct_relock with 0 level_pixels and <= 0.15 px parity.
+        let r_stop = det.apply_frame_into(&f2, &mut out).expect("stop");
+        let _ = ref_det
+            .apply_frame_into(&ref2, &mut ref_out)
+            .expect("ref_stop");
+        assert_eq!(r_stop.direct_relock_hits, 2, "{fourcc:?} stop relock");
+        assert_eq!(r_stop.level_pixels, 0, "{fourcc:?} stop px");
+        assert!(r_stop.change.is_none(), "{fourcc:?} stop change");
+        assert_parity(&out, &ref_out, &format!("{fourcc:?} stop"));
+
+        // 5. Occlusion of tag 0: 0 hallucinations, deferred change cue triggers on miss.
+        let r_occ = det.apply_frame_into(&f_occ, &mut out).expect("occ");
+        let _ = ref_det
+            .apply_frame_into(&ref_occ, &mut ref_out)
+            .expect("ref_occ");
+        assert_eq!(r_occ.direct_relock_hits, 1, "{fourcc:?} occ");
+        assert!(r_occ.change.is_some(), "{fourcc:?} occ change");
+        let ids: Vec<u32> = out.validated.kept.items.iter().map(|d| d.id).collect();
+        assert_eq!(ids, vec![1], "{fourcc:?} hallucinated occluded tag 0");
+    }
+
+    // 6. Multi-core bit-for-bit determinism for YUYV and RGB565 on 720p shift=2 FULL.
+    let r8_tex = multi_tag_scene(
+        ArucoDictionaryKind::AprilTag36h11,
+        1280,
+        720,
+        &[(0, 140, 120, 12), (1, 900, 420, 12), (2, 520, 260, 12)],
+    );
+    let dict = &eidos_aruco::dictionaries::DICT_APRILTAG_36H11;
+    for fourcc in [FourCc::YUYV, eidos_frame::FOURCC_RGB565] {
+        let (f_tex, _) = pack_r8_to_direct_format(&r8_tex, fourcc);
+        let mut serial = TrackedTagDetector::new_fast_coarse(dict);
+        let mut want = TrackedTagOutput::default();
+        let sr = serial.apply_frame_into(&f_tex, &mut want).expect("serial");
+        assert_eq!(want.validated.kept.items.len(), 3, "{fourcc:?} tex");
+        for weights in [&[1u32][..], &[1, 1], &[5, 3, 1]] {
+            let mut par = TrackedTagDetector::new_fast_coarse(dict);
+            let mut got = TrackedTagOutput::default();
+            let pr = par
+                .apply_frame_into_with_executor(&f_tex, &mut got, &TestScopedExecutor(weights))
+                .expect("par");
+            assert_eq!(
+                got.validated.kept, want.validated.kept,
+                "{fourcc:?} {weights:?}"
+            );
+            assert_eq!(got.refined, want.refined, "{fourcc:?} ref {weights:?}");
+            assert_eq!(
+                pr.candidate_quads, sr.candidate_quads,
+                "{fourcc:?} q {weights:?}"
+            );
+        }
+    }
+}

@@ -5,7 +5,8 @@ use crate::EidosResult;
 use eidos_core::FrameLease;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
-use eidos_frame::{LumaPolicy, LumaSourceKind, luma_source};
+use eidos_frame::rgb565::rgb565_to_luma_u8;
+use eidos_frame::{DirectLumaFormat, LumaPolicy, LumaSourceKind, luma_source};
 
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 pub(crate) mod neon;
@@ -14,90 +15,118 @@ mod rvv;
 #[cfg(all(feature = "x86", target_arch = "x86_64"))]
 pub(crate) mod x86;
 
-/// One-byte luma (or raw Bayer8 CFA) plane read in place, with its row stride.
+/// Direct zero-copy luma plane read in place, with its row stride and
+/// [`DirectLumaFormat`] (`Plane1Bpp`, `Bayer8`, `Yuyv`, `Uyvy`, `Rgb565Le`,
+/// or `Rgb565Be`).
 ///
-/// When `bayer` is `true`, every pixel sample (`mean3x3`, `bilinear`, and
-/// fixed-point interior steps) evaluates exact zero-phase-shift 2×2 Bayer
-/// luminance `(R + 2G + B) / 4` directly from the raw mosaic with zero
-/// intermediate buffer and zero full-frame demosaic.
+/// - `Plane1Bpp`: native 1-byte-per-pixel luma (`R8`, `GREY`, `NV12` Y plane).
+/// - `Bayer8`: exact zero-phase-shift 2×2 Bayer luminance `(R + 2G + B) / 4`.
+/// - `Yuyv` / `Uyvy`: packed 4:2:2 YUV reading Y bytes directly at stride 2.
+/// - `Rgb565Le` / `Rgb565Be`: packed 16-bit RGB565 evaluating fast integer
+///   luma `(r * 77 + g * 150 + b * 29) >> 8` on the fly with zero buffer.
 #[derive(Clone, Copy)]
 pub(crate) struct StridedLuma<'a> {
     data: &'a [u8],
     stride: usize,
     width: usize,
     height: usize,
-    bayer: bool,
+    format: DirectLumaFormat,
 }
 
 impl<'a> StridedLuma<'a> {
     pub(crate) fn new(data: &'a [u8], stride: usize, width: usize, height: usize) -> Option<Self> {
-        Self::new_with_bayer(data, stride, width, height, false)
+        Self::new_with_format(data, stride, width, height, DirectLumaFormat::Plane1Bpp)
     }
 
+    #[cfg(test)]
     pub(crate) fn new_bayer(
         data: &'a [u8],
         stride: usize,
         width: usize,
         height: usize,
     ) -> Option<Self> {
-        Self::new_with_bayer(data, stride, width, height, true)
+        Self::new_with_format(data, stride, width, height, DirectLumaFormat::Bayer8)
     }
 
-    fn new_with_bayer(
+    pub(crate) fn new_with_format(
         data: &'a [u8],
         stride: usize,
         width: usize,
         height: usize,
-        bayer: bool,
+        format: DirectLumaFormat,
     ) -> Option<Self> {
-        if width == 0 || height == 0 || stride < width {
+        let row_bytes = width.checked_mul(format.bytes_per_pixel())?;
+        if width == 0 || height == 0 || stride < row_bytes {
             return None;
         }
-        let required = (height - 1).checked_mul(stride)?.checked_add(width)?;
+        let required = (height - 1).checked_mul(stride)?.checked_add(row_bytes)?;
         (data.len() >= required).then_some(Self {
             data,
             stride,
             width,
             height,
-            bayer,
+            format,
         })
+    }
+
+    #[inline(always)]
+    pub(crate) fn format(&self) -> DirectLumaFormat {
+        self.format
+    }
+
+    #[allow(dead_code)]
+    #[inline(always)]
+    pub(crate) fn is_plane_1bpp(&self) -> bool {
+        self.format == DirectLumaFormat::Plane1Bpp
     }
 
     #[allow(dead_code)]
     #[inline(always)]
     pub(crate) fn is_bayer(&self) -> bool {
-        self.bayer
+        self.format == DirectLumaFormat::Bayer8
     }
 }
 
-/// Owning `PlaneView` guard for a one-byte luma (or raw Bayer8) plane,
-/// borrowing out a `Copy` [`StridedLuma`].
+/// Owning `PlaneView` guard for a direct zero-copy luma plane (`Plane1Bpp`,
+/// `Bayer8`, `Yuyv`, `Uyvy`, `Rgb565Le`, or `Rgb565Be`), borrowing out a
+/// `Copy` [`StridedLuma`].
 pub(crate) struct StridedLumaGuard<'a> {
     plane: eidos_core::PlaneView<'a>,
     width: usize,
     height: usize,
-    bayer: bool,
+    format: DirectLumaFormat,
 }
 
 impl<'a> StridedLumaGuard<'a> {
     pub(crate) fn from_frame(frame: &'a FrameLease) -> EidosResult<Option<Self>> {
-        if eidos_frame::BayerPattern::from_fourcc(frame.format().code).is_some() {
-            let bayer = eidos_frame::bayer_source(frame)?;
-            let (width, height) = {
-                let rows = bayer.rows()?;
-                (rows.width(), rows.len())
-            };
+        let Some(format) = DirectLumaFormat::from_frame(frame) else {
+            return Ok(None);
+        };
+        if format != DirectLumaFormat::Plane1Bpp {
+            if !frame.can_read_planes() {
+                return Ok(None);
+            }
+            frame.validate_plane_layouts()?;
+            let shape = frame.plane_shape(0)?;
             let Some(plane) = frame.planes().into_iter().next() else {
                 return Ok(None);
             };
-            if StridedLuma::new_bayer(plane.data(), plane.stride(), width, height).is_none() {
+            if StridedLuma::new_with_format(
+                plane.data(),
+                plane.stride(),
+                shape.width,
+                shape.height,
+                format,
+            )
+            .is_none()
+            {
                 return Ok(None);
             }
             return Ok(Some(Self {
                 plane,
-                width,
-                height,
-                bayer: true,
+                width: shape.width,
+                height: shape.height,
+                format,
             }));
         }
         let source = luma_source(frame, LumaPolicy::PreferNative)?;
@@ -116,7 +145,7 @@ impl<'a> StridedLumaGuard<'a> {
             plane,
             width,
             height,
-            bayer: false,
+            format: DirectLumaFormat::Plane1Bpp,
         }))
     }
 
@@ -127,12 +156,29 @@ impl<'a> StridedLumaGuard<'a> {
             stride: self.plane.stride(),
             width: self.width,
             height: self.height,
-            bayer: self.bayer,
+            format: self.format,
         }
     }
 }
 
 impl<'a> StridedLuma<'a> {
+    #[inline(always)]
+    fn sample_packed2_at(&self, row_off: usize, x: usize) -> u8 {
+        let data = self.data;
+        let idx = row_off + x * 2;
+        match self.format {
+            DirectLumaFormat::Yuyv => data[idx],
+            DirectLumaFormat::Uyvy => data[idx + 1],
+            DirectLumaFormat::Rgb565Le => {
+                rgb565_to_luma_u8(u16::from_le_bytes([data[idx], data[idx + 1]]))
+            }
+            DirectLumaFormat::Rgb565Be => {
+                rgb565_to_luma_u8(u16::from_be_bytes([data[idx], data[idx + 1]]))
+            }
+            DirectLumaFormat::Plane1Bpp | DirectLumaFormat::Bayer8 => data[row_off + x],
+        }
+    }
+
     /// Rounded 3x3 mean around `(sx, sy)` with edge clamping; the same value
     /// as the contiguous decode sampler on a tight plane.
     #[inline(always)]
@@ -147,34 +193,59 @@ impl<'a> StridedLuma<'a> {
         let y2 = sy.saturating_add(1).clamp(0, max_y) as usize * self.stride;
         let data = self.data;
         eidos_core::dataflow::add(eidos_core::dataflow::SAMPLES, 1);
-        for row in [y0, y1, y2] {
-            eidos_core::dataflow::touch_at(data, row + x0, x2 - x0 + 1);
+        match self.format {
+            DirectLumaFormat::Plane1Bpp => {
+                for row in [y0, y1, y2] {
+                    eidos_core::dataflow::touch_at(data, row + x0, x2 - x0 + 1);
+                }
+                let sum = u16::from(data[y0 + x0])
+                    + u16::from(data[y0 + x1])
+                    + u16::from(data[y0 + x2])
+                    + u16::from(data[y1 + x0])
+                    + u16::from(data[y1 + x1])
+                    + u16::from(data[y1 + x2])
+                    + u16::from(data[y2 + x0])
+                    + u16::from(data[y2 + x1])
+                    + u16::from(data[y2 + x2]);
+                ((u32::from(sum + 4) * 7282) >> 16) as u8
+            }
+            DirectLumaFormat::Bayer8 => {
+                for row in [y0, y1, y2] {
+                    eidos_core::dataflow::touch_at(data, row + x0, x2 - x0 + 1);
+                }
+                // Symmetric (1,2,1)⊗(1,2,1)/16 tent filter: assigns exact weight 4/16
+                // to every Bayer CFA phase (R, G1, G2, B) regardless of (sx, sy) parity
+                // or pattern, yielding exact (R + 2G + B)/4 with zero phase shift.
+                let r0 = u16::from(data[y0 + x0])
+                    + (u16::from(data[y0 + x1]) << 1)
+                    + u16::from(data[y0 + x2]);
+                let r1 = u16::from(data[y1 + x0])
+                    + (u16::from(data[y1 + x1]) << 1)
+                    + u16::from(data[y1 + x2]);
+                let r2 = u16::from(data[y2 + x0])
+                    + (u16::from(data[y2 + x1]) << 1)
+                    + u16::from(data[y2 + x2]);
+                ((r0 + (r1 << 1) + r2 + 8) >> 4) as u8
+            }
+            DirectLumaFormat::Yuyv
+            | DirectLumaFormat::Uyvy
+            | DirectLumaFormat::Rgb565Le
+            | DirectLumaFormat::Rgb565Be => {
+                for row in [y0, y1, y2] {
+                    eidos_core::dataflow::touch_at(data, row + x0 * 2, (x2 - x0 + 1) * 2);
+                }
+                let sum = u16::from(self.sample_packed2_at(y0, x0))
+                    + u16::from(self.sample_packed2_at(y0, x1))
+                    + u16::from(self.sample_packed2_at(y0, x2))
+                    + u16::from(self.sample_packed2_at(y1, x0))
+                    + u16::from(self.sample_packed2_at(y1, x1))
+                    + u16::from(self.sample_packed2_at(y1, x2))
+                    + u16::from(self.sample_packed2_at(y2, x0))
+                    + u16::from(self.sample_packed2_at(y2, x1))
+                    + u16::from(self.sample_packed2_at(y2, x2));
+                ((u32::from(sum + 4) * 7282) >> 16) as u8
+            }
         }
-        if self.bayer {
-            // Symmetric (1,2,1)⊗(1,2,1)/16 tent filter: assigns exact weight 4/16
-            // to every Bayer CFA phase (R, G1, G2, B) regardless of (sx, sy) parity
-            // or pattern, yielding exact (R + 2G + B)/4 with zero phase shift.
-            let r0 = u16::from(data[y0 + x0])
-                + (u16::from(data[y0 + x1]) << 1)
-                + u16::from(data[y0 + x2]);
-            let r1 = u16::from(data[y1 + x0])
-                + (u16::from(data[y1 + x1]) << 1)
-                + u16::from(data[y1 + x2]);
-            let r2 = u16::from(data[y2 + x0])
-                + (u16::from(data[y2 + x1]) << 1)
-                + u16::from(data[y2 + x2]);
-            return ((r0 + (r1 << 1) + r2 + 8) >> 4) as u8;
-        }
-        let sum = u16::from(data[y0 + x0])
-            + u16::from(data[y0 + x1])
-            + u16::from(data[y0 + x2])
-            + u16::from(data[y1 + x0])
-            + u16::from(data[y1 + x1])
-            + u16::from(data[y1 + x2])
-            + u16::from(data[y2 + x0])
-            + u16::from(data[y2 + x1])
-            + u16::from(data[y2 + x2]);
-        ((sum + 4) / 9) as u8
     }
 
     /// The interior samples of a decode grid with RVV lanes, a row at a
@@ -189,7 +260,7 @@ impl<'a> StridedLuma<'a> {
         y: (&[f32], &[f32]),
         out: &mut [u8],
     ) -> bool {
-        if self.bayer {
+        if !self.is_plane_1bpp() {
             return false;
         }
         #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
@@ -227,7 +298,7 @@ impl<'a> StridedLuma<'a> {
     /// window would leave the plane.
     #[inline(always)]
     pub(crate) fn mean3x3_cells(&self, xs: &[f32], ys: &[f32], out: &mut [u8]) -> bool {
-        if self.bayer {
+        if !self.is_plane_1bpp() {
             return false;
         }
         #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
@@ -259,11 +330,39 @@ impl<'a> StridedLuma<'a> {
     /// plane (no clamping needed, so none is done).
     #[inline(always)]
     pub(crate) fn mean3x3_interior(&self, sx: i32, sy: i32) -> u8 {
-        if self.bayer {
-            self.mean3x3_interior_bayer(sx, sy)
-        } else {
-            self.mean3x3_interior_r8(sx, sy)
+        match self.format {
+            DirectLumaFormat::Plane1Bpp => self.mean3x3_interior_r8(sx, sy),
+            DirectLumaFormat::Bayer8 => self.mean3x3_interior_bayer(sx, sy),
+            DirectLumaFormat::Yuyv
+            | DirectLumaFormat::Uyvy
+            | DirectLumaFormat::Rgb565Le
+            | DirectLumaFormat::Rgb565Be => self.mean3x3_interior_packed2(sx, sy),
         }
+    }
+
+    /// Monomorphized packed 2-bpp (`YUYV`/`UYVY`/`RGB565`) interior 3x3 mean.
+    #[inline(always)]
+    pub(crate) fn mean3x3_interior_packed2(&self, sx: i32, sy: i32) -> u8 {
+        let x0 = sx as usize - 1;
+        let x1 = sx as usize;
+        let x2 = sx as usize + 1;
+        let y0 = (sy as usize - 1) * self.stride;
+        let y1 = sy as usize * self.stride;
+        let y2 = (sy as usize + 1) * self.stride;
+        eidos_core::dataflow::add(eidos_core::dataflow::SAMPLES, 1);
+        for row in [y0, y1, y2] {
+            eidos_core::dataflow::touch_at(self.data, row + x0 * 2, 6);
+        }
+        let sum = u16::from(self.sample_packed2_at(y0, x0))
+            + u16::from(self.sample_packed2_at(y0, x1))
+            + u16::from(self.sample_packed2_at(y0, x2))
+            + u16::from(self.sample_packed2_at(y1, x0))
+            + u16::from(self.sample_packed2_at(y1, x1))
+            + u16::from(self.sample_packed2_at(y1, x2))
+            + u16::from(self.sample_packed2_at(y2, x0))
+            + u16::from(self.sample_packed2_at(y2, x1))
+            + u16::from(self.sample_packed2_at(y2, x2));
+        ((u32::from(sum + 4) * 7282) >> 16) as u8
     }
 
     /// Monomorphized R8 interior 3x3 mean (avoids per-cell `self.bayer` check).
@@ -324,7 +423,7 @@ impl<'a> StridedLuma<'a> {
     /// positions outside the plane clamp to the edge. Not rounded.
     #[inline(always)]
     pub(crate) fn bilinear(&self, x: f32, y: f32) -> f32 {
-        if self.bayer {
+        if self.format == DirectLumaFormat::Bayer8 {
             return self.bayer_bilinear(x, y);
         }
         let max_x = (self.width - 1) as f32;
@@ -341,12 +440,25 @@ impl<'a> StridedLuma<'a> {
         let row1 = y1 * self.stride;
         let data = self.data;
         eidos_core::dataflow::add(eidos_core::dataflow::SAMPLES, 1);
-        eidos_core::dataflow::touch_at(data, row0 + x0, x1 - x0 + 1);
-        eidos_core::dataflow::touch_at(data, row1 + x0, x1 - x0 + 1);
-        let p00 = f32::from(data[row0 + x0]);
-        let p10 = f32::from(data[row0 + x1]);
-        let p01 = f32::from(data[row1 + x0]);
-        let p11 = f32::from(data[row1 + x1]);
+        let (p00, p10, p01, p11) = if self.format == DirectLumaFormat::Plane1Bpp {
+            eidos_core::dataflow::touch_at(data, row0 + x0, x1 - x0 + 1);
+            eidos_core::dataflow::touch_at(data, row1 + x0, x1 - x0 + 1);
+            (
+                f32::from(data[row0 + x0]),
+                f32::from(data[row0 + x1]),
+                f32::from(data[row1 + x0]),
+                f32::from(data[row1 + x1]),
+            )
+        } else {
+            eidos_core::dataflow::touch_at(data, row0 + x0 * 2, (x1 - x0 + 1) * 2);
+            eidos_core::dataflow::touch_at(data, row1 + x0 * 2, (x1 - x0 + 1) * 2);
+            (
+                f32::from(self.sample_packed2_at(row0, x0)),
+                f32::from(self.sample_packed2_at(row0, x1)),
+                f32::from(self.sample_packed2_at(row1, x0)),
+                f32::from(self.sample_packed2_at(row1, x1)),
+            )
+        };
         let top = (p10 - p00) * fx + p00;
         let bottom = (p11 - p01) * fx + p01;
         (bottom - top) * fy + top
@@ -404,7 +516,7 @@ impl<'a> StridedLuma<'a> {
     /// windows). The region is convex, so the endpoints decide.
     #[inline(always)]
     pub(crate) fn segment_is_interior(&self, a: (f32, f32), b: (f32, f32)) -> bool {
-        if self.bayer {
+        if self.format == DirectLumaFormat::Bayer8 {
             if self.width < 4 || self.height < 4 {
                 return false;
             }
@@ -434,9 +546,19 @@ impl<'a> StridedLuma<'a> {
         step: (f32, f32),
         out: &mut [f32],
     ) {
-        if self.bayer {
-            self.bayer_bilinear_steps_scalar(start, step, out);
-            return;
+        match self.format {
+            DirectLumaFormat::Plane1Bpp => {}
+            DirectLumaFormat::Bayer8 => {
+                self.bayer_bilinear_steps_scalar(start, step, out);
+                return;
+            }
+            DirectLumaFormat::Yuyv
+            | DirectLumaFormat::Uyvy
+            | DirectLumaFormat::Rgb565Le
+            | DirectLumaFormat::Rgb565Be => {
+                self.packed2_bilinear_steps_scalar(start, step, out);
+                return;
+            }
         }
         const ONE: f32 = 65536.0;
         #[cfg(target_pointer_width = "32")]
@@ -592,9 +714,19 @@ impl<'a> StridedLuma<'a> {
         if out.is_empty() {
             return;
         }
-        if self.bayer {
-            self.bayer_bilinear_steps_q22(start, step, out);
-            return;
+        match self.format {
+            DirectLumaFormat::Plane1Bpp => {}
+            DirectLumaFormat::Bayer8 => {
+                self.bayer_bilinear_steps_q22(start, step, out);
+                return;
+            }
+            DirectLumaFormat::Yuyv
+            | DirectLumaFormat::Uyvy
+            | DirectLumaFormat::Rgb565Le
+            | DirectLumaFormat::Rgb565Be => {
+                self.packed2_bilinear_steps_q22(start, step, out);
+                return;
+            }
         }
         const SCALE: f32 = 65_536.0;
         let mut x = (start.0 * SCALE) as i32;
@@ -771,6 +903,137 @@ impl<'a> StridedLuma<'a> {
                 start.1 + step.1 * offset as f32,
             );
             self.bayer_bilinear_steps_q22(s, step, &mut q22[..chunk]);
+            for k in 0..chunk {
+                out[offset + k] = (q22[k] as f32) * INV_SHIFT22;
+            }
+            offset += chunk;
+        }
+    }
+
+    #[inline]
+    fn packed2_bilinear_steps_q22(&self, start: (f32, f32), step: (f32, f32), out: &mut [i32]) {
+        if out.is_empty() {
+            return;
+        }
+        const SCALE: f32 = 65_536.0;
+        let x_init = (start.0 * SCALE) as i32;
+        let y_init = (start.1 * SCALE) as i32;
+        let dx = (step.0 * SCALE) as i32;
+        let dy = (step.1 * SCALE) as i32;
+        let data = self.data;
+        let stride = self.stride;
+        let last = (out.len() - 1) as i32;
+        let end_x = x_init.wrapping_add(dx.wrapping_mul(last));
+        let end_y = y_init.wrapping_add(dy.wrapping_mul(last));
+        let max_x0 = self.width.saturating_sub(2) as i32;
+        let max_y0 = self.height.saturating_sub(2) as i32;
+        let sx0 = x_init >> 16;
+        let sy0 = y_init >> 16;
+        let ex0 = end_x >> 16;
+        let ey0 = end_y >> 16;
+        let all_in_bounds = sx0 >= 0
+            && sy0 >= 0
+            && ex0 >= 0
+            && ey0 >= 0
+            && sx0 <= max_x0
+            && sy0 <= max_y0
+            && ex0 <= max_x0
+            && ey0 <= max_y0;
+
+        macro_rules! run_loop {
+            ($read_pair:expr) => {{
+                let mut x = x_init;
+                let mut y = y_init;
+                for value in out.iter_mut() {
+                    let x0 = (x >> 16) as usize;
+                    let y0 = (y >> 16) as usize;
+                    let fx = (x >> 5) & 0x7ff;
+                    let fy = (y >> 5) & 0x7ff;
+                    let base = y0 * stride + x0 * 2;
+                    let (p00, p10) = $read_pair(base);
+                    let (p01, p11) = $read_pair(base + stride);
+                    let top = (p00 << 11) + (p10 - p00) * fx;
+                    let bot = (p01 << 11) + (p11 - p01) * fx;
+                    *value = (top << 11) + (bot - top) * fy;
+                    x = x.wrapping_add(dx);
+                    y = y.wrapping_add(dy);
+                }
+            }};
+        }
+
+        if all_in_bounds {
+            let ptr = data.as_ptr();
+            // SAFETY: Both endpoints of the linear segment lie inside
+            // `[0, width - 2] x [0, height - 2]`; by convexity every intermediate
+            // `(x0, y0)` satisfies `y0 * stride + x0 * 2 + stride + 3 < (height - 1) * stride + width * 2 <= data.len()`.
+            #[allow(unsafe_code)]
+            match self.format {
+                DirectLumaFormat::Yuyv => run_loop!(|off: usize| unsafe {
+                    (i32::from(*ptr.add(off)), i32::from(*ptr.add(off + 2)))
+                }),
+                DirectLumaFormat::Uyvy => run_loop!(|off: usize| unsafe {
+                    (i32::from(*ptr.add(off + 1)), i32::from(*ptr.add(off + 3)))
+                }),
+                DirectLumaFormat::Rgb565Le => run_loop!(|off: usize| unsafe {
+                    let a = u16::from_le_bytes([*ptr.add(off), *ptr.add(off + 1)]);
+                    let b = u16::from_le_bytes([*ptr.add(off + 2), *ptr.add(off + 3)]);
+                    (
+                        i32::from(rgb565_to_luma_u8(a)),
+                        i32::from(rgb565_to_luma_u8(b)),
+                    )
+                }),
+                DirectLumaFormat::Rgb565Be => run_loop!(|off: usize| unsafe {
+                    let a = u16::from_be_bytes([*ptr.add(off), *ptr.add(off + 1)]);
+                    let b = u16::from_be_bytes([*ptr.add(off + 2), *ptr.add(off + 3)]);
+                    (
+                        i32::from(rgb565_to_luma_u8(a)),
+                        i32::from(rgb565_to_luma_u8(b)),
+                    )
+                }),
+                DirectLumaFormat::Plane1Bpp | DirectLumaFormat::Bayer8 => unreachable!(),
+            }
+            return;
+        }
+
+        match self.format {
+            DirectLumaFormat::Yuyv => {
+                run_loop!(|off: usize| { (i32::from(data[off]), i32::from(data[off + 2])) })
+            }
+            DirectLumaFormat::Uyvy => {
+                run_loop!(|off: usize| { (i32::from(data[off + 1]), i32::from(data[off + 3])) })
+            }
+            DirectLumaFormat::Rgb565Le => run_loop!(|off: usize| {
+                let a = u16::from_le_bytes([data[off], data[off + 1]]);
+                let b = u16::from_le_bytes([data[off + 2], data[off + 3]]);
+                (
+                    i32::from(rgb565_to_luma_u8(a)),
+                    i32::from(rgb565_to_luma_u8(b)),
+                )
+            }),
+            DirectLumaFormat::Rgb565Be => run_loop!(|off: usize| {
+                let a = u16::from_be_bytes([data[off], data[off + 1]]);
+                let b = u16::from_be_bytes([data[off + 2], data[off + 3]]);
+                (
+                    i32::from(rgb565_to_luma_u8(a)),
+                    i32::from(rgb565_to_luma_u8(b)),
+                )
+            }),
+            DirectLumaFormat::Plane1Bpp | DirectLumaFormat::Bayer8 => unreachable!(),
+        }
+    }
+
+    #[inline]
+    fn packed2_bilinear_steps_scalar(&self, start: (f32, f32), step: (f32, f32), out: &mut [f32]) {
+        const INV_SHIFT22: f32 = 1.0 / 4_194_304.0;
+        let mut q22 = [0i32; 64];
+        let mut offset = 0usize;
+        while offset < out.len() {
+            let chunk = (out.len() - offset).min(q22.len());
+            let s = (
+                start.0 + step.0 * offset as f32,
+                start.1 + step.1 * offset as f32,
+            );
+            self.packed2_bilinear_steps_q22(s, step, &mut q22[..chunk]);
             for k in 0..chunk {
                 out[offset + k] = (q22[k] as f32) * INV_SHIFT22;
             }

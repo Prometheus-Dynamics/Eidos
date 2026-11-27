@@ -1,5 +1,5 @@
 //! Pure-`f32`, zero-allocation, `#![no_std]` multi-tag field localization
-//! solver for hardware-FPU 32-bit MCUs (`riscv32imafc`, `xtensa-esp32s3`,
+//! solver for hardware-FPU 32-bit MCUs (`riscv32imafc`, `xtensa`,
 //! `thumbv7em-eabihf`).
 //!
 //! Given `N >= 1` detected square fiducials whose poses in a fixed field frame

@@ -162,6 +162,22 @@ pub const fn unpack_rgb565(pixel: u16) -> [u8; 3] {
     ]
 }
 
+/// Fast integer BT.601 luma from a 16-bit RGB565 pixel:
+/// `(r * 77 + g * 150 + b * 29) >> 8` after expanding 5/6/5 channels to 8-bit.
+///
+/// Maps `0x0000 -> 0`, `0xFFFF -> 255`, and every grayscale `pack_luma8(y)`
+/// to `y` with zero floating point or division.
+#[inline(always)]
+pub const fn rgb565_to_luma_u8(pixel: u16) -> u8 {
+    let r5 = ((pixel >> 11) & 0x1F) as u32;
+    let g6 = ((pixel >> 5) & 0x3F) as u32;
+    let b5 = (pixel & 0x1F) as u32;
+    let r = (r5 << 3) | (r5 >> 2);
+    let g = (g6 << 2) | (g6 >> 4);
+    let b = (b5 << 3) | (b5 >> 2);
+    ((r * 77 + g * 150 + b * 29) >> 8) as u8
+}
+
 fn check_row_len_u16(pixels: usize, dst: &[u16]) -> EidosResult<()> {
     if dst.len() != pixels {
         return Err(EidosError::InvalidFrameDescriptor {

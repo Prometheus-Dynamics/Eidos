@@ -15,6 +15,101 @@ use crate::{
 };
 use smallvec::SmallVec;
 
+/// Packed 16-bit little-endian RGB565 (`V4L2_PIX_FMT_RGB565`, `RGBP`), 2 bytes/pixel.
+pub const FOURCC_RGB565: FourCc = FourCc::new(*b"RGBP");
+
+/// Packed 16-bit big-endian RGB565 (`V4L2_PIX_FMT_RGB565X`, `RGBR`), 2 bytes/pixel.
+pub const FOURCC_RGB565_BE: FourCc = FourCc::new(*b"RGBR");
+
+/// Whether `fourcc` is a packed 16-bit RGB565 format (`RGBP` little-endian or `RGBR` big-endian).
+#[inline]
+pub const fn is_rgb565_fourcc(fourcc: FourCc) -> bool {
+    let raw = fourcc.to_u32();
+    raw == FOURCC_RGB565.to_u32() || raw == FOURCC_RGB565_BE.to_u32()
+}
+
+fn compat_plane_geoms(
+    code: FourCc,
+    width: u32,
+    height: u32,
+) -> Result<SmallVec<[(usize, usize); 3]>, EidosError> {
+    if is_rgb565_fourcc(code) {
+        if width == 0 || height == 0 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "frame dimensions must be non-zero",
+            });
+        }
+        let row_bytes =
+            (width as usize)
+                .checked_mul(2)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "RGB565 row byte count overflowed",
+                })?;
+        let mut out = SmallVec::new();
+        out.push((row_bytes, height as usize));
+        return Ok(out);
+    }
+    let geom = plane_geometry(code, width, height)?;
+    let mut out = SmallVec::new();
+    for g in &*geom {
+        out.push((g.row_bytes, g.rows));
+    }
+    Ok(out)
+}
+
+/// Computes packed [`Layouts`] for `code`, extending Styx's built-in table with
+/// packed 16-bit RGB565 (`FOURCC_RGB565` / `FOURCC_RGB565_BE`).
+pub fn eidos_packed_layouts(
+    code: FourCc,
+    width: u32,
+    height: u32,
+    stride_align: Option<usize>,
+    plane_align: Option<usize>,
+) -> Result<Layouts, EidosError> {
+    if is_rgb565_fourcc(code) {
+        if width == 0 || height == 0 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "frame dimensions must be non-zero",
+            });
+        }
+        let row_bytes =
+            (width as usize)
+                .checked_mul(2)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "RGB565 row byte count overflowed",
+                })?;
+        let align = stride_align.unwrap_or(1).max(1);
+        let rem = row_bytes % align;
+        let stride = if rem == 0 {
+            row_bytes
+        } else {
+            row_bytes
+                .checked_add(align - rem)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "RGB565 stride overflowed",
+                })?
+        };
+        let len =
+            stride
+                .checked_mul(height as usize)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "RGB565 plane byte length overflowed",
+                })?;
+        return Layouts::new(&[PlaneLayout::new(0, stride, len)]).ok_or(
+            EidosError::InvalidFrameDescriptor {
+                reason: "failed to construct RGB565 layout",
+            },
+        );
+    }
+    Ok(packed_layouts(
+        code,
+        width,
+        height,
+        stride_align,
+        plane_align,
+    )?)
+}
+
 /// Snapshot of a frame's format, dimensions, timestamp, and plane layouts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FrameLeaseDescriptor {
@@ -526,16 +621,16 @@ impl FrameLeaseCompat for FrameLease {
 
     fn plane_shape(&self, plane_index: usize) -> Result<FramePlaneShape, EidosError> {
         let fmt = self.format();
-        let geom = plane_geometry(
+        let geom = compat_plane_geoms(
             fmt.code,
             fmt.resolution.width.get(),
             fmt.resolution.height.get(),
         )?;
-        let plane = geom
-            .get(plane_index)
-            .ok_or_else(|| EidosError::InvalidFrameDescriptor {
-                reason: "plane index out of range",
-            })?;
+        let &(row_bytes, rows) =
+            geom.get(plane_index)
+                .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                    reason: "plane index out of range",
+                })?;
         let layout =
             self.layouts()
                 .get(plane_index)
@@ -545,19 +640,19 @@ impl FrameLeaseCompat for FrameLease {
         let width = if plane_index == 0 {
             fmt.resolution.width.get() as usize
         } else {
-            plane.row_bytes
+            row_bytes
         };
         Ok(FramePlaneShape {
             width,
-            height: plane.rows,
-            row_bytes: plane.row_bytes,
+            height: rows,
+            row_bytes,
             stride: layout.stride,
         })
     }
 
     fn validate_plane_layouts(&self) -> Result<(), EidosError> {
         let fmt = self.format();
-        let geom = plane_geometry(
+        let geom = compat_plane_geoms(
             fmt.code,
             fmt.resolution.width.get(),
             fmt.resolution.height.get(),
@@ -569,18 +664,18 @@ impl FrameLeaseCompat for FrameLease {
             });
         }
         let buf_len = self.memory().len();
-        for (layout, g) in layouts.iter().zip(geom.iter()) {
-            if layout.stride < g.row_bytes {
+        for (layout, &(row_bytes, rows)) in layouts.iter().zip(geom.iter()) {
+            if layout.stride < row_bytes {
                 return Err(EidosError::InvalidFrameDescriptor {
                     reason: "plane stride smaller than visible row",
                 });
             }
-            let min_len = if g.rows == 0 {
+            let min_len = if rows == 0 {
                 0
             } else {
-                (g.rows - 1)
+                (rows - 1)
                     .checked_mul(layout.stride)
-                    .and_then(|s| s.checked_add(g.row_bytes))
+                    .and_then(|s| s.checked_add(row_bytes))
                     .ok_or_else(|| EidosError::InvalidFrameDescriptor {
                         reason: "plane byte length overflowed",
                     })?
@@ -826,18 +921,18 @@ impl FrameLeaseCompat for FrameLease {
 
     fn visible_payload_bytes(&self) -> Result<usize, EidosError> {
         let fmt = self.format();
-        let geom = plane_geometry(
+        let geom = compat_plane_geoms(
             fmt.code,
             fmt.resolution.width.get(),
             fmt.resolution.height.get(),
         )?;
         let mut total = 0usize;
-        for g in &*geom {
-            let bytes = g.rows.checked_mul(g.row_bytes).ok_or_else(|| {
-                EidosError::InvalidFrameDescriptor {
-                    reason: "visible payload size overflowed",
-                }
-            })?;
+        for &(row_bytes, rows) in &geom {
+            let bytes =
+                rows.checked_mul(row_bytes)
+                    .ok_or_else(|| EidosError::InvalidFrameDescriptor {
+                        reason: "visible payload size overflowed",
+                    })?;
             total = total
                 .checked_add(bytes)
                 .ok_or_else(|| EidosError::InvalidFrameDescriptor {
@@ -849,7 +944,7 @@ impl FrameLeaseCompat for FrameLease {
 
     fn is_tightly_packed(&self) -> Result<bool, EidosError> {
         let fmt = self.format();
-        let geom = plane_geometry(
+        let geom = compat_plane_geoms(
             fmt.code,
             fmt.resolution.width.get(),
             fmt.resolution.height.get(),
@@ -859,10 +954,10 @@ impl FrameLeaseCompat for FrameLease {
             return Ok(false);
         }
         let mut expected_offset = 0usize;
-        for (layout, g) in layouts.iter().zip(geom.iter()) {
-            let tight_len = g.rows.saturating_mul(g.row_bytes);
+        for (layout, &(row_bytes, rows)) in layouts.iter().zip(geom.iter()) {
+            let tight_len = rows.saturating_mul(row_bytes);
             if layout.offset != expected_offset
-                || layout.stride != g.row_bytes
+                || layout.stride != row_bytes
                 || layout.len != tight_len
             {
                 return Ok(false);
@@ -903,7 +998,7 @@ pub fn allocate_host_frame(
     stride_align: Option<usize>,
     plane_align: Option<usize>,
 ) -> Result<FrameLease, EidosError> {
-    let layouts = packed_layouts(
+    let layouts = eidos_packed_layouts(
         format.code,
         format.resolution.width.get(),
         format.resolution.height.get(),

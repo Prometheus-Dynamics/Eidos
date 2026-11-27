@@ -644,13 +644,13 @@ impl AdaptiveMeanThreshold {
                 reason: "fused box-downscale adaptive mean requires radius == 3 and shift in {1, 2}",
             });
         }
-        if !eidos_frame::is_box_downscale_luma_source(src) {
+        let Some(fmt) = eidos_frame::DirectLumaFormat::from_frame(src) else {
             return Err(EidosError::UnsupportedFormat {
                 fourcc: src.format().code,
             });
-        }
+        };
         let src_shape = src.plane_shape(0)?;
-        let src_w = src_shape.row_bytes;
+        let src_w = src_shape.width;
         let src_h = src_shape.height;
         let dst_w = src_w >> shift;
         let dst_h = src_h >> shift;
@@ -668,9 +668,14 @@ impl AdaptiveMeanThreshold {
         let src_stride = src_plane.stride();
         let src_data = src_plane.data();
         let factor = 1usize << shift;
+        let src_row_bytes = dst_w.checked_mul(factor * fmt.bytes_per_pixel()).ok_or(
+            EidosError::InvalidFrameDescriptor {
+                reason: "fused box-downscale source plane bounds overflow",
+            },
+        )?;
         let needed_src = (dst_h * factor - 1)
             .checked_mul(src_stride)
-            .and_then(|o| o.checked_add(dst_w * factor))
+            .and_then(|o| o.checked_add(src_row_bytes))
             .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "fused box-downscale source plane bounds overflow",
             })?;
@@ -696,6 +701,7 @@ impl AdaptiveMeanThreshold {
             return crate::threshold::baseline::adaptive_mean_radius3_box_downscaled_compact_runs_range(
                 config,
                 polarity,
+                fmt,
                 src_data,
                 src_stride,
                 shift,
@@ -741,6 +747,7 @@ impl AdaptiveMeanThreshold {
                 match crate::threshold::baseline::adaptive_mean_radius3_box_downscaled_compact_runs_range(
                     config,
                     polarity,
+                    fmt,
                     src_data,
                     src_stride,
                     shift,
@@ -770,6 +777,7 @@ impl AdaptiveMeanThreshold {
                 match crate::threshold::baseline::adaptive_mean_radius3_box_downscaled_compact_runs_range(
                     config,
                     polarity,
+                    fmt,
                     src_data,
                     src_stride,
                     shift,

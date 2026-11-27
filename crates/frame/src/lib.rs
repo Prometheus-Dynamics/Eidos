@@ -29,10 +29,10 @@ extern crate alloc;
 
 pub use eidos_core::{
     BitDepth, BufferMemory, BufferSize, ChromaSubsampling, ColorRange, ColorSpace, EidosError,
-    FormatInfo, FourCc, FrameEntry, FrameLease, FrameLeaseCompat, FrameLeaseDescriptor,
-    FrameMutability, FramePlaneShape, FramePool, FrameResidency, HostMemory, Layouts, MaskFrame,
-    MediaFormat, MemoryKind, OperationContext, PackedChannelOrder, Plane, PlaneLayout, PlaneMut,
-    PlaneMutView, PlaneView, RasterRole, Resolution, Storage,
+    FOURCC_RGB565, FOURCC_RGB565_BE, FormatInfo, FourCc, FrameEntry, FrameLease, FrameLeaseCompat,
+    FrameLeaseDescriptor, FrameMutability, FramePlaneShape, FramePool, FrameResidency, HostMemory,
+    Layouts, MaskFrame, MediaFormat, MemoryKind, OperationContext, PackedChannelOrder, Plane,
+    PlaneLayout, PlaneMut, PlaneMutView, PlaneView, RasterRole, Resolution, Storage,
 };
 
 pub type EidosResult<T> = Result<T, EidosError>;

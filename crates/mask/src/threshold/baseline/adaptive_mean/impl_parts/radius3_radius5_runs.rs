@@ -739,6 +739,7 @@ pub(crate) fn adaptive_mean_radius3_strided_compact_runs_range_u16<const STRIDE:
 pub(crate) fn adaptive_mean_radius3_box_downscaled_compact_runs_range(
     config: AdaptiveThresholdConfig,
     polarity: ThresholdPolarity,
+    fmt: eidos_frame::DirectLumaFormat,
     src_data: &[u8],
     src_stride: usize,
     shift: u32,
@@ -773,7 +774,7 @@ pub(crate) fn adaptive_mean_radius3_box_downscaled_compact_runs_range(
         core::slice::from_raw_parts_mut(ring_u32.as_mut_ptr().cast::<u8>(), ring_words * 4)
     };
 
-    let src_row_width = width << shift;
+    let src_row_bytes = (width << shift) * fmt.bytes_per_pixel();
     let produce_row = |ring: &mut [u8], y: usize| {
         let slot = (y & 7) * row_stride;
         let out = &mut ring[slot..slot + width];
@@ -782,20 +783,22 @@ pub(crate) fn adaptive_mean_radius3_box_downscaled_compact_runs_range(
             let s1 = s0 + src_stride;
             let s2 = s1 + src_stride;
             let s3 = s2 + src_stride;
-            eidos_frame::box4_row_aligned(
-                &src_data[s0..s0 + src_row_width],
-                &src_data[s1..s1 + src_row_width],
-                &src_data[s2..s2 + src_row_width],
-                &src_data[s3..s3 + src_row_width],
+            eidos_frame::box4_row_direct(
+                fmt,
+                &src_data[s0..s0 + src_row_bytes],
+                &src_data[s1..s1 + src_row_bytes],
+                &src_data[s2..s2 + src_row_bytes],
+                &src_data[s3..s3 + src_row_bytes],
                 out,
                 width,
             );
         } else {
             let s0 = (y * 2) * src_stride;
             let s1 = s0 + src_stride;
-            eidos_frame::box2_row_aligned(
-                &src_data[s0..s0 + src_row_width],
-                &src_data[s1..s1 + src_row_width],
+            eidos_frame::box2_row_direct(
+                fmt,
+                &src_data[s0..s0 + src_row_bytes],
+                &src_data[s1..s1 + src_row_bytes],
                 out,
                 width,
             );

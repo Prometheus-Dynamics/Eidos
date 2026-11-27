@@ -1,20 +1,93 @@
 //! Multi-level 2x box-downscaled luma pyramids over Styx `FrameLease`s (A10).
 
 use crate::BayerPattern;
+use crate::rgb565::rgb565_to_luma_u8;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 use eidos_core::{
-    EidosError, EidosResult, FourCc, FrameLease, FrameMutability, MediaFormat, Resolution,
-    allocate_host_frame, box2_row, box4_row,
+    EidosError, EidosResult, FOURCC_RGB565, FOURCC_RGB565_BE, FourCc, FrameLease, FrameMutability,
+    MediaFormat, Resolution, allocate_host_frame, box2_row, box4_row,
 };
 
-/// Whether `src` is a single-byte-per-pixel plane whose 2×2 / 4×4 box average
-/// directly yields grayscale luma: either a native luma plane (`R8`, `GREY`,
-/// `NV12` Y plane, etc.) or an 8-bit raw Bayer CFA plane (`RGGB`, `BGGR`,
-/// `GRBG`, `GBRG`, `BA81`), where every aligned 2×2 cell holds `R + 2G + B`.
+/// Single-plane pixel format supported by zero-copy direct luma ingest across
+/// box downscaling, fused adaptive thresholding, temporal change cues, and
+/// fiducial decode/sub-pixel edge refinement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DirectLumaFormat {
+    /// 1 byte/pixel native luma (`R8`, `GREY`, `NV12`/`NV21`/`I420`/`YV12` Y plane).
+    Plane1Bpp,
+    /// 1 byte/pixel raw Bayer8 CFA (`RGGB`, `BGGR`, `GRBG`, `GBRG`, `BA81`),
+    /// where every aligned 2×2 cell holds `R + 2G + B`.
+    Bayer8,
+    /// 2 bytes/pixel packed 4:2:2 YUV with luma in the even bytes (`YUYV`, `YVYU`).
+    Yuyv,
+    /// 2 bytes/pixel packed 4:2:2 YUV with luma in the odd bytes (`UYVY`, `VYUY`).
+    Uyvy,
+    /// 2 bytes/pixel packed little-endian RGB565 (`FOURCC_RGB565`, `[lo, hi]`).
+    Rgb565Le,
+    /// 2 bytes/pixel packed big-endian RGB565 (`FOURCC_RGB565_BE`, `[hi, lo]`).
+    Rgb565Be,
+}
+
+impl DirectLumaFormat {
+    /// Classifies `code` if it supports zero-copy direct luma ingest.
+    #[inline]
+    pub fn from_fourcc(code: FourCc) -> Option<Self> {
+        if code.has_luma_plane() {
+            Some(Self::Plane1Bpp)
+        } else if BayerPattern::from_fourcc(code).is_some() {
+            Some(Self::Bayer8)
+        } else if matches!(code, FourCc::YUYV | FourCc::YVYU) {
+            Some(Self::Yuyv)
+        } else if matches!(code, FourCc::UYVY | FourCc::VYUY) {
+            Some(Self::Uyvy)
+        } else if code == FOURCC_RGB565 {
+            Some(Self::Rgb565Le)
+        } else if code == FOURCC_RGB565_BE {
+            Some(Self::Rgb565Be)
+        } else {
+            None
+        }
+    }
+
+    /// Classifies `frame`'s pixel format for zero-copy direct luma ingest.
+    #[inline]
+    pub fn from_frame(frame: &FrameLease) -> Option<Self> {
+        Self::from_fourcc(frame.format().code)
+    }
+
+    /// Bytes per pixel in plane 0 (`1` for luma/Bayer8, `2` for YUYV/UYVY/RGB565).
+    #[inline(always)]
+    pub const fn bytes_per_pixel(self) -> usize {
+        match self {
+            Self::Plane1Bpp | Self::Bayer8 => 1,
+            Self::Yuyv | Self::Uyvy | Self::Rgb565Le | Self::Rgb565Be => 2,
+        }
+    }
+
+    /// Reads the 8-bit luma of pixel `x` from a plane-0 row slice `row` in `self`
+    /// format (`Plane1Bpp` / `Yuyv` / `Uyvy` / `Rgb565Le` / `Rgb565Be`).
+    /// For `Bayer8`, returns the raw CFA sample at `x`.
+    #[inline(always)]
+    pub fn sample_row_u8(self, row: &[u8], x: usize) -> u8 {
+        match self {
+            Self::Plane1Bpp | Self::Bayer8 => row[x],
+            Self::Yuyv => row[x * 2],
+            Self::Uyvy => row[x * 2 + 1],
+            Self::Rgb565Le => rgb565_to_luma_u8(u16::from_le_bytes([row[x * 2], row[x * 2 + 1]])),
+            Self::Rgb565Be => rgb565_to_luma_u8(u16::from_be_bytes([row[x * 2], row[x * 2 + 1]])),
+        }
+    }
+}
+
+/// Whether `src` supports zero-copy 2×2 / 4×4 box downscaling directly into
+/// grayscale luma without an intermediate conversion buffer: native luma
+/// (`R8`, `GREY`, `NV12`/etc.), raw Bayer8 CFA (`RGGB`/`BGGR`/`GRBG`/`GBRG`/`BA81`),
+/// packed 4:2:2 YUV (`YUYV`/`YVYU`/`UYVY`/`VYUY`), or packed 16-bit RGB565
+/// (`FOURCC_RGB565` / `FOURCC_RGB565_BE`).
 #[inline]
 pub fn is_box_downscale_luma_source(src: &FrameLease) -> bool {
-    src.has_luma_plane() || BayerPattern::from_fourcc(src.format().code).is_some()
+    DirectLumaFormat::from_frame(src).is_some()
 }
 
 /// 2×2 box downscale row kernel with aligned-`u32` native `lw`/`sw` loads and
@@ -132,6 +205,166 @@ pub fn box4_row_aligned(r0: &[u8], r1: &[u8], r2: &[u8], r3: &[u8], dst: &mut [u
     box4_row(r0, r1, r2, r3, dst, width);
 }
 
+/// 2×2 box downscale row kernel directly from any [`DirectLumaFormat`]
+/// (`Plane1Bpp`, `Bayer8`, `Yuyv`, `Uyvy`, `Rgb565Le`, `Rgb565Be`) into `dst[..width]`.
+///
+/// `top` and `bottom` must have at least `width * 2 * fmt.bytes_per_pixel()` bytes.
+#[inline]
+pub fn box2_row_direct(
+    fmt: DirectLumaFormat,
+    top: &[u8],
+    bottom: &[u8],
+    dst: &mut [u8],
+    width: usize,
+) {
+    match fmt {
+        DirectLumaFormat::Plane1Bpp | DirectLumaFormat::Bayer8 => {
+            box2_row_aligned(top, bottom, dst, width);
+        }
+        DirectLumaFormat::Yuyv => {
+            let need = width * 4;
+            for ((t, b), out) in top[..need]
+                .chunks_exact(4)
+                .zip(bottom[..need].chunks_exact(4))
+                .zip(dst[..width].iter_mut())
+            {
+                let sum = u16::from(t[0]) + u16::from(t[2]) + u16::from(b[0]) + u16::from(b[2]);
+                *out = ((sum + 2) >> 2) as u8;
+            }
+        }
+        DirectLumaFormat::Uyvy => {
+            let need = width * 4;
+            for ((t, b), out) in top[..need]
+                .chunks_exact(4)
+                .zip(bottom[..need].chunks_exact(4))
+                .zip(dst[..width].iter_mut())
+            {
+                let sum = u16::from(t[1]) + u16::from(t[3]) + u16::from(b[1]) + u16::from(b[3]);
+                *out = ((sum + 2) >> 2) as u8;
+            }
+        }
+        DirectLumaFormat::Rgb565Le => {
+            let need = width * 4;
+            for ((t, b), out) in top[..need]
+                .chunks_exact(4)
+                .zip(bottom[..need].chunks_exact(4))
+                .zip(dst[..width].iter_mut())
+            {
+                let sum = u16::from(rgb565_to_luma_u8(u16::from_le_bytes([t[0], t[1]])))
+                    + u16::from(rgb565_to_luma_u8(u16::from_le_bytes([t[2], t[3]])))
+                    + u16::from(rgb565_to_luma_u8(u16::from_le_bytes([b[0], b[1]])))
+                    + u16::from(rgb565_to_luma_u8(u16::from_le_bytes([b[2], b[3]])));
+                *out = ((sum + 2) >> 2) as u8;
+            }
+        }
+        DirectLumaFormat::Rgb565Be => {
+            let need = width * 4;
+            for ((t, b), out) in top[..need]
+                .chunks_exact(4)
+                .zip(bottom[..need].chunks_exact(4))
+                .zip(dst[..width].iter_mut())
+            {
+                let sum = u16::from(rgb565_to_luma_u8(u16::from_be_bytes([t[0], t[1]])))
+                    + u16::from(rgb565_to_luma_u8(u16::from_be_bytes([t[2], t[3]])))
+                    + u16::from(rgb565_to_luma_u8(u16::from_be_bytes([b[0], b[1]])))
+                    + u16::from(rgb565_to_luma_u8(u16::from_be_bytes([b[2], b[3]])));
+                *out = ((sum + 2) >> 2) as u8;
+            }
+        }
+    }
+}
+
+/// 4×4 box downscale row kernel directly from any [`DirectLumaFormat`]
+/// (`Plane1Bpp`, `Bayer8`, `Yuyv`, `Uyvy`, `Rgb565Le`, `Rgb565Be`) into `dst[..width]`.
+///
+/// `r0..r3` must each have at least `width * 4 * fmt.bytes_per_pixel()` bytes.
+#[inline]
+pub fn box4_row_direct(
+    fmt: DirectLumaFormat,
+    r0: &[u8],
+    r1: &[u8],
+    r2: &[u8],
+    r3: &[u8],
+    dst: &mut [u8],
+    width: usize,
+) {
+    match fmt {
+        DirectLumaFormat::Plane1Bpp | DirectLumaFormat::Bayer8 => {
+            box4_row_aligned(r0, r1, r2, r3, dst, width);
+        }
+        DirectLumaFormat::Yuyv => {
+            let need = width * 8;
+            let row_sum = |r: &[u8]| -> u16 {
+                u16::from(r[0]) + u16::from(r[2]) + u16::from(r[4]) + u16::from(r[6])
+            };
+            for ((((a, b), c), d), out) in r0[..need]
+                .chunks_exact(8)
+                .zip(r1[..need].chunks_exact(8))
+                .zip(r2[..need].chunks_exact(8))
+                .zip(r3[..need].chunks_exact(8))
+                .zip(dst[..width].iter_mut())
+            {
+                let sum = row_sum(a) + row_sum(b) + row_sum(c) + row_sum(d);
+                *out = ((sum + 8) >> 4) as u8;
+            }
+        }
+        DirectLumaFormat::Uyvy => {
+            let need = width * 8;
+            let row_sum = |r: &[u8]| -> u16 {
+                u16::from(r[1]) + u16::from(r[3]) + u16::from(r[5]) + u16::from(r[7])
+            };
+            for ((((a, b), c), d), out) in r0[..need]
+                .chunks_exact(8)
+                .zip(r1[..need].chunks_exact(8))
+                .zip(r2[..need].chunks_exact(8))
+                .zip(r3[..need].chunks_exact(8))
+                .zip(dst[..width].iter_mut())
+            {
+                let sum = row_sum(a) + row_sum(b) + row_sum(c) + row_sum(d);
+                *out = ((sum + 8) >> 4) as u8;
+            }
+        }
+        DirectLumaFormat::Rgb565Le => {
+            let need = width * 8;
+            let row_sum = |r: &[u8]| -> u16 {
+                u16::from(rgb565_to_luma_u8(u16::from_le_bytes([r[0], r[1]])))
+                    + u16::from(rgb565_to_luma_u8(u16::from_le_bytes([r[2], r[3]])))
+                    + u16::from(rgb565_to_luma_u8(u16::from_le_bytes([r[4], r[5]])))
+                    + u16::from(rgb565_to_luma_u8(u16::from_le_bytes([r[6], r[7]])))
+            };
+            for ((((a, b), c), d), out) in r0[..need]
+                .chunks_exact(8)
+                .zip(r1[..need].chunks_exact(8))
+                .zip(r2[..need].chunks_exact(8))
+                .zip(r3[..need].chunks_exact(8))
+                .zip(dst[..width].iter_mut())
+            {
+                let sum = row_sum(a) + row_sum(b) + row_sum(c) + row_sum(d);
+                *out = ((sum + 8) >> 4) as u8;
+            }
+        }
+        DirectLumaFormat::Rgb565Be => {
+            let need = width * 8;
+            let row_sum = |r: &[u8]| -> u16 {
+                u16::from(rgb565_to_luma_u8(u16::from_be_bytes([r[0], r[1]])))
+                    + u16::from(rgb565_to_luma_u8(u16::from_be_bytes([r[2], r[3]])))
+                    + u16::from(rgb565_to_luma_u8(u16::from_be_bytes([r[4], r[5]])))
+                    + u16::from(rgb565_to_luma_u8(u16::from_be_bytes([r[6], r[7]])))
+            };
+            for ((((a, b), c), d), out) in r0[..need]
+                .chunks_exact(8)
+                .zip(r1[..need].chunks_exact(8))
+                .zip(r2[..need].chunks_exact(8))
+                .zip(r3[..need].chunks_exact(8))
+                .zip(dst[..width].iter_mut())
+            {
+                let sum = row_sum(a) + row_sum(b) + row_sum(c) + row_sum(d);
+                *out = ((sum + 8) >> 4) as u8;
+            }
+        }
+    }
+}
+
 /// A sequence of downscaled pyramid levels (1-based indexing: level 1 is half
 /// resolution of the source frame, level 2 is quarter resolution, and so on).
 #[derive(Clone, Debug, Default)]
@@ -201,19 +434,20 @@ pub fn box_downscale_luma(src: &FrameLease, stride_align: usize) -> EidosResult<
 /// Downscales `src`'s luma (or raw Bayer8) plane 2x using a 2x2 box average
 /// into pre-allocated `dst` without allocating.
 pub fn box_downscale_luma_into(src: &FrameLease, dst: &mut FrameLease) -> EidosResult<()> {
-    if !is_box_downscale_luma_source(src) {
+    let Some(fmt) = DirectLumaFormat::from_frame(src) else {
         return Err(EidosError::UnsupportedFormat {
             fourcc: src.format().code,
         });
-    }
+    };
     if !dst.has_luma_plane() {
         return Err(EidosError::UnsupportedFormat {
             fourcc: dst.format().code,
         });
     }
+    let src_shape = src.plane_shape(0)?;
     let src_rows = src.visible_rows(0)?;
-    let dst_w = src_rows.row_bytes() / 2;
-    let dst_h = src_rows.len() / 2;
+    let dst_w = src_shape.width / 2;
+    let dst_h = src_shape.height / 2;
     if dst_w == 0 || dst_h == 0 {
         return Err(EidosError::InvalidFrameDescriptor {
             reason: "source frame is too small to downscale 2x",
@@ -243,7 +477,7 @@ pub fn box_downscale_luma_into(src: &FrameLease, dst: &mut FrameLease) -> EidosR
             });
             return;
         };
-        box2_row_aligned(top.data(), bottom.data(), out.data(), dst_w);
+        box2_row_direct(fmt, top.data(), bottom.data(), out.data(), dst_w);
     });
     result
 }
@@ -288,18 +522,18 @@ pub fn box_downscale_luma_into_with_executor(
     if exec.worker_count() <= 1 {
         return box_downscale_luma_into(src, dst);
     }
-    if !is_box_downscale_luma_source(src) {
+    let Some(fmt) = DirectLumaFormat::from_frame(src) else {
         return Err(EidosError::UnsupportedFormat {
             fourcc: src.format().code,
         });
-    }
+    };
     if !dst.has_luma_plane() {
         return Err(EidosError::UnsupportedFormat {
             fourcc: dst.format().code,
         });
     }
     let src_shape = src.plane_shape(0)?;
-    let src_w = src_shape.row_bytes;
+    let src_w = src_shape.width;
     let src_h = src_shape.height;
     let dst_w = src_w / 2;
     let dst_h = src_h / 2;
@@ -322,9 +556,15 @@ pub fn box_downscale_luma_into_with_executor(
     };
     let src_stride = src_plane.stride();
     let src_data = src_plane.data();
+    let bpp = fmt.bytes_per_pixel();
+    let src_row_bytes = dst_w
+        .checked_mul(2 * bpp)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "downscale source plane bounds overflow",
+        })?;
     let needed_src = (dst_h * 2 - 1)
         .checked_mul(src_stride)
-        .and_then(|o| o.checked_add(dst_w * 2))
+        .and_then(|o| o.checked_add(src_row_bytes))
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "downscale source plane bounds overflow",
         })?;
@@ -358,15 +598,15 @@ pub fn box_downscale_luma_into_with_executor(
             reason: "downscale destination plane is smaller than declared dimensions",
         });
     }
-    let src_row_width = dst_w * 2;
     exec.run_bands_mut(dst_h, dst_stride, dst_data, |_idx, y_range, dst_band| {
         for (local_y, y) in y_range.enumerate() {
             let top_start = (y * 2) * src_stride;
             let bot_start = (y * 2 + 1) * src_stride;
             let out_start = local_y * dst_stride;
-            box2_row_aligned(
-                &src_data[top_start..top_start + src_row_width],
-                &src_data[bot_start..bot_start + src_row_width],
+            box2_row_direct(
+                fmt,
+                &src_data[top_start..top_start + src_row_bytes],
+                &src_data[bot_start..bot_start + src_row_bytes],
                 &mut dst_band[out_start..out_start + dst_w],
                 dst_w,
             );
@@ -409,18 +649,18 @@ pub fn box4_downscale_luma_into_with_executor(
     dst: &mut FrameLease,
     exec: &impl eidos_core::BandExecutor,
 ) -> EidosResult<()> {
-    if !is_box_downscale_luma_source(src) {
+    let Some(fmt) = DirectLumaFormat::from_frame(src) else {
         return Err(EidosError::UnsupportedFormat {
             fourcc: src.format().code,
         });
-    }
+    };
     if !dst.has_luma_plane() {
         return Err(EidosError::UnsupportedFormat {
             fourcc: dst.format().code,
         });
     }
     let src_shape = src.plane_shape(0)?;
-    let src_w = src_shape.row_bytes;
+    let src_w = src_shape.width;
     let src_h = src_shape.height;
     let dst_w = src_w / 4;
     let dst_h = src_h / 4;
@@ -443,9 +683,15 @@ pub fn box4_downscale_luma_into_with_executor(
     };
     let src_stride = src_plane.stride();
     let src_data = src_plane.data();
+    let bpp = fmt.bytes_per_pixel();
+    let src_row_bytes = dst_w
+        .checked_mul(4 * bpp)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "downscale source plane bounds overflow",
+        })?;
     let needed_src = (dst_h * 4 - 1)
         .checked_mul(src_stride)
-        .and_then(|o| o.checked_add(dst_w * 4))
+        .and_then(|o| o.checked_add(src_row_bytes))
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "downscale source plane bounds overflow",
         })?;
@@ -479,7 +725,6 @@ pub fn box4_downscale_luma_into_with_executor(
             reason: "downscale destination plane is smaller than declared dimensions",
         });
     }
-    let src_row_width = dst_w * 4;
     exec.run_bands_mut(dst_h, dst_stride, dst_data, |_idx, y_range, dst_band| {
         for (local_y, y) in y_range.enumerate() {
             let r0 = (y * 4) * src_stride;
@@ -487,11 +732,12 @@ pub fn box4_downscale_luma_into_with_executor(
             let r2 = (y * 4 + 2) * src_stride;
             let r3 = (y * 4 + 3) * src_stride;
             let out_start = local_y * dst_stride;
-            box4_row_aligned(
-                &src_data[r0..r0 + src_row_width],
-                &src_data[r1..r1 + src_row_width],
-                &src_data[r2..r2 + src_row_width],
-                &src_data[r3..r3 + src_row_width],
+            box4_row_direct(
+                fmt,
+                &src_data[r0..r0 + src_row_bytes],
+                &src_data[r1..r1 + src_row_bytes],
+                &src_data[r2..r2 + src_row_bytes],
+                &src_data[r3..r3 + src_row_bytes],
                 &mut dst_band[out_start..out_start + dst_w],
                 dst_w,
             );
@@ -675,6 +921,93 @@ mod executor_tests {
                 l4.to_visible_vec().expect("l4"),
                 vec![185u8; (w / 4) * (h / 4)]
             );
+        }
+    }
+
+    #[test]
+    fn yuyv_uyvy_rgb565_box_downscale_2x_and_4x_match_preconverted_r8_bit_for_bit() {
+        let (w, h) = (64usize, 48usize);
+        let mut r8 = vec![0u8; w * h];
+        let mut yuyv = vec![0u8; w * h * 2];
+        let mut uyvy = vec![0u8; w * h * 2];
+        let mut rgb565_le = vec![0u8; w * h * 2];
+        let mut rgb565_be = vec![0u8; w * h * 2];
+        let mut r8_from_565 = vec![0u8; w * h];
+
+        for y in 0..h {
+            for x in 0..w {
+                let idx = y * w + x;
+                let luma = ((x * 7 + y * 13 + 17) & 0xff) as u8;
+                let chroma = ((x * 19 + y * 5 + 91) & 0xff) as u8;
+                r8[idx] = luma;
+                yuyv[idx * 2] = luma;
+                yuyv[idx * 2 + 1] = chroma;
+                uyvy[idx * 2] = chroma;
+                uyvy[idx * 2 + 1] = luma;
+
+                let r = ((x * 11 + y * 3) & 0xff) as u8;
+                let g = ((x * 5 + y * 17) & 0xff) as u8;
+                let b = ((x * 13 + y * 7) & 0xff) as u8;
+                let px = crate::rgb565::pack_rgb888(r, g, b);
+                rgb565_le[idx * 2..idx * 2 + 2].copy_from_slice(&px.to_le_bytes());
+                rgb565_be[idx * 2..idx * 2 + 2].copy_from_slice(&px.to_be_bytes());
+                r8_from_565[idx] = rgb565_to_luma_u8(px);
+            }
+        }
+
+        let ref_r8 = crate::from_bytes(FourCc::R8, w as u32, h as u32, &r8).expect("r8");
+        let want_yuv_2x = box_downscale_luma(&ref_r8, 4)
+            .expect("2x")
+            .to_visible_vec()
+            .expect("vis");
+        let want_yuv_4x =
+            box4_downscale_luma_with_executor(&ref_r8, 4, &eidos_core::InlineExecutor)
+                .expect("4x")
+                .to_visible_vec()
+                .expect("vis");
+
+        for (fourcc, bytes) in [
+            (FourCc::YUYV, &yuyv),
+            (FourCc::YVYU, &yuyv),
+            (FourCc::UYVY, &uyvy),
+            (FourCc::VYUY, &uyvy),
+        ] {
+            let src = crate::from_bytes(fourcc, w as u32, h as u32, bytes).expect("yuv");
+            let g2 = box_downscale_luma_with_executor(&src, 4, &TestScopedExecutor(&[1, 1]))
+                .expect("2x")
+                .to_visible_vec()
+                .expect("vis");
+            assert_eq!(g2, want_yuv_2x, "{fourcc:?} 2x");
+            let g4 = box4_downscale_luma_with_executor(&src, 4, &TestScopedExecutor(&[1, 1]))
+                .expect("4x")
+                .to_visible_vec()
+                .expect("vis");
+            assert_eq!(g4, want_yuv_4x, "{fourcc:?} 4x");
+        }
+
+        let ref_565 =
+            crate::from_bytes(FourCc::R8, w as u32, h as u32, &r8_from_565).expect("r8_565");
+        let want_565_2x = box_downscale_luma(&ref_565, 4)
+            .expect("2x")
+            .to_visible_vec()
+            .expect("vis");
+        let want_565_4x =
+            box4_downscale_luma_with_executor(&ref_565, 4, &eidos_core::InlineExecutor)
+                .expect("4x")
+                .to_visible_vec()
+                .expect("vis");
+        for (fourcc, bytes) in [(FOURCC_RGB565, &rgb565_le), (FOURCC_RGB565_BE, &rgb565_be)] {
+            let src = crate::from_bytes(fourcc, w as u32, h as u32, bytes).expect("rgb565");
+            let g2 = box_downscale_luma_with_executor(&src, 4, &TestScopedExecutor(&[1, 1]))
+                .expect("2x")
+                .to_visible_vec()
+                .expect("vis");
+            assert_eq!(g2, want_565_2x, "{fourcc:?} 2x");
+            let g4 = box4_downscale_luma_with_executor(&src, 4, &TestScopedExecutor(&[1, 1]))
+                .expect("4x")
+                .to_visible_vec()
+                .expect("vis");
+            assert_eq!(g4, want_565_4x, "{fourcc:?} 4x");
         }
     }
 }

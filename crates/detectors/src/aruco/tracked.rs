@@ -119,8 +119,8 @@ use eidos_core::stage_probe::StageScope;
 use eidos_core::{EidosError, FrameLease};
 use eidos_frame::FrameRoi;
 use eidos_frame::pyramid::{
-    box_downscale_luma, box_downscale_luma_into_with_executor, box2_row_aligned,
-    box4_downscale_luma_into_with_executor, box4_row_aligned, is_box_downscale_luma_source,
+    DirectLumaFormat, box_downscale_luma, box_downscale_luma_into_with_executor, box2_row_direct,
+    box4_downscale_luma_into_with_executor, box4_row_direct, is_box_downscale_luma_source,
 };
 use eidos_temporal::{
     ChangeCueSlices, FrameChangeCue, FramePlan, FullSearchReason, LossSearch, TagTracker,
@@ -1498,29 +1498,31 @@ impl TrackedTagDetector {
         Ok(report)
     }
 
-    /// Measures the change cue of `level`, supporting both native luma planes
-    /// and raw Bayer8 frames (`RGGB`/`BGGR`/`GRBG`/`GBRG`/`BA81`) zero-copy.
+    /// Measures the change cue of `level`, supporting native luma planes, raw
+    /// Bayer8 (`RGGB`/`BGGR`/`GRBG`/`GBRG`/`BA81`), packed 4:2:2 YUV
+    /// (`YUYV`/`YVYU`/`UYVY`/`VYUY`), and packed RGB565 (`FOURCC_RGB565` /
+    /// `FOURCC_RGB565_BE`) zero-copy.
     fn measure_level_change(&mut self, level: &LevelInput<'_>) -> EidosResult<Option<f32>> {
         match level {
             LevelInput::Given(given) => self.measure_change(given),
             LevelInput::Lazy { frame, lazy } => {
-                if eidos_frame::BayerPattern::from_fourcc(frame.format().code).is_some() {
-                    let bayer = eidos_frame::bayer_source(frame)?;
-                    let (w, h) = {
-                        let rows = bayer.rows()?;
-                        (rows.width(), rows.len())
-                    };
+                if let Some(fmt) = DirectLumaFormat::from_frame(frame)
+                    && fmt != DirectLumaFormat::Plane1Bpp
+                {
+                    frame.validate_plane_layouts()?;
+                    let shape = frame.plane_shape(0)?;
                     let planes = frame.planes();
                     let Some(plane) = planes.first() else {
                         return Err(EidosError::InvalidFrameDescriptor {
-                            reason: "Bayer8 frame plane missing",
+                            reason: "direct-luma frame plane missing",
                         });
                     };
-                    self.cue.measure_box_plane_shifted(
+                    self.cue.measure_box_direct_shifted(
+                        fmt,
                         plane.data(),
                         plane.stride(),
-                        w,
-                        h,
+                        shape.width,
+                        shape.height,
                         lazy.shift,
                     )
                 } else {
@@ -1648,13 +1650,15 @@ impl TrackedTagDetector {
         {
             CoarseSearch::defer_quads(&mut slices.coarse);
         }
-        let source = if is_box_downscale_luma_source(frame) {
+        let direct_fmt = DirectLumaFormat::from_frame(frame);
+        let fmt = direct_fmt.unwrap_or(DirectLumaFormat::Plane1Bpp);
+        let source = if direct_fmt.is_some() {
             frame.visible_rows(0)
         } else {
             frame.luma_rows()
         }
         .map_err(|_| EidosError::InvalidFrameDescriptor {
-            reason: "tracked detector frame has no luma or Bayer8 rows",
+            reason: "tracked detector frame has no direct-luma rows",
         })?;
         let (width, height) = size_of_frame(level);
         let (width, height) = (width as usize, height as usize);
@@ -1679,7 +1683,7 @@ impl TrackedTagDetector {
                         });
                     };
                     let row = &mut data[y * stride..y * stride + width];
-                    box2_row_aligned(top.data(), bottom.data(), row, width);
+                    box2_row_direct(fmt, top.data(), bottom.data(), row, width);
                 }
             }
             done = end;
@@ -4362,13 +4366,16 @@ impl LazyLevel {
             return Ok(());
         }
         let _stage = StageScope::enter("tag.level");
-        let source = if is_box_downscale_luma_source(frame) {
+        let direct_fmt = DirectLumaFormat::from_frame(frame);
+        let bpp = direct_fmt.map_or(1, DirectLumaFormat::bytes_per_pixel);
+        let fmt = direct_fmt.unwrap_or(DirectLumaFormat::Plane1Bpp);
+        let source = if direct_fmt.is_some() {
             frame.visible_rows(0)
         } else {
             frame.luma_rows()
         }
         .map_err(|_| EidosError::InvalidFrameDescriptor {
-            reason: "tracked detector frame has no luma or Bayer8 rows",
+            reason: "tracked detector frame has no direct-luma rows",
         })?;
         let Some(level) = self.level.as_mut() else {
             return Ok(());
@@ -4405,11 +4412,13 @@ impl LazyLevel {
                     missing &= !tile_span(start, count);
                     let x0 = start * tile;
                     let x1 = ((start + count) * tile).min(width);
-                    box4_row_aligned(
-                        &r0.data()[4 * x0..],
-                        &r1.data()[4 * x0..],
-                        &r2.data()[4 * x0..],
-                        &r3.data()[4 * x0..],
+                    let off = 4 * x0 * bpp;
+                    box4_row_direct(
+                        fmt,
+                        &r0.data()[off..],
+                        &r1.data()[off..],
+                        &r2.data()[off..],
+                        &r3.data()[off..],
                         &mut data[y * stride + x0..y * stride + x1],
                         x1 - x0,
                     );
@@ -4426,9 +4435,11 @@ impl LazyLevel {
                     missing &= !tile_span(start, count);
                     let x0 = start * tile;
                     let x1 = ((start + count) * tile).min(width);
-                    box2_row_aligned(
-                        &top.data()[2 * x0..],
-                        &bottom.data()[2 * x0..],
+                    let off = 2 * x0 * bpp;
+                    box2_row_direct(
+                        fmt,
+                        &top.data()[off..],
+                        &bottom.data()[off..],
                         &mut data[y * stride + x0..y * stride + x1],
                         x1 - x0,
                     );

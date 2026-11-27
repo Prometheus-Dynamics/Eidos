@@ -114,7 +114,7 @@ pub fn from_bytes(
 /// layout is [`allocate`]'s: rows packed tightly, planes one after another.
 pub fn region_frame_bytes(fourcc: FourCc, width: u32, height: u32) -> EidosResult<usize> {
     resolution(width, height)?;
-    let layouts = eidos_core::packed_layouts(fourcc, width, height, None, None)?;
+    let layouts = eidos_core::eidos_packed_layouts(fourcc, width, height, None, None)?;
     layouts.span().ok_or(EidosError::InvalidFrameDescriptor {
         reason: "frame size overflows",
     })
@@ -139,7 +139,7 @@ pub fn frame_in_memory<M: BufferMemory + 'static>(
         });
     }
     let res = resolution(width, height)?;
-    let layouts = eidos_core::packed_layouts(fourcc, width, height, None, None)?;
+    let layouts = eidos_core::eidos_packed_layouts(fourcc, width, height, None, None)?;
     let needed = layouts.span().ok_or(EidosError::InvalidFrameDescriptor {
         reason: "frame size overflows",
     })?;

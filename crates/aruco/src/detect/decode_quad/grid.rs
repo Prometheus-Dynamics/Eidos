@@ -285,26 +285,44 @@ pub(crate) fn sample_full_grid_mean3x3_at(
                 step_y[gx] = (dy * FP) as i32;
             }
             let mut index = 0usize;
-            if plane.is_bayer() {
-                for _gy in 0..sample_size {
-                    for gx in 0..sample_size {
-                        let sx = (cur_x[gx] + 0x8000) >> 16;
-                        let sy = (cur_y[gx] + 0x8000) >> 16;
-                        cur_x[gx] = cur_x[gx].wrapping_add(step_x[gx]);
-                        cur_y[gx] = cur_y[gx].wrapping_add(step_y[gx]);
-                        values[index] = plane.mean3x3_interior_bayer(sx, sy);
-                        index += 1;
+            match plane.format() {
+                eidos_frame::DirectLumaFormat::Plane1Bpp => {
+                    for _gy in 0..sample_size {
+                        for gx in 0..sample_size {
+                            let sx = (cur_x[gx] + 0x8000) >> 16;
+                            let sy = (cur_y[gx] + 0x8000) >> 16;
+                            cur_x[gx] = cur_x[gx].wrapping_add(step_x[gx]);
+                            cur_y[gx] = cur_y[gx].wrapping_add(step_y[gx]);
+                            values[index] = plane.mean3x3_interior_r8(sx, sy);
+                            index += 1;
+                        }
                     }
                 }
-            } else {
-                for _gy in 0..sample_size {
-                    for gx in 0..sample_size {
-                        let sx = (cur_x[gx] + 0x8000) >> 16;
-                        let sy = (cur_y[gx] + 0x8000) >> 16;
-                        cur_x[gx] = cur_x[gx].wrapping_add(step_x[gx]);
-                        cur_y[gx] = cur_y[gx].wrapping_add(step_y[gx]);
-                        values[index] = plane.mean3x3_interior_r8(sx, sy);
-                        index += 1;
+                eidos_frame::DirectLumaFormat::Bayer8 => {
+                    for _gy in 0..sample_size {
+                        for gx in 0..sample_size {
+                            let sx = (cur_x[gx] + 0x8000) >> 16;
+                            let sy = (cur_y[gx] + 0x8000) >> 16;
+                            cur_x[gx] = cur_x[gx].wrapping_add(step_x[gx]);
+                            cur_y[gx] = cur_y[gx].wrapping_add(step_y[gx]);
+                            values[index] = plane.mean3x3_interior_bayer(sx, sy);
+                            index += 1;
+                        }
+                    }
+                }
+                eidos_frame::DirectLumaFormat::Yuyv
+                | eidos_frame::DirectLumaFormat::Uyvy
+                | eidos_frame::DirectLumaFormat::Rgb565Le
+                | eidos_frame::DirectLumaFormat::Rgb565Be => {
+                    for _gy in 0..sample_size {
+                        for gx in 0..sample_size {
+                            let sx = (cur_x[gx] + 0x8000) >> 16;
+                            let sy = (cur_y[gx] + 0x8000) >> 16;
+                            cur_x[gx] = cur_x[gx].wrapping_add(step_x[gx]);
+                            cur_y[gx] = cur_y[gx].wrapping_add(step_y[gx]);
+                            values[index] = plane.mean3x3_interior_packed2(sx, sy);
+                            index += 1;
+                        }
                     }
                 }
             }
@@ -442,7 +460,7 @@ pub(crate) fn sample_full_grid_point_at(
 /// elsewhere, bit for bit the same.
 fn bilinear_cells(plane: StridedLuma<'_>, xs: &[f32], ys: &[f32], values: &mut [u8]) {
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    if !plane.is_bayer() && super::grid_neon::bilinear_cells(plane, xs, ys, values) {
+    if plane.is_plane_1bpp() && super::grid_neon::bilinear_cells(plane, xs, ys, values) {
         return;
     }
     for ((value, &x), &y) in values.iter_mut().zip(xs).zip(ys) {
