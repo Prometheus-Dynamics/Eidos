@@ -11,9 +11,13 @@ use eidos_core::{
     MediaFormat, PlaneLayout, Resolution,
 };
 use eidos_features::{FastConfig, FastDetector, KeyPoint};
+#[cfg(feature = "minimal-canny")]
+use eidos_filter::{Canny, CannyConfig};
 use eidos_filter::{EdgeArgs, SobelEdges};
 use eidos_frame::rgb565::{Rgb565ByteOrder, Rgb565Lut, pack_frame_row_bytes};
 use eidos_frame::{StaticMemory, StaticMutMemory, frame_in_memory, mask_in_memory};
+#[cfg(feature = "minimal-adaptive")]
+use eidos_mask::{AdaptiveMeanThreshold, AdaptiveThresholdConfig, ThresholdArgs};
 use eidos_mask::{OtsuThreshold, OtsuThresholdArgs};
 
 pub const WIDTH: u32 = 64;
@@ -126,6 +130,46 @@ pub fn run_direct(
             &mut scanline,
         )?;
         hash = fnv1a_update(hash, &scanline);
+    }
+
+    #[cfg(feature = "minimal-adaptive")]
+    {
+        AdaptiveMeanThreshold::new(AdaptiveThresholdConfig {
+            radius: 3,
+            offset: 7,
+        })
+        .apply(ThresholdArgs {
+            src: &src,
+            dst: &mut mask,
+        })?;
+        for y in 0..HEIGHT as usize {
+            pack_frame_row_bytes(
+                mask.as_frame(),
+                y,
+                Rgb565ByteOrder::BigEndian,
+                None,
+                &mut scanline,
+            )?;
+            hash = fnv1a_update(hash, &scanline);
+        }
+    }
+
+    #[cfg(feature = "minimal-canny")]
+    {
+        Canny::new(CannyConfig::new(50.0, 150.0)).apply(EdgeArgs {
+            src: &src,
+            dst: &mut edges,
+        })?;
+        for y in 0..HEIGHT as usize {
+            pack_frame_row_bytes(
+                edges.as_frame(),
+                y,
+                Rgb565ByteOrder::BigEndian,
+                None,
+                &mut scanline,
+            )?;
+            hash = fnv1a_update(hash, &scanline);
+        }
     }
 
     Ok(MinimalSummary {

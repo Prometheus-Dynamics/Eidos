@@ -57,6 +57,9 @@ critical-section = ["eidos-core/critical-section"]
 # The linked bare-metal image (`src/bin/firmware.rs`): its own allocator and
 # panic handler, so it is built for bare-metal targets only.
 firmware = []
+# Optional stages for `eidos-nostd-minimal` flash/RAM delta measurement.
+minimal-adaptive = []
+minimal-canny = []
 backend-test-override = ["eidos-frame/backend-test-override", "eidos-scratch/backend-test-override"]
 
 [[bin]]

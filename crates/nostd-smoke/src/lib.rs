@@ -899,4 +899,56 @@ mod tests {
         let summary2 = minimal::run_direct(edge_buf2, mask_buf2).expect("second run");
         assert_eq!(summary, summary2);
     }
+
+    #[test]
+    fn adaptive_mean_and_canny_fit_mcu_ram_at_160x160() {
+        let pixels: Vec<u8> = (0..160 * 160)
+            .map(|i| {
+                let (x, y) = (i % 160, i / 160);
+                if (30..130).contains(&x) && (30..130).contains(&y) {
+                    220
+                } else {
+                    40
+                }
+            })
+            .collect();
+        let src = eidos_frame::from_bytes(FourCc::R8, 160, 160, &pixels).expect("160x160 src");
+
+        let mut mask = eidos_frame::allocate_mask(160, 160).expect("mask");
+        let mut adaptive =
+            eidos_mask::AdaptiveMeanThreshold::new(eidos_mask::AdaptiveThresholdConfig {
+                radius: 3,
+                offset: 7,
+            });
+        adaptive
+            .apply(eidos_mask::ThresholdArgs {
+                src: &src,
+                dst: &mut mask,
+            })
+            .expect("adaptive mean");
+        let (_adaptive_live, adaptive_cap) = adaptive.scratch_bytes();
+        // O(W) column sums + small row ring: well under 16 KiB at 160x160.
+        assert!(
+            adaptive_cap <= 16 * 1024,
+            "unexpected adaptive scratch capacity: {adaptive_cap} B"
+        );
+
+        let mut edges = eidos_core::EdgeFrame::try_from_frame(
+            eidos_frame::allocate(FourCc::R8, 160, 160).expect("edges"),
+        )
+        .expect("edge frame");
+        let mut canny = eidos_filter::Canny::new(eidos_filter::CannyConfig::new(50.0, 150.0));
+        canny
+            .apply(eidos_filter::EdgeArgs {
+                src: &src,
+                dst: &mut edges,
+            })
+            .expect("canny");
+        let canny_cap = canny.scratch_capacity_bytes();
+        // (162*162) state map + 3-row i16 rings + stack: well under 48 KiB at 160x160.
+        assert!(
+            canny_cap <= 48 * 1024,
+            "unexpected canny scratch capacity: {canny_cap} B"
+        );
+    }
 }
