@@ -119,9 +119,8 @@ use eidos_core::stage_probe::StageScope;
 use eidos_core::{EidosError, FrameLease};
 use eidos_frame::FrameRoi;
 use eidos_frame::pyramid::{
-    box_downscale_luma, box_downscale_luma_into_with_executor, box_downscale_luma_with_executor,
-    box2_row_aligned, box4_downscale_luma_into_with_executor, box4_downscale_luma_with_executor,
-    box4_row_aligned, is_box_downscale_luma_source,
+    box_downscale_luma, box_downscale_luma_into_with_executor, box2_row_aligned,
+    box4_downscale_luma_into_with_executor, box4_row_aligned, is_box_downscale_luma_source,
 };
 use eidos_temporal::{
     ChangeCueSlices, FrameChangeCue, FramePlan, FullSearchReason, LossSearch, TagTracker,
@@ -1306,36 +1305,68 @@ impl TrackedTagDetector {
                 self.tracker
                     .escalate_to_full_search(FullSearchReason::TrackLost);
                 eidos_core::dataflow::set_pass(eidos_core::dataflow::P_FULL);
-                report.level_pixels += self.search.apply_full_into_with_executor(
-                    level.whole_with_executor(exec)?,
-                    &mut self.level_quads,
-                    exec,
-                )?;
+                report.level_pixels += match level {
+                    LevelInput::Lazy { frame, lazy }
+                        if self.search.can_fuse_box_downscale()
+                            && lazy.built.iter().all(|&bits| bits == 0)
+                            && is_box_downscale_luma_source(frame) =>
+                    {
+                        self.search.apply_full_box_downscaled_into_with_executor(
+                            frame,
+                            u32::from(lazy.shift),
+                            &mut self.level_quads,
+                            exec,
+                        )?
+                    }
+                    _ => self.search.apply_full_into_with_executor(
+                        level.whole_with_executor(exec)?,
+                        &mut self.level_quads,
+                        exec,
+                    )?,
+                };
                 self.decode_chain_with_executor(frame, level_size, frame_size, out, exec)?;
             }
             report.candidate_quads = self.level_quads.items.len();
         } else {
             eidos_core::dataflow::set_pass(eidos_core::dataflow::P_FULL);
-            let args = TrackedTagArgs {
-                frame,
-                level: level.whole_with_executor(exec)?,
-            };
-            let early = match slices.as_deref_mut() {
-                Some(slices) => {
-                    let mut quads = core::mem::take(&mut self.level_quads);
-                    let result = self.finish_full_search(args.level, slices, &mut quads);
-                    self.level_quads = quads;
-                    result?
-                }
-                None => None,
-            };
-            report.level_pixels = match early {
-                Some(pixels) => pixels,
-                None => self.search.apply_full_into_with_executor(
-                    args.level,
+            let can_fuse_lazy = slices.is_none()
+                && self.search.can_fuse_box_downscale()
+                && match level {
+                    LevelInput::Lazy { frame, lazy } => {
+                        lazy.built.iter().all(|&bits| bits == 0)
+                            && is_box_downscale_luma_source(frame)
+                    }
+                    LevelInput::Given(_) => false,
+                };
+            report.level_pixels = if can_fuse_lazy {
+                let LevelInput::Lazy { frame, lazy } = level else {
+                    unreachable!();
+                };
+                self.search.apply_full_box_downscaled_into_with_executor(
+                    frame,
+                    u32::from(lazy.shift),
                     &mut self.level_quads,
                     exec,
-                )?,
+                )?
+            } else {
+                let level_frame = level.whole_with_executor(exec)?;
+                let early = match slices.as_deref_mut() {
+                    Some(slices) => {
+                        let mut quads = core::mem::take(&mut self.level_quads);
+                        let result = self.finish_full_search(level_frame, slices, &mut quads);
+                        self.level_quads = quads;
+                        result?
+                    }
+                    None => None,
+                };
+                match early {
+                    Some(pixels) => pixels,
+                    None => self.search.apply_full_into_with_executor(
+                        level_frame,
+                        &mut self.level_quads,
+                        exec,
+                    )?,
+                }
             };
             report.candidate_quads = self.level_quads.items.len();
             rescale_quads_subpixel(
@@ -1346,7 +1377,7 @@ impl TrackedTagDetector {
                 &mut self.subpixel,
             );
             // The full search's detections; the window pass below adds to them.
-            self.decode_subpixel_with_executor(args.frame, out, exec)?;
+            self.decode_subpixel_with_executor(frame, out, exec)?;
             probation_windows_into(
                 &out.validated.rejected,
                 frame_size,
@@ -1364,8 +1395,9 @@ impl TrackedTagDetector {
                 // quads are decoded on their own and merged in, so the full
                 // search's detections keep their corners.
                 report.full_window_pass = true;
+                let window_level = level.windows(&self.search, self.tracker.rois(), frame_size)?;
                 report.level_pixels += self.search.apply_windows_mask_into(
-                    args.level,
+                    window_level,
                     self.tracker.rois(),
                     frame_size,
                     false,
@@ -1388,7 +1420,7 @@ impl TrackedTagDetector {
                 if !self.window_subpixel.items.is_empty() {
                     core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
                     let mut window = core::mem::take(&mut self.recovered);
-                    let result = self.decode_subpixel(args.frame, &mut window);
+                    let result = self.decode_subpixel(frame, &mut window);
                     report.full_window_added = merge_new_detections(
                         TrackedDetectionsMut::of(out),
                         TrackedDetections::of(&window),
@@ -1422,7 +1454,7 @@ impl TrackedTagDetector {
                     let early = slices.as_deref_mut().map(|slices| &mut slices.coarse);
                     let args = TrackedTagArgs {
                         frame,
-                        level: level.whole()?,
+                        level: level.whole_with_executor(exec)?,
                     };
                     self.coarse_pass(args, &mut report, early, out)?;
                 }
@@ -3850,6 +3882,34 @@ impl TrackWindowSearch {
         self.apply_full_into_with_executor(level, quads, &eidos_core::InlineExecutor)
     }
 
+    /// Whether [`Self::apply_full_box_downscaled_into_with_executor`] can fuse
+    /// 2x2 / 4x4 box downscaling with radius-3 adaptive thresholding.
+    #[inline]
+    pub(crate) fn can_fuse_box_downscale(&self) -> bool {
+        self.full_mask_prep.radius() == 3
+    }
+
+    /// Runs [`Self::apply_full_into_with_executor`] by fusing 2x2 (`shift == 1`)
+    /// or 4x4 (`shift == 2`) box downscaling of `src` directly with radius-3
+    /// adaptive-mean compact-run extraction in a single `exec` pass.
+    pub(crate) fn apply_full_box_downscaled_into_with_executor(
+        &mut self,
+        src: &FrameLease,
+        shift: u32,
+        quads: &mut ArucoQuads,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<u64> {
+        self.rois.clear();
+        let stage = StageScope::enter("tag.mask");
+        self.full_mask_prep
+            .apply_box_downscaled_runs_with_executor(src, shift, &mut self.runs, exec)?;
+        drop(stage);
+        let _stage = StageScope::enter("tag.quads");
+        self.quad_finder
+            .apply_runs_into_with_executor(&self.runs, quads, exec)?;
+        Ok(u64::from(self.runs.width()) * u64::from(self.runs.height()))
+    }
+
     /// Runs [`Self::apply_full_into`] dispatching compact-run adaptive
     /// thresholding through `exec`.
     pub fn apply_full_into_with_executor(
@@ -4117,11 +4177,6 @@ impl LevelInput<'_> {
         }
     }
 
-    /// The whole level.
-    fn whole(&mut self) -> EidosResult<&FrameLease> {
-        self.whole_with_executor(&eidos_core::InlineExecutor)
-    }
-
     fn whole_with_executor(
         &mut self,
         exec: &impl eidos_core::BandExecutor,
@@ -4225,7 +4280,7 @@ impl LazyLevel {
         &mut self,
         frame: &FrameLease,
         shift: u8,
-        exec: &impl eidos_core::BandExecutor,
+        _exec: &impl eidos_core::BandExecutor,
     ) -> EidosResult<()> {
         let shift = shift.clamp(1, 2);
         let (width, height) = size_of_frame(frame);
@@ -4236,7 +4291,7 @@ impl LazyLevel {
                 .as_ref()
                 .is_some_and(|level| size_of_frame(level) == target_size);
         self.shift = shift;
-        let built = if reuse {
+        if reuse {
             // Debug builds poison the pixels nothing has built yet, so a
             // pass reading one shows in the tests.
             #[cfg(debug_assertions)]
@@ -4246,26 +4301,35 @@ impl LazyLevel {
             {
                 plane.data.fill(0xa5);
             }
-            0
         } else {
             self.level = None;
-            let _stage = StageScope::enter("tag.level");
-            let built_level = if shift == 2 {
-                box4_downscale_luma_with_executor(frame, 4, exec).map_err(|_| {
-                    EidosError::InvalidFrameDescriptor {
-                        reason: "quarter level could not be built from the frame",
-                    }
-                })?
+            let err_reason = if shift == 2 {
+                "quarter level could not be built from the frame"
             } else {
-                box_downscale_luma_with_executor(frame, 4, exec).map_err(|_| {
-                    EidosError::InvalidFrameDescriptor {
-                        reason: "half level could not be built from the frame",
-                    }
-                })?
+                "half level could not be built from the frame"
             };
+            if !is_box_downscale_luma_source(frame) {
+                return Err(EidosError::InvalidFrameDescriptor { reason: err_reason });
+            }
+            let src_fmt = *frame.format();
+            let dst_res = eidos_core::Resolution::new(target_size.0, target_size.1)
+                .ok_or(EidosError::InvalidFrameDescriptor { reason: err_reason })?;
+            let dst_fmt = eidos_core::MediaFormat::new(
+                eidos_core::FourCc::GREY,
+                dst_res,
+                src_fmt.color,
+                src_fmt.range,
+            );
+            let mut built_level =
+                eidos_core::allocate_host_frame(dst_fmt, frame.timestamp_ns(), Some(4), Some(16))?;
+            #[cfg(debug_assertions)]
+            if let Some(mut planes) = built_level.write()
+                && let Some(plane) = planes.plane(0)
+            {
+                plane.data.fill(0xa5);
+            }
             self.level = Some(built_level);
-            u64::MAX
-        };
+        }
         let (level_width, level_height) = size_of_frame(self.level());
         let min_tile = if shift == 2 { 8 } else { 16 };
         self.tile = (level_width as usize)
@@ -4273,7 +4337,7 @@ impl LazyLevel {
             .next_multiple_of(min_tile)
             .max(min_tile);
         self.built.clear();
-        self.built.resize(level_height as usize, built);
+        self.built.resize(level_height as usize, 0);
         Ok(())
     }
 

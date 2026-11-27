@@ -19,6 +19,14 @@ pub use components::{
 };
 pub(crate) use components::{CompactComponentRun, ComponentRun, ProvisionalComponent};
 pub use run_records::{ComponentRowRunRecord, ComponentRunRecord, PackedComponentRun};
+#[cfg(any(
+    all(
+        target_pointer_width = "32",
+        not(all(feature = "neon", target_arch = "arm", target_os = "linux"))
+    ),
+    test
+))]
+pub(crate) use runs::ReservedRowRuns;
 pub(crate) use runs::append_bit_runs;
 pub(crate) use runs::append_mask_row_compact_runs;
 pub use runs::{BinaryRun, CompactRunImage, RowRun, RunImage};
@@ -844,6 +852,7 @@ impl CompactRunSlices {
 pub(crate) struct AdaptiveBandWorkerScratch {
     pub(crate) scratch: Scratch,
     pub(crate) runs: CompactRunImage,
+    pub(crate) ring_u32: Vec<u32>,
     pub(crate) active: bool,
 }
 

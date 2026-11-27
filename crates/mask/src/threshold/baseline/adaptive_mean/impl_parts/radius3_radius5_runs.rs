@@ -1,5 +1,36 @@
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
+#[repr(align(4))]
+struct AlignedStackSums {
+    data: [core::mem::MaybeUninit<u16>; 644],
+}
+
+impl AlignedStackSums {
+    #[inline(always)]
+    fn uninit() -> Self {
+        Self {
+            data: [core::mem::MaybeUninit::uninit(); 644],
+        }
+    }
+
+    #[inline(always)]
+    #[allow(unsafe_code)]
+    fn init_from_row<const STRIDE: usize>(&mut self, row: &[u8], width: usize) -> &mut [u16] {
+        debug_assert!(width <= self.data.len());
+        if STRIDE == 1 {
+            for (dst, &px) in self.data[..width].iter_mut().zip(&row[..width]) {
+                dst.write(u16::from(px));
+            }
+        } else {
+            for (x, dst) in self.data[..width].iter_mut().enumerate() {
+                dst.write(u16::from(row[x * STRIDE]));
+            }
+        }
+        // SAFETY: Every element of `self.data[..width]` was just initialized above.
+        unsafe { core::slice::from_raw_parts_mut(self.data.as_mut_ptr().cast::<u16>(), width) }
+    }
+}
+
 pub(crate) fn adaptive_mean_radius3_strided_runs_range_u16<const STRIDE: usize>(
     config: AdaptiveThresholdConfig,
     polarity: ThresholdPolarity,
@@ -215,31 +246,33 @@ pub(crate) fn adaptive_mean_radius3_strided_compact_runs_u16<const STRIDE: usize
         return Ok(());
     }
 
-    // Stack fast-path for tracked ROIs and MCU full frames (`width <= 512`,
-    // covering 320px 480p/720p and 480px 1080p s=2): bypasses `Scratch` lookup.
-    let mut stack_sums = [0u16; 512];
-    let column_sums: &mut [u16] = if width <= stack_sums.len() {
-        &mut stack_sums[..width]
-    } else {
-        scratch.named_u16s("adaptive-radius3-column-sums", width)
-    };
+    // 4-byte-aligned uninit stack fast-path (`width <= 644`, covering up to
+    // 720p s=1 at 640px and 1080p s=2 at 480px): avoids dead zero-fill and
+    // `Scratch` lookup while guaranteeing aligned u32 SWAR `column_sums`.
+    let mut stack_sums = AlignedStackSums::uninit();
     #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
     let column_init_start = eidos_core::time::Instant::now();
     let mut summed_y_min = 0usize;
     let mut summed_y_max = RADIUS.min(height.saturating_sub(1));
-    {
+    let column_sums: &mut [u16] = {
         let row0 = src.row(0)?;
         let row0_data = row0.data();
-        if STRIDE == 1 {
-            for (dst_sum, &px) in column_sums.iter_mut().zip(&row0_data[..width]) {
-                *dst_sum = u16::from(px);
-            }
+        if width <= stack_sums.data.len() {
+            stack_sums.init_from_row::<STRIDE>(row0_data, width)
         } else {
-            for (x, dst_sum) in column_sums.iter_mut().enumerate() {
-                *dst_sum = u16::from(row0_data[x * STRIDE]);
+            let sums = scratch.named_u16s("adaptive-radius3-column-sums", width);
+            if STRIDE == 1 {
+                for (dst_sum, &px) in sums.iter_mut().zip(&row0_data[..width]) {
+                    *dst_sum = u16::from(px);
+                }
+            } else {
+                for (x, dst_sum) in sums.iter_mut().enumerate() {
+                    *dst_sum = u16::from(row0_data[x * STRIDE]);
+                }
             }
+            sums
         }
-    }
+    };
     for yy in 1..=summed_y_max {
         let src_row = src.row(yy)?;
         add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
@@ -573,14 +606,10 @@ pub(crate) fn adaptive_mean_radius3_strided_compact_runs_range_u16<const STRIDE:
         return Ok(());
     }
 
-    // Stack fast-path for tracked ROIs and MCU/downscaled frames (`width <= 512`,
-    // covering up to 1080p s=2 at 480px): bypasses `Scratch::named_u16s`.
-    let mut stack_sums = [0u16; 512];
-    let column_sums: &mut [u16] = if width <= stack_sums.len() {
-        &mut stack_sums[..width]
-    } else {
-        scratch.named_u16s("adaptive-radius3-column-sums", width)
-    };
+    // 4-byte-aligned uninit stack fast-path (`width <= 644`, covering up to
+    // 720p s=1 at 640px and 1080p s=2 at 480px): avoids dead zero-fill and
+    // `Scratch` lookup while guaranteeing aligned u32 SWAR `column_sums`.
+    let mut stack_sums = AlignedStackSums::uninit();
     #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
     let column_init_start = eidos_core::time::Instant::now();
     let mut summed_y_min = row_start.saturating_sub(RADIUS);
@@ -588,11 +617,19 @@ pub(crate) fn adaptive_mean_radius3_strided_compact_runs_range_u16<const STRIDE:
         .saturating_add(RADIUS)
         .min(height.saturating_sub(1));
     // Initialize from first summed row directly instead of zeroing `column_sums`.
-    let first_row = src.row(summed_y_min)?;
-    let first_data = first_row.data();
-    for x in 0..width {
-        column_sums[x] = u16::from(first_data[x * STRIDE]);
-    }
+    let column_sums: &mut [u16] = {
+        let first_row = src.row(summed_y_min)?;
+        let first_data = first_row.data();
+        if width <= stack_sums.data.len() {
+            stack_sums.init_from_row::<STRIDE>(first_data, width)
+        } else {
+            let sums = scratch.named_u16s("adaptive-radius3-column-sums", width);
+            for (x, dst_sum) in sums.iter_mut().enumerate() {
+                *dst_sum = u16::from(first_data[x * STRIDE]);
+            }
+            sums
+        }
+    };
     for yy in (summed_y_min + 1)..=summed_y_max {
         let src_row = src.row(yy)?;
         add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
@@ -685,6 +722,178 @@ pub(crate) fn adaptive_mean_radius3_strided_compact_runs_range_u16<const STRIDE:
                 .saturating_add(threshold_start.elapsed().as_nanos());
             diagnostics.rows_processed = diagnostics.rows_processed.saturating_add(1);
         }
+    }
+    dst.finish_rows();
+    Ok(())
+}
+
+/// Fuses 2x2 (`shift == 1`) or 4x4 (`shift == 2`) box downscaling of a luma or
+/// raw Bayer8 plane with radius-3 adaptive-mean compact-run extraction over
+/// destination rows `row_start..row_end` using an 8-row 4-byte-aligned ring
+/// buffer (`ring_u32`).
+///
+/// Produces bit-for-bit identical [`CompactRunImage`] output to downscaling
+/// into a full intermediate frame and thresholding it, while eliminating the
+/// intermediate frame write/reload traffic and extra multi-core barrier.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn adaptive_mean_radius3_box_downscaled_compact_runs_range(
+    config: AdaptiveThresholdConfig,
+    polarity: ThresholdPolarity,
+    src_data: &[u8],
+    src_stride: usize,
+    shift: u32,
+    width: usize,
+    height: usize,
+    row_start: usize,
+    row_end: usize,
+    ring_u32: &mut Vec<u32>,
+    dst: &mut CompactRunImage,
+    scratch: &mut Scratch,
+) -> EidosResult<()> {
+    const RADIUS: usize = 3;
+    let row_start = row_start.min(height);
+    let row_end = row_end.min(height);
+    let band_height = row_end.saturating_sub(row_start);
+    dst.reset_dimensions(width as u32, band_height as u32)?;
+    dst.reserve_runs(width.saturating_mul(band_height).saturating_div(32));
+    if band_height == 0 || height == 0 || width == 0 {
+        return Ok(());
+    }
+
+    let row_stride_u32 = width.div_ceil(4);
+    let row_stride = row_stride_u32 * 4;
+    let ring_words = 8 * row_stride_u32;
+    if ring_u32.len() < ring_words {
+        ring_u32.resize(ring_words, 0);
+    }
+    #[allow(unsafe_code)]
+    // SAFETY: `u32` -> `u8` slice reinterpretation is valid for all bit patterns
+    // and preserves 4-byte alignment at every `slot * row_stride` offset.
+    let ring: &mut [u8] = unsafe {
+        core::slice::from_raw_parts_mut(ring_u32.as_mut_ptr().cast::<u8>(), ring_words * 4)
+    };
+
+    let src_row_width = width << shift;
+    let produce_row = |ring: &mut [u8], y: usize| {
+        let slot = (y & 7) * row_stride;
+        let out = &mut ring[slot..slot + width];
+        if shift == 2 {
+            let s0 = (y * 4) * src_stride;
+            let s1 = s0 + src_stride;
+            let s2 = s1 + src_stride;
+            let s3 = s2 + src_stride;
+            eidos_frame::box4_row_aligned(
+                &src_data[s0..s0 + src_row_width],
+                &src_data[s1..s1 + src_row_width],
+                &src_data[s2..s2 + src_row_width],
+                &src_data[s3..s3 + src_row_width],
+                out,
+                width,
+            );
+        } else {
+            let s0 = (y * 2) * src_stride;
+            let s1 = s0 + src_stride;
+            eidos_frame::box2_row_aligned(
+                &src_data[s0..s0 + src_row_width],
+                &src_data[s1..s1 + src_row_width],
+                out,
+                width,
+            );
+        }
+    };
+
+    let mut stack_sums = AlignedStackSums::uninit();
+    let mut summed_y_min = row_start.saturating_sub(RADIUS);
+    let mut summed_y_max = row_start
+        .saturating_add(RADIUS)
+        .min(height.saturating_sub(1));
+
+    produce_row(ring, summed_y_min);
+    let first_slot = (summed_y_min & 7) * row_stride;
+    let column_sums: &mut [u16] = if width <= stack_sums.data.len() {
+        stack_sums.init_from_row::<1>(&ring[first_slot..first_slot + width], width)
+    } else {
+        let sums = scratch.named_u16s("adaptive-radius3-column-sums", width);
+        for (dst_sum, &px) in sums
+            .iter_mut()
+            .zip(&ring[first_slot..first_slot + width])
+        {
+            *dst_sum = u16::from(px);
+        }
+        sums
+    };
+    for yy in (summed_y_min + 1)..=summed_y_max {
+        produce_row(ring, yy);
+        let slot = (yy & 7) * row_stride;
+        add_strided_row_u16::<1>(&ring[slot..slot + width], width, column_sums);
+    }
+
+    for y in row_start..row_end {
+        dst.begin_row(y - row_start);
+        let y_min = y.saturating_sub(RADIUS);
+        let y_max = y.saturating_add(RADIUS).min(height.saturating_sub(1));
+        #[cfg(all(
+            target_pointer_width = "32",
+            not(all(feature = "neon", target_arch = "arm", target_os = "linux"))
+        ))]
+        if width > RADIUS * 2
+            && summed_y_min + 1 == y_min
+            && summed_y_max + 1 == y_max
+            && y_max.saturating_sub(y_min) == RADIUS * 2
+        {
+            let old_slot = (summed_y_min & 7) * row_stride;
+            summed_y_min = y_min;
+            summed_y_max = y_max;
+            produce_row(ring, summed_y_max);
+            let new_slot = (summed_y_max & 7) * row_stride;
+            let src_slot = (y & 7) * row_stride;
+            adaptive_mean_radius3_fused_row_compact_runs_scalar(
+                &ring[src_slot..src_slot + width],
+                &ring[new_slot..new_slot + width],
+                &ring[old_slot..old_slot + width],
+                column_sums,
+                width,
+                config.offset,
+                polarity,
+                dst,
+            );
+            continue;
+        }
+        while summed_y_min < y_min && summed_y_max < y_max {
+            let old_slot = (summed_y_min & 7) * row_stride;
+            summed_y_max += 1;
+            produce_row(ring, summed_y_max);
+            let new_slot = (summed_y_max & 7) * row_stride;
+            add_sub_strided_rows_u16::<1>(
+                &ring[new_slot..new_slot + width],
+                &ring[old_slot..old_slot + width],
+                width,
+                column_sums,
+            );
+            summed_y_min += 1;
+        }
+        while summed_y_min < y_min {
+            let old_slot = (summed_y_min & 7) * row_stride;
+            subtract_strided_row_u16::<1>(&ring[old_slot..old_slot + width], width, column_sums);
+            summed_y_min += 1;
+        }
+        while summed_y_max < y_max {
+            summed_y_max += 1;
+            produce_row(ring, summed_y_max);
+            let new_slot = (summed_y_max & 7) * row_stride;
+            add_strided_row_u16::<1>(&ring[new_slot..new_slot + width], width, column_sums);
+        }
+        let src_slot = (y & 7) * row_stride;
+        let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
+        adaptive_mean_radius3_threshold_luma_row_compact_runs_u16::<1>(
+            &ring[src_slot..src_slot + width],
+            column_sums,
+            width,
+            vertical_count,
+            config.offset,
+            polarity,
+            dst,
+        );
     }
     dst.finish_rows();
     Ok(())

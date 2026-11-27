@@ -488,6 +488,7 @@ impl AdaptiveMeanThreshold {
                     scratch,
                     runs,
                     active,
+                    ..
                 } = &mut *worker;
                 match adaptive_mean_threshold_compact_runs_range(
                     config,
@@ -572,12 +573,39 @@ impl AdaptiveMeanThreshold {
         for (_, band) in &extra {
             total_runs += band.runs.len();
         }
-        if dst.runs.capacity() < total_runs {
+        let mut row_cursor = 0usize;
+        let mut swapped_first = false;
+        dst.row_offsets[0] = 0;
+        for slot in &mut self.band_workers {
+            let worker = match slot.get_mut() {
+                Ok(w) => w,
+                Err(p) => p.into_inner(),
+            };
+            if !worker.active {
+                continue;
+            }
+            let band_h = worker.runs.height as usize;
+            if !swapped_first {
+                core::mem::swap(&mut dst.runs, &mut worker.runs.runs);
+                dst.row_offsets[1..=band_h].copy_from_slice(&worker.runs.row_offsets[1..=band_h]);
+                row_cursor = band_h;
+                if dst.runs.capacity() < total_runs {
+                    dst.runs.reserve(total_runs - dst.runs.len());
+                }
+                swapped_first = true;
+            } else {
+                let base = dst.runs.len();
+                dst.runs.extend_from_slice(&worker.runs.runs);
+                for y in 0..band_h {
+                    dst.row_offsets[row_cursor + y + 1] = base + worker.runs.row_offsets[y + 1];
+                }
+                row_cursor += band_h;
+            }
+        }
+        if !swapped_first && dst.runs.capacity() < total_runs {
             dst.runs.reserve(total_runs - dst.runs.len());
         }
-        let mut row_cursor = 0usize;
-        dst.row_offsets[0] = 0;
-        let mut append_band = |band: &CompactRunImage| {
+        for (_, band) in &extra {
             let base = dst.runs.len();
             dst.runs.extend_from_slice(&band.runs);
             let band_h = band.height as usize;
@@ -585,20 +613,259 @@ impl AdaptiveMeanThreshold {
                 dst.row_offsets[row_cursor + y + 1] = base + band.row_offsets[y + 1];
             }
             row_cursor += band_h;
+        }
+        dst.current_row_start = dst.row_offsets[height.saturating_sub(1)];
+        Ok(())
+    }
+
+    /// Fuses 2x2 (`shift == 1`) or 4x4 (`shift == 2`) box downscaling of a
+    /// luma or raw Bayer8 `src` frame with radius-3 adaptive-mean compact-run
+    /// extraction across `exec`, eliminating the intermediate downscaled frame
+    /// allocation, write/reload traffic, and extra multi-core barrier.
+    ///
+    /// Produces bit-for-bit identical runs to downscaling `src` into a `GREY`
+    /// frame and calling [`Self::apply_compact_runs_with_executor`].
+    pub fn apply_box_downscaled_compact_runs_with_executor(
+        &mut self,
+        src: &FrameLease,
+        shift: u32,
+        dst: &mut CompactRunImage,
+        polarity: ThresholdPolarity,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<()> {
+        if self.config.radius != 3 || (shift != 1 && shift != 2) {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "fused box-downscale adaptive mean requires radius == 3 and shift in {1, 2}",
+            });
+        }
+        if !eidos_frame::is_box_downscale_luma_source(src) {
+            return Err(EidosError::UnsupportedFormat {
+                fourcc: src.format().code,
+            });
+        }
+        let src_shape = src.plane_shape(0)?;
+        let src_w = src_shape.row_bytes;
+        let src_h = src_shape.height;
+        let dst_w = src_w >> shift;
+        let dst_h = src_h >> shift;
+        if dst_w == 0 || dst_h == 0 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "source frame is too small for fused box-downscale adaptive mean",
+            });
+        }
+        let src_planes = src.planes();
+        let Some(src_plane) = src_planes.first() else {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "fused box-downscale source plane is missing",
+            });
         };
+        let src_stride = src_plane.stride();
+        let src_data = src_plane.data();
+        let factor = 1usize << shift;
+        let needed_src = (dst_h * factor - 1)
+            .checked_mul(src_stride)
+            .and_then(|o| o.checked_add(dst_w * factor))
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "fused box-downscale source plane bounds overflow",
+            })?;
+        if src_data.len() < needed_src {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "fused box-downscale source plane is smaller than declared dimensions",
+            });
+        }
+
+        self.diagnostics = AdaptiveMeanThresholdDiagnostics::default();
+        let config = self.config;
+
+        if exec.worker_count() <= 1 || dst_h < exec.worker_count().saturating_mul(4) {
+            if self.band_workers.is_empty() {
+                self.band_workers.push(eidos_core::sync::Mutex::new(
+                    AdaptiveBandWorkerScratch::default(),
+                ));
+            }
+            let worker = match self.band_workers[0].get_mut() {
+                Ok(w) => w,
+                Err(p) => p.into_inner(),
+            };
+            return crate::threshold::baseline::adaptive_mean_radius3_box_downscaled_compact_runs_range(
+                config,
+                polarity,
+                src_data,
+                src_stride,
+                shift,
+                dst_w,
+                dst_h,
+                0,
+                dst_h,
+                &mut worker.ring_u32,
+                dst,
+                &mut self.scratch,
+            );
+        }
+
+        let needed_workers = exec.worker_count();
+        if self.band_workers.len() < needed_workers {
+            self.band_workers.resize_with(needed_workers, || {
+                eidos_core::sync::Mutex::new(AdaptiveBandWorkerScratch::default())
+            });
+        }
+        for slot in &mut self.band_workers {
+            let worker = match slot.get_mut() {
+                Ok(w) => w,
+                Err(p) => p.into_inner(),
+            };
+            worker.active = false;
+        }
+        let workers = &self.band_workers;
+        let overflow = eidos_core::sync::Mutex::new(Vec::<(usize, CompactRunImage)>::new());
+        let first_err = eidos_core::sync::Mutex::new(None::<EidosError>);
+
+        exec.run_bands(dst_h, |band_idx, y_range| {
+            if let Some(slot) = workers.get(band_idx) {
+                let mut worker = match slot.lock() {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+                let AdaptiveBandWorkerScratch {
+                    scratch,
+                    runs,
+                    ring_u32,
+                    active,
+                } = &mut *worker;
+                match crate::threshold::baseline::adaptive_mean_radius3_box_downscaled_compact_runs_range(
+                    config,
+                    polarity,
+                    src_data,
+                    src_stride,
+                    shift,
+                    dst_w,
+                    dst_h,
+                    y_range.start,
+                    y_range.end,
+                    ring_u32,
+                    runs,
+                    scratch,
+                ) {
+                    Ok(()) => *active = true,
+                    Err(err) => {
+                        let mut guard = match first_err.lock() {
+                            Ok(g) => g,
+                            Err(p) => p.into_inner(),
+                        };
+                        if guard.is_none() {
+                            *guard = Some(err);
+                        }
+                    }
+                }
+            } else {
+                let mut local_scratch = Scratch::new();
+                let mut local_runs = CompactRunImage::default();
+                let mut local_ring = Vec::new();
+                match crate::threshold::baseline::adaptive_mean_radius3_box_downscaled_compact_runs_range(
+                    config,
+                    polarity,
+                    src_data,
+                    src_stride,
+                    shift,
+                    dst_w,
+                    dst_h,
+                    y_range.start,
+                    y_range.end,
+                    &mut local_ring,
+                    &mut local_runs,
+                    &mut local_scratch,
+                ) {
+                    Ok(()) => {
+                        let mut guard = match overflow.lock() {
+                            Ok(g) => g,
+                            Err(p) => p.into_inner(),
+                        };
+                        guard.push((band_idx, local_runs));
+                    }
+                    Err(err) => {
+                        let mut guard = match first_err.lock() {
+                            Ok(g) => g,
+                            Err(p) => p.into_inner(),
+                        };
+                        if guard.is_none() {
+                            *guard = Some(err);
+                        }
+                    }
+                }
+            }
+        });
+
+        if let Some(err) = match first_err.into_inner() {
+            Ok(e) => e,
+            Err(p) => p.into_inner(),
+        } {
+            return Err(err);
+        }
+
+        let mut extra = match overflow.into_inner() {
+            Ok(v) => v,
+            Err(p) => p.into_inner(),
+        };
+        if !extra.is_empty() {
+            extra.sort_unstable_by_key(|(idx, _)| *idx);
+        }
+
+        dst.reset_dimensions(dst_w as u32, dst_h as u32)?;
+        let mut total_runs = 0usize;
         for slot in &mut self.band_workers {
             let worker = match slot.get_mut() {
                 Ok(w) => w,
                 Err(p) => p.into_inner(),
             };
             if worker.active {
-                append_band(&worker.runs);
+                total_runs += worker.runs.runs.len();
             }
         }
         for (_, band) in &extra {
-            append_band(band);
+            total_runs += band.runs.len();
         }
-        dst.current_row_start = dst.row_offsets[height.saturating_sub(1)];
+        let mut row_cursor = 0usize;
+        let mut swapped_first = false;
+        dst.row_offsets[0] = 0;
+        for slot in &mut self.band_workers {
+            let worker = match slot.get_mut() {
+                Ok(w) => w,
+                Err(p) => p.into_inner(),
+            };
+            if !worker.active {
+                continue;
+            }
+            let band_h = worker.runs.height as usize;
+            if !swapped_first {
+                core::mem::swap(&mut dst.runs, &mut worker.runs.runs);
+                dst.row_offsets[1..=band_h].copy_from_slice(&worker.runs.row_offsets[1..=band_h]);
+                row_cursor = band_h;
+                if dst.runs.capacity() < total_runs {
+                    dst.runs.reserve(total_runs - dst.runs.len());
+                }
+                swapped_first = true;
+            } else {
+                let base = dst.runs.len();
+                dst.runs.extend_from_slice(&worker.runs.runs);
+                for y in 0..band_h {
+                    dst.row_offsets[row_cursor + y + 1] = base + worker.runs.row_offsets[y + 1];
+                }
+                row_cursor += band_h;
+            }
+        }
+        if !swapped_first && dst.runs.capacity() < total_runs {
+            dst.runs.reserve(total_runs - dst.runs.len());
+        }
+        for (_, band) in &extra {
+            let base = dst.runs.len();
+            dst.runs.extend_from_slice(&band.runs);
+            let band_h = band.height as usize;
+            for y in 0..band_h {
+                dst.row_offsets[row_cursor + y + 1] = base + band.row_offsets[y + 1];
+            }
+            row_cursor += band_h;
+        }
+        dst.current_row_start = dst.row_offsets[dst_h.saturating_sub(1)];
         Ok(())
     }
 

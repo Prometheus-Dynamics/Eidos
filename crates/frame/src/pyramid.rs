@@ -193,7 +193,7 @@ pub fn box_downscale_luma(src: &FrameLease, stride_align: usize) -> EidosResult<
     })?;
     let dst_fmt = MediaFormat::new(FourCc::GREY, dst_res, src_fmt.color, src_fmt.range);
     let align = (stride_align > 1).then_some(stride_align);
-    let mut dst = allocate_host_frame(dst_fmt, src.timestamp_ns(), align, None)?;
+    let mut dst = allocate_host_frame(dst_fmt, src.timestamp_ns(), align, Some(16))?;
     box_downscale_luma_into(src, &mut dst)?;
     Ok(dst)
 }
@@ -269,7 +269,7 @@ pub fn box_downscale_luma_with_executor(
     })?;
     let dst_fmt = MediaFormat::new(FourCc::GREY, dst_res, src_fmt.color, src_fmt.range);
     let align = (stride_align > 1).then_some(stride_align);
-    let mut dst = allocate_host_frame(dst_fmt, src.timestamp_ns(), align, None)?;
+    let mut dst = allocate_host_frame(dst_fmt, src.timestamp_ns(), align, Some(16))?;
     box_downscale_luma_into_with_executor(src, &mut dst, exec)?;
     Ok(dst)
 }
@@ -396,7 +396,7 @@ pub fn box4_downscale_luma_with_executor(
     })?;
     let dst_fmt = MediaFormat::new(FourCc::GREY, dst_res, src_fmt.color, src_fmt.range);
     let align = (stride_align > 1).then_some(stride_align);
-    let mut dst = allocate_host_frame(dst_fmt, src.timestamp_ns(), align, None)?;
+    let mut dst = allocate_host_frame(dst_fmt, src.timestamp_ns(), align, Some(16))?;
     box4_downscale_luma_into_with_executor(src, &mut dst, exec)?;
     Ok(dst)
 }

@@ -304,6 +304,44 @@ impl CompactRunImage {
         self.runs.push(run);
     }
 
+    /// Reserves `max_runs` spare slots in `self.runs` once and passes a
+    /// zero-reallocation cursor directly over the spare buffer, committing the
+    /// final length once on return. Eliminates per-run `Vec::push` capacity
+    /// checks and cold `RawVec::grow_one` calls from inner scalar loops.
+    #[cfg(any(
+        all(
+            target_pointer_width = "32",
+            not(all(feature = "neon", target_arch = "arm", target_os = "linux"))
+        ),
+        test
+    ))]
+    #[inline(always)]
+    #[allow(unsafe_code)]
+    pub(crate) fn with_reserved_row<R>(
+        &mut self,
+        max_runs: usize,
+        f: impl FnOnce(&mut ReservedRowRuns<'_>) -> R,
+    ) -> R {
+        self.runs.reserve(max_runs);
+        let base_len = self.runs.len();
+        let width = self.width;
+        let spare = self.runs.spare_capacity_mut();
+        let mut writer = ReservedRowRuns {
+            spare,
+            written: 0,
+            width,
+        };
+        let ret = f(&mut writer);
+        let written = writer.written;
+        debug_assert!(written <= max_runs);
+        // SAFETY: `ReservedRowRuns::push` initializes `spare[0..written]`
+        // contiguously and never advances past `spare.len()`.
+        unsafe {
+            self.runs.set_len(base_len + written);
+        }
+        ret
+    }
+
     pub fn write_mask(&self, dst: &mut MaskFrame) -> EidosResult<()> {
         let mut rows = dst.as_frame_mut().visible_rows_mut(0)?;
         if rows.row_bytes() != self.width as usize || rows.len() != self.height as usize {
@@ -330,6 +368,43 @@ impl CompactRunImage {
     pub fn used_bytes(&self) -> usize {
         self.runs.len() * core::mem::size_of::<RowRun>()
             + self.row_offsets.len() * core::mem::size_of::<usize>()
+    }
+}
+
+/// Direct spare-capacity writer for one row of [`CompactRunImage`].
+#[cfg(any(
+    all(
+        target_pointer_width = "32",
+        not(all(feature = "neon", target_arch = "arm", target_os = "linux"))
+    ),
+    test
+))]
+pub(crate) struct ReservedRowRuns<'a> {
+    spare: &'a mut [core::mem::MaybeUninit<RowRun>],
+    written: usize,
+    width: u32,
+}
+
+#[cfg(any(
+    all(
+        target_pointer_width = "32",
+        not(all(feature = "neon", target_arch = "arm", target_os = "linux"))
+    ),
+    test
+))]
+impl ReservedRowRuns<'_> {
+    #[inline(always)]
+    #[allow(unsafe_code)]
+    pub(crate) fn push(&mut self, run: RowRun) {
+        debug_assert!(!run.is_empty());
+        debug_assert!(u32::from(run.end_x) <= self.width);
+        debug_assert!(self.written < self.spare.len());
+        // SAFETY: Caller reserved `width / 2 + 2`, which strictly bounds the
+        // maximum number of disjoint non-empty runs in a row of `width` pixels.
+        unsafe {
+            self.spare.get_unchecked_mut(self.written).write(run);
+        }
+        self.written += 1;
     }
 }
 
