@@ -109,7 +109,13 @@ mod corner_order;
 mod decode;
 mod detection_dedup;
 mod detections;
-mod dictionaries;
+/// Direct `'static` references to every predefined ArUco / AprilTag dictionary.
+///
+/// Embedded callers that only use one or two dictionaries can reference
+/// `&dictionaries::DICT_APRILTAG_36H11` or `&dictionaries::DICT_4X4_50`
+/// directly instead of calling [`dictionary`], allowing LTO / linker garbage
+/// collection to dead-strip all unused dictionary tables from `.rodata`.
+pub mod dictionaries;
 mod dictionary;
 mod geometry;
 mod grid_evidence;

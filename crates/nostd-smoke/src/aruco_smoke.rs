@@ -7,9 +7,10 @@
 use alloc::vec;
 
 use eidos_aruco::{
-    ArucoDetections, ArucoDictionaryKind, ArucoMaskPrepConfig, BitGrid, CandidateQuadFinderConfig,
+    ArucoDetections, ArucoDictionary, ArucoMaskPrepConfig, BitGrid, CandidateQuadFinderConfig,
     CornerRefiner, MarkerValidationConfig, MarkerValidator, QuadDecodePolicy, QuadDetectionDecoder,
-    SUBPIXEL_QUAD_EDGE_OFFSET, dictionary,
+    SUBPIXEL_QUAD_EDGE_OFFSET,
+    dictionaries::{DICT_4X4_50, DICT_APRILTAG_36H11},
 };
 use eidos_core::{EidosResult, FourCc, FrameLease};
 use eidos_detectors::aruco::{
@@ -36,13 +37,12 @@ pub struct ArucoSmokeSummary {
 /// bordered fiducial marker centered at `(origin_x, origin_y)` with `cell_px`
 /// pixels per cell.
 pub fn render_synthetic_tag(
-    kind: ArucoDictionaryKind,
+    dict: &'static ArucoDictionary,
     id: u32,
     origin_x: usize,
     origin_y: usize,
     cell_px: usize,
 ) -> EidosResult<FrameLease> {
-    let dict = dictionary(kind);
     let grid = BitGrid::from_marker(dict, id, 0).expect("valid marker id");
     let total_cells = usize::from(dict.marker_size) + 2;
     let w = WIDTH as usize;
@@ -78,25 +78,29 @@ pub fn render_synthetic_tag(
 /// `no_std` + `alloc`.
 pub fn run_aruco_smoke() -> EidosResult<ArucoSmokeSummary> {
     // 1. Single-frame ArucoDetector on Aruco4x4_50 (exercises the zero-LUT
-    //    no_std 4x4 Hamming-1 fallback rather than allocating 512 KiB).
-    let aruco_frame = render_synthetic_tag(ArucoDictionaryKind::Aruco4x4_50, 7, 50, 30, 10)?;
-    let dict4 = dictionary(ArucoDictionaryKind::Aruco4x4_50);
-    let mut aruco_det = ArucoDetector::new(ArucoDetectorConfig {
-        dictionary: ArucoDictionaryKind::Aruco4x4_50,
-        max_correction_bits: dict4.max_correction_bits,
-        mask: ArucoMaskPrepConfig::default(),
-        quads: CandidateQuadFinderConfig::default(),
-        decode: QuadDecodePolicy::ADAPTIVE,
-    });
+    //    no_std 4x4 Hamming-1 fallback and direct static dictionary reference
+    //    so LTO dead-strips unused dictionary tables from `.rodata`).
+    let dict4 = &DICT_4X4_50;
+    let aruco_frame = render_synthetic_tag(dict4, 7, 50, 30, 10)?;
+    let mut aruco_det = ArucoDetector::new_with_dictionary(
+        dict4,
+        ArucoDetectorConfig {
+            dictionary: dict4.kind,
+            max_correction_bits: dict4.max_correction_bits,
+            mask: ArucoMaskPrepConfig::default(),
+            quads: CandidateQuadFinderConfig::default(),
+            decode: QuadDecodePolicy::ADAPTIVE,
+        },
+    );
     let mut aruco_out = ArucoDetections::default();
     aruco_det.apply_into(&aruco_frame, &mut aruco_out)?;
     let aruco_id = aruco_out.items.first().map(|d| d.id);
 
     // 2. TrackedTagDetector on AprilTag36h11 across two frames (frame 0 full
     //    search, frame 1 slight shift -> tracked ROI pass).
-    let dict36 = dictionary(ArucoDictionaryKind::AprilTag36h11);
-    let frame0 = render_synthetic_tag(ArucoDictionaryKind::AprilTag36h11, 3, 40, 20, 10)?;
-    let frame1 = render_synthetic_tag(ArucoDictionaryKind::AprilTag36h11, 3, 42, 21, 10)?;
+    let dict36 = &DICT_APRILTAG_36H11;
+    let frame0 = render_synthetic_tag(dict36, 3, 40, 20, 10)?;
+    let frame1 = render_synthetic_tag(dict36, 3, 42, 21, 10)?;
     let mut tracked = TrackedTagDetector::new(
         TrackedTagStages {
             mask: ArucoMaskPrepConfig::default(),

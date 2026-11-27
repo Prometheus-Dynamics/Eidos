@@ -2,13 +2,26 @@ use super::*;
 
 impl ArucoDetector {
     pub fn new(config: ArucoDetectorConfig) -> Self {
-        let dictionary = dictionary(config.dictionary);
+        Self::new_with_dictionary(dictionary(config.dictionary), config)
+    }
+
+    /// Constructs an [`ArucoDetector`] using an explicit `'static` dictionary
+    /// reference (for example `&eidos_aruco::dictionaries::DICT_APRILTAG_36H11`).
+    ///
+    /// Unlike [`Self::new`], this avoids referencing the runtime match table in
+    /// `eidos_aruco::dictionary`, so bare-metal linkers can dead-strip unused
+    /// dictionary tables from `.rodata`.
+    pub fn new_with_dictionary(
+        dict: &'static eidos_aruco::ArucoDictionary,
+        mut config: ArucoDetectorConfig,
+    ) -> Self {
+        config.dictionary = dict.kind;
         Self {
             config,
             mask_prep: ArucoMaskPrep::new(config.mask),
             quad_finder: CandidateQuadFinder::new(config.quads),
             decoder: QuadDetectionDecoder::new_with_policy(
-                dictionary,
+                dict,
                 config.max_correction_bits,
                 config.decode,
             ),
