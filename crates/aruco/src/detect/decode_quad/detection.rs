@@ -6,11 +6,25 @@ use super::grid::{
     sample_full_grid_point_at,
 };
 use super::*;
+use crate::decode::luma_plane::StridedLumaGuard;
 use crate::decode::validate::{
-    allowed_correction_bits, is_border_quad, off_frame_usable, validate_marker,
+    allowed_correction_bits, drop_repeated_and_nested_indexed, is_border_quad, off_frame_usable,
+    validate_marker,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
+
+/// One locked track's prediction for direct corner-relock
+/// ([`QuadDetectionDecoder::relock_subpixel_into_with_executor`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RelockCandidate {
+    /// Expected dictionary marker ID of this track.
+    pub expected_id: u32,
+    /// Predicted full-frame sub-pixel corners in marker order.
+    pub corners: [PointF; 4],
+    /// Maximum allowed corner displacement from `corners`, in pixels.
+    pub max_corner_jump: f32,
+}
 
 impl QuadDetectionDecoder {
     /// Decoder with the default per-quad adaptive policy,
@@ -86,6 +100,7 @@ impl QuadDetectionDecoder {
             require_dark_border: false,
             detections: ArucoDetections::default(),
             last_report: DecodeQuadsReport::default(),
+            relock_scratch: RelockScratch::default(),
             band_workers: Vec::new(),
         }
     }
@@ -139,6 +154,7 @@ impl QuadDetectionDecoder {
             QuadInputs::Integer(&args.quads.items),
             &mut self.detections,
             None,
+            None,
         )?;
         Ok(&self.detections)
     }
@@ -157,6 +173,7 @@ impl QuadDetectionDecoder {
             args.frame,
             QuadInputs::Integer(&args.quads.items),
             detections,
+            None,
             None,
         )?;
         Ok(())
@@ -215,6 +232,7 @@ impl QuadDetectionDecoder {
             QuadInputs::Subpixel(&args.quads.items),
             detections,
             Some(corners),
+            None,
         )?;
         Ok(())
     }
@@ -245,6 +263,205 @@ impl QuadDetectionDecoder {
             &mut self.band_workers,
             exec,
         )?;
+        Ok(())
+    }
+
+    /// Direct corner-relock + decode + validation fast path for locked tracks.
+    ///
+    /// For each candidate in `candidates`, refines its predicted corners
+    /// directly on `frame` using `refiner_config` (with optional `marker_cells`
+    /// clipping correction), checks strict lock/displacement/side-ratio bounds,
+    /// decodes the bit grid with dark-border + Hamming checks, validates every
+    /// gate of `validation` reusing the presampled grid (no second grid read),
+    /// and accepts the detection only when `id == candidate.expected_id` and
+    /// every final marker-ordered corner stays within `candidate.max_corner_jump`
+    /// of `candidate.corners`.
+    ///
+    /// Clears and populates `detections`, `corners`, and `matched_indices`
+    /// (parallel, in exact input candidate order), dispatching across `exec` in
+    /// a single `run_bands` pass.
+    #[allow(clippy::too_many_arguments)]
+    pub fn relock_subpixel_into_with_executor(
+        &mut self,
+        frame: &FrameLease,
+        candidates: &[RelockCandidate],
+        refiner_config: crate::CornerRefinerConfig,
+        marker_cells: u8,
+        validation: MarkerValidationConfig,
+        detections: &mut ArucoDetections,
+        corners: &mut RefinedCorners,
+        matched_indices: &mut Vec<usize>,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<()> {
+        detections.items.clear();
+        corners.items.clear();
+        matched_indices.clear();
+        if candidates.is_empty() {
+            return Ok(());
+        }
+        if exec.worker_count() <= 1 || candidates.len() <= 1 {
+            relock_range_into(
+                &self.decoder,
+                &mut self.sampler,
+                self.require_dark_border,
+                frame,
+                candidates,
+                0..candidates.len(),
+                refiner_config,
+                marker_cells,
+                validation,
+                &mut self.relock_scratch,
+                detections,
+                corners,
+                matched_indices,
+            )?;
+            drop_repeated_and_nested_indexed(
+                &mut detections.items,
+                &mut corners.items,
+                matched_indices,
+            );
+            return Ok(());
+        }
+
+        let needed_workers = exec.worker_count();
+        if self.band_workers.len() < needed_workers {
+            self.band_workers.resize_with(needed_workers, || {
+                eidos_core::sync::Mutex::new(DecodeBandWorker::default())
+            });
+        }
+        for slot in self.band_workers.iter_mut() {
+            let worker = match slot.get_mut() {
+                Ok(w) => w,
+                Err(p) => p.into_inner(),
+            };
+            worker.active = false;
+        }
+        let decoder = &self.decoder;
+        let sampler_config = self.sampler.config();
+        let require_dark_border = self.require_dark_border;
+        let workers = &self.band_workers;
+        let overflow =
+            eidos_core::sync::Mutex::new(
+                Vec::<(usize, ArucoDetections, RefinedCorners, Vec<usize>)>::new(),
+            );
+        let first_err = eidos_core::sync::Mutex::new(None::<EidosError>);
+
+        exec.run_bands(candidates.len(), |band_idx, range| {
+            let mut local_sampler = BitGridSampler::new(sampler_config);
+            if let Some(slot) = workers.get(band_idx) {
+                let mut worker = match slot.lock() {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+                let DecodeBandWorker {
+                    detections: local_det,
+                    corners: local_corners,
+                    matched: local_matched,
+                    relock: scratch,
+                    active,
+                    ..
+                } = &mut *worker;
+                match relock_range_into(
+                    decoder,
+                    &mut local_sampler,
+                    require_dark_border,
+                    frame,
+                    candidates,
+                    range,
+                    refiner_config,
+                    marker_cells,
+                    validation,
+                    scratch,
+                    local_det,
+                    local_corners,
+                    local_matched,
+                ) {
+                    Ok(()) => *active = true,
+                    Err(err) => {
+                        let mut guard = match first_err.lock() {
+                            Ok(g) => g,
+                            Err(p) => p.into_inner(),
+                        };
+                        if guard.is_none() {
+                            *guard = Some(err);
+                        }
+                    }
+                }
+            } else {
+                let mut local_det = ArucoDetections::default();
+                let mut local_corners = RefinedCorners::default();
+                let mut local_matched = Vec::new();
+                let mut scratch = RelockScratch::default();
+                match relock_range_into(
+                    decoder,
+                    &mut local_sampler,
+                    require_dark_border,
+                    frame,
+                    candidates,
+                    range,
+                    refiner_config,
+                    marker_cells,
+                    validation,
+                    &mut scratch,
+                    &mut local_det,
+                    &mut local_corners,
+                    &mut local_matched,
+                ) {
+                    Ok(()) => {
+                        let mut guard = match overflow.lock() {
+                            Ok(g) => g,
+                            Err(p) => p.into_inner(),
+                        };
+                        guard.push((band_idx, local_det, local_corners, local_matched));
+                    }
+                    Err(err) => {
+                        let mut guard = match first_err.lock() {
+                            Ok(g) => g,
+                            Err(p) => p.into_inner(),
+                        };
+                        if guard.is_none() {
+                            *guard = Some(err);
+                        }
+                    }
+                }
+            }
+        });
+
+        if let Some(err) = match first_err.into_inner() {
+            Ok(e) => e,
+            Err(p) => p.into_inner(),
+        } {
+            return Err(err);
+        }
+
+        let mut extra = match overflow.into_inner() {
+            Ok(v) => v,
+            Err(p) => p.into_inner(),
+        };
+        if !extra.is_empty() {
+            extra.sort_unstable_by_key(|(idx, ..)| *idx);
+        }
+        for slot in self.band_workers.iter_mut() {
+            let worker = match slot.get_mut() {
+                Ok(w) => w,
+                Err(p) => p.into_inner(),
+            };
+            if worker.active {
+                detections.items.extend_from_slice(&worker.detections.items);
+                corners.items.extend_from_slice(&worker.corners.items);
+                matched_indices.extend_from_slice(&worker.matched);
+            }
+        }
+        for (_, det, cor, mat) in &extra {
+            detections.items.extend_from_slice(&det.items);
+            corners.items.extend_from_slice(&cor.items);
+            matched_indices.extend_from_slice(mat);
+        }
+        drop_repeated_and_nested_indexed(
+            &mut detections.items,
+            &mut corners.items,
+            matched_indices,
+        );
         Ok(())
     }
 
@@ -343,6 +560,7 @@ fn decode_quads_into_with_executor(
                 corners: local_corners,
                 report: local_rep,
                 active,
+                ..
             } = &mut *worker;
             match decode_quads_into(
                 decoder,
@@ -354,6 +572,7 @@ fn decode_quads_into_with_executor(
                 quads.slice(range),
                 local_det,
                 emit_corners.then_some(local_corners),
+                None,
             ) {
                 Ok(report) => {
                     *local_rep = report;
@@ -382,6 +601,7 @@ fn decode_quads_into_with_executor(
                 quads.slice(range),
                 &mut local_det,
                 emit_corners.then_some(&mut local_corners),
+                None,
             ) {
                 Ok(report) => {
                     let mut guard = match overflow.lock() {
@@ -490,6 +710,142 @@ const LOW_CORRECTION_RETRY_SLACK: u32 = 3;
 /// so they skip the second read.
 const PERSPECTIVE_RETRY_SLACK_BITS: u8 = 3;
 
+#[allow(clippy::too_many_arguments)]
+fn relock_range_into(
+    decoder: &QuadDecoder,
+    sampler: &mut BitGridSampler,
+    require_dark_border: bool,
+    frame: &FrameLease,
+    candidates: &[RelockCandidate],
+    range: core::ops::Range<usize>,
+    refiner_config: crate::CornerRefinerConfig,
+    marker_cells: u8,
+    validation: MarkerValidationConfig,
+    scratch: &mut RelockScratch,
+    detections: &mut ArucoDetections,
+    corners: &mut RefinedCorners,
+    matched_indices: &mut Vec<usize>,
+) -> EidosResult<()> {
+    detections.items.clear();
+    corners.items.clear();
+    matched_indices.clear();
+    scratch.quads.clear();
+    scratch.local_indices.clear();
+
+    // 1. Refine every candidate in `range` on the full-res luma plane in one
+    //    lock, enforcing Gate 1 (edge lock) and Gate 2 (displacement & scale).
+    {
+        let plane_guard =
+            StridedLumaGuard::from_frame(frame)?.ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "direct corner-relock needs a one-byte luma plane (R8, GREY or NV12)",
+            })?;
+        let plane = plane_guard.as_strided();
+        for (local_idx, cand) in candidates[range.clone()].iter().enumerate() {
+            let pred_side = relock_mean_side(&cand.corners);
+            let max_jump_sq = cand.max_corner_jump * cand.max_corner_jump;
+            if !pred_side.is_finite() || pred_side < 8.0 || !max_jump_sq.is_finite() {
+                continue;
+            }
+            let refined = crate::decode::corner_refine::refine_one_plane(
+                plane,
+                RefinedQuad {
+                    corners: cand.corners,
+                    refined: false,
+                },
+                refiner_config,
+                marker_cells,
+            );
+            if !refined.refined {
+                continue;
+            }
+            if !corners_within_jump(&refined.corners, &cand.corners, max_jump_sq) {
+                continue;
+            }
+            let ref_side = relock_mean_side(&refined.corners);
+            if !ref_side.is_finite() || ref_side < pred_side * 0.75 || ref_side > pred_side * 1.33 {
+                continue;
+            }
+            scratch.quads.push(refined);
+            scratch.local_indices.push(local_idx);
+        }
+    }
+
+    if scratch.quads.is_empty() {
+        return Ok(());
+    }
+
+    // 2. Decode + validate surviving refined quads in one pass, reusing the
+    //    presampled bit grid (zero second grid sample) with weak-refine off so
+    //    occluded or mismatched tracks fail fast to the ROI fallback.
+    decode_quads_into(
+        decoder,
+        sampler,
+        Some(validation),
+        None,
+        require_dark_border,
+        frame,
+        QuadInputs::Subpixel(&scratch.quads),
+        &mut scratch.raw_detections,
+        Some(&mut scratch.raw_corners),
+        Some(&mut scratch.raw_indices),
+    )?;
+
+    // 3. Gate 5: accept only when decoded ID matches `expected_id` and every
+    //    final marker-ordered corner stays within `max_corner_jump`.
+    for ((&det, &cor), &emitted_idx) in scratch
+        .raw_detections
+        .items
+        .iter()
+        .zip(&scratch.raw_corners.items)
+        .zip(&scratch.raw_indices)
+    {
+        let local_idx = scratch.local_indices[emitted_idx];
+        let cand_idx = range.start + local_idx;
+        let cand = &candidates[cand_idx];
+        if det.id != cand.expected_id {
+            continue;
+        }
+        let max_jump_sq = cand.max_corner_jump * cand.max_corner_jump;
+        if !corners_within_jump(&cor.corners, &cand.corners, max_jump_sq) {
+            continue;
+        }
+        detections.items.push(det);
+        corners.items.push(RefinedQuad {
+            corners: cor.corners,
+            refined: true,
+        });
+        matched_indices.push(cand_idx);
+    }
+    Ok(())
+}
+
+#[inline]
+fn relock_mean_side(corners: &[PointF; 4]) -> f32 {
+    let mut sum = 0.0f32;
+    for k in 0..4 {
+        let a = corners[k];
+        let b = corners[(k + 1) & 3];
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        sum += (dx * dx + dy * dy).sqrt();
+    }
+    sum * 0.25
+}
+
+#[inline]
+fn corners_within_jump(actual: &[PointF; 4], predicted: &[PointF; 4], max_jump_sq: f32) -> bool {
+    for k in 0..4 {
+        let dx = actual[k].x - predicted[k].x;
+        let dy = actual[k].y - predicted[k].y;
+        let d2 = dx * dx + dy * dy;
+        if !d2.is_finite() || d2 > max_jump_sq {
+            return false;
+        }
+    }
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
 fn decode_quads_into(
     decoder: &QuadDecoder,
     sampler: &mut BitGridSampler,
@@ -500,6 +856,7 @@ fn decode_quads_into(
     quads: QuadInputs<'_>,
     detections: &mut ArucoDetections,
     mut corners_out: Option<&mut RefinedCorners>,
+    mut emitted_indices: Option<&mut Vec<usize>>,
 ) -> EidosResult<DecodeQuadsReport> {
     detections.items.clear();
     let reserve = quads.len().min(16);
@@ -510,6 +867,12 @@ fn decode_quads_into(
         out.items.clear();
         if out.items.capacity() < reserve {
             out.items.reserve(reserve);
+        }
+    }
+    if let Some(indices) = emitted_indices.as_mut() {
+        indices.clear();
+        if indices.capacity() < reserve {
+            indices.reserve(reserve);
         }
     }
     let mut report = DecodeQuadsReport {
@@ -1036,6 +1399,9 @@ fn decode_quads_into(
                     corners: crate::corner_order::marker_order(sample_corners, decoded.rotation),
                     refined,
                 });
+            }
+            if let Some(indices) = emitted_indices.as_mut() {
+                indices.push(index);
             }
             report.decoded_count = report.decoded_count.saturating_add(1);
             clock.lap(&mut phases.emit);

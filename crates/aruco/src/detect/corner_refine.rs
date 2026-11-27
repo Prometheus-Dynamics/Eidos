@@ -563,6 +563,26 @@ fn refine_quad(
     refine_from(plane, RefinedQuad::unrefined(quad), config, report)
 }
 
+/// Refines a single sub-pixel quad on an already-opened luma plane (including
+/// optional clipping correction when `marker_cells > 2 && config.polish_radius > 0.0`).
+pub(crate) fn refine_one_plane(
+    plane: StridedLuma<'_>,
+    coarse: RefinedQuad,
+    config: CornerRefinerConfig,
+    marker_cells: u8,
+) -> RefinedQuad {
+    let mut report = CornerRefineReport::default();
+    let mut refined = refine_from(plane, coarse, config, &mut report);
+    if marker_cells > 2
+        && config.polish_radius > 0.0
+        && refined.refined
+        && let Some(corrected) = clip_correct(plane, refined.corners, marker_cells)
+    {
+        refined.corners = corrected;
+    }
+    refined
+}
+
 /// Refines `coarse`; on failure returns it unchanged.
 fn refine_from(
     plane: StridedLuma<'_>,

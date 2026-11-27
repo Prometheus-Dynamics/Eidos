@@ -142,8 +142,8 @@ pub use decode::{
     CornerRefinerConfig, DecodeQuadsArgs, DecodeRoute, DecodeSubpixelQuadsArgs, MarkerRejectReason,
     MarkerValidateArgs, MarkerValidateSubpixelArgs, MarkerValidationConfig, MarkerValidator,
     NESTED_MIN_SIDE_RATIO, NESTED_SIDE_RATIO, QuadDecodePolicy, QuadDecoder, QuadDetectionDecoder,
-    QuadDetectionDecoderConfig, RejectedMarker, ValidatedDetections, decode_packed_bytes,
-    is_nested_read, parse_bit_grid_sample_mode, weak_decode_retry,
+    QuadDetectionDecoderConfig, RejectedMarker, RelockCandidate, ValidatedDetections,
+    decode_packed_bytes, is_nested_read, parse_bit_grid_sample_mode, weak_decode_retry,
 };
 pub use decode::{
     CornerRefineReport, DecodeQuadsReport, DecodeReject, DecodedMarker, MAX_BRIGHT_BORDER_PERCENT,

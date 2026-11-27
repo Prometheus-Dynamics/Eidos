@@ -290,11 +290,16 @@ fn drop_repeated_tags(kept: &mut Vec<ArucoDetection2d>, corners: &mut Vec<Refine
     while k < kept.len().min(corners.len()) {
         let c = centre(&corners[k].corners);
         let s = side(&corners[k].corners);
+        let id_k = kept[k].id;
         let twin = (0..k).find(|&j| {
+            if kept[j].id != id_k {
+                return false;
+            }
             let o = centre(&corners[j].corners);
-            kept[j].id == kept[k].id
-                && ((o.0 - c.0).powi(2) + (o.1 - c.1).powi(2)).sqrt()
-                    < 0.5 * s.max(side(&corners[j].corners))
+            let reach = 0.5 * s.max(side(&corners[j].corners));
+            let dx = o.0 - c.0;
+            let dy = o.1 - c.1;
+            dx * dx + dy * dy < reach * reach
         });
         match twin {
             Some(j) => {
@@ -324,6 +329,9 @@ pub fn is_nested_read(
     outer: &ArucoDetection2d,
     outer_corners: &[PointF; 4],
 ) -> bool {
+    if outer.hamming_distance >= inner.hamming_distance {
+        return false;
+    }
     fn side(c: &[PointF; 4]) -> f32 {
         (0..4)
             .map(|k| {
@@ -334,8 +342,7 @@ pub fn is_nested_read(
             * 0.25
     }
     let (outer_side, inner_side) = (side(outer_corners), side(inner_corners));
-    if outer.hamming_distance >= inner.hamming_distance
-        || outer_side * NESTED_SIDE_RATIO <= inner_side
+    if outer_side * NESTED_SIDE_RATIO <= inner_side
         || outer_side * NESTED_MIN_SIDE_RATIO > inner_side
     {
         return false;
@@ -378,6 +385,73 @@ fn drop_nested_reads(kept: &mut Vec<ArucoDetection2d>, corners: &mut Vec<Refined
         if nested {
             kept.remove(k);
             corners.remove(k);
+        } else {
+            k += 1;
+        }
+    }
+}
+
+/// Drops repeated tags and nested reads while keeping parallel `indices` in
+/// exact lockstep with `kept` and `corners`. No allocation.
+pub(crate) fn drop_repeated_and_nested_indexed(
+    kept: &mut Vec<ArucoDetection2d>,
+    corners: &mut Vec<RefinedQuad>,
+    indices: &mut Vec<usize>,
+) {
+    fn centre(c: &[PointF; 4]) -> (f32, f32) {
+        (
+            c.iter().map(|p| p.x).sum::<f32>() * 0.25,
+            c.iter().map(|p| p.y).sum::<f32>() * 0.25,
+        )
+    }
+    fn side(c: &[PointF; 4]) -> f32 {
+        (0..4)
+            .map(|k| {
+                let (a, b) = (c[k], c[(k + 1) % 4]);
+                ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
+            })
+            .sum::<f32>()
+            * 0.25
+    }
+    let mut k = 1;
+    while k < kept.len().min(corners.len()).min(indices.len()) {
+        let c = centre(&corners[k].corners);
+        let s = side(&corners[k].corners);
+        let id_k = kept[k].id;
+        let twin = (0..k).find(|&j| {
+            if kept[j].id != id_k {
+                return false;
+            }
+            let o = centre(&corners[j].corners);
+            let reach = 0.5 * s.max(side(&corners[j].corners));
+            let dx = o.0 - c.0;
+            let dy = o.1 - c.1;
+            dx * dx + dy * dy < reach * reach
+        });
+        match twin {
+            Some(j) => {
+                if kept[k].hamming_distance < kept[j].hamming_distance {
+                    kept[j] = kept[k];
+                    corners[j] = corners[k];
+                    indices[j] = indices[k];
+                }
+                kept.remove(k);
+                corners.remove(k);
+                indices.remove(k);
+            }
+            None => k += 1,
+        }
+    }
+    let mut k = 0;
+    while k < kept.len().min(corners.len()).min(indices.len()) {
+        let n = kept.len().min(corners.len()).min(indices.len());
+        let nested = (0..n).any(|j| {
+            j != k && is_nested_read(&kept[k], &corners[k].corners, &kept[j], &corners[j].corners)
+        });
+        if nested {
+            kept.remove(k);
+            corners.remove(k);
+            indices.remove(k);
         } else {
             k += 1;
         }
