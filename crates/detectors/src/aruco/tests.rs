@@ -775,9 +775,12 @@ fn fast_track_tight_roi_keeps_full_recall_under_constant_velocity_and_abrupt_acc
             16usize,
         ),
     ] {
-        // 1. Steady 2x 96px tags: verify tight ROI shrinks well below old 30,752 px.
+        // 1. Steady 2x 96px tags: verify tight ROI (with direct_relock off)
+        //    shrinks well below old 30,752 px, and with direct_relock on hits
+        //    0 level_pixels.
         let mut cfg = TrackedTagConfig::FAST_TRACK;
         cfg.tracking.full_search_every = 1000;
+        cfg.direct_relock = false;
         let mut det = TrackedTagDetector::new(TrackedTagStages::fast(dict), cfg);
         let mut out = TrackedTagOutput::default();
         let steady = multi_tag_scene(kind, 640, 480, &[(0, 80, 96, cell), (1, 464, 240, cell)]);
@@ -792,45 +795,355 @@ fn fast_track_tight_roi_keeps_full_recall_under_constant_velocity_and_abrupt_acc
         );
 
         // 2. Constant velocity (+4, +8, +16 px/frame), sudden start, sudden stop,
-        //    and sudden reversal (+16 -> -16 px/frame): 100% recall on every tracked frame.
-        let deltas: &[isize] = &[
-            0, 0, // steady
-            4, 4, 4, // +4 px/frame
-            8, 8, 8, // +8 px/frame
-            16, 16, 16, // +16 px/frame
-            0, 0, // abrupt stop from +16
-            16, 16, // abrupt start from 0 -> +16
-            -16, -16, // abrupt reversal +16 -> -16
-        ];
-        det.reset();
-        let mut x0 = 80isize;
-        let mut y0 = 60isize;
-        let mut x1 = 440isize;
-        let mut y1 = 320isize;
-        for (step, &dx) in deltas.iter().enumerate() {
-            x0 += dx;
-            y0 += dx / 4;
-            x1 -= dx;
-            y1 -= dx / 4;
-            let frame = multi_tag_scene(
-                kind,
-                640,
-                480,
-                &[
-                    (0, x0 as usize, y0 as usize, cell),
-                    (1, x1 as usize, y1 as usize, cell),
-                ],
-            );
-            let rep = det.apply_frame_into(&frame, &mut out).expect("step");
-            if step > 0 {
-                assert!(rep.tracked_pass, "{kind:?} step={step} expected tracked");
+        //    and sudden reversal (+16 -> -16 px/frame): 100% recall on every
+        //    tracked frame, both with ROI-only and direct_relock enabled.
+        for direct_relock in [false, true] {
+            let mut cfg = TrackedTagConfig::FAST_TRACK;
+            cfg.tracking.full_search_every = 1000;
+            cfg.direct_relock = direct_relock;
+            let mut det = TrackedTagDetector::new(TrackedTagStages::fast(dict), cfg);
+            let deltas: &[isize] = &[
+                0, 0, // steady
+                4, 4, 4, // +4 px/frame
+                8, 8, 8, // +8 px/frame
+                16, 16, 16, // +16 px/frame
+                0, 0, // abrupt stop from +16
+                16, 16, // abrupt start from 0 -> +16
+                -16, -16, // abrupt reversal +16 -> -16
+            ];
+            let mut x0 = 80isize;
+            let mut y0 = 60isize;
+            let mut x1 = 440isize;
+            let mut y1 = 320isize;
+            for (step, &dx) in deltas.iter().enumerate() {
+                x0 += dx;
+                y0 += dx / 4;
+                x1 -= dx;
+                y1 -= dx / 4;
+                let frame = multi_tag_scene(
+                    kind,
+                    640,
+                    480,
+                    &[
+                        (0, x0 as usize, y0 as usize, cell),
+                        (1, x1 as usize, y1 as usize, cell),
+                    ],
+                );
+                let rep = det.apply_frame_into(&frame, &mut out).expect("step");
+                if step > 0 {
+                    assert!(
+                        rep.tracked_pass,
+                        "{kind:?} relock={direct_relock} step={step} expected tracked"
+                    );
+                }
+                assert_eq!(
+                    out.validated.kept.items.len(),
+                    2,
+                    "{kind:?} relock={direct_relock} step={step} (dx={dx}) missed tag! rois={:?}",
+                    det.last_rois()
+                );
             }
-            assert_eq!(
-                out.validated.kept.items.len(),
-                2,
-                "{kind:?} step={step} (dx={dx}) missed tag! rois={:?}",
-                det.last_rois()
+        }
+    }
+}
+
+fn patch_rect_luma(
+    frame: &FrameLease,
+    x0: usize,
+    y0: usize,
+    w: usize,
+    h: usize,
+    mut pixel_fn: impl FnMut(usize, usize) -> u8,
+) -> FrameLease {
+    let res = frame.format().resolution;
+    let width = res.width.get() as usize;
+    let height = res.height.get() as usize;
+    let src = frame.luma_rows().expect("luma rows");
+    let mut pixels = vec![0u8; width * height];
+    for y in 0..height {
+        let row = src.row(y).expect("row").data();
+        pixels[y * width..(y + 1) * width].copy_from_slice(&row[..width]);
+    }
+    for dy in 0..h {
+        let y = y0 + dy;
+        if y >= height {
+            continue;
+        }
+        for dx in 0..w {
+            let x = x0 + dx;
+            if x < width {
+                pixels[y * width + x] = pixel_fn(dx, dy);
+            }
+        }
+    }
+    eidos_frame::from_bytes(eidos_core::FourCc::R8, width as u32, height as u32, &pixels)
+        .expect("patched frame")
+}
+
+#[test]
+fn direct_relock_zero_hallucination_under_occlusion_swap_and_new_entry() {
+    for (kind, dict, cell) in [
+        (
+            ArucoDictionaryKind::AprilTag16h5,
+            &eidos_aruco::dictionaries::DICT_APRILTAG_16H5,
+            14usize,
+        ),
+        (
+            ArucoDictionaryKind::AprilTag36h11,
+            &eidos_aruco::dictionaries::DICT_APRILTAG_36H11,
+            12usize,
+        ),
+        (
+            ArucoDictionaryKind::Aruco4x4_50,
+            &eidos_aruco::dictionaries::DICT_4X4_50,
+            14usize,
+        ),
+    ] {
+        let side = (usize::from(dict.marker_size) + 2) * cell;
+        let mut cfg = TrackedTagConfig::FAST_TRACK;
+        cfg.tracking.full_search_every = 8;
+        cfg.tracking.max_missed_frames = 3;
+        let mut det = TrackedTagDetector::new(TrackedTagStages::fast(dict), cfg);
+        assert!(det.direct_relock());
+        let mut out = TrackedTagOutput::default();
+
+        // 1. Acquire 2 tags, then verify static & smooth motion direct-relock
+        //    with 0 level_pixels and sub-pixel corner accuracy <= 0.15 px.
+        let f0 = multi_tag_scene(kind, 640, 480, &[(0, 80, 96, cell), (1, 420, 240, cell)]);
+        let r0 = det.apply_frame_into(&f0, &mut out).expect("f0");
+        assert!(r0.plan.full_search.is_some());
+        assert_eq!(out.validated.kept.items.len(), 2);
+
+        let f1 = multi_tag_scene(kind, 640, 480, &[(0, 84, 98, cell), (1, 416, 238, cell)]);
+        let r1 = det.apply_frame_into(&f1, &mut out).expect("f1");
+        assert!(r1.tracked_pass);
+        assert_eq!(r1.direct_relock_hits, 2, "{kind:?} expected 2 relock hits");
+        assert_eq!(r1.level_pixels, 0, "{kind:?} expected 0 level_pixels");
+        assert_eq!(r1.rois, 0);
+        assert_eq!(out.validated.kept.items.len(), 2);
+        // Check corner accuracy against exact rendered edges of tag 0 at (84, 98).
+        let idx0 = out
+            .validated
+            .kept
+            .items
+            .iter()
+            .position(|d| d.id == 0)
+            .expect("tag 0");
+        let c0 = out.refined.items[idx0].corners;
+        // Edge sits halfway between pixel 83 (bg) and 84 (border) => 83.5.
+        let expected = [
+            (83.5f32, 97.5f32),
+            (83.5 + side as f32, 97.5),
+            (83.5 + side as f32, 97.5 + side as f32),
+            (83.5, 97.5 + side as f32),
+        ];
+        for (got, (ex, ey)) in c0.iter().zip(expected) {
+            let err = ((got.x - ex).powi(2) + (got.y - ey).powi(2)).sqrt();
+            assert!(
+                err <= 0.15,
+                "{kind:?} relock corner error {err:.3} px > 0.15 px (got={got:?}, exp=({ex},{ey}))"
             );
+        }
+
+        // 2. Sudden occlusion of tag 0 with 4 distinct distractors:
+        //    (a) uniform bright bg, (b) solid black square at exact tag 0 rect,
+        //    (c) mid-grey, (d) high-contrast checkerboard texture.
+        //    Tag 0 MUST NEVER be hallucinated (0 false positives), while tag 1
+        //    continues to direct-relock cleanly!
+        let f_only1 = multi_tag_scene(kind, 640, 480, &[(1, 416, 238, cell)]);
+        let distractors = [
+            f_only1.clone(),
+            patch_rect_luma(&f_only1, 84, 98, side, side, |_, _| 18u8),
+            patch_rect_luma(&f_only1, 84, 98, side, side, |_, _| 128u8),
+            patch_rect_luma(&f_only1, 84, 98, side, side, |dx, dy| {
+                if ((dx / 4) ^ (dy / 4)) & 1 == 0 {
+                    20u8
+                } else {
+                    235u8
+                }
+            }),
+        ];
+        for (case_i, occluded) in distractors.iter().enumerate() {
+            det.reset();
+            let _ = det.apply_frame_into(&f0, &mut out).expect("occ init");
+            let _ = det.apply_frame_into(&f1, &mut out).expect("occ lock");
+            let ro = det.apply_frame_into(occluded, &mut out).expect("occ frame");
+            assert!(ro.tracked_pass, "{kind:?} case={case_i}");
+            let ids: Vec<u32> = out.validated.kept.items.iter().map(|d| d.id).collect();
+            assert_eq!(
+                ids,
+                vec![1],
+                "{kind:?} distractor case={case_i} hallucinated occluded tag 0!"
+            );
+            assert_eq!(ro.direct_relock_hits, 1, "{kind:?} case={case_i}");
+        }
+
+        // Verify track 0 is cleanly dropped after max_missed_frames + 1 occluded frames.
+        det.reset();
+        let _ = det.apply_frame_into(&f0, &mut out).expect("drop init");
+        let _ = det.apply_frame_into(&f1, &mut out).expect("drop lock");
+        for _ in 0..5 {
+            let _ = det.apply_frame_into(&f_only1, &mut out).expect("drop step");
+            let ids: Vec<u32> = out.validated.kept.items.iter().map(|d| d.id).collect();
+            assert_eq!(
+                ids,
+                vec![1],
+                "{kind:?} occluded tag hallucinated during drop"
+            );
+        }
+        assert_eq!(det.tracker().tracks().len(), 1);
+        assert_eq!(det.tracker().tracks()[0].id, 1);
+
+        // 3. In-place tag ID swap (tag 0 replaced by tag 5 at exact same position):
+        //    Tag 0 MUST NOT be hallucinated; fallback detects tag 5 on the SAME frame.
+        det.reset();
+        let _ = det.apply_frame_into(&f0, &mut out).expect("swap init");
+        let f_swap = multi_tag_scene(kind, 640, 480, &[(5, 80, 96, cell), (1, 420, 240, cell)]);
+        let rs = det.apply_frame_into(&f_swap, &mut out).expect("swap frame");
+        assert!(rs.tracked_pass);
+        assert_eq!(
+            rs.direct_relock_hits, 1,
+            "{kind:?} only tag 1 should relock"
+        );
+        let mut ids: Vec<u32> = out.validated.kept.items.iter().map(|d| d.id).collect();
+        ids.sort_unstable();
+        assert_eq!(
+            ids,
+            vec![1, 5],
+            "{kind:?} expected swap fallback to report [1, 5] with zero tag-0 hallucination"
+        );
+
+        // 4. Newly entering tag 2 mid-stream: acquired on next periodic full search,
+        //    then all 3 tags direct-relock with 0 level_pixels.
+        det.reset();
+        let _ = det.apply_frame_into(&f0, &mut out).expect("entry init");
+        let f_three = multi_tag_scene(
+            kind,
+            640,
+            480,
+            &[(0, 80, 96, cell), (1, 420, 240, cell), (2, 250, 140, cell)],
+        );
+        let mut acquired = false;
+        for _ in 0..8 {
+            let r = det
+                .apply_frame_into(&f_three, &mut out)
+                .expect("entry step");
+            if out.validated.kept.items.len() == 3 {
+                acquired = true;
+                assert!(r.plan.full_search.is_some());
+                break;
+            }
+        }
+        assert!(
+            acquired,
+            "{kind:?} newly entering tag 2 not acquired within schedule"
+        );
+        let r_after = det
+            .apply_frame_into(&f_three, &mut out)
+            .expect("entry relock");
+        assert!(r_after.tracked_pass);
+        assert_eq!(r_after.direct_relock_hits, 3);
+        assert_eq!(r_after.level_pixels, 0);
+        let mut ids: Vec<u32> = out.validated.kept.items.iter().map(|d| d.id).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, vec![0, 1, 2]);
+    }
+}
+
+#[test]
+fn five_tag_direct_relock_and_roi_ncore_match_serial_bit_for_bit() {
+    let tags0 = [
+        (0, 48, 48, 12),
+        (1, 240, 48, 12),
+        (2, 440, 48, 12),
+        (3, 120, 280, 12),
+        (4, 380, 280, 12),
+    ];
+    let tags1 = [
+        (0, 50, 49, 12),
+        (1, 242, 47, 12),
+        (2, 438, 49, 12),
+        (3, 121, 278, 12),
+        (4, 379, 282, 12),
+    ];
+    // Partial occlusion frame: tag 2 removed while 4 tags move smoothly.
+    let tags2_partial = [
+        (0, 52, 50, 12),
+        (1, 244, 46, 12),
+        (3, 122, 276, 12),
+        (4, 378, 284, 12),
+    ];
+    let f0 = multi_tag_scene(ArucoDictionaryKind::AprilTag16h5, 640, 480, &tags0);
+    let f1 = multi_tag_scene(ArucoDictionaryKind::AprilTag16h5, 640, 480, &tags1);
+    let f2 = multi_tag_scene(ArucoDictionaryKind::AprilTag16h5, 640, 480, &tags2_partial);
+
+    for direct_relock in [false, true] {
+        let make = || {
+            TrackedTagDetector::new_fast(&eidos_aruco::dictionaries::DICT_APRILTAG_16H5)
+                .with_direct_relock(direct_relock)
+        };
+        let mut serial = make();
+        let (mut w0, mut w1, mut w2) = (
+            TrackedTagOutput::default(),
+            TrackedTagOutput::default(),
+            TrackedTagOutput::default(),
+        );
+        let sr0 = serial.apply_frame_into(&f0, &mut w0).expect("s0");
+        let sr1 = serial.apply_frame_into(&f1, &mut w1).expect("s1");
+        let sr2 = serial.apply_frame_into(&f2, &mut w2).expect("s2");
+        assert!(sr0.plan.full_search.is_some());
+        assert_eq!(w0.validated.kept.items.len(), 5);
+        assert!(sr1.tracked_pass);
+        assert_eq!(w1.validated.kept.items.len(), 5);
+        assert!(sr2.tracked_pass);
+        assert_eq!(w2.validated.kept.items.len(), 4);
+        if direct_relock {
+            assert_eq!(sr1.direct_relock_hits, 5);
+            assert_eq!(sr1.level_pixels, 0);
+            assert_eq!(sr2.direct_relock_hits, 4);
+            assert!(sr2.level_pixels > 0);
+        } else {
+            assert_eq!(sr1.direct_relock_hits, 0);
+            assert!(sr1.level_pixels > 0);
+        }
+
+        for weights in [&[1u32][..], &[1, 1], &[9, 1], &[5, 3, 1], &[1, 1, 1, 1]] {
+            let mut par = make();
+            let (mut g0, mut g1, mut g2) = (
+                TrackedTagOutput::default(),
+                TrackedTagOutput::default(),
+                TrackedTagOutput::default(),
+            );
+            let exec = TestScopedExecutor(weights);
+            let pr0 = par
+                .apply_frame_into_with_executor(&f0, &mut g0, &exec)
+                .expect("p0");
+            let pr1 = par
+                .apply_frame_into_with_executor(&f1, &mut g1, &exec)
+                .expect("p1");
+            let pr2 = par
+                .apply_frame_into_with_executor(&f2, &mut g2, &exec)
+                .expect("p2");
+            assert_eq!(
+                g0.validated.kept, w0.validated.kept,
+                "f0 {direct_relock} {weights:?}"
+            );
+            assert_eq!(g0.refined, w0.refined, "f0 ref {direct_relock} {weights:?}");
+            assert_eq!(
+                g1.validated.kept, w1.validated.kept,
+                "f1 {direct_relock} {weights:?}"
+            );
+            assert_eq!(g1.refined, w1.refined, "f1 ref {direct_relock} {weights:?}");
+            assert_eq!(pr1.direct_relock_hits, sr1.direct_relock_hits);
+            assert_eq!(pr1.level_pixels, sr1.level_pixels);
+            assert_eq!(
+                g2.validated.kept, w2.validated.kept,
+                "f2 {direct_relock} {weights:?}"
+            );
+            assert_eq!(g2.refined, w2.refined, "f2 ref {direct_relock} {weights:?}");
+            assert_eq!(pr2.direct_relock_hits, sr2.direct_relock_hits);
+            assert_eq!(pr2.level_pixels, sr2.level_pixels);
+            assert_eq!(pr0.level_pixels, sr0.level_pixels);
         }
     }
 }

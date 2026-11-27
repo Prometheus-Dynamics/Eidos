@@ -31,6 +31,8 @@ pub struct ArucoSmokeSummary {
     pub tracked_roi_id: Option<u32>,
     pub frame1_was_tracked: bool,
     pub frame1_level_pixels: u64,
+    pub frame2_relock_hits: usize,
+    pub frame2_level_pixels: u64,
     #[cfg(feature = "aruco-pose")]
     pub pose_z_mm: Option<i32>,
     #[cfg(feature = "aruco-pose-f32")]
@@ -132,6 +134,11 @@ pub fn run_aruco_smoke() -> EidosResult<ArucoSmokeSummary> {
     let rep1 = tracked.apply_frame_into(&frame1, &mut tracked_out)?;
     let tracked_roi_id = tracked_out.validated.kept.items.first().map(|d| d.id);
 
+    // Frame 2: enable direct corner-relock on the locked track so bare-metal
+    // footprint and symbol audits exercise the direct-relock path too.
+    let mut tracked = tracked.with_direct_relock(true);
+    let rep2 = tracked.apply_frame_into(&frame1, &mut tracked_out)?;
+
     #[cfg(feature = "aruco-pose")]
     let pose_z_mm = tracked_out
         .validated
@@ -177,6 +184,8 @@ pub fn run_aruco_smoke() -> EidosResult<ArucoSmokeSummary> {
         tracked_roi_id,
         frame1_was_tracked: rep1.tracked_pass && rep1.plan.full_search.is_none(),
         frame1_level_pixels: rep1.level_pixels,
+        frame2_relock_hits: rep2.direct_relock_hits,
+        frame2_level_pixels: rep2.level_pixels,
         #[cfg(feature = "aruco-pose")]
         pose_z_mm,
         #[cfg(feature = "aruco-pose-f32")]

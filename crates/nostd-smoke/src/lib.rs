@@ -1028,6 +1028,8 @@ mod tests {
             summary.frame1_was_tracked,
             "expected frame 1 to take tracked ROI pass, got {summary:?}"
         );
+        assert_eq!(summary.frame2_relock_hits, 1);
+        assert_eq!(summary.frame2_level_pixels, 0);
         #[cfg(feature = "aruco-pose")]
         assert!(
             summary.pose_z_mm.is_some_and(|z| (200..600).contains(&z)),

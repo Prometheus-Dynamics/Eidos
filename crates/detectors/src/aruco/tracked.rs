@@ -111,8 +111,8 @@ use eidos_aruco::{
     ArucoQuad, ArucoQuads, CandidateQuadFinder, CandidateQuadFinderConfig, CompactRunImage,
     CompactRunSlices, CornerRefineCornersArgs, CornerRefiner, CornerRefinerConfig,
     DecodeSubpixelQuadsArgs, MarkerValidateSubpixelArgs, MarkerValidationConfig, MarkerValidator,
-    PointF, QuadDecodePolicy, QuadDetectionDecoder, RefinedCorners, RefinedQuad, RunQuadSlices,
-    SUBPIXEL_QUAD_EDGE_OFFSET, ValidatedDetections, rescale_quads_subpixel,
+    PointF, QuadDecodePolicy, QuadDetectionDecoder, RefinedCorners, RefinedQuad, RelockCandidate,
+    RunQuadSlices, SUBPIXEL_QUAD_EDGE_OFFSET, ValidatedDetections, rescale_quads_subpixel,
 };
 use eidos_core::prelude::*;
 use eidos_core::stage_probe::StageScope;
@@ -225,13 +225,24 @@ pub struct TrackedTagConfig {
     /// a track last seen through a frame quad is searched in its windows on
     /// the frame as well as the level, so it is held.
     pub fine_pass: bool,
+    /// Direct corner-relock + decode fast path on locked tracked frames:
+    /// refines each locked track's predicted corners directly on the
+    /// full-resolution luma plane and verifies dark border, dictionary ID,
+    /// corner-jump bounds, and every [`MarkerValidator`] gate without running
+    /// level downscale, ROI adaptive thresholding, CCL, or contour tracing.
+    ///
+    /// Any track that fails direct relock (abrupt motion, occlusion, blur, or
+    /// ID mismatch) automatically falls back on the **same frame** to the
+    /// exact ROI threshold + CCL + contour + recovery pass, preventing both
+    /// false positives and missed tracks.
+    pub direct_relock: bool,
 }
 
 impl TrackedTagConfig {
     /// [`TagTrackerConfig::DEFAULT`], change cue every 8 level pixels,
     /// window threshold offset 3, full-search window pass off (its cost on
     /// full-search frames is not small; see `docs/stage-timing.md`), coarse
-    /// pass on, full-resolution searches on.
+    /// pass on, full-resolution searches on, direct corner-relock off.
     pub const DEFAULT: Self = Self {
         tracking: TagTrackerConfig::DEFAULT,
         change_step: 8,
@@ -240,20 +251,25 @@ impl TrackedTagConfig {
         window_only_margin: 12.0,
         coarse_pass: true,
         fine_pass: true,
+        direct_relock: false,
     };
 
-    /// High-FPS ROI-only tracking preset (`TagTrackerConfig::FAST_TRACK`,
-    /// `change_step: 16`, `coarse_pass: false`, `fine_pass: false`).
+    /// High-FPS embedded tracking preset (`TagTrackerConfig::FAST_TRACK`,
+    /// `change_step: 16`, `coarse_pass: false`, `fine_pass: false`,
+    /// `direct_relock: true`).
     ///
-    /// Uses a tight velocity-adaptive ROI margin (~2.4x fewer ROI pixels on
-    /// steady tags with 3x `LossSearch::Recover` widening on abrupt motion)
-    /// and skips the per-tracked-frame full-resolution `fine_pass` sweep and
-    /// `coarse_pass` rebuild so tracked frames stay compact and `O(ROI)`.
+    /// On locked frames, attempts direct corner-relock + validated decode on
+    /// the full-resolution luma plane (skipping level downscale, ROI adaptive
+    /// thresholding, CCL, and contour tracing), and falls back automatically on
+    /// the same frame to a tight velocity-adaptive ROI pass (with 3x
+    /// `LossSearch::Recover` widening on abrupt motion) for any track that does
+    /// not cleanly re-lock.
     pub const FAST_TRACK: Self = Self {
         tracking: TagTrackerConfig::FAST_TRACK,
         change_step: 16,
         coarse_pass: false,
         fine_pass: false,
+        direct_relock: true,
         ..Self::DEFAULT
     };
 }
@@ -455,6 +471,10 @@ pub struct TrackedFrameReport {
     /// prediction that did not decode: full search fails on it too, so
     /// these misses do not bring on a full search.
     pub unreadable: usize,
+    /// Locked tracks re-locked directly on the full-resolution luma plane
+    /// without level downscale or ROI thresholding
+    /// ([`TrackedTagConfig::direct_relock`]).
+    pub direct_relock_hits: usize,
     pub update: TrackUpdate,
     /// Live tracks after the update.
     pub tracks: usize,
@@ -507,6 +527,16 @@ pub struct TrackedTagDetector {
     /// acquisition and tracking; decoding and corner refinement still run on
     /// the full-resolution frame).
     level_shift: u8,
+    /// Opt-in direct corner-relock + validated decode fast path on locked
+    /// tracked frames ([`TrackedTagConfig::direct_relock`]).
+    direct_relock: bool,
+    /// Reusable direct-relock scratch buffers (preallocated to `max_tracks`
+    /// when `direct_relock` is enabled; zero per-frame heap allocation).
+    relock_candidates: Vec<RelockCandidate>,
+    relock_track_indices: Vec<usize>,
+    relock_matched: Vec<usize>,
+    relock_hit_flags: Vec<bool>,
+    relock_fallback_rois: Vec<TrackRoi>,
 }
 
 /// Half-level rows [`TrackedTagDetector::apply_still_frame_into`] builds and
@@ -576,6 +606,32 @@ impl TrackedTagDetector {
             still_slices: TrackedTagSlices::default(),
             lazy_level: None,
             level_shift: 1,
+            direct_relock: config.direct_relock,
+            relock_candidates: if config.direct_relock {
+                Vec::with_capacity(max_tracks)
+            } else {
+                Vec::new()
+            },
+            relock_track_indices: if config.direct_relock {
+                Vec::with_capacity(max_tracks)
+            } else {
+                Vec::new()
+            },
+            relock_matched: if config.direct_relock {
+                Vec::with_capacity(max_tracks)
+            } else {
+                Vec::new()
+            },
+            relock_hit_flags: if config.direct_relock {
+                Vec::with_capacity(max_tracks)
+            } else {
+                Vec::new()
+            },
+            relock_fallback_rois: if config.direct_relock {
+                Vec::with_capacity(max_tracks)
+            } else {
+                Vec::new()
+            },
             fine: config.fine_pass.then(|| FineSearch {
                 search: TrackWindowSearch::new(stages.mask, window_mask, stages.quads, max_tracks),
                 small: Vec::with_capacity(max_tracks),
@@ -618,6 +674,26 @@ impl TrackedTagDetector {
     /// Returns the configured level downscale shift (`1` = 2×, `2` = 4×).
     pub fn level_shift(&self) -> u8 {
         self.level_shift
+    }
+
+    /// Enables or disables the direct corner-relock + validated decode fast
+    /// path on locked tracked frames ([`TrackedTagConfig::direct_relock`]).
+    pub fn with_direct_relock(mut self, enabled: bool) -> Self {
+        self.direct_relock = enabled;
+        if enabled {
+            let cap = self.tracker.config().max_tracks;
+            self.relock_candidates.reserve(cap);
+            self.relock_track_indices.reserve(cap);
+            self.relock_matched.reserve(cap);
+            self.relock_hit_flags.reserve(cap);
+            self.relock_fallback_rois.reserve(cap);
+        }
+        self
+    }
+
+    /// Whether the direct corner-relock fast path is enabled.
+    pub fn direct_relock(&self) -> bool {
+        self.direct_relock
     }
 
     /// Convenience constructor for high-resolution (720p / 1080p) high-FPS
@@ -1081,14 +1157,31 @@ impl TrackedTagDetector {
         if plan.full_search.is_none() {
             report.tracked_pass = true;
             let early = slices.as_deref_mut();
-            let args = TrackedTagArgs {
-                frame,
-                level: level.windows(&self.search, self.tracker.rois(), frame_size)?,
+            let all_relocked = if self.direct_relock
+                && early.is_none()
+                && !self.tracker.rois().is_empty()
+            {
+                self.direct_relock_pass_with_executor(
+                    frame,
+                    level,
+                    frame_size,
+                    plan.frame,
+                    &mut report,
+                    out,
+                    exec,
+                )?
+            } else {
+                let args = TrackedTagArgs {
+                    frame,
+                    level: level.windows(&self.search, self.tracker.rois(), frame_size)?,
+                };
+                report.level_pixels =
+                    self.windows_pass_with_executor(args, false, early, &mut report, out, exec)?;
+                report.rois = self.search.rois().len();
+                false
             };
-            report.level_pixels =
-                self.windows_pass_with_executor(args, false, early, &mut report, out, exec)?;
-            report.rois = self.search.rois().len();
-            if tracking.loss_search == LossSearch::Recover
+            if !all_relocked
+                && tracking.loss_search == LossSearch::Recover
                 && self.tracker.fill_recovery_rois(detection_pairs(out)) > 0
             {
                 // Widened windows around the missed tracks only; the
@@ -1128,8 +1221,10 @@ impl TrackedTagDetector {
                 };
                 report.probation_added = self.probation_pass(args, &mut report, out)?;
             }
-            let found = self.tracker.all_tracks_found(detection_pairs(out));
-            if !found && tracking.loss_search == LossSearch::SameFrame {
+            if tracking.loss_search == LossSearch::SameFrame
+                && !all_relocked
+                && !self.tracker.all_tracks_found(detection_pairs(out))
+            {
                 self.tracker
                     .escalate_to_full_search(FullSearchReason::TrackLost);
                 eidos_core::dataflow::set_pass(eidos_core::dataflow::P_FULL);
@@ -1580,6 +1675,135 @@ impl TrackedTagDetector {
         result
     }
 
+    /// Direct corner-relock + validated decode pass on locked tracks, falling
+    /// back on the same frame to the exact ROI search for any track that does
+    /// not cleanly re-lock. Returns `true` when every live track in
+    /// `self.tracker` was directly re-locked (so no ROI or recovery pass is
+    /// needed).
+    #[allow(clippy::too_many_arguments)]
+    fn direct_relock_pass_with_executor(
+        &mut self,
+        frame: &FrameLease,
+        level: &mut LevelInput<'_>,
+        frame_size: (u32, u32),
+        frame_index: u64,
+        report: &mut TrackedFrameReport,
+        out: &mut TrackedTagOutput,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<bool> {
+        out.validated.kept.items.clear();
+        out.validated.rejected.clear();
+        out.corners.items.clear();
+        out.refined.items.clear();
+
+        self.relock_candidates.clear();
+        self.relock_track_indices.clear();
+        self.relock_matched.clear();
+        self.relock_fallback_rois.clear();
+        let track_count = self.tracker.tracks().len();
+        self.relock_hit_flags.clear();
+        self.relock_hit_flags.resize(track_count, false);
+
+        for roi in self.tracker.rois() {
+            let Some(track) = self.tracker.tracks().get(roi.track) else {
+                continue;
+            };
+            if track.missed == 0 && !self.tracker.leaving_frame(track) {
+                let predicted = self.tracker.predicted_corners(track, frame_index);
+                let max_jump = (0.25 * track.side()).clamp(6.0, 18.0);
+                self.relock_candidates.push(RelockCandidate {
+                    expected_id: track.id,
+                    corners: predicted,
+                    max_corner_jump: max_jump,
+                });
+                self.relock_track_indices.push(roi.track);
+            }
+        }
+
+        if !self.relock_candidates.is_empty() {
+            let _stage = StageScope::enter("tag.relock");
+            self.stages.decoder.relock_subpixel_into_with_executor(
+                frame,
+                &self.relock_candidates,
+                self.stages.refiner.config(),
+                self.stages.refiner.marker_cells(),
+                self.stages.validator.config(),
+                &mut out.validated.kept,
+                &mut out.corners,
+                &mut self.relock_matched,
+                exec,
+            )?;
+            out.refined.items.extend_from_slice(&out.corners.items);
+            for &cand_idx in &self.relock_matched {
+                if let Some(&track_idx) = self.relock_track_indices.get(cand_idx)
+                    && let Some(slot) = self.relock_hit_flags.get_mut(track_idx)
+                {
+                    *slot = true;
+                }
+            }
+            report.direct_relock_hits = out.validated.kept.items.len();
+        }
+
+        for roi in self.tracker.rois() {
+            if !self
+                .relock_hit_flags
+                .get(roi.track)
+                .copied()
+                .unwrap_or(false)
+            {
+                self.relock_fallback_rois.push(*roi);
+            }
+        }
+
+        if self.relock_fallback_rois.is_empty() {
+            self.search.clear_rois();
+            self.level_quads.items.clear();
+            report.level_pixels = 0;
+            report.rois = 0;
+            let all_tracks_relocked =
+                track_count > 0 && self.relock_hit_flags.iter().all(|&hit| hit);
+            return Ok(all_tracks_relocked);
+        }
+
+        // Same-frame ROI fallback for every track that failed direct relock
+        // (or was already missed/dormant).
+        let fallback_rois = core::mem::take(&mut self.relock_fallback_rois);
+        let mut fallback_out = core::mem::take(&mut self.recovered);
+        let level_frame = level.windows(&self.search, &fallback_rois, frame_size)?;
+        let result = self.windows_pass_for_rois_with_executor(
+            TrackedTagArgs {
+                frame,
+                level: level_frame,
+            },
+            &fallback_rois,
+            false,
+            None,
+            report,
+            &mut fallback_out,
+            exec,
+        );
+        self.relock_fallback_rois = fallback_rois;
+        let pixels = match result {
+            Ok(pixels) => pixels,
+            Err(err) => {
+                self.recovered = fallback_out;
+                return Err(err);
+            }
+        };
+        if out.validated.kept.items.is_empty() {
+            core::mem::swap(out, &mut fallback_out);
+        } else {
+            merge_new_detections(
+                TrackedDetectionsMut::of(out),
+                TrackedDetections::of(&fallback_out),
+            );
+        }
+        self.recovered = fallback_out;
+        report.level_pixels = pixels;
+        report.rois = self.search.rois().len();
+        Ok(false)
+    }
+
     /// The tracker's windows into `out`: the windows of the tracks marked
     /// [`TagTrack::full_res`](eidos_temporal::TagTrack::full_res) on the frame itself, the others on the level
     /// ([`FineSearch::split_tracked`]); the frame's new detections are merged
@@ -1621,6 +1845,75 @@ impl TrackedTagDetector {
             return Ok(pixels);
         };
         fine.split_tracked(&self.tracker);
+        let pixels = self.search.apply_windows_mask_with_executor(
+            args.level,
+            &fine.level,
+            frame_size,
+            full_mask,
+            &mut self.level_quads,
+            early,
+            exec,
+        )?;
+        self.decode_chain_with_executor(args.frame, level_size, frame_size, out, exec)?;
+        let Some(fine) = self.fine.as_mut() else {
+            return Ok(pixels);
+        };
+        let pass = eidos_core::dataflow::pass();
+        eidos_core::dataflow::set_pass(eidos_core::dataflow::P_FINE_WINDOWS);
+        let fine_result = fine.tracked(
+            &mut self.search,
+            &mut self.stages,
+            self.edge_offset,
+            &self.tracker,
+            args,
+            full_mask,
+            fine_early,
+            out,
+        );
+        eidos_core::dataflow::set_pass(pass);
+        let (fine_pixels, added, retry_pixels) = fine_result?;
+        report.fine_pixels += fine_pixels;
+        report.fine_added += added;
+        Ok(pixels + retry_pixels)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn windows_pass_for_rois_with_executor(
+        &mut self,
+        args: TrackedTagArgs<'_>,
+        windows: &[TrackRoi],
+        full_mask: bool,
+        early: Option<&mut TrackedTagSlices>,
+        report: &mut TrackedFrameReport,
+        out: &mut TrackedTagOutput,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<u64> {
+        let _stage = StageScope::enter("tag.windows");
+        eidos_core::dataflow::set_pass(if full_mask {
+            eidos_core::dataflow::P_RECOVERY
+        } else {
+            eidos_core::dataflow::P_WINDOWS
+        });
+        let frame_size = size_of_frame(args.frame);
+        let level_size = size_of_frame(args.level);
+        let (early, fine_early) = match early {
+            Some(slices) => (Some(&slices.windows), Some(&mut slices.fine)),
+            None => (None, None),
+        };
+        let Some(fine) = self.fine.as_mut() else {
+            let pixels = self.search.apply_windows_mask_with_executor(
+                args.level,
+                windows,
+                frame_size,
+                full_mask,
+                &mut self.level_quads,
+                early,
+                exec,
+            )?;
+            self.decode_chain_with_executor(args.frame, level_size, frame_size, out, exec)?;
+            return Ok(pixels);
+        };
+        fine.split_tracked_rois(&self.tracker, windows);
         let pixels = self.search.apply_windows_mask_with_executor(
             args.level,
             &fine.level,
@@ -2258,9 +2551,13 @@ impl FineSearch {
     /// others into `level`. A level window around a tag the level cannot
     /// outline would trace contours cut by its edge. No allocation.
     fn split_tracked(&mut self, tracker: &TagTracker) {
+        self.split_tracked_rois(tracker, tracker.rois());
+    }
+
+    fn split_tracked_rois(&mut self, tracker: &TagTracker, rois: &[TrackRoi]) {
         self.small.clear();
         self.level.clear();
-        for roi in tracker.rois() {
+        for roi in rois {
             if is_frame_window(tracker, roi) {
                 self.small.push(fit_window(*roi, FINE_WINDOW_MAX_AREA));
             } else {
@@ -2678,9 +2975,15 @@ pub fn merge_new_detections(out: TrackedDetectionsMut<'_>, extra: TrackedDetecti
         };
         let c = quad_centre(&refined.corners);
         let side = quad_side(&refined.corners);
+        let reach_sq = (0.5 * side) * (0.5 * side);
         let known = out.kept.iter().zip(out.refined.iter()).any(|(d, r)| {
+            if d.id != detection.id {
+                return false;
+            }
             let o = quad_centre(&r.corners);
-            d.id == detection.id && ((o.0 - c.0).powi(2) + (o.1 - c.1).powi(2)).sqrt() < 0.5 * side
+            let dx = o.0 - c.0;
+            let dy = o.1 - c.1;
+            dx * dx + dy * dy < reach_sq
         });
         // A reading inside a marker another pass found (or the marker
         // around such a reading) keeps only the marker
@@ -2758,16 +3061,81 @@ pub fn mark_unreadable_tracks(tracker: &mut TagTracker, quads: &RefinedCorners) 
 /// lie outside the band (see the module docs for why those are the quads
 /// full search finds). Scratch lives in the stage; after warm-up no call
 /// allocates.
+struct RoiBandWorker {
+    full_mask_prep: ArucoMaskPrep,
+    mask_prep: ArucoMaskPrep,
+    quad_finder: CandidateQuadFinder,
+    runs: CompactRunImage,
+    roi_quads: ArucoQuads,
+    out_quads: Vec<ArucoQuad>,
+    active: bool,
+}
+
+impl RoiBandWorker {
+    fn new(
+        full_mask: ArucoMaskPrepConfig,
+        window_mask: ArucoMaskPrepConfig,
+        quads: CandidateQuadFinderConfig,
+    ) -> Self {
+        Self {
+            full_mask_prep: ArucoMaskPrep::new(full_mask),
+            mask_prep: ArucoMaskPrep::new(window_mask),
+            quad_finder: CandidateQuadFinder::new(quads),
+            runs: CompactRunImage::default(),
+            roi_quads: ArucoQuads::default(),
+            out_quads: Vec::new(),
+            active: false,
+        }
+    }
+
+    fn process_roi(
+        &mut self,
+        level: &FrameLease,
+        roi: FrameRoi,
+        level_size: (u32, u32),
+        band: u32,
+        full_mask: bool,
+    ) -> EidosResult<()> {
+        let mask = if full_mask {
+            &mut self.full_mask_prep
+        } else {
+            &mut self.mask_prep
+        };
+        mask.apply_runs_roi_into(level, roi, &mut self.runs)?;
+        self.quad_finder
+            .apply_runs_into(&self.runs, &mut self.roi_quads)?;
+        let interior = Interior::of(roi, level_size, band);
+        for quad in &self.roi_quads.items {
+            if !quad.corners.iter().all(|c| interior.contains(c.x, c.y)) {
+                continue;
+            }
+            let mut quad = *quad;
+            for corner in &mut quad.corners {
+                corner.x += roi.x as i32;
+                corner.y += roi.y as i32;
+            }
+            self.out_quads.push(quad);
+        }
+        Ok(())
+    }
+}
+
 pub struct TrackWindowSearch {
     /// Full-level mask prep (the mask stage's offset).
     full_mask_prep: ArucoMaskPrep,
     /// Window mask prep ([`TrackedTagConfig::window_threshold_offset`]).
     mask_prep: ArucoMaskPrep,
     quad_finder: CandidateQuadFinder,
+    full_mask_cfg: ArucoMaskPrepConfig,
+    window_mask_cfg: ArucoMaskPrepConfig,
+    quads_cfg: CandidateQuadFinderConfig,
     runs: CompactRunImage,
     roi_quads: ArucoQuads,
     /// Level windows of the last [`Self::apply_windows_into`].
     rois: Vec<FrameRoi>,
+    /// Reusable per-worker scratch for multi-ROI parallel fan-out; stays empty
+    /// (zero heap bytes) on single-core executors.
+    roi_workers: Vec<eidos_core::sync::Mutex<RoiBandWorker>>,
 }
 
 impl TrackWindowSearch {
@@ -2784,10 +3152,18 @@ impl TrackWindowSearch {
             full_mask_prep: ArucoMaskPrep::new(full_mask),
             mask_prep: ArucoMaskPrep::new(window_mask),
             quad_finder: CandidateQuadFinder::new(quads),
+            full_mask_cfg: full_mask,
+            window_mask_cfg: window_mask,
+            quads_cfg: quads,
             runs: CompactRunImage::default(),
             roi_quads: ArucoQuads::default(),
             rois: Vec::with_capacity(max_windows),
+            roi_workers: Vec::new(),
         }
+    }
+
+    fn clear_rois(&mut self) {
+        self.rois.clear();
     }
 
     /// The band, in level pixels, a kept quad's corners stay clear of a
@@ -3011,6 +3387,117 @@ impl TrackWindowSearch {
         let early = early.filter(|early| !full_mask && early.rois == rois);
         quads.items.clear();
         let mut pixels = 0u64;
+        if early.is_none() && exec.worker_count() > 1 && rois.len() > 1 {
+            for roi in &rois {
+                pixels += u64::from(roi.width) * u64::from(roi.height);
+            }
+            let band = self.band();
+            let full_mask_cfg = self.full_mask_cfg;
+            let window_mask_cfg = self.window_mask_cfg;
+            let quads_cfg = self.quads_cfg;
+            let needed = exec.worker_count();
+            if self.roi_workers.len() < needed {
+                self.roi_workers.resize_with(needed, || {
+                    eidos_core::sync::Mutex::new(RoiBandWorker::new(
+                        full_mask_cfg,
+                        window_mask_cfg,
+                        quads_cfg,
+                    ))
+                });
+            }
+            for slot in &mut self.roi_workers {
+                let worker = match slot.get_mut() {
+                    Ok(w) => w,
+                    Err(p) => p.into_inner(),
+                };
+                worker.active = false;
+            }
+            let workers = &self.roi_workers;
+            let rois_slice = rois.as_slice();
+            let overflow = eidos_core::sync::Mutex::new(Vec::<(usize, Vec<ArucoQuad>)>::new());
+            let first_err = eidos_core::sync::Mutex::new(None::<EidosError>);
+
+            exec.run_bands(rois_slice.len(), |band_idx, range| {
+                if let Some(slot) = workers.get(band_idx) {
+                    let mut worker = match slot.lock() {
+                        Ok(g) => g,
+                        Err(p) => p.into_inner(),
+                    };
+                    worker.out_quads.clear();
+                    let mut ok = true;
+                    for &roi in &rois_slice[range] {
+                        if let Err(err) =
+                            worker.process_roi(level, roi, level_size, band, full_mask)
+                        {
+                            let mut guard = match first_err.lock() {
+                                Ok(g) => g,
+                                Err(p) => p.into_inner(),
+                            };
+                            if guard.is_none() {
+                                *guard = Some(err);
+                            }
+                            ok = false;
+                            break;
+                        }
+                    }
+                    worker.active = ok;
+                } else {
+                    let mut worker = RoiBandWorker::new(full_mask_cfg, window_mask_cfg, quads_cfg);
+                    let mut ok = true;
+                    for &roi in &rois_slice[range] {
+                        if let Err(err) =
+                            worker.process_roi(level, roi, level_size, band, full_mask)
+                        {
+                            let mut guard = match first_err.lock() {
+                                Ok(g) => g,
+                                Err(p) => p.into_inner(),
+                            };
+                            if guard.is_none() {
+                                *guard = Some(err);
+                            }
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if ok {
+                        let mut guard = match overflow.lock() {
+                            Ok(g) => g,
+                            Err(p) => p.into_inner(),
+                        };
+                        guard.push((band_idx, worker.out_quads));
+                    }
+                }
+            });
+
+            self.rois = rois;
+            if let Some(err) = match first_err.into_inner() {
+                Ok(e) => e,
+                Err(p) => p.into_inner(),
+            } {
+                return Err(err);
+            }
+            let mut extra = match overflow.into_inner() {
+                Ok(v) => v,
+                Err(p) => p.into_inner(),
+            };
+            if !extra.is_empty() {
+                extra.sort_unstable_by_key(|(idx, _)| *idx);
+            }
+            for slot in &mut self.roi_workers {
+                let worker = match slot.get_mut() {
+                    Ok(w) => w,
+                    Err(p) => p.into_inner(),
+                };
+                if worker.active {
+                    quads.items.extend_from_slice(&worker.out_quads);
+                }
+            }
+            for (_, items) in &extra {
+                quads.items.extend_from_slice(items);
+            }
+            return Ok(pixels);
+        }
+
         let mut result = Ok(());
         for (index, roi) in rois.iter().enumerate() {
             pixels += u64::from(roi.width) * u64::from(roi.height);
