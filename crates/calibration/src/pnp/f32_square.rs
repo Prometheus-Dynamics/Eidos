@@ -4,10 +4,14 @@
 //!
 //! Uses a closed-form 4-point canonical-square (`[-1, 1]^2`) homography via a
 //! 2x2 linear solve (avoiding 8x8 Gauss-Jordan elimination and scale-induced
-//! `f32` conditioning loss), Collins & Bartoli IPPE rotation extraction,
-//! least-squares planar translation, and trig-free trace comparison for flip
-//! ambiguity. Contains zero `f64` operations so bare-metal linkers do not pull
-//! soft-double routines when callers use [`CameraCalibrationF32`].
+//! `f32` conditioning loss), Collins & Bartoli IPPE rotation extraction using
+//! the exact `B^{-1} = rv[0..2, 0..2]` identity and shared dual-branch matrix
+//! multiply, closed-form centered Schur-complement planar translation (1
+//! division shared across both IPPE branches), 4-way batch depth inversion for
+//! reprojection scoring and AR overlay projection, and trig-free trace
+//! comparison for flip ambiguity. Contains zero `f64` operations so bare-metal
+//! linkers do not pull soft-double routines when callers use
+//! [`CameraCalibrationF32`].
 
 use crate::{CalibrationStatus, CameraCalibration, LensModel};
 #[allow(unused_imports)]
@@ -28,6 +32,72 @@ const FISHEYE_MAX_THETA_F32: f32 = core::f32::consts::FRAC_PI_2 - 1e-4;
 
 /// Maximum Newton iterations for single-precision lens undistortion.
 const NEWTON_STEPS_F32: usize = 12;
+
+#[cold]
+#[inline(never)]
+fn rsqrt_fallback_f32(x: f32) -> f32 {
+    1.0 / x.sqrt()
+}
+
+#[cold]
+#[inline(never)]
+fn sqrt_fallback_f32(x: f32) -> f32 {
+    x.sqrt()
+}
+
+/// Fast, 100%-safe, `<= 1 ULP` IEEE-754 single-precision inverse square root
+/// (`1 / sqrt(x)`) for positive normal `x` in `[1e-36, 1e36]`, using Lomont's
+/// bit-level seed plus two residual-form Newton-Raphson iterations.
+///
+/// Eliminates both software `libm::sqrtf` calls (and caller FPU-register
+/// spills) and the subsequent `fdiv.s` on `no_std` hardware-FPU MCUs
+/// (`riscv32imafc`, `xtensa-esp32s3`, `thumbv7em-eabihf`).
+#[inline(always)]
+fn rsqrt_positive_f32(x: f32) -> f32 {
+    if !(1e-36..=1e36).contains(&x) {
+        return rsqrt_fallback_f32(x);
+    }
+    let half_x = 0.5 * x;
+    let mut y = f32::from_bits(0x5f37_5a86u32.wrapping_sub(x.to_bits() >> 1));
+    y += y * (0.5 - (half_x * y) * y);
+    y += y * (0.5 - (half_x * y) * y);
+    y
+}
+
+/// Fast `<= 1 ULP` single-precision square root for `x >= 0`, avoiding
+/// software `libm::sqrtf` calls in `no_std` hardware-FPU builds.
+#[inline(always)]
+fn sqrt_nonneg_f32(x: f32) -> f32 {
+    if x <= 0.0 {
+        0.0
+    } else if (1e-36..=1e36).contains(&x) {
+        x * rsqrt_positive_f32(x)
+    } else {
+        sqrt_fallback_f32(x)
+    }
+}
+
+/// 4-way batch reciprocal (`[1/z0, 1/z1, 1/z2, 1/z3]`) using Montgomery's trick
+/// (1 `fdiv.s` + 8 `fmul.s` instead of 4 `fdiv.s`). Returns `None` if any `z`
+/// is non-finite or `<= 1e-6`.
+#[inline(always)]
+fn inv_z4_f32(z: [f32; 4]) -> Option<[f32; 4]> {
+    let [z0, z1, z2, z3] = z;
+    if !(z0 > 1e-6 && z1 > 1e-6 && z2 > 1e-6 && z3 > 1e-6) || !(z0 + z1 + z2 + z3).is_finite() {
+        return None;
+    }
+    let p01 = z0 * z1;
+    let p23 = z2 * z3;
+    let p0123 = p01 * p23;
+    if p0123 > 1e-20 && p0123 < 1e20 {
+        let inv_all = 1.0 / p0123;
+        let inv_01 = inv_all * p23;
+        let inv_23 = inv_all * p01;
+        Some([inv_01 * z1, inv_01 * z0, inv_23 * z3, inv_23 * z2])
+    } else {
+        Some([1.0 / z0, 1.0 / z1, 1.0 / z2, 1.0 / z3])
+    }
+}
 
 /// Single-precision camera intrinsics and lens distortion for
 /// [`solve_square_pnp_f32`].
@@ -97,17 +167,11 @@ impl CameraCalibrationF32 {
     /// Whether the calibration has finite positive focal lengths and finite
     /// principal point, skew, and distortion coefficients.
     pub fn status(&self) -> CalibrationStatus {
-        let coeffs = [
-            self.k1, self.k2, self.k3, self.k4, self.k5, self.k6, self.p1, self.p2,
-        ];
-        if self.fx.is_finite()
-            && self.fx > 0.0
-            && self.fy.is_finite()
+        let coeffs_sum =
+            self.k1 + self.k2 + self.k3 + self.k4 + self.k5 + self.k6 + self.p1 + self.p2;
+        if self.fx > 0.0
             && self.fy > 0.0
-            && self.cx.is_finite()
-            && self.cy.is_finite()
-            && self.skew.is_finite()
-            && coeffs.iter().all(|c| c.is_finite())
+            && (self.fx + self.fy + self.cx + self.cy + self.skew + coeffs_sum).is_finite()
         {
             CalibrationStatus::Calibrated
         } else {
@@ -129,6 +193,162 @@ impl CameraCalibrationF32 {
     }
 }
 
+/// Pre-classified lens distortion mode hoisted outside per-corner loops.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LensModeF32 {
+    /// Pinhole with all distortion coefficients zero.
+    PinholeUndistorted,
+    /// Standard 5-parameter Brown-Conrady (`k4 == k5 == k6 == 0`, denominator
+    /// is identically `1.0`, eliminating per-iteration divisions).
+    PinholeRadial5,
+    /// Full 8-parameter rational Brown-Conrady (`k4 | k5 | k6 != 0`).
+    PinholeRational,
+    /// Equidistant fisheye model.
+    Fisheye,
+}
+
+/// Pre-validated single-precision camera calibration with precomputed
+/// reciprocal focal lengths and hoisted distortion dispatch.
+///
+/// Construct once per frame (or per multi-tag batch) via
+/// [`PreparedCameraF32::new`] to amortize validation, `1/fx`, `1/fy`, and
+/// distortion-flag inspection across every solved tag and projected overlay.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PreparedCameraF32 {
+    cal: CameraCalibrationF32,
+    inv_fx: f32,
+    inv_fy: f32,
+    has_skew: bool,
+    mode: LensModeF32,
+}
+
+impl PreparedCameraF32 {
+    /// Validates `cal` and precomputes `1/fx`, `1/fy`, and distortion dispatch.
+    /// Returns `None` if `cal` is uncalibrated or has non-normal focal lengths.
+    #[inline]
+    pub fn new(cal: &CameraCalibrationF32) -> Option<Self> {
+        if cal.status() == CalibrationStatus::Uncalibrated
+            || !cal.fx.is_normal()
+            || !cal.fy.is_normal()
+        {
+            return None;
+        }
+        let inv_fx = 1.0 / cal.fx;
+        let inv_fy = 1.0 / cal.fy;
+        if !(inv_fx + inv_fy).is_finite() {
+            return None;
+        }
+        let mode = match cal.lens_model {
+            LensModel::Pinhole => {
+                if !cal.has_pinhole_distortion() {
+                    LensModeF32::PinholeUndistorted
+                } else if cal.k4 == 0.0 && cal.k5 == 0.0 && cal.k6 == 0.0 {
+                    LensModeF32::PinholeRadial5
+                } else {
+                    LensModeF32::PinholeRational
+                }
+            }
+            LensModel::Fisheye => LensModeF32::Fisheye,
+        };
+        Some(Self {
+            cal: *cal,
+            inv_fx,
+            inv_fy,
+            has_skew: cal.skew != 0.0,
+            mode,
+        })
+    }
+
+    #[inline(always)]
+    fn unproject_pixel(&self, pixel: [f32; 2]) -> Option<[f32; 2]> {
+        let y = (pixel[1] - self.cal.cy) * self.inv_fy;
+        let x = if self.has_skew {
+            (pixel[0] - self.cal.cx - self.cal.skew * y) * self.inv_fx
+        } else {
+            (pixel[0] - self.cal.cx) * self.inv_fx
+        };
+        if !(x + y).is_finite() {
+            return None;
+        }
+        match self.mode {
+            LensModeF32::PinholeUndistorted => Some([x, y]),
+            LensModeF32::PinholeRadial5 => undistort_pinhole_f32::<false>([x, y], &self.cal),
+            LensModeF32::PinholeRational => undistort_pinhole_f32::<true>([x, y], &self.cal),
+            LensModeF32::Fisheye => undistort_fisheye_f32([x, y], &self.cal),
+        }
+    }
+
+    /// Projects four camera-frame 3D points using one shared 4-way batch depth
+    /// inversion (`1 fdiv.s` instead of `4`) and a single hoisted lens-mode
+    /// dispatch so the undistorted pinhole path stays compact in I-cache.
+    #[inline]
+    fn project_four(&self, pts: [[f32; 3]; 4]) -> Option<[(f32, f32); 4]> {
+        let inv_z = inv_z4_f32([pts[0][2], pts[1][2], pts[2][2], pts[3][2]])?;
+        let mut norms = [
+            [pts[0][0] * inv_z[0], pts[0][1] * inv_z[0]],
+            [pts[1][0] * inv_z[1], pts[1][1] * inv_z[1]],
+            [pts[2][0] * inv_z[2], pts[2][1] * inv_z[2]],
+            [pts[3][0] * inv_z[3], pts[3][1] * inv_z[3]],
+        ];
+        match self.mode {
+            LensModeF32::PinholeUndistorted => {}
+            LensModeF32::PinholeRadial5 => {
+                for n in &mut norms {
+                    *n = distort_pinhole_f32::<false>(*n, &self.cal);
+                }
+            }
+            LensModeF32::PinholeRational => {
+                for n in &mut norms {
+                    *n = distort_pinhole_f32::<true>(*n, &self.cal);
+                }
+            }
+            LensModeF32::Fisheye => {
+                for n in &mut norms {
+                    *n = distort_fisheye_f32(*n, &self.cal);
+                }
+            }
+        }
+        let fx = self.cal.fx;
+        let fy = self.cal.fy;
+        let cx = self.cal.cx;
+        let cy = self.cal.cy;
+        let skew = self.cal.skew;
+        let out = if self.has_skew {
+            [
+                (
+                    fx * norms[0][0] + skew * norms[0][1] + cx,
+                    fy * norms[0][1] + cy,
+                ),
+                (
+                    fx * norms[1][0] + skew * norms[1][1] + cx,
+                    fy * norms[1][1] + cy,
+                ),
+                (
+                    fx * norms[2][0] + skew * norms[2][1] + cx,
+                    fy * norms[2][1] + cy,
+                ),
+                (
+                    fx * norms[3][0] + skew * norms[3][1] + cx,
+                    fy * norms[3][1] + cy,
+                ),
+            ]
+        } else {
+            [
+                (fx * norms[0][0] + cx, fy * norms[0][1] + cy),
+                (fx * norms[1][0] + cx, fy * norms[1][1] + cy),
+                (fx * norms[2][0] + cx, fy * norms[2][1] + cy),
+                (fx * norms[3][0] + cx, fy * norms[3][1] + cy),
+            ]
+        };
+        if !(out[0].0 + out[0].1 + out[1].0 + out[1].1 + out[2].0 + out[2].1 + out[3].0 + out[3].1)
+            .is_finite()
+        {
+            return None;
+        }
+        Some(out)
+    }
+}
+
 /// Single-precision rigid transform `camera = R * object + t`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Se3TransformF32 {
@@ -144,17 +364,16 @@ impl Se3TransformF32 {
     /// `f32`, normalizing the quaternion first. Returns `None` if any component
     /// is non-finite or the quaternion has near-zero norm.
     pub fn from_quaternion_xyzw(rotation_xyzw: [f32; 4], translation: [f32; 3]) -> Option<Self> {
-        if !rotation_xyzw.iter().all(|v| v.is_finite())
-            || !translation.iter().all(|v| v.is_finite())
-        {
+        let [qx, qy, qz, qw] = rotation_xyzw;
+        let [tx, ty, tz] = translation;
+        if !(qx + qy + qz + qw + tx + ty + tz).is_finite() {
             return None;
         }
-        let [qx, qy, qz, qw] = rotation_xyzw;
         let norm_sq = qx * qx + qy * qy + qz * qz + qw * qw;
         if norm_sq <= 1e-12 {
             return None;
         }
-        let inv = 1.0 / norm_sq.sqrt();
+        let inv = rsqrt_positive_f32(norm_sq);
         let (x, y, z, w) = (qx * inv, qy * inv, qz * inv, qw * inv);
         let (xx, yy, zz) = (x * x, y * y, z * z);
         let (xy, xz, yz) = (x * y, x * z, y * z);
@@ -186,41 +405,45 @@ impl Se3TransformF32 {
         let m = self.rotation;
         let trace = m[0][0] + m[1][1] + m[2][2];
         let (x, y, z, w) = if trace > 0.0 {
-            let s = (trace + 1.0).sqrt() * 2.0;
+            let v = trace + 1.0;
+            let inv_s = 0.5 * rsqrt_positive_f32(v);
             (
-                (m[2][1] - m[1][2]) / s,
-                (m[0][2] - m[2][0]) / s,
-                (m[1][0] - m[0][1]) / s,
-                0.25 * s,
+                (m[2][1] - m[1][2]) * inv_s,
+                (m[0][2] - m[2][0]) * inv_s,
+                (m[1][0] - m[0][1]) * inv_s,
+                v * inv_s,
             )
         } else if m[0][0] > m[1][1] && m[0][0] > m[2][2] {
-            let s = (1.0 + m[0][0] - m[1][1] - m[2][2]).max(0.0).sqrt() * 2.0;
+            let v = (1.0 + m[0][0] - m[1][1] - m[2][2]).max(1e-12);
+            let inv_s = 0.5 * rsqrt_positive_f32(v);
             (
-                0.25 * s,
-                (m[0][1] + m[1][0]) / s,
-                (m[0][2] + m[2][0]) / s,
-                (m[2][1] - m[1][2]) / s,
+                v * inv_s,
+                (m[0][1] + m[1][0]) * inv_s,
+                (m[0][2] + m[2][0]) * inv_s,
+                (m[2][1] - m[1][2]) * inv_s,
             )
         } else if m[1][1] > m[2][2] {
-            let s = (1.0 + m[1][1] - m[0][0] - m[2][2]).max(0.0).sqrt() * 2.0;
+            let v = (1.0 + m[1][1] - m[0][0] - m[2][2]).max(1e-12);
+            let inv_s = 0.5 * rsqrt_positive_f32(v);
             (
-                (m[0][1] + m[1][0]) / s,
-                0.25 * s,
-                (m[1][2] + m[2][1]) / s,
-                (m[0][2] - m[2][0]) / s,
+                (m[0][1] + m[1][0]) * inv_s,
+                v * inv_s,
+                (m[1][2] + m[2][1]) * inv_s,
+                (m[0][2] - m[2][0]) * inv_s,
             )
         } else {
-            let s = (1.0 + m[2][2] - m[0][0] - m[1][1]).max(0.0).sqrt() * 2.0;
+            let v = (1.0 + m[2][2] - m[0][0] - m[1][1]).max(1e-12);
+            let inv_s = 0.5 * rsqrt_positive_f32(v);
             (
-                (m[0][2] + m[2][0]) / s,
-                (m[1][2] + m[2][1]) / s,
-                0.25 * s,
-                (m[1][0] - m[0][1]) / s,
+                (m[0][2] + m[2][0]) * inv_s,
+                (m[1][2] + m[2][1]) * inv_s,
+                v * inv_s,
+                (m[1][0] - m[0][1]) * inv_s,
             )
         };
-        let norm = (x * x + y * y + z * z + w * w).sqrt();
-        if norm > 0.0 && norm.is_finite() {
-            let inv = 1.0 / norm;
+        let norm_sq = x * x + y * y + z * z + w * w;
+        if norm_sq > 0.0 && norm_sq.is_finite() {
+            let inv = rsqrt_positive_f32(norm_sq);
             [x * inv, y * inv, z * inv, w * inv]
         } else {
             [0.0, 0.0, 0.0, 1.0]
@@ -253,15 +476,17 @@ pub fn unproject_pixel_f32(pixel: [f32; 2], cal: &CameraCalibrationF32) -> Optio
     }
     let y = (pixel[1] - cal.cy) / cal.fy;
     let x = (pixel[0] - cal.cx - cal.skew * y) / cal.fx;
-    if !x.is_finite() || !y.is_finite() {
+    if !(x + y).is_finite() {
         return None;
     }
     match cal.lens_model {
         LensModel::Pinhole => {
             if !cal.has_pinhole_distortion() {
                 Some([x, y])
+            } else if cal.k4 == 0.0 && cal.k5 == 0.0 && cal.k6 == 0.0 {
+                undistort_pinhole_f32::<false>([x, y], cal)
             } else {
-                undistort_pinhole_f32([x, y], cal)
+                undistort_pinhole_f32::<true>([x, y], cal)
             }
         }
         LensModel::Fisheye => undistort_fisheye_f32([x, y], cal),
@@ -272,7 +497,7 @@ pub fn unproject_pixel_f32(pixel: [f32; 2], cal: &CameraCalibrationF32) -> Optio
 /// `[u, v]` in pure single precision.
 #[inline]
 pub fn project_camera_point_f32(point: [f32; 3], cal: &CameraCalibrationF32) -> Option<[f32; 2]> {
-    if !point[2].is_finite() || point[2] <= 1e-6 || !point[0].is_finite() || !point[1].is_finite() {
+    if point[2] <= 1e-6 || !(point[0] + point[1] + point[2]).is_finite() {
         return None;
     }
     let inv_z = 1.0 / point[2];
@@ -281,15 +506,17 @@ pub fn project_camera_point_f32(point: [f32; 3], cal: &CameraCalibrationF32) -> 
         LensModel::Pinhole => {
             if !cal.has_pinhole_distortion() {
                 norm
+            } else if cal.k4 == 0.0 && cal.k5 == 0.0 && cal.k6 == 0.0 {
+                distort_pinhole_f32::<false>(norm, cal)
             } else {
-                distort_pinhole_f32(norm, cal)
+                distort_pinhole_f32::<true>(norm, cal)
             }
         }
         LensModel::Fisheye => distort_fisheye_f32(norm, cal),
     };
     let u = cal.fx * dist[0] + cal.skew * dist[1] + cal.cx;
     let v = cal.fy * dist[1] + cal.cy;
-    (u.is_finite() && v.is_finite()).then_some([u, v])
+    (u + v).is_finite().then_some([u, v])
 }
 
 /// Projects the object-frame origin `(0, 0, 0)` and the three positive axis
@@ -305,39 +532,118 @@ pub fn project_se3_axes_f32(
     calibration: &CameraCalibrationF32,
     axis_len: f32,
 ) -> Option<[(f32, f32); 4]> {
-    if !(axis_len.is_finite() && axis_len > 0.0)
-        || calibration.status() == CalibrationStatus::Uncalibrated
-    {
+    let prep = PreparedCameraF32::new(calibration)?;
+    project_se3_axes_prepared_f32(pose, &prep, axis_len)
+}
+
+/// [`project_se3_axes_f32`] using a pre-validated [`PreparedCameraF32`].
+#[inline]
+pub fn project_se3_axes_prepared_f32(
+    pose: &Se3TransformF32,
+    calibration: &PreparedCameraF32,
+    axis_len: f32,
+) -> Option<[(f32, f32); 4]> {
+    if !(axis_len.is_finite() && axis_len > 0.0) {
         return None;
     }
     let t = pose.translation;
     let r = pose.rotation;
-    let o = project_camera_point_f32(t, calibration)?;
-    let x = project_camera_point_f32(
+    let pts = [
+        t,
         [
             t[0] + r[0][0] * axis_len,
             t[1] + r[1][0] * axis_len,
             t[2] + r[2][0] * axis_len,
         ],
-        calibration,
-    )?;
-    let y = project_camera_point_f32(
         [
             t[0] + r[0][1] * axis_len,
             t[1] + r[1][1] * axis_len,
             t[2] + r[2][1] * axis_len,
         ],
-        calibration,
-    )?;
-    let z = project_camera_point_f32(
         [
             t[0] + r[0][2] * axis_len,
             t[1] + r[1][2] * axis_len,
             t[2] + r[2][2] * axis_len,
         ],
-        calibration,
-    )?;
-    Some([(o[0], o[1]), (x[0], x[1]), (y[0], y[1]), (z[0], z[1])])
+    ];
+    calibration.project_four(pts)
+}
+
+/// Projects the 8 screen-space vertices of a 3D wireframe cube of edge `side`
+/// resting on a square marker in pure `f32` (zero heap allocations, zero `f64`,
+/// zero extra `libm` calls).
+///
+/// Vertex order matches standard AR cube wireframe drawers (e.g. Styx's
+/// `draw_3d_wireframe_cube_rgb565`):
+/// - `0..4`: base square on the marker plane `z = 0` in marker corner order
+///   `[(-h, -h, 0), (+h, -h, 0), (+h, +h, 0), (-h, +h, 0)]` (TL, TR, BR, BL).
+/// - `4..8`: extruded face at `z = -side` (popping out of the marker toward
+///   the camera, since `+z` points into the marker) in matching corner order
+///   `[(-h, -h, -s), (+h, -h, -s), (+h, +h, -s), (-h, +h, -s)]`, so pillar edge
+///   `i` connects vertex `i` to vertex `i + 4`.
+///
+/// Returns `None` if `side` is not finite/positive, `calibration` is
+/// uncalibrated, or any cube vertex lies behind the camera.
+#[inline]
+pub fn project_se3_cube_f32(
+    pose: &Se3TransformF32,
+    calibration: &CameraCalibrationF32,
+    side: f32,
+) -> Option<[(f32, f32); 8]> {
+    let prep = PreparedCameraF32::new(calibration)?;
+    project_se3_cube_prepared_f32(pose, &prep, side)
+}
+
+/// [`project_se3_cube_f32`] using a pre-validated [`PreparedCameraF32`].
+#[inline]
+pub fn project_se3_cube_prepared_f32(
+    pose: &Se3TransformF32,
+    calibration: &PreparedCameraF32,
+    side: f32,
+) -> Option<[(f32, f32); 8]> {
+    if !(side.is_finite() && side > 0.0) {
+        return None;
+    }
+    let half = side * 0.5;
+    let r = pose.rotation;
+    let t = pose.translation;
+    let hx = [r[0][0] * half, r[1][0] * half, r[2][0] * half];
+    let hy = [r[0][1] * half, r[1][1] * half, r[2][1] * half];
+    let hz = [r[0][2] * side, r[1][2] * side, r[2][2] * side];
+
+    let b0 = [
+        t[0] - hx[0] - hy[0],
+        t[1] - hx[1] - hy[1],
+        t[2] - hx[2] - hy[2],
+    ];
+    let b1 = [
+        t[0] + hx[0] - hy[0],
+        t[1] + hx[1] - hy[1],
+        t[2] + hx[2] - hy[2],
+    ];
+    let b2 = [
+        t[0] + hx[0] + hy[0],
+        t[1] + hx[1] + hy[1],
+        t[2] + hx[2] + hy[2],
+    ];
+    let b3 = [
+        t[0] - hx[0] + hy[0],
+        t[1] - hx[1] + hy[1],
+        t[2] - hx[2] + hy[2],
+    ];
+
+    let top = [
+        [b0[0] - hz[0], b0[1] - hz[1], b0[2] - hz[2]],
+        [b1[0] - hz[0], b1[1] - hz[1], b1[2] - hz[2]],
+        [b2[0] - hz[0], b2[1] - hz[1], b2[2] - hz[2]],
+        [b3[0] - hz[0], b3[1] - hz[1], b3[2] - hz[2]],
+    ];
+
+    let base_px = calibration.project_four([b0, b1, b2, b3])?;
+    let top_px = calibration.project_four(top)?;
+    Some([
+        base_px[0], base_px[1], base_px[2], base_px[3], top_px[0], top_px[1], top_px[2], top_px[3],
+    ])
 }
 
 /// The two closed-form IPPE poses of a square of edge `side` whose corners
@@ -355,8 +661,7 @@ pub fn ippe_square_f32(normalized: &[[f32; 2]; 4], side: f32) -> Option<[Se3Tran
     let j11 = h[1][1] - h[2][1] * h[1][2];
     let (ra, rb) = ippe_rotations_f32([[j00, j01], [j10, j11]], h[0][2], h[1][2])?;
     let half = side * 0.5;
-    let ta = planar_translation_unit_f32(normalized, &ra, half)?;
-    let tb = planar_translation_unit_f32(normalized, &rb, half)?;
+    let (ta, tb) = planar_translation_pair_f32(normalized, &ra, &rb, half)?;
     Some([
         Se3TransformF32 {
             rotation: ra,
@@ -377,36 +682,48 @@ pub fn solve_square_pnp_f32(
     side: f32,
     calibration: &CameraCalibrationF32,
 ) -> Option<SquarePoseSolutionF32> {
-    if !(side.is_finite() && side > 0.0) || calibration.status() == CalibrationStatus::Uncalibrated
-    {
+    let prep = PreparedCameraF32::new(calibration)?;
+    solve_square_pnp_prepared_f32(corners, side, &prep)
+}
+
+/// [`solve_square_pnp_f32`] using a pre-validated [`PreparedCameraF32`],
+/// avoiding redundant calibration validation and `1/fx`, `1/fy` divisions
+/// across multi-tag batches.
+pub fn solve_square_pnp_prepared_f32(
+    corners: &[[f32; 2]; 4],
+    side: f32,
+    calibration: &PreparedCameraF32,
+) -> Option<SquarePoseSolutionF32> {
+    if !(side.is_finite() && side > 0.0) {
         return None;
     }
-    let mut normalized = [[0.0f32; 2]; 4];
-    for (out, &corner) in normalized.iter_mut().zip(corners) {
-        *out = unproject_pixel_f32(corner, calibration)?;
-    }
-    let candidates = ippe_square_f32(&normalized, side)?;
-    let half = side * 0.5;
-    let object = [
-        [-half, -half, 0.0f32],
-        [half, -half, 0.0],
-        [half, half, 0.0],
-        [-half, half, 0.0],
+    let normalized = [
+        calibration.unproject_pixel(corners[0])?,
+        calibration.unproject_pixel(corners[1])?,
+        calibration.unproject_pixel(corners[2])?,
+        calibration.unproject_pixel(corners[3])?,
     ];
-    let mut scored: [Option<PoseCandidateF32>; 2] = [None; 2];
-    for (out, candidate) in scored.iter_mut().zip(candidates) {
-        if let Some(rms_px) = reprojection_rms_f32(&object, corners, calibration, &candidate) {
-            *out = Some(PoseCandidateF32 {
-                camera_from_object: candidate,
+    let [cand_a, cand_b] = ippe_square_f32(&normalized, side)?;
+    let half = side * 0.5;
+    let score_a =
+        reprojection_rms_prepared_f32(half, corners, calibration, &cand_a).map(|rms_px| {
+            PoseCandidateF32 {
+                camera_from_object: cand_a,
                 rms_px,
-            });
-        }
-    }
-    let (best, alternative) = match scored {
-        [Some(a), Some(b)] if b.rms_px < a.rms_px => (b, Some(a)),
-        [Some(a), b] => (a, b),
-        [None, Some(b)] => (b, None),
-        [None, None] => return None,
+            }
+        });
+    let score_b =
+        reprojection_rms_prepared_f32(half, corners, calibration, &cand_b).map(|rms_px| {
+            PoseCandidateF32 {
+                camera_from_object: cand_b,
+                rms_px,
+            }
+        });
+    let (best, alternative) = match (score_a, score_b) {
+        (Some(a), Some(b)) if b.rms_px < a.rms_px => (b, Some(a)),
+        (Some(a), b) => (a, b),
+        (None, Some(b)) => (b, None),
+        (None, None) => return None,
     };
     let ambiguity = alternative.map_or(0.0, |alt| {
         let trace = rotation_relative_trace_f32(
@@ -430,17 +747,23 @@ pub fn solve_square_pnp_f32(
 
 /// Closed-form homography mapping `(-1,-1), (1,-1), (1,1), (-1,1)` to
 /// `image[0..4]` with `H[2][2] == 1.0`, solved via a 2x2 linear system.
+#[inline]
 fn homography_unit_square_f32(image: &[[f32; 2]; 4]) -> Option<[[f32; 3]; 3]> {
     let [x0, y0] = image[0];
     let [x1, y1] = image[1];
     let [x2, y2] = image[2];
     let [x3, y3] = image[3];
 
-    let a00 = x2 - x0 - x1 + x3;
-    let a01 = x2 - x0 + x1 - x3;
+    let dx20 = x2 - x0;
+    let dx13 = x1 - x3;
+    let dy20 = y2 - y0;
+    let dy13 = y1 - y3;
+
+    let a00 = dx20 - dx13;
+    let a01 = dx20 + dx13;
     let b0 = x1 + x3 - x0 - x2;
-    let a10 = y2 - y0 - y1 + y3;
-    let a11 = y2 - y0 + y1 - y3;
+    let a10 = dy20 - dy13;
+    let a11 = dy20 + dy13;
     let b1 = y1 + y3 - y0 - y2;
 
     let det = a00 * a11 - a01 * a10;
@@ -462,252 +785,319 @@ fn homography_unit_square_f32(image: &[[f32; 2]; 4]) -> Option<[[f32; 3]; 3]> {
     let (sx0, sx1, sx2, sx3) = (s0 * x0, s1 * x1, s2 * x2, s3 * x3);
     let (sy0, sy1, sy2, sy3) = (s0 * y0, s1 * y1, s2 * y2, s3 * y3);
 
-    let h02 = 0.25 * (sx0 + sx1 + sx2 + sx3);
-    let h00 = 0.25 * (-sx0 + sx1 + sx2 - sx3);
-    let h01 = 0.25 * (-sx0 - sx1 + sx2 + sx3);
-    let h12 = 0.25 * (sy0 + sy1 + sy2 + sy3);
-    let h10 = 0.25 * (-sy0 + sy1 + sy2 - sy3);
-    let h11 = 0.25 * (-sy0 - sy1 + sy2 + sy3);
+    let sx02 = sx0 + sx2;
+    let sx13 = sx1 + sx3;
+    let sx2_0 = sx2 - sx0;
+    let sx1_3 = sx1 - sx3;
+    let h02 = 0.25 * (sx02 + sx13);
+    let h00 = 0.25 * (sx2_0 + sx1_3);
+    let h01 = 0.25 * (sx2_0 - sx1_3);
 
-    let m = [[h00, h01, h02], [h10, h11, h12], [h20, h21, 1.0]];
-    m.iter().flatten().all(|v| v.is_finite()).then_some(m)
+    let sy02 = sy0 + sy2;
+    let sy13 = sy1 + sy3;
+    let sy2_0 = sy2 - sy0;
+    let sy1_3 = sy1 - sy3;
+    let h12 = 0.25 * (sy02 + sy13);
+    let h10 = 0.25 * (sy2_0 + sy1_3);
+    let h11 = 0.25 * (sy2_0 - sy1_3);
+
+    if !(h00 + h01 + h02 + h10 + h11 + h12).is_finite() {
+        return None;
+    }
+    Some([[h00, h01, h02], [h10, h11, h12], [h20, h21, 1.0]])
 }
 
 /// IPPE's two rotations from the homography's Jacobian `j` at the plane's
 /// origin and the origin's normalized image `(p, q)`.
+///
+/// Exploits two exact identities for the ray rotation `rv` mapping `[0, 0, 1]`
+/// to `[p, q, 1] / norm`:
+/// - `rv[2][2] == az == 1 / norm`
+/// - `B = rv[0..2, 0..2] - [p; q] * rv[2, 0..2]` has exact inverse
+///   `B^{-1} == rv[0..2, 0..2]` (zero determinant or division needed).
+///
+/// Both output rotations are built in a single shared pass over `rv`.
+#[inline]
 fn ippe_rotations_f32(j: [[f32; 2]; 2], p: f32, q: f32) -> Option<(Mat3F32, Mat3F32)> {
-    let norm = (p * p + q * q + 1.0).sqrt();
-    let (ax, ay, az) = (p / norm, q / norm, 1.0 / norm);
+    let inv_norm = rsqrt_positive_f32(p * p + q * q + 1.0);
+    let (ax, ay, az) = (p * inv_norm, q * inv_norm, inv_norm);
     let d = 1.0 / (1.0 + az);
-    // `rv` is transpose of `to_z`.
-    let rv = [
-        [1.0 - ax * ax * d, -ax * ay * d, ax],
-        [-ax * ay * d, 1.0 - ay * ay * d, ay],
-        [-ax, -ay, 1.0 - (ax * ax + ay * ay) * d],
-    ];
-    let b00 = rv[0][0] - p * rv[2][0];
-    let b01 = rv[0][1] - p * rv[2][1];
-    let b10 = rv[1][0] - q * rv[2][0];
-    let b11 = rv[1][1] - q * rv[2][1];
-    let det = b00 * b11 - b01 * b10;
-    if !det.is_finite() || det.abs() <= 1e-12 {
-        return None;
-    }
-    let inv = 1.0 / det;
-    let (bi00, bi01, bi10, bi11) = (b11 * inv, -b01 * inv, -b10 * inv, b00 * inv);
-    let a00 = bi00 * j[0][0] + bi01 * j[1][0];
-    let a01 = bi00 * j[0][1] + bi01 * j[1][1];
-    let a10 = bi10 * j[0][0] + bi11 * j[1][0];
-    let a11 = bi10 * j[0][1] + bi11 * j[1][1];
+    let rv00 = 1.0 - ax * ax * d;
+    let rv01 = -ax * ay * d;
+    let rv11 = 1.0 - ay * ay * d;
+
+    // Exact identity: B^{-1} == [[rv00, rv01], [rv01, rv11]].
+    let a00 = rv00 * j[0][0] + rv01 * j[1][0];
+    let a01 = rv00 * j[0][1] + rv01 * j[1][1];
+    let a10 = rv01 * j[0][0] + rv11 * j[1][0];
+    let a11 = rv01 * j[0][1] + rv11 * j[1][1];
 
     let ata00 = a00 * a00 + a01 * a01;
     let ata01 = a00 * a10 + a01 * a11;
     let ata11 = a10 * a10 + a11 * a11;
     let diff = ata00 - ata11;
-    let gamma2 = 0.5 * (ata00 + ata11 + (diff * diff + 4.0 * ata01 * ata01).sqrt());
-    let gamma = gamma2.sqrt();
-    if !gamma.is_finite() || gamma <= 1e-6 {
+    let gamma2 = 0.5 * (ata00 + ata11 + sqrt_nonneg_f32(diff * diff + 4.0 * ata01 * ata01));
+    if !gamma2.is_finite() || gamma2 <= 1e-12 {
         return None;
     }
-    let inv_g = 1.0 / gamma;
+    let inv_g = rsqrt_positive_f32(gamma2);
     let (r00, r01, r10, r11) = (a00 * inv_g, a01 * inv_g, a10 * inv_g, a11 * inv_g);
-    let b0 = (1.0 - r00 * r00 - r10 * r10).max(0.0).sqrt();
-    let mut b1 = (1.0 - r01 * r01 - r11 * r11).max(0.0).sqrt();
+    let b0 = sqrt_nonneg_f32(1.0 - r00 * r00 - r10 * r10);
+    let mut b1 = sqrt_nonneg_f32(1.0 - r01 * r01 - r11 * r11);
     if -r00 * r01 - r10 * r11 < 0.0 {
         b1 = -b1;
     }
-    let make_rot = |sign: f32| {
-        let c0 = [r00, r10, sign * b0];
-        let c1 = [r01, r11, sign * b1];
-        let c2 = [
-            c0[1] * c1[2] - c0[2] * c1[1],
-            c0[2] * c1[0] - c0[0] * c1[2],
-            c0[0] * c1[1] - c0[1] * c1[0],
-        ];
-        let local = [
-            [c0[0], c1[0], c2[0]],
-            [c0[1], c1[1], c2[1]],
-            [c0[2], c1[2], c2[2]],
-        ];
-        mat3_mul_f32(rv, local)
-    };
-    Some((make_rot(1.0), make_rot(-1.0)))
+
+    // Shared dual-branch `rv * local(+1)` and `rv * local(-1)`:
+    // For sign s in {+1, -1}:
+    //   c0 = [r00, r10, s*b0], c1 = [r01, r11, s*b1],
+    //   c2 = [s*c2x, s*c2y, c2z].
+    let c2x = r10 * b1 - b0 * r11;
+    let c2y = b0 * r01 - r00 * b1;
+    let c2z = r00 * r11 - r10 * r01;
+
+    let rv = [[rv00, rv01, ax], [rv01, rv11, ay], [-ax, -ay, az]];
+    let mut ra = [[0.0f32; 3]; 3];
+    let mut rb = [[0.0f32; 3]; 3];
+    for i in 0..3 {
+        let [v0, v1, v2] = rv[i];
+        let base0 = v0 * r00 + v1 * r10;
+        let del0 = v2 * b0;
+        ra[i][0] = base0 + del0;
+        rb[i][0] = base0 - del0;
+
+        let base1 = v0 * r01 + v1 * r11;
+        let del1 = v2 * b1;
+        ra[i][1] = base1 + del1;
+        rb[i][1] = base1 - del1;
+
+        let base2 = v2 * c2z;
+        let del2 = v0 * c2x + v1 * c2y;
+        ra[i][2] = base2 + del2;
+        rb[i][2] = base2 - del2;
+    }
+    Some((ra, rb))
 }
 
-/// Least-squares translation on the canonical square `[-1, 1]^2`, then scaled
-/// by `half = side * 0.5`.
-fn planar_translation_unit_f32(
-    image: &[[f32; 2]; 4],
-    rotation: &[[f32; 3]; 3],
-    half: f32,
-) -> Option<[f32; 3]> {
-    const UNIT_CORNERS: [[f32; 2]; 4] = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
-    let mut ata = [[0.0f32; 3]; 3];
-    let mut atb = [0.0f32; 3];
-    for (&[ox, oy], &[ix, iy]) in UNIT_CORNERS.iter().zip(image) {
-        let rx0 = rotation[0][0] * ox + rotation[0][1] * oy;
-        let rx1 = rotation[1][0] * ox + rotation[1][1] * oy;
-        let rx2 = rotation[2][0] * ox + rotation[2][1] * oy;
-        // Row 0: [1, 0, -ix] * t = ix * rx2 - rx0
-        // Row 1: [0, 1, -iy] * t = iy * rx2 - rx1
-        let rhs0 = ix * rx2 - rx0;
-        let rhs1 = iy * rx2 - rx1;
-        ata[0][0] += 1.0;
-        ata[0][2] -= ix;
-        ata[1][1] += 1.0;
-        ata[1][2] -= iy;
-        ata[2][2] += ix * ix + iy * iy;
-        atb[0] += rhs0;
-        atb[1] += rhs1;
-        atb[2] -= ix * rhs0 + iy * rhs1;
-    }
-    ata[2][0] = ata[0][2];
-    ata[2][1] = ata[1][2];
-    let t = solve_3x3_f32(ata, atb)?;
-    let scaled = [t[0] * half, t[1] * half, t[2] * half];
-    (scaled[2] > 1e-6 && scaled.iter().all(|v| v.is_finite())).then_some(scaled)
-}
-
-fn solve_3x3_f32(mut a: [[f32; 3]; 3], mut b: [f32; 3]) -> Option<[f32; 3]> {
-    for col in 0..3 {
-        let mut pivot = col;
-        let mut best = a[col][col].abs();
-        for (row, r) in a.iter().enumerate().skip(col + 1) {
-            let v = r[col].abs();
-            if v > best {
-                best = v;
-                pivot = row;
-            }
-        }
-        if !best.is_finite() || best <= 1e-12 {
-            return None;
-        }
-        if pivot != col {
-            a.swap(col, pivot);
-            b.swap(col, pivot);
-        }
-        let inv = 1.0 / a[col][col];
-        for row in (col + 1)..3 {
-            let factor = a[row][col] * inv;
-            for k in col..3 {
-                a[row][k] -= factor * a[col][k];
-            }
-            b[row] -= factor * b[col];
-        }
-    }
-    let mut x = [0.0f32; 3];
-    for row in (0..3).rev() {
-        let mut sum = b[row];
-        for k in (row + 1)..3 {
-            sum -= a[row][k] * x[k];
-        }
-        x[row] = sum / a[row][row];
-    }
-    x.iter().all(|v| v.is_finite()).then_some(x)
-}
-
+/// Closed-form centered Schur-complement least-squares translation on the
+/// canonical square `[-1, 1]^2` for both IPPE rotation candidates, sharing one
+/// reciprocal across both solves with zero catastrophic cancellation.
+///
+/// The normal equations `A^T A t = A^T b` have arrow structure
+/// `[[4, 0, -sx], [0, 4, -sy], [-sx, -sy, c]]` whose Schur complement is the
+/// strictly positive centered corner spread `sum_i ((x_i - mx)^2 + (y_i - my)^2)`.
 #[inline]
-fn mat3_mul_f32(a: [[f32; 3]; 3], b: [[f32; 3]; 3]) -> [[f32; 3]; 3] {
-    let mut out = [[0.0f32; 3]; 3];
-    for r in 0..3 {
-        for c in 0..3 {
-            out[r][c] = a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c];
-        }
+fn planar_translation_pair_f32(
+    image: &[[f32; 2]; 4],
+    ra: &Mat3F32,
+    rb: &Mat3F32,
+    half: f32,
+) -> Option<([f32; 3], [f32; 3])> {
+    let [x0, y0] = image[0];
+    let [x1, y1] = image[1];
+    let [x2, y2] = image[2];
+    let [x3, y3] = image[3];
+
+    let mx = 0.25 * (x0 + x1 + x2 + x3);
+    let my = 0.25 * (y0 + y1 + y2 + y3);
+
+    let (dx0, dy0) = (x0 - mx, y0 - my);
+    let (dx1, dy1) = (x1 - mx, y1 - my);
+    let (dx2, dy2) = (x2 - mx, y2 - my);
+    let (dx3, dy3) = (x3 - mx, y3 - my);
+
+    let denom = dx0 * dx0
+        + dy0 * dy0
+        + dx1 * dx1
+        + dy1 * dy1
+        + dx2 * dx2
+        + dy2 * dy2
+        + dx3 * dx3
+        + dy3 * dy3;
+    if !denom.is_finite() || denom <= 1e-12 {
+        return None;
     }
-    out
+    let inv_denom = 1.0 / denom;
+
+    let d0 = x0 * dx0 + y0 * dy0;
+    let d1 = x1 * dx1 + y1 * dy1;
+    let d2 = x2 * dx2 + y2 * dy2;
+    let d3 = x3 * dx3 + y3 * dy3;
+
+    // Image moments against unit-square corners (-1,-1), (+1,-1), (+1,+1), (-1,+1).
+    let dx2_0 = dx2 - dx0;
+    let dx1_3 = dx1 - dx3;
+    let m_ox_x = dx2_0 + dx1_3;
+    let m_oy_x = dx2_0 - dx1_3;
+
+    let dy2_0 = dy2 - dy0;
+    let dy1_3 = dy1 - dy3;
+    let m_ox_y = dy2_0 + dy1_3;
+    let m_oy_y = dy2_0 - dy1_3;
+
+    let d2_0 = d2 - d0;
+    let d1_3 = d1 - d3;
+    let m_ox_d = d2_0 + d1_3;
+    let m_oy_d = d2_0 - d1_3;
+
+    let solve_one = |r: &Mat3F32| -> Option<[f32; 3]> {
+        let b0 = r[2][0] * m_ox_x + r[2][1] * m_oy_x;
+        let b1 = r[2][0] * m_ox_y + r[2][1] * m_oy_y;
+        let num_z = r[0][0] * m_ox_x + r[0][1] * m_oy_x + r[1][0] * m_ox_y + r[1][1] * m_oy_y
+            - r[2][0] * m_ox_d
+            - r[2][1] * m_oy_d;
+        let tz = num_z * inv_denom;
+        let tx = 0.25 * b0 + mx * tz;
+        let ty = 0.25 * b1 + my * tz;
+        let scaled = [tx * half, ty * half, tz * half];
+        (scaled[2] > 1e-6 && (scaled[0] + scaled[1] + scaled[2]).is_finite()).then_some(scaled)
+    };
+
+    Some((solve_one(ra)?, solve_one(rb)?))
 }
 
 /// `trace(a^T * b) == sum_{r,c} a[r][c] * b[r][c]`.
 #[inline]
 fn rotation_relative_trace_f32(a: &[[f32; 3]; 3], b: &[[f32; 3]; 3]) -> f32 {
-    let mut trace = 0.0f32;
-    for r in 0..3 {
-        for c in 0..3 {
-            trace += a[r][c] * b[r][c];
-        }
-    }
-    trace
+    a[0][0] * b[0][0]
+        + a[0][1] * b[0][1]
+        + a[0][2] * b[0][2]
+        + a[1][0] * b[1][0]
+        + a[1][1] * b[1][1]
+        + a[1][2] * b[1][2]
+        + a[2][0] * b[2][0]
+        + a[2][1] * b[2][1]
+        + a[2][2] * b[2][2]
 }
 
-fn reprojection_rms_f32(
-    object: &[[f32; 3]; 4],
+#[inline]
+fn reprojection_rms_prepared_f32(
+    half: f32,
     corners: &[[f32; 2]; 4],
-    cal: &CameraCalibrationF32,
+    cal: &PreparedCameraF32,
     pose: &Se3TransformF32,
 ) -> Option<f32> {
-    let mut sum_sq = 0.0f32;
     let r = pose.rotation;
     let t = pose.translation;
-    for (&o, &px) in object.iter().zip(corners) {
-        let cam = [
-            r[0][0] * o[0] + r[0][1] * o[1] + r[0][2] * o[2] + t[0],
-            r[1][0] * o[0] + r[1][1] * o[1] + r[1][2] * o[2] + t[1],
-            r[2][0] * o[0] + r[2][1] * o[1] + r[2][2] * o[2] + t[2],
-        ];
-        let proj = project_camera_point_f32(cam, cal)?;
-        let du = proj[0] - px[0];
-        let dv = proj[1] - px[1];
-        sum_sq += du * du + dv * dv;
-    }
-    Some((sum_sq * 0.25).sqrt())
+    let hx = [r[0][0] * half, r[1][0] * half, r[2][0] * half];
+    let hy = [r[0][1] * half, r[1][1] * half, r[2][1] * half];
+    let pts = [
+        [
+            t[0] - hx[0] - hy[0],
+            t[1] - hx[1] - hy[1],
+            t[2] - hx[2] - hy[2],
+        ],
+        [
+            t[0] + hx[0] - hy[0],
+            t[1] + hx[1] - hy[1],
+            t[2] + hx[2] - hy[2],
+        ],
+        [
+            t[0] + hx[0] + hy[0],
+            t[1] + hx[1] + hy[1],
+            t[2] + hx[2] + hy[2],
+        ],
+        [
+            t[0] - hx[0] + hy[0],
+            t[1] - hx[1] + hy[1],
+            t[2] - hx[2] + hy[2],
+        ],
+    ];
+    let proj = cal.project_four(pts)?;
+    let du0 = proj[0].0 - corners[0][0];
+    let dv0 = proj[0].1 - corners[0][1];
+    let du1 = proj[1].0 - corners[1][0];
+    let dv1 = proj[1].1 - corners[1][1];
+    let du2 = proj[2].0 - corners[2][0];
+    let dv2 = proj[2].1 - corners[2][1];
+    let du3 = proj[3].0 - corners[3][0];
+    let dv3 = proj[3].1 - corners[3][1];
+    let sum_sq = du0 * du0
+        + dv0 * dv0
+        + du1 * du1
+        + dv1 * dv1
+        + du2 * du2
+        + dv2 * dv2
+        + du3 * du3
+        + dv3 * dv3;
+    Some(sqrt_nonneg_f32(sum_sq * 0.25))
 }
 
-fn distort_pinhole_f32(point: [f32; 2], cal: &CameraCalibrationF32) -> [f32; 2] {
+#[inline]
+fn distort_pinhole_f32<const RATIONAL: bool>(
+    point: [f32; 2],
+    cal: &CameraCalibrationF32,
+) -> [f32; 2] {
     let (x, y) = (point[0], point[1]);
-    let r2 = x * x + y * y;
-    let r4 = r2 * r2;
-    let r6 = r4 * r2;
-    let num = 1.0 + cal.k1 * r2 + cal.k2 * r4 + cal.k3 * r6;
-    let den = 1.0 + cal.k4 * r2 + cal.k5 * r4 + cal.k6 * r6;
-    let radial = if den.abs() <= 1e-6 { num } else { num / den };
+    let x2 = x * x;
+    let y2 = y * y;
+    let r2 = x2 + y2;
+    let num = 1.0 + r2 * (cal.k1 + r2 * (cal.k2 + r2 * cal.k3));
+    let radial = if RATIONAL {
+        let den = 1.0 + r2 * (cal.k4 + r2 * (cal.k5 + r2 * cal.k6));
+        if den.abs() <= 1e-6 { num } else { num / den }
+    } else {
+        num
+    };
     let xy2 = 2.0 * x * y;
     [
-        x * radial + cal.p1 * xy2 + cal.p2 * (r2 + 2.0 * x * x),
-        y * radial + cal.p1 * (r2 + 2.0 * y * y) + cal.p2 * xy2,
+        x * radial + cal.p1 * xy2 + cal.p2 * (r2 + 2.0 * x2),
+        y * radial + cal.p1 * (r2 + 2.0 * y2) + cal.p2 * xy2,
     ]
 }
 
-fn pinhole_with_jacobian_f32(
+#[inline]
+fn pinhole_with_jacobian_f32<const RATIONAL: bool>(
     point: [f32; 2],
     cal: &CameraCalibrationF32,
 ) -> ([f32; 2], [[f32; 2]; 2]) {
     let (x, y) = (point[0], point[1]);
-    let r2 = x * x + y * y;
-    let r4 = r2 * r2;
-    let r6 = r4 * r2;
-    let num = 1.0 + cal.k1 * r2 + cal.k2 * r4 + cal.k3 * r6;
-    let d_num = cal.k1 + 2.0 * cal.k2 * r2 + 3.0 * cal.k3 * r4;
-    let den = 1.0 + cal.k4 * r2 + cal.k5 * r4 + cal.k6 * r6;
-    let d_den = cal.k4 + 2.0 * cal.k5 * r2 + 3.0 * cal.k6 * r4;
-    let (radial, d_radial) = if den.abs() <= 1e-6 {
-        (num, d_num)
+    let x2 = x * x;
+    let y2 = y * y;
+    let r2 = x2 + y2;
+    let num = 1.0 + r2 * (cal.k1 + r2 * (cal.k2 + r2 * cal.k3));
+    let d_num = cal.k1 + r2 * (2.0 * cal.k2 + r2 * 3.0 * cal.k3);
+    let (radial, d_radial) = if RATIONAL {
+        let den = 1.0 + r2 * (cal.k4 + r2 * (cal.k5 + r2 * cal.k6));
+        let d_den = cal.k4 + r2 * (2.0 * cal.k5 + r2 * 3.0 * cal.k6);
+        if den.abs() <= 1e-6 {
+            (num, d_num)
+        } else {
+            let inv_den = 1.0 / den;
+            let radial = num * inv_den;
+            (radial, (d_num - radial * d_den) * inv_den)
+        }
     } else {
-        (num / den, (d_num * den - num * d_den) / (den * den))
+        (num, d_num)
     };
     let xy2 = 2.0 * x * y;
     let distorted = [
-        x * radial + cal.p1 * xy2 + cal.p2 * (r2 + 2.0 * x * x),
-        y * radial + cal.p1 * (r2 + 2.0 * y * y) + cal.p2 * xy2,
+        x * radial + cal.p1 * xy2 + cal.p2 * (r2 + 2.0 * x2),
+        y * radial + cal.p1 * (r2 + 2.0 * y2) + cal.p2 * xy2,
     ];
-    let cross = 2.0 * x * y * d_radial + 2.0 * cal.p1 * x + 2.0 * cal.p2 * y;
+    let cross = xy2 * d_radial + 2.0 * (cal.p1 * x + cal.p2 * y);
     let jac = [
         [
-            radial + 2.0 * x * x * d_radial + 2.0 * cal.p1 * y + 6.0 * cal.p2 * x,
+            radial + 2.0 * x2 * d_radial + 2.0 * cal.p1 * y + 6.0 * cal.p2 * x,
             cross,
         ],
         [
             cross,
-            radial + 2.0 * y * y * d_radial + 6.0 * cal.p1 * y + 2.0 * cal.p2 * x,
+            radial + 2.0 * y2 * d_radial + 6.0 * cal.p1 * y + 2.0 * cal.p2 * x,
         ],
     ];
     (distorted, jac)
 }
 
-fn undistort_pinhole_f32(distorted: [f32; 2], cal: &CameraCalibrationF32) -> Option<[f32; 2]> {
+#[inline(never)]
+fn undistort_pinhole_f32<const RATIONAL: bool>(
+    distorted: [f32; 2],
+    cal: &CameraCalibrationF32,
+) -> Option<[f32; 2]> {
     let mut point = distorted;
     let tol = 1e-6 * (1.0 + distorted[0].abs() + distorted[1].abs());
     for _ in 0..NEWTON_STEPS_F32 {
-        let (mapped, j) = pinhole_with_jacobian_f32(point, cal);
+        let (mapped, j) = pinhole_with_jacobian_f32::<RATIONAL>(point, cal);
         let ex = mapped[0] - distorted[0];
         let ey = mapped[1] - distorted[1];
         if ex.abs() <= tol && ey.abs() <= tol {
@@ -720,22 +1110,21 @@ fn undistort_pinhole_f32(distorted: [f32; 2], cal: &CameraCalibrationF32) -> Opt
         let inv = 1.0 / det;
         point[0] -= (j[1][1] * ex - j[0][1] * ey) * inv;
         point[1] -= (j[0][0] * ey - j[1][0] * ex) * inv;
-        if !point[0].is_finite() || !point[1].is_finite() {
+        if !(point[0] + point[1]).is_finite() {
             return None;
         }
     }
-    let mapped = distort_pinhole_f32(point, cal);
+    let mapped = distort_pinhole_f32::<RATIONAL>(point, cal);
     let err = (mapped[0] - distorted[0]).abs() + (mapped[1] - distorted[1]).abs();
     (err <= 1e-4 * (1.0 + distorted[0].abs() + distorted[1].abs())).then_some(point)
 }
 
+#[inline]
 fn fisheye_theta_d_f32(theta: f32, cal: &CameraCalibrationF32) -> (f32, f32) {
     let t2 = theta * theta;
-    let t4 = t2 * t2;
-    let t6 = t4 * t2;
-    let t8 = t4 * t4;
-    let val = theta * (1.0 + cal.k1 * t2 + cal.k2 * t4 + cal.k3 * t6 + cal.k4 * t8);
-    let deriv = 1.0 + 3.0 * cal.k1 * t2 + 5.0 * cal.k2 * t4 + 7.0 * cal.k3 * t6 + 9.0 * cal.k4 * t8;
+    let val = theta * (1.0 + t2 * (cal.k1 + t2 * (cal.k2 + t2 * (cal.k3 + t2 * cal.k4))));
+    let deriv =
+        1.0 + t2 * (3.0 * cal.k1 + t2 * (5.0 * cal.k2 + t2 * (7.0 * cal.k3 + t2 * 9.0 * cal.k4)));
     (val, deriv)
 }
 
@@ -785,22 +1174,28 @@ fn atan_positive_f32(r: f32) -> f32 {
     }
 }
 
+#[inline(never)]
 fn distort_fisheye_f32(point: [f32; 2], cal: &CameraCalibrationF32) -> [f32; 2] {
-    let r = (point[0] * point[0] + point[1] * point[1]).sqrt();
-    if !r.is_finite() || r <= 1e-6 {
+    let r2 = point[0] * point[0] + point[1] * point[1];
+    if !r2.is_finite() || r2 <= 1e-12 {
         return point;
     }
+    let inv_r = rsqrt_positive_f32(r2);
+    let r = r2 * inv_r;
     let theta = atan_positive_f32(r);
     let (theta_d, _) = fisheye_theta_d_f32(theta, cal);
-    let scale = theta_d / r;
+    let scale = theta_d * inv_r;
     [point[0] * scale, point[1] * scale]
 }
 
+#[inline(never)]
 fn undistort_fisheye_f32(distorted: [f32; 2], cal: &CameraCalibrationF32) -> Option<[f32; 2]> {
-    let theta_d = (distorted[0] * distorted[0] + distorted[1] * distorted[1]).sqrt();
-    if theta_d <= 1e-6 {
+    let r2 = distorted[0] * distorted[0] + distorted[1] * distorted[1];
+    if !r2.is_finite() || r2 <= 1e-12 {
         return Some(distorted);
     }
+    let inv_theta_d = rsqrt_positive_f32(r2);
+    let theta_d = r2 * inv_theta_d;
     let mut theta = theta_d.min(FISHEYE_MAX_THETA_F32);
     let mut converged = false;
     for _ in 0..NEWTON_STEPS_F32 {
@@ -825,6 +1220,6 @@ fn undistort_fisheye_f32(distorted: [f32; 2], cal: &CameraCalibrationF32) -> Opt
     if !converged && (val - theta_d).abs() > 1e-4 * theta_d.max(1.0) {
         return None;
     }
-    let scale = tan_first_quadrant_f32(theta) / theta_d;
+    let scale = tan_first_quadrant_f32(theta) * inv_theta_d;
     Some([distorted[0] * scale, distorted[1] * scale])
 }

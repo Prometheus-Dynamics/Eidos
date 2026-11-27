@@ -55,10 +55,11 @@ use eidos_calibration::{
     CalibrationPointPair, CalibrationStatus, CameraCalibration, CameraCalibrationF32,
     CameraExtrinsics, Homography3, INTRINSIC_PARAMETERS, KnownTagPoses, MultiTagPose,
     MultiTagPoseConfig, MultiTagPoseSolver, PixelCoordinate, PnpRefineConfig, Point2, Point3,
-    RotationMatrix3, Se3Transform, Se3TransformF32, SquarePoseSolution, SquarePoseSolutionF32,
-    TagCorners, Translation3, estimate_homography, placement_sigma_covariance,
-    project_camera_point, project_se3_axes_f32, se3_inverse, solve_square_pnp,
-    solve_square_pnp_f32, square_object_corners, unproject_pixel,
+    PreparedCameraF32, RotationMatrix3, Se3Transform, Se3TransformF32, SquarePoseSolution,
+    SquarePoseSolutionF32, TagCorners, Translation3, estimate_homography,
+    placement_sigma_covariance, project_camera_point, project_se3_axes_f32, project_se3_cube_f32,
+    se3_inverse, solve_square_pnp, solve_square_pnp_f32, solve_square_pnp_prepared_f32,
+    square_object_corners, unproject_pixel,
 };
 use eidos_core::EidosError;
 #[allow(unused_imports)]
@@ -716,6 +717,26 @@ impl TagPoseSolutionF32 {
             axis_len_m,
         )
     }
+
+    /// Projects the 8 screen-space vertices of a 3D wireframe cube of edge
+    /// `tag_size_meters` resting on this marker in pure `f32` (zero `f64`,
+    /// zero heap allocation).
+    ///
+    /// Indices `0..4` are the base square on the tag plane `z = 0` in marker
+    /// corner order (TL, TR, BR, BL); indices `4..8` are the extruded face at
+    /// `z = -tag_size_meters` toward the camera in matching order.
+    #[inline]
+    pub fn project_cube(
+        &self,
+        calibration: &CameraCalibrationF32,
+        tag_size_meters: f32,
+    ) -> Option<[(f32, f32); 8]> {
+        project_se3_cube_f32(
+            &self.solution.best.camera_from_object,
+            calibration,
+            tag_size_meters,
+        )
+    }
 }
 
 /// Projects a [`TagPose`]'s 3D origin and `(X, Y, Z)` axis tips of length
@@ -732,6 +753,24 @@ pub fn project_tag_axes_f32(
 ) -> Option<[(f32, f32); 4]> {
     let se3 = Se3TransformF32::from_quaternion_xyzw(pose.rotation, pose.translation)?;
     project_se3_axes_f32(&se3, calibration, axis_len_m)
+}
+
+/// Projects the 8 screen-space vertices of a 3D wireframe cube of edge
+/// `tag_size_meters` resting on `pose` through `calibration` in pure `f32`
+/// (zero heap allocations, zero `f64`, zero extra `libm` calls).
+///
+/// Indices `0..4` are the base square on the tag plane `z = 0` in marker corner
+/// order (TL, TR, BR, BL); indices `4..8` are the extruded face at
+/// `z = -tag_size_meters` (popping out of the marker toward the camera) in
+/// matching order, ready for Styx `draw_3d_wireframe_cube_rgb565`.
+#[inline]
+pub fn project_tag_cube_f32(
+    pose: &TagPose,
+    calibration: &CameraCalibrationF32,
+    tag_size_meters: f32,
+) -> Option<[(f32, f32); 8]> {
+    let se3 = Se3TransformF32::from_quaternion_xyzw(pose.rotation, pose.translation)?;
+    project_se3_cube_f32(&se3, calibration, tag_size_meters)
 }
 
 /// Pure-`f32` closed-form IPPE full tag pose solution from sub-pixel corners
@@ -766,6 +805,143 @@ pub fn estimate_tag_pose_f32(
 ) -> Option<TagPose> {
     estimate_tag_pose_solution_f32(id, corners, calibration, tag_size_meters)
         .map(|sol| sol.best_tag_pose())
+}
+
+#[inline]
+fn detection_corners_f32(
+    det: &ArucoDetection2d,
+    corners: Option<&RefinedCorners>,
+    index: usize,
+) -> [[f32; 2]; 4] {
+    match corners {
+        Some(refined) => {
+            let c = refined.items[index].corners;
+            [
+                [c[0].x, c[0].y],
+                [c[1].x, c[1].y],
+                [c[2].x, c[2].y],
+                [c[3].x, c[3].y],
+            ]
+        }
+        None => {
+            let c = det.quad.corners;
+            [
+                [c[0].x as f32, c[0].y as f32],
+                [c[1].x as f32, c[1].y as f32],
+                [c[2].x as f32, c[2].y as f32],
+                [c[3].x as f32, c[3].y as f32],
+            ]
+        }
+    }
+}
+
+/// Solves pure-`f32` closed-form IPPE poses for every detection in
+/// `detections` in parallel across `exec`, writing valid solutions into `out`
+/// in exact input order (bit-for-bit identical to serial).
+///
+/// Uses `corners.items[i]` when `corners` is `Some`, otherwise falls back to
+/// each detection's integer quad corners. Precomputes camera reciprocals and
+/// lens-distortion dispatch once across the whole batch. Zero `f64` math, and
+/// zero heap allocations for up to 16 detections once `out` has capacity.
+pub fn estimate_tag_poses_f32_with_executor(
+    detections: &ArucoDetections,
+    corners: Option<&RefinedCorners>,
+    calibration: &CameraCalibrationF32,
+    tag_size_meters: f32,
+    exec: &impl eidos_core::BandExecutor,
+    out: &mut Vec<TagPoseSolutionF32>,
+) -> EidosResult<()> {
+    if !(tag_size_meters.is_finite() && tag_size_meters > 0.0) {
+        return Err(tag_size_error());
+    }
+    let len = detections.items.len();
+    if let Some(refined) = corners
+        && refined.items.len() != len
+    {
+        return Err(corner_count_error());
+    }
+    out.clear();
+    if len == 0 {
+        return Ok(());
+    }
+    let Some(prep) = PreparedCameraF32::new(calibration) else {
+        return Ok(());
+    };
+    out.reserve(len);
+    let dets = &detections.items;
+    if exec.worker_count() <= 1 || len <= 1 {
+        for (idx, det) in dets.iter().enumerate() {
+            let px = detection_corners_f32(det, corners, idx);
+            if let Some(solution) = solve_square_pnp_prepared_f32(&px, tag_size_meters, &prep) {
+                out.push(TagPoseSolutionF32 {
+                    id: det.id,
+                    corners: px,
+                    solution,
+                });
+            }
+        }
+        return Ok(());
+    }
+
+    const STACK_SLOTS: usize = 16;
+    if len <= STACK_SLOTS {
+        let mut stack_slots = [None::<TagPoseSolutionF32>; STACK_SLOTS];
+        let shared = eidos_core::sync::Mutex::new(&mut stack_slots[..len]);
+        exec.run_bands(len, |_band_idx, range| {
+            for idx in range {
+                let det = &dets[idx];
+                let px = detection_corners_f32(det, corners, idx);
+                if let Some(solution) = solve_square_pnp_prepared_f32(&px, tag_size_meters, &prep) {
+                    let sol = TagPoseSolutionF32 {
+                        id: det.id,
+                        corners: px,
+                        solution,
+                    };
+                    let mut guard = match shared.lock() {
+                        Ok(g) => g,
+                        Err(p) => p.into_inner(),
+                    };
+                    guard[idx] = Some(sol);
+                }
+            }
+        });
+        let slots = match shared.into_inner() {
+            Ok(s) => s,
+            Err(p) => p.into_inner(),
+        };
+        for sol in slots.iter().flatten() {
+            out.push(*sol);
+        }
+    } else {
+        let mut heap_slots = vec![None::<TagPoseSolutionF32>; len];
+        let shared = eidos_core::sync::Mutex::new(heap_slots.as_mut_slice());
+        exec.run_bands(len, |_band_idx, range| {
+            for idx in range {
+                let det = &dets[idx];
+                let px = detection_corners_f32(det, corners, idx);
+                if let Some(solution) = solve_square_pnp_prepared_f32(&px, tag_size_meters, &prep) {
+                    let sol = TagPoseSolutionF32 {
+                        id: det.id,
+                        corners: px,
+                        solution,
+                    };
+                    let mut guard = match shared.lock() {
+                        Ok(g) => g,
+                        Err(p) => p.into_inner(),
+                    };
+                    guard[idx] = Some(sol);
+                }
+            }
+        });
+        let slots = match shared.into_inner() {
+            Ok(s) => s,
+            Err(p) => p.into_inner(),
+        };
+        for sol in slots.iter().flatten() {
+            out.push(*sol);
+        }
+    }
+    Ok(())
 }
 
 pub fn project_tag_corners(

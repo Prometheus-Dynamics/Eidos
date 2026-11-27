@@ -69,8 +69,8 @@ pub use detection_dedup::{
 pub use eidos_calibration::{
     CalibrationStatus, CameraCalibration, CameraCalibrationF32, CameraExtrinsics, CameraIntrinsics,
     DistortionCoefficients, KnownTag, KnownTagPoses, LensModel, MultiTagPose, MultiTagPoseConfig,
-    MultiTagTagPose, PnpRefineConfig, PoseCandidate, PoseCandidateF32, Se3TransformF32,
-    SquarePoseSolution, SquarePoseSolutionF32, placement_sigma_covariance,
+    MultiTagTagPose, PnpRefineConfig, PoseCandidate, PoseCandidateF32, PreparedCameraF32,
+    Se3TransformF32, SquarePoseSolution, SquarePoseSolutionF32, placement_sigma_covariance,
 };
 use eidos_core::EidosError;
 use eidos_core::sync::{Mutex, OnceLock};
@@ -193,9 +193,11 @@ pub use pose::estimate_tag_pose_f32;
 pub use pose::estimate_tag_pose_from_corners;
 pub use pose::estimate_tag_pose_solution;
 pub use pose::estimate_tag_pose_solution_f32;
+pub use pose::estimate_tag_poses_f32_with_executor;
 pub use pose::multi_tag_covariance;
 pub use pose::project_tag_axes_f32;
 pub use pose::project_tag_corners;
+pub use pose::project_tag_cube_f32;
 pub use types::ArucoDetectorBoundary;
 pub use types::CandidateQuad;
 pub use types::DecodedMarkerHandoff;
