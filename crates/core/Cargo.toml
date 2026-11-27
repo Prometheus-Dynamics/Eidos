@@ -30,9 +30,14 @@ default = ["std"]
 # over libm), `sync` and `time` take their libm / spin-lock / platform-clock
 # paths, and SIMD selection is compile-time (`x86_feature_detected!`).
 std = ["styx-format/std", "styx-frame/std", "styx-simd/std", "thiserror/std"]
+# Targets without compare-and-swap (ARMv6-M, RISC-V without `a`): route `Arc`,
+# `Weak`, and spin locks through `portable-atomic` / `portable-atomic-util`.
+# Pair with a platform single-core assumption (e.g. `esp-hal` on ESP32-C3) or
+# enable `critical-section` below to back them with a critical section.
+portable-atomic = ["spin/portable_atomic"]
 # Targets without compare-and-swap (ARMv6-M, RISC-V without `a`): atomics,
 # `Arc` and the spin locks through the platform's critical section.
-critical-section = ["portable-atomic/critical-section", "spin/portable_atomic", "styx-frame/critical-section"]
+critical-section = ["portable-atomic", "portable-atomic/critical-section", "styx-frame/critical-section"]
 labels = []
 metrics = []
 # Stage boundaries call a probe a bench installs (`stage_probe::install`):

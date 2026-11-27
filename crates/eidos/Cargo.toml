@@ -39,6 +39,10 @@ default = ["std", "aruco", "detectors", "temporal", "io"]
 # motion, calibration, estimation, depth and reconstruction. The namespaces
 # below need std and so imply it.
 std = ["eidos-core/std", "eidos-frame/std", "eidos-sampling/std", "eidos-filter/std", "eidos-color/std", "eidos-geometry/std", "eidos-mask/std", "eidos-contour/std", "eidos-draw/std", "eidos-features/std", "eidos-motion/std", "eidos-calibration/std", "eidos-estimation/std", "eidos-depth/std", "eidos-reconstruction/std"]
+# Targets without compare-and-swap (e.g. riscv32imc): route `Arc`, `Weak`, and
+# spin locks through `portable-atomic` (for single-core platforms such as
+# `esp-hal` ESP32-C3 that enable `portable-atomic/unsafe-assume-single-core`).
+portable-atomic = ["eidos-core/portable-atomic"]
 # Targets without compare-and-swap (e.g. riscv32imc): atomics, `Arc` and the
 # spin locks go through the platform's critical section.
 critical-section = ["eidos-core/critical-section"]

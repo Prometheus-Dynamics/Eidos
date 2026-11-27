@@ -52,6 +52,7 @@ std = [
 simd = ["eidos-frame/simd", "eidos-mask/simd", "eidos-sampling/simd", "eidos-filter/simd", "eidos-features/simd", "eidos-geometry/simd", "eidos-contour/simd", "eidos-draw/simd", "eidos-color/simd", "eidos-motion/simd"]
 neon = ["eidos-frame/neon", "eidos-mask/neon", "eidos-sampling/neon", "eidos-scratch/neon", "eidos-filter/neon", "eidos-features/neon", "eidos-geometry/neon", "eidos-contour/neon", "eidos-draw/neon", "eidos-color/neon", "eidos-motion/neon"]
 x86 = ["eidos-frame/x86", "eidos-mask/x86", "eidos-sampling/x86", "eidos-scratch/x86", "eidos-filter/x86", "eidos-features/x86", "eidos-geometry/x86", "eidos-contour/x86", "eidos-draw/x86", "eidos-color/x86", "eidos-motion/x86"]
+portable-atomic = ["eidos-core/portable-atomic"]
 critical-section = ["eidos-core/critical-section"]
 # The linked bare-metal image (`src/bin/firmware.rs`): its own allocator and
 # panic handler, so it is built for bare-metal targets only.
