@@ -1028,5 +1028,10 @@ mod tests {
             summary.frame1_was_tracked,
             "expected frame 1 to take tracked ROI pass, got {summary:?}"
         );
+        #[cfg(feature = "aruco-pose")]
+        assert!(
+            summary.pose_z_mm.is_some_and(|z| (200..600).contains(&z)),
+            "expected realistic tag z distance in mm, got {summary:?}"
+        );
     }
 }

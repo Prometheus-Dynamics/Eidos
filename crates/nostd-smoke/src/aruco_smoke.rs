@@ -31,6 +31,8 @@ pub struct ArucoSmokeSummary {
     pub tracked_roi_id: Option<u32>,
     pub frame1_was_tracked: bool,
     pub frame1_level_pixels: u64,
+    #[cfg(feature = "aruco-pose")]
+    pub pose_z_mm: Option<i32>,
 }
 
 /// Renders a crisp synthetic `WIDTH x HEIGHT` `R8` frame containing a single
@@ -126,11 +128,37 @@ pub fn run_aruco_smoke() -> EidosResult<ArucoSmokeSummary> {
     let rep1 = tracked.apply_frame_into(&frame1, &mut tracked_out)?;
     let tracked_roi_id = tracked_out.validated.kept.items.first().map(|d| d.id);
 
+    #[cfg(feature = "aruco-pose")]
+    let pose_z_mm = tracked_out
+        .validated
+        .kept
+        .items
+        .first()
+        .zip(tracked_out.refined.items.first())
+        .and_then(|(det, quad)| {
+            let cal = eidos_calibration::CameraCalibration {
+                intrinsics: eidos_calibration::CameraIntrinsics::new(180.0, 180.0, 80.0, 60.0),
+                distortion: eidos_calibration::DistortionCoefficients::default(),
+                undistort_iters: 5,
+                lens_model: eidos_calibration::LensModel::Pinhole,
+            };
+            let sol = eidos_aruco::estimate_tag_pose_solution(
+                det.id,
+                quad.corners,
+                &cal,
+                0.16,
+                eidos_aruco::PnpRefineConfig::FAST,
+            )?;
+            Some((sol.solution.best.camera_from_object.translation.z * 1000.0) as i32)
+        });
+
     Ok(ArucoSmokeSummary {
         aruco_id,
         tracked_full_id,
         tracked_roi_id,
         frame1_was_tracked: rep1.tracked_pass && rep1.plan.full_search.is_none(),
         frame1_level_pixels: rep1.level_pixels,
+        #[cfg(feature = "aruco-pose")]
+        pose_z_mm,
     })
 }
