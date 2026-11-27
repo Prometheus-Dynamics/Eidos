@@ -1498,17 +1498,16 @@ impl TrackedTagDetector {
         Ok(report)
     }
 
-    /// Measures the change cue of `level`, supporting native luma planes, raw
-    /// Bayer8 (`RGGB`/`BGGR`/`GRBG`/`GBRG`/`BA81`), packed 4:2:2 YUV
+    /// Measures the change cue of `level`, supporting native luma planes
+    /// (`R8`/`GREY`), planar/semi-planar YUV420 (`NV12`/`NV21`/`I420`/`YU12`/`YV12`),
+    /// raw Bayer8 (`RGGB`/`BGGR`/`GRBG`/`GBRG`/`BA81`), packed 4:2:2 YUV
     /// (`YUYV`/`YVYU`/`UYVY`/`VYUY`), and packed RGB565 (`FOURCC_RGB565` /
     /// `FOURCC_RGB565_BE`) zero-copy.
     fn measure_level_change(&mut self, level: &LevelInput<'_>) -> EidosResult<Option<f32>> {
         match level {
             LevelInput::Given(given) => self.measure_change(given),
             LevelInput::Lazy { frame, lazy } => {
-                if let Some(fmt) = DirectLumaFormat::from_frame(frame)
-                    && fmt != DirectLumaFormat::Plane1Bpp
-                {
+                if let Some(fmt) = DirectLumaFormat::from_frame(frame) {
                     frame.validate_plane_layouts()?;
                     let shape = frame.plane_shape(0)?;
                     let planes = frame.planes();

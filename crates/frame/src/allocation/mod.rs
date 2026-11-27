@@ -9,7 +9,8 @@
 
 use crate::{
     BufferMemory, BufferSize, ColorRange, ColorSpace, EidosError, EidosResult, FourCc, FrameEntry,
-    FrameLease, FrameMutability, FramePool, MaskFrame, MediaFormat, Resolution,
+    FrameLease, FrameMutability, FramePool, Layouts, MaskFrame, MediaFormat, PlaneLayout,
+    Resolution,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
@@ -169,6 +170,187 @@ pub fn mask_in_memory<M: BufferMemory + 'static>(
         height,
         memory,
     )?))
+}
+
+/// Wraps a caller-provided buffer (read-only or writable, e.g. a hardware
+/// ISP / V4L2 / video-decoder DMA buffer) as a zero-copy planar or semi-planar
+/// YUV 4:2:0 [`FrameLease`] (`NV12`, `NV21`, `I420`, `YU12`, `YV12`) with row
+/// stride `y_stride >= width`.
+///
+/// The Y plane starts at offset `0` with `y_stride * height` bytes, followed
+/// immediately by the UV plane (`NV12`/`NV21`, stride `y_stride`) or the U and
+/// V planes (`I420`/`YU12`/`YV12`, stride `y_stride.div_ceil(2)`). For buffers
+/// with custom vertical padding or chroma strides, use
+/// [`yuv420_planes_in_memory`].
+pub fn yuv420_in_memory<M: BufferMemory + 'static>(
+    fourcc: FourCc,
+    width: u32,
+    height: u32,
+    y_stride: usize,
+    memory: M,
+) -> EidosResult<FrameLease> {
+    if !matches!(
+        fourcc,
+        FourCc::NV12 | FourCc::NV21 | FourCc::I420 | FourCc::YU12 | FourCc::YV12
+    ) {
+        return Err(EidosError::UnsupportedFormat { fourcc });
+    }
+    let w = width as usize;
+    let h = height as usize;
+    if width == 0 || height == 0 || !width.is_multiple_of(2) || !height.is_multiple_of(2) {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "YUV420 frame width and height must be non-zero and even",
+        });
+    }
+    if y_stride < w {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "YUV420 Y plane stride is smaller than width",
+        });
+    }
+    let y_len = y_stride
+        .checked_mul(h)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "YUV420 Y plane size overflows",
+        })?;
+    let chroma_h = h / 2;
+    if matches!(fourcc, FourCc::NV12 | FourCc::NV21) {
+        let uv_len = y_stride
+            .checked_mul(chroma_h)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "YUV420 UV plane size overflows",
+            })?;
+        yuv420_planes_in_memory(
+            fourcc,
+            width,
+            height,
+            &[
+                PlaneLayout::new(0, y_stride, y_len),
+                PlaneLayout::new(y_len, y_stride, uv_len),
+            ],
+            memory,
+        )
+    } else {
+        let uv_stride = y_stride.div_ceil(2);
+        let uv_len = uv_stride
+            .checked_mul(chroma_h)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "YUV420 chroma plane size overflows",
+            })?;
+        let v_offset = y_len
+            .checked_add(uv_len)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "YUV420 chroma plane offset overflows",
+            })?;
+        yuv420_planes_in_memory(
+            fourcc,
+            width,
+            height,
+            &[
+                PlaneLayout::new(0, y_stride, y_len),
+                PlaneLayout::new(y_len, uv_stride, uv_len),
+                PlaneLayout::new(v_offset, uv_stride, uv_len),
+            ],
+            memory,
+        )
+    }
+}
+
+/// Wraps a caller-provided buffer (read-only or writable) with explicit
+/// per-plane offsets and strides as a zero-copy planar or semi-planar YUV 4:2:0
+/// [`FrameLease`] (`NV12`, `NV21`, `I420`, `YU12`, `YV12`).
+///
+/// Ideal for hardware ISP / video-codec buffers with macroblock-aligned
+/// vertical padding between the Y and chroma planes.
+pub fn yuv420_planes_in_memory<M: BufferMemory + 'static>(
+    fourcc: FourCc,
+    width: u32,
+    height: u32,
+    planes: &[PlaneLayout],
+    memory: M,
+) -> EidosResult<FrameLease> {
+    if !matches!(
+        fourcc,
+        FourCc::NV12 | FourCc::NV21 | FourCc::I420 | FourCc::YU12 | FourCc::YV12
+    ) {
+        return Err(EidosError::UnsupportedFormat { fourcc });
+    }
+    let res = resolution(width, height)?;
+    let layouts = Layouts::new(planes).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "invalid plane count for YUV420 frame",
+    })?;
+    let needed = layouts.span().ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "YUV420 frame layout span overflows",
+    })?;
+    if memory.len() < needed {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "caller memory is smaller than YUV420 plane layouts",
+        });
+    }
+    let format = MediaFormat::with_defaults(fourcc, res);
+    let buf_len = memory.len().max(1);
+    let pool: FramePool<()> = FramePool::new(
+        BufferSize::new(buf_len, 0),
+        vec![Box::new(memory) as Box<dyn BufferMemory>],
+    )?;
+    let frame = pool.acquire(FrameEntry::new(0, 0, format, layouts))?;
+    crate::validate_frame_layout(&frame)?;
+    Ok(frame)
+}
+
+/// Wraps the contiguous Y plane of a hardware ISP / V4L2 / video-decoder
+/// YUV 4:2:0 buffer directly as a zero-copy strided `GREY` [`FrameLease`]
+/// (read-only or writable) without touching or describing chroma planes.
+pub fn yuv420_y_plane_as_luma_in_memory<M: BufferMemory + 'static>(
+    width: u32,
+    height: u32,
+    y_stride: usize,
+    y_offset: usize,
+    memory: M,
+) -> EidosResult<FrameLease> {
+    let res = resolution(width, height)?;
+    let w = width as usize;
+    let h = height as usize;
+    if y_stride < w {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "luma plane stride is smaller than width",
+        });
+    }
+    let min_len = (h - 1)
+        .checked_mul(y_stride)
+        .and_then(|s| s.checked_add(w))
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "luma plane byte length overflows",
+        })?;
+    let end = y_offset
+        .checked_add(min_len)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "luma plane end overflows",
+        })?;
+    if memory.len() < end {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "caller memory is smaller than Y plane bounds",
+        });
+    }
+    let y_len = y_stride
+        .checked_mul(h)
+        .filter(|&full| {
+            y_offset
+                .checked_add(full)
+                .is_some_and(|e| e <= memory.len())
+        })
+        .unwrap_or(min_len);
+    let layouts = Layouts::new(&[PlaneLayout::new(y_offset, y_stride, y_len)]).ok_or(
+        EidosError::InvalidFrameDescriptor {
+            reason: "failed to construct luma plane layout",
+        },
+    )?;
+    let format = MediaFormat::with_defaults(FourCc::GREY, res);
+    let buf_len = memory.len().max(1);
+    let pool: FramePool<()> = FramePool::new(
+        BufferSize::new(buf_len, 0),
+        vec![Box::new(memory) as Box<dyn BufferMemory>],
+    )?;
+    Ok(pool.acquire(FrameEntry::new(0, 0, format, layouts))?)
 }
 
 /// Read-only [`BufferMemory`] over `'static` bytes (e.g. a frame in flash; see B4/G5).

@@ -2031,3 +2031,222 @@ fn yuyv_uyvy_rgb565_zero_copy_full_relock_occlusion_and_r8_parity() {
         }
     }
 }
+
+/// Packs an R8 luma frame into a strided, read-only YUV420 hardware-ISP style
+/// buffer (`y_stride = width + 64`, 16-row macroblock vertical gap before
+/// chroma planes filled with canary `0x5C`), testing zero-copy planar/semi-planar
+/// YUV420 direct luma ingest.
+fn pack_r8_to_strided_yuv420(r8: &FrameLease, fourcc: FourCc, stride_pad: usize) -> FrameLease {
+    struct OwnedRoMemory(Vec<u8>);
+    // SAFETY: `Vec<u8>` buffer lives for the lifetime of `OwnedRoMemory`, and
+    // `cpu_writable()` returns `false`.
+    #[allow(unsafe_code)]
+    unsafe impl eidos_core::BufferMemory for OwnedRoMemory {
+        fn kind(&self) -> eidos_core::MemoryKind {
+            eidos_core::MemoryKind::Host
+        }
+        fn len(&self) -> usize {
+            self.0.len()
+        }
+        fn cpu_ptr(&self) -> Option<core::ptr::NonNull<u8>> {
+            core::ptr::NonNull::new(self.0.as_ptr().cast_mut())
+        }
+    }
+
+    let desc = r8.descriptor();
+    let (w, h) = (desc.width as usize, desc.height as usize);
+    let y_stride = w + stride_pad;
+    let padded_h = h + 16; // 16-row macroblock gap between Y and chroma planes.
+    let y_len = y_stride * h;
+    let chroma_off = y_stride * padded_h;
+    let chroma_h = h / 2;
+    let gray = r8.to_visible_vec().expect("r8 visible");
+
+    if matches!(fourcc, FourCc::NV12 | FourCc::NV21) {
+        let uv_len = y_stride * chroma_h;
+        let mut buf = vec![0x5Cu8; chroma_off + uv_len];
+        for y in 0..h {
+            buf[y * y_stride..y * y_stride + w].copy_from_slice(&gray[y * w..(y + 1) * w]);
+        }
+        eidos_frame::yuv420_planes_in_memory(
+            fourcc,
+            desc.width,
+            desc.height,
+            &[
+                eidos_core::PlaneLayout::new(0, y_stride, y_len),
+                eidos_core::PlaneLayout::new(chroma_off, y_stride, uv_len),
+            ],
+            OwnedRoMemory(buf),
+        )
+        .expect("strided semi-planar yuv420")
+    } else {
+        let uv_stride = y_stride.div_ceil(2);
+        let uv_len = uv_stride * chroma_h;
+        let v_off = chroma_off + uv_len + 64;
+        let mut buf = vec![0x5Cu8; v_off + uv_len];
+        for y in 0..h {
+            buf[y * y_stride..y * y_stride + w].copy_from_slice(&gray[y * w..(y + 1) * w]);
+        }
+        eidos_frame::yuv420_planes_in_memory(
+            fourcc,
+            desc.width,
+            desc.height,
+            &[
+                eidos_core::PlaneLayout::new(0, y_stride, y_len),
+                eidos_core::PlaneLayout::new(chroma_off, uv_stride, uv_len),
+                eidos_core::PlaneLayout::new(v_off, uv_stride, uv_len),
+            ],
+            OwnedRoMemory(buf),
+        )
+        .expect("strided planar yuv420")
+    }
+}
+
+#[test]
+fn yuv420_nv12_nv21_i420_yv12_zero_copy_strided_full_relock_and_r8_bit_exact() {
+    for (fourcc, kind, dict, cell, w, h, shift) in [
+        (
+            FourCc::NV12,
+            ArucoDictionaryKind::AprilTag16h5,
+            &eidos_aruco::dictionaries::DICT_APRILTAG_16H5,
+            16usize,
+            640usize,
+            480usize,
+            1u8,
+        ),
+        (
+            FourCc::NV21,
+            ArucoDictionaryKind::AprilTag36h11,
+            &eidos_aruco::dictionaries::DICT_APRILTAG_36H11,
+            12usize,
+            1280usize,
+            720usize,
+            2u8,
+        ),
+        (
+            FourCc::I420,
+            ArucoDictionaryKind::AprilTag16h5,
+            &eidos_aruco::dictionaries::DICT_APRILTAG_16H5,
+            16usize,
+            640usize,
+            480usize,
+            1u8,
+        ),
+        (
+            FourCc::YV12,
+            ArucoDictionaryKind::AprilTag36h11,
+            &eidos_aruco::dictionaries::DICT_APRILTAG_36H11,
+            12usize,
+            1280usize,
+            720usize,
+            2u8,
+        ),
+    ] {
+        let (x0, y0) = (100usize, 100usize);
+        let (x1, y1) = (w - 260, h - 220);
+        let step = 28usize;
+
+        let r8_0 = multi_tag_scene(kind, w, h, &[(0, x0, y0, cell), (1, x1, y1, cell)]);
+        let r8_1 = multi_tag_scene(
+            kind,
+            w,
+            h,
+            &[(0, x0 + step, y0, cell), (1, x1 - step, y1, cell)],
+        );
+        let r8_2 = multi_tag_scene(
+            kind,
+            w,
+            h,
+            &[(0, x0 + 2 * step, y0, cell), (1, x1 - 2 * step, y1, cell)],
+        );
+        let r8_occ = multi_tag_scene(kind, w, h, &[(1, x1 - 2 * step, y1, cell)]);
+
+        let f0 = pack_r8_to_strided_yuv420(&r8_0, fourcc, 64);
+        let f1 = pack_r8_to_strided_yuv420(&r8_1, fourcc, 64);
+        let f2 = pack_r8_to_strided_yuv420(&r8_2, fourcc, 64);
+        let f_occ = pack_r8_to_strided_yuv420(&r8_occ, fourcc, 64);
+
+        let make_det = || {
+            let mut cfg = TrackedTagConfig::FAST_TRACK;
+            cfg.tracking.full_search_every = 16;
+            TrackedTagDetector::new(TrackedTagStages::fast(dict), cfg).with_level_shift(shift)
+        };
+
+        let mut det = make_det();
+        let mut ref_det = make_det();
+        let mut out = TrackedTagOutput::default();
+        let mut ref_out = TrackedTagOutput::default();
+
+        // 1. FULL discovery: bit-for-bit identical to R8!
+        let r0 = det.apply_frame_into(&f0, &mut out).expect("yuv420 f0");
+        let _ = ref_det.apply_frame_into(&r8_0, &mut ref_out).expect("r8_0");
+        assert!(r0.plan.full_search.is_some());
+        assert_eq!(out.validated.kept, ref_out.validated.kept, "{fourcc:?} f0");
+        assert_eq!(out.refined, ref_out.refined, "{fourcc:?} f0 ref");
+
+        // 2. First pan step (ROI fallback): bit-for-bit identical to R8!
+        let r1 = det.apply_frame_into(&f1, &mut out).expect("yuv420 f1");
+        let _ = ref_det.apply_frame_into(&r8_1, &mut ref_out).expect("r8_1");
+        assert!(r1.tracked_pass);
+        assert_eq!(out.validated.kept, ref_out.validated.kept, "{fourcc:?} f1");
+        assert_eq!(out.refined, ref_out.refined, "{fourcc:?} f1 ref");
+
+        // 3. Sustained pan via direct_relock: 0 level_pixels, skipped change cue, bit-exact!
+        let r2 = det.apply_frame_into(&f2, &mut out).expect("yuv420 f2");
+        let _ = ref_det.apply_frame_into(&r8_2, &mut ref_out).expect("r8_2");
+        assert_eq!(r2.direct_relock_hits, 2, "{fourcc:?} f2 relock");
+        assert_eq!(r2.level_pixels, 0, "{fourcc:?} f2 px");
+        assert!(r2.change.is_none(), "{fourcc:?} f2 change");
+        assert_eq!(out.validated.kept, ref_out.validated.kept, "{fourcc:?} f2");
+        assert_eq!(out.refined, ref_out.refined, "{fourcc:?} f2 ref");
+
+        // 4. Occlusion of tag 0: 0 hallucinations, deferred change cue triggers on miss.
+        let r_occ = det.apply_frame_into(&f_occ, &mut out).expect("yuv420 occ");
+        let _ = ref_det
+            .apply_frame_into(&r8_occ, &mut ref_out)
+            .expect("r8_occ");
+        assert_eq!(r_occ.direct_relock_hits, 1, "{fourcc:?} occ");
+        assert!(r_occ.change.is_some(), "{fourcc:?} occ change");
+        assert_eq!(out.validated.kept, ref_out.validated.kept, "{fourcc:?} occ");
+
+        // 5. Verify chroma canary bytes remain 100% untouched.
+        for plane in f0.planes().iter().skip(1) {
+            assert!(
+                plane.data().iter().all(|&b| b == 0x5C),
+                "{fourcc:?} chroma plane was modified"
+            );
+        }
+    }
+
+    // 6. Multi-core bit-for-bit determinism on strided NV12 & I420 at 720p shift=2 FULL.
+    let r8_tex = multi_tag_scene(
+        ArucoDictionaryKind::AprilTag36h11,
+        1280,
+        720,
+        &[(0, 140, 120, 12), (1, 900, 420, 12), (2, 520, 260, 12)],
+    );
+    let dict = &eidos_aruco::dictionaries::DICT_APRILTAG_36H11;
+    for fourcc in [FourCc::NV12, FourCc::I420] {
+        let f_tex = pack_r8_to_strided_yuv420(&r8_tex, fourcc, 64);
+        let mut serial = TrackedTagDetector::new_fast_coarse(dict);
+        let mut want = TrackedTagOutput::default();
+        let sr = serial.apply_frame_into(&f_tex, &mut want).expect("serial");
+        assert_eq!(want.validated.kept.items.len(), 3, "{fourcc:?} tex");
+        for weights in [&[1u32][..], &[1, 1], &[5, 3, 1]] {
+            let mut par = TrackedTagDetector::new_fast_coarse(dict);
+            let mut got = TrackedTagOutput::default();
+            let pr = par
+                .apply_frame_into_with_executor(&f_tex, &mut got, &TestScopedExecutor(weights))
+                .expect("par");
+            assert_eq!(
+                got.validated.kept, want.validated.kept,
+                "{fourcc:?} {weights:?}"
+            );
+            assert_eq!(got.refined, want.refined, "{fourcc:?} ref {weights:?}");
+            assert_eq!(
+                pr.candidate_quads, sr.candidate_quads,
+                "{fourcc:?} q {weights:?}"
+            );
+        }
+    }
+}

@@ -365,8 +365,15 @@ fn validate_eidos_semantic_layout(frame: &FrameLease) -> EidosResult<()> {
         if chroma.stride < chroma_width {
             return layout_error("chroma plane stride is smaller than its width");
         }
-        if chroma.len < chroma.stride.saturating_mul(chroma_height) {
-            return layout_error("chroma plane length is smaller than stride * chroma height");
+        let min_chroma_len = if chroma_height == 0 {
+            0
+        } else {
+            (chroma_height - 1)
+                .saturating_mul(chroma.stride)
+                .saturating_add(chroma_width)
+        };
+        if chroma.len < min_chroma_len {
+            return layout_error("chroma plane length is smaller than visible chroma rows");
         }
     }
     Ok(())

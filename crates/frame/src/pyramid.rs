@@ -1010,4 +1010,67 @@ mod executor_tests {
             assert_eq!(g4, want_565_4x, "{fourcc:?} 4x");
         }
     }
+
+    #[test]
+    fn strided_yuv420_nv12_nv21_i420_yv12_box_downscale_matches_r8_bit_for_bit() {
+        struct OwnedRoBuf(Vec<u8>);
+        // SAFETY: `Vec<u8>` heap buffer stays pinned for the lifetime of `OwnedRoBuf`,
+        // `cpu_writable()` is false so no mutation occurs through this pointer.
+        #[allow(unsafe_code)]
+        unsafe impl eidos_core::BufferMemory for OwnedRoBuf {
+            fn kind(&self) -> eidos_core::MemoryKind {
+                eidos_core::MemoryKind::Host
+            }
+            fn len(&self) -> usize {
+                self.0.len()
+            }
+            fn cpu_ptr(&self) -> Option<core::ptr::NonNull<u8>> {
+                core::ptr::NonNull::new(self.0.as_ptr().cast_mut())
+            }
+        }
+
+        let (w, h) = (64usize, 48usize);
+        let y_stride = w + 32; // Hardware ISP 32-byte padded stride.
+        let mut r8 = vec![0u8; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                r8[y * w + x] = ((x * 9 + y * 15 + 23) & 0xff) as u8;
+            }
+        }
+        let ref_r8 = crate::from_bytes(FourCc::R8, w as u32, h as u32, &r8).expect("r8");
+        let want_2x = box_downscale_luma(&ref_r8, 4)
+            .expect("2x")
+            .to_visible_vec()
+            .expect("vis");
+        let want_4x = box4_downscale_luma_with_executor(&ref_r8, 4, &eidos_core::InlineExecutor)
+            .expect("4x")
+            .to_visible_vec()
+            .expect("vis");
+
+        for fourcc in [
+            FourCc::NV12,
+            FourCc::NV21,
+            FourCc::I420,
+            FourCc::YU12,
+            FourCc::YV12,
+        ] {
+            let mut buf = vec![0xA7u8; y_stride * h * 2];
+            for y in 0..h {
+                buf[y * y_stride..y * y_stride + w].copy_from_slice(&r8[y * w..(y + 1) * w]);
+            }
+            let src =
+                crate::yuv420_in_memory(fourcc, w as u32, h as u32, y_stride, OwnedRoBuf(buf))
+                    .expect("yuv420");
+            let g2 = box_downscale_luma_with_executor(&src, 4, &TestScopedExecutor(&[1, 1]))
+                .expect("2x")
+                .to_visible_vec()
+                .expect("vis");
+            assert_eq!(g2, want_2x, "{fourcc:?} strided 2x");
+            let g4 = box4_downscale_luma_with_executor(&src, 4, &TestScopedExecutor(&[1, 1]))
+                .expect("4x")
+                .to_visible_vec()
+                .expect("vis");
+            assert_eq!(g4, want_4x, "{fourcc:?} strided 4x");
+        }
+    }
 }
