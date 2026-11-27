@@ -120,9 +120,7 @@ jobs_max=${LANES_JOBS:-${CARGO_BUILD_JOBS:-$(nproc)}}
 runs_max=${LANES_RUNS:-6}
 run_dir=""
 run_pids=()
-declare -A run_name run_log run_t0 run_key run_crate run_kind run_variant run_cmd
-declare -A starved_name starved_key starved_crate starved_kind starved_variant starved_cmd
-starved=()
+declare -A run_name run_log run_t0 run_key run_crate run_kind run_variant
 # Every run is bounded by scripts/gate_case.py (CPU bound, stall detector, wide wall backstop).
 run_wall=${EIDOS_GATE_RUN_WALL:-21600}
 records=${EIDOS_GATE_RECORDS:-${CARGO_TARGET_DIR:-$PWD/target}/eidos-gate-records}
@@ -183,18 +181,14 @@ run_done() {
     local pid=$1 rc=$2 p keep=()
     echo "### ${run_name[$pid]}"
     cat "${run_log[$pid]}"
-    if ((rc == 75)); then
-        # Starved at the wall backstop (scripts/gate_case.py): rerun once, alone, after the others.
-        echo "STARVED: ${run_name[$pid]}: rerun alone after the other runs"
-        starved+=("$pid")
-        starved_name[$pid]=${run_name[$pid]} starved_key[$pid]=${run_key[$pid]} starved_crate[$pid]=${run_crate[$pid]}
-        starved_kind[$pid]=${run_kind[$pid]} starved_variant[$pid]=${run_variant[$pid]} starved_cmd[$pid]=${run_cmd[$pid]}
-    elif ((rc == 0)); then
+    if ((rc == 0)); then
         [ -n "${run_key[$pid]}" ] && python3 scripts/gate_keys.py record --records "$records" \
             "${run_key[$pid]}" "$lane" "${run_name[$pid]}" "${run_crate[$pid]}" "${run_kind[$pid]}"
         result "${run_variant[$pid]}" "${run_crate[$pid]}" "${run_kind[$pid]}" "${run_name[$pid]}" pass "${run_key[$pid]:--}"
     else
-        echo "FAILED: ${run_name[$pid]} (exit $rc)"
+        # Slow (124), stalled (125) and starved (75, runnable at the wall backstop
+        # but not given the CPU) are red alike, named by scripts/gate_case.py; nothing reruns.
+        echo "FAILED: ${run_name[$pid]} (exit $rc$( ((rc == 75)) && echo ", starved at the wall backstop"))"
         fail=$((fail + 1))
         result "${run_variant[$pid]}" "${run_crate[$pid]}" "${run_kind[$pid]}" "${run_name[$pid]}" fail "${run_key[$pid]:--}"
     fi
@@ -222,7 +216,6 @@ queue() {
     setsid python3 scripts/gate_case.py run --key "$bkey" --stall 300 --wall "$run_wall" -- \
         env "${envs[@]}" "$@" >"$log" 2>&1 </dev/null &
     run_pids+=("$!")
-    run_cmd[$!]=$(printf '%q ' env "${envs[@]}" "$@")
     run_name[$!]=$name
     run_log[$!]=$log
     run_t0[$!]=$SECONDS
@@ -232,29 +225,6 @@ queue() {
     run_variant[$!]=$variant
 }
 drain() { while ((${#run_pids[@]})); do wait_one; done; }
-# The runs the wall backstop found starved, once more each, alone and without a backstop.
-rerun_starved() {
-    local s log rc name
-    for s in "${starved[@]}"; do
-        name="${starved_name[$s]} (rerun alone, starved)"
-        log=$(mktemp "$run_dir/run.XXXXXX")
-        eval "python3 scripts/gate_case.py run --key 'run:$lane:${starved_variant[$s]}:${starved_crate[$s]}:${starved_kind[$s]}' --stall 300 --wall 0 -- ${starved_cmd[$s]}" >"$log" 2>&1 </dev/null
-        rc=$?
-        echo "### $name"
-        cat "$log"
-        rm -f "$log"
-        if ((rc == 0)); then
-            [ -n "${starved_key[$s]}" ] && python3 scripts/gate_keys.py record --records "$records" \
-                "${starved_key[$s]}" "$lane" "$name" "${starved_crate[$s]}" "${starved_kind[$s]}"
-            result "${starved_variant[$s]}" "${starved_crate[$s]}" "${starved_kind[$s]}" "$name" pass "${starved_key[$s]:--}"
-        else
-            echo "FAILED: $name (exit $rc)"
-            fail=$((fail + 1))
-            result "${starved_variant[$s]}" "${starved_crate[$s]}" "${starved_kind[$s]}" "$name" fail "${starved_key[$s]:--}"
-        fi
-    done
-    starved=()
-}
 # build_tests TARGET CARGO ARGS...: the crate's test binaries, once for every CPU.
 build_tests() {
     [ "$runner" = nextest ] || return 0
@@ -472,7 +442,6 @@ case "$lane" in
     aarch64 | armv7 | rvv) "lane_$lane" ;;
     *) echo "unknown lane $lane" >&2; exit 2 ;;
 esac
-rerun_starved
 if [ -n "$check_only" ]; then
     echo "LANE_DONE $lane check-only: $items crates checked fail=$fail"
     # No crate of the list builds for this lane: nothing to check (exit 3, recorded as not run).

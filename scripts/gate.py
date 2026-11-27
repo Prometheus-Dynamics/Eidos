@@ -451,38 +451,11 @@ class Runner:
         self.pool = pool
         self.parallel = parallel
         self.lock = threading.Lock()
-        # A starved step reruns alone: no other step starts, and it waits for the running ones.
-        self.cond = threading.Condition(self.lock)
-        self.running = 0
-        self.hold = False
 
     def piece(self, name, cmd, env=None, slots=0):
         """One gate step under scripts/gate_case.py (CPU bound, stall detector, wide wall backstop:
-        docs/gate.md#bounds). A step the backstop finds starved (exit 75) reruns once, alone,
-        without a wall backstop, and the gate line says so."""
-        with self.cond:
-            while self.hold:
-                self.cond.wait()
-            self.running += 1
-        try:
-            rc = self._piece(name, cmd, env, slots, wall=float((env or os.environ).get("EIDOS_GATE_STEP_WALL", "86400")))
-            if rc == 75:
-                with self.cond:
-                    self.hold = True
-                    while self.running > 1:
-                        self.cond.wait()
-                print(f"==> gate: {name}: starved at the wall backstop: rerun alone, without it", flush=True)
-                try:
-                    rc = self._piece(name + " (rerun, starved)", cmd, env, slots, wall=0)
-                finally:
-                    with self.cond:
-                        self.hold = False
-                        self.cond.notify_all()
-            return rc
-        finally:
-            with self.cond:
-                self.running -= 1
-                self.cond.notify_all()
+        docs/gate.md#bounds). Slow, stalled and starved steps are red alike; nothing reruns."""
+        return self._piece(name, cmd, env, slots, wall=float((env or os.environ).get("EIDOS_GATE_STEP_WALL", "86400")))
 
     def _piece(self, name, cmd, env, slots, wall):
         """Run one gate step in its own process group, its output in a log. Serial: the output also
@@ -496,7 +469,7 @@ class Runner:
         try:
             with open(log, "w") as out:
                 # time(1)'s CPU-s per piece: RUSAGE_CHILDREN mixes the two tracks' pieces.
-                key = "step:" + name.split(" (rerun")[0]
+                key = "step:" + name
                 bounded = [sys.executable, os.path.join(ROOT, "scripts", "gate_case.py"), "run", "--key", key,
                            "--stall", "600", "--wall", f"{wall:.0f}", "--", *cmd]
                 timed = ["/usr/bin/time", "-o", log + ".time", "-f", "%U %S", *bounded]
@@ -535,7 +508,7 @@ class Runner:
                     sys.stdout.write(f.read())
             self.rows.append((name, rc, wall, cpu))
             what = {124: "FAILED (slow: over its CPU bound)", 125: "FAILED (stalled)",
-                    75: "STARVED (wall backstop)"}.get(rc, f"FAILED (exit {rc})")
+                    75: "FAILED (starved at the wall backstop)"}.get(rc, f"FAILED (exit {rc})")
             print(f"==> gate: {name}: {'ok' if rc == 0 else what} wall {wall:.0f}s cpu {cpu:.0f}s", flush=True)
         return rc
 
@@ -669,10 +642,8 @@ def run_selection(selected, crates, tree, logdir, check=()):
             if v not in variants and f"{lane}:{v}" in check:
                 # The lane's build is the same for every variant: this one compiled, did not run.
                 status[f"{lane}:{v}"] = COMPILED if rc == 0 else "check-failed"
-        # The starved rerun's log, when there was one, holds the run that counted.
-        logs = [os.path.join(logdir, f"lane-{lane}{sfx}.log") for sfx in (" (rerun, starved)", "")]
-        log = next((l for l in logs if os.path.exists(l)), "")
-        done = lane_done(open(log, errors="replace").read() if log else "")
+        log = os.path.join(logdir, f"lane-{lane}.log")
+        done = lane_done(open(log, errors="replace").read() if os.path.exists(log) else "")
         for v, st in variant_statuses(variants, rows, rc, done).items():
             status[f"{lane}:{v}"] = st
         if lane == "aarch64":

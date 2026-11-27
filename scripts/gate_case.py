@@ -19,9 +19,10 @@ systemd unit or cgroup per case: the gate's one outer scope holds them all. Ever
   file lock such as cargo's build directory) -> STALLED, killed, exit 125, naming what
   each process blocks in (state, wchan, syscall, the fd's target).
 - Wall backstop (--wall, wide; 0 = none): SLOW when the CPU is near the bound, STALLED
-  when it has been flat, else STARVED (runnable, not given the CPU: under the gate's idle
-  CPU weight wall time means nothing): killed, exit 75. The caller reruns a starved case
-  once, alone, without a wall backstop, and says so on the gate line.
+  when it has been flat, else STARVED (runnable, not given the CPU it would need):
+  killed, exit 75, naming the CPU it got, its wall time and its bound. Starved is red
+  like slow and stalled; no caller reruns it (the gate runs in one CPUWeight=100 scope
+  at nice 10, docs/gate.md#bounds).
 
 Bounds: 3x the most CPU a green run of the key used on this machine (EIDOS_GATE_RECORDS/
 cases.tsv, appended here after every green run), never below the kind's floor; a key

@@ -1,4 +1,4 @@
-"""The gate never records a pass for a failed step.
+"""The gate never records a pass for a failed or starved step.
 
 Planted failures run through a lane exactly as the gate runs it: the real
 scripts/ci-backend-lanes.sh (with a stand-in `cargo` first on PATH, so no
@@ -31,7 +31,12 @@ spec.loader.exec_module(gate)
 FAKE_CARGO = r"""#!/bin/sh
 case "$1 $2" in
     "nextest --version") echo "cargo-nextest 0.0.0-stand-in"; exit 0 ;;
-    "nextest run") exit "${FAKE_NEXTEST_RC:-0}" ;;
+    "nextest run")
+        if [ -n "${FAKE_STARVE_SECS:-}" ]; then
+            echo run >>"$FAKE_RUN_COUNT"
+            exec python3 "$FAKE_SPINNER" "$FAKE_STARVE_SECS"
+        fi
+        exit "${FAKE_NEXTEST_RC:-0}" ;;
 esac
 case "$1" in
     clippy) exit "${FAKE_CLIPPY_RC:-0}" ;;
@@ -50,6 +55,20 @@ exit 0
 """
 
 
+# A case held starved without the host's service manager: it keeps gaining CPU, far
+# under any bound, at about a tenth of one core (20 ms of work every 220 ms), as a case
+# runnable but not given the CPU looks to scripts/gate_case.py, then exits 0 after
+# SECS. A short wall backstop (3 s) fires first; a rerun without one would pass.
+SPINNER = r"""import sys, time
+end = time.monotonic() + float(sys.argv[1])
+while time.monotonic() < end:
+    t = time.monotonic()
+    while time.monotonic() - t < 0.02:
+        pass
+    time.sleep(0.2)
+"""
+
+
 class Lane(unittest.TestCase):
     """scripts/ci-backend-lanes.sh armv7 on one crate with NEON (two variants)."""
 
@@ -59,7 +78,9 @@ class Lane(unittest.TestCase):
         bin_dir.mkdir()
         (bin_dir / "cargo").write_text(FAKE_CARGO)
         (bin_dir / "cargo").chmod(0o755)
+        (self.tmp / "spinner.py").write_text(SPINNER)
         self.env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", LANES_CRATES="eidos-mask",
+                        FAKE_SPINNER=str(self.tmp / "spinner.py"), FAKE_RUN_COUNT=str(self.tmp / "runs"),
                         LANES_VARIANTS="neon1 neon0", LANES_RUNNER="nextest", LANES_REUSE="0",
                         LANES_RESULT_FILE=str(self.tmp / "rows.tsv"), EIDOS_GATE_RECORDS=str(self.tmp / "rec"),
                         CARGO_TARGET_DIR=str(self.tmp / "target"), TMPDIR=str(self.tmp))
@@ -101,6 +122,25 @@ class Lane(unittest.TestCase):
         st, p = self.lane(FAKE_DOC_RC=1)
         self.assertNotEqual(p.returncode, 0)
         self.assertEqual(set(st.values()), {"failed"}, p.stdout[-2000:])
+
+
+    def test_starved_run_is_red_named_unrecorded_and_not_rerun(self):
+        st, p = self.lane(FAKE_STARVE_SECS=8, EIDOS_GATE_RUN_WALL=3)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertEqual(st, {"neon1": "failed", "neon0": "failed"}, p.stdout[-3000:])
+        rows = [l.split("\t") for l in (self.tmp / "rows.tsv").read_text().splitlines() if l.strip()]
+        runs = [r for r in rows if r[3] == "nextest"]
+        self.assertEqual(sorted((r[1], r[5]) for r in runs), [("neon0", "fail"), ("neon1", "fail")], rows)
+        # Named: the lane says starved, gate_case.py gives the CPU it got, its wall time and its bound.
+        self.assertEqual(p.stdout.count("starved at the wall backstop"), 2, p.stdout[-3000:])
+        self.assertRegex(p.stdout, r"cpu \d+s of bound \d+s in \d+s wall: runnable, not given the CPU")
+        # Run once each: no second run, in the log or in the stand-in's own count.
+        self.assertEqual((self.tmp / "runs").read_text().split(), ["run", "run"])
+        self.assertNotIn("rerun", p.stdout)
+        # Nothing recorded: no reuse record and no green case row for a starved run.
+        recorded = "".join(f.read_text() for f in (self.tmp / "rec").rglob("*") if f.is_file())
+        self.assertNotIn("nextest run", recorded)
+        self.assertNotRegex(recorded, r"run:armv7:neon[01]:eidos-mask:nextest")
 
 
 class Verdicts(unittest.TestCase):
@@ -153,6 +193,27 @@ class Steps(unittest.TestCase):
                 script.chmod(0o755)
                 (rc,) = self.run_steps([str(script)])
                 self.assertEqual(rc == 0, want_ok, (body, rc))
+
+    def test_starved_step_is_red_and_not_rerun(self):
+        with tempfile.TemporaryDirectory() as d:
+            spinner = pathlib.Path(d) / "spinner.py"
+            spinner.write_text(SPINNER)
+            count = pathlib.Path(d) / "runs"
+            step = ["sh", "-c", f'echo run >>"{count}"; exec python3 "{spinner}" 8']
+            with tempfile.TemporaryDirectory() as logdir:
+                env = dict(os.environ, EIDOS_GATE_RECORDS=logdir, EIDOS_GATE_STEP_WALL="3")
+                runner = gate.Runner(logdir, None, parallel=False)
+                rc = runner.piece("starve", step, env)
+                logs = sorted(os.listdir(logdir))
+                text = open(os.path.join(logdir, "starve.log")).read()
+                recorded = "".join(open(os.path.join(logdir, f)).read() for f in logs if f.endswith(".tsv"))
+            self.assertEqual(rc, 75)
+            self.assertNotEqual(gate.steps_rc([rc]), 0)
+            self.assertEqual(count.read_text().split(), ["run"])
+            self.assertFalse([f for f in logs if "rerun" in f], logs)
+            self.assertRegex(text, r"cpu \d+s of bound \d+s in \d+s wall: runnable, not given the CPU")
+            self.assertNotIn("step:starve", recorded)
+            self.assertEqual([r[1] for r in runner.rows], [75])
 
     def test_step_whose_timer_is_killed(self):
         # The step kills the /usr/bin/time at the top of its own tree (an OOM kill does

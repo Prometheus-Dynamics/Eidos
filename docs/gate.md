@@ -103,9 +103,9 @@ alone:
   with what each process blocks in (state, wchan, syscall, the fd's target).
 - **Wall backstop**, wide (step 24 h, run 6 h, case 2 h; `EIDOS_GATE_STEP_WALL`,
   `EIDOS_GATE_RUN_WALL`): when it fires the case is classed `slow` (CPU near its
-  bound), `stalled` (CPU flat) or `starved` (runnable, not given the CPU). A
-  starved case reruns once, alone and without a backstop, and the gate output
-  names the rerun; the gate never goes red on wall time alone.
+  bound), `stalled` (CPU flat) or `starved` (runnable, not given the CPU). All
+  three are red, named with the CPU the case got, its wall time and its bound;
+  nothing reruns, and only green runs are recorded.
 
 A case's tree must be gone when it ends: leftovers are killed and named (a
 warning). Only processes of the case's own tree are ever signalled.
