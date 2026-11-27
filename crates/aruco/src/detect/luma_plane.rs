@@ -465,64 +465,60 @@ impl<'a> StridedLuma<'a> {
     }
 
     /// Zero-phase-shift Bayer8 bilinear luma at continuous `(x, y)`:
-    /// bilinearly interpolates the 4 surrounding symmetric `(1,2,1)⊗(1,2,1)/16`
-    /// tent-filtered Bayer luma samples `T(x0, y0)..T(x0+1, y0+1)` from the
-    /// clamped 4×4 raw Bayer neighborhood. Every `T(ix, iy)` weights all four
-    /// Bayer phases `(R, G1, G2, B)` by exactly `4/16 = 1/4` regardless of
-    /// parity or pattern (`RGGB`/`BGGR`/`GRBG`/`GBRG`) and produces a sharp,
-    /// strictly unimodal edge gradient with `< 0.03 px` sub-pixel bias.
+    /// shifts `(u, v) = (x - 0.5, y - 0.5)` and bilinearly interpolates the 4
+    /// surrounding 2×2 raw Bayer block means `B(ix, iy)..B(ix+1, iy+1)` from
+    /// the clamped 3×3 raw Bayer neighborhood. Every 2×2 block contains exact
+    /// `(1R + 2G + 1B)/4` regardless of parity or pattern (`RGGB`/`BGGR`/
+    /// `GRBG`/`GBRG`), eliminating CFA ripple with zero phase shift, sharper
+    /// edge response, and 9 loads across 3 rows instead of 16 across 4 rows.
     #[inline]
     fn bayer_bilinear(&self, x: f32, y: f32) -> f32 {
-        let max_x = (self.width - 1) as f32;
-        let max_y = (self.height - 1) as f32;
-        let x = x.clamp(0.0, max_x);
-        let y = y.clamp(0.0, max_y);
-        let x0 = x as usize;
-        let y0 = y as usize;
-        let fx = x - x0 as f32;
-        let fy = y - y0 as f32;
-        let xm1 = x0.saturating_sub(1);
-        let x1 = (x0 + 1).min(self.width - 1);
-        let x2 = (x0 + 2).min(self.width - 1);
-        let ym1 = y0.saturating_sub(1);
-        let y1 = (y0 + 1).min(self.height - 1);
-        let y2 = (y0 + 2).min(self.height - 1);
+        let max_u = self.width.saturating_sub(2) as f32;
+        let max_v = self.height.saturating_sub(2) as f32;
+        let u = (x - 0.5).clamp(0.0, max_u);
+        let v = (y - 0.5).clamp(0.0, max_v);
+        let ix = u as usize;
+        let iy = v as usize;
+        let fx = u - ix as f32;
+        let fy = v - iy as f32;
+        let x1 = (ix + 1).min(self.width - 1);
+        let x2 = (ix + 2).min(self.width - 1);
+        let y1 = (iy + 1).min(self.height - 1);
+        let y2 = (iy + 2).min(self.height - 1);
         let data = self.data;
         let s = self.stride;
         let h_pair = |row_y: usize| -> (u16, u16) {
             let r = row_y * s;
-            let a = u16::from(data[r + xm1]);
-            let b = u16::from(data[r + x0]);
-            let c = u16::from(data[r + x1]);
-            let d = u16::from(data[r + x2]);
-            (a + (b << 1) + c, b + (c << 1) + d)
+            let a = u16::from(data[r + ix]);
+            let b = u16::from(data[r + x1]);
+            let c = u16::from(data[r + x2]);
+            (a + b, b + c)
         };
-        let (h00, h01) = h_pair(ym1);
-        let (h10, h11) = h_pair(y0);
-        let (h20, h21) = h_pair(y1);
-        let (h30, h31) = h_pair(y2);
-        let t00 = f32::from(h00 + (h10 << 1) + h20) * 0.0625;
-        let t10 = f32::from(h01 + (h11 << 1) + h21) * 0.0625;
-        let t01 = f32::from(h10 + (h20 << 1) + h30) * 0.0625;
-        let t11 = f32::from(h11 + (h21 << 1) + h31) * 0.0625;
-        let top = (t10 - t00) * fx + t00;
-        let bottom = (t11 - t01) * fx + t01;
+        let (h00, h01) = h_pair(iy);
+        let (h10, h11) = h_pair(y1);
+        let (h20, h21) = h_pair(y2);
+        let b00 = f32::from(h00 + h10) * 0.25;
+        let b10 = f32::from(h01 + h11) * 0.25;
+        let b01 = f32::from(h10 + h20) * 0.25;
+        let b11 = f32::from(h11 + h21) * 0.25;
+        let top = (b10 - b00) * fx + b00;
+        let bottom = (b11 - b01) * fx + b01;
         (bottom - top) * fy + top
     }
 
     /// Whether every point of the segment `a`..`b` lies where
     /// [`Self::bilinear_interior_steps`] may sample it: `0 <= x < width - 1` and
-    /// `0 <= y < height - 1` (or `1.0 <= x <= width - 2.0` for Bayer8 4×4
-    /// windows). The region is convex, so the endpoints decide.
+    /// `0 <= y < height - 1` (or `0.51 <= x <= width - 1.51` for Bayer8 shifted
+    /// 3×3 windows). The region is convex, so the endpoints decide.
     #[inline(always)]
     pub(crate) fn segment_is_interior(&self, a: (f32, f32), b: (f32, f32)) -> bool {
         if self.format == DirectLumaFormat::Bayer8 {
-            if self.width < 4 || self.height < 4 {
+            if self.width < 3 || self.height < 3 {
                 return false;
             }
-            let max_x = (self.width - 2) as f32 - 0.01;
-            let max_y = (self.height - 2) as f32 - 0.01;
-            let inside = |(x, y): (f32, f32)| x >= 1.01 && y >= 1.01 && x <= max_x && y <= max_y;
+            let max_x = (self.width - 2) as f32 + 0.49;
+            let max_y = (self.height - 2) as f32 + 0.49;
+            let inside = |(x, y): (f32, f32)| x >= 0.51 && y >= 0.51 && x <= max_x && y <= max_y;
             return inside(a) && inside(b);
         }
         let max_x = (self.width - 1) as f32;
@@ -753,6 +749,9 @@ impl<'a> StridedLuma<'a> {
             && ex0 <= max_x0
             && ey0 <= max_y0
         {
+            let mut prev_x0 = usize::MAX;
+            let mut prev_y0 = usize::MAX;
+            let (mut p00, mut p10, mut p01, mut p11) = (0i32, 0i32, 0i32, 0i32);
             #[allow(unsafe_code)]
             // SAFETY: Both endpoints of the linear segment lie inside
             // `[0, width - 2] x [0, height - 2]`; by convexity every
@@ -763,11 +762,15 @@ impl<'a> StridedLuma<'a> {
                 let y0 = (y >> 16) as usize;
                 let fx = (x >> 5) & 0x7ff;
                 let fy = (y >> 5) & 0x7ff;
-                let base = y0 * stride + x0;
-                let p00 = i32::from(unsafe { *data.get_unchecked(base) });
-                let p10 = i32::from(unsafe { *data.get_unchecked(base + 1) });
-                let p01 = i32::from(unsafe { *data.get_unchecked(base + stride) });
-                let p11 = i32::from(unsafe { *data.get_unchecked(base + stride + 1) });
+                if x0 != prev_x0 || y0 != prev_y0 {
+                    let base = y0 * stride + x0;
+                    p00 = i32::from(unsafe { *data.get_unchecked(base) });
+                    p10 = i32::from(unsafe { *data.get_unchecked(base + 1) });
+                    p01 = i32::from(unsafe { *data.get_unchecked(base + stride) });
+                    p11 = i32::from(unsafe { *data.get_unchecked(base + stride + 1) });
+                    prev_x0 = x0;
+                    prev_y0 = y0;
+                }
                 let top = (p00 << 11) + (p10 - p00) * fx;
                 let bot = (p01 << 11) + (p11 - p01) * fx;
                 *value = (top << 11) + (bot - top) * fy;
@@ -801,93 +804,174 @@ impl<'a> StridedLuma<'a> {
             return;
         }
         const SCALE: f32 = 65_536.0;
-        let mut x = (start.0 * SCALE) as i32;
-        let mut y = (start.1 * SCALE) as i32;
+        let mut u = ((start.0 - 0.5) * SCALE) as i32;
+        let mut v = ((start.1 - 0.5) * SCALE) as i32;
         let dx = (step.0 * SCALE) as i32;
         let dy = (step.1 * SCALE) as i32;
         let data = self.data;
         let s = self.stride;
         let s2 = s * 2;
-        let s3 = s * 3;
         let last = (out.len() - 1) as i32;
-        let end_x = x.wrapping_add(dx.wrapping_mul(last));
-        let end_y = y.wrapping_add(dy.wrapping_mul(last));
-        let min_x0 = (x >> 16).min(end_x >> 16);
-        let max_x0 = (x >> 16).max(end_x >> 16);
-        let min_y0 = (y >> 16).min(end_y >> 16);
-        let max_y0 = (y >> 16).max(end_y >> 16);
-        let all_in_bounds = min_x0 >= 1
-            && min_y0 >= 1
-            && (max_x0 as usize) + 2 < self.width
-            && (max_y0 as usize) + 2 < self.height
-            && (max_y0 as usize - 1) * s + (max_x0 as usize - 1) + s3 + 4 <= data.len();
+        let end_u = u.wrapping_add(dx.wrapping_mul(last));
+        let end_v = v.wrapping_add(dy.wrapping_mul(last));
+        let min_ix = (u >> 16).min(end_u >> 16);
+        let max_ix = (u >> 16).max(end_u >> 16);
+        let min_iy = (v >> 16).min(end_v >> 16);
+        let max_iy = (v >> 16).max(end_v >> 16);
+        let all_in_bounds = min_ix >= 0
+            && min_iy >= 0
+            && (max_ix as usize) + 2 < self.width
+            && (max_iy as usize) + 2 < self.height
+            && (max_iy as usize) * s + (max_ix as usize) + s2 + 3 <= data.len();
         if all_in_bounds {
             let ptr = data.as_ptr();
+            let mut prev_ix = usize::MAX;
+            let mut prev_iy = usize::MAX;
+            // Bit 0: row-slide cache (`h00/h01/h20/h21`) valid; bit 1: col-slide cache (`v00/v01/v20/v21`) valid.
+            let mut cache_mode = 0u8;
+            let (mut b00, mut b10, mut b01, mut b11) = (0i32, 0i32, 0i32, 0i32);
+            let (mut h00, mut h01, mut h20, mut h21) = (0i32, 0i32, 0i32, 0i32);
+            let (mut v00, mut v01, mut v20, mut v21) = (0i32, 0i32, 0i32, 0i32);
             for value in out {
-                let x0 = (x >> 16) as usize;
-                let y0 = (y >> 16) as usize;
-                let fx = (x >> 5) & 0x7ff;
-                let fy = (y >> 5) & 0x7ff;
-                let base = (y0 - 1) * s + (x0 - 1);
-                #[allow(unsafe_code)]
-                // SAFETY: `all_in_bounds` verified linear endpoints `(min/max_x0, min/max_y0)`
-                // lie strictly within `[1..width-2) x [1..height-2)` and `base + s3 + 4 <= data.len()`.
-                let (h00, h01, h10, h11, h20, h21, h30, h31) = unsafe {
-                    let p = ptr.add(base);
-                    let hp = |off: usize| -> (i32, i32) {
-                        let a = i32::from(*p.add(off));
-                        let b = i32::from(*p.add(off + 1));
-                        let c = i32::from(*p.add(off + 2));
-                        let d = i32::from(*p.add(off + 3));
-                        (a + (b << 1) + c, b + (c << 1) + d)
-                    };
-                    let (a0, a1) = hp(0);
-                    let (b0, b1) = hp(s);
-                    let (c0, c1) = hp(s2);
-                    let (d0, d1) = hp(s3);
-                    (a0, a1, b0, b1, c0, c1, d0, d1)
-                };
-                let t00 = h00 + (h10 << 1) + h20;
-                let t10 = h01 + (h11 << 1) + h21;
-                let t01 = h10 + (h20 << 1) + h30;
-                let t11 = h11 + (h21 << 1) + h31;
-                let top = (t00 << 7) + (((t10 - t00) * fx) >> 4);
-                let bot = (t01 << 7) + (((t11 - t01) * fx) >> 4);
+                let ix = (u >> 16) as usize;
+                let iy = (v >> 16) as usize;
+                let fx = (u >> 5) & 0x7ff;
+                let fy = (v >> 5) & 0x7ff;
+                if ix != prev_ix || iy != prev_iy {
+                    let base = iy * s + ix;
+                    #[allow(unsafe_code)]
+                    // SAFETY: `all_in_bounds` verified linear endpoints `(min/max_ix, min/max_iy)`
+                    // lie strictly within `[0..width-2) x [0..height-2)` and `base + s2 + 3 <= data.len()`.
+                    unsafe {
+                        let p = ptr.add(base);
+                        if (cache_mode & 1) != 0 && ix == prev_ix && iy == prev_iy.wrapping_add(1) {
+                            let r2 = p.add(s2);
+                            let a = i32::from(*r2);
+                            let b = i32::from(*r2.add(1));
+                            let c = i32::from(*r2.add(2));
+                            let nh0 = a + b;
+                            let nh1 = b + c;
+                            b00 = b01;
+                            b10 = b11;
+                            b01 = h20 + nh0;
+                            b11 = h21 + nh1;
+                            h20 = nh0;
+                            h21 = nh1;
+                            cache_mode = 1;
+                        } else if (cache_mode & 1) != 0
+                            && ix == prev_ix
+                            && iy.wrapping_add(1) == prev_iy
+                        {
+                            let a = i32::from(*p);
+                            let b = i32::from(*p.add(1));
+                            let c = i32::from(*p.add(2));
+                            let nh0 = a + b;
+                            let nh1 = b + c;
+                            b01 = b00;
+                            b11 = b10;
+                            b00 = nh0 + h00;
+                            b10 = nh1 + h01;
+                            h00 = nh0;
+                            h01 = nh1;
+                            cache_mode = 1;
+                        } else if (cache_mode & 2) != 0
+                            && iy == prev_iy
+                            && ix == prev_ix.wrapping_add(1)
+                        {
+                            let n0 = i32::from(*p.add(2));
+                            let n1 = i32::from(*p.add(s + 2));
+                            let n2 = i32::from(*p.add(s2 + 2));
+                            let nv0 = n0 + n1;
+                            let nv1 = n1 + n2;
+                            b00 = b10;
+                            b01 = b11;
+                            b10 = v20 + nv0;
+                            b11 = v21 + nv1;
+                            v20 = nv0;
+                            v21 = nv1;
+                            cache_mode = 2;
+                        } else if (cache_mode & 2) != 0
+                            && iy == prev_iy
+                            && ix.wrapping_add(1) == prev_ix
+                        {
+                            let n0 = i32::from(*p);
+                            let n1 = i32::from(*p.add(s));
+                            let n2 = i32::from(*p.add(s2));
+                            let nv0 = n0 + n1;
+                            let nv1 = n1 + n2;
+                            b10 = b00;
+                            b11 = b01;
+                            b00 = nv0 + v00;
+                            b01 = nv1 + v01;
+                            v00 = nv0;
+                            v01 = nv1;
+                            cache_mode = 2;
+                        } else {
+                            let a0 = i32::from(*p);
+                            let b0 = i32::from(*p.add(1));
+                            let c0 = i32::from(*p.add(2));
+                            let a1 = i32::from(*p.add(s));
+                            let b1 = i32::from(*p.add(s + 1));
+                            let c1 = i32::from(*p.add(s + 2));
+                            let a2 = i32::from(*p.add(s2));
+                            let b2 = i32::from(*p.add(s2 + 1));
+                            let c2 = i32::from(*p.add(s2 + 2));
+                            let (r00, r01) = (a0 + b0, b0 + c0);
+                            let (r10, r11) = (a1 + b1, b1 + c1);
+                            let (r20, r21) = (a2 + b2, b2 + c2);
+                            h00 = r00;
+                            h01 = r01;
+                            h20 = r20;
+                            h21 = r21;
+                            v00 = a0 + a1;
+                            v01 = a1 + a2;
+                            v20 = c0 + c1;
+                            v21 = c1 + c2;
+                            b00 = r00 + r10;
+                            b10 = r01 + r11;
+                            b01 = r10 + r20;
+                            b11 = r11 + r21;
+                            cache_mode = 3;
+                        }
+                    }
+                    prev_ix = ix;
+                    prev_iy = iy;
+                }
+                // `b..` holds `4 * luma` (<= 1020), so `top`/`bot` hold `luma * 2048`
+                // and `*value` holds exact Q22 `luma * 4_194_304 < i32::MAX`.
+                let top = (b00 << 9) + (((b10 - b00) * fx) >> 2);
+                let bot = (b01 << 9) + (((b11 - b01) * fx) >> 2);
                 *value = (top << 11) + (bot - top) * fy;
-                x = x.wrapping_add(dx);
-                y = y.wrapping_add(dy);
+                u = u.wrapping_add(dx);
+                v = v.wrapping_add(dy);
             }
             return;
         }
         for value in out {
-            let x0 = (x >> 16) as usize;
-            let y0 = (y >> 16) as usize;
-            let fx = (x >> 5) & 0x7ff;
-            let fy = (y >> 5) & 0x7ff;
-            let base = (y0 - 1) * s + (x0 - 1);
-            let rows = &data[base..base + s3 + 4];
+            let ix = (u >> 16).clamp(0, self.width.saturating_sub(3) as i32) as usize;
+            let iy = (v >> 16).clamp(0, self.height.saturating_sub(3) as i32) as usize;
+            let fx = (u >> 5) & 0x7ff;
+            let fy = (v >> 5) & 0x7ff;
+            let base = iy * s + ix;
+            let rows = &data[base..base + s2 + 3];
             let h_pair = |off: usize| -> (i32, i32) {
                 let a = i32::from(rows[off]);
                 let b = i32::from(rows[off + 1]);
                 let c = i32::from(rows[off + 2]);
-                let d = i32::from(rows[off + 3]);
-                (a + (b << 1) + c, b + (c << 1) + d)
+                (a + b, b + c)
             };
             let (h00, h01) = h_pair(0);
             let (h10, h11) = h_pair(s);
             let (h20, h21) = h_pair(s2);
-            let (h30, h31) = h_pair(s3);
-            let t00 = h00 + (h10 << 1) + h20;
-            let t10 = h01 + (h11 << 1) + h21;
-            let t01 = h10 + (h20 << 1) + h30;
-            let t11 = h11 + (h21 << 1) + h31;
-            // `t..` holds `16 * luma` (<= 4080), so `top`/`bot` hold `luma * 2048`
-            // and `*value` holds exact Q22 `luma * 4_194_304 < i32::MAX`.
-            let top = (t00 << 7) + (((t10 - t00) * fx) >> 4);
-            let bot = (t01 << 7) + (((t11 - t01) * fx) >> 4);
+            let b00 = h00 + h10;
+            let b10 = h01 + h11;
+            let b01 = h10 + h20;
+            let b11 = h11 + h21;
+            let top = (b00 << 9) + (((b10 - b00) * fx) >> 2);
+            let bot = (b01 << 9) + (((b11 - b01) * fx) >> 2);
             *value = (top << 11) + (bot - top) * fy;
-            x = x.wrapping_add(dx);
-            y = y.wrapping_add(dy);
+            u = u.wrapping_add(dx);
+            v = v.wrapping_add(dy);
         }
     }
 
@@ -1163,6 +1247,38 @@ mod bilinear_scalar_tests {
             let mut fsteps = [0.0f32; 17];
             eplane.bilinear_interior_steps((11.5, 14.3), (0.5, 0.0), &mut fsteps);
             assert!((fsteps[8] - mid).abs() < 1e-3);
+        }
+
+        // 3. Verify incremental cardinal (+x, -x, +y, -y) and oblique sliding
+        //    caches in `bayer_bilinear_steps_q22` match scalar `bayer_bilinear`.
+        let mut noisy = vec![0u8; w * h];
+        let mut seed = 0x1234_5678u32;
+        for px in &mut noisy {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            *px = (seed >> 24) as u8;
+        }
+        let nplane = StridedLuma::new_bayer(&noisy, w, w, h).expect("noisy bayer");
+        for (start, step) in [
+            ((5.25f32, 11.75f32), (0.5f32, 0.0f32)),
+            ((24.75, 11.75), (-0.5, 0.0)),
+            ((13.35, 5.15), (0.0, 0.5)),
+            ((13.35, 25.85), (0.0, -0.5)),
+            ((6.2, 7.4), (0.35, 0.35)),
+            ((24.8, 7.4), (-0.4, 0.3)),
+            ((24.8, 24.6), (-0.3, -0.4)),
+        ] {
+            let mut q22 = [0i32; 25];
+            nplane.bilinear_interior_steps_q22(start, step, &mut q22);
+            for (k, &got_q) in q22.iter().enumerate() {
+                let x = start.0 + step.0 * k as f32;
+                let y = start.1 + step.1 * k as f32;
+                let got = got_q as f32 / 4_194_304.0;
+                let want = nplane.bilinear(x, y);
+                assert!(
+                    (got - want).abs() < 0.15,
+                    "slide mismatch step={step:?} k={k} ({x},{y}): got={got} want={want}"
+                );
+            }
         }
     }
 }

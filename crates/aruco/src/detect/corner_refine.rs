@@ -140,10 +140,10 @@ impl CornerRefinerConfig {
     };
 
     /// High-FPS single-pass corner refinement preset (`polish_radius: 0.0`,
-    /// `max_radius: 6.0`, `max_side_samples: 12`).
+    /// `max_radius: 6.0`, `max_side_samples: 8`).
     ///
     /// Runs only the parabolic-peak `Pass::Wide` edge fit (skipping the
-    /// multi-pass gradient-centroid and lobe polish passes), giving ~3.3x-8.7x
+    /// multi-pass gradient-centroid and lobe polish passes), giving ~4x-10x
     /// faster refinement while keeping ~0.11-0.15 px RMS corner accuracy on
     /// sharp/oblique tags (~0.28 px on heavy blur).
     pub const FAST: Self = Self {
@@ -152,7 +152,7 @@ impl CornerRefinerConfig {
         max_radius: 6.0,
         polish_radius: 0.0,
         min_step: 4.0,
-        max_side_samples: 12,
+        max_side_samples: 8,
     };
 }
 
@@ -973,11 +973,19 @@ fn edge_offset(
         const INV_Q22: f32 = 1.0 / Q22_SCALE;
         let mut q22 = [0i32; MAX_PROFILE];
         plane.bilinear_interior_steps_q22((start.x, start.y), (step.x, step.y), &mut q22[..n]);
-        let gradient_len = n - 2;
+        // Shifted 2×2-box Bayer8 filters a sharp step into a 2 px linear ramp,
+        // so a 2 px central difference (`q22[g + 4] - q22[g]`) yields a strictly
+        // unimodal triangular peak centered at `g + 2` with zero flat-top bias.
+        let (half_span, gradient_len) = if plane.is_bayer() && n >= 5 {
+            (2usize, n - 4)
+        } else {
+            (1usize, n - 2)
+        };
+        let span = half_span * 2;
         let mut best = 0usize;
-        let mut peak = q22[2] - q22[0];
+        let mut peak = q22[span] - q22[0];
         for g in 1..gradient_len {
-            let value = q22[g + 2] - q22[g];
+            let value = q22[g + span] - q22[g];
             if value >= peak {
                 peak = value;
                 best = g;
@@ -989,15 +997,15 @@ fn edge_offset(
         }
         let mut shift = 0.0f32;
         if best > 0 && best + 1 < gradient_len {
-            let left = q22[best + 1] - q22[best - 1];
-            let right = q22[best + 3] - q22[best + 1];
+            let left = q22[best + span - 1] - q22[best - 1];
+            let right = q22[best + span + 1] - q22[best + 1];
             let denom = (left - 2 * peak + right) as f32;
             if denom.abs() > 1.0 {
                 shift = (0.5 * (left - right) as f32 / denom).clamp(-0.5, 0.5);
             }
         }
         return Some((
-            -radius + ((best + 1) as f32 + shift) * PROFILE_STEP,
+            -radius + ((best + half_span) as f32 + shift) * PROFILE_STEP,
             peak as f32 * INV_Q22,
             0.0,
         ));

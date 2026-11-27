@@ -2250,3 +2250,174 @@ fn yuv420_nv12_nv21_i420_yv12_zero_copy_strided_full_relock_and_r8_bit_exact() {
         }
     }
 }
+
+#[test]
+fn five_tag_bggr8_16h5_new_fast_dual_core_zero_copy_and_no_probation_leak() {
+    let tags0 = [
+        (3u32, 36usize, 44usize, 14usize),
+        (6, 220, 48, 14),
+        (8, 430, 52, 14),
+        (7, 110, 270, 14),
+        (1, 390, 265, 14),
+    ];
+    let tags1: [(u32, usize, usize, usize); 5] =
+        core::array::from_fn(|i| (tags0[i].0, tags0[i].1 + 2, tags0[i].2 + 1, tags0[i].3));
+    let f0 = multi_tag_bayer8_scene(
+        FourCc::BGGR,
+        ArucoDictionaryKind::AprilTag16h5,
+        640,
+        480,
+        &tags0,
+        true,
+    );
+    let f1 = multi_tag_bayer8_scene(
+        FourCc::BGGR,
+        ArucoDictionaryKind::AprilTag16h5,
+        640,
+        480,
+        &tags1,
+        true,
+    );
+
+    let mut serial = TrackedTagDetector::new_fast(&eidos_aruco::dictionaries::DICT_APRILTAG_16H5);
+    assert!(!serial.probation_pass());
+    let (mut w0, mut w1) = (TrackedTagOutput::default(), TrackedTagOutput::default());
+    let sr0 = serial.apply_frame_into(&f0, &mut w0).expect("s0");
+    let sr1 = serial.apply_frame_into(&f1, &mut w1).expect("s1");
+    assert!(sr0.plan.full_search.is_some());
+    assert_eq!(w0.validated.kept.items.len(), 5);
+    assert!(sr1.tracked_pass);
+    assert_eq!(sr1.direct_relock_hits, 5);
+    assert_eq!(sr1.level_pixels, 0);
+    assert_eq!(sr1.probation_added, 0);
+    assert!(sr1.change.is_none());
+    assert_eq!(w1.validated.kept.items.len(), 5);
+
+    // Verify sub-pixel corner accuracy <= 0.15 px on all 5 BGGR8 tags after relock.
+    let side = 6.0 * 14.0;
+    for &(id, x, y, _) in &tags1 {
+        let idx = w1
+            .validated
+            .kept
+            .items
+            .iter()
+            .position(|d| d.id == id)
+            .unwrap_or_else(|| panic!("missing tag {id}"));
+        let c = w1.refined.items[idx].corners;
+        let expected = [
+            (x as f32 - 0.5, y as f32 - 0.5),
+            (x as f32 - 0.5 + side, y as f32 - 0.5),
+            (x as f32 - 0.5 + side, y as f32 - 0.5 + side),
+            (x as f32 - 0.5, y as f32 - 0.5 + side),
+        ];
+        for (got, (ex, ey)) in c.iter().zip(expected) {
+            let err = ((got.x - ex).powi(2) + (got.y - ey).powi(2)).sqrt();
+            assert!(
+                err <= 0.15,
+                "bggr8 5-tag relock id={id} corner err {err:.3} px > 0.15 px"
+            );
+        }
+    }
+
+    // Verify dual-core (&[1, 1]) matches serial bit-for-bit and honors 24-frame cadence.
+    let mut par = TrackedTagDetector::new_fast(&eidos_aruco::dictionaries::DICT_APRILTAG_16H5);
+    let exec = TestScopedExecutor(&[1, 1]);
+    let (mut g0, mut g1) = (TrackedTagOutput::default(), TrackedTagOutput::default());
+    let pr0 = par
+        .apply_frame_into_with_executor(&f0, &mut g0, &exec)
+        .expect("p0");
+    let pr1 = par
+        .apply_frame_into_with_executor(&f1, &mut g1, &exec)
+        .expect("p1");
+    assert_eq!(g0.validated.kept, w0.validated.kept);
+    assert_eq!(g0.refined, w0.refined);
+    assert_eq!(g1.validated.kept, w1.validated.kept);
+    assert_eq!(g1.refined, w1.refined);
+    assert_eq!(pr0.candidate_quads, sr0.candidate_quads);
+    assert_eq!(pr1.direct_relock_hits, 5);
+    assert_eq!(pr1.level_pixels, 0);
+
+    // Frames 2..23 stay on zero-pixel direct relock; frame 24 triggers scheduled refresh.
+    let mut out = TrackedTagOutput::default();
+    for frame_idx in 2..24usize {
+        let rep = par
+            .apply_frame_into_with_executor(&f1, &mut out, &exec)
+            .expect("tracked");
+        assert!(
+            rep.tracked_pass && rep.plan.full_search.is_none(),
+            "frame {frame_idx} unexpectedly triggered full search: {rep:?}"
+        );
+        assert_eq!(rep.direct_relock_hits, 5, "frame {frame_idx}");
+        assert_eq!(rep.level_pixels, 0, "frame {frame_idx}");
+    }
+    let rep24 = par
+        .apply_frame_into_with_executor(&f1, &mut out, &exec)
+        .expect("refresh");
+    assert!(rep24.plan.full_search.is_some());
+}
+
+#[test]
+#[ignore = "timing microbench for 5-tag 640x480 BGGR8 vs GREY new_fast"]
+#[allow(clippy::print_stderr)]
+fn bench_five_tag_bggr8_vs_r8_new_fast() {
+    let tags0 = [
+        (3u32, 36usize, 44usize, 14usize),
+        (6, 220, 48, 14),
+        (8, 430, 52, 14),
+        (7, 110, 270, 14),
+        (1, 390, 265, 14),
+    ];
+    let tags1: [(u32, usize, usize, usize); 5] =
+        core::array::from_fn(|i| (tags0[i].0, tags0[i].1 + 2, tags0[i].2 + 1, tags0[i].3));
+    let bggr0 = multi_tag_bayer8_scene(
+        FourCc::BGGR,
+        ArucoDictionaryKind::AprilTag16h5,
+        640,
+        480,
+        &tags0,
+        true,
+    );
+    let bggr1 = multi_tag_bayer8_scene(
+        FourCc::BGGR,
+        ArucoDictionaryKind::AprilTag16h5,
+        640,
+        480,
+        &tags1,
+        true,
+    );
+    let r8_0 = multi_tag_scene(ArucoDictionaryKind::AprilTag16h5, 640, 480, &tags0);
+    let r8_1 = multi_tag_scene(ArucoDictionaryKind::AprilTag16h5, 640, 480, &tags1);
+
+    let dict = &eidos_aruco::dictionaries::DICT_APRILTAG_16H5;
+    let iters = 400usize;
+    for (label, f0, f1) in [("BGGR8", &bggr0, &bggr1), ("GREY8", &r8_0, &r8_1)] {
+        let mut cfg = TrackedTagConfig::FAST_TRACK;
+        cfg.tracking.full_search_every = 10_000;
+        let mut det = TrackedTagDetector::new(TrackedTagStages::fast(dict), cfg);
+        let mut out = TrackedTagOutput::default();
+        det.apply_frame_into(f0, &mut out).expect("warm0");
+        det.apply_frame_into(f1, &mut out).expect("warm1");
+        let t0 = std::time::Instant::now();
+        for i in 0..iters {
+            let f = if i & 1 == 0 { f0 } else { f1 };
+            let r = det.apply_frame_into(f, &mut out).expect("relock");
+            assert_eq!(r.direct_relock_hits, 5);
+        }
+        let relock_us = t0.elapsed().as_secs_f64() * 1e6 / iters as f64;
+
+        // 24-frame steady stream average (includes scheduled full search)
+        let mut det_stream = TrackedTagDetector::new_fast(dict);
+        det_stream.apply_frame_into(f0, &mut out).expect("s0");
+        let stream_frames = 240usize;
+        let t1 = std::time::Instant::now();
+        for i in 0..stream_frames {
+            let f = if i & 1 == 0 { f1 } else { f0 };
+            det_stream.apply_frame_into(f, &mut out).expect("stream");
+        }
+        let stream_us = t1.elapsed().as_secs_f64() * 1e6 / stream_frames as f64;
+        eprintln!(
+            "{label} 5-tag 640x480 serial: direct_relock={relock_us:.1} us/frame ({:.1} us/tag), stream_avg={stream_us:.1} us/frame",
+            relock_us / 5.0
+        );
+    }
+}

@@ -225,6 +225,14 @@ pub struct TrackedTagConfig {
     /// a track last seen through a frame quad is searched in its windows on
     /// the frame as well as the level, so it is held.
     pub fine_pass: bool,
+    /// Probation windows around full-search quads that decoded in the raw
+    /// decoder and were rejected by [`MarkerValidator`]: searched on every
+    /// tracked frame until the next full search so an entering tag is picked
+    /// up one frame earlier. On compact low-Hamming dictionaries (e.g. 16h5)
+    /// over real textured scenes, background clutter can populate probation
+    /// windows and add per-frame ROI thresholding even when every active tag
+    /// locks directly; disabled in [`Self::FAST_TRACK`].
+    pub probation_pass: bool,
     /// Direct corner-relock + decode fast path on locked tracked frames:
     /// refines each locked track's predicted corners directly on the
     /// full-resolution luma plane and verifies dark border, dictionary ID,
@@ -269,6 +277,7 @@ impl TrackedTagConfig {
         window_only_margin: 12.0,
         coarse_pass: true,
         fine_pass: true,
+        probation_pass: true,
         direct_relock: false,
         relock_velocity_extrapolation: false,
         relock_max_velocity_px: 48.0,
@@ -276,8 +285,8 @@ impl TrackedTagConfig {
 
     /// High-FPS embedded tracking preset (`TagTrackerConfig::FAST_TRACK`,
     /// `change_step: 16`, `coarse_pass: false`, `fine_pass: false`,
-    /// `direct_relock: true`, `relock_velocity_extrapolation: true`,
-    /// `relock_max_velocity_px: 48.0`).
+    /// `probation_pass: false`, `direct_relock: true`,
+    /// `relock_velocity_extrapolation: true`, `relock_max_velocity_px: 48.0`).
     ///
     /// On locked frames, attempts direct corner-relock + validated decode on
     /// the full-resolution luma plane using clamped temporal corner-velocity
@@ -291,6 +300,7 @@ impl TrackedTagConfig {
         change_step: 16,
         coarse_pass: false,
         fine_pass: false,
+        probation_pass: false,
         direct_relock: true,
         relock_velocity_extrapolation: true,
         ..Self::DEFAULT
@@ -524,6 +534,9 @@ pub struct TrackedTagDetector {
     /// last full search decoded and the validator turned away, searched on
     /// every tracked frame until the next full search. At most `max_tracks`.
     probation: Vec<TrackRoi>,
+    /// Whether probation windows are collected and searched on tracked frames
+    /// ([`TrackedTagConfig::probation_pass`]).
+    probation_pass: bool,
     /// The full search's detections of the current frame (id, refined
     /// corners), before the window pass.
     full_pairs: Vec<(u32, [PointF; 4])>,
@@ -621,7 +634,12 @@ impl TrackedTagDetector {
             recovered: TrackedTagOutput::default(),
             window_quads: ArucoQuads::default(),
             window_subpixel: RefinedCorners::default(),
-            probation: Vec::with_capacity(max_tracks),
+            probation: if config.probation_pass {
+                Vec::with_capacity(max_tracks)
+            } else {
+                Vec::new()
+            },
+            probation_pass: config.probation_pass,
             full_pairs: if config.full_window_pass {
                 Vec::with_capacity(config.tracking.max_tracks)
             } else {
@@ -726,6 +744,23 @@ impl TrackedTagDetector {
     /// Whether the direct corner-relock fast path is enabled.
     pub fn direct_relock(&self) -> bool {
         self.direct_relock
+    }
+
+    /// Enables or disables probation-window searching on tracked frames
+    /// ([`TrackedTagConfig::probation_pass`]).
+    pub fn with_probation_pass(mut self, enabled: bool) -> Self {
+        self.probation_pass = enabled;
+        if enabled {
+            self.probation.reserve(self.tracker.config().max_tracks);
+        } else {
+            self.probation.clear();
+        }
+        self
+    }
+
+    /// Whether probation-window searching is enabled on tracked frames.
+    pub fn probation_pass(&self) -> bool {
+        self.probation_pass
     }
 
     /// Enables or disables clamped temporal corner-velocity extrapolation
@@ -1290,13 +1325,14 @@ impl TrackedTagDetector {
                 result?;
                 report.unreadable = mark_unreadable_tracks(&mut self.tracker, &self.subpixel);
             }
-            if !self.probation.is_empty() {
+            if self.probation_pass && !self.probation.is_empty() {
                 eidos_core::dataflow::set_pass(eidos_core::dataflow::P_PROBATION);
                 let args = TrackedTagArgs {
                     frame,
                     level: level.windows(&self.search, &self.probation, frame_size)?,
                 };
-                report.probation_added = self.probation_pass(args, &mut report, out)?;
+                report.probation_added =
+                    self.probation_pass_with_executor(args, &mut report, out, exec)?;
             }
             if tracking.loss_search == LossSearch::SameFrame
                 && !all_relocked
@@ -1378,12 +1414,16 @@ impl TrackedTagDetector {
             );
             // The full search's detections; the window pass below adds to them.
             self.decode_subpixel_with_executor(frame, out, exec)?;
-            probation_windows_into(
-                &out.validated.rejected,
-                frame_size,
-                self.tracker.config().max_tracks,
-                &mut self.probation,
-            );
+            if self.probation_pass {
+                probation_windows_into(
+                    &out.validated.rejected,
+                    frame_size,
+                    self.tracker.config().max_tracks,
+                    &mut self.probation,
+                );
+            } else {
+                self.probation.clear();
+            }
             report.full_detections = out.validated.kept.items.len();
             self.full_pairs.clear();
             self.full_pairs.extend(detection_pairs(out));
@@ -2446,16 +2486,18 @@ impl TrackedTagDetector {
     /// The probation windows on a tracked frame: searched on the level at the
     /// window offset like a track's window, decoded, and merged into `out`
     /// as new detections. Returns how many were added.
-    fn probation_pass(
+    fn probation_pass_with_executor(
         &mut self,
         args: TrackedTagArgs<'_>,
         report: &mut TrackedFrameReport,
         out: &mut TrackedTagOutput,
+        exec: &impl eidos_core::BandExecutor,
     ) -> EidosResult<usize> {
         let _stage = StageScope::enter("tag.probation");
         let windows = core::mem::take(&mut self.probation);
         let mut window = core::mem::take(&mut self.recovered);
-        let result = self.probation_detections_into(args, &windows, &mut window);
+        let result =
+            self.probation_detections_into_with_executor(args, &windows, &mut window, exec);
         self.probation = windows;
         let added = match &result {
             Ok((pixels, decoded)) => {
@@ -2488,14 +2530,31 @@ impl TrackedTagDetector {
         windows: &[TrackRoi],
         out: &mut TrackedTagOutput,
     ) -> EidosResult<(u64, bool)> {
+        self.probation_detections_into_with_executor(
+            args,
+            windows,
+            out,
+            &eidos_core::InlineExecutor,
+        )
+    }
+
+    fn probation_detections_into_with_executor(
+        &mut self,
+        args: TrackedTagArgs<'_>,
+        windows: &[TrackRoi],
+        out: &mut TrackedTagOutput,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<(u64, bool)> {
         let frame_size = size_of_frame(args.frame);
         let level_size = size_of_frame(args.level);
-        let pixels = self.search.apply_windows_mask_into(
+        let pixels = self.search.apply_windows_mask_with_executor(
             args.level,
             windows,
             frame_size,
             false,
             &mut self.window_quads,
+            None,
+            exec,
         )?;
         rescale_quads_subpixel(
             &self.window_quads,
@@ -2508,7 +2567,7 @@ impl TrackedTagDetector {
             return Ok((pixels, false));
         }
         core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
-        let result = self.decode_subpixel(args.frame, out);
+        let result = self.decode_subpixel_with_executor(args.frame, out, exec);
         core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
         result.map(|()| (pixels, true))
     }

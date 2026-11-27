@@ -104,33 +104,35 @@ impl QuadDecoder {
         expected_id: u32,
         max_correction_bits: u8,
     ) -> Result<DecodedMarker, u8> {
-        let base = (expected_id as usize).saturating_mul(4);
         let mut best_rot = 0u8;
         let mut best_dist = u8::MAX;
         let mut tied = false;
-        if base + 4 <= self.tables.exact_keys.len()
-            && (self.tables.exact_meta[base] >> 2) == expected_id
-        {
-            for r in 0..4usize {
-                let d = fast_popcount(key ^ self.tables.exact_keys[base + r], self.tables.key_bits)
-                    as u8;
-                if d < best_dist {
-                    best_dist = d;
-                    best_rot = (self.tables.exact_meta[base + r] & 3) as u8;
-                    tied = false;
-                } else if d == best_dist {
-                    tied = true;
-                }
+
+        // O(1) direct lookup of `expected_id`'s 4 rotated codes in the static
+        // dictionary chunks (note: `self.tables.exact_keys` is sorted by key,
+        // not by marker ID).
+        let mut remaining = expected_id as usize;
+        let mut marker = None;
+        for chunk in self.dictionary.marker_chunks {
+            if remaining < chunk.len() {
+                marker = chunk.get(remaining).filter(|m| m.id == expected_id);
+                break;
             }
-        } else {
-            for (i, &meta) in self.tables.exact_meta.iter().enumerate() {
-                if (meta >> 2) != expected_id {
-                    continue;
+            remaining -= chunk.len();
+        }
+        let marker = marker.or_else(|| self.dictionary.marker_iter().find(|m| m.id == expected_id));
+        if let Some(marker) = marker {
+            let byte_count = packed_marker_bytes(self.dictionary.marker_size);
+            let key_bits = self.tables.key_bits;
+            for (rot, bytes) in marker.rotations.iter().enumerate() {
+                let mut target = 0u64;
+                for &b in bytes.iter().take(byte_count) {
+                    target = (target << 8) | u64::from(b);
                 }
-                let d = fast_popcount(key ^ self.tables.exact_keys[i], self.tables.key_bits) as u8;
+                let d = fast_popcount(key ^ target, key_bits) as u8;
                 if d < best_dist {
                     best_dist = d;
-                    best_rot = (meta & 3) as u8;
+                    best_rot = rot as u8;
                     tied = false;
                 } else if d == best_dist {
                     tied = true;

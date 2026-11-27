@@ -298,12 +298,20 @@ impl QuadDetectionDecoder {
         if candidates.is_empty() {
             return Ok(());
         }
+        let plane_guard =
+            StridedLumaGuard::from_frame(frame)?.ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "direct corner-relock needs a one-byte luma or Bayer8 plane",
+            })?;
+        let descriptor = frame.descriptor();
+        let frame_size = (descriptor.width, descriptor.height);
+        let grid_source = GridSource::Plane(plane_guard);
         if exec.worker_count() <= 1 || candidates.len() <= 1 {
             relock_range_into(
                 &self.decoder,
                 self.sampler.config().border_bits,
                 self.require_dark_border,
-                frame,
+                &grid_source,
+                frame_size,
                 candidates,
                 0..candidates.len(),
                 refiner_config,
@@ -337,6 +345,7 @@ impl QuadDetectionDecoder {
         let decoder = &self.decoder;
         let border_bits = self.sampler.config().border_bits;
         let require_dark_border = self.require_dark_border;
+        let grid_source_ref = &grid_source;
         let workers = &self.band_workers;
         let overflow =
             eidos_core::sync::Mutex::new(
@@ -361,7 +370,8 @@ impl QuadDetectionDecoder {
                     decoder,
                     border_bits,
                     require_dark_border,
-                    frame,
+                    grid_source_ref,
+                    frame_size,
                     candidates,
                     range,
                     refiner_config,
@@ -390,7 +400,8 @@ impl QuadDetectionDecoder {
                     decoder,
                     border_bits,
                     require_dark_border,
-                    frame,
+                    grid_source_ref,
+                    frame_size,
                     candidates,
                     range,
                     refiner_config,
@@ -708,7 +719,8 @@ fn relock_range_into(
     decoder: &QuadDecoder,
     border_bits: u8,
     require_dark_border: bool,
-    frame: &FrameLease,
+    grid_source: &GridSource<'_>,
+    frame_size: (u32, u32),
     candidates: &[RelockCandidate],
     range: core::ops::Range<usize>,
     refiner_config: crate::CornerRefinerConfig,
@@ -725,19 +737,12 @@ fn relock_range_into(
         return Ok(());
     }
 
-    let plane_guard =
-        StridedLumaGuard::from_frame(frame)?.ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "direct corner-relock needs a one-byte luma or Bayer8 plane",
-        })?;
-    let descriptor = frame.descriptor();
-    let frame_size = (descriptor.width, descriptor.height);
-    let width_i32 = descriptor.width as i32;
-    let height_i32 = descriptor.height as i32;
+    let width_i32 = frame_size.0 as i32;
+    let height_i32 = frame_size.1 as i32;
     let marker_size = usize::from(decoder.dictionary.marker_size);
     let border_usize = usize::from(border_bits);
     let sample_size = marker_size + border_usize * 2;
     let allowed = crate::decode::validate::allowed_correction_bits(decoder.dictionary, validation);
-    let grid_source = GridSource::Plane(plane_guard);
     let plane = grid_source.plane().expect("GridSource::Plane has plane");
     let mut grid = [0u8; MAX_GRID_CELLS];
 
@@ -814,7 +819,7 @@ fn relock_range_into(
                 }
             }
             let count = sample_full_grid_mean3x3_at(
-                &grid_source,
+                grid_source,
                 sample_corners,
                 sample_size,
                 placement,
@@ -875,7 +880,7 @@ fn relock_range_into(
                 decoder.dictionary,
                 validation,
                 border_bits,
-                &grid_source,
+                grid_source,
                 frame_size,
                 &candidate,
                 sample_corners,
@@ -1264,6 +1269,11 @@ fn decode_quads_into(
                         decoder.nearest_distance(key)
                     }))
                 };
+                // Compact 16-bit zero-correction dictionaries (e.g. AprilTag 16h5)
+                // have >60% random clutter collision inside a Hamming-3 ball; cap
+                // their retry slack to 1 bit (~3% clutter rate) so full/ROI search
+                // does not run expensive corner refinement on background clutter.
+                let compact_zero_corr = marker_size <= 4;
                 if placement == CellPlacement::Bilinear {
                     near_miss = match &first {
                         Ok(_) => true,
@@ -1273,10 +1283,13 @@ fn decode_quads_into(
                             } else if *max >= 2 {
                                 *best_distance <= max.saturating_add(PERSPECTIVE_RETRY_SLACK_BITS)
                             } else {
-                                measure_low_corr_nearest().is_some_and(|dist| {
-                                    dist <= u32::from(*max)
-                                        + u32::from(PERSPECTIVE_RETRY_SLACK_BITS)
-                                })
+                                let slack = if compact_zero_corr && *max == 0 {
+                                    1
+                                } else {
+                                    u32::from(PERSPECTIVE_RETRY_SLACK_BITS)
+                                };
+                                measure_low_corr_nearest()
+                                    .is_some_and(|dist| dist <= u32::from(*max) + slack)
                             }
                         }
                         Err(_) => false,
@@ -1307,9 +1320,13 @@ fn decode_quads_into(
                             } else if *max >= 2 {
                                 *best_distance <= max.saturating_add(1)
                             } else {
-                                measure_low_corr_nearest().is_some_and(|dist| {
-                                    dist <= u32::from(*max) + LOW_CORRECTION_RETRY_SLACK
-                                })
+                                let slack = if compact_zero_corr && *max == 0 {
+                                    1
+                                } else {
+                                    LOW_CORRECTION_RETRY_SLACK
+                                };
+                                measure_low_corr_nearest()
+                                    .is_some_and(|dist| dist <= u32::from(*max) + slack)
                             }
                         }
                         Err(_) => false,
