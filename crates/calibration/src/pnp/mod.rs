@@ -35,6 +35,7 @@ use eidos_core::prelude::*;
 pub mod f32_filter;
 pub mod f32_multicam;
 pub mod f32_multitag;
+pub mod f32_ray;
 mod f32_square;
 mod general;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
@@ -52,6 +53,10 @@ pub use f32_multicam::{
 pub use f32_multitag::{
     MultiTagConfigF32, MultiTagPoseSolutionF32, Se3F32, TagFieldObservationF32, TagFieldPoseF32,
     estimate_multitag_pose_f32,
+};
+pub use f32_ray::{
+    intersect_ray_plane_f32, project_pixel_to_plane_f32, try_unproject_pixel_ray_f32,
+    unproject_pixel_ray_f32,
 };
 pub use f32_square::{
     CameraCalibrationF32, PoseCandidateF32, PreparedCameraF32, Se3TransformF32,

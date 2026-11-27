@@ -49,7 +49,7 @@ pub struct TagFieldObservationF32 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MultiTagConfigF32 {
     /// Maximum damped Gauss-Newton / Levenberg-Marquardt refinement iterations
-    /// (default: `5`; `0` returns the best disambiguated IPPE seed directly).
+    /// (default: `6`; `0` returns the best disambiguated IPPE seed directly).
     pub max_iterations: u8,
     /// Huber robust-loss transition threshold in pixels (`<= 0.0` disables
     /// robust weighting and minimizes plain squared reprojection error).
@@ -60,12 +60,54 @@ pub struct MultiTagConfigF32 {
 }
 
 impl MultiTagConfigF32 {
-    /// Default configuration: 5 LM iterations, 3.0 px Huber threshold, 1+ tags.
+    /// Default configuration: 6 LM iterations, 1.5 px Huber M-estimator IRLS
+    /// threshold (full L2 efficiency on clean sub-pixel corners while bounding
+    /// outlier corner glitches and bumped mounts), 1+ tags.
     pub const DEFAULT: Self = Self {
-        max_iterations: 5,
-        huber_delta_px: 3.0,
+        max_iterations: 6,
+        huber_delta_px: 1.5,
         min_tags: 1,
     };
+}
+
+/// Huber M-estimator loss evaluated purely via `rsqrt_positive_f32` (zero
+/// division, zero `libm`):
+/// - Exact quadratic L2 core `0.5 * r^2` for `r <= delta` (full sub-pixel
+///   efficiency on clean corners).
+/// - Stage 1 (`redescend == false`): globally convex classic Huber
+///   `delta * (r - 0.5 * delta)` for `r > delta` (wide convergence basin from
+///   noisy IPPE seeds).
+/// - Stage 2 (`redescend == true`): $C^1$-smooth bounded redescending Huber
+///   `delta^2 * (1.0 - 0.5 * (delta / r)^2)` for `r > delta` (high breakdown
+///   point against gross 8–12 px corner glitches and bumped tag mounts).
+#[inline(always)]
+pub(super) fn huber_loss_f32(r2: f32, delta: f32, delta2: f32, redescend: bool) -> f32 {
+    if r2 <= delta2 {
+        return 0.5 * r2;
+    }
+    if !redescend {
+        delta * (sqrt_nonneg_f32(r2) - 0.5 * delta)
+    } else {
+        let u = (delta * rsqrt_positive_f32(r2)).min(1.0);
+        delta2 * (1.0 - 0.5 * u * u)
+    }
+}
+
+/// Exact $C^1$-matched branchless IRLS weight `rho'(r) / r` for
+/// [`huber_loss_f32`] via `rsqrt_positive_f32` (zero division, zero `libm`):
+/// - Stage 1 (`redescend == false`): exact Huber IRLS weight
+///   `u = min(1.0, delta / r)`.
+/// - Stage 2 (`redescend == true`): redescending polish `u^4` (`1.0` inside
+///   `delta`, `(delta / r)^4` outside `delta`).
+#[inline(always)]
+pub(super) fn huber_irls_weight_f32(r2: f32, delta: f32, delta2: f32, redescend: bool) -> f32 {
+    let u = (delta * rsqrt_positive_f32(r2.max(delta2))).min(1.0);
+    if !redescend {
+        u
+    } else {
+        let u2 = u * u;
+        u2 * u2
+    }
 }
 
 impl Default for MultiTagConfigF32 {
@@ -172,6 +214,7 @@ fn eval_multitag_cost(
     camera: &PreparedCameraF32,
     cam_from_field: &Se3F32,
     huber_delta: f32,
+    redescend: bool,
 ) -> (usize, f32, f32) {
     let use_huber = huber_delta > 0.0 && huber_delta.is_finite();
     let delta2 = huber_delta * huber_delta;
@@ -193,9 +236,8 @@ fn eval_multitag_cost(
             let dv = c[1] - p.1;
             let r2 = du * du + dv * dv;
             sse += r2;
-            if use_huber && r2 > delta2 {
-                let r = sqrt_nonneg_f32(r2);
-                cost += huber_delta * (r - 0.5 * huber_delta);
+            if use_huber {
+                cost += huber_loss_f32(r2, huber_delta, delta2, redescend);
             } else {
                 cost += 0.5 * r2;
             }
@@ -343,6 +385,7 @@ fn build_normal_equations_f32(
     camera: &PreparedCameraF32,
     cam_from_field: &Se3F32,
     huber_delta: f32,
+    redescend: bool,
 ) -> ([[f32; 6]; 6], [f32; 6], usize) {
     let use_huber = huber_delta > 0.0 && huber_delta.is_finite();
     let delta2 = huber_delta * huber_delta;
@@ -374,8 +417,8 @@ fn build_normal_equations_f32(
             let ru = obs.corners[k][0] - proj[0];
             let rv = obs.corners[k][1] - proj[1];
             let r2 = ru * ru + rv * rv;
-            let w = if use_huber && r2 > delta2 {
-                huber_delta * rsqrt_positive_f32(r2)
+            let w = if use_huber {
+                huber_irls_weight_f32(r2, huber_delta, delta2, redescend)
             } else {
                 1.0
             };
@@ -467,7 +510,7 @@ pub fn estimate_multitag_pose_f32(
         for branch in branches.into_iter().flatten() {
             let cand = branch.compose(&tag_from_field);
             let (vis, cost, _) =
-                eval_multitag_cost(observations, camera, &cand, config.huber_delta_px);
+                eval_multitag_cost(observations, camera, &cand, config.huber_delta_px, false);
             if vis == 0 || !cost.is_finite() {
                 continue;
             }
@@ -479,92 +522,139 @@ pub fn estimate_multitag_pose_f32(
         }
     }
 
-    let mut pose = best_pose?;
+    let seed_pose = best_pose?;
+    let mut pose = seed_pose;
     let mut cur_visible = best_visible;
     let mut cur_cost = best_cost;
 
-    // 2. Damped 6x6 Levenberg-Marquardt joint refinement over all `4 * N` corners.
-    let mut lambda = 1e-3f32;
+    // 2. Two-stage graduated damped 6x6 LM over all `4 * N` corners:
+    //    Stage 1 uses globally convex Huber IRLS (`min(1, delta / r)`) to pull
+    //    all clean tags together from any noisy IPPE seed; when `N >= 3`,
+    //    Stage 2 compares the Stage 1 pose against the winning IPPE seed under
+    //    the bounded $C^1$ redescending Huber loss and polishes with `u^4`
+    //    weights to eliminate bias from high-leverage mount bumps and glitches.
+    let use_huber = config.huber_delta_px > 0.0 && config.huber_delta_px.is_finite();
+    let (stage1_iters, stage2_iters) =
+        if use_huber && valid_count >= 3 && config.max_iterations >= 4 {
+            let s2 = (config.max_iterations / 2).clamp(2, 3);
+            (config.max_iterations - s2, s2)
+        } else {
+            (config.max_iterations, 0)
+        };
     let mut accepted_iters = 0u8;
-    for _ in 0..config.max_iterations {
-        let (h, g, corner_count) =
-            build_normal_equations_f32(observations, camera, &pose, config.huber_delta_px);
-        if corner_count < 3 {
-            break;
+    for (stage_iters, redescend) in [(stage1_iters, false), (stage2_iters, true)] {
+        if stage_iters == 0 {
+            continue;
         }
-        let mut accepted = false;
-        let mut tiny_step = false;
-        for _ in 0..4 {
-            let mut damped = h;
-            for (i, row) in damped.iter_mut().enumerate() {
-                row[i] += lambda * row[i].max(1e-6);
+        if redescend {
+            let (v, c, _) =
+                eval_multitag_cost(observations, camera, &pose, config.huber_delta_px, true);
+            let (sv, sc, _) = eval_multitag_cost(
+                observations,
+                camera,
+                &seed_pose,
+                config.huber_delta_px,
+                true,
+            );
+            if sv >= v && sc.is_finite() && (!c.is_finite() || sc < c) {
+                pose = seed_pose;
+                cur_visible = sv;
+                cur_cost = sc;
+            } else {
+                cur_visible = v;
+                cur_cost = c;
             }
-            let Some(step) = cholesky_solve_6x6_f32(&damped, &g) else {
+        }
+        let mut lambda = 1e-3f32;
+        for _ in 0..stage_iters {
+            let (h, g, corner_count) = build_normal_equations_f32(
+                observations,
+                camera,
+                &pose,
+                config.huber_delta_px,
+                redescend,
+            );
+            if corner_count < 3 {
+                break;
+            }
+            let mut accepted = false;
+            let mut tiny_step = false;
+            for _ in 0..4 {
+                let mut damped = h;
+                for (i, row) in damped.iter_mut().enumerate() {
+                    row[i] += lambda * row[i].max(1e-6);
+                }
+                let Some(step) = cholesky_solve_6x6_f32(&damped, &g) else {
+                    lambda *= 10.0;
+                    if lambda > 1e6 {
+                        break;
+                    }
+                    continue;
+                };
+                let step_sq = step[0] * step[0]
+                    + step[1] * step[1]
+                    + step[2] * step[2]
+                    + step[3] * step[3]
+                    + step[4] * step[4]
+                    + step[5] * step[5];
+                let rot_sq = step[0] * step[0] + step[1] * step[1] + step[2] * step[2];
+                if rot_sq > 1.0 {
+                    lambda *= 10.0;
+                    if lambda > 1e6 {
+                        break;
+                    }
+                    continue;
+                }
+                let dr = so3_exp_f32([step[0], step[1], step[2]]);
+                let rt = [
+                    dr[0][0] * pose.translation[0]
+                        + dr[0][1] * pose.translation[1]
+                        + dr[0][2] * pose.translation[2]
+                        + step[3],
+                    dr[1][0] * pose.translation[0]
+                        + dr[1][1] * pose.translation[1]
+                        + dr[1][2] * pose.translation[2]
+                        + step[4],
+                    dr[2][0] * pose.translation[0]
+                        + dr[2][1] * pose.translation[1]
+                        + dr[2][2] * pose.translation[2]
+                        + step[5],
+                ];
+                let cand = Se3F32 {
+                    rotation: mat3_mul_f32(dr, pose.rotation),
+                    translation: rt,
+                };
+                let (cand_vis, cand_cost, _) = eval_multitag_cost(
+                    observations,
+                    camera,
+                    &cand,
+                    config.huber_delta_px,
+                    redescend,
+                );
+                if cand_vis >= cur_visible && cand_cost.is_finite() && cand_cost <= cur_cost {
+                    pose = cand;
+                    cur_visible = cand_vis;
+                    cur_cost = cand_cost;
+                    lambda = (lambda * 0.3).max(1e-7);
+                    accepted_iters = accepted_iters.saturating_add(1);
+                    accepted = true;
+                    tiny_step = step_sq < 1e-12;
+                    break;
+                }
                 lambda *= 10.0;
                 if lambda > 1e6 {
                     break;
                 }
-                continue;
-            };
-            let step_sq = step[0] * step[0]
-                + step[1] * step[1]
-                + step[2] * step[2]
-                + step[3] * step[3]
-                + step[4] * step[4]
-                + step[5] * step[5];
-            // Clamp pathological steps (> 1 rad or > 10 m) via higher damping.
-            let rot_sq = step[0] * step[0] + step[1] * step[1] + step[2] * step[2];
-            if rot_sq > 1.0 {
-                lambda *= 10.0;
-                if lambda > 1e6 {
-                    break;
-                }
-                continue;
             }
-            let dr = so3_exp_f32([step[0], step[1], step[2]]);
-            let rt = [
-                dr[0][0] * pose.translation[0]
-                    + dr[0][1] * pose.translation[1]
-                    + dr[0][2] * pose.translation[2]
-                    + step[3],
-                dr[1][0] * pose.translation[0]
-                    + dr[1][1] * pose.translation[1]
-                    + dr[1][2] * pose.translation[2]
-                    + step[4],
-                dr[2][0] * pose.translation[0]
-                    + dr[2][1] * pose.translation[1]
-                    + dr[2][2] * pose.translation[2]
-                    + step[5],
-            ];
-            let cand = Se3F32 {
-                rotation: mat3_mul_f32(dr, pose.rotation),
-                translation: rt,
-            };
-            let (cand_vis, cand_cost, _) =
-                eval_multitag_cost(observations, camera, &cand, config.huber_delta_px);
-            if cand_vis >= cur_visible && cand_cost.is_finite() && cand_cost <= cur_cost {
-                pose = cand;
-                cur_visible = cand_vis;
-                cur_cost = cand_cost;
-                lambda = (lambda * 0.3).max(1e-7);
-                accepted_iters = accepted_iters.saturating_add(1);
-                accepted = true;
-                tiny_step = step_sq < 1e-12;
+            if !accepted || tiny_step {
                 break;
             }
-            lambda *= 10.0;
-            if lambda > 1e6 {
-                break;
-            }
-        }
-        if !accepted || tiny_step {
-            break;
         }
     }
 
     pose.rotation = orthonormalize_rot_f32(pose.rotation);
     let (inlier_tags, _, final_sse) =
-        eval_multitag_cost(observations, camera, &pose, config.huber_delta_px);
+        eval_multitag_cost(observations, camera, &pose, config.huber_delta_px, false);
     if inlier_tags < min_tags {
         return None;
     }
@@ -998,5 +1088,159 @@ mod tests {
                 "trial {trial}: yaw flip / large rotation error {dr_deg:.3} deg"
             );
         }
+    }
+
+    #[test]
+    fn multitag_f32_huber_irls_rejects_corner_glitch_and_mount_bump_vs_pure_l2() {
+        let cal64 = CameraCalibration {
+            intrinsics: CameraIntrinsics::new(910.0, 908.0, 640.0, 360.0),
+            distortion: DistortionCoefficients {
+                k1: -0.20,
+                k2: 0.06,
+                ..DistortionCoefficients::default()
+            },
+            undistort_iters: 5,
+            lens_model: LensModel::Pinhole,
+        };
+        let cal32 = CameraCalibrationF32::from_calibration(&cal64);
+        let prep = PreparedCameraF32::new(&cal32).expect("prep");
+        let side = 0.16f64;
+
+        let field_tags = [
+            Se3Transform {
+                rotation: rodrigues_to_matrix(RodriguesVector {
+                    x: 0.0,
+                    y: 0.0,
+                    z: 0.0,
+                }),
+                translation: Translation3 {
+                    x: -0.45,
+                    y: -0.20,
+                    z: 0.0,
+                },
+            },
+            Se3Transform {
+                rotation: rodrigues_to_matrix(RodriguesVector {
+                    x: 0.0,
+                    y: 0.22,
+                    z: 0.0,
+                }),
+                translation: Translation3 {
+                    x: 0.42,
+                    y: -0.18,
+                    z: 0.08,
+                },
+            },
+            Se3Transform {
+                rotation: rodrigues_to_matrix(RodriguesVector {
+                    x: 0.10,
+                    y: -0.20,
+                    z: 0.04,
+                }),
+                translation: Translation3 {
+                    x: -0.36,
+                    y: 0.25,
+                    z: -0.05,
+                },
+            },
+            Se3Transform {
+                rotation: rodrigues_to_matrix(RodriguesVector {
+                    x: -0.08,
+                    y: 0.16,
+                    z: -0.06,
+                }),
+                translation: Translation3 {
+                    x: 0.40,
+                    y: 0.24,
+                    z: 0.10,
+                },
+            },
+        ];
+
+        let truth = Se3Transform {
+            rotation: rodrigues_to_matrix(RodriguesVector {
+                x: 0.12,
+                y: -0.18,
+                z: 0.07,
+            }),
+            translation: Translation3 {
+                x: 0.12,
+                y: -0.04,
+                z: 1.85,
+            },
+        };
+
+        let make_clean = || -> [TagFieldObservationF32; 4] {
+            core::array::from_fn(|i| TagFieldObservationF32 {
+                field_pose: TagFieldPoseF32 {
+                    tag_id: i as u16,
+                    tag_size_m: side as f32,
+                    field_from_tag: se3_to_f32(&field_tags[i]),
+                },
+                corners: project_tag_corners_f64(&truth, &field_tags[i], side, &cal64),
+            })
+        };
+
+        let pose_err = |sol: &MultiTagPoseSolutionF32| -> (f64, f64) {
+            let dt_mm = ((f64::from(sol.camera_from_field.translation[0]) - truth.translation.x)
+                .powi(2)
+                + (f64::from(sol.camera_from_field.translation[1]) - truth.translation.y).powi(2)
+                + (f64::from(sol.camera_from_field.translation[2]) - truth.translation.z).powi(2))
+            .sqrt()
+                * 1000.0;
+            let dr_deg = rotation_angle_between(
+                &rot_f32_to_f64(sol.camera_from_field.rotation),
+                &truth.rotation,
+            )
+            .to_degrees();
+            (dt_mm, dr_deg)
+        };
+
+        let l2_cfg = MultiTagConfigF32 {
+            max_iterations: 6,
+            huber_delta_px: 0.0,
+            min_tags: 1,
+        };
+        let huber_cfg = MultiTagConfigF32::DEFAULT;
+
+        // 1. Clean tags: pure L2 (`huber_delta_px = 0.0`) still recovers sub-mm accuracy.
+        let clean = make_clean();
+        let sol_clean_l2 = estimate_multitag_pose_f32(&clean, &prep, &l2_cfg).expect("clean l2");
+        let (dt_clean, dr_clean) = pose_err(&sol_clean_l2);
+        assert!(
+            dt_clean < 0.5 && dr_clean < 0.1,
+            "clean L2: dt={dt_clean:.4}mm dr={dr_clean:.4}deg"
+        );
+
+        // 2. Single-corner 12 px glitch on tag 3 (1 of 4 tags): Huber IRLS stays < 1 mm / < 0.15 deg.
+        let mut glitch = make_clean();
+        glitch[3].corners[1][0] += 9.6;
+        glitch[3].corners[1][1] -= 7.2; // 12.0 px corner glitch
+        let sol_glitch_huber =
+            estimate_multitag_pose_f32(&glitch, &prep, &huber_cfg).expect("glitch huber");
+        let sol_glitch_l2 = estimate_multitag_pose_f32(&glitch, &prep, &l2_cfg).expect("glitch l2");
+        let (dt_gh, dr_gh) = pose_err(&sol_glitch_huber);
+        let (dt_gl, _) = pose_err(&sol_glitch_l2);
+        assert!(
+            dt_gh < 1.0 && dr_gh < 0.15 && dt_gh < dt_gl * 0.5,
+            "corner glitch: huber=({dt_gh:.3}mm, {dr_gh:.4}deg) vs l2={dt_gl:.3}mm"
+        );
+
+        // 3. Whole-tag 10 px mount bump on tag 3 (all 4 corners shifted):
+        //    Huber IRLS stays < 1.0 mm / < 0.15 deg while pure L2 degrades sharply.
+        let mut bumped = make_clean();
+        for c in &mut bumped[3].corners {
+            c[0] += 8.0;
+            c[1] -= 6.0; // 10.0 px mount bump
+        }
+        let sol_bump_huber =
+            estimate_multitag_pose_f32(&bumped, &prep, &huber_cfg).expect("bump huber");
+        let sol_bump_l2 = estimate_multitag_pose_f32(&bumped, &prep, &l2_cfg).expect("bump l2");
+        let (dt_bh, dr_bh) = pose_err(&sol_bump_huber);
+        let (dt_bl, _) = pose_err(&sol_bump_l2);
+        assert!(
+            dt_bh < 1.0 && dr_bh < 0.15 && dt_bh < dt_bl * 0.4,
+            "mount bump: huber=({dt_bh:.3}mm, {dr_bh:.4}deg) vs l2={dt_bl:.3}mm"
+        );
     }
 }

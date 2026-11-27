@@ -261,7 +261,7 @@ impl PreparedCameraF32 {
     }
 
     #[inline(always)]
-    fn unproject_pixel(&self, pixel: [f32; 2]) -> Option<[f32; 2]> {
+    pub(super) fn unproject_pixel(&self, pixel: [f32; 2]) -> Option<[f32; 2]> {
         let y = (pixel[1] - self.cal.cy) * self.inv_fy;
         let x = if self.has_skew {
             (pixel[0] - self.cal.cx - self.cal.skew * y) * self.inv_fx

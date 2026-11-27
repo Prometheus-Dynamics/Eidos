@@ -19,12 +19,11 @@
 //! division, and zero `libm` trig/sqrt calls on the hot path.
 
 use super::f32_multitag::{
-    Se3F32, TagFieldPoseF32, cholesky_solve_6x6_f32, mat3_mul_f32, orthonormalize_rot_f32,
-    so3_exp_f32, tag_field_corners,
+    Se3F32, TagFieldPoseF32, cholesky_solve_6x6_f32, huber_irls_weight_f32, huber_loss_f32,
+    mat3_mul_f32, orthonormalize_rot_f32, so3_exp_f32, tag_field_corners,
 };
 use super::f32_square::{
-    PreparedCameraF32, inv_z4_f32, rsqrt_positive_f32, solve_square_pnp_prepared_f32,
-    sqrt_nonneg_f32,
+    PreparedCameraF32, inv_z4_f32, solve_square_pnp_prepared_f32, sqrt_nonneg_f32,
 };
 
 /// Calibrated intrinsics and rigid mounting pose of one camera on a multi-camera
@@ -66,7 +65,7 @@ pub struct MultiCamTagObservationF32 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MultiCamConfigF32 {
     /// Maximum damped Gauss-Newton / Levenberg-Marquardt iterations
-    /// (default: `5`; `0` returns the best disambiguated IPPE seed directly).
+    /// (default: `6`; `0` returns the best disambiguated IPPE seed directly).
     pub max_iterations: u8,
     /// Huber robust-loss transition threshold in pixels (`<= 0.0` disables
     /// robust weighting and minimizes plain squared reprojection error).
@@ -77,10 +76,12 @@ pub struct MultiCamConfigF32 {
 }
 
 impl MultiCamConfigF32 {
-    /// Default configuration: 5 LM iterations, 3.0 px Huber threshold, 1+ tags.
+    /// Default configuration: 6 LM iterations, 1.5 px Huber M-estimator IRLS
+    /// threshold (full L2 efficiency on clean sub-pixel corners while bounding
+    /// outlier corner glitches and bumped mounts), 1+ tags.
     pub const DEFAULT: Self = Self {
-        max_iterations: 5,
-        huber_delta_px: 3.0,
+        max_iterations: 6,
+        huber_delta_px: 1.5,
         min_tags: 1,
     };
 }
@@ -178,6 +179,7 @@ fn eval_multicam_cost(
     observations: &[MultiCamTagObservationF32],
     robot_from_field: &Se3F32,
     huber_delta: f32,
+    redescend: bool,
 ) -> (usize, u8, f32, f32) {
     let use_huber = huber_delta > 0.0 && huber_delta.is_finite();
     let delta2 = huber_delta * huber_delta;
@@ -207,9 +209,8 @@ fn eval_multicam_cost(
             let dv = c[1] - p.1;
             let r2 = du * du + dv * dv;
             sse += r2;
-            if use_huber && r2 > delta2 {
-                let r = sqrt_nonneg_f32(r2);
-                cost += huber_delta * (r - 0.5 * huber_delta);
+            if use_huber {
+                cost += huber_loss_f32(r2, huber_delta, delta2, redescend);
             } else {
                 cost += 0.5 * r2;
             }
@@ -231,6 +232,7 @@ fn build_multicam_normal_equations_f32(
     observations: &[MultiCamTagObservationF32],
     robot_from_field: &Se3F32,
     huber_delta: f32,
+    redescend: bool,
 ) -> ([[f32; 6]; 6], [f32; 6], usize) {
     let use_huber = huber_delta > 0.0 && huber_delta.is_finite();
     let delta2 = huber_delta * huber_delta;
@@ -272,8 +274,8 @@ fn build_multicam_normal_equations_f32(
             let ru = obs.corners[k][0] - proj[0];
             let rv = obs.corners[k][1] - proj[1];
             let r2 = ru * ru + rv * rv;
-            let w = if use_huber && r2 > delta2 {
-                huber_delta * rsqrt_positive_f32(r2)
+            let w = if use_huber {
+                huber_irls_weight_f32(r2, huber_delta, delta2, redescend)
             } else {
                 1.0
             };
@@ -388,7 +390,7 @@ pub fn estimate_multicam_field_pose_f32(
             let robot_from_tag = cam.robot_from_camera.compose(&cam_from_tag);
             let cand = robot_from_tag.compose(&tag_from_field);
             let (vis, _, cost, _) =
-                eval_multicam_cost(cameras, observations, &cand, config.huber_delta_px);
+                eval_multicam_cost(cameras, observations, &cand, config.huber_delta_px, false);
             if vis == 0 || !cost.is_finite() {
                 continue;
             }
@@ -400,95 +402,139 @@ pub fn estimate_multicam_field_pose_f32(
         }
     }
 
-    let mut pose = best_pose?;
+    let seed_pose = best_pose?;
+    let mut pose = seed_pose;
     let mut cur_visible = best_visible;
     let mut cur_cost = best_cost;
 
-    // 2. Damped 6x6 Levenberg-Marquardt joint refinement over all cameras' corners.
-    let mut lambda = 1e-3f32;
+    // 2. Two-stage graduated damped 6x6 LM over all cameras' corners:
+    //    Stage 1 uses globally convex Huber IRLS (`min(1, delta / r)`) to pull
+    //    all clean cameras together from any noisy IPPE seed; when `M >= 3`,
+    //    Stage 2 compares the Stage 1 pose against the winning IPPE seed under
+    //    the bounded $C^1$ redescending Huber loss and polishes with `u^4`
+    //    weights to eliminate bias from high-leverage bumped mounts/glitches.
+    let use_huber = config.huber_delta_px > 0.0 && config.huber_delta_px.is_finite();
+    let (stage1_iters, stage2_iters) =
+        if use_huber && valid_count >= 3 && config.max_iterations >= 4 {
+            let s2 = (config.max_iterations / 2).clamp(2, 3);
+            (config.max_iterations - s2, s2)
+        } else {
+            (config.max_iterations, 0)
+        };
     let mut accepted_iters = 0u8;
-    for _ in 0..config.max_iterations {
-        let (h, g, corner_count) = build_multicam_normal_equations_f32(
-            cameras,
-            observations,
-            &pose,
-            config.huber_delta_px,
-        );
-        if corner_count < 3 {
-            break;
+    for (stage_iters, redescend) in [(stage1_iters, false), (stage2_iters, true)] {
+        if stage_iters == 0 {
+            continue;
         }
-        let mut accepted = false;
-        let mut tiny_step = false;
-        for _ in 0..4 {
-            let mut damped = h;
-            for (i, row) in damped.iter_mut().enumerate() {
-                row[i] += lambda * row[i].max(1e-6);
+        if redescend {
+            let (v, _, c, _) =
+                eval_multicam_cost(cameras, observations, &pose, config.huber_delta_px, true);
+            let (sv, _, sc, _) = eval_multicam_cost(
+                cameras,
+                observations,
+                &seed_pose,
+                config.huber_delta_px,
+                true,
+            );
+            if sv >= v && sc.is_finite() && (!c.is_finite() || sc < c) {
+                pose = seed_pose;
+                cur_visible = sv;
+                cur_cost = sc;
+            } else {
+                cur_visible = v;
+                cur_cost = c;
             }
-            let Some(step) = cholesky_solve_6x6_f32(&damped, &g) else {
+        }
+        let mut lambda = 1e-3f32;
+        for _ in 0..stage_iters {
+            let (h, g, corner_count) = build_multicam_normal_equations_f32(
+                cameras,
+                observations,
+                &pose,
+                config.huber_delta_px,
+                redescend,
+            );
+            if corner_count < 3 {
+                break;
+            }
+            let mut accepted = false;
+            let mut tiny_step = false;
+            for _ in 0..4 {
+                let mut damped = h;
+                for (i, row) in damped.iter_mut().enumerate() {
+                    row[i] += lambda * row[i].max(1e-6);
+                }
+                let Some(step) = cholesky_solve_6x6_f32(&damped, &g) else {
+                    lambda *= 10.0;
+                    if lambda > 1e6 {
+                        break;
+                    }
+                    continue;
+                };
+                let step_sq = step[0] * step[0]
+                    + step[1] * step[1]
+                    + step[2] * step[2]
+                    + step[3] * step[3]
+                    + step[4] * step[4]
+                    + step[5] * step[5];
+                let rot_sq = step[0] * step[0] + step[1] * step[1] + step[2] * step[2];
+                if rot_sq > 1.0 {
+                    lambda *= 10.0;
+                    if lambda > 1e6 {
+                        break;
+                    }
+                    continue;
+                }
+                let dr = so3_exp_f32([step[0], step[1], step[2]]);
+                let rt = [
+                    dr[0][0] * pose.translation[0]
+                        + dr[0][1] * pose.translation[1]
+                        + dr[0][2] * pose.translation[2]
+                        + step[3],
+                    dr[1][0] * pose.translation[0]
+                        + dr[1][1] * pose.translation[1]
+                        + dr[1][2] * pose.translation[2]
+                        + step[4],
+                    dr[2][0] * pose.translation[0]
+                        + dr[2][1] * pose.translation[1]
+                        + dr[2][2] * pose.translation[2]
+                        + step[5],
+                ];
+                let cand = Se3F32 {
+                    rotation: mat3_mul_f32(dr, pose.rotation),
+                    translation: rt,
+                };
+                let (cand_vis, _, cand_cost, _) = eval_multicam_cost(
+                    cameras,
+                    observations,
+                    &cand,
+                    config.huber_delta_px,
+                    redescend,
+                );
+                if cand_vis >= cur_visible && cand_cost.is_finite() && cand_cost <= cur_cost {
+                    pose = cand;
+                    cur_visible = cand_vis;
+                    cur_cost = cand_cost;
+                    lambda = (lambda * 0.3).max(1e-7);
+                    accepted_iters = accepted_iters.saturating_add(1);
+                    accepted = true;
+                    tiny_step = step_sq < 1e-12;
+                    break;
+                }
                 lambda *= 10.0;
                 if lambda > 1e6 {
                     break;
                 }
-                continue;
-            };
-            let step_sq = step[0] * step[0]
-                + step[1] * step[1]
-                + step[2] * step[2]
-                + step[3] * step[3]
-                + step[4] * step[4]
-                + step[5] * step[5];
-            let rot_sq = step[0] * step[0] + step[1] * step[1] + step[2] * step[2];
-            if rot_sq > 1.0 {
-                lambda *= 10.0;
-                if lambda > 1e6 {
-                    break;
-                }
-                continue;
             }
-            let dr = so3_exp_f32([step[0], step[1], step[2]]);
-            let rt = [
-                dr[0][0] * pose.translation[0]
-                    + dr[0][1] * pose.translation[1]
-                    + dr[0][2] * pose.translation[2]
-                    + step[3],
-                dr[1][0] * pose.translation[0]
-                    + dr[1][1] * pose.translation[1]
-                    + dr[1][2] * pose.translation[2]
-                    + step[4],
-                dr[2][0] * pose.translation[0]
-                    + dr[2][1] * pose.translation[1]
-                    + dr[2][2] * pose.translation[2]
-                    + step[5],
-            ];
-            let cand = Se3F32 {
-                rotation: mat3_mul_f32(dr, pose.rotation),
-                translation: rt,
-            };
-            let (cand_vis, _, cand_cost, _) =
-                eval_multicam_cost(cameras, observations, &cand, config.huber_delta_px);
-            if cand_vis >= cur_visible && cand_cost.is_finite() && cand_cost <= cur_cost {
-                pose = cand;
-                cur_visible = cand_vis;
-                cur_cost = cand_cost;
-                lambda = (lambda * 0.3).max(1e-7);
-                accepted_iters = accepted_iters.saturating_add(1);
-                accepted = true;
-                tiny_step = step_sq < 1e-12;
+            if !accepted || tiny_step {
                 break;
             }
-            lambda *= 10.0;
-            if lambda > 1e6 {
-                break;
-            }
-        }
-        if !accepted || tiny_step {
-            break;
         }
     }
 
     pose.rotation = orthonormalize_rot_f32(pose.rotation);
     let (inlier_tags, cameras_used, _, final_sse) =
-        eval_multicam_cost(cameras, observations, &pose, config.huber_delta_px);
+        eval_multicam_cost(cameras, observations, &pose, config.huber_delta_px, false);
     if inlier_tags < min_tags {
         return None;
     }
@@ -837,5 +883,143 @@ mod tests {
                 "trial {trial}: multi-camera yaw flip detected (dr={dr_deg:.2} deg)"
             );
         }
+    }
+
+    #[test]
+    fn multicam_f32_huber_irls_rejects_outlier_tag_vs_pure_l2() {
+        let side = 0.1651f64;
+        let cal64 = CameraCalibration {
+            intrinsics: CameraIntrinsics::new(900.0, 900.0, 640.0, 360.0),
+            distortion: DistortionCoefficients {
+                k1: -0.18,
+                k2: 0.05,
+                ..DistortionCoefficients::default()
+            },
+            undistort_iters: 5,
+            lens_model: LensModel::Pinhole,
+        };
+        let cal32 = CameraCalibrationF32::from_calibration(&cal64);
+        let prep = PreparedCameraF32::new(&cal32).expect("prep");
+
+        let mounts = [
+            make_se3(0.05, -0.35, 0.02, -0.22, -0.10, 0.25),
+            make_se3(-0.04, 0.38, -0.02, 0.24, -0.08, 0.22),
+            make_se3(0.08, -1.10, 0.03, -0.28, 0.05, -0.05),
+            make_se3(-0.06, 1.08, -0.04, 0.27, 0.06, -0.04),
+        ];
+        let extrinsics: [CameraExtrinsicF32; 4] = core::array::from_fn(|i| CameraExtrinsicF32 {
+            camera_id: i as u8,
+            robot_from_camera: se3_to_f32(&mounts[i]),
+            camera: prep,
+        });
+
+        let truth = make_se3(0.05, 0.16, -0.04, 1.10, -0.35, 0.30);
+        let tag_in_cam = [
+            make_se3(0.10, -0.18, 0.04, -0.12, 0.05, 2.05),
+            make_se3(-0.08, 0.15, -0.03, 0.14, -0.06, 1.90),
+            make_se3(0.12, 0.10, 0.05, 0.08, 0.04, 1.85),
+            make_se3(-0.09, -0.14, 0.02, -0.10, -0.05, 2.10),
+        ];
+
+        let make_clean = || -> [MultiCamTagObservationF32; 4] {
+            core::array::from_fn(|i| {
+                let field_from_cam = se3_compose(truth, mounts[i]);
+                let field_from_tag = se3_compose(field_from_cam, tag_in_cam[i]);
+                let corners =
+                    project_tag_corners_in_cam(&truth, &mounts[i], &field_from_tag, side, &cal64);
+                MultiCamTagObservationF32 {
+                    camera_id: i as u8,
+                    field_pose: TagFieldPoseF32 {
+                        tag_id: (i + 1) as u16,
+                        tag_size_m: side as f32,
+                        field_from_tag: se3_to_f32(&field_from_tag),
+                    },
+                    corners,
+                }
+            })
+        };
+
+        let pose_err = |sol: &MultiCamPoseSolutionF32| -> (f64, f64) {
+            let dt_mm = ((f64::from(sol.field_from_robot.translation[0]) - truth.translation.x)
+                .powi(2)
+                + (f64::from(sol.field_from_robot.translation[1]) - truth.translation.y).powi(2)
+                + (f64::from(sol.field_from_robot.translation[2]) - truth.translation.z).powi(2))
+            .sqrt()
+                * 1000.0;
+            let dr_deg = rotation_angle_between(
+                &rot_f32_to_f64(sol.field_from_robot.rotation),
+                &truth.rotation,
+            )
+            .to_degrees();
+            (dt_mm, dr_deg)
+        };
+
+        let l2_cfg = MultiCamConfigF32 {
+            max_iterations: 6,
+            huber_delta_px: 0.0,
+            min_tags: 1,
+        };
+        let huber_cfg = MultiCamConfigF32::DEFAULT;
+
+        // 1. 12 px single-corner glitch on camera 3's tag.
+        let mut glitch = make_clean();
+        glitch[3].corners[2][0] -= 9.6;
+        glitch[3].corners[2][1] += 7.2;
+        let (dt_gh, dr_gh) = pose_err(
+            &estimate_multicam_field_pose_f32(&extrinsics, &glitch, &huber_cfg)
+                .expect("glitch huber"),
+        );
+        let (dt_gl, _) = pose_err(
+            &estimate_multicam_field_pose_f32(&extrinsics, &glitch, &l2_cfg).expect("glitch l2"),
+        );
+        assert!(
+            dt_gh < 1.0 && dr_gh < 0.15 && dt_gh < dt_gl * 0.5,
+            "multicam corner glitch: huber=({dt_gh:.3}mm, {dr_gh:.4}deg) vs l2={dt_gl:.3}mm"
+        );
+
+        // 2. 10 px whole-tag mount bump on camera 3's tag (all 4 corners shifted).
+        let mut bumped = make_clean();
+        for c in &mut bumped[3].corners {
+            c[0] += 8.0;
+            c[1] -= 6.0;
+        }
+        let (dt_bh, dr_bh) = pose_err(
+            &estimate_multicam_field_pose_f32(&extrinsics, &bumped, &huber_cfg)
+                .expect("bump huber"),
+        );
+        let (dt_bl, _) = pose_err(
+            &estimate_multicam_field_pose_f32(&extrinsics, &bumped, &l2_cfg).expect("bump l2"),
+        );
+        assert!(
+            dt_bh < 1.0 && dr_bh < 0.15 && dt_bh < dt_bl * 0.4,
+            "multicam mount bump: huber=({dt_bh:.3}mm, {dr_bh:.4}deg) vs l2={dt_bl:.3}mm"
+        );
+
+        // 3. Realistic sub-pixel corner noise (+-0.25 px) on all 4 cameras PLUS
+        //    a 10 px whole-tag mount bump on camera 3: Huber IRLS stays < 1 mm / < 0.15 deg.
+        let mut noisy_bumped = bumped;
+        let mut rng = 0x51a7_cafe_u64;
+        for obs in &mut noisy_bumped {
+            for c in &mut obs.corners {
+                rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let du = (((rng >> 33) as f32) / (u32::MAX as f32) - 0.5) * 0.5;
+                rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let dv = (((rng >> 33) as f32) / (u32::MAX as f32) - 0.5) * 0.5;
+                c[0] += du;
+                c[1] += dv;
+            }
+        }
+        let (dt_nbh, dr_nbh) = pose_err(
+            &estimate_multicam_field_pose_f32(&extrinsics, &noisy_bumped, &huber_cfg)
+                .expect("noisy bump huber"),
+        );
+        let (dt_nbl, _) = pose_err(
+            &estimate_multicam_field_pose_f32(&extrinsics, &noisy_bumped, &l2_cfg)
+                .expect("noisy bump l2"),
+        );
+        assert!(
+            dt_nbh < 1.0 && dr_nbh < 0.15 && dt_nbh < dt_nbl * 0.4,
+            "noisy multicam mount bump: huber=({dt_nbh:.3}mm, {dr_nbh:.4}deg) vs l2={dt_nbl:.3}mm"
+        );
     }
 }

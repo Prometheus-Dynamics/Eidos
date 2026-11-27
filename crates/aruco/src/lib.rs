@@ -74,7 +74,8 @@ pub use eidos_calibration::{
     OneEuroPoseConfigF32, PnpRefineConfig, PoseCandidate, PoseCandidateF32, PreparedCameraF32,
     Se3F32, Se3OneEuroFilterF32, Se3TransformF32, SquarePoseSolution, SquarePoseSolutionF32,
     TagFieldObservationF32, TagFieldPoseF32, estimate_multicam_field_pose_f32,
-    estimate_multitag_pose_f32, placement_sigma_covariance,
+    estimate_multitag_pose_f32, intersect_ray_plane_f32, placement_sigma_covariance,
+    project_pixel_to_plane_f32, try_unproject_pixel_ray_f32, unproject_pixel_ray_f32,
 };
 use eidos_core::EidosError;
 use eidos_core::sync::{Mutex, OnceLock};
