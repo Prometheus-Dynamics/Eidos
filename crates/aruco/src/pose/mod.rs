@@ -55,9 +55,10 @@ use eidos_calibration::{
     CalibrationPointPair, CalibrationStatus, CameraCalibration, CameraCalibrationF32,
     CameraExtrinsics, Homography3, INTRINSIC_PARAMETERS, KnownTagPoses, MultiTagPose,
     MultiTagPoseConfig, MultiTagPoseSolver, PixelCoordinate, PnpRefineConfig, Point2, Point3,
-    RotationMatrix3, Se3Transform, SquarePoseSolution, SquarePoseSolutionF32, TagCorners,
-    Translation3, estimate_homography, placement_sigma_covariance, project_camera_point,
-    se3_inverse, solve_square_pnp, solve_square_pnp_f32, square_object_corners, unproject_pixel,
+    RotationMatrix3, Se3Transform, Se3TransformF32, SquarePoseSolution, SquarePoseSolutionF32,
+    TagCorners, Translation3, estimate_homography, placement_sigma_covariance,
+    project_camera_point, project_se3_axes_f32, se3_inverse, solve_square_pnp,
+    solve_square_pnp_f32, square_object_corners, unproject_pixel,
 };
 use eidos_core::EidosError;
 #[allow(unused_imports)]
@@ -699,6 +700,38 @@ impl TagPoseSolutionF32 {
             rotation: best.to_quaternion_xyzw(),
         }
     }
+
+    /// Projects the best pose's 3D origin and `(X, Y, Z)` axis tips of length
+    /// `axis_len_m` metres into pixel coordinates `(origin, x_tip, y_tip, z_tip)`
+    /// in pure `f32` (zero `f64`, zero heap allocation).
+    #[inline]
+    pub fn project_axes(
+        &self,
+        calibration: &CameraCalibrationF32,
+        axis_len_m: f32,
+    ) -> Option<[(f32, f32); 4]> {
+        project_se3_axes_f32(
+            &self.solution.best.camera_from_object,
+            calibration,
+            axis_len_m,
+        )
+    }
+}
+
+/// Projects a [`TagPose`]'s 3D origin and `(X, Y, Z)` axis tips of length
+/// `axis_len_m` metres through `calibration` into distorted pixel coordinates
+/// `(origin, x_tip, y_tip, z_tip)`.
+///
+/// Pure `f32`, zero heap allocations, zero `f64`, and zero extra `libm` calls,
+/// ready to feed directly into 2D axis overlay drawers on bare-metal MCUs.
+#[inline]
+pub fn project_tag_axes_f32(
+    pose: &TagPose,
+    calibration: &CameraCalibrationF32,
+    axis_len_m: f32,
+) -> Option<[(f32, f32); 4]> {
+    let se3 = Se3TransformF32::from_quaternion_xyzw(pose.rotation, pose.translation)?;
+    project_se3_axes_f32(&se3, calibration, axis_len_m)
 }
 
 /// Pure-`f32` closed-form IPPE full tag pose solution from sub-pixel corners

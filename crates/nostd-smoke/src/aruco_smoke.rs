@@ -24,7 +24,7 @@ pub const HEIGHT: u32 = 120;
 
 /// Summary returned from [`run_aruco_smoke`] so both the bare-metal binary
 /// (`black_box`) and host `no_std` tests confirm real detections.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ArucoSmokeSummary {
     pub aruco_id: Option<u32>,
     pub tracked_full_id: Option<u32>,
@@ -35,6 +35,8 @@ pub struct ArucoSmokeSummary {
     pub pose_z_mm: Option<i32>,
     #[cfg(feature = "aruco-pose-f32")]
     pub pose_f32_z_mm: Option<i32>,
+    #[cfg(feature = "aruco-pose-f32")]
+    pub pose_f32_axes: Option<[(f32, f32); 4]>,
 }
 
 /// Renders a crisp synthetic `WIDTH x HEIGHT` `R8` frame containing a single
@@ -155,7 +157,7 @@ pub fn run_aruco_smoke() -> EidosResult<ArucoSmokeSummary> {
         });
 
     #[cfg(feature = "aruco-pose-f32")]
-    let pose_f32_z_mm = tracked_out
+    let (pose_f32_z_mm, pose_f32_axes) = tracked_out
         .validated
         .kept
         .items
@@ -164,8 +166,10 @@ pub fn run_aruco_smoke() -> EidosResult<ArucoSmokeSummary> {
         .and_then(|(det, quad)| {
             let cal = eidos_aruco::CameraCalibrationF32::pinhole(180.0, 180.0, 80.0, 60.0);
             let pose = eidos_aruco::estimate_tag_pose_f32(det.id, quad.corners, &cal, 0.16)?;
-            Some((pose.translation[2] * 1000.0) as i32)
-        });
+            let axes = eidos_aruco::project_tag_axes_f32(&pose, &cal, 0.08)?;
+            Some(((pose.translation[2] * 1000.0) as i32, axes))
+        })
+        .map_or((None, None), |(z, a)| (Some(z), Some(a)));
 
     Ok(ArucoSmokeSummary {
         aruco_id,
@@ -177,5 +181,7 @@ pub fn run_aruco_smoke() -> EidosResult<ArucoSmokeSummary> {
         pose_z_mm,
         #[cfg(feature = "aruco-pose-f32")]
         pose_f32_z_mm,
+        #[cfg(feature = "aruco-pose-f32")]
+        pose_f32_axes,
     })
 }

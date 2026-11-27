@@ -833,3 +833,126 @@ fn write_bordered_grid_to_frame(frame: &mut FrameLease, grid: &BitGrid, border: 
             }
         });
 }
+
+#[test]
+fn project_tag_axes_f32_matches_f64_projection_across_pinhole_and_fisheye() {
+    use eidos_calibration::{
+        CameraCalibration, CameraIntrinsics, DistortionCoefficients, LensModel, Point3,
+        RodriguesVector, Se3Transform, Translation3, project_camera_point_checked,
+        rodrigues_to_matrix, square_object_corners,
+    };
+
+    let side = 0.16f64;
+    let axis_len = 0.08f32;
+    let truth = Se3Transform {
+        rotation: rodrigues_to_matrix(RodriguesVector {
+            x: 0.22,
+            y: -0.31,
+            z: 0.18,
+        }),
+        translation: Translation3 {
+            x: 0.14,
+            y: -0.09,
+            z: 1.25,
+        },
+    };
+    let cameras = [
+        CameraCalibration {
+            intrinsics: CameraIntrinsics::new(910.0, 908.0, 637.0, 402.0),
+            distortion: DistortionCoefficients::default(),
+            undistort_iters: 5,
+            lens_model: LensModel::Pinhole,
+        },
+        CameraCalibration {
+            intrinsics: CameraIntrinsics::new(910.0, 908.0, 637.0, 402.0),
+            distortion: DistortionCoefficients {
+                k1: -0.25,
+                k2: 0.09,
+                p1: 0.0008,
+                p2: -0.0005,
+                ..DistortionCoefficients::default()
+            },
+            undistort_iters: 5,
+            lens_model: LensModel::Pinhole,
+        },
+        CameraCalibration {
+            intrinsics: CameraIntrinsics::new(430.0, 431.0, 641.5, 398.25),
+            distortion: DistortionCoefficients {
+                k1: -0.035,
+                k2: 0.006,
+                k3: -0.0021,
+                k4: 0.0003,
+                ..DistortionCoefficients::default()
+            },
+            undistort_iters: 5,
+            lens_model: LensModel::Fisheye,
+        },
+    ];
+    let obj_corners = square_object_corners(side);
+    let r = truth.rotation.m;
+    let t = truth.translation;
+    for cal64 in cameras {
+        let cal32 = CameraCalibrationF32::from_calibration(&cal64);
+        let mut corners = [PointF { x: 0.0, y: 0.0 }; 4];
+        for (dst, obj) in corners.iter_mut().zip(&obj_corners) {
+            let cam_pt = Point3 {
+                x: r[0][0] * obj.x + r[0][1] * obj.y + r[0][2] * obj.z + t.x,
+                y: r[1][0] * obj.x + r[1][1] * obj.y + r[1][2] * obj.z + t.y,
+                z: r[2][0] * obj.x + r[2][1] * obj.y + r[2][2] * obj.z + t.z,
+            };
+            let px = project_camera_point_checked(cam_pt, &cal64).expect("proj");
+            *dst = PointF {
+                x: px.u as f32,
+                y: px.v as f32,
+            };
+        }
+        let sol = estimate_tag_pose_solution_f32(7, corners, &cal32, side as f32).expect("sol");
+        let pose = sol.best_tag_pose();
+        let axes_from_sol = sol.project_axes(&cal32, axis_len).expect("axes sol");
+        let axes_from_pose = project_tag_axes_f32(&pose, &cal32, axis_len).expect("axes pose");
+
+        let axis_pts = [
+            Point3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            Point3 {
+                x: f64::from(axis_len),
+                y: 0.0,
+                z: 0.0,
+            },
+            Point3 {
+                x: 0.0,
+                y: f64::from(axis_len),
+                z: 0.0,
+            },
+            Point3 {
+                x: 0.0,
+                y: 0.0,
+                z: f64::from(axis_len),
+            },
+        ];
+        for (i, obj) in axis_pts.iter().enumerate() {
+            let cam_pt = Point3 {
+                x: r[0][0] * obj.x + r[0][1] * obj.y + r[0][2] * obj.z + t.x,
+                y: r[1][0] * obj.x + r[1][1] * obj.y + r[1][2] * obj.z + t.y,
+                z: r[2][0] * obj.x + r[2][1] * obj.y + r[2][2] * obj.z + t.z,
+            };
+            let want = project_camera_point_checked(cam_pt, &cal64).expect("want");
+            assert!(
+                (f64::from(axes_from_sol[i].0) - want.u).abs() < 0.05
+                    && (f64::from(axes_from_sol[i].1) - want.v).abs() < 0.05,
+                "sol axis {i} mismatch: got {:?}, want ({}, {})",
+                axes_from_sol[i],
+                want.u,
+                want.v
+            );
+            assert!(
+                (axes_from_pose[i].0 - axes_from_sol[i].0).abs() < 1e-3
+                    && (axes_from_pose[i].1 - axes_from_sol[i].1).abs() < 1e-3,
+                "pose vs sol axis {i} mismatch"
+            );
+        }
+    }
+}

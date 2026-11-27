@@ -64,11 +64,11 @@ pub use pnp::{
     PnpRansacConfig, PnpRansacResult, PnpRansacSample, PnpRefineConfig, PnpRefineResult, PnpSolver,
     PoseCandidate, PoseCandidateF32, PoseCovariance, PoseCovarianceOptions, PoseCovarianceScratch,
     Se3TransformF32, SquarePoseSolution, SquarePoseSolutionF32, epnp, ippe_square, ippe_square_f32,
-    p3p, pnp_normal_equations, pnp_robust_cost, project_camera_point_f32, refine_pose_covariance,
-    refine_pose_covariance_into, refine_pose_covariance_with, refine_pose_lm,
-    refine_pose_lm_weighted, reprojection_rms, rotation_angle_between, solve_pnp, solve_pnp_ransac,
-    solve_square_pnp, solve_square_pnp_f32, sqpnp, square_object_corners, transform_point,
-    unproject_pixel_f32,
+    p3p, pnp_normal_equations, pnp_robust_cost, project_camera_point_f32, project_se3_axes_f32,
+    refine_pose_covariance, refine_pose_covariance_into, refine_pose_covariance_with,
+    refine_pose_lm, refine_pose_lm_weighted, reprojection_rms, rotation_angle_between, solve_pnp,
+    solve_pnp_ransac, solve_square_pnp, solve_square_pnp_f32, sqpnp, square_object_corners,
+    transform_point, unproject_pixel_f32,
 };
 pub use pose::{
     device_pose_from_quaternion, estimate_planar_pnp, estimate_planar_pnp_ransac,

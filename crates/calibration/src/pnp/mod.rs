@@ -43,7 +43,8 @@ mod x86;
 
 pub use f32_square::{
     CameraCalibrationF32, PoseCandidateF32, Se3TransformF32, SquarePoseSolutionF32,
-    ippe_square_f32, project_camera_point_f32, solve_square_pnp_f32, unproject_pixel_f32,
+    ippe_square_f32, project_camera_point_f32, project_se3_axes_f32, solve_square_pnp_f32,
+    unproject_pixel_f32,
 };
 pub use general::{
     P3pSolutions, PnpMethod, PnpRansacConfig, PnpRansacResult, PnpRansacSample, PnpSolver, epnp,

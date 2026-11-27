@@ -194,6 +194,7 @@ pub use pose::estimate_tag_pose_from_corners;
 pub use pose::estimate_tag_pose_solution;
 pub use pose::estimate_tag_pose_solution_f32;
 pub use pose::multi_tag_covariance;
+pub use pose::project_tag_axes_f32;
 pub use pose::project_tag_corners;
 pub use types::ArucoDetectorBoundary;
 pub use types::CandidateQuad;

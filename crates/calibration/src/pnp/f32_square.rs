@@ -139,6 +139,48 @@ pub struct Se3TransformF32 {
 }
 
 impl Se3TransformF32 {
+    /// Builds a rigid transform from a unit quaternion `[x, y, z, w]` (matching
+    /// `eidos_aruco::TagPose::rotation`) and translation `[tx, ty, tz]` in pure
+    /// `f32`, normalizing the quaternion first. Returns `None` if any component
+    /// is non-finite or the quaternion has near-zero norm.
+    pub fn from_quaternion_xyzw(rotation_xyzw: [f32; 4], translation: [f32; 3]) -> Option<Self> {
+        if !rotation_xyzw.iter().all(|v| v.is_finite())
+            || !translation.iter().all(|v| v.is_finite())
+        {
+            return None;
+        }
+        let [qx, qy, qz, qw] = rotation_xyzw;
+        let norm_sq = qx * qx + qy * qy + qz * qz + qw * qw;
+        if norm_sq <= 1e-12 {
+            return None;
+        }
+        let inv = 1.0 / norm_sq.sqrt();
+        let (x, y, z, w) = (qx * inv, qy * inv, qz * inv, qw * inv);
+        let (xx, yy, zz) = (x * x, y * y, z * z);
+        let (xy, xz, yz) = (x * y, x * z, y * z);
+        let (wx, wy, wz) = (w * x, w * y, w * z);
+        Some(Self {
+            rotation: [
+                [1.0 - 2.0 * (yy + zz), 2.0 * (xy - wz), 2.0 * (xz + wy)],
+                [2.0 * (xy + wz), 1.0 - 2.0 * (xx + zz), 2.0 * (yz - wx)],
+                [2.0 * (xz - wy), 2.0 * (yz + wx), 1.0 - 2.0 * (xx + yy)],
+            ],
+            translation,
+        })
+    }
+
+    /// Transforms an object-frame 3D point into the camera frame (`R * p + t`).
+    #[inline]
+    pub fn transform_point(&self, point: [f32; 3]) -> [f32; 3] {
+        let r = self.rotation;
+        let t = self.translation;
+        [
+            r[0][0] * point[0] + r[0][1] * point[1] + r[0][2] * point[2] + t[0],
+            r[1][0] * point[0] + r[1][1] * point[1] + r[1][2] * point[2] + t[1],
+            r[2][0] * point[0] + r[2][1] * point[1] + r[2][2] * point[2] + t[2],
+        ]
+    }
+
     /// Unit quaternion `[x, y, z, w]` matching `eidos_aruco::TagPose::rotation`.
     pub fn to_quaternion_xyzw(&self) -> [f32; 4] {
         let m = self.rotation;
@@ -248,6 +290,54 @@ pub fn project_camera_point_f32(point: [f32; 3], cal: &CameraCalibrationF32) -> 
     let u = cal.fx * dist[0] + cal.skew * dist[1] + cal.cx;
     let v = cal.fy * dist[1] + cal.cy;
     (u.is_finite() && v.is_finite()).then_some([u, v])
+}
+
+/// Projects the object-frame origin `(0, 0, 0)` and the three positive axis
+/// tips `(+axis_len, 0, 0)`, `(0, +axis_len, 0)`, `(0, 0, +axis_len)` through
+/// `calibration` into distorted pixel coordinates `(origin, x_tip, y_tip, z_tip)`.
+///
+/// Pure `f32`, zero heap allocations, zero `f64`, and zero extra `libm` calls.
+/// Returns `None` if `axis_len` is not finite/positive, `calibration` is
+/// uncalibrated, or any axis endpoint lies behind the camera.
+#[inline]
+pub fn project_se3_axes_f32(
+    pose: &Se3TransformF32,
+    calibration: &CameraCalibrationF32,
+    axis_len: f32,
+) -> Option<[(f32, f32); 4]> {
+    if !(axis_len.is_finite() && axis_len > 0.0)
+        || calibration.status() == CalibrationStatus::Uncalibrated
+    {
+        return None;
+    }
+    let t = pose.translation;
+    let r = pose.rotation;
+    let o = project_camera_point_f32(t, calibration)?;
+    let x = project_camera_point_f32(
+        [
+            t[0] + r[0][0] * axis_len,
+            t[1] + r[1][0] * axis_len,
+            t[2] + r[2][0] * axis_len,
+        ],
+        calibration,
+    )?;
+    let y = project_camera_point_f32(
+        [
+            t[0] + r[0][1] * axis_len,
+            t[1] + r[1][1] * axis_len,
+            t[2] + r[2][1] * axis_len,
+        ],
+        calibration,
+    )?;
+    let z = project_camera_point_f32(
+        [
+            t[0] + r[0][2] * axis_len,
+            t[1] + r[1][2] * axis_len,
+            t[2] + r[2][2] * axis_len,
+        ],
+        calibration,
+    )?;
+    Some([(o[0], o[1]), (x[0], x[1]), (y[0], y[1]), (z[0], z[1])])
 }
 
 /// The two closed-form IPPE poses of a square of edge `side` whose corners
