@@ -47,18 +47,19 @@ fn sqrt_fallback_f32(x: f32) -> f32 {
 
 /// Fast, 100%-safe, `<= 1 ULP` IEEE-754 single-precision inverse square root
 /// (`1 / sqrt(x)`) for positive normal `x` in `[1e-36, 1e36]`, using Lomont's
-/// bit-level seed plus two residual-form Newton-Raphson iterations.
+/// bit-level seed plus three residual-form Newton-Raphson iterations.
 ///
 /// Eliminates both software `libm::sqrtf` calls (and caller FPU-register
 /// spills) and the subsequent `fdiv.s` on `no_std` hardware-FPU MCUs
 /// (`riscv32imafc`, `xtensa-esp32s3`, `thumbv7em-eabihf`).
 #[inline(always)]
-fn rsqrt_positive_f32(x: f32) -> f32 {
+pub(super) fn rsqrt_positive_f32(x: f32) -> f32 {
     if !(1e-36..=1e36).contains(&x) {
         return rsqrt_fallback_f32(x);
     }
     let half_x = 0.5 * x;
     let mut y = f32::from_bits(0x5f37_5a86u32.wrapping_sub(x.to_bits() >> 1));
+    y += y * (0.5 - (half_x * y) * y);
     y += y * (0.5 - (half_x * y) * y);
     y += y * (0.5 - (half_x * y) * y);
     y
@@ -67,7 +68,7 @@ fn rsqrt_positive_f32(x: f32) -> f32 {
 /// Fast `<= 1 ULP` single-precision square root for `x >= 0`, avoiding
 /// software `libm::sqrtf` calls in `no_std` hardware-FPU builds.
 #[inline(always)]
-fn sqrt_nonneg_f32(x: f32) -> f32 {
+pub(super) fn sqrt_nonneg_f32(x: f32) -> f32 {
     if x <= 0.0 {
         0.0
     } else if (1e-36..=1e36).contains(&x) {
@@ -81,7 +82,7 @@ fn sqrt_nonneg_f32(x: f32) -> f32 {
 /// (1 `fdiv.s` + 8 `fmul.s` instead of 4 `fdiv.s`). Returns `None` if any `z`
 /// is non-finite or `<= 1e-6`.
 #[inline(always)]
-fn inv_z4_f32(z: [f32; 4]) -> Option<[f32; 4]> {
+pub(super) fn inv_z4_f32(z: [f32; 4]) -> Option<[f32; 4]> {
     let [z0, z1, z2, z3] = z;
     if !(z0 > 1e-6 && z1 > 1e-6 && z2 > 1e-6 && z3 > 1e-6) || !(z0 + z1 + z2 + z3).is_finite() {
         return None;
@@ -282,7 +283,7 @@ impl PreparedCameraF32 {
     /// inversion (`1 fdiv.s` instead of `4`) and a single hoisted lens-mode
     /// dispatch so the undistorted pinhole path stays compact in I-cache.
     #[inline]
-    fn project_four(&self, pts: [[f32; 3]; 4]) -> Option<[(f32, f32); 4]> {
+    pub(super) fn project_four(&self, pts: [[f32; 3]; 4]) -> Option<[(f32, f32); 4]> {
         let inv_z = inv_z4_f32([pts[0][2], pts[1][2], pts[2][2], pts[3][2]])?;
         let mut norms = [
             [pts[0][0] * inv_z[0], pts[0][1] * inv_z[0]],
@@ -347,6 +348,50 @@ impl PreparedCameraF32 {
         }
         Some(out)
     }
+
+    /// Projects a camera-frame 3D point `p` (given precomputed `inv_z = 1 / p[2]`)
+    /// into distorted pixels `[u, v]` together with its `2x3` pixel Jacobian
+    /// `d(u, v) / d(X, Y, Z)` in pure `f32` (zero `libm` trig/sqrt).
+    #[inline]
+    pub(super) fn project_with_jacobian(
+        &self,
+        p: [f32; 3],
+        inv_z: f32,
+    ) -> Option<([f32; 2], [[f32; 3]; 2])> {
+        let x = p[0] * inv_z;
+        let y = p[1] * inv_z;
+        let (dist, jd) = match self.mode {
+            LensModeF32::PinholeUndistorted => ([x, y], [[1.0f32, 0.0], [0.0, 1.0]]),
+            LensModeF32::PinholeRadial5 => pinhole_with_jacobian_f32::<false>([x, y], &self.cal),
+            LensModeF32::PinholeRational => pinhole_with_jacobian_f32::<true>([x, y], &self.cal),
+            LensModeF32::Fisheye => fisheye_with_jacobian_f32([x, y], &self.cal),
+        };
+        let fx = self.cal.fx;
+        let fy = self.cal.fy;
+        let skew = self.cal.skew;
+        let (u, kd00, kd01) = if self.has_skew {
+            (
+                fx * dist[0] + skew * dist[1] + self.cal.cx,
+                fx * jd[0][0] + skew * jd[1][0],
+                fx * jd[0][1] + skew * jd[1][1],
+            )
+        } else {
+            (fx * dist[0] + self.cal.cx, fx * jd[0][0], fx * jd[0][1])
+        };
+        let v = fy * dist[1] + self.cal.cy;
+        let kd10 = fy * jd[1][0];
+        let kd11 = fy * jd[1][1];
+        if !(u + v).is_finite() {
+            return None;
+        }
+        let ju_x = kd00 * inv_z;
+        let ju_y = kd01 * inv_z;
+        let ju_z = -(ju_x * x + ju_y * y);
+        let jv_x = kd10 * inv_z;
+        let jv_y = kd11 * inv_z;
+        let jv_z = -(jv_x * x + jv_y * y);
+        Some(([u, v], [[ju_x, ju_y, ju_z], [jv_x, jv_y, jv_z]]))
+    }
 }
 
 /// Single-precision rigid transform `camera = R * object + t`.
@@ -398,6 +443,43 @@ impl Se3TransformF32 {
             r[1][0] * point[0] + r[1][1] * point[1] + r[1][2] * point[2] + t[1],
             r[2][0] * point[0] + r[2][1] * point[1] + r[2][2] * point[2] + t[2],
         ]
+    }
+
+    /// Rigid inverse `(R^T, -R^T * t)` in pure `f32`.
+    #[inline]
+    pub fn inverse(&self) -> Self {
+        let r = self.rotation;
+        let t = self.translation;
+        let rt = [
+            [r[0][0], r[1][0], r[2][0]],
+            [r[0][1], r[1][1], r[2][1]],
+            [r[0][2], r[1][2], r[2][2]],
+        ];
+        Self {
+            rotation: rt,
+            translation: [
+                -(rt[0][0] * t[0] + rt[0][1] * t[1] + rt[0][2] * t[2]),
+                -(rt[1][0] * t[0] + rt[1][1] * t[1] + rt[1][2] * t[2]),
+                -(rt[2][0] * t[0] + rt[2][1] * t[1] + rt[2][2] * t[2]),
+            ],
+        }
+    }
+
+    /// Rigid composition `self * other = (R_a * R_b, R_a * t_b + t_a)` in pure `f32`.
+    #[inline]
+    pub fn compose(&self, other: &Self) -> Self {
+        let a = self.rotation;
+        let b = other.rotation;
+        let mut r = [[0.0f32; 3]; 3];
+        for i in 0..3 {
+            for j in 0..3 {
+                r[i][j] = a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j];
+            }
+        }
+        Self {
+            rotation: r,
+            translation: self.transform_point(other.translation),
+        }
     }
 
     /// Unit quaternion `[x, y, z, w]` matching `eidos_aruco::TagPose::rotation`.
@@ -1186,6 +1268,30 @@ fn distort_fisheye_f32(point: [f32; 2], cal: &CameraCalibrationF32) -> [f32; 2] 
     let (theta_d, _) = fisheye_theta_d_f32(theta, cal);
     let scale = theta_d * inv_r;
     [point[0] * scale, point[1] * scale]
+}
+
+#[inline(never)]
+fn fisheye_with_jacobian_f32(
+    point: [f32; 2],
+    cal: &CameraCalibrationF32,
+) -> ([f32; 2], [[f32; 2]; 2]) {
+    let (x, y) = (point[0], point[1]);
+    let r2 = x * x + y * y;
+    if !r2.is_finite() || r2 <= 1e-10 {
+        return (point, [[1.0, 0.0], [0.0, 1.0]]);
+    }
+    let inv_r = rsqrt_positive_f32(r2);
+    let r = r2 * inv_r;
+    let theta = atan_positive_f32(r);
+    let (theta_d, d_theta_d) = fisheye_theta_d_f32(theta, cal);
+    let scale = theta_d * inv_r;
+    let inv_r2 = inv_r * inv_r;
+    let k = (d_theta_d / (1.0 + r2) - scale) * inv_r2;
+    let cross = x * y * k;
+    (
+        [x * scale, y * scale],
+        [[scale + x * x * k, cross], [cross, scale + y * y * k]],
+    )
 }
 
 #[inline(never)]

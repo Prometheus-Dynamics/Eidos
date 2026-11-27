@@ -32,6 +32,7 @@ use crate::{
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
+pub mod f32_multitag;
 mod f32_square;
 mod general;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
@@ -41,6 +42,10 @@ mod rvv;
 #[cfg(all(feature = "x86", target_arch = "x86_64"))]
 mod x86;
 
+pub use f32_multitag::{
+    MultiTagConfigF32, MultiTagPoseSolutionF32, Se3F32, TagFieldObservationF32, TagFieldPoseF32,
+    estimate_multitag_pose_f32,
+};
 pub use f32_square::{
     CameraCalibrationF32, PoseCandidateF32, PreparedCameraF32, Se3TransformF32,
     SquarePoseSolutionF32, ippe_square_f32, project_camera_point_f32, project_se3_axes_f32,

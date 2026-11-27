@@ -68,9 +68,11 @@ pub use detection_dedup::{
 };
 pub use eidos_calibration::{
     CalibrationStatus, CameraCalibration, CameraCalibrationF32, CameraExtrinsics, CameraIntrinsics,
-    DistortionCoefficients, KnownTag, KnownTagPoses, LensModel, MultiTagPose, MultiTagPoseConfig,
-    MultiTagTagPose, PnpRefineConfig, PoseCandidate, PoseCandidateF32, PreparedCameraF32,
-    Se3TransformF32, SquarePoseSolution, SquarePoseSolutionF32, placement_sigma_covariance,
+    DistortionCoefficients, KnownTag, KnownTagPoses, LensModel, MultiTagConfigF32, MultiTagPose,
+    MultiTagPoseConfig, MultiTagPoseSolutionF32, MultiTagTagPose, PnpRefineConfig, PoseCandidate,
+    PoseCandidateF32, PreparedCameraF32, Se3F32, Se3TransformF32, SquarePoseSolution,
+    SquarePoseSolutionF32, TagFieldObservationF32, TagFieldPoseF32, estimate_multitag_pose_f32,
+    placement_sigma_covariance,
 };
 use eidos_core::EidosError;
 use eidos_core::sync::{Mutex, OnceLock};
