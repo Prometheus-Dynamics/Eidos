@@ -4,7 +4,7 @@
 //! big-endian RGB565 byte streams, and parallel RGB565 framebuffers that use
 //! little-endian `u16` words) without allocating intermediate buffers.
 
-use crate::{EidosError, EidosResult, FourCc, FrameLease, plane_rows};
+use crate::{EidosError, EidosResult, FourCc, FrameLease, PlaneRows, plane_rows};
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
@@ -208,8 +208,23 @@ pub fn pack_r8_row_u16(src: &[u8], dst: &mut [u16]) -> EidosResult<()> {
 /// Packs one `R8`/`GREY` row into RGB565 bytes in `order`.
 pub fn pack_r8_row_bytes(src: &[u8], order: Rgb565ByteOrder, dst: &mut [u8]) -> EidosResult<()> {
     check_row_len_bytes(src.len(), dst)?;
-    for (&y, out) in src.iter().zip(dst.chunks_exact_mut(2)) {
-        write_pixel_bytes(order, pack_luma8(y), out);
+    // Direct byte formulas for `pack_luma8(y)`:
+    //   hi = (y & 0xF8) | (y >> 5)          (r5 | g_hi3)
+    //   lo = ((y & 0x1C) << 3) | (y >> 3)   (g_lo3 | b5)
+    // Avoids 16-bit reassembly + byte-swap overhead on 32-bit MCUs.
+    match order {
+        Rgb565ByteOrder::BigEndian => {
+            for (&y, out) in src.iter().zip(dst.chunks_exact_mut(2)) {
+                out[0] = (y & 0xF8) | (y >> 5);
+                out[1] = ((y & 0x1C) << 3) | (y >> 3);
+            }
+        }
+        Rgb565ByteOrder::LittleEndian => {
+            for (&y, out) in src.iter().zip(dst.chunks_exact_mut(2)) {
+                out[0] = ((y & 0x1C) << 3) | (y >> 3);
+                out[1] = (y & 0xF8) | (y >> 5);
+            }
+        }
     }
     Ok(())
 }
@@ -374,27 +389,124 @@ fn pack_typed_row_bytes(
     }
 }
 
+/// Pre-validated zero-allocation frame view for streaming rows into RGB565
+/// scanline buffers (e.g. SPI DMA) without re-validating the frame descriptor
+/// and plane layout on every row.
+pub struct Rgb565FramePacker<'a> {
+    kind: PackSourceFormat,
+    rows: PlaneRows<'a>,
+    width: usize,
+}
+
+impl<'a> Rgb565FramePacker<'a> {
+    /// Validates `frame` once and prepares it for row-by-row or full-frame
+    /// RGB565 packing.
+    pub fn new(frame: &'a FrameLease) -> EidosResult<Self> {
+        let kind = resolve_pack_format(frame.format().code)?;
+        let rows = plane_rows(frame, 0)?;
+        let width = frame.format().resolution.width.get() as usize;
+        Ok(Self { kind, rows, width })
+    }
+
+    /// Visible frame width in pixels.
+    #[inline]
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    /// Visible frame height in rows.
+    #[inline]
+    pub fn height(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// Packs visible row `row` into RGB565 `u16` pixels (`dst.len() == width`).
+    pub fn pack_row_u16(
+        &self,
+        row: usize,
+        luma_lut: Option<&Rgb565Lut>,
+        dst: &mut [u16],
+    ) -> EidosResult<()> {
+        let src_row = self.rows.row(row)?;
+        pack_typed_row_u16(self.kind, src_row.data(), luma_lut, dst)
+    }
+
+    /// Packs visible row `row` into RGB565 bytes in `order` (`dst.len() == width * 2`).
+    pub fn pack_row_bytes(
+        &self,
+        row: usize,
+        order: Rgb565ByteOrder,
+        luma_lut: Option<&Rgb565Lut>,
+        dst: &mut [u8],
+    ) -> EidosResult<()> {
+        let src_row = self.rows.row(row)?;
+        pack_typed_row_bytes(self.kind, src_row.data(), order, luma_lut, dst)
+    }
+
+    /// Packs all visible rows into tightly packed RGB565 `u16` pixels.
+    pub fn pack_all_u16(&self, luma_lut: Option<&Rgb565Lut>, dst: &mut [u16]) -> EidosResult<()> {
+        let height = self.rows.len();
+        let expected =
+            self.width
+                .checked_mul(height)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "RGB565 pixel count overflows",
+                })?;
+        check_row_len_u16(expected, dst)?;
+        for y in 0..height {
+            let src_row = self.rows.row(y)?;
+            let out_row = &mut dst[y * self.width..(y + 1) * self.width];
+            pack_typed_row_u16(self.kind, src_row.data(), luma_lut, out_row)?;
+        }
+        Ok(())
+    }
+
+    /// Packs all visible rows into tightly packed RGB565 bytes in `order`.
+    pub fn pack_all_bytes(
+        &self,
+        order: Rgb565ByteOrder,
+        luma_lut: Option<&Rgb565Lut>,
+        dst: &mut [u8],
+    ) -> EidosResult<()> {
+        let height = self.rows.len();
+        let expected_pixels =
+            self.width
+                .checked_mul(height)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "RGB565 pixel count overflows",
+                })?;
+        check_row_len_bytes(expected_pixels, dst)?;
+        let row_bytes = self.width * 2;
+        for y in 0..height {
+            let src_row = self.rows.row(y)?;
+            let out_row = &mut dst[y * row_bytes..(y + 1) * row_bytes];
+            pack_typed_row_bytes(self.kind, src_row.data(), order, luma_lut, out_row)?;
+        }
+        Ok(())
+    }
+}
+
 /// Packs one visible row (`row`) of a host-readable `R8`/`GREY`, `RGB3`/`RG24`,
 /// `BGR3`/`BG24`, `RGBA`, or `BGRA` frame into RGB565 `u16` pixels.
 ///
 /// `luma_lut` is applied when `frame` is `R8`/`GREY` and ignored for color formats.
+/// When streaming many rows of the same frame, prefer [`Rgb565FramePacker`] to
+/// avoid re-validating the frame descriptor on every row.
 pub fn pack_frame_row_u16(
     frame: &FrameLease,
     row: usize,
     luma_lut: Option<&Rgb565Lut>,
     dst: &mut [u16],
 ) -> EidosResult<()> {
-    let kind = resolve_pack_format(frame.format().code)?;
-    let rows = plane_rows(frame, 0)?;
-    let src_row = rows.row(row)?;
-    pack_typed_row_u16(kind, src_row.data(), luma_lut, dst)
+    Rgb565FramePacker::new(frame)?.pack_row_u16(row, luma_lut, dst)
 }
 
 /// Packs one visible row (`row`) of a host-readable `R8`/`GREY`, `RGB3`/`RG24`,
 /// `BGR3`/`BG24`, `RGBA`, or `BGRA` frame into RGB565 bytes in `order`.
 ///
 /// Useful for streaming scanlines directly into a small SPI DMA buffer without
-/// allocating a full RGB565 framebuffer.
+/// allocating a full RGB565 framebuffer. When streaming many rows of the same
+/// frame, prefer [`Rgb565FramePacker`] to validate the frame once.
 pub fn pack_frame_row_bytes(
     frame: &FrameLease,
     row: usize,
@@ -402,10 +514,7 @@ pub fn pack_frame_row_bytes(
     luma_lut: Option<&Rgb565Lut>,
     dst: &mut [u8],
 ) -> EidosResult<()> {
-    let kind = resolve_pack_format(frame.format().code)?;
-    let rows = plane_rows(frame, 0)?;
-    let src_row = rows.row(row)?;
-    pack_typed_row_bytes(kind, src_row.data(), order, luma_lut, dst)
+    Rgb565FramePacker::new(frame)?.pack_row_bytes(row, order, luma_lut, dst)
 }
 
 /// Packs an entire host-readable `R8`/`GREY`, `RGB3`/`RG24`, `BGR3`/`BG24`,
@@ -416,22 +525,7 @@ pub fn pack_frame_u16(
     luma_lut: Option<&Rgb565Lut>,
     dst: &mut [u16],
 ) -> EidosResult<()> {
-    let kind = resolve_pack_format(frame.format().code)?;
-    let rows = plane_rows(frame, 0)?;
-    let width = frame.format().resolution.width.get() as usize;
-    let height = rows.len();
-    let expected = width
-        .checked_mul(height)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "RGB565 pixel count overflows",
-        })?;
-    check_row_len_u16(expected, dst)?;
-    for y in 0..height {
-        let src_row = rows.row(y)?;
-        let out_row = &mut dst[y * width..(y + 1) * width];
-        pack_typed_row_u16(kind, src_row.data(), luma_lut, out_row)?;
-    }
-    Ok(())
+    Rgb565FramePacker::new(frame)?.pack_all_u16(luma_lut, dst)
 }
 
 /// Packs an entire host-readable `R8`/`GREY`, `RGB3`/`RG24`, `BGR3`/`BG24`,
@@ -443,21 +537,5 @@ pub fn pack_frame_bytes(
     luma_lut: Option<&Rgb565Lut>,
     dst: &mut [u8],
 ) -> EidosResult<()> {
-    let kind = resolve_pack_format(frame.format().code)?;
-    let rows = plane_rows(frame, 0)?;
-    let width = frame.format().resolution.width.get() as usize;
-    let height = rows.len();
-    let expected_pixels = width
-        .checked_mul(height)
-        .ok_or(EidosError::InvalidFrameDescriptor {
-            reason: "RGB565 pixel count overflows",
-        })?;
-    check_row_len_bytes(expected_pixels, dst)?;
-    let row_bytes = width * 2;
-    for y in 0..height {
-        let src_row = rows.row(y)?;
-        let out_row = &mut dst[y * row_bytes..(y + 1) * row_bytes];
-        pack_typed_row_bytes(kind, src_row.data(), order, luma_lut, out_row)?;
-    }
-    Ok(())
+    Rgb565FramePacker::new(frame)?.pack_all_bytes(order, luma_lut, dst)
 }

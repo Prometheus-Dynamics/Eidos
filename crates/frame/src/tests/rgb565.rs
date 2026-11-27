@@ -1,10 +1,10 @@
 use super::*;
 use crate::rgb565::{
-    Rgb565ByteOrder, Rgb565Lut, pack_bgr3_row_bytes, pack_bgr3_row_u16, pack_bgra_row_bytes,
-    pack_bgra_row_u16, pack_frame_bytes, pack_frame_row_bytes, pack_frame_row_u16, pack_frame_u16,
-    pack_luma8, pack_r8_row_bytes, pack_r8_row_lut_bytes, pack_r8_row_lut_u16, pack_r8_row_u16,
-    pack_rgb3_row_bytes, pack_rgb3_row_u16, pack_rgb888, pack_rgba_row_bytes, pack_rgba_row_u16,
-    unpack_rgb565,
+    Rgb565ByteOrder, Rgb565FramePacker, Rgb565Lut, pack_bgr3_row_bytes, pack_bgr3_row_u16,
+    pack_bgra_row_bytes, pack_bgra_row_u16, pack_frame_bytes, pack_frame_row_bytes,
+    pack_frame_row_u16, pack_frame_u16, pack_luma8, pack_r8_row_bytes, pack_r8_row_lut_bytes,
+    pack_r8_row_lut_u16, pack_r8_row_u16, pack_rgb3_row_bytes, pack_rgb3_row_u16, pack_rgb888,
+    pack_rgba_row_bytes, pack_rgba_row_u16, unpack_rgb565,
 };
 
 #[test]
@@ -212,4 +212,27 @@ fn frame_packers_handle_padded_strides_and_formats() {
         pack_frame_u16(&nv12, None, &mut nv12_out),
         Err(EidosError::UnsupportedFormat { fourcc }) if fourcc == FourCc::NV12
     ));
+
+    // Pre-validated Rgb565FramePacker matches one-shot pack_frame_row_bytes.
+    let packer = Rgb565FramePacker::new(&r8_frame).expect("packer");
+    assert_eq!((packer.width(), packer.height()), (3, 2));
+    let mut streamed = [0u8; 6];
+    packer
+        .pack_row_bytes(0, Rgb565ByteOrder::BigEndian, None, &mut streamed)
+        .expect("streamed row");
+    assert_eq!(streamed, row_be);
+}
+
+#[test]
+fn pack_r8_row_bytes_matches_pack_luma8_for_all_256_values() {
+    let all: Vec<u8> = (0u8..=255).collect();
+    let mut be = [0u8; 512];
+    let mut le = [0u8; 512];
+    pack_r8_row_bytes(&all, Rgb565ByteOrder::BigEndian, &mut be).expect("all be");
+    pack_r8_row_bytes(&all, Rgb565ByteOrder::LittleEndian, &mut le).expect("all le");
+    for y in 0usize..256 {
+        let want = pack_luma8(y as u8);
+        assert_eq!(&be[y * 2..y * 2 + 2], &want.to_be_bytes(), "BE y={y}");
+        assert_eq!(&le[y * 2..y * 2 + 2], &want.to_le_bytes(), "LE y={y}");
+    }
 }

@@ -865,69 +865,156 @@ fn gradient_3x3_magnitude_u8_clamp_scalar_interior(
     let bottom = &row2[start - 1..len];
     let output = &mut dst[start..end];
 
-    match mode {
-        Gradient3x3MagnitudeMode::Sobel => {
-            for (((top, middle), bottom), out) in top
-                .windows(3)
-                .zip(middle.windows(3))
-                .zip(bottom.windows(3))
-                .zip(output)
-            {
-                let tl = i16::from(top[0]);
-                let tc = i16::from(top[1]);
-                let tr = i16::from(top[2]);
-                let ml = i16::from(middle[0]);
-                let mr = i16::from(middle[2]);
-                let bl = i16::from(bottom[0]);
-                let bc = i16::from(bottom[1]);
-                let br = i16::from(bottom[2]);
-                let gx = tr + 2 * mr + br - tl - 2 * ml - bl;
-                let gy = bl + 2 * bc + br - tl - 2 * tc - tr;
-                *out = ((gx.unsigned_abs() + gy.unsigned_abs()) / 4).min(255) as u8;
+    // On 32-bit scalar MCUs (no auto-vectorized 8-lane i16 SIMD), carry the two
+    // left columns in registers so each interior pixel loads 3 bytes instead of
+    // 8 (2.67x less flash-XIP/RAM traffic) and avoid i16 sign/zero extensions.
+    #[cfg(target_pointer_width = "32")]
+    {
+        let count = output.len();
+        if count == 0
+            || top.len() < count + 2
+            || middle.len() < count + 2
+            || bottom.len() < count + 2
+        {
+            return start;
+        }
+        let mut tl = i32::from(top[0]);
+        let mut tc = i32::from(top[1]);
+        let mut ml = i32::from(middle[0]);
+        let mut mc = i32::from(middle[1]);
+        let mut bl = i32::from(bottom[0]);
+        let mut bc = i32::from(bottom[1]);
+        let top_r = &top[2..count + 2];
+        let mid_r = &middle[2..count + 2];
+        let bot_r = &bottom[2..count + 2];
+
+        match mode {
+            Gradient3x3MagnitudeMode::Sobel => {
+                for i in 0..count {
+                    let tr = i32::from(top_r[i]);
+                    let mr = i32::from(mid_r[i]);
+                    let br = i32::from(bot_r[i]);
+                    let d1 = br - tl;
+                    let d2 = tr - bl;
+                    let gx = d1 + d2 + ((mr - ml) << 1);
+                    let gy = d1 - d2 + ((bc - tc) << 1);
+                    output[i] = ((gx.unsigned_abs() + gy.unsigned_abs()) >> 2).min(255) as u8;
+                    tl = tc;
+                    tc = tr;
+                    ml = mc;
+                    mc = mr;
+                    bl = bc;
+                    bc = br;
+                }
+            }
+            Gradient3x3MagnitudeMode::Prewitt => {
+                for i in 0..count {
+                    let tr = i32::from(top_r[i]);
+                    let mr = i32::from(mid_r[i]);
+                    let br = i32::from(bot_r[i]);
+                    let d1 = br - tl;
+                    let d2 = tr - bl;
+                    let gx = d1 + d2 + (mr - ml);
+                    let gy = d1 - d2 + (bc - tc);
+                    output[i] = ((gx.unsigned_abs() + gy.unsigned_abs()) / 3).min(255) as u8;
+                    tl = tc;
+                    tc = tr;
+                    ml = mc;
+                    mc = mr;
+                    bl = bc;
+                    bc = br;
+                }
+            }
+            Gradient3x3MagnitudeMode::Scharr => {
+                for i in 0..count {
+                    let tr = i32::from(top_r[i]);
+                    let mr = i32::from(mid_r[i]);
+                    let br = i32::from(bot_r[i]);
+                    let d1 = br - tl;
+                    let d2 = tr - bl;
+                    let gx = 3 * (d1 + d2) + 10 * (mr - ml);
+                    let gy = 3 * (d1 - d2) + 10 * (bc - tc);
+                    output[i] = ((gx.unsigned_abs() + gy.unsigned_abs()) >> 4).min(255) as u8;
+                    tl = tc;
+                    tc = tr;
+                    ml = mc;
+                    mc = mr;
+                    bl = bc;
+                    bc = br;
+                }
             }
         }
-        Gradient3x3MagnitudeMode::Prewitt => {
-            for (((top, middle), bottom), out) in top
-                .windows(3)
-                .zip(middle.windows(3))
-                .zip(bottom.windows(3))
-                .zip(output)
-            {
-                let tl = i16::from(top[0]);
-                let tc = i16::from(top[1]);
-                let tr = i16::from(top[2]);
-                let ml = i16::from(middle[0]);
-                let mr = i16::from(middle[2]);
-                let bl = i16::from(bottom[0]);
-                let bc = i16::from(bottom[1]);
-                let br = i16::from(bottom[2]);
-                let gx = tr + mr + br - tl - ml - bl;
-                let gy = bl + bc + br - tl - tc - tr;
-                *out = ((gx.unsigned_abs() + gy.unsigned_abs()) / 3).min(255) as u8;
-            }
-        }
-        Gradient3x3MagnitudeMode::Scharr => {
-            for (((top, middle), bottom), out) in top
-                .windows(3)
-                .zip(middle.windows(3))
-                .zip(bottom.windows(3))
-                .zip(output)
-            {
-                let tl = i16::from(top[0]);
-                let tc = i16::from(top[1]);
-                let tr = i16::from(top[2]);
-                let ml = i16::from(middle[0]);
-                let mr = i16::from(middle[2]);
-                let bl = i16::from(bottom[0]);
-                let bc = i16::from(bottom[1]);
-                let br = i16::from(bottom[2]);
-                let gx = 3 * tr + 10 * mr + 3 * br - 3 * tl - 10 * ml - 3 * bl;
-                let gy = 3 * bl + 10 * bc + 3 * br - 3 * tl - 10 * tc - 3 * tr;
-                *out = ((gx.unsigned_abs() + gy.unsigned_abs()) / 16).min(255) as u8;
-            }
-        }
+        end
     }
-    end
+
+    // On 64-bit targets, keep the loop-carried-dependency-free `i16` window
+    // form so LLVM auto-vectorizes across 8-lane 128-bit registers.
+    #[cfg(not(target_pointer_width = "32"))]
+    {
+        match mode {
+            Gradient3x3MagnitudeMode::Sobel => {
+                for (((top, middle), bottom), out) in top
+                    .windows(3)
+                    .zip(middle.windows(3))
+                    .zip(bottom.windows(3))
+                    .zip(output)
+                {
+                    let tl = i16::from(top[0]);
+                    let tc = i16::from(top[1]);
+                    let tr = i16::from(top[2]);
+                    let ml = i16::from(middle[0]);
+                    let mr = i16::from(middle[2]);
+                    let bl = i16::from(bottom[0]);
+                    let bc = i16::from(bottom[1]);
+                    let br = i16::from(bottom[2]);
+                    let gx = tr + 2 * mr + br - tl - 2 * ml - bl;
+                    let gy = bl + 2 * bc + br - tl - 2 * tc - tr;
+                    *out = ((gx.unsigned_abs() + gy.unsigned_abs()) / 4).min(255) as u8;
+                }
+            }
+            Gradient3x3MagnitudeMode::Prewitt => {
+                for (((top, middle), bottom), out) in top
+                    .windows(3)
+                    .zip(middle.windows(3))
+                    .zip(bottom.windows(3))
+                    .zip(output)
+                {
+                    let tl = i16::from(top[0]);
+                    let tc = i16::from(top[1]);
+                    let tr = i16::from(top[2]);
+                    let ml = i16::from(middle[0]);
+                    let mr = i16::from(middle[2]);
+                    let bl = i16::from(bottom[0]);
+                    let bc = i16::from(bottom[1]);
+                    let br = i16::from(bottom[2]);
+                    let gx = tr + mr + br - tl - ml - bl;
+                    let gy = bl + bc + br - tl - tc - tr;
+                    *out = ((gx.unsigned_abs() + gy.unsigned_abs()) / 3).min(255) as u8;
+                }
+            }
+            Gradient3x3MagnitudeMode::Scharr => {
+                for (((top, middle), bottom), out) in top
+                    .windows(3)
+                    .zip(middle.windows(3))
+                    .zip(bottom.windows(3))
+                    .zip(output)
+                {
+                    let tl = i16::from(top[0]);
+                    let tc = i16::from(top[1]);
+                    let tr = i16::from(top[2]);
+                    let ml = i16::from(middle[0]);
+                    let mr = i16::from(middle[2]);
+                    let bl = i16::from(bottom[0]);
+                    let bc = i16::from(bottom[1]);
+                    let br = i16::from(bottom[2]);
+                    let gx = 3 * tr + 10 * mr + 3 * br - 3 * tl - 10 * ml - 3 * bl;
+                    let gy = 3 * bl + 10 * bc + 3 * br - 3 * tl - 10 * tc - 3 * tr;
+                    *out = ((gx.unsigned_abs() + gy.unsigned_abs()) / 16).min(255) as u8;
+                }
+            }
+        }
+        end
+    }
 }
 
 pub fn first_nonzero_u8(values: &[u8]) -> Option<usize> {
