@@ -171,9 +171,67 @@ where
 }
 
 #[inline]
+/// Four-pixel-per-word little-endian 32-bit SWAR threshold (`level >= 1`).
+///
+/// Splits each `u32` into two 16-bit lane halves, adds `(256 - level)` to each
+/// lane so bit 8 (`0x0100`) is set iff `byte >= level`, and converts `0x0100`
+/// to `0x00FF` via `t - (t >> 8)` with zero multiplies or branches.
+#[cfg(any(test, all(target_pointer_width = "32", target_endian = "little")))]
+pub(crate) fn threshold_luma_native_row_u32_swar(level: u8, src: &[u8], dst: &mut [u8]) {
+    let len = src.len().min(dst.len());
+    if level == 0 {
+        dst[..len].fill(255);
+        return;
+    }
+    let src = &src[..len];
+    let dst = &mut dst[..len];
+    let src_off = (src.as_ptr() as usize) & 3;
+    let dst_off = (dst.as_ptr() as usize) & 3;
+    if len < 8 || src_off != dst_off {
+        for (&s, d) in src.iter().zip(dst.iter_mut()) {
+            *d = 0u8.wrapping_sub((s >= level) as u8);
+        }
+        return;
+    }
+    let prefix = (4 - src_off) & 3;
+    for i in 0..prefix {
+        dst[i] = 0u8.wrapping_sub((src[i] >= level) as u8);
+    }
+    let rem = len - prefix;
+    let words_len = rem / 4;
+    let tail_start = prefix + words_len * 4;
+    // SAFETY: `prefix` advances both pointers to 4-byte alignment (verified
+    // `src_off == dst_off`), `words_len * 4 <= rem`, and `u8 <-> u32` has no
+    // invalid bit patterns.
+    #[allow(unsafe_code)]
+    let (_, src_words, _) = unsafe { src[prefix..tail_start].align_to::<u32>() };
+    #[allow(unsafe_code)]
+    let (_, dst_words, _) = unsafe { dst[prefix..tail_start].align_to_mut::<u32>() };
+    let bias = (0x0100u32 - u32::from(level)) * 0x0001_0001;
+    for (&w, out) in src_words.iter().zip(dst_words.iter_mut()) {
+        let even = w & 0x00FF_00FF;
+        let odd = (w >> 8) & 0x00FF_00FF;
+        let t0 = (even + bias) & 0x0100_0100;
+        let t1 = (odd + bias) & 0x0100_0100;
+        let out_even = t0 - (t0 >> 8);
+        let out_odd = (t1 - (t1 >> 8)) << 8;
+        *out = out_even | out_odd;
+    }
+    for i in tail_start..len {
+        dst[i] = 0u8.wrapping_sub((src[i] >= level) as u8);
+    }
+}
+
 fn threshold_luma_native_row_scalar(level: u8, src: &[u8], dst: &mut [u8]) {
-    for (src, dst) in src.iter().zip(dst.iter_mut()) {
-        *dst = 0u8.wrapping_sub((*src >= level) as u8);
+    #[cfg(all(target_pointer_width = "32", target_endian = "little"))]
+    {
+        threshold_luma_native_row_u32_swar(level, src, dst);
+    }
+    #[cfg(not(all(target_pointer_width = "32", target_endian = "little")))]
+    {
+        for (src, dst) in src.iter().zip(dst.iter_mut()) {
+            *dst = 0u8.wrapping_sub((*src >= level) as u8);
+        }
     }
 }
 

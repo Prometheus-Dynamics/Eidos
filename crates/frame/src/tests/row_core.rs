@@ -914,3 +914,37 @@ fn source_over_packed4_row_matches_scalar_oracle_for_tail_widths() {
         }
     }
 }
+
+#[test]
+fn threshold_luma_u32_swar_matches_scalar_across_all_levels_and_alignments() {
+    let all_bytes: Vec<u8> = (0u8..=255).collect();
+    for align in 0..4 {
+        let mut src = vec![0u8; align];
+        src.extend_from_slice(&all_bytes);
+        let mut dst = vec![0xAAu8; src.len()];
+        for level in 0u8..=255 {
+            crate::pixels::threshold_luma_native_row_u32_swar(
+                level,
+                &src[align..],
+                &mut dst[align..],
+            );
+            for (i, &b) in all_bytes.iter().enumerate() {
+                let want = if b >= level { 255 } else { 0 };
+                assert_eq!(dst[align + i], want, "align={align} level={level} b={b}");
+            }
+        }
+    }
+    // Misaligned src/dst fallback and short lengths.
+    let mut dst = [0u8; 32];
+    for len in 0..=20 {
+        crate::pixels::threshold_luma_native_row_u32_swar(
+            128,
+            &all_bytes[1..1 + len],
+            &mut dst[..len],
+        );
+        for i in 0..len {
+            let want = if all_bytes[1 + i] >= 128 { 255 } else { 0 };
+            assert_eq!(dst[i], want, "misaligned len={len} i={i}");
+        }
+    }
+}

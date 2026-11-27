@@ -126,6 +126,30 @@ impl<Counter: HistogramCounter> SplitHistogram<Counter> {
     }
 }
 
+/// Accumulates byte counts into `histogram` using 4-byte-aligned `u32` word
+/// loads (1 word load per 4 pixels, 4-way unrolled) to cut flash-XIP/PSRAM
+/// read traffic and loop overhead on 32-bit MCUs while remaining fast on 64-bit.
+#[inline]
+pub(crate) fn accumulate_luma_bytes_direct(data: &[u8], histogram: &mut [u32; 256]) {
+    // SAFETY: every bit pattern is a valid `u32`, and `align_to` splits `data`
+    // into prefix, 4-byte-aligned `&[u32]` words, and suffix strictly inside `data`.
+    #[allow(unsafe_code)]
+    let (prefix, words, suffix) = unsafe { data.align_to::<u32>() };
+    for &b in prefix {
+        histogram[usize::from(b)] += 1;
+    }
+    for &w in words {
+        let [b0, b1, b2, b3] = w.to_ne_bytes();
+        histogram[usize::from(b0)] += 1;
+        histogram[usize::from(b1)] += 1;
+        histogram[usize::from(b2)] += 1;
+        histogram[usize::from(b3)] += 1;
+    }
+    for &b in suffix {
+        histogram[usize::from(b)] += 1;
+    }
+}
+
 /// Accumulates directly into `histogram` with zero extra stack space.
 /// Used on 32-bit targets (where `SplitHistogram`'s 8 KB stack table risks
 /// overflowing MCU task stacks and hurts in-order cache locality) and for
@@ -140,9 +164,7 @@ fn build_global_threshold_histogram_direct(
     match rows.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
             if let Some(data) = rows.contiguous_data() {
-                for &v in data {
-                    histogram[usize::from(v)] += 1;
-                }
+                accumulate_luma_bytes_direct(data, histogram);
             } else {
                 let width = rows.width();
                 for y in 0..rows.len() {
@@ -152,9 +174,7 @@ fn build_global_threshold_histogram_direct(
                             reason: "native global-threshold histogram row is shorter than visible width",
                         },
                     )?;
-                    for &v in data {
-                        histogram[usize::from(v)] += 1;
-                    }
+                    accumulate_luma_bytes_direct(data, histogram);
                 }
             }
             Ok(GlobalThresholdLumaLocation::Source)

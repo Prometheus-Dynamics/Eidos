@@ -380,22 +380,36 @@ fn has_circular_run9_16(m: u32) -> bool {
 
 /// Exact 9-of-16 circular arc test for pixel `x` once the compass pairs have
 /// narrowed the candidate to `dark` and/or `bright`.
+///
+/// Checks the 4 diagonal compass points `{2, 6, 10, 14}` first (any 9-arc must
+/// also contain two adjacent diagonal compass points on the same side) so most
+/// remaining non-corner edge pixels exit without reading the other 12 points.
 #[inline(never)]
 fn check_circle_16_bitmask(
     rows: &[&[u8]; 7],
     x: usize,
     lo: i32,
     hi: i32,
-    dark: bool,
-    bright: bool,
+    mut dark: bool,
+    mut bright: bool,
 ) -> bool {
     let (xm3, xm2, xm1, xp1, xp2, xp3) = (x - 3, x - 2, x - 1, x + 1, x + 2, x + 3);
-    let r0 = &rows[0][xm1..=xp1];
     let r1 = &rows[1][xm2..=xp2];
+    let r5 = &rows[5][xm2..=xp2];
+    let p2 = i32::from(r5[4]); // (+2, +2)
+    let p6 = i32::from(r1[4]); // (+2, -2)
+    let p10 = i32::from(r1[0]); // (-2, -2)
+    let p14 = i32::from(r5[0]); // (-2, +2)
+    dark &= ((p2 < lo) | (p10 < lo)) & ((p6 < lo) | (p14 < lo));
+    bright &= ((p2 > hi) | (p10 > hi)) & ((p6 > hi) | (p14 > hi));
+    if !(dark | bright) {
+        return false;
+    }
+
+    let r0 = &rows[0][xm1..=xp1];
     let r2 = &rows[2][xm3..=xp3];
     let r3 = &rows[3][xm3..=xp3];
     let r4 = &rows[4][xm3..=xp3];
-    let r5 = &rows[5][xm2..=xp2];
     let r6 = &rows[6][xm1..=xp1];
     let ring: [u8; 16] = [
         r6[1], // 0:  ( 0, +3)
@@ -566,7 +580,11 @@ pub(crate) fn detect_fast(
     let mut backend = CvBackendKind::Scalar;
     for y in 3..height - 2 {
         let slot = (y - 3) % 3;
-        scratch.scores[slot].fill(0);
+        // Only clear the sparse candidate positions written on the previous
+        // cycle of this ring slot rather than zeroing the entire row.
+        for &x in &scratch.corners[slot] {
+            scratch.scores[slot][x as usize] = 0;
+        }
         scratch.corners[slot].clear();
         if y < height - 3 {
             let rows = window_rows(image, y);
