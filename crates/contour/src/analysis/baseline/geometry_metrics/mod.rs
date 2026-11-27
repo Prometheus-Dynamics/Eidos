@@ -133,8 +133,8 @@ fn douglas_peucker_split(points: &[PointI], epsilon: f32) -> Option<usize> {
     let last = points[points.len() - 1];
     let mut index = 0usize;
 
-    let dx = (i64::from(last.x) - i64::from(first.x)) as f32;
-    let dy = (i64::from(last.y) - i64::from(first.y)) as f32;
+    let dx = (last.x as f32) - (first.x as f32);
+    let dy = (last.y as f32) - (first.y as f32);
     let epsilon_sq = epsilon * epsilon;
     let should_split = if dx == 0.0 && dy == 0.0 {
         let mut max_distance_sq = 0.0f32;
@@ -269,14 +269,14 @@ fn farthest_from_line(points: &[PointI], dx: f32, dy: f32, line_term: f32) -> (f
 
 #[inline(always)]
 fn squared_distance_f32(a: PointI, b: PointI) -> f32 {
-    let dx = (i64::from(a.x) - i64::from(b.x)) as f32;
-    let dy = (i64::from(a.y) - i64::from(b.y)) as f32;
+    let dx = (a.x as f32) - (b.x as f32);
+    let dy = (a.y as f32) - (b.y as f32);
     dx * dx + dy * dy
 }
 
 pub(crate) fn perpendicular_distance(point: PointI, start: PointI, end: PointI) -> f32 {
-    let dx = (i64::from(end.x) - i64::from(start.x)) as f32;
-    let dy = (i64::from(end.y) - i64::from(start.y)) as f32;
+    let dx = (end.x as f32) - (start.x as f32);
+    let dy = (end.y as f32) - (start.y as f32);
     if dx == 0.0 && dy == 0.0 {
         return distance(point, start);
     }
@@ -345,8 +345,8 @@ pub(crate) fn open_path_length(points: &[PointI]) -> f32 {
 /// The edge length, from the exact `i64` differences rounded to `f32` (the
 /// vector kernels take the same values from the differences' magnitudes).
 pub(crate) fn distance(a: PointI, b: PointI) -> f32 {
-    let dx = (i64::from(a.x) - i64::from(b.x)) as f32;
-    let dy = (i64::from(a.y) - i64::from(b.y)) as f32;
+    let dx = (a.x as f32) - (b.x as f32);
+    let dy = (a.y as f32) - (b.y as f32);
     (dx * dx + dy * dy).sqrt()
 }
 

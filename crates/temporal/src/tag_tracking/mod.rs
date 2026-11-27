@@ -612,7 +612,7 @@ impl TagTracker {
         // Constant velocity no further than `prediction_horizon_frames`
         // past the last sighting: a track missed for longer waits near it.
         let horizon = u64::from(self.config.prediction_horizon_frames.max(1));
-        let gap = frame.saturating_sub(track.last_seen).min(horizon) as f32;
+        let gap = (frame.saturating_sub(track.last_seen).min(horizon) as u32) as f32;
         match self.config.prediction {
             PredictionMode::ConstantPosition => track.corners,
             PredictionMode::ConstantVelocity => {
@@ -819,7 +819,9 @@ impl TagTracker {
                 Some((index, _)) => {
                     self.matched[index] = true;
                     let track = &mut self.tracks[index];
-                    let gap = frame.saturating_sub(track.last_seen).max(1) as f32;
+                    let gap = (frame
+                        .saturating_sub(track.last_seen)
+                        .clamp(1, u64::from(u32::MAX)) as u32) as f32;
                     track.velocity = core::array::from_fn(|k| PointF {
                         x: (corners[k].x - track.corners[k].x) / gap,
                         y: (corners[k].y - track.corners[k].y) / gap,
@@ -996,7 +998,7 @@ impl FrameChangeCue {
         // Every sampled row holds `per_row` samples, row-major; a native row
         // is read as a slice (one byte a pixel), other kinds per pixel.
         let per_row = width.div_ceil(step);
-        let mut total = 0u64;
+        let mut total = 0u32;
         for (index, y) in (0..height).step_by(step).enumerate() {
             let row = rows.row(y)?;
             let samples = &mut self.samples[index * per_row..(index + 1) * per_row];
@@ -1006,17 +1008,18 @@ impl FrameChangeCue {
             );
             if native && row.data().len() >= width {
                 let data = &row.data()[..width];
-                let mut row_total = 0u64;
+                let mut row_total = 0u32;
                 for (old, chunk) in samples.iter_mut().zip(data.chunks(step)) {
                     let value = chunk[0];
-                    row_total += u64::from(value.abs_diff(*old));
+                    row_total += u32::from(value.abs_diff(*old));
                     *old = value;
                 }
-                total += row_total;
+                total = total.saturating_add(row_total);
             } else {
                 for (old, x) in samples.iter_mut().zip((0..width).step_by(step)) {
                     let value = row.value(x)?;
-                    total += u64::from(value.abs_diff(core::mem::replace(old, value)));
+                    total = total
+                        .saturating_add(u32::from(value.abs_diff(core::mem::replace(old, value))));
                 }
             }
         }
@@ -1052,7 +1055,7 @@ impl FrameChangeCue {
         );
         let frame_w = width * 2;
         let stride_x = step * 2;
-        let mut total = 0u64;
+        let mut total = 0u32;
         for (index, y) in (0..height).step_by(step).enumerate() {
             let top = frame_rows.row(2 * y)?;
             let bot = frame_rows.row(2 * y + 1)?;
@@ -1060,18 +1063,19 @@ impl FrameChangeCue {
             if native && top.data().len() >= frame_w && bot.data().len() >= frame_w {
                 let t = &top.data()[..frame_w];
                 let b = &bot.data()[..frame_w];
-                let mut row_total = 0u64;
-                for (i, old) in samples.iter_mut().enumerate() {
-                    let fx = i * stride_x;
-                    let sum = u16::from(t[fx])
-                        + u16::from(t[fx + 1])
-                        + u16::from(b[fx])
-                        + u16::from(b[fx + 1]);
+                let mut row_total = 0u32;
+                for ((old, tc), bc) in samples
+                    .iter_mut()
+                    .zip(t.chunks(stride_x))
+                    .zip(b.chunks(stride_x))
+                {
+                    let sum =
+                        u16::from(tc[0]) + u16::from(tc[1]) + u16::from(bc[0]) + u16::from(bc[1]);
                     let value = ((sum + 2) >> 2) as u8;
-                    row_total += u64::from(value.abs_diff(*old));
+                    row_total += u32::from(value.abs_diff(*old));
                     *old = value;
                 }
-                total += row_total;
+                total = total.saturating_add(row_total);
             } else {
                 for (old, x) in samples.iter_mut().zip((0..width).step_by(step)) {
                     let fx = 2 * x;
@@ -1080,7 +1084,8 @@ impl FrameChangeCue {
                         + u16::from(bot.value(fx)?)
                         + u16::from(bot.value(fx + 1)?);
                     let value = ((sum + 2) >> 2) as u8;
-                    total += u64::from(value.abs_diff(core::mem::replace(old, value)));
+                    total = total
+                        .saturating_add(u32::from(value.abs_diff(core::mem::replace(old, value))));
                 }
             }
         }
@@ -1134,17 +1139,19 @@ impl FrameChangeCue {
             );
             if native && row.data().len() >= width {
                 let data = &row.data()[..width];
-                let mut row_total = 0u64;
+                let mut row_total = 0u32;
                 for (i, (sample, chunk)) in new.iter_mut().zip(data.chunks(step)).enumerate() {
                     let value = chunk[0];
-                    row_total += u64::from(value.abs_diff(old_at(i)));
+                    row_total += u32::from(value.abs_diff(old_at(i)));
                     *sample = value;
                 }
-                slices.total += row_total;
+                slices.total = slices.total.saturating_add(row_total);
             } else {
                 for (i, (sample, x)) in new.iter_mut().zip((0..width).step_by(step)).enumerate() {
                     let value = row.value(x)?;
-                    slices.total += u64::from(value.abs_diff(old_at(i)));
+                    slices.total = slices
+                        .total
+                        .saturating_add(u32::from(value.abs_diff(old_at(i))));
                     *sample = value;
                 }
             }
@@ -1188,7 +1195,7 @@ pub struct ChangeCueSlices {
     previous: bool,
     /// The next row to measure (a multiple of the step).
     next_row: usize,
-    total: u64,
+    total: u32,
     samples: Vec<u8>,
 }
 

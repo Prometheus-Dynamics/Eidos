@@ -238,6 +238,7 @@ impl TrackedTagConfig {
     /// strictly `O(tag_roi_area)` plus the sparse change-cue probe, while
     /// periodic full-search frames still pick up newly entering tags.
     pub const FAST_TRACK: Self = Self {
+        change_step: 16,
         coarse_pass: false,
         fine_pass: false,
         ..Self::DEFAULT

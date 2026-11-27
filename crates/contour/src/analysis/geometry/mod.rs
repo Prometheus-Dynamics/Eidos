@@ -998,9 +998,9 @@ pub fn min_area_rect(contour: &Contour) -> Option<RotatedRect> {
     for i in 0..hull.points.len() {
         let a = hull.points[i];
         let b = hull.points[(i + 1) % hull.points.len()];
-        // The exact differences (an `i32` difference can pass `i32`).
-        let dy = (i64::from(b.y) - i64::from(a.y)) as f32;
-        let dx = (i64::from(b.x) - i64::from(a.x)) as f32;
+        // Exact for all image coordinates; avoids `i64 -> f32` (`__floatdisf`) on 32-bit MCUs.
+        let dy = (b.y as f32) - (a.y as f32);
+        let dx = (b.x as f32) - (a.x as f32);
         let angle = dy.atan2(dx);
         let cos = angle.cos();
         let sin = angle.sin();
