@@ -81,7 +81,7 @@ pub(crate) fn offset_outline(corners: [PointF; 4], offset: f32) -> [PointF; 4] {
     for (i, line) in lines.iter_mut().enumerate() {
         let (a, b) = (corners[i], corners[(i + 1) % 4]);
         let (dx, dy) = (b.x - a.x, b.y - a.y);
-        let length = dx.hypot(dy);
+        let length = (dx * dx + dy * dy).sqrt();
         if length.is_nan() || length <= 0.01 {
             return corners;
         }
@@ -91,8 +91,8 @@ pub(crate) fn offset_outline(corners: [PointF; 4], offset: f32) -> [PointF; 4] {
         };
         *line = (
             PointF {
-                x: dir.y.mul_add(sign, a.x),
-                y: (-dir.x).mul_add(sign, a.y),
+                x: dir.y * sign + a.x,
+                y: (-dir.x) * sign + a.y,
             },
             dir,
         );
@@ -107,8 +107,8 @@ pub(crate) fn offset_outline(corners: [PointF; 4], offset: f32) -> [PointF; 4] {
         }
         let t = ((q.x - p.x) * e.y - (q.y - p.y) * e.x) / cross;
         *corner = PointF {
-            x: d.x.mul_add(t, p.x),
-            y: d.y.mul_add(t, p.y),
+            x: d.x * t + p.x,
+            y: d.y * t + p.y,
         };
     }
     grown

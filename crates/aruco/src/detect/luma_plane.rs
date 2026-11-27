@@ -263,6 +263,32 @@ impl<'a> StridedLuma<'a> {
         out: &mut [f32],
     ) {
         const ONE: f32 = 65536.0;
+        #[cfg(target_pointer_width = "32")]
+        {
+            // Fast path on 32-bit targets: coordinates < 32767 px fit directly in
+            // 16.16 `i32`, avoiding four `f32 -> i64` (`__fixsfdi`) and `roundf` calls
+            // per profile.
+            if start.0.abs() < 32760.0
+                && start.1.abs() < 32760.0
+                && step.0.abs() < 32760.0
+                && step.1.abs() < 32760.0
+            {
+                let to_i32 = |v: f32| -> i32 {
+                    let s = v * ONE;
+                    if s >= 0.0 {
+                        (s + 0.5) as i32
+                    } else {
+                        (s - 0.5) as i32
+                    }
+                };
+                self.bilinear_steps_scalar_i32(
+                    (to_i32(start.0), to_i32(start.1)),
+                    (to_i32(step.0), to_i32(step.1)),
+                    out,
+                );
+                return;
+            }
+        }
         let x = (start.0 * ONE).round() as i64;
         let y = (start.1 * ONE).round() as i64;
         let dx = (step.0 * ONE).round() as i64;

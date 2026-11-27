@@ -987,11 +987,37 @@ fn fit_line(points: &[PointF], weights: &[f32]) -> Line {
         sxy += w * dx * dy;
         syy += w * dy * dy;
     }
-    let angle = 0.5 * (2.0 * sxy).atan2(sxx - syy);
-    let (sin, cos) = angle.sin_cos();
     Line {
         point: mean,
-        dir: PointF { x: cos, y: sin },
+        dir: principal_unit_dir(sxx, sxy, syy),
+    }
+}
+
+/// Unit principal eigenvector of the 2x2 symmetric covariance
+/// `[[sxx, sxy], [sxy, syy]]`, matching `(0.5 * (2*sxy).atan2(sxx - syy))`
+/// without invoking `atan2` or `sin_cos` (which pull in software `f64` math
+/// under `no_std`).
+#[inline(always)]
+fn principal_unit_dir(sxx: f32, sxy: f32, syy: f32) -> PointF {
+    let d = sxx - syy;
+    let b = 2.0 * sxy;
+    let scale = d.abs().max(b.abs());
+    if scale == 0.0 || !scale.is_finite() {
+        return PointF { x: 1.0, y: 0.0 };
+    }
+    let inv = 1.0 / scale;
+    let ds = d * inv;
+    let bs = b * inv;
+    let r = (ds * ds + bs * bs).sqrt();
+    if ds >= 0.0 {
+        let cos = (0.5 * (1.0 + ds / r)).sqrt();
+        let sin = (0.5 * bs) / (r * cos);
+        PointF { x: cos, y: sin }
+    } else {
+        let sin_mag = (0.5 * (1.0 - ds / r)).sqrt();
+        let sin = if bs < 0.0 { -sin_mag } else { sin_mag };
+        let cos = (0.5 * bs.abs()) / (r * sin_mag);
+        PointF { x: cos, y: sin }
     }
 }
 
@@ -1011,7 +1037,9 @@ fn intersect(first: Line, second: Line) -> Option<PointF> {
 
 #[inline(always)]
 fn distance(a: PointF, b: PointF) -> f32 {
-    (a.x - b.x).hypot(a.y - b.y)
+    let dx = a.x - b.x;
+    let dy = a.y - b.y;
+    (dx * dx + dy * dy).sqrt()
 }
 
 /// Experiment: the current refiner's quad entry, for the accuracy harness.
@@ -1776,4 +1804,58 @@ fn grow_quad(q: [PointF; 4], d: f32) -> [PointF; 4] {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod principal_dir_tests {
+    use super::principal_unit_dir;
+
+    #[test]
+    fn closed_form_principal_dir_matches_trig_reference() {
+        let mut seed = 0x1234_5678_9abc_def0u64;
+        let mut next_f32 = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            ((seed >> 40) as f32 / (1u32 << 24) as f32) * 2.0 - 1.0
+        };
+        let cases: &[(f32, f32, f32)] = &[
+            (10.0, 0.0, 2.0),
+            (2.0, 0.0, 10.0),
+            (5.0, 0.0, 5.0),
+            (5.0, 3.0, 5.0),
+            (5.0, -3.0, 5.0),
+            (1e12, 5e11, 2e11),
+            (1e-12, -3e-13, 4e-12),
+        ];
+        for &(sxx, sxy, syy) in cases {
+            let got = principal_unit_dir(sxx, sxy, syy);
+            let norm = (got.x * got.x + got.y * got.y).sqrt();
+            assert!((norm - 1.0).abs() < 1e-6, "non-unit {got:?}");
+            if (sxx - syy).abs() > 0.0 || sxy.abs() > 0.0 {
+                let angle = 0.5 * (2.0 * sxy).atan2(sxx - syy);
+                let (sin, cos) = angle.sin_cos();
+                let dot = (got.x * cos + got.y * sin).abs();
+                assert!(
+                    dot > 1.0 - 1e-6,
+                    "mismatch for ({sxx}, {sxy}, {syy}): {got:?} vs ({cos}, {sin})"
+                );
+            }
+        }
+        for _ in 0..2000 {
+            let ax = next_f32() * 100.0;
+            let ay = next_f32() * 100.0;
+            let bx = next_f32() * 50.0;
+            let by = next_f32() * 50.0;
+            let sxx = ax * ax + bx * bx;
+            let sxy = ax * ay + bx * by;
+            let syy = ay * ay + by * by;
+            let got = principal_unit_dir(sxx, sxy, syy);
+            let angle = 0.5 * (2.0 * sxy).atan2(sxx - syy);
+            let (sin, cos) = angle.sin_cos();
+            let dot = (got.x * cos + got.y * sin).abs();
+            assert!(
+                dot > 1.0 - 1e-5,
+                "random mismatch: {got:?} vs ({cos}, {sin})"
+            );
+        }
+    }
 }

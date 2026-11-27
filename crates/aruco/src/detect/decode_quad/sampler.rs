@@ -540,12 +540,12 @@ impl PerspectiveQuadMap {
         let dx2 = p01.x - p11.x;
         let dy1 = p10.y - p11.y;
         let dy2 = p01.y - p11.y;
-        let denom = dx1.mul_add(dy2, -dx2 * dy1);
+        let denom = dx1 * dy2 - dx2 * dy1;
         if denom.abs() <= 1.0e-6 {
             return None;
         }
-        let a31 = dx3.mul_add(dy2, -dx2 * dy3) / denom;
-        let a32 = dx1.mul_add(dy3, -dx3 * dy1) / denom;
+        let a31 = (dx3 * dy2 - dx2 * dy3) / denom;
+        let a32 = (dx1 * dy3 - dx3 * dy1) / denom;
         Some(Self {
             a11: p10.x - p00.x + a31 * p10.x,
             a12: p01.x - p00.x + a32 * p01.x,
@@ -560,18 +560,25 @@ impl PerspectiveQuadMap {
 
     #[inline(always)]
     fn sample(self, u: f32, v: f32) -> SamplePoint {
-        let denom = self.a31.mul_add(u, self.a32.mul_add(v, 1.0));
+        let denom = self.a31 * u + self.a32 * v + 1.0;
         let inv = 1.0 / denom;
         SamplePoint {
-            x: self.a11.mul_add(u, self.a12.mul_add(v, self.a13)) * inv,
-            y: self.a21.mul_add(u, self.a22.mul_add(v, self.a23)) * inv,
+            x: (self.a11 * u + self.a12 * v + self.a13) * inv,
+            y: (self.a21 * u + self.a22 * v + self.a23) * inv,
         }
     }
 }
 
 #[inline(always)]
 fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
-    a.mul_add(1.0 - t, b * t)
+    #[cfg(all(feature = "std", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    {
+        a.mul_add(1.0 - t, b * t)
+    }
+    #[cfg(not(all(feature = "std", any(target_arch = "x86_64", target_arch = "aarch64"))))]
+    {
+        a * (1.0 - t) + b * t
+    }
 }
 
 #[inline(always)]

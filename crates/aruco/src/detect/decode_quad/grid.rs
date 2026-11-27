@@ -101,12 +101,12 @@ pub(crate) fn projective_weights(corners: [PointF; 4]) -> Option<[f32; 3]> {
     let (ax, ay) = (p10.x - p11.x, p10.y - p11.y);
     let (bx, by) = (p01.x - p11.x, p01.y - p11.y);
     let (cx, cy) = (p00.x - p11.x, p00.y - p11.y);
-    let det = ax.mul_add(by, -bx * ay);
+    let det = ax * by - bx * ay;
     if det.is_nan() || det.abs() <= 1.0e-6 {
         return None;
     }
-    let w1 = cx.mul_add(by, -bx * cy) / det;
-    let w3 = ax.mul_add(cy, -cx * ay) / det;
+    let w1 = (cx * by - bx * cy) / det;
+    let w3 = (ax * cy - cx * ay) / det;
     let w2 = w1 + w3 - 1.0;
     if !(w1 > 0.0 && w2 > 0.0 && w3 > 0.0) {
         return None;
@@ -116,13 +116,13 @@ pub(crate) fn projective_weights(corners: [PointF; 4]) -> Option<[f32; 3]> {
         - 0.25 * (p00.x + p10.x + p11.x + p01.x);
     let dy = (p00.y + w1 * p10.y + w2 * p11.y + w3 * p01.y) / sum
         - 0.25 * (p00.y + p10.y + p11.y + p01.y);
-    let d2 = dx.mul_add(dx, dy * dy);
+    let d2 = dx * dx + dy * dy;
     let s = PERSPECTIVE_SHIFT_PX;
-    let k = d2 / s.mul_add(s, d2);
+    let k = d2 / (s * s + d2);
     Some([
-        k.mul_add(w1 - 1.0, 1.0),
-        k.mul_add(w2 - 1.0, 1.0),
-        k.mul_add(w3 - 1.0, 1.0),
+        k * (w1 - 1.0) + 1.0,
+        k * (w2 - 1.0) + 1.0,
+        k * (w3 - 1.0) + 1.0,
     ])
 }
 
@@ -359,7 +359,8 @@ pub(crate) fn cell_pitch(corners: [PointF; 4], sample_size: usize) -> f32 {
     (0..4)
         .map(|k| {
             let (a, b) = (corners[k], corners[(k + 1) % 4]);
-            (a.x - b.x).hypot(a.y - b.y)
+            let (dx, dy) = (a.x - b.x, a.y - b.y);
+            (dx * dx + dy * dy).sqrt()
         })
         .fold(f32::MAX, f32::min)
         / sample_size.max(1) as f32
@@ -422,7 +423,14 @@ fn bilinear_cells(plane: StridedLuma<'_>, xs: &[f32], ys: &[f32], values: &mut [
 
 #[inline(always)]
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a.mul_add(1.0 - t, b * t)
+    #[cfg(all(feature = "std", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    {
+        a.mul_add(1.0 - t, b * t)
+    }
+    #[cfg(not(all(feature = "std", any(target_arch = "x86_64", target_arch = "aarch64"))))]
+    {
+        a * (1.0 - t) + b * t
+    }
 }
 
 /// Marks in `unknown` the grid cells whose centre falls outside the

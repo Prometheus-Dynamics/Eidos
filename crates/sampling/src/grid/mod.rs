@@ -529,5 +529,12 @@ pub(super) fn validate_patch_size(size: SampleSize) -> EidosResult<()> {
 }
 
 pub(super) fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a.mul_add(1.0 - t, b * t)
+    #[cfg(all(feature = "std", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    {
+        a.mul_add(1.0 - t, b * t)
+    }
+    #[cfg(not(all(feature = "std", any(target_arch = "x86_64", target_arch = "aarch64"))))]
+    {
+        a * (1.0 - t) + b * t
+    }
 }

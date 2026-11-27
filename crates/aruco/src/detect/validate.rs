@@ -640,23 +640,24 @@ pub(crate) fn check_geometry(
             sign = cross.signum();
         }
     }
-    let mut perimeter = 0.0f64;
-    let mut min_side_sq = i128::MAX;
+    let mut perimeter = 0.0f32;
+    let mut min_side = f32::MAX;
     for i in 0..4 {
         let (a, b) = (corners[i], corners[(i + 1) % 4]);
-        // Exact: a squared side reaches 2^65.
-        let dx = i128::from(i64::from(b.x) - i64::from(a.x));
-        let dy = i128::from(i64::from(b.y) - i64::from(a.y));
-        let side_sq = dx * dx + dy * dy;
-        min_side_sq = min_side_sq.min(side_sq);
-        perimeter += (side_sq as f64).sqrt();
+        // `|dx|, |dy| <= 2^32`, so `dx*dx + dy*dy <= 2^65 << f32::MAX` — exact
+        // across the full `i32` range without invoking software `f64` on MCUs.
+        let dx = (b.x as f32) - (a.x as f32);
+        let dy = (b.y as f32) - (a.y as f32);
+        let side = (dx * dx + dy * dy).sqrt();
+        min_side = min_side.min(side);
+        perimeter += side;
     }
-    let longest = f64::from(width.max(height));
-    if perimeter * 1000.0 < f64::from(config.min_perimeter_permille) * longest {
+    let longest = width.max(height) as f32;
+    if perimeter * 1000.0 < (config.min_perimeter_permille as f32) * longest {
         return Err(MarkerRejectReason::PerimeterTooSmall);
     }
-    let min_distance = perimeter * f64::from(config.min_corner_distance_permille) / 1000.0;
-    if (min_side_sq as f64) < min_distance * min_distance {
+    let min_distance = perimeter * (config.min_corner_distance_permille as f32) * 0.001;
+    if min_side < min_distance {
         return Err(MarkerRejectReason::CornersTooClose);
     }
     Ok(())
