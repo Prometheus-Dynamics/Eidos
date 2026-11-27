@@ -589,14 +589,22 @@ impl AdaptiveMeanThreshold {
                 core::mem::swap(&mut dst.runs, &mut worker.runs.runs);
                 dst.row_offsets[1..=band_h].copy_from_slice(&worker.runs.row_offsets[1..=band_h]);
                 row_cursor = band_h;
-                if dst.runs.capacity() < total_runs {
-                    dst.runs.reserve_exact(total_runs - dst.runs.len());
+                // Include both the per-band initial reservation and one row's
+                // worst-case spare (`width / 2 + 2`) so neither `reserve_runs`
+                // nor `with_reserved_row` reallocates on Frame 1, while keeping
+                // both buffers bounded strictly by geometry + `total_runs` (no
+                // `capacity()` mirroring that could double across swaps).
+                let need_runs = total_runs
+                    .saturating_add(width / 2 + 2)
+                    .max(width.saturating_mul(band_h).saturating_div(32));
+                if dst.runs.capacity() < need_runs {
+                    dst.runs.reserve_exact(need_runs - dst.runs.len());
                 }
-                if worker.runs.runs.capacity() < total_runs {
+                if worker.runs.runs.capacity() < need_runs {
                     worker
                         .runs
                         .runs
-                        .reserve_exact(total_runs - worker.runs.runs.len());
+                        .reserve_exact(need_runs - worker.runs.runs.len());
                 }
                 swapped_first = true;
             } else {
@@ -854,14 +862,22 @@ impl AdaptiveMeanThreshold {
                 core::mem::swap(&mut dst.runs, &mut worker.runs.runs);
                 dst.row_offsets[1..=band_h].copy_from_slice(&worker.runs.row_offsets[1..=band_h]);
                 row_cursor = band_h;
-                if dst.runs.capacity() < total_runs {
-                    dst.runs.reserve_exact(total_runs - dst.runs.len());
+                // Include both the per-band initial reservation and one row's
+                // worst-case spare (`dst_w / 2 + 2`) so neither `reserve_runs`
+                // nor `with_reserved_row` reallocates on Frame 1, while keeping
+                // both buffers bounded strictly by geometry + `total_runs` (no
+                // `capacity()` mirroring that could double across swaps).
+                let need_runs = total_runs
+                    .saturating_add(dst_w / 2 + 2)
+                    .max(dst_w.saturating_mul(band_h).saturating_div(32));
+                if dst.runs.capacity() < need_runs {
+                    dst.runs.reserve_exact(need_runs - dst.runs.len());
                 }
-                if worker.runs.runs.capacity() < total_runs {
+                if worker.runs.runs.capacity() < need_runs {
                     worker
                         .runs
                         .runs
-                        .reserve_exact(total_runs - worker.runs.runs.len());
+                        .reserve_exact(need_runs - worker.runs.runs.len());
                 }
                 swapped_first = true;
             } else {
