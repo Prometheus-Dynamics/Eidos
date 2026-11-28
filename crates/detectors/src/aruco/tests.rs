@@ -2857,3 +2857,162 @@ fn bench_dense_36tag_1280x960_bggr8() {
         );
     }
 }
+
+#[test]
+#[ignore = "timing microbench comparing UYVY/RGB565/BGGR8/GREY8 at 1280x960 & 1280x720"]
+#[allow(clippy::print_stderr)]
+fn bench_isp_uyvy_rgb565_vs_bggr8_grey8() {
+    let dict36 = &eidos_aruco::dictionaries::DICT_APRILTAG_36H11;
+    let dict16 = &eidos_aruco::dictionaries::DICT_APRILTAG_16H5;
+    let make_grid = |w: usize,
+                     h: usize,
+                     rows: usize,
+                     cols: usize,
+                     cpt: usize,
+                     cell: usize,
+                     gap: usize,
+                     dx: usize,
+                     dy: usize|
+     -> Vec<(u32, usize, usize, usize)> {
+        let side = cpt * cell;
+        let pitch = side + gap;
+        let x0 = (w - (cols * pitch - gap)) / 2 + dx;
+        let y0 = (h - (rows * pitch - gap)) / 2 + dy;
+        let mut tags = Vec::with_capacity(rows * cols);
+        for r in 0..rows {
+            for c in 0..cols {
+                tags.push(((r * cols + c) as u32, x0 + c * pitch, y0 + r * pitch, cell));
+            }
+        }
+        tags
+    };
+
+    let five_720 = vec![
+        (3u32, 90usize, 80usize, 8usize),
+        (6, 420, 110, 10),
+        (8, 920, 96, 12),
+        (7, 260, 480, 12),
+        (1, 860, 460, 14),
+    ];
+    let five_960 = vec![
+        (3u32, 90usize, 90usize, 8usize),
+        (6, 440, 130, 10),
+        (8, 920, 112, 12),
+        (7, 240, 660, 12),
+        (1, 860, 640, 14),
+    ];
+    let grid36_960 = make_grid(1280, 960, 6, 6, 8, 4, 24, 0, 0);
+    let grid30_960 = make_grid(1280, 960, 5, 6, 6, 5, 24, 0, 0);
+
+    let scenarios: &[(
+        &str,
+        usize,
+        usize,
+        ArucoDictionaryKind,
+        &eidos_aruco::ArucoDictionary,
+        &[(u32, usize, usize, usize)],
+        u8,
+    )] = &[
+        (
+            "1280x720  5-tag 16h5  s=2",
+            1280,
+            720,
+            ArucoDictionaryKind::AprilTag16h5,
+            dict16,
+            &five_720,
+            2,
+        ),
+        (
+            "1280x960  5-tag 16h5  s=2",
+            1280,
+            960,
+            ArucoDictionaryKind::AprilTag16h5,
+            dict16,
+            &five_960,
+            2,
+        ),
+        (
+            "1280x960 36-tag 36h11 s=2",
+            1280,
+            960,
+            ArucoDictionaryKind::AprilTag36h11,
+            dict36,
+            &grid36_960,
+            2,
+        ),
+        (
+            "1280x960 30-tag 16h5  s=2",
+            1280,
+            960,
+            ArucoDictionaryKind::AprilTag16h5,
+            dict16,
+            &grid30_960,
+            2,
+        ),
+        (
+            "1280x960 36-tag 36h11 s=1",
+            1280,
+            960,
+            ArucoDictionaryKind::AprilTag36h11,
+            dict36,
+            &grid36_960,
+            1,
+        ),
+    ];
+
+    for &(label, w, h, kind, dict, tags0, shift) in scenarios {
+        let tags1: Vec<_> = tags0
+            .iter()
+            .map(|&(id, x, y, c)| (id, x + 2, y + 1, c))
+            .collect();
+        let r8_0 = multi_tag_scene(kind, w, h, tags0);
+        let r8_1 = multi_tag_scene(kind, w, h, &tags1);
+        let bggr_0 = multi_tag_bayer8_scene(FourCc::BGGR, kind, w, h, tags0, false);
+        let bggr_1 = multi_tag_bayer8_scene(FourCc::BGGR, kind, w, h, &tags1, false);
+        let (uyvy_0, _) = pack_r8_to_direct_format(&r8_0, FourCc::UYVY);
+        let (uyvy_1, _) = pack_r8_to_direct_format(&r8_1, FourCc::UYVY);
+        let (rgbp_0, _) = pack_r8_to_direct_format(&r8_0, eidos_frame::FOURCC_RGB565);
+        let (rgbp_1, _) = pack_r8_to_direct_format(&r8_1, eidos_frame::FOURCC_RGB565);
+
+        let n = tags0.len();
+        let mut out = TrackedTagOutput::default();
+        for (fmt_name, f0, f1) in [
+            ("GREY8 ", &r8_0, &r8_1),
+            ("BGGR8 ", &bggr_0, &bggr_1),
+            ("UYVY  ", &uyvy_0, &uyvy_1),
+            ("RGB565", &rgbp_0, &rgbp_1),
+        ] {
+            let mut det_f = TrackedTagDetector::new_fast(dict).with_level_shift(shift);
+            det_f.apply_frame_into(f0, &mut out).expect("warm");
+            let recall = out.validated.kept.items.len();
+            let full_iters = 12usize;
+            let tf = std::time::Instant::now();
+            for _ in 0..full_iters {
+                det_f.request_full_search();
+                det_f.apply_frame_into(f0, &mut out).expect("full");
+            }
+            let full_us = tf.elapsed().as_secs_f64() * 1e6 / full_iters as f64;
+
+            let mut cfg = TrackedTagConfig::FAST_TRACK;
+            cfg.tracking.full_search_every = 10_000;
+            let mut det_r =
+                TrackedTagDetector::new(TrackedTagStages::fast(dict), cfg).with_level_shift(shift);
+            det_r.apply_frame_into(f0, &mut out).expect("w0");
+            det_r.apply_frame_into(f1, &mut out).expect("w1");
+            let iters = 100usize;
+            let tr = std::time::Instant::now();
+            let mut hits = 0usize;
+            for i in 0..iters {
+                let f = if i & 1 == 0 { f0 } else { f1 };
+                let r = det_r.apply_frame_into(f, &mut out).expect("relock");
+                hits = r.direct_relock_hits;
+            }
+            let relock_us = tr.elapsed().as_secs_f64() * 1e6 / iters as f64;
+            let avg24 = (23.0 * relock_us + full_us) / 24.0;
+            eprintln!(
+                "{label} | {fmt_name}: recall={recall}/{n} relock={hits}/{n} full={full_us:6.0} us | relock={relock_us:5.1} us ({:4.1} us/tag) | 24f_avg={avg24:5.1} us",
+                relock_us / n as f64
+            );
+        }
+    }
+}

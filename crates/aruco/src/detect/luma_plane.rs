@@ -343,26 +343,119 @@ impl<'a> StridedLuma<'a> {
     /// Monomorphized packed 2-bpp (`YUYV`/`UYVY`/`RGB565`) interior 3x3 mean.
     #[inline(always)]
     pub(crate) fn mean3x3_interior_packed2(&self, sx: i32, sy: i32) -> u8 {
-        let x0 = sx as usize - 1;
-        let x1 = sx as usize;
-        let x2 = sx as usize + 1;
-        let y0 = (sy as usize - 1) * self.stride;
-        let y1 = sy as usize * self.stride;
-        let y2 = (sy as usize + 1) * self.stride;
-        eidos_core::dataflow::add(eidos_core::dataflow::SAMPLES, 1);
-        for row in [y0, y1, y2] {
-            eidos_core::dataflow::touch_at(self.data, row + x0 * 2, 6);
+        match self.format {
+            DirectLumaFormat::Yuyv => self.mean3x3_interior_yuyv(sx, sy),
+            DirectLumaFormat::Uyvy => self.mean3x3_interior_uyvy(sx, sy),
+            DirectLumaFormat::Rgb565Le => self.mean3x3_interior_rgb565_le(sx, sy),
+            DirectLumaFormat::Rgb565Be => self.mean3x3_interior_rgb565_be(sx, sy),
+            DirectLumaFormat::Plane1Bpp | DirectLumaFormat::Bayer8 => {
+                self.mean3x3_interior_r8(sx, sy)
+            }
         }
-        let sum = u16::from(self.sample_packed2_at(y0, x0))
-            + u16::from(self.sample_packed2_at(y0, x1))
-            + u16::from(self.sample_packed2_at(y0, x2))
-            + u16::from(self.sample_packed2_at(y1, x0))
-            + u16::from(self.sample_packed2_at(y1, x1))
-            + u16::from(self.sample_packed2_at(y1, x2))
-            + u16::from(self.sample_packed2_at(y2, x0))
-            + u16::from(self.sample_packed2_at(y2, x1))
-            + u16::from(self.sample_packed2_at(y2, x2));
+    }
+
+    /// Monomorphized `YUYV` interior 3x3 mean (single slice bounds check, Y at bytes 0, 2, 4).
+    #[inline(always)]
+    pub(crate) fn mean3x3_interior_yuyv(&self, sx: i32, sy: i32) -> u8 {
+        let top = (sy as usize - 1) * self.stride + (sx as usize - 1) * 2;
+        let rows = &self.data[top..top + 2 * self.stride + 6];
+        eidos_core::dataflow::add(eidos_core::dataflow::SAMPLES, 1);
+        for k in 0..3 {
+            eidos_core::dataflow::touch_at(rows, k * self.stride, 6);
+        }
+        let s = self.stride;
+        let s2 = s * 2;
+        let sum = u16::from(rows[0])
+            + u16::from(rows[2])
+            + u16::from(rows[4])
+            + u16::from(rows[s])
+            + u16::from(rows[s + 2])
+            + u16::from(rows[s + 4])
+            + u16::from(rows[s2])
+            + u16::from(rows[s2 + 2])
+            + u16::from(rows[s2 + 4]);
         ((u32::from(sum + 4) * 7282) >> 16) as u8
+    }
+
+    /// Monomorphized `UYVY` interior 3x3 mean (single slice bounds check, Y at bytes 1, 3, 5).
+    #[inline(always)]
+    pub(crate) fn mean3x3_interior_uyvy(&self, sx: i32, sy: i32) -> u8 {
+        let top = (sy as usize - 1) * self.stride + (sx as usize - 1) * 2;
+        let rows = &self.data[top..top + 2 * self.stride + 6];
+        eidos_core::dataflow::add(eidos_core::dataflow::SAMPLES, 1);
+        for k in 0..3 {
+            eidos_core::dataflow::touch_at(rows, k * self.stride, 6);
+        }
+        let s = self.stride;
+        let s2 = s * 2;
+        let sum = u16::from(rows[1])
+            + u16::from(rows[3])
+            + u16::from(rows[5])
+            + u16::from(rows[s + 1])
+            + u16::from(rows[s + 3])
+            + u16::from(rows[s + 5])
+            + u16::from(rows[s2 + 1])
+            + u16::from(rows[s2 + 3])
+            + u16::from(rows[s2 + 5]);
+        ((u32::from(sum + 4) * 7282) >> 16) as u8
+    }
+
+    /// Monomorphized little-endian `RGB565` interior 3x3 mean: sums `(R5, G6, B5)`
+    /// across all 9 pixels before a single luma dot-product (9x fewer multiplies).
+    #[inline(always)]
+    pub(crate) fn mean3x3_interior_rgb565_le(&self, sx: i32, sy: i32) -> u8 {
+        let top = (sy as usize - 1) * self.stride + (sx as usize - 1) * 2;
+        let rows = &self.data[top..top + 2 * self.stride + 6];
+        eidos_core::dataflow::add(eidos_core::dataflow::SAMPLES, 1);
+        for k in 0..3 {
+            eidos_core::dataflow::touch_at(rows, k * self.stride, 6);
+        }
+        let s = self.stride;
+        let s2 = s * 2;
+        let mut rs = 0u32;
+        let mut gs = 0u32;
+        let mut bs = 0u32;
+        for row in [0usize, s, s2] {
+            let p0 = u16::from_le_bytes([rows[row], rows[row + 1]]);
+            let p1 = u16::from_le_bytes([rows[row + 2], rows[row + 3]]);
+            let p2 = u16::from_le_bytes([rows[row + 4], rows[row + 5]]);
+            rs += u32::from(p0 >> 11) + u32::from(p1 >> 11) + u32::from(p2 >> 11);
+            gs += u32::from((p0 >> 5) & 0x3F)
+                + u32::from((p1 >> 5) & 0x3F)
+                + u32::from((p2 >> 5) & 0x3F);
+            bs += u32::from(p0 & 0x1F) + u32::from(p1 & 0x1F) + u32::from(p2 & 0x1F);
+        }
+        let sum256 = rs * 633 + gs * 607 + bs * 239;
+        ((((sum256 >> 4) + 72) * 7282) >> 20) as u8
+    }
+
+    /// Monomorphized big-endian `RGB565` interior 3x3 mean: sums `(R5, G6, B5)`
+    /// across all 9 pixels before a single luma dot-product (9x fewer multiplies).
+    #[inline(always)]
+    pub(crate) fn mean3x3_interior_rgb565_be(&self, sx: i32, sy: i32) -> u8 {
+        let top = (sy as usize - 1) * self.stride + (sx as usize - 1) * 2;
+        let rows = &self.data[top..top + 2 * self.stride + 6];
+        eidos_core::dataflow::add(eidos_core::dataflow::SAMPLES, 1);
+        for k in 0..3 {
+            eidos_core::dataflow::touch_at(rows, k * self.stride, 6);
+        }
+        let s = self.stride;
+        let s2 = s * 2;
+        let mut rs = 0u32;
+        let mut gs = 0u32;
+        let mut bs = 0u32;
+        for row in [0usize, s, s2] {
+            let p0 = u16::from_be_bytes([rows[row], rows[row + 1]]);
+            let p1 = u16::from_be_bytes([rows[row + 2], rows[row + 3]]);
+            let p2 = u16::from_be_bytes([rows[row + 4], rows[row + 5]]);
+            rs += u32::from(p0 >> 11) + u32::from(p1 >> 11) + u32::from(p2 >> 11);
+            gs += u32::from((p0 >> 5) & 0x3F)
+                + u32::from((p1 >> 5) & 0x3F)
+                + u32::from((p2 >> 5) & 0x3F);
+            bs += u32::from(p0 & 0x1F) + u32::from(p1 & 0x1F) + u32::from(p2 & 0x1F);
+        }
+        let sum256 = rs * 633 + gs * 607 + bs * 239;
+        ((((sum256 >> 4) + 72) * 7282) >> 20) as u8
     }
 
     /// Monomorphized R8 interior 3x3 mean (avoids per-cell `self.bayer` check).
@@ -1024,18 +1117,57 @@ impl<'a> StridedLuma<'a> {
             && ex0 <= max_x0
             && ey0 <= max_y0;
 
-        macro_rules! run_loop {
-            ($read_pair:expr) => {{
+        #[inline(always)]
+        fn rgb565_luma_fast(px: u16) -> i32 {
+            let r5 = u32::from(px >> 11);
+            let g6 = u32::from((px >> 5) & 0x3F);
+            let b5 = u32::from(px & 0x1F);
+            ((r5 * 633 + g6 * 607 + b5 * 239) >> 8) as i32
+        }
+
+        // Same-cell `(prev_x0, prev_y0)` skip + 4-way cardinal 1-step slide:
+        // skips 100% of loads on repeated 0.5 px sub-steps and loads only 2
+        // pixels (instead of 4) on +/-x/+/-y integer transitions across all 4
+        // tag sides, cutting memory traffic and RGB565 conversions by ~3.5x.
+        macro_rules! run_loop_cached {
+            ($read_one:expr, $read_pair:expr) => {{
                 let mut x = x_init;
                 let mut y = y_init;
+                let mut prev_x0 = usize::MAX;
+                let mut prev_y0 = usize::MAX;
+                let (mut p00, mut p10, mut p01, mut p11) = (0i32, 0i32, 0i32, 0i32);
                 for value in out.iter_mut() {
                     let x0 = (x >> 16) as usize;
                     let y0 = (y >> 16) as usize;
                     let fx = (x >> 5) & 0x7ff;
                     let fy = (y >> 5) & 0x7ff;
-                    let base = y0 * stride + x0 * 2;
-                    let (p00, p10) = $read_pair(base);
-                    let (p01, p11) = $read_pair(base + stride);
+                    if x0 != prev_x0 || y0 != prev_y0 {
+                        let base = y0 * stride + x0 * 2;
+                        if x0 == prev_x0 && y0 == prev_y0.wrapping_add(1) {
+                            p00 = p01;
+                            p10 = p11;
+                            (p01, p11) = $read_pair(base + stride);
+                        } else if x0 == prev_x0 && y0.wrapping_add(1) == prev_y0 {
+                            p01 = p00;
+                            p11 = p10;
+                            (p00, p10) = $read_pair(base);
+                        } else if y0 == prev_y0 && x0 == prev_x0.wrapping_add(1) {
+                            p00 = p10;
+                            p01 = p11;
+                            p10 = $read_one(base + 2);
+                            p11 = $read_one(base + stride + 2);
+                        } else if y0 == prev_y0 && x0.wrapping_add(1) == prev_x0 {
+                            p10 = p00;
+                            p11 = p01;
+                            p00 = $read_one(base);
+                            p01 = $read_one(base + stride);
+                        } else {
+                            (p00, p10) = $read_pair(base);
+                            (p01, p11) = $read_pair(base + stride);
+                        }
+                        prev_x0 = x0;
+                        prev_y0 = y0;
+                    }
                     let top = (p00 << 11) + (p10 - p00) * fx;
                     let bot = (p01 << 11) + (p11 - p01) * fx;
                     *value = (top << 11) + (bot - top) * fy;
@@ -1052,57 +1184,66 @@ impl<'a> StridedLuma<'a> {
             // `(x0, y0)` satisfies `y0 * stride + x0 * 2 + stride + 3 < (height - 1) * stride + width * 2 <= data.len()`.
             #[allow(unsafe_code)]
             match self.format {
-                DirectLumaFormat::Yuyv => run_loop!(|off: usize| unsafe {
-                    (i32::from(*ptr.add(off)), i32::from(*ptr.add(off + 2)))
-                }),
-                DirectLumaFormat::Uyvy => run_loop!(|off: usize| unsafe {
-                    (i32::from(*ptr.add(off + 1)), i32::from(*ptr.add(off + 3)))
-                }),
-                DirectLumaFormat::Rgb565Le => run_loop!(|off: usize| unsafe {
-                    let a = u16::from_le_bytes([*ptr.add(off), *ptr.add(off + 1)]);
-                    let b = u16::from_le_bytes([*ptr.add(off + 2), *ptr.add(off + 3)]);
-                    (
-                        i32::from(rgb565_to_luma_u8(a)),
-                        i32::from(rgb565_to_luma_u8(b)),
-                    )
-                }),
-                DirectLumaFormat::Rgb565Be => run_loop!(|off: usize| unsafe {
-                    let a = u16::from_be_bytes([*ptr.add(off), *ptr.add(off + 1)]);
-                    let b = u16::from_be_bytes([*ptr.add(off + 2), *ptr.add(off + 3)]);
-                    (
-                        i32::from(rgb565_to_luma_u8(a)),
-                        i32::from(rgb565_to_luma_u8(b)),
-                    )
-                }),
+                DirectLumaFormat::Yuyv => run_loop_cached!(
+                    |off: usize| unsafe { i32::from(*ptr.add(off)) },
+                    |off: usize| unsafe {
+                        (i32::from(*ptr.add(off)), i32::from(*ptr.add(off + 2)))
+                    }
+                ),
+                DirectLumaFormat::Uyvy => run_loop_cached!(
+                    |off: usize| unsafe { i32::from(*ptr.add(off + 1)) },
+                    |off: usize| unsafe {
+                        (i32::from(*ptr.add(off + 1)), i32::from(*ptr.add(off + 3)))
+                    }
+                ),
+                DirectLumaFormat::Rgb565Le => run_loop_cached!(
+                    |off: usize| unsafe {
+                        rgb565_luma_fast(u16::from_le_bytes([*ptr.add(off), *ptr.add(off + 1)]))
+                    },
+                    |off: usize| unsafe {
+                        let a = u16::from_le_bytes([*ptr.add(off), *ptr.add(off + 1)]);
+                        let b = u16::from_le_bytes([*ptr.add(off + 2), *ptr.add(off + 3)]);
+                        (rgb565_luma_fast(a), rgb565_luma_fast(b))
+                    }
+                ),
+                DirectLumaFormat::Rgb565Be => run_loop_cached!(
+                    |off: usize| unsafe {
+                        rgb565_luma_fast(u16::from_be_bytes([*ptr.add(off), *ptr.add(off + 1)]))
+                    },
+                    |off: usize| unsafe {
+                        let a = u16::from_be_bytes([*ptr.add(off), *ptr.add(off + 1)]);
+                        let b = u16::from_be_bytes([*ptr.add(off + 2), *ptr.add(off + 3)]);
+                        (rgb565_luma_fast(a), rgb565_luma_fast(b))
+                    }
+                ),
                 DirectLumaFormat::Plane1Bpp | DirectLumaFormat::Bayer8 => unreachable!(),
             }
             return;
         }
 
-        match self.format {
-            DirectLumaFormat::Yuyv => {
-                run_loop!(|off: usize| { (i32::from(data[off]), i32::from(data[off + 2])) })
-            }
-            DirectLumaFormat::Uyvy => {
-                run_loop!(|off: usize| { (i32::from(data[off + 1]), i32::from(data[off + 3])) })
-            }
-            DirectLumaFormat::Rgb565Le => run_loop!(|off: usize| {
-                let a = u16::from_le_bytes([data[off], data[off + 1]]);
-                let b = u16::from_le_bytes([data[off + 2], data[off + 3]]);
-                (
-                    i32::from(rgb565_to_luma_u8(a)),
-                    i32::from(rgb565_to_luma_u8(b)),
-                )
-            }),
-            DirectLumaFormat::Rgb565Be => run_loop!(|off: usize| {
-                let a = u16::from_be_bytes([data[off], data[off + 1]]);
-                let b = u16::from_be_bytes([data[off + 2], data[off + 3]]);
-                (
-                    i32::from(rgb565_to_luma_u8(a)),
-                    i32::from(rgb565_to_luma_u8(b)),
-                )
-            }),
-            DirectLumaFormat::Plane1Bpp | DirectLumaFormat::Bayer8 => unreachable!(),
+        // Boundary fallback: clamp each step to `[0, width - 1] x [0, height - 1]`.
+        let max_x = self.width as i32 - 1;
+        let max_y = self.height as i32 - 1;
+        let mut x = x_init;
+        let mut y = y_init;
+        for value in out.iter_mut() {
+            let x0 = (x >> 16).clamp(0, max_x) as usize;
+            let x1 = ((x >> 16) + 1).clamp(0, max_x) as usize;
+            let y0 = (y >> 16).clamp(0, max_y) as usize;
+            let y1 = ((y >> 16) + 1).clamp(0, max_y) as usize;
+            let fx = (x >> 5) & 0x7ff;
+            let fy = (y >> 5) & 0x7ff;
+            let r0 = y0 * stride;
+            let r1 = y1 * stride;
+            let p00 = i32::from(self.sample_packed2_at(r0, x0));
+            let p10 = i32::from(self.sample_packed2_at(r0, x1));
+            let p01 = i32::from(self.sample_packed2_at(r1, x0));
+            let p11 = i32::from(self.sample_packed2_at(r1, x1));
+            let top = (p00 << 11) + (p10 - p00) * fx;
+            let bot = (p01 << 11) + (p11 - p01) * fx;
+            *value = (top << 11) + (bot - top) * fy;
+            x = x.wrapping_add(dx);
+            y = y.wrapping_add(dy);
         }
     }
 
@@ -1278,6 +1419,71 @@ mod bilinear_scalar_tests {
                     (got - want).abs() < 0.15,
                     "slide mismatch step={step:?} k={k} ({x},{y}): got={got} want={want}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn packed2_sliding_cache_and_mean3x3_match_scalar_reference() {
+        let (w, h) = (32usize, 32usize);
+        let stride = w * 2 + 8; // padded 2-bpp stride
+        let mut buf = vec![0u8; stride * h];
+        let mut seed = 0x51A7_91D3u32;
+        for b in &mut buf {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            *b = (seed >> 24) as u8;
+        }
+        for fmt in [
+            DirectLumaFormat::Yuyv,
+            DirectLumaFormat::Uyvy,
+            DirectLumaFormat::Rgb565Le,
+            DirectLumaFormat::Rgb565Be,
+        ] {
+            let plane = StridedLuma::new_with_format(&buf, stride, w, h, fmt).expect("packed2");
+            // 1. Interior 3x3 mean parity vs clamped `mean3x3` (exact for YUV422, <= 1 LSB for fused RGB565).
+            for y in 1..h - 1 {
+                for x in 1..w - 1 {
+                    let fast = plane.mean3x3_interior(x as i32, y as i32);
+                    let ref_m = plane.mean3x3(x as i32, y as i32);
+                    let tol = if matches!(fmt, DirectLumaFormat::Yuyv | DirectLumaFormat::Uyvy) {
+                        0
+                    } else {
+                        1
+                    };
+                    assert!(
+                        fast.abs_diff(ref_m) <= tol,
+                        "{fmt:?} mean3x3 ({x},{y}): fast={fast} ref={ref_m}"
+                    );
+                }
+            }
+            // 2. 7-direction interior sliding-cache parity + out-of-bounds clamp fallback.
+            for (start, step) in [
+                ((4.25f32, 11.75f32), (0.5f32, 0.0f32)),
+                ((25.75, 11.75), (-0.5, 0.0)),
+                ((13.35, 4.15), (0.0, 0.5)),
+                ((13.35, 26.85), (0.0, -0.5)),
+                ((5.2, 6.4), (0.35, 0.35)),
+                ((25.8, 6.4), (-0.4, 0.3)),
+                ((25.8, 25.6), (-0.3, -0.4)),
+                ((-1.5, 12.25), (0.5, 0.0)),
+            ] {
+                let mut q22 = [0i32; 25];
+                plane.bilinear_interior_steps_q22(start, step, &mut q22);
+                for (k, &got_q) in q22.iter().enumerate() {
+                    let x = start.0 + step.0 * k as f32;
+                    let y = start.1 + step.1 * k as f32;
+                    let got = got_q as f32 / 4_194_304.0;
+                    let want = plane.bilinear(x, y);
+                    let tol = if matches!(fmt, DirectLumaFormat::Yuyv | DirectLumaFormat::Uyvy) {
+                        0.15
+                    } else {
+                        1.2
+                    };
+                    assert!(
+                        (got - want).abs() <= tol,
+                        "{fmt:?} slide mismatch step={step:?} k={k} ({x},{y}): got={got} want={want}"
+                    );
+                }
             }
         }
     }

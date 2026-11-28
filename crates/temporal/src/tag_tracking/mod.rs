@@ -1265,16 +1265,23 @@ impl FrameChangeCue {
                         .zip(t.chunks(stride_x_bytes))
                         .zip(b.chunks(stride_x_bytes))
                     {
-                        let sum = u16::from(eidos_frame::rgb565::rgb565_to_luma_u8(
-                            u16::from_le_bytes([tc[0], tc[1]]),
-                        )) + u16::from(eidos_frame::rgb565::rgb565_to_luma_u8(
-                            u16::from_le_bytes([tc[2], tc[3]]),
-                        )) + u16::from(eidos_frame::rgb565::rgb565_to_luma_u8(
-                            u16::from_le_bytes([bc[0], bc[1]]),
-                        )) + u16::from(eidos_frame::rgb565::rgb565_to_luma_u8(
-                            u16::from_le_bytes([bc[2], bc[3]]),
-                        ));
-                        let value = ((sum + 2) >> 2) as u8;
+                        let p00 = u16::from_le_bytes([tc[0], tc[1]]);
+                        let p01 = u16::from_le_bytes([tc[2], tc[3]]);
+                        let p10 = u16::from_le_bytes([bc[0], bc[1]]);
+                        let p11 = u16::from_le_bytes([bc[2], bc[3]]);
+                        let rs = u32::from(p00 >> 11)
+                            + u32::from(p01 >> 11)
+                            + u32::from(p10 >> 11)
+                            + u32::from(p11 >> 11);
+                        let gs = u32::from((p00 >> 5) & 0x3F)
+                            + u32::from((p01 >> 5) & 0x3F)
+                            + u32::from((p10 >> 5) & 0x3F)
+                            + u32::from((p11 >> 5) & 0x3F);
+                        let bs = u32::from(p00 & 0x1F)
+                            + u32::from(p01 & 0x1F)
+                            + u32::from(p10 & 0x1F)
+                            + u32::from(p11 & 0x1F);
+                        let value = ((rs * 633 + gs * 607 + bs * 239 + 512) >> 10) as u8;
                         row_total += u32::from(value.abs_diff(*old));
                         *old = value;
                     }
@@ -1285,16 +1292,23 @@ impl FrameChangeCue {
                         .zip(t.chunks(stride_x_bytes))
                         .zip(b.chunks(stride_x_bytes))
                     {
-                        let sum = u16::from(eidos_frame::rgb565::rgb565_to_luma_u8(
-                            u16::from_be_bytes([tc[0], tc[1]]),
-                        )) + u16::from(eidos_frame::rgb565::rgb565_to_luma_u8(
-                            u16::from_be_bytes([tc[2], tc[3]]),
-                        )) + u16::from(eidos_frame::rgb565::rgb565_to_luma_u8(
-                            u16::from_be_bytes([bc[0], bc[1]]),
-                        )) + u16::from(eidos_frame::rgb565::rgb565_to_luma_u8(
-                            u16::from_be_bytes([bc[2], bc[3]]),
-                        ));
-                        let value = ((sum + 2) >> 2) as u8;
+                        let p00 = u16::from_be_bytes([tc[0], tc[1]]);
+                        let p01 = u16::from_be_bytes([tc[2], tc[3]]);
+                        let p10 = u16::from_be_bytes([bc[0], bc[1]]);
+                        let p11 = u16::from_be_bytes([bc[2], bc[3]]);
+                        let rs = u32::from(p00 >> 11)
+                            + u32::from(p01 >> 11)
+                            + u32::from(p10 >> 11)
+                            + u32::from(p11 >> 11);
+                        let gs = u32::from((p00 >> 5) & 0x3F)
+                            + u32::from((p01 >> 5) & 0x3F)
+                            + u32::from((p10 >> 5) & 0x3F)
+                            + u32::from((p11 >> 5) & 0x3F);
+                        let bs = u32::from(p00 & 0x1F)
+                            + u32::from(p01 & 0x1F)
+                            + u32::from(p10 & 0x1F)
+                            + u32::from(p11 & 0x1F);
+                        let value = ((rs * 633 + gs * 607 + bs * 239 + 512) >> 10) as u8;
                         row_total += u32::from(value.abs_diff(*old));
                         *old = value;
                     }

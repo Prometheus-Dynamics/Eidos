@@ -310,17 +310,50 @@ pub(crate) fn sample_full_grid_mean3x3_at(
                         }
                     }
                 }
-                eidos_frame::DirectLumaFormat::Yuyv
-                | eidos_frame::DirectLumaFormat::Uyvy
-                | eidos_frame::DirectLumaFormat::Rgb565Le
-                | eidos_frame::DirectLumaFormat::Rgb565Be => {
+                eidos_frame::DirectLumaFormat::Yuyv => {
                     for _gy in 0..sample_size {
                         for gx in 0..sample_size {
                             let sx = (cur_x[gx] + 0x8000) >> 16;
                             let sy = (cur_y[gx] + 0x8000) >> 16;
                             cur_x[gx] = cur_x[gx].wrapping_add(step_x[gx]);
                             cur_y[gx] = cur_y[gx].wrapping_add(step_y[gx]);
-                            values[index] = plane.mean3x3_interior_packed2(sx, sy);
+                            values[index] = plane.mean3x3_interior_yuyv(sx, sy);
+                            index += 1;
+                        }
+                    }
+                }
+                eidos_frame::DirectLumaFormat::Uyvy => {
+                    for _gy in 0..sample_size {
+                        for gx in 0..sample_size {
+                            let sx = (cur_x[gx] + 0x8000) >> 16;
+                            let sy = (cur_y[gx] + 0x8000) >> 16;
+                            cur_x[gx] = cur_x[gx].wrapping_add(step_x[gx]);
+                            cur_y[gx] = cur_y[gx].wrapping_add(step_y[gx]);
+                            values[index] = plane.mean3x3_interior_uyvy(sx, sy);
+                            index += 1;
+                        }
+                    }
+                }
+                eidos_frame::DirectLumaFormat::Rgb565Le => {
+                    for _gy in 0..sample_size {
+                        for gx in 0..sample_size {
+                            let sx = (cur_x[gx] + 0x8000) >> 16;
+                            let sy = (cur_y[gx] + 0x8000) >> 16;
+                            cur_x[gx] = cur_x[gx].wrapping_add(step_x[gx]);
+                            cur_y[gx] = cur_y[gx].wrapping_add(step_y[gx]);
+                            values[index] = plane.mean3x3_interior_rgb565_le(sx, sy);
+                            index += 1;
+                        }
+                    }
+                }
+                eidos_frame::DirectLumaFormat::Rgb565Be => {
+                    for _gy in 0..sample_size {
+                        for gx in 0..sample_size {
+                            let sx = (cur_x[gx] + 0x8000) >> 16;
+                            let sy = (cur_y[gx] + 0x8000) >> 16;
+                            cur_x[gx] = cur_x[gx].wrapping_add(step_x[gx]);
+                            cur_y[gx] = cur_y[gx].wrapping_add(step_y[gx]);
+                            values[index] = plane.mean3x3_interior_rgb565_be(sx, sy);
                             index += 1;
                         }
                     }
