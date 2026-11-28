@@ -430,9 +430,7 @@ fn decode_packed_key_with_tables(
     tables: &DecodeTables,
     candidate_key: u64,
 ) -> Result<DecodedMarker, DecodeReject> {
-    let exact_hit = tables.lookup_exact(candidate_key);
-    if exact_hit.is_none()
-        && max_correction_bits == 1
+    if max_correction_bits == 1
         && dictionary.marker_size == 4
         && packed_marker_bytes(dictionary.marker_size) == 2
     {
@@ -444,19 +442,29 @@ fn decode_packed_key_with_tables(
             max: 1,
         });
     }
-    if exact_hit.is_none() && max_correction_bits > 0 && !tables.pop_order.is_empty() {
+    if max_correction_bits > 0 && !tables.pop_order.is_empty() {
         let cand_pop = fast_popcount(candidate_key, tables.key_bits) as u8;
         let scan_limit = max_correction_bits.saturating_add(3);
         let mut best_distance = u8::MAX;
         let mut best_index = usize::MAX;
         let key_bits = tables.key_bits;
+        let exact_keys = &tables.exact_keys;
+        let pop_order = &tables.pop_order;
         let scan_pop = |pop: usize, best_distance: &mut u8, best_index: &mut usize| {
+            if pop >= 65 {
+                return;
+            }
             let start = usize::from(tables.pop_buckets[pop]);
             let end = usize::from(tables.pop_buckets[pop + 1]);
-            for &idx_u16 in &tables.pop_order[start..end] {
+            let Some(bucket) = pop_order.get(start..end) else {
+                return;
+            };
+            for &idx_u16 in bucket {
                 let index = usize::from(idx_u16);
-                let distance =
-                    fast_popcount(candidate_key ^ tables.exact_keys[index], key_bits) as u8;
+                let Some(&entry_key) = exact_keys.get(index) else {
+                    continue;
+                };
+                let distance = fast_popcount(candidate_key ^ entry_key, key_bits) as u8;
                 if distance < *best_distance || (distance == *best_distance && index < *best_index)
                 {
                     *best_distance = distance;
@@ -487,12 +495,13 @@ fn decode_packed_key_with_tables(
                 max: max_correction_bits,
             });
         }
-        let meta = tables.exact_meta[best_index];
-        return Ok(DecodedMarker {
-            id: meta >> 2,
-            rotation: (meta & 3) as u8,
-            hamming_distance: best_distance,
-        });
+        if let Some(&meta) = tables.exact_meta.get(best_index) {
+            return Ok(DecodedMarker {
+                id: meta >> 2,
+                rotation: (meta & 3) as u8,
+                hamming_distance: best_distance,
+            });
+        }
     }
     decode_packed_key_with_exact_hit(
         dictionary,
@@ -500,7 +509,7 @@ fn decode_packed_key_with_tables(
         &tables.exact_keys,
         &tables.exact_meta,
         candidate_key,
-        exact_hit,
+        None,
     )
 }
 
@@ -616,40 +625,41 @@ impl ExactLookupHash {
         exact_keys: &[u64],
         exact_meta: &[u32],
     ) -> Option<ExactLookupEntry> {
-        let mut index = exact_hash_index(key) & self.mask;
+        let mask = self.mask;
+        let mut index = exact_hash_index(key) & mask;
         match &self.slots {
             ExactLookupHashSlots::Empty => None,
             ExactLookupHashSlots::Compact16(slots) => loop {
-                let slot = slots[index];
+                let slot = *slots.get(index)?;
                 if slot == u16::MAX {
                     return None;
                 }
                 let entry_idx = usize::from(slot);
-                if exact_keys[entry_idx] == key {
-                    let meta = exact_meta[entry_idx];
+                if exact_keys.get(entry_idx).copied() == Some(key) {
+                    let meta = *exact_meta.get(entry_idx)?;
                     return Some(ExactLookupEntry {
                         key,
                         id: meta >> 2,
                         rotation: (meta & 3) as u8,
                     });
                 }
-                index = (index + 1) & self.mask;
+                index = (index + 1) & mask;
             },
             ExactLookupHashSlots::Wide32(slots) => loop {
-                let slot = slots[index];
+                let slot = *slots.get(index)?;
                 if slot == u32::MAX {
                     return None;
                 }
                 let entry_idx = slot as usize;
-                if exact_keys[entry_idx] == key {
-                    let meta = exact_meta[entry_idx];
+                if exact_keys.get(entry_idx).copied() == Some(key) {
+                    let meta = *exact_meta.get(entry_idx)?;
                     return Some(ExactLookupEntry {
                         key,
                         id: meta >> 2,
                         rotation: (meta & 3) as u8,
                     });
                 }
-                index = (index + 1) & self.mask;
+                index = (index + 1) & mask;
             },
         }
     }

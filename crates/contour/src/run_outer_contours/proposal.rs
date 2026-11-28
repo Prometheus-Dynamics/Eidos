@@ -219,10 +219,16 @@ impl ProposalScratch {
             ..
         } = self;
         for (&(index, y), &root) in kept.iter().zip(&roots[..kept.len()]) {
-            let run = all_runs[index as usize];
-            let base = offset[root as usize];
+            let Some(&run) = all_runs.get(index as usize) else {
+                continue;
+            };
+            let Some(&base) = offset.get(root as usize) else {
+                continue;
+            };
             let at = if base == NO_SLOTS { 0 } else { base + y as i32 };
-            let slot = &mut slots[at as usize];
+            let Some(slot) = slots.get_mut(at as usize) else {
+                continue;
+            };
             slot[1] = slot[1].min(i32::from(run.start_x));
             slot[2] = slot[2].max(i32::from(run.end_x) - 1);
         }

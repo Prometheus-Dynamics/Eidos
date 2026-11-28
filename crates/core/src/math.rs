@@ -20,6 +20,10 @@
 //! libm in the last bit (within 1 ulp, `tanh` within 3; see
 //! `tests::transcendental_agree`).
 
+/// Whether `f32::sqrt` lowers to a single hardware FPU instruction on the
+/// active target (`std` targets and RISC-V targets with the `F` extension).
+pub const HAS_HW_SQRT_F32: bool = cfg!(any(feature = "std", eidos_riscv_f));
+
 mod sealed {
     pub trait Sealed {}
     impl Sealed for f32 {}

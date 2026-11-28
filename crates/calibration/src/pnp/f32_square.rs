@@ -35,25 +35,30 @@ const NEWTON_STEPS_F32: usize = 12;
 
 #[cold]
 #[inline(never)]
+#[allow(dead_code)]
 fn rsqrt_fallback_f32(x: f32) -> f32 {
     1.0 / x.sqrt()
 }
 
 #[cold]
 #[inline(never)]
+#[allow(dead_code)]
 fn sqrt_fallback_f32(x: f32) -> f32 {
     x.sqrt()
 }
 
 /// Fast, 100%-safe, `<= 1 ULP` IEEE-754 single-precision inverse square root
-/// (`1 / sqrt(x)`) for positive normal `x` in `[1e-36, 1e36]`, using Lomont's
-/// bit-level seed plus three residual-form Newton-Raphson iterations.
+/// (`1 / sqrt(x)`) for positive normal `x`.
 ///
-/// Eliminates both software `libm::sqrtf` calls (and caller FPU-register
-/// spills) and the subsequent `fdiv.s` on `no_std` hardware-FPU MCUs
-/// (`riscv32imafc`, `xtensa-esp32s3`, `thumbv7em-eabihf`).
+/// Uses direct hardware `1.0 / x.sqrt()` whenever `eidos_core::math::HAS_HW_SQRT_F32`
+/// is true (e.g. `std` hosts and RISC-V targets with hardware `fsqrt.s`), and
+/// Lomont's bit-level seed plus three residual-form Newton-Raphson iterations
+/// on `no_std` targets without a single-instruction hardware `sqrtf`.
 #[inline(always)]
 pub(super) fn rsqrt_positive_f32(x: f32) -> f32 {
+    if eidos_core::math::HAS_HW_SQRT_F32 {
+        return 1.0 / x.sqrt();
+    }
     if !(1e-36..=1e36).contains(&x) {
         return rsqrt_fallback_f32(x);
     }
@@ -65,12 +70,15 @@ pub(super) fn rsqrt_positive_f32(x: f32) -> f32 {
     y
 }
 
-/// Fast `<= 1 ULP` single-precision square root for `x >= 0`, avoiding
-/// software `libm::sqrtf` calls in `no_std` hardware-FPU builds.
+/// Fast `<= 1 ULP` single-precision square root for `x >= 0`: lowers to a
+/// single hardware `fsqrt.s` when `eidos_core::math::HAS_HW_SQRT_F32` is true,
+/// avoiding software `libm::sqrtf` calls on targets without hardware `sqrt`.
 #[inline(always)]
 pub(super) fn sqrt_nonneg_f32(x: f32) -> f32 {
     if x <= 0.0 {
         0.0
+    } else if eidos_core::math::HAS_HW_SQRT_F32 {
+        x.sqrt()
     } else if (1e-36..=1e36).contains(&x) {
         x * rsqrt_positive_f32(x)
     } else {

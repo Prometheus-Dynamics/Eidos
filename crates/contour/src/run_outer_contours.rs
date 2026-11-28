@@ -1323,8 +1323,9 @@ fn gather_kept_runs(
         let rows = offsets[y]..offsets[y + 1];
         let row = &label[rows.clone()];
         for (index, &set) in rows.zip(row) {
-            let root = root_of_set[set as usize];
-            if root != u32::MAX {
+            if let Some(&root) = root_of_set.get(set as usize)
+                && root != u32::MAX
+            {
                 kept.push((index as u32, y as u32));
                 roots.push(root);
             }

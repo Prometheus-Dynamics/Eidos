@@ -228,22 +228,6 @@ pub(crate) fn sample_full_grid_mean3x3_at(
     if let Some(weights) = placement_weights(placement, corners) {
         return sample_perspective_mean3x3(source, corners, sample_size, weights, values);
     }
-    let (p00, p10, p11, p01) = (corners[0], corners[1], corners[2], corners[3]);
-    let inv_n = 1.0 / sample_size as f32;
-    let mut top_x = [0.0f32; 9];
-    let mut top_y = [0.0f32; 9];
-    let mut bottom_x = [0.0f32; 9];
-    let mut bottom_y = [0.0f32; 9];
-    for gx in 0..sample_size {
-        let u = (gx as f32 + 0.5) * inv_n;
-        top_x[gx] = lerp(p00.x, p10.x, u);
-        top_y[gx] = lerp(p00.y, p10.y, u);
-        bottom_x[gx] = lerp(p01.x, p11.x, u);
-        bottom_y[gx] = lerp(p01.y, p11.y, u);
-    }
-    // Cell centres are convex combinations of the corners, so they round
-    // into the corners' rounded bounding box; inside the plane by a pixel,
-    // the centres are sampled without clamping.
     if let GridSource::Plane(guard) = source
         && corners
             .iter()
@@ -258,22 +242,53 @@ pub(crate) fn sample_full_grid_mean3x3_at(
             y1 = y1.max(corner.y);
         }
         if plane.box_f32_is_interior_3x3(x0, y0, x1, y1) {
-            if plane.mean3x3_grid_rows(
-                (&top_x[..sample_size], &bottom_x[..sample_size]),
-                (&top_y[..sample_size], &bottom_y[..sample_size]),
-                &mut values[..count],
-            ) {
-                return Ok(count);
+            #[cfg(any(
+                all(feature = "rvv", target_arch = "riscv64"),
+                all(feature = "x86", target_arch = "x86_64"),
+                all(feature = "neon", target_arch = "aarch64")
+            ))]
+            if plane.is_plane_1bpp() {
+                let (p00, p10, p11, p01) = (corners[0], corners[1], corners[2], corners[3]);
+                let inv_n = 1.0 / sample_size as f32;
+                let mut top_x = [0.0f32; 9];
+                let mut top_y = [0.0f32; 9];
+                let mut bottom_x = [0.0f32; 9];
+                let mut bottom_y = [0.0f32; 9];
+                for gx in 0..sample_size {
+                    let u = (gx as f32 + 0.5) * inv_n;
+                    top_x[gx] = lerp(p00.x, p10.x, u);
+                    top_y[gx] = lerp(p00.y, p10.y, u);
+                    bottom_x[gx] = lerp(p01.x, p11.x, u);
+                    bottom_y[gx] = lerp(p01.y, p11.y, u);
+                }
+                if plane.mean3x3_grid_rows(
+                    (&top_x[..sample_size], &bottom_x[..sample_size]),
+                    (&top_y[..sample_size], &bottom_y[..sample_size]),
+                    &mut values[..count],
+                ) {
+                    return Ok(count);
+                }
             }
-            plane.sample_grid_mean3x3_interior_q16(
-                &top_x[..sample_size],
-                &bottom_x[..sample_size],
-                &top_y[..sample_size],
-                &bottom_y[..sample_size],
+            plane.sample_grid_mean3x3_interior_corners_q16(
+                corners,
+                sample_size,
                 &mut values[..count],
             );
             return Ok(count);
         }
+    }
+    let (p00, p10, p11, p01) = (corners[0], corners[1], corners[2], corners[3]);
+    let inv_n = 1.0 / sample_size as f32;
+    let mut top_x = [0.0f32; 9];
+    let mut top_y = [0.0f32; 9];
+    let mut bottom_x = [0.0f32; 9];
+    let mut bottom_y = [0.0f32; 9];
+    for gx in 0..sample_size {
+        let u = (gx as f32 + 0.5) * inv_n;
+        top_x[gx] = lerp(p00.x, p10.x, u);
+        top_y[gx] = lerp(p00.y, p10.y, u);
+        bottom_x[gx] = lerp(p01.x, p11.x, u);
+        bottom_y[gx] = lerp(p01.y, p11.y, u);
     }
     let mut index = 0usize;
     for gy in 0..sample_size {
@@ -425,19 +440,6 @@ pub(crate) fn sample_full_grid_nearest_at(
             values,
         ));
     }
-    let (p00, p10, p11, p01) = (corners[0], corners[1], corners[2], corners[3]);
-    let inv_s = 1.0 / sample_size as f32;
-    let mut top_x = [0.0f32; 9];
-    let mut top_y = [0.0f32; 9];
-    let mut bottom_x = [0.0f32; 9];
-    let mut bottom_y = [0.0f32; 9];
-    for gx in 0..sample_size {
-        let u = (gx as f32 + 0.5) * inv_s;
-        top_x[gx] = lerp(p00.x, p10.x, u);
-        top_y[gx] = lerp(p00.y, p10.y, u);
-        bottom_x[gx] = lerp(p01.x, p11.x, u);
-        bottom_y[gx] = lerp(p01.y, p11.y, u);
-    }
     if corners
         .iter()
         .all(|corner| corner.x.is_finite() && corner.y.is_finite())
@@ -450,15 +452,26 @@ pub(crate) fn sample_full_grid_nearest_at(
             y1 = y1.max(corner.y);
         }
         if plane.box_f32_is_interior_1tap(x0, y0, x1, y1) {
-            plane.sample_grid_nearest_interior_q16(
-                &top_x[..sample_size],
-                &bottom_x[..sample_size],
-                &top_y[..sample_size],
-                &bottom_y[..sample_size],
+            plane.sample_grid_nearest_interior_corners_q16(
+                corners,
+                sample_size,
                 &mut values[..count],
             );
             return Ok(count);
         }
+    }
+    let (p00, p10, p11, p01) = (corners[0], corners[1], corners[2], corners[3]);
+    let inv_s = 1.0 / sample_size as f32;
+    let mut top_x = [0.0f32; 9];
+    let mut top_y = [0.0f32; 9];
+    let mut bottom_x = [0.0f32; 9];
+    let mut bottom_y = [0.0f32; 9];
+    for gx in 0..sample_size {
+        let u = (gx as f32 + 0.5) * inv_s;
+        top_x[gx] = lerp(p00.x, p10.x, u);
+        top_y[gx] = lerp(p00.y, p10.y, u);
+        bottom_x[gx] = lerp(p01.x, p11.x, u);
+        bottom_y[gx] = lerp(p01.y, p11.y, u);
     }
     let mut index = 0usize;
     for gy in 0..sample_size {

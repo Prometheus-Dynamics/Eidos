@@ -491,6 +491,7 @@ impl<'a> StridedLuma<'a> {
     /// (`neon::mean3x3_grid`): cell `(gx, gy)` of the `n x n`
     /// grid (`n` the rows' length) into `out[gy n + gx]`. False, with
     /// nothing promised in `out`, when the lanes do not run here.
+    #[allow(dead_code)]
     #[inline(always)]
     pub(crate) fn mean3x3_grid_rows(
         &self,
@@ -587,63 +588,94 @@ impl<'a> StridedLuma<'a> {
             && y1 < 28_000.0
     }
 
-    /// Samples an interior `n x n` bilinear cell grid (`1 <= n <= 9`) as 3x3
-    /// means using Q16 incremental stepping and raw pointer loads after the
-    /// caller has verified [`Self::box_f32_is_interior_3x3`] for the quad's
-    /// corner bounding box.
-    #[inline]
-    pub(crate) fn sample_grid_mean3x3_interior_q16(
-        &self,
-        top_x: &[f32],
-        bottom_x: &[f32],
-        top_y: &[f32],
-        bottom_y: &[f32],
-        values: &mut [u8],
+    /// Initializes Q16 column `(cur_x, step_x, cur_y, step_y)` arrays directly
+    /// from `corners` into uninitialized stack slots (`0..n`, `1 <= n <= 9`)
+    /// with zero `memset` calls and zero intermediate `top`/`bottom` arrays.
+    #[inline(always)]
+    #[allow(unsafe_code)]
+    fn init_grid_cols_q16(
+        corners: [crate::PointF; 4],
+        n: usize,
+        cur_x: &mut [core::mem::MaybeUninit<i32>; 9],
+        step_x: &mut [core::mem::MaybeUninit<i32>; 9],
+        cur_y: &mut [core::mem::MaybeUninit<i32>; 9],
+        step_y: &mut [core::mem::MaybeUninit<i32>; 9],
     ) {
-        let n = top_x.len();
-        if n == 0
-            || n > 9
-            || bottom_x.len() < n
-            || top_y.len() < n
-            || bottom_y.len() < n
-            || values.len() < n * n
-        {
-            return;
-        }
+        let (p00, p10, p11, p01) = (corners[0], corners[1], corners[2], corners[3]);
         let inv_n = 1.0 / n as f32;
         const FP: f32 = 65_536.0;
-        let mut cur_x = [0i32; 9];
-        let mut step_x = [0i32; 9];
-        let mut cur_y = [0i32; 9];
-        let mut step_y = [0i32; 9];
+        let cx_p = cur_x.as_mut_ptr().cast::<i32>();
+        let sx_p = step_x.as_mut_ptr().cast::<i32>();
+        let cy_p = cur_y.as_mut_ptr().cast::<i32>();
+        let sy_p = step_y.as_mut_ptr().cast::<i32>();
         for gx in 0..n {
-            let dx = (bottom_x[gx] - top_x[gx]) * inv_n;
-            let dy = (bottom_y[gx] - top_y[gx]) * inv_n;
-            cur_x[gx] = ((top_x[gx] + dx * 0.5) * FP) as i32;
-            step_x[gx] = (dx * FP) as i32;
-            cur_y[gx] = ((top_y[gx] + dy * 0.5) * FP) as i32;
-            step_y[gx] = (dy * FP) as i32;
+            let u = (gx as f32 + 0.5) * inv_n;
+            let u1 = 1.0 - u;
+            let top_x = p00.x * u1 + p10.x * u;
+            let top_y = p00.y * u1 + p10.y * u;
+            let bot_x = p01.x * u1 + p11.x * u;
+            let bot_y = p01.y * u1 + p11.y * u;
+            let dx = (bot_x - top_x) * inv_n;
+            let dy = (bot_y - top_y) * inv_n;
+            // SAFETY: Caller verified `1 <= n <= 9`, so `gx < 9`.
+            unsafe {
+                cx_p.add(gx).write(((top_x + dx * 0.5) * FP) as i32);
+                sx_p.add(gx).write((dx * FP) as i32);
+                cy_p.add(gx).write(((top_y + dy * 0.5) * FP) as i32);
+                sy_p.add(gx).write((dy * FP) as i32);
+            }
         }
+    }
+
+    /// Samples an interior `n x n` bilinear cell grid (`1 <= n <= 9`) as 3x3
+    /// means directly from `corners` using Q16 incremental stepping and raw
+    /// pointer loads after the caller has verified [`Self::box_f32_is_interior_3x3`]
+    /// (zero `memset`, zero `divu`, zero bounds checks).
+    #[inline]
+    pub(crate) fn sample_grid_mean3x3_interior_corners_q16(
+        &self,
+        corners: [crate::PointF; 4],
+        n: usize,
+        values: &mut [u8],
+    ) {
+        if n == 0 || n > 9 || values.len() < n * n {
+            return;
+        }
+        let mut cur_x = [core::mem::MaybeUninit::<i32>::uninit(); 9];
+        let mut step_x = [core::mem::MaybeUninit::<i32>::uninit(); 9];
+        let mut cur_y = [core::mem::MaybeUninit::<i32>::uninit(); 9];
+        let mut step_y = [core::mem::MaybeUninit::<i32>::uninit(); 9];
+        Self::init_grid_cols_q16(corners, n, &mut cur_x, &mut step_x, &mut cur_y, &mut step_y);
+        let cx_p = cur_x.as_mut_ptr().cast::<i32>();
+        let sx_p = step_x.as_ptr().cast::<i32>();
+        let cy_p = cur_y.as_mut_ptr().cast::<i32>();
+        let sy_p = step_y.as_ptr().cast::<i32>();
         let ptr = self.data.as_ptr();
         let s = self.stride;
         let s2 = s * 2;
-        let out = &mut values[..n * n];
+        let mut out_ptr = values.as_mut_ptr();
 
         macro_rules! run_mean3x3_grid {
             ($sample:expr) => {{
-                for row_out in out.chunks_exact_mut(n) {
-                    for gx in 0..n {
-                        let sx = ((cur_x[gx] + 0x8000) >> 16) as usize;
-                        let sy = ((cur_y[gx] + 0x8000) >> 16) as usize;
-                        cur_x[gx] = cur_x[gx].wrapping_add(step_x[gx]);
-                        cur_y[gx] = cur_y[gx].wrapping_add(step_y[gx]);
-                        #[allow(unsafe_code)]
-                        // SAFETY: Caller verified `box_f32_is_interior_3x3`, so every
-                        // convex cell centre satisfies `1 <= sx <= width - 2` and
-                        // `1 <= sy <= height - 2`, keeping the 3x3 window inside
-                        // `(height - 1) * stride + width * bpp <= data.len()`.
-                        {
-                            row_out[gx] = unsafe { $sample(ptr, s, s2, sx, sy) };
+                #[allow(unsafe_code)]
+                // SAFETY:
+                // - `1 <= n <= 9` and `values.len() >= n * n` checked above, so
+                //   `gx < n <= 9` indexes initialized `cur_x/step_x/cur_y/step_y`
+                //   and `out_ptr` writes exactly `n * n` bytes inside `values`.
+                // - Caller verified `box_f32_is_interior_3x3`, so every convex
+                //   cell centre satisfies `1 <= sx <= width - 2` and
+                //   `1 <= sy <= height - 2`.
+                unsafe {
+                    for _gy in 0..n {
+                        for gx in 0..n {
+                            let cx = *cx_p.add(gx);
+                            let cy = *cy_p.add(gx);
+                            let sx = ((cx + 0x8000) >> 16) as usize;
+                            let sy = ((cy + 0x8000) >> 16) as usize;
+                            *cx_p.add(gx) = cx.wrapping_add(*sx_p.add(gx));
+                            *cy_p.add(gx) = cy.wrapping_add(*sy_p.add(gx));
+                            *out_ptr = $sample(ptr, s, s2, sx, sy);
+                            out_ptr = out_ptr.add(1);
                         }
                     }
                 }
@@ -769,59 +801,53 @@ impl<'a> StridedLuma<'a> {
     }
 
     /// Samples an interior `n x n` bilinear cell grid (`1 <= n <= 9`) as 1-tap
-    /// nearest pixels using Q16 incremental stepping and hoisted format
-    /// dispatch after the caller has verified [`Self::box_f32_is_interior_1tap`].
+    /// nearest pixels directly from `corners` using Q16 incremental stepping
+    /// and hoisted format dispatch after the caller has verified
+    /// [`Self::box_f32_is_interior_1tap`] (zero `memset`, zero `divu`, zero
+    /// bounds checks).
     #[inline]
-    pub(crate) fn sample_grid_nearest_interior_q16(
+    pub(crate) fn sample_grid_nearest_interior_corners_q16(
         &self,
-        top_x: &[f32],
-        bottom_x: &[f32],
-        top_y: &[f32],
-        bottom_y: &[f32],
+        corners: [crate::PointF; 4],
+        n: usize,
         values: &mut [u8],
     ) {
-        let n = top_x.len();
-        if n == 0
-            || n > 9
-            || bottom_x.len() < n
-            || top_y.len() < n
-            || bottom_y.len() < n
-            || values.len() < n * n
-        {
+        if n == 0 || n > 9 || values.len() < n * n {
             return;
         }
-        let inv_n = 1.0 / n as f32;
-        const FP: f32 = 65_536.0;
-        let mut cur_x = [0i32; 9];
-        let mut step_x = [0i32; 9];
-        let mut cur_y = [0i32; 9];
-        let mut step_y = [0i32; 9];
-        for gx in 0..n {
-            let dx = (bottom_x[gx] - top_x[gx]) * inv_n;
-            let dy = (bottom_y[gx] - top_y[gx]) * inv_n;
-            cur_x[gx] = ((top_x[gx] + dx * 0.5) * FP) as i32;
-            step_x[gx] = (dx * FP) as i32;
-            cur_y[gx] = ((top_y[gx] + dy * 0.5) * FP) as i32;
-            step_y[gx] = (dy * FP) as i32;
-        }
+        let mut cur_x = [core::mem::MaybeUninit::<i32>::uninit(); 9];
+        let mut step_x = [core::mem::MaybeUninit::<i32>::uninit(); 9];
+        let mut cur_y = [core::mem::MaybeUninit::<i32>::uninit(); 9];
+        let mut step_y = [core::mem::MaybeUninit::<i32>::uninit(); 9];
+        Self::init_grid_cols_q16(corners, n, &mut cur_x, &mut step_x, &mut cur_y, &mut step_y);
+        let cx_p = cur_x.as_mut_ptr().cast::<i32>();
+        let sx_p = step_x.as_ptr().cast::<i32>();
+        let cy_p = cur_y.as_mut_ptr().cast::<i32>();
+        let sy_p = step_y.as_ptr().cast::<i32>();
         let ptr = self.data.as_ptr();
         let s = self.stride;
-        let out = &mut values[..n * n];
+        let mut out_ptr = values.as_mut_ptr();
 
         macro_rules! run_1tap_grid {
             ($sample:expr) => {{
-                for row_out in out.chunks_exact_mut(n) {
-                    for gx in 0..n {
-                        let sx = ((cur_x[gx] + 0x8000) >> 16) as usize;
-                        let sy = ((cur_y[gx] + 0x8000) >> 16) as usize;
-                        cur_x[gx] = cur_x[gx].wrapping_add(step_x[gx]);
-                        cur_y[gx] = cur_y[gx].wrapping_add(step_y[gx]);
-                        #[allow(unsafe_code)]
-                        // SAFETY: Caller verified `box_f32_is_interior_1tap`, so
-                        // `0 <= sx < width` and `0 <= sy < height`, keeping the pixel
-                        // inside `(height - 1) * stride + width * bpp <= data.len()`.
-                        {
-                            row_out[gx] = unsafe { $sample(ptr, s, sx, sy) };
+                #[allow(unsafe_code)]
+                // SAFETY:
+                // - `1 <= n <= 9` and `values.len() >= n * n` checked above, so
+                //   `gx < n <= 9` indexes initialized `cur_x/step_x/cur_y/step_y`
+                //   and `out_ptr` writes exactly `n * n` bytes inside `values`.
+                // - Caller verified `box_f32_is_interior_1tap`, so `0 <= sx < width`
+                //   and `0 <= sy < height`.
+                unsafe {
+                    for _gy in 0..n {
+                        for gx in 0..n {
+                            let cx = *cx_p.add(gx);
+                            let cy = *cy_p.add(gx);
+                            let sx = ((cx + 0x8000) >> 16) as usize;
+                            let sy = ((cy + 0x8000) >> 16) as usize;
+                            *cx_p.add(gx) = cx.wrapping_add(*sx_p.add(gx));
+                            *cy_p.add(gx) = cy.wrapping_add(*sy_p.add(gx));
+                            *out_ptr = $sample(ptr, s, sx, sy);
+                            out_ptr = out_ptr.add(1);
                         }
                     }
                 }

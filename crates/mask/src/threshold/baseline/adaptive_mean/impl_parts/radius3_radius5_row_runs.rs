@@ -1132,10 +1132,11 @@ fn radius_interior_sliding_to_runs<
     let chunks = last / 32;
     let mut pos = 0usize;
     runs.with_reserved_row(n / 2 + 2, |writer| {
-        for _ in 0..chunks {
-            let s_chunk: &[u8; 32] = src[pos..pos + 32].try_into().expect("32 src bytes");
-            let l_chunk: &[u16; 32] = leave[pos..pos + 32].try_into().expect("32 leave sums");
-            let e_chunk: &[u16; 32] = enter[pos..pos + 32].try_into().expect("32 enter sums");
+        for ((s_chunk, l_chunk), e_chunk) in src[..chunks * 32]
+            .chunks_exact(32)
+            .zip(leave[..chunks * 32].chunks_exact(32))
+            .zip(enter[..chunks * 32].chunks_exact(32))
+        {
             let mut word = 0u32;
             for b in 0..32 {
                 let threshold = i32::from(s_chunk[b]) * count_i32;
