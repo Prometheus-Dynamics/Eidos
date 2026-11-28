@@ -886,6 +886,9 @@ fn relock_range_into(
 
     let width_i32 = frame_size.0 as i32;
     let height_i32 = frame_size.1 as i32;
+    let frame_w = frame_size.0 as f32;
+    let frame_h = frame_size.1 as f32;
+    let border_touch_margin = f32::from(validation.min_distance_to_border.max(2)) + 1.0;
     let marker_size = usize::from(decoder.dictionary.marker_size);
     let border_usize = usize::from(border_bits);
     let sample_size = marker_size + border_usize * 2;
@@ -904,7 +907,10 @@ fn relock_range_into(
             continue;
         }
         // Gate 1: sub-pixel edge refinement on the single-lock luma/Bayer8 plane
-        // (reuses side-balanced pre-refined corners when provided).
+        // (reuses side-balanced pre-refined corners when provided). When a track
+        // touches the frame edge (no quiet zone on the clipped side), allow an
+        // unrefined zero-bit-error live-pixel verification at `cand.corners`
+        // before falling back to ROI search.
         let refined = if let Some(pre) = pre_refined {
             pre[range.start + local_idx]
         } else {
@@ -918,13 +924,26 @@ fn relock_range_into(
                 marker_cells,
             )
         };
-        if !refined.refined {
-            continue;
-        }
+        let was_refined = refined.refined;
+        let active_corners = if was_refined {
+            refined.corners
+        } else {
+            let touches_border = cand.corners.iter().any(|p| {
+                p.x <= border_touch_margin
+                    || p.y <= border_touch_margin
+                    || p.x >= frame_w - 1.0 - border_touch_margin
+                    || p.y >= frame_h - 1.0 - border_touch_margin
+            });
+            if !touches_border {
+                continue;
+            }
+            cand.corners
+        };
+        let max_hamming = if was_refined { allowed } else { 0 };
         // Gate 2: displacement, per-side scale consistency (0.75^2..1.30^2 per
         // individual side, blocking asymmetric trapezoid warps), and strict
         // convexity — all zero `sqrtf`.
-        if !corners_within_jump(&refined.corners, &cand.corners, max_jump_sq) {
+        if was_refined && !corners_within_jump(&active_corners, &cand.corners, max_jump_sq) {
             continue;
         }
         let mut side_and_convex_ok = true;
@@ -934,8 +953,8 @@ fn relock_range_into(
             let b_p = cand.corners[(k + 1) & 3];
             let pred_s2 = (b_p.x - a_p.x) * (b_p.x - a_p.x) + (b_p.y - a_p.y) * (b_p.y - a_p.y);
 
-            let a_r = refined.corners[k];
-            let b_r = refined.corners[(k + 1) & 3];
+            let a_r = active_corners[k];
+            let b_r = active_corners[(k + 1) & 3];
             let rx = b_r.x - a_r.x;
             let ry = b_r.y - a_r.y;
             let ref_s2 = rx * rx + ry * ry;
@@ -947,7 +966,7 @@ fn relock_range_into(
                 side_and_convex_ok = false;
                 break;
             }
-            let c_r = refined.corners[(k + 2) & 3];
+            let c_r = active_corners[(k + 2) & 3];
             let cross = rx * (c_r.y - b_r.y) - ry * (c_r.x - b_r.x);
             if !cross.is_finite() || cross == 0.0 {
                 side_and_convex_ok = false;
@@ -964,23 +983,29 @@ fn relock_range_into(
             continue;
         }
 
-        let mut sample_corners = refined.corners;
-        if crate::corner_order::is_counter_clockwise(sample_corners) {
-            sample_corners = crate::corner_order::reverse_winding(sample_corners);
-        }
-        let quad_value = ArucoQuad {
-            corners: sample_corners.map(|p| crate::PointI {
-                x: p.x.round() as i32,
-                y: p.y.round() as i32,
-            }),
-        };
-        if quad_value
-            .corners
+        let mut sample_corners = active_corners;
+        if sample_corners
             .iter()
-            .any(|p| p.x < 0 || p.y < 0 || p.x >= width_i32 || p.y >= height_i32)
+            .any(|p| !p.x.is_finite() || !p.y.is_finite())
         {
             continue;
         }
+        if crate::corner_order::is_counter_clockwise(sample_corners) {
+            sample_corners = crate::corner_order::reverse_winding(sample_corners);
+        }
+        // Clamp integer display corners to `[0, width-1] x [0, height-1]` so
+        // sub-pixel edges refined to e.g. `1279.52` on a 1280-wide frame do not
+        // round to `1280` and spuriously fail Pass 1 relock. Genuine off-frame
+        // corners are validated via `off_frame_cells` + `off_frame_usable`.
+        let quad_value = ArucoQuad {
+            corners: sample_corners.map(|p| crate::PointI {
+                x: (p.x.round() as i32).clamp(0, width_i32 - 1),
+                y: (p.y.round() as i32).clamp(0, height_i32 - 1),
+            }),
+        };
+        let corner_off_frame = sample_corners
+            .iter()
+            .any(|p| p.x < 0.0 || p.y < 0.0 || p.x >= frame_w || p.y >= frame_h);
 
         // Gates 3 & 4: try bandwidth-reduced 1-tap center-pixel decode first
         // (1 cache line per cell instead of 3×3 neighborhood = up to 9× fewer
@@ -1002,6 +1027,76 @@ fn relock_range_into(
                     break;
                 }
             }
+            if corner_off_frame {
+                let mut unknown = [false; MAX_GRID_CELLS];
+                let off = off_frame_cells(
+                    sample_corners,
+                    sample_size,
+                    placement,
+                    frame_size,
+                    &mut unknown,
+                );
+                if !off_frame_usable(off, sample_size * sample_size) {
+                    break;
+                }
+                let count = sample_full_grid_mean3x3_at(
+                    grid_source,
+                    sample_corners,
+                    sample_size,
+                    placement,
+                    &mut grid,
+                )?;
+                let Ok(decoded) = decode_masked_border(
+                    decoder,
+                    decoder.dictionary.marker_size,
+                    &grid[..count],
+                    &unknown[..count],
+                    sample_size,
+                    border_usize,
+                    max_hamming,
+                    validation,
+                ) else {
+                    continue;
+                };
+                if decoded.id != cand.expected_id || decoded.hamming_distance > max_hamming {
+                    continue;
+                }
+                let candidate = ArucoDetection2d {
+                    id: decoded.id,
+                    rotation: decoded.rotation,
+                    hamming_distance: decoded.hamming_distance,
+                    quad: quad_value,
+                };
+                let verdict = validate_marker(
+                    decoder.dictionary,
+                    validation,
+                    border_bits,
+                    grid_source,
+                    frame_size,
+                    &candidate,
+                    sample_corners,
+                    placement,
+                    &mut grid,
+                    count,
+                )?;
+                if verdict.is_err() {
+                    continue;
+                }
+                let ordered_corners =
+                    crate::corner_order::marker_order(sample_corners, decoded.rotation);
+                if !corners_within_jump(&ordered_corners, &cand.corners, max_jump_sq) {
+                    continue;
+                }
+                detections
+                    .items
+                    .push(crate::corner_order::marker_detection(decoded, quad_value));
+                corners.items.push(RefinedQuad {
+                    corners: ordered_corners,
+                    refined: was_refined,
+                });
+                matched_indices.push(range.start + local_idx);
+                break;
+            }
             if placement == CellPlacement::Bilinear {
                 let fast_count = sample_full_grid_nearest_at(
                     plane,
@@ -1020,7 +1115,7 @@ fn relock_range_into(
                     require_dark_border,
                     validation,
                     cand.expected_id,
-                    allowed,
+                    max_hamming,
                     &mut fast_near,
                 ) {
                     let candidate = ArucoDetection2d {
@@ -1050,7 +1145,7 @@ fn relock_range_into(
                                 .push(crate::corner_order::marker_detection(decoded, quad_value));
                             corners.items.push(RefinedQuad {
                                 corners: ordered_corners,
-                                refined: true,
+                                refined: was_refined,
                             });
                             matched_indices.push(range.start + local_idx);
                             break;
@@ -1074,7 +1169,7 @@ fn relock_range_into(
                 require_dark_border,
                 validation,
                 cand.expected_id,
-                allowed,
+                max_hamming,
                 &mut near_miss,
             );
             let mut grid_count = count;
@@ -1098,7 +1193,7 @@ fn relock_range_into(
                     require_dark_border,
                     validation,
                     cand.expected_id,
-                    allowed,
+                    max_hamming,
                     &mut pt_near,
                 ) {
                     decoded = Some(d);
@@ -1142,7 +1237,7 @@ fn relock_range_into(
                 .push(crate::corner_order::marker_detection(decoded, quad_value));
             corners.items.push(RefinedQuad {
                 corners: ordered_corners,
-                refined: true,
+                refined: was_refined,
             });
             matched_indices.push(range.start + local_idx);
             break;
@@ -1409,24 +1504,100 @@ fn decode_quads_into(
                     0
                 };
                 if off_frame_usable(off, sample_size * sample_size) {
-                    grid_count = sample_full_grid_mean3x3_at(
-                        source,
-                        sample_corners,
-                        sample_size,
-                        placement,
-                        &mut grid,
-                    )?;
-                    clock.lap(&mut phases.sample);
-                    decode_masked_border(
-                        decoder,
-                        decoder.dictionary.marker_size,
-                        &grid[..grid_count],
-                        &unknown[..grid_count],
-                        sample_size,
-                        border_bits,
-                        allowed,
-                        config,
-                    )
+                    // When every corner is inside the frame (`off == 0`), try the
+                    // bandwidth-reduced 1-tap center-pixel pre-screen & decode first
+                    // (9x fewer external-RAM reads on clean border tags and immediate
+                    // flat-patch rejection), falling straight through to full 3x3-mean
+                    // on any borderline candidate so recall is strictly preserved.
+                    let mut fast_border: Option<Result<crate::DecodedMarker, DecodeReject>> = None;
+                    if !corner_off_frame
+                        && placement == CellPlacement::Bilinear
+                        && let Some(plane) = source.plane()
+                        && plane.format() != eidos_frame::DirectLumaFormat::Bayer8
+                        && cell_pitch(sample_corners, sample_size) >= 4.0
+                    {
+                        let fast_count = sample_full_grid_nearest_at(
+                            plane,
+                            sample_corners,
+                            sample_size,
+                            placement,
+                            &mut grid,
+                        )?;
+                        clock.lap(&mut phases.sample);
+                        let mut fmin = u8::MAX;
+                        let mut fmax = 0u8;
+                        for &v in &grid[..fast_count] {
+                            fmin = fmin.min(v);
+                            fmax = fmax.max(v);
+                        }
+                        let flat_floor = (config.min_contrast / 2).max(6);
+                        if fmax.saturating_sub(fmin) < flat_floor {
+                            grid_count = fast_count;
+                            near_miss = false;
+                            fast_border = Some(Err(DecodeReject::BorderNotDark));
+                        } else if let Ok(decoded) = decode_masked_border(
+                            decoder,
+                            decoder.dictionary.marker_size,
+                            &grid[..fast_count],
+                            &unknown[..fast_count],
+                            sample_size,
+                            border_bits,
+                            allowed,
+                            config,
+                        ) && decoded.hamming_distance <= retry_above
+                        {
+                            let valid_ok = match validation {
+                                None => true,
+                                Some(cfg) => {
+                                    let cand = ArucoDetection2d {
+                                        id: decoded.id,
+                                        rotation: decoded.rotation,
+                                        hamming_distance: decoded.hamming_distance,
+                                        quad: quad_value,
+                                    };
+                                    validate_marker(
+                                        decoder.dictionary,
+                                        cfg,
+                                        sampler.config.border_bits,
+                                        source,
+                                        frame_size,
+                                        &cand,
+                                        sample_corners,
+                                        placement,
+                                        &mut grid,
+                                        fast_count,
+                                    )?
+                                    .is_ok()
+                                }
+                            };
+                            if valid_ok {
+                                grid_count = fast_count;
+                                fast_border = Some(Ok(decoded));
+                            }
+                        }
+                    }
+                    if let Some(res) = fast_border {
+                        res
+                    } else {
+                        grid_count = sample_full_grid_mean3x3_at(
+                            source,
+                            sample_corners,
+                            sample_size,
+                            placement,
+                            &mut grid,
+                        )?;
+                        clock.lap(&mut phases.sample);
+                        decode_masked_border(
+                            decoder,
+                            decoder.dictionary.marker_size,
+                            &grid[..grid_count],
+                            &unknown[..grid_count],
+                            sample_size,
+                            border_bits,
+                            allowed,
+                            config,
+                        )
+                    }
                 } else {
                     Err(DecodeReject::TooManyCorrections {
                         best_distance: u8::MAX,

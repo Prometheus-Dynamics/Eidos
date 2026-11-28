@@ -120,7 +120,7 @@ use eidos_core::{EidosError, FrameLease};
 use eidos_frame::FrameRoi;
 use eidos_frame::pyramid::{
     DirectLumaFormat, box_downscale_luma, box_downscale_luma_into_with_executor, box2_row_direct,
-    box4_downscale_luma_into_with_executor, box4_row_direct, is_box_downscale_luma_source,
+    box4_coarse_row_direct, box4_downscale_luma_into_with_executor, is_box_downscale_luma_source,
 };
 use eidos_temporal::{
     ChangeCueSlices, FrameChangeCue, FramePlan, FullSearchReason, LossSearch, TagTracker,
@@ -601,6 +601,12 @@ pub struct TrackedTagDetector {
     relock_matched: Vec<usize>,
     relock_hit_flags: Vec<bool>,
     relock_fallback_rois: Vec<TrackRoi>,
+    /// Track IDs that missed direct relock on the previous tracked frame (e.g.
+    /// intermittently clipped border tags). When non-empty alongside healthy
+    /// tracks on a multi-core executor, the next tracked frame skips
+    /// speculative discovery and runs healthy `direct_relock` in parallel with
+    /// the missed/border track's fallback ROI inside a single barrier.
+    relock_prev_missed_ids: Vec<u32>,
 }
 
 /// Half-level rows [`TrackedTagDetector::apply_still_frame_into`] builds and
@@ -707,6 +713,11 @@ impl TrackedTagDetector {
             } else {
                 Vec::new()
             },
+            relock_prev_missed_ids: if config.direct_relock {
+                Vec::with_capacity(max_tracks)
+            } else {
+                Vec::new()
+            },
             fine: config.fine_pass.then(|| FineSearch {
                 search: TrackWindowSearch::new(stages.mask, window_mask, stages.quads, max_tracks),
                 small: Vec::with_capacity(max_tracks),
@@ -791,6 +802,7 @@ impl TrackedTagDetector {
             self.relock_matched.reserve(cap);
             self.relock_hit_flags.reserve(cap);
             self.relock_fallback_rois.reserve(cap);
+            self.relock_prev_missed_ids.reserve(cap);
         }
         self
     }
@@ -919,6 +931,7 @@ impl TrackedTagDetector {
         self.cue_last_frame = None;
         self.discovery_slice_idx = 0;
         self.discovery_throttle_tick = 0;
+        self.relock_prev_missed_ids.clear();
         self.coarse_due = false;
         self.probation.clear();
         if let Some(fine) = self.fine.as_mut() {
@@ -1371,6 +1384,28 @@ impl TrackedTagDetector {
             let mut ran_direct_relock_fallback = false;
             let mut fallback_tracks = 0usize;
             let mut discovery_done = false;
+            let mut expected_fallback_count = 0usize;
+            let mut healthy_relock_count = 0usize;
+            if self.direct_relock && early.is_none() {
+                for roi in self.tracker.rois() {
+                    let Some(track) = self.tracker.tracks().get(roi.track) else {
+                        continue;
+                    };
+                    if self.is_expected_fallback_track(track) {
+                        expected_fallback_count += 1;
+                    } else {
+                        healthy_relock_count += 1;
+                    }
+                }
+            }
+            let can_overlap_relock_fallback = exec.worker_count() >= 2
+                && self.direct_relock
+                && early.is_none()
+                && self.fine.is_none()
+                && expected_fallback_count > 0
+                && expected_fallback_count <= 4
+                && healthy_relock_count > 0
+                && healthy_relock_count <= 12;
             let can_overlap_relock_discovery = exec.worker_count() >= 2
                 && sliced_discovery
                 && self.direct_relock
@@ -1380,15 +1415,30 @@ impl TrackedTagDetector {
                 && (!self.probation_pass || self.probation.is_empty())
                 && self.search.can_fuse_box_downscale()
                 && matches!(level, LevelInput::Lazy { frame, .. } if is_box_downscale_luma_source(frame))
-                && self.tracker.tracks().iter().all(|t| t.missed == 0)
+                && expected_fallback_count == 0
                 && (self.tracker.rois().len() < 10 || (self.discovery_throttle_tick & 1) == 0);
             let all_relocked = if self.tracker.rois().is_empty() && sliced_discovery {
+                self.relock_prev_missed_ids.clear();
                 out.validated.kept.items.clear();
                 out.validated.rejected.clear();
                 out.corners.items.clear();
                 out.refined.items.clear();
                 self.level_quads.items.clear();
                 true
+            } else if can_overlap_relock_fallback {
+                let relocked = self.overlap_relock_and_fallback_rois_with_executor(
+                    frame,
+                    level,
+                    frame_size,
+                    level_size,
+                    plan.frame,
+                    &mut report,
+                    out,
+                    exec,
+                )?;
+                ran_direct_relock_fallback = report.rois > 0;
+                fallback_tracks = self.relock_fallback_rois.len();
+                relocked
             } else if can_overlap_relock_discovery {
                 let (relocked, disc_done) = self.overlap_relock_and_discovery_slice_with_executor(
                     frame,
@@ -1547,6 +1597,7 @@ impl TrackedTagDetector {
             }
             report.candidate_quads = self.level_quads.items.len();
         } else {
+            self.relock_prev_missed_ids.clear();
             eidos_core::dataflow::set_pass(eidos_core::dataflow::P_FULL);
             let can_fuse_lazy = slices.is_none()
                 && self.search.can_fuse_box_downscale()
@@ -2050,6 +2101,368 @@ impl TrackedTagDetector {
         result
     }
 
+    /// Whether `track` is expected to need an ROI fallback on this tracked
+    /// frame (already missed, leaving the frame, or missed direct relock on
+    /// the previous tracked frame).
+    fn is_expected_fallback_track(&self, track: &eidos_temporal::TagTrack) -> bool {
+        track.missed > 0
+            || self.tracker.leaving_frame(track)
+            || self.relock_prev_missed_ids.contains(&track.id)
+    }
+
+    /// Updates [`Self::relock_prev_missed_ids`] with every `missed == 0 &&
+    /// !leaving_frame` track that attempted direct relock on this frame and
+    /// failed to re-lock (zero steady-state heap allocation).
+    fn record_relock_missed_ids(&mut self) {
+        self.relock_prev_missed_ids.clear();
+        for roi in self.tracker.rois() {
+            let Some(track) = self.tracker.tracks().get(roi.track) else {
+                continue;
+            };
+            if track.missed == 0
+                && !self.tracker.leaving_frame(track)
+                && !self
+                    .relock_hit_flags
+                    .get(roi.track)
+                    .copied()
+                    .unwrap_or(false)
+                && !self.relock_prev_missed_ids.contains(&track.id)
+            {
+                self.relock_prev_missed_ids.push(track.id);
+            }
+        }
+    }
+
+    /// Commits a speculative discovery slice already extracted into
+    /// `self.window_subpixel`: advances `self.discovery_slice_idx`, records
+    /// `report.discovery_slice` and `disc_pixels`, deduplicates against
+    /// `out.refined.items`, and decodes/merges any remaining novel quads.
+    #[allow(clippy::too_many_arguments)]
+    fn commit_overlapped_discovery_slice_with_executor(
+        &mut self,
+        frame: &FrameLease,
+        slice_idx: u8,
+        slices: u8,
+        cap: usize,
+        coarse_min_side_sq: f32,
+        disc_pixels: u64,
+        report: &mut TrackedFrameReport,
+        out: &mut TrackedTagOutput,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<()> {
+        report.discovery_slice = Some(slice_idx);
+        report.level_pixels += disc_pixels;
+        self.discovery_slice_idx = (slice_idx + 1) % slices;
+
+        if !self.window_subpixel.items.is_empty() {
+            if coarse_min_side_sq > 0.0 {
+                self.window_subpixel
+                    .items
+                    .retain(|quad| quad_mean_edge_sq(&quad.corners) >= coarse_min_side_sq);
+            }
+            if !out.refined.items.is_empty() {
+                let known = &out.refined.items;
+                self.window_subpixel
+                    .items
+                    .retain(|quad| !quad_overlaps_known_detection(known, &quad.corners));
+            }
+            if !self.window_subpixel.items.is_empty() {
+                if cap > 0 && self.window_subpixel.items.len() > cap {
+                    self.window_subpixel
+                        .items
+                        .select_nth_unstable_by(cap, |a, b| {
+                            quad_mean_edge_sq(&b.corners).total_cmp(&quad_mean_edge_sq(&a.corners))
+                        });
+                    self.window_subpixel.items.truncate(cap);
+                }
+                let mut window = core::mem::take(&mut self.recovered);
+                core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
+                let result = self.decode_subpixel_with_executor(frame, &mut window, exec);
+                core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
+                if result.is_ok() {
+                    report.discovery_added = merge_new_detections(
+                        TrackedDetectionsMut::of(out),
+                        TrackedDetections::of(&window),
+                    );
+                }
+                self.recovered = window;
+                result?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Overlapped dual-core fast path when 1..=4 tracks are expected to need
+    /// fallback ROIs (`missed > 0`, `leaving_frame`, or missed direct relock
+    /// on the previous frame) while 1..=12 healthy tracks can direct-relock:
+    /// skips speculative discovery and runs healthy `direct_relock` on worker 0
+    /// **concurrently** with the fallback ROI build + threshold + CCL + quad
+    /// extraction on worker 1 inside a **single** `exec.run_bands(2, ...)`
+    /// barrier.
+    ///
+    /// Previously-missed `missed == 0 && !leaving_frame` tracks are also
+    /// probed on worker 0 for free; as soon as a flickering border track
+    /// stabilizes and passes direct relock again, it is cleared from
+    /// [`Self::relock_prev_missed_ids`] and the next frame returns to
+    /// `direct_relock || discovery_slice`.
+    #[allow(clippy::too_many_arguments)]
+    fn overlap_relock_and_fallback_rois_with_executor(
+        &mut self,
+        frame: &FrameLease,
+        level: &mut LevelInput<'_>,
+        frame_size: (u32, u32),
+        level_size: (u32, u32),
+        frame_index: u64,
+        report: &mut TrackedFrameReport,
+        out: &mut TrackedTagOutput,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<bool> {
+        out.validated.kept.items.clear();
+        out.validated.rejected.clear();
+        out.corners.items.clear();
+        out.refined.items.clear();
+
+        self.relock_candidates.clear();
+        self.relock_track_indices.clear();
+        self.relock_matched.clear();
+        self.relock_fallback_rois.clear();
+        let track_count = self.tracker.tracks().len();
+        self.relock_hit_flags.clear();
+        self.relock_hit_flags.resize(track_count, false);
+
+        for roi in self.tracker.rois() {
+            let Some(track) = self.tracker.tracks().get(roi.track) else {
+                continue;
+            };
+            let expected_fb = self.is_expected_fallback_track(track);
+            if expected_fb {
+                self.relock_fallback_rois.push(*roi);
+            }
+            if track.missed == 0 && !self.tracker.leaving_frame(track) {
+                let (seed, shifted) = clamped_relock_corners(
+                    &self.tracker,
+                    track,
+                    frame_index,
+                    self.relock_velocity_extrapolation,
+                    self.relock_max_velocity_px,
+                );
+                let max_jump = (0.25 * track.side()).clamp(6.0, 18.0);
+                self.relock_candidates.push(RelockCandidate {
+                    expected_id: track.id,
+                    corners: seed,
+                    max_corner_jump: max_jump,
+                });
+                self.relock_track_indices.push((roi.track, shifted));
+            }
+        }
+
+        if self.relock_candidates.is_empty() || self.relock_fallback_rois.is_empty() {
+            return self.direct_relock_pass_with_executor(
+                frame,
+                level,
+                frame_size,
+                level_size,
+                frame_index,
+                report,
+                out,
+                exec,
+            );
+        }
+
+        let fallback_rois = core::mem::take(&mut self.relock_fallback_rois);
+        let refiner_cfg = self.stages.refiner.config();
+        let marker_cells = self.stages.refiner.marker_cells();
+        let validator_cfg = self.stages.validator.config();
+        let edge_offset = self.edge_offset;
+
+        let relock_candidates = self.relock_candidates.as_slice();
+        let fallback_rois_slice = fallback_rois.as_slice();
+        let task0_state = eidos_core::sync::Mutex::new((
+            &mut self.stages.decoder,
+            &mut out.validated.kept,
+            &mut out.corners,
+            &mut self.relock_matched,
+            Ok::<(), EidosError>(()),
+        ));
+        let task1_state = eidos_core::sync::Mutex::new((
+            &mut *level,
+            &mut self.search,
+            &mut self.window_quads,
+            &mut self.window_subpixel,
+            Ok::<(u64, usize), EidosError>((0, 0)),
+        ));
+
+        {
+            let _stage = StageScope::enter("tag.relock");
+            exec.run_bands(2, |_band_idx, range| {
+                for task_id in range {
+                    if task_id == 0 {
+                        let mut guard = match task0_state.lock() {
+                            Ok(g) => g,
+                            Err(p) => p.into_inner(),
+                        };
+                        let (decoder, kept, corners, matched, res) = &mut *guard;
+                        *res = decoder.relock_subpixel_into_with_executor(
+                            frame,
+                            relock_candidates,
+                            refiner_cfg,
+                            marker_cells,
+                            validator_cfg,
+                            kept,
+                            corners,
+                            matched,
+                            &eidos_core::InlineExecutor,
+                        );
+                    } else {
+                        let mut guard = match task1_state.lock() {
+                            Ok(g) => g,
+                            Err(p) => p.into_inner(),
+                        };
+                        let (level_in, search, window_quads, window_subpixel, res) = &mut *guard;
+                        *res = level_in
+                            .windows(search, fallback_rois_slice, frame_size)
+                            .and_then(|level_frame| {
+                                let pixels = search.apply_windows_mask_with_executor(
+                                    level_frame,
+                                    fallback_rois_slice,
+                                    frame_size,
+                                    false,
+                                    window_quads,
+                                    None,
+                                    &eidos_core::InlineExecutor,
+                                )?;
+                                let roi_count = search.rois().len();
+                                if !window_quads.items.is_empty() {
+                                    rescale_quads_subpixel(
+                                        window_quads,
+                                        (level_size.0 as usize, level_size.1 as usize),
+                                        (frame_size.0 as usize, frame_size.1 as usize),
+                                        edge_offset,
+                                        window_subpixel,
+                                    );
+                                } else {
+                                    window_subpixel.items.clear();
+                                }
+                                Ok((pixels, roi_count))
+                            });
+                    }
+                }
+            });
+        }
+
+        let relock_res = match task0_state.into_inner() {
+            Ok(g) => g.4,
+            Err(p) => p.into_inner().4,
+        };
+        let fb_res = match task1_state.into_inner() {
+            Ok(g) => g.4,
+            Err(p) => p.into_inner().4,
+        };
+        self.relock_fallback_rois = fallback_rois;
+        relock_res?;
+        let (fb_pixels, fb_roi_count) = fb_res?;
+
+        out.refined.items.extend_from_slice(&out.corners.items);
+        for &cand_idx in &self.relock_matched {
+            if let Some(&(track_idx, _)) = self.relock_track_indices.get(cand_idx)
+                && let Some(slot) = self.relock_hit_flags.get_mut(track_idx)
+            {
+                *slot = true;
+            }
+        }
+        report.direct_relock_hits = out.validated.kept.items.len();
+        self.record_relock_missed_ids();
+
+        // Filter Worker 1's fallback quads against Worker 0's freshly relocked
+        // detections and decode/merge any remaining quads.
+        if !self.window_subpixel.items.is_empty() && !out.refined.items.is_empty() {
+            let known = &out.refined.items;
+            self.window_subpixel
+                .items
+                .retain(|quad| !quad_overlaps_known_detection(known, &quad.corners));
+        }
+        if !self.window_subpixel.items.is_empty() {
+            let mut fb_out = core::mem::take(&mut self.recovered);
+            fb_out.validated.kept.items.clear();
+            fb_out.validated.rejected.clear();
+            fb_out.corners.items.clear();
+            fb_out.refined.items.clear();
+            core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
+            let decode_res = self.decode_subpixel_with_executor(frame, &mut fb_out, exec);
+            core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
+            if decode_res.is_ok() && !fb_out.validated.kept.items.is_empty() {
+                if out.validated.kept.items.is_empty() {
+                    core::mem::swap(out, &mut fb_out);
+                } else {
+                    merge_new_detections(
+                        TrackedDetectionsMut::of(out),
+                        TrackedDetections::of(&fb_out),
+                    );
+                }
+            }
+            self.recovered = fb_out;
+            decode_res?;
+        }
+
+        // Check whether any *unexpected* track (not already searched by Worker 1)
+        // also missed Worker 0's Pass 1.
+        let any_unsearched_miss = self.tracker.rois().iter().any(|roi| {
+            !self
+                .relock_hit_flags
+                .get(roi.track)
+                .copied()
+                .unwrap_or(false)
+                && !self
+                    .relock_fallback_rois
+                    .iter()
+                    .any(|fb| fb.track == roi.track)
+        });
+        if !any_unsearched_miss {
+            report.level_pixels = fb_pixels;
+            report.rois = fb_roi_count;
+            let all_tracks_relocked =
+                track_count > 0 && self.relock_hit_flags.iter().all(|&hit| hit);
+            return Ok(all_tracks_relocked);
+        }
+
+        // Mark Worker 1's already-searched fallback tracks as handled so the
+        // tail pass only retries / searches the newly missed healthy track(s),
+        // preserving Worker 0's miss record for those tracks.
+        let mut prev_missed_fb = [u32::MAX; 4];
+        let mut prev_missed_fb_len = 0usize;
+        for fb in &self.relock_fallback_rois {
+            if let Some(track) = self.tracker.tracks().get(fb.track)
+                && self.relock_prev_missed_ids.contains(&track.id)
+                && prev_missed_fb_len < prev_missed_fb.len()
+            {
+                prev_missed_fb[prev_missed_fb_len] = track.id;
+                prev_missed_fb_len += 1;
+            }
+            if let Some(slot) = self.relock_hit_flags.get_mut(fb.track) {
+                *slot = true;
+            }
+        }
+        self.relock_fallback_rois.clear();
+        let _ = self.finish_direct_relock_after_pass1_with_executor(
+            frame,
+            level,
+            frame_size,
+            level_size,
+            track_count,
+            report,
+            out,
+            exec,
+        )?;
+        for &id in &prev_missed_fb[..prev_missed_fb_len] {
+            if !self.relock_prev_missed_ids.contains(&id) {
+                self.relock_prev_missed_ids.push(id);
+            }
+        }
+        report.level_pixels += fb_pixels;
+        report.rois += fb_roi_count;
+        Ok(false)
+    }
+
     /// Overlapped dual-core fast path for steady-state tracked frames with
     /// incremental discovery slices (`exec.worker_count() >= 2`, `1..=12`
     /// locked tracks): runs `direct_relock` Pass 1 on worker 0 **concurrently**
@@ -2061,9 +2474,11 @@ impl TrackedTagDetector {
     /// serial CCL / bit-plane painting / contour filtering. When every locked
     /// track hits Pass 1 (steady state), commits the discovery slice, filters
     /// against the freshly refined tracks, and decodes any novel quads across
-    /// all workers; if any track misses Pass 1, discards the speculative slice
-    /// (without advancing `discovery_slice_idx`) and finishes the exact Pass 2
-    /// sudden-stop retry + fallback ROI pass.
+    /// all workers; when `1..=2` tracks unexpectedly miss Pass 1, finishes
+    /// their fallback ROI **and still commits** the already-computed
+    /// speculative discovery slice (deduplicated against fallback detections)
+    /// so zero Core 1 work is wasted, while recording the missed track ID(s)
+    /// so subsequent frames route to overlapped `direct_relock || fallback_roi`.
     #[allow(clippy::too_many_arguments)]
     fn overlap_relock_and_discovery_slice_with_executor(
         &mut self,
@@ -2281,65 +2696,75 @@ impl TrackedTagDetector {
         }
         report.direct_relock_hits = out.validated.kept.items.len();
 
-        let all_rois_hit = self.tracker.rois().iter().all(|roi| {
-            self.relock_hit_flags
-                .get(roi.track)
-                .copied()
-                .unwrap_or(false)
-        });
-        if all_rois_hit {
+        let missed_rois = self
+            .tracker
+            .rois()
+            .iter()
+            .filter(|roi| {
+                !self
+                    .relock_hit_flags
+                    .get(roi.track)
+                    .copied()
+                    .unwrap_or(false)
+            })
+            .count();
+        if missed_rois == 0 {
+            self.relock_prev_missed_ids.clear();
             self.search.clear_rois();
             self.level_quads.items.clear();
             report.rois = 0;
-            report.discovery_slice = Some(slice_idx);
-            report.level_pixels = disc_pixels;
-            self.discovery_slice_idx = (slice_idx + 1) % slices;
-
-            if !self.window_subpixel.items.is_empty() {
-                if disc_plan.coarse_min_side_sq > 0.0 {
-                    let min_sq = disc_plan.coarse_min_side_sq;
-                    self.window_subpixel
-                        .items
-                        .retain(|quad| quad_mean_edge_sq(&quad.corners) >= min_sq);
-                }
-                if !out.refined.items.is_empty() {
-                    let known = &out.refined.items;
-                    self.window_subpixel
-                        .items
-                        .retain(|quad| !quad_overlaps_known_detection(known, &quad.corners));
-                }
-                if !self.window_subpixel.items.is_empty() {
-                    if cap > 0 && self.window_subpixel.items.len() > cap {
-                        self.window_subpixel
-                            .items
-                            .select_nth_unstable_by(cap, |a, b| {
-                                quad_mean_edge_sq(&b.corners)
-                                    .total_cmp(&quad_mean_edge_sq(&a.corners))
-                            });
-                        self.window_subpixel.items.truncate(cap);
-                    }
-                    let mut window = core::mem::take(&mut self.recovered);
-                    core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
-                    let result = self.decode_subpixel_with_executor(frame, &mut window, exec);
-                    core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
-                    if result.is_ok() {
-                        report.discovery_added = merge_new_detections(
-                            TrackedDetectionsMut::of(out),
-                            TrackedDetections::of(&window),
-                        );
-                    }
-                    self.recovered = window;
-                    result?;
-                }
-            }
+            report.level_pixels = 0;
+            self.commit_overlapped_discovery_slice_with_executor(
+                frame,
+                slice_idx,
+                slices,
+                cap,
+                disc_plan.coarse_min_side_sq,
+                disc_pixels,
+                report,
+                out,
+                exec,
+            )?;
             let all_tracks_relocked =
                 track_count > 0 && self.relock_hit_flags.iter().all(|&hit| hit);
             return Ok((all_tracks_relocked, true));
         }
 
-        // At least one track missed Pass 1: discard the speculative discovery
-        // slice (without advancing `discovery_slice_idx`) and run Pass 2
-        // sudden-stop retry + fallback ROI cleanly.
+        // Small unexpected miss (`1..=2` tracks): never waste Core 1's
+        // already-computed speculative discovery slice — preserve its quads,
+        // run Pass 2 + tiny fallback ROI, and commit/deduplicate/merge the
+        // speculative discovery slice so `discovery_slice_idx` advances cleanly.
+        if missed_rois <= 2 {
+            let spec_subpixel = core::mem::take(&mut self.window_subpixel);
+            let finish_res = self.finish_direct_relock_after_pass1_with_executor(
+                frame,
+                level,
+                frame_size,
+                level_size,
+                track_count,
+                report,
+                out,
+                exec,
+            );
+            self.window_subpixel = spec_subpixel;
+            let relocked = finish_res?;
+            self.commit_overlapped_discovery_slice_with_executor(
+                frame,
+                slice_idx,
+                slices,
+                cap,
+                disc_plan.coarse_min_side_sq,
+                disc_pixels,
+                report,
+                out,
+                exec,
+            )?;
+            return Ok((relocked, true));
+        }
+
+        // Large multi-track miss (> 2 tracks, e.g. sudden camera whip): discard
+        // the speculative discovery slice (without advancing `discovery_slice_idx`)
+        // and run Pass 2 sudden-stop retry + fallback ROI cleanly.
         let relocked = self.finish_direct_relock_after_pass1_with_executor(
             frame,
             level,
@@ -2580,6 +3005,7 @@ impl TrackedTagDetector {
             }
         }
 
+        self.record_relock_missed_ids();
         for roi in self.tracker.rois() {
             if !self
                 .relock_hit_flags
@@ -5618,11 +6044,18 @@ impl LazyLevel {
             }
             self.built[y] |= need;
             if shift == 2 {
-                let (Some(r0), Some(r1), Some(r2), Some(r3)) = (
-                    source.row(4 * y),
-                    source.row(4 * y + 1),
+                // Use 1-in-4 row reads (`4*y + 2`) for packed 2-bpp formats
+                // (UYVY/YUYV/RGB565 = 4x less external-RAM bandwidth) and
+                // aligned 2-in-4 rows (`4*y + 2`, `4*y + 3`) for 1-bpp
+                // Bayer8/GREY (2x less bandwidth, exact R+2G+B), matching
+                // the fused coarse discovery/fallback downscaler.
+                let (Some(r2), Some(r3)) = (
                     source.row(4 * y + 2),
-                    source.row(4 * y + 3),
+                    if bpp == 1 {
+                        source.row(4 * y + 3)
+                    } else {
+                        source.row(4 * y + 2)
+                    },
                 ) else {
                     return Err(EidosError::InvalidFrameDescriptor {
                         reason: "tracked detector frame rows missing",
@@ -5635,10 +6068,8 @@ impl LazyLevel {
                     let x0 = start * tile;
                     let x1 = ((start + count) * tile).min(width);
                     let off = 4 * x0 * bpp;
-                    box4_row_direct(
+                    box4_coarse_row_direct(
                         fmt,
-                        &r0.data()[off..],
-                        &r1.data()[off..],
                         &r2.data()[off..],
                         &r3.data()[off..],
                         &mut data[y * stride + x0..y * stride + x1],

@@ -4312,3 +4312,654 @@ fn bench_2core_uyvy_det_max_1280x960_and_1280x720() {
     run_case("1c 30-tag board  1280x960 UYVY", &uyvy_30_960, 30, false);
     run_case("2c 30-tag board  1280x960 UYVY", &uyvy_30_960, 30, true);
 }
+
+#[test]
+fn border_tag_at_frame_edge_stays_locked_on_direct_relock_pass1() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Counting2CoreExecutor(AtomicUsize);
+    impl eidos_core::BandExecutor for Counting2CoreExecutor {
+        fn worker_count(&self) -> usize {
+            2
+        }
+        fn run_bands<F>(&self, total_rows: usize, f: F)
+        where
+            F: Fn(usize, core::ops::Range<usize>) + Sync,
+        {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            if total_rows == 0 {
+                return;
+            }
+            let mid = total_rows / 2;
+            if mid == 0 {
+                f(0, 0..total_rows);
+                return;
+            }
+            std::thread::scope(|s| {
+                let h = s.spawn(|| f(1, mid..total_rows));
+                f(0, 0..mid);
+                h.join().expect("worker 1");
+            });
+        }
+        fn run_bands_mut<F>(&self, total_rows: usize, dst_stride: usize, dst: &mut [u8], f: F)
+        where
+            F: Fn(usize, core::ops::Range<usize>, &mut [u8]) + Sync,
+        {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            if total_rows == 0 {
+                return;
+            }
+            let take = total_rows.saturating_mul(dst_stride).min(dst.len());
+            f(0, 0..total_rows, &mut dst[..take]);
+        }
+    }
+
+    let dict = &eidos_aruco::dictionaries::DICT_APRILTAG_16H5;
+    // 16h5 has 6x6 cells (border + 4x4 payload). With cell=8, side=48 px:
+    // - x0=1230 -> occupies x=1230..1278 (1 px right quiet zone)
+    // - x0=1232 -> occupies x=1232..1280 (flush against right edge x=1279, 0 px quiet zone)
+    let interior_5: [(u32, usize, usize, usize); 5] = [
+        (3, 120, 80, 12),
+        (5, 480, 80, 12),
+        (6, 840, 80, 12),
+        (7, 240, 420, 12),
+        (8, 680, 420, 12),
+    ];
+    let mut tags_1px = interior_5.to_vec();
+    tags_1px.push((20, 1230, 320, 8));
+    let mut tags_flush = interior_5.to_vec();
+    tags_flush.push((20, 1232, 320, 8));
+
+    let uyvy_1px = pack_r8_to_direct_format(
+        &multi_tag_scene(ArucoDictionaryKind::AprilTag16h5, 1280, 720, &tags_1px),
+        FourCc::UYVY,
+    )
+    .0;
+    let uyvy_flush = pack_r8_to_direct_format(
+        &multi_tag_scene(ArucoDictionaryKind::AprilTag16h5, 1280, 720, &tags_flush),
+        FourCc::UYVY,
+    )
+    .0;
+    let uyvy_occluded = pack_r8_to_direct_format(
+        &multi_tag_scene(ArucoDictionaryKind::AprilTag16h5, 1280, 720, &interior_5),
+        FourCc::UYVY,
+    )
+    .0;
+
+    let exec = Counting2CoreExecutor(AtomicUsize::new(0));
+    let mut det = TrackedTagDetector::new_fast_coarse(dict)
+        .with_discovery_slices(12)
+        .with_max_discovery_quads_per_slice(16);
+    let mut out = TrackedTagOutput::default();
+
+    // Acquire all 6 tags across 12 discovery slices on the 1 px border scene.
+    for _ in 0..14 {
+        det.apply_frame_into_with_executor(&uyvy_1px, &mut out, &exec)
+            .expect("acquire 1px border");
+    }
+    assert_eq!(out.validated.kept.items.len(), 6, "all 6 tags acquired");
+    assert!(
+        out.validated.kept.items.iter().any(|d| d.id == 20),
+        "border tag 20 acquired"
+    );
+
+    // Steady-state 1 px right-border tag must stay 100% locked on Pass 1 with
+    // 0 fallback ROIs, active discovery slice, and 1 barrier per frame.
+    exec.0.store(0, Ordering::Relaxed);
+    for f in 0..12 {
+        let rep = det
+            .apply_frame_into_with_executor(&uyvy_1px, &mut out, &exec)
+            .expect("steady 1px border");
+        assert_eq!(
+            rep.direct_relock_hits, 6,
+            "frame {f}: border tag 20 dropped from direct_relock Pass 1"
+        );
+        assert_eq!(rep.rois, 0, "frame {f}: unexpected fallback ROI");
+        assert!(
+            rep.discovery_slice.is_some(),
+            "frame {f}: discovery slice should stay active"
+        );
+    }
+    assert_eq!(
+        exec.0.load(Ordering::Relaxed),
+        12,
+        "12 steady frames should use 1 barrier/frame"
+    );
+
+    // Slide Tag 20 flush to x=1279 (0 px right quiet zone): must stay locked
+    // on Pass 1 via zero-error border relock with zero fallback ROIs.
+    let rep_slide = det
+        .apply_frame_into_with_executor(&uyvy_flush, &mut out, &exec)
+        .expect("slide to flush");
+    assert_eq!(out.validated.kept.items.len(), 6);
+    assert!(out.validated.kept.items.iter().any(|d| d.id == 20));
+    let _ = rep_slide;
+    exec.0.store(0, Ordering::Relaxed);
+    for f in 0..10 {
+        let rep = det
+            .apply_frame_into_with_executor(&uyvy_flush, &mut out, &exec)
+            .expect("steady flush border");
+        assert_eq!(
+            rep.direct_relock_hits, 6,
+            "flush frame {f}: clipped border tag 20 must stay locked on Pass 1"
+        );
+        assert_eq!(rep.rois, 0, "flush frame {f}: unexpected fallback ROI");
+        assert!(rep.discovery_slice.is_some());
+    }
+    assert_eq!(
+        exec.0.load(Ordering::Relaxed),
+        10,
+        "10 flush border frames should use 1 barrier/frame"
+    );
+
+    // Zero hallucination: when the flush border tag is occluded, Pass 1 must
+    // immediately reject ID 20 and keep the other 5 locked.
+    let rep_occ = det
+        .apply_frame_into_with_executor(&uyvy_occluded, &mut out, &exec)
+        .expect("occluded flush border");
+    assert_eq!(rep_occ.direct_relock_hits, 5);
+    assert_eq!(out.validated.kept.items.len(), 5);
+    assert!(
+        out.validated.kept.items.iter().all(|d| d.id != 20),
+        "must not hallucinate occluded border tag 20"
+    );
+}
+
+#[test]
+fn overlapped_dual_core_commits_speculative_slice_on_first_miss_and_overlaps_fallback_roi() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Counting2CoreExecutor(AtomicUsize);
+    impl eidos_core::BandExecutor for Counting2CoreExecutor {
+        fn worker_count(&self) -> usize {
+            2
+        }
+        fn run_bands<F>(&self, total_rows: usize, f: F)
+        where
+            F: Fn(usize, core::ops::Range<usize>) + Sync,
+        {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            if total_rows == 0 {
+                return;
+            }
+            let mid = total_rows / 2;
+            if mid == 0 {
+                f(0, 0..total_rows);
+                return;
+            }
+            std::thread::scope(|s| {
+                let h = s.spawn(|| f(1, mid..total_rows));
+                f(0, 0..mid);
+                h.join().expect("worker 1");
+            });
+        }
+        fn run_bands_mut<F>(&self, total_rows: usize, dst_stride: usize, dst: &mut [u8], f: F)
+        where
+            F: Fn(usize, core::ops::Range<usize>, &mut [u8]) + Sync,
+        {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            if total_rows == 0 {
+                return;
+            }
+            let take = total_rows.saturating_mul(dst_stride).min(dst.len());
+            f(0, 0..total_rows, &mut dst[..take]);
+        }
+    }
+
+    let dict = &eidos_aruco::dictionaries::DICT_APRILTAG_16H5;
+    let base_5: [(u32, usize, usize, usize); 5] = [
+        (3, 120, 80, 12),
+        (5, 480, 80, 12),
+        (6, 840, 80, 12),
+        (7, 240, 420, 12),
+        (8, 680, 420, 12),
+    ];
+    let make_uyvy = |extra: Option<(u32, usize, usize, usize)>| {
+        let mut tags = base_5.to_vec();
+        if let Some(t) = extra {
+            tags.push(t);
+        }
+        pack_r8_to_direct_format(
+            &multi_tag_scene(ArucoDictionaryKind::AprilTag16h5, 1280, 720, &tags),
+            FourCc::UYVY,
+        )
+        .0
+    };
+    let f_base = make_uyvy(Some((20, 1000, 360, 14)));
+    let f_occluded = make_uyvy(None);
+    // Orthogonal 22 px steps (> max_corner_jump=18 px, well inside fallback ROI)
+    let f_jump_a = make_uyvy(Some((20, 1022, 360, 14)));
+    let f_jump_b = make_uyvy(Some((20, 1022, 382, 14)));
+
+    let exec = Counting2CoreExecutor(AtomicUsize::new(0));
+    let mut det = TrackedTagDetector::new_fast_coarse(dict)
+        .with_discovery_slices(12)
+        .with_max_discovery_quads_per_slice(16);
+    let mut out = TrackedTagOutput::default();
+
+    // Acquire all 6 tags cleanly.
+    for _ in 0..14 {
+        det.apply_frame_into_with_executor(&f_base, &mut out, &exec)
+            .expect("acquire");
+    }
+    let pre = det
+        .apply_frame_into_with_executor(&f_base, &mut out, &exec)
+        .expect("steady pre");
+    assert_eq!(pre.direct_relock_hits, 6);
+    assert_eq!(pre.rois, 0);
+    let expected_next_slice = (pre.discovery_slice.expect("steady slice") + 1) % 12;
+
+    // --- Subtest A: 1-tag unexpected occlusion ---
+    // Frame 0 (first unexpected miss): Fix A must NOT discard Core 1's
+    // speculative discovery slice — it commits `expected_next_slice`!
+    let rep_miss0 = det
+        .apply_frame_into_with_executor(&f_occluded, &mut out, &exec)
+        .expect("occ miss 0");
+    assert_eq!(rep_miss0.direct_relock_hits, 5);
+    assert_eq!(rep_miss0.rois, 1);
+    assert_eq!(
+        rep_miss0.discovery_slice,
+        Some(expected_next_slice),
+        "Fix A: first unexpected 1-tag miss must commit speculative discovery slice"
+    );
+    assert_eq!(out.validated.kept.items.len(), 5);
+
+    // Frames 1..3 while occluded (`track.missed > 0`): Fix B skips speculative
+    // discovery and overlaps `Core 0: 5-tag relock || Core 1: 1-ROI fallback`
+    // in ONE barrier per frame!
+    exec.0.store(0, Ordering::Relaxed);
+    for k in 0..3 {
+        let rep = det
+            .apply_frame_into_with_executor(&f_occluded, &mut out, &exec)
+            .expect("occ steady");
+        assert_eq!(rep.direct_relock_hits, 5, "occ frame {k}");
+        assert_eq!(rep.rois, 1, "occ frame {k}");
+        assert_eq!(
+            rep.discovery_slice, None,
+            "Fix B: occ frame {k} should skip speculative discovery"
+        );
+    }
+    assert_eq!(
+        exec.0.load(Ordering::Relaxed),
+        3,
+        "Fix B: 3 occluded frames must run in 1.00 barrier/frame"
+    );
+
+    // Tag 20 reappears -> Worker 1 fallback ROI recovers it; next frame returns
+    // cleanly to `direct_relock || discovery_slice` at 1 barrier/frame.
+    let rep_reappear = det
+        .apply_frame_into_with_executor(&f_base, &mut out, &exec)
+        .expect("reappear");
+    assert_eq!(rep_reappear.direct_relock_hits, 5);
+    assert_eq!(out.validated.kept.items.len(), 6);
+    assert!(out.validated.kept.items.iter().any(|d| d.id == 20));
+
+    exec.0.store(0, Ordering::Relaxed);
+    let rep_back = det
+        .apply_frame_into_with_executor(&f_base, &mut out, &exec)
+        .expect("back steady");
+    assert_eq!(rep_back.direct_relock_hits, 6);
+    assert_eq!(rep_back.rois, 0);
+    assert_eq!(
+        rep_back.discovery_slice,
+        Some((expected_next_slice + 1) % 12),
+        "discovery_slice_idx must continue cleanly after committed first-miss slice"
+    );
+    assert_eq!(exec.0.load(Ordering::Relaxed), 1);
+
+    // --- Subtest B: Repeat-miss flickering/jumping tag while `track.missed == 0` ---
+    // Jump 1 (unexpected Pass 1 miss -> recovered by fallback ROI, so `missed == 0`,
+    // AND recorded in `relock_prev_missed_ids`; Fix A commits speculative slice!).
+    let rep_j1 = det
+        .apply_frame_into_with_executor(&f_jump_a, &mut out, &exec)
+        .expect("jump 1");
+    assert_eq!(rep_j1.direct_relock_hits, 5);
+    assert_eq!(rep_j1.rois, 1);
+    assert!(rep_j1.discovery_slice.is_some());
+    assert_eq!(out.validated.kept.items.len(), 6);
+
+    // Jump 2 (still `missed == 0`, but in `relock_prev_missed_ids`!): Fix B
+    // routes directly to overlapped `relock || fallback_roi` (skipping
+    // speculative discovery!) and recovers all 6 tags.
+    let rep_j2 = det
+        .apply_frame_into_with_executor(&f_jump_b, &mut out, &exec)
+        .expect("jump 2");
+    assert_eq!(rep_j2.direct_relock_hits, 5);
+    assert_eq!(rep_j2.rois, 1);
+    assert_eq!(
+        rep_j2.discovery_slice, None,
+        "Fix B: repeat-miss tag must skip speculative discovery and overlap relock || fallback"
+    );
+    assert_eq!(out.validated.kept.items.len(), 6);
+
+    // Sudden stop at `f_jump_b`: Worker 1's parallel fallback ROI catches the
+    // stopped tag (zeroing velocity), then on the very next stationary frame
+    // Worker 0's free health probe relocks all 6 tags and clears
+    // `relock_prev_missed_ids`.
+    let _rep_stop = det
+        .apply_frame_into_with_executor(&f_jump_b, &mut out, &exec)
+        .expect("sudden stop");
+    assert_eq!(out.validated.kept.items.len(), 6);
+    let rep_stab = det
+        .apply_frame_into_with_executor(&f_jump_b, &mut out, &exec)
+        .expect("stabilize");
+    assert_eq!(rep_stab.direct_relock_hits, 6);
+    assert_eq!(out.validated.kept.items.len(), 6);
+
+    // Next frame seamlessly returns to `direct_relock || discovery_slice`!
+    exec.0.store(0, Ordering::Relaxed);
+    let rep_norm = det
+        .apply_frame_into_with_executor(&f_jump_b, &mut out, &exec)
+        .expect("back normal");
+    assert_eq!(rep_norm.direct_relock_hits, 6);
+    assert_eq!(rep_norm.rois, 0);
+    assert!(rep_norm.discovery_slice.is_some());
+    assert_eq!(exec.0.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+#[ignore = "1280x720 UYVY 5-locked + 1-border/missed-tag --release benchmark (AVG/P50/P90/P99/MAX)"]
+#[allow(unsafe_code)]
+fn bench_2core_uyvy_720p_border_and_missed_tag() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Condvar, Mutex};
+
+    type JobFn = unsafe fn(*const ());
+    struct PoolState {
+        epoch: u64,
+        done_epoch: u64,
+        shutdown: bool,
+        task: Option<(*const (), JobFn)>,
+    }
+    unsafe impl Send for PoolState {}
+
+    struct Persistent2CoreExecutor {
+        state: Arc<(Mutex<PoolState>, Condvar)>,
+        barriers: AtomicUsize,
+        _worker: std::thread::JoinHandle<()>,
+    }
+    impl Persistent2CoreExecutor {
+        fn new() -> Self {
+            let state = Arc::new((
+                Mutex::new(PoolState {
+                    epoch: 0,
+                    done_epoch: 0,
+                    shutdown: false,
+                    task: None,
+                }),
+                Condvar::new(),
+            ));
+            let s2 = Arc::clone(&state);
+            let worker = std::thread::spawn(move || {
+                let (lock, cvar) = &*s2;
+                let mut seen = 0u64;
+                loop {
+                    let job = {
+                        let mut g = lock.lock().unwrap();
+                        while g.epoch == seen && !g.shutdown {
+                            g = cvar.wait(g).unwrap();
+                        }
+                        if g.shutdown {
+                            break;
+                        }
+                        seen = g.epoch;
+                        g.task.take()
+                    };
+                    if let Some((ptr, f)) = job {
+                        unsafe { f(ptr) };
+                    }
+                    let mut g = lock.lock().unwrap();
+                    g.done_epoch = seen;
+                    cvar.notify_one();
+                }
+            });
+            Self {
+                state,
+                barriers: AtomicUsize::new(0),
+                _worker: worker,
+            }
+        }
+    }
+    impl Drop for Persistent2CoreExecutor {
+        fn drop(&mut self) {
+            let (lock, cvar) = &*self.state;
+            let mut g = lock.lock().unwrap();
+            g.shutdown = true;
+            cvar.notify_all();
+        }
+    }
+    impl eidos_core::BandExecutor for Persistent2CoreExecutor {
+        fn worker_count(&self) -> usize {
+            2
+        }
+        fn run_bands<F>(&self, total_rows: usize, f: F)
+        where
+            F: Fn(usize, core::ops::Range<usize>) + Sync,
+        {
+            self.barriers.fetch_add(1, Ordering::Relaxed);
+            if total_rows == 0 {
+                return;
+            }
+            if total_rows == 1 {
+                f(0, 0..1);
+                return;
+            }
+            let mid = total_rows / 2;
+            let ctx = (&f, mid..total_rows);
+            unsafe fn run_one<F: Fn(usize, core::ops::Range<usize>) + Sync>(ptr: *const ()) {
+                let (f, range) = unsafe { &*(ptr as *const (&F, core::ops::Range<usize>)) };
+                f(1, range.clone());
+            }
+            let (lock, cvar) = &*self.state;
+            let my_epoch = {
+                let mut g = lock.lock().unwrap();
+                g.epoch += 1;
+                g.task = Some((core::ptr::from_ref(&ctx).cast(), run_one::<F>));
+                cvar.notify_one();
+                g.epoch
+            };
+            f(0, 0..mid);
+            let mut g = lock.lock().unwrap();
+            while g.done_epoch < my_epoch {
+                g = cvar.wait(g).unwrap();
+            }
+        }
+        fn run_bands_mut<F>(&self, total_rows: usize, dst_stride: usize, dst: &mut [u8], f: F)
+        where
+            F: Fn(usize, core::ops::Range<usize>, &mut [u8]) + Sync,
+        {
+            self.barriers.fetch_add(1, Ordering::Relaxed);
+            if total_rows == 0 {
+                return;
+            }
+            let take = total_rows.saturating_mul(dst_stride).min(dst.len());
+            f(0, 0..total_rows, &mut dst[..take]);
+        }
+    }
+
+    let dict = &eidos_aruco::dictionaries::DICT_APRILTAG_16H5;
+    let exec2 = Persistent2CoreExecutor::new();
+
+    let add_clutter = |base: &FrameLease, tags: &[(u32, usize, usize, usize)]| -> FrameLease {
+        let (w, h) = (1280usize, 720usize);
+        let mut buf = base.planes()[0].data().to_vec();
+        let draw_rect = |pixels: &mut [u8], x0: usize, y0: usize, rw: usize, rh: usize, v: u8| {
+            for y in y0..(y0 + rh).min(h) {
+                let row = y * w;
+                for x in x0..(x0 + rw).min(w) {
+                    pixels[row + x] = v;
+                }
+            }
+        };
+        for i in 0..28usize {
+            let cx = 40 + (i * 197) % (w - 160);
+            let cy = 24 + (i * 131) % (h - 90);
+            let rw = 36 + (i * 17) % 44;
+            let rh = 32 + (i * 23) % 40;
+            let near_tag = tags.iter().any(|&(_, tx, ty, cell)| {
+                let side = cell * 6 + 24;
+                cx + rw + 20 > tx && cx < tx + side && cy + rh + 20 > ty && cy < ty + side
+            });
+            if near_tag {
+                continue;
+            }
+            draw_rect(&mut buf, cx, cy, rw, rh, 24);
+            draw_rect(
+                &mut buf,
+                cx + 6,
+                cy + 6,
+                rw.saturating_sub(12),
+                rh.saturating_sub(12),
+                215,
+            );
+        }
+        eidos_frame::from_bytes(FourCc::R8, w as u32, h as u32, &buf).expect("clutter r8")
+    };
+
+    let base_5: [(u32, usize, usize, usize); 5] = [
+        (3, 120, 80, 14),
+        (5, 480, 80, 14),
+        (6, 840, 80, 14),
+        (7, 200, 420, 14),
+        (8, 640, 420, 14),
+    ];
+    let build_scene = |extra: Option<(u32, usize, usize, usize)>| {
+        let mut tags = base_5.to_vec();
+        if let Some(t) = extra {
+            tags.push(t);
+        }
+        let r8 = multi_tag_scene(ArucoDictionaryKind::AprilTag16h5, 1280, 720, &tags);
+        pack_r8_to_direct_format(&add_clutter(&r8, &tags), FourCc::UYVY).0
+    };
+
+    let f_6_int = build_scene(Some((20, 980, 400, 14)));
+    let f_border_1px = build_scene(Some((20, 1230, 320, 8)));
+    let f_border_flush = build_scene(Some((20, 1232, 320, 8)));
+    let f_occluded = build_scene(None);
+    // 4-step orthogonal 22 px diamond (> max_corner_jump=18 px every frame,
+    // inside fallback ROI every frame -> exercises parallel relock || fallback_roi).
+    let f_d0 = build_scene(Some((20, 980, 380, 14)));
+    let f_d1 = build_scene(Some((20, 1002, 380, 14)));
+    let f_d2 = build_scene(Some((20, 1002, 402, 14)));
+    let f_d3 = build_scene(Some((20, 980, 402, 14)));
+
+    let stats = |v: &mut Vec<f64>| -> (f64, f64, f64, f64, f64) {
+        let avg = v.iter().sum::<f64>() / v.len().max(1) as f64;
+        v.sort_by(|a, b| a.total_cmp(b));
+        let n = v.len();
+        (
+            avg,
+            v[n / 2],
+            v[(n * 90) / 100],
+            v[(n * 99) / 100],
+            v[n - 1],
+        )
+    };
+
+    let run_seq = |label: &str, warm_frame: &FrameLease, frames: &[&FrameLease], two_core: bool| {
+        let mut det = TrackedTagDetector::new_fast_coarse(dict)
+            .with_discovery_slices(12)
+            .with_max_discovery_quads_per_slice(16);
+        let mut out = TrackedTagOutput::default();
+        for _ in 0..16 {
+            if two_core {
+                det.apply_frame_into_with_executor(warm_frame, &mut out, &exec2)
+                    .expect("warm");
+            } else {
+                det.apply_frame_into(warm_frame, &mut out).expect("warm");
+            }
+        }
+        exec2.barriers.store(0, Ordering::Relaxed);
+        let mut us_all = Vec::with_capacity(120);
+        let mut total_tags = 0usize;
+        let mut sl_frames = 0usize;
+        let mut fb_frames = 0usize;
+        for i in 0..120usize {
+            let f = frames[i % frames.len()];
+            let t0 = std::time::Instant::now();
+            let rep = if two_core {
+                det.apply_frame_into_with_executor(f, &mut out, &exec2)
+                    .expect("frame")
+            } else {
+                det.apply_frame_into(f, &mut out).expect("frame")
+            };
+            us_all.push(t0.elapsed().as_secs_f64() * 1e6);
+            total_tags += out.validated.kept.items.len();
+            if rep.discovery_slice.is_some() {
+                sl_frames += 1;
+            }
+            if rep.rois > 0 {
+                fb_frames += 1;
+            }
+        }
+        let bar_f = if two_core {
+            exec2.barriers.load(Ordering::Relaxed) as f64 / 120.0
+        } else {
+            0.0
+        };
+        let (avg, p50, p90, p99, max) = stats(&mut us_all);
+        eprintln!(
+            "{label:<40} | AVG={avg:6.1} | P50={p50:6.1} | P90={p90:6.1} | P99={p99:6.1} | MAX={max:6.1} us | tags={:.2} | bar/f={bar_f:.2} | sl={sl_frames:3}/120 | fb={fb_frames:3}/120",
+            total_tags as f64 / 120.0,
+        );
+    };
+
+    let occ_cycle: [&FrameLease; 12] = [
+        &f_occluded,
+        &f_occluded,
+        &f_occluded,
+        &f_6_int,
+        &f_6_int,
+        &f_6_int,
+        &f_6_int,
+        &f_6_int,
+        &f_6_int,
+        &f_6_int,
+        &f_6_int,
+        &f_6_int,
+    ];
+    let jump_cycle: [&FrameLease; 4] = [&f_d1, &f_d2, &f_d3, &f_d0];
+
+    run_seq(
+        "2c 6-tag interior 1280x720 UYVY",
+        &f_6_int,
+        &[&f_6_int],
+        true,
+    );
+    run_seq(
+        "2c 5-int+1-border(1px) 1280x720 UYVY",
+        &f_border_1px,
+        &[&f_border_1px],
+        true,
+    );
+    run_seq(
+        "2c 5-int+1-border(flush) 1280x720 UYVY",
+        &f_border_flush,
+        &[&f_border_flush],
+        true,
+    );
+    run_seq(
+        "1c 5-int+1-occluded(3/12) 1280x720 UYVY",
+        &f_6_int,
+        &occ_cycle,
+        false,
+    );
+    run_seq(
+        "2c 5-int+1-occluded(3/12) 1280x720 UYVY",
+        &f_6_int,
+        &occ_cycle,
+        true,
+    );
+    run_seq(
+        "1c 5-int+1-miss-roi(every) 720p UYVY",
+        &f_d0,
+        &jump_cycle,
+        false,
+    );
+    run_seq(
+        "2c 5-int+1-miss-roi(every) 720p UYVY",
+        &f_d0,
+        &jump_cycle,
+        true,
+    );
+}
