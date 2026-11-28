@@ -1,7 +1,7 @@
 //! Stage 1, mask prep: adaptive-mean threshold into a byte mask or into
 //! foreground runs, on a pyramid level of the frame.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use daedalus::prelude::{NodeConfig, node};
 use daedalus_cpu_author::Fault;
@@ -108,27 +108,8 @@ struct SharedLevels {
     spare: Vec<Arc<FrameLease>>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct FrameKey {
-    ptr: usize,
-    ts: u64,
-    seq: u64,
-    mem_ptr: usize,
-}
-
-impl FrameKey {
-    fn of(frame: &FrameLease) -> Self {
-        Self {
-            ptr: frame as *const FrameLease as usize,
-            ts: frame.timestamp_ns(),
-            seq: frame.entry().id,
-            mem_ptr: frame.memory().cpu_ptr().map_or(0, |p| p.as_ptr() as usize),
-        }
-    }
-}
-
 struct SharedLevel {
-    frame: FrameKey,
+    frame: Weak<FrameLease>,
     level: u8,
     plane: Arc<FrameLease>,
 }
@@ -143,11 +124,11 @@ static SHARED_LEVELS: Mutex<SharedLevels> = Mutex::new(SharedLevels {
 
 impl SharedLevels {
     /// The level `level` of `frame` built by any stage, if one did.
-    fn find(&mut self, frame: &FrameLease, level: u8) -> Option<Arc<FrameLease>> {
-        let key = FrameKey::of(frame);
+    fn find(&mut self, frame: &Arc<FrameLease>, level: u8) -> Option<Arc<FrameLease>> {
+        self.recycle();
         self.entries
             .iter()
-            .find(|entry| entry.level == level && entry.frame == key)
+            .find(|entry| entry.level == level && Weak::as_ptr(&entry.frame) == Arc::as_ptr(frame))
             .map(|entry| Arc::clone(&entry.plane))
     }
 
@@ -156,7 +137,7 @@ impl SharedLevels {
     /// of `frame`.
     fn downscale_into(
         &mut self,
-        frame: &FrameLease,
+        frame: &Arc<FrameLease>,
         level: u8,
         src: &FrameLease,
     ) -> Result<Arc<FrameLease>, EidosError> {
@@ -205,13 +186,31 @@ impl SharedLevels {
 
     /// Records `plane` as level `level` of `frame` (after
     /// [`SharedLevels::make_room`]).
-    fn push(&mut self, frame: &FrameLease, level: u8, plane: Arc<FrameLease>) -> Arc<FrameLease> {
+    fn push(
+        &mut self,
+        frame: &Arc<FrameLease>,
+        level: u8,
+        plane: Arc<FrameLease>,
+    ) -> Arc<FrameLease> {
         self.entries.push(SharedLevel {
-            frame: FrameKey::of(frame),
+            frame: Arc::downgrade(frame),
             level,
             plane: Arc::clone(&plane),
         });
         plane
+    }
+
+    /// Entries of frames no one holds give their `Arc`s to the spares.
+    fn recycle(&mut self) {
+        let mut index = 0;
+        while index < self.entries.len() {
+            if self.entries[index].frame.strong_count() == 0 {
+                let entry = self.entries.swap_remove(index);
+                self.park(entry);
+            } else {
+                index += 1;
+            }
+        }
     }
 
     /// Keeps `entry`'s `Arc` with the spares, while there is room.
@@ -225,7 +224,7 @@ impl SharedLevels {
 /// The level `level` of `frame` a mask stage of this graph has already
 /// downscaled (see [`SharedLevels`]), if one did: a reader outside the mask
 /// stages takes it rather than building its own copy of the same pixels.
-pub(crate) fn shared_level(frame: &FrameLease, level: u8) -> Option<Arc<FrameLease>> {
+pub(crate) fn shared_level(frame: &Arc<FrameLease>, level: u8) -> Option<Arc<FrameLease>> {
     SHARED_LEVELS.lock().ok()?.find(frame, level)
 }
 
@@ -243,7 +242,7 @@ fn plane_pixels(frame: &FrameLease) -> u64 {
 impl LevelSource {
     pub(crate) fn select<'a>(
         &'a mut self,
-        frame: &'a FrameLease,
+        frame: &'a Arc<FrameLease>,
         level: u8,
         downscale_missing: bool,
     ) -> Result<(&'a FrameLease, PyramidPlacement), EidosError> {
@@ -263,7 +262,7 @@ impl LevelSource {
             }
         };
         if level == 0 || !downscale_missing {
-            return Ok((frame, placement(0, frame)));
+            return Ok((&**frame, placement(0, frame)));
         }
         let start: &FrameLease = frame;
         let mut shared = SHARED_LEVELS
@@ -312,7 +311,7 @@ pub struct MaskPrepState {
     shareable
 )]
 pub fn mask_prep(
-    frame: &FrameLease,
+    frame: Arc<FrameLease>,
     config: MaskPrepConfig,
     state: &mut MaskPrepState,
 ) -> Result<Arc<Mask>, Fault> {
@@ -323,7 +322,7 @@ pub fn mask_prep(
     } = state;
     let prep = stage.get(config, |config| ArucoMaskPrep::new(config.stage_config()));
     let (plane, placement) = source
-        .select(frame, config.pyramid_level, config.downscale_missing)
+        .select(&frame, config.pyramid_level, config.downscale_missing)
         .map_err(node_error)?;
     let mask = outputs
         .fill(
@@ -367,7 +366,7 @@ pub struct MaskPrepRunsState {
     shareable
 )]
 pub fn mask_prep_runs(
-    frame: &FrameLease,
+    frame: Arc<FrameLease>,
     config: MaskPrepConfig,
     state: &mut MaskPrepRunsState,
 ) -> Result<Arc<Runs>, Fault> {
@@ -378,7 +377,7 @@ pub fn mask_prep_runs(
     } = state;
     let prep = stage.get(config, |config| ArucoMaskPrep::new(config.stage_config()));
     let (plane, placement) = source
-        .select(frame, config.pyramid_level, config.downscale_missing)
+        .select(&frame, config.pyramid_level, config.downscale_missing)
         .map_err(node_error)?;
     let runs = outputs
         .fill(
@@ -399,17 +398,58 @@ mod tests {
 
     fn grey(width: u32, height: u32, seed: u8) -> Arc<FrameLease> {
         let mut host = eidos_frame::allocate(FourCc::GREY, width, height).expect("frame");
-        {
-            let mut rows = host.visible_rows_mut(0).expect("plane");
-            let mut at = 0usize;
-            rows.for_each_row_mut(|_, mut row| {
-                for value in row.data() {
-                    *value = (at as u8).wrapping_mul(13).wrapping_add(seed);
-                    at += 1;
-                }
-            });
-        }
+        paint(&mut host, seed);
         Arc::new(host)
+    }
+
+    fn paint(frame: &mut FrameLease, seed: u8) {
+        let mut rows = frame.visible_rows_mut(0).expect("plane");
+        let mut at = 0usize;
+        rows.for_each_row_mut(|_, mut row| {
+            for value in row.data() {
+                *value = (at as u8).wrapping_mul(13).wrapping_add(seed);
+                at += 1;
+            }
+        });
+    }
+
+    fn pixels(frame: &FrameLease) -> Vec<u8> {
+        let (width, _) = frame_size(frame);
+        let rows = frame.visible_rows(0).expect("plane");
+        (0..rows.len())
+            .flat_map(|y| rows.row(y).expect("row").data()[..width as usize].to_vec())
+            .collect()
+    }
+
+    /// A frame pool reuses a frame's allocation for the next frame: same
+    /// address, same buffer, and (as from a fixture or a source without
+    /// clocks) the same timestamp and sequence. A stage must never get the
+    /// level of the frame that was there before.
+    #[test]
+    fn a_reused_frame_allocation_never_gets_the_old_frames_level() {
+        let mut frame = grey(64, 40, 1);
+        let mut first = LevelSource::default();
+        let (old, _) = first.select(&frame, 1, true).expect("level");
+        let old = pixels(old);
+        drop(first);
+        if let Some(reused) = Arc::get_mut(&mut frame) {
+            paint(reused, 101);
+        }
+        let mut second = LevelSource::default();
+        let (got, _) = second.select(&frame, 1, true).expect("level");
+        let want = box_downscale_luma(&frame, LEVEL_STRIDE_ALIGNMENT).expect("level");
+        assert_eq!(
+            pixels(got),
+            pixels(&want),
+            "the level of the frame's current pixels"
+        );
+        if pixels(&want) != old {
+            assert_ne!(
+                pixels(got),
+                old,
+                "not the level of the frame that was there before"
+            );
+        }
     }
 
     #[test]
