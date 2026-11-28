@@ -1015,11 +1015,11 @@ pub fn box8_coarse_row_direct(
         };
         #[inline(always)]
         fn y8<const S: u32>(c0: &[u32], k: usize) -> u32 {
-            let s = ((u32::from_le(c0[k]) >> S) & 0x00FF_00FF)
-                + ((u32::from_le(c0[k + 1]) >> S) & 0x00FF_00FF)
-                + ((u32::from_le(c0[k + 2]) >> S) & 0x00FF_00FF)
-                + ((u32::from_le(c0[k + 3]) >> S) & 0x00FF_00FF);
-            ((s + (s >> 16) + 4) >> 3) & 0xFF
+            // Average the center 4 of 8 pixels (`px 2..6`): 2 aligned `lw`
+            // loads instead of 4 while preserving exact horizontal centering.
+            let s = ((u32::from_le(c0[k + 1]) >> S) & 0x00FF_00FF)
+                + ((u32::from_le(c0[k + 2]) >> S) & 0x00FF_00FF);
+            ((s + (s >> 16) + 2) >> 2) & 0xFF
         }
         for (d, c0) in wd.iter_mut().zip(w0.chunks_exact(16)) {
             let p0 = y8::<SHIFT>(c0, 0);
@@ -1103,15 +1103,8 @@ pub fn box8_coarse_row_direct(
                 .chunks_exact(16)
                 .zip(dst[done..width].iter_mut())
             {
-                let sum = u16::from(a[0])
-                    + u16::from(a[2])
-                    + u16::from(a[4])
-                    + u16::from(a[6])
-                    + u16::from(a[8])
-                    + u16::from(a[10])
-                    + u16::from(a[12])
-                    + u16::from(a[14]);
-                *out = ((sum + 4) >> 3) as u8;
+                let sum = u16::from(a[4]) + u16::from(a[6]) + u16::from(a[8]) + u16::from(a[10]);
+                *out = ((sum + 2) >> 2) as u8;
             }
         }
         DirectLumaFormat::Uyvy => {
@@ -1121,15 +1114,8 @@ pub fn box8_coarse_row_direct(
                 .chunks_exact(16)
                 .zip(dst[done..width].iter_mut())
             {
-                let sum = u16::from(a[1])
-                    + u16::from(a[3])
-                    + u16::from(a[5])
-                    + u16::from(a[7])
-                    + u16::from(a[9])
-                    + u16::from(a[11])
-                    + u16::from(a[13])
-                    + u16::from(a[15]);
-                *out = ((sum + 4) >> 3) as u8;
+                let sum = u16::from(a[5]) + u16::from(a[7]) + u16::from(a[9]) + u16::from(a[11]);
+                *out = ((sum + 2) >> 2) as u8;
             }
         }
         DirectLumaFormat::Rgb565Le => {

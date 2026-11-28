@@ -1434,221 +1434,352 @@ fn decode_quads_into(
                     })
                 }
             } else if let (true, Some(source)) = (grid_sample_mode, grid_source.as_ref()) {
-                // A perspective grid of cells under PERSPECTIVE_POINT_MAX_CELL_PX
-                // reads their exact centres: a 3x3 window is wider than a cell.
-                grid_count = match source.plane() {
-                    Some(plane)
-                        if placement == CellPlacement::Perspective
-                            && cell_pitch(sample_corners, sample_size)
-                                < PERSPECTIVE_POINT_MAX_CELL_PX =>
-                    {
-                        sample_full_grid_point_at(
-                            plane,
-                            sample_corners,
-                            sample_size,
-                            placement,
-                            &mut grid,
-                        )?
-                    }
-                    _ => sample_full_grid_mean3x3_at(
-                        source,
+                // Bandwidth-reduced 1-tap center-pixel pre-screen & fast decode on
+                // non-Bayer direct planes (`cell_pitch >= 4.0 px`):
+                // - Flat patches (`contrast < 6`) and clearly bright-bordered
+                //   background clutter (`> 70%` bright border cells) reject
+                //   immediately with 9x fewer external-RAM reads and zero
+                //   `weak_refine` / `Perspective` retry.
+                // - Clean markers decoding within `retry_above` accept on 1-tap
+                //   directly without a second 3x3 pass.
+                // - Any borderline or noisy candidate falls straight through to
+                //   exact 3x3-mean Otsu + `weak_refine` + `Perspective` retry so
+                //   recall is strictly preserved.
+                let mut fast_result: Option<Result<crate::DecodedMarker, DecodeReject>> = None;
+                if placement == CellPlacement::Bilinear
+                    && let Some(plane) = source.plane()
+                    && plane.format() != eidos_frame::DirectLumaFormat::Bayer8
+                    && cell_pitch(sample_corners, sample_size) >= 4.0
+                {
+                    let fast_count = sample_full_grid_nearest_at(
+                        plane,
                         sample_corners,
                         sample_size,
                         placement,
                         &mut grid,
-                    )?,
-                };
-                clock.lap(&mut phases.sample);
-                // The grid's min/max span and Otsu level, read once: uniform
-                // interior cell blobs (`grid_contrast == 0`) skip the 256-bin
-                // Otsu sweep entirely, and flat patches (`grid_contrast < 8`)
-                // skip expensive low-correction nearest-code scans and retries.
-                let mut grid_min = u8::MAX;
-                let mut grid_max = 0u8;
-                for &v in &grid[..grid_count] {
-                    grid_min = grid_min.min(v);
-                    grid_max = grid_max.max(v);
-                }
-                let grid_contrast = grid_max.saturating_sub(grid_min);
-                let skip_otsu = grid_contrast == 0
-                    || validation.is_some_and(|cfg| grid_contrast < cfg.min_contrast);
-                let otsu = if skip_otsu {
-                    None
-                } else {
-                    otsu_dark_level(&grid[..grid_count])
-                };
-                let first = otsu_level_decode_timed(
-                    decoder,
-                    &grid[..grid_count],
-                    otsu,
-                    sample_size,
-                    border_bits,
-                    marker_size,
-                    sampler.config.threshold,
-                    require_dark_border,
-                    &mut clock,
-                    &mut phases,
-                );
-                // Compute the nearest-code distance at most once for dictionaries
-                // correcting fewer than two bits (e.g. AprilTag 16h5, Aruco 4x4_50);
-                // skip when `otsu` is `None` or contrast is flat (`< 8`).
-                let mut low_corr_nearest: Option<u32> = None;
-                let mut measure_low_corr_nearest = || -> Option<u32> {
-                    if grid_contrast < 8 {
-                        return None;
+                    )?;
+                    clock.lap(&mut phases.sample);
+                    let mut fmin = u8::MAX;
+                    let mut fmax = 0u8;
+                    for &v in &grid[..fast_count] {
+                        fmin = fmin.min(v);
+                        fmax = fmax.max(v);
                     }
-                    let dark_level = i16::from(otsu?);
-                    Some(*low_corr_nearest.get_or_insert_with(|| {
-                        let key = payload_key_above(
-                            &grid[..grid_count],
+                    let fcontrast = fmax.saturating_sub(fmin);
+                    let flat_floor = validation.map_or(6u8, |cfg| (cfg.min_contrast / 2).max(6));
+                    if fcontrast < flat_floor {
+                        grid_count = fast_count;
+                        near_miss = false;
+                        fast_result = Some(Err(DecodeReject::BorderNotDark));
+                    } else if let Some(dark_level) = otsu_dark_level(&grid[..fast_count]) {
+                        let mut bright_border = 0usize;
+                        let mut total_border = 0usize;
+                        let mut pay_min = u8::MAX;
+                        let mut pay_max = 0u8;
+                        for gy in 0..sample_size {
+                            let row_border = border_bits > 0
+                                && (gy < border_bits || gy + border_bits >= sample_size);
+                            let row_off = gy * sample_size;
+                            for gx in 0..sample_size {
+                                let v = grid[row_off + gx];
+                                if row_border
+                                    || (border_bits > 0
+                                        && (gx < border_bits || gx + border_bits >= sample_size))
+                                {
+                                    total_border += 1;
+                                    if v > dark_level {
+                                        bright_border += 1;
+                                    }
+                                } else {
+                                    pay_min = pay_min.min(v);
+                                    pay_max = pay_max.max(v);
+                                }
+                            }
+                        }
+                        if require_dark_border
+                            && total_border > 0
+                            && bright_border * 100 > total_border * 70
+                        {
+                            grid_count = fast_count;
+                            near_miss = false;
+                            fast_result = Some(Err(DecodeReject::BorderNotDark));
+                        } else if pay_max.saturating_sub(pay_min) < flat_floor {
+                            // Hollow dark-bordered frame / window / monitor bezel with a
+                            // uniform interior cannot match any fiducial code.
+                            grid_count = fast_count;
+                            near_miss = false;
+                            fast_result = Some(Err(DecodeReject::TooManyCorrections {
+                                best_distance: u8::MAX,
+                                max: decoder.max_correction_bits,
+                            }));
+                        } else if let Ok(decoded) = otsu_level_decode_timed(
+                            decoder,
+                            &grid[..fast_count],
+                            Some(dark_level),
                             sample_size,
                             border_bits,
                             marker_size,
-                            dark_level,
-                        );
-                        decoder.nearest_distance(key)
-                    }))
-                };
-                // Compact 16-bit zero-correction dictionaries (e.g. AprilTag 16h5)
-                // have >60% random clutter collision inside a Hamming-3 ball; cap
-                // their retry slack to 1 bit (~3% clutter rate) so full/ROI search
-                // does not run expensive corner refinement on background clutter.
-                let compact_zero_corr = marker_size <= 4;
-                if placement == CellPlacement::Bilinear {
-                    near_miss = match &first {
-                        Ok(_) => true,
-                        Err(DecodeReject::TooManyCorrections { best_distance, max }) => {
-                            if grid_contrast < 8 {
-                                false
-                            } else if *max >= 2 {
-                                *best_distance <= max.saturating_add(PERSPECTIVE_RETRY_SLACK_BITS)
-                            } else {
-                                let slack = if compact_zero_corr && *max == 0 {
-                                    1
-                                } else {
-                                    u32::from(PERSPECTIVE_RETRY_SLACK_BITS)
-                                };
-                                measure_low_corr_nearest()
-                                    .is_some_and(|dist| dist <= u32::from(*max) + slack)
+                            sampler.config.threshold,
+                            require_dark_border,
+                            &mut clock,
+                            &mut phases,
+                        ) && decoded.hamming_distance <= retry_above
+                        {
+                            let valid_ok = match validation {
+                                None => true,
+                                Some(cfg) => {
+                                    let cand = ArucoDetection2d {
+                                        id: decoded.id,
+                                        rotation: decoded.rotation,
+                                        hamming_distance: decoded.hamming_distance,
+                                        quad: quad_value,
+                                    };
+                                    validate_marker(
+                                        decoder.dictionary,
+                                        cfg,
+                                        sampler.config.border_bits,
+                                        source,
+                                        frame_size,
+                                        &cand,
+                                        sample_corners,
+                                        placement,
+                                        &mut grid,
+                                        fast_count,
+                                    )?
+                                    .is_ok()
+                                }
+                            };
+                            if valid_ok {
+                                grid_count = fast_count;
+                                fast_result = Some(Ok(decoded));
                             }
                         }
-                        Err(_) => false,
-                    };
-                }
-                // `otsu_level_decode_timed` already checked `bright <= 50%`
-                // (identical to `WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT`) when
-                // `require_dark_border` is true and did not return `BorderNotDark`.
-                let border_dark_enough = if require_dark_border {
-                    otsu.is_some() && !matches!(first, Err(DecodeReject::BorderNotDark))
-                } else {
-                    border_mostly_dark(otsu, &grid[..grid_count], sample_size, border_bits)
-                };
-                let can_weak_refine =
-                    weak_refine.is_some() && source.plane().is_some() && border_dark_enough;
-                let weak = if !can_weak_refine {
-                    false
-                } else {
-                    match &first {
-                        Ok(decoded) => decoded.hamming_distance > retry_above,
-                        // Only the full correction search reports a measured best
-                        // distance; the exact and one-bit lookups do not, so a
-                        // dictionary correcting fewer than two bits (16h5 corrects
-                        // none) measures its nearest code here.
-                        Err(DecodeReject::TooManyCorrections { best_distance, max }) => {
-                            if grid_contrast < 8 {
-                                false
-                            } else if *max >= 2 {
-                                *best_distance <= max.saturating_add(1)
-                            } else {
-                                let slack = if compact_zero_corr && *max == 0 {
-                                    1
-                                } else {
-                                    LOW_CORRECTION_RETRY_SLACK
-                                };
-                                measure_low_corr_nearest()
-                                    .is_some_and(|dist| dist <= u32::from(*max) + slack)
-                            }
-                        }
-                        Err(_) => false,
+                    } else if require_dark_border {
+                        grid_count = fast_count;
+                        near_miss = false;
+                        fast_result = Some(Err(DecodeReject::BorderNotDark));
                     }
-                };
-                let decoded = match (first, weak_refine, source.plane()) {
-                    (first, Some(config), Some(plane)) if weak => {
-                        report.weak_refine_count = report.weak_refine_count.saturating_add(1);
-                        match *weak_refined.get_or_insert_with(|| {
-                            crate::decode::corner_refine::refine_corners(
+                }
+                if let Some(res) = fast_result {
+                    res
+                } else {
+                    // A perspective grid of cells under PERSPECTIVE_POINT_MAX_CELL_PX
+                    // reads their exact centres: a 3x3 window is wider than a cell.
+                    grid_count = match source.plane() {
+                        Some(plane)
+                            if placement == CellPlacement::Perspective
+                                && cell_pitch(sample_corners, sample_size)
+                                    < PERSPECTIVE_POINT_MAX_CELL_PX =>
+                        {
+                            sample_full_grid_point_at(
                                 plane,
                                 sample_corners,
-                                config,
-                            )
-                        }) {
-                            Some(corners) => {
-                                let mut retry = [0u8; MAX_GRID_CELLS];
-                                let count = sample_full_grid_mean3x3_at(
-                                    source,
-                                    corners,
-                                    sample_size,
-                                    placement,
-                                    &mut retry,
-                                )?;
-                                let mut second = otsu_grid_decode(
-                                    decoder,
-                                    &retry[..count],
-                                    sample_size,
-                                    border_bits,
-                                    marker_size,
-                                    sampler.config.threshold,
-                                    require_dark_border,
-                                );
-                                let pitch = cell_pitch(corners, sample_size);
-                                if second.is_err() && pitch < POINT_SAMPLE_MAX_CELL_PX {
-                                    let mut point = [0u8; MAX_GRID_CELLS];
-                                    let count = sample_full_grid_point_at(
-                                        plane,
+                                sample_size,
+                                placement,
+                                &mut grid,
+                            )?
+                        }
+                        _ => sample_full_grid_mean3x3_at(
+                            source,
+                            sample_corners,
+                            sample_size,
+                            placement,
+                            &mut grid,
+                        )?,
+                    };
+                    clock.lap(&mut phases.sample);
+                    // The grid's min/max span and Otsu level, read once: uniform
+                    // interior cell blobs (`grid_contrast == 0`) skip the 256-bin
+                    // Otsu sweep entirely, and flat patches (`grid_contrast < 8`)
+                    // skip expensive low-correction nearest-code scans and retries.
+                    let mut grid_min = u8::MAX;
+                    let mut grid_max = 0u8;
+                    for &v in &grid[..grid_count] {
+                        grid_min = grid_min.min(v);
+                        grid_max = grid_max.max(v);
+                    }
+                    let grid_contrast = grid_max.saturating_sub(grid_min);
+                    let skip_otsu = grid_contrast == 0
+                        || validation.is_some_and(|cfg| grid_contrast < cfg.min_contrast);
+                    let otsu = if skip_otsu {
+                        None
+                    } else {
+                        otsu_dark_level(&grid[..grid_count])
+                    };
+                    let first = otsu_level_decode_timed(
+                        decoder,
+                        &grid[..grid_count],
+                        otsu,
+                        sample_size,
+                        border_bits,
+                        marker_size,
+                        sampler.config.threshold,
+                        require_dark_border,
+                        &mut clock,
+                        &mut phases,
+                    );
+                    // Compute the nearest-code distance at most once for dictionaries
+                    // correcting fewer than two bits (e.g. AprilTag 16h5, Aruco 4x4_50);
+                    // skip when `otsu` is `None` or contrast is flat (`< 8`).
+                    let mut low_corr_nearest: Option<u32> = None;
+                    let mut measure_low_corr_nearest = || -> Option<u32> {
+                        if grid_contrast < 8 {
+                            return None;
+                        }
+                        let dark_level = i16::from(otsu?);
+                        Some(*low_corr_nearest.get_or_insert_with(|| {
+                            let key = payload_key_above(
+                                &grid[..grid_count],
+                                sample_size,
+                                border_bits,
+                                marker_size,
+                                dark_level,
+                            );
+                            decoder.nearest_distance(key)
+                        }))
+                    };
+                    // Compact 16-bit zero-correction dictionaries (e.g. AprilTag 16h5)
+                    // have >60% random clutter collision inside a Hamming-3 ball; cap
+                    // their retry slack to 1 bit (~3% clutter rate) so full/ROI search
+                    // does not run expensive corner refinement on background clutter.
+                    let compact_zero_corr = marker_size <= 4;
+                    if placement == CellPlacement::Bilinear {
+                        near_miss = match &first {
+                            Ok(_) => true,
+                            Err(DecodeReject::TooManyCorrections { best_distance, max }) => {
+                                if grid_contrast < 8 {
+                                    false
+                                } else if *max >= 2 {
+                                    *best_distance
+                                        <= max.saturating_add(PERSPECTIVE_RETRY_SLACK_BITS)
+                                } else {
+                                    let slack = if compact_zero_corr && *max == 0 {
+                                        1
+                                    } else {
+                                        u32::from(PERSPECTIVE_RETRY_SLACK_BITS)
+                                    };
+                                    measure_low_corr_nearest()
+                                        .is_some_and(|dist| dist <= u32::from(*max) + slack)
+                                }
+                            }
+                            Err(_) => false,
+                        };
+                    }
+                    // `otsu_level_decode_timed` already checked `bright <= 50%`
+                    // (identical to `WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT`) when
+                    // `require_dark_border` is true and did not return `BorderNotDark`.
+                    let border_dark_enough = if require_dark_border {
+                        otsu.is_some() && !matches!(first, Err(DecodeReject::BorderNotDark))
+                    } else {
+                        border_mostly_dark(otsu, &grid[..grid_count], sample_size, border_bits)
+                    };
+                    let can_weak_refine =
+                        weak_refine.is_some() && source.plane().is_some() && border_dark_enough;
+                    let weak = if !can_weak_refine {
+                        false
+                    } else {
+                        match &first {
+                            Ok(decoded) => decoded.hamming_distance > retry_above,
+                            // Only the full correction search reports a measured best
+                            // distance; the exact and one-bit lookups do not, so a
+                            // dictionary correcting fewer than two bits (16h5 corrects
+                            // none) measures its nearest code here.
+                            Err(DecodeReject::TooManyCorrections { best_distance, max }) => {
+                                if grid_contrast < 8 {
+                                    false
+                                } else if *max >= 2 {
+                                    *best_distance <= max.saturating_add(1)
+                                } else {
+                                    let slack = if compact_zero_corr && *max == 0 {
+                                        1
+                                    } else {
+                                        LOW_CORRECTION_RETRY_SLACK
+                                    };
+                                    measure_low_corr_nearest()
+                                        .is_some_and(|dist| dist <= u32::from(*max) + slack)
+                                }
+                            }
+                            Err(_) => false,
+                        }
+                    };
+                    let decoded = match (first, weak_refine, source.plane()) {
+                        (first, Some(config), Some(plane)) if weak => {
+                            report.weak_refine_count = report.weak_refine_count.saturating_add(1);
+                            match *weak_refined.get_or_insert_with(|| {
+                                crate::decode::corner_refine::refine_corners(
+                                    plane,
+                                    sample_corners,
+                                    config,
+                                )
+                            }) {
+                                Some(corners) => {
+                                    let mut retry = [0u8; MAX_GRID_CELLS];
+                                    let count = sample_full_grid_mean3x3_at(
+                                        source,
                                         corners,
                                         sample_size,
                                         placement,
-                                        &mut point,
+                                        &mut retry,
                                     )?;
-                                    let third = otsu_grid_decode(
+                                    let mut second = otsu_grid_decode(
                                         decoder,
-                                        &point[..count],
+                                        &retry[..count],
                                         sample_size,
                                         border_bits,
                                         marker_size,
                                         sampler.config.threshold,
                                         require_dark_border,
                                     );
-                                    if third.is_ok() {
-                                        retry = point;
-                                        second = third;
+                                    let pitch = cell_pitch(corners, sample_size);
+                                    if second.is_err() && pitch < POINT_SAMPLE_MAX_CELL_PX {
+                                        let mut point = [0u8; MAX_GRID_CELLS];
+                                        let count = sample_full_grid_point_at(
+                                            plane,
+                                            corners,
+                                            sample_size,
+                                            placement,
+                                            &mut point,
+                                        )?;
+                                        let third = otsu_grid_decode(
+                                            decoder,
+                                            &point[..count],
+                                            sample_size,
+                                            border_bits,
+                                            marker_size,
+                                            sampler.config.threshold,
+                                            require_dark_border,
+                                        );
+                                        if third.is_ok() {
+                                            retry = point;
+                                            second = third;
+                                        }
+                                    }
+                                    let better = match (&first, &second) {
+                                        (_, Err(_)) => false,
+                                        (Err(_), Ok(_)) => true,
+                                        (Ok(a), Ok(b)) => b.hamming_distance < a.hamming_distance,
+                                    };
+                                    if better {
+                                        report.weak_refine_improved_count =
+                                            report.weak_refine_improved_count.saturating_add(1);
+                                        grid = retry;
+                                        grid_count = count;
+                                        sample_corners = corners;
+                                        quad_value = round_corners(corners);
+                                        refined = true;
+                                        second
+                                    } else {
+                                        first
                                     }
                                 }
-                                let better = match (&first, &second) {
-                                    (_, Err(_)) => false,
-                                    (Err(_), Ok(_)) => true,
-                                    (Ok(a), Ok(b)) => b.hamming_distance < a.hamming_distance,
-                                };
-                                if better {
-                                    report.weak_refine_improved_count =
-                                        report.weak_refine_improved_count.saturating_add(1);
-                                    grid = retry;
-                                    grid_count = count;
-                                    sample_corners = corners;
-                                    quad_value = round_corners(corners);
-                                    refined = true;
-                                    second
-                                } else {
-                                    first
-                                }
+                                None => first,
                             }
-                            None => first,
                         }
-                    }
-                    (first, _, _) => first,
-                };
-                clock.lap(&mut phases.weak_refine);
-                decoded
+                        (first, _, _) => first,
+                    };
+                    clock.lap(&mut phases.weak_refine);
+                    decoded
+                }
             } else if adaptive_sample_mode {
                 let mut values = [0u8; 49];
                 let rows = adaptive_rows

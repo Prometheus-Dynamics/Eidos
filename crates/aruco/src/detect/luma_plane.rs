@@ -162,83 +162,115 @@ impl<'a> StridedLuma<'a> {
 
         let data = self.data;
         let stride = self.stride;
-        let load_px = |px: usize, py: usize| -> i32 {
-            let row = py * stride;
-            match self.format {
-                DirectLumaFormat::Plane1Bpp => i32::from(data[row + px]),
-                DirectLumaFormat::Yuyv => i32::from(data[row + px * 2]),
-                DirectLumaFormat::Uyvy => i32::from(data[row + px * 2 + 1]),
-                DirectLumaFormat::Rgb565Le => {
-                    let off = row + px * 2;
-                    i32::from(rgb565_to_luma_u8(u16::from_le_bytes([
-                        data[off],
-                        data[off + 1],
-                    ])))
-                }
-                DirectLumaFormat::Rgb565Be => {
-                    let off = row + px * 2;
-                    i32::from(rgb565_to_luma_u8(u16::from_be_bytes([
-                        data[off],
-                        data[off + 1],
-                    ])))
-                }
-                DirectLumaFormat::Bayer8 => unreachable!(),
-            }
-        };
-
         let horiz = step.0.abs() >= step.1.abs();
         let max_px = self.width - 1;
         let max_py = self.height - 1;
-        let mut prev_a = usize::MAX;
-        let mut prev_b = usize::MAX;
-        let (mut p0, mut p1) = (0i32, 0i32);
 
-        if horiz {
-            for dst in out {
-                let ix = (x >> 16) as usize;
-                let iy = (((y + 0x8000) >> 16) as usize).min(max_py);
-                let fx = x & 0xFFFF;
-                if iy == prev_b && ix == prev_a {
-                    // Cache hit.
-                } else if iy == prev_b && ix == prev_a.wrapping_add(1) {
-                    p0 = p1;
-                    p1 = load_px(ix + 1, iy);
-                } else if iy == prev_b && ix.wrapping_add(1) == prev_a {
-                    p1 = p0;
-                    p0 = load_px(ix, iy);
+        // Monomorphized 1D dominant-axis linear profile with 2-tap sliding
+        // cache: hoists format dispatch and row-slice calculation outside the
+        // inner step loop so `UYVY`/`YUYV`/`Plane1Bpp` touch 1 row per step
+        // with zero per-pixel format branching.
+        macro_rules! run_fast_1d_steps {
+            ($row_bytes:expr, $load:expr) => {{
+                let mut prev_a = usize::MAX;
+                let mut prev_b = usize::MAX;
+                let (mut p0, mut p1) = (0i32, 0i32);
+                if horiz {
+                    let mut row_slice: &[u8] = &[];
+                    for dst in out {
+                        let ix = (x >> 16) as usize;
+                        let iy = (((y + 0x8000) >> 16) as usize).min(max_py);
+                        let fx = x & 0xFFFF;
+                        if iy != prev_b {
+                            let row_off = iy * stride;
+                            row_slice = &data[row_off..row_off + $row_bytes];
+                            p0 = $load(row_slice, ix);
+                            p1 = $load(row_slice, ix + 1);
+                            prev_a = ix;
+                            prev_b = iy;
+                        } else if ix == prev_a {
+                            // Cache hit.
+                        } else if ix == prev_a.wrapping_add(1) {
+                            p0 = p1;
+                            p1 = $load(row_slice, ix + 1);
+                            prev_a = ix;
+                        } else if ix.wrapping_add(1) == prev_a {
+                            p1 = p0;
+                            p0 = $load(row_slice, ix);
+                            prev_a = ix;
+                        } else {
+                            p0 = $load(row_slice, ix);
+                            p1 = $load(row_slice, ix + 1);
+                            prev_a = ix;
+                        }
+                        *dst = ((p0 << 16) + fx * (p1 - p0)) << 6;
+                        x = x.wrapping_add(dx);
+                        y = y.wrapping_add(dy);
+                    }
                 } else {
-                    p0 = load_px(ix, iy);
-                    p1 = load_px(ix + 1, iy);
+                    for dst in out {
+                        let ix = (((x + 0x8000) >> 16) as usize).min(max_px);
+                        let iy = (y >> 16) as usize;
+                        let fy = y & 0xFFFF;
+                        if ix == prev_a && iy == prev_b {
+                            // Cache hit.
+                        } else if ix == prev_a && iy == prev_b.wrapping_add(1) {
+                            p0 = p1;
+                            let r1 = (iy + 1) * stride;
+                            p1 = $load(&data[r1..r1 + $row_bytes], ix);
+                        } else if ix == prev_a && iy.wrapping_add(1) == prev_b {
+                            p1 = p0;
+                            let r0 = iy * stride;
+                            p0 = $load(&data[r0..r0 + $row_bytes], ix);
+                        } else {
+                            let r0 = iy * stride;
+                            let r1 = r0 + stride;
+                            p0 = $load(&data[r0..r0 + $row_bytes], ix);
+                            p1 = $load(&data[r1..r1 + $row_bytes], ix);
+                        }
+                        prev_a = ix;
+                        prev_b = iy;
+                        *dst = ((p0 << 16) + fy * (p1 - p0)) << 6;
+                        x = x.wrapping_add(dx);
+                        y = y.wrapping_add(dy);
+                    }
                 }
-                prev_a = ix;
-                prev_b = iy;
-                *dst = ((p0 << 16) + fx * (p1 - p0)) << 6;
-                x = x.wrapping_add(dx);
-                y = y.wrapping_add(dy);
+            }};
+        }
+
+        match self.format {
+            DirectLumaFormat::Plane1Bpp => {
+                run_fast_1d_steps!(self.width, |row: &[u8], px: usize| i32::from(row[px]));
             }
-        } else {
-            for dst in out {
-                let ix = (((x + 0x8000) >> 16) as usize).min(max_px);
-                let iy = (y >> 16) as usize;
-                let fy = y & 0xFFFF;
-                if ix == prev_a && iy == prev_b {
-                    // Cache hit.
-                } else if ix == prev_a && iy == prev_b.wrapping_add(1) {
-                    p0 = p1;
-                    p1 = load_px(ix, iy + 1);
-                } else if ix == prev_a && iy.wrapping_add(1) == prev_b {
-                    p1 = p0;
-                    p0 = load_px(ix, iy);
-                } else {
-                    p0 = load_px(ix, iy);
-                    p1 = load_px(ix, iy + 1);
-                }
-                prev_a = ix;
-                prev_b = iy;
-                *dst = ((p0 << 16) + fy * (p1 - p0)) << 6;
-                x = x.wrapping_add(dx);
-                y = y.wrapping_add(dy);
+            DirectLumaFormat::Yuyv => {
+                run_fast_1d_steps!(self.width * 2, |row: &[u8], px: usize| i32::from(
+                    row[px * 2]
+                ));
             }
+            DirectLumaFormat::Uyvy => {
+                run_fast_1d_steps!(self.width * 2, |row: &[u8], px: usize| i32::from(
+                    row[px * 2 + 1]
+                ));
+            }
+            DirectLumaFormat::Rgb565Le => {
+                run_fast_1d_steps!(self.width * 2, |row: &[u8], px: usize| {
+                    let off = px * 2;
+                    i32::from(rgb565_to_luma_u8(u16::from_le_bytes([
+                        row[off],
+                        row[off + 1],
+                    ])))
+                });
+            }
+            DirectLumaFormat::Rgb565Be => {
+                run_fast_1d_steps!(self.width * 2, |row: &[u8], px: usize| {
+                    let off = px * 2;
+                    i32::from(rgb565_to_luma_u8(u16::from_be_bytes([
+                        row[off],
+                        row[off + 1],
+                    ])))
+                });
+            }
+            DirectLumaFormat::Bayer8 => unreachable!(),
         }
     }
 }
