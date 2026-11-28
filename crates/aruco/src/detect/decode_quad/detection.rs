@@ -3,7 +3,7 @@ use super::grid::{
     CellPlacement, GridSource, MAX_GRID_CELLS, PERSPECTIVE_POINT_MAX_CELL_PX,
     POINT_SAMPLE_MAX_CELL_PX, cell_pitch, key_bit_for_index, off_frame_cells, otsu_dark_level,
     payload_key_above, projective_weights, quad_corners_f32, sample_full_grid_mean3x3_at,
-    sample_full_grid_point_at,
+    sample_full_grid_nearest_at, sample_full_grid_point_at,
 };
 use super::*;
 use crate::decode::luma_plane::StridedLumaGuard;
@@ -982,10 +982,11 @@ fn relock_range_into(
             continue;
         }
 
-        // Gates 3 & 4: sample grid once on the already-open plane, verify dark
-        // border, O(1) expected-ID Hamming match (4 rotations, triangle-inequality
-        // sound), and every MarkerValidationConfig gate. Retry perspective once on
-        // near-miss oblique views.
+        // Gates 3 & 4: try bandwidth-reduced 1-tap center-pixel decode first
+        // (1 cache line per cell instead of 3×3 neighborhood = up to 9× fewer
+        // external-RAM reads on locked tracks), falling back immediately to
+        // full 3×3-mean Otsu (and tiny-cell point / perspective retry) on any
+        // decode or validation miss so recall is strictly preserved.
         let mut near_miss = true;
         for placement in [CellPlacement::Bilinear, CellPlacement::Perspective] {
             if placement == CellPlacement::Perspective {
@@ -999,6 +1000,62 @@ fn relock_range_into(
                 };
                 if !near_miss || !perspective_differs {
                     break;
+                }
+            }
+            if placement == CellPlacement::Bilinear {
+                let fast_count = sample_full_grid_nearest_at(
+                    plane,
+                    sample_corners,
+                    sample_size,
+                    placement,
+                    &mut grid,
+                )?;
+                let mut fast_near = false;
+                if let Some(decoded) = relock_verify_grid(
+                    decoder,
+                    &grid[..fast_count],
+                    sample_size,
+                    border_usize,
+                    marker_size,
+                    require_dark_border,
+                    validation,
+                    cand.expected_id,
+                    allowed,
+                    &mut fast_near,
+                ) {
+                    let candidate = ArucoDetection2d {
+                        id: decoded.id,
+                        rotation: decoded.rotation,
+                        hamming_distance: decoded.hamming_distance,
+                        quad: quad_value,
+                    };
+                    let verdict = validate_marker(
+                        decoder.dictionary,
+                        validation,
+                        border_bits,
+                        grid_source,
+                        frame_size,
+                        &candidate,
+                        sample_corners,
+                        placement,
+                        &mut grid,
+                        fast_count,
+                    )?;
+                    if verdict.is_ok() {
+                        let ordered_corners =
+                            crate::corner_order::marker_order(sample_corners, decoded.rotation);
+                        if corners_within_jump(&ordered_corners, &cand.corners, max_jump_sq) {
+                            detections
+                                .items
+                                .push(crate::corner_order::marker_detection(decoded, quad_value));
+                            corners.items.push(RefinedQuad {
+                                corners: ordered_corners,
+                                refined: true,
+                            });
+                            matched_indices.push(range.start + local_idx);
+                            break;
+                        }
+                    }
                 }
             }
             let count = sample_full_grid_mean3x3_at(

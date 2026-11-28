@@ -678,6 +678,46 @@ impl AdaptiveMeanThreshold {
         polarity: ThresholdPolarity,
         exec: &impl eidos_core::BandExecutor,
     ) -> EidosResult<()> {
+        self.apply_box_downscaled_compact_runs_row_range_impl(
+            src, shift, false, row_start, row_end, dst, polarity, exec,
+        )
+    }
+
+    /// Bandwidth-reduced variant of
+    /// [`Self::apply_box_downscaled_compact_runs_row_range_with_executor`]:
+    /// uses 1-in-4 row reads (`box4_coarse_row_direct`) for packed 2-bpp
+    /// formats (`UYVY`/`YUYV`/`RGB565`) and aligned 2-in-4 row reads for
+    /// 1-bpp formats (`Plane1Bpp`/`Bayer8`) at `shift == 2` (and 1-in-8 /
+    /// 2-in-8 at `shift == 3`), cutting external-RAM bandwidth 2×–4× on
+    /// discovery strips and dense-board fallback passes.
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_coarse_downscaled_compact_runs_row_range_with_executor(
+        &mut self,
+        src: &FrameLease,
+        shift: u32,
+        row_start: usize,
+        row_end: usize,
+        dst: &mut CompactRunImage,
+        polarity: ThresholdPolarity,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<()> {
+        self.apply_box_downscaled_compact_runs_row_range_impl(
+            src, shift, true, row_start, row_end, dst, polarity, exec,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_box_downscaled_compact_runs_row_range_impl(
+        &mut self,
+        src: &FrameLease,
+        shift: u32,
+        strided_coarse: bool,
+        row_start: usize,
+        row_end: usize,
+        dst: &mut CompactRunImage,
+        polarity: ThresholdPolarity,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<()> {
         if self.config.radius != 3 || !(1..=3).contains(&shift) {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "fused box-downscale adaptive mean requires radius == 3 and shift in {1, 2, 3}",
@@ -751,6 +791,7 @@ impl AdaptiveMeanThreshold {
                 src_data,
                 src_stride,
                 shift,
+                strided_coarse,
                 dst_w,
                 dst_h,
                 r_start,
@@ -799,6 +840,7 @@ impl AdaptiveMeanThreshold {
                     src_data,
                     src_stride,
                     shift,
+                    strided_coarse,
                     dst_w,
                     dst_h,
                     y0,
@@ -829,6 +871,7 @@ impl AdaptiveMeanThreshold {
                     src_data,
                     src_stride,
                     shift,
+                    strided_coarse,
                     dst_w,
                     dst_h,
                     y0,

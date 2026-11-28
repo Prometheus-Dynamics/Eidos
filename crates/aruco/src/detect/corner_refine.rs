@@ -1088,21 +1088,45 @@ fn edge_offset(
     let end = (step.x * last + start.x, step.y * last + start.y);
     let interior = plane.segment_is_interior((start.x, start.y), end);
     // Pure integer Q22 fast-path for `CornerRefinerConfig::FAST` (`!centroid && !ramp`):
-    // avoids converting all `n` profile samples to `f32`, doing central differences and
-    // argmax in `i32` and casting only the 3-point parabolic stencil to `f32`.
+    // - On non-Bayer formats with `radius >= 3.0`, step by 1.0 px with 1D
+    //   dominant-axis linear interpolation (`fast_1d_interior_steps_q22`),
+    //   halving profile samples (`25 -> 13` at `radius = 6.0`) and external-RAM
+    //   cache-line touches (`2 rows -> 1 row`) while preserving exact sub-pixel
+    //   parabolic peak reconstruction.
+    // - On Bayer8 or tiny `radius < 3.0` tags, keep the 0.5 px bilinear path.
     if interior && !centroid && !ramp {
         const Q22_SCALE: f32 = 4_194_304.0;
         const INV_Q22: f32 = 1.0 / Q22_SCALE;
         let mut q22 = [0i32; MAX_PROFILE];
-        plane.bilinear_interior_steps_q22((start.x, start.y), (step.x, step.y), &mut q22[..n]);
-        // Shifted 2×2-box Bayer8 filters a sharp step into a 2 px linear ramp,
-        // so a 2 px central difference (`q22[g + 4] - q22[g]`) yields a strictly
-        // unimodal triangular peak centered at `g + 2` with zero flat-top bias.
-        let (half_span, gradient_len) = if plane.is_bayer() && n >= 5 {
-            (2usize, n - 4)
+        let use_fast_1d = !plane.is_bayer() && radius >= 3.0;
+        let fast_len = ((2.0 * radius).ceil() as usize + 1).min(MAX_PROFILE);
+        let fast_last = (fast_len - 1) as f32;
+        let fast_interior = use_fast_1d
+            && fast_len >= 3
+            && plane.segment_is_interior(
+                (start.x, start.y),
+                (
+                    normal.x * fast_last + start.x,
+                    normal.y * fast_last + start.y,
+                ),
+            );
+        let (prof_n, prof_step, half_span, gradient_len) = if fast_interior {
+            let fast_step = (normal.x, normal.y);
+            plane.fast_1d_interior_steps_q22((start.x, start.y), fast_step, &mut q22[..fast_len]);
+            (fast_len, 1.0f32, 1usize, fast_len - 2)
         } else {
-            (1usize, n - 2)
+            plane.bilinear_interior_steps_q22((start.x, start.y), (step.x, step.y), &mut q22[..n]);
+            // Shifted 2×2-box Bayer8 filters a sharp step into a 2 px linear ramp,
+            // so a 2 px central difference (`q22[g + 4] - q22[g]`) yields a strictly
+            // unimodal triangular peak centered at `g + 2` with zero flat-top bias.
+            let (hs, gl) = if plane.is_bayer() && n >= 5 {
+                (2usize, n - 4)
+            } else {
+                (1usize, n - 2)
+            };
+            (n, PROFILE_STEP, hs, gl)
         };
+        let _ = prof_n;
         let span = half_span * 2;
         let mut best = 0usize;
         let mut peak = q22[span] - q22[0];
@@ -1127,7 +1151,7 @@ fn edge_offset(
             }
         }
         return Some((
-            -radius + ((best + half_span) as f32 + shift) * PROFILE_STEP,
+            -radius + ((best + half_span) as f32 + shift) * prof_step,
             peak as f32 * INV_Q22,
             0.0,
         ));

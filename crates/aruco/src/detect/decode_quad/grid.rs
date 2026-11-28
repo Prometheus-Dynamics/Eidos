@@ -488,6 +488,51 @@ pub(crate) fn sample_full_grid_point_at(
     Ok(count)
 }
 
+/// Bandwidth-reduced 1-tap nearest-pixel grid sampler: reads 1 single pixel
+/// (1 cache line) per cell center instead of a 3×3 neighborhood (9 taps across
+/// 3 rows). Used as the fast first attempt in direct corner relock before
+/// falling back to [`sample_full_grid_mean3x3_at`] on any decode/validation
+/// miss.
+pub(crate) fn sample_full_grid_nearest_at(
+    plane: StridedLuma<'_>,
+    corners: [PointF; 4],
+    sample_size: usize,
+    placement: CellPlacement,
+    values: &mut [u8; MAX_GRID_CELLS],
+) -> EidosResult<usize> {
+    let count = sample_size * sample_size;
+    if sample_size == 0 || count > MAX_GRID_CELLS {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "decode grid must be between 1x1 and 9x9 cells",
+        });
+    }
+    if let Some(weights) = placement_weights(placement, corners) {
+        let mut xs = [0.0f32; MAX_GRID_CELLS];
+        let mut ys = [0.0f32; MAX_GRID_CELLS];
+        perspective_cell_centres(corners, sample_size, weights, &mut xs, &mut ys);
+        for i in 0..count {
+            values[i] = plane.sample_nearest_u8(xs[i], ys[i]);
+        }
+        return Ok(count);
+    }
+    let (p00, p10, p11, p01) = (corners[0], corners[1], corners[2], corners[3]);
+    let inv_s = 1.0 / sample_size as f32;
+    let mut index = 0usize;
+    for gy in 0..sample_size {
+        let v = (gy as f32 + 0.5) * inv_s;
+        for gx in 0..sample_size {
+            let u = (gx as f32 + 0.5) * inv_s;
+            let (top_x, top_y) = (lerp(p00.x, p10.x, u), lerp(p00.y, p10.y, u));
+            let (bottom_x, bottom_y) = (lerp(p01.x, p11.x, u), lerp(p01.y, p11.y, u));
+            let x = lerp(top_x, bottom_x, v);
+            let y = lerp(top_y, bottom_y, v);
+            values[index] = plane.sample_nearest_u8(x, y);
+            index += 1;
+        }
+    }
+    Ok(count)
+}
+
 /// Each cell's bilinear luma at its centre, rounded: `values[i]` from
 /// `(xs[i], ys[i])`; NEON lanes where they run, the scalar sample
 /// elsewhere, bit for bit the same.

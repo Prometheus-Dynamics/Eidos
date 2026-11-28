@@ -678,6 +678,242 @@ pub fn box4_row_direct(
     }
 }
 
+/// Bandwidth-reduced 4× coarse downscale row kernel directly from any
+/// [`DirectLumaFormat`] into `dst[..width]` for fast discovery strips and
+/// dense-board fallback (`shift == 2`, e.g., `1280×960 -> 320×240`).
+///
+/// - For 2-bpp formats (`Yuyv`, `Uyvy`, `Rgb565Le`, `Rgb565Be`), averages 4
+///   horizontal pixels on `r0` alone (typically source row `4*y + 2`, ignoring
+///   `r1` so only 25% of source rows — 4× less external RAM bandwidth — are
+///   read).
+/// - For 1-bpp formats (`Plane1Bpp`, `Bayer8`), averages an aligned 4×2 pixel
+///   pair across `r0` and `r1` (typically source rows `4*y + 2` and `4*y + 3`,
+///   preserving exact `R + 2G + B` balance on Bayer8 with zero CFA ripple while
+///   reading 50% of source rows).
+///
+/// Uses aligned 32-bit SWAR loads/stores (`lw`/`sw`, 4 output bytes per `u32`)
+/// whenever row slices are 4-byte aligned, with bit-exact scalar tail handling.
+///
+/// `r0` (and `r1` for 1-bpp formats) must each have at least
+/// `width * 4 * fmt.bytes_per_pixel()` bytes.
+#[inline]
+pub fn box4_coarse_row_direct(
+    fmt: DirectLumaFormat,
+    r0: &[u8],
+    r1: &[u8],
+    dst: &mut [u8],
+    width: usize,
+) {
+    #[inline(always)]
+    fn box4_1bpp_2row_swar(r0: &[u8], r1: &[u8], dst: &mut [u8], width: usize) -> usize {
+        let word_count = width / 4;
+        let aligned_px = word_count * 4;
+        let aligned_src = aligned_px * 4;
+        if word_count == 0
+            || (r0.as_ptr() as usize) & 3 != 0
+            || (r1.as_ptr() as usize) & 3 != 0
+            || (dst.as_ptr() as usize) & 3 != 0
+            || r0.len() < aligned_src
+            || r1.len() < aligned_src
+            || dst.len() < aligned_px
+        {
+            return 0;
+        }
+        #[allow(unsafe_code)]
+        // SAFETY: All 3 row pointers are verified 4-byte aligned above and
+        // lengths are exact multiples of 4 bytes within slice bounds.
+        let (w0, w1, wd) = unsafe {
+            let (_, w0, _) = r0[..aligned_src].align_to::<u32>();
+            let (_, w1, _) = r1[..aligned_src].align_to::<u32>();
+            let (_, wd, _) = dst[..aligned_px].align_to_mut::<u32>();
+            (w0, w1, wd)
+        };
+        #[inline(always)]
+        fn avg8(a: u32, b: u32) -> u32 {
+            let a = u32::from_le(a);
+            let b = u32::from_le(b);
+            let s = (a & 0x00FF_00FF)
+                + ((a >> 8) & 0x00FF_00FF)
+                + (b & 0x00FF_00FF)
+                + ((b >> 8) & 0x00FF_00FF);
+            ((s + (s >> 16) + 4) >> 3) & 0xFF
+        }
+        for ((d, c0), c1) in wd
+            .iter_mut()
+            .zip(w0.chunks_exact(4))
+            .zip(w1.chunks_exact(4))
+        {
+            let p0 = avg8(c0[0], c1[0]);
+            let p1 = avg8(c0[1], c1[1]);
+            let p2 = avg8(c0[2], c1[2]);
+            let p3 = avg8(c0[3], c1[3]);
+            *d = (p0 | (p1 << 8) | (p2 << 16) | (p3 << 24)).to_le();
+        }
+        aligned_px
+    }
+
+    #[inline(always)]
+    fn box4_yuv422_1row_swar<const SHIFT: u32>(r0: &[u8], dst: &mut [u8], width: usize) -> usize {
+        let word_count = width / 4;
+        let aligned_px = word_count * 4;
+        let aligned_src = aligned_px * 8;
+        if word_count == 0
+            || (r0.as_ptr() as usize) & 3 != 0
+            || (dst.as_ptr() as usize) & 3 != 0
+            || r0.len() < aligned_src
+            || dst.len() < aligned_px
+        {
+            return 0;
+        }
+        #[allow(unsafe_code)]
+        // SAFETY: Both row pointers are verified 4-byte aligned above and
+        // lengths are exact multiples of 4 bytes within slice bounds.
+        let (w0, wd) = unsafe {
+            let (_, w0, _) = r0[..aligned_src].align_to::<u32>();
+            let (_, wd, _) = dst[..aligned_px].align_to_mut::<u32>();
+            (w0, wd)
+        };
+        #[inline(always)]
+        fn y4_1row<const S: u32>(c0: &[u32], k: usize) -> u32 {
+            let s = ((u32::from_le(c0[k]) >> S) & 0x00FF_00FF)
+                + ((u32::from_le(c0[k + 1]) >> S) & 0x00FF_00FF);
+            ((s + (s >> 16) + 2) >> 2) & 0xFF
+        }
+        for (d, c0) in wd.iter_mut().zip(w0.chunks_exact(8)) {
+            let p0 = y4_1row::<SHIFT>(c0, 0);
+            let p1 = y4_1row::<SHIFT>(c0, 2);
+            let p2 = y4_1row::<SHIFT>(c0, 4);
+            let p3 = y4_1row::<SHIFT>(c0, 6);
+            *d = (p0 | (p1 << 8) | (p2 << 16) | (p3 << 24)).to_le();
+        }
+        aligned_px
+    }
+
+    #[inline(always)]
+    fn box4_rgb565_1row_swar<const BE: bool>(r0: &[u8], dst: &mut [u8], width: usize) -> usize {
+        let word_count = width / 4;
+        let aligned_px = word_count * 4;
+        let aligned_src = aligned_px * 8;
+        if word_count == 0
+            || (r0.as_ptr() as usize) & 3 != 0
+            || (dst.as_ptr() as usize) & 3 != 0
+            || r0.len() < aligned_src
+            || dst.len() < aligned_px
+        {
+            return 0;
+        }
+        #[allow(unsafe_code)]
+        // SAFETY: Both row pointers are verified 4-byte aligned above and
+        // lengths are exact multiples of 4 bytes within slice bounds.
+        let (w0, wd) = unsafe {
+            let (_, w0, _) = r0[..aligned_src].align_to::<u32>();
+            let (_, wd, _) = dst[..aligned_px].align_to_mut::<u32>();
+            (w0, wd)
+        };
+        #[inline(always)]
+        fn rgb4_1row<const BIG: bool>(c0: &[u32], k: usize) -> u32 {
+            let mut w_a = u32::from_le(c0[k]);
+            let mut w_b = u32::from_le(c0[k + 1]);
+            if BIG {
+                w_a = ((w_a & 0xFF00_FF00) >> 8) | ((w_a & 0x00FF_00FF) << 8);
+                w_b = ((w_b & 0xFF00_FF00) >> 8) | ((w_b & 0x00FF_00FF) << 8);
+            }
+            let r = ((w_a >> 11) & 0x001F_001F) + ((w_b >> 11) & 0x001F_001F);
+            let g = ((w_a >> 5) & 0x003F_003F) + ((w_b >> 5) & 0x003F_003F);
+            let b = (w_a & 0x001F_001F) + (w_b & 0x001F_001F);
+            // Lane max: 62*79 + 126*76 + 62*30 = 16_334 <= 65_535.
+            let l = r * 79 + g * 76 + b * 30;
+            (((l & 0xFFFF) + (l >> 16) + 64) >> 7) & 0xFF
+        }
+        for (d, c0) in wd.iter_mut().zip(w0.chunks_exact(8)) {
+            let p0 = rgb4_1row::<BE>(c0, 0);
+            let p1 = rgb4_1row::<BE>(c0, 2);
+            let p2 = rgb4_1row::<BE>(c0, 4);
+            let p3 = rgb4_1row::<BE>(c0, 6);
+            *d = (p0 | (p1 << 8) | (p2 << 16) | (p3 << 24)).to_le();
+        }
+        aligned_px
+    }
+
+    match fmt {
+        DirectLumaFormat::Plane1Bpp | DirectLumaFormat::Bayer8 => {
+            let done = box4_1bpp_2row_swar(r0, r1, dst, width);
+            let need = width * 4;
+            for ((a, b), out) in r0[done * 4..need]
+                .chunks_exact(4)
+                .zip(r1[done * 4..need].chunks_exact(4))
+                .zip(dst[done..width].iter_mut())
+            {
+                let sum = u16::from(a[0])
+                    + u16::from(a[1])
+                    + u16::from(a[2])
+                    + u16::from(a[3])
+                    + u16::from(b[0])
+                    + u16::from(b[1])
+                    + u16::from(b[2])
+                    + u16::from(b[3]);
+                *out = ((sum + 4) >> 3) as u8;
+            }
+        }
+        DirectLumaFormat::Yuyv => {
+            let done = box4_yuv422_1row_swar::<0>(r0, dst, width);
+            let need = width * 8;
+            for (a, out) in r0[done * 8..need]
+                .chunks_exact(8)
+                .zip(dst[done..width].iter_mut())
+            {
+                let sum = u16::from(a[0]) + u16::from(a[2]) + u16::from(a[4]) + u16::from(a[6]);
+                *out = ((sum + 2) >> 2) as u8;
+            }
+        }
+        DirectLumaFormat::Uyvy => {
+            let done = box4_yuv422_1row_swar::<8>(r0, dst, width);
+            let need = width * 8;
+            for (a, out) in r0[done * 8..need]
+                .chunks_exact(8)
+                .zip(dst[done..width].iter_mut())
+            {
+                let sum = u16::from(a[1]) + u16::from(a[3]) + u16::from(a[5]) + u16::from(a[7]);
+                *out = ((sum + 2) >> 2) as u8;
+            }
+        }
+        DirectLumaFormat::Rgb565Le => {
+            let done = box4_rgb565_1row_swar::<false>(r0, dst, width);
+            let need = width * 8;
+            for (a, out) in r0[done * 8..need]
+                .chunks_exact(8)
+                .zip(dst[done..width].iter_mut())
+            {
+                let (mut rs, mut gs, mut bs) = (0u32, 0u32, 0u32);
+                for ch in a.chunks_exact(2) {
+                    let px = u16::from_le_bytes([ch[0], ch[1]]);
+                    rs += u32::from(px >> 11);
+                    gs += u32::from((px >> 5) & 0x3F);
+                    bs += u32::from(px & 0x1F);
+                }
+                *out = ((rs * 79 + gs * 76 + bs * 30 + 64) >> 7) as u8;
+            }
+        }
+        DirectLumaFormat::Rgb565Be => {
+            let done = box4_rgb565_1row_swar::<true>(r0, dst, width);
+            let need = width * 8;
+            for (a, out) in r0[done * 8..need]
+                .chunks_exact(8)
+                .zip(dst[done..width].iter_mut())
+            {
+                let (mut rs, mut gs, mut bs) = (0u32, 0u32, 0u32);
+                for ch in a.chunks_exact(2) {
+                    let px = u16::from_be_bytes([ch[0], ch[1]]);
+                    rs += u32::from(px >> 11);
+                    gs += u32::from((px >> 5) & 0x3F);
+                    bs += u32::from(px & 0x1F);
+                }
+                *out = ((rs * 79 + gs * 76 + bs * 30 + 64) >> 7) as u8;
+            }
+        }
+    }
+}
+
 /// Bandwidth-reduced 8× coarse downscale row kernel directly from any
 /// [`DirectLumaFormat`] into `dst[..width]` for coarse whole-frame tag
 /// discovery (`shift == 3`, e.g., `1280×960 -> 160×120`).
@@ -1792,6 +2028,31 @@ mod executor_tests {
                 dst_swar,
                 &dst_scalar_buf[1..1 + width],
                 "box8_coarse_row_direct SWAR vs unaligned scalar mismatch for {fmt:?}"
+            );
+
+            // Also verify `box4_coarse_row_direct` SWAR vs unaligned scalar bit-for-bit.
+            let row4_bytes = width * 4 * fmt.bytes_per_pixel();
+            let mut dst4_swar_buf = vec![0u8; width + 8];
+            let dst4_swar = &mut dst4_swar_buf[..width];
+            box4_coarse_row_direct(
+                fmt,
+                &r0_buf[..row4_bytes],
+                &r1_buf[..row4_bytes],
+                dst4_swar,
+                width,
+            );
+            let mut dst4_scalar_buf = vec![0u8; width + 4];
+            box4_coarse_row_direct(
+                fmt,
+                &r0_unaligned[1..1 + row4_bytes],
+                &r1_unaligned[1..1 + row4_bytes],
+                &mut dst4_scalar_buf[1..1 + width],
+                width,
+            );
+            assert_eq!(
+                dst4_swar,
+                &dst4_scalar_buf[1..1 + width],
+                "box4_coarse_row_direct SWAR vs unaligned scalar mismatch for {fmt:?}"
             );
         }
     }

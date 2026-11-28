@@ -147,6 +147,32 @@ impl ArucoMaskPrep {
             )
     }
 
+    /// Bandwidth-reduced variant of
+    /// [`Self::apply_box_downscaled_runs_row_range_with_executor`] using
+    /// strided row reads (`1-in-4` for 2-bpp / `2-in-4` for 1-bpp at
+    /// `shift == 2`, and `1-in-8` / `2-in-8` at `shift == 3`) to cut external
+    /// RAM bandwidth on discovery strips and dense-board fallback passes.
+    pub fn apply_coarse_downscaled_runs_row_range_with_executor(
+        &mut self,
+        src: &FrameLease,
+        shift: u32,
+        row_start: usize,
+        row_end: usize,
+        dst: &mut CompactRunImage,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<()> {
+        self.threshold
+            .apply_coarse_downscaled_compact_runs_row_range_with_executor(
+                src,
+                shift,
+                row_start,
+                row_end,
+                dst,
+                self.polarity(),
+                exec,
+            )
+    }
+
     /// Starts [`ArucoMaskPrep::apply_runs_into`] over a frame whose rows
     /// arrive top to bottom: resets `dst` to the frame size and `slices` to
     /// the frame. Reads no pixels.

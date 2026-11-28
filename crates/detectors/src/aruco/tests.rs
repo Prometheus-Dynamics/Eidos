@@ -3794,3 +3794,111 @@ fn noisy_gain15x_stationary_280px_board_50_frames_zero_corner_drift() {
     assert!(max_corner_err < 1.5);
     assert!(max_side_skew < 3.0);
 }
+
+#[test]
+#[ignore = "BEFORE vs AFTER AVG/P50/P90/P99/MAX benchmark for 6-tag stationary, 28-tag close-up stationary, and 28-tag close-up moving on 1280x960 UYVY"]
+#[allow(clippy::print_stderr)]
+fn bench_psram_6tag_and_28tag_1280x960_uyvy() {
+    let dict = &eidos_aruco::dictionaries::DICT_APRILTAG_16H5;
+    let (w, h) = (1280usize, 960usize);
+
+    // 1. 6-tag stationary (1280x960 UYVY, 96x96 px AprilTag 16h5)
+    let tags_6: Vec<(u32, usize, usize, usize)> = vec![
+        (1, 120, 120, 16),
+        (2, 540, 120, 16),
+        (3, 960, 120, 16),
+        (4, 120, 560, 16),
+        (5, 540, 560, 16),
+        (6, 960, 560, 16),
+    ];
+    let r8_6 = multi_tag_scene(ArucoDictionaryKind::AprilTag16h5, w, h, &tags_6);
+    let (uyvy_6, _) = pack_r8_to_direct_format(&r8_6, FourCc::UYVY);
+
+    // 2 & 3. 28-tag (7x4) close-up board (1280x960 UYVY, 108x108 px tags on 160x185 px pitch)
+    let make_28_board = |dx: usize, dy: usize| -> FrameLease {
+        let mut tags = Vec::with_capacity(28);
+        let mut id = 0u32;
+        for row in 0..4usize {
+            for col in 0..7usize {
+                let x = 70 + col * 155 + dx;
+                let y = 80 + row * 190 + dy;
+                tags.push((id, x, y, 18usize)); // 108x108 px AprilTag 16h5
+                id += 1;
+            }
+        }
+        let r8 = multi_tag_scene(ArucoDictionaryKind::AprilTag16h5, w, h, &tags);
+        pack_r8_to_direct_format(&r8, FourCc::UYVY).0
+    };
+    let uyvy_28_stat = make_28_board(0, 0);
+    let offsets_28: [(usize, usize); 20] = [
+        (0, 0),
+        (3, 1),
+        (6, 2),
+        (9, 3),
+        (12, 4),
+        (15, 5),
+        (18, 6),
+        (21, 7),
+        (24, 8),
+        (27, 9),
+        (27, 9),  // sudden stop
+        (52, 27), // fast jump -> misses direct relock
+        (55, 28),
+        (58, 29),
+        (61, 30),
+        (64, 31),
+        (36, 12), // fast reverse jump -> misses direct relock
+        (39, 13),
+        (42, 14),
+        (45, 15),
+    ];
+    let frames_28_move: Vec<FrameLease> = offsets_28
+        .iter()
+        .map(|&(dx, dy)| make_28_board(dx, dy))
+        .collect();
+
+    let run_scenario = |label: &str, frames: &[FrameLease], expected: usize| {
+        let mut det = TrackedTagDetector::new_fast_coarse(dict)
+            .with_discovery_slices(12)
+            .with_max_discovery_quads_per_slice(24);
+        let mut out = TrackedTagOutput::default();
+        // Acquire all tags + warm allocator.
+        for _ in 0..14 {
+            det.apply_frame_into(&frames[0], &mut out).expect("warm");
+        }
+        let mut times_us = Vec::with_capacity(100);
+        let mut total_tags = 0usize;
+        let mut total_level_px = 0u64;
+        let mut slice_frames = 0usize;
+        let mut fb_frames = 0usize;
+        for f in 0..100usize {
+            let frame = &frames[f % frames.len()];
+            let t0 = std::time::Instant::now();
+            let rep = det.apply_frame_into(frame, &mut out).expect("frame");
+            times_us.push(t0.elapsed().as_secs_f64() * 1e6);
+            total_tags += out.validated.kept.items.len();
+            total_level_px += rep.level_pixels;
+            if rep.discovery_slice.is_some() {
+                slice_frames += 1;
+            }
+            if rep.rois > 0 {
+                fb_frames += 1;
+            }
+        }
+        let avg = times_us.iter().sum::<f64>() / times_us.len() as f64;
+        times_us.sort_by(|a, b| a.total_cmp(b));
+        let p50 = times_us[50];
+        let p90 = times_us[90];
+        let p99 = times_us[99];
+        let max = *times_us.last().unwrap_or(&0.0);
+        eprintln!(
+            "{label:<36} | AVG={avg:6.1} us | P50={p50:6.1} us | P90={p90:6.1} us | P99={p99:6.1} us | MAX={max:6.1} us | tags={:.1}/{expected} | avg_lvl_px={:6.0} | slices={slice_frames} | fb={fb_frames}",
+            total_tags as f64 / 100.0,
+            total_level_px as f64 / 100.0
+        );
+    };
+
+    run_scenario("6-tag  stationary (1280x960 UYVY)", &[uyvy_6], 6);
+    run_scenario("28-tag stationary (1280x960 UYVY)", &[uyvy_28_stat], 28);
+    run_scenario("28-tag moving     (1280x960 UYVY)", &frames_28_move, 28);
+}

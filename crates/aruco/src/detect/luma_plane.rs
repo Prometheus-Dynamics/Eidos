@@ -85,6 +85,162 @@ impl<'a> StridedLuma<'a> {
     pub(crate) fn is_bayer(&self) -> bool {
         self.format == DirectLumaFormat::Bayer8
     }
+
+    /// Reads one pixel's luma at `(x, y)` using nearest-neighbor rounding
+    /// (single-byte / single-cache-line read for `Plane1Bpp`, `Yuyv`, `Uyvy`,
+    /// `Rgb565Le`, and `Rgb565Be`; 2×2 CFA block average for `Bayer8`).
+    #[inline(always)]
+    pub(crate) fn sample_nearest_u8(&self, x: f32, y: f32) -> u8 {
+        let max_x = (self.width - 1) as f32;
+        let max_y = (self.height - 1) as f32;
+        let ix = (x + 0.5).clamp(0.0, max_x) as usize;
+        let iy = (y + 0.5).clamp(0.0, max_y) as usize;
+        let row = iy * self.stride;
+        match self.format {
+            DirectLumaFormat::Plane1Bpp => self.data[row + ix],
+            DirectLumaFormat::Yuyv => self.data[row + ix * 2],
+            DirectLumaFormat::Uyvy => self.data[row + ix * 2 + 1],
+            DirectLumaFormat::Rgb565Le => {
+                let off = row + ix * 2;
+                rgb565_to_luma_u8(u16::from_le_bytes([self.data[off], self.data[off + 1]]))
+            }
+            DirectLumaFormat::Rgb565Be => {
+                let off = row + ix * 2;
+                rgb565_to_luma_u8(u16::from_be_bytes([self.data[off], self.data[off + 1]]))
+            }
+            DirectLumaFormat::Bayer8 => {
+                let bx = ix.min(self.width.saturating_sub(2));
+                let by = iy.min(self.height.saturating_sub(2));
+                let r0 = by * self.stride + bx;
+                let r1 = r0 + self.stride;
+                let sum = u16::from(self.data[r0])
+                    + u16::from(self.data[r0 + 1])
+                    + u16::from(self.data[r1])
+                    + u16::from(self.data[r1 + 1]);
+                ((sum + 2) >> 2) as u8
+            }
+        }
+    }
+
+    /// Bandwidth-reduced 1D linear-interpolated interior profile sampler in Q22
+    /// (`luma * 2^22`) for `CornerRefinerConfig::FAST` on non-Bayer formats:
+    /// fixes the cross-axis coordinate to the nearest integer pixel and linearly
+    /// interpolates only along the dominant axis, touching 1 row (1 PSRAM cache
+    /// line) per horizontal step and 1 pixel per row per vertical step with a
+    /// 2-tap sliding register cache.
+    pub(crate) fn fast_1d_interior_steps_q22(
+        &self,
+        start: (f32, f32),
+        step: (f32, f32),
+        out: &mut [i32],
+    ) {
+        if out.is_empty() {
+            return;
+        }
+        if self.format == DirectLumaFormat::Bayer8 {
+            self.bayer_bilinear_steps_q22(start, step, out);
+            return;
+        }
+        const SCALE: f32 = 65_536.0;
+        let mut x = (start.0 * SCALE) as i32;
+        let mut y = (start.1 * SCALE) as i32;
+        let dx = (step.0 * SCALE) as i32;
+        let dy = (step.1 * SCALE) as i32;
+        let last = (out.len() - 1) as i32;
+        let end_x = x.wrapping_add(dx.wrapping_mul(last));
+        let end_y = y.wrapping_add(dy.wrapping_mul(last));
+        let max_x = self.width.saturating_sub(2) as i32;
+        let max_y = self.height.saturating_sub(2) as i32;
+        let min_x = (x >> 16).min(end_x >> 16);
+        let hi_x = (x >> 16).max(end_x >> 16);
+        let min_y = (y >> 16).min(end_y >> 16);
+        let hi_y = (y >> 16).max(end_y >> 16);
+        if min_x < 0 || min_y < 0 || hi_x > max_x || hi_y > max_y {
+            self.bilinear_interior_steps_q22(start, step, out);
+            return;
+        }
+
+        let data = self.data;
+        let stride = self.stride;
+        let load_px = |px: usize, py: usize| -> i32 {
+            let row = py * stride;
+            match self.format {
+                DirectLumaFormat::Plane1Bpp => i32::from(data[row + px]),
+                DirectLumaFormat::Yuyv => i32::from(data[row + px * 2]),
+                DirectLumaFormat::Uyvy => i32::from(data[row + px * 2 + 1]),
+                DirectLumaFormat::Rgb565Le => {
+                    let off = row + px * 2;
+                    i32::from(rgb565_to_luma_u8(u16::from_le_bytes([
+                        data[off],
+                        data[off + 1],
+                    ])))
+                }
+                DirectLumaFormat::Rgb565Be => {
+                    let off = row + px * 2;
+                    i32::from(rgb565_to_luma_u8(u16::from_be_bytes([
+                        data[off],
+                        data[off + 1],
+                    ])))
+                }
+                DirectLumaFormat::Bayer8 => unreachable!(),
+            }
+        };
+
+        let horiz = step.0.abs() >= step.1.abs();
+        let max_px = self.width - 1;
+        let max_py = self.height - 1;
+        let mut prev_a = usize::MAX;
+        let mut prev_b = usize::MAX;
+        let (mut p0, mut p1) = (0i32, 0i32);
+
+        if horiz {
+            for dst in out {
+                let ix = (x >> 16) as usize;
+                let iy = (((y + 0x8000) >> 16) as usize).min(max_py);
+                let fx = x & 0xFFFF;
+                if iy == prev_b && ix == prev_a {
+                    // Cache hit.
+                } else if iy == prev_b && ix == prev_a.wrapping_add(1) {
+                    p0 = p1;
+                    p1 = load_px(ix + 1, iy);
+                } else if iy == prev_b && ix.wrapping_add(1) == prev_a {
+                    p1 = p0;
+                    p0 = load_px(ix, iy);
+                } else {
+                    p0 = load_px(ix, iy);
+                    p1 = load_px(ix + 1, iy);
+                }
+                prev_a = ix;
+                prev_b = iy;
+                *dst = ((p0 << 16) + fx * (p1 - p0)) << 6;
+                x = x.wrapping_add(dx);
+                y = y.wrapping_add(dy);
+            }
+        } else {
+            for dst in out {
+                let ix = (((x + 0x8000) >> 16) as usize).min(max_px);
+                let iy = (y >> 16) as usize;
+                let fy = y & 0xFFFF;
+                if ix == prev_a && iy == prev_b {
+                    // Cache hit.
+                } else if ix == prev_a && iy == prev_b.wrapping_add(1) {
+                    p0 = p1;
+                    p1 = load_px(ix, iy + 1);
+                } else if ix == prev_a && iy.wrapping_add(1) == prev_b {
+                    p1 = p0;
+                    p0 = load_px(ix, iy);
+                } else {
+                    p0 = load_px(ix, iy);
+                    p1 = load_px(ix, iy + 1);
+                }
+                prev_a = ix;
+                prev_b = iy;
+                *dst = ((p0 << 16) + fy * (p1 - p0)) << 6;
+                x = x.wrapping_add(dx);
+                y = y.wrapping_add(dy);
+            }
+        }
+    }
 }
 
 /// Owning `PlaneView` guard for a direct zero-copy luma plane (`Plane1Bpp`,

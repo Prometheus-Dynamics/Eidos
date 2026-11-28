@@ -580,6 +580,10 @@ pub struct TrackedTagDetector {
     /// Next horizontal strip index for incremental band-sliced discovery
     /// (`TagTrackerConfig::discovery_slices >= 2`).
     discovery_slice_idx: u8,
+    /// Frame-throttle counter suppressing dense-board discovery slices on
+    /// heavy locked frames (`direct_relock_hits >= 10` -> every 2nd frame;
+    /// `>= 20` -> every 3rd frame).
+    discovery_throttle_tick: u8,
     /// Opt-in direct corner-relock + validated decode fast path on locked
     /// tracked frames ([`TrackedTagConfig::direct_relock`]).
     direct_relock: bool,
@@ -674,6 +678,7 @@ impl TrackedTagDetector {
             base_quads_cfg: stages.quads,
             cue_last_frame: None,
             discovery_slice_idx: 0,
+            discovery_throttle_tick: 0,
             direct_relock: config.direct_relock,
             relock_velocity_extrapolation: config.relock_velocity_extrapolation,
             relock_max_velocity_px: config.relock_max_velocity_px,
@@ -857,6 +862,7 @@ impl TrackedTagDetector {
     pub fn with_discovery_slices(mut self, slices: u8) -> Self {
         self.tracker.set_discovery_slices(slices);
         self.discovery_slice_idx = 0;
+        self.discovery_throttle_tick = 0;
         self
     }
 
@@ -912,6 +918,7 @@ impl TrackedTagDetector {
         self.cue.reset();
         self.cue_last_frame = None;
         self.discovery_slice_idx = 0;
+        self.discovery_throttle_tick = 0;
         self.coarse_due = false;
         self.probation.clear();
         if let Some(fine) = self.fine.as_mut() {
@@ -1448,7 +1455,23 @@ impl TrackedTagDetector {
                 report.probation_added =
                     self.probation_pass_with_executor(args, &mut report, out, exec)?;
             }
-            if sliced_discovery && !report.recovery_pass && !ran_direct_relock_fallback {
+            let discovery_due = if report.direct_relock_hits >= 20 {
+                let tick = self.discovery_throttle_tick;
+                self.discovery_throttle_tick = tick.wrapping_add(1);
+                tick.is_multiple_of(3)
+            } else if report.direct_relock_hits >= 10 {
+                let tick = self.discovery_throttle_tick;
+                self.discovery_throttle_tick = tick.wrapping_add(1);
+                (tick & 1) == 0
+            } else {
+                self.discovery_throttle_tick = 0;
+                true
+            };
+            if sliced_discovery
+                && !report.recovery_pass
+                && !ran_direct_relock_fallback
+                && discovery_due
+            {
                 self.discovery_slice_pass_with_executor(
                     frame,
                     level,
@@ -2249,16 +2272,44 @@ impl TrackedTagDetector {
             else {
                 unreachable!();
             };
-            let shift = u32::from(lazy.shift);
-            let level_w = level_size.0 as usize;
-            let level_h = level_size.1 as usize;
+            let base_shift = u32::from(lazy.shift);
+            // Promote dense large-tag fallback passes (`min_side >= 72 px`) to
+            // `shift == 3` (160×120 on 1280×960, reading 1-in-8 rows <= 307 KiB
+            // PSRAM total and 4× fewer thresholded/traced pixels).
+            let mut min_fallback_side = f32::MAX;
+            for roi in &fallback_rois {
+                if let Some(track) = self.tracker.tracks().get(roi.track) {
+                    min_fallback_side = min_fallback_side.min(track.side());
+                } else {
+                    min_fallback_side = 0.0;
+                }
+            }
+            let coarse_w = (frame_size.0 >> 3) as usize;
+            let coarse_h = (frame_size.1 >> 3) as usize;
+            let promote_coarse =
+                base_shift < 3 && min_fallback_side >= 72.0 && coarse_w >= 48 && coarse_h >= 48;
+            let (run_shift, run_w, run_h, r_start, r_end, use_full_mask) = if promote_coarse {
+                let dshift = 3 - base_shift;
+                let rs = row_start >> dshift;
+                let re = (row_end.div_ceil(1usize << dshift)).min(coarse_h);
+                (3u32, coarse_w, coarse_h, rs, re, true)
+            } else {
+                (
+                    base_shift,
+                    level_size.0 as usize,
+                    level_size.1 as usize,
+                    row_start,
+                    row_end,
+                    false,
+                )
+            };
             let mut skip_boxes = [[0u16; 4]; 64];
             let n_skip = project_skip_boxes(
                 &out.refined.items,
-                shift,
-                row_start,
-                row_end,
-                level_w,
+                run_shift,
+                r_start,
+                r_end,
+                run_w,
                 &mut skip_boxes,
             );
             let filter = eidos_aruco::RunComponentFilter {
@@ -2270,11 +2321,11 @@ impl TrackedTagDetector {
                 .search
                 .apply_box_downscaled_row_range_into_with_executor(
                     src_frame,
-                    shift,
-                    row_start,
-                    row_end,
-                    level_h,
-                    false,
+                    run_shift,
+                    r_start,
+                    r_end,
+                    run_h,
+                    use_full_mask,
                     filter,
                     &mut self.level_quads,
                     exec,
@@ -2283,7 +2334,7 @@ impl TrackedTagDetector {
                 Ok(pixels) => {
                     rescale_quads_subpixel(
                         &self.level_quads,
-                        (level_w, level_h),
+                        (run_w, run_h),
                         (frame_size.0 as usize, frame_size.1 as usize),
                         self.edge_offset,
                         &mut self.subpixel,
@@ -4518,7 +4569,7 @@ impl TrackWindowSearch {
         } else {
             &mut self.mask_prep
         };
-        mask.apply_box_downscaled_runs_row_range_with_executor(
+        mask.apply_coarse_downscaled_runs_row_range_with_executor(
             src,
             shift,
             row_start,

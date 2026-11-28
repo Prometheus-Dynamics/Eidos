@@ -743,6 +743,7 @@ pub(crate) fn adaptive_mean_radius3_box_downscaled_compact_runs_range(
     src_data: &[u8],
     src_stride: usize,
     shift: u32,
+    strided_coarse: bool,
     width: usize,
     height: usize,
     row_start: usize,
@@ -791,6 +792,25 @@ pub(crate) fn adaptive_mean_radius3_box_downscaled_compact_runs_range(
                 }
             };
             eidos_frame::box8_coarse_row_direct(
+                fmt,
+                &src_data[s0..s0 + src_row_bytes],
+                &src_data[s1..s1 + src_row_bytes],
+                out,
+                width,
+            );
+        } else if shift == 2 && strided_coarse {
+            let (s0, s1) = match fmt {
+                eidos_frame::DirectLumaFormat::Plane1Bpp
+                | eidos_frame::DirectLumaFormat::Bayer8 => {
+                    let r2 = (y * 4 + 2) * src_stride;
+                    (r2, r2 + src_stride)
+                }
+                _ => {
+                    let r2 = (y * 4 + 2) * src_stride;
+                    (r2, r2)
+                }
+            };
+            eidos_frame::box4_coarse_row_direct(
                 fmt,
                 &src_data[s0..s0 + src_row_bytes],
                 &src_data[s1..s1 + src_row_bytes],
