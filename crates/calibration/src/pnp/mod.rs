@@ -53,6 +53,7 @@ pub use f32_board::{
     CoplanarDisambiguationResultF32, GridBoardLayoutF32, MAX_BOARD_OBSERVATIONS_F32,
     TemporalBoardPoseConfigF32, TemporalGridBoardPoseTrackerF32, disambiguate_coplanar_poses_f32,
     disambiguate_coplanar_poses_with_prior_f32, estimate_grid_board_pose_f32,
+    refine_coplanar_tag_orientations_f32,
 };
 pub use f32_filter::{
     OneEuroPoseConfigF32, Se3OneEuroFilterF32, TemporalTagPoseConfigF32, TemporalTagPoseTrackerF32,

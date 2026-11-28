@@ -114,6 +114,15 @@ fn dot3_f32(a: [f32; 3], b: [f32; 3]) -> f32 {
 }
 
 #[inline(always)]
+fn cross3_f32(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+#[inline(always)]
 fn normalize3_f32(v: [f32; 3]) -> Option<[f32; 3]> {
     let n2 = dot3_f32(v, v);
     if !n2.is_finite() || n2 <= 1e-12 {
@@ -340,6 +349,75 @@ pub fn disambiguate_coplanar_poses_with_prior_f32(
         consensus_normal,
         mean_normal_alignment: align_sum / n as f32,
     }
+}
+
+/// Projects each coplanar tag pose in `poses` whose surface normal agrees with
+/// `consensus_normal` (`dot(n_tag, n_board) >= max_align_angle_cos`) onto the
+/// exact shared consensus board normal `consensus_normal` using closed-form
+/// pure-`f32` Procrustes SO(3) alignment (`min ||R' - R||_F` subject to
+/// `R'[:, 2] = n_board`).
+///
+/// For each inlier tag:
+/// - Sets column 2 (`z`) to the unit `consensus_normal`.
+/// - Computes the Frobenius-optimal in-plane tangent vector
+///   `u = (x - dot(x, z) * z) + (y × z)`, which symmetrically combines both
+///   live `(x, y)` in-plane roll axes (exact geodesic minimum-angle rotation
+///   mapping `n_tag -> z`, preserving live in-plane roll with zero asymmetric
+///   bias), normalizes `x' = normalize(u)`, and sets `y' = normalize(z × x')`
+///   for an exact right-handed `SO(3)` rotation (`det(R') = +1`, `R'^T R' = I`).
+/// - Leaves `translation` and `rms_px` untouched.
+///
+/// Tags whose surface normal disagrees with `consensus_normal`
+/// (`dot(n_tag, n_board) < max_align_angle_cos`, e.g., a tag mounted on a
+/// perpendicular wall or separate plane) are left completely untouched.
+///
+/// Returns the number of refined poses (`0` if `consensus_normal` is
+/// zero/non-finite or `max_align_angle_cos` is non-finite). Zero heap
+/// allocation, zero `unsafe`, zero `f64`, zero `u64` division, and zero
+/// `libm` trig/exp/sqrt calls.
+pub fn refine_coplanar_tag_orientations_f32(
+    poses: &mut [PoseCandidateF32],
+    consensus_normal: [f32; 3],
+    max_align_angle_cos: f32,
+) -> usize {
+    if !max_align_angle_cos.is_finite() {
+        return 0;
+    }
+    let Some(z) = normalize3_f32(consensus_normal) else {
+        return 0;
+    };
+
+    let mut refined = 0usize;
+    for pose in poses.iter_mut() {
+        let r = pose.camera_from_object.rotation;
+        let Some(n_tag) = normalize3_f32(rot_normal_f32(&r)) else {
+            continue;
+        };
+        if dot3_f32(n_tag, z) < max_align_angle_cos {
+            continue;
+        }
+        let x = [r[0][0], r[1][0], r[2][0]];
+        let y = [r[0][1], r[1][1], r[2][1]];
+        let xdz = dot3_f32(x, z);
+        let x_perp = [x[0] - xdz * z[0], x[1] - xdz * z[1], x[2] - xdz * z[2]];
+        let yz = cross3_f32(y, z);
+        // Closed-form Frobenius-nearest SO(3) tangent projection:
+        // `argmax_{x' ⟂ z} (x · x' + y · (z × x')) = normalize(x_perp + y × z)`.
+        let u = [x_perp[0] + yz[0], x_perp[1] + yz[1], x_perp[2] + yz[2]];
+        let Some(x_new) = normalize3_f32(u).or_else(|| normalize3_f32(x_perp)) else {
+            continue;
+        };
+        let Some(y_new) = normalize3_f32(cross3_f32(z, x_new)) else {
+            continue;
+        };
+        pose.camera_from_object.rotation = [
+            [x_new[0], y_new[0], z[0]],
+            [x_new[1], y_new[1], z[1]],
+            [x_new[2], y_new[2], z[2]],
+        ];
+        refined += 1;
+    }
+    refined
 }
 
 /// Parametric planar grid board of equally sized square fiducial tags
@@ -1105,5 +1183,270 @@ mod tests {
         let p3 = layout.tag_center_in_board(103).expect("id 103");
         assert!((p0[0] + 0.075).abs() < 1e-6 && (p0[1] + 0.075).abs() < 1e-6);
         assert!((p3[0] - 0.075).abs() < 1e-6 && (p3[1] - 0.075).abs() < 1e-6);
+    }
+
+    fn det3_f32(r: [[f32; 3]; 3]) -> f32 {
+        r[0][0] * (r[1][1] * r[2][2] - r[1][2] * r[2][1])
+            - r[0][1] * (r[1][0] * r[2][2] - r[1][2] * r[2][0])
+            + r[0][2] * (r[1][0] * r[2][1] - r[1][1] * r[2][0])
+    }
+
+    fn rtr_max_err_f32(r: [[f32; 3]; 3]) -> f32 {
+        let mut max_err = 0.0f32;
+        for i in 0..3 {
+            for j in 0..3 {
+                let mut dot = 0.0f32;
+                for row in &r {
+                    dot += row[i] * row[j];
+                }
+                let expected = if i == j { 1.0 } else { 0.0 };
+                max_err = max_err.max((dot - expected).abs());
+            }
+        }
+        max_err
+    }
+
+    #[test]
+    fn refine_coplanar_orientations_aligns_noisy_board_preserves_so3_roll_translation_and_spares_perpendicular_wall()
+     {
+        let deg = core::f32::consts::PI / 180.0;
+        let r_board = so3_exp_f32([22.0 * deg, -14.0 * deg, 18.0 * deg]);
+        let n_board = rot_normal_f32(&r_board);
+
+        // 16 coplanar tags with independent ±5 deg tilt wobble and distinct live
+        // in-plane rolls (0..360 deg), plus 2 off-board tags (90 deg perpendicular
+        // wall + 45 deg separate plane).
+        let mut poses = [PoseCandidateF32 {
+            camera_from_object: super::super::f32_square::Se3TransformF32 {
+                rotation: IDENTITY_ROT_F32,
+                translation: [0.0, 0.0, 1.0],
+            },
+            rms_px: 0.2,
+        }; 18];
+        let mut orig_poses = poses;
+
+        for idx in 0..16usize {
+            let yaw_wobble = ((idx % 5) as f32 - 2.0) * 2.4 * deg; // up to ±4.8 deg
+            let pitch_wobble = (((idx / 5) % 4) as f32 - 1.5) * 3.0 * deg; // up to ±4.5 deg
+            let roll = (idx as f32) * 23.0 * deg; // distinct in-plane roll per tag
+            // Compose: board frame -> local tilt wobble -> in-plane roll.
+            let r_roll = so3_exp_f32([0.0, 0.0, roll]);
+            let r_wobble = so3_exp_f32([yaw_wobble, pitch_wobble, 0.0]);
+            let r_tag = mat3_mul_f32(mat3_mul_f32(r_board, r_wobble), r_roll);
+            poses[idx] = PoseCandidateF32 {
+                camera_from_object: super::super::f32_square::Se3TransformF32 {
+                    rotation: r_tag,
+                    translation: [
+                        (idx % 4) as f32 * 0.12 - 0.18,
+                        (idx / 4) as f32 * 0.12 - 0.18,
+                        0.85 + 0.01 * idx as f32,
+                    ],
+                },
+                rms_px: 0.15 + 0.02 * idx as f32,
+            };
+            orig_poses[idx] = poses[idx];
+        }
+        // Tag 16: perpendicular wall (90 deg rotated around Y).
+        let r_wall = mat3_mul_f32(r_board, so3_exp_f32([0.0, 90.0 * deg, 0.0]));
+        poses[16] = PoseCandidateF32 {
+            camera_from_object: super::super::f32_square::Se3TransformF32 {
+                rotation: r_wall,
+                translation: [0.45, 0.0, 0.72],
+            },
+            rms_px: 0.31,
+        };
+        orig_poses[16] = poses[16];
+        // Tag 17: separate 45 deg tilted plane (cos(45 deg) ~= 0.707 < 0.90).
+        let r_oblique = mat3_mul_f32(r_board, so3_exp_f32([45.0 * deg, 0.0, 15.0 * deg]));
+        poses[17] = PoseCandidateF32 {
+            camera_from_object: super::super::f32_square::Se3TransformF32 {
+                rotation: r_oblique,
+                translation: [-0.42, 0.11, 0.91],
+            },
+            rms_px: 0.27,
+        };
+        orig_poses[17] = poses[17];
+
+        // Verify raw board tags indeed had noticeable inter-tag tilt wobble before refinement.
+        let mut raw_min_pair_dot = 1.0f32;
+        for i in 0..16 {
+            let ni = rot_normal_f32(&poses[i].camera_from_object.rotation);
+            for j in (i + 1)..16 {
+                let nj = rot_normal_f32(&poses[j].camera_from_object.rotation);
+                raw_min_pair_dot = raw_min_pair_dot.min(dot3_f32(ni, nj));
+            }
+        }
+        assert!(
+            raw_min_pair_dot < 0.992,
+            "expected > 7 deg raw inter-tag wobble, got min dot={raw_min_pair_dot}"
+        );
+
+        let refined = refine_coplanar_tag_orientations_f32(&mut poses, n_board, 0.90);
+        assert_eq!(
+            refined, 16,
+            "exactly 16 coplanar board tags must be refined"
+        );
+
+        // Off-board tags (90 deg wall and 45 deg separate plane) must be untouched bit-for-bit.
+        assert_eq!(poses[16], orig_poses[16]);
+        assert_eq!(poses[17], orig_poses[17]);
+
+        for i in 0..16 {
+            let r = poses[i].camera_from_object.rotation;
+            let det = det3_f32(r);
+            assert!(
+                (det - 1.0).abs() < 1e-5,
+                "tag {i}: det(R)={det} deviated from +1"
+            );
+            let ortho_err = rtr_max_err_f32(r);
+            assert!(
+                ortho_err < 1e-5,
+                "tag {i}: R^T R - I max error = {ortho_err}"
+            );
+            let ni = rot_normal_f32(&r);
+            let align = dot3_f32(ni, n_board);
+            assert!(
+                align >= 0.999999,
+                "tag {i}: normal alignment {align} < 0.999999"
+            );
+            // Translation and rms_px must be preserved bit-for-bit.
+            assert_eq!(
+                poses[i].camera_from_object.translation,
+                orig_poses[i].camera_from_object.translation
+            );
+            assert_eq!(poses[i].rms_px, orig_poses[i].rms_px);
+            // In-plane roll matches the true board-frame roll closely (< 0.5 deg).
+            let roll = (i as f32) * 23.0 * deg;
+            let r_true = mat3_mul_f32(r_board, so3_exp_f32([0.0, 0.0, roll]));
+            let roll_err = rot_error_deg(r, r_true);
+            assert!(
+                roll_err < 0.5,
+                "tag {i}: in-plane roll error {roll_err:.3} deg too large"
+            );
+        }
+        // Every pair of refined board tags must stand mathematically parallel (>= 0.99999).
+        for i in 0..16 {
+            let ni = rot_normal_f32(&poses[i].camera_from_object.rotation);
+            for j in (i + 1)..16 {
+                let nj = rot_normal_f32(&poses[j].camera_from_object.rotation);
+                let d = dot3_f32(ni, nj);
+                assert!(
+                    d >= 0.99999,
+                    "tags ({i},{j}) normal dot={d} < 0.99999 after refinement"
+                );
+            }
+        }
+
+        // End-to-end noisy IPPE -> disambiguate_coplanar_poses_f32 -> refine_coplanar_tag_orientations_f32.
+        let cal = CameraCalibrationF32::pinhole(920.0, 920.0, 640.0, 480.0);
+        let prep = PreparedCameraF32::new(&cal).expect("prepared");
+        let layout = GridBoardLayoutF32::new(4, 3, 0, 0.08, 0.03);
+        let cam_from_board = Se3F32 {
+            rotation: so3_exp_f32([16.0 * deg, -12.0 * deg, 10.0 * deg]),
+            translation: [0.02, -0.01, 1.35],
+        };
+        let mut rng = 0x517C_C1B7u32;
+        let mut sols = [SquarePoseSolutionF32 {
+            best: orig_poses[0],
+            alternative: None,
+            ambiguity: 0.0,
+        }; 12];
+        for id in 0..12u32 {
+            let fp = layout.tag_field_pose(id).expect("tag");
+            let clean = project_tag_corners(&cal, &cam_from_board, &fp);
+            let corners = make_noisy_corners(clean, &mut rng, 0.85);
+            sols[id as usize] =
+                solve_square_pnp_prepared_f32(&corners, layout.tag_size_m, &prep).expect("ippe");
+        }
+        let mut disamb = [orig_poses[0]; 12];
+        let res = disambiguate_coplanar_poses_f32(
+            &sols,
+            &CoplanarDisambiguationConfigF32::DEFAULT,
+            &mut disamb,
+        );
+        assert_eq!(res.count, 12);
+        let refined_n =
+            refine_coplanar_tag_orientations_f32(&mut disamb, res.consensus_normal, 0.90);
+        assert_eq!(refined_n, 12);
+        for i in 0..12 {
+            let ri = disamb[i].camera_from_object.rotation;
+            assert!((det3_f32(ri) - 1.0).abs() < 1e-5);
+            assert!(rtr_max_err_f32(ri) < 1e-5);
+            let ni = rot_normal_f32(&ri);
+            for j in (i + 1)..12 {
+                let nj = rot_normal_f32(&disamb[j].camera_from_object.rotation);
+                assert!(dot3_f32(ni, nj) >= 0.99999);
+            }
+        }
+
+        // Degenerate / non-finite guard checks leave poses completely untouched.
+        let snap = poses[0];
+        assert_eq!(
+            refine_coplanar_tag_orientations_f32(&mut poses[..1], [0.0, 0.0, 0.0], 0.90),
+            0
+        );
+        assert_eq!(
+            refine_coplanar_tag_orientations_f32(&mut poses[..1], [f32::NAN, 0.0, 1.0], 0.90),
+            0
+        );
+        assert_eq!(
+            refine_coplanar_tag_orientations_f32(&mut poses[..1], n_board, f32::NAN),
+            0
+        );
+        assert_eq!(
+            refine_coplanar_tag_orientations_f32(&mut [], n_board, 0.90),
+            0
+        );
+        assert_eq!(poses[0], snap);
+    }
+
+    #[test]
+    #[ignore = "timing microbench for refine_coplanar_tag_orientations_f32 on 30 tags (AVG/P50/P90/P99/MAX)"]
+    #[allow(clippy::print_stderr)]
+    fn bench_refine_coplanar_tag_orientations_f32() {
+        let deg = core::f32::consts::PI / 180.0;
+        let r_board = so3_exp_f32([22.0 * deg, -14.0 * deg, 18.0 * deg]);
+        let n_board = rot_normal_f32(&r_board);
+        let mut template = [PoseCandidateF32 {
+            camera_from_object: super::super::f32_square::Se3TransformF32 {
+                rotation: r_board,
+                translation: [0.0, 0.0, 1.0],
+            },
+            rms_px: 0.2,
+        }; 30];
+        for (idx, p) in template.iter_mut().enumerate() {
+            let r_w = so3_exp_f32([
+                ((idx % 3) as f32 - 1.0) * 3.0 * deg,
+                ((idx % 5) as f32 - 2.0) * 2.0 * deg,
+                (idx as f32) * 12.0 * deg,
+            ]);
+            p.camera_from_object.rotation = mat3_mul_f32(r_board, r_w);
+        }
+        const RUNS: usize = 200;
+        const BATCH: usize = 200;
+        let mut samples_us = [0.0f64; RUNS];
+        let mut acc = 0usize;
+        for sample in &mut samples_us {
+            let t0 = std::time::Instant::now();
+            for _ in 0..BATCH {
+                let mut work = template;
+                acc = acc.wrapping_add(refine_coplanar_tag_orientations_f32(
+                    core::hint::black_box(&mut work),
+                    core::hint::black_box(n_board),
+                    core::hint::black_box(0.90),
+                ));
+            }
+            *sample = t0.elapsed().as_secs_f64() * 1e6 / (BATCH as f64);
+        }
+        core::hint::black_box(acc);
+        let avg = samples_us.iter().sum::<f64>() / RUNS as f64;
+        samples_us.sort_by(|a, b| a.total_cmp(b));
+        let p50 = samples_us[RUNS / 2];
+        let p90 = samples_us[(RUNS * 90) / 100];
+        let p99 = samples_us[(RUNS * 99) / 100];
+        let max = samples_us[RUNS - 1];
+        eprintln!(
+            "refine_coplanar_tag_orientations_f32 (30 tags) | AVG={avg:.4} us | P50={p50:.4} us | P90={p90:.4} us | P99={p99:.4} us | MAX={max:.4} us"
+        );
     }
 }

@@ -217,6 +217,7 @@ pub use pose::multi_tag_covariance;
 pub use pose::project_tag_axes_f32;
 pub use pose::project_tag_corners;
 pub use pose::project_tag_cube_f32;
+pub use pose::refine_coplanar_tag_orientations_f32;
 pub use types::ArucoDetectorBoundary;
 pub use types::CandidateQuad;
 pub use types::DecodedMarkerHandoff;

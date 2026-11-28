@@ -75,7 +75,7 @@ use jacobian::{
     rotate, times_rotation,
 };
 
-pub use eidos_calibration::IntrinsicsSigma;
+pub use eidos_calibration::{IntrinsicsSigma, refine_coplanar_tag_orientations_f32};
 
 pub struct PoseArgs<'a> {
     pub detections: &'a ArucoDetections,

@@ -239,11 +239,16 @@ pub fn run_aruco_smoke() -> EidosResult<ArucoSmokeSummary> {
                 pose_tracker.begin_frame();
                 let _ = pose_tracker.update(sol.id, &sol.solution, 1.0 / 60.0);
                 let mut coplanar_out = [sol.solution.best; 2];
-                let _coplanar = eidos_aruco::disambiguate_coplanar_tag_poses_f32(
+                let coplanar = eidos_aruco::disambiguate_coplanar_tag_poses_f32(
                     &batch,
                     None,
                     &eidos_aruco::CoplanarDisambiguationConfigF32::DEFAULT,
                     &mut coplanar_out,
+                );
+                let _refined_orientations = eidos_aruco::refine_coplanar_tag_orientations_f32(
+                    &mut coplanar_out[..coplanar.count],
+                    coplanar.consensus_normal,
+                    0.90,
                 );
                 let board_layout = eidos_aruco::GridBoardLayoutF32::new(2, 2, sol.id, 0.16, 0.04);
                 let board_obs = [eidos_aruco::BoardTagObservationF32 {
