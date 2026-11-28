@@ -151,14 +151,19 @@ fn perspective_cell_centres_scalar(
     ys: &mut [f32; MAX_GRID_CELLS],
 ) {
     let (p00, p10, p11, p01) = (corners[0], corners[1], corners[2], corners[3]);
-    let n = sample_size as f32;
+    let inv_n = 1.0 / sample_size as f32;
     let mut index = 0usize;
     for gy in 0..sample_size {
-        let v = (gy as f32 + 0.5) / n;
+        let v = (gy as f32 + 0.5) * inv_n;
+        let v1 = 1.0 - v;
+        let v1_w1 = v1 * w1;
+        let v_w2 = v * w2;
+        let v_w3 = v * w3;
         for gx in 0..sample_size {
-            let u = (gx as f32 + 0.5) / n;
-            let (k00, k10) = ((1.0 - u) * (1.0 - v), u * (1.0 - v) * w1);
-            let (k11, k01) = (u * v * w2, (1.0 - u) * v * w3);
+            let u = (gx as f32 + 0.5) * inv_n;
+            let u1 = 1.0 - u;
+            let (k00, k10) = (u1 * v1, u * v1_w1);
+            let (k11, k01) = (u * v_w2, u1 * v_w3);
             let inv = 1.0 / (k00 + k10 + k11 + k01);
             xs[index] = (k00 * p00.x + k10 * p10.x + k11 * p11.x + k01 * p01.x) * inv;
             ys[index] = (k00 * p00.y + k10 * p10.y + k11 * p11.y + k01 * p01.y) * inv;
@@ -252,17 +257,7 @@ pub(crate) fn sample_full_grid_mean3x3_at(
             x1 = x1.max(corner.x);
             y1 = y1.max(corner.y);
         }
-        if x0 > -1e6
-            && y0 > -1e6
-            && x1 < 1e6
-            && y1 < 1e6
-            && plane.box_is_interior(
-                x0.floor() as i32 - 1,
-                y0.floor() as i32 - 1,
-                x1.ceil() as i32 + 1,
-                y1.ceil() as i32 + 1,
-            )
-        {
+        if plane.box_f32_is_interior_3x3(x0, y0, x1, y1) {
             if plane.mean3x3_grid_rows(
                 (&top_x[..sample_size], &bottom_x[..sample_size]),
                 (&top_y[..sample_size], &bottom_y[..sample_size]),
@@ -270,101 +265,19 @@ pub(crate) fn sample_full_grid_mean3x3_at(
             ) {
                 return Ok(count);
             }
-            let inv_n = 1.0 / sample_size as f32;
-            const FP: f32 = 65_536.0;
-            let mut cur_x = [0i32; 9];
-            let mut step_x = [0i32; 9];
-            let mut cur_y = [0i32; 9];
-            let mut step_y = [0i32; 9];
-            for gx in 0..sample_size {
-                let dx = (bottom_x[gx] - top_x[gx]) * inv_n;
-                let dy = (bottom_y[gx] - top_y[gx]) * inv_n;
-                cur_x[gx] = ((top_x[gx] + dx * 0.5) * FP) as i32;
-                step_x[gx] = (dx * FP) as i32;
-                cur_y[gx] = ((top_y[gx] + dy * 0.5) * FP) as i32;
-                step_y[gx] = (dy * FP) as i32;
-            }
-            let mut index = 0usize;
-            match plane.format() {
-                eidos_frame::DirectLumaFormat::Plane1Bpp => {
-                    for _gy in 0..sample_size {
-                        for gx in 0..sample_size {
-                            let sx = (cur_x[gx] + 0x8000) >> 16;
-                            let sy = (cur_y[gx] + 0x8000) >> 16;
-                            cur_x[gx] = cur_x[gx].wrapping_add(step_x[gx]);
-                            cur_y[gx] = cur_y[gx].wrapping_add(step_y[gx]);
-                            values[index] = plane.mean3x3_interior_r8(sx, sy);
-                            index += 1;
-                        }
-                    }
-                }
-                eidos_frame::DirectLumaFormat::Bayer8 => {
-                    for _gy in 0..sample_size {
-                        for gx in 0..sample_size {
-                            let sx = (cur_x[gx] + 0x8000) >> 16;
-                            let sy = (cur_y[gx] + 0x8000) >> 16;
-                            cur_x[gx] = cur_x[gx].wrapping_add(step_x[gx]);
-                            cur_y[gx] = cur_y[gx].wrapping_add(step_y[gx]);
-                            values[index] = plane.mean3x3_interior_bayer(sx, sy);
-                            index += 1;
-                        }
-                    }
-                }
-                eidos_frame::DirectLumaFormat::Yuyv => {
-                    for _gy in 0..sample_size {
-                        for gx in 0..sample_size {
-                            let sx = (cur_x[gx] + 0x8000) >> 16;
-                            let sy = (cur_y[gx] + 0x8000) >> 16;
-                            cur_x[gx] = cur_x[gx].wrapping_add(step_x[gx]);
-                            cur_y[gx] = cur_y[gx].wrapping_add(step_y[gx]);
-                            values[index] = plane.mean3x3_interior_yuyv(sx, sy);
-                            index += 1;
-                        }
-                    }
-                }
-                eidos_frame::DirectLumaFormat::Uyvy => {
-                    for _gy in 0..sample_size {
-                        for gx in 0..sample_size {
-                            let sx = (cur_x[gx] + 0x8000) >> 16;
-                            let sy = (cur_y[gx] + 0x8000) >> 16;
-                            cur_x[gx] = cur_x[gx].wrapping_add(step_x[gx]);
-                            cur_y[gx] = cur_y[gx].wrapping_add(step_y[gx]);
-                            values[index] = plane.mean3x3_interior_uyvy(sx, sy);
-                            index += 1;
-                        }
-                    }
-                }
-                eidos_frame::DirectLumaFormat::Rgb565Le => {
-                    for _gy in 0..sample_size {
-                        for gx in 0..sample_size {
-                            let sx = (cur_x[gx] + 0x8000) >> 16;
-                            let sy = (cur_y[gx] + 0x8000) >> 16;
-                            cur_x[gx] = cur_x[gx].wrapping_add(step_x[gx]);
-                            cur_y[gx] = cur_y[gx].wrapping_add(step_y[gx]);
-                            values[index] = plane.mean3x3_interior_rgb565_le(sx, sy);
-                            index += 1;
-                        }
-                    }
-                }
-                eidos_frame::DirectLumaFormat::Rgb565Be => {
-                    for _gy in 0..sample_size {
-                        for gx in 0..sample_size {
-                            let sx = (cur_x[gx] + 0x8000) >> 16;
-                            let sy = (cur_y[gx] + 0x8000) >> 16;
-                            cur_x[gx] = cur_x[gx].wrapping_add(step_x[gx]);
-                            cur_y[gx] = cur_y[gx].wrapping_add(step_y[gx]);
-                            values[index] = plane.mean3x3_interior_rgb565_be(sx, sy);
-                            index += 1;
-                        }
-                    }
-                }
-            }
+            plane.sample_grid_mean3x3_interior_q16(
+                &top_x[..sample_size],
+                &bottom_x[..sample_size],
+                &top_y[..sample_size],
+                &bottom_y[..sample_size],
+                &mut values[..count],
+            );
             return Ok(count);
         }
     }
     let mut index = 0usize;
     for gy in 0..sample_size {
-        let v = (gy as f32 + 0.5) / sample_size as f32;
+        let v = (gy as f32 + 0.5) * inv_n;
         for gx in 0..sample_size {
             let sx = lerp(top_x[gx], bottom_x[gx], v).round() as i32;
             let sy = lerp(top_y[gx], bottom_y[gx], v).round() as i32;
@@ -377,6 +290,7 @@ pub(crate) fn sample_full_grid_mean3x3_at(
 
 /// [`sample_full_grid_mean3x3_at`] with the cells placed by corner
 /// `weights` ([`perspective_cell_centres`]).
+#[inline(never)]
 fn sample_perspective_mean3x3(
     source: &GridSource<'_>,
     corners: [PointF; 4],
@@ -400,24 +314,11 @@ fn sample_perspective_mean3x3(
             x1 = x1.max(corner.x);
             y1 = y1.max(corner.y);
         }
-        if x0 > -1e6
-            && y0 > -1e6
-            && x1 < 1e6
-            && y1 < 1e6
-            && plane.box_is_interior(
-                x0.floor() as i32 - 1,
-                y0.floor() as i32 - 1,
-                x1.ceil() as i32 + 1,
-                y1.ceil() as i32 + 1,
-            )
-        {
+        if plane.box_f32_is_interior_3x3(x0, y0, x1, y1) {
             if plane.mean3x3_cells(&xs[..count], &ys[..count], &mut values[..count]) {
                 return Ok(count);
             }
-            for index in 0..count {
-                values[index] =
-                    plane.mean3x3_interior(xs[index].round() as i32, ys[index].round() as i32);
-            }
+            plane.sample_cells_mean3x3_interior(&xs[..count], &ys[..count], &mut values[..count]);
             return Ok(count);
         }
     }
@@ -470,17 +371,26 @@ pub(crate) fn sample_full_grid_point_at(
         return Ok(count);
     }
     let (p00, p10, p11, p01) = (corners[0], corners[1], corners[2], corners[3]);
+    let inv_n = 1.0 / sample_size as f32;
+    let mut top_x = [0.0f32; 9];
+    let mut top_y = [0.0f32; 9];
+    let mut bottom_x = [0.0f32; 9];
+    let mut bottom_y = [0.0f32; 9];
+    for gx in 0..sample_size {
+        let u = (gx as f32 + 0.5) * inv_n;
+        top_x[gx] = lerp(p00.x, p10.x, u);
+        top_y[gx] = lerp(p00.y, p10.y, u);
+        bottom_x[gx] = lerp(p01.x, p11.x, u);
+        bottom_y[gx] = lerp(p01.y, p11.y, u);
+    }
     let mut xs = [0.0f32; MAX_GRID_CELLS];
     let mut ys = [0.0f32; MAX_GRID_CELLS];
     let mut index = 0usize;
     for gy in 0..sample_size {
-        let v = (gy as f32 + 0.5) / sample_size as f32;
+        let v = (gy as f32 + 0.5) * inv_n;
         for gx in 0..sample_size {
-            let u = (gx as f32 + 0.5) / sample_size as f32;
-            let (top_x, top_y) = (lerp(p00.x, p10.x, u), lerp(p00.y, p10.y, u));
-            let (bottom_x, bottom_y) = (lerp(p01.x, p11.x, u), lerp(p01.y, p11.y, u));
-            xs[index] = lerp(top_x, bottom_x, v);
-            ys[index] = lerp(top_y, bottom_y, v);
+            xs[index] = lerp(top_x[gx], bottom_x[gx], v);
+            ys[index] = lerp(top_y[gx], bottom_y[gx], v);
             index += 1;
         }
     }
@@ -507,30 +417,79 @@ pub(crate) fn sample_full_grid_nearest_at(
         });
     }
     if let Some(weights) = placement_weights(placement, corners) {
-        let mut xs = [0.0f32; MAX_GRID_CELLS];
-        let mut ys = [0.0f32; MAX_GRID_CELLS];
-        perspective_cell_centres(corners, sample_size, weights, &mut xs, &mut ys);
-        for i in 0..count {
-            values[i] = plane.sample_nearest_u8(xs[i], ys[i]);
-        }
-        return Ok(count);
+        return Ok(sample_perspective_nearest(
+            plane,
+            corners,
+            sample_size,
+            weights,
+            values,
+        ));
     }
     let (p00, p10, p11, p01) = (corners[0], corners[1], corners[2], corners[3]);
     let inv_s = 1.0 / sample_size as f32;
+    let mut top_x = [0.0f32; 9];
+    let mut top_y = [0.0f32; 9];
+    let mut bottom_x = [0.0f32; 9];
+    let mut bottom_y = [0.0f32; 9];
+    for gx in 0..sample_size {
+        let u = (gx as f32 + 0.5) * inv_s;
+        top_x[gx] = lerp(p00.x, p10.x, u);
+        top_y[gx] = lerp(p00.y, p10.y, u);
+        bottom_x[gx] = lerp(p01.x, p11.x, u);
+        bottom_y[gx] = lerp(p01.y, p11.y, u);
+    }
+    if corners
+        .iter()
+        .all(|corner| corner.x.is_finite() && corner.y.is_finite())
+    {
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for corner in &corners {
+            x0 = x0.min(corner.x);
+            y0 = y0.min(corner.y);
+            x1 = x1.max(corner.x);
+            y1 = y1.max(corner.y);
+        }
+        if plane.box_f32_is_interior_1tap(x0, y0, x1, y1) {
+            plane.sample_grid_nearest_interior_q16(
+                &top_x[..sample_size],
+                &bottom_x[..sample_size],
+                &top_y[..sample_size],
+                &bottom_y[..sample_size],
+                &mut values[..count],
+            );
+            return Ok(count);
+        }
+    }
     let mut index = 0usize;
     for gy in 0..sample_size {
         let v = (gy as f32 + 0.5) * inv_s;
         for gx in 0..sample_size {
-            let u = (gx as f32 + 0.5) * inv_s;
-            let (top_x, top_y) = (lerp(p00.x, p10.x, u), lerp(p00.y, p10.y, u));
-            let (bottom_x, bottom_y) = (lerp(p01.x, p11.x, u), lerp(p01.y, p11.y, u));
-            let x = lerp(top_x, bottom_x, v);
-            let y = lerp(top_y, bottom_y, v);
+            let x = lerp(top_x[gx], bottom_x[gx], v);
+            let y = lerp(top_y[gx], bottom_y[gx], v);
             values[index] = plane.sample_nearest_u8(x, y);
             index += 1;
         }
     }
     Ok(count)
+}
+
+#[cold]
+#[inline(never)]
+fn sample_perspective_nearest(
+    plane: StridedLuma<'_>,
+    corners: [PointF; 4],
+    sample_size: usize,
+    weights: [f32; 3],
+    values: &mut [u8; MAX_GRID_CELLS],
+) -> usize {
+    let count = sample_size * sample_size;
+    let mut xs = [0.0f32; MAX_GRID_CELLS];
+    let mut ys = [0.0f32; MAX_GRID_CELLS];
+    perspective_cell_centres(corners, sample_size, weights, &mut xs, &mut ys);
+    for i in 0..count {
+        values[i] = plane.sample_nearest_u8(xs[i], ys[i]);
+    }
+    count
 }
 
 /// Each cell's bilinear luma at its centre, rounded: `values[i]` from
@@ -781,13 +740,19 @@ pub(crate) fn payload_key_above(
     dark_level: i16,
 ) -> u64 {
     let byte_count = packed_marker_bytes(marker_size as u8);
+    if byte_count == 0 || marker_size == 0 {
+        return 0;
+    }
     let mut key = 0u64;
+    let mut bit = 1u64 << (byte_count * 8 - 1);
     for y in 0..marker_size {
-        let row = (y + border_bits) * sample_size + border_bits;
-        for x in 0..marker_size {
-            if i16::from(values[row + x]) > dark_level {
-                key |= key_bit_for_index(y * marker_size + x, byte_count);
+        let row_start = (y + border_bits) * sample_size + border_bits;
+        let row = &values[row_start..row_start + marker_size];
+        for &v in row {
+            if i16::from(v) > dark_level {
+                key |= bit;
             }
+            bit >>= 1;
         }
     }
     key

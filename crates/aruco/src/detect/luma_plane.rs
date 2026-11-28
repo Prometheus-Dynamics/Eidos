@@ -142,6 +142,19 @@ impl<'a> StridedLuma<'a> {
             return;
         }
         const SCALE: f32 = 65_536.0;
+        if self.width < 2
+            || self.height < 2
+            || out.len() > 256
+            || !(start.0 >= 0.0
+                && start.1 >= 0.0
+                && start.0 < 28_000.0
+                && start.1 < 28_000.0
+                && step.0.abs() <= 16.0
+                && step.1.abs() <= 16.0)
+        {
+            self.bilinear_interior_steps_q22(start, step, out);
+            return;
+        }
         let mut x = (start.0 * SCALE) as i32;
         let mut y = (start.1 * SCALE) as i32;
         let dx = (step.0 * SCALE) as i32;
@@ -149,8 +162,8 @@ impl<'a> StridedLuma<'a> {
         let last = (out.len() - 1) as i32;
         let end_x = x.wrapping_add(dx.wrapping_mul(last));
         let end_y = y.wrapping_add(dy.wrapping_mul(last));
-        let max_x = self.width.saturating_sub(2) as i32;
-        let max_y = self.height.saturating_sub(2) as i32;
+        let max_x = (self.width - 2) as i32;
+        let max_y = (self.height - 2) as i32;
         let min_x = (x >> 16).min(end_x >> 16);
         let hi_x = (x >> 16).max(end_x >> 16);
         let min_y = (y >> 16).min(end_y >> 16);
@@ -160,112 +173,87 @@ impl<'a> StridedLuma<'a> {
             return;
         }
 
-        let data = self.data;
+        let ptr = self.data.as_ptr();
         let stride = self.stride;
         let horiz = step.0.abs() >= step.1.abs();
-        let max_px = self.width - 1;
-        let max_py = self.height - 1;
 
-        // Monomorphized 1D dominant-axis linear profile with 2-tap sliding
-        // cache: hoists format dispatch, single-row fast path, and incremental
-        // vertical stride stepping outside the inner loop so `UYVY`/`YUYV`/
-        // `Plane1Bpp` touch 1 row per step with zero per-pixel format branching
-        // or redundant `iy * stride` multiplies.
-        macro_rules! run_fast_1d_steps {
-            ($row_bytes:expr, $load:expr) => {{
-                let mut prev_a = usize::MAX;
-                let mut prev_b = usize::MAX;
-                let (mut p0, mut p1) = (0i32, 0i32);
-                if horiz {
-                    let y_start_i = (((y + 0x8000) >> 16) as usize).min(max_py);
-                    let y_end_i = (((end_y + 0x8000) >> 16) as usize).min(max_py);
-                    if y_start_i == y_end_i {
-                        // Single-row fast path (exact horizontal or shallow
-                        // profiles): slice once, zero per-pixel row checks.
-                        let row_off = y_start_i * stride;
-                        let row_slice = &data[row_off..row_off + $row_bytes];
-                        for dst in out {
-                            let ix = (x >> 16) as usize;
-                            let fx = x & 0xFFFF;
-                            if ix == prev_a {
-                                // Cache hit.
-                            } else if ix == prev_a.wrapping_add(1) {
-                                p0 = p1;
-                                p1 = $load(row_slice, ix + 1);
-                                prev_a = ix;
-                            } else if ix.wrapping_add(1) == prev_a {
-                                p1 = p0;
-                                p0 = $load(row_slice, ix);
-                                prev_a = ix;
-                            } else {
-                                p0 = $load(row_slice, ix);
-                                p1 = $load(row_slice, ix + 1);
-                                prev_a = ix;
+        // Monomorphized 1D dominant-axis linear profile using raw pointers after
+        // the linear endpoint proof above (`0 <= x >> 16 <= width - 2`,
+        // `0 <= y >> 16 <= height - 2`, `out.len() <= 256`, `|step| <= 16` ->
+        // no Q16 wrap, every `(ix, iy)` and `(ix+1, iy)` / `(ix, iy+1)` lies
+        // strictly inside `(height - 1) * stride + width * bpp <= data.len()`):
+        // - Horizontal `Plane1Bpp`/`Yuyv`/`Uyvy`: branchless 2-tap load from the
+        //   same cache line (zero mispredicted cache branches, zero bounds checks).
+        // - Vertical: 2-tap sliding cache with incremental `row0_ptr +=/-= stride`
+        //   so consecutive rows avoid `iy * stride` multiplies and re-reads.
+        macro_rules! run_fast_1d_direct {
+            ($load_pair_h:expr, $load_one:expr) => {{
+                #[allow(unsafe_code)]
+                // SAFETY: Proven above: `self.width >= 2`, `self.height >= 2`,
+                // `min_x >= 0`, `min_y >= 0`, `hi_x <= width - 2`,
+                // `hi_y <= height - 2`, no Q16 overflow across `out.len() <= 256`
+                // steps, and `StridedLuma::new_with_format` guaranteed
+                // `data.len() >= (height - 1) * stride + width * bpp`.
+                unsafe {
+                    if horiz {
+                        let y_start_i = ((y + 0x8000) >> 16) as usize;
+                        let y_end_i = ((end_y + 0x8000) >> 16) as usize;
+                        if y_start_i == y_end_i {
+                            let row_ptr = ptr.add(y_start_i * stride);
+                            for dst in out {
+                                let ix = (x >> 16) as usize;
+                                let fx = x & 0xFFFF;
+                                let (p0, p1) = $load_pair_h(row_ptr, ix);
+                                *dst = ((p0 << 16) + fx * (p1 - p0)) << 6;
+                                x = x.wrapping_add(dx);
                             }
-                            *dst = ((p0 << 16) + fx * (p1 - p0)) << 6;
-                            x = x.wrapping_add(dx);
+                        } else {
+                            let mut prev_y = usize::MAX;
+                            let mut row_ptr = ptr;
+                            for dst in out {
+                                let ix = (x >> 16) as usize;
+                                let iy = ((y + 0x8000) >> 16) as usize;
+                                let fx = x & 0xFFFF;
+                                if iy != prev_y {
+                                    row_ptr = ptr.add(iy * stride);
+                                    prev_y = iy;
+                                }
+                                let (p0, p1) = $load_pair_h(row_ptr, ix);
+                                *dst = ((p0 << 16) + fx * (p1 - p0)) << 6;
+                                x = x.wrapping_add(dx);
+                                y = y.wrapping_add(dy);
+                            }
                         }
                     } else {
-                        let mut row_slice: &[u8] = &[];
+                        let mut prev_a = usize::MAX;
+                        let mut prev_b = usize::MAX;
+                        let (mut p0, mut p1) = (0i32, 0i32);
+                        let mut row0_ptr = ptr;
                         for dst in out {
-                            let ix = (x >> 16) as usize;
-                            let iy = (((y + 0x8000) >> 16) as usize).min(max_py);
-                            let fx = x & 0xFFFF;
-                            if iy != prev_b {
-                                let row_off = iy * stride;
-                                row_slice = &data[row_off..row_off + $row_bytes];
-                                p0 = $load(row_slice, ix);
-                                p1 = $load(row_slice, ix + 1);
-                                prev_a = ix;
-                                prev_b = iy;
-                            } else if ix == prev_a {
+                            let ix = ((x + 0x8000) >> 16) as usize;
+                            let iy = (y >> 16) as usize;
+                            let fy = y & 0xFFFF;
+                            if ix == prev_a && iy == prev_b {
                                 // Cache hit.
-                            } else if ix == prev_a.wrapping_add(1) {
+                            } else if ix == prev_a && iy == prev_b.wrapping_add(1) {
                                 p0 = p1;
-                                p1 = $load(row_slice, ix + 1);
-                                prev_a = ix;
-                            } else if ix.wrapping_add(1) == prev_a {
+                                row0_ptr = row0_ptr.add(stride);
+                                p1 = $load_one(row0_ptr.add(stride), ix);
+                            } else if ix == prev_a && iy.wrapping_add(1) == prev_b {
                                 p1 = p0;
-                                p0 = $load(row_slice, ix);
-                                prev_a = ix;
+                                row0_ptr = row0_ptr.sub(stride);
+                                p0 = $load_one(row0_ptr, ix);
                             } else {
-                                p0 = $load(row_slice, ix);
-                                p1 = $load(row_slice, ix + 1);
-                                prev_a = ix;
+                                row0_ptr = ptr.add(iy * stride);
+                                p0 = $load_one(row0_ptr, ix);
+                                p1 = $load_one(row0_ptr.add(stride), ix);
                             }
-                            *dst = ((p0 << 16) + fx * (p1 - p0)) << 6;
+                            prev_a = ix;
+                            prev_b = iy;
+                            *dst = ((p0 << 16) + fy * (p1 - p0)) << 6;
                             x = x.wrapping_add(dx);
                             y = y.wrapping_add(dy);
                         }
-                    }
-                } else {
-                    let mut row0_off = 0usize;
-                    for dst in out {
-                        let ix = (((x + 0x8000) >> 16) as usize).min(max_px);
-                        let iy = (y >> 16) as usize;
-                        let fy = y & 0xFFFF;
-                        if ix == prev_a && iy == prev_b {
-                            // Cache hit.
-                        } else if ix == prev_a && iy == prev_b.wrapping_add(1) {
-                            p0 = p1;
-                            row0_off += stride;
-                            let r1 = row0_off + stride;
-                            p1 = $load(&data[r1..r1 + $row_bytes], ix);
-                        } else if ix == prev_a && iy.wrapping_add(1) == prev_b {
-                            p1 = p0;
-                            row0_off -= stride;
-                            p0 = $load(&data[row0_off..row0_off + $row_bytes], ix);
-                        } else {
-                            row0_off = iy * stride;
-                            let r1 = row0_off + stride;
-                            p0 = $load(&data[row0_off..row0_off + $row_bytes], ix);
-                            p1 = $load(&data[r1..r1 + $row_bytes], ix);
-                        }
-                        prev_a = ix;
-                        prev_b = iy;
-                        *dst = ((p0 << 16) + fy * (p1 - p0)) << 6;
-                        x = x.wrapping_add(dx);
-                        y = y.wrapping_add(dy);
                     }
                 }
             }};
@@ -273,37 +261,66 @@ impl<'a> StridedLuma<'a> {
 
         match self.format {
             DirectLumaFormat::Plane1Bpp => {
-                run_fast_1d_steps!(self.width, |row: &[u8], px: usize| i32::from(row[px]));
+                run_fast_1d_direct!(
+                    |row: *const u8, px: usize| {
+                        (i32::from(*row.add(px)), i32::from(*row.add(px + 1)))
+                    },
+                    |row: *const u8, px: usize| i32::from(*row.add(px))
+                );
             }
             DirectLumaFormat::Yuyv => {
-                run_fast_1d_steps!(self.width * 2, |row: &[u8], px: usize| i32::from(
-                    row[px * 2]
-                ));
+                run_fast_1d_direct!(
+                    |row: *const u8, px: usize| {
+                        let p = row.add(px * 2);
+                        (i32::from(*p), i32::from(*p.add(2)))
+                    },
+                    |row: *const u8, px: usize| i32::from(*row.add(px * 2))
+                );
             }
             DirectLumaFormat::Uyvy => {
-                run_fast_1d_steps!(self.width * 2, |row: &[u8], px: usize| i32::from(
-                    row[px * 2 + 1]
-                ));
+                run_fast_1d_direct!(
+                    |row: *const u8, px: usize| {
+                        let p = row.add(px * 2);
+                        (i32::from(*p.add(1)), i32::from(*p.add(3)))
+                    },
+                    |row: *const u8, px: usize| i32::from(*row.add(px * 2 + 1))
+                );
             }
             DirectLumaFormat::Rgb565Le => {
-                run_fast_1d_steps!(self.width * 2, |row: &[u8], px: usize| {
-                    let off = px * 2;
-                    i32::from(rgb565_to_luma_u8(u16::from_le_bytes([
-                        row[off],
-                        row[off + 1],
-                    ])))
-                });
+                run_fast_1d_direct!(
+                    |row: *const u8, px: usize| {
+                        let p = row.add(px * 2);
+                        let a = i32::from(rgb565_to_luma_u8(u16::from_le_bytes([*p, *p.add(1)])));
+                        let b = i32::from(rgb565_to_luma_u8(u16::from_le_bytes([
+                            *p.add(2),
+                            *p.add(3),
+                        ])));
+                        (a, b)
+                    },
+                    |row: *const u8, px: usize| {
+                        let p = row.add(px * 2);
+                        i32::from(rgb565_to_luma_u8(u16::from_le_bytes([*p, *p.add(1)])))
+                    }
+                );
             }
             DirectLumaFormat::Rgb565Be => {
-                run_fast_1d_steps!(self.width * 2, |row: &[u8], px: usize| {
-                    let off = px * 2;
-                    i32::from(rgb565_to_luma_u8(u16::from_be_bytes([
-                        row[off],
-                        row[off + 1],
-                    ])))
-                });
+                run_fast_1d_direct!(
+                    |row: *const u8, px: usize| {
+                        let p = row.add(px * 2);
+                        let a = i32::from(rgb565_to_luma_u8(u16::from_be_bytes([*p, *p.add(1)])));
+                        let b = i32::from(rgb565_to_luma_u8(u16::from_be_bytes([
+                            *p.add(2),
+                            *p.add(3),
+                        ])));
+                        (a, b)
+                    },
+                    |row: *const u8, px: usize| {
+                        let p = row.add(px * 2);
+                        i32::from(rgb565_to_luma_u8(u16::from_be_bytes([*p, *p.add(1)])))
+                    }
+                );
             }
-            DirectLumaFormat::Bayer8 => unreachable!(),
+            DirectLumaFormat::Bayer8 => {}
         }
     }
 }
@@ -540,15 +557,466 @@ impl<'a> StridedLuma<'a> {
         false
     }
 
-    /// Whether every pixel within one of the box `[x0, x1] x [y0, y1]` is in
-    /// the plane, so [`Self::mean3x3_interior`] may sample anywhere in it.
+    /// Exact float equivalent of `box_is_interior(x0.floor()-1, y0.floor()-1, x1.ceil()+1, y1.ceil()+1)`
+    /// without invoking `libm::floorf` / `libm::ceilf` on `no_std` targets.
+    /// When `true`, every rounded cell centre `(sx, sy)` inside `[x0, x1] x [y0, y1]`
+    /// (with up to 1 px margin) satisfies `1 <= sx <= width - 2` and `1 <= sy <= height - 2`.
     #[inline(always)]
-    pub(crate) fn box_is_interior(&self, x0: i32, y0: i32, x1: i32, y1: i32) -> bool {
-        x0 >= 1 && y0 >= 1 && x1 + 1 < self.width as i32 && y1 + 1 < self.height as i32
+    pub(crate) fn box_f32_is_interior_3x3(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> bool {
+        self.width >= 5
+            && self.height >= 5
+            && x0 >= 2.0
+            && y0 >= 2.0
+            && x1 <= (self.width - 3) as f32
+            && y1 <= (self.height - 3) as f32
+            && x1 < 28_000.0
+            && y1 < 28_000.0
+    }
+
+    /// Whether every convex cell centre inside `[x0, x1] x [y0, y1]` (including
+    /// Q16 stepping error < 0.001 px) rounds strictly inside `[0, width - 1] x [0, height - 1]`.
+    #[inline(always)]
+    pub(crate) fn box_f32_is_interior_1tap(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> bool {
+        self.width >= 2
+            && self.height >= 2
+            && x0 >= 0.5
+            && y0 >= 0.5
+            && x1 <= (self.width - 1) as f32 - 0.5
+            && y1 <= (self.height - 1) as f32 - 0.5
+            && x1 < 28_000.0
+            && y1 < 28_000.0
+    }
+
+    /// Samples an interior `n x n` bilinear cell grid (`1 <= n <= 9`) as 3x3
+    /// means using Q16 incremental stepping and raw pointer loads after the
+    /// caller has verified [`Self::box_f32_is_interior_3x3`] for the quad's
+    /// corner bounding box.
+    #[inline]
+    pub(crate) fn sample_grid_mean3x3_interior_q16(
+        &self,
+        top_x: &[f32],
+        bottom_x: &[f32],
+        top_y: &[f32],
+        bottom_y: &[f32],
+        values: &mut [u8],
+    ) {
+        let n = top_x.len();
+        if n == 0
+            || n > 9
+            || bottom_x.len() < n
+            || top_y.len() < n
+            || bottom_y.len() < n
+            || values.len() < n * n
+        {
+            return;
+        }
+        let inv_n = 1.0 / n as f32;
+        const FP: f32 = 65_536.0;
+        let mut cur_x = [0i32; 9];
+        let mut step_x = [0i32; 9];
+        let mut cur_y = [0i32; 9];
+        let mut step_y = [0i32; 9];
+        for gx in 0..n {
+            let dx = (bottom_x[gx] - top_x[gx]) * inv_n;
+            let dy = (bottom_y[gx] - top_y[gx]) * inv_n;
+            cur_x[gx] = ((top_x[gx] + dx * 0.5) * FP) as i32;
+            step_x[gx] = (dx * FP) as i32;
+            cur_y[gx] = ((top_y[gx] + dy * 0.5) * FP) as i32;
+            step_y[gx] = (dy * FP) as i32;
+        }
+        let ptr = self.data.as_ptr();
+        let s = self.stride;
+        let s2 = s * 2;
+        let out = &mut values[..n * n];
+
+        macro_rules! run_mean3x3_grid {
+            ($sample:expr) => {{
+                for row_out in out.chunks_exact_mut(n) {
+                    for gx in 0..n {
+                        let sx = ((cur_x[gx] + 0x8000) >> 16) as usize;
+                        let sy = ((cur_y[gx] + 0x8000) >> 16) as usize;
+                        cur_x[gx] = cur_x[gx].wrapping_add(step_x[gx]);
+                        cur_y[gx] = cur_y[gx].wrapping_add(step_y[gx]);
+                        #[allow(unsafe_code)]
+                        // SAFETY: Caller verified `box_f32_is_interior_3x3`, so every
+                        // convex cell centre satisfies `1 <= sx <= width - 2` and
+                        // `1 <= sy <= height - 2`, keeping the 3x3 window inside
+                        // `(height - 1) * stride + width * bpp <= data.len()`.
+                        {
+                            row_out[gx] = unsafe { $sample(ptr, s, s2, sx, sy) };
+                        }
+                    }
+                }
+            }};
+        }
+
+        match self.format {
+            DirectLumaFormat::Plane1Bpp => {
+                run_mean3x3_grid!(
+                    |ptr: *const u8, s: usize, s2: usize, sx: usize, sy: usize| {
+                        let p = ptr.add((sy - 1) * s + (sx - 1));
+                        let sum = u16::from(*p)
+                            + u16::from(*p.add(1))
+                            + u16::from(*p.add(2))
+                            + u16::from(*p.add(s))
+                            + u16::from(*p.add(s + 1))
+                            + u16::from(*p.add(s + 2))
+                            + u16::from(*p.add(s2))
+                            + u16::from(*p.add(s2 + 1))
+                            + u16::from(*p.add(s2 + 2));
+                        ((u32::from(sum + 4) * 7282) >> 16) as u8
+                    }
+                );
+            }
+            DirectLumaFormat::Bayer8 => {
+                run_mean3x3_grid!(
+                    |ptr: *const u8, s: usize, s2: usize, sx: usize, sy: usize| {
+                        let p = ptr.add((sy - 1) * s + (sx - 1));
+                        let r0 = u16::from(*p) + (u16::from(*p.add(1)) << 1) + u16::from(*p.add(2));
+                        let r1 = u16::from(*p.add(s))
+                            + (u16::from(*p.add(s + 1)) << 1)
+                            + u16::from(*p.add(s + 2));
+                        let r2 = u16::from(*p.add(s2))
+                            + (u16::from(*p.add(s2 + 1)) << 1)
+                            + u16::from(*p.add(s2 + 2));
+                        ((r0 + (r1 << 1) + r2 + 8) >> 4) as u8
+                    }
+                );
+            }
+            DirectLumaFormat::Yuyv => {
+                run_mean3x3_grid!(
+                    |ptr: *const u8, s: usize, s2: usize, sx: usize, sy: usize| {
+                        let p = ptr.add((sy - 1) * s + (sx - 1) * 2);
+                        let sum = u16::from(*p)
+                            + u16::from(*p.add(2))
+                            + u16::from(*p.add(4))
+                            + u16::from(*p.add(s))
+                            + u16::from(*p.add(s + 2))
+                            + u16::from(*p.add(s + 4))
+                            + u16::from(*p.add(s2))
+                            + u16::from(*p.add(s2 + 2))
+                            + u16::from(*p.add(s2 + 4));
+                        ((u32::from(sum + 4) * 7282) >> 16) as u8
+                    }
+                );
+            }
+            DirectLumaFormat::Uyvy => {
+                run_mean3x3_grid!(
+                    |ptr: *const u8, s: usize, s2: usize, sx: usize, sy: usize| {
+                        let p = ptr.add((sy - 1) * s + (sx - 1) * 2);
+                        let sum = u16::from(*p.add(1))
+                            + u16::from(*p.add(3))
+                            + u16::from(*p.add(5))
+                            + u16::from(*p.add(s + 1))
+                            + u16::from(*p.add(s + 3))
+                            + u16::from(*p.add(s + 5))
+                            + u16::from(*p.add(s2 + 1))
+                            + u16::from(*p.add(s2 + 3))
+                            + u16::from(*p.add(s2 + 5));
+                        ((u32::from(sum + 4) * 7282) >> 16) as u8
+                    }
+                );
+            }
+            DirectLumaFormat::Rgb565Le => {
+                run_mean3x3_grid!(
+                    |ptr: *const u8, s: usize, s2: usize, sx: usize, sy: usize| {
+                        let p = ptr.add((sy - 1) * s + (sx - 1) * 2);
+                        let mut rs = 0u32;
+                        let mut gs = 0u32;
+                        let mut bs = 0u32;
+                        for row in [0usize, s, s2] {
+                            let r = p.add(row);
+                            let p0 = u16::from_le_bytes([*r, *r.add(1)]);
+                            let p1 = u16::from_le_bytes([*r.add(2), *r.add(3)]);
+                            let p2 = u16::from_le_bytes([*r.add(4), *r.add(5)]);
+                            rs += u32::from(p0 >> 11) + u32::from(p1 >> 11) + u32::from(p2 >> 11);
+                            gs += u32::from((p0 >> 5) & 0x3F)
+                                + u32::from((p1 >> 5) & 0x3F)
+                                + u32::from((p2 >> 5) & 0x3F);
+                            bs +=
+                                u32::from(p0 & 0x1F) + u32::from(p1 & 0x1F) + u32::from(p2 & 0x1F);
+                        }
+                        let sum256 = rs * 633 + gs * 607 + bs * 239;
+                        ((((sum256 >> 4) + 72) * 7282) >> 20) as u8
+                    }
+                );
+            }
+            DirectLumaFormat::Rgb565Be => {
+                run_mean3x3_grid!(
+                    |ptr: *const u8, s: usize, s2: usize, sx: usize, sy: usize| {
+                        let p = ptr.add((sy - 1) * s + (sx - 1) * 2);
+                        let mut rs = 0u32;
+                        let mut gs = 0u32;
+                        let mut bs = 0u32;
+                        for row in [0usize, s, s2] {
+                            let r = p.add(row);
+                            let p0 = u16::from_be_bytes([*r, *r.add(1)]);
+                            let p1 = u16::from_be_bytes([*r.add(2), *r.add(3)]);
+                            let p2 = u16::from_be_bytes([*r.add(4), *r.add(5)]);
+                            rs += u32::from(p0 >> 11) + u32::from(p1 >> 11) + u32::from(p2 >> 11);
+                            gs += u32::from((p0 >> 5) & 0x3F)
+                                + u32::from((p1 >> 5) & 0x3F)
+                                + u32::from((p2 >> 5) & 0x3F);
+                            bs +=
+                                u32::from(p0 & 0x1F) + u32::from(p1 & 0x1F) + u32::from(p2 & 0x1F);
+                        }
+                        let sum256 = rs * 633 + gs * 607 + bs * 239;
+                        ((((sum256 >> 4) + 72) * 7282) >> 20) as u8
+                    }
+                );
+            }
+        }
+    }
+
+    /// Samples an interior `n x n` bilinear cell grid (`1 <= n <= 9`) as 1-tap
+    /// nearest pixels using Q16 incremental stepping and hoisted format
+    /// dispatch after the caller has verified [`Self::box_f32_is_interior_1tap`].
+    #[inline]
+    pub(crate) fn sample_grid_nearest_interior_q16(
+        &self,
+        top_x: &[f32],
+        bottom_x: &[f32],
+        top_y: &[f32],
+        bottom_y: &[f32],
+        values: &mut [u8],
+    ) {
+        let n = top_x.len();
+        if n == 0
+            || n > 9
+            || bottom_x.len() < n
+            || top_y.len() < n
+            || bottom_y.len() < n
+            || values.len() < n * n
+        {
+            return;
+        }
+        let inv_n = 1.0 / n as f32;
+        const FP: f32 = 65_536.0;
+        let mut cur_x = [0i32; 9];
+        let mut step_x = [0i32; 9];
+        let mut cur_y = [0i32; 9];
+        let mut step_y = [0i32; 9];
+        for gx in 0..n {
+            let dx = (bottom_x[gx] - top_x[gx]) * inv_n;
+            let dy = (bottom_y[gx] - top_y[gx]) * inv_n;
+            cur_x[gx] = ((top_x[gx] + dx * 0.5) * FP) as i32;
+            step_x[gx] = (dx * FP) as i32;
+            cur_y[gx] = ((top_y[gx] + dy * 0.5) * FP) as i32;
+            step_y[gx] = (dy * FP) as i32;
+        }
+        let ptr = self.data.as_ptr();
+        let s = self.stride;
+        let out = &mut values[..n * n];
+
+        macro_rules! run_1tap_grid {
+            ($sample:expr) => {{
+                for row_out in out.chunks_exact_mut(n) {
+                    for gx in 0..n {
+                        let sx = ((cur_x[gx] + 0x8000) >> 16) as usize;
+                        let sy = ((cur_y[gx] + 0x8000) >> 16) as usize;
+                        cur_x[gx] = cur_x[gx].wrapping_add(step_x[gx]);
+                        cur_y[gx] = cur_y[gx].wrapping_add(step_y[gx]);
+                        #[allow(unsafe_code)]
+                        // SAFETY: Caller verified `box_f32_is_interior_1tap`, so
+                        // `0 <= sx < width` and `0 <= sy < height`, keeping the pixel
+                        // inside `(height - 1) * stride + width * bpp <= data.len()`.
+                        {
+                            row_out[gx] = unsafe { $sample(ptr, s, sx, sy) };
+                        }
+                    }
+                }
+            }};
+        }
+
+        match self.format {
+            DirectLumaFormat::Plane1Bpp => {
+                run_1tap_grid!(
+                    |ptr: *const u8, s: usize, sx: usize, sy: usize| *ptr.add(sy * s + sx)
+                );
+            }
+            DirectLumaFormat::Yuyv => {
+                run_1tap_grid!(
+                    |ptr: *const u8, s: usize, sx: usize, sy: usize| *ptr.add(sy * s + sx * 2)
+                );
+            }
+            DirectLumaFormat::Uyvy => {
+                run_1tap_grid!(
+                    |ptr: *const u8, s: usize, sx: usize, sy: usize| *ptr.add(sy * s + sx * 2 + 1)
+                );
+            }
+            DirectLumaFormat::Rgb565Le => {
+                run_1tap_grid!(|ptr: *const u8, s: usize, sx: usize, sy: usize| {
+                    let p = ptr.add(sy * s + sx * 2);
+                    rgb565_to_luma_u8(u16::from_le_bytes([*p, *p.add(1)]))
+                });
+            }
+            DirectLumaFormat::Rgb565Be => {
+                run_1tap_grid!(|ptr: *const u8, s: usize, sx: usize, sy: usize| {
+                    let p = ptr.add(sy * s + sx * 2);
+                    rgb565_to_luma_u8(u16::from_be_bytes([*p, *p.add(1)]))
+                });
+            }
+            DirectLumaFormat::Bayer8 => {
+                let max_bx = self.width - 2;
+                let max_by = self.height - 2;
+                run_1tap_grid!(|ptr: *const u8, s: usize, sx: usize, sy: usize| {
+                    let bx = sx.min(max_bx);
+                    let by = sy.min(max_by);
+                    let p = ptr.add(by * s + bx);
+                    let sum = u16::from(*p)
+                        + u16::from(*p.add(1))
+                        + u16::from(*p.add(s))
+                        + u16::from(*p.add(s + 1));
+                    ((sum + 2) >> 2) as u8
+                });
+            }
+        }
+    }
+
+    /// Samples arbitrary interior cell coordinates `(xs[i], ys[i])` as 3x3
+    /// means with hoisted format dispatch after the caller has verified
+    /// [`Self::box_f32_is_interior_3x3`] for the enclosing quad.
+    #[inline]
+    pub(crate) fn sample_cells_mean3x3_interior(&self, xs: &[f32], ys: &[f32], values: &mut [u8]) {
+        let ptr = self.data.as_ptr();
+        let s = self.stride;
+        let s2 = s * 2;
+        macro_rules! run_cells {
+            ($sample:expr) => {{
+                for ((dst, &x), &y) in values.iter_mut().zip(xs).zip(ys) {
+                    let sx = (x + 0.5) as usize;
+                    let sy = (y + 0.5) as usize;
+                    #[allow(unsafe_code)]
+                    // SAFETY: Caller verified `box_f32_is_interior_3x3` (`x, y >= 2.0`
+                    // and `<= dim - 3.0`), so `1 <= sx <= width - 2` and
+                    // `1 <= sy <= height - 2`.
+                    {
+                        *dst = unsafe { $sample(ptr, s, s2, sx, sy) };
+                    }
+                }
+            }};
+        }
+        match self.format {
+            DirectLumaFormat::Plane1Bpp => {
+                run_cells!(
+                    |ptr: *const u8, s: usize, s2: usize, sx: usize, sy: usize| {
+                        let p = ptr.add((sy - 1) * s + (sx - 1));
+                        let sum = u16::from(*p)
+                            + u16::from(*p.add(1))
+                            + u16::from(*p.add(2))
+                            + u16::from(*p.add(s))
+                            + u16::from(*p.add(s + 1))
+                            + u16::from(*p.add(s + 2))
+                            + u16::from(*p.add(s2))
+                            + u16::from(*p.add(s2 + 1))
+                            + u16::from(*p.add(s2 + 2));
+                        ((u32::from(sum + 4) * 7282) >> 16) as u8
+                    }
+                );
+            }
+            DirectLumaFormat::Bayer8 => {
+                run_cells!(
+                    |ptr: *const u8, s: usize, s2: usize, sx: usize, sy: usize| {
+                        let p = ptr.add((sy - 1) * s + (sx - 1));
+                        let r0 = u16::from(*p) + (u16::from(*p.add(1)) << 1) + u16::from(*p.add(2));
+                        let r1 = u16::from(*p.add(s))
+                            + (u16::from(*p.add(s + 1)) << 1)
+                            + u16::from(*p.add(s + 2));
+                        let r2 = u16::from(*p.add(s2))
+                            + (u16::from(*p.add(s2 + 1)) << 1)
+                            + u16::from(*p.add(s2 + 2));
+                        ((r0 + (r1 << 1) + r2 + 8) >> 4) as u8
+                    }
+                );
+            }
+            DirectLumaFormat::Yuyv => {
+                run_cells!(
+                    |ptr: *const u8, s: usize, s2: usize, sx: usize, sy: usize| {
+                        let p = ptr.add((sy - 1) * s + (sx - 1) * 2);
+                        let sum = u16::from(*p)
+                            + u16::from(*p.add(2))
+                            + u16::from(*p.add(4))
+                            + u16::from(*p.add(s))
+                            + u16::from(*p.add(s + 2))
+                            + u16::from(*p.add(s + 4))
+                            + u16::from(*p.add(s2))
+                            + u16::from(*p.add(s2 + 2))
+                            + u16::from(*p.add(s2 + 4));
+                        ((u32::from(sum + 4) * 7282) >> 16) as u8
+                    }
+                );
+            }
+            DirectLumaFormat::Uyvy => {
+                run_cells!(
+                    |ptr: *const u8, s: usize, s2: usize, sx: usize, sy: usize| {
+                        let p = ptr.add((sy - 1) * s + (sx - 1) * 2);
+                        let sum = u16::from(*p.add(1))
+                            + u16::from(*p.add(3))
+                            + u16::from(*p.add(5))
+                            + u16::from(*p.add(s + 1))
+                            + u16::from(*p.add(s + 3))
+                            + u16::from(*p.add(s + 5))
+                            + u16::from(*p.add(s2 + 1))
+                            + u16::from(*p.add(s2 + 3))
+                            + u16::from(*p.add(s2 + 5));
+                        ((u32::from(sum + 4) * 7282) >> 16) as u8
+                    }
+                );
+            }
+            DirectLumaFormat::Rgb565Le => {
+                run_cells!(
+                    |ptr: *const u8, s: usize, s2: usize, sx: usize, sy: usize| {
+                        let p = ptr.add((sy - 1) * s + (sx - 1) * 2);
+                        let mut rs = 0u32;
+                        let mut gs = 0u32;
+                        let mut bs = 0u32;
+                        for row in [0usize, s, s2] {
+                            let r = p.add(row);
+                            let p0 = u16::from_le_bytes([*r, *r.add(1)]);
+                            let p1 = u16::from_le_bytes([*r.add(2), *r.add(3)]);
+                            let p2 = u16::from_le_bytes([*r.add(4), *r.add(5)]);
+                            rs += u32::from(p0 >> 11) + u32::from(p1 >> 11) + u32::from(p2 >> 11);
+                            gs += u32::from((p0 >> 5) & 0x3F)
+                                + u32::from((p1 >> 5) & 0x3F)
+                                + u32::from((p2 >> 5) & 0x3F);
+                            bs +=
+                                u32::from(p0 & 0x1F) + u32::from(p1 & 0x1F) + u32::from(p2 & 0x1F);
+                        }
+                        let sum256 = rs * 633 + gs * 607 + bs * 239;
+                        ((((sum256 >> 4) + 72) * 7282) >> 20) as u8
+                    }
+                );
+            }
+            DirectLumaFormat::Rgb565Be => {
+                run_cells!(
+                    |ptr: *const u8, s: usize, s2: usize, sx: usize, sy: usize| {
+                        let p = ptr.add((sy - 1) * s + (sx - 1) * 2);
+                        let mut rs = 0u32;
+                        let mut gs = 0u32;
+                        let mut bs = 0u32;
+                        for row in [0usize, s, s2] {
+                            let r = p.add(row);
+                            let p0 = u16::from_be_bytes([*r, *r.add(1)]);
+                            let p1 = u16::from_be_bytes([*r.add(2), *r.add(3)]);
+                            let p2 = u16::from_be_bytes([*r.add(4), *r.add(5)]);
+                            rs += u32::from(p0 >> 11) + u32::from(p1 >> 11) + u32::from(p2 >> 11);
+                            gs += u32::from((p0 >> 5) & 0x3F)
+                                + u32::from((p1 >> 5) & 0x3F)
+                                + u32::from((p2 >> 5) & 0x3F);
+                            bs +=
+                                u32::from(p0 & 0x1F) + u32::from(p1 & 0x1F) + u32::from(p2 & 0x1F);
+                        }
+                        let sum256 = rs * 633 + gs * 607 + bs * 239;
+                        ((((sum256 >> 4) + 72) * 7282) >> 20) as u8
+                    }
+                );
+            }
+        }
     }
 
     /// [`Self::mean3x3`] for a centre whose 3x3 neighbourhood is in the
     /// plane (no clamping needed, so none is done).
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn mean3x3_interior(&self, sx: i32, sy: i32) -> u8 {
         match self.format {
@@ -562,6 +1030,7 @@ impl<'a> StridedLuma<'a> {
     }
 
     /// Monomorphized packed 2-bpp (`YUYV`/`UYVY`/`RGB565`) interior 3x3 mean.
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn mean3x3_interior_packed2(&self, sx: i32, sy: i32) -> u8 {
         match self.format {
@@ -576,6 +1045,7 @@ impl<'a> StridedLuma<'a> {
     }
 
     /// Monomorphized `YUYV` interior 3x3 mean (single slice bounds check, Y at bytes 0, 2, 4).
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn mean3x3_interior_yuyv(&self, sx: i32, sy: i32) -> u8 {
         let top = (sy as usize - 1) * self.stride + (sx as usize - 1) * 2;
@@ -599,6 +1069,7 @@ impl<'a> StridedLuma<'a> {
     }
 
     /// Monomorphized `UYVY` interior 3x3 mean (single slice bounds check, Y at bytes 1, 3, 5).
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn mean3x3_interior_uyvy(&self, sx: i32, sy: i32) -> u8 {
         let top = (sy as usize - 1) * self.stride + (sx as usize - 1) * 2;
@@ -623,6 +1094,7 @@ impl<'a> StridedLuma<'a> {
 
     /// Monomorphized little-endian `RGB565` interior 3x3 mean: sums `(R5, G6, B5)`
     /// across all 9 pixels before a single luma dot-product (9x fewer multiplies).
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn mean3x3_interior_rgb565_le(&self, sx: i32, sy: i32) -> u8 {
         let top = (sy as usize - 1) * self.stride + (sx as usize - 1) * 2;
@@ -652,6 +1124,7 @@ impl<'a> StridedLuma<'a> {
 
     /// Monomorphized big-endian `RGB565` interior 3x3 mean: sums `(R5, G6, B5)`
     /// across all 9 pixels before a single luma dot-product (9x fewer multiplies).
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn mean3x3_interior_rgb565_be(&self, sx: i32, sy: i32) -> u8 {
         let top = (sy as usize - 1) * self.stride + (sx as usize - 1) * 2;
@@ -680,6 +1153,7 @@ impl<'a> StridedLuma<'a> {
     }
 
     /// Monomorphized R8 interior 3x3 mean (avoids per-cell `self.bayer` check).
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn mean3x3_interior_r8(&self, sx: i32, sy: i32) -> u8 {
         let top = (sy as usize - 1) * self.stride + sx as usize - 1;
@@ -706,6 +1180,7 @@ impl<'a> StridedLuma<'a> {
 
     /// Monomorphized raw Bayer8 interior 3x3 `(1,2,1)x(1,2,1)/16` tent luma
     /// (exact 1/4 weight per CFA phase, avoids per-cell `self.bayer` check).
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn mean3x3_interior_bayer(&self, sx: i32, sy: i32) -> u8 {
         let top = (sy as usize - 1) * self.stride + sx as usize - 1;
@@ -896,23 +1371,31 @@ impl<'a> StridedLuma<'a> {
                 );
                 return;
             }
-        }
-        let x = (start.0 * ONE).round() as i64;
-        let y = (start.1 * ONE).round() as i64;
-        let dx = (step.0 * ONE).round() as i64;
-        let dy = (step.1 * ONE).round() as i64;
-        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
-        if rvv::available() {
-            return rvv::bilinear_steps(self.data, self.stride, (x, y), (dx, dy), out);
-        }
-        #[cfg(all(feature = "x86", target_arch = "x86_64"))]
-        if x86::bilinear_steps(self.data, self.stride, (x, y), (dx, dy), out) {
+            for (j, value) in out.iter_mut().enumerate() {
+                let s = j as f32;
+                *value = self.bilinear(step.0 * s + start.0, step.1 * s + start.1);
+            }
             return;
         }
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-        return neon::bilinear_steps(self.data, self.stride, (x, y), (dx, dy), out);
-        #[allow(unreachable_code)]
-        self.bilinear_steps_scalar((x, y), (dx, dy), out);
+        #[cfg(not(target_pointer_width = "32"))]
+        {
+            let x = (start.0 * ONE).round() as i64;
+            let y = (start.1 * ONE).round() as i64;
+            let dx = (step.0 * ONE).round() as i64;
+            let dy = (step.1 * ONE).round() as i64;
+            #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+            if rvv::available() {
+                return rvv::bilinear_steps(self.data, self.stride, (x, y), (dx, dy), out);
+            }
+            #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+            if x86::bilinear_steps(self.data, self.stride, (x, y), (dx, dy), out) {
+                return;
+            }
+            #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+            return neon::bilinear_steps(self.data, self.stride, (x, y), (dx, dy), out);
+            #[allow(unreachable_code)]
+            self.bilinear_steps_scalar((x, y), (dx, dy), out);
+        }
     }
 
     /// [`Self::bilinear_interior_steps`]' walk from the 16.16 position
@@ -923,23 +1406,13 @@ impl<'a> StridedLuma<'a> {
     /// floating-point interpolation ops (on 32-bit MCUs, stays in native `i32`
     /// with 11-bit fractional weights so soft-float calls drop from 11 to 2 per
     /// sample with zero overflow).
+    #[cfg(not(target_pointer_width = "32"))]
     #[inline(always)]
     fn bilinear_steps_scalar(&self, (x, y): (i64, i64), (dx, dy): (i64, i64), out: &mut [f32]) {
-        #[cfg(target_pointer_width = "32")]
-        {
-            if let (Ok(x32), Ok(y32), Ok(dx32), Ok(dy32)) = (
-                i32::try_from(x),
-                i32::try_from(y),
-                i32::try_from(dx),
-                i32::try_from(dy),
-            ) {
-                self.bilinear_steps_scalar_i32((x32, y32), (dx32, dy32), out);
-                return;
-            }
-        }
         self.bilinear_steps_scalar_i64((x, y), (dx, dy), out);
     }
 
+    #[cfg(not(target_pointer_width = "32"))]
     #[inline(always)]
     fn bilinear_steps_scalar_i64(
         &self,

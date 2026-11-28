@@ -2125,23 +2125,37 @@ impl BitPlanes {
             // multiple of 4 within `foreground.len()`, and `u32` accepts all bit patterns.
             let (pre, fg32, _) = unsafe { foreground[..word_bytes].align_to_mut::<u32>() };
             debug_assert!(pre.is_empty());
+            let fg_ptr = fg32.as_mut_ptr();
+            let fg_len = fg32.len();
             let words32_per_row = words_per_row * 2;
             for &(index, y) in kept {
-                let run = all_runs[index as usize];
+                let Some(&run) = all_runs.get(index as usize) else {
+                    continue;
+                };
                 let row = (y as usize + 1) * words32_per_row;
                 let (start, last) = (usize::from(run.start_x) + 1, usize::from(run.end_x));
-                let (first_word, last_word) = (row + start / 32, row + last / 32);
+                let (first_word, last_word) = (row + (start >> 5), row + (last >> 5));
+                if first_word > last_word || last_word >= fg_len {
+                    continue;
+                }
                 let low_mask = u32::MAX << (start & 31);
                 let high_mask = u32::MAX >> (31 - (last & 31));
-                if first_word == last_word {
-                    fg32[first_word] =
-                        (u32::from_le(fg32[first_word]) | (low_mask & high_mask)).to_le();
-                } else {
-                    fg32[first_word] = (u32::from_le(fg32[first_word]) | low_mask).to_le();
-                    for w in &mut fg32[first_word + 1..last_word] {
-                        *w = u32::MAX;
+                // SAFETY: Checked `first_word <= last_word < fg_len`.
+                unsafe {
+                    if first_word == last_word {
+                        let p = fg_ptr.add(first_word);
+                        *p = (u32::from_le(*p) | (low_mask & high_mask)).to_le();
+                    } else {
+                        let p0 = fg_ptr.add(first_word);
+                        *p0 = (u32::from_le(*p0) | low_mask).to_le();
+                        let mut cur = fg_ptr.add(first_word + 1);
+                        let end = fg_ptr.add(last_word);
+                        while cur < end {
+                            *cur = u32::MAX;
+                            cur = cur.add(1);
+                        }
+                        *end = (u32::from_le(*end) | high_mask).to_le();
                     }
-                    fg32[last_word] = (u32::from_le(fg32[last_word]) | high_mask).to_le();
                 }
             }
             return;
@@ -2183,14 +2197,30 @@ impl BitPlanes {
             // multiple of 4 within `foreground.len()`, and `u32` accepts all bit patterns.
             let (pre, fg32, _) = unsafe { foreground[..word_bytes].align_to_mut::<u32>() };
             debug_assert!(pre.is_empty());
+            let fg_ptr = fg32.as_mut_ptr();
+            let fg_len = fg32.len();
             let words32_per_row = words_per_row * 2;
             for &(index, y) in kept {
-                let run = all_runs[index as usize];
+                let Some(&run) = all_runs.get(index as usize) else {
+                    continue;
+                };
                 let row = (y as usize + 1) * words32_per_row;
                 let (start, last) = (usize::from(run.start_x) + 1, usize::from(run.end_x));
-                let (first_word, last_word) = (row + start / 32, row + last / 32);
-                for w in &mut fg32[first_word..=last_word] {
-                    *w = 0;
+                let (first_word, last_word) = (row + (start >> 5), row + (last >> 5));
+                if first_word > last_word || last_word >= fg_len {
+                    continue;
+                }
+                // SAFETY: Checked `first_word <= last_word < fg_len`.
+                unsafe {
+                    let mut cur = fg_ptr.add(first_word);
+                    let end = fg_ptr.add(last_word);
+                    loop {
+                        *cur = 0;
+                        if cur == end {
+                            break;
+                        }
+                        cur = cur.add(1);
+                    }
                 }
             }
             return;
@@ -2421,23 +2451,29 @@ impl BitPlanes {
 fn window_at(foreground: &[u8], pitch: usize, bit: usize) -> usize {
     let left = bit - 1;
     let (byte, shift) = (left >> 3, left & 7);
-    if shift <= 5 {
-        // 75% of horizontal pixels (and 100% of vertical runs at shift <= 5):
-        // all 3 bits fit inside a single byte per row (3 byte loads instead of 6).
-        let block = &foreground[byte - pitch..][..2 * pitch + 1];
-        let r0 = (usize::from(block[0]) >> shift) & 0b111;
-        let r1 = (usize::from(block[pitch]) >> shift) & 0b111;
-        let r2 = (usize::from(block[2 * pitch]) >> shift) & 0b111;
-        return r0 | (r1 << 3) | (r2 << 6);
+    if byte < pitch || byte + pitch + 1 >= foreground.len() {
+        return 0;
     }
-    // The three rows' byte pairs as one block, checked once: its pairs sit
-    // at 0, `pitch` and `2 * pitch`, inside a block `2 * pitch + 2` long.
-    let block = &foreground[byte - pitch..][..2 * pitch + 2];
-    let row = |at: usize| {
-        let pair = [block[at], block[at + 1]];
-        (usize::from(u16::from_le_bytes(pair)) >> shift) & 0b111
-    };
-    row(0) | (row(pitch) << 3) | (row(2 * pitch) << 6)
+    let ptr = foreground.as_ptr();
+    #[allow(unsafe_code)]
+    // SAFETY: Verified `byte >= pitch` and `byte + pitch + 1 < foreground.len()`,
+    // so `byte - pitch`, `byte`, `byte + pitch`, and `+ 1` are all in bounds.
+    unsafe {
+        if shift <= 5 {
+            // 75% of horizontal pixels (and 100% of vertical runs at shift <= 5):
+            // all 3 bits fit inside a single byte per row (3 byte loads instead of 6).
+            let r0 = (usize::from(*ptr.add(byte - pitch)) >> shift) & 0b111;
+            let r1 = (usize::from(*ptr.add(byte)) >> shift) & 0b111;
+            let r2 = (usize::from(*ptr.add(byte + pitch)) >> shift) & 0b111;
+            return r0 | (r1 << 3) | (r2 << 6);
+        }
+        let load2 = |at: usize| {
+            let p = ptr.add(at);
+            let pair = [*p, *p.add(1)];
+            (usize::from(u16::from_le_bytes(pair)) >> shift) & 0b111
+        };
+        load2(byte - pitch) | (load2(byte) << 3) | (load2(byte + pitch) << 6)
+    }
 }
 
 /// Whether to read border-trace directions directly from flash `NEXT_DIRECTION`

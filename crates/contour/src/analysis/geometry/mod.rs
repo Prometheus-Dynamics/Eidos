@@ -36,13 +36,33 @@ pub fn analyze_contour(contour: &Contour) -> ContourAnalysis {
     }
 }
 
+/// Exact IEEE-754 round-to-nearest-even `u64 -> f32` conversion using hardware
+/// `u32 -> f32` for values `<= u32::MAX` (100% of image-sized polygons) and
+/// bit-exact shift-and-round above `u32::MAX`, avoiding `__floatundisf` on
+/// 32-bit MCUs.
+#[inline(always)]
+fn u64_to_f32_exact(v: u64) -> f32 {
+    if v <= u64::from(u32::MAX) {
+        return (v as u32) as f32;
+    }
+    let bit_len = 64 - v.leading_zeros();
+    let shift = bit_len - 24;
+    let mantissa = (v >> shift) as u32;
+    let rem = v & ((1u64 << shift) - 1);
+    let half = 1u64 << (shift - 1);
+    let round_up = rem > half || (rem == half && (mantissa & 1) != 0);
+    let mant = mantissa + u32::from(round_up);
+    let exp = 127 + (bit_len - 1) + (mant >> 24);
+    f32::from_bits((exp << 23) | (mant & 0x7F_FFFF))
+}
+
 pub fn polygon_area(points: &[PointI]) -> f32 {
     if points.len() < 3 {
         return 0.0;
     }
     // Fast path for image-range coordinates (`|coord| < 32768`): every cross
     // term fits in `i32` and the full sum fits in `i64`, avoiding `i128`
-    // (`__multi3` / `__floatuntisf`) on 32-bit MCUs.
+    // (`__multi3` / `__floatuntisf`) and `__floatundisf` on 32-bit MCUs.
     if points
         .iter()
         .all(|p| (p.x.unsigned_abs() | p.y.unsigned_abs()) < 32_768)
@@ -56,10 +76,16 @@ pub fn polygon_area(points: &[PointI]) -> f32 {
         let a = points[points.len() - 1];
         let b = points[0];
         sum += i64::from(a.x * b.y - b.x * a.y);
-        return sum.unsigned_abs() as f32 * 0.5;
+        return u64_to_f32_exact(sum.unsigned_abs()) * 0.5;
     }
     // Full `i32` range fallback in `i128`: a term reaches 2^63 and the sum of
     // `n` terms `n` times that, past `i64`.
+    polygon_area_i128(points)
+}
+
+#[cold]
+#[inline(never)]
+fn polygon_area_i128(points: &[PointI]) -> f32 {
     let mut sum = 0i128;
     for pair in points.windows(2) {
         let (a, b) = (pair[0], pair[1]);
@@ -70,7 +96,20 @@ pub fn polygon_area(points: &[PointI]) -> f32 {
     let b = points[0];
     sum +=
         i128::from(i64::from(a.x) * i64::from(b.y)) - i128::from(i64::from(b.x) * i64::from(a.y));
-    sum.unsigned_abs() as f32 * 0.5
+    let abs = sum.unsigned_abs();
+    if abs <= u128::from(u64::MAX) {
+        u64_to_f32_exact(abs as u64) * 0.5
+    } else {
+        let bit_len = 128 - abs.leading_zeros();
+        let shift = bit_len - 24;
+        let mantissa = (abs >> shift) as u32;
+        let rem = abs & ((1u128 << shift) - 1);
+        let half = 1u128 << (shift - 1);
+        let round_up = rem > half || (rem == half && (mantissa & 1) != 0);
+        let mant = mantissa + u32::from(round_up);
+        let exp = 127 + (bit_len - 1) + (mant >> 24);
+        f32::from_bits((exp << 23) | (mant & 0x7F_FFFF)) * 0.5
+    }
 }
 
 pub fn polygon_perimeter(points: &[PointI], closed: bool) -> f32 {
@@ -878,11 +917,34 @@ fn farthest_point_pair(points: &[PointI]) -> (usize, usize) {
         }
         return (0, 1);
     }
+    if span_x <= i64::from(i16::MAX) && span_y <= i64::from(i16::MAX) {
+        return farthest_extreme_pair(points, extrema, squared_distance_i32);
+    }
+    farthest_extreme_pair_wide(points, extrema, span_x, span_y)
+}
+
+#[cold]
+#[inline(never)]
+fn farthest_extreme_pair_wide(
+    points: &[PointI],
+    extrema: [usize; 8],
+    span_x: i64,
+    span_y: i64,
+) -> (usize, usize) {
     if span_x <= i64::from(i32::MAX) && span_y <= i64::from(i32::MAX) {
         farthest_extreme_pair(points, extrema, squared_distance_i64)
     } else {
         farthest_extreme_pair(points, extrema, squared_distance)
     }
+}
+
+/// [`squared_distance`] for two points whose coordinates differ by at most
+/// `i16::MAX` on each axis (`2 * 32767^2 = 2_147_352_578 < i32::MAX`).
+#[inline(always)]
+fn squared_distance_i32(a: PointI, b: PointI) -> i32 {
+    let dx = a.x - b.x;
+    let dy = a.y - b.y;
+    dx * dx + dy * dy
 }
 
 /// The 28 pairs `(i, j)`, `i < j < 8`, of the eight extremes, in the order
@@ -1406,6 +1468,51 @@ mod tests {
                 farthest_point_pair_reference(&points),
                 "wide case {case} {points:?}"
             );
+        }
+    }
+
+    #[test]
+    fn u64_to_f32_exact_matches_cast_bit_for_bit() {
+        let edges = [
+            0u64,
+            1,
+            u64::from(u32::MAX) - 1,
+            u64::from(u32::MAX),
+            u64::from(u32::MAX) + 1,
+            (1u64 << 32) + (1u64 << 8),
+            (1u64 << 32) + (1u64 << 8) - 1,
+            (1u64 << 32) + (1u64 << 8) + 1,
+            (1u64 << 53) - 1,
+            1u64 << 53,
+            (1u64 << 53) + 1,
+            u64::MAX - (1u64 << 40),
+            u64::MAX - (1u64 << 39),
+            u64::MAX - 1,
+            u64::MAX,
+        ];
+        for v in edges {
+            assert_eq!(
+                u64_to_f32_exact(v).to_bits(),
+                (v as f32).to_bits(),
+                "edge v={v:#x}"
+            );
+        }
+        // Tie-to-even boundary sweep across every bit length 33..=64.
+        for bit_len in 33u32..=64 {
+            let shift = bit_len - 24;
+            let base = 1u64 << (bit_len - 1);
+            let half = 1u64 << (shift - 1);
+            for mant_lsb in [0u64, 1, 2, 3, (1u64 << 23) - 1] {
+                let top = base | (mant_lsb << shift);
+                for delta in [0u64, 1, half - 1, half, half + 1, (1u64 << shift) - 1] {
+                    let v = top.saturating_add(delta);
+                    assert_eq!(
+                        u64_to_f32_exact(v).to_bits(),
+                        (v as f32).to_bits(),
+                        "bit_len={bit_len} v={v:#x}"
+                    );
+                }
+            }
         }
     }
 }

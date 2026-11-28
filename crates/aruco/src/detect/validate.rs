@@ -1092,10 +1092,83 @@ pub(crate) fn check_grid(
     config: MarkerValidationConfig,
     unknown: Option<&[bool]>,
 ) -> Result<(), MarkerRejectReason> {
+    let byte_count = packed_marker_bytes(marker_size as u8);
+    if unknown.is_none()
+        && byte_count > 0
+        && marker_size > 0
+        && border_bits * 2 + marker_size == sample_size
+        && values.len() >= sample_size * sample_size
+    {
+        let count = sample_size * sample_size;
+        let grid = &values[..count];
+        let mut total_sum = 0u32;
+        for &v in grid {
+            total_sum += u32::from(v);
+        }
+        let (mut bright_sum, mut bright_count) = (0u32, 0u32);
+        let mut bit = 1u64 << (byte_count * 8 - 1);
+        for py in 0..marker_size {
+            let row_start = (py + border_bits) * sample_size + border_bits;
+            let row = &grid[row_start..row_start + marker_size];
+            for &v in row {
+                if (expected_key & bit) != 0 {
+                    bright_sum += u32::from(v);
+                    bright_count += 1;
+                }
+                bit >>= 1;
+            }
+        }
+        let dark_count = (count as u32) - bright_count;
+        if bright_count == 0 || dark_count == 0 {
+            return Err(MarkerRejectReason::LowContrast);
+        }
+        let dark_sum = total_sum - bright_sum;
+        let bright_scaled = bright_sum * dark_count;
+        let dark_scaled = dark_sum * bright_count;
+        let min_delta = u32::from(config.min_contrast) * bright_count * dark_count;
+        if bright_scaled < dark_scaled + min_delta {
+            return Err(MarkerRejectReason::LowContrast);
+        }
+        let midpoint2 = bright_scaled + dark_scaled;
+        let scale2 = 2 * bright_count * dark_count;
+        // Exact integer threshold: `v * scale2 >= midpoint2` iff `v >= ceil(midpoint2 / scale2)`.
+        let thresh_u32 = midpoint2.div_ceil(scale2);
+        let thresh = thresh_u32 as u8;
+        let (border_cells, border_errors) = if thresh_u32 == 0 {
+            let cells = (count - marker_size * marker_size) as u32;
+            (cells, cells)
+        } else {
+            super::decode_quad::grid::border_bright_count(
+                grid,
+                sample_size,
+                border_bits,
+                (thresh_u32 - 1) as u8,
+            )
+        };
+        if border_errors * 100 > u32::from(config.max_border_error_percent) * border_cells {
+            return Err(MarkerRejectReason::BorderNotDark);
+        }
+        let mut payload_errors = 0u32;
+        let mut bit = 1u64 << (byte_count * 8 - 1);
+        for py in 0..marker_size {
+            let row_start = (py + border_bits) * sample_size + border_bits;
+            let row = &grid[row_start..row_start + marker_size];
+            for &v in row {
+                let reads_bright = v >= thresh;
+                let expects = (expected_key & bit) != 0;
+                payload_errors += u32::from(reads_bright != expects);
+                bit >>= 1;
+            }
+        }
+        if payload_errors > u32::from(allowed_bits) {
+            return Err(MarkerRejectReason::PayloadMismatch);
+        }
+        return Ok(());
+    }
+
     // Cells off the frame have no pixels; they take part in no mean and no
     // count.
     let is_unknown = |index: usize| unknown.is_some_and(|mask| mask[index]);
-    let byte_count = packed_marker_bytes(marker_size as u8);
     let expects_bright = |gx: usize, gy: usize| {
         !is_border_cell(gx, gy, sample_size, border_bits) && {
             let index = (gy - border_bits) * marker_size + (gx - border_bits);

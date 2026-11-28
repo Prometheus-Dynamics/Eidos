@@ -775,14 +775,15 @@ pub(crate) fn refine_wide_side_plane_relock(
         x: (corners[0].x + corners[1].x + corners[2].x + corners[3].x) * 0.25,
         y: (corners[0].y + corners[1].y + corners[2].y + corners[3].y) * 0.25,
     };
-    let (a, b) = (corners[side], corners[(side + 1) % 4]);
+    let (a, b) = (corners[side & 3], corners[(side + 1) & 3]);
     let length = distance(a, b);
     if length.is_nan() || length < MIN_SIDE_LENGTH {
         return None;
     }
+    let inv_length = 1.0 / length;
     let dir = PointF {
-        x: (b.x - a.x) / length,
-        y: (b.y - a.y) / length,
+        x: (b.x - a.x) * inv_length,
+        y: (b.y - a.y) * inv_length,
     };
     let mut normal = PointF {
         x: -dir.y,
@@ -814,12 +815,97 @@ pub(crate) fn refine_wide_side_plane_relock(
     let start_py = dy_ab * first + a.y;
     let step_px = dx_ab * step_t;
     let step_py = dy_ab * step_t;
+
+    // Compact 8-sample stack fast path (covers 100% of `CornerRefinerConfig::FAST`
+    // without allocating or `memset`-ing 768 bytes of `[PointF; 64]`/`[f32; 64]`
+    // on every side).
+    if samples <= 8 {
+        let mut points = [PointF::default(); 8];
+        let mut peaks = [0.0f32; 8];
+        if !plane.is_bayer() && side_radius > 3.5 {
+            let mut px = start_px;
+            let mut py = start_py;
+            let mut count = 0usize;
+            let mut tight_ok = true;
+            for sample_idx in 0..samples {
+                let p = PointF { x: px, y: py };
+                px += step_px;
+                py += step_py;
+                if let Some((offset, peak)) =
+                    edge_offset_tight3_interior(plane, p, normal, config.min_step)
+                {
+                    points[count] = PointF {
+                        x: normal.x * offset + p.x,
+                        y: normal.y * offset + p.y,
+                    };
+                    peaks[count] = peak;
+                    count += 1;
+                } else if count + (samples - 1 - sample_idx) < needed {
+                    tight_ok = false;
+                    break;
+                }
+            }
+            if tight_ok
+                && count >= needed
+                && let Some(line) = fit_wide_side_robust(&points[..count], &peaks[..count], needed)
+            {
+                return Some((line, side_radius));
+            }
+        }
+        let mut px = start_px;
+        let mut py = start_py;
+        let mut count = 0usize;
+        for sample_idx in 0..samples {
+            let p = PointF { x: px, y: py };
+            px += step_px;
+            py += step_py;
+            if let Some((offset, peak, _)) =
+                edge_offset(plane, p, normal, side_radius, config.min_step, false, false)
+            {
+                points[count] = PointF {
+                    x: normal.x * offset + p.x,
+                    y: normal.y * offset + p.y,
+                };
+                peaks[count] = peak;
+                count += 1;
+            } else if count + (samples - 1 - sample_idx) < needed {
+                return None;
+            }
+        }
+        if count < needed {
+            return None;
+        }
+        let line = fit_wide_side_robust(&points[..count], &peaks[..count], needed)?;
+        return Some((line, side_radius));
+    }
+
+    refine_wide_side_plane_relock_many(
+        plane,
+        normal,
+        side_radius,
+        config.min_step,
+        samples,
+        needed,
+        (start_px, start_py),
+        (step_px, step_py),
+    )
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn refine_wide_side_plane_relock_many(
+    plane: StridedLuma<'_>,
+    normal: PointF,
+    side_radius: f32,
+    min_step: f32,
+    samples: usize,
+    needed: usize,
+    (start_px, start_py): (f32, f32),
+    (step_px, step_py): (f32, f32),
+) -> Option<(Line, f32)> {
     let mut points = [PointF::default(); MAX_SIDE_SAMPLES];
     let mut peaks = [0.0f32; MAX_SIDE_SAMPLES];
-
-    // Phase 1: tight 3.0 px (7-sample) interior-peak scan on non-Bayer planes
-    // when `side_radius > 3.5`. Any boundary-pinned peak or low-contrast side
-    // immediately falls through to the exact full `side_radius` scan below.
     if !plane.is_bayer() && side_radius > 3.5 {
         let mut px = start_px;
         let mut py = start_py;
@@ -829,9 +915,7 @@ pub(crate) fn refine_wide_side_plane_relock(
             let p = PointF { x: px, y: py };
             px += step_px;
             py += step_py;
-            if let Some((offset, peak)) =
-                edge_offset_tight3_interior(plane, p, normal, config.min_step)
-            {
+            if let Some((offset, peak)) = edge_offset_tight3_interior(plane, p, normal, min_step) {
                 points[count] = PointF {
                     x: normal.x * offset + p.x,
                     y: normal.y * offset + p.y,
@@ -850,8 +934,6 @@ pub(crate) fn refine_wide_side_plane_relock(
             return Some((line, side_radius));
         }
     }
-
-    // Phase 2 (fallback): exact full `side_radius` scan.
     let mut px = start_px;
     let mut py = start_py;
     let mut count = 0usize;
@@ -860,7 +942,7 @@ pub(crate) fn refine_wide_side_plane_relock(
         px += step_px;
         py += step_py;
         if let Some((offset, peak, _)) =
-            edge_offset(plane, p, normal, side_radius, config.min_step, false, false)
+            edge_offset(plane, p, normal, side_radius, min_step, false, false)
         {
             points[count] = PointF {
                 x: normal.x * offset + p.x,
@@ -1001,14 +1083,15 @@ fn refine_pass_timed<C: StageLapLive>(
     let trim_acute = matches!(pass, Pass::Centroid(_))
         && (0..4).all(|i| distance(corners[i], corners[(i + 1) % 4]) >= ACUTE_MIN_SIDE);
     for side in 0..4 {
-        let (a, b) = (corners[side], corners[(side + 1) % 4]);
+        let (a, b) = (corners[side & 3], corners[(side + 1) & 3]);
         let length = distance(a, b);
         if length.is_nan() || length < MIN_SIDE_LENGTH {
             return None;
         }
+        let inv_length = 1.0 / length;
         let dir = PointF {
-            x: (b.x - a.x) / length,
-            y: (b.y - a.y) / length,
+            x: (b.x - a.x) * inv_length,
+            y: (b.y - a.y) * inv_length,
         };
         let mut normal = PointF {
             x: -dir.y,
@@ -1214,11 +1297,54 @@ fn edge_offset(
     //   parabolic peak reconstruction.
     // - On Bayer8 or tiny `radius < 3.0` tags, keep the 0.5 px bilinear path.
     if interior && !centroid && !ramp {
-        const Q22_SCALE: f32 = 4_194_304.0;
-        const INV_Q22: f32 = 1.0 / Q22_SCALE;
-        let mut q22 = [0i32; MAX_PROFILE];
+        #[inline(always)]
+        fn peak_from_q22(
+            q22: &[i32],
+            half_span: usize,
+            radius: f32,
+            prof_step: f32,
+            min_step: f32,
+        ) -> Option<(f32, f32, f32)> {
+            const Q22_SCALE: f32 = 4_194_304.0;
+            const INV_Q22: f32 = 1.0 / Q22_SCALE;
+            let span = half_span * 2;
+            let gradient_len = q22.len() - span;
+            let mut best = 0usize;
+            let mut peak = q22[span] - q22[0];
+            for g in 1..gradient_len {
+                let value = q22[g + span] - q22[g];
+                if value >= peak {
+                    peak = value;
+                    best = g;
+                }
+            }
+            let min_step_q22 = (min_step * Q22_SCALE) as i32;
+            if peak < min_step_q22 {
+                return None;
+            }
+            let mut shift = 0.0f32;
+            if best > 0 && best + 1 < gradient_len {
+                let left = q22[best + span - 1] - q22[best - 1];
+                let right = q22[best + span + 1] - q22[best + 1];
+                let denom = (left - 2 * peak + right) as f32;
+                if denom.abs() > 1.0 {
+                    shift = (0.5 * (left - right) as f32 / denom).clamp(-0.5, 0.5);
+                }
+            }
+            Some((
+                -radius + ((best + half_span) as f32 + shift) * prof_step,
+                peak as f32 * INV_Q22,
+                0.0,
+            ))
+        }
+
         let use_fast_1d = !plane.is_bayer() && radius >= 3.0;
-        let fast_len = ((2.0 * radius).ceil() as usize + 1).min(MAX_PROFILE);
+        let two_r = 2.0 * radius;
+        let ceil_2r = {
+            let t = two_r as usize;
+            if (t as f32) < two_r { t + 1 } else { t }
+        };
+        let fast_len = (ceil_2r + 1).min(MAX_PROFILE);
         let fast_last = (fast_len - 1) as f32;
         let fast_interior = use_fast_1d
             && fast_len >= 3
@@ -1229,51 +1355,30 @@ fn edge_offset(
                     normal.y * fast_last + start.y,
                 ),
             );
-        let (prof_n, prof_step, half_span, gradient_len) = if fast_interior {
-            let fast_step = (normal.x, normal.y);
-            plane.fast_1d_interior_steps_q22((start.x, start.y), fast_step, &mut q22[..fast_len]);
-            (fast_len, 1.0f32, 1usize, fast_len - 2)
-        } else {
-            plane.bilinear_interior_steps_q22((start.x, start.y), (step.x, step.y), &mut q22[..n]);
-            // Shifted 2×2-box Bayer8 filters a sharp step into a 2 px linear ramp,
-            // so a 2 px central difference (`q22[g + 4] - q22[g]`) yields a strictly
-            // unimodal triangular peak centered at `g + 2` with zero flat-top bias.
-            let (hs, gl) = if plane.is_bayer() && n >= 5 {
-                (2usize, n - 4)
-            } else {
-                (1usize, n - 2)
-            };
-            (n, PROFILE_STEP, hs, gl)
-        };
-        let _ = prof_n;
-        let span = half_span * 2;
-        let mut best = 0usize;
-        let mut peak = q22[span] - q22[0];
-        for g in 1..gradient_len {
-            let value = q22[g + span] - q22[g];
-            if value >= peak {
-                peak = value;
-                best = g;
-            }
+        if fast_interior && fast_len <= 16 {
+            let mut q22 = [0i32; 16];
+            plane.fast_1d_interior_steps_q22(
+                (start.x, start.y),
+                (normal.x, normal.y),
+                &mut q22[..fast_len],
+            );
+            return peak_from_q22(&q22[..fast_len], 1, radius, 1.0, min_step);
         }
-        let min_step_q22 = (min_step * Q22_SCALE) as i32;
-        if peak < min_step_q22 {
-            return None;
+        let mut q22 = [0i32; MAX_PROFILE];
+        if fast_interior {
+            plane.fast_1d_interior_steps_q22(
+                (start.x, start.y),
+                (normal.x, normal.y),
+                &mut q22[..fast_len],
+            );
+            return peak_from_q22(&q22[..fast_len], 1, radius, 1.0, min_step);
         }
-        let mut shift = 0.0f32;
-        if best > 0 && best + 1 < gradient_len {
-            let left = q22[best + span - 1] - q22[best - 1];
-            let right = q22[best + span + 1] - q22[best + 1];
-            let denom = (left - 2 * peak + right) as f32;
-            if denom.abs() > 1.0 {
-                shift = (0.5 * (left - right) as f32 / denom).clamp(-0.5, 0.5);
-            }
-        }
-        return Some((
-            -radius + ((best + half_span) as f32 + shift) * prof_step,
-            peak as f32 * INV_Q22,
-            0.0,
-        ));
+        plane.bilinear_interior_steps_q22((start.x, start.y), (step.x, step.y), &mut q22[..n]);
+        // Shifted 2×2-box Bayer8 filters a sharp step into a 2 px linear ramp,
+        // so a 2 px central difference (`q22[g + 4] - q22[g]`) yields a strictly
+        // unimodal triangular peak centered at `g + 2` with zero flat-top bias.
+        let hs = if plane.is_bayer() && n >= 5 { 2 } else { 1 };
+        return peak_from_q22(&q22[..n], hs, radius, PROFILE_STEP, min_step);
     }
     let mut values = [0.0f32; MAX_PROFILE];
     if interior {
@@ -1361,6 +1466,32 @@ fn fit_line(points: &[PointF], weights: &[f32]) -> Line {
     }
 }
 
+/// Unweighted total least squares line through `points` (avoids allocating a
+/// `ones` weight array and per-point weight multiplications).
+fn fit_line_unweighted(points: &[PointF]) -> Line {
+    let (mut sum_x, mut sum_y) = (0.0f32, 0.0f32);
+    for point in points {
+        sum_x += point.x;
+        sum_y += point.y;
+    }
+    let inv_n = 1.0 / points.len() as f32;
+    let mean = PointF {
+        x: sum_x * inv_n,
+        y: sum_y * inv_n,
+    };
+    let (mut sxx, mut sxy, mut syy) = (0.0f32, 0.0f32, 0.0f32);
+    for point in points {
+        let (dx, dy) = (point.x - mean.x, point.y - mean.y);
+        sxx += dx * dx;
+        sxy += dx * dy;
+        syy += dy * dy;
+    }
+    Line {
+        point: mean,
+        dir: principal_unit_dir(sxx, sxy, syy),
+    }
+}
+
 /// Robust zero-allocation line fit for `Pass::Wide` edge samples:
 /// 1. Prunes weak noise spikes (`peak < 0.25 * max_peak`).
 /// 2. Finds the highest-consensus pairwise line (zero-`sqrtf` M-estimator with
@@ -1374,8 +1505,10 @@ fn fit_wide_side_robust(points: &[PointF], peaks: &[f32], needed: usize) -> Opti
     if count < needed || count < 3 {
         return None;
     }
+    let pts = &points[..count];
+    let pks = &peaks[..count];
     let mut max_peak = 0.0f32;
-    for &pk in &peaks[..count] {
+    for &pk in pks {
         if pk.is_finite() && pk > max_peak {
             max_peak = pk;
         }
@@ -1384,11 +1517,54 @@ fn fit_wide_side_robust(points: &[PointF], peaks: &[f32], needed: usize) -> Opti
         return None;
     }
     let peak_floor = 0.25 * max_peak;
+    let all_clean_input = pks
+        .iter()
+        .zip(pts)
+        .all(|(&pk, p)| pk >= peak_floor && p.x.is_finite() && p.y.is_finite());
+
+    // Zero-copy, zero-`memset` fast path for clean collinear sides (99%+ of
+    // locked tags): fit directly on `pts` with unweighted TLS and accept
+    // immediately when every sample lies within 0.75 px (`d2 <= 0.5625`).
+    const CLEAN_ALL_INLIER_SQ: f32 = 0.5625; // 0.75 px
+    if all_clean_input {
+        let fast_line = fit_line_unweighted(pts);
+        if fast_line.dir.x.is_finite()
+            && fast_line.dir.y.is_finite()
+            && (fast_line.dir.x != 0.0 || fast_line.dir.y != 0.0)
+        {
+            let mut all_clean = true;
+            for p in pts {
+                let perp = (p.x - fast_line.point.x) * -fast_line.dir.y
+                    + (p.y - fast_line.point.y) * fast_line.dir.x;
+                let d2 = perp * perp;
+                if !d2.is_finite() || d2 > CLEAN_ALL_INLIER_SQ {
+                    all_clean = false;
+                    break;
+                }
+            }
+            if all_clean {
+                return Some(fast_line);
+            }
+        }
+    }
+
+    fit_wide_side_robust_slow(pts, pks, needed, peak_floor)
+}
+
+#[cold]
+#[inline(never)]
+fn fit_wide_side_robust_slow(
+    points: &[PointF],
+    peaks: &[f32],
+    needed: usize,
+    peak_floor: f32,
+) -> Option<Line> {
+    const CLEAN_ALL_INLIER_SQ: f32 = 0.5625; // 0.75 px
     let mut filtered = [PointF::default(); MAX_SIDE_SAMPLES];
     let mut m = 0usize;
-    for i in 0..count {
-        if peaks[i] >= peak_floor && points[i].x.is_finite() && points[i].y.is_finite() {
-            filtered[m] = points[i];
+    for (p, &pk) in points.iter().zip(peaks) {
+        if pk >= peak_floor && p.x.is_finite() && p.y.is_finite() {
+            filtered[m] = *p;
             m += 1;
         }
     }
@@ -1396,29 +1572,27 @@ fn fit_wide_side_robust(points: &[PointF], peaks: &[f32], needed: usize) -> Opti
         return None;
     }
 
-    // Fast path for clean collinear sides (99%+ of locked tags): try one
-    // direct TLS fit first. When every filtered sample lies within 0.75 px
-    // (`d2 <= 0.5625`), there are zero outliers and we skip the O(N^2)
-    // pairwise consensus sweep + second TLS refit completely.
-    const CLEAN_ALL_INLIER_SQ: f32 = 0.5625; // 0.75 px
-    let ones = [1.0f32; MAX_SIDE_SAMPLES];
-    let fast_line = fit_line(&filtered[..m], &ones[..m]);
-    if fast_line.dir.x.is_finite()
-        && fast_line.dir.y.is_finite()
-        && (fast_line.dir.x != 0.0 || fast_line.dir.y != 0.0)
-    {
-        let mut all_clean = true;
-        for p in &filtered[..m] {
-            let perp = (p.x - fast_line.point.x) * -fast_line.dir.y
-                + (p.y - fast_line.point.y) * fast_line.dir.x;
-            let d2 = perp * perp;
-            if !d2.is_finite() || d2 > CLEAN_ALL_INLIER_SQ {
-                all_clean = false;
-                break;
+    // If peak pruning removed the only weak outlier(s), check clean TLS once
+    // before paying for pairwise consensus.
+    if m < points.len() {
+        let fast_line = fit_line_unweighted(&filtered[..m]);
+        if fast_line.dir.x.is_finite()
+            && fast_line.dir.y.is_finite()
+            && (fast_line.dir.x != 0.0 || fast_line.dir.y != 0.0)
+        {
+            let mut all_clean = true;
+            for p in &filtered[..m] {
+                let perp = (p.x - fast_line.point.x) * -fast_line.dir.y
+                    + (p.y - fast_line.point.y) * fast_line.dir.x;
+                let d2 = perp * perp;
+                if !d2.is_finite() || d2 > CLEAN_ALL_INLIER_SQ {
+                    all_clean = false;
+                    break;
+                }
             }
-        }
-        if all_clean {
-            return Some(fast_line);
+            if all_clean {
+                return Some(fast_line);
+            }
         }
     }
 
@@ -1487,7 +1661,6 @@ fn fit_wide_side_robust(points: &[PointF], peaks: &[f32], needed: usize) -> Opti
     }
 
     let mut inlier_pts = [PointF::default(); MAX_SIDE_SAMPLES];
-    let ones = [1.0f32; MAX_SIDE_SAMPLES];
     let mut n_in = 0usize;
     for p in &filtered[..m] {
         let cross = (p.x - a.x) * dy - (p.y - a.y) * dx;
@@ -1501,7 +1674,7 @@ fn fit_wide_side_robust(points: &[PointF], peaks: &[f32], needed: usize) -> Opti
         return None;
     }
 
-    let line = fit_line(&inlier_pts[..n_in], &ones[..n_in]);
+    let line = fit_line_unweighted(&inlier_pts[..n_in]);
     if !line.point.x.is_finite()
         || !line.point.y.is_finite()
         || !line.dir.x.is_finite()
@@ -1633,14 +1806,15 @@ fn band_pass(plane: StridedLuma<'_>, corners: [PointF; 4], radius: i32) -> Optio
         dir: PointF::default(),
     }; 4];
     for side in 0..4 {
-        let (a, b) = (corners[side], corners[(side + 1) % 4]);
+        let (a, b) = (corners[side & 3], corners[(side + 1) & 3]);
         let length = distance(a, b);
         if length.is_nan() || length < MIN_SIDE_LENGTH {
             return None;
         }
+        let inv_length = 1.0 / length;
         let dir = PointF {
-            x: (b.x - a.x) / length,
-            y: (b.y - a.y) / length,
+            x: (b.x - a.x) * inv_length,
+            y: (b.y - a.y) * inv_length,
         };
         let mut normal = PointF {
             x: -dir.y,
@@ -1838,14 +2012,15 @@ fn lobe_pass(
     let (mut width_sum, mut width_n) = (0.0f32, 0usize);
     let (mut noise_sum, mut noise_n) = (0.0f32, 0u32);
     for side in 0..4 {
-        let (a, b) = (corners[side], corners[(side + 1) % 4]);
+        let (a, b) = (corners[side & 3], corners[(side + 1) & 3]);
         let length = distance(a, b);
         if length.is_nan() || length < MIN_SIDE_LENGTH {
             return None;
         }
+        let inv_length = 1.0 / length;
         let dir = PointF {
-            x: (b.x - a.x) / length,
-            y: (b.y - a.y) / length,
+            x: (b.x - a.x) * inv_length,
+            y: (b.y - a.y) * inv_length,
         };
         let mut normal = PointF {
             x: -dir.y,
@@ -2310,9 +2485,10 @@ fn grow_quad(q: [PointF; 4], d: f32) -> [PointF; 4] {
     for k in 0..4 {
         let (a, b) = (q[k], q[(k + 1) % 4]);
         let length = distance(a, b);
+        let inv_length = 1.0 / length;
         let dir = PointF {
-            x: (b.x - a.x) / length,
-            y: (b.y - a.y) / length,
+            x: (b.x - a.x) * inv_length,
+            y: (b.y - a.y) * inv_length,
         };
         let mut normal = PointF {
             x: dir.y,

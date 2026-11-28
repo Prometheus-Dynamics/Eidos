@@ -20,7 +20,272 @@
 //! libm in the last bit (within 1 ulp, `tanh` within 3; see
 //! `tests::transcendental_agree`).
 
-pub use styx_math::Float;
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for f32 {}
+    impl Sealed for f64 {}
+}
+
+/// std's float methods for `f32` / `f64` without `std` (`libm`), lowered to
+/// hardware RISC-V `fsqrt.s` / `fmadd.s` (and `fsqrt.d` / `fmadd.d` when
+/// `target_feature = "d"`) whenever the FPU extension is present.
+pub trait Float: Sized + sealed::Sealed {
+    fn sqrt(self) -> Self;
+    fn floor(self) -> Self;
+    fn ceil(self) -> Self;
+    fn round(self) -> Self;
+    fn round_ties_even(self) -> Self;
+    fn trunc(self) -> Self;
+    fn fract(self) -> Self;
+    fn mul_add(self, a: Self, b: Self) -> Self;
+    fn rem_euclid(self, rhs: Self) -> Self;
+    fn div_euclid(self, rhs: Self) -> Self;
+    fn powi(self, n: i32) -> Self;
+    fn powf(self, n: Self) -> Self;
+    fn exp(self) -> Self;
+    fn exp2(self) -> Self;
+    fn ln(self) -> Self;
+    fn ln_1p(self) -> Self;
+    fn log2(self) -> Self;
+    fn log10(self) -> Self;
+    fn cbrt(self) -> Self;
+    fn hypot(self, other: Self) -> Self;
+    fn sin(self) -> Self;
+    fn cos(self) -> Self;
+    fn tan(self) -> Self;
+    fn sin_cos(self) -> (Self, Self);
+    fn asin(self) -> Self;
+    fn acos(self) -> Self;
+    fn atan(self) -> Self;
+    fn atan2(self, other: Self) -> Self;
+    fn tanh(self) -> Self;
+}
+
+macro_rules! impl_float_delegate {
+    ($t:ty, $hw_sqrt:expr, $hw_fma:expr) => {
+        impl Float for $t {
+            #[inline(always)]
+            fn sqrt(self) -> Self {
+                $hw_sqrt(self)
+            }
+            #[inline(always)]
+            fn floor(self) -> Self {
+                styx_math::Float::floor(self)
+            }
+            #[inline(always)]
+            fn ceil(self) -> Self {
+                styx_math::Float::ceil(self)
+            }
+            #[inline(always)]
+            fn round(self) -> Self {
+                styx_math::Float::round(self)
+            }
+            #[inline(always)]
+            fn round_ties_even(self) -> Self {
+                styx_math::Float::round_ties_even(self)
+            }
+            #[inline(always)]
+            fn trunc(self) -> Self {
+                styx_math::Float::trunc(self)
+            }
+            #[inline(always)]
+            fn fract(self) -> Self {
+                styx_math::Float::fract(self)
+            }
+            #[inline(always)]
+            fn mul_add(self, a: Self, b: Self) -> Self {
+                $hw_fma(self, a, b)
+            }
+            #[inline(always)]
+            fn rem_euclid(self, rhs: Self) -> Self {
+                styx_math::Float::rem_euclid(self, rhs)
+            }
+            #[inline(always)]
+            fn div_euclid(self, rhs: Self) -> Self {
+                styx_math::Float::div_euclid(self, rhs)
+            }
+            #[inline(always)]
+            fn powi(self, n: i32) -> Self {
+                styx_math::Float::powi(self, n)
+            }
+            #[inline(always)]
+            fn powf(self, n: Self) -> Self {
+                styx_math::Float::powf(self, n)
+            }
+            #[inline(always)]
+            fn exp(self) -> Self {
+                styx_math::Float::exp(self)
+            }
+            #[inline(always)]
+            fn exp2(self) -> Self {
+                styx_math::Float::exp2(self)
+            }
+            #[inline(always)]
+            fn ln(self) -> Self {
+                styx_math::Float::ln(self)
+            }
+            #[inline(always)]
+            fn ln_1p(self) -> Self {
+                styx_math::Float::ln_1p(self)
+            }
+            #[inline(always)]
+            fn log2(self) -> Self {
+                styx_math::Float::log2(self)
+            }
+            #[inline(always)]
+            fn log10(self) -> Self {
+                styx_math::Float::log10(self)
+            }
+            #[inline(always)]
+            fn cbrt(self) -> Self {
+                styx_math::Float::cbrt(self)
+            }
+            #[inline(always)]
+            fn hypot(self, other: Self) -> Self {
+                styx_math::Float::hypot(self, other)
+            }
+            #[inline(always)]
+            fn sin(self) -> Self {
+                styx_math::Float::sin(self)
+            }
+            #[inline(always)]
+            fn cos(self) -> Self {
+                styx_math::Float::cos(self)
+            }
+            #[inline(always)]
+            fn tan(self) -> Self {
+                styx_math::Float::tan(self)
+            }
+            #[inline(always)]
+            fn sin_cos(self) -> (Self, Self) {
+                styx_math::Float::sin_cos(self)
+            }
+            #[inline(always)]
+            fn asin(self) -> Self {
+                styx_math::Float::asin(self)
+            }
+            #[inline(always)]
+            fn acos(self) -> Self {
+                styx_math::Float::acos(self)
+            }
+            #[inline(always)]
+            fn atan(self) -> Self {
+                styx_math::Float::atan(self)
+            }
+            #[inline(always)]
+            fn atan2(self, other: Self) -> Self {
+                styx_math::Float::atan2(self, other)
+            }
+            #[inline(always)]
+            fn tanh(self) -> Self {
+                styx_math::Float::tanh(self)
+            }
+        }
+    };
+}
+
+#[inline(always)]
+fn sqrt_f32_impl(x: f32) -> f32 {
+    #[cfg(eidos_riscv_f)]
+    {
+        let out: f32;
+        #[allow(unsafe_code)]
+        // SAFETY: `fsqrt.s` is a pure, IEEE-754 single-precision FPU instruction
+        // enabled only on RISC-V targets with the `F` extension (`eidos_riscv_f`).
+        unsafe {
+            core::arch::asm!(
+                "fsqrt.s {dst}, {src}",
+                dst = lateout(freg) out,
+                src = in(freg) x,
+                options(pure, nomem, nostack),
+            );
+        }
+        out
+    }
+    #[cfg(not(eidos_riscv_f))]
+    {
+        styx_math::Float::sqrt(x)
+    }
+}
+
+#[inline(always)]
+fn fma_f32_impl(x: f32, a: f32, b: f32) -> f32 {
+    #[cfg(eidos_riscv_f)]
+    {
+        let out: f32;
+        #[allow(unsafe_code)]
+        // SAFETY: `fmadd.s` is a pure, IEEE-754 single-precision fused multiply-add
+        // instruction enabled only on RISC-V targets with the `F` extension (`eidos_riscv_f`).
+        unsafe {
+            core::arch::asm!(
+                "fmadd.s {dst}, {x}, {a}, {b}",
+                dst = lateout(freg) out,
+                x = in(freg) x,
+                a = in(freg) a,
+                b = in(freg) b,
+                options(pure, nomem, nostack),
+            );
+        }
+        out
+    }
+    #[cfg(not(eidos_riscv_f))]
+    {
+        styx_math::Float::mul_add(x, a, b)
+    }
+}
+
+#[inline(always)]
+fn sqrt_f64_impl(x: f64) -> f64 {
+    #[cfg(eidos_riscv_d)]
+    {
+        let out: f64;
+        #[allow(unsafe_code)]
+        // SAFETY: `fsqrt.d` is a pure, IEEE-754 double-precision FPU instruction
+        // enabled only on RISC-V targets with the `D` extension (`eidos_riscv_d`).
+        unsafe {
+            core::arch::asm!(
+                "fsqrt.d {dst}, {src}",
+                dst = lateout(freg) out,
+                src = in(freg) x,
+                options(pure, nomem, nostack),
+            );
+        }
+        out
+    }
+    #[cfg(not(eidos_riscv_d))]
+    {
+        styx_math::Float::sqrt(x)
+    }
+}
+
+#[inline(always)]
+fn fma_f64_impl(x: f64, a: f64, b: f64) -> f64 {
+    #[cfg(eidos_riscv_d)]
+    {
+        let out: f64;
+        #[allow(unsafe_code)]
+        // SAFETY: `fmadd.d` is a pure, IEEE-754 double-precision fused multiply-add
+        // instruction enabled only on RISC-V targets with the `D` extension (`eidos_riscv_d`).
+        unsafe {
+            core::arch::asm!(
+                "fmadd.d {dst}, {x}, {a}, {b}",
+                dst = lateout(freg) out,
+                x = in(freg) x,
+                a = in(freg) a,
+                b = in(freg) b,
+                options(pure, nomem, nostack),
+            );
+        }
+        out
+    }
+    #[cfg(not(eidos_riscv_d))]
+    {
+        styx_math::Float::mul_add(x, a, b)
+    }
+}
+
+impl_float_delegate!(f32, sqrt_f32_impl, fma_f32_impl);
+impl_float_delegate!(f64, sqrt_f64_impl, fma_f64_impl);
 
 #[cfg(test)]
 mod tests {
