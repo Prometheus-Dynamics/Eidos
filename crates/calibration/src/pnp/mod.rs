@@ -39,6 +39,7 @@ pub mod f32_multicam;
 pub mod f32_multitag;
 pub mod f32_ray;
 mod f32_square;
+pub mod f32_undistort;
 mod general;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
@@ -58,7 +59,8 @@ pub use f32_filter::{
 };
 pub use f32_focal::{
     FocalEstimateF32, FocalSanityCheckF32, MAX_FOCAL_SAMPLES_F32, OnlineFocalEstimatorF32,
-    check_pinhole_focal_sanity_f32, estimate_pinhole_focal_from_squares_f32,
+    check_pinhole_focal_sanity_f32, estimate_pinhole_focal_from_distorted_squares_f32,
+    estimate_pinhole_focal_from_squares_f32,
 };
 pub use f32_multicam::{
     CameraExtrinsicF32, MultiCamConfigF32, MultiCamPoseSolutionF32, MultiCamTagObservationF32,
@@ -77,6 +79,10 @@ pub use f32_square::{
     SquarePoseSolutionF32, ippe_square_f32, project_camera_point_f32, project_se3_axes_f32,
     project_se3_axes_prepared_f32, project_se3_cube_f32, project_se3_cube_prepared_f32,
     solve_square_pnp_f32, solve_square_pnp_prepared_f32, unproject_pixel_f32,
+};
+pub use f32_undistort::{
+    CameraDistortionF32, PinholeIntrinsicsF32, distort_point_brown_conrady_f32,
+    distort_quad_corners_f32, undistort_point_brown_conrady_f32, undistort_quad_corners_f32,
 };
 pub use general::{
     P3pSolutions, PnpMethod, PnpRansacConfig, PnpRansacResult, PnpRansacSample, PnpSolver, epnp,

@@ -272,6 +272,20 @@ pub fn run_aruco_smoke() -> EidosResult<ArucoSmokeSummary> {
                 let mut online_focal = eidos_aruco::OnlineFocalEstimatorF32::<8>::new(80.0, 60.0);
                 let _ = online_focal.push_square(&sol.corners);
                 let _ = online_focal.check_sanity(180.0, 0.20);
+                let intr = eidos_aruco::PinholeIntrinsicsF32::new(180.0, 180.0, 80.0, 60.0);
+                let dist = eidos_aruco::CameraDistortionF32::new(-0.35, 0.12, 0.002, -0.001, 0.0);
+                let _d_pt = eidos_aruco::distort_point_brown_conrady_f32(
+                    sol.corners[0][0],
+                    sol.corners[0][1],
+                    &intr,
+                    &dist,
+                );
+                let _u_quad = eidos_aruco::undistort_quad_corners_f32(&sol.corners, &intr, &dist);
+                let _f_dist = eidos_aruco::estimate_pinhole_focal_from_distorted_squares_f32(
+                    &[sol.corners],
+                    &intr,
+                    &dist,
+                );
                 let mut filter = eidos_aruco::Se3OneEuroFilterF32::default();
                 let _ = filter.update(mt.camera_from_field, 1.0 / 60.0);
                 let _ = filter.update(tracked_pose, 1.0 / 60.0);

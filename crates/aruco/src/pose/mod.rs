@@ -53,17 +53,18 @@ use crate::{
 };
 use eidos_calibration::{
     BoardTagObservationF32, CalibrationPointPair, CalibrationStatus, CameraCalibration,
-    CameraCalibrationF32, CameraExtrinsics, CoplanarDisambiguationConfigF32,
+    CameraCalibrationF32, CameraDistortionF32, CameraExtrinsics, CoplanarDisambiguationConfigF32,
     CoplanarDisambiguationResultF32, FocalEstimateF32, GridBoardLayoutF32, Homography3,
     INTRINSIC_PARAMETERS, KnownTagPoses, MAX_BOARD_OBSERVATIONS_F32, MAX_FOCAL_SAMPLES_F32,
     MultiTagConfigF32, MultiTagPose, MultiTagPoseConfig, MultiTagPoseSolutionF32,
-    MultiTagPoseSolver, PixelCoordinate, PnpRefineConfig, Point2, Point3, PoseCandidateF32,
-    PreparedCameraF32, RotationMatrix3, Se3Transform, Se3TransformF32, SquarePoseSolution,
-    SquarePoseSolutionF32, TagCorners, Translation3, disambiguate_coplanar_poses_with_prior_f32,
-    estimate_grid_board_pose_f32, estimate_homography, estimate_pinhole_focal_from_squares_f32,
-    placement_sigma_covariance, project_camera_point, project_se3_axes_f32, project_se3_cube_f32,
-    se3_inverse, solve_square_pnp, solve_square_pnp_f32, solve_square_pnp_prepared_f32,
-    square_object_corners, unproject_pixel,
+    MultiTagPoseSolver, PinholeIntrinsicsF32, PixelCoordinate, PnpRefineConfig, Point2, Point3,
+    PoseCandidateF32, PreparedCameraF32, RotationMatrix3, Se3Transform, Se3TransformF32,
+    SquarePoseSolution, SquarePoseSolutionF32, TagCorners, Translation3,
+    disambiguate_coplanar_poses_with_prior_f32, estimate_grid_board_pose_f32, estimate_homography,
+    estimate_pinhole_focal_from_squares_f32, placement_sigma_covariance, project_camera_point,
+    project_se3_axes_f32, project_se3_cube_f32, se3_inverse, solve_square_pnp,
+    solve_square_pnp_f32, solve_square_pnp_prepared_f32, square_object_corners,
+    undistort_quad_corners_f32, unproject_pixel,
 };
 use eidos_core::EidosError;
 #[allow(unused_imports)]
@@ -829,6 +830,33 @@ pub fn estimate_tag_pose_solution_f32(
     Some(TagPoseSolutionF32 {
         id,
         corners: px,
+        solution,
+    })
+}
+
+/// Pure-`f32` closed-form IPPE full tag pose solution from raw distorted
+/// sub-pixel corners: undistorts only the 4 corners via
+/// [`undistort_quad_corners_f32`] and solves IPPE against the clean undistorted
+/// pinhole camera. Zero heap allocations and zero `f64` operations.
+pub fn estimate_tag_pose_solution_undistorted_f32(
+    id: u32,
+    corners: [PointF; 4],
+    intrinsics: &PinholeIntrinsicsF32,
+    dist: &CameraDistortionF32,
+    tag_size_meters: f32,
+) -> Option<TagPoseSolutionF32> {
+    let raw = [
+        [corners[0].x, corners[0].y],
+        [corners[1].x, corners[1].y],
+        [corners[2].x, corners[2].y],
+        [corners[3].x, corners[3].y],
+    ];
+    let rectified = undistort_quad_corners_f32(&raw, intrinsics, dist);
+    let pinhole = intrinsics.to_pinhole_calibration();
+    let solution = solve_square_pnp_f32(&rectified, tag_size_meters, &pinhole)?;
+    Some(TagPoseSolutionF32 {
+        id,
+        corners: rectified,
         solution,
     })
 }

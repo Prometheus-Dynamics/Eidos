@@ -18,6 +18,7 @@
 //! division, and zero `libm` trig/exp/sqrt calls.
 
 use super::f32_square::{homography_unit_square_f32, sqrt_nonneg_f32};
+use super::f32_undistort::{CameraDistortionF32, PinholeIntrinsicsF32, undistort_quad_corners_f32};
 
 /// Maximum per-quad focal samples accumulated on the stack for one-shot
 /// estimation ([`estimate_pinhole_focal_from_squares_f32`]).
@@ -240,6 +241,34 @@ pub fn estimate_pinhole_focal_from_squares_f32(
             break;
         }
         if let Some(sample) = focal_sample_from_square_f32(quad, cx, cy) {
+            samples[count] = sample;
+            count += 1;
+        }
+    }
+    consensus_from_samples(&mut samples[..count])
+}
+
+/// Distortion-aware [`estimate_pinhole_focal_from_squares_f32`]: undistorts
+/// only the 4 corners of each detected square under Brown-Conrady `dist` on the
+/// stack (zero heap allocations) before solving Zhang's planar-square focal
+/// constraints.
+pub fn estimate_pinhole_focal_from_distorted_squares_f32(
+    quads: &[[[f32; 2]; 4]],
+    intrinsics: &PinholeIntrinsicsF32,
+    dist: &CameraDistortionF32,
+) -> Option<FocalEstimateF32> {
+    if dist.is_zero() {
+        return estimate_pinhole_focal_from_squares_f32(quads, intrinsics.cx, intrinsics.cy);
+    }
+    let mut samples = [FocalSampleF32::default(); MAX_FOCAL_SAMPLES_F32];
+    let mut count = 0usize;
+    for quad in quads {
+        if count >= MAX_FOCAL_SAMPLES_F32 {
+            break;
+        }
+        let rectified = undistort_quad_corners_f32(quad, intrinsics, dist);
+        if let Some(sample) = focal_sample_from_square_f32(&rectified, intrinsics.cx, intrinsics.cy)
+        {
             samples[count] = sample;
             count += 1;
         }
