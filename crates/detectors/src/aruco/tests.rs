@@ -3098,6 +3098,86 @@ fn discovery_slices_eliminates_full_searches_and_recalls_boundary_appearing_disa
     let mut ids: Vec<u32> = out.validated.kept.items.iter().map(|d| d.id).collect();
     ids.sort_unstable();
     assert_eq!(ids, vec![1, 2, 4, 5, 9]);
+
+    // Dense clutter test: stamp 350+ high-contrast hollow squares across the
+    // background and verify discovery_slices + RunComponentFilter (tracked skip
+    // boxes + max_kept component cap) still recalls all 5 tags with 0 fulls!
+    let mut cluttered_r8 = multi_tag_scene(ArucoDictionaryKind::AprilTag16h5, w, h, &base_tags);
+    {
+        let mut w_view = cluttered_r8.write().expect("writable");
+        let plane = w_view.plane(0).expect("plane0");
+        let stride = plane.stride;
+        let data = plane.data;
+        for gy in (24..h - 32).step_by(40) {
+            for gx in (24..w - 32).step_by(40) {
+                let near_tag = base_tags.iter().any(|&(_, tx, ty, c)| {
+                    let s = c * 6 + 24;
+                    gx + 24 >= tx.saturating_sub(16)
+                        && gx <= tx + s
+                        && gy + 24 >= ty.saturating_sub(16)
+                        && gy <= ty + s
+                });
+                if near_tag {
+                    continue;
+                }
+                for dy in 0..20usize {
+                    let row = (gy + dy) * stride;
+                    for dx in 0..20usize {
+                        let border = dy < 4 || dy >= 16 || dx < 4 || dx >= 16;
+                        data[row + gx + dx] = if border { 24 } else { 225 };
+                    }
+                }
+            }
+        }
+    }
+    let (cluttered_uyvy, _) = pack_r8_to_direct_format(&cluttered_r8, FourCc::UYVY);
+    let mut det_clutter = TrackedTagDetector::new_fast_coarse(dict)
+        .with_discovery_slices(6)
+        .with_max_discovery_quads_per_slice(24);
+    for f in 0..8 {
+        let rep = det_clutter
+            .apply_frame_into(&cluttered_uyvy, &mut out)
+            .expect("cluttered");
+        assert!(
+            rep.plan.full_search.is_none(),
+            "clutter frame {f} full search"
+        );
+    }
+    let mut c_ids: Vec<u32> = out.validated.kept.items.iter().map(|d| d.id).collect();
+    c_ids.sort_unstable();
+    assert_eq!(
+        c_ids,
+        vec![1, 2, 3, 4, 5],
+        "discovery_slices + RunComponentFilter must recall all 5 tags in dense background clutter"
+    );
+
+    // Multi-core (worker_count = 2) regression test: exercises parallel
+    // `apply_box_downscaled_compact_runs_row_range_with_executor` sub-band
+    // merging across all 6 slices on 1280x960 UYVY (`level_shift = 2`) and
+    // verifies bit-exact parity with serial `InlineExecutor`.
+    let exec2 = TestScopedExecutor(&[1, 1]);
+    let mut det_par = TrackedTagDetector::new_fast_coarse(dict)
+        .with_discovery_slices(6)
+        .with_max_discovery_quads_per_slice(24);
+    let mut det_ser = TrackedTagDetector::new_fast_coarse(dict)
+        .with_discovery_slices(6)
+        .with_max_discovery_quads_per_slice(24);
+    let mut out_par = TrackedTagOutput::default();
+    let mut out_ser = TrackedTagOutput::default();
+    for f in 0..8 {
+        let frame = if f < 6 { &uyvy_base } else { &cluttered_uyvy };
+        let rp = det_par
+            .apply_frame_into_with_executor(frame, &mut out_par, &exec2)
+            .expect("2-core sliced discovery");
+        let rs = det_ser
+            .apply_frame_into(frame, &mut out_ser)
+            .expect("1-core sliced discovery");
+        assert_eq!(rp.discovery_slice, rs.discovery_slice);
+        assert_eq!(out_par.validated.kept.items, out_ser.validated.kept.items);
+    }
+    let mut p_ids: Vec<u32> = out_par.validated.kept.items.iter().map(|d| d.id).collect();
+    p_ids.sort_unstable();
+    assert_eq!(p_ids, vec![1, 2, 3, 4, 5]);
 }
 
 #[test]
@@ -3148,6 +3228,38 @@ fn bench_discovery_slices_100f_p50_p90_p99_max() {
         )
     };
 
+    let make_uyvy_cluttered = |tags: &[(u32, usize, usize, usize)]| {
+        let mut r8 = multi_tag_scene(ArucoDictionaryKind::AprilTag16h5, w, h, tags);
+        {
+            let mut w_view = r8.write().expect("writable");
+            let plane = w_view.plane(0).expect("plane0");
+            let stride = plane.stride;
+            let data = plane.data;
+            for gy in (24..h - 32).step_by(40) {
+                for gx in (24..w - 32).step_by(40) {
+                    let near_tag = tags.iter().any(|&(_, tx, ty, c)| {
+                        let s = c * 6 + 24;
+                        gx + 24 >= tx.saturating_sub(16)
+                            && gx <= tx + s
+                            && gy + 24 >= ty.saturating_sub(16)
+                            && gy <= ty + s
+                    });
+                    if near_tag {
+                        continue;
+                    }
+                    for dy in 0..20usize {
+                        let row = (gy + dy) * stride;
+                        for dx in 0..20usize {
+                            let border = dy < 4 || dy >= 16 || dx < 4 || dx >= 16;
+                            data[row + gx + dx] = if border { 24 } else { 225 };
+                        }
+                    }
+                }
+            }
+        }
+        pack_r8_to_direct_format(&r8, FourCc::UYVY).0
+    };
+
     let uyvy_frames = [
         make_uyvy(&tags_a0),
         make_uyvy(&tags_a1),
@@ -3164,10 +3276,19 @@ fn bench_discovery_slices_100f_p50_p90_p99_max() {
         make_bggr(&tags_c0),
         make_bggr(&tags_c1),
     ];
+    let cluttered_uyvy_frames = [
+        make_uyvy_cluttered(&tags_a0),
+        make_uyvy_cluttered(&tags_a1),
+        make_uyvy_cluttered(&tags_b0),
+        make_uyvy_cluttered(&tags_b1),
+        make_uyvy_cluttered(&tags_c0),
+        make_uyvy_cluttered(&tags_c1),
+    ];
 
     for (fmt_name, frames) in [
-        ("1280x960 UYVY ", &uyvy_frames),
-        ("1280x960 BGGR8", &bggr_frames),
+        ("1280x960 UYVY        ", &uyvy_frames),
+        ("1280x960 BGGR8       ", &bggr_frames),
+        ("1280x960 UYVY CLUTTER", &cluttered_uyvy_frames),
     ] {
         for (label, slices, full_every) in [
             ("BEFORE monolithic (every=50)", 0u8, 50u32),

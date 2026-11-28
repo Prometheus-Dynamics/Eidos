@@ -263,6 +263,15 @@ pub fn run_aruco_smoke() -> EidosResult<ArucoSmokeSummary> {
                 );
                 let _ = board_tracker.update(&board_obs, &prep, 1.0 / 60.0);
                 let _ = board_tracker.update(&board_obs, &prep, 1.0 / 60.0);
+                let _focal_est = eidos_aruco::estimate_pinhole_focal_from_detections_f32(
+                    &tracked_out.validated.kept,
+                    Some(&tracked_out.refined),
+                    80.0,
+                    60.0,
+                );
+                let mut online_focal = eidos_aruco::OnlineFocalEstimatorF32::<8>::new(80.0, 60.0);
+                let _ = online_focal.push_square(&sol.corners);
+                let _ = online_focal.check_sanity(180.0, 0.20);
                 let mut filter = eidos_aruco::Se3OneEuroFilterF32::default();
                 let _ = filter.update(mt.camera_from_field, 1.0 / 60.0);
                 let _ = filter.update(tracked_pose, 1.0 / 60.0);

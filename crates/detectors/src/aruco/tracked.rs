@@ -2632,6 +2632,8 @@ impl TrackedTagDetector {
         }
 
         let _stage = StageScope::enter("tag.discovery_slice");
+        let cap = usize::from(cfg.max_discovery_quads_per_slice);
+        let max_kept_components = cap.saturating_mul(3);
         let can_fuse = self.search.can_fuse_box_downscale()
             && matches!(level, LevelInput::Lazy { frame, .. } if is_box_downscale_luma_source(frame));
         let pixels = if can_fuse {
@@ -2640,9 +2642,50 @@ impl TrackedTagDetector {
             };
             let shift = u32::from(lazy.shift);
             let scale = 1u32 << shift;
+            let level_w = level_size.0 as usize;
             let level_h = level_size.1 as usize;
             let row_start = (y0_px >> shift) as usize;
             let row_end = (y1_px.div_ceil(scale) as usize).min(level_h);
+            let band_h = row_end.saturating_sub(row_start);
+            // Project already-tracked detections into this strip's local level
+            // coordinates so Suzuki-Abe / Douglas-Peucker skips their borders
+            // and interior bit cells before painting or walking contours.
+            let mut skip_boxes = [[0u16; 4]; 64];
+            let mut n_skip = 0usize;
+            if band_h > 0 && level_w > 0 && !out.refined.items.is_empty() {
+                let max_x_i = (level_w - 1) as i32;
+                let max_y_i = (band_h - 1) as i32;
+                let r_start_i = row_start as i32;
+                let r_end_i = row_end as i32;
+                for known in &out.refined.items {
+                    if n_skip >= skip_boxes.len() {
+                        break;
+                    }
+                    let (mut min_x, mut max_x) = (known.corners[0].x, known.corners[0].x);
+                    let (mut min_y, mut max_y) = (known.corners[0].y, known.corners[0].y);
+                    for p in &known.corners[1..] {
+                        min_x = min_x.min(p.x);
+                        max_x = max_x.max(p.x);
+                        min_y = min_y.min(p.y);
+                        max_y = max_y.max(p.y);
+                    }
+                    let ly0 = ((min_y as i32) >> shift) - 2;
+                    let ly1 = ((max_y as i32) >> shift) + 2;
+                    if ly1 < r_start_i || ly0 >= r_end_i {
+                        continue;
+                    }
+                    let lx0 = (((min_x as i32) >> shift) - 2).clamp(0, max_x_i) as u16;
+                    let lx1 = (((max_x as i32) >> shift) + 2).clamp(0, max_x_i) as u16;
+                    let by0 = (ly0 - r_start_i).clamp(0, max_y_i) as u16;
+                    let by1 = (ly1 - r_start_i).clamp(0, max_y_i) as u16;
+                    skip_boxes[n_skip] = [lx0, by0, lx1, by1];
+                    n_skip += 1;
+                }
+            }
+            let filter = eidos_aruco::RunComponentFilter {
+                skip_boxes: &skip_boxes[..n_skip],
+                max_kept: max_kept_components,
+            };
             self.search
                 .apply_box_downscaled_row_range_into_with_executor(
                     frame,
@@ -2650,6 +2693,7 @@ impl TrackedTagDetector {
                     row_start,
                     row_end,
                     level_h,
+                    filter,
                     &mut self.window_quads,
                     exec,
                 )?
@@ -2697,7 +2741,6 @@ impl TrackedTagDetector {
             return Ok(());
         }
         // Hard per-slice decode cap so cluttered scenes can never spike MAX.
-        let cap = usize::from(cfg.max_discovery_quads_per_slice);
         if cap > 0 && self.window_subpixel.items.len() > cap {
             self.window_subpixel
                 .items
@@ -4230,6 +4273,7 @@ impl TrackWindowSearch {
         row_start: usize,
         row_end: usize,
         level_height: usize,
+        filter: eidos_aruco::RunComponentFilter<'_>,
         quads: &mut ArucoQuads,
         exec: &impl eidos_core::BandExecutor,
     ) -> EidosResult<u64> {
@@ -4247,7 +4291,7 @@ impl TrackWindowSearch {
         drop(stage);
         let _stage = StageScope::enter("tag.quads");
         self.quad_finder
-            .apply_runs_into_with_executor(&self.runs, quads, exec)?;
+            .apply_runs_filtered_into_with_executor(&self.runs, filter, quads, exec)?;
         let band_h = self.runs.height() as i32;
         let y_off = row_start as i32;
         let clip_top = row_start > 0;

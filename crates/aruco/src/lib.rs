@@ -70,17 +70,19 @@ pub use eidos_calibration::{
     BoardPoseTrackResultF32, BoardTagObservationF32, CalibrationStatus, CameraCalibration,
     CameraCalibrationF32, CameraExtrinsicF32, CameraExtrinsics, CameraIntrinsics,
     CoplanarDisambiguationConfigF32, CoplanarDisambiguationResultF32, DistortionCoefficients,
-    GridBoardLayoutF32, KnownTag, KnownTagPoses, LensModel, MAX_BOARD_OBSERVATIONS_F32,
-    MultiCamConfigF32, MultiCamPoseSolutionF32, MultiCamTagObservationF32, MultiTagConfigF32,
-    MultiTagPose, MultiTagPoseConfig, MultiTagPoseSolutionF32, MultiTagTagPose,
-    OneEuroPoseConfigF32, PnpRefineConfig, PoseCandidate, PoseCandidateF32, PreparedCameraF32,
-    Se3F32, Se3OneEuroFilterF32, Se3TransformF32, SquarePoseSolution, SquarePoseSolutionF32,
+    FocalEstimateF32, FocalSanityCheckF32, GridBoardLayoutF32, KnownTag, KnownTagPoses, LensModel,
+    MAX_BOARD_OBSERVATIONS_F32, MAX_FOCAL_SAMPLES_F32, MultiCamConfigF32, MultiCamPoseSolutionF32,
+    MultiCamTagObservationF32, MultiTagConfigF32, MultiTagPose, MultiTagPoseConfig,
+    MultiTagPoseSolutionF32, MultiTagTagPose, OneEuroPoseConfigF32, OnlineFocalEstimatorF32,
+    PnpRefineConfig, PoseCandidate, PoseCandidateF32, PreparedCameraF32, Se3F32,
+    Se3OneEuroFilterF32, Se3TransformF32, SquarePoseSolution, SquarePoseSolutionF32,
     TagFieldObservationF32, TagFieldPoseF32, TemporalBoardPoseConfigF32,
     TemporalGridBoardPoseTrackerF32, TemporalTagPoseConfigF32, TemporalTagPoseTrackerF32,
-    disambiguate_coplanar_poses_f32, disambiguate_coplanar_poses_with_prior_f32,
-    estimate_grid_board_pose_f32, estimate_multicam_field_pose_f32, estimate_multitag_pose_f32,
-    intersect_ray_plane_f32, placement_sigma_covariance, project_pixel_to_plane_f32,
-    try_unproject_pixel_ray_f32, unproject_pixel_ray_f32,
+    check_pinhole_focal_sanity_f32, disambiguate_coplanar_poses_f32,
+    disambiguate_coplanar_poses_with_prior_f32, estimate_grid_board_pose_f32,
+    estimate_multicam_field_pose_f32, estimate_multitag_pose_f32,
+    estimate_pinhole_focal_from_squares_f32, intersect_ray_plane_f32, placement_sigma_covariance,
+    project_pixel_to_plane_f32, try_unproject_pixel_ray_f32, unproject_pixel_ray_f32,
 };
 use eidos_core::EidosError;
 use eidos_core::sync::{Mutex, OnceLock};
@@ -163,6 +165,7 @@ pub use dictionary::dictionary;
 pub use dictionary::hamming_bytes;
 /// The state of a sliced pass ([`ArucoMaskPrep::advance_runs_slices`],
 /// [`CandidateQuadFinder::advance_runs_slices`]).
+pub use eidos_contour::RunComponentFilter;
 pub use eidos_contour::RunQuadSlices;
 pub use eidos_mask::CompactRunSlices;
 pub use eidos_mask::{CompactRunImage, RowRun};
@@ -198,6 +201,7 @@ mod tests;
 pub use dictionary::detector_boundary;
 pub use pose::disambiguate_coplanar_tag_poses_f32;
 pub use pose::estimate_grid_board_pose_from_detections_f32;
+pub use pose::estimate_pinhole_focal_from_detections_f32;
 pub use pose::estimate_tag_homography;
 pub use pose::estimate_tag_homography_from_corners;
 pub use pose::estimate_tag_pose;

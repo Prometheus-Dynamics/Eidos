@@ -129,6 +129,27 @@ impl CandidateQuadFinder {
         Ok(report)
     }
 
+    /// Parallel [`Self::apply_runs_into`] with optional pre-walk component
+    /// pruning (`skip_boxes` for already-tracked tags + `max_kept` clutter cap).
+    pub fn apply_runs_filtered_into_with_executor(
+        &mut self,
+        runs: &CompactRunImage,
+        filter: eidos_contour::RunComponentFilter<'_>,
+        dst: &mut ArucoQuads,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<CandidateQuadRunsReport> {
+        self.candidate_buffer.clear();
+        let report = self.inner.apply_runs_quads_filtered_into_with_executor(
+            runs,
+            filter,
+            &mut self.candidate_buffer,
+            exec,
+        )?;
+        dst.items.clear();
+        append_candidates_to_quads(self.candidate_buffer.as_slice(), dst)?;
+        Ok(report)
+    }
+
     /// The settings of [`CandidateQuadFinder::apply_runs_into`]'s run route
     /// (a GPU route's), `None` where it refuses the run route.
     #[doc(hidden)]

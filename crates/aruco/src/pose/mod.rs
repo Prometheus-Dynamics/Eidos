@@ -54,12 +54,13 @@ use crate::{
 use eidos_calibration::{
     BoardTagObservationF32, CalibrationPointPair, CalibrationStatus, CameraCalibration,
     CameraCalibrationF32, CameraExtrinsics, CoplanarDisambiguationConfigF32,
-    CoplanarDisambiguationResultF32, GridBoardLayoutF32, Homography3, INTRINSIC_PARAMETERS,
-    KnownTagPoses, MAX_BOARD_OBSERVATIONS_F32, MultiTagConfigF32, MultiTagPose, MultiTagPoseConfig,
-    MultiTagPoseSolutionF32, MultiTagPoseSolver, PixelCoordinate, PnpRefineConfig, Point2, Point3,
-    PoseCandidateF32, PreparedCameraF32, RotationMatrix3, Se3Transform, Se3TransformF32,
-    SquarePoseSolution, SquarePoseSolutionF32, TagCorners, Translation3,
-    disambiguate_coplanar_poses_with_prior_f32, estimate_grid_board_pose_f32, estimate_homography,
+    CoplanarDisambiguationResultF32, FocalEstimateF32, GridBoardLayoutF32, Homography3,
+    INTRINSIC_PARAMETERS, KnownTagPoses, MAX_BOARD_OBSERVATIONS_F32, MAX_FOCAL_SAMPLES_F32,
+    MultiTagConfigF32, MultiTagPose, MultiTagPoseConfig, MultiTagPoseSolutionF32,
+    MultiTagPoseSolver, PixelCoordinate, PnpRefineConfig, Point2, Point3, PoseCandidateF32,
+    PreparedCameraF32, RotationMatrix3, Se3Transform, Se3TransformF32, SquarePoseSolution,
+    SquarePoseSolutionF32, TagCorners, Translation3, disambiguate_coplanar_poses_with_prior_f32,
+    estimate_grid_board_pose_f32, estimate_homography, estimate_pinhole_focal_from_squares_f32,
     placement_sigma_covariance, project_camera_point, project_se3_axes_f32, project_se3_cube_f32,
     se3_inverse, solve_square_pnp, solve_square_pnp_f32, solve_square_pnp_prepared_f32,
     square_object_corners, unproject_pixel,
@@ -1041,6 +1042,32 @@ pub fn estimate_grid_board_pose_from_detections_f32(
         };
     }
     estimate_grid_board_pose_f32(layout, &obs[..count], camera, config)
+}
+
+/// Zero-allocation pure-`f32` on-chip pinhole focal-length estimation directly
+/// from [`ArucoDetections`] (and optional sub-pixel [`RefinedCorners`]), given
+/// known principal point `(cx, cy)`.
+pub fn estimate_pinhole_focal_from_detections_f32(
+    detections: &ArucoDetections,
+    corners: Option<&RefinedCorners>,
+    cx: f32,
+    cy: f32,
+) -> Option<FocalEstimateF32> {
+    let len = detections.items.len();
+    if let Some(refined) = corners
+        && refined.items.len() != len
+    {
+        return None;
+    }
+    let count = len.min(MAX_FOCAL_SAMPLES_F32);
+    if count == 0 {
+        return None;
+    }
+    let mut quads = [[[0.0f32; 2]; 4]; MAX_FOCAL_SAMPLES_F32];
+    for (idx, det) in detections.items.iter().take(count).enumerate() {
+        quads[idx] = detection_corners_f32(det, corners, idx);
+    }
+    estimate_pinhole_focal_from_squares_f32(&quads[..count], cx, cy)
 }
 
 pub fn project_tag_corners(
