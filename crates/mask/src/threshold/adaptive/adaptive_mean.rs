@@ -658,10 +658,10 @@ impl AdaptiveMeanThreshold {
         )
     }
 
-    /// Fuses 2x2 (`shift == 1`) or 4x4 (`shift == 2`) box downscaling of a
-    /// direct-luma `src` frame directly with radius-3 adaptive-mean compact-run
-    /// extraction over the downscaled row range `row_start..row_end` across
-    /// `exec`.
+    /// Fuses 2x2 (`shift == 1`), 4x4 (`shift == 2`), or bandwidth-reduced 8x
+    /// coarse (`shift == 3`) box downscaling of a direct-luma `src` frame
+    /// directly with radius-3 adaptive-mean compact-run extraction over the
+    /// downscaled row range `row_start..row_end` across `exec`.
     ///
     /// Produces bit-for-bit identical runs to cropping rows `row_start..row_end`
     /// out of the full-frame downscaled compact-run image (including exact
@@ -678,9 +678,9 @@ impl AdaptiveMeanThreshold {
         polarity: ThresholdPolarity,
         exec: &impl eidos_core::BandExecutor,
     ) -> EidosResult<()> {
-        if self.config.radius != 3 || (shift != 1 && shift != 2) {
+        if self.config.radius != 3 || !(1..=3).contains(&shift) {
             return Err(EidosError::InvalidFrameDescriptor {
-                reason: "fused box-downscale adaptive mean requires radius == 3 and shift in {1, 2}",
+                reason: "fused box-downscale adaptive mean requires radius == 3 and shift in {1, 2, 3}",
             });
         }
         let Some(fmt) = eidos_frame::DirectLumaFormat::from_frame(src) else {

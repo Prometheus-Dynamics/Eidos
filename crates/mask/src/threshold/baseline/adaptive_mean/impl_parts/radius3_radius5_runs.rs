@@ -778,7 +778,26 @@ pub(crate) fn adaptive_mean_radius3_box_downscaled_compact_runs_range(
     let produce_row = |ring: &mut [u8], y: usize| {
         let slot = (y & 7) * row_stride;
         let out = &mut ring[slot..slot + width];
-        if shift == 2 {
+        if shift == 3 {
+            let (s0, s1) = match fmt {
+                eidos_frame::DirectLumaFormat::Plane1Bpp
+                | eidos_frame::DirectLumaFormat::Bayer8 => {
+                    let r2 = (y * 8 + 2) * src_stride;
+                    (r2, r2 + src_stride)
+                }
+                _ => {
+                    let r4 = (y * 8 + 4) * src_stride;
+                    (r4, r4)
+                }
+            };
+            eidos_frame::box8_coarse_row_direct(
+                fmt,
+                &src_data[s0..s0 + src_row_bytes],
+                &src_data[s1..s1 + src_row_bytes],
+                out,
+                width,
+            );
+        } else if shift == 2 {
             let s0 = (y * 4) * src_stride;
             let s1 = s0 + src_stride;
             let s2 = s1 + src_stride;

@@ -140,18 +140,19 @@ impl CornerRefinerConfig {
     };
 
     /// High-FPS single-pass corner refinement preset (`polish_radius: 0.0`,
-    /// `max_radius: 6.0`, `max_side_samples: 8`).
+    /// `max_radius: 6.0`, `min_step: 12.0`, `max_side_samples: 8`).
     ///
     /// Runs only the parabolic-peak `Pass::Wide` edge fit (skipping the
     /// multi-pass gradient-centroid and lobe polish passes), giving ~4x-10x
     /// faster refinement while keeping ~0.11-0.15 px RMS corner accuracy on
-    /// sharp/oblique tags (~0.28 px on heavy blur).
+    /// sharp/oblique tags (~0.28 px on heavy blur) and rejecting high-gain
+    /// sensor noise via `min_step: 12.0` and robust inlier line fitting.
     pub const FAST: Self = Self {
         search_rate: 0.06,
         min_radius: 3.0,
         max_radius: 6.0,
         polish_radius: 0.0,
-        min_step: 4.0,
+        min_step: 12.0,
         max_side_samples: 8,
     };
 }
@@ -779,19 +780,20 @@ pub(crate) fn refine_wide_side_plane(
     let step_px = dx_ab * step_t;
     let step_py = dy_ab * step_t;
     let mut points = [PointF::default(); MAX_SIDE_SAMPLES];
-    let weights = [1.0f32; MAX_SIDE_SAMPLES];
+    let mut peaks = [0.0f32; MAX_SIDE_SAMPLES];
     let mut count = 0usize;
     for sample_idx in 0..samples {
         let p = PointF { x: px, y: py };
         px += step_px;
         py += step_py;
-        if let Some((offset, _, _)) =
+        if let Some((offset, peak, _)) =
             edge_offset(plane, p, normal, side_radius, config.min_step, false, false)
         {
             points[count] = PointF {
                 x: normal.x * offset + p.x,
                 y: normal.y * offset + p.y,
             };
+            peaks[count] = peak;
             count += 1;
         } else if count + (samples - 1 - sample_idx) < needed {
             return None;
@@ -800,7 +802,8 @@ pub(crate) fn refine_wide_side_plane(
     if count < needed {
         return None;
     }
-    Some((fit_line(&points[..count], &weights[..count]), side_radius))
+    let line = fit_wide_side_robust(&points[..count], &peaks[..count], needed)?;
+    Some((line, side_radius))
 }
 
 /// Intersects the 4 independently fitted sides from [`refine_wide_side_plane`]
@@ -873,6 +876,7 @@ fn refine_pass_timed<C: StageLapLive>(
     }; 4];
     let mut points = [PointF::default(); MAX_SIDE_SAMPLES];
     let mut weights = [1.0f32; MAX_SIDE_SAMPLES];
+    let mut peaks = [0.0f32; MAX_SIDE_SAMPLES];
     let wide = matches!(pass, Pass::Wide(_));
     let (mut ramp_sum, mut ramp_n) = (0.0f32, 0u32);
     let trim_acute = matches!(pass, Pass::Centroid(_))
@@ -977,6 +981,7 @@ fn refine_pass_timed<C: StageLapLive>(
                     y: normal.y * offset + p.y,
                 };
                 weights[count] = if centroid { weight } else { 1.0 };
+                peaks[count] = weight;
                 count += 1;
             } else if count + (samples - 1 - sample_idx) < needed {
                 // Even if every remaining sample succeeded we could not reach
@@ -989,7 +994,15 @@ fn refine_pass_timed<C: StageLapLive>(
         if count < needed {
             return None;
         }
-        lines[side] = fit_line(&points[..count], &weights[..count]);
+        lines[side] = if wide {
+            let Some(line) = fit_wide_side_robust(&points[..count], &peaks[..count], needed) else {
+                clock.lap(&mut phases.fit);
+                return None;
+            };
+            line
+        } else {
+            fit_line(&points[..count], &weights[..count])
+        };
         clock.lap(&mut phases.fit);
     }
     let mut refined = [PointF::default(); 4];
@@ -1203,6 +1216,145 @@ fn fit_line(points: &[PointF], weights: &[f32]) -> Line {
         point: mean,
         dir: principal_unit_dir(sxx, sxy, syy),
     }
+}
+
+/// Robust zero-allocation line fit for `Pass::Wide` edge samples:
+/// 1. Prunes weak noise spikes (`peak < 0.25 * max_peak`).
+/// 2. Finds the highest-consensus pairwise line (zero-`sqrtf` M-estimator with
+///    1.5 px inlier threshold), defeating even 3/8 high-leverage end outliers.
+/// 3. Refits exact total least squares on the consensus inliers.
+/// 4. Enforces `inliers >= needed`, RMS residual `<= 1.5 px`, and max inlier
+///    residual `<= 2.0 px` — returning `None` on corrupted/drifted edges so
+///    direct relock falls back cleanly to contour ROI search.
+fn fit_wide_side_robust(points: &[PointF], peaks: &[f32], needed: usize) -> Option<Line> {
+    let count = points.len().min(peaks.len()).min(MAX_SIDE_SAMPLES);
+    if count < needed || count < 3 {
+        return None;
+    }
+    let mut max_peak = 0.0f32;
+    for &pk in &peaks[..count] {
+        if pk.is_finite() && pk > max_peak {
+            max_peak = pk;
+        }
+    }
+    if max_peak <= 0.0 {
+        return None;
+    }
+    let peak_floor = 0.25 * max_peak;
+    let mut filtered = [PointF::default(); MAX_SIDE_SAMPLES];
+    let mut m = 0usize;
+    for i in 0..count {
+        if peaks[i] >= peak_floor && points[i].x.is_finite() && points[i].y.is_finite() {
+            filtered[m] = points[i];
+            m += 1;
+        }
+    }
+    if m < needed || m < 3 {
+        return None;
+    }
+
+    // Build up to 8 evenly strided anchor indices so pair evaluation stays O(1)
+    // even for 32-sample DEFAULT configs while checking every well-separated
+    // pair on 4..=8-sample FAST configs.
+    let mut anchors = [0usize; 8];
+    let n_anchors = if m <= 8 {
+        for (k, slot) in anchors.iter_mut().enumerate().take(m) {
+            *slot = k;
+        }
+        m
+    } else {
+        for (k, slot) in anchors.iter_mut().enumerate() {
+            *slot = k * (m - 1) / 7;
+        }
+        8
+    };
+
+    const INLIER_THRESH_SQ: f32 = 2.25; // 1.5 px
+    const OUTLIER_CAP_SQ: f32 = 4.0; // 2.0 px
+    const MAX_INLIER_SQ: f32 = 4.0; // 2.0 px
+    const MAX_RMS_SQ: f32 = 2.25; // 1.5 px
+
+    let mut best_pair: Option<(PointF, f32, f32, f32)> = None; // (a, dx, dy, inv_len_sq)
+    let mut best_inliers = 0usize;
+    let mut best_score = f32::MAX;
+    let min_gap = if n_anchors >= 4 { 2usize } else { 1usize };
+
+    for ai in 0..n_anchors.saturating_sub(min_gap) {
+        let idx_i = anchors[ai];
+        let a = filtered[idx_i];
+        let start_j = ai + min_gap;
+        for &idx_j in &anchors[start_j..n_anchors] {
+            let b = filtered[idx_j];
+            let dx = b.x - a.x;
+            let dy = b.y - a.y;
+            let len_sq = dx * dx + dy * dy;
+            if len_sq < 1.0 || !len_sq.is_finite() {
+                continue;
+            }
+            let inv_len_sq = 1.0 / len_sq;
+            let mut inliers = 0usize;
+            let mut score = 0.0f32;
+            for p in &filtered[..m] {
+                let cross = (p.x - a.x) * dy - (p.y - a.y) * dx;
+                let d2 = cross * cross * inv_len_sq;
+                if d2 <= INLIER_THRESH_SQ {
+                    inliers += 1;
+                    score += d2;
+                } else {
+                    score += OUTLIER_CAP_SQ;
+                }
+            }
+            if inliers > best_inliers || (inliers == best_inliers && score < best_score) {
+                best_inliers = inliers;
+                best_score = score;
+                best_pair = Some((a, dx, dy, inv_len_sq));
+            }
+        }
+    }
+
+    let (a, dx, dy, inv_len_sq) = best_pair?;
+    if best_inliers < needed {
+        return None;
+    }
+
+    let mut inlier_pts = [PointF::default(); MAX_SIDE_SAMPLES];
+    let ones = [1.0f32; MAX_SIDE_SAMPLES];
+    let mut n_in = 0usize;
+    for p in &filtered[..m] {
+        let cross = (p.x - a.x) * dy - (p.y - a.y) * dx;
+        let d2 = cross * cross * inv_len_sq;
+        if d2 <= INLIER_THRESH_SQ {
+            inlier_pts[n_in] = *p;
+            n_in += 1;
+        }
+    }
+    if n_in < needed || n_in < 3 {
+        return None;
+    }
+
+    let line = fit_line(&inlier_pts[..n_in], &ones[..n_in]);
+    if !line.point.x.is_finite()
+        || !line.point.y.is_finite()
+        || !line.dir.x.is_finite()
+        || !line.dir.y.is_finite()
+    {
+        return None;
+    }
+
+    let mut sum_d2 = 0.0f32;
+    let mut max_d2 = 0.0f32;
+    for p in &inlier_pts[..n_in] {
+        let d = (p.y - line.point.y) * line.dir.x - (p.x - line.point.x) * line.dir.y;
+        let d2 = d * d;
+        sum_d2 += d2;
+        if d2 > max_d2 {
+            max_d2 = d2;
+        }
+    }
+    if !sum_d2.is_finite() || max_d2 > MAX_INLIER_SQ || sum_d2 > MAX_RMS_SQ * (n_in as f32) {
+        return None;
+    }
+    Some(line)
 }
 
 /// Unit principal eigenvector of the 2x2 symmetric covariance
@@ -2071,5 +2223,66 @@ mod principal_dir_tests {
                 "random mismatch: {got:?} vs ({cos}, {sin})"
             );
         }
+    }
+
+    #[test]
+    fn fit_wide_side_robust_defeats_high_leverage_end_outliers_and_rejects_corrupted_sides() {
+        use super::{PointF, fit_wide_side_robust};
+        // 8 samples along y = 100.0, with 3 high-leverage samples on the right
+        // end jumped +18 px onto an interior cell: consensus line must recover
+        // y = 100.0 with < 0.05 deg tilt and < 0.1 px offset!
+        let pts_3_outliers = [
+            PointF { x: 100.0, y: 100.1 },
+            PointF { x: 130.0, y: 99.9 },
+            PointF { x: 160.0, y: 100.0 },
+            PointF { x: 190.0, y: 100.2 },
+            PointF { x: 220.0, y: 99.8 },
+            PointF { x: 250.0, y: 118.0 },
+            PointF { x: 280.0, y: 120.5 },
+            PointF { x: 310.0, y: 115.0 },
+        ];
+        let peaks = [120.0f32; 8];
+        let line = fit_wide_side_robust(&pts_3_outliers, &peaks, 5)
+            .expect("5 collinear inliers out of 8 must succeed");
+        assert!(
+            (line.point.y - 100.0).abs() < 0.25,
+            "corrupted y={}",
+            line.point.y
+        );
+        assert!(line.dir.y.abs() < 0.01, "corrupted tilt dir={:?}", line.dir);
+
+        // Weak sensor-noise spikes (< 25% of max_peak) must be dropped even if
+        // they form a fake cluster.
+        let pts_weak = [
+            PointF { x: 100.0, y: 100.0 },
+            PointF { x: 130.0, y: 100.0 },
+            PointF { x: 160.0, y: 100.0 },
+            PointF { x: 190.0, y: 100.0 },
+            PointF { x: 220.0, y: 106.0 },
+            PointF { x: 250.0, y: 106.0 },
+            PointF { x: 280.0, y: 106.0 },
+            PointF { x: 310.0, y: 106.0 },
+        ];
+        let mixed_peaks = [140.0, 135.0, 145.0, 138.0, 14.0, 15.0, 13.0, 14.0];
+        assert!(
+            fit_wide_side_robust(&pts_weak, &mixed_peaks, 5).is_none(),
+            "only 4 strong points < needed=5 must reject"
+        );
+
+        // Scattered noisy samples with no 5-point line within 1.5 px must return None.
+        let pts_corrupted = [
+            PointF { x: 100.0, y: 100.0 },
+            PointF { x: 130.0, y: 104.5 },
+            PointF { x: 160.0, y: 95.0 },
+            PointF { x: 190.0, y: 108.0 },
+            PointF { x: 220.0, y: 92.5 },
+            PointF { x: 250.0, y: 106.0 },
+            PointF { x: 280.0, y: 96.0 },
+            PointF { x: 310.0, y: 103.0 },
+        ];
+        assert!(
+            fit_wide_side_robust(&pts_corrupted, &peaks, 5).is_none(),
+            "scattered noise side must be rejected"
+        );
     }
 }

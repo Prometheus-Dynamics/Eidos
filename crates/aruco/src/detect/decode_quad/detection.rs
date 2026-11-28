@@ -921,15 +921,46 @@ fn relock_range_into(
         if !refined.refined {
             continue;
         }
-        // Gate 2: displacement and scale consistency (0.75^2..1.33^2, zero `sqrtf`).
+        // Gate 2: displacement, per-side scale consistency (0.75^2..1.30^2 per
+        // individual side, blocking asymmetric trapezoid warps), and strict
+        // convexity — all zero `sqrtf`.
         if !corners_within_jump(&refined.corners, &cand.corners, max_jump_sq) {
             continue;
         }
-        let ref_side_sq_sum = relock_side_sq_sum(&refined.corners);
-        if !ref_side_sq_sum.is_finite()
-            || ref_side_sq_sum < pred_side_sq_sum * 0.5625
-            || ref_side_sq_sum > pred_side_sq_sum * 1.7689
-        {
+        let mut side_and_convex_ok = true;
+        let mut winding_sign = 0.0f32;
+        for k in 0..4 {
+            let a_p = cand.corners[k];
+            let b_p = cand.corners[(k + 1) & 3];
+            let pred_s2 = (b_p.x - a_p.x) * (b_p.x - a_p.x) + (b_p.y - a_p.y) * (b_p.y - a_p.y);
+
+            let a_r = refined.corners[k];
+            let b_r = refined.corners[(k + 1) & 3];
+            let rx = b_r.x - a_r.x;
+            let ry = b_r.y - a_r.y;
+            let ref_s2 = rx * rx + ry * ry;
+            if !ref_s2.is_finite()
+                || ref_s2 < 64.0
+                || ref_s2 < pred_s2 * 0.5625
+                || ref_s2 > pred_s2 * 1.69
+            {
+                side_and_convex_ok = false;
+                break;
+            }
+            let c_r = refined.corners[(k + 2) & 3];
+            let cross = rx * (c_r.y - b_r.y) - ry * (c_r.x - b_r.x);
+            if !cross.is_finite() || cross == 0.0 {
+                side_and_convex_ok = false;
+                break;
+            }
+            if winding_sign == 0.0 {
+                winding_sign = cross;
+            } else if (cross > 0.0) != (winding_sign > 0.0) {
+                side_and_convex_ok = false;
+                break;
+            }
+        }
+        if !side_and_convex_ok {
             continue;
         }
 

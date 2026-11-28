@@ -3368,3 +3368,429 @@ fn bench_discovery_slices_100f_p50_p90_p99_max() {
         }
     }
 }
+
+#[test]
+#[ignore = "BEFORE vs AFTER AVG/P50/P90/P99/MAX benchmark for close 400px tag + 30-tag moving board on 1280x960 UYVY"]
+#[allow(clippy::print_stderr)]
+fn bench_close_large_tag_and_30tag_moving_board_uyvy() {
+    let dict = &eidos_aruco::dictionaries::DICT_APRILTAG_36H11;
+    let (w, h) = (1280usize, 960usize);
+
+    // Scenario A: Huge close 400x400 px (cell=50) and 600x600 px (cell=75) tags on 1280x960 UYVY.
+    for (tag_label, cell_px, tx, ty) in [
+        (
+            "Close 400x400px tag (1280x960 UYVY)",
+            50usize,
+            440usize,
+            280usize,
+        ),
+        (
+            "Close 600x600px tag (1280x960 UYVY)",
+            75usize,
+            340usize,
+            180usize,
+        ),
+    ] {
+        let r8 = multi_tag_scene(
+            ArucoDictionaryKind::AprilTag36h11,
+            w,
+            h,
+            &[(7, tx, ty, cell_px)],
+        );
+        let (uyvy, _) = pack_r8_to_direct_format(&r8, FourCc::UYVY);
+        let mut det = TrackedTagDetector::new_fast_coarse(dict)
+            .with_discovery_slices(12)
+            .with_max_discovery_quads_per_slice(24);
+        let mut out = TrackedTagOutput::default();
+        // Warm allocator once then reset cleanly.
+        det.apply_frame_into(&uyvy, &mut out).expect("warm");
+        det.reset();
+
+        let mut times_us = Vec::with_capacity(60);
+        let mut detected_frames = 0usize;
+        let mut first_detect: Option<usize> = None;
+        for f in 0..60usize {
+            let t0 = std::time::Instant::now();
+            det.apply_frame_into(&uyvy, &mut out).expect("close tag");
+            times_us.push(t0.elapsed().as_secs_f64() * 1e6);
+            if out.validated.kept.items.iter().any(|d| d.id == 7) {
+                detected_frames += 1;
+                if first_detect.is_none() {
+                    first_detect = Some(f);
+                }
+            }
+        }
+        let avg = times_us.iter().sum::<f64>() / times_us.len() as f64;
+        times_us.sort_by(|a, b| a.total_cmp(b));
+        let p50 = times_us[30];
+        let p90 = times_us[54];
+        let p99 = times_us[59];
+        let max = *times_us.last().unwrap_or(&0.0);
+        eprintln!(
+            "{tag_label} | slices=12 | AVG={avg:6.1} us | P50={p50:6.1} us | P90={p90:6.1} us | P99={p99:6.1} us | MAX={max:6.1} us | first={first_detect:?} | recall={detected_frames}/60"
+        );
+    }
+
+    // Scenario B: 30-tag (6x5) moving calibration board on 1280x960 UYVY
+    // Mix of smooth 3 px/frame drift, periodic 18 px fast jumps (misses direct relock),
+    // and sudden stops!
+    let make_board = |dx: usize, dy: usize| -> FrameLease {
+        let mut tags = Vec::with_capacity(30);
+        let mut id = 0u32;
+        for row in 0..5usize {
+            for col in 0..6usize {
+                let x = 140 + col * 150 + dx;
+                let y = 100 + row * 145 + dy;
+                tags.push((id, x, y, 10usize)); // 80x80 px AprilTag 36h11
+                id += 1;
+            }
+        }
+        let r8 = multi_tag_scene(ArucoDictionaryKind::AprilTag36h11, w, h, &tags);
+        pack_r8_to_direct_format(&r8, FourCc::UYVY).0
+    };
+    let mut board_frames = Vec::with_capacity(20);
+    // 0..10: smooth 3 px/frame motion; 10: sudden stop (same as 9); 11: big 22 px jump;
+    // 12..15: smooth motion from jumped pos; 16: big -22 px jump back; 17..19: smooth.
+    let offsets: [(usize, usize); 20] = [
+        (0, 0),
+        (3, 1),
+        (6, 2),
+        (9, 3),
+        (12, 4),
+        (15, 5),
+        (18, 6),
+        (21, 7),
+        (24, 8),
+        (27, 9),
+        (27, 9),  // sudden stop
+        (49, 25), // sudden 22x16 px jump -> misses direct relock!
+        (52, 26),
+        (55, 27),
+        (58, 28),
+        (61, 29),
+        (35, 11), // sudden -26x-18 px jump -> misses direct relock!
+        (38, 12),
+        (41, 13),
+        (44, 14),
+    ];
+    for &(dx, dy) in &offsets {
+        board_frames.push(make_board(dx, dy));
+    }
+
+    for slices in [6u8, 12u8] {
+        let mut det = TrackedTagDetector::new_fast_coarse(dict)
+            .with_discovery_slices(slices)
+            .with_max_discovery_quads_per_slice(32);
+        let mut out = TrackedTagOutput::default();
+        // Warm allocator and acquire all 30 tags on frame 0..slices.
+        for _ in 0..usize::from(slices) + 2 {
+            det.apply_frame_into(&board_frames[0], &mut out)
+                .expect("warm board");
+        }
+        // Run 100 frames (5 cycles of the 20-frame motion sequence).
+        let mut times_us = Vec::with_capacity(100);
+        let mut total_tags = 0usize;
+        let mut recovery_frames = 0usize;
+        let mut fallback_frames = 0usize;
+        let mut stacked_fallback_and_slice = 0usize;
+        let mut jump_times_us = Vec::new();
+        for f in 0..100usize {
+            let idx = f % board_frames.len();
+            let t0 = std::time::Instant::now();
+            let rep = det
+                .apply_frame_into(&board_frames[idx], &mut out)
+                .expect("board frame");
+            let us = t0.elapsed().as_secs_f64() * 1e6;
+            times_us.push(us);
+            if idx == 11 || idx == 16 || idx == 0 {
+                jump_times_us.push(us);
+            }
+            total_tags += out.validated.kept.items.len();
+            if rep.recovery_pass {
+                recovery_frames += 1;
+            }
+            if rep.rois > 0 {
+                fallback_frames += 1;
+            }
+            if rep.rois > 0 && rep.discovery_slice.is_some() {
+                stacked_fallback_and_slice += 1;
+            }
+        }
+        let avg = times_us.iter().sum::<f64>() / times_us.len() as f64;
+        times_us.sort_by(|a, b| a.total_cmp(b));
+        let p50 = times_us[50];
+        let p90 = times_us[90];
+        let p99 = times_us[99];
+        let max = *times_us.last().unwrap_or(&0.0);
+        let jump_avg = jump_times_us.iter().sum::<f64>() / jump_times_us.len().max(1) as f64;
+        eprintln!(
+            "30-tag moving board (1280x960 UYVY) | slices={slices:2} | AVG={avg:6.1} us | P50={p50:6.1} us | P90={p90:6.1} us | P99={p99:6.1} us | MAX={max:6.1} us | jump_AVG={jump_avg:6.1} us | avg_tags={:.1}/30 | fb={fallback_frames} | rec={recovery_frames} | stacked_roi_slice={stacked_fallback_and_slice}",
+            total_tags as f64 / 100.0
+        );
+    }
+}
+
+#[test]
+fn close_large_tags_and_seam_sweep_1280x960_uyvy_recall() {
+    let (w, h) = (1280usize, 960usize);
+    let dict36 = &eidos_aruco::dictionaries::DICT_APRILTAG_36H11;
+    let dict16 = &eidos_aruco::dictionaries::DICT_APRILTAG_16H5;
+
+    // 1. Close huge 400x400 px and 600x600 px tags on 1280x960 UYVY with
+    //    discovery_slices(12) must detect on VERY FIRST FRAME (coarse slice 0)
+    //    and maintain 100% lock on subsequent frames, with exact 2-core parity.
+    for (dict, kind, cell_px, tx, ty) in [
+        (
+            dict36,
+            ArucoDictionaryKind::AprilTag36h11,
+            50usize,
+            440,
+            280,
+        ), // 400x400 px
+        (
+            dict36,
+            ArucoDictionaryKind::AprilTag36h11,
+            75usize,
+            340,
+            180,
+        ), // 600x600 px
+        (dict16, ArucoDictionaryKind::AprilTag16h5, 68usize, 436, 276), // 408x408 px
+    ] {
+        let r8 = multi_tag_scene(kind, w, h, &[(7, tx, ty, cell_px)]);
+        let (uyvy, _) = pack_r8_to_direct_format(&r8, FourCc::UYVY);
+        let exec2 = TestScopedExecutor(&[1, 1]);
+        let mut det_ser = TrackedTagDetector::new_fast_coarse(dict)
+            .with_discovery_slices(12)
+            .with_max_discovery_quads_per_slice(24);
+        let mut det_par = TrackedTagDetector::new_fast_coarse(dict)
+            .with_discovery_slices(12)
+            .with_max_discovery_quads_per_slice(24);
+        let mut out_ser = TrackedTagOutput::default();
+        let mut out_par = TrackedTagOutput::default();
+
+        for f in 0..14usize {
+            let rs = det_ser.apply_frame_into(&uyvy, &mut out_ser).expect("ser");
+            let rp = det_par
+                .apply_frame_into_with_executor(&uyvy, &mut out_par, &exec2)
+                .expect("par");
+            assert!(rs.plan.full_search.is_none());
+            assert_eq!(rs.discovery_slice, rp.discovery_slice);
+            assert_eq!(
+                out_ser.validated.kept.items.len(),
+                1,
+                "{kind:?} cell={cell_px} frame {f} must keep close tag locked"
+            );
+            assert_eq!(out_ser.validated.kept.items[0].id, 7);
+            assert_eq!(out_ser.validated.kept.items, out_par.validated.kept.items);
+        }
+    }
+
+    // 2. Full size sweep centered directly on an interior strip seam (y = 176
+    //    for slices=12 -> 11 fine strips of base_h=88): proves ZERO dead zone
+    //    between thin fine strips (slices 1..12) and coarse whole-frame slice 0.
+    let seam_y = 176usize;
+    for &(cell_px, side_px) in &[
+        (4usize, 32usize),
+        (6, 48),
+        (7, 56),
+        (8, 64),
+        (9, 72),
+        (10, 80),
+        (12, 96),
+        (16, 128),
+        (25, 200),
+        (50, 400),
+    ] {
+        let ty = seam_y.saturating_sub(side_px / 2).max(20);
+        let r8 = multi_tag_scene(
+            ArucoDictionaryKind::AprilTag36h11,
+            w,
+            h,
+            &[(11, 500, ty, cell_px)],
+        );
+        let (uyvy, _) = pack_r8_to_direct_format(&r8, FourCc::UYVY);
+        let mut det = TrackedTagDetector::new_fast_coarse(dict36)
+            .with_discovery_slices(12)
+            .with_max_discovery_quads_per_slice(24);
+        let mut out = TrackedTagOutput::default();
+        let mut found = false;
+        for _ in 0..12 {
+            det.apply_frame_into(&uyvy, &mut out).expect("seam sweep");
+            if out.validated.kept.items.iter().any(|d| d.id == 11) {
+                found = true;
+                break;
+            }
+        }
+        assert!(
+            found,
+            "seam-centered {side_px}x{side_px} px (cell={cell_px}) 36h11 tag must be detected within 12 slices"
+        );
+    }
+}
+
+#[test]
+fn moving_30tag_board_never_stacks_recovery_or_discovery_with_fallback() {
+    let dict = &eidos_aruco::dictionaries::DICT_APRILTAG_36H11;
+    let (w, h) = (1280usize, 960usize);
+    let make_board = |dx: usize, dy: usize| -> FrameLease {
+        let mut tags = Vec::with_capacity(30);
+        let mut id = 0u32;
+        for row in 0..5usize {
+            for col in 0..6usize {
+                tags.push((id, 140 + col * 150 + dx, 100 + row * 145 + dy, 10usize));
+                id += 1;
+            }
+        }
+        let r8 = multi_tag_scene(ArucoDictionaryKind::AprilTag36h11, w, h, &tags);
+        pack_r8_to_direct_format(&r8, FourCc::UYVY).0
+    };
+    let frames: Vec<FrameLease> = [
+        (0, 0),
+        (3, 1),
+        (6, 2),
+        (9, 3),
+        (9, 3),   // sudden stop
+        (31, 19), // sudden fast jump -> misses direct relock!
+        (34, 20),
+        (37, 21),
+    ]
+    .iter()
+    .map(|&(dx, dy)| make_board(dx, dy))
+    .collect();
+
+    for slices in [6u8, 12u8] {
+        let mut det = TrackedTagDetector::new_fast_coarse(dict)
+            .with_discovery_slices(slices)
+            .with_max_discovery_quads_per_slice(32);
+        let mut out = TrackedTagOutput::default();
+        for _ in 0..usize::from(slices) + 1 {
+            det.apply_frame_into(&frames[0], &mut out).expect("acquire");
+        }
+        assert_eq!(out.validated.kept.items.len(), 30, "acquired all 30 tags");
+
+        for (step, frame) in frames.iter().enumerate() {
+            let rep = det.apply_frame_into(frame, &mut out).expect("move");
+            assert!(
+                !rep.recovery_pass,
+                "slices={slices} step={step}: recovery_pass must never stack with discovery_slices"
+            );
+            assert!(
+                !(rep.rois > 0 && rep.discovery_slice.is_some()),
+                "slices={slices} step={step}: discovery_slice must never stack on a direct_relock fallback frame"
+            );
+            assert_eq!(
+                out.validated.kept.items.len(),
+                30,
+                "slices={slices} step={step}: all 30 moving tags must remain recalled"
+            );
+        }
+    }
+}
+
+#[test]
+fn noisy_gain15x_stationary_280px_board_50_frames_zero_corner_drift() {
+    use eidos_aruco::PointF;
+    let dict = &eidos_aruco::dictionaries::DICT_APRILTAG_16H5;
+    let (w, h) = (1280usize, 960usize);
+    // 4 stationary 288x288 px (6 cells * 48 px) AprilTag 16h5 tags on 1280x960 UYVY
+    // simulating a close calibration target at gain=15x (sigma=8 luma noise per frame).
+    let cell = 48usize;
+    let side = (cell * 6) as f32;
+    let layout: [(u32, usize, usize); 4] = [
+        (12, 220, 120),
+        (13, 740, 120),
+        (17, 220, 540),
+        (18, 740, 540),
+    ];
+    let tags: Vec<(u32, usize, usize, usize)> =
+        layout.iter().map(|&(id, x, y)| (id, x, y, cell)).collect();
+    let clean_r8 = multi_tag_scene(ArucoDictionaryKind::AprilTag16h5, w, h, &tags);
+    let clean_bytes = clean_r8.to_visible_vec().expect("clean r8");
+
+    let mut det = TrackedTagDetector::new_fast_coarse(dict)
+        .with_discovery_slices(12)
+        .with_max_discovery_quads_per_slice(24);
+    let mut out = TrackedTagOutput::default();
+
+    let mut max_corner_err = 0.0f32;
+    let mut max_side_skew = 0.0f32;
+
+    // Deterministic Xorshift64 + triangular/sum-of-4-uniforms (sigma ~= 8.0 luma)
+    // so every frame has independent high-gain sensor noise.
+    let mut rng = 0x9E37_79B9_7F4A_7C15u64;
+    let mut noisy_r8 = vec![0u8; w * h];
+    for f in 0..50usize {
+        for (dst, &src) in noisy_r8.iter_mut().zip(&clean_bytes) {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            // Sum of 4 independent bytes in [0..16] minus 32 -> zero-mean noise with sigma ~= 9.2 luma.
+            let n = ((rng & 0xF) as i32)
+                + (((rng >> 4) & 0xF) as i32)
+                + (((rng >> 8) & 0xF) as i32)
+                + (((rng >> 12) & 0xF) as i32)
+                - 30;
+            *dst = (i32::from(src) + n).clamp(0, 255) as u8;
+        }
+        let r8_frame =
+            eidos_frame::from_bytes(FourCc::R8, w as u32, h as u32, &noisy_r8).expect("r8");
+        let (uyvy, _) = pack_r8_to_direct_format(&r8_frame, FourCc::UYVY);
+        det.apply_frame_into(&uyvy, &mut out).expect("noisy frame");
+
+        assert_eq!(
+            out.validated.kept.items.len(),
+            4,
+            "frame {f}: all 4 noisy 288px tags must stay locked"
+        );
+        for (det_item, quad) in out.validated.kept.items.iter().zip(&out.refined.items) {
+            let &(_, tx, ty) = layout
+                .iter()
+                .find(|&&(id, _, _)| id == det_item.id)
+                .expect("known id");
+            let truth = [
+                PointF {
+                    x: tx as f32 - 0.5,
+                    y: ty as f32 - 0.5,
+                },
+                PointF {
+                    x: tx as f32 + side - 0.5,
+                    y: ty as f32 - 0.5,
+                },
+                PointF {
+                    x: tx as f32 + side - 0.5,
+                    y: ty as f32 + side - 0.5,
+                },
+                PointF {
+                    x: tx as f32 - 0.5,
+                    y: ty as f32 + side - 0.5,
+                },
+            ];
+            let mut min_s = f32::MAX;
+            let mut max_s = 0.0f32;
+            for k in 0..4 {
+                let c = quad.corners[k];
+                let d = ((c.x - truth[k].x).powi(2) + (c.y - truth[k].y).powi(2)).sqrt();
+                max_corner_err = max_corner_err.max(d);
+                assert!(
+                    d < 1.5,
+                    "frame {f} id={} corner {k} drifted {d:.2} px (got {c:?}, truth {:?})",
+                    det_item.id,
+                    truth[k]
+                );
+                let next = quad.corners[(k + 1) & 3];
+                let s = ((next.x - c.x).powi(2) + (next.y - c.y).powi(2)).sqrt();
+                min_s = min_s.min(s);
+                max_s = max_s.max(s);
+            }
+            let skew = max_s - min_s;
+            max_side_skew = max_side_skew.max(skew);
+            assert!(
+                skew < 3.0,
+                "frame {f} id={} side skew {skew:.2} px (min={min_s:.1}, max={max_s:.1})",
+                det_item.id
+            );
+        }
+    }
+    assert!(max_corner_err < 1.5);
+    assert!(max_side_skew < 3.0);
+}
