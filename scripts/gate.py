@@ -103,6 +103,11 @@ VK_ICD = "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json"
 # runs' keys match across worktrees, and a checkout touches only the files that changed.
 GATE_CHECKOUT = os.environ.get("EIDOS_GATE_CHECKOUT") or os.path.join(
     os.environ.get("EIDOS_AREA", "/mnt/nvme-wd/eidos"), "wt", "gate")
+# The gate's own CARGO_HOME (scripts/cargo-home.sh), filled before every gate; never ~/.cargo.
+CARGO_HOME = os.environ.get("EIDOS_CARGO_HOME") or os.path.join(
+    os.environ.get("EIDOS_AREA", "/mnt/nvme-wd/eidos"), "cache", "cargo-home")
+# Homes of their own for the emulated runs side by side (the lanes' run slots, LANES_RUNS).
+CARGO_RUN_HOMES = int(os.environ.get("LANES_RUNS", "6"))
 
 # Arch markers in a Rust file's text and path.
 ARCH_TEXT = [
@@ -506,8 +511,13 @@ def run_in_checkout(argv, child=None):
                 return 2
             subprocess.run(["git", "-C", GATE_CHECKOUT, "checkout", "-q", "--detach", commit], check=True)
         print(f"gate: tree {tree} of {ROOT}, run in {GATE_CHECKOUT}", flush=True)
+        runs = fill_cargo_home()
+        if runs is None:
+            return 2
         cmd = child or [sys.executable, os.path.join(GATE_CHECKOUT, "scripts", "gate.py"), "run", *argv]
-        proc = subprocess.Popen(cmd, cwd=GATE_CHECKOUT, env=dict(os.environ, EIDOS_GATE_LOCKED=line.split()[0]))
+        env = dict(os.environ, EIDOS_GATE_LOCKED=line.split()[0],
+                   CARGO_HOME=os.path.join(CARGO_HOME, "build"), EIDOS_CARGO_RUN_HOMES=runs)
+        proc = subprocess.Popen(cmd, cwd=GATE_CHECKOUT, env=env)
         return proc.wait()
     finally:
         for s, h in old.items():
@@ -520,6 +530,36 @@ def _lock_holder():
         return open(lock_path()).read().split()[0]
     except (OSError, IndexError):
         return None
+
+
+def fill_cargo_home():
+    """Fetches every committed lock file's crates into the gate's CARGO_HOME (the gated
+    tree's scripts/cargo-home.sh, online), vendors their sources and makes the build
+    home and the run homes; the gate then runs offline in them, every home reading the
+    sources at one path. Prints the fetch record's summary; returns the run homes' directory,
+    or None when the fetch failed (the log names why) and nothing may run."""
+    logs = os.environ.get("EIDOS_GATE_LOGS") or os.path.join(
+        os.environ.get("EIDOS_AREA", "/mnt/nvme-wd/eidos"), "logs", "gate")
+    os.makedirs(logs, exist_ok=True)
+    log = os.path.join(logs, f"fetch-{datetime.datetime.now():%Y%m%d-%H%M%S}-{os.getpid()}.log")
+    script = os.path.join(GATE_CHECKOUT, "scripts", "cargo-home.sh")
+    with open(log, "w") as f:
+        rc = subprocess.run([script, "fetch", CARGO_HOME], cwd=GATE_CHECKOUT, stdout=f,
+                            stderr=subprocess.STDOUT).returncode
+    text = open(log).read()
+    for l in text.splitlines():
+        if re.match(r"fetch: (\d+ registry|\d+ git|\d+ packages|sources|key|\S*Cargo.lock sha256)", l):
+            print("gate:", l[:220], flush=True)
+    if rc:
+        print(f"gate: the gate's CARGO_HOME could not be filled; nothing ran (see {log}):", file=sys.stderr)
+        print("\n".join(text.splitlines()[-8:]), file=sys.stderr)
+        return None
+    r = subprocess.run([script, "runs", CARGO_HOME, str(CARGO_RUN_HOMES)], cwd=GATE_CHECKOUT,
+                       capture_output=True, text=True)
+    if r.returncode:
+        print(f"gate: the run homes of {CARGO_HOME} could not be made; nothing ran:\n{r.stderr}", file=sys.stderr)
+        return None
+    return r.stdout.strip()
 
 
 def in_checkout():

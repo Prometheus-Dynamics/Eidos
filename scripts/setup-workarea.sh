@@ -12,6 +12,8 @@
 #               a btrfs subvolume of its own; target-sv/inlined-intrinsics is one too
 #   lanes-sv/   build output of the emulated lanes (EIDOS_LANES_TARGET_DIR), one too
 #   cache/    disposable caches (safe to delete; rebuilt on demand)
+#   cache/cargo-home  the gate's own CARGO_HOME (EIDOS_CARGO_HOME; scripts/cargo-home.sh):
+#                     offline, no automatic cleaning; the gate fills it before it starts
 #   logs/     gate and lane logs (EIDOS_GATE_LOGS)
 # The gate's green-run records stay in ~/.local/state/eidos-gate
 # (EIDOS_GATE_RECORDS): commits carry their trailers, the records back them.
@@ -70,8 +72,11 @@ export CARGO_TARGET_DIR="\${CARGO_TARGET_DIR:-$AREA/target-sv}"
 export EIDOS_LANES_TARGET_DIR="\${EIDOS_LANES_TARGET_DIR:-$AREA/lanes-sv}"
 export EIDOS_GATE_LOGS="\${EIDOS_GATE_LOGS:-$AREA/logs/gate}"
 export OPM_TMP="\${OPM_TMP:-$AREA/cache/opm}"
+export EIDOS_CARGO_HOME="\${EIDOS_CARGO_HOME:-$AREA/cache/cargo-home}"
 EOF
-mkdir -p "$AREA/logs/gate" "$AREA/cache/opm"
+mkdir -p "$AREA/logs/gate" "$AREA/cache/opm" "$AREA/cache/cargo-home"
+printf '%s\n' "# Written by scripts/setup-workarea.sh: the gate's own CARGO_HOME (scripts/cargo-home.sh)." \
+    "[net]" "offline = true" "[cache]" 'auto-clean-frequency = "never"' >"$AREA/cache/cargo-home/config.toml"
 
 if [ "${1:-}" = worktree ]; then
     name=${2:?worktree NAME [REV]}

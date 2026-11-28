@@ -156,6 +156,25 @@ place: check what that gate was doing, then remove the file by hand. A gate
 also refuses when the checkout has local changes or untracked files, which a
 checkout would carry into the gated tree.
 
+The gate has its own cargo home, `$EIDOS_AREA/cache/cargo-home`
+(`EIDOS_CARGO_HOME`; `scripts/setup-workarea.sh` makes it offline, with no
+automatic cleaning) and never uses `~/.cargo`. Before anything runs,
+`scripts/cargo-home.sh fetch` fills it with `cargo fetch --locked` from every
+committed `Cargo.lock` and writes a record to `$EIDOS_GATE_LOGS/fetch-*.log`:
+each lock file's sha256, the sources, the crate count and a sha256 over the
+crate files' sums. A failed fetch runs nothing. `cargo vendor` then puts every
+dependency's sources at one path, `cargo-home/vendor` (again only when the
+fetch changed), and the gate runs offline in homes that hold only a
+`config.toml` replacing every source with that path: `cargo-home/build` for
+the builds, and one of `cargo-home/runs/sN` for each emulated run side by side.
+Cargo takes the package cache's lock even offline, so runs side by side in one
+home wait on each other; and cargo fingerprints a dependency by the absolute
+path of its sources, so a run whose home put the sources elsewhere (a copy of
+the home) would rebuild every dependency the build compiled. Binaries hold the
+`vendor` paths. Which home a run uses is not a key input (`CARGO_HOME`,
+`EIDOS_CARGO_HOME`, `EIDOS_CARGO_RUN_HOMES`); the sources are the lock files',
+and what is built from them is keyed by content.
+
 ## Records
 
 Records live in `EIDOS_GATE_RECORDS` (default `~/.local/state/eidos-gate`). A

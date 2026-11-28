@@ -120,7 +120,8 @@ jobs_max=${LANES_JOBS:-${CARGO_BUILD_JOBS:-$(nproc)}}
 runs_max=${LANES_RUNS:-6}
 run_dir=""
 run_pids=()
-declare -A run_name run_log run_t0 run_key run_crate run_kind run_variant
+declare -A run_name run_log run_t0 run_key run_crate run_kind run_variant run_slot
+declare -a slot_pid=()
 # Every run is bounded by scripts/gate_case.py (CPU bound, stall detector, wide wall backstop).
 run_wall=${EIDOS_GATE_RUN_WALL:-21600}
 records=${EIDOS_GATE_RECORDS:-${CARGO_TARGET_DIR:-$PWD/target}/eidos-gate-records}
@@ -179,6 +180,7 @@ trap 'exit 143' TERM
 # One run finished: print its log and count a failure.
 run_done() {
     local pid=$1 rc=$2 p keep=()
+    [ "${run_slot[$pid]:-0}" = 0 ] || slot_pid[${run_slot[$pid]}]=""
     echo "### ${run_name[$pid]}"
     cat "${run_log[$pid]}"
     if ((rc == 0)); then
@@ -212,10 +214,20 @@ queue() {
     shift
     while ((${#run_pids[@]} >= runs_max)); do wait_one; done
     log=$(mktemp "$run_dir/run.XXXXXX")
-    local bkey="run:$lane:$variant:$crate:$kind"
+    local bkey="run:$lane:$variant:$crate:$kind" slot=0
+    # Each run side by side resolves in a cargo home of its own (scripts/cargo-home.sh
+    # runs), so none waits on another's package-cache lock; every home reads the
+    # dependencies' sources at the build's path, so nothing is rebuilt.
+    if [ -n "${EIDOS_CARGO_RUN_HOMES:-}" ]; then
+        for slot in $(seq 1 "$runs_max"); do [ -z "${slot_pid[$slot]:-}" ] && break; done
+        [ -d "$EIDOS_CARGO_RUN_HOMES/s$slot" ] || { echo "FAILED: no cargo home $EIDOS_CARGO_RUN_HOMES/s$slot for run $name"; exit 1; }
+        envs+=("CARGO_HOME=$EIDOS_CARGO_RUN_HOMES/s$slot")
+    fi
     setsid python3 scripts/gate_case.py run --key "$bkey" --stall 300 --wall "$run_wall" -- \
         env "${envs[@]}" "$@" >"$log" 2>&1 </dev/null &
     run_pids+=("$!")
+    run_slot[$!]=$slot
+    ((slot == 0)) || slot_pid[$slot]=$!
     run_name[$!]=$name
     run_log[$!]=$log
     run_t0[$!]=$SECONDS
