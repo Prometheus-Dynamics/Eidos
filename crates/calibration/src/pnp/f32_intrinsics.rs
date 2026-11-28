@@ -197,7 +197,7 @@ fn cross3_f32(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 /// Computes the unit eigenvector corresponding to the smallest eigenvalue of a
 /// symmetric `N×N` positive-semidefinite matrix `a` using zero-trig cyclic
 /// Jacobi rotations (`N <= 9`). Returns `(eigenvector, smallest_eval, second_smallest_eval)`.
-fn smallest_eigenvector_sym_f32<const N: usize>(
+pub(super) fn smallest_eigenvector_sym_f32<const N: usize>(
     mut a: [[f32; N]; N],
 ) -> Option<([f32; N], f32, f32)> {
     let mut v = [[0.0f32; N]; N];

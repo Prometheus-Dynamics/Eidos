@@ -33,6 +33,7 @@ use crate::{
 use eidos_core::prelude::*;
 
 pub mod f32_board;
+pub mod f32_board_pose;
 pub mod f32_filter;
 pub mod f32_focal;
 pub mod f32_intrinsics;
@@ -55,6 +56,10 @@ pub use f32_board::{
     TemporalBoardPoseConfigF32, TemporalGridBoardPoseTrackerF32, disambiguate_coplanar_poses_f32,
     disambiguate_coplanar_poses_with_prior_f32, estimate_grid_board_pose_f32,
     refine_coplanar_tag_orientations_f32,
+};
+pub use f32_board_pose::{
+    BoardPoseConfigF32, BoardPoseResultF32, CameraIntrinsicsF32, RigidBoardTagObsF32,
+    solve_rigid_board_pose_distorted_f32, solve_rigid_board_pose_f32,
 };
 pub use f32_filter::{
     OneEuroPoseConfigF32, Se3OneEuroFilterF32, TemporalTagPoseConfigF32, TemporalTagPoseTrackerF32,

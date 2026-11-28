@@ -336,6 +336,22 @@ pub fn run_aruco_smoke() -> EidosResult<ArucoSmokeSummary> {
                     &calib_views,
                     &calib_cfg,
                 ));
+                let rigid_tags = [eidos_aruco::RigidBoardTagObsF32::from_center_and_size(
+                    [0.0, 0.0],
+                    0.16,
+                    sol.corners,
+                )];
+                let _ = core::hint::black_box(eidos_aruco::solve_rigid_board_pose_f32(
+                    &rigid_tags,
+                    &intr,
+                    &eidos_aruco::BoardPoseConfigF32::DEFAULT,
+                ));
+                let _ = core::hint::black_box(eidos_aruco::solve_rigid_board_pose_distorted_f32(
+                    &rigid_tags,
+                    &intr,
+                    &dist,
+                    &eidos_aruco::BoardPoseConfigF32::DEFAULT,
+                ));
                 let mut filter = eidos_aruco::Se3OneEuroFilterF32::default();
                 let _ = filter.update(mt.camera_from_field, 1.0 / 60.0);
                 let _ = filter.update(tracked_pose, 1.0 / 60.0);
