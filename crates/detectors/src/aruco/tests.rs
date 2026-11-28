@@ -2601,3 +2601,259 @@ fn bench_five_tag_bggr8_vs_r8_new_fast() {
         }
     }
 }
+
+#[test]
+fn dense_36tag_board_1280x960_bggr8_recall_relock_and_no_flicker_cascade() {
+    // 6x6 = 36 dense AprilTag 36h11 tags on 1280x960 BGGR8 (exceeds legacy max_tracks=32).
+    // Test both 32 px tags (cell=4 px, tight 20 px pitch gap) at shift=1 and shift=2,
+    // plus small 24 px (cell=3 px) dense tags at shift=1.
+    let dict36 = &eidos_aruco::dictionaries::DICT_APRILTAG_36H11;
+    let make_grid =
+        |cell: usize, gap: usize, dx: usize, dy: usize| -> Vec<(u32, usize, usize, usize)> {
+            let side = 8 * cell;
+            let pitch = side + gap;
+            let x0 = (1280 - (6 * pitch - gap)) / 2 + dx;
+            let y0 = (960 - (6 * pitch - gap)) / 2 + dy;
+            let mut tags = Vec::with_capacity(36);
+            for row in 0..6usize {
+                for col in 0..6usize {
+                    let id = (row * 6 + col) as u32;
+                    tags.push((id, x0 + col * pitch, y0 + row * pitch, cell));
+                }
+            }
+            tags
+        };
+
+    // 1. 36 tags (32 px each, cell=4) at shift=1 and shift=2 (scaled quad thresholds!).
+    let tags32_0 = make_grid(4, 24, 0, 0);
+    let tags32_1 = make_grid(4, 24, 2, 1);
+    let f0 = multi_tag_bayer8_scene(
+        FourCc::BGGR,
+        ArucoDictionaryKind::AprilTag36h11,
+        1280,
+        960,
+        &tags32_0,
+        true,
+    );
+    let f1 = multi_tag_bayer8_scene(
+        FourCc::BGGR,
+        ArucoDictionaryKind::AprilTag36h11,
+        1280,
+        960,
+        &tags32_1,
+        true,
+    );
+    for shift in [1u8, 2u8] {
+        let make = || TrackedTagDetector::new_fast(dict36).with_level_shift(shift);
+        let mut serial = make();
+        assert!(serial.tracker().config().max_tracks >= 64);
+        let (mut w0, mut w1) = (TrackedTagOutput::default(), TrackedTagOutput::default());
+        let sr0 = serial.apply_frame_into(&f0, &mut w0).expect("36tag f0");
+        let sr1 = serial.apply_frame_into(&f1, &mut w1).expect("36tag f1");
+        assert!(sr0.plan.full_search.is_some());
+        assert_eq!(
+            sr0.update.overflow, 0,
+            "shift={shift} overflowed max_tracks"
+        );
+        assert_eq!(w0.validated.kept.items.len(), 36, "shift={shift} f0 recall");
+        assert!(sr1.tracked_pass);
+        assert_eq!(sr1.direct_relock_hits, 36, "shift={shift} f1 relock");
+        assert_eq!(sr1.level_pixels, 0, "shift={shift} f1 px");
+        assert_eq!(w1.validated.kept.items.len(), 36);
+
+        // Dual-core (&[1, 1]) matches serial bit-for-bit across all 36 tags.
+        let mut par = make();
+        let exec = TestScopedExecutor(&[1, 1]);
+        let (mut g0, mut g1) = (TrackedTagOutput::default(), TrackedTagOutput::default());
+        par.apply_frame_into_with_executor(&f0, &mut g0, &exec)
+            .expect("par f0");
+        let pr1 = par
+            .apply_frame_into_with_executor(&f1, &mut g1, &exec)
+            .expect("par f1");
+        assert_eq!(g0.validated.kept, w0.validated.kept, "shift={shift} f0 par");
+        assert_eq!(g1.validated.kept, w1.validated.kept, "shift={shift} f1 par");
+        assert_eq!(g1.refined, w1.refined, "shift={shift} f1 ref par");
+        assert_eq!(pr1.direct_relock_hits, 36);
+    }
+
+    // 2. Small 24 px (cell=3) 36-tag dense board at shift=1: full 36/36 recall & relock,
+    //    and a 1-frame flicker on 1 of 36 tags does NOT cascade into a full search!
+    let tags24_0 = make_grid(3, 18, 0, 0);
+    let tags24_1 = make_grid(3, 18, 1, 1);
+    let tags24_flicker: Vec<_> = tags24_1.iter().copied().skip(1).collect(); // 35 of 36
+    let s0 = multi_tag_bayer8_scene(
+        FourCc::BGGR,
+        ArucoDictionaryKind::AprilTag36h11,
+        1280,
+        960,
+        &tags24_0,
+        true,
+    );
+    let s1 = multi_tag_bayer8_scene(
+        FourCc::BGGR,
+        ArucoDictionaryKind::AprilTag36h11,
+        1280,
+        960,
+        &tags24_1,
+        true,
+    );
+    let s_flick = multi_tag_bayer8_scene(
+        FourCc::BGGR,
+        ArucoDictionaryKind::AprilTag36h11,
+        1280,
+        960,
+        &tags24_flicker,
+        true,
+    );
+    let mut det = TrackedTagDetector::new_fast(dict36);
+    let exec = TestScopedExecutor(&[1, 1]);
+    let mut out = TrackedTagOutput::default();
+    let r0 = det
+        .apply_frame_into_with_executor(&s0, &mut out, &exec)
+        .expect("s0");
+    assert_eq!(out.validated.kept.items.len(), 36, "24px 36-tag f0");
+    assert_eq!(r0.update.overflow, 0);
+    let r1 = det
+        .apply_frame_into_with_executor(&s1, &mut out, &exec)
+        .expect("s1");
+    assert_eq!(r1.direct_relock_hits, 36, "24px 36-tag f1");
+    let r_flick = det
+        .apply_frame_into_with_executor(&s_flick, &mut out, &exec)
+        .expect("flicker");
+    assert_eq!(r_flick.direct_relock_hits, 35);
+    assert_eq!(out.validated.kept.items.len(), 35);
+    // Next frame must STAY tracked (no 1-frame flicker full-search cascade!).
+    let r_after = det
+        .apply_frame_into_with_executor(&s1, &mut out, &exec)
+        .expect("after flicker");
+    assert!(
+        r_after.tracked_pass && r_after.plan.full_search.is_none(),
+        "single-tag 1-frame flicker cascaded into full search: {r_after:?}"
+    );
+    assert_eq!(out.validated.kept.items.len(), 36);
+}
+
+#[test]
+#[ignore = "timing microbench for 36-tag dense board at 1280x960 BGGR8"]
+#[allow(clippy::print_stderr)]
+fn bench_dense_36tag_1280x960_bggr8() {
+    let dict36 = &eidos_aruco::dictionaries::DICT_APRILTAG_36H11;
+    let dict16 = &eidos_aruco::dictionaries::DICT_APRILTAG_16H5;
+    let make_grid = |rows: usize,
+                     cols: usize,
+                     cells_per_tag: usize,
+                     cell: usize,
+                     gap: usize,
+                     dx: usize,
+                     dy: usize|
+     -> Vec<(u32, usize, usize, usize)> {
+        let side = cells_per_tag * cell;
+        let pitch = side + gap;
+        let x0 = (1280 - (cols * pitch - gap)) / 2 + dx;
+        let y0 = (960 - (rows * pitch - gap)) / 2 + dy;
+        let mut tags = Vec::with_capacity(rows * cols);
+        for r in 0..rows {
+            for c in 0..cols {
+                tags.push(((r * cols + c) as u32, x0 + c * pitch, y0 + r * pitch, cell));
+            }
+        }
+        tags
+    };
+
+    for (label, kind, dict, rows, cols, cpt, cell, gap, shift) in [
+        (
+            "36h11 36-tag 32px",
+            ArucoDictionaryKind::AprilTag36h11,
+            dict36,
+            6,
+            6,
+            8,
+            4,
+            24,
+            1u8,
+        ),
+        (
+            "36h11 36-tag 32px",
+            ArucoDictionaryKind::AprilTag36h11,
+            dict36,
+            6,
+            6,
+            8,
+            4,
+            24,
+            2u8,
+        ),
+        (
+            "36h11 36-tag 24px",
+            ArucoDictionaryKind::AprilTag36h11,
+            dict36,
+            6,
+            6,
+            8,
+            3,
+            18,
+            1u8,
+        ),
+        (
+            "16h5  30-tag 30px",
+            ArucoDictionaryKind::AprilTag16h5,
+            dict16,
+            5,
+            6,
+            6,
+            5,
+            24,
+            1u8,
+        ),
+        (
+            "16h5  30-tag 30px",
+            ArucoDictionaryKind::AprilTag16h5,
+            dict16,
+            5,
+            6,
+            6,
+            5,
+            24,
+            2u8,
+        ),
+    ] {
+        let n = rows * cols;
+        let t0 = make_grid(rows, cols, cpt, cell, gap, 0, 0);
+        let t1 = make_grid(rows, cols, cpt, cell, gap, 2, 1);
+        let f0 = multi_tag_bayer8_scene(FourCc::BGGR, kind, 1280, 960, &t0, true);
+        let f1 = multi_tag_bayer8_scene(FourCc::BGGR, kind, 1280, 960, &t1, true);
+        let mut out = TrackedTagOutput::default();
+        let mut det = TrackedTagDetector::new_fast(dict).with_level_shift(shift);
+        det.apply_frame_into(&f0, &mut out).expect("warm");
+        let full_count = out.validated.kept.items.len();
+
+        let full_iters = 10usize;
+        let tf = std::time::Instant::now();
+        for _ in 0..full_iters {
+            det.request_full_search();
+            det.apply_frame_into(&f0, &mut out).expect("full");
+        }
+        let full_us = tf.elapsed().as_secs_f64() * 1e6 / full_iters as f64;
+
+        let mut cfg = TrackedTagConfig::FAST_TRACK;
+        cfg.tracking.full_search_every = 10_000;
+        let mut det_r =
+            TrackedTagDetector::new(TrackedTagStages::fast(dict), cfg).with_level_shift(shift);
+        det_r.apply_frame_into(&f0, &mut out).expect("w0");
+        det_r.apply_frame_into(&f1, &mut out).expect("w1");
+        let iters = 100usize;
+        let tr = std::time::Instant::now();
+        let mut relocked = 0usize;
+        for i in 0..iters {
+            let f = if i & 1 == 0 { &f0 } else { &f1 };
+            let r = det_r.apply_frame_into(f, &mut out).expect("relock");
+            relocked = r.direct_relock_hits;
+        }
+        let relock_us = tr.elapsed().as_secs_f64() * 1e6 / iters as f64;
+        let avg_24 = (23.0 * relock_us + full_us) / 24.0;
+        eprintln!(
+            "BGGR8 1280x960 {label} shift={shift}: recall={full_count}/{n} relock={relocked}/{n} full={full_us:.0} us, relock={relock_us:.1} us ({:.1} us/tag), 24f_avg={avg_24:.1} us",
+            relock_us / n as f64
+        );
+    }
+}

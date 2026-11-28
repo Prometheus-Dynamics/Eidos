@@ -217,17 +217,22 @@ impl TagTrackerConfig {
         match_distance_sides: 1.0,
     };
 
-    /// Tight velocity-adaptive tracking preset for high-FPS streams: uses a
-    /// compact window margin (`10 px + 0.12 * side + 1.0 * travel`) around
-    /// the last and predicted corners so steady or constant-velocity tags
-    /// search ~2.4x fewer ROI pixels, lowers scheduled full-search cadence to
-    /// every 24 frames (3x less amortized full-frame overhead while keeping
-    /// sub-half-second acquisition at 40-60 FPS) and dormant retention to 6
-    /// frames, while [`LossSearch::Recover`] (`recovery_margin_scale: 3.0`)
+    /// Tight velocity-adaptive tracking preset for high-FPS streams: tracks up
+    /// to 64 concurrent tags (handling dense 30–64 tag calibration boards with
+    /// zero overflow or per-frame allocation), uses a compact window margin
+    /// (`10 px + 0.12 * side + 1.0 * travel`) around the last and predicted
+    /// corners so steady or constant-velocity tags search ~2.4x fewer ROI
+    /// pixels, lowers scheduled full-search cadence to every 24 frames (3x less
+    /// amortized full-frame overhead), requires 3 consecutive blind misses
+    /// before escalating to a full search (preventing single-tag flicker
+    /// cascades on dense multi-tag boards), and retains dormant tracks for 6
+    /// frames while [`LossSearch::Recover`] (`recovery_margin_scale: 3.0`)
     /// immediately widens on the same frame if a tag accelerates abruptly.
     pub const FAST_TRACK: Self = Self {
         full_search_every: 24,
+        max_tracks: 64,
         max_missed_frames: 6,
+        loss_full_search_after: 3,
         roi_margin: 10.0,
         roi_margin_side: 0.12,
         roi_margin_velocity: 1.0,

@@ -1155,7 +1155,7 @@ fn decode_quads_into(
     mut emitted_indices: Option<&mut Vec<usize>>,
 ) -> EidosResult<DecodeQuadsReport> {
     detections.items.clear();
-    let reserve = quads.len().min(16);
+    let reserve = quads.len().min(64);
     if detections.items.capacity() < reserve {
         detections.items.reserve(reserve);
     }

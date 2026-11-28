@@ -563,6 +563,13 @@ pub struct TrackedTagDetector {
     /// acquisition and tracking; decoding and corner refinement still run on
     /// the full-resolution frame).
     level_shift: u8,
+    /// Original unshifted quad-finder config from construction so
+    /// [`Self::with_level_shift`] can cleanly rescale level thresholds for
+    /// `shift = 1` (2×) vs `shift = 2` (4×).
+    base_quads_cfg: CandidateQuadFinderConfig,
+    /// Frame index of the most recent [`FrameChangeCue`] sample, used to detect
+    /// stale multi-frame baselines after long `defer_change_cue` runs.
+    cue_last_frame: Option<u64>,
     /// Opt-in direct corner-relock + validated decode fast path on locked
     /// tracked frames ([`TrackedTagConfig::direct_relock`]).
     direct_relock: bool,
@@ -654,6 +661,8 @@ impl TrackedTagDetector {
             still_slices: TrackedTagSlices::default(),
             lazy_level: None,
             level_shift: 1,
+            base_quads_cfg: stages.quads,
+            cue_last_frame: None,
             direct_relock: config.direct_relock,
             relock_velocity_extrapolation: config.relock_velocity_extrapolation,
             relock_max_velocity_px: config.relock_max_velocity_px,
@@ -715,9 +724,38 @@ impl TrackedTagDetector {
     /// fewer full-search and ROI mask pixels on 720p/1080p streams, with
     /// decode and corner refinement still running on the full-resolution
     /// frame). Values outside `1..=2` are clamped.
+    ///
+    /// Automatically scales the level quad-finder minimum component size and
+    /// Douglas-Peucker floor to match the downscale factor so small dense tags
+    /// (down to 16–24 full-res px) remain detectable at `shift = 2`.
     pub fn with_level_shift(mut self, shift: u8) -> Self {
-        self.level_shift = shift.clamp(1, 2);
+        let shift = shift.clamp(1, 2);
+        self.level_shift = shift;
         self.lazy_level = None;
+        let scaled_quads = if shift == 2 {
+            CandidateQuadFinderConfig {
+                min_side: (self.base_quads_cfg.min_side.max(LEVEL_MIN_COMPONENT_SIDE) >> 1).max(3),
+                min_width: self.base_quads_cfg.min_width.min(3),
+                min_height: self.base_quads_cfg.min_height.min(3),
+                dp_hull_fallback_min_side: (self.base_quads_cfg.dp_hull_fallback_min_side >> 1)
+                    .max(4),
+                douglas_peucker_min_x100: (self.base_quads_cfg.douglas_peucker_min_x100 >> 1)
+                    .max(50),
+                ..self.base_quads_cfg
+            }
+        } else {
+            CandidateQuadFinderConfig {
+                min_side: self.base_quads_cfg.min_side.max(LEVEL_MIN_COMPONENT_SIDE),
+                ..self.base_quads_cfg
+            }
+        };
+        let max_tracks = self.tracker.config().max_tracks;
+        self.search = TrackWindowSearch::new(
+            self.search.full_mask_cfg,
+            self.search.window_mask_cfg,
+            scaled_quads,
+            max_tracks,
+        );
         self
     }
 
@@ -829,6 +867,7 @@ impl TrackedTagDetector {
     pub fn reset(&mut self) {
         self.tracker.reset();
         self.cue.reset();
+        self.cue_last_frame = None;
         self.coarse_due = false;
         self.probation.clear();
         if let Some(fine) = self.fine.as_mut() {
@@ -1242,9 +1281,19 @@ impl TrackedTagDetector {
             && self.tracker.tracks().iter().all(|t| t.missed == 0);
         let change = match slices.as_deref_mut() {
             // Measured as the level's rows arrived.
-            Some(slices) => self.finish_change(level.level(), slices)?,
+            Some(slices) => {
+                let c = self.finish_change(level.level(), slices)?;
+                self.cue_last_frame = Some(self.tracker.plan().frame.saturating_add(1));
+                c
+            }
             None if tracking.change_threshold > 0.0 && !defer_change_cue => {
-                self.measure_level_change(level)?
+                let next_frame = self.tracker.plan().frame.saturating_add(1);
+                let stale = self
+                    .cue_last_frame
+                    .is_some_and(|last| next_frame.saturating_sub(last) > 4);
+                let c = self.measure_level_change(level)?;
+                self.cue_last_frame = Some(next_frame);
+                if stale { None } else { c }
             }
             None => None,
         };
@@ -1288,7 +1337,12 @@ impl TrackedTagDetector {
                 false
             };
             if defer_change_cue && !all_relocked {
-                let deferred = self.measure_level_change(level)?;
+                let stale = self
+                    .cue_last_frame
+                    .is_some_and(|last| plan.frame.saturating_sub(last) > 4);
+                let raw = self.measure_level_change(level)?;
+                self.cue_last_frame = Some(plan.frame);
+                let deferred = if stale { None } else { raw };
                 self.tracker.set_change(deferred);
                 report.change = deferred;
             }
@@ -1526,6 +1580,7 @@ impl TrackedTagDetector {
             self.tracker
                 .mark_full_res_sightings(fine.seen.iter().copied(), FINE_RELEASE_SIDE);
         }
+        report.plan = self.tracker.plan();
         if report.plan.full_search.is_some() {
             self.tracker
                 .mark_window_only(self.full_pairs.iter().copied());
@@ -1533,7 +1588,6 @@ impl TrackedTagDetector {
             self.tracker.mark_tracked_sightings();
         }
         drop(update_stage);
-        report.plan = self.tracker.plan();
         report.tracks = self.tracker.tracks().len();
         Ok(report)
     }
@@ -3699,7 +3753,7 @@ impl TrackWindowSearch {
         drop(stage);
         let stage = StageScope::enter("tag.quads");
         self.quad_finder
-            .apply_runs_into(&self.runs, &mut self.roi_quads)?;
+            .apply_runs_into_with_executor(&self.runs, &mut self.roi_quads, exec)?;
         drop(stage);
         let interior = Interior::of(roi, level_size, band);
         for quad in &self.roi_quads.items {
@@ -3756,10 +3810,18 @@ impl TrackWindowSearch {
         let early = early.filter(|early| !full_mask && early.rois == rois);
         quads.items.clear();
         let mut pixels = 0u64;
-        if early.is_none() && exec.worker_count() > 1 && rois.len() > 1 {
-            for roi in &rois {
-                pixels += u64::from(roi.width) * u64::from(roi.height);
-            }
+        let mut max_roi_area = 0u64;
+        for roi in &rois {
+            let area = u64::from(roi.width) * u64::from(roi.height);
+            pixels += area;
+            max_roi_area = max_roi_area.max(area);
+        }
+        // Dispatch per-ROI across `roi_workers` only when multiple balanced ROIs
+        // exist; if one merged dense-board ROI dominates (>50% of total area),
+        // fall through to `window_quads_with_executor` so all cores split that
+        // large ROI in parallel instead of running it serially on one core.
+        let balanced_multi_roi = rois.len() > 1 && max_roi_area.saturating_mul(2) <= pixels;
+        if early.is_none() && exec.worker_count() > 1 && balanced_multi_roi {
             let band = self.band();
             let full_mask_cfg = self.full_mask_cfg;
             let window_mask_cfg = self.window_mask_cfg;
@@ -3869,7 +3931,6 @@ impl TrackWindowSearch {
 
         let mut result = Ok(());
         for (index, roi) in rois.iter().enumerate() {
-            pixels += u64::from(roi.width) * u64::from(roi.height);
             match early.and_then(|early| early.found(index)) {
                 Some(found) => quads.items.extend_from_slice(found),
                 None => {
@@ -4553,14 +4614,20 @@ impl Interior {
 }
 
 /// Merges overlapping windows into their bounding box until none overlap.
-/// In place, no allocation.
+/// In place, no allocation, `O(N^2)` worst case per pass without per-merge
+/// restarts from index `0`.
 fn merge_overlapping(rois: &mut Vec<FrameRoi>) {
     let overlap = |a: &FrameRoi, b: &FrameRoi| {
         a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
     };
-    'restart: loop {
-        for i in 0..rois.len() {
-            for j in i + 1..rois.len() {
+    let mut changed = true;
+    while changed {
+        changed = false;
+        let mut i = 0usize;
+        while i < rois.len() {
+            let mut merged_i = false;
+            let mut j = i + 1;
+            while j < rois.len() {
                 if overlap(&rois[i], &rois[j]) {
                     let (a, b) = (rois[i], rois[j]);
                     let x0 = a.x.min(b.x);
@@ -4574,11 +4641,16 @@ fn merge_overlapping(rois: &mut Vec<FrameRoi>) {
                         height: y1 - y0,
                     };
                     rois.swap_remove(j);
-                    continue 'restart;
+                    merged_i = true;
+                    changed = true;
+                } else {
+                    j += 1;
                 }
             }
+            if !merged_i {
+                i += 1;
+            }
         }
-        break;
     }
 }
 

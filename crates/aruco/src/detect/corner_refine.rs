@@ -762,8 +762,9 @@ pub(crate) fn refine_wide_side_plane(
             y: -normal.y,
         };
     }
+    let min_rad = config.min_radius.min((0.12 * length).max(1.5));
     let side_radius = (config.search_rate * length)
-        .clamp(config.min_radius, config.max_radius)
+        .clamp(min_rad, config.max_radius)
         .min(((MAX_PROFILE - 1) as f32 * PROFILE_STEP) * 0.5);
     let samples = ((length * STAGE_WIDE_DENSITY) as usize).clamp(4, max_samples);
     let span = 0.7f32;
@@ -906,7 +907,8 @@ fn refine_pass_timed<C: StageLapLive>(
         let centroid = matches!(pass, Pass::Centroid(_));
         let side_radius = match pass {
             Pass::Wide(_) => {
-                (config.search_rate * length).clamp(config.min_radius, config.max_radius)
+                let min_rad = config.min_radius.min((0.12 * length).max(1.5));
+                (config.search_rate * length).clamp(min_rad, config.max_radius)
             }
             Pass::Peak(radius) => radius,
             Pass::Centroid(largest) => {

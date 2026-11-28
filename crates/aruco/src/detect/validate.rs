@@ -566,40 +566,187 @@ fn drop_nested_reads(kept: &mut Vec<ArucoDetection2d>, corners: &mut Vec<Refined
 }
 
 /// Drops repeated tags and nested reads while keeping parallel `indices` in
-/// exact lockstep with `kept` and `corners`. No allocation.
+/// exact lockstep with `kept` and `corners`. Zero heap allocation; precomputes
+/// per-quad centres/sides on stack for up to 64 tags and compacts in one O(N)
+/// pass to avoid `O(N^2)` `sqrtf` and `Vec::remove` overhead on dense boards.
 pub(crate) fn drop_repeated_and_nested_indexed(
     kept: &mut Vec<ArucoDetection2d>,
     corners: &mut Vec<RefinedQuad>,
     indices: &mut Vec<usize>,
 ) {
-    fn centre(c: &[PointF; 4]) -> (f32, f32) {
-        (
-            c.iter().map(|p| p.x).sum::<f32>() * 0.25,
-            c.iter().map(|p| p.y).sum::<f32>() * 0.25,
-        )
+    #[derive(Clone, Copy, Default)]
+    struct QuadMeta {
+        cx: f32,
+        cy: f32,
+        side: f32,
+        min_x: f32,
+        max_x: f32,
+        min_y: f32,
+        max_y: f32,
     }
-    fn side(c: &[PointF; 4]) -> f32 {
-        (0..4)
-            .map(|k| {
-                let (a, b) = (c[k], c[(k + 1) % 4]);
-                ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
-            })
-            .sum::<f32>()
-            * 0.25
+    #[inline(always)]
+    fn compute_meta(c: &[PointF; 4]) -> QuadMeta {
+        let cx = (c[0].x + c[1].x + c[2].x + c[3].x) * 0.25;
+        let cy = (c[0].y + c[1].y + c[2].y + c[3].y) * 0.25;
+        let mut s = 0.0f32;
+        for k in 0..4 {
+            let (a, b) = (c[k], c[(k + 1) & 3]);
+            let dx = a.x - b.x;
+            let dy = a.y - b.y;
+            s += (dx * dx + dy * dy).sqrt();
+        }
+        let min_x = c[0].x.min(c[1].x).min(c[2].x).min(c[3].x);
+        let max_x = c[0].x.max(c[1].x).max(c[2].x).max(c[3].x);
+        let min_y = c[0].y.min(c[1].y).min(c[2].y).min(c[3].y);
+        let max_y = c[0].y.max(c[1].y).max(c[2].y).max(c[3].y);
+        QuadMeta {
+            cx,
+            cy,
+            side: s * 0.25,
+            min_x,
+            max_x,
+            min_y,
+            max_y,
+        }
     }
+
+    let n = kept.len().min(corners.len()).min(indices.len());
+    if n <= 1 {
+        return;
+    }
+
+    // Fast zero-alloc stack path for up to 64 concurrent tags (covers dense boards).
+    const STACK_CAP: usize = 64;
+    if n <= STACK_CAP {
+        let mut meta = [QuadMeta::default(); STACK_CAP];
+        let mut alive = [true; STACK_CAP];
+        for i in 0..n {
+            meta[i] = compute_meta(&corners[i].corners);
+        }
+
+        // Pass 1: drop same-ID near-duplicates, keeping the lower Hamming distance.
+        for k in 1..n {
+            let id_k = kept[k].id;
+            let mk = meta[k];
+            let mut twin = None;
+            for j in 0..k {
+                if !alive[j] || kept[j].id != id_k {
+                    continue;
+                }
+                let mj = meta[j];
+                let reach = 0.5 * mk.side.max(mj.side);
+                let dx = mj.cx - mk.cx;
+                let dy = mj.cy - mk.cy;
+                if dx * dx + dy * dy < reach * reach {
+                    twin = Some(j);
+                    break;
+                }
+            }
+            if let Some(j) = twin {
+                if kept[k].hamming_distance < kept[j].hamming_distance {
+                    kept[j] = kept[k];
+                    corners[j] = corners[k];
+                    indices[j] = indices[k];
+                    meta[j] = mk;
+                }
+                alive[k] = false;
+            }
+        }
+
+        // Pass 2: skip `is_nested_read` completely when all surviving tags share
+        // the same Hamming distance (always true on clean 0-Hamming frames!).
+        let mut first_ham = None;
+        let mut has_ham_diff = false;
+        for i in 0..n {
+            if !alive[i] {
+                continue;
+            }
+            let h = kept[i].hamming_distance;
+            match first_ham {
+                None => first_ham = Some(h),
+                Some(fh) if fh != h => {
+                    has_ham_diff = true;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        if has_ham_diff {
+            for k in 0..n {
+                if !alive[k] {
+                    continue;
+                }
+                let mk = meta[k];
+                let hk = kept[k].hamming_distance;
+                for j in 0..n {
+                    if j == k || !alive[j] || hk <= kept[j].hamming_distance {
+                        continue;
+                    }
+                    let mj = meta[j];
+                    if mk.cx < mj.min_x
+                        || mk.cx > mj.max_x
+                        || mk.cy < mj.min_y
+                        || mk.cy > mj.max_y
+                        || mk.side >= mj.side * 0.75
+                    {
+                        continue;
+                    }
+                    if is_nested_read(&kept[k], &corners[k].corners, &kept[j], &corners[j].corners)
+                    {
+                        alive[k] = false;
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Single O(N) in-place compaction.
+        let mut write = 0usize;
+        for read in 0..n {
+            if alive[read] {
+                if write != read {
+                    kept[write] = kept[read];
+                    corners[write] = corners[read];
+                    indices[write] = indices[read];
+                }
+                write += 1;
+            }
+        }
+        if write < n {
+            let tail = kept.len() - n;
+            if tail == 0 {
+                kept.truncate(write);
+            } else {
+                kept.drain(write..n);
+            }
+            let ctail = corners.len() - n;
+            if ctail == 0 {
+                corners.truncate(write);
+            } else {
+                corners.drain(write..n);
+            }
+            let itail = indices.len() - n;
+            if itail == 0 {
+                indices.truncate(write);
+            } else {
+                indices.drain(write..n);
+            }
+        }
+        return;
+    }
+
     let mut k = 1;
     while k < kept.len().min(corners.len()).min(indices.len()) {
-        let c = centre(&corners[k].corners);
-        let s = side(&corners[k].corners);
+        let mk = compute_meta(&corners[k].corners);
         let id_k = kept[k].id;
         let twin = (0..k).find(|&j| {
             if kept[j].id != id_k {
                 return false;
             }
-            let o = centre(&corners[j].corners);
-            let reach = 0.5 * s.max(side(&corners[j].corners));
-            let dx = o.0 - c.0;
-            let dy = o.1 - c.1;
+            let mj = compute_meta(&corners[j].corners);
+            let reach = 0.5 * mk.side.max(mj.side);
+            let dx = mj.cx - mk.cx;
+            let dy = mj.cy - mk.cy;
             dx * dx + dy * dy < reach * reach
         });
         match twin {
