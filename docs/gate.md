@@ -134,7 +134,12 @@ their end markers.
 Each emulated test run (one crate's tests or doctests on one qemu CPU) has a
 content key over everything its result depends on: the built binaries and
 libraries, the files it can read, the environment, the CPU and the tools
-(`scripts/gate_keys.py`). A run whose key equals a green run's is reported
+(`scripts/gate_keys.py`), and what runs and judges it: the emulator wrappers,
+the case runner `scripts/gate_case.py` (its bounds, stall and starved rules)
+and the stall and wall backstop each case gets. The gate's selection and
+reports (`gate.py`), the lane script's plumbing and the key code do not change
+a run's result and are not keyed; the key format carries a version that
+changes whenever what a key covers changes. A run whose key equals a green run's is reported
 `REUSED` and not run again. A crate's own runs rerun whenever any file in its
 directory changes; other crates reuse when their binaries come out byte-identical
 (an rvv-only edit leaves the armv7 binaries of its dependents unchanged). A

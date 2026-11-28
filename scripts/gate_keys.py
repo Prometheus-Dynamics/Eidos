@@ -134,7 +134,9 @@ def cmd_key(a):
     if not executables:
         sys.exit("gate_keys: no test executables in " + a.build_json)
     h = hashlib.sha256()
-    h.update(b"eidos-gate-key-v1\0")
+    # The key format: bump it with any change to what a key covers or how it hashes it
+    # (the lanes no longer hash this file, so old records must not match a new format).
+    h.update(b"eidos-gate-key-v2\0")
     for path in files:
         h.update(b"artifact\0" + os.path.basename(path).encode() + b"\0")
         h.update(file_digest(path, cache).encode())

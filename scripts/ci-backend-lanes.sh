@@ -124,6 +124,7 @@ declare -A run_name run_log run_t0 run_key run_crate run_kind run_variant run_sl
 declare -a slot_pid=()
 # Every run is bounded by scripts/gate_case.py (CPU bound, stall detector, wide wall backstop).
 run_wall=${EIDOS_GATE_RUN_WALL:-21600}
+run_stall=300
 records=${EIDOS_GATE_RECORDS:-${CARGO_TARGET_DIR:-$PWD/target}/eidos-gate-records}
 reuse=${LANES_REUSE:-1}
 build_json=""
@@ -143,7 +144,13 @@ if [ "$runner" = nextest ]; then
         --part "rustc $(rustc -vV 2>&1)"
         --part "qemu $(sha256sum "$(command -v $qemu)" 2>&1)"
         --part "host $(uname -srm) $(grep -m1 'model name' /proc/cpuinfo)"
-        --part "scripts $(cat scripts/ci-backend-lanes.sh scripts/qemu-token.sh scripts/qemu-arm.sh scripts/qemu-riscv64.sh scripts/gate_keys.py scripts/gate.py scripts/gate_case.py | sha256sum)")
+        # What runs a case and decides its verdict: the emulator wrappers and the case
+        # runner (its bounds, stall and starved rules), and the stall and wall it is given.
+        # The command, its environment and the binaries are keyed as their own parts;
+        # the gate's selection and reports (gate.py), this script's plumbing and the key
+        # code (gate_keys.py, which versions its own format) cannot change a run's result.
+        --part "runner $(cat scripts/qemu-token.sh scripts/qemu-arm.sh scripts/qemu-riscv64.sh scripts/gate_case.py | sha256sum)"
+        --part "case --stall $run_stall --wall $run_wall")
 fi
 result() { [ -n "${LANES_RESULT_FILE:-}" ] && printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$lane" "$@" >>"$LANES_RESULT_FILE"; return 0; }
 case "$lane" in
@@ -223,7 +230,7 @@ queue() {
         [ -d "$EIDOS_CARGO_RUN_HOMES/s$slot" ] || { echo "FAILED: no cargo home $EIDOS_CARGO_RUN_HOMES/s$slot for run $name"; exit 1; }
         envs+=("CARGO_HOME=$EIDOS_CARGO_RUN_HOMES/s$slot")
     fi
-    setsid python3 scripts/gate_case.py run --key "$bkey" --stall 300 --wall "$run_wall" -- \
+    setsid python3 scripts/gate_case.py run --key "$bkey" --stall "$run_stall" --wall "$run_wall" -- \
         env "${envs[@]}" "$@" >"$log" 2>&1 </dev/null &
     run_pids+=("$!")
     run_slot[$!]=$slot
