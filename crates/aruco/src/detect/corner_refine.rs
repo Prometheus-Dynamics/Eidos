@@ -588,6 +588,37 @@ pub(crate) fn refine_one_plane(
     refined
 }
 
+/// Fast-path relock refiner for locked tracks (`direct_relock`): when single-pass
+/// `FAST` refinement (`polish_radius == 0.0`, `max_radius > 3.5`) runs on a
+/// non-Bayer plane, tries a tight `3.0 px` (7-sample) interior scan per side
+/// first — nearly halving external-RAM reads and profile ops on steady-state
+/// locked tracks — and automatically falls back per-side to full
+/// `config.max_radius` whenever an edge approaches the tight window boundary
+/// or fails residual/contrast checks.
+pub(crate) fn refine_one_plane_relock(
+    plane: StridedLuma<'_>,
+    coarse: RefinedQuad,
+    config: CornerRefinerConfig,
+    marker_cells: u8,
+) -> RefinedQuad {
+    if config.polish_radius == 0.0 && config.max_radius > 3.5 && !plane.is_bayer() {
+        let sides = [
+            refine_wide_side_plane_relock(plane, coarse.corners, 0, config),
+            refine_wide_side_plane_relock(plane, coarse.corners, 1, config),
+            refine_wide_side_plane_relock(plane, coarse.corners, 2, config),
+            refine_wide_side_plane_relock(plane, coarse.corners, 3, config),
+        ];
+        return match intersect_wide_sides(coarse.corners, sides) {
+            Some(corners) => RefinedQuad {
+                corners,
+                refined: true,
+            },
+            None => coarse,
+        };
+    }
+    refine_one_plane(plane, coarse, config, marker_cells)
+}
+
 /// Refines `coarse`; on failure returns it unchanged.
 fn refine_from(
     plane: StridedLuma<'_>,
@@ -728,12 +759,12 @@ pub(crate) struct Line {
 }
 
 /// Fits one side `side in 0..4` of `corners` using `Pass::Wide(STAGE_WIDE_DENSITY)`
-/// (`polish_radius == 0.0`, no ramp measurement), returning `(fitted_line, side_radius)`.
-///
-/// Bit-identical to the corresponding side iteration of [`refine_one_plane`] so
-/// multi-core executors can balance `4 * N` independent sides evenly across cores
-/// when `N` is not divisible by `worker_count` (e.g. 1, 3, or 5 tags on 2 cores).
-pub(crate) fn refine_wide_side_plane(
+/// (`polish_radius == 0.0`, no ramp measurement) for `direct_relock`: first
+/// tries a tight `3.0 px` (7-sample) interior scan on non-Bayer planes and
+/// falls back per-side to full `config.max_radius` whenever an edge approaches
+/// the tight window boundary, lies near the frame border, or fails robust line
+/// fitting.
+pub(crate) fn refine_wide_side_plane_relock(
     plane: StridedLuma<'_>,
     corners: [PointF; 4],
     side: usize,
@@ -779,12 +810,50 @@ pub(crate) fn refine_wide_side_plane(
     let dx_ab = b.x - a.x;
     let dy_ab = b.y - a.y;
     let step_t = span * inv_denom;
-    let mut px = dx_ab * first + a.x;
-    let mut py = dy_ab * first + a.y;
+    let start_px = dx_ab * first + a.x;
+    let start_py = dy_ab * first + a.y;
     let step_px = dx_ab * step_t;
     let step_py = dy_ab * step_t;
     let mut points = [PointF::default(); MAX_SIDE_SAMPLES];
     let mut peaks = [0.0f32; MAX_SIDE_SAMPLES];
+
+    // Phase 1: tight 3.0 px (7-sample) interior-peak scan on non-Bayer planes
+    // when `side_radius > 3.5`. Any boundary-pinned peak or low-contrast side
+    // immediately falls through to the exact full `side_radius` scan below.
+    if !plane.is_bayer() && side_radius > 3.5 {
+        let mut px = start_px;
+        let mut py = start_py;
+        let mut count = 0usize;
+        let mut tight_ok = true;
+        for sample_idx in 0..samples {
+            let p = PointF { x: px, y: py };
+            px += step_px;
+            py += step_py;
+            if let Some((offset, peak)) =
+                edge_offset_tight3_interior(plane, p, normal, config.min_step)
+            {
+                points[count] = PointF {
+                    x: normal.x * offset + p.x,
+                    y: normal.y * offset + p.y,
+                };
+                peaks[count] = peak;
+                count += 1;
+            } else if count + (samples - 1 - sample_idx) < needed {
+                tight_ok = false;
+                break;
+            }
+        }
+        if tight_ok
+            && count >= needed
+            && let Some(line) = fit_wide_side_robust(&points[..count], &peaks[..count], needed)
+        {
+            return Some((line, side_radius));
+        }
+    }
+
+    // Phase 2 (fallback): exact full `side_radius` scan.
+    let mut px = start_px;
+    let mut py = start_py;
     let mut count = 0usize;
     for sample_idx in 0..samples {
         let p = PointF { x: px, y: py };
@@ -810,7 +879,53 @@ pub(crate) fn refine_wide_side_plane(
     Some((line, side_radius))
 }
 
-/// Intersects the 4 independently fitted sides from [`refine_wide_side_plane`]
+/// Tight 3.0 px (7-sample, 1.0 px step) interior-peak edge estimator for
+/// steady-state `direct_relock`. Returns `None` if the segment leaves the
+/// interior, the peak is below `min_step`, or the peak sits at the boundary
+/// (`best == 0` or `best == 4`) so the caller falls back to full `side_radius`.
+#[inline]
+fn edge_offset_tight3_interior(
+    plane: StridedLuma<'_>,
+    p: PointF,
+    normal: PointF,
+    min_step: f32,
+) -> Option<(f32, f32)> {
+    const RADIUS: f32 = 3.0;
+    const Q22_SCALE: f32 = 4_194_304.0;
+    const INV_Q22: f32 = 1.0 / Q22_SCALE;
+    let start = (p.x - normal.x * RADIUS, p.y - normal.y * RADIUS);
+    let end = (normal.x * 6.0 + start.0, normal.y * 6.0 + start.1);
+    if !plane.segment_is_interior(start, end) {
+        return None;
+    }
+    let mut q22 = [0i32; 7];
+    plane.fast_1d_interior_steps_q22(start, (normal.x, normal.y), &mut q22);
+    let mut best = 0usize;
+    let mut peak = q22[2] - q22[0];
+    for g in 1..5 {
+        let value = q22[g + 2] - q22[g];
+        if value >= peak {
+            peak = value;
+            best = g;
+        }
+    }
+    // Reject boundary-pinned peaks (`best == 0` or `best == 4`) so fast motion
+    // or edges > 1.5 px away trigger the full-radius fallback cleanly.
+    if best == 0 || best == 4 || peak < (min_step * Q22_SCALE) as i32 {
+        return None;
+    }
+    let left = q22[best + 1] - q22[best - 1];
+    let right = q22[best + 3] - q22[best + 1];
+    let denom = (left - 2 * peak + right) as f32;
+    let shift = if denom.abs() > 1.0 {
+        (0.5 * (left - right) as f32 / denom).clamp(-0.5, 0.5)
+    } else {
+        0.0
+    };
+    Some((-RADIUS + ((best + 1) as f32 + shift), peak as f32 * INV_Q22))
+}
+
+/// Intersects the 4 independently fitted sides from [`refine_wide_side_plane_relock`]
 /// and checks the `2 * max_radius` corner displacement bound (bit-identical to
 /// [`refine_pass_timed`]).
 pub(crate) fn intersect_wide_sides(

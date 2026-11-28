@@ -460,7 +460,7 @@ impl QuadDetectionDecoder {
                     {
                         return None;
                     }
-                    crate::decode::corner_refine::refine_wide_side_plane(
+                    crate::decode::corner_refine::refine_wide_side_plane_relock(
                         plane,
                         cand.corners,
                         s & 3,
@@ -993,7 +993,7 @@ fn relock_range_into(
         let refined = if let Some(pre) = pre_refined {
             pre[range.start + local_idx]
         } else {
-            crate::decode::corner_refine::refine_one_plane(
+            crate::decode::corner_refine::refine_one_plane_relock(
                 plane,
                 RefinedQuad {
                     corners: cand.corners,

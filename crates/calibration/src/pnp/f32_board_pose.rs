@@ -1271,17 +1271,27 @@ mod tests {
             rotation: so3_exp_f32([0.80, -0.55, 0.20]), // ~56 deg oblique tilt
             translation: [0.03, -0.02, 0.85],
         };
+        let tags_6 = make_board_tags(2, 3, 0.04, 0.012, &true_pose, &intr, None, 0.5, 606);
         let clean_tags = make_board_tags(5, 5, 0.04, 0.012, &true_pose, &intr, None, 0.5, 999);
         let mut outlier_tags = clean_tags.clone();
         for c in &mut outlier_tags[7].image_corners {
             c[0] += 25.0;
             c[1] -= 20.0;
         }
+        let tags_30 = make_board_tags(5, 6, 0.04, 0.012, &true_pose, &intr, None, 0.5, 3030);
+        let mut tags_30_outlier = tags_30.clone();
+        for c in &mut tags_30_outlier[11].image_corners {
+            c[0] += 25.0;
+            c[1] -= 20.0;
+        }
 
         const RUNS: usize = 200;
         for (label, tags) in [
+            (" 6-tag clean (±0.5 px, 56 deg tilt)", &tags_6),
             ("25-tag clean (±0.5 px, 56 deg tilt)", &clean_tags),
             ("25-tag + 1 outlier (+25,-20 px)", &outlier_tags),
+            ("30-tag clean (±0.5 px, 56 deg tilt)", &tags_30),
+            ("30-tag + 1 outlier (+25,-20 px)", &tags_30_outlier),
         ] {
             let mut samples_us = [0.0f64; RUNS];
             let mut last = None;
@@ -1306,8 +1316,10 @@ mod tests {
             let r_err = rot_error_deg(&res.rotation_matrix(), &true_pose.rotation);
             let t_err = trans_error_mm(res.translation_m, true_pose.translation);
             eprintln!(
-                "solve_rigid_board_pose_f32 [{label}] | rot_err={r_err:.3} deg, trans_err={t_err:.2} mm, rms={:.3} px, inliers={}/100 | AVG={avg:.2} us | P50={p50:.2} us | P90={p90:.2} us | P99={p99:.2} us | MAX={max:.2} us",
-                res.reprojection_rms_px, res.inlier_corners
+                "solve_rigid_board_pose_f32 [{label}] | rot_err={r_err:.3} deg, trans_err={t_err:.2} mm, rms={:.3} px, inliers={}/{} | AVG={avg:.2} us | P50={p50:.2} us | P90={p90:.2} us | P99={p99:.2} us | MAX={max:.2} us",
+                res.reprojection_rms_px,
+                res.inlier_corners,
+                tags.len() * 4
             );
         }
     }

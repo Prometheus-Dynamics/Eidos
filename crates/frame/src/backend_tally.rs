@@ -18,9 +18,32 @@
 
 use core::cell::RefCell;
 
-use eidos_core::sync::{Arc, AtomicU64, Ordering};
+use eidos_core::sync::{Arc, AtomicU64, AtomicUsize, Ordering};
 
 use eidos_core::CvBackendKind;
+
+/// Number of active [`tally_summary`] / [`TallyContext`] scopes across all
+/// cores/threads. When `0` (100% of untallied production frames), [`note`] and
+/// [`capture`] return in a single relaxed load without touching `CURRENT`'s
+/// spinlock or 64-bit atomic counters (critical on 32-bit `no_std` targets).
+static ACTIVE_TALLIES: AtomicUsize = AtomicUsize::new(0);
+
+struct ActiveTallyGuard;
+
+impl ActiveTallyGuard {
+    #[inline]
+    fn enter() -> Self {
+        ACTIVE_TALLIES.fetch_add(1, Ordering::Relaxed);
+        Self
+    }
+}
+
+impl Drop for ActiveTallyGuard {
+    #[inline]
+    fn drop(&mut self) {
+        ACTIVE_TALLIES.fetch_sub(1, Ordering::Relaxed);
+    }
+}
 
 /// Every kind, in id order (`kind as usize` indexes the counts).
 const KINDS: [CvBackendKind; 11] = [
@@ -134,6 +157,7 @@ pub fn tally<T>(fallback: CvBackendKind, work: impl FnOnce() -> T) -> (T, CvBack
 
 /// [`tally`], also returning how many output pixels were noted.
 pub fn tally_summary<T>(fallback: CvBackendKind, work: impl FnOnce() -> T) -> (T, TallySummary) {
+    let _active = ActiveTallyGuard::enter();
     let counts = fresh_counts();
     let outer = CURRENT.with(|current| current.replace(Some(Arc::clone(&counts))));
     let value = work();
@@ -151,11 +175,17 @@ pub fn tally_summary<T>(fallback: CvBackendKind, work: impl FnOnce() -> T) -> (T
 
 /// Records that `backend` wrote `pixels` output pixels, for the enclosing
 /// [`tally`] if there is one.
-#[inline]
+#[inline(always)]
 pub fn note(backend: CvBackendKind, pixels: usize) {
-    if pixels == 0 {
+    if pixels == 0 || ACTIVE_TALLIES.load(Ordering::Relaxed) == 0 {
         return;
     }
+    note_active(backend, pixels);
+}
+
+#[cold]
+#[inline(never)]
+fn note_active(backend: CvBackendKind, pixels: usize) {
     CURRENT.with(|current| {
         if let Some(counts) = current.borrow().as_ref() {
             counts.add(backend, pixels as u64);
@@ -172,6 +202,7 @@ pub struct TallyTask<'a> {
     captured: Option<&'a Arc<Counts>>,
     local: Option<Arc<Counts>>,
     outer: Option<Arc<Counts>>,
+    _active: Option<ActiveTallyGuard>,
 }
 
 impl Drop for TallyTask<'_> {
@@ -186,7 +217,11 @@ impl Drop for TallyTask<'_> {
 }
 
 /// Captures the active tally so work run on other threads is counted.
+#[inline]
 pub fn capture() -> TallyContext {
+    if ACTIVE_TALLIES.load(Ordering::Relaxed) == 0 {
+        return TallyContext(None);
+    }
     TallyContext(CURRENT.with(|current| current.borrow().clone()))
 }
 
@@ -203,14 +238,17 @@ impl TallyContext {
                 captured: None,
                 local: None,
                 outer: None,
+                _active: None,
             };
         };
+        let active = ActiveTallyGuard::enter();
         let local = fresh_counts();
         let outer = CURRENT.with(|current| current.replace(Some(Arc::clone(&local))));
         TallyTask {
             captured: Some(captured),
             local: Some(local),
             outer,
+            _active: Some(active),
         }
     }
 
@@ -219,6 +257,7 @@ impl TallyContext {
         if self.0.is_none() {
             return work();
         }
+        let _active = ActiveTallyGuard::enter();
         let outer = CURRENT.with(|current| current.replace(self.0.clone()));
         let value = work();
         CURRENT.with(|current| *current.borrow_mut() = outer);

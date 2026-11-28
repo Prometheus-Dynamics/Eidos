@@ -1371,64 +1371,70 @@ fn radius3_fused_interior_scalar<const INVERT: bool>(
             (sw, nw, ow)
         };
         let cs_aligned4 = (column_sums.as_ptr() as usize) & 3 == 0;
-        for chunk in 0..chunks {
-            let sw8: &[u32; 8] = s_words[chunk * 8..chunk * 8 + 8]
-                .try_into()
-                .expect("8 src words");
-            let nw8: &[u32; 8] = n_words[chunk * 8..chunk * 8 + 8]
-                .try_into()
-                .expect("8 new words");
-            let ow8: &[u32; 8] = o_words[chunk * 8..chunk * 8 + 8]
-                .try_into()
-                .expect("8 old words");
-            let mut word = 0u32;
-            if cs_aligned4 {
+        if cs_aligned4 {
+            debug_assert!(column_sums.len() >= 1 + aligned_bytes + WINDOW_W);
+            let cs_base_ptr = column_sums.as_mut_ptr();
+            for ((sw8, nw8), ow8) in s_words
+                .chunks_exact(8)
+                .zip(n_words.chunks_exact(8))
+                .zip(o_words.chunks_exact(8))
+            {
+                let mut word = 0u32;
                 for w in 0..8 {
                     let sv = u32::from_le(sw8[w]);
                     let nv = u32::from_le(nw8[w]);
                     let ov = u32::from_le(ow8[w]);
                     let base = pos + w * 4;
-                    let cs_w = &mut column_sums[base..base + WINDOW_W + 4];
-                    let (leave_part, enter_part) = cs_w.split_at_mut(WINDOW_W);
                     #[allow(unsafe_code)]
-                    // SAFETY: `column_sums` is 4-byte aligned, `base + WINDOW_W`
-                    // is `8 + chunk*32 + w*4` (even -> 4-byte aligned), and
-                    // `enter_part.len() == 4` (`2 * size_of::<u32>()`).
-                    let enter_u32 = unsafe {
-                        let (ep, eu, _) = enter_part.align_to_mut::<u32>();
-                        debug_assert!(ep.is_empty() && eu.len() == 2);
-                        eu
-                    };
-                    // SWAR-update pairs `(enter[0], enter[1])` and `(enter[2], enter[3])`:
-                    // `old_row` is currently included in `column_sums`, so each 16-bit lane
-                    // has `c >= old` (no borrow) and `c - old + new <= 1785` (no carry).
-                    let c01 = u32::from_le(enter_u32[0]);
-                    let n01 = (nv & 0x0000_00ff) | ((nv & 0x0000_ff00) << 8);
-                    let o01 = (ov & 0x0000_00ff) | ((ov & 0x0000_ff00) << 8);
-                    let e01 = c01.wrapping_sub(o01).wrapping_add(n01);
-                    enter_u32[0] = e01.to_le();
+                    // SAFETY:
+                    // - `base = 1 + chunk*32 + w*4` and `base + WINDOW_W = 8 + chunk*32 + w*4`
+                    //   is always a multiple of 4 (`u16` elements = 8 bytes -> 4-byte aligned
+                    //   because `cs_base_ptr` is 4-byte aligned).
+                    // - Max accessed `u16` index is `base + WINDOW_W + 3 <= aligned_bytes + 7
+                    //   < 1 + aligned_bytes + WINDOW_W <= column_sums.len()`.
+                    // - `leave_ptr[0..4]` (`base..base+4`) and `enter_ptr[0..2]`
+                    //   (`base+7..base+11`) are strictly disjoint (`base + 4 <= base + 7`).
+                    let (e01, e23, l0, l1, l2, l3) = unsafe {
+                        let enter_ptr = cs_base_ptr.add(base + WINDOW_W).cast::<u32>();
+                        let leave_ptr = cs_base_ptr.add(base);
 
-                    let c23 = u32::from_le(enter_u32[1]);
-                    let n23 = ((nv >> 16) & 0x0000_00ff) | ((nv >> 8) & 0x00ff_0000);
-                    let o23 = ((ov >> 16) & 0x0000_00ff) | ((ov >> 8) & 0x00ff_0000);
-                    let e23 = c23.wrapping_sub(o23).wrapping_add(n23);
-                    enter_u32[1] = e23.to_le();
+                        let c01 = u32::from_le(enter_ptr.read());
+                        let n01 = (nv & 0x0000_00ff) | ((nv & 0x0000_ff00) << 8);
+                        let o01 = (ov & 0x0000_00ff) | ((ov & 0x0000_ff00) << 8);
+                        let e01 = c01.wrapping_sub(o01).wrapping_add(n01);
+                        enter_ptr.write(e01.to_le());
+
+                        let c23 = u32::from_le(enter_ptr.add(1).read());
+                        let n23 = ((nv >> 16) & 0x0000_00ff) | ((nv >> 8) & 0x00ff_0000);
+                        let o23 = ((ov >> 16) & 0x0000_00ff) | ((ov >> 8) & 0x00ff_0000);
+                        let e23 = c23.wrapping_sub(o23).wrapping_add(n23);
+                        enter_ptr.add(1).write(e23.to_le());
+
+                        (
+                            e01,
+                            e23,
+                            i32::from(leave_ptr.read()),
+                            i32::from(leave_ptr.add(1).read()),
+                            i32::from(leave_ptr.add(2).read()),
+                            i32::from(leave_ptr.add(3).read()),
+                        )
+                    };
 
                     let s0 = (sv & 0xff) as i32 * COUNT;
                     let fg0 = if INVERT { adj_window >= s0 } else { adj_window < s0 };
-                    adj_window += (e01 & 0xffff) as i32 - i32::from(leave_part[0]);
+                    adj_window += (e01 & 0xffff) as i32 - l0;
 
                     let s1 = ((sv >> 8) & 0xff) as i32 * COUNT;
                     let fg1 = if INVERT { adj_window >= s1 } else { adj_window < s1 };
-                    adj_window += (e01 >> 16) as i32 - i32::from(leave_part[1]);
+                    adj_window += (e01 >> 16) as i32 - l1;
 
                     let s2 = ((sv >> 16) & 0xff) as i32 * COUNT;
                     let fg2 = if INVERT { adj_window >= s2 } else { adj_window < s2 };
-                    adj_window += (e23 & 0xffff) as i32 - i32::from(leave_part[2]);
+                    adj_window += (e23 & 0xffff) as i32 - l2;
 
                     let s3 = (sv >> 24) as i32 * COUNT;
                     let fg3 = if INVERT { adj_window >= s3 } else { adj_window < s3 };
-                    adj_window += (e23 >> 16) as i32 - i32::from(leave_part[3]);
+                    adj_window += (e23 >> 16) as i32 - l3;
 
                     let nib = u32::from(fg0)
                         | (u32::from(fg1) << 1)
@@ -1436,7 +1442,31 @@ fn radius3_fused_interior_scalar<const INVERT: bool>(
                         | (u32::from(fg3) << 3);
                     word |= nib << (w * 4);
                 }
-            } else {
+                let x = RADIUS + pos;
+                if word == 0 {
+                    if *run_start != NO_RUN {
+                        runs.push(crate::types::RowRun {
+                            start_x: *run_start as u16,
+                            end_x: x as u16,
+                        });
+                        *run_start = NO_RUN;
+                    }
+                } else if word == u32::MAX {
+                    if *run_start == NO_RUN {
+                        *run_start = x;
+                    }
+                } else {
+                    append_bit_runs_u32(word, 32, x, run_start, runs);
+                }
+                pos += 32;
+            }
+        } else {
+            for ((sw8, nw8), ow8) in s_words
+                .chunks_exact(8)
+                .zip(n_words.chunks_exact(8))
+                .zip(o_words.chunks_exact(8))
+            {
+                let mut word = 0u32;
                 let cs: &mut [u16; 32 + WINDOW_W] = (&mut column_sums[pos..pos + 32 + WINDOW_W])
                     .try_into()
                     .expect("39 column sums");
@@ -1465,24 +1495,24 @@ fn radius3_fused_interior_scalar<const INVERT: bool>(
                         ov >>= 8;
                     }
                 }
-            }
-            let x = RADIUS + pos;
-            if word == 0 {
-                if *run_start != NO_RUN {
-                    runs.push(crate::types::RowRun {
-                        start_x: *run_start as u16,
-                        end_x: x as u16,
-                    });
-                    *run_start = NO_RUN;
+                let x = RADIUS + pos;
+                if word == 0 {
+                    if *run_start != NO_RUN {
+                        runs.push(crate::types::RowRun {
+                            start_x: *run_start as u16,
+                            end_x: x as u16,
+                        });
+                        *run_start = NO_RUN;
+                    }
+                } else if word == u32::MAX {
+                    if *run_start == NO_RUN {
+                        *run_start = x;
+                    }
+                } else {
+                    append_bit_runs_u32(word, 32, x, run_start, runs);
                 }
-            } else if word == u32::MAX {
-                if *run_start == NO_RUN {
-                    *run_start = x;
-                }
-            } else {
-                append_bit_runs_u32(word, 32, x, run_start, runs);
+                pos += 32;
             }
-            pos += 32;
         }
     } else {
         let chunks = last / 32;
