@@ -32,6 +32,7 @@ use crate::{
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
+pub mod f32_board;
 pub mod f32_filter;
 pub mod f32_multicam;
 pub mod f32_multitag;
@@ -45,6 +46,12 @@ mod rvv;
 #[cfg(all(feature = "x86", target_arch = "x86_64"))]
 mod x86;
 
+pub use f32_board::{
+    BoardPoseTrackResultF32, BoardTagObservationF32, CoplanarDisambiguationConfigF32,
+    CoplanarDisambiguationResultF32, GridBoardLayoutF32, MAX_BOARD_OBSERVATIONS_F32,
+    TemporalBoardPoseConfigF32, TemporalGridBoardPoseTrackerF32, disambiguate_coplanar_poses_f32,
+    disambiguate_coplanar_poses_with_prior_f32, estimate_grid_board_pose_f32,
+};
 pub use f32_filter::{
     OneEuroPoseConfigF32, Se3OneEuroFilterF32, TemporalTagPoseConfigF32, TemporalTagPoseTrackerF32,
 };

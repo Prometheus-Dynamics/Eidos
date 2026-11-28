@@ -232,6 +232,31 @@ pub fn run_aruco_smoke() -> EidosResult<ArucoSmokeSummary> {
                 let (tracked_pose, _) = pose_tracker.update(sol.id, &sol.solution, 1.0 / 60.0);
                 pose_tracker.begin_frame();
                 let _ = pose_tracker.update(sol.id, &sol.solution, 1.0 / 60.0);
+                let mut coplanar_out = [sol.solution.best; 2];
+                let _coplanar = eidos_aruco::disambiguate_coplanar_tag_poses_f32(
+                    &batch,
+                    None,
+                    &eidos_aruco::CoplanarDisambiguationConfigF32::DEFAULT,
+                    &mut coplanar_out,
+                );
+                let board_layout = eidos_aruco::GridBoardLayoutF32::new(2, 2, sol.id, 0.16, 0.04);
+                let board_obs = [eidos_aruco::BoardTagObservationF32 {
+                    tag_id: sol.id,
+                    corners: sol.corners,
+                }];
+                let _board_pose = eidos_aruco::estimate_grid_board_pose_from_detections_f32(
+                    &board_layout,
+                    &tracked_out.validated.kept,
+                    Some(&tracked_out.refined),
+                    &prep,
+                    &eidos_aruco::MultiTagConfigF32::DEFAULT,
+                );
+                let mut board_tracker = eidos_aruco::TemporalGridBoardPoseTrackerF32::new(
+                    board_layout,
+                    eidos_aruco::TemporalBoardPoseConfigF32::DEFAULT,
+                );
+                let _ = board_tracker.update(&board_obs, &prep, 1.0 / 60.0);
+                let _ = board_tracker.update(&board_obs, &prep, 1.0 / 60.0);
                 let mut filter = eidos_aruco::Se3OneEuroFilterF32::default();
                 let _ = filter.update(mt.camera_from_field, 1.0 / 60.0);
                 let _ = filter.update(tracked_pose, 1.0 / 60.0);

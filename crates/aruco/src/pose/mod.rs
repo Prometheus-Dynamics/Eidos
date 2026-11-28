@@ -52,11 +52,14 @@ use crate::{
     ArucoDetection2d, ArucoDetections, ArucoQuad, EidosResult, PointF, PointI, RefinedCorners,
 };
 use eidos_calibration::{
-    CalibrationPointPair, CalibrationStatus, CameraCalibration, CameraCalibrationF32,
-    CameraExtrinsics, Homography3, INTRINSIC_PARAMETERS, KnownTagPoses, MultiTagPose,
-    MultiTagPoseConfig, MultiTagPoseSolver, PixelCoordinate, PnpRefineConfig, Point2, Point3,
-    PreparedCameraF32, RotationMatrix3, Se3Transform, Se3TransformF32, SquarePoseSolution,
-    SquarePoseSolutionF32, TagCorners, Translation3, estimate_homography,
+    BoardTagObservationF32, CalibrationPointPair, CalibrationStatus, CameraCalibration,
+    CameraCalibrationF32, CameraExtrinsics, CoplanarDisambiguationConfigF32,
+    CoplanarDisambiguationResultF32, GridBoardLayoutF32, Homography3, INTRINSIC_PARAMETERS,
+    KnownTagPoses, MAX_BOARD_OBSERVATIONS_F32, MultiTagConfigF32, MultiTagPose, MultiTagPoseConfig,
+    MultiTagPoseSolutionF32, MultiTagPoseSolver, PixelCoordinate, PnpRefineConfig, Point2, Point3,
+    PoseCandidateF32, PreparedCameraF32, RotationMatrix3, Se3Transform, Se3TransformF32,
+    SquarePoseSolution, SquarePoseSolutionF32, TagCorners, Translation3,
+    disambiguate_coplanar_poses_with_prior_f32, estimate_grid_board_pose_f32, estimate_homography,
     placement_sigma_covariance, project_camera_point, project_se3_axes_f32, project_se3_cube_f32,
     se3_inverse, solve_square_pnp, solve_square_pnp_f32, solve_square_pnp_prepared_f32,
     square_object_corners, unproject_pixel,
@@ -976,6 +979,68 @@ pub fn estimate_tag_poses_f32_with_executor(
         }
     }
     Ok(())
+}
+
+/// Zero-allocation pure-`f32` coplanar disambiguation over a batch of
+/// [`TagPoseSolutionF32`]s (up to [`MAX_BOARD_OBSERVATIONS_F32`] = 64 tags on
+/// the stack), without requiring known board coordinates or spacing.
+///
+/// Writes the disambiguated [`PoseCandidateF32`] for each input tag into
+/// `out[..n]` and returns the consensus surface normal and flip summary.
+pub fn disambiguate_coplanar_tag_poses_f32(
+    solutions: &[TagPoseSolutionF32],
+    prior_normal: Option<[f32; 3]>,
+    config: &CoplanarDisambiguationConfigF32,
+    out: &mut [PoseCandidateF32],
+) -> CoplanarDisambiguationResultF32 {
+    let n = solutions
+        .len()
+        .min(out.len())
+        .min(MAX_BOARD_OBSERVATIONS_F32);
+    if n == 0 {
+        return disambiguate_coplanar_poses_with_prior_f32(&[], prior_normal, config, &mut []);
+    }
+    let mut stack = [solutions[0].solution; MAX_BOARD_OBSERVATIONS_F32];
+    for i in 1..n {
+        stack[i] = solutions[i].solution;
+    }
+    disambiguate_coplanar_poses_with_prior_f32(&stack[..n], prior_normal, config, &mut out[..n])
+}
+
+/// Zero-allocation pure-`f32` rigid planar grid-board 6-DOF pose solve directly
+/// from [`ArucoDetections`] (and optional sub-pixel [`RefinedCorners`]).
+///
+/// Collects up to [`MAX_BOARD_OBSERVATIONS_F32`] (64) detections on the stack
+/// and solves jointly via [`estimate_grid_board_pose_f32`], eliminating
+/// single-tag IPPE flip ambiguity whenever `>= 2` board tags are visible.
+pub fn estimate_grid_board_pose_from_detections_f32(
+    layout: &GridBoardLayoutF32,
+    detections: &ArucoDetections,
+    corners: Option<&RefinedCorners>,
+    camera: &PreparedCameraF32,
+    config: &MultiTagConfigF32,
+) -> Option<MultiTagPoseSolutionF32> {
+    let len = detections.items.len();
+    if let Some(refined) = corners
+        && refined.items.len() != len
+    {
+        return None;
+    }
+    let count = len.min(MAX_BOARD_OBSERVATIONS_F32);
+    if count == 0 {
+        return None;
+    }
+    let mut obs = [BoardTagObservationF32 {
+        tag_id: 0,
+        corners: [[0.0; 2]; 4],
+    }; MAX_BOARD_OBSERVATIONS_F32];
+    for (idx, det) in detections.items.iter().take(count).enumerate() {
+        obs[idx] = BoardTagObservationF32 {
+            tag_id: det.id,
+            corners: detection_corners_f32(det, corners, idx),
+        };
+    }
+    estimate_grid_board_pose_f32(layout, &obs[..count], camera, config)
 }
 
 pub fn project_tag_corners(
