@@ -171,7 +171,15 @@ fn consensus_from_samples(samples: &mut [FocalSampleF32]) -> Option<FocalEstimat
     if n == 0 {
         return None;
     }
-    samples.sort_unstable_by(|a, b| a.focal_px.total_cmp(&b.focal_px));
+    for i in 1..n {
+        let key = samples[i];
+        let mut j = i;
+        while j > 0 && samples[j - 1].focal_px.total_cmp(&key.focal_px).is_gt() {
+            samples[j] = samples[j - 1];
+            j -= 1;
+        }
+        samples[j] = key;
+    }
 
     let median_focal_px = if n & 1 == 1 {
         samples[n / 2].focal_px
@@ -187,7 +195,15 @@ fn consensus_from_samples(samples: &mut [FocalSampleF32]) -> Option<FocalEstimat
     for i in 0..m {
         devs[i] = (samples[i].focal_px - median_focal_px).abs();
     }
-    devs[..m].sort_unstable_by(|a, b| a.total_cmp(b));
+    for i in 1..m {
+        let key = devs[i];
+        let mut j = i;
+        while j > 0 && devs[j - 1].total_cmp(&key).is_gt() {
+            devs[j] = devs[j - 1];
+            j -= 1;
+        }
+        devs[j] = key;
+    }
     let mad = median_sorted(&devs[..m]);
     let relative_spread = mad / median_focal_px;
 

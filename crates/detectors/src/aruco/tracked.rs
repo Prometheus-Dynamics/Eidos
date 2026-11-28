@@ -2069,6 +2069,7 @@ impl TrackedTagDetector {
     /// The coarse pass over the whole coarse level ([`CoarseSearch`]): its
     /// quads are decoded, and the detections the frame does not have yet
     /// are merged in ([`merge_new_detections`]).
+    #[inline(never)]
     fn coarse_pass(
         &mut self,
         args: TrackedTagArgs<'_>,
@@ -2232,6 +2233,7 @@ impl TrackedTagDetector {
     /// [`Self::relock_prev_missed_ids`] and the next frame returns to
     /// `direct_relock || discovery_slice`.
     #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
     fn overlap_relock_and_fallback_rois_with_executor(
         &mut self,
         frame: &FrameLease,
@@ -2506,6 +2508,7 @@ impl TrackedTagDetector {
     /// so zero Core 1 work is wasted, while recording the missed track ID(s)
     /// so subsequent frames route to overlapped `direct_relock || fallback_roi`.
     #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
     fn overlap_relock_and_discovery_slice_with_executor(
         &mut self,
         frame: &FrameLease,
@@ -2986,6 +2989,7 @@ impl TrackedTagDetector {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
     fn finish_direct_relock_after_pass1_with_executor(
         &mut self,
         frame: &FrameLease,
@@ -3309,6 +3313,7 @@ impl TrackedTagDetector {
     /// in. At the window offset, or the mask offset
     /// with `full_mask`. Returns the level pixels thresholded; the
     /// frame pixels go to `report.fine_pixels`.
+    #[inline(never)]
     fn windows_pass_with_executor(
         &mut self,
         args: TrackedTagArgs<'_>,
@@ -3377,6 +3382,7 @@ impl TrackedTagDetector {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
     fn windows_pass_for_rois_with_executor(
         &mut self,
         args: TrackedTagArgs<'_>,
@@ -3455,6 +3461,7 @@ impl TrackedTagDetector {
     /// ([`FineSearch::split`]), on the frame itself at the window offset,
     /// within [`FINE_FULL_SEARCH_MAX_AREA`]; their new detections are merged
     /// into `out`.
+    #[inline(never)]
     fn fine_track_windows(
         &mut self,
         args: TrackedTagArgs<'_>,
@@ -3484,6 +3491,7 @@ impl TrackedTagDetector {
 
     /// One band of the frame at full resolution, at the mask offset; its
     /// new detections are merged into `out`, and the next band is due.
+    #[inline(never)]
     fn fine_band_pass(
         &mut self,
         args: TrackedTagArgs<'_>,
@@ -3751,6 +3759,7 @@ impl TrackedTagDetector {
     /// enforces `max_discovery_quads_per_slice`, decodes only novel quads, and
     /// merges them cleanly into `out`.
     #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
     fn discovery_slice_pass_with_executor(
         &mut self,
         frame: &FrameLease,
@@ -3897,6 +3906,7 @@ impl TrackedTagDetector {
     /// The probation windows on a tracked frame: searched on the level at the
     /// window offset like a track's window, decoded, and merged into `out`
     /// as new detections. Returns how many were added.
+    #[inline(never)]
     fn probation_pass_with_executor(
         &mut self,
         args: TrackedTagArgs<'_>,

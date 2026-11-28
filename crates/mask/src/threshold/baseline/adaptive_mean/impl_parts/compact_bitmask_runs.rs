@@ -1,5 +1,6 @@
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
+#[inline(never)]
 pub(crate) fn adaptive_mean_strided_compact_runs_range_u16<const STRIDE: usize>(
     config: AdaptiveThresholdConfig,
     polarity: ThresholdPolarity,

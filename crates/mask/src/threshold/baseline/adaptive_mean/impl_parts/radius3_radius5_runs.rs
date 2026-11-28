@@ -227,6 +227,7 @@ pub(crate) fn adaptive_mean_radius3_strided_dark_bright_runs_range_u16<const STR
     Ok(())
 }
 
+#[inline(never)]
 pub(crate) fn adaptive_mean_radius3_strided_compact_runs_u16<const STRIDE: usize>(
     config: AdaptiveThresholdConfig,
     polarity: ThresholdPolarity,
@@ -582,6 +583,7 @@ pub(crate) fn adaptive_mean_radius3_strided_compact_runs_advance_u16<const STRID
     Ok(())
 }
 
+#[inline(never)]
 pub(crate) fn adaptive_mean_radius3_strided_compact_runs_range_u16<const STRIDE: usize>(
     config: AdaptiveThresholdConfig,
     polarity: ThresholdPolarity,
@@ -1071,6 +1073,7 @@ pub(crate) fn adaptive_mean_radius3_box_downscaled_compact_runs_range(
     Ok(())
 }
 
+#[inline(never)]
 pub(crate) fn adaptive_mean_radius5_strided_compact_runs_range_u16<const STRIDE: usize>(
     config: AdaptiveThresholdConfig,
     polarity: ThresholdPolarity,

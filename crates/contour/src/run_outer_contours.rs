@@ -644,6 +644,7 @@ pub(crate) fn trace_run_outer_contours_with<S: ComponentSink>(
     )
 }
 
+#[inline(never)]
 pub(crate) fn trace_run_outer_contours_filtered_with<S: ComponentSink>(
     runs: &CompactRunImage,
     gate: RunComponentGate,
@@ -931,9 +932,9 @@ pub(crate) fn trace_run_outer_contours_quads_filtered_with_executor(
             filter,
             chain_approx_simple,
             scratch,
-            &mut crate::candidate_quads::QuadSink {
+            &mut crate::candidate_quads::VecQuadSink {
                 extractor: &mut extractor,
-                push: |_, candidate| dst.push(candidate),
+                dst,
             },
         );
     }
@@ -1054,9 +1055,9 @@ pub(crate) fn trace_run_outer_contours_quads_filtered_with_executor(
             offsets,
             kept,
             |root| bounds[root as usize].size(),
-            &mut crate::candidate_quads::QuadSink {
+            &mut crate::candidate_quads::VecQuadSink {
                 extractor: &mut extractor,
-                push: |_, candidate| dst.push(candidate),
+                dst,
             },
         );
     }

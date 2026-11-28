@@ -28,6 +28,47 @@ pub(crate) struct QuadSink<'a, P> {
     pub(crate) push: P,
 }
 
+/// Non-generic [`ComponentSink`] pushing candidates directly into a `Vec`,
+/// sharing a single monomorphization of `trace_run_outer_contours_filtered_with`
+/// across all `Vec<QuadCandidate>` callers.
+pub(crate) struct VecQuadSink<'a> {
+    pub(crate) extractor: &'a mut ContourQuadExtractor,
+    pub(crate) dst: &'a mut Vec<QuadCandidate>,
+}
+
+impl ComponentSink for VecQuadSink<'_> {
+    fn proposal_min_side(&self) -> u32 {
+        match self.extractor.hull_fallback_min_side() {
+            0 => u32::MAX,
+            side => side,
+        }
+    }
+
+    fn propose(&mut self, component: &RunComponent<'_>) -> Decision {
+        propose_quad_component(self.extractor, component)
+    }
+
+    fn contour(
+        &mut self,
+        _key: u32,
+        contour: &crate::Contour,
+        measurement: crate::ContourMeasurement,
+        clock: &mut PhaseClock,
+        phases: &mut RunQuadsSubstageNs,
+    ) {
+        if let Some(candidate) =
+            self.extractor
+                .candidate_no_report_timed(contour, measurement, clock, phases)
+        {
+            self.dst.push(candidate);
+        }
+    }
+
+    fn accepted(&mut self, _key: u32, candidate: QuadCandidate) {
+        self.dst.push(candidate);
+    }
+}
+
 pub(crate) fn propose_quad_component(
     extractor: &mut ContourQuadExtractor,
     component: &RunComponent<'_>,
@@ -590,10 +631,7 @@ impl ContourCandidateQuadFinder {
                 filter,
                 self.run_trace.chain_approx_simple,
                 &mut scratch,
-                &mut QuadSink {
-                    extractor,
-                    push: |_, candidate| dst.push(candidate),
-                },
+                &mut VecQuadSink { extractor, dst },
             )
         } else {
             crate::run_outer_contours::trace_run_outer_contours_quads_filtered_with_executor(
@@ -744,10 +782,7 @@ impl ContourCandidateQuadFinder {
             self.run_trace.gate,
             self.run_trace.chain_approx_simple,
             scratch,
-            &mut QuadSink {
-                extractor,
-                push: |_, candidate| dst.push(candidate),
-            },
+            &mut VecQuadSink { extractor, dst },
         );
         Ok(ContourCandidateQuadRunsReport {
             component_count: trace.components,

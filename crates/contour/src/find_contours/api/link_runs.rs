@@ -462,7 +462,10 @@ fn push_link_run_span_points(
 }
 
 fn sort_dedup_contour_points(points: &mut Vec<PointI>) {
-    points.sort_unstable_by_key(|point| (point.y, point.x));
+    fn cmp_point_yx(a: &PointI, b: &PointI) -> core::cmp::Ordering {
+        a.y.cmp(&b.y).then_with(|| a.x.cmp(&b.x))
+    }
+    points.sort_unstable_by(cmp_point_yx as fn(&PointI, &PointI) -> core::cmp::Ordering);
     points.dedup();
 }
 

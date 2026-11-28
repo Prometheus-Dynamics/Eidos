@@ -35,7 +35,8 @@ impl<'a> GridSource<'a> {
         ))
     }
 
-    #[inline(always)]
+    #[cold]
+    #[inline(never)]
     fn mean3x3(&self, sx: i32, sy: i32) -> EidosResult<u8> {
         match self {
             Self::Plane(guard) => Ok(guard.as_strided().mean3x3(sx, sy)),
@@ -277,6 +278,18 @@ pub(crate) fn sample_full_grid_mean3x3_at(
             return Ok(count);
         }
     }
+    sample_bilinear_mean3x3_fallback(source, corners, sample_size, values)
+}
+
+#[cold]
+#[inline(never)]
+fn sample_bilinear_mean3x3_fallback(
+    source: &GridSource<'_>,
+    corners: [PointF; 4],
+    sample_size: usize,
+    values: &mut [u8; MAX_GRID_CELLS],
+) -> EidosResult<usize> {
+    let count = sample_size * sample_size;
     let (p00, p10, p11, p01) = (corners[0], corners[1], corners[2], corners[3]);
     let inv_n = 1.0 / sample_size as f32;
     let mut top_x = [0.0f32; 9];
@@ -365,6 +378,7 @@ pub(crate) fn cell_pitch(corners: [PointF; 4], sample_size: usize) -> f32 {
 /// [`sample_full_grid_mean3x3_at`] reading each cell as the bilinear luma
 /// at its exact centre instead of the 3x3 mean at the rounded centre: for
 /// cells a few pixels wide, whose 3x3 mean reaches into the neighbours.
+#[inline(never)]
 pub(crate) fn sample_full_grid_point_at(
     plane: StridedLuma<'_>,
     corners: [PointF; 4],

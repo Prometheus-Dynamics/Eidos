@@ -159,9 +159,12 @@ pub fn convex_hull_into(
         scratch.sorted.reserve(contour.points.len());
     }
     scratch.sorted.extend_from_slice(&contour.points);
+    fn cmp_point_xy(a: &PointI, b: &PointI) -> core::cmp::Ordering {
+        a.x.cmp(&b.x).then_with(|| a.y.cmp(&b.y))
+    }
     scratch
         .sorted
-        .sort_unstable_by_key(|point| (point.x, point.y));
+        .sort_unstable_by(cmp_point_xy as fn(&PointI, &PointI) -> core::cmp::Ordering);
     scratch.sorted.dedup();
     if scratch.sorted.len() <= 1 {
         output.extend_from_slice(&scratch.sorted);
