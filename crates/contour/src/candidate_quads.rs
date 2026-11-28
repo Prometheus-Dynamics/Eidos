@@ -556,9 +556,24 @@ impl ContourCandidateQuadFinder {
         dst: &mut Vec<QuadCandidate>,
         exec: &impl eidos_core::BandExecutor,
     ) -> EidosResult<ContourCandidateQuadRunsReport> {
-        if exec.worker_count() <= 1 {
-            return self.apply_runs_quads_into(runs, dst);
-        }
+        self.apply_runs_quads_filtered_into_with_executor(
+            runs,
+            crate::RunComponentFilter::default(),
+            dst,
+            exec,
+        )
+    }
+
+    /// Parallel [`Self::apply_runs_quads_into`] with optional pre-walk
+    /// [`crate::RunComponentFilter`] pruning (skips already-tracked tag boxes
+    /// and caps kept components by bounding-box area BEFORE contour walking).
+    pub fn apply_runs_quads_filtered_into_with_executor(
+        &mut self,
+        runs: &CompactRunImage,
+        filter: crate::RunComponentFilter<'_>,
+        dst: &mut Vec<QuadCandidate>,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<ContourCandidateQuadRunsReport> {
         if !self.run_trace.supported {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "run-based candidate quads need external-only suzuki-ccomp contours",
@@ -567,15 +582,31 @@ impl ContourCandidateQuadFinder {
         let mut scratch = core::mem::take(&mut self.run_scratch);
         scratch.reset_join();
         let start_len = dst.len();
-        let trace = crate::run_outer_contours::trace_run_outer_contours_quads_with_executor(
-            runs,
-            self.run_trace.gate,
-            self.run_trace.chain_approx_simple,
-            self.extractor.config(),
-            &mut scratch,
-            dst,
-            exec,
-        );
+        let trace = if exec.worker_count() <= 1 {
+            let extractor = &mut self.extractor;
+            crate::run_outer_contours::trace_run_outer_contours_filtered_with(
+                runs,
+                self.run_trace.gate,
+                filter,
+                self.run_trace.chain_approx_simple,
+                &mut scratch,
+                &mut QuadSink {
+                    extractor,
+                    push: |_, candidate| dst.push(candidate),
+                },
+            )
+        } else {
+            crate::run_outer_contours::trace_run_outer_contours_quads_filtered_with_executor(
+                runs,
+                self.run_trace.gate,
+                filter,
+                self.run_trace.chain_approx_simple,
+                self.extractor.config(),
+                &mut scratch,
+                dst,
+                exec,
+            )
+        };
         self.run_scratch = scratch;
         Ok(ContourCandidateQuadRunsReport {
             component_count: trace.components,

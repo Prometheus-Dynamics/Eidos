@@ -159,6 +159,73 @@ impl Clone for TraceWorkerPool {
     }
 }
 
+/// Optional per-call component pruning filter for incremental discovery passes:
+/// skips connected components wholly contained inside already-tracked tag
+/// bounding boxes and bounds total traced components to the `max_kept` largest
+/// bounding boxes BEFORE `gather_kept_runs`, `BitPlanes` painting, proposal
+/// classification, and Suzuki-Abe + Douglas-Peucker contour walking.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RunComponentFilter<'a> {
+    /// Inclusive `[min_x, min_y, max_x, max_y]` boxes in run-image coordinates
+    /// whose interior/border components are already tracked and can be skipped.
+    pub skip_boxes: &'a [[u16; 4]],
+    /// Hard cap on kept components passed to contour walking (`0` = unlimited).
+    pub max_kept: usize,
+}
+
+#[inline]
+fn box_contained_in_any(b: RunBounds, skip_boxes: &[[u16; 4]]) -> bool {
+    for &[x0, y0, x1, y1] in skip_boxes {
+        if b.min_x >= x0 && b.max_x <= x1 && b.min_y >= y0 && b.max_y <= y1 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Applies `filter.max_kept` cap in place on `proposal.root_of_set` and
+/// rebuilds `proposal`'s root list for the `max_kept` largest bounding-box
+/// components (O(K) via `select_nth_unstable_by`, zero steady-state alloc).
+#[inline]
+fn cap_kept_roots_by_area(
+    root_count: usize,
+    parent: &[u32],
+    bounds: &[RunBounds],
+    proposal_min_side: u32,
+    max_kept: usize,
+    proposal: &mut proposal::ProposalScratch,
+    rank_buf: &mut Vec<(u32, u32)>,
+) -> usize {
+    rank_buf.clear();
+    for set in 0..root_count {
+        if proposal.root_of_set[set] == set as u32 {
+            let (bw, bh) = bounds[set].size();
+            rank_buf.push((bw.saturating_mul(bh), set as u32));
+        }
+    }
+    if rank_buf.len() <= max_kept {
+        return rank_buf.len();
+    }
+    rank_buf.select_nth_unstable_by(max_kept, |a, b| b.0.cmp(&a.0));
+    for &(_, dropped) in &rank_buf[max_kept..] {
+        proposal.root_of_set[dropped as usize] = u32::MAX;
+    }
+    proposal.begin(root_count, proposal_min_side);
+    for set in 0..root_count {
+        let up = parent[set];
+        if up == set as u32 {
+            if proposal.root_of_set[set] == set as u32 {
+                let b = bounds[set];
+                let (bw, bh) = b.size();
+                proposal.add_root(set as u32, u32::from(b.min_y), u32::from(b.max_y), (bw, bh));
+            }
+        } else {
+            proposal.root_of_set[set] = proposal.root_of_set[up as usize];
+        }
+    }
+    max_kept
+}
+
 /// Reusable scratch for [`trace_run_outer_contours_with`]; steady state makes no
 /// heap allocations once it has seen the largest frame, run count and
 /// contour.
@@ -188,6 +255,8 @@ pub(crate) struct RunOuterContourScratch {
     traced_out: Vec<(u32, crate::QuadCandidate)>,
     /// Persistent per-worker scratch for parallel contour tracing.
     trace_workers: TraceWorkerPool,
+    /// Reusable `(area, root_set)` scratch buffer for `RunComponentFilter::max_kept`.
+    rank_buf: Vec<(u32, u32)>,
 }
 
 /// The state of [`trace_closed_components_with`] over one image: the roots not
@@ -558,6 +627,24 @@ pub(crate) fn trace_run_outer_contours_with<S: ComponentSink>(
     scratch: &mut RunOuterContourScratch,
     sink: &mut S,
 ) -> RunOuterContourReport {
+    trace_run_outer_contours_filtered_with(
+        runs,
+        gate,
+        RunComponentFilter::default(),
+        chain_approx_simple,
+        scratch,
+        sink,
+    )
+}
+
+pub(crate) fn trace_run_outer_contours_filtered_with<S: ComponentSink>(
+    runs: &CompactRunImage,
+    gate: RunComponentGate,
+    filter: RunComponentFilter<'_>,
+    chain_approx_simple: bool,
+    scratch: &mut RunOuterContourScratch,
+    sink: &mut S,
+) -> RunOuterContourReport {
     let width = runs.width() as usize;
     let height = runs.height() as usize;
     let all_runs = runs.runs();
@@ -617,6 +704,7 @@ pub(crate) fn trace_run_outer_contours_with<S: ComponentSink>(
         planes,
         contour,
         proposal,
+        rank_buf,
         ..
     } = scratch;
     let mut clock = PhaseClock::start();
@@ -632,10 +720,12 @@ pub(crate) fn trace_run_outer_contours_with<S: ComponentSink>(
     // traced root (or none), which the set copies: the gather below then
     // reads one entry per run, not the run's root and then the root's flag.
     let (mut components, mut kept_components) = (0usize, 0usize);
+    let has_skip = !filter.skip_boxes.is_empty();
+    let prop_min_side = sink.proposal_min_side();
     {
         let parent = &parent[..root_count];
         let bounds = &bounds[..root_count];
-        proposal.begin(root_count, sink.proposal_min_side());
+        proposal.begin(root_count, prop_min_side);
         if proposal.root_of_set.len() < root_count {
             proposal.root_of_set.resize(root_count, 0);
         }
@@ -646,11 +736,14 @@ pub(crate) fn trace_run_outer_contours_with<S: ComponentSink>(
             let (box_width, box_height) = bounds.size();
             let solid_too_large =
                 (gate.solid_max_side > 0) & (box_width.max(box_height) >= gate.solid_max_side);
-            let traced = root
+            let mut traced = root
                 & (box_width.max(box_height) >= gate.min_side)
                 & (box_width >= gate.min_width)
                 & (box_height >= gate.min_height)
                 & !(solid_too_large & !bounds.has_hole());
+            if traced && has_skip && box_contained_in_any(bounds, filter.skip_boxes) {
+                traced = false;
+            }
             let set_root = if traced {
                 set as u32
             } else if root {
@@ -675,6 +768,17 @@ pub(crate) fn trace_run_outer_contours_with<S: ComponentSink>(
             }
             components += usize::from(root);
             kept_components += usize::from(traced);
+        }
+        if filter.max_kept > 0 && kept_components > filter.max_kept {
+            kept_components = cap_kept_roots_by_area(
+                root_count,
+                parent,
+                bounds,
+                prop_min_side,
+                filter.max_kept,
+                proposal,
+                rank_buf,
+            );
         }
     }
     report.components = components;
@@ -789,9 +893,10 @@ pub(crate) fn trace_run_outer_contours_with<S: ComponentSink>(
 /// `BitPlanes` foreground plane, and merges accepted + walked candidates in
 /// exact first-run order for bit-for-bit determinism with serial.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn trace_run_outer_contours_quads_with_executor(
+pub(crate) fn trace_run_outer_contours_quads_filtered_with_executor(
     runs: &CompactRunImage,
     gate: RunComponentGate,
+    filter: RunComponentFilter<'_>,
     chain_approx_simple: bool,
     extractor_config: crate::ContourQuadExtractionConfig,
     scratch: &mut RunOuterContourScratch,
@@ -808,9 +913,10 @@ pub(crate) fn trace_run_outer_contours_quads_with_executor(
     }
     if is_all_foreground(all_runs, width, height) {
         let mut extractor = crate::ContourQuadExtractor::new(extractor_config);
-        return trace_run_outer_contours_with(
+        return trace_run_outer_contours_filtered_with(
             runs,
             gate,
+            filter,
             chain_approx_simple,
             scratch,
             &mut crate::candidate_quads::QuadSink {
@@ -830,6 +936,7 @@ pub(crate) fn trace_run_outer_contours_quads_with_executor(
         balanced_starts,
         traced_out,
         trace_workers,
+        rank_buf,
         ..
     } = scratch;
     let mut clock = PhaseClock::start();
@@ -843,6 +950,7 @@ pub(crate) fn trace_run_outer_contours_quads_with_executor(
         side => side,
     };
     let (mut components, mut kept_components) = (0usize, 0usize);
+    let has_skip = !filter.skip_boxes.is_empty();
     {
         let parent = &parent[..root_count];
         let bounds = &bounds[..root_count];
@@ -857,11 +965,14 @@ pub(crate) fn trace_run_outer_contours_quads_with_executor(
             let (box_width, box_height) = b.size();
             let solid_too_large =
                 (gate.solid_max_side > 0) & (box_width.max(box_height) >= gate.solid_max_side);
-            let traced = root
+            let mut traced = root
                 & (box_width.max(box_height) >= gate.min_side)
                 & (box_width >= gate.min_width)
                 & (box_height >= gate.min_height)
                 & !(solid_too_large & !b.has_hole());
+            if traced && has_skip && box_contained_in_any(b, filter.skip_boxes) {
+                traced = false;
+            }
             let set_root = if traced {
                 set as u32
             } else if root {
@@ -880,6 +991,17 @@ pub(crate) fn trace_run_outer_contours_quads_with_executor(
             }
             components += usize::from(root);
             kept_components += usize::from(traced);
+        }
+        if filter.max_kept > 0 && kept_components > filter.max_kept {
+            kept_components = cap_kept_roots_by_area(
+                root_count,
+                parent,
+                bounds,
+                proposal_min_side,
+                filter.max_kept,
+                proposal,
+                rank_buf,
+            );
         }
     }
     report.components = components;

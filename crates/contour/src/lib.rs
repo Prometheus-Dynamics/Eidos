@@ -52,6 +52,7 @@ pub use roi_mask::{
     RoiMaskPixelCountArgs, RoiMaskPixelCountConfig, RoiMaskPixelCountReport,
     RoiMaskPixelCountScratch, RoiMaskPixelCounter,
 };
+pub use run_outer_contours::RunComponentFilter;
 pub use types::{
     Contour, ContourAnalysis, ContourApproximationMode, ContourFilter, ContourFilterConfig,
     ContourFinder, ContourFinderArgs, ContourFinderConfig, ContourMeasurements, ContourMeasurer,
