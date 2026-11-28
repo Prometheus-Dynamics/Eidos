@@ -2144,6 +2144,7 @@ impl TrackedTagDetector {
         slice_idx: u8,
         slices: u8,
         cap: usize,
+        run_shift: u32,
         coarse_min_side_sq: f32,
         disc_pixels: u64,
         report: &mut TrackedFrameReport,
@@ -2177,7 +2178,12 @@ impl TrackedTagDetector {
                 }
                 let mut window = core::mem::take(&mut self.recovered);
                 core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
-                let result = self.decode_subpixel_with_executor(frame, &mut window, exec);
+                let result = self.decode_subpixel_for_shift_with_executor(
+                    frame,
+                    run_shift,
+                    &mut window,
+                    exec,
+                );
                 core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
                 if result.is_ok() {
                     report.discovery_added = merge_new_detections(
@@ -2719,6 +2725,7 @@ impl TrackedTagDetector {
                 slice_idx,
                 slices,
                 cap,
+                disc_plan.run_shift,
                 disc_plan.coarse_min_side_sq,
                 disc_pixels,
                 report,
@@ -2753,6 +2760,7 @@ impl TrackedTagDetector {
                 slice_idx,
                 slices,
                 cap,
+                disc_plan.run_shift,
                 disc_plan.coarse_min_side_sq,
                 disc_pixels,
                 report,
@@ -3654,7 +3662,7 @@ impl TrackedTagDetector {
         let max_kept_components = cap.saturating_mul(3);
         let can_fuse = self.search.can_fuse_box_downscale()
             && matches!(level, LevelInput::Lazy { frame, .. } if is_box_downscale_luma_source(frame));
-        let (pixels, quad_level_size, coarse_min_side_sq) = if can_fuse {
+        let (pixels, quad_level_size, run_shift, coarse_min_side_sq) = if can_fuse {
             let LevelInput::Lazy { frame, lazy } = level else {
                 unreachable!();
             };
@@ -3692,7 +3700,7 @@ impl TrackedTagDetector {
                     &mut self.window_quads,
                     exec,
                 )?;
-            (px, plan.run_size, plan.coarse_min_side_sq)
+            (px, plan.run_size, plan.run_shift, plan.coarse_min_side_sq)
         } else {
             let (y0_px, y1_px) = discovery_slice_y_range(slice_idx, slices, frame_size.1);
             if y1_px <= y0_px {
@@ -3716,7 +3724,7 @@ impl TrackedTagDetector {
                 None,
                 exec,
             )?;
-            (px, level_size, 0.0f32)
+            (px, level_size, 0u32, 0.0f32)
         };
         report.level_pixels += pixels;
 
@@ -3758,7 +3766,8 @@ impl TrackedTagDetector {
 
         let mut window = core::mem::take(&mut self.recovered);
         core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
-        let result = self.decode_subpixel_with_executor(frame, &mut window, exec);
+        let result =
+            self.decode_subpixel_for_shift_with_executor(frame, run_shift, &mut window, exec);
         core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
         if result.is_ok() {
             report.discovery_added = merge_new_detections(
@@ -3875,6 +3884,35 @@ impl TrackedTagDetector {
         out: &mut TrackedTagOutput,
         exec: &impl eidos_core::BandExecutor,
     ) -> EidosResult<()> {
+        self.stages
+            .run_with_executor(frame, &self.subpixel, out, exec)
+    }
+
+    /// Decodes/validates/refines `self.subpixel` from a discovery slice at
+    /// `run_shift`: for `run_shift >= 4` (`16×` giant-tag sweep, up to `±8 px`
+    /// contour quantization), temporarily widens `CornerRefinerConfig::max_radius`
+    /// to at least `12.0 px` so giant close-up tags snap to sub-pixel precision
+    /// on the very first frame.
+    fn decode_subpixel_for_shift_with_executor(
+        &mut self,
+        frame: &FrameLease,
+        run_shift: u32,
+        out: &mut TrackedTagOutput,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<()> {
+        if run_shift >= 4 {
+            let orig = self.stages.refiner.config();
+            if orig.max_radius < 12.0 {
+                let mut wide = orig;
+                wide.max_radius = 12.0;
+                self.stages.refiner.set_config(wide);
+                let res = self
+                    .stages
+                    .run_with_executor(frame, &self.subpixel, out, exec);
+                self.stages.refiner.set_config(orig);
+                return res;
+            }
+        }
         self.stages
             .run_with_executor(frame, &self.subpixel, out, exec)
     }
@@ -5527,9 +5565,21 @@ struct FusedDiscoveryPlan {
 /// Computes the fused downscale + row-range parameters for discovery slice
 /// `slice_idx` of `slices`.
 ///
-/// On slice `0` at `coarse_shift == 3`, sets `min_side_override = 7` so all
-/// `< 56 px` background clutter components are pruned in the CCL root loop
-/// before run gathering, bit-plane painting, contour tracing, and quad fitting.
+/// When `base_shift == 2` (`coarse_shift == 3`) and `slices >= 6` on high-res
+/// frames (`>= 768×640`, where `shift == 4` yields at least `48×40`):
+/// - `slice 0` runs an ultra-light whole-frame `shift == 4` sweep (e.g. `80×45`
+///   = `3,600` px on 720p, reading 1-in-16 rows with 1 aligned `lw` per 32 B)
+///   with `min_side_override = 8` (`>= 128 px`) to catch giant close-up tags
+///   anywhere in the frame — including tags straddling the vertical midline —
+///   on the very first frame without spiking latency.
+/// - `slice 1` and `slice 2` split the `shift == 3` sweep (`160×90` on 720p)
+///   into two overlapping half-height bands (`overlap = 12` coarse rows =
+///   `96 px` each side, `192 px` midline overlap) with `min_side_override = 7`
+///   (`>= 56 px`), cutting `shift == 3` rows, external-RAM traffic, and room
+///   clutter per slice so every slice stays flat with fine strips `3..slices`.
+///
+/// When `slices` is `4..=5` at `coarse_shift == 3`, splits `shift == 3` into
+/// two overlapping halves (`slices 0..=1`) plus `slices - 2` fine strips.
 fn compute_fused_discovery_slice_plan(
     slice_idx: u8,
     slices: u8,
@@ -5539,14 +5589,113 @@ fn compute_fused_discovery_slice_plan(
 ) -> Option<FusedDiscoveryPlan> {
     let coarse_shift = base_shift.saturating_add(1).min(3);
     let coarse_size = (frame_size.0 >> coarse_shift, frame_size.1 >> coarse_shift);
-    let use_coarse_slice_0 =
-        coarse_shift > base_shift && coarse_size.0 >= 48 && coarse_size.1 >= 48;
+    let use_coarse = coarse_shift > base_shift && coarse_size.0 >= 48 && coarse_size.1 >= 48;
+    let giant_size = (frame_size.0 >> 4, frame_size.1 >> 4);
+    let use_giant_and_split_coarse =
+        use_coarse && coarse_shift == 3 && slices >= 6 && giant_size.0 >= 48 && giant_size.1 >= 40;
+    let use_split_coarse_only =
+        !use_giant_and_split_coarse && use_coarse && coarse_shift == 3 && slices >= 4;
 
-    let is_coarse_sweep = slice_idx == 0 && use_coarse_slice_0;
+    // 14 coarse rows = 112 full-res px overlap on each side of the midline
+    // (224 px overlap band -> zero dead zone for 64..224 px midline tags,
+    // while `shift == 4` slice 0 covers all >= 160 px giant tags everywhere).
+    const COARSE_HALF_OVERLAP: usize = 14;
+    let coarse_h = coarse_size.1 as usize;
+    let half_h = coarse_h / 2;
+
+    if use_giant_and_split_coarse {
+        return match slice_idx {
+            0 => Some(FusedDiscoveryPlan {
+                run_shift: 4,
+                run_size: giant_size,
+                row_start: 0,
+                row_end: giant_size.1 as usize,
+                coarse_min_side_sq: 160.0f32 * 160.0f32,
+                min_side_override: 10,
+            }),
+            1 => Some(FusedDiscoveryPlan {
+                run_shift: 3,
+                run_size: coarse_size,
+                row_start: 0,
+                row_end: (half_h + COARSE_HALF_OVERLAP).min(coarse_h),
+                coarse_min_side_sq: 64.0f32 * 64.0f32,
+                min_side_override: 7,
+            }),
+            2 => Some(FusedDiscoveryPlan {
+                run_shift: 3,
+                run_size: coarse_size,
+                row_start: half_h.saturating_sub(COARSE_HALF_OVERLAP),
+                row_end: coarse_h,
+                coarse_min_side_sq: 64.0f32 * 64.0f32,
+                min_side_override: 7,
+            }),
+            _ => {
+                let (y0_px, y1_px) =
+                    discovery_strip_y_range(slice_idx - 3, slices - 3, frame_size.1);
+                if y1_px <= y0_px {
+                    return None;
+                }
+                let scale = 1u32 << base_shift;
+                let level_h = level_size.1 as usize;
+                let r_start = (y0_px >> base_shift) as usize;
+                let r_end = (y1_px.div_ceil(scale) as usize).min(level_h);
+                Some(FusedDiscoveryPlan {
+                    run_shift: base_shift,
+                    run_size: level_size,
+                    row_start: r_start,
+                    row_end: r_end,
+                    coarse_min_side_sq: 0.0,
+                    min_side_override: 0,
+                })
+            }
+        };
+    }
+
+    if use_split_coarse_only {
+        return match slice_idx {
+            0 => Some(FusedDiscoveryPlan {
+                run_shift: 3,
+                run_size: coarse_size,
+                row_start: 0,
+                row_end: (half_h + COARSE_HALF_OVERLAP).min(coarse_h),
+                coarse_min_side_sq: 64.0f32 * 64.0f32,
+                min_side_override: 7,
+            }),
+            1 => Some(FusedDiscoveryPlan {
+                run_shift: 3,
+                run_size: coarse_size,
+                row_start: half_h.saturating_sub(COARSE_HALF_OVERLAP),
+                row_end: coarse_h,
+                coarse_min_side_sq: 64.0f32 * 64.0f32,
+                min_side_override: 7,
+            }),
+            _ => {
+                let (y0_px, y1_px) =
+                    discovery_strip_y_range(slice_idx - 2, slices - 2, frame_size.1);
+                if y1_px <= y0_px {
+                    return None;
+                }
+                let scale = 1u32 << base_shift;
+                let level_h = level_size.1 as usize;
+                let r_start = (y0_px >> base_shift) as usize;
+                let r_end = (y1_px.div_ceil(scale) as usize).min(level_h);
+                Some(FusedDiscoveryPlan {
+                    run_shift: base_shift,
+                    run_size: level_size,
+                    row_start: r_start,
+                    row_end: r_end,
+                    coarse_min_side_sq: 0.0,
+                    min_side_override: 0,
+                })
+            }
+        };
+    }
+
+    let is_coarse_sweep = slice_idx == 0 && use_coarse;
     let (run_shift, run_size, row_start, row_end) = if is_coarse_sweep {
         (coarse_shift, coarse_size, 0usize, coarse_size.1 as usize)
     } else {
-        let (y0_px, y1_px) = if use_coarse_slice_0 {
+        let (y0_px, y1_px) = if use_coarse {
             discovery_strip_y_range(slice_idx - 1, slices - 1, frame_size.1)
         } else {
             discovery_slice_y_range(slice_idx, slices, frame_size.1)

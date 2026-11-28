@@ -243,6 +243,10 @@ impl CornerRefiner {
         self.config
     }
 
+    pub fn set_config(&mut self, config: CornerRefinerConfig) {
+        self.config = config;
+    }
+
     /// The clipping correction's cells ([`Self::with_marker_cells`]), 0
     /// when it is off (a GPU route's setting).
     #[doc(hidden)]

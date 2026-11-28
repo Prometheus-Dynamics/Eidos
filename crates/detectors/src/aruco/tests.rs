@@ -4963,3 +4963,382 @@ fn bench_2core_uyvy_720p_border_and_missed_tag() {
         true,
     );
 }
+
+#[test]
+fn split_coarse_slices_720p_slices16_recalls_midline_giant_and_seam_tags_with_bounded_level_pixels()
+{
+    let dict36 = &eidos_aruco::dictionaries::DICT_APRILTAG_36H11;
+    let dict16 = &eidos_aruco::dictionaries::DICT_APRILTAG_16H5;
+    let (w, h) = (1280usize, 720usize);
+
+    // 1. Midline-straddling sweep (y = 360) across small, medium, large, and
+    //    giant close-up tags (32..540 px) on 1280x720 UYVY with slices=16:
+    //    proves zero dead zone across fine strips (3..15), split shift=3 halves
+    //    (1..2), and whole-frame shift=4 giant sweep (0), including odd offsets.
+    for &(cell_px, side_px, y_off) in &[
+        (4usize, 32usize, 0usize),
+        (6, 48, 3),
+        (8, 64, 5),
+        (10, 80, 0),
+        (12, 96, 7),
+        (16, 128, 3),
+        (20, 160, 11),
+        (24, 192, 5),
+        (30, 240, 9),
+        (45, 360, 0),
+        (60, 480, 7),
+        (66, 528, 0),
+    ] {
+        let ty = (h / 2 + y_off).saturating_sub(side_px / 2).max(16);
+        let tx = (w / 2 + y_off).saturating_sub(side_px / 2).max(16);
+        let r8 = multi_tag_scene(
+            ArucoDictionaryKind::AprilTag36h11,
+            w,
+            h,
+            &[(9, tx, ty, cell_px)],
+        );
+        let (uyvy, _) = pack_r8_to_direct_format(&r8, FourCc::UYVY);
+        let mut det = TrackedTagDetector::new_fast_coarse(dict36)
+            .with_discovery_slices(16)
+            .with_max_discovery_quads_per_slice(16);
+        let mut out = TrackedTagOutput::default();
+        let mut found = false;
+        let mut max_level_px = 0u64;
+        for _ in 0..16 {
+            let rep = det.apply_frame_into(&uyvy, &mut out).expect("midline 720p");
+            max_level_px = max_level_px.max(rep.level_pixels);
+            if out.validated.kept.items.iter().any(|d| d.id == 9) {
+                found = true;
+                break;
+            }
+        }
+        assert!(
+            found,
+            "midline-straddling {side_px}x{side_px} px (y_off={y_off}) 36h11 tag must be detected within 16 slices"
+        );
+        // Every slice (shift=4: 3600 px, shift=3 half: 9440 px, shift=2 fine strip: <=10560 px)
+        // must stay well below the old 14,400 px whole-frame shift=3 spike!
+        assert!(
+            max_level_px <= 11_000,
+            "slice level_pixels {max_level_px} exceeded 11,000 px cap (old sl=0 was 14,400 px)"
+        );
+    }
+
+    // 2. Verify exact per-slice pixel budget across all 16 slices on 1280x720
+    //    with 6 locked 16h5 tags on 2-core overlapped executor.
+    let tags_6: [(u32, usize, usize, usize); 6] = [
+        (3, 120, 80, 14),
+        (5, 480, 80, 14),
+        (6, 840, 80, 14),
+        (7, 200, 420, 14),
+        (8, 640, 420, 14),
+        (20, 980, 420, 14),
+    ];
+    let (uyvy6, _) = pack_r8_to_direct_format(
+        &multi_tag_scene(ArucoDictionaryKind::AprilTag16h5, w, h, &tags_6),
+        FourCc::UYVY,
+    );
+    let exec2 = TestScopedExecutor(&[1, 1]);
+    let mut det = TrackedTagDetector::new_fast_coarse(dict16)
+        .with_discovery_slices(16)
+        .with_max_discovery_quads_per_slice(16);
+    let mut out = TrackedTagOutput::default();
+    for _ in 0..18 {
+        det.apply_frame_into_with_executor(&uyvy6, &mut out, &exec2)
+            .expect("warm 6-tag");
+    }
+    assert_eq!(out.validated.kept.items.len(), 6);
+    for _ in 0..16 {
+        let rep = det
+            .apply_frame_into_with_executor(&uyvy6, &mut out, &exec2)
+            .expect("sweep 16 slices");
+        assert_eq!(rep.direct_relock_hits, 6);
+        let sl = rep.discovery_slice.expect("steady slice");
+        match sl {
+            0 => assert_eq!(rep.level_pixels, 80 * 45, "sl=0 must be 80x45 shift=4"),
+            1 | 2 => assert_eq!(
+                rep.level_pixels,
+                160 * 59,
+                "sl={sl} must be 160x59 overlapping half shift=3"
+            ),
+            _ => assert!(
+                rep.level_pixels <= 320 * 33,
+                "fine strip sl={sl} pixels {} unexpectedly large",
+                rep.level_pixels
+            ),
+        }
+    }
+}
+
+#[test]
+#[ignore = "1280x720 UYVY slices=16 per-tier (s0 shift=4 vs s1..2 shift=3 halves vs s3..15 fine) --release bench"]
+#[allow(unsafe_code)]
+fn bench_2core_uyvy_720p_slices16_flat_det_max() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Condvar, Mutex};
+
+    type JobFn = unsafe fn(*const ());
+    struct PoolState {
+        epoch: u64,
+        done_epoch: u64,
+        shutdown: bool,
+        task: Option<(*const (), JobFn)>,
+    }
+    unsafe impl Send for PoolState {}
+
+    struct Persistent2CoreExecutor {
+        state: Arc<(Mutex<PoolState>, Condvar)>,
+        barriers: AtomicUsize,
+        _worker: std::thread::JoinHandle<()>,
+    }
+    impl Persistent2CoreExecutor {
+        fn new() -> Self {
+            let state = Arc::new((
+                Mutex::new(PoolState {
+                    epoch: 0,
+                    done_epoch: 0,
+                    shutdown: false,
+                    task: None,
+                }),
+                Condvar::new(),
+            ));
+            let s2 = Arc::clone(&state);
+            let worker = std::thread::spawn(move || {
+                let (lock, cvar) = &*s2;
+                let mut seen = 0u64;
+                loop {
+                    let job = {
+                        let mut g = lock.lock().unwrap();
+                        while g.epoch == seen && !g.shutdown {
+                            g = cvar.wait(g).unwrap();
+                        }
+                        if g.shutdown {
+                            break;
+                        }
+                        seen = g.epoch;
+                        g.task.take()
+                    };
+                    if let Some((ptr, f)) = job {
+                        unsafe { f(ptr) };
+                    }
+                    let mut g = lock.lock().unwrap();
+                    g.done_epoch = seen;
+                    cvar.notify_one();
+                }
+            });
+            Self {
+                state,
+                barriers: AtomicUsize::new(0),
+                _worker: worker,
+            }
+        }
+    }
+    impl Drop for Persistent2CoreExecutor {
+        fn drop(&mut self) {
+            let (lock, cvar) = &*self.state;
+            let mut g = lock.lock().unwrap();
+            g.shutdown = true;
+            cvar.notify_all();
+        }
+    }
+    impl eidos_core::BandExecutor for Persistent2CoreExecutor {
+        fn worker_count(&self) -> usize {
+            2
+        }
+        fn run_bands<F>(&self, total_rows: usize, f: F)
+        where
+            F: Fn(usize, core::ops::Range<usize>) + Sync,
+        {
+            self.barriers.fetch_add(1, Ordering::Relaxed);
+            if total_rows == 0 {
+                return;
+            }
+            if total_rows == 1 {
+                f(0, 0..1);
+                return;
+            }
+            let mid = total_rows / 2;
+            let ctx = (&f, mid..total_rows);
+            unsafe fn run_one<F: Fn(usize, core::ops::Range<usize>) + Sync>(ptr: *const ()) {
+                let (f, range) = unsafe { &*(ptr as *const (&F, core::ops::Range<usize>)) };
+                f(1, range.clone());
+            }
+            let (lock, cvar) = &*self.state;
+            let my_epoch = {
+                let mut g = lock.lock().unwrap();
+                g.epoch += 1;
+                g.task = Some((core::ptr::from_ref(&ctx).cast(), run_one::<F>));
+                cvar.notify_one();
+                g.epoch
+            };
+            f(0, 0..mid);
+            let mut g = lock.lock().unwrap();
+            while g.done_epoch < my_epoch {
+                g = cvar.wait(g).unwrap();
+            }
+        }
+        fn run_bands_mut<F>(&self, total_rows: usize, dst_stride: usize, dst: &mut [u8], f: F)
+        where
+            F: Fn(usize, core::ops::Range<usize>, &mut [u8]) + Sync,
+        {
+            self.barriers.fetch_add(1, Ordering::Relaxed);
+            if total_rows == 0 {
+                return;
+            }
+            let take = total_rows.saturating_mul(dst_stride).min(dst.len());
+            f(0, 0..total_rows, &mut dst[..take]);
+        }
+    }
+
+    let dict = &eidos_aruco::dictionaries::DICT_APRILTAG_16H5;
+    let exec2 = Persistent2CoreExecutor::new();
+
+    let add_clutter = |base: &FrameLease,
+                       w: usize,
+                       h: usize,
+                       tags: &[(u32, usize, usize, usize)]|
+     -> FrameLease {
+        let mut buf = base.planes()[0].data().to_vec();
+        let draw_rect = |pixels: &mut [u8], x0: usize, y0: usize, rw: usize, rh: usize, v: u8| {
+            for y in y0..(y0 + rh).min(h) {
+                let row = y * w;
+                for x in x0..(x0 + rw).min(w) {
+                    pixels[row + x] = v;
+                }
+            }
+        };
+        for i in 0..36usize {
+            let cx = 40 + (i * 197) % (w - 160);
+            let cy = 24 + (i * 131) % (h - 90);
+            let rw = 36 + (i * 17) % 48;
+            let rh = 32 + (i * 23) % 44;
+            let near_tag = tags.iter().any(|&(_, tx, ty, cell)| {
+                let side = cell * 6 + 24;
+                cx + rw + 20 > tx && cx < tx + side && cy + rh + 20 > ty && cy < ty + side
+            });
+            if near_tag {
+                continue;
+            }
+            draw_rect(&mut buf, cx, cy, rw, rh, 24);
+            draw_rect(
+                &mut buf,
+                cx + 6,
+                cy + 6,
+                rw.saturating_sub(12),
+                rh.saturating_sub(12),
+                215,
+            );
+            draw_rect(&mut buf, cx + 10, cy + rh / 2, rw.saturating_sub(20), 4, 30);
+        }
+        eidos_frame::from_bytes(FourCc::R8, w as u32, h as u32, &buf).expect("clutter r8")
+    };
+
+    let tags_6_720: Vec<(u32, usize, usize, usize)> = vec![
+        (3, 120, 80, 14),
+        (5, 480, 80, 14),
+        (6, 840, 80, 14),
+        (7, 200, 420, 14),
+        (8, 640, 420, 14),
+        (20, 980, 420, 14),
+    ];
+    let r8_6_720 = multi_tag_scene(ArucoDictionaryKind::AprilTag16h5, 1280, 720, &tags_6_720);
+    let uyvy_6_720_clean = pack_r8_to_direct_format(&r8_6_720, FourCc::UYVY).0;
+    let uyvy_6_720_clutter = pack_r8_to_direct_format(
+        &add_clutter(&r8_6_720, 1280, 720, &tags_6_720),
+        FourCc::UYVY,
+    )
+    .0;
+
+    let tags_giant_720: Vec<(u32, usize, usize, usize)> = vec![(7, 460, 180, 60)]; // 360x360 midline-straddling
+    let uyvy_giant_720 = pack_r8_to_direct_format(
+        &multi_tag_scene(
+            ArucoDictionaryKind::AprilTag16h5,
+            1280,
+            720,
+            &tags_giant_720,
+        ),
+        FourCc::UYVY,
+    )
+    .0;
+
+    let mut tags_30 = Vec::with_capacity(30);
+    let mut id = 0u32;
+    for row in 0..5usize {
+        for col in 0..6usize {
+            tags_30.push((id, 70 + col * 190, 50 + row * 175, 16usize));
+            id += 1;
+        }
+    }
+    let uyvy_30_960 = pack_r8_to_direct_format(
+        &multi_tag_scene(ArucoDictionaryKind::AprilTag16h5, 1280, 960, &tags_30),
+        FourCc::UYVY,
+    )
+    .0;
+
+    let stats = |v: &mut Vec<f64>| -> (f64, f64, f64, f64, f64) {
+        if v.is_empty() {
+            return (0.0, 0.0, 0.0, 0.0, 0.0);
+        }
+        let avg = v.iter().sum::<f64>() / v.len() as f64;
+        v.sort_by(|a, b| a.total_cmp(b));
+        let n = v.len();
+        (
+            avg,
+            v[n / 2],
+            v[(n * 90) / 100],
+            v[(n * 99) / 100],
+            v[n - 1],
+        )
+    };
+
+    let run_case = |label: &str, frame: &FrameLease, expected: usize, slices: u8| {
+        let mut det = TrackedTagDetector::new_fast_coarse(dict)
+            .with_discovery_slices(slices)
+            .with_max_discovery_quads_per_slice(16);
+        let mut out = TrackedTagOutput::default();
+        for _ in 0..usize::from(slices) + 4 {
+            det.apply_frame_into_with_executor(frame, &mut out, &exec2)
+                .expect("warm");
+        }
+        exec2.barriers.store(0, Ordering::Relaxed);
+        let mut all_us = Vec::with_capacity(160);
+        let mut s0_us = Vec::new();
+        let mut s12_us = Vec::new();
+        let mut s_fine_us = Vec::new();
+        let mut total_tags = 0usize;
+        for _ in 0..160usize {
+            let t0 = std::time::Instant::now();
+            let rep = det
+                .apply_frame_into_with_executor(frame, &mut out, &exec2)
+                .expect("frame");
+            let us = t0.elapsed().as_secs_f64() * 1e6;
+            all_us.push(us);
+            total_tags += out.validated.kept.items.len();
+            match rep.discovery_slice {
+                Some(0) => s0_us.push(us),
+                Some(1 | 2) => s12_us.push(us),
+                Some(_) => s_fine_us.push(us),
+                None => {}
+            }
+        }
+        let bar_f = exec2.barriers.load(Ordering::Relaxed) as f64 / 160.0;
+        let (avg, p50, p90, p99, max) = stats(&mut all_us);
+        let (_, s0_p50, _, _, s0_max) = stats(&mut s0_us);
+        let (_, s12_p50, _, _, s12_max) = stats(&mut s12_us);
+        let (_, sf_p50, _, _, sf_max) = stats(&mut s_fine_us);
+        eprintln!(
+            "{label:<36} | AVG={avg:6.1} | P50={p50:6.1} | P90={p90:6.1} | P99={p99:6.1} | MAX={max:6.1} us | tags={:.1}/{expected} | bar/f={bar_f:.2} | s0={s0_p50:5.1}/{s0_max:5.1} | s1..2={s12_p50:5.1}/{s12_max:5.1} | s3+={sf_p50:5.1}/{sf_max:5.1}",
+            total_tags as f64 / 160.0,
+        );
+    };
+
+    run_case("2c 6-tag clean   1280x720 sl=16", &uyvy_6_720_clean, 6, 16);
+    run_case(
+        "2c 6-tag clutter 1280x720 sl=16",
+        &uyvy_6_720_clutter,
+        6,
+        16,
+    );
+    run_case("2c 1-giant(360px)1280x720 sl=16", &uyvy_giant_720, 1, 16);
+    run_case("2c 30-tag board  1280x960 sl=12", &uyvy_30_960, 30, 12);
+}

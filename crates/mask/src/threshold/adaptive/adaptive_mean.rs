@@ -718,9 +718,9 @@ impl AdaptiveMeanThreshold {
         polarity: ThresholdPolarity,
         exec: &impl eidos_core::BandExecutor,
     ) -> EidosResult<()> {
-        if self.config.radius != 3 || !(1..=3).contains(&shift) {
+        if self.config.radius != 3 || !(1..=4).contains(&shift) {
             return Err(EidosError::InvalidFrameDescriptor {
-                reason: "fused box-downscale adaptive mean requires radius == 3 and shift in {1, 2, 3}",
+                reason: "fused box-downscale adaptive mean requires radius == 3 and shift in {1, 2, 3, 4}",
             });
         }
         let Some(fmt) = eidos_frame::DirectLumaFormat::from_frame(src) else {
