@@ -213,7 +213,7 @@ pub fn box4_row_aligned(r0: &[u8], r1: &[u8], r2: &[u8], r3: &[u8], dst: &mut [u
 /// back cleanly to byte-level loops for unaligned or trailing pixels.
 ///
 /// `top` and `bottom` must have at least `width * 2 * fmt.bytes_per_pixel()` bytes.
-#[inline]
+#[cfg_attr(target_pointer_width = "32", inline(never))]
 pub fn box2_row_direct(
     fmt: DirectLumaFormat,
     top: &[u8],
@@ -422,7 +422,7 @@ pub fn box2_row_direct(
 /// 16 packed RGB565 channels in parallel before a single luma multiply.
 ///
 /// `r0..r3` must each have at least `width * 4 * fmt.bytes_per_pixel()` bytes.
-#[inline]
+#[cfg_attr(target_pointer_width = "32", inline(never))]
 pub fn box4_row_direct(
     fmt: DirectLumaFormat,
     r0: &[u8],
@@ -696,7 +696,7 @@ pub fn box4_row_direct(
 ///
 /// `r0` (and `r1` for 1-bpp formats) must each have at least
 /// `width * 4 * fmt.bytes_per_pixel()` bytes.
-#[inline]
+#[cfg_attr(target_pointer_width = "32", inline(never))]
 pub fn box4_coarse_row_direct(
     fmt: DirectLumaFormat,
     r0: &[u8],
@@ -926,7 +926,7 @@ pub fn box4_coarse_row_direct(
 ///
 /// `r0` (and `r1` for 1-bpp formats) must each have at least
 /// `width * 8 * fmt.bytes_per_pixel()` bytes.
-#[inline]
+#[cfg_attr(target_pointer_width = "32", inline(never))]
 pub fn box8_coarse_row_direct(
     fmt: DirectLumaFormat,
     r0: &[u8],
@@ -1164,7 +1164,7 @@ pub fn box8_coarse_row_direct(
 ///
 /// `r0` (and `r1` for 1-bpp formats) must each have at least
 /// `width * 16 * fmt.bytes_per_pixel()` bytes.
-#[inline]
+#[cfg_attr(target_pointer_width = "32", inline(never))]
 pub fn box16_coarse_row_direct(
     fmt: DirectLumaFormat,
     r0: &[u8],

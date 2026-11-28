@@ -775,91 +775,148 @@ pub(crate) fn adaptive_mean_radius3_box_downscaled_compact_runs_range(
         core::slice::from_raw_parts_mut(ring_u32.as_mut_ptr().cast::<u8>(), ring_words * 4)
     };
 
+    type RowProducerFn =
+        fn(eidos_frame::DirectLumaFormat, &[u8], usize, usize, usize, &mut [u8], usize);
+
+    fn produce_box16_coarse(
+        fmt: eidos_frame::DirectLumaFormat,
+        src_data: &[u8],
+        src_stride: usize,
+        src_row_bytes: usize,
+        y: usize,
+        out: &mut [u8],
+        width: usize,
+    ) {
+        let (s0, s1) = match fmt {
+            eidos_frame::DirectLumaFormat::Plane1Bpp | eidos_frame::DirectLumaFormat::Bayer8 => {
+                let r6 = (y * 16 + 6) * src_stride;
+                (r6, r6 + src_stride)
+            }
+            _ => {
+                let r8 = (y * 16 + 8) * src_stride;
+                (r8, r8)
+            }
+        };
+        if let (Some(r0), Some(r1)) = (
+            src_data.get(s0..s0 + src_row_bytes),
+            src_data.get(s1..s1 + src_row_bytes),
+        ) {
+            eidos_frame::box16_coarse_row_direct(fmt, r0, r1, out, width);
+        }
+    }
+
+    fn produce_box8_coarse(
+        fmt: eidos_frame::DirectLumaFormat,
+        src_data: &[u8],
+        src_stride: usize,
+        src_row_bytes: usize,
+        y: usize,
+        out: &mut [u8],
+        width: usize,
+    ) {
+        let (s0, s1) = match fmt {
+            eidos_frame::DirectLumaFormat::Plane1Bpp | eidos_frame::DirectLumaFormat::Bayer8 => {
+                let r2 = (y * 8 + 2) * src_stride;
+                (r2, r2 + src_stride)
+            }
+            _ => {
+                let r4 = (y * 8 + 4) * src_stride;
+                (r4, r4)
+            }
+        };
+        if let (Some(r0), Some(r1)) = (
+            src_data.get(s0..s0 + src_row_bytes),
+            src_data.get(s1..s1 + src_row_bytes),
+        ) {
+            eidos_frame::box8_coarse_row_direct(fmt, r0, r1, out, width);
+        }
+    }
+
+    fn produce_box4_coarse(
+        fmt: eidos_frame::DirectLumaFormat,
+        src_data: &[u8],
+        src_stride: usize,
+        src_row_bytes: usize,
+        y: usize,
+        out: &mut [u8],
+        width: usize,
+    ) {
+        let (s0, s1) = match fmt {
+            eidos_frame::DirectLumaFormat::Plane1Bpp | eidos_frame::DirectLumaFormat::Bayer8 => {
+                let r2 = (y * 4 + 2) * src_stride;
+                (r2, r2 + src_stride)
+            }
+            _ => {
+                let r2 = (y * 4 + 2) * src_stride;
+                (r2, r2)
+            }
+        };
+        if let (Some(r0), Some(r1)) = (
+            src_data.get(s0..s0 + src_row_bytes),
+            src_data.get(s1..s1 + src_row_bytes),
+        ) {
+            eidos_frame::box4_coarse_row_direct(fmt, r0, r1, out, width);
+        }
+    }
+
+    fn produce_box4_full(
+        fmt: eidos_frame::DirectLumaFormat,
+        src_data: &[u8],
+        src_stride: usize,
+        src_row_bytes: usize,
+        y: usize,
+        out: &mut [u8],
+        width: usize,
+    ) {
+        let s0 = (y * 4) * src_stride;
+        let s1 = s0 + src_stride;
+        let s2 = s1 + src_stride;
+        let s3 = s2 + src_stride;
+        if let (Some(r0), Some(r1), Some(r2), Some(r3)) = (
+            src_data.get(s0..s0 + src_row_bytes),
+            src_data.get(s1..s1 + src_row_bytes),
+            src_data.get(s2..s2 + src_row_bytes),
+            src_data.get(s3..s3 + src_row_bytes),
+        ) {
+            eidos_frame::box4_row_direct(fmt, r0, r1, r2, r3, out, width);
+        }
+    }
+
+    fn produce_box2_full(
+        fmt: eidos_frame::DirectLumaFormat,
+        src_data: &[u8],
+        src_stride: usize,
+        src_row_bytes: usize,
+        y: usize,
+        out: &mut [u8],
+        width: usize,
+    ) {
+        let s0 = (y * 2) * src_stride;
+        let s1 = s0 + src_stride;
+        if let (Some(r0), Some(r1)) = (
+            src_data.get(s0..s0 + src_row_bytes),
+            src_data.get(s1..s1 + src_row_bytes),
+        ) {
+            eidos_frame::box2_row_direct(fmt, r0, r1, out, width);
+        }
+    }
+
     let src_row_bytes = (width << shift) * fmt.bytes_per_pixel();
+    let row_producer: RowProducerFn = if shift == 4 {
+        produce_box16_coarse
+    } else if shift == 3 {
+        produce_box8_coarse
+    } else if shift == 2 && strided_coarse {
+        produce_box4_coarse
+    } else if shift == 2 {
+        produce_box4_full
+    } else {
+        produce_box2_full
+    };
     let produce_row = |ring: &mut [u8], y: usize| {
         let slot = (y & 7) * row_stride;
-        let out = &mut ring[slot..slot + width];
-        if shift == 4 {
-            let (s0, s1) = match fmt {
-                eidos_frame::DirectLumaFormat::Plane1Bpp
-                | eidos_frame::DirectLumaFormat::Bayer8 => {
-                    let r6 = (y * 16 + 6) * src_stride;
-                    (r6, r6 + src_stride)
-                }
-                _ => {
-                    let r8 = (y * 16 + 8) * src_stride;
-                    (r8, r8)
-                }
-            };
-            eidos_frame::box16_coarse_row_direct(
-                fmt,
-                &src_data[s0..s0 + src_row_bytes],
-                &src_data[s1..s1 + src_row_bytes],
-                out,
-                width,
-            );
-        } else if shift == 3 {
-            let (s0, s1) = match fmt {
-                eidos_frame::DirectLumaFormat::Plane1Bpp
-                | eidos_frame::DirectLumaFormat::Bayer8 => {
-                    let r2 = (y * 8 + 2) * src_stride;
-                    (r2, r2 + src_stride)
-                }
-                _ => {
-                    let r4 = (y * 8 + 4) * src_stride;
-                    (r4, r4)
-                }
-            };
-            eidos_frame::box8_coarse_row_direct(
-                fmt,
-                &src_data[s0..s0 + src_row_bytes],
-                &src_data[s1..s1 + src_row_bytes],
-                out,
-                width,
-            );
-        } else if shift == 2 && strided_coarse {
-            let (s0, s1) = match fmt {
-                eidos_frame::DirectLumaFormat::Plane1Bpp
-                | eidos_frame::DirectLumaFormat::Bayer8 => {
-                    let r2 = (y * 4 + 2) * src_stride;
-                    (r2, r2 + src_stride)
-                }
-                _ => {
-                    let r2 = (y * 4 + 2) * src_stride;
-                    (r2, r2)
-                }
-            };
-            eidos_frame::box4_coarse_row_direct(
-                fmt,
-                &src_data[s0..s0 + src_row_bytes],
-                &src_data[s1..s1 + src_row_bytes],
-                out,
-                width,
-            );
-        } else if shift == 2 {
-            let s0 = (y * 4) * src_stride;
-            let s1 = s0 + src_stride;
-            let s2 = s1 + src_stride;
-            let s3 = s2 + src_stride;
-            eidos_frame::box4_row_direct(
-                fmt,
-                &src_data[s0..s0 + src_row_bytes],
-                &src_data[s1..s1 + src_row_bytes],
-                &src_data[s2..s2 + src_row_bytes],
-                &src_data[s3..s3 + src_row_bytes],
-                out,
-                width,
-            );
-        } else {
-            let s0 = (y * 2) * src_stride;
-            let s1 = s0 + src_stride;
-            eidos_frame::box2_row_direct(
-                fmt,
-                &src_data[s0..s0 + src_row_bytes],
-                &src_data[s1..s1 + src_row_bytes],
-                out,
-                width,
-            );
+        if let Some(out) = ring.get_mut(slot..slot + width) {
+            row_producer(fmt, src_data, src_stride, src_row_bytes, y, out, width);
         }
     };
 
@@ -919,6 +976,60 @@ pub(crate) fn adaptive_mean_radius3_box_downscaled_compact_runs_range(
                 dst,
             );
             continue;
+        }
+        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        if width >= 32
+            && matches!(config.offset, 2..=10)
+            && summed_y_min + 1 == y_min
+            && summed_y_max + 1 == y_max
+            && y_max.saturating_sub(y_min) == RADIUS * 2
+        {
+            let old_slot = (summed_y_min & 7) * row_stride;
+            let next_max = y_max;
+            produce_row(ring, next_max);
+            let new_slot = (next_max & 7) * row_stride;
+            let src_slot = (y & 7) * row_stride;
+            if adaptive_mean_radius3_fused_row_compact_runs_x86(
+                &ring[src_slot..src_slot + width],
+                &ring[new_slot..new_slot + width],
+                &ring[old_slot..old_slot + width],
+                column_sums,
+                width,
+                config.offset,
+                polarity,
+                dst,
+            ) {
+                summed_y_min = y_min;
+                summed_y_max = y_max;
+                continue;
+            }
+        }
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        if width >= 80
+            && matches!(config.offset, 2..=10)
+            && summed_y_min + 1 == y_min
+            && summed_y_max + 1 == y_max
+            && y_max.saturating_sub(y_min) == RADIUS * 2
+        {
+            let old_slot = (summed_y_min & 7) * row_stride;
+            let next_max = y_max;
+            produce_row(ring, next_max);
+            let new_slot = (next_max & 7) * row_stride;
+            let src_slot = (y & 7) * row_stride;
+            if adaptive_mean_radius3_fused_row_compact_runs_u16(
+                &ring[src_slot..src_slot + width],
+                &ring[new_slot..new_slot + width],
+                &ring[old_slot..old_slot + width],
+                column_sums,
+                width,
+                config.offset,
+                polarity,
+                dst,
+            ) {
+                summed_y_min = y_min;
+                summed_y_max = y_max;
+                continue;
+            }
         }
         while summed_y_min < y_min && summed_y_max < y_max {
             let old_slot = (summed_y_min & 7) * row_stride;
