@@ -189,6 +189,23 @@ pub struct TagTrackerConfig {
     /// A detection matches a track of its id when its centre is within this
     /// many tag sides (plus the track's margin) of the predicted centre.
     pub match_distance_sides: f32,
+    /// Incremental horizontal band-sliced discovery count:
+    /// - `0` or `1` (default): legacy monolithic full-frame search every
+    ///   `full_search_every` frames (and on start, frame-change, or track-loss
+    ///   escalation).
+    /// - `>= 2` (e.g. `4`, `6`, or `8`): suppresses startup, periodic,
+    ///   change-cue, and tag-loss monolithic full-frame searches; instead,
+    ///   each frame runs fast tracked relock plus ONE overlapping horizontal
+    ///   discovery strip so full-FOV discovery completes every
+    ///   `discovery_slices` frames while flattening worst-case `MAX` frame
+    ///   latency (`P50 ≈ P90 ≈ P99 ≈ MAX`). Explicit
+    ///   [`TagTracker::request_full_search`] calls still trigger a full search.
+    pub discovery_slices: u8,
+    /// Upper bound on novel candidate quads decoded per incremental discovery
+    /// slice when `discovery_slices >= 2` (`0` = unlimited; default `32`).
+    /// Keeps worst-case per-frame decode latency strictly bounded even on
+    /// cluttered textured scenes.
+    pub max_discovery_quads_per_slice: u16,
 }
 
 impl TagTrackerConfig {
@@ -215,6 +232,8 @@ impl TagTrackerConfig {
         prediction: PredictionMode::ConstantVelocity,
         velocity_damping: 1.0,
         match_distance_sides: 1.0,
+        discovery_slices: 0,
+        max_discovery_quads_per_slice: 32,
     };
 
     /// Tight velocity-adaptive tracking preset for high-FPS streams: tracks up
@@ -432,6 +451,23 @@ impl TagTracker {
         self.add_pending(FullSearchReason::Requested);
     }
 
+    /// Updates [`TagTrackerConfig::discovery_slices`] in place.
+    pub fn set_discovery_slices(&mut self, slices: u8) {
+        self.config.discovery_slices = slices;
+    }
+
+    /// Updates [`TagTrackerConfig::max_discovery_quads_per_slice`] in place.
+    pub fn set_max_discovery_quads_per_slice(&mut self, max_quads: u16) {
+        self.config.max_discovery_quads_per_slice = max_quads;
+    }
+
+    /// Whether incremental horizontal band-sliced discovery is active
+    /// (`discovery_slices >= 2`).
+    #[inline]
+    pub fn sliced_discovery_enabled(&self) -> bool {
+        self.config.discovery_slices >= 2
+    }
+
     fn add_pending(&mut self, reason: FullSearchReason) {
         self.pending = Some(self.pending.map_or(reason, |pending| pending.min(reason)));
     }
@@ -464,6 +500,9 @@ impl TagTracker {
     /// request or a loss) is due whatever the measure: the measure only adds
     /// a reason.
     pub fn full_search_due(&self, change: Option<f32>) -> bool {
+        if self.sliced_discovery_enabled() {
+            return self.pending.is_some();
+        }
         let frame = self.next_frame;
         let threshold = self.config.change_threshold;
         let every = u64::from(self.config.full_search_every.max(1));
@@ -493,16 +532,20 @@ impl TagTracker {
         // Every reason that applies; the report names the first in
         // `FullSearchReason` order.
         let mut reason = self.pending.take();
-        let mut add = |found: FullSearchReason| {
-            reason = Some(reason.map_or(found, |reason| reason.min(found)));
-        };
-        match self.last_full {
-            None => add(FullSearchReason::Start),
-            Some(last) if frame.saturating_sub(last) >= every => add(FullSearchReason::Schedule),
-            Some(_) => {}
-        }
-        if threshold > 0.0 && change.is_some_and(|change| change > threshold) {
-            add(FullSearchReason::FrameChange);
+        if !self.sliced_discovery_enabled() {
+            let mut add = |found: FullSearchReason| {
+                reason = Some(reason.map_or(found, |reason| reason.min(found)));
+            };
+            match self.last_full {
+                None => add(FullSearchReason::Start),
+                Some(last) if frame.saturating_sub(last) >= every => {
+                    add(FullSearchReason::Schedule)
+                }
+                Some(_) => {}
+            }
+            if threshold > 0.0 && change.is_some_and(|change| change > threshold) {
+                add(FullSearchReason::FrameChange);
+            }
         }
         self.plan = FramePlan {
             frame,
@@ -939,7 +982,9 @@ impl TagTracker {
         }
         self.tracks.truncate(kept);
         self.unreadable.clear();
-        if (update.missed > 0 && self.config.loss_search == LossSearch::NextFrame) || escalate {
+        if !self.sliced_discovery_enabled()
+            && ((update.missed > 0 && self.config.loss_search == LossSearch::NextFrame) || escalate)
+        {
             self.add_pending(FullSearchReason::TrackLost);
         }
         self.rois.clear();

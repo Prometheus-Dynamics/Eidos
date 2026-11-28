@@ -147,6 +147,10 @@ pub fn run_aruco_smoke() -> EidosResult<ArucoSmokeSummary> {
     let mut tracked = tracked.with_direct_relock(true);
     let rep2 = tracked.apply_frame_into(&frame1, &mut tracked_out)?;
 
+    // Frame 3: exercise incremental band-sliced discovery in bare-metal ELF.
+    let mut tracked = tracked.with_discovery_slices(4);
+    let _rep3 = tracked.apply_frame_into(&frame1, &mut tracked_out)?;
+
     #[cfg(feature = "aruco-pose")]
     let pose_z_mm = tracked_out
         .validated
@@ -227,7 +231,9 @@ pub fn run_aruco_smoke() -> EidosResult<ArucoSmokeSummary> {
                     &mc_obs,
                     &eidos_aruco::MultiCamConfigF32::DEFAULT,
                 )?;
-                let mut pose_tracker = eidos_aruco::TemporalTagPoseTrackerF32::<4>::default();
+                let mut pose_tracker = eidos_aruco::TemporalTagPoseTrackerF32::<4>::new(
+                    eidos_aruco::TemporalTagPoseConfigF32::AR_ZERO_LAG,
+                );
                 pose_tracker.begin_frame();
                 let (tracked_pose, _) = pose_tracker.update(sol.id, &sol.solution, 1.0 / 60.0);
                 pose_tracker.begin_frame();

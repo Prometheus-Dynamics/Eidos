@@ -508,6 +508,13 @@ pub struct TrackedFrameReport {
     /// without level downscale or ROI thresholding
     /// ([`TrackedTagConfig::direct_relock`]).
     pub direct_relock_hits: usize,
+    /// Horizontal discovery slice index scanned on this frame when incremental
+    /// band-sliced discovery (`TagTrackerConfig::discovery_slices >= 2`) is
+    /// enabled, or `None` when no discovery slice ran.
+    pub discovery_slice: Option<u8>,
+    /// New detections discovered and merged by the incremental discovery slice
+    /// on this frame.
+    pub discovery_added: usize,
     pub update: TrackUpdate,
     /// Live tracks after the update.
     pub tracks: usize,
@@ -570,6 +577,9 @@ pub struct TrackedTagDetector {
     /// Frame index of the most recent [`FrameChangeCue`] sample, used to detect
     /// stale multi-frame baselines after long `defer_change_cue` runs.
     cue_last_frame: Option<u64>,
+    /// Next horizontal strip index for incremental band-sliced discovery
+    /// (`TagTrackerConfig::discovery_slices >= 2`).
+    discovery_slice_idx: u8,
     /// Opt-in direct corner-relock + validated decode fast path on locked
     /// tracked frames ([`TrackedTagConfig::direct_relock`]).
     direct_relock: bool,
@@ -663,6 +673,7 @@ impl TrackedTagDetector {
             level_shift: 1,
             base_quads_cfg: stages.quads,
             cue_last_frame: None,
+            discovery_slice_idx: 0,
             direct_relock: config.direct_relock,
             relock_velocity_extrapolation: config.relock_velocity_extrapolation,
             relock_max_velocity_px: config.relock_max_velocity_px,
@@ -834,6 +845,38 @@ impl TrackedTagDetector {
         self.relock_max_velocity_px
     }
 
+    /// Enables or disables incremental horizontal band-sliced discovery
+    /// ([`TagTrackerConfig::discovery_slices`]).
+    ///
+    /// - `0` or `1` (default): legacy monolithic full-frame search cadence.
+    /// - `>= 2` (e.g. `4`, `6`, or `8`): suppresses startup, periodic,
+    ///   change-cue, and tag-loss full-frame searches and instead scans ONE
+    ///   overlapping horizontal discovery strip per frame alongside fast
+    ///   tracked relock, eliminating full-search latency spikes (`P50 ≈ MAX`)
+    ///   while sweeping the entire FOV every `slices` frames.
+    pub fn with_discovery_slices(mut self, slices: u8) -> Self {
+        self.tracker.set_discovery_slices(slices);
+        self.discovery_slice_idx = 0;
+        self
+    }
+
+    /// Returns the configured incremental discovery slice count (`0`/`1` = off).
+    pub fn discovery_slices(&self) -> u8 {
+        self.tracker.config().discovery_slices
+    }
+
+    /// Sets the hard upper bound on novel candidate quads decoded per
+    /// incremental discovery slice (`0` = unlimited; default `32`).
+    pub fn with_max_discovery_quads_per_slice(mut self, max_quads: u16) -> Self {
+        self.tracker.set_max_discovery_quads_per_slice(max_quads);
+        self
+    }
+
+    /// Returns the maximum novel candidate quads decoded per discovery slice.
+    pub fn max_discovery_quads_per_slice(&self) -> u16 {
+        self.tracker.config().max_discovery_quads_per_slice
+    }
+
     /// Convenience constructor for high-resolution (720p / 1080p) high-FPS
     /// tracking: combines [`Self::new_fast`] with 4× quarter-resolution
     /// acquisition and ROI search ([`Self::with_level_shift`]`(2)`), keeping
@@ -868,6 +911,7 @@ impl TrackedTagDetector {
         self.tracker.reset();
         self.cue.reset();
         self.cue_last_frame = None;
+        self.discovery_slice_idx = 0;
         self.coarse_due = false;
         self.probation.clear();
         if let Some(fine) = self.fine.as_mut() {
@@ -1265,6 +1309,7 @@ impl TrackedTagDetector {
             });
         }
         let tracking = self.tracker.config();
+        let sliced_discovery = tracking.discovery_slices >= 2;
         let plan_stage = StageScope::enter("tag.plan");
         // When `direct_relock` is enabled with active locked tracks (`missed == 0`)
         // and no periodic/pending full search is due, defer the whole-frame
@@ -1273,7 +1318,10 @@ impl TrackedTagDetector {
         // scattered PSRAM reads completely (saving 5–6 ms on 720p/1080p MCUs!).
         // If any track fails direct relock, measure the change cue before
         // recovery/update so `loss_escalation_change` behaves identically.
-        let defer_change_cue = self.direct_relock
+        // When `sliced_discovery` is active, monolithic change-cue / loss full
+        // searches are disabled altogether, so skip the change cue completely.
+        let defer_change_cue = !sliced_discovery
+            && self.direct_relock
             && slices.is_none()
             && tracking.change_threshold > 0.0
             && !self.tracker.full_search_due(None)
@@ -1286,7 +1334,7 @@ impl TrackedTagDetector {
                 self.cue_last_frame = Some(self.tracker.plan().frame.saturating_add(1));
                 c
             }
-            None if tracking.change_threshold > 0.0 && !defer_change_cue => {
+            None if !sliced_discovery && tracking.change_threshold > 0.0 && !defer_change_cue => {
                 let next_frame = self.tracker.plan().frame.saturating_add(1);
                 let stale = self
                     .cue_last_frame
@@ -1313,10 +1361,14 @@ impl TrackedTagDetector {
         if plan.full_search.is_none() {
             report.tracked_pass = true;
             let early = slices.as_deref_mut();
-            let all_relocked = if self.direct_relock
-                && early.is_none()
-                && !self.tracker.rois().is_empty()
-            {
+            let all_relocked = if self.tracker.rois().is_empty() && sliced_discovery {
+                out.validated.kept.items.clear();
+                out.validated.rejected.clear();
+                out.corners.items.clear();
+                out.refined.items.clear();
+                self.level_quads.items.clear();
+                true
+            } else if self.direct_relock && early.is_none() && !self.tracker.rois().is_empty() {
                 self.direct_relock_pass_with_executor(
                     frame,
                     level,
@@ -1388,7 +1440,19 @@ impl TrackedTagDetector {
                 report.probation_added =
                     self.probation_pass_with_executor(args, &mut report, out, exec)?;
             }
-            if tracking.loss_search == LossSearch::SameFrame
+            if sliced_discovery && !report.recovery_pass {
+                self.discovery_slice_pass_with_executor(
+                    frame,
+                    level,
+                    frame_size,
+                    level_size,
+                    &mut report,
+                    out,
+                    exec,
+                )?;
+            }
+            if !sliced_discovery
+                && tracking.loss_search == LossSearch::SameFrame
                 && !all_relocked
                 && !self.tracker.all_tracks_found(detection_pairs(out))
             {
@@ -2535,6 +2599,126 @@ impl TrackedTagDetector {
             &mut self.subpixel,
         );
         self.decode_subpixel_with_executor(frame, out, exec)
+    }
+
+    /// Incremental horizontal band-sliced discovery pass: scans ONE overlapping
+    /// horizontal strip per frame (`discovery_slice_idx` cycling modulo
+    /// `discovery_slices`), filters out quads already overlapping active
+    /// detections in `out`, enforces `max_discovery_quads_per_slice`, decodes
+    /// only novel quads, and merges them cleanly into `out`.
+    #[allow(clippy::too_many_arguments)]
+    fn discovery_slice_pass_with_executor(
+        &mut self,
+        frame: &FrameLease,
+        level: &mut LevelInput<'_>,
+        frame_size: (u32, u32),
+        level_size: (u32, u32),
+        report: &mut TrackedFrameReport,
+        out: &mut TrackedTagOutput,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<()> {
+        let cfg = self.tracker.config();
+        let slices = cfg.discovery_slices;
+        if slices < 2 || frame_size.0 == 0 || frame_size.1 == 0 {
+            return Ok(());
+        }
+        let slice_idx = self.discovery_slice_idx % slices;
+        self.discovery_slice_idx = (slice_idx + 1) % slices;
+        report.discovery_slice = Some(slice_idx);
+
+        let (y0_px, y1_px) = discovery_slice_y_range(slice_idx, slices, frame_size.1);
+        if y1_px <= y0_px {
+            return Ok(());
+        }
+
+        let _stage = StageScope::enter("tag.discovery_slice");
+        let can_fuse = self.search.can_fuse_box_downscale()
+            && matches!(level, LevelInput::Lazy { frame, .. } if is_box_downscale_luma_source(frame));
+        let pixels = if can_fuse {
+            let LevelInput::Lazy { frame, lazy } = level else {
+                unreachable!();
+            };
+            let shift = u32::from(lazy.shift);
+            let scale = 1u32 << shift;
+            let level_h = level_size.1 as usize;
+            let row_start = (y0_px >> shift) as usize;
+            let row_end = (y1_px.div_ceil(scale) as usize).min(level_h);
+            self.search
+                .apply_box_downscaled_row_range_into_with_executor(
+                    frame,
+                    shift,
+                    row_start,
+                    row_end,
+                    level_h,
+                    &mut self.window_quads,
+                    exec,
+                )?
+        } else {
+            let roi = TrackRoi {
+                x0: 0.0,
+                y0: y0_px as f32,
+                x1: frame_size.0 as f32,
+                y1: y1_px as f32,
+                track: 0,
+            };
+            let level_frame =
+                level.windows(&self.search, core::slice::from_ref(&roi), frame_size)?;
+            self.search.apply_windows_mask_with_executor(
+                level_frame,
+                core::slice::from_ref(&roi),
+                frame_size,
+                true,
+                &mut self.window_quads,
+                None,
+                exec,
+            )?
+        };
+        report.level_pixels += pixels;
+
+        if self.window_quads.items.is_empty() {
+            return Ok(());
+        }
+        rescale_quads_subpixel(
+            &self.window_quads,
+            (level_size.0 as usize, level_size.1 as usize),
+            (frame_size.0 as usize, frame_size.1 as usize),
+            self.edge_offset,
+            &mut self.window_subpixel,
+        );
+        // Skip decoding quads that already match or lie inside an active
+        // detection in `out` so steady-state frames decode zero redundant tags.
+        if !out.refined.items.is_empty() {
+            let known = &out.refined.items;
+            self.window_subpixel
+                .items
+                .retain(|quad| !quad_overlaps_known_detection(known, &quad.corners));
+        }
+        if self.window_subpixel.items.is_empty() {
+            return Ok(());
+        }
+        // Hard per-slice decode cap so cluttered scenes can never spike MAX.
+        let cap = usize::from(cfg.max_discovery_quads_per_slice);
+        if cap > 0 && self.window_subpixel.items.len() > cap {
+            self.window_subpixel
+                .items
+                .select_nth_unstable_by(cap, |a, b| {
+                    quad_mean_edge_sq(&b.corners).total_cmp(&quad_mean_edge_sq(&a.corners))
+                });
+            self.window_subpixel.items.truncate(cap);
+        }
+
+        let mut window = core::mem::take(&mut self.recovered);
+        core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
+        let result = self.decode_subpixel_with_executor(frame, &mut window, exec);
+        core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
+        if result.is_ok() {
+            report.discovery_added = merge_new_detections(
+                TrackedDetectionsMut::of(out),
+                TrackedDetections::of(&window),
+            );
+        }
+        self.recovered = window;
+        result
     }
 
     /// The probation windows on a tracked frame: searched on the level at the
@@ -4033,6 +4217,56 @@ impl TrackWindowSearch {
         Ok(u64::from(self.runs.width()) * u64::from(self.runs.height()))
     }
 
+    /// Runs fused 2x2 (`shift == 1`) or 4x4 (`shift == 2`) box downscaling +
+    /// radius-3 adaptive-mean compact-run extraction + quad finding over only
+    /// downscaled rows `row_start..row_end` across `exec`, dropping border-
+    /// clipped quads on interior seams and shifting surviving quads back into
+    /// full level coordinates.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn apply_box_downscaled_row_range_into_with_executor(
+        &mut self,
+        src: &FrameLease,
+        shift: u32,
+        row_start: usize,
+        row_end: usize,
+        level_height: usize,
+        quads: &mut ArucoQuads,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<u64> {
+        self.rois.clear();
+        let stage = StageScope::enter("tag.mask");
+        self.full_mask_prep
+            .apply_box_downscaled_runs_row_range_with_executor(
+                src,
+                shift,
+                row_start,
+                row_end,
+                &mut self.runs,
+                exec,
+            )?;
+        drop(stage);
+        let _stage = StageScope::enter("tag.quads");
+        self.quad_finder
+            .apply_runs_into_with_executor(&self.runs, quads, exec)?;
+        let band_h = self.runs.height() as i32;
+        let y_off = row_start as i32;
+        let clip_top = row_start > 0;
+        let clip_bot = row_end < level_height;
+        quads.items.retain_mut(|quad| {
+            if clip_top && quad.corners.iter().any(|p| p.y <= 1) {
+                return false;
+            }
+            if clip_bot && quad.corners.iter().any(|p| p.y >= band_h - 2) {
+                return false;
+            }
+            for p in &mut quad.corners {
+                p.y += y_off;
+            }
+            true
+        });
+        Ok(u64::from(self.runs.width()) * u64::from(self.runs.height()))
+    }
+
     /// Runs [`Self::apply_full_into`] dispatching compact-run adaptive
     /// thresholding through `exec`.
     pub fn apply_full_into_with_executor(
@@ -4183,6 +4417,56 @@ impl TrackWindowSearch {
         }
         Ok(pixels)
     }
+}
+
+/// Overlapping horizontal discovery strip `[y0, y1)` in full-frame pixels for
+/// `slice_idx` of `slices` (`slices >= 2`), padded by at least `64 px` on each
+/// interior seam (`>= 128 px` total overlap) so tags straddling a slice
+/// boundary remain completely unclipped in at least one slice.
+#[inline]
+fn discovery_slice_y_range(slice_idx: u8, slices: u8, height: u32) -> (u32, u32) {
+    let slices_u32 = u32::from(slices.max(2));
+    let idx = u32::from(slice_idx) % slices_u32;
+    let base_h = height.div_ceil(slices_u32);
+    let half_pad = (height / (3 * slices_u32)).max(64).min(height / 4);
+    let base_y0 = idx.saturating_mul(base_h).min(height);
+    let base_y1 = base_y0.saturating_add(base_h).min(height);
+    let y0 = base_y0.saturating_sub(half_pad);
+    let y1 = base_y1.saturating_add(half_pad).min(height);
+    (y0, y1)
+}
+
+/// Rotation-invariant squared mean side length (`sqrt`-free pure `f32`).
+#[inline]
+fn quad_mean_edge_sq(corners: &[PointF; 4]) -> f32 {
+    let mut sum = 0.0f32;
+    for i in 0..4 {
+        let a = corners[i];
+        let b = corners[(i + 1) & 3];
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        sum += dx * dx + dy * dy;
+    }
+    0.25 * sum
+}
+
+/// Pure-`f32` `sqrt`-free check whether a candidate discovery quad either
+/// repeats an already-detected tag's outer border or sits inside its body.
+#[inline]
+fn quad_overlaps_known_detection(known: &[RefinedQuad], corners: &[PointF; 4]) -> bool {
+    let (cx, cy) = quad_centre(corners);
+    let cand_side_sq = quad_mean_edge_sq(corners);
+    for k in known {
+        let (kx, ky) = quad_centre(&k.corners);
+        let k_side_sq = quad_mean_edge_sq(&k.corners);
+        let dx = cx - kx;
+        let dy = cy - ky;
+        // Center within `0.5 * known_side` and candidate side <= `1.25 * known_side`.
+        if dx * dx + dy * dy < 0.25 * k_side_sq && cand_side_sq <= 1.5625 * k_side_sq {
+            return true;
+        }
+    }
+    false
 }
 
 /// Whether a quad with `corners` repeats one of `known`: its centre within

@@ -449,6 +449,43 @@ fn full_search_due_predicts_the_plan_without_planning() {
 }
 
 #[test]
+fn discovery_slices_suppresses_implicit_full_searches_but_honors_explicit_request() {
+    let mut cfg = TagTrackerConfig::FAST_TRACK;
+    cfg.discovery_slices = 6;
+    cfg.full_search_every = 4;
+    cfg.change_threshold = 10.0;
+    cfg.loss_search = LossSearch::NextFrame;
+    let mut tracker = TagTracker::new(cfg);
+
+    // Frame 0 (start), scheduled frames, huge frame change, and lost tracks must
+    // NEVER trigger an implicit monolithic full search when discovery_slices >= 2.
+    let quad = [
+        PointF { x: 100.0, y: 100.0 },
+        PointF { x: 140.0, y: 100.0 },
+        PointF { x: 140.0, y: 140.0 },
+        PointF { x: 100.0, y: 140.0 },
+    ];
+    for frame in 0..20 {
+        let change = if frame == 5 { Some(99.0) } else { Some(1.0) };
+        assert!(!tracker.full_search_due(change), "frame {frame}");
+        let plan = tracker.plan_frame(1280, 960, change);
+        assert!(plan.full_search.is_none(), "frame {frame}: {plan:?}");
+        if frame < 8 {
+            tracker.update([(3u32, quad)]);
+        } else {
+            // Drop the track — still must not escalate to full search.
+            tracker.update(core::iter::empty());
+        }
+    }
+
+    // Explicit request_full_search() is still honored.
+    tracker.request_full_search();
+    assert!(tracker.full_search_due(None));
+    let plan = tracker.plan_frame(1280, 960, None);
+    assert_eq!(plan.full_search, Some(FullSearchReason::Requested));
+}
+
+#[test]
 fn the_sliced_change_cue_measures_what_the_whole_frame_one_does() {
     use eidos_core::{
         BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FrameLease, FramePool, MediaFormat,

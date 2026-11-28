@@ -3016,3 +3016,234 @@ fn bench_isp_uyvy_rgb565_vs_bggr8_grey8() {
         }
     }
 }
+
+#[test]
+fn discovery_slices_eliminates_full_searches_and_recalls_boundary_appearing_disappearing_tags() {
+    let dict = &eidos_aruco::dictionaries::DICT_APRILTAG_16H5;
+    let (w, h) = (1280usize, 960usize);
+    // Include tags straddling exact slice seams (y = 160, 320, 480, 640, 800 for slices=6)
+    // to prove the vertical overlap never drops a straddling tag!
+    let base_tags: Vec<(u32, usize, usize, usize)> = vec![
+        (1, 120, 140, 8),  // straddles y=160 seam (y=140..188)
+        (2, 480, 296, 10), // straddles y=320 seam (y=296..356)
+        (3, 860, 452, 12), // straddles y=480 seam (y=452..524)
+        (4, 240, 620, 10), // straddles y=640 seam (y=620..680)
+        (5, 820, 770, 12), // straddles y=800 seam (y=770..842)
+    ];
+    let with_new_tag: Vec<(u32, usize, usize, usize)> = {
+        let mut t = base_tags.clone();
+        t.push((9, 600, 120, 10)); // new tag appearing mid-stream
+        t
+    };
+    let with_removed_tag: Vec<(u32, usize, usize, usize)> = with_new_tag
+        .iter()
+        .copied()
+        .filter(|&(id, _, _, _)| id != 3)
+        .collect();
+
+    let r8_base = multi_tag_scene(ArucoDictionaryKind::AprilTag16h5, w, h, &base_tags);
+    let r8_new = multi_tag_scene(ArucoDictionaryKind::AprilTag16h5, w, h, &with_new_tag);
+    let r8_rem = multi_tag_scene(ArucoDictionaryKind::AprilTag16h5, w, h, &with_removed_tag);
+    let (uyvy_base, _) = pack_r8_to_direct_format(&r8_base, FourCc::UYVY);
+    let (uyvy_new, _) = pack_r8_to_direct_format(&r8_new, FourCc::UYVY);
+    let (uyvy_rem, _) = pack_r8_to_direct_format(&r8_rem, FourCc::UYVY);
+
+    let mut det = TrackedTagDetector::new_fast_coarse(dict)
+        .with_discovery_slices(6)
+        .with_max_discovery_quads_per_slice(24);
+    let mut out = TrackedTagOutput::default();
+
+    // Frames 0..6: complete 1 full slice sweep -> all 5 seam-straddling tags discovered with 0 full searches.
+    for f in 0..6 {
+        let rep = det.apply_frame_into(&uyvy_base, &mut out).expect("base");
+        assert!(
+            rep.plan.full_search.is_none(),
+            "frame {f} must never trigger monolithic full search"
+        );
+        assert_eq!(rep.discovery_slice, Some((f % 6) as u8));
+    }
+    let mut ids: Vec<u32> = out.validated.kept.items.iter().map(|d| d.id).collect();
+    ids.sort_unstable();
+    assert_eq!(
+        ids,
+        vec![1, 2, 3, 4, 5],
+        "all 5 seam tags discovered in <= 6 frames"
+    );
+
+    // Frames 6..12: new tag #9 appears -> must be picked up within <= 6 frames with 0 full searches.
+    let mut found_9_at = None;
+    for step in 0..6 {
+        let rep = det.apply_frame_into(&uyvy_new, &mut out).expect("new");
+        assert!(rep.plan.full_search.is_none());
+        if out.validated.kept.items.iter().any(|d| d.id == 9) && found_9_at.is_none() {
+            found_9_at = Some(step);
+        }
+    }
+    assert!(
+        found_9_at.is_some(),
+        "new tag #9 must be discovered within 1 sweep of 6 slices"
+    );
+    let mut ids: Vec<u32> = out.validated.kept.items.iter().map(|d| d.id).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, vec![1, 2, 3, 4, 5, 9]);
+
+    // Frames 12..22: tag #3 disappears -> remaining 5 stay locked, tag #3 drops cleanly, 0 full searches!
+    for step in 0..10 {
+        let rep = det.apply_frame_into(&uyvy_rem, &mut out).expect("rem");
+        assert!(
+            rep.plan.full_search.is_none(),
+            "disappearing tag at step {step} must never trigger monolithic full search"
+        );
+    }
+    let mut ids: Vec<u32> = out.validated.kept.items.iter().map(|d| d.id).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, vec![1, 2, 4, 5, 9]);
+}
+
+#[test]
+#[ignore = "100-frame BEFORE vs AFTER AVG/P50/P90/P99/MAX latency benchmark for discovery_slices"]
+#[allow(clippy::print_stderr)]
+fn bench_discovery_slices_100f_p50_p90_p99_max() {
+    let dict = &eidos_aruco::dictionaries::DICT_APRILTAG_16H5;
+    let (w, h) = (1280usize, 960usize);
+    let base_tags: Vec<(u32, usize, usize, usize)> = vec![
+        (1, 120, 140, 8),
+        (2, 480, 296, 10),
+        (3, 860, 452, 12),
+        (4, 240, 620, 10),
+        (5, 820, 770, 12),
+    ];
+    let shift_tags = |tags: &[(u32, usize, usize, usize)],
+                      dx: usize,
+                      dy: usize|
+     -> Vec<(u32, usize, usize, usize)> {
+        tags.iter()
+            .map(|&(id, x, y, c)| (id, x + dx, y + dy, c))
+            .collect()
+    };
+    let tags_a0 = base_tags.clone();
+    let tags_a1 = shift_tags(&base_tags, 2, 1);
+    let mut tags_b0 = base_tags.clone();
+    tags_b0.push((9, 600, 110, 10)); // new tag appears at frame 30
+    let tags_b1 = shift_tags(&tags_b0, 2, 1);
+    let tags_c0: Vec<_> = tags_b0
+        .iter()
+        .copied()
+        .filter(|&(id, _, _, _)| id != 3)
+        .collect(); // tag #3 disappears at frame 60
+    let tags_c1 = shift_tags(&tags_c0, 2, 1);
+
+    let make_uyvy = |tags: &[(u32, usize, usize, usize)]| {
+        let r8 = multi_tag_scene(ArucoDictionaryKind::AprilTag16h5, w, h, tags);
+        pack_r8_to_direct_format(&r8, FourCc::UYVY).0
+    };
+    let make_bggr = |tags: &[(u32, usize, usize, usize)]| {
+        multi_tag_bayer8_scene(
+            FourCc::BGGR,
+            ArucoDictionaryKind::AprilTag16h5,
+            w,
+            h,
+            tags,
+            false,
+        )
+    };
+
+    let uyvy_frames = [
+        make_uyvy(&tags_a0),
+        make_uyvy(&tags_a1),
+        make_uyvy(&tags_b0),
+        make_uyvy(&tags_b1),
+        make_uyvy(&tags_c0),
+        make_uyvy(&tags_c1),
+    ];
+    let bggr_frames = [
+        make_bggr(&tags_a0),
+        make_bggr(&tags_a1),
+        make_bggr(&tags_b0),
+        make_bggr(&tags_b1),
+        make_bggr(&tags_c0),
+        make_bggr(&tags_c1),
+    ];
+
+    for (fmt_name, frames) in [
+        ("1280x960 UYVY ", &uyvy_frames),
+        ("1280x960 BGGR8", &bggr_frames),
+    ] {
+        for (label, slices, full_every) in [
+            ("BEFORE monolithic (every=50)", 0u8, 50u32),
+            ("AFTER  discovery_slices=4   ", 4u8, 50u32),
+            ("AFTER  discovery_slices=6   ", 6u8, 50u32),
+            ("AFTER  discovery_slices=8   ", 8u8, 50u32),
+        ] {
+            let mut cfg = TrackedTagConfig::FAST_TRACK;
+            cfg.tracking.full_search_every = full_every;
+            cfg.tracking.discovery_slices = slices;
+            cfg.tracking.max_discovery_quads_per_slice = 32;
+            let mut det =
+                TrackedTagDetector::new(TrackedTagStages::fast(dict), cfg).with_level_shift(2);
+            let mut out = TrackedTagOutput::default();
+            // Warm allocator once then reset cleanly so measurements exclude one-time buffer allocs.
+            det.apply_frame_into(&frames[0], &mut out).expect("warm");
+            det.reset();
+
+            let mut times_us = Vec::with_capacity(100);
+            let mut full_count = 0usize;
+            let mut pickup_delay: Option<usize> = None;
+            let mut steady_ok = 0usize;
+            let mut steady_total = 0usize;
+
+            for f in 0..100usize {
+                let frame = if f < 30 {
+                    &frames[f & 1]
+                } else if f < 60 {
+                    &frames[2 + (f & 1)]
+                } else {
+                    &frames[4 + (f & 1)]
+                };
+                let t0 = std::time::Instant::now();
+                let rep = det.apply_frame_into(frame, &mut out).expect("frame");
+                let us = t0.elapsed().as_secs_f64() * 1e6;
+                times_us.push(us);
+                if rep.plan.full_search.is_some() {
+                    full_count += 1;
+                }
+                if (30..60).contains(&f)
+                    && pickup_delay.is_none()
+                    && out.validated.kept.items.iter().any(|d| d.id == 9)
+                {
+                    pickup_delay = Some(f - 30);
+                }
+                // Check recall on steady windows (after 1 sweep / after transition settles).
+                let settle = usize::from(slices.max(1));
+                if (settle..30).contains(&f) {
+                    steady_total += 1;
+                    if out.validated.kept.items.len() == 5 {
+                        steady_ok += 1;
+                    }
+                } else if (30 + settle..60).contains(&f) && (slices >= 2 || f >= 50) {
+                    steady_total += 1;
+                    if out.validated.kept.items.len() == 6 {
+                        steady_ok += 1;
+                    }
+                } else if (60 + 2..100).contains(&f) && (slices >= 2 || f >= 62) {
+                    steady_total += 1;
+                    if out.validated.kept.items.len() == 5 {
+                        steady_ok += 1;
+                    }
+                }
+            }
+            let avg = times_us.iter().sum::<f64>() / times_us.len() as f64;
+            times_us.sort_by(|a, b| a.total_cmp(b));
+            let p50 = times_us[50];
+            let p90 = times_us[90];
+            let p99 = times_us[99];
+            let max = *times_us.last().unwrap_or(&0.0);
+            let pickup_str = pickup_delay
+                .map(|d| format!("{d}f"))
+                .unwrap_or_else(|| "missed".into());
+            eprintln!(
+                "{fmt_name} | {label} | AVG={avg:5.1} us | P50={p50:5.1} us | P90={p90:5.1} us | P99={p99:5.1} us | MAX={max:5.1} us | fulls={full_count} | pickup={pickup_str:>4} | recall={steady_ok}/{steady_total}"
+            );
+        }
+    }
+}

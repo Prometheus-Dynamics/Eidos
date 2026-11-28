@@ -647,6 +647,37 @@ impl AdaptiveMeanThreshold {
         polarity: ThresholdPolarity,
         exec: &impl eidos_core::BandExecutor,
     ) -> EidosResult<()> {
+        self.apply_box_downscaled_compact_runs_row_range_with_executor(
+            src,
+            shift,
+            0,
+            usize::MAX,
+            dst,
+            polarity,
+            exec,
+        )
+    }
+
+    /// Fuses 2x2 (`shift == 1`) or 4x4 (`shift == 2`) box downscaling of a
+    /// direct-luma `src` frame directly with radius-3 adaptive-mean compact-run
+    /// extraction over the downscaled row range `row_start..row_end` across
+    /// `exec`.
+    ///
+    /// Produces bit-for-bit identical runs to cropping rows `row_start..row_end`
+    /// out of the full-frame downscaled compact-run image (including exact
+    /// halo-row context above `row_start` and below `row_end`), with zero
+    /// intermediate downscaled frame buffer traffic.
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_box_downscaled_compact_runs_row_range_with_executor(
+        &mut self,
+        src: &FrameLease,
+        shift: u32,
+        row_start: usize,
+        row_end: usize,
+        dst: &mut CompactRunImage,
+        polarity: ThresholdPolarity,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<()> {
         if self.config.radius != 3 || (shift != 1 && shift != 2) {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "fused box-downscale adaptive mean requires radius == 3 and shift in {1, 2}",
@@ -666,6 +697,13 @@ impl AdaptiveMeanThreshold {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "source frame is too small for fused box-downscale adaptive mean",
             });
+        }
+        let r_start = row_start.min(dst_h);
+        let r_end = row_end.min(dst_h);
+        let band_h = r_end.saturating_sub(r_start);
+        if band_h == 0 {
+            dst.reset_dimensions(dst_w as u32, 0)?;
+            return Ok(());
         }
         let src_planes = src.planes();
         let Some(src_plane) = src_planes.first() else {
@@ -696,7 +734,7 @@ impl AdaptiveMeanThreshold {
         self.diagnostics = AdaptiveMeanThresholdDiagnostics::default();
         let config = self.config;
 
-        if exec.worker_count() <= 1 || dst_h < exec.worker_count().saturating_mul(4) {
+        if exec.worker_count() <= 1 || band_h < exec.worker_count().saturating_mul(4) {
             if self.band_workers.is_empty() {
                 self.band_workers.push(eidos_core::sync::Mutex::new(
                     AdaptiveBandWorkerScratch::default(),
@@ -715,8 +753,8 @@ impl AdaptiveMeanThreshold {
                 shift,
                 dst_w,
                 dst_h,
-                0,
-                dst_h,
+                r_start,
+                r_end,
                 &mut worker.ring_u32,
                 dst,
                 &mut self.scratch,
@@ -740,7 +778,9 @@ impl AdaptiveMeanThreshold {
         let overflow = eidos_core::sync::Mutex::new(Vec::<(usize, CompactRunImage)>::new());
         let first_err = eidos_core::sync::Mutex::new(None::<EidosError>);
 
-        exec.run_bands(dst_h, |band_idx, y_range| {
+        exec.run_bands(band_h, |band_idx, rel_range| {
+            let y0 = r_start + rel_range.start;
+            let y1 = r_start + rel_range.end;
             if let Some(slot) = workers.get(band_idx) {
                 let mut worker = match slot.lock() {
                     Ok(g) => g,
@@ -761,8 +801,8 @@ impl AdaptiveMeanThreshold {
                     shift,
                     dst_w,
                     dst_h,
-                    y_range.start,
-                    y_range.end,
+                    y0,
+                    y1,
                     ring_u32,
                     runs,
                     scratch,
@@ -791,8 +831,8 @@ impl AdaptiveMeanThreshold {
                     shift,
                     dst_w,
                     dst_h,
-                    y_range.start,
-                    y_range.end,
+                    y0,
+                    y1,
                     &mut local_ring,
                     &mut local_runs,
                     &mut local_scratch,
@@ -832,7 +872,7 @@ impl AdaptiveMeanThreshold {
             extra.sort_unstable_by_key(|(idx, _)| *idx);
         }
 
-        dst.reset_dimensions(dst_w as u32, dst_h as u32)?;
+        dst.reset_dimensions(dst_w as u32, band_h as u32)?;
         let mut total_runs = 0usize;
         for slot in &mut self.band_workers {
             let worker = match slot.get_mut() {

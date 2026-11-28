@@ -122,6 +122,31 @@ impl ArucoMaskPrep {
             .apply_box_downscaled_compact_runs_with_executor(src, shift, dst, self.polarity(), exec)
     }
 
+    /// Fuses 2x2 (`shift == 1`) or 4x4 (`shift == 2`) box downscaling of a
+    /// direct-luma `src` frame with radius-3 adaptive-mean compact-run
+    /// extraction over the downscaled row range `row_start..row_end` across
+    /// `exec`.
+    pub fn apply_box_downscaled_runs_row_range_with_executor(
+        &mut self,
+        src: &FrameLease,
+        shift: u32,
+        row_start: usize,
+        row_end: usize,
+        dst: &mut CompactRunImage,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<()> {
+        self.threshold
+            .apply_box_downscaled_compact_runs_row_range_with_executor(
+                src,
+                shift,
+                row_start,
+                row_end,
+                dst,
+                self.polarity(),
+                exec,
+            )
+    }
+
     /// Starts [`ArucoMaskPrep::apply_runs_into`] over a frame whose rows
     /// arrive top to bottom: resets `dst` to the frame size and `slices` to
     /// the frame. Reads no pixels.
