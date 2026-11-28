@@ -721,6 +721,36 @@ impl<'a> LumaRows<'a> {
         let len = row_bytes.checked_mul(self.visible.len())?;
         self.visible.as_bytes().get(..len)
     }
+
+    /// Returns `(data, stride, row_bytes)` starting at row `0`, column `0` of
+    /// this (possibly windowed) luma view when backed by a single strided plane.
+    ///
+    /// Row `y` (`0 <= y < self.len()`) resides at
+    /// `&data[y * stride..y * stride + row_bytes]`, allowing tight row-scanning
+    /// kernels to avoid per-row [`Self::row`] calls and `Result` checks.
+    #[inline]
+    pub fn strided_source_plane(&self) -> Option<(&[u8], usize, usize)> {
+        let bpp = self.source_bytes_per_pixel();
+        let row_bytes = self.width.checked_mul(bpp)?;
+        let stride = self.visible.stride();
+        if self.rows == 0 {
+            return Some((&[], stride, row_bytes));
+        }
+        if stride < row_bytes {
+            return None;
+        }
+        let col_off = self.col_start.checked_mul(bpp)?;
+        if col_off.checked_add(row_bytes)? > self.visible.row_bytes() {
+            return None;
+        }
+        let start = self.row_start.checked_mul(stride)?.checked_add(col_off)?;
+        let needed = (self.rows - 1)
+            .checked_mul(stride)?
+            .checked_add(row_bytes)?;
+        let end = start.checked_add(needed)?;
+        let data = self.visible.as_bytes().get(start..end)?;
+        Some((data, stride, row_bytes))
+    }
 }
 
 impl<'a> LumaRow<'a> {

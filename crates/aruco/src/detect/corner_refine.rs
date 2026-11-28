@@ -570,6 +570,8 @@ fn refine_quad(
 
 /// Refines a single sub-pixel quad on an already-opened luma plane (including
 /// optional clipping correction when `marker_cells > 2 && config.polish_radius > 0.0`).
+#[cold]
+#[inline(never)]
 pub(crate) fn refine_one_plane(
     plane: StridedLuma<'_>,
     coarse: RefinedQuad,
@@ -807,7 +809,24 @@ pub(crate) fn refine_wide_side_plane_relock(
     let span = 0.7f32;
     let first = (1.0 - span) * 0.5;
     let needed = samples / 2 + 1;
-    let inv_denom = 1.0 / (samples - 1) as f32;
+    // Fast LUT for `samples in 4..=8` (100% of `CornerRefinerConfig::FAST`),
+    // eliminating an `fdiv.s` on every side of every tracked tag.
+    const INV_SAMPLES_M1: [f32; 9] = [
+        0.0,
+        0.0,
+        1.0,
+        0.5,
+        1.0 / 3.0,
+        0.25,
+        0.2,
+        1.0 / 6.0,
+        1.0 / 7.0,
+    ];
+    let inv_denom = if samples < INV_SAMPLES_M1.len() {
+        INV_SAMPLES_M1[samples]
+    } else {
+        1.0 / (samples - 1) as f32
+    };
     let dx_ab = b.x - a.x;
     let dy_ab = b.y - a.y;
     let step_t = span * inv_denom;
@@ -834,12 +853,16 @@ pub(crate) fn refine_wide_side_plane_relock(
                 if let Some((offset, peak)) =
                     edge_offset_tight3_interior(plane, p, normal, config.min_step)
                 {
-                    points[count] = PointF {
-                        x: normal.x * offset + p.x,
-                        y: normal.y * offset + p.y,
-                    };
-                    peaks[count] = peak;
-                    count += 1;
+                    if let (Some(pt_slot), Some(pk_slot)) =
+                        (points.get_mut(count), peaks.get_mut(count))
+                    {
+                        *pt_slot = PointF {
+                            x: normal.x * offset + p.x,
+                            y: normal.y * offset + p.y,
+                        };
+                        *pk_slot = peak;
+                        count += 1;
+                    }
                 } else if count + (samples - 1 - sample_idx) < needed {
                     tight_ok = false;
                     break;
@@ -862,12 +885,16 @@ pub(crate) fn refine_wide_side_plane_relock(
             if let Some((offset, peak, _)) =
                 edge_offset(plane, p, normal, side_radius, config.min_step, false, false)
             {
-                points[count] = PointF {
-                    x: normal.x * offset + p.x,
-                    y: normal.y * offset + p.y,
-                };
-                peaks[count] = peak;
-                count += 1;
+                if let (Some(pt_slot), Some(pk_slot)) =
+                    (points.get_mut(count), peaks.get_mut(count))
+                {
+                    *pt_slot = PointF {
+                        x: normal.x * offset + p.x,
+                        y: normal.y * offset + p.y,
+                    };
+                    *pk_slot = peak;
+                    count += 1;
+                }
             } else if count + (samples - 1 - sample_idx) < needed {
                 return None;
             }
@@ -1010,6 +1037,7 @@ fn edge_offset_tight3_interior(
 /// Intersects the 4 independently fitted sides from [`refine_wide_side_plane_relock`]
 /// and checks the `2 * max_radius` corner displacement bound (bit-identical to
 /// [`refine_pass_timed`]).
+#[inline(never)]
 pub(crate) fn intersect_wide_sides(
     corners: [PointF; 4],
     sides: [Option<(Line, f32)>; 4],

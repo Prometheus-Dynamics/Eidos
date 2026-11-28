@@ -798,14 +798,50 @@ pub fn ippe_square_f32(normalized: &[[f32; 2]; 4], side: f32) -> Option<[Se3Tran
         return None;
     }
     let h = homography_unit_square_f32(normalized)?;
+    // Precompute centered corner spread for planar translation so its
+    // reciprocal batches with `1 / sqrt(gamma2)` inside `ippe_rotations_f32`
+    // (1 shared `fdiv.s` instead of 2).
+    let [x0, y0] = normalized[0];
+    let [x1, y1] = normalized[1];
+    let [x2, y2] = normalized[2];
+    let [x3, y3] = normalized[3];
+    let mx = 0.25 * (x0 + x1 + x2 + x3);
+    let my = 0.25 * (y0 + y1 + y2 + y3);
+    let centered = [
+        [x0 - mx, y0 - my],
+        [x1 - mx, y1 - my],
+        [x2 - mx, y2 - my],
+        [x3 - mx, y3 - my],
+    ];
+    let trans_denom = centered[0][0] * centered[0][0]
+        + centered[0][1] * centered[0][1]
+        + centered[1][0] * centered[1][0]
+        + centered[1][1] * centered[1][1]
+        + centered[2][0] * centered[2][0]
+        + centered[2][1] * centered[2][1]
+        + centered[3][0] * centered[3][0]
+        + centered[3][1] * centered[3][1];
+    if !trans_denom.is_finite() || trans_denom <= 1e-12 {
+        return None;
+    }
     // Jacobian of the unit-square homography at the origin (h[2][2] == 1).
     let j00 = h[0][0] - h[2][0] * h[0][2];
     let j01 = h[0][1] - h[2][1] * h[0][2];
     let j10 = h[1][0] - h[2][0] * h[1][2];
     let j11 = h[1][1] - h[2][1] * h[1][2];
-    let (ra, rb) = ippe_rotations_f32([[j00, j01], [j10, j11]], h[0][2], h[1][2])?;
+    let (ra, rb, inv_trans_denom) =
+        ippe_rotations_f32([[j00, j01], [j10, j11]], h[0][2], h[1][2], trans_denom)?;
     let half = side * 0.5;
-    let (ta, tb) = planar_translation_pair_f32(normalized, &ra, &rb, half)?;
+    let (ta, tb) = planar_translation_pair_f32(
+        normalized,
+        mx,
+        my,
+        &centered,
+        inv_trans_denom,
+        &ra,
+        &rb,
+        half,
+    )?;
     Some([
         Se3TransformF32 {
             rotation: ra,
@@ -962,13 +998,23 @@ pub(super) fn homography_unit_square_f32(image: &[[f32; 2]; 4]) -> Option<[[f32;
 ///
 /// Both output rotations are built in a single shared pass over `rv`.
 #[inline]
-fn ippe_rotations_f32(j: [[f32; 2]; 2], p: f32, q: f32) -> Option<(Mat3F32, Mat3F32)> {
-    let inv_norm = rsqrt_positive_f32(p * p + q * q + 1.0);
+fn ippe_rotations_f32(
+    j: [[f32; 2]; 2],
+    p: f32,
+    q: f32,
+    trans_denom: f32,
+) -> Option<(Mat3F32, Mat3F32, f32)> {
+    // Combine `inv_norm = 1 / norm` and `d = 1 / (1 + inv_norm)` into a single
+    // reciprocal `inv_nnp1 = 1 / (norm * (norm + 1))` using the exact identity
+    // `ax^2 * d = p^2 / (norm * (norm + 1))` and `inv_norm = inv_nnp1 * (norm + 1)`.
+    let norm = sqrt_nonneg_f32(p * p + q * q + 1.0);
+    let norm_p1 = norm + 1.0;
+    let inv_nnp1 = 1.0 / (norm * norm_p1);
+    let inv_norm = inv_nnp1 * norm_p1;
     let (ax, ay, az) = (p * inv_norm, q * inv_norm, inv_norm);
-    let d = 1.0 / (1.0 + az);
-    let rv00 = 1.0 - ax * ax * d;
-    let rv01 = -ax * ay * d;
-    let rv11 = 1.0 - ay * ay * d;
+    let rv00 = 1.0 - p * p * inv_nnp1;
+    let rv01 = -p * q * inv_nnp1;
+    let rv11 = 1.0 - q * q * inv_nnp1;
 
     // Exact identity: B^{-1} == [[rv00, rv01], [rv01, rv11]].
     let a00 = rv00 * j[0][0] + rv01 * j[1][0];
@@ -984,7 +1030,16 @@ fn ippe_rotations_f32(j: [[f32; 2]; 2], p: f32, q: f32) -> Option<(Mat3F32, Mat3
     if !gamma2.is_finite() || gamma2 <= 1e-12 {
         return None;
     }
-    let inv_g = rsqrt_positive_f32(gamma2);
+    // Batch `1 / sqrt(gamma2)` and `1 / trans_denom` via 2-way Montgomery
+    // reciprocal (1 `fdiv.s` instead of 2 on hardware-FPU targets).
+    let g = sqrt_nonneg_f32(gamma2);
+    let gd = g * trans_denom;
+    let (inv_g, inv_trans_denom) = if gd > 1e-20 && gd < 1e20 {
+        let inv_gd = 1.0 / gd;
+        (inv_gd * trans_denom, inv_gd * g)
+    } else {
+        (1.0 / g, 1.0 / trans_denom)
+    };
     let (r00, r01, r10, r11) = (a00 * inv_g, a01 * inv_g, a10 * inv_g, a11 * inv_g);
     let b0 = sqrt_nonneg_f32(1.0 - r00 * r00 - r10 * r10);
     let mut b1 = sqrt_nonneg_f32(1.0 - r01 * r01 - r11 * r11);
@@ -1020,19 +1075,24 @@ fn ippe_rotations_f32(j: [[f32; 2]; 2], p: f32, q: f32) -> Option<(Mat3F32, Mat3
         ra[i][2] = base2 + del2;
         rb[i][2] = base2 - del2;
     }
-    Some((ra, rb))
+    Some((ra, rb, inv_trans_denom))
 }
 
 /// Closed-form centered Schur-complement least-squares translation on the
 /// canonical square `[-1, 1]^2` for both IPPE rotation candidates, sharing one
-/// reciprocal across both solves with zero catastrophic cancellation.
+/// precomputed reciprocal across both solves with zero catastrophic cancellation.
 ///
 /// The normal equations `A^T A t = A^T b` have arrow structure
 /// `[[4, 0, -sx], [0, 4, -sy], [-sx, -sy, c]]` whose Schur complement is the
 /// strictly positive centered corner spread `sum_i ((x_i - mx)^2 + (y_i - my)^2)`.
+#[allow(clippy::too_many_arguments)]
 #[inline]
 fn planar_translation_pair_f32(
     image: &[[f32; 2]; 4],
+    mx: f32,
+    my: f32,
+    centered: &[[f32; 2]; 4],
+    inv_denom: f32,
     ra: &Mat3F32,
     rb: &Mat3F32,
     half: f32,
@@ -1042,26 +1102,10 @@ fn planar_translation_pair_f32(
     let [x2, y2] = image[2];
     let [x3, y3] = image[3];
 
-    let mx = 0.25 * (x0 + x1 + x2 + x3);
-    let my = 0.25 * (y0 + y1 + y2 + y3);
-
-    let (dx0, dy0) = (x0 - mx, y0 - my);
-    let (dx1, dy1) = (x1 - mx, y1 - my);
-    let (dx2, dy2) = (x2 - mx, y2 - my);
-    let (dx3, dy3) = (x3 - mx, y3 - my);
-
-    let denom = dx0 * dx0
-        + dy0 * dy0
-        + dx1 * dx1
-        + dy1 * dy1
-        + dx2 * dx2
-        + dy2 * dy2
-        + dx3 * dx3
-        + dy3 * dy3;
-    if !denom.is_finite() || denom <= 1e-12 {
-        return None;
-    }
-    let inv_denom = 1.0 / denom;
+    let [dx0, dy0] = centered[0];
+    let [dx1, dy1] = centered[1];
+    let [dx2, dy2] = centered[2];
+    let [dx3, dy3] = centered[3];
 
     let d0 = x0 * dx0 + y0 * dy0;
     let d1 = x1 * dx1 + y1 * dy1;

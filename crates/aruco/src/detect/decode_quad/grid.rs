@@ -362,17 +362,35 @@ fn sample_perspective_mean3x3(
 /// into the neighbouring cells.
 pub(crate) const POINT_SAMPLE_MAX_CELL_PX: f32 = 4.0;
 
-/// The narrowest cell of a `sample_size`-cell grid on `corners`: the
-/// shortest side over the cell count.
-pub(crate) fn cell_pitch(corners: [PointF; 4], sample_size: usize) -> f32 {
-    (0..4)
-        .map(|k| {
-            let (a, b) = (corners[k], corners[(k + 1) % 4]);
-            let (dx, dy) = (a.x - b.x, a.y - b.y);
-            (dx * dx + dy * dy).sqrt()
-        })
-        .fold(f32::MAX, f32::min)
-        / sample_size.max(1) as f32
+/// Minimum squared side length of `corners`, avoiding `sqrtf` and `fdiv.s` on
+/// threshold comparisons.
+#[inline]
+fn min_side_sq(corners: [PointF; 4]) -> f32 {
+    let mut min_sq = f32::MAX;
+    for k in 0..4 {
+        let a = corners[k];
+        let b = corners[(k + 1) & 3];
+        let dx = a.x - b.x;
+        let dy = a.y - b.y;
+        min_sq = min_sq.min(dx * dx + dy * dy);
+    }
+    min_sq
+}
+
+/// Whether the narrowest cell of a `sample_size`-cell grid on `corners` is
+/// strictly below `max_cell_px` (zero `fsqrt.s`, zero `fdiv.s`).
+#[inline]
+pub(crate) fn cell_pitch_lt(corners: [PointF; 4], sample_size: usize, max_cell_px: f32) -> bool {
+    let limit = max_cell_px * sample_size.max(1) as f32;
+    min_side_sq(corners) < limit * limit
+}
+
+/// Whether the narrowest cell of a `sample_size`-cell grid on `corners` is at
+/// least `min_cell_px` (zero `fsqrt.s`, zero `fdiv.s`).
+#[inline]
+pub(crate) fn cell_pitch_ge(corners: [PointF; 4], sample_size: usize, min_cell_px: f32) -> bool {
+    let limit = min_cell_px * sample_size.max(1) as f32;
+    min_side_sq(corners) >= limit * limit
 }
 
 /// [`sample_full_grid_mean3x3_at`] reading each cell as the bilinear luma
@@ -474,6 +492,23 @@ pub(crate) fn sample_full_grid_nearest_at(
             return Ok(count);
         }
     }
+    Ok(sample_bilinear_nearest_fallback(
+        plane,
+        corners,
+        sample_size,
+        values,
+    ))
+}
+
+#[cold]
+#[inline(never)]
+fn sample_bilinear_nearest_fallback(
+    plane: StridedLuma<'_>,
+    corners: [PointF; 4],
+    sample_size: usize,
+    values: &mut [u8; MAX_GRID_CELLS],
+) -> usize {
+    let count = sample_size * sample_size;
     let (p00, p10, p11, p01) = (corners[0], corners[1], corners[2], corners[3]);
     let inv_s = 1.0 / sample_size as f32;
     let mut top_x = [0.0f32; 9];
@@ -497,7 +532,7 @@ pub(crate) fn sample_full_grid_nearest_at(
             index += 1;
         }
     }
-    Ok(count)
+    count
 }
 
 #[cold]

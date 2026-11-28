@@ -19,7 +19,7 @@
 //! cannot cherry-pick a reading of background texture.
 
 use super::decode_quad::grid::{
-    CellPlacement, GridSource, MAX_GRID_CELLS, POINT_SAMPLE_MAX_CELL_PX, cell_pitch,
+    CellPlacement, GridSource, MAX_GRID_CELLS, POINT_SAMPLE_MAX_CELL_PX, cell_pitch_lt,
     is_border_cell, key_bit_for_index, off_frame_cells, projective_weights, quad_corners_f32,
     sample_full_grid_mean3x3_at, sample_full_grid_point_at,
 };
@@ -882,7 +882,7 @@ pub(crate) fn validate_marker(
     // again on the cells' centres.
     match (verdict, source.plane()) {
         (Ok(Err(_)), Some(plane))
-            if cell_pitch(corners, sample_size) < POINT_SAMPLE_MAX_CELL_PX =>
+            if cell_pitch_lt(corners, sample_size, POINT_SAMPLE_MAX_CELL_PX) =>
         {
             let count = sample_full_grid_point_at(plane, corners, sample_size, placement, grid)?;
             Ok(check_grid_of(

@@ -703,6 +703,7 @@ impl ContourQuadExtractor {
     /// approximation as [`ContourQuadExtractor::for_each_with_measurements_no_report`].
     /// [`Self::candidate_no_report`] for the run path, lapping its phase
     /// clock after Douglas-Peucker and the hull fallback.
+    #[inline(never)]
     pub(crate) fn candidate_no_report_timed(
         &mut self,
         contour: &Contour,

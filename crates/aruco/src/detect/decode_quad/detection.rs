@@ -1,9 +1,9 @@
 use super::border::decode_masked_border;
 use super::grid::{
     CellPlacement, GridSource, MAX_GRID_CELLS, PERSPECTIVE_POINT_MAX_CELL_PX,
-    POINT_SAMPLE_MAX_CELL_PX, cell_pitch, key_bit_for_index, off_frame_cells, otsu_dark_level,
-    payload_key_above, projective_weights, quad_corners_f32, sample_full_grid_mean3x3_at,
-    sample_full_grid_nearest_at, sample_full_grid_point_at,
+    POINT_SAMPLE_MAX_CELL_PX, cell_pitch_ge, cell_pitch_lt, key_bit_for_index, off_frame_cells,
+    otsu_dark_level, payload_key_above, projective_weights, quad_corners_f32,
+    sample_full_grid_mean3x3_at, sample_full_grid_nearest_at, sample_full_grid_point_at,
 };
 use super::*;
 use crate::decode::luma_plane::StridedLumaGuard;
@@ -1131,8 +1131,11 @@ fn relock_range_into(
                     None => false,
                     Some([w1, w2, w3]) => {
                         (w1 - 1.0).abs().max((w2 - 1.0).abs()).max((w3 - 1.0).abs()) >= 1.0e-3
-                            || cell_pitch(sample_corners, sample_size)
-                                < PERSPECTIVE_POINT_MAX_CELL_PX
+                            || cell_pitch_lt(
+                                sample_corners,
+                                sample_size,
+                                PERSPECTIVE_POINT_MAX_CELL_PX,
+                            )
                     }
                 };
                 if !near_miss || !perspective_differs {
@@ -1248,7 +1251,7 @@ fn relock_range_into(
             );
             let mut grid_count = count;
             if decoded.is_none()
-                && cell_pitch(sample_corners, sample_size) < POINT_SAMPLE_MAX_CELL_PX
+                && cell_pitch_lt(sample_corners, sample_size, POINT_SAMPLE_MAX_CELL_PX)
             {
                 let pt_count = sample_full_grid_point_at(
                     plane,
@@ -1609,8 +1612,11 @@ fn decode_quads_into(
                     None => false,
                     Some([w1, w2, w3]) => {
                         (w1 - 1.0).abs().max((w2 - 1.0).abs()).max((w3 - 1.0).abs()) >= 1.0e-3
-                            || cell_pitch(sample_corners, sample_size)
-                                < PERSPECTIVE_POINT_MAX_CELL_PX
+                            || cell_pitch_lt(
+                                sample_corners,
+                                sample_size,
+                                PERSPECTIVE_POINT_MAX_CELL_PX,
+                            )
                     }
                 };
                 if !grid_sample_mode || grid_source.is_none() || !near_miss || !perspective_differs
@@ -1669,7 +1675,7 @@ fn decode_quads_into(
                 if placement == CellPlacement::Bilinear
                     && let Some(plane) = source.plane()
                     && plane.format() != eidos_frame::DirectLumaFormat::Bayer8
-                    && cell_pitch(sample_corners, sample_size) >= 4.0
+                    && cell_pitch_ge(sample_corners, sample_size, 4.0)
                 {
                     let fast_count = sample_full_grid_nearest_at(
                         plane,
@@ -1788,8 +1794,11 @@ fn decode_quads_into(
                     grid_count = match source.plane() {
                         Some(plane)
                             if placement == CellPlacement::Perspective
-                                && cell_pitch(sample_corners, sample_size)
-                                    < PERSPECTIVE_POINT_MAX_CELL_PX =>
+                                && cell_pitch_lt(
+                                    sample_corners,
+                                    sample_size,
+                                    PERSPECTIVE_POINT_MAX_CELL_PX,
+                                ) =>
                         {
                             sample_full_grid_point_at(
                                 plane,
@@ -2153,7 +2162,7 @@ fn decode_border_candidate_quad(
         && placement == CellPlacement::Bilinear
         && let Some(plane) = source.plane()
         && plane.format() != eidos_frame::DirectLumaFormat::Bayer8
-        && cell_pitch(sample_corners, sample_size) >= 4.0
+        && cell_pitch_ge(sample_corners, sample_size, 4.0)
     {
         let fast_count =
             sample_full_grid_nearest_at(plane, sample_corners, sample_size, placement, grid)?;
@@ -2269,8 +2278,7 @@ fn decode_weak_refine_retry(
         threshold,
         require_dark_border,
     );
-    let pitch = cell_pitch(corners, sample_size);
-    if second.is_err() && pitch < POINT_SAMPLE_MAX_CELL_PX {
+    if second.is_err() && cell_pitch_lt(corners, sample_size, POINT_SAMPLE_MAX_CELL_PX) {
         let mut point = [0u8; MAX_GRID_CELLS];
         let count = sample_full_grid_point_at(plane, corners, sample_size, placement, &mut point)?;
         let third = otsu_grid_decode(
@@ -2397,7 +2405,7 @@ fn cross_placement_read(
     let count = match source.plane() {
         Some(plane)
             if other == CellPlacement::Perspective
-                && cell_pitch(corners, sample_size) < PERSPECTIVE_POINT_MAX_CELL_PX =>
+                && cell_pitch_lt(corners, sample_size, PERSPECTIVE_POINT_MAX_CELL_PX) =>
         {
             sample_full_grid_point_at(plane, corners, sample_size, other, &mut cells)?
         }

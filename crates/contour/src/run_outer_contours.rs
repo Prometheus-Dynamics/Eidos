@@ -193,7 +193,8 @@ fn box_contained_in_any(b: RunBounds, skip_boxes: &[[u16; 4]]) -> bool {
 /// Applies `filter.max_kept` cap in place on `proposal.root_of_set` and
 /// rebuilds `proposal`'s root list for the `max_kept` largest bounding-box
 /// components (O(K) via `select_nth_unstable_by`, zero steady-state alloc).
-#[inline]
+#[cold]
+#[inline(never)]
 fn cap_kept_roots_by_area(
     root_count: usize,
     parent: &[u32],
@@ -644,6 +645,46 @@ pub(crate) fn trace_run_outer_contours_with<S: ComponentSink>(
     )
 }
 
+#[cold]
+#[inline(never)]
+fn trace_all_foreground_frame<S: ComponentSink>(
+    width: usize,
+    height: usize,
+    gate: RunComponentGate,
+    chain_approx_simple: bool,
+    scratch: &mut RunOuterContourScratch,
+    sink: &mut S,
+) -> RunOuterContourReport {
+    // The byte-mask path traces the frame border for a full mask.
+    let mut report = RunOuterContourReport {
+        components: 1,
+        ..RunOuterContourReport::default()
+    };
+    if width as u32 >= gate.min_width && height as u32 >= gate.min_height {
+        report.kept_components = 1;
+        scratch.contour.points.clear();
+        push_traced_frame_points(
+            &mut scratch.contour.points,
+            PointI { x: 0, y: 0 },
+            width,
+            height,
+            true,
+            chain_approx_simple,
+        );
+        report.contours = 1;
+        let measurement = measure_points(&scratch.contour.points);
+        let mut clock = PhaseClock::start();
+        sink.contour(
+            0,
+            &scratch.contour,
+            measurement,
+            &mut clock,
+            &mut report.substage_ns,
+        );
+    }
+    report
+}
+
 #[inline(never)]
 pub(crate) fn trace_run_outer_contours_filtered_with<S: ComponentSink>(
     runs: &CompactRunImage,
@@ -679,31 +720,7 @@ pub(crate) fn trace_run_outer_contours_filtered_with<S: ComponentSink>(
         return report;
     }
     if is_all_foreground(all_runs, width, height) {
-        // The byte-mask path traces the frame border for a full mask.
-        report.components = 1;
-        if width as u32 >= gate.min_width && height as u32 >= gate.min_height {
-            report.kept_components = 1;
-            scratch.contour.points.clear();
-            push_traced_frame_points(
-                &mut scratch.contour.points,
-                PointI { x: 0, y: 0 },
-                width,
-                height,
-                true,
-                chain_approx_simple,
-            );
-            report.contours = 1;
-            let measurement = measure_points(&scratch.contour.points);
-            let mut clock = PhaseClock::start();
-            sink.contour(
-                0,
-                &scratch.contour,
-                measurement,
-                &mut clock,
-                &mut report.substage_ns,
-            );
-        }
-        return report;
+        return trace_all_foreground_frame(width, height, gate, chain_approx_simple, scratch, sink);
     }
 
     let RunOuterContourScratch {
@@ -1551,7 +1568,8 @@ mod join_tables {
                     let local_row_start = row_start - run_base;
                     let local_above_start = above_start - run_base;
                     let (done, row_labels) = worker.label.split_at_mut(local_row_start);
-                    let above_labels = &done[local_above_start..];
+                    let above_labels =
+                        &done[local_above_start..local_above_start + above_runs.len()];
                     let row_labels = &mut row_labels[..row.len()];
                     let mut sets = Sets {
                         parent: &mut worker.parent,
@@ -1825,7 +1843,7 @@ mod join_tables {
             // A row can start at most `row.len()` new sets.
             self.grow_sets(root_count + row.len());
             let (done, row_labels) = self.label.split_at_mut(row_start);
-            let above_labels = &done[above_start..];
+            let above_labels = &done[above_start..above_end];
             let row_labels = &mut row_labels[..row.len()];
             let mut sets = Sets {
                 parent: &mut self.parent,
@@ -2258,6 +2276,7 @@ impl BitPlanes {
     /// foreground plane, reads its 3x3 window without branches and takes the
     /// next direction from [`NEXT_DIRECTION`], so a step is a short dependency
     /// chain of loads and adds.
+    #[inline(never)]
     fn trace<const CHAIN_APPROX_SIMPLE: bool>(
         &mut self,
         start: (i32, i32),

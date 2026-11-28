@@ -18,8 +18,38 @@ impl AlignedStackSums {
     fn init_from_row<const STRIDE: usize>(&mut self, row: &[u8], width: usize) -> &mut [u16] {
         debug_assert!(width <= self.data.len());
         if STRIDE == 1 {
-            for (dst, &px) in self.data[..width].iter_mut().zip(&row[..width]) {
-                dst.write(u16::from(px));
+            let src_slice = &row[..width];
+            let dst_u16 = self.data.as_mut_ptr().cast::<u16>();
+            let mut x = 0usize;
+            // SAFETY: `self.data` is 4-byte aligned (`#[repr(align(4))]`) with
+            // capacity `>= width`; when `src_ptr` is 4-byte aligned, each 4-byte
+            // load unpacks cleanly into two 32-bit stores (`[b0, b1]` and
+            // `[b2, b3]` in little-endian `u16` pairs).
+            #[cfg(target_endian = "little")]
+            if (src_slice.as_ptr() as usize & 3) == 0 && width >= 4 {
+                let n4 = width & !3;
+                let src_u32 = src_slice.as_ptr().cast::<u32>();
+                let dst_u32 = dst_u16.cast::<u32>();
+                let mut i = 0usize;
+                let words = n4 >> 2;
+                while i < words {
+                    unsafe {
+                        let w = *src_u32.add(i);
+                        let lo = (w & 0x00ff) | ((w & 0xff00) << 8);
+                        let hi = ((w >> 16) & 0x00ff) | ((w >> 8) & 0x00ff_0000);
+                        *dst_u32.add(i * 2) = lo;
+                        *dst_u32.add(i * 2 + 1) = hi;
+                    }
+                    i += 1;
+                }
+                x = n4;
+            }
+            while x < width {
+                // SAFETY: `x < width <= self.data.len()` and `x < src_slice.len()`.
+                unsafe {
+                    *dst_u16.add(x) = u16::from(*src_slice.get_unchecked(x));
+                }
+                x += 1;
             }
         } else {
             for (x, dst) in self.data[..width].iter_mut().enumerate() {
@@ -247,6 +277,170 @@ pub(crate) fn adaptive_mean_radius3_strided_compact_runs_u16<const STRIDE: usize
         return Ok(());
     }
 
+    // Fast path for native/NV12 single-plane (full or windowed) sources with
+    // full interior rows (`height >= 2 * RADIUS + 1`): eliminates 3× per-row
+    // `LumaRows::row()` calls, `Result` stack writes, per-row slice bounds
+    // panics, and window-bound branches.
+    if STRIDE == 1
+        && width > RADIUS * 2
+        && height > RADIUS * 2
+        && let Some((plane_data, plane_stride, _)) = src.strided_source_plane()
+        && (height - 1)
+            .checked_mul(plane_stride)
+            .and_then(|n| n.checked_add(width))
+            .is_some_and(|need| need <= plane_data.len())
+    {
+        let plane_ptr = plane_data.as_ptr();
+        #[allow(unsafe_code)]
+        // SAFETY: Checked above that `(height - 1) * plane_stride + width <= plane_data.len()`,
+        // and every caller offset is `y * plane_stride` with `y < height`.
+        let row_at = |off: usize| unsafe { core::slice::from_raw_parts(plane_ptr.add(off), width) };
+        let mut stack_sums = AlignedStackSums::uninit();
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        let column_init_start = eidos_core::time::Instant::now();
+        let column_sums: &mut [u16] = if width <= stack_sums.data.len() {
+            stack_sums.init_from_row::<1>(row_at(0), width)
+        } else {
+            let sums = scratch.named_u16s("adaptive-radius3-column-sums", width);
+            for (dst_sum, &px) in sums.iter_mut().zip(row_at(0)) {
+                *dst_sum = u16::from(px);
+            }
+            sums
+        };
+        for yy in 1..=RADIUS {
+            add_strided_row_u16::<1>(row_at(yy * plane_stride), width, column_sums);
+        }
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        {
+            diagnostics.column_init_ns = diagnostics
+                .column_init_ns
+                .saturating_add(column_init_start.elapsed().as_nanos());
+        }
+
+        // Top border rows `0..=RADIUS`: window grows from `RADIUS + 1` to `2 * RADIUS + 1`.
+        for y in 0..=RADIUS {
+            dst.begin_row(y);
+            if y > 0 {
+                add_strided_row_u16::<1>(row_at((y + RADIUS) * plane_stride), width, column_sums);
+            }
+            adaptive_mean_radius3_threshold_luma_row_compact_runs_u16::<1>(
+                row_at(y * plane_stride),
+                column_sums,
+                width,
+                (y + RADIUS + 1) as u32,
+                config.offset,
+                polarity,
+                dst,
+            );
+            #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+            {
+                diagnostics.rows_processed = diagnostics.rows_processed.saturating_add(1);
+            }
+        }
+
+        // Interior rows `(RADIUS + 1)..(height - RADIUS)`: full 7-row window,
+        // subtracting row `y - 4` and adding row `y + 3` on every row.
+        let interior_end = height - RADIUS;
+        let mut old_off = 0usize;
+        let mut cur_off = (RADIUS + 1) * plane_stride;
+        let mut new_off = (2 * RADIUS + 1) * plane_stride;
+        for y in (RADIUS + 1)..interior_end {
+            dst.begin_row(y);
+            let old_row = row_at(old_off);
+            let cur_row = row_at(cur_off);
+            let new_row = row_at(new_off);
+            #[cfg(all(
+                target_pointer_width = "32",
+                not(all(feature = "neon", target_arch = "arm", target_os = "linux"))
+            ))]
+            {
+                adaptive_mean_radius3_fused_row_compact_runs_scalar(
+                    cur_row,
+                    new_row,
+                    old_row,
+                    column_sums,
+                    width,
+                    config.offset,
+                    polarity,
+                    dst,
+                );
+            }
+            #[cfg(not(all(
+                target_pointer_width = "32",
+                not(all(feature = "neon", target_arch = "arm", target_os = "linux"))
+            )))]
+            {
+                add_sub_strided_rows_u16::<1>(new_row, old_row, width, column_sums);
+                adaptive_mean_radius3_threshold_luma_row_compact_runs_u16::<1>(
+                    cur_row,
+                    column_sums,
+                    width,
+                    (2 * RADIUS + 1) as u32,
+                    config.offset,
+                    polarity,
+                    dst,
+                );
+            }
+            old_off += plane_stride;
+            cur_off += plane_stride;
+            new_off += plane_stride;
+            #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+            {
+                diagnostics.rows_processed = diagnostics.rows_processed.saturating_add(1);
+            }
+        }
+
+        // Bottom border rows `(height - RADIUS)..height`: window shrinks from `2 * RADIUS` to `RADIUS + 1`.
+        for y in interior_end..height {
+            dst.begin_row(y);
+            subtract_strided_row_u16::<1>(
+                row_at((y - RADIUS - 1) * plane_stride),
+                width,
+                column_sums,
+            );
+            adaptive_mean_radius3_threshold_luma_row_compact_runs_u16::<1>(
+                row_at(y * plane_stride),
+                column_sums,
+                width,
+                (height - (y - RADIUS)) as u32,
+                config.offset,
+                polarity,
+                dst,
+            );
+            #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+            {
+                diagnostics.rows_processed = diagnostics.rows_processed.saturating_add(1);
+            }
+        }
+        dst.finish_rows();
+        return Ok(());
+    }
+
+    adaptive_mean_radius3_strided_compact_runs_fallback_u16::<STRIDE>(
+        config,
+        polarity,
+        src,
+        dst,
+        scratch,
+        diagnostics,
+    )
+}
+
+#[cold]
+#[inline(never)]
+fn adaptive_mean_radius3_strided_compact_runs_fallback_u16<const STRIDE: usize>(
+    config: AdaptiveThresholdConfig,
+    polarity: ThresholdPolarity,
+    src: eidos_frame::LumaRows<'_>,
+    dst: &mut CompactRunImage,
+    scratch: &mut Scratch,
+    diagnostics: &mut AdaptiveMeanThresholdDiagnostics,
+) -> EidosResult<()> {
+    #[cfg(not(all(feature = "metrics", feature = "threshold-substage-timing")))]
+    let _ = diagnostics;
+    const RADIUS: usize = 3;
+    let height = src.len();
+    let width = src.width();
     // 4-byte-aligned uninit stack fast-path (`width <= 644`, covering up to
     // 720p s=1 at 640px and 1080p s=2 at 480px): avoids dead zero-fill and
     // `Scratch` lookup while guaranteeing aligned u32 SWAR `column_sums`.

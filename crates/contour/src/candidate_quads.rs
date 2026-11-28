@@ -69,6 +69,7 @@ impl ComponentSink for VecQuadSink<'_> {
     }
 }
 
+#[inline(never)]
 pub(crate) fn propose_quad_component(
     extractor: &mut ContourQuadExtractor,
     component: &RunComponent<'_>,
