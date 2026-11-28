@@ -265,6 +265,85 @@ impl QuadDetectionDecoder {
         Ok(())
     }
 
+    /// Read-only (`&self`), single-threaded sub-pixel quad decode for
+    /// concurrent multi-core pipelines where one worker runs
+    /// [`Self::relock_subpixel_inline`] while another worker simultaneously
+    /// decodes discovery-slice candidate quads sharing `&QuadDetectionDecoder`
+    /// with zero `unsafe` and zero heap allocation once outputs have grown.
+    pub fn decode_subpixel_inline(
+        &self,
+        args: DecodeSubpixelQuadsArgs<'_>,
+        detections: &mut ArucoDetections,
+        corners: &mut RefinedCorners,
+    ) -> EidosResult<DecodeQuadsReport> {
+        let mut local_sampler = BitGridSampler::new(self.sampler.config());
+        decode_quads_into(
+            &self.decoder,
+            &mut local_sampler,
+            self.validation,
+            self.weak_refine,
+            self.require_dark_border,
+            args.frame,
+            QuadInputs::Subpixel(&args.quads.items),
+            detections,
+            Some(corners),
+            None,
+        )
+    }
+
+    /// Read-only (`&self`), single-threaded direct corner-relock + validated
+    /// decode for concurrent multi-core pipelines sharing
+    /// `&QuadDetectionDecoder` across workers inside a single `run_bands`
+    /// barrier.
+    #[allow(clippy::too_many_arguments)]
+    pub fn relock_subpixel_inline(
+        &self,
+        frame: &FrameLease,
+        candidates: &[RelockCandidate],
+        refiner_config: crate::CornerRefinerConfig,
+        marker_cells: u8,
+        validation: MarkerValidationConfig,
+        detections: &mut ArucoDetections,
+        corners: &mut RefinedCorners,
+        matched_indices: &mut Vec<usize>,
+    ) -> EidosResult<()> {
+        detections.items.clear();
+        corners.items.clear();
+        matched_indices.clear();
+        if candidates.is_empty() {
+            return Ok(());
+        }
+        let plane_guard =
+            StridedLumaGuard::from_frame(frame)?.ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "direct corner-relock needs a one-byte luma or Bayer8 plane",
+            })?;
+        let descriptor = frame.descriptor();
+        let frame_size = (descriptor.width, descriptor.height);
+        let grid_source = GridSource::Plane(plane_guard);
+        relock_range_into(
+            &self.decoder,
+            self.sampler.config().border_bits,
+            self.require_dark_border,
+            &grid_source,
+            frame_size,
+            candidates,
+            0..candidates.len(),
+            None,
+            refiner_config,
+            marker_cells,
+            validation,
+            detections,
+            corners,
+            matched_indices,
+        )?;
+        drop_repeated_and_nested_indexed(
+            &mut detections.items,
+            &mut corners.items,
+            matched_indices,
+        );
+        Ok(())
+    }
+
     /// Direct corner-relock + decode + validation fast path for locked tracks.
     ///
     /// For each candidate in `candidates`, refines its predicted corners

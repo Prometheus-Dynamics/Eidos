@@ -167,47 +167,79 @@ impl<'a> StridedLuma<'a> {
         let max_py = self.height - 1;
 
         // Monomorphized 1D dominant-axis linear profile with 2-tap sliding
-        // cache: hoists format dispatch and row-slice calculation outside the
-        // inner step loop so `UYVY`/`YUYV`/`Plane1Bpp` touch 1 row per step
-        // with zero per-pixel format branching.
+        // cache: hoists format dispatch, single-row fast path, and incremental
+        // vertical stride stepping outside the inner loop so `UYVY`/`YUYV`/
+        // `Plane1Bpp` touch 1 row per step with zero per-pixel format branching
+        // or redundant `iy * stride` multiplies.
         macro_rules! run_fast_1d_steps {
             ($row_bytes:expr, $load:expr) => {{
                 let mut prev_a = usize::MAX;
                 let mut prev_b = usize::MAX;
                 let (mut p0, mut p1) = (0i32, 0i32);
                 if horiz {
-                    let mut row_slice: &[u8] = &[];
-                    for dst in out {
-                        let ix = (x >> 16) as usize;
-                        let iy = (((y + 0x8000) >> 16) as usize).min(max_py);
-                        let fx = x & 0xFFFF;
-                        if iy != prev_b {
-                            let row_off = iy * stride;
-                            row_slice = &data[row_off..row_off + $row_bytes];
-                            p0 = $load(row_slice, ix);
-                            p1 = $load(row_slice, ix + 1);
-                            prev_a = ix;
-                            prev_b = iy;
-                        } else if ix == prev_a {
-                            // Cache hit.
-                        } else if ix == prev_a.wrapping_add(1) {
-                            p0 = p1;
-                            p1 = $load(row_slice, ix + 1);
-                            prev_a = ix;
-                        } else if ix.wrapping_add(1) == prev_a {
-                            p1 = p0;
-                            p0 = $load(row_slice, ix);
-                            prev_a = ix;
-                        } else {
-                            p0 = $load(row_slice, ix);
-                            p1 = $load(row_slice, ix + 1);
-                            prev_a = ix;
+                    let y_start_i = (((y + 0x8000) >> 16) as usize).min(max_py);
+                    let y_end_i = (((end_y + 0x8000) >> 16) as usize).min(max_py);
+                    if y_start_i == y_end_i {
+                        // Single-row fast path (exact horizontal or shallow
+                        // profiles): slice once, zero per-pixel row checks.
+                        let row_off = y_start_i * stride;
+                        let row_slice = &data[row_off..row_off + $row_bytes];
+                        for dst in out {
+                            let ix = (x >> 16) as usize;
+                            let fx = x & 0xFFFF;
+                            if ix == prev_a {
+                                // Cache hit.
+                            } else if ix == prev_a.wrapping_add(1) {
+                                p0 = p1;
+                                p1 = $load(row_slice, ix + 1);
+                                prev_a = ix;
+                            } else if ix.wrapping_add(1) == prev_a {
+                                p1 = p0;
+                                p0 = $load(row_slice, ix);
+                                prev_a = ix;
+                            } else {
+                                p0 = $load(row_slice, ix);
+                                p1 = $load(row_slice, ix + 1);
+                                prev_a = ix;
+                            }
+                            *dst = ((p0 << 16) + fx * (p1 - p0)) << 6;
+                            x = x.wrapping_add(dx);
                         }
-                        *dst = ((p0 << 16) + fx * (p1 - p0)) << 6;
-                        x = x.wrapping_add(dx);
-                        y = y.wrapping_add(dy);
+                    } else {
+                        let mut row_slice: &[u8] = &[];
+                        for dst in out {
+                            let ix = (x >> 16) as usize;
+                            let iy = (((y + 0x8000) >> 16) as usize).min(max_py);
+                            let fx = x & 0xFFFF;
+                            if iy != prev_b {
+                                let row_off = iy * stride;
+                                row_slice = &data[row_off..row_off + $row_bytes];
+                                p0 = $load(row_slice, ix);
+                                p1 = $load(row_slice, ix + 1);
+                                prev_a = ix;
+                                prev_b = iy;
+                            } else if ix == prev_a {
+                                // Cache hit.
+                            } else if ix == prev_a.wrapping_add(1) {
+                                p0 = p1;
+                                p1 = $load(row_slice, ix + 1);
+                                prev_a = ix;
+                            } else if ix.wrapping_add(1) == prev_a {
+                                p1 = p0;
+                                p0 = $load(row_slice, ix);
+                                prev_a = ix;
+                            } else {
+                                p0 = $load(row_slice, ix);
+                                p1 = $load(row_slice, ix + 1);
+                                prev_a = ix;
+                            }
+                            *dst = ((p0 << 16) + fx * (p1 - p0)) << 6;
+                            x = x.wrapping_add(dx);
+                            y = y.wrapping_add(dy);
+                        }
                     }
                 } else {
+                    let mut row0_off = 0usize;
                     for dst in out {
                         let ix = (((x + 0x8000) >> 16) as usize).min(max_px);
                         let iy = (y >> 16) as usize;
@@ -216,16 +248,17 @@ impl<'a> StridedLuma<'a> {
                             // Cache hit.
                         } else if ix == prev_a && iy == prev_b.wrapping_add(1) {
                             p0 = p1;
-                            let r1 = (iy + 1) * stride;
+                            row0_off += stride;
+                            let r1 = row0_off + stride;
                             p1 = $load(&data[r1..r1 + $row_bytes], ix);
                         } else if ix == prev_a && iy.wrapping_add(1) == prev_b {
                             p1 = p0;
-                            let r0 = iy * stride;
-                            p0 = $load(&data[r0..r0 + $row_bytes], ix);
+                            row0_off -= stride;
+                            p0 = $load(&data[row0_off..row0_off + $row_bytes], ix);
                         } else {
-                            let r0 = iy * stride;
-                            let r1 = r0 + stride;
-                            p0 = $load(&data[r0..r0 + $row_bytes], ix);
+                            row0_off = iy * stride;
+                            let r1 = row0_off + stride;
+                            p0 = $load(&data[row0_off..row0_off + $row_bytes], ix);
                             p1 = $load(&data[r1..r1 + $row_bytes], ix);
                         }
                         prev_a = ix;

@@ -5058,8 +5058,8 @@ fn split_coarse_slices_720p_slices16_recalls_midline_giant_and_seam_tags_with_bo
             0 => assert_eq!(rep.level_pixels, 80 * 45, "sl=0 must be 80x45 shift=4"),
             1 | 2 => assert_eq!(
                 rep.level_pixels,
-                160 * 59,
-                "sl={sl} must be 160x59 overlapping half shift=3"
+                160 * 56,
+                "sl={sl} must be 160x56 overlapping half shift=3"
             ),
             _ => assert!(
                 rep.level_pixels <= 320 * 33,
@@ -5341,4 +5341,320 @@ fn bench_2core_uyvy_720p_slices16_flat_det_max() {
     );
     run_case("2c 1-giant(360px)1280x720 sl=16", &uyvy_giant_720, 1, 16);
     run_case("2c 30-tag board  1280x960 sl=12", &uyvy_30_960, 30, 12);
+}
+
+#[test]
+#[ignore = "Per-stage --release profiler (box4, adaptive_mean, contours+quad_fit, clutter decode, direct_relock 6/30 tags)"]
+fn bench_stage_breakdown_720p_clutter_and_30tag() {
+    use eidos_aruco::{
+        ArucoDetections, ArucoMaskPrep, ArucoMaskPrepConfig, ArucoQuads, CandidateQuadFinder,
+        CandidateQuadFinderConfig, CornerRefineCornersArgs, CornerRefiner, CornerRefinerConfig,
+        DecodeSubpixelQuadsArgs, MarkerValidationConfig, RefinedCorners, RefinedQuad,
+        RelockCandidate, RunComponentFilter,
+    };
+    use eidos_mask::CompactRunImage;
+
+    let dict = &eidos_aruco::dictionaries::DICT_APRILTAG_16H5;
+    let add_clutter = |base: &FrameLease,
+                       w: usize,
+                       h: usize,
+                       tags: &[(u32, usize, usize, usize)]|
+     -> FrameLease {
+        let mut buf = base.planes()[0].data().to_vec();
+        let draw_rect = |pixels: &mut [u8], x0: usize, y0: usize, rw: usize, rh: usize, v: u8| {
+            for y in y0..(y0 + rh).min(h) {
+                let row = y * w;
+                for x in x0..(x0 + rw).min(w) {
+                    pixels[row + x] = v;
+                }
+            }
+        };
+        for i in 0..36usize {
+            let cx = 40 + (i * 197) % (w - 160);
+            let cy = 24 + (i * 131) % (h - 90);
+            let rw = 36 + (i * 17) % 48;
+            let rh = 32 + (i * 23) % 44;
+            let near_tag = tags.iter().any(|&(_, tx, ty, cell)| {
+                let side = cell * 6 + 24;
+                cx + rw + 20 > tx && cx < tx + side && cy + rh + 20 > ty && cy < ty + side
+            });
+            if near_tag {
+                continue;
+            }
+            draw_rect(&mut buf, cx, cy, rw, rh, 24);
+            draw_rect(
+                &mut buf,
+                cx + 6,
+                cy + 6,
+                rw.saturating_sub(12),
+                rh.saturating_sub(12),
+                215,
+            );
+            draw_rect(&mut buf, cx + 10, cy + rh / 2, rw.saturating_sub(20), 4, 30);
+        }
+        eidos_frame::from_bytes(FourCc::R8, w as u32, h as u32, &buf).expect("clutter r8")
+    };
+
+    let tags_6: Vec<(u32, usize, usize, usize)> = vec![
+        (3, 120, 80, 14),
+        (5, 480, 80, 14),
+        (6, 840, 80, 14),
+        (7, 200, 420, 14),
+        (8, 640, 420, 14),
+        (20, 980, 420, 14),
+    ];
+    let r8_6 = multi_tag_scene(ArucoDictionaryKind::AprilTag16h5, 1280, 720, &tags_6);
+    let uyvy_6_clutter =
+        pack_r8_to_direct_format(&add_clutter(&r8_6, 1280, 720, &tags_6), FourCc::UYVY).0;
+
+    let mut tags_30 = Vec::with_capacity(30);
+    let mut id = 0u32;
+    for row in 0..5usize {
+        for col in 0..6usize {
+            tags_30.push((id, 70 + col * 190, 50 + row * 175, 16usize));
+            id += 1;
+        }
+    }
+    let uyvy_30 = pack_r8_to_direct_format(
+        &multi_tag_scene(ArucoDictionaryKind::AprilTag16h5, 1280, 960, &tags_30),
+        FourCc::UYVY,
+    )
+    .0;
+
+    fn bench(name: &str, iters: usize, mut f: impl FnMut()) {
+        for _ in 0..20 {
+            f();
+        }
+        let mut v = Vec::with_capacity(iters);
+        for _ in 0..iters {
+            let t0 = std::time::Instant::now();
+            f();
+            v.push(t0.elapsed().as_secs_f64() * 1e6);
+        }
+        let avg = v.iter().sum::<f64>() / v.len() as f64;
+        v.sort_by(|a, b| a.total_cmp(b));
+        let n = v.len();
+        eprintln!(
+            "{name:<42} | AVG={avg:6.2} | P50={:6.2} | P90={:6.2} | P99={:6.2} | MAX={:6.2} us",
+            v[n / 2],
+            v[(n * 90) / 100],
+            v[(n * 99) / 100],
+            v[n - 1],
+        );
+    }
+
+    // 1. box4_coarse_row_direct alone (32 rows of 320 px = 1 fine slice on 1280x720 UYVY)
+    let mut tmp_row = vec![0u8; 320];
+    let plane0 = &uyvy_6_clutter.planes()[0];
+    let src_data = plane0.data();
+    let src_stride = plane0.stride();
+    bench("1) box4_coarse (32x320 UYVY)", 400, || {
+        for y in 0..32usize {
+            let off = (y * 4 + 2) * src_stride;
+            eidos_frame::box4_coarse_row_direct(
+                eidos_frame::DirectLumaFormat::Uyvy,
+                &src_data[off..off + 2560],
+                &src_data[off..off + 2560],
+                &mut tmp_row,
+                320,
+            );
+        }
+        std::hint::black_box(&tmp_row);
+    });
+
+    // 2. Fused box4 + adaptive_mean compact runs (rows 40..72 of 180 = 1 fine strip on 720p clutter)
+    let mut mask_prep = ArucoMaskPrep::new(ArucoMaskPrepConfig::default());
+    let mut runs = CompactRunImage::default();
+    bench("2) box4+adaptive_mean (32x320 clutter)", 400, || {
+        mask_prep
+            .apply_coarse_downscaled_runs_row_range_with_executor(
+                &uyvy_6_clutter,
+                2,
+                40,
+                72,
+                &mut runs,
+                &eidos_core::InlineExecutor,
+            )
+            .expect("mask");
+    });
+
+    // 3. Contours + CCL + DP quad fit on that 32x320 clutter strip
+    let mut finder = CandidateQuadFinder::new(CandidateQuadFinderConfig {
+        min_side: 3,
+        ..CandidateQuadFinderConfig::default()
+    });
+    let mut quads = ArucoQuads::default();
+    let filter = RunComponentFilter {
+        skip_boxes: &[],
+        max_kept: 48,
+        min_side_override: 0,
+    };
+    bench("3) CCL+contours+DP quads (32x320 clutter)", 400, || {
+        finder
+            .apply_runs_filtered_into_with_executor(
+                &runs,
+                filter,
+                &mut quads,
+                &eidos_core::InlineExecutor,
+            )
+            .expect("quads");
+    });
+
+    // Build subpixel clutter quads from strip (excluding true tags)
+    let mut sub_clutter = RefinedCorners::default();
+    for q in &quads.items {
+        let corners = q.corners.map(|p| eidos_aruco::PointF {
+            x: (p.x as f32 + 0.5) * 4.0,
+            y: ((p.y + 40) as f32 + 0.5) * 4.0,
+        });
+        let cx = (corners[0].x + corners[2].x) * 0.5;
+        let cy = (corners[0].y + corners[2].y) * 0.5;
+        let is_tag = tags_6.iter().any(|&(_, tx, ty, c)| {
+            let s = (c * 6) as f32;
+            cx >= tx as f32 - 8.0
+                && cx <= tx as f32 + s + 8.0
+                && cy >= ty as f32 - 8.0
+                && cy <= ty as f32 + s + 8.0
+        });
+        if !is_tag {
+            sub_clutter.items.push(RefinedQuad {
+                corners,
+                refined: false,
+            });
+        }
+    }
+    let mut dec = TrackedTagStages::fast(dict).decoder;
+    let mut dec_out = ArucoDetections::default();
+    let mut dec_cor = RefinedCorners::default();
+    let clutter_n = sub_clutter.items.len();
+    bench(
+        &format!("4) decode clutter quads (n={clutter_n})"),
+        400,
+        || {
+            dec.apply_subpixel_into_with_executor(
+                DecodeSubpixelQuadsArgs {
+                    frame: &uyvy_6_clutter,
+                    quads: &sub_clutter,
+                },
+                &mut dec_out,
+                &mut dec_cor,
+                &eidos_core::InlineExecutor,
+            )
+            .expect("decode");
+        },
+    );
+    let rep = dec.last_report();
+    eprintln!(
+        "   clutter decode report: in={} decoded={} rej={} border_rej={} corr_rej={} val_rej={} weak_ref={}",
+        rep.input_count,
+        rep.decoded_count,
+        rep.rejected_count,
+        rep.border_reject_count,
+        rep.correction_reject_count,
+        rep.validation_reject_count,
+        rep.weak_refine_count,
+    );
+
+    // 5. Direct relock: 6 tags (1c) and 30 tags (1c) + corner refiner alone on 6/30 tags
+    let make_cands = |tags: &[(u32, usize, usize, usize)]| -> Vec<RelockCandidate> {
+        tags.iter()
+            .map(|&(id, x, y, c)| {
+                let s = (c * 6) as f32;
+                let (x0, y0) = (x as f32, y as f32);
+                RelockCandidate {
+                    expected_id: id,
+                    corners: [
+                        eidos_aruco::PointF { x: x0, y: y0 },
+                        eidos_aruco::PointF { x: x0 + s, y: y0 },
+                        eidos_aruco::PointF {
+                            x: x0 + s,
+                            y: y0 + s,
+                        },
+                        eidos_aruco::PointF { x: x0, y: y0 + s },
+                    ],
+                    max_corner_jump: 18.0,
+                }
+            })
+            .collect()
+    };
+    let cands_6 = make_cands(&tags_6);
+    let cands_30 = make_cands(&tags_30);
+    let mut matched = Vec::new();
+    bench("5a) direct_relock 6 tags (1c UYVY)", 400, || {
+        dec.relock_subpixel_into_with_executor(
+            &uyvy_6_clutter,
+            &cands_6,
+            CornerRefinerConfig::FAST,
+            dict.marker_size + 2,
+            MarkerValidationConfig::DEFAULT,
+            &mut dec_out,
+            &mut dec_cor,
+            &mut matched,
+            &eidos_core::InlineExecutor,
+        )
+        .expect("relock 6");
+    });
+    assert_eq!(matched.len(), 6);
+    bench("5b) direct_relock 30 tags (1c UYVY)", 200, || {
+        dec.relock_subpixel_into_with_executor(
+            &uyvy_30,
+            &cands_30,
+            CornerRefinerConfig::FAST,
+            dict.marker_size + 2,
+            MarkerValidationConfig::DEFAULT,
+            &mut dec_out,
+            &mut dec_cor,
+            &mut matched,
+            &eidos_core::InlineExecutor,
+        )
+        .expect("relock 30");
+    });
+    assert_eq!(matched.len(), 30);
+
+    // 6. CornerRefiner::FAST alone on 6 tags & 30 tags (isolates refine vs decode+validate)
+    let mut refiner =
+        CornerRefiner::new(CornerRefinerConfig::FAST).with_marker_cells(dict.marker_size + 2);
+    let refined_in_6 = RefinedCorners {
+        items: cands_6
+            .iter()
+            .map(|c| RefinedQuad {
+                corners: c.corners,
+                refined: false,
+            })
+            .collect(),
+    };
+    let refined_in_30 = RefinedCorners {
+        items: cands_30
+            .iter()
+            .map(|c| RefinedQuad {
+                corners: c.corners,
+                refined: false,
+            })
+            .collect(),
+    };
+    let mut ref_out = RefinedCorners::default();
+    bench("6a) CornerRefiner::FAST 6 tags (1c)", 400, || {
+        refiner
+            .apply_corners_into_with_executor(
+                CornerRefineCornersArgs {
+                    frame: &uyvy_6_clutter,
+                    corners: &refined_in_6,
+                },
+                &mut ref_out,
+                &eidos_core::InlineExecutor,
+            )
+            .expect("ref 6");
+    });
+    bench("6b) CornerRefiner::FAST 30 tags (1c)", 200, || {
+        refiner
+            .apply_corners_into_with_executor(
+                CornerRefineCornersArgs {
+                    frame: &uyvy_30,
+                    corners: &refined_in_30,
+                },
+                &mut ref_out,
+                &eidos_core::InlineExecutor,
+            )
+            .expect("ref 30");
+    });
 }

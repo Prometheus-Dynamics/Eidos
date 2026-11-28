@@ -1281,6 +1281,32 @@ fn fit_wide_side_robust(points: &[PointF], peaks: &[f32], needed: usize) -> Opti
         return None;
     }
 
+    // Fast path for clean collinear sides (99%+ of locked tags): try one
+    // direct TLS fit first. When every filtered sample lies within 0.75 px
+    // (`d2 <= 0.5625`), there are zero outliers and we skip the O(N^2)
+    // pairwise consensus sweep + second TLS refit completely.
+    const CLEAN_ALL_INLIER_SQ: f32 = 0.5625; // 0.75 px
+    let ones = [1.0f32; MAX_SIDE_SAMPLES];
+    let fast_line = fit_line(&filtered[..m], &ones[..m]);
+    if fast_line.dir.x.is_finite()
+        && fast_line.dir.y.is_finite()
+        && (fast_line.dir.x != 0.0 || fast_line.dir.y != 0.0)
+    {
+        let mut all_clean = true;
+        for p in &filtered[..m] {
+            let perp = (p.x - fast_line.point.x) * -fast_line.dir.y
+                + (p.y - fast_line.point.y) * fast_line.dir.x;
+            let d2 = perp * perp;
+            if !d2.is_finite() || d2 > CLEAN_ALL_INLIER_SQ {
+                all_clean = false;
+                break;
+            }
+        }
+        if all_clean {
+            return Some(fast_line);
+        }
+    }
+
     // Build up to 8 evenly strided anchor indices so pair evaluation stays O(1)
     // even for 32-sample DEFAULT configs while checking every well-separated
     // pair on 4..=8-sample FAST configs.

@@ -599,6 +599,7 @@ pub struct TrackedTagDetector {
     /// Parallel to `relock_candidates`: `(track_index, shifted_by_velocity)`.
     relock_track_indices: Vec<(usize, bool)>,
     relock_matched: Vec<usize>,
+    relock_matched_w1: Vec<usize>,
     relock_hit_flags: Vec<bool>,
     relock_fallback_rois: Vec<TrackRoi>,
     /// Track IDs that missed direct relock on the previous tracked frame (e.g.
@@ -703,6 +704,11 @@ impl TrackedTagDetector {
             } else {
                 Vec::new()
             },
+            relock_matched_w1: if config.direct_relock {
+                Vec::with_capacity(max_tracks)
+            } else {
+                Vec::new()
+            },
             relock_hit_flags: if config.direct_relock {
                 Vec::with_capacity(max_tracks)
             } else {
@@ -800,6 +806,7 @@ impl TrackedTagDetector {
             self.relock_candidates.reserve(cap);
             self.relock_track_indices.reserve(cap);
             self.relock_matched.reserve(cap);
+            self.relock_matched_w1.reserve(cap);
             self.relock_hit_flags.reserve(cap);
             self.relock_fallback_rois.reserve(cap);
             self.relock_prev_missed_ids.reserve(cap);
@@ -1406,17 +1413,24 @@ impl TrackedTagDetector {
                 && expected_fallback_count <= 4
                 && healthy_relock_count > 0
                 && healthy_relock_count <= 12;
+            let overlap_discovery_due = if self.tracker.rois().len() >= 20 {
+                self.discovery_throttle_tick.is_multiple_of(3)
+            } else if self.tracker.rois().len() >= 10 {
+                (self.discovery_throttle_tick & 1) == 0
+            } else {
+                true
+            };
             let can_overlap_relock_discovery = exec.worker_count() >= 2
                 && sliced_discovery
                 && self.direct_relock
                 && early.is_none()
                 && !self.tracker.rois().is_empty()
-                && self.tracker.rois().len() <= 12
+                && self.tracker.rois().len() <= 64
                 && (!self.probation_pass || self.probation.is_empty())
                 && self.search.can_fuse_box_downscale()
                 && matches!(level, LevelInput::Lazy { frame, .. } if is_box_downscale_luma_source(frame))
                 && expected_fallback_count == 0
-                && (self.tracker.rois().len() < 10 || (self.discovery_throttle_tick & 1) == 0);
+                && overlap_discovery_due;
             let all_relocked = if self.tracker.rois().is_empty() && sliced_discovery {
                 self.relock_prev_missed_ids.clear();
                 out.validated.kept.items.clear();
@@ -2133,19 +2147,18 @@ impl TrackedTagDetector {
         }
     }
 
-    /// Commits a speculative discovery slice already extracted into
-    /// `self.window_subpixel`: advances `self.discovery_slice_idx`, records
-    /// `report.discovery_slice` and `disc_pixels`, deduplicates against
-    /// `out.refined.items`, and decodes/merges any remaining novel quads.
+    /// Commits a speculative discovery slice already decoded on Worker 1 into
+    /// `(self.stages.decoded, self.stages.decoded_corners)`: advances
+    /// `self.discovery_slice_idx`, records `report.discovery_slice` and
+    /// `disc_pixels`, and validates/refines/merges ONLY genuinely decoded novel
+    /// markers (zero post-barrier work when Worker 1 rejected all clutter).
     #[allow(clippy::too_many_arguments)]
     fn commit_overlapped_discovery_slice_with_executor(
         &mut self,
         frame: &FrameLease,
         slice_idx: u8,
         slices: u8,
-        cap: usize,
         run_shift: u32,
-        coarse_min_side_sq: f32,
         disc_pixels: u64,
         report: &mut TrackedFrameReport,
         out: &mut TrackedTagOutput,
@@ -2155,47 +2168,49 @@ impl TrackedTagDetector {
         report.level_pixels += disc_pixels;
         self.discovery_slice_idx = (slice_idx + 1) % slices;
 
-        if !self.window_subpixel.items.is_empty() {
-            if coarse_min_side_sq > 0.0 {
-                self.window_subpixel
-                    .items
-                    .retain(|quad| quad_mean_edge_sq(&quad.corners) >= coarse_min_side_sq);
-            }
-            if !out.refined.items.is_empty() {
-                let known = &out.refined.items;
-                self.window_subpixel
-                    .items
-                    .retain(|quad| !quad_overlaps_known_detection(known, &quad.corners));
-            }
-            if !self.window_subpixel.items.is_empty() {
-                if cap > 0 && self.window_subpixel.items.len() > cap {
-                    self.window_subpixel
-                        .items
-                        .select_nth_unstable_by(cap, |a, b| {
-                            quad_mean_edge_sq(&b.corners).total_cmp(&quad_mean_edge_sq(&a.corners))
-                        });
-                    self.window_subpixel.items.truncate(cap);
+        if self.stages.decoded.items.is_empty() {
+            return Ok(());
+        }
+        // Drop any marker decoded on Worker 1 that overlaps a detection already
+        // present in `out` (from Worker 0/1 direct relock or Pass 2 / fallback).
+        if !out.refined.items.is_empty() {
+            let known = &out.refined.items;
+            let mut keep = 0usize;
+            for i in 0..self.stages.decoded.items.len() {
+                if !quad_overlaps_known_detection(
+                    known,
+                    &self.stages.decoded_corners.items[i].corners,
+                ) {
+                    if keep != i {
+                        self.stages.decoded.items[keep] = self.stages.decoded.items[i];
+                        self.stages.decoded_corners.items[keep] =
+                            self.stages.decoded_corners.items[i];
+                    }
+                    keep += 1;
                 }
-                let mut window = core::mem::take(&mut self.recovered);
-                core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
-                let result = self.decode_subpixel_for_shift_with_executor(
-                    frame,
-                    run_shift,
-                    &mut window,
-                    exec,
-                );
-                core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
-                if result.is_ok() {
-                    report.discovery_added = merge_new_detections(
-                        TrackedDetectionsMut::of(out),
-                        TrackedDetections::of(&window),
-                    );
-                }
-                self.recovered = window;
-                result?;
+            }
+            self.stages.decoded.items.truncate(keep);
+            self.stages.decoded_corners.items.truncate(keep);
+            if keep == 0 {
+                return Ok(());
             }
         }
-        Ok(())
+
+        let mut window = core::mem::take(&mut self.recovered);
+        let result = self.validate_and_refine_decoded_for_shift_with_executor(
+            frame,
+            run_shift,
+            &mut window,
+            exec,
+        );
+        if result.is_ok() {
+            report.discovery_added = merge_new_detections(
+                TrackedDetectionsMut::of(out),
+                TrackedDetections::of(&window),
+            );
+        }
+        self.recovered = window;
+        result
     }
 
     /// Overlapped dual-core fast path when 1..=4 tracks are expected to need
@@ -2607,17 +2622,34 @@ impl TrackedTagDetector {
         };
 
         let relock_candidates = self.relock_candidates.as_slice();
+        let n_cands = relock_candidates.len();
+        // Load-balance direct-relock tracks across Worker 0 and Worker 1 so
+        // both cores finish simultaneously inside ONE barrier (`DISC_TAG_EQUIV`
+        // reflects external-RAM-bound discovery slice + clutter decode cost):
+        // - 1..=8 tags: Worker 0 = all N tags, Worker 1 = discovery + decode
+        // - 30 tags:    Worker 0 = 19 tags, Worker 1 = 11 tags + discovery + decode
+        const DISC_TAG_EQUIV: usize = 8;
+        let w0_count = ((n_cands + DISC_TAG_EQUIV) / 2).clamp(1, n_cands);
+        let cands_w0 = &relock_candidates[..w0_count];
+        let cands_w1 = &relock_candidates[w0_count..];
+
+        let decoder = &self.stages.decoder;
         let task0_state = eidos_core::sync::Mutex::new((
-            &mut self.stages.decoder,
             &mut out.validated.kept,
             &mut out.corners,
             &mut self.relock_matched,
             Ok::<(), EidosError>(()),
         ));
         let task1_state = eidos_core::sync::Mutex::new((
+            &mut self.recovered.validated.kept,
+            &mut self.recovered.corners,
+            &mut self.relock_matched_w1,
             &mut self.search,
             &mut self.window_quads,
             &mut self.window_subpixel,
+            &mut self.stages.decoded,
+            &mut self.stages.decoded_corners,
+            Ok::<(), EidosError>(()),
             Ok::<u64, EidosError>(0),
         ));
 
@@ -2630,25 +2662,51 @@ impl TrackedTagDetector {
                             Ok(g) => g,
                             Err(p) => p.into_inner(),
                         };
-                        let (decoder, kept, corners, matched, res) = &mut *guard;
-                        *res = decoder.relock_subpixel_into_with_executor(
+                        let (kept, corners, matched, res) = &mut *guard;
+                        *res = decoder.relock_subpixel_inline(
                             frame,
-                            relock_candidates,
+                            cands_w0,
                             refiner_cfg,
                             marker_cells,
                             validator_cfg,
                             kept,
                             corners,
                             matched,
-                            &eidos_core::InlineExecutor,
                         );
                     } else {
                         let mut guard = match task1_state.lock() {
                             Ok(g) => g,
                             Err(p) => p.into_inner(),
                         };
-                        let (search, window_quads, window_subpixel, res) = &mut *guard;
-                        *res = search
+                        let (
+                            w1_kept,
+                            w1_corners,
+                            w1_matched,
+                            search,
+                            window_quads,
+                            window_subpixel,
+                            disc_decoded,
+                            disc_corners,
+                            w1_relock_res,
+                            disc_res,
+                        ) = &mut *guard;
+                        if !cands_w1.is_empty() {
+                            *w1_relock_res = decoder.relock_subpixel_inline(
+                                frame,
+                                cands_w1,
+                                refiner_cfg,
+                                marker_cells,
+                                validator_cfg,
+                                w1_kept,
+                                w1_corners,
+                                w1_matched,
+                            );
+                        } else {
+                            w1_kept.items.clear();
+                            w1_corners.items.clear();
+                            w1_matched.clear();
+                        }
+                        *disc_res = search
                             .apply_box_downscaled_row_range_into_with_executor(
                                 src_frame,
                                 disc_plan.run_shift,
@@ -2660,21 +2718,53 @@ impl TrackedTagDetector {
                                 window_quads,
                                 &eidos_core::InlineExecutor,
                             )
-                            .inspect(|_| {
-                                if !window_quads.items.is_empty() {
-                                    rescale_quads_subpixel(
-                                        window_quads,
-                                        (
-                                            disc_plan.run_size.0 as usize,
-                                            disc_plan.run_size.1 as usize,
-                                        ),
-                                        (frame_size.0 as usize, frame_size.1 as usize),
-                                        edge_offset,
-                                        window_subpixel,
-                                    );
-                                } else {
+                            .and_then(|pixels| {
+                                disc_decoded.items.clear();
+                                disc_corners.items.clear();
+                                if window_quads.items.is_empty() {
                                     window_subpixel.items.clear();
+                                    return Ok(pixels);
                                 }
+                                rescale_quads_subpixel(
+                                    window_quads,
+                                    (disc_plan.run_size.0 as usize, disc_plan.run_size.1 as usize),
+                                    (frame_size.0 as usize, frame_size.1 as usize),
+                                    edge_offset,
+                                    window_subpixel,
+                                );
+                                if disc_plan.coarse_min_side_sq > 0.0 {
+                                    let min_sq = disc_plan.coarse_min_side_sq;
+                                    window_subpixel
+                                        .items
+                                        .retain(|quad| quad_mean_edge_sq(&quad.corners) >= min_sq);
+                                }
+                                window_subpixel.items.retain(|quad| {
+                                    !quad_overlaps_relock_candidates(
+                                        relock_candidates,
+                                        &quad.corners,
+                                    )
+                                });
+                                if !window_subpixel.items.is_empty() {
+                                    if cap > 0 && window_subpixel.items.len() > cap {
+                                        window_subpixel.items.select_nth_unstable_by(
+                                            cap,
+                                            |a, b| {
+                                                quad_mean_edge_sq(&b.corners)
+                                                    .total_cmp(&quad_mean_edge_sq(&a.corners))
+                                            },
+                                        );
+                                        window_subpixel.items.truncate(cap);
+                                    }
+                                    decoder.decode_subpixel_inline(
+                                        DecodeSubpixelQuadsArgs {
+                                            frame,
+                                            quads: window_subpixel,
+                                        },
+                                        disc_decoded,
+                                        disc_corners,
+                                    )?;
+                                }
+                                Ok(pixels)
                             });
                     }
                 }
@@ -2682,16 +2772,32 @@ impl TrackedTagDetector {
         }
 
         let relock_res = match task0_state.into_inner() {
-            Ok(g) => g.4,
-            Err(p) => p.into_inner().4,
-        };
-        let disc_res = match task1_state.into_inner() {
             Ok(g) => g.3,
             Err(p) => p.into_inner().3,
         };
+        let (w1_relock_res, disc_res) = match task1_state.into_inner() {
+            Ok(g) => (g.8, g.9),
+            Err(p) => {
+                let g = p.into_inner();
+                (g.8, g.9)
+            }
+        };
         relock_res?;
+        w1_relock_res?;
         let disc_pixels = disc_res?;
 
+        if !self.recovered.validated.kept.items.is_empty() {
+            out.validated
+                .kept
+                .items
+                .extend_from_slice(&self.recovered.validated.kept.items);
+            out.corners
+                .items
+                .extend_from_slice(&self.recovered.corners.items);
+            for &rel_idx in &self.relock_matched_w1 {
+                self.relock_matched.push(w0_count + rel_idx);
+            }
+        }
         out.refined.items.extend_from_slice(&out.corners.items);
         for &cand_idx in &self.relock_matched {
             if let Some(&(track_idx, _)) = self.relock_track_indices.get(cand_idx)
@@ -2724,9 +2830,7 @@ impl TrackedTagDetector {
                 frame,
                 slice_idx,
                 slices,
-                cap,
                 disc_plan.run_shift,
-                disc_plan.coarse_min_side_sq,
                 disc_pixels,
                 report,
                 out,
@@ -2738,11 +2842,12 @@ impl TrackedTagDetector {
         }
 
         // Small unexpected miss (`1..=2` tracks): never waste Core 1's
-        // already-computed speculative discovery slice — preserve its quads,
-        // run Pass 2 + tiny fallback ROI, and commit/deduplicate/merge the
-        // speculative discovery slice so `discovery_slice_idx` advances cleanly.
+        // already-decoded speculative discovery slice — preserve its decoded
+        // markers, run Pass 2 + tiny fallback ROI, and commit/deduplicate/merge
+        // any novel detections so `discovery_slice_idx` advances cleanly.
         if missed_rois <= 2 {
-            let spec_subpixel = core::mem::take(&mut self.window_subpixel);
+            let spec_decoded = core::mem::take(&mut self.stages.decoded);
+            let spec_corners = core::mem::take(&mut self.stages.decoded_corners);
             let finish_res = self.finish_direct_relock_after_pass1_with_executor(
                 frame,
                 level,
@@ -2753,15 +2858,14 @@ impl TrackedTagDetector {
                 out,
                 exec,
             );
-            self.window_subpixel = spec_subpixel;
+            self.stages.decoded = spec_decoded;
+            self.stages.decoded_corners = spec_corners;
             let relocked = finish_res?;
             self.commit_overlapped_discovery_slice_with_executor(
                 frame,
                 slice_idx,
                 slices,
-                cap,
                 disc_plan.run_shift,
-                disc_plan.coarse_min_side_sq,
                 disc_pixels,
                 report,
                 out,
@@ -3915,6 +4019,62 @@ impl TrackedTagDetector {
         }
         self.stages
             .run_with_executor(frame, &self.subpixel, out, exec)
+    }
+
+    /// Validates and refines markers already decoded into `(self.stages.decoded,
+    /// self.stages.decoded_corners)` (e.g. by Worker 1 inside an overlapped
+    /// discovery slice), temporarily widening `CornerRefinerConfig::max_radius`
+    /// to `12.0 px` for `run_shift >= 4`.
+    fn validate_and_refine_decoded_for_shift_with_executor(
+        &mut self,
+        frame: &FrameLease,
+        run_shift: u32,
+        out: &mut TrackedTagOutput,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<()> {
+        let wide_orig = if run_shift >= 4 {
+            let orig = self.stages.refiner.config();
+            if orig.max_radius < 12.0 {
+                let mut wide = orig;
+                wide.max_radius = 12.0;
+                self.stages.refiner.set_config(wide);
+                Some(orig)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let stage = StageScope::enter("tag.validate");
+        let res = self
+            .stages
+            .validator
+            .apply_subpixel_into_with_executor(
+                MarkerValidateSubpixelArgs {
+                    frame,
+                    detections: &self.stages.decoded,
+                    corners: &self.stages.decoded_corners,
+                },
+                &mut out.validated,
+                &mut out.corners,
+                exec,
+            )
+            .and_then(|()| {
+                drop(stage);
+                let _stage = StageScope::enter("tag.refine");
+                self.stages.refiner.apply_corners_into_with_executor(
+                    CornerRefineCornersArgs {
+                        frame,
+                        corners: &out.corners,
+                    },
+                    &mut out.refined,
+                    exec,
+                )
+            });
+        if let Some(orig) = wide_orig {
+            self.stages.refiner.set_config(orig);
+        }
+        res
     }
 }
 
@@ -5596,10 +5756,10 @@ fn compute_fused_discovery_slice_plan(
     let use_split_coarse_only =
         !use_giant_and_split_coarse && use_coarse && coarse_shift == 3 && slices >= 4;
 
-    // 14 coarse rows = 112 full-res px overlap on each side of the midline
-    // (224 px overlap band -> zero dead zone for 64..224 px midline tags,
+    // 11 coarse rows = 88 full-res px overlap on each side of the midline
+    // (176 px overlap band -> zero dead zone for 64..176 px midline tags,
     // while `shift == 4` slice 0 covers all >= 160 px giant tags everywhere).
-    const COARSE_HALF_OVERLAP: usize = 14;
+    const COARSE_HALF_OVERLAP: usize = 11;
     let coarse_h = coarse_size.1 as usize;
     let half_h = coarse_h / 2;
 
@@ -5856,6 +6016,21 @@ fn quad_overlaps_known_detection(known: &[RefinedQuad], corners: &[PointF; 4]) -
         let dx = cx - kx;
         let dy = cy - ky;
         // Center within `0.5 * known_side` and candidate side <= `1.25 * known_side`.
+        if dx * dx + dy * dy < 0.25 * k_side_sq && cand_side_sq <= 1.5625 * k_side_sq {
+            return true;
+        }
+    }
+    false
+}
+
+fn quad_overlaps_relock_candidates(cands: &[RelockCandidate], corners: &[PointF; 4]) -> bool {
+    let (cx, cy) = quad_centre(corners);
+    let cand_side_sq = quad_mean_edge_sq(corners);
+    for k in cands {
+        let (kx, ky) = quad_centre(&k.corners);
+        let k_side_sq = quad_mean_edge_sq(&k.corners);
+        let dx = cx - kx;
+        let dy = cy - ky;
         if dx * dx + dy * dy < 0.25 * k_side_sq && cand_side_sq <= 1.5625 * k_side_sq {
             return true;
         }
