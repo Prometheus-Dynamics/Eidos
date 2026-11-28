@@ -941,7 +941,7 @@ impl AdaptiveMeanThreshold {
             }
             row_cursor += band_h;
         }
-        dst.current_row_start = dst.row_offsets[dst_h.saturating_sub(1)];
+        dst.current_row_start = dst.row_offsets[band_h.saturating_sub(1)];
         Ok(())
     }
 
