@@ -291,6 +291,51 @@ pub fn run_aruco_smoke() -> EidosResult<ArucoSmokeSummary> {
                     &intr,
                     &dist,
                 );
+                let obs_a = [
+                    eidos_aruco::PlanarPointObsF32 {
+                        object_xy: [-0.08, -0.08],
+                        image_uv: sol.corners[0],
+                    },
+                    eidos_aruco::PlanarPointObsF32 {
+                        object_xy: [0.08, -0.08],
+                        image_uv: sol.corners[1],
+                    },
+                    eidos_aruco::PlanarPointObsF32 {
+                        object_xy: [0.08, 0.08],
+                        image_uv: sol.corners[2],
+                    },
+                    eidos_aruco::PlanarPointObsF32 {
+                        object_xy: [-0.08, 0.08],
+                        image_uv: sol.corners[3],
+                    },
+                ];
+                let obs_b = [
+                    eidos_aruco::PlanarPointObsF32 {
+                        object_xy: [-0.08, -0.08],
+                        image_uv: [sol.corners[0][0] + 4.0, sol.corners[0][1] - 2.0],
+                    },
+                    eidos_aruco::PlanarPointObsF32 {
+                        object_xy: [0.08, -0.08],
+                        image_uv: [sol.corners[1][0] + 2.0, sol.corners[1][1] + 1.0],
+                    },
+                    eidos_aruco::PlanarPointObsF32 {
+                        object_xy: [0.08, 0.08],
+                        image_uv: [sol.corners[2][0] + 3.0, sol.corners[2][1] + 2.0],
+                    },
+                    eidos_aruco::PlanarPointObsF32 {
+                        object_xy: [-0.08, 0.08],
+                        image_uv: [sol.corners[3][0] + 5.0, sol.corners[3][1] - 1.0],
+                    },
+                ];
+                let calib_views = [
+                    eidos_aruco::BoardViewF32 { points: &obs_a },
+                    eidos_aruco::BoardViewF32 { points: &obs_b },
+                ];
+                let calib_cfg = eidos_aruco::CalibSolveConfigF32::new(WIDTH, HEIGHT);
+                let _ = core::hint::black_box(eidos_aruco::calibrate_planar_intrinsics_f32(
+                    &calib_views,
+                    &calib_cfg,
+                ));
                 let mut filter = eidos_aruco::Se3OneEuroFilterF32::default();
                 let _ = filter.update(mt.camera_from_field, 1.0 / 60.0);
                 let _ = filter.update(tracked_pose, 1.0 / 60.0);

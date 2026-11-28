@@ -35,6 +35,7 @@ use eidos_core::prelude::*;
 pub mod f32_board;
 pub mod f32_filter;
 pub mod f32_focal;
+pub mod f32_intrinsics;
 pub mod f32_multicam;
 pub mod f32_multitag;
 pub mod f32_ray;
@@ -62,6 +63,10 @@ pub use f32_focal::{
     FocalEstimateF32, FocalSanityCheckF32, MAX_FOCAL_SAMPLES_F32, OnlineFocalEstimatorF32,
     check_pinhole_focal_sanity_f32, estimate_pinhole_focal_from_distorted_squares_f32,
     estimate_pinhole_focal_from_squares_f32,
+};
+pub use f32_intrinsics::{
+    BoardViewF32, CalibSolveConfigF32, CalibSolveResultF32, MAX_CALIB_VIEWS_F32, PlanarPointObsF32,
+    calibrate_planar_intrinsics_f32,
 };
 pub use f32_multicam::{
     CameraExtrinsicF32, MultiCamConfigF32, MultiCamPoseSolutionF32, MultiCamTagObservationF32,
