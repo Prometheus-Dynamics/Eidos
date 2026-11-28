@@ -227,8 +227,14 @@ pub fn run_aruco_smoke() -> EidosResult<ArucoSmokeSummary> {
                     &mc_obs,
                     &eidos_aruco::MultiCamConfigF32::DEFAULT,
                 )?;
+                let mut pose_tracker = eidos_aruco::TemporalTagPoseTrackerF32::<4>::default();
+                pose_tracker.begin_frame();
+                let (tracked_pose, _) = pose_tracker.update(sol.id, &sol.solution, 1.0 / 60.0);
+                pose_tracker.begin_frame();
+                let _ = pose_tracker.update(sol.id, &sol.solution, 1.0 / 60.0);
                 let mut filter = eidos_aruco::Se3OneEuroFilterF32::default();
                 let _ = filter.update(mt.camera_from_field, 1.0 / 60.0);
+                let _ = filter.update(tracked_pose, 1.0 / 60.0);
                 let smoothed = filter.update(mc.robot_from_field, 1.0 / 60.0);
                 let ray = eidos_aruco::unproject_pixel_ray_f32(
                     &prep,

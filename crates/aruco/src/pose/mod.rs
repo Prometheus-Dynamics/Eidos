@@ -702,6 +702,40 @@ impl TagPoseSolutionF32 {
         }
     }
 
+    /// Selects the rotation-continuous IPPE branch against a previous unit
+    /// quaternion `prev_rot_xyzw` (`[x, y, z, w]`) and returns `(tag_pose, chose_alternative)`
+    /// in pure `f32` (zero trig, zero `f64`, zero heap allocations).
+    #[inline]
+    pub fn select_closest_rotation(
+        &self,
+        prev_rot_xyzw: [f32; 4],
+        max_error_ratio: f32,
+    ) -> (TagPose, bool) {
+        let (cand, chose_alt) = self
+            .solution
+            .select_closest_rotation(prev_rot_xyzw, max_error_ratio);
+        (
+            TagPose {
+                id: self.id,
+                translation: cand.camera_from_object.translation,
+                rotation: cand.camera_from_object.to_quaternion_xyzw(),
+            },
+            chose_alt,
+        )
+    }
+
+    /// Selects the rotation-continuous IPPE branch against a previous 3×3
+    /// rotation matrix `prev_rot_mat` in pure `f32`.
+    #[inline]
+    pub fn select_closest_se3(
+        &self,
+        prev_rot_mat: [[f32; 3]; 3],
+        max_error_ratio: f32,
+    ) -> (eidos_calibration::PoseCandidateF32, bool) {
+        self.solution
+            .select_closest_rotation_mat(prev_rot_mat, max_error_ratio)
+    }
+
     /// Projects the best pose's 3D origin and `(X, Y, Z)` axis tips of length
     /// `axis_len_m` metres into pixel coordinates `(origin, x_tip, y_tip, z_tip)`
     /// in pure `f32` (zero `f64`, zero heap allocation).

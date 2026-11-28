@@ -45,7 +45,9 @@ mod rvv;
 #[cfg(all(feature = "x86", target_arch = "x86_64"))]
 mod x86;
 
-pub use f32_filter::{OneEuroPoseConfigF32, Se3OneEuroFilterF32};
+pub use f32_filter::{
+    OneEuroPoseConfigF32, Se3OneEuroFilterF32, TemporalTagPoseConfigF32, TemporalTagPoseTrackerF32,
+};
 pub use f32_multicam::{
     CameraExtrinsicF32, MultiCamConfigF32, MultiCamPoseSolutionF32, MultiCamTagObservationF32,
     estimate_multicam_field_pose_f32,

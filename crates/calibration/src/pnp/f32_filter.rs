@@ -12,7 +12,7 @@
 //! the cutoff frequency during rapid camera or robot motion to remain low-lag.
 
 use super::f32_multitag::Se3F32;
-use super::f32_square::{rsqrt_positive_f32, sqrt_nonneg_f32};
+use super::f32_square::{SquarePoseSolutionF32, rsqrt_positive_f32, sqrt_nonneg_f32};
 
 /// Tuning parameters for [`Se3OneEuroFilterF32`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -337,6 +337,211 @@ impl Default for Se3OneEuroFilterF32 {
     }
 }
 
+/// Configuration for [`TemporalTagPoseTrackerF32`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TemporalTagPoseConfigF32 {
+    /// Adaptive 6-DOF 1-Euro smoothing preset applied per tracked tag ID.
+    pub one_euro: OneEuroPoseConfigF32,
+    /// Maximum allowed reprojection RMS ratio (`alt.rms_px / best.rms_px.max(0.25)`)
+    /// for selecting the rotation-continuous IPPE branch over `best`
+    /// (`<= 0.0` disables branch switching; default: `3.5`).
+    pub max_error_ratio: f32,
+    /// Number of consecutive unseen frames (counted via [`TemporalTagPoseTrackerF32::begin_frame`])
+    /// after which an occluded/departed tag slot expires and re-initializes fresh
+    /// on re-entry (default: `12`).
+    pub max_missed_frames: u32,
+}
+
+impl TemporalTagPoseConfigF32 {
+    /// Default AR-overlay preset: [`OneEuroPoseConfigF32::AR_OVERLAY`],
+    /// `max_error_ratio = 3.5`, `max_missed_frames = 12`.
+    pub const DEFAULT: Self = Self {
+        one_euro: OneEuroPoseConfigF32::AR_OVERLAY,
+        max_error_ratio: 3.5,
+        max_missed_frames: 12,
+    };
+}
+
+impl Default for TemporalTagPoseConfigF32 {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TagPoseSlotF32 {
+    tag_id: u32,
+    filter: Se3OneEuroFilterF32,
+    last_rot_mat: [[f32; 3]; 3],
+    last_seen_frame: u32,
+    active: bool,
+}
+
+impl TagPoseSlotF32 {
+    const EMPTY: Self = Self {
+        tag_id: 0,
+        filter: Se3OneEuroFilterF32::new(OneEuroPoseConfigF32::AR_OVERLAY),
+        last_rot_mat: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        last_seen_frame: 0,
+        active: false,
+    };
+}
+
+/// Zero-allocation, pure-`f32` multi-tag temporal IPPE disambiguation + 1-Euro
+/// pose tracker for up to `N` concurrent tags.
+///
+/// For each tag ID, eliminates single-tag planar IPPE yaw-flip ambiguity by
+/// choosing the rotation-continuous branch between `solution.best` and
+/// `solution.alternative` against the tag's previous smoothed orientation, then
+/// filters both translation and geodesic quaternion rotation via
+/// [`Se3OneEuroFilterF32`].
+///
+/// Call [`Self::begin_frame`] once per video frame to expire stale/occluded
+/// tag slots, then call [`Self::update`] (or [`Self::update_quat`]) for each
+/// detected tag's [`SquarePoseSolutionF32`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TemporalTagPoseTrackerF32<const N: usize> {
+    config: TemporalTagPoseConfigF32,
+    frame: u32,
+    slots: [TagPoseSlotF32; N],
+}
+
+impl<const N: usize> TemporalTagPoseTrackerF32<N> {
+    /// Creates an empty fixed-capacity temporal tag pose tracker with zero heap
+    /// allocations.
+    #[inline]
+    pub const fn new(config: TemporalTagPoseConfigF32) -> Self {
+        Self {
+            config,
+            frame: 0,
+            slots: [TagPoseSlotF32::EMPTY; N],
+        }
+    }
+
+    /// Returns the tracker's configuration.
+    #[inline]
+    pub const fn config(&self) -> TemporalTagPoseConfigF32 {
+        self.config
+    }
+
+    /// Clears all tracked tag slots and resets the frame counter.
+    #[inline]
+    pub fn reset(&mut self) {
+        self.frame = 0;
+        for slot in &mut self.slots {
+            slot.active = false;
+            slot.filter.reset();
+        }
+    }
+
+    /// Removes `tag_id` from the tracker if present.
+    #[inline]
+    pub fn remove(&mut self, tag_id: u32) {
+        for slot in &mut self.slots {
+            if slot.active && slot.tag_id == tag_id {
+                slot.active = false;
+                slot.filter.reset();
+            }
+        }
+    }
+
+    /// Advances the internal frame counter by one and expires any tag slot
+    /// unseen for more than [`TemporalTagPoseConfigF32::max_missed_frames`].
+    #[inline]
+    pub fn begin_frame(&mut self) {
+        self.frame = self.frame.wrapping_add(1);
+        let limit = self.config.max_missed_frames;
+        for slot in &mut self.slots {
+            if slot.active && self.frame.wrapping_sub(slot.last_seen_frame) > limit {
+                slot.active = false;
+                slot.filter.reset();
+            }
+        }
+    }
+
+    /// Returns the number of currently active tracked tag slots.
+    #[inline]
+    pub fn active_count(&self) -> usize {
+        let mut count = 0usize;
+        for slot in &self.slots {
+            if slot.active {
+                count += 1;
+            }
+        }
+        count
+    }
+
+    /// Disambiguates `solution` against `tag_id`'s previous orientation, updates
+    /// its per-tag [`Se3OneEuroFilterF32`], and returns the smoothed flip-free
+    /// [`Se3F32`] pose along with `chose_alternative`.
+    #[inline]
+    pub fn update(
+        &mut self,
+        tag_id: u32,
+        solution: &SquarePoseSolutionF32,
+        dt_s: f32,
+    ) -> (Se3F32, bool) {
+        if N == 0 {
+            return (solution.best.camera_from_object, false);
+        }
+        let mut found = None;
+        let mut empty = None;
+        let mut oldest_idx = 0usize;
+        let mut oldest_age = 0u32;
+        for (i, slot) in self.slots.iter().enumerate() {
+            if slot.active {
+                if slot.tag_id == tag_id {
+                    found = Some(i);
+                    break;
+                }
+                let age = self.frame.wrapping_sub(slot.last_seen_frame);
+                if age >= oldest_age {
+                    oldest_age = age;
+                    oldest_idx = i;
+                }
+            } else if empty.is_none() {
+                empty = Some(i);
+            }
+        }
+
+        let (idx, is_existing) = match found {
+            Some(i) => (i, true),
+            None => (empty.unwrap_or(oldest_idx), false),
+        };
+        let slot = &mut self.slots[idx];
+        let (chosen, chose_alt) = if is_existing {
+            solution.select_closest_rotation_mat(slot.last_rot_mat, self.config.max_error_ratio)
+        } else {
+            slot.tag_id = tag_id;
+            slot.filter = Se3OneEuroFilterF32::new(self.config.one_euro);
+            slot.active = true;
+            (solution.best, false)
+        };
+        let smoothed = slot.filter.update(chosen.camera_from_object, dt_s);
+        slot.last_rot_mat = smoothed.rotation;
+        slot.last_seen_frame = self.frame;
+        (smoothed, chose_alt)
+    }
+
+    /// Same as [`Self::update`], returning `(quaternion_xyzw, translation, chose_alternative)`.
+    #[inline]
+    pub fn update_quat(
+        &mut self,
+        tag_id: u32,
+        solution: &SquarePoseSolutionF32,
+        dt_s: f32,
+    ) -> ([f32; 4], [f32; 3], bool) {
+        let (se3, chose_alt) = self.update(tag_id, solution, dt_s);
+        (se3.to_quaternion_xyzw(), se3.translation, chose_alt)
+    }
+}
+
+impl<const N: usize> Default for TemporalTagPoseTrackerF32<N> {
+    fn default() -> Self {
+        Self::new(TemporalTagPoseConfigF32::DEFAULT)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -543,5 +748,123 @@ mod tests {
         // 4. Non-finite / non-positive dt leaves filter finite.
         let (q_c, p_c) = filter.update_quat([f32::NAN; 4], [f32::INFINITY; 3], 0.0);
         assert!((q_c[0] + q_c[1] + q_c[2] + q_c[3] + p_c[0] + p_c[1] + p_c[2]).is_finite());
+    }
+
+    #[test]
+    fn temporal_tag_pose_tracker_eliminates_single_tag_ippe_yaw_flips() {
+        use super::super::f32_square::{
+            CameraCalibrationF32, PreparedCameraF32, project_camera_point_f32,
+            solve_square_pnp_prepared_f32,
+        };
+        use crate::{CameraCalibration, CameraIntrinsics, DistortionCoefficients, LensModel};
+
+        let cal64 = CameraCalibration {
+            intrinsics: CameraIntrinsics::new(900.0, 900.0, 640.0, 360.0),
+            distortion: DistortionCoefficients::default(),
+            undistort_iters: 5,
+            lens_model: LensModel::Pinhole,
+        };
+        let cal32 = CameraCalibrationF32::from_calibration(&cal64);
+        let prep = PreparedCameraF32::new(&cal32).expect("prep");
+        let side = 0.165f32;
+        let half = side * 0.5;
+        let obj = [
+            [-half, -half, 0.0],
+            [half, -half, 0.0],
+            [half, half, 0.0],
+            [-half, half, 0.0],
+        ];
+        // Moderately distant fronto-parallel-ish tag at 2.8 m where sub-pixel
+        // corner noise triggers classic planar IPPE yaw-flip ambiguity (~25 deg).
+        let true_rot = rodrigues_to_matrix(RodriguesVector {
+            x: 0.04,
+            y: 0.22,
+            z: 0.02,
+        });
+        let true_se3 = Se3F32 {
+            rotation: [
+                [
+                    true_rot.m[0][0] as f32,
+                    true_rot.m[0][1] as f32,
+                    true_rot.m[0][2] as f32,
+                ],
+                [
+                    true_rot.m[1][0] as f32,
+                    true_rot.m[1][1] as f32,
+                    true_rot.m[1][2] as f32,
+                ],
+                [
+                    true_rot.m[2][0] as f32,
+                    true_rot.m[2][1] as f32,
+                    true_rot.m[2][2] as f32,
+                ],
+            ],
+            translation: [0.08, -0.04, 2.8],
+        };
+        let clean_corners: [[f32; 2]; 4] = core::array::from_fn(|k| {
+            project_camera_point_f32(true_se3.transform_point(obj[k]), &cal32).expect("proj")
+        });
+
+        let mut tracker = TemporalTagPoseTrackerF32::<8>::new(TemporalTagPoseConfigF32::DEFAULT);
+        let dt = 1.0 / 60.0;
+        // Frame 0: clean lock establishes ground-truth orientation.
+        let sol0 = solve_square_pnp_prepared_f32(&clean_corners, side, &prep).expect("sol0");
+        tracker.begin_frame();
+        let (pose0, chose0) = tracker.update(7, &sol0, dt);
+        assert!(!chose0);
+        let err0 = rotation_angle_between(&rot_f32_to_f64(pose0.rotation), &true_rot).to_degrees();
+        assert!(err0 < 1.0, "init err={err0:.2} deg");
+
+        // Frames 1..=60: +-0.85 px corner noise causes repeated raw IPPE yaw flips.
+        let mut raw_flips = 0usize;
+        let mut alt_picks = 0usize;
+        let mut rng = 0x9e37_79b9_7f4a_7c15u64;
+        for frame in 1..=60usize {
+            let mut noisy = clean_corners;
+            for c in &mut noisy {
+                rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let dx = (((rng >> 33) as f32) / (u32::MAX as f32) - 0.5) * 1.7;
+                rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let dy = (((rng >> 33) as f32) / (u32::MAX as f32) - 0.5) * 1.7;
+                c[0] += dx;
+                c[1] += dy;
+            }
+            let sol = solve_square_pnp_prepared_f32(&noisy, side, &prep).expect("noisy sol");
+            let raw_err = rotation_angle_between(
+                &rot_f32_to_f64(sol.best.camera_from_object.rotation),
+                &true_rot,
+            )
+            .to_degrees();
+            if raw_err > 15.0 {
+                raw_flips += 1;
+            }
+            tracker.begin_frame();
+            let (tracked, chose_alt) = tracker.update(7, &sol, dt);
+            if chose_alt {
+                alt_picks += 1;
+            }
+            let tracked_err =
+                rotation_angle_between(&rot_f32_to_f64(tracked.rotation), &true_rot).to_degrees();
+            assert!(
+                tracked_err < 6.0,
+                "frame {frame}: temporal tracker flipped (tracked={tracked_err:.2} deg, raw={raw_err:.2} deg, chose_alt={chose_alt})"
+            );
+            // Verify quaternion helper agrees with matrix helper.
+            let q_prev = pose0.to_quaternion_xyzw();
+            let (_, alt_q) = sol.select_closest_rotation(q_prev, 3.5);
+            let (_, alt_m) = sol.select_closest_rotation_mat(pose0.rotation, 3.5);
+            assert_eq!(alt_q, alt_m);
+        }
+        assert!(
+            raw_flips >= 5 && alt_picks >= 5,
+            "expected noisy test to trigger real IPPE flips: raw_flips={raw_flips}, alt_picks={alt_picks}"
+        );
+
+        // Occlusion expiry: unseen for > max_missed_frames drops the slot cleanly.
+        assert_eq!(tracker.active_count(), 1);
+        for _ in 0..=tracker.config().max_missed_frames {
+            tracker.begin_frame();
+        }
+        assert_eq!(tracker.active_count(), 0);
     }
 }

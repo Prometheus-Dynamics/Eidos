@@ -549,6 +549,60 @@ pub struct SquarePoseSolutionF32 {
     pub ambiguity: f32,
 }
 
+impl SquarePoseSolutionF32 {
+    /// Selects between [`Self::best`] and [`Self::alternative`] by rotation
+    /// continuity against a previous 3×3 rotation matrix `prev_rotation` using
+    /// exact relative trace `tr(R_prev^T R_cand) = 1 + 2 cos(theta)` (zero
+    /// trig, zero `sqrt`, zero `f64`).
+    ///
+    /// Returns `(chosen_candidate, chose_alternative)`. The alternative branch
+    /// is eligible whenever `max_error_ratio > 0.0` and
+    /// `alt.rms_px <= best.rms_px.max(0.25) * max_error_ratio.max(1.0)` (the
+    /// `0.25 px` floor keeps sub-pixel corner noise from locking out the true
+    /// continuous branch when both solutions are sub-pixel).
+    #[inline]
+    pub fn select_closest_rotation_mat(
+        &self,
+        prev_rotation: [[f32; 3]; 3],
+        max_error_ratio: f32,
+    ) -> (PoseCandidateF32, bool) {
+        let Some(alt) = self.alternative else {
+            return (self.best, false);
+        };
+        if !(max_error_ratio > 0.0 && max_error_ratio.is_finite()) {
+            return (self.best, false);
+        }
+        let eff_best = self.best.rms_px.max(0.25);
+        let max_alt_rms = eff_best * max_error_ratio.max(1.0);
+        if !alt.rms_px.is_finite() || alt.rms_px > max_alt_rms {
+            return (self.best, false);
+        }
+        let tr_best =
+            rotation_relative_trace_f32(&prev_rotation, &self.best.camera_from_object.rotation);
+        let tr_alt = rotation_relative_trace_f32(&prev_rotation, &alt.camera_from_object.rotation);
+        if tr_alt > tr_best {
+            (alt, true)
+        } else {
+            (self.best, false)
+        }
+    }
+
+    /// Selects between [`Self::best`] and [`Self::alternative`] by rotation
+    /// continuity against a previous unit quaternion `prev_quat_xyzw`
+    /// (`[x, y, z, w]`) in pure `f32` (zero trig, zero `f64`).
+    #[inline]
+    pub fn select_closest_rotation(
+        &self,
+        prev_quat_xyzw: [f32; 4],
+        max_error_ratio: f32,
+    ) -> (PoseCandidateF32, bool) {
+        let Some(prev_se3) = Se3TransformF32::from_quaternion_xyzw(prev_quat_xyzw, [0.0; 3]) else {
+            return (self.best, false);
+        };
+        self.select_closest_rotation_mat(prev_se3.rotation, max_error_ratio)
+    }
+}
+
 /// Unprojects pixel `[u, v]` to undistorted normalized coordinates `[x/z, y/z]`
 /// in pure single precision.
 #[inline]
