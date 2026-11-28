@@ -884,7 +884,7 @@ pub fn solve_square_pnp_prepared_f32(
 /// Closed-form homography mapping `(-1,-1), (1,-1), (1,1), (-1,1)` to
 /// `image[0..4]` with `H[2][2] == 1.0`, solved via a 2x2 linear system.
 #[inline]
-fn homography_unit_square_f32(image: &[[f32; 2]; 4]) -> Option<[[f32; 3]; 3]> {
+pub(super) fn homography_unit_square_f32(image: &[[f32; 2]; 4]) -> Option<[[f32; 3]; 3]> {
     let [x0, y0] = image[0];
     let [x1, y1] = image[1];
     let [x2, y2] = image[2];
