@@ -1434,13 +1434,13 @@ fn radius3_fused_interior_scalar<const INVERT: bool>(
     let mut pos = 0usize;
 
     // Fast path when `src_data`, `new_row`, `old_row`, and `column_sums` are
-    // all 4-byte aligned and there is at least one 32-pixel chunk starting at
+    // all 4-byte aligned and there is at least one 4-pixel word starting at
     // `x = 4` (`pos = 1`): emit pixel `x = 3` (`pos = 0`) so `src_data[4..]`,
     // `new_row[8..]`, `old_row[8..]`, `column_sums[2..]`, and `column_sums[8..]`
-    // are all 4-byte aligned, then load 4 bytes per native `lw`, SWAR-multiply
-    // 2 pixels × 49 per `mul`, SWAR-update 2 `u16` entering column sums per
-    // `lw`/`sw`, and load leaving column sums with 2 `lw`s + 1-halfword carry.
-    if last >= 33
+    // are all 4-byte aligned, then sweep ALL aligned 4-pixel words up to `last`
+    // in chunks of up to 8 words (32 px), eliminating the 8..24-pixel scalar
+    // tail on every row of 80/160/320/640-wide slices.
+    if last >= 5
         && (src_data.as_ptr() as usize) & 3 == 0
         && (new_row.as_ptr() as usize) & 3 == 0
         && (old_row.as_ptr() as usize) & 3 == 0
@@ -1461,47 +1461,45 @@ fn radius3_fused_interior_scalar<const INVERT: bool>(
         adj_window += i32::from(enter0) - i32::from(leave0);
         pos = 1;
 
-        let chunks = (last - 1) / 32;
-        let aligned_bytes = chunks * 32;
-        if let (Some(s_sl), Some(n_sl), Some(o_sl)) = (
-            src_data.get(4..4 + aligned_bytes),
-            new_row.get(8..8 + aligned_bytes),
-            old_row.get(8..8 + aligned_bytes),
-        ) && column_sums.len() >= 1 + aligned_bytes + WINDOW_W
+        let total_words = (last - 1) / 4;
+        let aligned_bytes = total_words * 4;
+        if aligned_bytes > 0
+            && src_data.len() >= 4 + aligned_bytes
+            && new_row.len() >= 8 + aligned_bytes
+            && old_row.len() >= 8 + aligned_bytes
+            && column_sums.len() >= 1 + aligned_bytes + WINDOW_W
         {
-            #[allow(unsafe_code)]
-            // SAFETY: `src_data`, `new_row`, and `old_row` are 4-byte aligned,
-            // offsets `4` and `8` are multiples of 4, and `aligned_bytes` is a
-            // multiple of 32 within each slice's bounds (checked above).
-            let (s_words, n_words, o_words) = unsafe {
-                let (sp, sw, _) = s_sl.align_to::<u32>();
-                let (np, nw, _) = n_sl.align_to::<u32>();
-                let (op, ow, _) = o_sl.align_to::<u32>();
-                debug_assert!(sp.is_empty() && np.is_empty() && op.is_empty());
-                (sw, nw, ow)
-            };
             let cs_base_ptr = column_sums.as_mut_ptr();
             #[allow(unsafe_code)]
-            // SAFETY: `column_sums` is 4-byte aligned with `len >= 1 + aligned_bytes + 7`.
-            // `enter_ptr` starts at `u16` index `8` (byte offset 16, 4-byte aligned) and
-            // advances by 2 `u32` (4 `u16`) per 4-pixel step, reaching at most `aligned_bytes + 7`.
-            // `leave_ptr` starts at `u16` index `2` (byte offset 4, 4-byte aligned) and
-            // reads `(base+1, base+2)` and `(base+3, base+4)`, strictly disjoint from
-            // `enter_ptr` `(base+7..=base+10)` within every step and reaching at most `aligned_bytes + 1`.
+            // SAFETY:
+            // - `src_data`, `new_row`, `old_row`, and `column_sums` are 4-byte
+            //   aligned, offsets `4` and `8` are multiples of 4, and all lengths
+            //   cover `aligned_bytes = total_words * 4` (verified above).
+            // - `enter_ptr` starts at `u16` index `8` (byte offset 16, 4-byte
+            //   aligned) and advances by 2 `u32` (4 `u16`) per word, reaching at
+            //   most `aligned_bytes + 7 < column_sums.len()`.
+            // - `leave_ptr` starts at `u16` index `2` (byte offset 4, 4-byte
+            //   aligned) and reads `(base+1..=base+4)`, strictly disjoint from
+            //   `enter_ptr` `(base+7..=base+10)` within every step.
             unsafe {
+                let mut s_ptr = src_data.as_ptr().add(4).cast::<u32>();
+                let mut n_ptr = new_row.as_ptr().add(8).cast::<u32>();
+                let mut o_ptr = old_row.as_ptr().add(8).cast::<u32>();
                 let mut enter_ptr = cs_base_ptr.add(1 + WINDOW_W).cast::<u32>();
                 let mut leave_ptr = cs_base_ptr.add(2).cast::<u32>();
                 let mut l0 = i32::from(cs_base_ptr.add(1).read());
-                for ((sw8, nw8), ow8) in s_words
-                    .chunks_exact(8)
-                    .zip(n_words.chunks_exact(8))
-                    .zip(o_words.chunks_exact(8))
-                {
+                let mut rem_words = total_words;
+                while rem_words > 0 {
+                    let chunk_words = rem_words.min(8);
+                    let chunk_bits = chunk_words * 4;
                     let mut word = 0u32;
-                    for w in 0..8 {
-                        let sv = u32::from_le(sw8[w]);
-                        let nv = u32::from_le(nw8[w]);
-                        let ov = u32::from_le(ow8[w]);
+                    for w in 0..chunk_words {
+                        let sv = u32::from_le(s_ptr.read());
+                        let nv = u32::from_le(n_ptr.read());
+                        let ov = u32::from_le(o_ptr.read());
+                        s_ptr = s_ptr.add(1);
+                        n_ptr = n_ptr.add(1);
+                        o_ptr = o_ptr.add(1);
 
                         let c01 = u32::from_le(enter_ptr.read());
                         let n01 = (nv & 0x0000_00ff) | ((nv & 0x0000_ff00) << 8);
@@ -1549,6 +1547,7 @@ fn radius3_fused_interior_scalar<const INVERT: bool>(
                         word |= nib << (w * 4);
                     }
                     let x = RADIUS + pos;
+                    let full_mask = u32::MAX >> (32 - chunk_bits);
                     if word == 0 {
                         if run_start != NO_RUN {
                             runs.push(crate::types::RowRun {
@@ -1557,14 +1556,15 @@ fn radius3_fused_interior_scalar<const INVERT: bool>(
                             });
                             run_start = NO_RUN;
                         }
-                    } else if word == u32::MAX {
+                    } else if word == full_mask {
                         if run_start == NO_RUN {
                             run_start = x;
                         }
                     } else {
-                        run_start = append_bit_runs_u32(word, 32, x, run_start, runs);
+                        run_start = append_bit_runs_u32(word, chunk_bits, x, run_start, runs);
                     }
-                    pos += 32;
+                    pos += chunk_bits;
+                    rem_words -= chunk_words;
                 }
             }
         }
@@ -1586,11 +1586,13 @@ fn radius3_fused_interior_scalar<const INVERT: bool>(
 
     let rem = n - pos;
     let mut word = 0u32;
-    if let (Some(rem_src), Some(rem_new), Some(rem_old)) = (
-        src.get(pos..last),
-        new_row.get(pos + WINDOW_W..last + WINDOW_W),
-        old_row.get(pos + WINDOW_W..last + WINDOW_W),
-    ) && last + WINDOW_W <= column_sums.len()
+    if pos < last
+        && let (Some(rem_src), Some(rem_new), Some(rem_old)) = (
+            src.get(pos..last),
+            new_row.get(pos + WINDOW_W..last + WINDOW_W),
+            old_row.get(pos + WINDOW_W..last + WINDOW_W),
+        )
+        && last + WINDOW_W <= column_sums.len()
     {
         for (b, ((&src_px, &nr), &or)) in rem_src
             .iter()

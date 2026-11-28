@@ -92,45 +92,67 @@ pub(crate) fn propose_quad_component(
         return Decision::Walk;
     };
     // Inside the convex quad the distance to the outline is the least
-    // distance to a side's line, minus the largest signed one; outside
-    // it the exact segment distance decides.
-    let area2: i64 = (0..4)
-        .map(|k| {
-            let (a, b) = (q[k], q[(k + 1) % 4]);
-            i64::from(a.x) * i64::from(b.y) - i64::from(b.x) * i64::from(a.y)
-        })
-        .sum();
-    let sign = if area2 >= 0 { 1.0f32 } else { -1.0 };
-    let mut lines = [(0f32, 0f32, 0f32); 4];
-    let mut edges = [(0f32, 0f32, 0f32, 0f32, 0f32); 4];
+    // distance to a side's line (`max_k signed_dist_k >= -eps`, equivalent to
+    // `exists k: sc_k^2 <= eps^2 * l2_k`); outside it the exact squared segment
+    // distance decides — zero `fsqrt.s` and zero `fdiv.s`.
+    let mut area2 = 0.0f32;
     for k in 0..4 {
-        let (a, b) = (q[k], q[(k + 1) % 4]);
-        let (ax, ay) = (a.x as f32, a.y as f32);
-        let (dx, dy) = ((b.x - a.x) as f32, (b.y - a.y) as f32);
-        let l2 = dx * dx + dy * dy;
-        let inv = sign / l2.sqrt().max(f32::MIN_POSITIVE);
-        // The outward normal of a positive-area side is (dy, -dx).
-        let (nx, ny) = (dy * inv, -dx * inv);
-        lines[k] = (nx, ny, -(nx * ax + ny * ay));
-        edges[k] = (ax, ay, dx, dy, if l2 > 0.0 { inv * inv } else { 0.0 });
+        let (a, b) = (q[k], q[(k + 1) & 3]);
+        area2 += (a.x as f32) * (b.y as f32) - (b.x as f32) * (a.y as f32);
     }
+    let sign = if area2 >= 0.0 { 1.0f32 } else { -1.0f32 };
     let eps_sq = eps * eps;
-    let near_row_x = |px: f32, py: f32, row_c: &[f32; 4]| {
-        let mut d = f32::MIN;
+    // Unnormalized outward-facing half-plane `(nx, ny, c)` with `sc = nx*x + ny*y + c == d * len`,
+    // plus segment geometry `(ax, ay, bx, by, dx, dy, l2, eps_sq * l2)`.
+    let mut lines = [(0.0f32, 0.0f32, 0.0f32, 0.0f32); 4];
+    let mut edges = [(0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32); 4];
+    for k in 0..4 {
+        let (a, b) = (q[k], q[(k + 1) & 3]);
+        let (ax, ay) = (a.x as f32, a.y as f32);
+        let (bx, by) = (b.x as f32, b.y as f32);
+        let (dx, dy) = (bx - ax, by - ay);
+        let l2 = dx * dx + dy * dy;
+        let nx = sign * dy;
+        let ny = -sign * dx;
+        lines[k] = (nx, ny, -(nx * ax + ny * ay), eps_sq * l2);
+        edges[k] = (ax, ay, bx, by, dx, dy, l2);
+    }
+    let near_row_x = |px: f32, py: f32, row_c: &[f32; 4]| -> bool {
+        let sc0 = lines[0].0 * px + row_c[0];
+        let sc1 = lines[1].0 * px + row_c[1];
+        let sc2 = lines[2].0 * px + row_c[2];
+        let sc3 = lines[3].0 * px + row_c[3];
+        if sc0 <= 0.0 && sc1 <= 0.0 && sc2 <= 0.0 && sc3 <= 0.0 {
+            return sc0 * sc0 <= lines[0].3
+                || sc1 * sc1 <= lines[1].3
+                || sc2 * sc2 <= lines[2].3
+                || sc3 * sc3 <= lines[3].3;
+        }
+        let sc = [sc0, sc1, sc2, sc3];
         for k in 0..4 {
-            d = d.max(lines[k].0 * px + row_c[k]);
+            if sc[k] > 0.0 && sc[k] * sc[k] > lines[k].3 {
+                return false;
+            }
         }
-        if d <= 0.0 {
-            d >= -eps
-        } else {
-            d <= eps
-                && edges.iter().any(|&(ax, ay, dx, dy, inv_l2)| {
-                    let t = (((px - ax) * dx + (py - ay) * dy) * inv_l2).clamp(0.0, 1.0);
-                    let cx = ax + t * dx - px;
-                    let cy = ay + t * dy - py;
-                    cx * cx + cy * cy <= eps_sq
-                })
+        for k in 0..4 {
+            let (ax, ay, bx, by, dx, dy, l2) = edges[k];
+            let ux = px - ax;
+            let uy = py - ay;
+            let dot = ux * dx + uy * dy;
+            let ok = if dot <= 0.0 {
+                ux * ux + uy * uy <= eps_sq
+            } else if dot >= l2 {
+                let vx = px - bx;
+                let vy = py - by;
+                vx * vx + vy * vy <= eps_sq
+            } else {
+                sc[k] * sc[k] <= lines[k].3
+            };
+            if ok {
+                return true;
+            }
         }
+        false
     };
     let supported = component.rows.iter().all(|row| {
         let py = row[0] as f32;

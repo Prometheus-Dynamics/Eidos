@@ -335,80 +335,88 @@ pub fn box2_row_direct(
         }
         DirectLumaFormat::Yuyv => {
             let done = box2_yuv422_swar::<0>(top, bottom, dst, width);
-            let need = width * 4;
-            for ((t, b), out) in top[done * 4..need]
-                .chunks_exact(4)
-                .zip(bottom[done * 4..need].chunks_exact(4))
-                .zip(dst[done..width].iter_mut())
-            {
-                let sum = u16::from(t[0]) + u16::from(t[2]) + u16::from(b[0]) + u16::from(b[2]);
-                *out = ((sum + 2) >> 2) as u8;
+            if done < width {
+                let need = width * 4;
+                for ((t, b), out) in top[done * 4..need]
+                    .chunks_exact(4)
+                    .zip(bottom[done * 4..need].chunks_exact(4))
+                    .zip(dst[done..width].iter_mut())
+                {
+                    let sum = u16::from(t[0]) + u16::from(t[2]) + u16::from(b[0]) + u16::from(b[2]);
+                    *out = ((sum + 2) >> 2) as u8;
+                }
             }
         }
         DirectLumaFormat::Uyvy => {
             let done = box2_yuv422_swar::<8>(top, bottom, dst, width);
-            let need = width * 4;
-            for ((t, b), out) in top[done * 4..need]
-                .chunks_exact(4)
-                .zip(bottom[done * 4..need].chunks_exact(4))
-                .zip(dst[done..width].iter_mut())
-            {
-                let sum = u16::from(t[1]) + u16::from(t[3]) + u16::from(b[1]) + u16::from(b[3]);
-                *out = ((sum + 2) >> 2) as u8;
+            if done < width {
+                let need = width * 4;
+                for ((t, b), out) in top[done * 4..need]
+                    .chunks_exact(4)
+                    .zip(bottom[done * 4..need].chunks_exact(4))
+                    .zip(dst[done..width].iter_mut())
+                {
+                    let sum = u16::from(t[1]) + u16::from(t[3]) + u16::from(b[1]) + u16::from(b[3]);
+                    *out = ((sum + 2) >> 2) as u8;
+                }
             }
         }
         DirectLumaFormat::Rgb565Le => {
             let done = box2_rgb565_swar::<false>(top, bottom, dst, width);
-            let need = width * 4;
-            for ((t, b), out) in top[done * 4..need]
-                .chunks_exact(4)
-                .zip(bottom[done * 4..need].chunks_exact(4))
-                .zip(dst[done..width].iter_mut())
-            {
-                let p00 = u16::from_le_bytes([t[0], t[1]]);
-                let p01 = u16::from_le_bytes([t[2], t[3]]);
-                let p10 = u16::from_le_bytes([b[0], b[1]]);
-                let p11 = u16::from_le_bytes([b[2], b[3]]);
-                let rs = u32::from(p00 >> 11)
-                    + u32::from(p01 >> 11)
-                    + u32::from(p10 >> 11)
-                    + u32::from(p11 >> 11);
-                let gs = u32::from((p00 >> 5) & 0x3F)
-                    + u32::from((p01 >> 5) & 0x3F)
-                    + u32::from((p10 >> 5) & 0x3F)
-                    + u32::from((p11 >> 5) & 0x3F);
-                let bs = u32::from(p00 & 0x1F)
-                    + u32::from(p01 & 0x1F)
-                    + u32::from(p10 & 0x1F)
-                    + u32::from(p11 & 0x1F);
-                *out = ((rs * 79 + gs * 76 + bs * 30 + 64) >> 7) as u8;
+            if done < width {
+                let need = width * 4;
+                for ((t, b), out) in top[done * 4..need]
+                    .chunks_exact(4)
+                    .zip(bottom[done * 4..need].chunks_exact(4))
+                    .zip(dst[done..width].iter_mut())
+                {
+                    let p00 = u16::from_le_bytes([t[0], t[1]]);
+                    let p01 = u16::from_le_bytes([t[2], t[3]]);
+                    let p10 = u16::from_le_bytes([b[0], b[1]]);
+                    let p11 = u16::from_le_bytes([b[2], b[3]]);
+                    let rs = u32::from(p00 >> 11)
+                        + u32::from(p01 >> 11)
+                        + u32::from(p10 >> 11)
+                        + u32::from(p11 >> 11);
+                    let gs = u32::from((p00 >> 5) & 0x3F)
+                        + u32::from((p01 >> 5) & 0x3F)
+                        + u32::from((p10 >> 5) & 0x3F)
+                        + u32::from((p11 >> 5) & 0x3F);
+                    let bs = u32::from(p00 & 0x1F)
+                        + u32::from(p01 & 0x1F)
+                        + u32::from(p10 & 0x1F)
+                        + u32::from(p11 & 0x1F);
+                    *out = ((rs * 79 + gs * 76 + bs * 30 + 64) >> 7) as u8;
+                }
             }
         }
         DirectLumaFormat::Rgb565Be => {
             let done = box2_rgb565_swar::<true>(top, bottom, dst, width);
-            let need = width * 4;
-            for ((t, b), out) in top[done * 4..need]
-                .chunks_exact(4)
-                .zip(bottom[done * 4..need].chunks_exact(4))
-                .zip(dst[done..width].iter_mut())
-            {
-                let p00 = u16::from_be_bytes([t[0], t[1]]);
-                let p01 = u16::from_be_bytes([t[2], t[3]]);
-                let p10 = u16::from_be_bytes([b[0], b[1]]);
-                let p11 = u16::from_be_bytes([b[2], b[3]]);
-                let rs = u32::from(p00 >> 11)
-                    + u32::from(p01 >> 11)
-                    + u32::from(p10 >> 11)
-                    + u32::from(p11 >> 11);
-                let gs = u32::from((p00 >> 5) & 0x3F)
-                    + u32::from((p01 >> 5) & 0x3F)
-                    + u32::from((p10 >> 5) & 0x3F)
-                    + u32::from((p11 >> 5) & 0x3F);
-                let bs = u32::from(p00 & 0x1F)
-                    + u32::from(p01 & 0x1F)
-                    + u32::from(p10 & 0x1F)
-                    + u32::from(p11 & 0x1F);
-                *out = ((rs * 79 + gs * 76 + bs * 30 + 64) >> 7) as u8;
+            if done < width {
+                let need = width * 4;
+                for ((t, b), out) in top[done * 4..need]
+                    .chunks_exact(4)
+                    .zip(bottom[done * 4..need].chunks_exact(4))
+                    .zip(dst[done..width].iter_mut())
+                {
+                    let p00 = u16::from_be_bytes([t[0], t[1]]);
+                    let p01 = u16::from_be_bytes([t[2], t[3]]);
+                    let p10 = u16::from_be_bytes([b[0], b[1]]);
+                    let p11 = u16::from_be_bytes([b[2], b[3]]);
+                    let rs = u32::from(p00 >> 11)
+                        + u32::from(p01 >> 11)
+                        + u32::from(p10 >> 11)
+                        + u32::from(p11 >> 11);
+                    let gs = u32::from((p00 >> 5) & 0x3F)
+                        + u32::from((p01 >> 5) & 0x3F)
+                        + u32::from((p10 >> 5) & 0x3F)
+                        + u32::from((p11 >> 5) & 0x3F);
+                    let bs = u32::from(p00 & 0x1F)
+                        + u32::from(p01 & 0x1F)
+                        + u32::from(p10 & 0x1F)
+                        + u32::from(p11 & 0x1F);
+                    *out = ((rs * 79 + gs * 76 + bs * 30 + 64) >> 7) as u8;
+                }
             }
         }
     }
@@ -583,99 +591,135 @@ pub fn box4_row_direct(
         }
         DirectLumaFormat::Yuyv => {
             let done = box4_yuv422_swar::<0>(r0, r1, r2, r3, dst, width);
-            let need = width * 8;
-            let row_sum = |r: &[u8]| -> u16 {
-                u16::from(r[0]) + u16::from(r[2]) + u16::from(r[4]) + u16::from(r[6])
-            };
-            for ((((a, b), c), d), out) in r0[done * 8..need]
-                .chunks_exact(8)
-                .zip(r1[done * 8..need].chunks_exact(8))
-                .zip(r2[done * 8..need].chunks_exact(8))
-                .zip(r3[done * 8..need].chunks_exact(8))
-                .zip(dst[done..width].iter_mut())
-            {
-                let sum = row_sum(a) + row_sum(b) + row_sum(c) + row_sum(d);
-                *out = ((sum + 8) >> 4) as u8;
+            if done < width {
+                let need = width * 8;
+                let row_sum = |r: &[u8]| -> u16 {
+                    u16::from(r[0]) + u16::from(r[2]) + u16::from(r[4]) + u16::from(r[6])
+                };
+                for ((((a, b), c), d), out) in r0[done * 8..need]
+                    .chunks_exact(8)
+                    .zip(r1[done * 8..need].chunks_exact(8))
+                    .zip(r2[done * 8..need].chunks_exact(8))
+                    .zip(r3[done * 8..need].chunks_exact(8))
+                    .zip(dst[done..width].iter_mut())
+                {
+                    let sum = row_sum(a) + row_sum(b) + row_sum(c) + row_sum(d);
+                    *out = ((sum + 8) >> 4) as u8;
+                }
             }
         }
         DirectLumaFormat::Uyvy => {
             let done = box4_yuv422_swar::<8>(r0, r1, r2, r3, dst, width);
-            let need = width * 8;
-            let row_sum = |r: &[u8]| -> u16 {
-                u16::from(r[1]) + u16::from(r[3]) + u16::from(r[5]) + u16::from(r[7])
-            };
-            for ((((a, b), c), d), out) in r0[done * 8..need]
-                .chunks_exact(8)
-                .zip(r1[done * 8..need].chunks_exact(8))
-                .zip(r2[done * 8..need].chunks_exact(8))
-                .zip(r3[done * 8..need].chunks_exact(8))
-                .zip(dst[done..width].iter_mut())
-            {
-                let sum = row_sum(a) + row_sum(b) + row_sum(c) + row_sum(d);
-                *out = ((sum + 8) >> 4) as u8;
+            if done < width {
+                let need = width * 8;
+                let row_sum = |r: &[u8]| -> u16 {
+                    u16::from(r[1]) + u16::from(r[3]) + u16::from(r[5]) + u16::from(r[7])
+                };
+                for ((((a, b), c), d), out) in r0[done * 8..need]
+                    .chunks_exact(8)
+                    .zip(r1[done * 8..need].chunks_exact(8))
+                    .zip(r2[done * 8..need].chunks_exact(8))
+                    .zip(r3[done * 8..need].chunks_exact(8))
+                    .zip(dst[done..width].iter_mut())
+                {
+                    let sum = row_sum(a) + row_sum(b) + row_sum(c) + row_sum(d);
+                    *out = ((sum + 8) >> 4) as u8;
+                }
             }
         }
         DirectLumaFormat::Rgb565Le => {
             let done = box4_rgb565_swar::<false>(r0, r1, r2, r3, dst, width);
-            let need = width * 8;
-            let acc_row = |r: &[u8], rs: &mut u32, gs: &mut u32, bs: &mut u32| {
-                for px in [
-                    u16::from_le_bytes([r[0], r[1]]),
-                    u16::from_le_bytes([r[2], r[3]]),
-                    u16::from_le_bytes([r[4], r[5]]),
-                    u16::from_le_bytes([r[6], r[7]]),
-                ] {
-                    *rs += u32::from(px >> 11);
-                    *gs += u32::from((px >> 5) & 0x3F);
-                    *bs += u32::from(px & 0x1F);
+            if done < width {
+                let need = width * 8;
+                let acc_row = |r: &[u8], rs: &mut u32, gs: &mut u32, bs: &mut u32| {
+                    for px in [
+                        u16::from_le_bytes([r[0], r[1]]),
+                        u16::from_le_bytes([r[2], r[3]]),
+                        u16::from_le_bytes([r[4], r[5]]),
+                        u16::from_le_bytes([r[6], r[7]]),
+                    ] {
+                        *rs += u32::from(px >> 11);
+                        *gs += u32::from((px >> 5) & 0x3F);
+                        *bs += u32::from(px & 0x1F);
+                    }
+                };
+                for ((((a, b), c), d), out) in r0[done * 8..need]
+                    .chunks_exact(8)
+                    .zip(r1[done * 8..need].chunks_exact(8))
+                    .zip(r2[done * 8..need].chunks_exact(8))
+                    .zip(r3[done * 8..need].chunks_exact(8))
+                    .zip(dst[done..width].iter_mut())
+                {
+                    let (mut rs, mut gs, mut bs) = (0u32, 0u32, 0u32);
+                    acc_row(a, &mut rs, &mut gs, &mut bs);
+                    acc_row(b, &mut rs, &mut gs, &mut bs);
+                    acc_row(c, &mut rs, &mut gs, &mut bs);
+                    acc_row(d, &mut rs, &mut gs, &mut bs);
+                    *out = ((rs * 79 + gs * 76 + bs * 30 + 256) >> 9) as u8;
                 }
-            };
-            for ((((a, b), c), d), out) in r0[done * 8..need]
-                .chunks_exact(8)
-                .zip(r1[done * 8..need].chunks_exact(8))
-                .zip(r2[done * 8..need].chunks_exact(8))
-                .zip(r3[done * 8..need].chunks_exact(8))
-                .zip(dst[done..width].iter_mut())
-            {
-                let (mut rs, mut gs, mut bs) = (0u32, 0u32, 0u32);
-                acc_row(a, &mut rs, &mut gs, &mut bs);
-                acc_row(b, &mut rs, &mut gs, &mut bs);
-                acc_row(c, &mut rs, &mut gs, &mut bs);
-                acc_row(d, &mut rs, &mut gs, &mut bs);
-                *out = ((rs * 79 + gs * 76 + bs * 30 + 256) >> 9) as u8;
             }
         }
         DirectLumaFormat::Rgb565Be => {
             let done = box4_rgb565_swar::<true>(r0, r1, r2, r3, dst, width);
-            let need = width * 8;
-            let acc_row = |r: &[u8], rs: &mut u32, gs: &mut u32, bs: &mut u32| {
-                for px in [
-                    u16::from_be_bytes([r[0], r[1]]),
-                    u16::from_be_bytes([r[2], r[3]]),
-                    u16::from_be_bytes([r[4], r[5]]),
-                    u16::from_be_bytes([r[6], r[7]]),
-                ] {
-                    *rs += u32::from(px >> 11);
-                    *gs += u32::from((px >> 5) & 0x3F);
-                    *bs += u32::from(px & 0x1F);
+            if done < width {
+                let need = width * 8;
+                let acc_row = |r: &[u8], rs: &mut u32, gs: &mut u32, bs: &mut u32| {
+                    for px in [
+                        u16::from_be_bytes([r[0], r[1]]),
+                        u16::from_be_bytes([r[2], r[3]]),
+                        u16::from_be_bytes([r[4], r[5]]),
+                        u16::from_be_bytes([r[6], r[7]]),
+                    ] {
+                        *rs += u32::from(px >> 11);
+                        *gs += u32::from((px >> 5) & 0x3F);
+                        *bs += u32::from(px & 0x1F);
+                    }
+                };
+                for ((((a, b), c), d), out) in r0[done * 8..need]
+                    .chunks_exact(8)
+                    .zip(r1[done * 8..need].chunks_exact(8))
+                    .zip(r2[done * 8..need].chunks_exact(8))
+                    .zip(r3[done * 8..need].chunks_exact(8))
+                    .zip(dst[done..width].iter_mut())
+                {
+                    let (mut rs, mut gs, mut bs) = (0u32, 0u32, 0u32);
+                    acc_row(a, &mut rs, &mut gs, &mut bs);
+                    acc_row(b, &mut rs, &mut gs, &mut bs);
+                    acc_row(c, &mut rs, &mut gs, &mut bs);
+                    acc_row(d, &mut rs, &mut gs, &mut bs);
+                    *out = ((rs * 79 + gs * 76 + bs * 30 + 256) >> 9) as u8;
                 }
-            };
-            for ((((a, b), c), d), out) in r0[done * 8..need]
-                .chunks_exact(8)
-                .zip(r1[done * 8..need].chunks_exact(8))
-                .zip(r2[done * 8..need].chunks_exact(8))
-                .zip(r3[done * 8..need].chunks_exact(8))
-                .zip(dst[done..width].iter_mut())
-            {
-                let (mut rs, mut gs, mut bs) = (0u32, 0u32, 0u32);
-                acc_row(a, &mut rs, &mut gs, &mut bs);
-                acc_row(b, &mut rs, &mut gs, &mut bs);
-                acc_row(c, &mut rs, &mut gs, &mut bs);
-                acc_row(d, &mut rs, &mut gs, &mut bs);
-                *out = ((rs * 79 + gs * 76 + bs * 30 + 256) >> 9) as u8;
             }
         }
     }
+}
+
+/// 4-wide SWAR rounded average `(Ya_i + Yb_i + 1) >> 1` across four packed
+/// 4:2:2 YUV words (`SHIFT == 0` for YUYV, `SHIFT == 8` for UYVY), packing all
+/// four output luma bytes into one little-endian `u32` with zero inter-lane
+/// borrow (`(a | b) - (((a ^ b) >> 1) & 0x7F7F_7F7F)`).
+#[inline(always)]
+fn avg4_yuv422_words<const SHIFT: u32>(w0: u32, w1: u32, w2: u32, w3: u32) -> u32 {
+    let (w0, w1, w2, w3) = (
+        u32::from_le(w0),
+        u32::from_le(w1),
+        u32::from_le(w2),
+        u32::from_le(w3),
+    );
+    let (t01, t23) = if SHIFT == 8 {
+        (
+            ((w0 >> 8) & 0x00FF_00FF) | (w1 & 0xFF00_FF00),
+            ((w2 >> 8) & 0x00FF_00FF) | (w3 & 0xFF00_FF00),
+        )
+    } else {
+        (
+            (w0 & 0x00FF_00FF) | ((w1 & 0x00FF_00FF) << 8),
+            (w2 & 0x00FF_00FF) | ((w3 & 0x00FF_00FF) << 8),
+        )
+    };
+    let a = (t01 & 0x0000_FFFF) | (t23 << 16);
+    let b = (t01 >> 16) | (t23 & 0xFFFF_0000);
+    (a | b).wrapping_sub(((a ^ b) >> 1) & 0x7F7F_7F7F).to_le()
 }
 
 /// Bandwidth-reduced 4× coarse downscale row kernel directly from any
@@ -773,19 +817,10 @@ pub fn box4_coarse_row_direct(
             let (_, wd, _) = dst[..aligned_px].align_to_mut::<u32>();
             (w0, wd)
         };
-        #[inline(always)]
-        fn y4_1row<const S: u32>(c0: &[u32], k: usize) -> u32 {
-            // Average center 2 of 4 pixels (`px 2, 3`): 1 single aligned `lw`
-            // load per 8 bytes (half the loads and ALU ops of 4-px averaging).
-            let w = u32::from_le(c0[k + 1]) >> S;
-            ((w & 0xFF) + ((w >> 16) & 0xFF) + 1) >> 1
-        }
         for (d, c0) in wd.iter_mut().zip(w0.chunks_exact(8)) {
-            let p0 = y4_1row::<SHIFT>(c0, 0);
-            let p1 = y4_1row::<SHIFT>(c0, 2);
-            let p2 = y4_1row::<SHIFT>(c0, 4);
-            let p3 = y4_1row::<SHIFT>(c0, 6);
-            *d = (p0 | (p1 << 8) | (p2 << 16) | (p3 << 24)).to_le();
+            // Average center 2 of 4 pixels (`px 2, 3`) across 4 output pixels
+            // simultaneously using 4-wide SWAR byte averaging.
+            *d = avg4_yuv422_words::<SHIFT>(c0[1], c0[3], c0[5], c0[7]);
         }
         aligned_px
     }
@@ -837,73 +872,83 @@ pub fn box4_coarse_row_direct(
     match fmt {
         DirectLumaFormat::Plane1Bpp | DirectLumaFormat::Bayer8 => {
             let done = box4_1bpp_2row_swar(r0, r1, dst, width);
-            let need = width * 4;
-            for ((a, b), out) in r0[done * 4..need]
-                .chunks_exact(4)
-                .zip(r1[done * 4..need].chunks_exact(4))
-                .zip(dst[done..width].iter_mut())
-            {
-                let sum = u16::from(a[0])
-                    + u16::from(a[1])
-                    + u16::from(a[2])
-                    + u16::from(a[3])
-                    + u16::from(b[0])
-                    + u16::from(b[1])
-                    + u16::from(b[2])
-                    + u16::from(b[3]);
-                *out = ((sum + 4) >> 3) as u8;
+            if done < width {
+                let need = width * 4;
+                for ((a, b), out) in r0[done * 4..need]
+                    .chunks_exact(4)
+                    .zip(r1[done * 4..need].chunks_exact(4))
+                    .zip(dst[done..width].iter_mut())
+                {
+                    let sum = u16::from(a[0])
+                        + u16::from(a[1])
+                        + u16::from(a[2])
+                        + u16::from(a[3])
+                        + u16::from(b[0])
+                        + u16::from(b[1])
+                        + u16::from(b[2])
+                        + u16::from(b[3]);
+                    *out = ((sum + 4) >> 3) as u8;
+                }
             }
         }
         DirectLumaFormat::Yuyv => {
             let done = box4_yuv422_1row_swar::<0>(r0, dst, width);
-            let need = width * 8;
-            for (a, out) in r0[done * 8..need]
-                .chunks_exact(8)
-                .zip(dst[done..width].iter_mut())
-            {
-                let sum = u16::from(a[4]) + u16::from(a[6]);
-                *out = ((sum + 1) >> 1) as u8;
+            if done < width {
+                let need = width * 8;
+                for (a, out) in r0[done * 8..need]
+                    .chunks_exact(8)
+                    .zip(dst[done..width].iter_mut())
+                {
+                    let sum = u16::from(a[4]) + u16::from(a[6]);
+                    *out = ((sum + 1) >> 1) as u8;
+                }
             }
         }
         DirectLumaFormat::Uyvy => {
             let done = box4_yuv422_1row_swar::<8>(r0, dst, width);
-            let need = width * 8;
-            for (a, out) in r0[done * 8..need]
-                .chunks_exact(8)
-                .zip(dst[done..width].iter_mut())
-            {
-                let sum = u16::from(a[5]) + u16::from(a[7]);
-                *out = ((sum + 1) >> 1) as u8;
+            if done < width {
+                let need = width * 8;
+                for (a, out) in r0[done * 8..need]
+                    .chunks_exact(8)
+                    .zip(dst[done..width].iter_mut())
+                {
+                    let sum = u16::from(a[5]) + u16::from(a[7]);
+                    *out = ((sum + 1) >> 1) as u8;
+                }
             }
         }
         DirectLumaFormat::Rgb565Le => {
             let done = box4_rgb565_1row_swar::<false>(r0, dst, width);
-            let need = width * 8;
-            for (a, out) in r0[done * 8..need]
-                .chunks_exact(8)
-                .zip(dst[done..width].iter_mut())
-            {
-                let p0 = u16::from_le_bytes([a[4], a[5]]);
-                let p1 = u16::from_le_bytes([a[6], a[7]]);
-                let rs = u32::from(p0 >> 11) + u32::from(p1 >> 11);
-                let gs = u32::from((p0 >> 5) & 0x3F) + u32::from((p1 >> 5) & 0x3F);
-                let bs = u32::from(p0 & 0x1F) + u32::from(p1 & 0x1F);
-                *out = ((rs * 79 + gs * 76 + bs * 30 + 32) >> 6) as u8;
+            if done < width {
+                let need = width * 8;
+                for (a, out) in r0[done * 8..need]
+                    .chunks_exact(8)
+                    .zip(dst[done..width].iter_mut())
+                {
+                    let p0 = u16::from_le_bytes([a[4], a[5]]);
+                    let p1 = u16::from_le_bytes([a[6], a[7]]);
+                    let rs = u32::from(p0 >> 11) + u32::from(p1 >> 11);
+                    let gs = u32::from((p0 >> 5) & 0x3F) + u32::from((p1 >> 5) & 0x3F);
+                    let bs = u32::from(p0 & 0x1F) + u32::from(p1 & 0x1F);
+                    *out = ((rs * 79 + gs * 76 + bs * 30 + 32) >> 6) as u8;
+                }
             }
         }
         DirectLumaFormat::Rgb565Be => {
             let done = box4_rgb565_1row_swar::<true>(r0, dst, width);
-            let need = width * 8;
-            for (a, out) in r0[done * 8..need]
-                .chunks_exact(8)
-                .zip(dst[done..width].iter_mut())
-            {
-                let p0 = u16::from_be_bytes([a[4], a[5]]);
-                let p1 = u16::from_be_bytes([a[6], a[7]]);
-                let rs = u32::from(p0 >> 11) + u32::from(p1 >> 11);
-                let gs = u32::from((p0 >> 5) & 0x3F) + u32::from((p1 >> 5) & 0x3F);
-                let bs = u32::from(p0 & 0x1F) + u32::from(p1 & 0x1F);
-                *out = ((rs * 79 + gs * 76 + bs * 30 + 32) >> 6) as u8;
+            if done < width {
+                let need = width * 8;
+                for (a, out) in r0[done * 8..need]
+                    .chunks_exact(8)
+                    .zip(dst[done..width].iter_mut())
+                {
+                    let p0 = u16::from_be_bytes([a[4], a[5]]);
+                    let p1 = u16::from_be_bytes([a[6], a[7]]);
+                    let rs = u32::from(p0 >> 11) + u32::from(p1 >> 11);
+                    let gs = u32::from((p0 >> 5) & 0x3F) + u32::from((p1 >> 5) & 0x3F);
+                    let bs = u32::from(p0 & 0x1F) + u32::from(p1 & 0x1F);
+                    *out = ((rs * 79 + gs * 76 + bs * 30 + 32) >> 6) as u8;
+                }
             }
         }
     }
@@ -1008,20 +1053,10 @@ pub fn box8_coarse_row_direct(
             let (_, wd, _) = dst[..aligned_px].align_to_mut::<u32>();
             (w0, wd)
         };
-        #[inline(always)]
-        fn y8<const S: u32>(c0: &[u32], k: usize) -> u32 {
-            // Average the center 2 of 8 pixels (`px 4, 5`): 1 single aligned
-            // `lw` load per 16 bytes (half the loads and ALU ops of 4-px
-            // averaging) while preserving horizontal centering.
-            let w = u32::from_le(c0[k + 2]) >> S;
-            ((w & 0xFF) + ((w >> 16) & 0xFF) + 1) >> 1
-        }
         for (d, c0) in wd.iter_mut().zip(w0.chunks_exact(16)) {
-            let p0 = y8::<SHIFT>(c0, 0);
-            let p1 = y8::<SHIFT>(c0, 4);
-            let p2 = y8::<SHIFT>(c0, 8);
-            let p3 = y8::<SHIFT>(c0, 12);
-            *d = (p0 | (p1 << 8) | (p2 << 16) | (p3 << 24)).to_le();
+            // Average the center 2 of 8 pixels (`px 4, 5`) across 4 output
+            // pixels simultaneously using 4-wide SWAR byte averaging.
+            *d = avg4_yuv422_words::<SHIFT>(c0[2], c0[6], c0[10], c0[14]);
         }
         aligned_px
     }
@@ -1078,73 +1113,83 @@ pub fn box8_coarse_row_direct(
     match fmt {
         DirectLumaFormat::Plane1Bpp | DirectLumaFormat::Bayer8 => {
             let done = box8_1bpp_swar(r0, r1, dst, width);
-            let need = width * 8;
-            for ((a, b), out) in r0[done * 8..need]
-                .chunks_exact(8)
-                .zip(r1[done * 8..need].chunks_exact(8))
-                .zip(dst[done..width].iter_mut())
-            {
-                let mut sum = 0u16;
-                for i in 0..8 {
-                    sum += u16::from(a[i]) + u16::from(b[i]);
+            if done < width {
+                let need = width * 8;
+                for ((a, b), out) in r0[done * 8..need]
+                    .chunks_exact(8)
+                    .zip(r1[done * 8..need].chunks_exact(8))
+                    .zip(dst[done..width].iter_mut())
+                {
+                    let mut sum = 0u16;
+                    for i in 0..8 {
+                        sum += u16::from(a[i]) + u16::from(b[i]);
+                    }
+                    *out = ((sum + 8) >> 4) as u8;
                 }
-                *out = ((sum + 8) >> 4) as u8;
             }
         }
         DirectLumaFormat::Yuyv => {
             let done = box8_yuv422_swar::<0>(r0, dst, width);
-            let need = width * 16;
-            for (a, out) in r0[done * 16..need]
-                .chunks_exact(16)
-                .zip(dst[done..width].iter_mut())
-            {
-                let sum = u16::from(a[8]) + u16::from(a[10]);
-                *out = ((sum + 1) >> 1) as u8;
+            if done < width {
+                let need = width * 16;
+                for (a, out) in r0[done * 16..need]
+                    .chunks_exact(16)
+                    .zip(dst[done..width].iter_mut())
+                {
+                    let sum = u16::from(a[8]) + u16::from(a[10]);
+                    *out = ((sum + 1) >> 1) as u8;
+                }
             }
         }
         DirectLumaFormat::Uyvy => {
             let done = box8_yuv422_swar::<8>(r0, dst, width);
-            let need = width * 16;
-            for (a, out) in r0[done * 16..need]
-                .chunks_exact(16)
-                .zip(dst[done..width].iter_mut())
-            {
-                let sum = u16::from(a[9]) + u16::from(a[11]);
-                *out = ((sum + 1) >> 1) as u8;
+            if done < width {
+                let need = width * 16;
+                for (a, out) in r0[done * 16..need]
+                    .chunks_exact(16)
+                    .zip(dst[done..width].iter_mut())
+                {
+                    let sum = u16::from(a[9]) + u16::from(a[11]);
+                    *out = ((sum + 1) >> 1) as u8;
+                }
             }
         }
         DirectLumaFormat::Rgb565Le => {
             let done = box8_rgb565_swar::<false>(r0, dst, width);
-            let need = width * 16;
-            for (a, out) in r0[done * 16..need]
-                .chunks_exact(16)
-                .zip(dst[done..width].iter_mut())
-            {
-                let (mut rs, mut gs, mut bs) = (0u32, 0u32, 0u32);
-                for ch in a.chunks_exact(2) {
-                    let px = u16::from_le_bytes([ch[0], ch[1]]);
-                    rs += u32::from(px >> 11);
-                    gs += u32::from((px >> 5) & 0x3F);
-                    bs += u32::from(px & 0x1F);
+            if done < width {
+                let need = width * 16;
+                for (a, out) in r0[done * 16..need]
+                    .chunks_exact(16)
+                    .zip(dst[done..width].iter_mut())
+                {
+                    let (mut rs, mut gs, mut bs) = (0u32, 0u32, 0u32);
+                    for ch in a.chunks_exact(2) {
+                        let px = u16::from_le_bytes([ch[0], ch[1]]);
+                        rs += u32::from(px >> 11);
+                        gs += u32::from((px >> 5) & 0x3F);
+                        bs += u32::from(px & 0x1F);
+                    }
+                    *out = ((rs * 79 + gs * 76 + bs * 30 + 128) >> 8) as u8;
                 }
-                *out = ((rs * 79 + gs * 76 + bs * 30 + 128) >> 8) as u8;
             }
         }
         DirectLumaFormat::Rgb565Be => {
             let done = box8_rgb565_swar::<true>(r0, dst, width);
-            let need = width * 16;
-            for (a, out) in r0[done * 16..need]
-                .chunks_exact(16)
-                .zip(dst[done..width].iter_mut())
-            {
-                let (mut rs, mut gs, mut bs) = (0u32, 0u32, 0u32);
-                for ch in a.chunks_exact(2) {
-                    let px = u16::from_be_bytes([ch[0], ch[1]]);
-                    rs += u32::from(px >> 11);
-                    gs += u32::from((px >> 5) & 0x3F);
-                    bs += u32::from(px & 0x1F);
+            if done < width {
+                let need = width * 16;
+                for (a, out) in r0[done * 16..need]
+                    .chunks_exact(16)
+                    .zip(dst[done..width].iter_mut())
+                {
+                    let (mut rs, mut gs, mut bs) = (0u32, 0u32, 0u32);
+                    for ch in a.chunks_exact(2) {
+                        let px = u16::from_be_bytes([ch[0], ch[1]]);
+                        rs += u32::from(px >> 11);
+                        gs += u32::from((px >> 5) & 0x3F);
+                        bs += u32::from(px & 0x1F);
+                    }
+                    *out = ((rs * 79 + gs * 76 + bs * 30 + 128) >> 8) as u8;
                 }
-                *out = ((rs * 79 + gs * 76 + bs * 30 + 128) >> 8) as u8;
             }
         }
     }
@@ -1241,18 +1286,10 @@ pub fn box16_coarse_row_direct(
             let (_, wd, _) = dst[..aligned_px].align_to_mut::<u32>();
             (w0, wd)
         };
-        #[inline(always)]
-        fn y16<const S: u32>(c0: &[u32], k: usize) -> u32 {
-            // Single aligned `lw` load per 32 bytes (center 2 pixels `px 8, 9`).
-            let w = u32::from_le(c0[k + 4]) >> S;
-            ((w & 0xFF) + ((w >> 16) & 0xFF) + 1) >> 1
-        }
         for (d, c0) in wd.iter_mut().zip(w0.chunks_exact(32)) {
-            let p0 = y16::<SHIFT>(c0, 0);
-            let p1 = y16::<SHIFT>(c0, 8);
-            let p2 = y16::<SHIFT>(c0, 16);
-            let p3 = y16::<SHIFT>(c0, 24);
-            *d = (p0 | (p1 << 8) | (p2 << 16) | (p3 << 24)).to_le();
+            // Single aligned `lw` load per 32 bytes (center 2 pixels `px 8, 9`)
+            // averaged 4-wide via SWAR byte averaging.
+            *d = avg4_yuv422_words::<SHIFT>(c0[4], c0[12], c0[20], c0[28]);
         }
         aligned_px
     }
@@ -1303,73 +1340,83 @@ pub fn box16_coarse_row_direct(
     match fmt {
         DirectLumaFormat::Plane1Bpp | DirectLumaFormat::Bayer8 => {
             let done = box16_1bpp_swar(r0, r1, dst, width);
-            let need = width * 16;
-            for ((a, b), out) in r0[done * 16..need]
-                .chunks_exact(16)
-                .zip(r1[done * 16..need].chunks_exact(16))
-                .zip(dst[done..width].iter_mut())
-            {
-                let sum = u16::from(a[4])
-                    + u16::from(a[5])
-                    + u16::from(a[6])
-                    + u16::from(a[7])
-                    + u16::from(b[4])
-                    + u16::from(b[5])
-                    + u16::from(b[6])
-                    + u16::from(b[7]);
-                *out = ((sum + 4) >> 3) as u8;
+            if done < width {
+                let need = width * 16;
+                for ((a, b), out) in r0[done * 16..need]
+                    .chunks_exact(16)
+                    .zip(r1[done * 16..need].chunks_exact(16))
+                    .zip(dst[done..width].iter_mut())
+                {
+                    let sum = u16::from(a[4])
+                        + u16::from(a[5])
+                        + u16::from(a[6])
+                        + u16::from(a[7])
+                        + u16::from(b[4])
+                        + u16::from(b[5])
+                        + u16::from(b[6])
+                        + u16::from(b[7]);
+                    *out = ((sum + 4) >> 3) as u8;
+                }
             }
         }
         DirectLumaFormat::Yuyv => {
             let done = box16_yuv422_swar::<0>(r0, dst, width);
-            let need = width * 32;
-            for (a, out) in r0[done * 32..need]
-                .chunks_exact(32)
-                .zip(dst[done..width].iter_mut())
-            {
-                let sum = u16::from(a[16]) + u16::from(a[18]);
-                *out = ((sum + 1) >> 1) as u8;
+            if done < width {
+                let need = width * 32;
+                for (a, out) in r0[done * 32..need]
+                    .chunks_exact(32)
+                    .zip(dst[done..width].iter_mut())
+                {
+                    let sum = u16::from(a[16]) + u16::from(a[18]);
+                    *out = ((sum + 1) >> 1) as u8;
+                }
             }
         }
         DirectLumaFormat::Uyvy => {
             let done = box16_yuv422_swar::<8>(r0, dst, width);
-            let need = width * 32;
-            for (a, out) in r0[done * 32..need]
-                .chunks_exact(32)
-                .zip(dst[done..width].iter_mut())
-            {
-                let sum = u16::from(a[17]) + u16::from(a[19]);
-                *out = ((sum + 1) >> 1) as u8;
+            if done < width {
+                let need = width * 32;
+                for (a, out) in r0[done * 32..need]
+                    .chunks_exact(32)
+                    .zip(dst[done..width].iter_mut())
+                {
+                    let sum = u16::from(a[17]) + u16::from(a[19]);
+                    *out = ((sum + 1) >> 1) as u8;
+                }
             }
         }
         DirectLumaFormat::Rgb565Le => {
             let done = box16_rgb565_swar::<false>(r0, dst, width);
-            let need = width * 32;
-            for (a, out) in r0[done * 32..need]
-                .chunks_exact(32)
-                .zip(dst[done..width].iter_mut())
-            {
-                let p0 = u16::from_le_bytes([a[16], a[17]]);
-                let p1 = u16::from_le_bytes([a[18], a[19]]);
-                let rs = u32::from(p0 >> 11) + u32::from(p1 >> 11);
-                let gs = u32::from((p0 >> 5) & 0x3F) + u32::from((p1 >> 5) & 0x3F);
-                let bs = u32::from(p0 & 0x1F) + u32::from(p1 & 0x1F);
-                *out = ((rs * 79 + gs * 76 + bs * 30 + 32) >> 6) as u8;
+            if done < width {
+                let need = width * 32;
+                for (a, out) in r0[done * 32..need]
+                    .chunks_exact(32)
+                    .zip(dst[done..width].iter_mut())
+                {
+                    let p0 = u16::from_le_bytes([a[16], a[17]]);
+                    let p1 = u16::from_le_bytes([a[18], a[19]]);
+                    let rs = u32::from(p0 >> 11) + u32::from(p1 >> 11);
+                    let gs = u32::from((p0 >> 5) & 0x3F) + u32::from((p1 >> 5) & 0x3F);
+                    let bs = u32::from(p0 & 0x1F) + u32::from(p1 & 0x1F);
+                    *out = ((rs * 79 + gs * 76 + bs * 30 + 32) >> 6) as u8;
+                }
             }
         }
         DirectLumaFormat::Rgb565Be => {
             let done = box16_rgb565_swar::<true>(r0, dst, width);
-            let need = width * 32;
-            for (a, out) in r0[done * 32..need]
-                .chunks_exact(32)
-                .zip(dst[done..width].iter_mut())
-            {
-                let p0 = u16::from_be_bytes([a[16], a[17]]);
-                let p1 = u16::from_be_bytes([a[18], a[19]]);
-                let rs = u32::from(p0 >> 11) + u32::from(p1 >> 11);
-                let gs = u32::from((p0 >> 5) & 0x3F) + u32::from((p1 >> 5) & 0x3F);
-                let bs = u32::from(p0 & 0x1F) + u32::from(p1 & 0x1F);
-                *out = ((rs * 79 + gs * 76 + bs * 30 + 32) >> 6) as u8;
+            if done < width {
+                let need = width * 32;
+                for (a, out) in r0[done * 32..need]
+                    .chunks_exact(32)
+                    .zip(dst[done..width].iter_mut())
+                {
+                    let p0 = u16::from_be_bytes([a[16], a[17]]);
+                    let p1 = u16::from_be_bytes([a[18], a[19]]);
+                    let rs = u32::from(p0 >> 11) + u32::from(p1 >> 11);
+                    let gs = u32::from((p0 >> 5) & 0x3F) + u32::from((p1 >> 5) & 0x3F);
+                    let bs = u32::from(p0 & 0x1F) + u32::from(p1 & 0x1F);
+                    *out = ((rs * 79 + gs * 76 + bs * 30 + 32) >> 6) as u8;
+                }
             }
         }
     }
@@ -2296,6 +2343,21 @@ mod executor_tests {
                 &dst16_scalar_buf[1..1 + w16],
                 "box16_coarse_row_direct SWAR vs unaligned scalar mismatch for {fmt:?}"
             );
+        }
+    }
+
+    #[test]
+    fn avg4_yuv422_words_matches_exact_rounded_average_across_all_byte_pairs() {
+        for a in 0u16..=255 {
+            for b in 0u16..=255 {
+                let expected = ((a + b + 1) >> 1) as u8;
+                let yuyv = u32::from_le_bytes([a as u8, 0x5A, b as u8, 0xC3]);
+                let uyvy = u32::from_le_bytes([0xA5, a as u8, 0x3C, b as u8]);
+                let out_yuyv = avg4_yuv422_words::<0>(yuyv, yuyv, yuyv, yuyv).to_le_bytes();
+                let out_uyvy = avg4_yuv422_words::<8>(uyvy, uyvy, uyvy, uyvy).to_le_bytes();
+                assert_eq!(out_yuyv, [expected; 4]);
+                assert_eq!(out_uyvy, [expected; 4]);
+            }
         }
     }
 }
