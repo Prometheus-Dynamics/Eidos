@@ -19,6 +19,7 @@ impl BitGridSampler {
         Ok(BitGrid::from_packed_bytes(self.config.marker_size, &packed))
     }
 
+    #[inline(never)]
     pub fn sample_packed_bytes(&mut self, args: BitGridSamplerArgs<'_>) -> EidosResult<[u8; 7]> {
         let source = luma_source(args.frame, LumaPolicy::PreferNative)?;
         let rows = source.rows()?;

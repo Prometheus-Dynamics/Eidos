@@ -1380,9 +1380,12 @@ impl TrackedTagDetector {
         let plan = self.tracker.plan_frame(frame_size.0, frame_size.1, change);
         drop(plan_stage);
         // Whether this frame, if tracked, has room for a due coarse pass
-        // (decided on the planned windows, before any search).
-        let coarse_room = coarse_fits(self.tracker.rois(), frame_size, level_size);
-        let fine_room = fine_band_fits(self.tracker.rois(), frame_size, level_size);
+        // (decided on the planned windows, before any search). Skip ROI scans
+        // completely when the optional coarse/fine passes are not configured.
+        let coarse_room =
+            self.coarse.is_some() && coarse_fits(self.tracker.rois(), frame_size, level_size);
+        let fine_room =
+            self.fine.is_some() && fine_band_fits(self.tracker.rois(), frame_size, level_size);
         if let Some(fine) = self.fine.as_mut() {
             fine.seen.clear();
         }
@@ -1398,7 +1401,7 @@ impl TrackedTagDetector {
             let mut discovery_done = false;
             let mut expected_fallback_count = 0usize;
             let mut healthy_relock_count = 0usize;
-            if self.direct_relock && early.is_none() {
+            if exec.worker_count() >= 2 && self.direct_relock && early.is_none() {
                 for roi in self.tracker.rois() {
                     let Some(track) = self.tracker.tracks().get(roi.track) else {
                         continue;
@@ -1513,34 +1516,7 @@ impl TrackedTagDetector {
                 && tracking.loss_search == LossSearch::Recover
                 && self.tracker.fill_recovery_rois(detection_pairs(out)) > 0
             {
-                // Widened windows around the missed tracks only; the
-                // found tracks keep what the tracked pass gave them.
-                report.recovery_pass = true;
-                // The retry is at the mask offset (full search's threshold).
-                let mut recovered = core::mem::take(&mut self.recovered);
-                let args = TrackedTagArgs {
-                    frame,
-                    level: level.windows(&self.search, self.tracker.rois(), frame_size)?,
-                };
-                let result = self.windows_pass_with_executor(
-                    args,
-                    true,
-                    None,
-                    &mut report,
-                    &mut recovered,
-                    exec,
-                );
-                report.level_pixels += *result.as_ref().unwrap_or(&0);
-                report.recovery_rois = self.search.rois().len();
-                report.rois += self.search.rois().len();
-                let result = result.map(|_| ());
-                report.recovered = merge_new_detections(
-                    TrackedDetectionsMut::of(out),
-                    TrackedDetections::of(&recovered),
-                );
-                self.recovered = recovered;
-                result?;
-                report.unreadable = mark_unreadable_tracks(&mut self.tracker, &self.subpixel);
+                self.recovery_pass_with_executor(frame, level, frame_size, &mut report, out, exec)?;
             }
             if self.probation_pass && !self.probation.is_empty() {
                 eidos_core::dataflow::set_pass(eidos_core::dataflow::P_PROBATION);
@@ -1590,138 +1566,28 @@ impl TrackedTagDetector {
                 && !all_relocked
                 && !self.tracker.all_tracks_found(detection_pairs(out))
             {
-                self.tracker
-                    .escalate_to_full_search(FullSearchReason::TrackLost);
-                eidos_core::dataflow::set_pass(eidos_core::dataflow::P_FULL);
-                report.level_pixels += match level {
-                    LevelInput::Lazy { frame, lazy }
-                        if self.search.can_fuse_box_downscale()
-                            && lazy.built.iter().all(|&bits| bits == 0)
-                            && is_box_downscale_luma_source(frame) =>
-                    {
-                        self.search.apply_full_box_downscaled_into_with_executor(
-                            frame,
-                            u32::from(lazy.shift),
-                            &mut self.level_quads,
-                            exec,
-                        )?
-                    }
-                    _ => self.search.apply_full_into_with_executor(
-                        level.whole_with_executor(exec)?,
-                        &mut self.level_quads,
-                        exec,
-                    )?,
-                };
-                self.decode_chain_with_executor(frame, level_size, frame_size, out, exec)?;
+                self.escalate_same_frame_full_search_with_executor(
+                    frame,
+                    level,
+                    frame_size,
+                    level_size,
+                    &mut report,
+                    out,
+                    exec,
+                )?;
             }
             report.candidate_quads = self.level_quads.items.len();
         } else {
-            self.relock_prev_missed_ids.clear();
-            eidos_core::dataflow::set_pass(eidos_core::dataflow::P_FULL);
-            let can_fuse_lazy = slices.is_none()
-                && self.search.can_fuse_box_downscale()
-                && match level {
-                    LevelInput::Lazy { frame, lazy } => {
-                        lazy.built.iter().all(|&bits| bits == 0)
-                            && is_box_downscale_luma_source(frame)
-                    }
-                    LevelInput::Given(_) => false,
-                };
-            report.level_pixels = if can_fuse_lazy {
-                let LevelInput::Lazy { frame, lazy } = level else {
-                    unreachable!();
-                };
-                self.search.apply_full_box_downscaled_into_with_executor(
-                    frame,
-                    u32::from(lazy.shift),
-                    &mut self.level_quads,
-                    exec,
-                )?
-            } else {
-                let level_frame = level.whole_with_executor(exec)?;
-                let early = match slices.as_deref_mut() {
-                    Some(slices) => {
-                        let mut quads = core::mem::take(&mut self.level_quads);
-                        let result = self.finish_full_search(level_frame, slices, &mut quads);
-                        self.level_quads = quads;
-                        result?
-                    }
-                    None => None,
-                };
-                match early {
-                    Some(pixels) => pixels,
-                    None => self.search.apply_full_into_with_executor(
-                        level_frame,
-                        &mut self.level_quads,
-                        exec,
-                    )?,
-                }
-            };
-            report.candidate_quads = self.level_quads.items.len();
-            rescale_quads_subpixel(
-                &self.level_quads,
-                (level_size.0 as usize, level_size.1 as usize),
-                (frame_size.0 as usize, frame_size.1 as usize),
-                self.edge_offset,
-                &mut self.subpixel,
-            );
-            // The full search's detections; the window pass below adds to them.
-            self.decode_subpixel_with_executor(frame, out, exec)?;
-            if self.probation_pass {
-                probation_windows_into(
-                    &out.validated.rejected,
-                    frame_size,
-                    self.tracker.config().max_tracks,
-                    &mut self.probation,
-                );
-            } else {
-                self.probation.clear();
-            }
-            report.full_detections = out.validated.kept.items.len();
-            self.full_pairs.clear();
-            self.full_pairs.extend(detection_pairs(out));
-            if self.full_window_pass
-                && self.tracker.fill_tight_window_rois(self.window_only_margin) > 0
-            {
-                // Only the tracks whose sightings are window-offset only,
-                // in their predicted windows at the window offset: their
-                // quads are decoded on their own and merged in, so the full
-                // search's detections keep their corners.
-                report.full_window_pass = true;
-                let window_level = level.windows(&self.search, self.tracker.rois(), frame_size)?;
-                report.level_pixels += self.search.apply_windows_mask_into(
-                    window_level,
-                    self.tracker.rois(),
-                    frame_size,
-                    false,
-                    &mut self.window_quads,
-                )?;
-                report.full_window_rois = self.search.rois().len();
-                rescale_quads_subpixel(
-                    &self.window_quads,
-                    (level_size.0 as usize, level_size.1 as usize),
-                    (frame_size.0 as usize, frame_size.1 as usize),
-                    self.edge_offset,
-                    &mut self.window_subpixel,
-                );
-                // A window quad repeating a full-search quad is the same tag:
-                // it is not decoded again.
-                let full = &self.subpixel.items;
-                self.window_subpixel
-                    .items
-                    .retain(|quad| !repeats_quad(full, &quad.corners));
-                if !self.window_subpixel.items.is_empty() {
-                    core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
-                    let mut window = core::mem::take(&mut self.recovered);
-                    let result = self.decode_subpixel(frame, &mut window);
-                    report.full_window_added = merge_new_detections(
-                        TrackedDetectionsMut::of(out),
-                        TrackedDetections::of(&window),
-                    );
-                    self.recovered = window;
-                    result?;
-                }
-            }
+            self.full_search_pass_with_executor(
+                frame,
+                level,
+                slices.as_deref_mut(),
+                frame_size,
+                level_size,
+                &mut report,
+                out,
+                exec,
+            )?;
         }
         // On a full-search frame the level misses what only the frame shows:
         // the small tracks are searched in their predicted windows on the
@@ -1789,6 +1655,200 @@ impl TrackedTagDetector {
         drop(update_stage);
         report.tracks = self.tracker.tracks().len();
         Ok(report)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn recovery_pass_with_executor(
+        &mut self,
+        frame: &FrameLease,
+        level: &mut LevelInput<'_>,
+        frame_size: (u32, u32),
+        report: &mut TrackedFrameReport,
+        out: &mut TrackedTagOutput,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<()> {
+        // Widened windows around the missed tracks only; the
+        // found tracks keep what the tracked pass gave them.
+        report.recovery_pass = true;
+        // The retry is at the mask offset (full search's threshold).
+        let mut recovered = core::mem::take(&mut self.recovered);
+        let args = TrackedTagArgs {
+            frame,
+            level: level.windows(&self.search, self.tracker.rois(), frame_size)?,
+        };
+        let result =
+            self.windows_pass_with_executor(args, true, None, report, &mut recovered, exec);
+        report.level_pixels += *result.as_ref().unwrap_or(&0);
+        report.recovery_rois = self.search.rois().len();
+        report.rois += self.search.rois().len();
+        let result = result.map(|_| ());
+        report.recovered = merge_new_detections(
+            TrackedDetectionsMut::of(out),
+            TrackedDetections::of(&recovered),
+        );
+        self.recovered = recovered;
+        result?;
+        report.unreadable = mark_unreadable_tracks(&mut self.tracker, &self.subpixel);
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[cold]
+    #[inline(never)]
+    fn escalate_same_frame_full_search_with_executor(
+        &mut self,
+        frame: &FrameLease,
+        level: &mut LevelInput<'_>,
+        frame_size: (u32, u32),
+        level_size: (u32, u32),
+        report: &mut TrackedFrameReport,
+        out: &mut TrackedTagOutput,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<()> {
+        self.tracker
+            .escalate_to_full_search(FullSearchReason::TrackLost);
+        eidos_core::dataflow::set_pass(eidos_core::dataflow::P_FULL);
+        report.level_pixels += match level {
+            LevelInput::Lazy { frame, lazy }
+                if self.search.can_fuse_box_downscale()
+                    && !lazy.dirty
+                    && is_box_downscale_luma_source(frame) =>
+            {
+                self.search.apply_full_box_downscaled_into_with_executor(
+                    frame,
+                    u32::from(lazy.shift),
+                    &mut self.level_quads,
+                    exec,
+                )?
+            }
+            _ => self.search.apply_full_into_with_executor(
+                level.whole_with_executor(exec)?,
+                &mut self.level_quads,
+                exec,
+            )?,
+        };
+        self.decode_chain_with_executor(frame, level_size, frame_size, out, exec)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn full_search_pass_with_executor(
+        &mut self,
+        frame: &FrameLease,
+        level: &mut LevelInput<'_>,
+        slices: Option<&mut TrackedTagSlices>,
+        frame_size: (u32, u32),
+        level_size: (u32, u32),
+        report: &mut TrackedFrameReport,
+        out: &mut TrackedTagOutput,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<()> {
+        self.relock_prev_missed_ids.clear();
+        eidos_core::dataflow::set_pass(eidos_core::dataflow::P_FULL);
+        let can_fuse_lazy = slices.is_none()
+            && self.search.can_fuse_box_downscale()
+            && match level {
+                LevelInput::Lazy { frame, lazy } => {
+                    !lazy.dirty && is_box_downscale_luma_source(frame)
+                }
+                LevelInput::Given(_) => false,
+            };
+        report.level_pixels = if can_fuse_lazy {
+            let LevelInput::Lazy { frame, lazy } = level else {
+                unreachable!();
+            };
+            self.search.apply_full_box_downscaled_into_with_executor(
+                frame,
+                u32::from(lazy.shift),
+                &mut self.level_quads,
+                exec,
+            )?
+        } else {
+            let level_frame = level.whole_with_executor(exec)?;
+            let early = match slices {
+                Some(slices) => {
+                    let mut quads = core::mem::take(&mut self.level_quads);
+                    let result = self.finish_full_search(level_frame, slices, &mut quads);
+                    self.level_quads = quads;
+                    result?
+                }
+                None => None,
+            };
+            match early {
+                Some(pixels) => pixels,
+                None => self.search.apply_full_into_with_executor(
+                    level_frame,
+                    &mut self.level_quads,
+                    exec,
+                )?,
+            }
+        };
+        report.candidate_quads = self.level_quads.items.len();
+        rescale_quads_subpixel(
+            &self.level_quads,
+            (level_size.0 as usize, level_size.1 as usize),
+            (frame_size.0 as usize, frame_size.1 as usize),
+            self.edge_offset,
+            &mut self.subpixel,
+        );
+        // The full search's detections; the window pass below adds to them.
+        self.decode_subpixel_with_executor(frame, out, exec)?;
+        if self.probation_pass {
+            probation_windows_into(
+                &out.validated.rejected,
+                frame_size,
+                self.tracker.config().max_tracks,
+                &mut self.probation,
+            );
+        } else {
+            self.probation.clear();
+        }
+        report.full_detections = out.validated.kept.items.len();
+        self.full_pairs.clear();
+        self.full_pairs.extend(detection_pairs(out));
+        if self.full_window_pass && self.tracker.fill_tight_window_rois(self.window_only_margin) > 0
+        {
+            // Only the tracks whose sightings are window-offset only,
+            // in their predicted windows at the window offset: their
+            // quads are decoded on their own and merged in, so the full
+            // search's detections keep their corners.
+            report.full_window_pass = true;
+            let window_level = level.windows(&self.search, self.tracker.rois(), frame_size)?;
+            report.level_pixels += self.search.apply_windows_mask_into(
+                window_level,
+                self.tracker.rois(),
+                frame_size,
+                false,
+                &mut self.window_quads,
+            )?;
+            report.full_window_rois = self.search.rois().len();
+            rescale_quads_subpixel(
+                &self.window_quads,
+                (level_size.0 as usize, level_size.1 as usize),
+                (frame_size.0 as usize, frame_size.1 as usize),
+                self.edge_offset,
+                &mut self.window_subpixel,
+            );
+            // A window quad repeating a full-search quad is the same tag:
+            // it is not decoded again.
+            let full = &self.subpixel.items;
+            self.window_subpixel
+                .items
+                .retain(|quad| !repeats_quad(full, &quad.corners));
+            if !self.window_subpixel.items.is_empty() {
+                core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
+                let mut window = core::mem::take(&mut self.recovered);
+                let result = self.decode_subpixel(frame, &mut window);
+                report.full_window_added = merge_new_detections(
+                    TrackedDetectionsMut::of(out),
+                    TrackedDetections::of(&window),
+                );
+                self.recovered = window;
+                result?;
+            }
+        }
+        Ok(())
     }
 
     /// Measures the change cue of `level`, supporting native luma planes
@@ -2906,6 +2966,7 @@ impl TrackedTagDetector {
     /// `self.tracker` was directly re-locked (so no ROI or recovery pass is
     /// needed).
     #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
     fn direct_relock_pass_with_executor(
         &mut self,
         frame: &FrameLease,
@@ -2952,6 +3013,7 @@ impl TrackedTagDetector {
             }
         }
 
+        let mut unique_hits = 0usize;
         if !self.relock_candidates.is_empty() {
             let _stage = StageScope::enter("tag.relock");
             self.stages.decoder.relock_subpixel_into_with_executor(
@@ -2969,11 +3031,24 @@ impl TrackedTagDetector {
             for &cand_idx in &self.relock_matched {
                 if let Some(&(track_idx, _)) = self.relock_track_indices.get(cand_idx)
                     && let Some(slot) = self.relock_hit_flags.get_mut(track_idx)
+                    && !*slot
                 {
                     *slot = true;
+                    unique_hits += 1;
                 }
             }
             report.direct_relock_hits = out.validated.kept.items.len();
+        }
+
+        // Clean steady-state fast exit: every active track relocked on Pass 1,
+        // so skip Pass 2 retry scans, missed-ID bookkeeping, and ROI fallback.
+        if track_count > 0 && unique_hits == track_count {
+            self.relock_prev_missed_ids.clear();
+            self.search.clear_rois();
+            self.level_quads.items.clear();
+            report.level_pixels = 0;
+            report.rois = 0;
+            return Ok(true);
         }
 
         self.finish_direct_relock_after_pass1_with_executor(
@@ -6257,7 +6332,7 @@ impl LevelInput<'_> {
         match self {
             Self::Given(level) => Ok(level),
             Self::Lazy { frame, lazy } => {
-                let none_built = lazy.built.iter().all(|&bits| bits == 0);
+                let none_built = !lazy.dirty;
                 if (none_built
                     || (exec.worker_count() > 1 && lazy.built.iter().any(|&bits| bits != u64::MAX)))
                     && let Some(level_mut) = lazy.level.as_mut()
@@ -6269,6 +6344,7 @@ impl LevelInput<'_> {
                         box_downscale_luma_into_with_executor(frame, level_mut, exec)?;
                     }
                     lazy.built.fill(u64::MAX);
+                    lazy.dirty = true;
                     return Ok(lazy.level());
                 }
                 let (width, height) = size_of_frame(lazy.level());
@@ -6322,6 +6398,10 @@ struct LazyLevel {
     /// Per level row, the tiles built (bit `t`: columns `t * tile` to
     /// `(t + 1) * tile`).
     built: Vec<u64>,
+    /// Whether any tile bit in `built` has been set on the current frame.
+    /// Avoids a per-frame `memset` over `built` on direct-relock + fused
+    /// discovery frames that never touch the lazy level buffer.
+    dirty: bool,
     /// Tile width in level columns: at most 64 tiles a row.
     tile: usize,
     rois: Vec<FrameRoi>,
@@ -6333,6 +6413,7 @@ impl Default for LazyLevel {
             level: None,
             shift: 1,
             built: Vec::new(),
+            dirty: false,
             tile: 16,
             rois: Vec::new(),
         }
@@ -6344,6 +6425,45 @@ impl LazyLevel {
         self.level
             .as_ref()
             .expect("the lazy level is begun before it is read")
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn allocate_level(
+        &mut self,
+        frame: &FrameLease,
+        shift: u8,
+        target_size: (u32, u32),
+    ) -> EidosResult<()> {
+        self.level = None;
+        let err_reason = if shift == 2 {
+            "quarter level could not be built from the frame"
+        } else {
+            "half level could not be built from the frame"
+        };
+        if !is_box_downscale_luma_source(frame) {
+            return Err(EidosError::InvalidFrameDescriptor { reason: err_reason });
+        }
+        let src_fmt = *frame.format();
+        let dst_res = eidos_core::Resolution::new(target_size.0, target_size.1)
+            .ok_or(EidosError::InvalidFrameDescriptor { reason: err_reason })?;
+        let dst_fmt = eidos_core::MediaFormat::new(
+            eidos_core::FourCc::GREY,
+            dst_res,
+            src_fmt.color,
+            src_fmt.range,
+        );
+        #[allow(unused_mut)]
+        let mut built_level =
+            eidos_core::allocate_host_frame(dst_fmt, frame.timestamp_ns(), Some(4), Some(16))?;
+        #[cfg(debug_assertions)]
+        if let Some(mut planes) = built_level.write()
+            && let Some(plane) = planes.plane(0)
+        {
+            plane.data.fill(0xa5);
+        }
+        self.level = Some(built_level);
+        Ok(())
     }
 
     /// Starts a frame: the buffer of the last frame is reused when the
@@ -6375,34 +6495,7 @@ impl LazyLevel {
                 plane.data.fill(0xa5);
             }
         } else {
-            self.level = None;
-            let err_reason = if shift == 2 {
-                "quarter level could not be built from the frame"
-            } else {
-                "half level could not be built from the frame"
-            };
-            if !is_box_downscale_luma_source(frame) {
-                return Err(EidosError::InvalidFrameDescriptor { reason: err_reason });
-            }
-            let src_fmt = *frame.format();
-            let dst_res = eidos_core::Resolution::new(target_size.0, target_size.1)
-                .ok_or(EidosError::InvalidFrameDescriptor { reason: err_reason })?;
-            let dst_fmt = eidos_core::MediaFormat::new(
-                eidos_core::FourCc::GREY,
-                dst_res,
-                src_fmt.color,
-                src_fmt.range,
-            );
-            #[allow(unused_mut)]
-            let mut built_level =
-                eidos_core::allocate_host_frame(dst_fmt, frame.timestamp_ns(), Some(4), Some(16))?;
-            #[cfg(debug_assertions)]
-            if let Some(mut planes) = built_level.write()
-                && let Some(plane) = planes.plane(0)
-            {
-                plane.data.fill(0xa5);
-            }
-            self.level = Some(built_level);
+            self.allocate_level(frame, shift, target_size)?;
         }
         let (level_width, level_height) = size_of_frame(self.level());
         let min_tile = if shift == 2 { 8 } else { 16 };
@@ -6410,8 +6503,15 @@ impl LazyLevel {
             .div_ceil(64)
             .next_multiple_of(min_tile)
             .max(min_tile);
-        self.built.clear();
-        self.built.resize(level_height as usize, 0);
+        let level_height = level_height as usize;
+        if self.built.len() != level_height {
+            self.built.clear();
+            self.built.resize(level_height, 0);
+            self.dirty = false;
+        } else if self.dirty {
+            self.built.fill(0);
+            self.dirty = false;
+        }
         Ok(())
     }
 
@@ -6464,6 +6564,7 @@ impl LazyLevel {
                 continue;
             }
             self.built[y] |= need;
+            self.dirty = true;
             if shift == 2 {
                 // Use 1-in-4 row reads (`4*y + 2`) for packed 2-bpp formats
                 // (UYVY/YUYV/RGB565 = 4x less external-RAM bandwidth) and

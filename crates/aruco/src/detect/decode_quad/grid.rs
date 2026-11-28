@@ -326,7 +326,7 @@ fn sample_perspective_mean3x3(
     weights: [f32; 3],
     values: &mut [u8; MAX_GRID_CELLS],
 ) -> EidosResult<usize> {
-    let count = sample_size * sample_size;
+    let count = (sample_size * sample_size).min(MAX_GRID_CELLS);
     let mut xs = [0.0f32; MAX_GRID_CELLS];
     let mut ys = [0.0f32; MAX_GRID_CELLS];
     perspective_cell_centres(corners, sample_size, weights, &mut xs, &mut ys);
@@ -350,10 +350,22 @@ fn sample_perspective_mean3x3(
             return Ok(count);
         }
     }
-    for index in 0..count {
-        values[index] = source.mean3x3(xs[index].round() as i32, ys[index].round() as i32)?;
-    }
+    sample_perspective_mean3x3_fallback(source, &xs[..count], &ys[..count], &mut values[..count])?;
     Ok(count)
+}
+
+#[cold]
+#[inline(never)]
+fn sample_perspective_mean3x3_fallback(
+    source: &GridSource<'_>,
+    xs: &[f32],
+    ys: &[f32],
+    values: &mut [u8],
+) -> EidosResult<()> {
+    for ((dst, &x), &y) in values.iter_mut().zip(xs).zip(ys) {
+        *dst = source.mean3x3(x.round() as i32, y.round() as i32)?;
+    }
+    Ok(())
 }
 
 /// Cells narrower than this, in pixels, are read at their exact centres
@@ -646,7 +658,9 @@ pub(crate) fn border_bright_count(
 ) -> (u32, u32) {
     let n = sample_size;
     let band = border_bits.min(n);
-    let grid = &grid[..n * n];
+    let Some(grid) = grid.get(..n * n) else {
+        return (0, 0);
+    };
     let mut bright = 0u32;
     let mut add = |cells: &[u8]| {
         for &value in cells {
@@ -673,6 +687,59 @@ pub(crate) fn border_bright_count(
         }
     }
     ((n * n - (n - 2 * band) * (n - 2 * band)) as u32, bright)
+}
+
+/// Single-pass branch-free `(border_min, border_max, pay_min, pay_max)` over
+/// an `n x n` sampled grid with `border_bits` border ring, avoiding per-cell
+/// ring membership tests so flat patches, hollow frames, and bright-bordered
+/// dark clutter can reject before running Otsu.
+#[inline]
+pub(crate) fn grid_border_payload_extrema(
+    grid: &[u8],
+    sample_size: usize,
+    border_bits: usize,
+) -> (u8, u8, u8, u8) {
+    let n = sample_size;
+    let band = border_bits.min(n);
+    let Some(grid) = grid.get(..n * n) else {
+        return (u8::MAX, 0, u8::MAX, 0);
+    };
+    let (mut bmin, mut bmax) = (u8::MAX, 0u8);
+    let (mut pmin, mut pmax) = (u8::MAX, 0u8);
+    if band * 2 >= n {
+        for &v in grid {
+            bmin = bmin.min(v);
+            bmax = bmax.max(v);
+        }
+        return (bmin, bmax, pmin, pmax);
+    }
+    for &v in &grid[..band * n] {
+        bmin = bmin.min(v);
+        bmax = bmax.max(v);
+    }
+    for &v in &grid[(n - band) * n..] {
+        bmin = bmin.min(v);
+        bmax = bmax.max(v);
+    }
+    let mid_end = (n - band) * n;
+    let mut row_off = band * n;
+    while row_off < mid_end {
+        let row = &grid[row_off..row_off + n];
+        for &v in &row[..band] {
+            bmin = bmin.min(v);
+            bmax = bmax.max(v);
+        }
+        for &v in &row[band..n - band] {
+            pmin = pmin.min(v);
+            pmax = pmax.max(v);
+        }
+        for &v in &row[n - band..] {
+            bmin = bmin.min(v);
+            bmax = bmax.max(v);
+        }
+        row_off += n;
+    }
+    (bmin, bmax, pmin, pmax)
 }
 
 /// Otsu split of `values`: the largest level of the dark class. A value is
@@ -802,20 +869,35 @@ pub(crate) fn payload_key_above(
     dark_level: i16,
 ) -> u64 {
     let byte_count = packed_marker_bytes(marker_size as u8);
-    if byte_count == 0 || marker_size == 0 {
+    if byte_count == 0
+        || marker_size == 0
+        || sample_size == 0
+        || border_bits.saturating_add(marker_size) > sample_size
+    {
         return 0;
     }
+    let start_row = border_bits.saturating_mul(sample_size);
+    let end_row = border_bits
+        .saturating_add(marker_size)
+        .saturating_mul(sample_size);
+    let Some(rows_slice) = values.get(start_row..end_row) else {
+        return 0;
+    };
     let mut key = 0u64;
     let mut bit = 1u64 << (byte_count * 8 - 1);
-    for y in 0..marker_size {
-        let row_start = (y + border_bits) * sample_size + border_bits;
-        let row = &values[row_start..row_start + marker_size];
-        for &v in row {
-            if i16::from(v) > dark_level {
-                key |= bit;
+    let mut row_off = 0usize;
+    while row_off < rows_slice.len() {
+        if let Some(payload_row) =
+            rows_slice.get(row_off + border_bits..row_off + border_bits + marker_size)
+        {
+            for &v in payload_row {
+                if i16::from(v) > dark_level {
+                    key |= bit;
+                }
+                bit >>= 1;
             }
-            bit >>= 1;
         }
+        row_off += sample_size;
     }
     key
 }

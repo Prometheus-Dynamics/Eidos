@@ -96,6 +96,7 @@ impl QuadDecoder {
     /// `self.nearest_distance(key) <= max_dist`, using O(1) popcount-bound
     /// rejection, O(1) / 16-probe Hamming-1 lookup for 4×4 dictionaries, and
     /// narrow popcount-bucket scanning with `fast_popcount` + early exit.
+    #[inline(never)]
     pub(crate) fn has_code_within(&self, key: u64, max_dist: u32) -> bool {
         if self.tables.exact_keys.is_empty() {
             return false;

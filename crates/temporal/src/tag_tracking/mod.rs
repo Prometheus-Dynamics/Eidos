@@ -517,6 +517,7 @@ impl TagTracker {
     /// Plans the next frame of a `frame_width` x `frame_height` stream.
     /// `change` is the frame's change measure (see
     /// [`TagTrackerConfig::change_threshold`]), `None` when unknown.
+    #[inline(never)]
     pub fn plan_frame(
         &mut self,
         frame_width: u32,
@@ -633,6 +634,8 @@ impl TagTracker {
     /// full-search frame: true unless `full` (the frame's full-search
     /// detections, before the window pass) reports the track. Call after
     /// [`Self::update`] on a full-search frame. No allocation.
+    #[cold]
+    #[inline(never)]
     pub fn mark_window_only<I>(&mut self, full: I)
     where
         I: IntoIterator<Item = (u32, [PointF; 4])> + Clone,
@@ -651,6 +654,8 @@ impl TagTracker {
     /// frame through one of `sightings` (detections read from
     /// full-resolution quads), and clears it once a held track's mean side
     /// reaches `release_side`. Call after [`Self::update`]. No allocation.
+    #[cold]
+    #[inline(never)]
     pub fn mark_full_res_sightings<I>(&mut self, sightings: I, release_side: f32)
     where
         I: IntoIterator<Item = (u32, [PointF; 4])> + Clone,
@@ -871,61 +876,93 @@ impl TagTracker {
     {
         let frame = self.plan.frame;
         let mut update = TrackUpdate::default();
-        self.matched.clear();
-        self.matched.resize(self.tracks.len(), false);
         let known = self.tracks.len();
+        self.matched.clear();
+        self.matched.resize(known, false);
         for (id, corners) in detections {
-            let observed = centre(&corners);
-            let mut best: Option<(usize, f32)> = None;
-            for index in 0..known {
-                if self.matched[index] || self.tracks[index].id != id {
-                    continue;
-                }
-                let track = &self.tracks[index];
-                let predicted = self.predicted_corners(track, frame);
-                let d = distance(observed, centre(&predicted));
-                if d <= self.gate(track, &predicted) && best.is_none_or(|(_, b)| d < b) {
-                    best = Some((index, d));
-                }
+            self.update_detection(frame, known, id, corners, &mut update);
+        }
+        if update.matched < known {
+            self.age_unmatched_tracks(&mut update);
+        }
+        self.unreadable.clear();
+        self.rois.clear();
+        update
+    }
+
+    #[inline(never)]
+    fn update_detection(
+        &mut self,
+        frame: u64,
+        known: usize,
+        id: u32,
+        corners: [PointF; 4],
+        update: &mut TrackUpdate,
+    ) {
+        let observed = centre(&corners);
+        let mut best: Option<(usize, f32)> = None;
+        for index in 0..known {
+            if self.matched[index] || self.tracks[index].id != id {
+                continue;
             }
-            match best {
-                Some((index, _)) => {
-                    self.matched[index] = true;
-                    let track = &mut self.tracks[index];
-                    let gap = (frame
-                        .saturating_sub(track.last_seen)
-                        .clamp(1, u64::from(u32::MAX)) as u32) as f32;
-                    track.velocity = core::array::from_fn(|k| PointF {
-                        x: (corners[k].x - track.corners[k].x) / gap,
-                        y: (corners[k].y - track.corners[k].y) / gap,
-                    });
-                    track.corners = corners;
-                    track.last_seen = frame;
-                    track.hits += 1;
-                    track.missed = 0;
-                    track.blind = 0;
-                    update.matched += 1;
-                }
-                None if self.tracks.len() < self.config.max_tracks => {
-                    self.tracks.push(TagTrack {
-                        key: self.next_key,
-                        id,
-                        corners,
-                        velocity: [PointF::default(); 4],
-                        last_seen: frame,
-                        first_seen: frame,
-                        hits: 1,
-                        missed: 0,
-                        blind: 0,
-                        window_only: false,
-                        full_res: false,
-                    });
-                    self.next_key += 1;
-                    update.started += 1;
-                }
-                None => update.overflow += 1,
+            let track = &self.tracks[index];
+            let predicted = self.predicted_corners(track, frame);
+            let d_sq = distance_sq(observed, centre(&predicted));
+            let gate = self.gate(track, &predicted);
+            if d_sq <= gate * gate && best.is_none_or(|(_, b_sq)| d_sq < b_sq) {
+                best = Some((index, d_sq));
             }
         }
+        match best {
+            Some((index, _)) => {
+                self.matched[index] = true;
+                let track = &mut self.tracks[index];
+                let gap_u32 = frame
+                    .saturating_sub(track.last_seen)
+                    .clamp(1, u64::from(u32::MAX)) as u32;
+                track.velocity = if gap_u32 == 1 {
+                    core::array::from_fn(|k| PointF {
+                        x: corners[k].x - track.corners[k].x,
+                        y: corners[k].y - track.corners[k].y,
+                    })
+                } else {
+                    let inv_gap = 1.0 / gap_u32 as f32;
+                    core::array::from_fn(|k| PointF {
+                        x: (corners[k].x - track.corners[k].x) * inv_gap,
+                        y: (corners[k].y - track.corners[k].y) * inv_gap,
+                    })
+                };
+                track.corners = corners;
+                track.last_seen = frame;
+                track.hits += 1;
+                track.missed = 0;
+                track.blind = 0;
+                update.matched += 1;
+            }
+            None if self.tracks.len() < self.config.max_tracks => {
+                self.tracks.push(TagTrack {
+                    key: self.next_key,
+                    id,
+                    corners,
+                    velocity: [PointF::default(); 4],
+                    last_seen: frame,
+                    first_seen: frame,
+                    hits: 1,
+                    missed: 0,
+                    blind: 0,
+                    window_only: false,
+                    full_res: false,
+                });
+                self.next_key += 1;
+                update.started += 1;
+            }
+            None => update.overflow += 1,
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn age_unmatched_tracks(&mut self, update: &mut TrackUpdate) {
         // Age the tracks that were not seen; drop in place, keeping order.
         let max_missed = self.config.max_missed_frames;
         let recover = self.config.loss_search == LossSearch::Recover;
@@ -975,20 +1012,19 @@ impl TagTracker {
                 }
             }
             if keep {
-                self.tracks.swap(kept, index);
+                if kept != index {
+                    self.tracks.swap(kept, index);
+                }
                 kept += 1;
             }
             index += 1;
         }
         self.tracks.truncate(kept);
-        self.unreadable.clear();
         if !self.sliced_discovery_enabled()
             && ((update.missed > 0 && self.config.loss_search == LossSearch::NextFrame) || escalate)
         {
             self.add_pending(FullSearchReason::TrackLost);
         }
-        self.rois.clear();
-        update
     }
 }
 
@@ -1015,8 +1051,15 @@ fn centre(corners: &[PointF; 4]) -> PointF {
     }
 }
 
+#[inline]
+fn distance_sq(a: PointF, b: PointF) -> f32 {
+    let dx = a.x - b.x;
+    let dy = a.y - b.y;
+    dx * dx + dy * dy
+}
+
 fn distance(a: PointF, b: PointF) -> f32 {
-    ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
+    distance_sq(a, b).sqrt()
 }
 
 fn mean_side(corners: &[PointF; 4]) -> f32 {

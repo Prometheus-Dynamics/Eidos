@@ -857,34 +857,11 @@ pub(crate) fn radius3_row_bits_into_runs<const STRIDE: usize>(
             let src = &src_data[middle_start..middle_end];
             let adj_shift = i32::from(raise) - i32::from(lower);
             if invert != 0 {
-                if count == 49 {
-                    radius_interior_sliding_to_runs::<7, true, 49>(
-                        src,
-                        sums,
-                        49,
-                        i32::from(half),
-                        adj_shift,
-                        middle_start,
-                        run_start,
-                        runs,
-                    );
-                } else {
-                    radius_interior_sliding_to_runs::<7, true, 0>(
-                        src,
-                        sums,
-                        i32::from(count),
-                        i32::from(half),
-                        adj_shift,
-                        middle_start,
-                        run_start,
-                        runs,
-                    );
-                }
-            } else if count == 49 {
-                radius_interior_sliding_to_runs::<7, false, 49>(
+                radius_interior_sliding_to_runs_core::<true>(
+                    7,
                     src,
                     sums,
-                    49,
+                    i32::from(count),
                     i32::from(half),
                     adj_shift,
                     middle_start,
@@ -892,7 +869,8 @@ pub(crate) fn radius3_row_bits_into_runs<const STRIDE: usize>(
                     runs,
                 );
             } else {
-                radius_interior_sliding_to_runs::<7, false, 0>(
+                radius_interior_sliding_to_runs_core::<false>(
+                    7,
                     src,
                     sums,
                     i32::from(count),
@@ -1101,13 +1079,7 @@ fn radius3_interior_bytes_sliding32<const STRIDE: usize>(
 /// saturating arithmetic, and 64-bit word shifts; fast-skips uniform background
 /// (`word == 0`) and uniform foreground (`word == u32::MAX`) 32-pixel spans in
 /// a single branch. Bit-exact to the rounded-mean threshold rule.
-#[cfg(any(
-    all(
-        target_pointer_width = "32",
-        not(all(feature = "neon", target_arch = "arm", target_os = "linux"))
-    ),
-    test
-))]
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
 fn radius_interior_sliding_to_runs<
@@ -1124,57 +1096,150 @@ fn radius_interior_sliding_to_runs<
     run_start: &mut usize,
     runs: &mut CompactRunImage,
 ) {
+    let count_i32 = if FIXED_COUNT != 0 { FIXED_COUNT } else { count };
+    radius_interior_sliding_to_runs_core::<INVERT>(
+        WINDOW_W, src, sums, count_i32, half, adj_shift, base_x, run_start, runs,
+    );
+}
+
+/// Shared 32-bit MCU interior sliding-window threshold-to-runs kernel for both
+/// radius-3 (`window_w == 7`) and radius-5 (`window_w == 11`) rows.
+///
+/// Aligns `src` to a 4-byte boundary and sweeps all aligned 4-pixel `u32`
+/// words up to `src.len() - 1` in chunks of up to 8 words (`32` px) using
+/// native aligned `lw` loads and branchless full/empty-chunk run merging,
+/// collapsing 8 monomorphizations into 2 shared `#[inline(never)]` kernels.
+#[cfg(any(
+    all(
+        target_pointer_width = "32",
+        not(all(feature = "neon", target_arch = "arm", target_os = "linux"))
+    ),
+    test
+))]
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn radius_interior_sliding_to_runs_core<const INVERT: bool>(
+    window_w: usize,
+    src: &[u8],
+    sums: &[u16],
+    count_i32: i32,
+    half: i32,
+    adj_shift: i32,
+    base_x: usize,
+    run_start: &mut usize,
+    runs: &mut CompactRunImage,
+) {
     const NO_RUN: usize = usize::MAX;
     let n = src.len();
-    if n == 0 {
+    if n == 0 || sums.len() < window_w.saturating_add(n - 1) {
         return;
     }
-    let count_i32 = if FIXED_COUNT != 0 { FIXED_COUNT } else { count };
     let mut adj_window = half - adj_shift + i32::from(INVERT);
-    for &s in &sums[..WINDOW_W] {
+    for &s in &sums[..window_w] {
         adj_window += i32::from(s);
     }
 
     let last = n - 1;
-    let leave = &sums[..last];
-    let enter = &sums[WINDOW_W..WINDOW_W + last];
-    let chunks = last / 32;
     let mut pos = 0usize;
     let mut cur_run = *run_start;
     runs.with_reserved_row(n / 2 + 2, |writer| {
-        for ((s_chunk, l_chunk), e_chunk) in src[..chunks * 32]
-            .chunks_exact(32)
-            .zip(leave[..chunks * 32].chunks_exact(32))
-            .zip(enter[..chunks * 32].chunks_exact(32))
-        {
-            let mut word = 0u32;
-            for b in 0..32 {
-                let threshold = i32::from(s_chunk[b]) * count_i32;
-                let fg = if INVERT {
-                    threshold < adj_window
-                } else {
-                    adj_window < threshold
-                };
-                word |= u32::from(fg) << b;
-                adj_window += i32::from(e_chunk[b]) - i32::from(l_chunk[b]);
-            }
-            let x = base_x + pos;
-            if word == 0 {
-                if cur_run != NO_RUN {
-                    writer.push(crate::types::RowRun {
-                        start_x: cur_run as u16,
-                        end_x: x as u16,
-                    });
-                    cur_run = NO_RUN;
+        let align_rem = (4 - ((src.as_ptr() as usize) & 3)) & 3;
+        if last >= align_rem + 4 {
+            if align_rem > 0 {
+                let mut prefix_word = 0u32;
+                for b in 0..align_rem {
+                    let threshold = i32::from(src[b]) * count_i32;
+                    let fg = if INVERT {
+                        threshold < adj_window
+                    } else {
+                        adj_window < threshold
+                    };
+                    prefix_word |= u32::from(fg) << b;
+                    adj_window += i32::from(sums[window_w + b]) - i32::from(sums[b]);
                 }
-            } else if word == u32::MAX {
-                if cur_run == NO_RUN {
-                    cur_run = x;
-                }
-            } else {
-                cur_run = append_bit_runs_u32(word, 32, x, cur_run, writer);
+                cur_run = append_bit_runs_u32(prefix_word, align_rem, base_x, cur_run, writer);
+                pos = align_rem;
             }
-            pos += 32;
+            let mut rem_words = (last - pos) / 4;
+            #[allow(unsafe_code)]
+            // SAFETY: `pos == align_rem` makes `src.as_ptr().add(pos)` 4-byte
+            // aligned; `pos + rem_words * 4 <= last < n == src.len()`, and
+            // `window_w + pos + rem_words * 4 <= window_w + last <= sums.len()`.
+            unsafe {
+                let mut sp = src.as_ptr().add(pos).cast::<u32>();
+                let mut lp = sums.as_ptr().add(pos);
+                let mut ep = sums.as_ptr().add(pos + window_w);
+                while rem_words > 0 {
+                    let chunk_words = rem_words.min(8);
+                    let mut word = 0u32;
+                    let mut shift = 0u32;
+                    for _ in 0..chunk_words {
+                        let sw = u32::from_le(*sp);
+                        sp = sp.add(1);
+                        let p0 = (sw & 0xFF) as i32;
+                        let p1 = ((sw >> 8) & 0xFF) as i32;
+                        let p2 = ((sw >> 16) & 0xFF) as i32;
+                        let p3 = (sw >> 24) as i32;
+
+                        let fg0 = if INVERT {
+                            p0 * count_i32 < adj_window
+                        } else {
+                            adj_window < p0 * count_i32
+                        };
+                        adj_window += i32::from(*ep) - i32::from(*lp);
+
+                        let fg1 = if INVERT {
+                            p1 * count_i32 < adj_window
+                        } else {
+                            adj_window < p1 * count_i32
+                        };
+                        adj_window += i32::from(*ep.add(1)) - i32::from(*lp.add(1));
+
+                        let fg2 = if INVERT {
+                            p2 * count_i32 < adj_window
+                        } else {
+                            adj_window < p2 * count_i32
+                        };
+                        adj_window += i32::from(*ep.add(2)) - i32::from(*lp.add(2));
+
+                        let fg3 = if INVERT {
+                            p3 * count_i32 < adj_window
+                        } else {
+                            adj_window < p3 * count_i32
+                        };
+                        adj_window += i32::from(*ep.add(3)) - i32::from(*lp.add(3));
+
+                        lp = lp.add(4);
+                        ep = ep.add(4);
+                        let nib = u32::from(fg0)
+                            | (u32::from(fg1) << 1)
+                            | (u32::from(fg2) << 2)
+                            | (u32::from(fg3) << 3);
+                        word |= nib << shift;
+                        shift += 4;
+                    }
+                    let chunk_bits = chunk_words * 4;
+                    let full_mask = u32::MAX >> (32 - chunk_bits);
+                    let x = base_x + pos;
+                    if word == 0 {
+                        if cur_run != NO_RUN {
+                            writer.push(crate::types::RowRun {
+                                start_x: cur_run as u16,
+                                end_x: x as u16,
+                            });
+                            cur_run = NO_RUN;
+                        }
+                    } else if word == full_mask {
+                        if cur_run == NO_RUN {
+                            cur_run = x;
+                        }
+                    } else {
+                        cur_run = append_bit_runs_u32(word, chunk_bits, x, cur_run, writer);
+                    }
+                    pos += chunk_bits;
+                    rem_words -= chunk_words;
+                }
+            }
         }
 
         let rem = n - pos;
@@ -1188,7 +1253,7 @@ fn radius_interior_sliding_to_runs<
                 adj_window < threshold
             };
             word |= u32::from(fg) << b;
-            adj_window += i32::from(enter[k]) - i32::from(leave[k]);
+            adj_window += i32::from(sums[window_w + k]) - i32::from(sums[k]);
         }
         let last_threshold = i32::from(src[last]) * count_i32;
         let last_fg = if INVERT {
@@ -1902,34 +1967,11 @@ pub(crate) fn adaptive_mean_radius5_threshold_luma_row_compact_runs_u16<const ST
                 let count_i32 = count as i32;
                 let adj_shift = (i32::from(offset) + 1) * count_i32;
                 if invert {
-                    if count_i32 == 121 {
-                        radius_interior_sliding_to_runs::<11, true, 121>(
-                            src,
-                            sums,
-                            121,
-                            half_count as i32,
-                            adj_shift,
-                            x,
-                            &mut run_start,
-                            runs,
-                        );
-                    } else {
-                        radius_interior_sliding_to_runs::<11, true, 0>(
-                            src,
-                            sums,
-                            count_i32,
-                            half_count as i32,
-                            adj_shift,
-                            x,
-                            &mut run_start,
-                            runs,
-                        );
-                    }
-                } else if count_i32 == 121 {
-                    radius_interior_sliding_to_runs::<11, false, 121>(
+                    radius_interior_sliding_to_runs_core::<true>(
+                        11,
                         src,
                         sums,
-                        121,
+                        count_i32,
                         half_count as i32,
                         adj_shift,
                         x,
@@ -1937,7 +1979,8 @@ pub(crate) fn adaptive_mean_radius5_threshold_luma_row_compact_runs_u16<const ST
                         runs,
                     );
                 } else {
-                    radius_interior_sliding_to_runs::<11, false, 0>(
+                    radius_interior_sliding_to_runs_core::<false>(
+                        11,
                         src,
                         sums,
                         count_i32,

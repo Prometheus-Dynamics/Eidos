@@ -1,9 +1,10 @@
 use super::border::decode_masked_border;
 use super::grid::{
     CellPlacement, GridSource, MAX_GRID_CELLS, PERSPECTIVE_POINT_MAX_CELL_PX,
-    POINT_SAMPLE_MAX_CELL_PX, cell_pitch_ge, cell_pitch_lt, key_bit_for_index, off_frame_cells,
-    otsu_dark_level, payload_key_above, projective_weights, quad_corners_f32,
-    sample_full_grid_mean3x3_at, sample_full_grid_nearest_at, sample_full_grid_point_at,
+    POINT_SAMPLE_MAX_CELL_PX, border_bright_count, cell_pitch_ge, cell_pitch_lt,
+    grid_border_payload_extrema, key_bit_for_index, off_frame_cells, otsu_dark_level,
+    payload_key_above, projective_weights, quad_corners_f32, sample_full_grid_mean3x3_at,
+    sample_full_grid_nearest_at, sample_full_grid_point_at,
 };
 use super::*;
 use crate::decode::luma_plane::StridedLumaGuard;
@@ -1683,45 +1684,46 @@ fn decode_quads_into(
                         sample_size,
                         placement,
                         &mut grid,
-                    )?;
+                    )?
+                    .min(MAX_GRID_CELLS);
                     clock.lap(&mut phases.sample);
-                    let mut fmin = u8::MAX;
-                    let mut fmax = 0u8;
-                    for &v in &grid[..fast_count] {
-                        fmin = fmin.min(v);
-                        fmax = fmax.max(v);
-                    }
+                    let (bmin, bmax, pay_min, pay_max) =
+                        grid_border_payload_extrema(&grid[..fast_count], sample_size, border_bits);
+                    let fmin = bmin.min(pay_min);
+                    let fmax = bmax.max(pay_max);
                     let fcontrast = fmax.saturating_sub(fmin);
                     let flat_floor = validation.map_or(6u8, |cfg| (cfg.min_contrast / 2).max(6));
+                    let has_border = border_bits > 0 && border_bits * 2 < sample_size;
                     if fcontrast < flat_floor {
                         grid_count = fast_count;
                         near_miss = false;
                         fast_result = Some(Err(DecodeReject::BorderNotDark));
+                    } else if require_dark_border && has_border && bmin > pay_max {
+                        // Every border cell is strictly brighter than every payload cell:
+                        // bright-bordered dark clutter cannot satisfy a dark border.
+                        grid_count = fast_count;
+                        near_miss = false;
+                        fast_result = Some(Err(DecodeReject::BorderNotDark));
+                    } else if has_border && pay_max.saturating_sub(pay_min) < flat_floor {
+                        // Hollow dark-bordered frame / window / monitor bezel with a
+                        // uniform interior cannot match any fiducial code (skip Otsu).
+                        grid_count = fast_count;
+                        near_miss = false;
+                        fast_result = Some(Err(DecodeReject::TooManyCorrections {
+                            best_distance: u8::MAX,
+                            max: decoder.max_correction_bits,
+                        }));
                     } else if let Some(dark_level) = otsu_dark_level(&grid[..fast_count]) {
-                        let mut bright_border = 0usize;
-                        let mut total_border = 0usize;
-                        let mut pay_min = u8::MAX;
-                        let mut pay_max = 0u8;
-                        for gy in 0..sample_size {
-                            let row_border = border_bits > 0
-                                && (gy < border_bits || gy + border_bits >= sample_size);
-                            let row_off = gy * sample_size;
-                            for gx in 0..sample_size {
-                                let v = grid[row_off + gx];
-                                if row_border
-                                    || (border_bits > 0
-                                        && (gx < border_bits || gx + border_bits >= sample_size))
-                                {
-                                    total_border += 1;
-                                    if v > dark_level {
-                                        bright_border += 1;
-                                    }
-                                } else {
-                                    pay_min = pay_min.min(v);
-                                    pay_max = pay_max.max(v);
-                                }
-                            }
-                        }
+                        let (total_border, bright_border) = if require_dark_border && has_border {
+                            border_bright_count(
+                                &grid[..fast_count],
+                                sample_size,
+                                border_bits,
+                                dark_level,
+                            )
+                        } else {
+                            (0, 0)
+                        };
                         if require_dark_border
                             && total_border > 0
                             && bright_border * 100 > total_border * 70
@@ -1729,55 +1731,51 @@ fn decode_quads_into(
                             grid_count = fast_count;
                             near_miss = false;
                             fast_result = Some(Err(DecodeReject::BorderNotDark));
-                        } else if pay_max.saturating_sub(pay_min) < flat_floor {
-                            // Hollow dark-bordered frame / window / monitor bezel with a
-                            // uniform interior cannot match any fiducial code.
-                            grid_count = fast_count;
-                            near_miss = false;
-                            fast_result = Some(Err(DecodeReject::TooManyCorrections {
-                                best_distance: u8::MAX,
-                                max: decoder.max_correction_bits,
-                            }));
-                        } else if let Ok(decoded) = otsu_level_decode_timed(
-                            decoder,
-                            &grid[..fast_count],
-                            Some(dark_level),
-                            sample_size,
-                            border_bits,
-                            marker_size,
-                            sampler.config.threshold,
-                            require_dark_border,
-                            &mut clock,
-                            &mut phases,
-                        ) && decoded.hamming_distance <= retry_above
+                        } else if !(require_dark_border
+                            && total_border > 0
+                            && bright_border * 100 > total_border * MAX_BRIGHT_BORDER_PERCENT)
                         {
-                            let valid_ok = match validation {
-                                None => true,
-                                Some(cfg) => {
-                                    let cand = ArucoDetection2d {
-                                        id: decoded.id,
-                                        rotation: decoded.rotation,
-                                        hamming_distance: decoded.hamming_distance,
-                                        quad: quad_value,
-                                    };
-                                    validate_marker(
-                                        decoder.dictionary,
-                                        cfg,
-                                        sampler.config.border_bits,
-                                        source,
-                                        frame_size,
-                                        &cand,
-                                        sample_corners,
-                                        placement,
-                                        &mut grid,
-                                        fast_count,
-                                    )?
-                                    .is_ok()
+                            clock.lap(&mut phases.otsu);
+                            let key = payload_key_above(
+                                &grid[..fast_count],
+                                sample_size,
+                                border_bits,
+                                marker_size,
+                                i16::from(dark_level),
+                            );
+                            let decoded = decoder.decode_packed_key(key);
+                            clock.lap(&mut phases.bit_match);
+                            if let Ok(decoded) = decoded
+                                && decoded.hamming_distance <= retry_above
+                            {
+                                let valid_ok = match validation {
+                                    None => true,
+                                    Some(cfg) => {
+                                        let cand = ArucoDetection2d {
+                                            id: decoded.id,
+                                            rotation: decoded.rotation,
+                                            hamming_distance: decoded.hamming_distance,
+                                            quad: quad_value,
+                                        };
+                                        validate_marker(
+                                            decoder.dictionary,
+                                            cfg,
+                                            sampler.config.border_bits,
+                                            source,
+                                            frame_size,
+                                            &cand,
+                                            sample_corners,
+                                            placement,
+                                            &mut grid,
+                                            fast_count,
+                                        )?
+                                        .is_ok()
+                                    }
+                                };
+                                if valid_ok {
+                                    grid_count = fast_count;
+                                    fast_result = Some(Ok(decoded));
                                 }
-                            };
-                            if valid_ok {
-                                grid_count = fast_count;
-                                fast_result = Some(Ok(decoded));
                             }
                         }
                     } else if require_dark_border {
@@ -1815,7 +1813,8 @@ fn decode_quads_into(
                             placement,
                             &mut grid,
                         )?,
-                    };
+                    }
+                    .min(MAX_GRID_CELLS);
                     clock.lap(&mut phases.sample);
                     // The grid's min/max span and Otsu level, read once: uniform
                     // interior cell blobs (`grid_contrast == 0`) skip the 256-bin
@@ -1974,11 +1973,7 @@ fn decode_quads_into(
                     .expect("adaptive rows are initialized");
                 decode_legacy_adaptive_quad(decoder, sampler, rows, &quad_value)?
             } else {
-                let packed = sampler.sample_packed_bytes(BitGridSamplerArgs {
-                    frame,
-                    quad: &quad_value,
-                })?;
-                decoder.decode_packed_bytes(packed)
+                decode_legacy_packed_quad(decoder, sampler, frame, &quad_value)?
             };
             if !(grid_sample_mode && grid_source.is_some()) {
                 clock.lap(&mut phases.sample);
@@ -2311,6 +2306,21 @@ fn decode_weak_refine_retry(
     } else {
         Ok(first)
     }
+}
+
+#[cold]
+#[inline(never)]
+fn decode_legacy_packed_quad(
+    decoder: &QuadDecoder,
+    sampler: &mut BitGridSampler,
+    frame: &FrameLease,
+    quad_value: &ArucoQuad,
+) -> EidosResult<Result<crate::DecodedMarker, DecodeReject>> {
+    let packed = sampler.sample_packed_bytes(BitGridSamplerArgs {
+        frame,
+        quad: quad_value,
+    })?;
+    Ok(decoder.decode_packed_bytes(packed))
 }
 
 #[cold]
