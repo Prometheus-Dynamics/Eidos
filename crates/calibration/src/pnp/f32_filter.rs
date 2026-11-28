@@ -28,27 +28,56 @@ pub struct OneEuroPoseConfigF32 {
     pub rot_beta: f32,
     /// Low-pass cutoff frequency for the velocity estimator, in Hz.
     pub d_cutoff_hz: f32,
+    /// Whether to apply 1-Euro low-pass filtering to 3D translation (default:
+    /// `true`). Set `false` for zero-lag AR overlays so projected 3D cube base
+    /// corners stay pixel-locked to moving tags without trailing behind.
+    pub filter_translation: bool,
+    /// Geodesic rotation jump threshold in radians (`<= 0.0` disables snapping).
+    /// When a single-frame orientation jump exceeds `snap_angle_rad` (e.g.
+    /// `35 deg` on an IPPE branch switch), the rotation filter snaps directly
+    /// to the new orientation instead of slowly SLERP-swiveling across frames.
+    pub snap_angle_rad: f32,
 }
 
 impl OneEuroPoseConfigF32 {
     /// Balanced robot-localization default (`min_cutoff = 1.5 Hz`,
     /// `pos_beta = 15.0 Hz/(m/s)`, `rot_beta = 5.0 Hz/(rad/s)`,
-    /// `d_cutoff = 1.0 Hz`).
+    /// `d_cutoff = 1.0 Hz`, translation filtered, no snap).
     pub const DEFAULT: Self = Self {
         min_cutoff_hz: 1.5,
         pos_beta: 15.0,
         rot_beta: 5.0,
         d_cutoff_hz: 1.0,
+        filter_translation: true,
+        snap_angle_rad: 0.0,
     };
 
-    /// Responsive AR-overlay preset tuned for smooth 3D cube / axis overlays
-    /// at 30–120 FPS (`min_cutoff = 1.2 Hz`, `pos_beta = 20.0`,
-    /// `rot_beta = 6.0`, `d_cutoff = 1.0 Hz`).
+    /// Smooth AR-overlay preset for gentle motion at 30–120 FPS
+    /// (`min_cutoff = 1.2 Hz`, `pos_beta = 20.0`, `rot_beta = 6.0`,
+    /// `d_cutoff = 1.0 Hz`, translation filtered).
     pub const AR_OVERLAY: Self = Self {
         min_cutoff_hz: 1.2,
         pos_beta: 20.0,
         rot_beta: 6.0,
         d_cutoff_hz: 1.0,
+        filter_translation: true,
+        snap_angle_rad: 0.0,
+    };
+
+    /// Crisp zero-lag AR-overlay preset for live moving tags:
+    /// - `filter_translation: false`: 0-frame lag on 3D translation so
+    ///   projected AR base corners never detach or trail behind moving tags.
+    /// - Light, fast-reacting rotation smoothing (`min_cutoff = 4.0 Hz`,
+    ///   `rot_beta = 12.0`, `d_cutoff = 4.0 Hz`) suppresses static jitter.
+    /// - `snap_angle_rad = 35 deg` (`0.6109 rad`): snaps immediately on large
+    ///   orientation jumps or branch switches instead of slowly SLERP-swiveling.
+    pub const AR_ZERO_LAG: Self = Self {
+        min_cutoff_hz: 4.0,
+        pos_beta: 0.0,
+        rot_beta: 12.0,
+        d_cutoff_hz: 4.0,
+        filter_translation: false,
+        snap_angle_rad: 0.610_865_24,
     };
 }
 
@@ -278,25 +307,32 @@ impl Se3OneEuroFilterF32 {
         let min_fc = self.config.min_cutoff_hz.max(1e-4);
 
         // 1. Translation: vector speed drives shared isotropic cutoff so 3D
-        //    trajectory direction is preserved without per-axis phase skew.
-        let vx = (translation[0] - self.pos[0]) * inv_dt;
-        let vy = (translation[1] - self.pos[1]) * inv_dt;
-        let vz = (translation[2] - self.pos[2]) * inv_dt;
-        self.d_pos[0] += alpha_d * (vx - self.d_pos[0]);
-        self.d_pos[1] += alpha_d * (vy - self.d_pos[1]);
-        self.d_pos[2] += alpha_d * (vz - self.d_pos[2]);
-        let speed_sq = self.d_pos[0] * self.d_pos[0]
-            + self.d_pos[1] * self.d_pos[1]
-            + self.d_pos[2] * self.d_pos[2];
-        let speed = sqrt_nonneg_f32(speed_sq);
-        let pos_fc = min_fc + self.config.pos_beta.max(0.0) * speed;
-        let alpha_pos = one_euro_alpha_f32(dt_s, pos_fc);
-        self.pos[0] += alpha_pos * (translation[0] - self.pos[0]);
-        self.pos[1] += alpha_pos * (translation[1] - self.pos[1]);
-        self.pos[2] += alpha_pos * (translation[2] - self.pos[2]);
+        //    trajectory direction is preserved without per-axis phase skew
+        //    (or pass through at zero lag when `filter_translation == false`).
+        if self.config.filter_translation {
+            let vx = (translation[0] - self.pos[0]) * inv_dt;
+            let vy = (translation[1] - self.pos[1]) * inv_dt;
+            let vz = (translation[2] - self.pos[2]) * inv_dt;
+            self.d_pos[0] += alpha_d * (vx - self.d_pos[0]);
+            self.d_pos[1] += alpha_d * (vy - self.d_pos[1]);
+            self.d_pos[2] += alpha_d * (vz - self.d_pos[2]);
+            let speed_sq = self.d_pos[0] * self.d_pos[0]
+                + self.d_pos[1] * self.d_pos[1]
+                + self.d_pos[2] * self.d_pos[2];
+            let speed = sqrt_nonneg_f32(speed_sq);
+            let pos_fc = min_fc + self.config.pos_beta.max(0.0) * speed;
+            let alpha_pos = one_euro_alpha_f32(dt_s, pos_fc);
+            self.pos[0] += alpha_pos * (translation[0] - self.pos[0]);
+            self.pos[1] += alpha_pos * (translation[1] - self.pos[1]);
+            self.pos[2] += alpha_pos * (translation[2] - self.pos[2]);
+        } else {
+            self.pos = translation;
+            self.d_pos = [0.0; 3];
+        }
 
         // 2. Rotation: signed 3D angular velocity low-pass (cancels alternating
-        //    jitter while reacting immediately to steady turns) + fast SLERP.
+        //    jitter while reacting immediately to steady turns) + fast SLERP,
+        //    or instant snap when `theta > snap_angle_rad` (no slow swivel).
         let dot = self.quat_xyzw[0] * q_meas[0]
             + self.quat_xyzw[1] * q_meas[1]
             + self.quat_xyzw[2] * q_meas[2]
@@ -305,18 +341,24 @@ impl Se3OneEuroFilterF32 {
             q_meas = [-q_meas[0], -q_meas[1], -q_meas[2], -q_meas[3]];
         }
         let theta = geodesic_angle_aligned_f32(self.quat_xyzw, q_meas);
-        let rotvec = signed_rotvec_aligned_f32(self.quat_xyzw, q_meas, theta);
-        self.d_rot[0] += alpha_d * (rotvec[0] * inv_dt - self.d_rot[0]);
-        self.d_rot[1] += alpha_d * (rotvec[1] * inv_dt - self.d_rot[1]);
-        self.d_rot[2] += alpha_d * (rotvec[2] * inv_dt - self.d_rot[2]);
-        let rot_speed = sqrt_nonneg_f32(
-            self.d_rot[0] * self.d_rot[0]
-                + self.d_rot[1] * self.d_rot[1]
-                + self.d_rot[2] * self.d_rot[2],
-        );
-        let rot_fc = min_fc + self.config.rot_beta.max(0.0) * rot_speed;
-        let alpha_rot = one_euro_alpha_f32(dt_s, rot_fc);
-        self.quat_xyzw = quat_slerp_aligned_f32(self.quat_xyzw, q_meas, theta, alpha_rot);
+        let snap = self.config.snap_angle_rad;
+        if snap.is_finite() && snap > 0.0 && theta > snap {
+            self.quat_xyzw = q_meas;
+            self.d_rot = [0.0; 3];
+        } else {
+            let rotvec = signed_rotvec_aligned_f32(self.quat_xyzw, q_meas, theta);
+            self.d_rot[0] += alpha_d * (rotvec[0] * inv_dt - self.d_rot[0]);
+            self.d_rot[1] += alpha_d * (rotvec[1] * inv_dt - self.d_rot[1]);
+            self.d_rot[2] += alpha_d * (rotvec[2] * inv_dt - self.d_rot[2]);
+            let rot_speed = sqrt_nonneg_f32(
+                self.d_rot[0] * self.d_rot[0]
+                    + self.d_rot[1] * self.d_rot[1]
+                    + self.d_rot[2] * self.d_rot[2],
+            );
+            let rot_fc = min_fc + self.config.rot_beta.max(0.0) * rot_speed;
+            let alpha_rot = one_euro_alpha_f32(dt_s, rot_fc);
+            self.quat_xyzw = quat_slerp_aligned_f32(self.quat_xyzw, q_meas, theta, alpha_rot);
+        }
 
         (self.quat_xyzw, self.pos)
     }
@@ -358,6 +400,17 @@ impl TemporalTagPoseConfigF32 {
     pub const DEFAULT: Self = Self {
         one_euro: OneEuroPoseConfigF32::AR_OVERLAY,
         max_error_ratio: 3.5,
+        max_missed_frames: 12,
+    };
+
+    /// Crisp zero-lag AR-overlay preset for live moving tags:
+    /// [`OneEuroPoseConfigF32::AR_ZERO_LAG`] (unfiltered zero-lag translation,
+    /// light fast-reacting rotation smoothing, instant snap on `> 35 deg` jump)
+    /// and tighter `max_error_ratio = 1.8` so AR base corners never detach from
+    /// moving tags or slowly swivel on branch switches.
+    pub const AR_ZERO_LAG: Self = Self {
+        one_euro: OneEuroPoseConfigF32::AR_ZERO_LAG,
+        max_error_ratio: 1.8,
         max_missed_frames: 12,
     };
 }
@@ -866,5 +919,61 @@ mod tests {
             tracker.begin_frame();
         }
         assert_eq!(tracker.active_count(), 0);
+    }
+
+    #[test]
+    fn ar_zero_lag_preset_eliminates_translation_lag_and_snaps_large_rotations() {
+        let mut filter = Se3OneEuroFilterF32::new(OneEuroPoseConfigF32::AR_ZERO_LAG);
+        let dt = 1.0 / 30.0;
+        let q0 = quat_from_axis_angle([0.0, 1.0, 0.0], 0.0);
+        let (_, p0) = filter.update_quat(q0, [0.0, 0.0, 1.0], dt);
+        assert_eq!(p0, [0.0, 0.0, 1.0]);
+
+        // 1. Rapid translation motion at 30 FPS: `filter_translation == false`
+        //    must produce literally 0.0 mm translation lag on every frame!
+        for step in 1..=15 {
+            let target = [
+                step as f32 * 0.05,
+                -step as f32 * 0.03,
+                1.0 + step as f32 * 0.02,
+            ];
+            let (_, p) = filter.update_quat(q0, target, dt);
+            assert_eq!(p, target, "AR_ZERO_LAG must pass translation with zero lag");
+        }
+
+        // 2. Mild static rotation jitter (+/- 2 deg) is still damped smoothly.
+        let q_jit = quat_from_axis_angle([0.0, 1.0, 0.0], 2.0_f64.to_radians());
+        let (qf_jit, _) = filter.update_quat(q_jit, [0.75, -0.45, 1.3], dt);
+        let r_jit = Se3F32::from_quaternion_xyzw(qf_jit, [0.0; 3])
+            .expect("quat")
+            .rotation;
+        let r_id = Se3F32::from_quaternion_xyzw(q0, [0.0; 3])
+            .expect("id")
+            .rotation;
+        let jit_deg =
+            rotation_angle_between(&rot_f32_to_f64(r_jit), &rot_f32_to_f64(r_id)).to_degrees();
+        assert!(
+            jit_deg > 0.2 && jit_deg < 1.6,
+            "expected light static rotation damping on 2 deg jitter, got {jit_deg:.2} deg"
+        );
+
+        // 3. Large branch-switch jump (> 35 deg -> 55 deg): must snap immediately
+        //    on the same frame with zero SLERP swivel!
+        let q_jump = quat_from_axis_angle([0.0, 1.0, 0.0], 55.0_f64.to_radians());
+        let (qf_snap, _) = filter.update_quat(q_jump, [0.75, -0.45, 1.3], dt);
+        let r_snap = Se3F32::from_quaternion_xyzw(qf_snap, [0.0; 3])
+            .expect("snap")
+            .rotation;
+        let r_jump = Se3F32::from_quaternion_xyzw(q_jump, [0.0; 3])
+            .expect("jump")
+            .rotation;
+        let snap_err_deg =
+            rotation_angle_between(&rot_f32_to_f64(r_snap), &rot_f32_to_f64(r_jump)).to_degrees();
+        assert!(
+            snap_err_deg < 0.05,
+            "expected instant snap on >35 deg jump, residual={snap_err_deg:.3} deg"
+        );
+
+        assert!((TemporalTagPoseConfigF32::AR_ZERO_LAG.max_error_ratio - 1.8).abs() < 1e-6);
     }
 }

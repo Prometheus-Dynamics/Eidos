@@ -555,6 +555,16 @@ impl TemporalBoardPoseConfigF32 {
         single_tag_max_error_ratio: 3.5,
         max_missed_frames: 8,
     };
+
+    /// Crisp zero-lag AR-overlay preset for live moving boards: unfiltered
+    /// zero-lag translation, light fast-reacting rotation smoothing with
+    /// instant `> 35 deg` snap, and tighter `single_tag_max_error_ratio = 1.8`.
+    pub const AR_ZERO_LAG: Self = Self {
+        multitag: MultiTagConfigF32::DEFAULT,
+        smoother: OneEuroPoseConfigF32::AR_ZERO_LAG,
+        single_tag_max_error_ratio: 1.8,
+        max_missed_frames: 8,
+    };
 }
 
 impl Default for TemporalBoardPoseConfigF32 {
