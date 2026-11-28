@@ -174,6 +174,10 @@ pub struct RunComponentFilter<'a> {
     /// Optional tighter minimum bounding-box side (`max(width, height)`)
     /// enforced before run gathering and contour walking (`0` = use gate default).
     pub min_side_override: u32,
+    /// Skip components whose bounding box touches row `0` (interior top band seam).
+    pub clip_top: bool,
+    /// Skip components whose bounding box touches row `height - 1` (interior bottom band seam).
+    pub clip_bot: bool,
 }
 
 #[inline]
@@ -733,6 +737,7 @@ pub(crate) fn trace_run_outer_contours_filtered_with<S: ComponentSink>(
             proposal.root_of_set.resize(root_count, 0);
         }
         let min_side = gate.min_side.max(filter.min_side_override);
+        let max_y_clip = height.saturating_sub(1) as u16;
         for set in 0..root_count {
             let bounds = bounds[set];
             let up = parent[set];
@@ -740,7 +745,10 @@ pub(crate) fn trace_run_outer_contours_filtered_with<S: ComponentSink>(
             let (box_width, box_height) = bounds.size();
             let solid_too_large =
                 (gate.solid_max_side > 0) & (box_width.max(box_height) >= gate.solid_max_side);
+            let seam_clipped = (filter.clip_top & (bounds.min_y == 0))
+                | (filter.clip_bot & (bounds.max_y >= max_y_clip));
             let mut traced = root
+                & !seam_clipped
                 & (box_width.max(box_height) >= min_side)
                 & (box_width >= gate.min_width)
                 & (box_height >= gate.min_height)
@@ -963,6 +971,7 @@ pub(crate) fn trace_run_outer_contours_quads_filtered_with_executor(
             proposal.root_of_set.resize(root_count, 0);
         }
         let min_side = gate.min_side.max(filter.min_side_override);
+        let max_y_clip = height.saturating_sub(1) as u16;
         for set in 0..root_count {
             let b = bounds[set];
             let up = parent[set];
@@ -970,7 +979,10 @@ pub(crate) fn trace_run_outer_contours_quads_filtered_with_executor(
             let (box_width, box_height) = b.size();
             let solid_too_large =
                 (gate.solid_max_side > 0) & (box_width.max(box_height) >= gate.solid_max_side);
+            let seam_clipped =
+                (filter.clip_top & (b.min_y == 0)) | (filter.clip_bot & (b.max_y >= max_y_clip));
             let mut traced = root
+                & !seam_clipped
                 & (box_width.max(box_height) >= min_side)
                 & (box_width >= gate.min_width)
                 & (box_height >= gate.min_height)

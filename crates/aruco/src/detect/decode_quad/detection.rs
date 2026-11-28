@@ -1868,25 +1868,38 @@ fn decode_quads_into(
                         &mut clock,
                         &mut phases,
                     );
-                    // Compute the nearest-code distance at most once for dictionaries
-                    // correcting fewer than two bits (e.g. AprilTag 16h5, Aruco 4x4_50);
-                    // skip when `otsu` is `None` or contrast is flat (`< 8`).
-                    let mut low_corr_nearest: Option<u32> = None;
-                    let mut measure_low_corr_nearest = || -> Option<u32> {
+                    // Check nearest-code proximity at most once per limit for
+                    // dictionaries correcting fewer than two bits (e.g.
+                    // AprilTag 16h5, Aruco 4x4_50); skip when `otsu` is `None`
+                    // or contrast is flat (`< 8`).
+                    let mut low_corr_key: Option<u64> = None;
+                    let mut low_corr_cached: Option<(u32, bool)> = None;
+                    let mut has_low_corr_within = |limit: u32| -> bool {
                         if grid_contrast < 8 {
-                            return None;
+                            return false;
                         }
-                        let dark_level = i16::from(otsu?);
-                        Some(*low_corr_nearest.get_or_insert_with(|| {
-                            let key = payload_key_above(
+                        if let Some((cached_limit, cached_hit)) = low_corr_cached
+                            && (cached_limit == limit
+                                || (cached_hit && limit >= cached_limit)
+                                || (!cached_hit && limit <= cached_limit))
+                        {
+                            return cached_hit;
+                        }
+                        let Some(level) = otsu else {
+                            return false;
+                        };
+                        let key = *low_corr_key.get_or_insert_with(|| {
+                            payload_key_above(
                                 &grid[..grid_count],
                                 sample_size,
                                 border_bits,
                                 marker_size,
-                                dark_level,
-                            );
-                            decoder.nearest_distance(key)
-                        }))
+                                i16::from(level),
+                            )
+                        });
+                        let hit = decoder.has_code_within(key, limit);
+                        low_corr_cached = Some((limit, hit));
+                        hit
                     };
                     // Compact 16-bit zero-correction dictionaries (e.g. AprilTag 16h5)
                     // have >60% random clutter collision inside a Hamming-3 ball; cap
@@ -1908,8 +1921,7 @@ fn decode_quads_into(
                                     } else {
                                         u32::from(PERSPECTIVE_RETRY_SLACK_BITS)
                                     };
-                                    measure_low_corr_nearest()
-                                        .is_some_and(|dist| dist <= u32::from(*max) + slack)
+                                    has_low_corr_within(u32::from(*max) + slack)
                                 }
                             }
                             Err(_) => false,
@@ -1933,7 +1945,7 @@ fn decode_quads_into(
                             // Only the full correction search reports a measured best
                             // distance; the exact and one-bit lookups do not, so a
                             // dictionary correcting fewer than two bits (16h5 corrects
-                            // none) measures its nearest code here.
+                            // none) checks its nearest code here.
                             Err(DecodeReject::TooManyCorrections { best_distance, max }) => {
                                 if grid_contrast < 8 {
                                     false
@@ -1945,8 +1957,7 @@ fn decode_quads_into(
                                     } else {
                                         LOW_CORRECTION_RETRY_SLACK
                                     };
-                                    measure_low_corr_nearest()
-                                        .is_some_and(|dist| dist <= u32::from(*max) + slack)
+                                    has_low_corr_within(u32::from(*max) + slack)
                                 }
                             }
                             Err(_) => false,

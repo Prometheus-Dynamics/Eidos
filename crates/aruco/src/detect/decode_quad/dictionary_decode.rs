@@ -86,8 +86,60 @@ impl QuadDecoder {
     }
 
     /// Smallest Hamming distance from `key` to any code and rotation.
+    #[allow(dead_code)]
     pub(crate) fn nearest_distance(&self, key: u64) -> u32 {
         min_distance(&self.tables.exact_keys, key)
+    }
+
+    /// Returns `true` iff any code and rotation in this dictionary lies within
+    /// Hamming distance `<= max_dist` of `key`. Exact equivalent of
+    /// `self.nearest_distance(key) <= max_dist`, using O(1) popcount-bound
+    /// rejection, O(1) / 16-probe Hamming-1 lookup for 4×4 dictionaries, and
+    /// narrow popcount-bucket scanning with `fast_popcount` + early exit.
+    pub(crate) fn has_code_within(&self, key: u64, max_dist: u32) -> bool {
+        if self.tables.exact_keys.is_empty() {
+            return false;
+        }
+        let key_bits = self.tables.key_bits;
+        let cand_pop = fast_popcount(key, key_bits) as u8;
+        let pop_lb = self
+            .tables
+            .min_pop
+            .saturating_sub(cand_pop)
+            .max(cand_pop.saturating_sub(self.tables.max_pop));
+        if u32::from(pop_lb) > max_dist {
+            return false;
+        }
+        if max_dist == 0 {
+            return self.tables.lookup_exact(key).is_some();
+        }
+        if max_dist == 1
+            && self.dictionary.marker_size == 4
+            && packed_marker_bytes(self.dictionary.marker_size) == 2
+        {
+            return self.tables.lookup_exact(key).is_some()
+                || self.tables.lookup_hamming1(key).is_some();
+        }
+        if !self.tables.pop_order.is_empty() {
+            let exact_keys = &self.tables.exact_keys;
+            let pop_order = &self.tables.pop_order;
+            let delta = max_dist.min(64) as u8;
+            let lo = usize::from(cand_pop.saturating_sub(delta));
+            let hi = usize::from(cand_pop.saturating_add(delta).min(64));
+            let start = usize::from(self.tables.pop_buckets[lo]);
+            let end = usize::from(self.tables.pop_buckets[hi + 1]);
+            if let Some(indices) = pop_order.get(start..end) {
+                for &idx_u16 in indices {
+                    if let Some(&code) = exact_keys.get(usize::from(idx_u16))
+                        && fast_popcount(code ^ key, key_bits) <= max_dist
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        }
+        min_distance(&self.tables.exact_keys, key) <= max_dist
     }
 
     /// O(1) verification of a single expected marker ID (its 4 rotations) for
@@ -1001,5 +1053,57 @@ mod tests {
         let keys = first.tables.exact_keys.clone();
         drop((first, second, other));
         assert_eq!(QuadDecoder::new(april).tables.exact_keys, keys);
+    }
+
+    #[test]
+    fn has_code_within_matches_nearest_distance_exhaustively() {
+        for kind in [
+            ArucoDictionaryKind::AprilTag16h5,
+            ArucoDictionaryKind::Aruco4x4_50,
+        ] {
+            let dec = QuadDecoder::new(dictionary(kind));
+            // Sweep deterministic 16-bit sample covering all popcounts + exact/1-bit/2-bit hits.
+            for k in (0u64..=0xFFFF).step_by(7) {
+                let d = dec.nearest_distance(k);
+                for limit in 0u32..=4 {
+                    assert_eq!(
+                        dec.has_code_within(k, limit),
+                        d <= limit,
+                        "{kind:?} key={k:#06x} limit={limit} d={d}"
+                    );
+                }
+            }
+            for &code in &dec.tables.exact_keys {
+                for flip in [
+                    0u64,
+                    1,
+                    1 << 7,
+                    (1 << 2) | (1 << 11),
+                    (1 << 0) | (1 << 5) | (1 << 14),
+                ] {
+                    let k = code ^ flip;
+                    let d = dec.nearest_distance(k);
+                    for limit in 0u32..=4 {
+                        assert_eq!(dec.has_code_within(k, limit), d <= limit);
+                    }
+                }
+            }
+        }
+        let dec36 = QuadDecoder::new(dictionary(ArucoDictionaryKind::AprilTag36h11));
+        for &code in dec36.tables.exact_keys.iter().step_by(37) {
+            for flip in [
+                0u64,
+                1 << 3,
+                (1 << 4) | (1 << 33),
+                (1 << 0) | (1 << 17) | (1 << 35),
+                0xF_0F0F_0F0Fu64,
+            ] {
+                let k = (code ^ flip) & ((1u64 << 36) - 1);
+                let d = dec36.nearest_distance(k);
+                for limit in 0u32..=4 {
+                    assert_eq!(dec36.has_code_within(k, limit), d <= limit);
+                }
+            }
+        }
     }
 }

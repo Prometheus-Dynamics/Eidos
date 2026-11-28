@@ -4971,10 +4971,10 @@ fn split_coarse_slices_720p_slices16_recalls_midline_giant_and_seam_tags_with_bo
     let dict16 = &eidos_aruco::dictionaries::DICT_APRILTAG_16H5;
     let (w, h) = (1280usize, 720usize);
 
-    // 1. Midline-straddling sweep (y = 360) across small, medium, large, and
-    //    giant close-up tags (32..540 px) on 1280x720 UYVY with slices=16:
-    //    proves zero dead zone across fine strips (3..15), split shift=3 halves
-    //    (1..2), and whole-frame shift=4 giant sweep (0), including odd offsets.
+    // 1. Seam-straddling sweep (y = 240, 360, 480) across small, medium, large,
+    //    and giant close-up tags (32..528 px) on 1280x720 UYVY with slices=16:
+    //    proves zero dead zone across fine strips (4..15), 3-way split shift=3
+    //    bands (1..3), and whole-frame shift=4 giant sweep (0), including odd offsets.
     for &(cell_px, side_px, y_off) in &[
         (4usize, 32usize, 0usize),
         (6, 48, 3),
@@ -4989,39 +4989,50 @@ fn split_coarse_slices_720p_slices16_recalls_midline_giant_and_seam_tags_with_bo
         (60, 480, 7),
         (66, 528, 0),
     ] {
-        let ty = (h / 2 + y_off).saturating_sub(side_px / 2).max(16);
-        let tx = (w / 2 + y_off).saturating_sub(side_px / 2).max(16);
-        let r8 = multi_tag_scene(
-            ArucoDictionaryKind::AprilTag36h11,
-            w,
-            h,
-            &[(9, tx, ty, cell_px)],
-        );
-        let (uyvy, _) = pack_r8_to_direct_format(&r8, FourCc::UYVY);
-        let mut det = TrackedTagDetector::new_fast_coarse(dict36)
-            .with_discovery_slices(16)
-            .with_max_discovery_quads_per_slice(16);
-        let mut out = TrackedTagOutput::default();
-        let mut found = false;
-        let mut max_level_px = 0u64;
-        for _ in 0..16 {
-            let rep = det.apply_frame_into(&uyvy, &mut out).expect("midline 720p");
-            max_level_px = max_level_px.max(rep.level_pixels);
-            if out.validated.kept.items.iter().any(|d| d.id == 9) {
-                found = true;
-                break;
+        // Test midline y=360 for all sizes, and also test the 3-way coarse seam
+        // at y=240 for medium sizes (64..160 px) that rely on shift=3 overlap.
+        let centers: &[usize] = if (64..=160).contains(&side_px) {
+            &[h / 3, h / 2, (2 * h) / 3]
+        } else {
+            &[h / 2]
+        };
+        for &cy in centers {
+            let ty = (cy + y_off)
+                .saturating_sub(side_px / 2)
+                .clamp(16, h.saturating_sub(side_px + 16));
+            let tx = (w / 2 + y_off).saturating_sub(side_px / 2).max(16);
+            let r8 = multi_tag_scene(
+                ArucoDictionaryKind::AprilTag36h11,
+                w,
+                h,
+                &[(9, tx, ty, cell_px)],
+            );
+            let (uyvy, _) = pack_r8_to_direct_format(&r8, FourCc::UYVY);
+            let mut det = TrackedTagDetector::new_fast_coarse(dict36)
+                .with_discovery_slices(16)
+                .with_max_discovery_quads_per_slice(16);
+            let mut out = TrackedTagOutput::default();
+            let mut found = false;
+            let mut max_level_px = 0u64;
+            for _ in 0..16 {
+                let rep = det.apply_frame_into(&uyvy, &mut out).expect("seam 720p");
+                max_level_px = max_level_px.max(rep.level_pixels);
+                if out.validated.kept.items.iter().any(|d| d.id == 9) {
+                    found = true;
+                    break;
+                }
             }
+            assert!(
+                found,
+                "seam-straddling (cy={cy}) {side_px}x{side_px} px (y_off={y_off}) 36h11 tag must be detected within 16 slices"
+            );
+            // Every slice (shift=4: 3600 px, shift=3 third: 6720 px, shift=2 fine strip: <=10560 px)
+            // must stay well below the old 14,400 px whole-frame shift=3 spike!
+            assert!(
+                max_level_px <= 11_000,
+                "slice level_pixels {max_level_px} exceeded 11,000 px cap (old sl=0 was 14,400 px)"
+            );
         }
-        assert!(
-            found,
-            "midline-straddling {side_px}x{side_px} px (y_off={y_off}) 36h11 tag must be detected within 16 slices"
-        );
-        // Every slice (shift=4: 3600 px, shift=3 half: 9440 px, shift=2 fine strip: <=10560 px)
-        // must stay well below the old 14,400 px whole-frame shift=3 spike!
-        assert!(
-            max_level_px <= 11_000,
-            "slice level_pixels {max_level_px} exceeded 11,000 px cap (old sl=0 was 14,400 px)"
-        );
     }
 
     // 2. Verify exact per-slice pixel budget across all 16 slices on 1280x720
@@ -5056,13 +5067,13 @@ fn split_coarse_slices_720p_slices16_recalls_midline_giant_and_seam_tags_with_bo
         let sl = rep.discovery_slice.expect("steady slice");
         match sl {
             0 => assert_eq!(rep.level_pixels, 80 * 45, "sl=0 must be 80x45 shift=4"),
-            1 | 2 => assert_eq!(
+            1..=3 => assert_eq!(
                 rep.level_pixels,
-                160 * 56,
-                "sl={sl} must be 160x56 overlapping half shift=3"
+                160 * 42,
+                "sl={sl} must be 160x42 overlapping third shift=3"
             ),
             _ => assert!(
-                rep.level_pixels <= 320 * 33,
+                rep.level_pixels <= 320 * 34,
                 "fine strip sl={sl} pixels {} unexpectedly large",
                 rep.level_pixels
             ),
@@ -5316,7 +5327,7 @@ fn bench_2core_uyvy_720p_slices16_flat_det_max() {
             total_tags += out.validated.kept.items.len();
             match rep.discovery_slice {
                 Some(0) => s0_us.push(us),
-                Some(1 | 2) => s12_us.push(us),
+                Some(1..=3) => s12_us.push(us),
                 Some(_) => s_fine_us.push(us),
                 None => {}
             }
@@ -5327,7 +5338,7 @@ fn bench_2core_uyvy_720p_slices16_flat_det_max() {
         let (_, s12_p50, _, _, s12_max) = stats(&mut s12_us);
         let (_, sf_p50, _, _, sf_max) = stats(&mut s_fine_us);
         eprintln!(
-            "{label:<36} | AVG={avg:6.1} | P50={p50:6.1} | P90={p90:6.1} | P99={p99:6.1} | MAX={max:6.1} us | tags={:.1}/{expected} | bar/f={bar_f:.2} | s0={s0_p50:5.1}/{s0_max:5.1} | s1..2={s12_p50:5.1}/{s12_max:5.1} | s3+={sf_p50:5.1}/{sf_max:5.1}",
+            "{label:<36} | AVG={avg:6.1} | P50={p50:6.1} | P90={p90:6.1} | P99={p99:6.1} | MAX={max:6.1} us | tags={:.1}/{expected} | bar/f={bar_f:.2} | s0={s0_p50:5.1}/{s0_max:5.1} | s1..3={s12_p50:5.1}/{s12_max:5.1} | s4+={sf_p50:5.1}/{sf_max:5.1}",
             total_tags as f64 / 160.0,
         );
     };
@@ -5488,6 +5499,8 @@ fn bench_stage_breakdown_720p_clutter_and_30tag() {
         skip_boxes: &[],
         max_kept: 48,
         min_side_override: 0,
+        clip_top: true,
+        clip_bot: true,
     };
     bench("3) CCL+contours+DP quads (32x320 clutter)", 400, || {
         finder
@@ -5657,4 +5670,195 @@ fn bench_stage_breakdown_720p_clutter_and_30tag() {
             )
             .expect("ref 30");
     });
+
+    // 7. Exact s0 (shift=4) vs s1..3 (shift=3 thirds, 42x160) vs s4+ (shift=2 strips, 33x320)
+    //    per-stage breakdown on 1280x720 UYVY 6-tag clutter with real skip_boxes & min_side_override!
+    {
+        eprintln!(
+            "\n--- s0 vs s1..3 (42x160 shift=3) vs s4+ (33x320 shift=2) clutter breakdown ---"
+        );
+        let known_corners: Vec<[eidos_aruco::PointF; 4]> = tags_6
+            .iter()
+            .map(|&(_, x, y, c)| {
+                let s = (c * 6) as f32;
+                let (x0, y0) = (x as f32, y as f32);
+                [
+                    eidos_aruco::PointF { x: x0, y: y0 },
+                    eidos_aruco::PointF { x: x0 + s, y: y0 },
+                    eidos_aruco::PointF {
+                        x: x0 + s,
+                        y: y0 + s,
+                    },
+                    eidos_aruco::PointF { x: x0, y: y0 + s },
+                ]
+            })
+            .collect();
+        let make_skip_boxes = |shift: u32, row_start: usize, row_end: usize, level_w: usize| {
+            let mut boxes = Vec::new();
+            let max_x_i = (level_w - 1) as i32;
+            let max_y_i = (row_end - row_start - 1) as i32;
+            for corners in &known_corners {
+                let (mut min_x, mut max_x) = (corners[0].x, corners[0].x);
+                let (mut min_y, mut max_y) = (corners[0].y, corners[0].y);
+                for p in &corners[1..] {
+                    min_x = min_x.min(p.x);
+                    max_x = max_x.max(p.x);
+                    min_y = min_y.min(p.y);
+                    max_y = max_y.max(p.y);
+                }
+                let ly0 = ((min_y as i32) >> shift) - 2;
+                let ly1 = ((max_y as i32) >> shift) + 2;
+                if ly1 < row_start as i32 || ly0 >= row_end as i32 {
+                    continue;
+                }
+                let lx0 = (((min_x as i32) >> shift) - 2).clamp(0, max_x_i) as u16;
+                let lx1 = (((max_x as i32) >> shift) + 2).clamp(0, max_x_i) as u16;
+                let by0 = (ly0 - row_start as i32).clamp(0, max_y_i) as u16;
+                let by1 = (ly1 - row_start as i32).clamp(0, max_y_i) as u16;
+                boxes.push([lx0, by0, lx1, by1]);
+            }
+            boxes
+        };
+
+        let mut tmp_row8 = vec![0u8; 160];
+        bench("7a) box8_coarse (42x160 UYVY)", 400, || {
+            for y in 0..42usize {
+                let off0 = (y * 8 + 4) * src_stride;
+                eidos_frame::box8_coarse_row_direct(
+                    eidos_frame::DirectLumaFormat::Uyvy,
+                    &src_data[off0..off0 + 2560],
+                    &src_data[off0..off0 + 2560],
+                    &mut tmp_row8,
+                    160,
+                );
+            }
+            std::hint::black_box(&tmp_row8);
+        });
+
+        let mut finder_s2 = CandidateQuadFinder::new(CandidateQuadFinderConfig {
+            min_side: 3,
+            min_width: 3,
+            min_height: 3,
+            solid_max_side: 6,
+            dp_hull_fallback_min_side: 6,
+            douglas_peucker_min_x100: 50,
+            ..CandidateQuadFinderConfig::default()
+        });
+        let tiers: &[(&str, u32, usize, usize, u32, f32)] = &[
+            ("s0  45x80  sh=4 [0..45]", 4, 0, 45, 8, 128.0 * 128.0),
+            ("s1  42x160 sh=3 [0..42]", 3, 0, 42, 8, 64.0 * 64.0),
+            ("s2  42x160 sh=3 [24..66]", 3, 24, 66, 8, 64.0 * 64.0),
+            ("s3  42x160 sh=3 [48..90]", 3, 48, 90, 8, 64.0 * 64.0),
+            ("s6  33x320 sh=2 [21..54]", 2, 21, 54, 0, 0.0),
+            ("s9  33x320 sh=2 [66..99]", 2, 66, 99, 0, 0.0),
+            ("s12 33x320 sh=2 [111..144]", 2, 111, 144, 0, 0.0),
+        ];
+        for &(label, shift, r0, r1, min_ov, min_sq) in tiers {
+            let level_w = 1280usize >> shift;
+            let level_h = 720usize >> shift;
+            let skips = make_skip_boxes(shift, r0, r1, level_w);
+            let filt = RunComponentFilter {
+                skip_boxes: &skips,
+                max_kept: 48,
+                min_side_override: min_ov,
+                clip_top: r0 > 0,
+                clip_bot: r1 < level_h,
+            };
+            bench(&format!("{label} mask"), 300, || {
+                mask_prep
+                    .apply_coarse_downscaled_runs_row_range_with_executor(
+                        &uyvy_6_clutter,
+                        shift,
+                        r0,
+                        r1,
+                        &mut runs,
+                        &eidos_core::InlineExecutor,
+                    )
+                    .expect("mask");
+            });
+            let run_cnt = runs.runs().len();
+            let mut qrep = eidos_aruco::CandidateQuadRunsReport::default();
+            bench(&format!("{label} CCL+DP"), 300, || {
+                qrep = finder_s2
+                    .apply_runs_filtered_into_with_executor(
+                        &runs,
+                        filt,
+                        &mut quads,
+                        &eidos_core::InlineExecutor,
+                    )
+                    .expect("quads");
+            });
+            let raw_q = quads.items.len();
+            let band_h = runs.height() as i32;
+            let clip_top = r0 > 0;
+            let clip_bot = r1 < level_h;
+            let mut shifted = quads.clone();
+            shifted.items.retain_mut(|q| {
+                if clip_top && q.corners.iter().any(|p| p.y <= 0) {
+                    return false;
+                }
+                if clip_bot && q.corners.iter().any(|p| p.y >= band_h - 1) {
+                    return false;
+                }
+                for p in &mut q.corners {
+                    p.y += r0 as i32;
+                }
+                true
+            });
+            let mut sub = RefinedCorners::default();
+            eidos_aruco::rescale_quads_subpixel(
+                &shifted,
+                (level_w, level_h),
+                (1280, 720),
+                eidos_aruco::SUBPIXEL_QUAD_EDGE_OFFSET,
+                &mut sub,
+            );
+            if min_sq > 0.0 {
+                sub.items.retain(|q| {
+                    let mut s = 0.0f32;
+                    for k in 0..4 {
+                        let dx = q.corners[(k + 1) & 3].x - q.corners[k].x;
+                        let dy = q.corners[(k + 1) & 3].y - q.corners[k].y;
+                        s += dx * dx + dy * dy;
+                    }
+                    s * 0.25 >= min_sq
+                });
+            }
+            sub.items.retain(|q| {
+                let cx = (q.corners[0].x + q.corners[2].x) * 0.5;
+                let cy = (q.corners[0].y + q.corners[2].y) * 0.5;
+                !tags_6.iter().any(|&(_, tx, ty, c)| {
+                    let s = (c * 6) as f32;
+                    cx >= tx as f32 - 8.0
+                        && cx <= tx as f32 + s + 8.0
+                        && cy >= ty as f32 - 8.0
+                        && cy <= ty as f32 + s + 8.0
+                })
+            });
+            let dec_n = sub.items.len().min(16);
+            sub.items.truncate(dec_n);
+            bench(&format!("{label} decode(n={dec_n})"), 300, || {
+                dec.apply_subpixel_into_with_executor(
+                    DecodeSubpixelQuadsArgs {
+                        frame: &uyvy_6_clutter,
+                        quads: &sub,
+                    },
+                    &mut dec_out,
+                    &mut dec_cor,
+                    &eidos_core::InlineExecutor,
+                )
+                .expect("dec");
+            });
+            let rep = dec.last_report();
+            eprintln!(
+                "   {label}: runs={run_cnt} comps={} kept={} contours={} raw_q={raw_q} dec_in={dec_n} (border_rej={} corr_rej={} weak_ref={})",
+                qrep.component_count,
+                qrep.traced_component_count,
+                qrep.contour_count,
+                rep.border_reject_count,
+                rep.correction_reject_count,
+                rep.weak_refine_count
+            );
+        }
+    }
 }
