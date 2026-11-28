@@ -138,7 +138,23 @@ libraries, the files it can read, the environment, the CPU and the tools
 `REUSED` and not run again. A crate's own runs rerun whenever any file in its
 directory changes; other crates reuse when their binaries come out byte-identical
 (an rvv-only edit leaves the armv7 binaries of its dependents unchanged). A
-failed run records nothing. Keys only match within one worktree path.
+failed run records nothing.
+
+Every gate runs in one checkout, `$EIDOS_AREA/wt/gate` (`EIDOS_GATE_CHECKOUT`
+names another), whichever worktree starts it. Binaries hold their source
+path, so before this a gate in a new worktree rebuilt every crate and matched
+no saved run. `scripts/gate.sh` commits the worktree's tree as the gate sees
+it (uncommitted and untracked files included) on top of `HEAD`, checks that
+commit out in the gate checkout, where git writes only the files that
+changed, and runs the gate there. Your worktree is not touched; `--dry-run`,
+`--trailer` and `verify-push` stay where they are.
+
+One gate runs at a time: the gate holds `wt/gate.lock` (its pid, start time,
+tree and source) for the whole run. A second gate refuses while the holder
+lives, and a lock whose holder is gone is reported as stale and left in
+place: check what that gate was doing, then remove the file by hand. A gate
+also refuses when the checkout has local changes or untracked files, which a
+checkout would carry into the gated tree.
 
 ## Records
 

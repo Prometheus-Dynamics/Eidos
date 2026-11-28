@@ -98,6 +98,11 @@ UPSTREAM = os.environ.get("EIDOS_GATE_UPSTREAM", "origin/dev")
 DRIFT_COMMITS = 10
 DRIFT_DAYS = 3
 VK_ICD = "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json"
+# Every gate builds and runs in this one checkout (see run_in_checkout): the same path
+# for every worktree, so the binaries (which hold their source path) and the emulated
+# runs' keys match across worktrees, and a checkout touches only the files that changed.
+GATE_CHECKOUT = os.environ.get("EIDOS_GATE_CHECKOUT") or os.path.join(
+    os.environ.get("EIDOS_AREA", "/mnt/nvme-wd/eidos"), "wt", "gate")
 
 # Arch markers in a Rust file's text and path.
 ARCH_TEXT = [
@@ -412,6 +417,113 @@ def worktree_tree():
         git("read-tree", "HEAD", env=env)
         git("add", "-A", env=env)
         return git("write-tree", env=env).strip()
+
+
+# --- the gate checkout ----------------------------------------------------------
+
+def _start_time(pid):
+    """The process's start time (clock ticks since boot), or None when it is gone."""
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError):
+        return None
+
+
+def lock_path():
+    return GATE_CHECKOUT.rstrip("/") + ".lock"
+
+
+def take_lock(what):
+    """Holds the gate checkout for this process: one gate at a time. A lock whose holder
+    lives, or one left by a holder that is gone, is reported and never broken here."""
+    path = lock_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    line = f"{os.getpid()} {_start_time(os.getpid())} {datetime.datetime.now().isoformat(timespec='seconds')} {what}\n"
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except FileExistsError:
+        try:
+            held = open(path).read().strip()
+        except OSError:
+            held = "(unreadable)"
+        parts = held.split()
+        pid = parts[0] if parts else "?"
+        alive = len(parts) > 1 and pid.isdigit() and _start_time(pid) == parts[1]
+        if alive:
+            sys.exit(f"gate: the gate checkout is busy: {path} is held by pid {pid} ({held})")
+        sys.exit(f"gate: stale lock {path}: pid {pid} is gone ({held}); nothing ran. "
+                 "Check what it was doing, then remove the file by hand.")
+    with os.fdopen(fd, "w") as f:
+        f.write(line)
+    return line
+
+
+def drop_lock(line):
+    path = lock_path()
+    try:
+        if open(path).read() == line:
+            os.unlink(path)
+    except OSError:
+        pass
+
+
+def gate_commit():
+    """A commit of this worktree's tree as the gate sees it (untracked files included),
+    on top of HEAD: HEAD itself when nothing is uncommitted."""
+    tree = worktree_tree()
+    head = git("rev-parse", "HEAD").strip()
+    if git("rev-parse", "HEAD^{tree}").strip() == tree:
+        return head, tree
+    commit = git("commit-tree", tree, "-p", head, "-m", f"gate: uncommitted tree of {ROOT}").strip()
+    return commit, tree
+
+
+def run_in_checkout(argv, child=None):
+    """Runs the gate on this worktree's tree in GATE_CHECKOUT, under the lock: refuses when
+    the checkout has local changes or untracked files (a checkout would carry them into
+    the gated tree), checks the tree out there (only changed files are written) and
+    runs the gate from it. Returns the gate's exit status."""
+    commit, tree = gate_commit()
+    line = take_lock(f"tree {tree} from {ROOT}")
+    proc = None
+
+    def forward(signum, _frame):
+        if proc is not None and proc.poll() is None:
+            proc.send_signal(signum)
+
+    old = {s: signal.signal(s, forward) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+    try:
+        if not os.path.isdir(os.path.join(GATE_CHECKOUT, ".git")) and not os.path.isfile(
+                os.path.join(GATE_CHECKOUT, ".git")):
+            git("worktree", "add", "-q", "--detach", GATE_CHECKOUT, commit)
+        else:
+            dirty = subprocess.run(["git", "-C", GATE_CHECKOUT, "status", "--porcelain", "--untracked-files=all"],
+                                   capture_output=True, text=True, check=True).stdout
+            if dirty.strip():
+                print(f"gate: the gate checkout {GATE_CHECKOUT} has local changes; nothing ran:\n{dirty}",
+                      file=sys.stderr)
+                return 2
+            subprocess.run(["git", "-C", GATE_CHECKOUT, "checkout", "-q", "--detach", commit], check=True)
+        print(f"gate: tree {tree} of {ROOT}, run in {GATE_CHECKOUT}", flush=True)
+        cmd = child or [sys.executable, os.path.join(GATE_CHECKOUT, "scripts", "gate.py"), "run", *argv]
+        proc = subprocess.Popen(cmd, cwd=GATE_CHECKOUT, env=dict(os.environ, EIDOS_GATE_LOCKED=line.split()[0]))
+        return proc.wait()
+    finally:
+        for s, h in old.items():
+            signal.signal(s, h)
+        drop_lock(line)
+
+
+def _lock_holder():
+    try:
+        return open(lock_path()).read().split()[0]
+    except (OSError, IndexError):
+        return None
+
+
+def in_checkout():
+    return os.path.realpath(ROOT) == os.path.realpath(GATE_CHECKOUT)
 
 
 class Pool:
@@ -1094,6 +1206,15 @@ def main():
     rc = sub.add_parser("release-check")
     rc.add_argument("commit")
     a = p.parse_args()
+    if a.cmd == "run" and not a.dry_run:
+        if not in_checkout():
+            sys.exit(run_in_checkout(sys.argv[2:]))
+        if os.environ.get("EIDOS_GATE_LOCKED") != _lock_holder():
+            line = take_lock(f"run in place in {ROOT}")
+            try:
+                sys.exit(cmd_run(a) or 0)
+            finally:
+                drop_lock(line)
     fn = {"run": cmd_run, "trailer": cmd_trailer, "verify-push": cmd_verify_push, "behind": cmd_behind,
           "release-check": cmd_release_check}[a.cmd]
     sys.exit(fn(a) or 0)
