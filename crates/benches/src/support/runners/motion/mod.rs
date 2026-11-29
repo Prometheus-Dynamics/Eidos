@@ -16,14 +16,17 @@ pub(crate) fn run_frame_difference_row(
     let setup_elapsed_ns = setup_start.elapsed().as_nanos();
     let start = Instant::now();
     let mut checksum = 0u64;
-    for _ in 0..iterations {
-        op.apply(FrameDifferenceArgs {
-            prev: &prev,
-            current: &current,
-            dst: &mut dst,
-        })?;
-        checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
-    }
+    crate::case::counted(|| -> Result<(), EidosError> {
+        for _ in 0..iterations {
+            op.apply(FrameDifferenceArgs {
+                prev: &prev,
+                current: &current,
+                dst: &mut dst,
+            })?;
+            checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
+        }
+        Ok(())
+    })?;
     finish_report(
         BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
         op.metrics(),
@@ -82,14 +85,18 @@ pub(crate) fn run_motion_catalog_row(
         "absolute_difference" => {
             let mut op = AbsoluteDifference::new(eidos_frame::LumaPolicy::PreferNative)
                 .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(AbsoluteDifferenceArgs {
-                    prev: &prev,
-                    current: &current,
-                    dst: &mut heatmap,
-                })?;
-                checksum = checksum.saturating_add(heatmap.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(AbsoluteDifferenceArgs {
+                        prev: &prev,
+                        current: &current,
+                        dst: &mut heatmap,
+                    })?;
+                    checksum =
+                        checksum.saturating_add(heatmap.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             return finish_report(
                 BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
                 op.metrics(),
@@ -98,15 +105,18 @@ pub(crate) fn run_motion_catalog_row(
         "threshold_difference" => {
             let mut op = ThresholdDifference::new(ThresholdDifferenceConfig::default())
                 .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(FrameDifferenceArgs {
-                    prev: &prev,
-                    current: &current,
-                    dst: &mut motion_output,
-                })?;
-                checksum =
-                    checksum.saturating_add(motion_output.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(FrameDifferenceArgs {
+                        prev: &prev,
+                        current: &current,
+                        dst: &mut motion_output,
+                    })?;
+                    checksum =
+                        checksum.saturating_add(motion_output.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             return finish_report(
                 BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
                 op.metrics(),
@@ -115,13 +125,17 @@ pub(crate) fn run_motion_catalog_row(
         "trail_motion" => {
             let mut op = MotionTrail::new(MotionTrailConfig::default())
                 .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(MotionTrailArgs {
-                    mask: &motion_input,
-                    heatmap: &mut heatmap,
-                })?;
-                checksum = checksum.saturating_add(heatmap.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(MotionTrailArgs {
+                        mask: &motion_input,
+                        heatmap: &mut heatmap,
+                    })?;
+                    checksum =
+                        checksum.saturating_add(heatmap.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             return finish_report(
                 BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
                 op.metrics(),
@@ -130,12 +144,16 @@ pub(crate) fn run_motion_catalog_row(
         "heat_map_fade" => {
             let mut op = HeatMapFade::new(HeatMapFadeConfig::default())
                 .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(HeatMapFadeArgs {
-                    heatmap: &mut heatmap,
-                })?;
-                checksum = checksum.saturating_add(heatmap.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(HeatMapFadeArgs {
+                        heatmap: &mut heatmap,
+                    })?;
+                    checksum =
+                        checksum.saturating_add(heatmap.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             return finish_report(
                 BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
                 op.metrics(),
@@ -144,13 +162,16 @@ pub(crate) fn run_motion_catalog_row(
         "highlight_motion" => {
             let mut op = MotionHighlighter::new(HighlightMotionConfig::default())
                 .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(HighlightMotionArgs {
-                    frame: &mut frame,
-                    mask: &mask,
-                })?;
-                checksum = checksum.saturating_add(frame.descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(HighlightMotionArgs {
+                        frame: &mut frame,
+                        mask: &mask,
+                    })?;
+                    checksum = checksum.saturating_add(frame.descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             return finish_report(
                 BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
                 op.metrics(),
@@ -159,14 +180,17 @@ pub(crate) fn run_motion_catalog_row(
         "running_average_background" => {
             let mut op = RunningAverageBackground::new(RunningAverageBackgroundConfig::default())
                 .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(RunningAverageBackgroundArgs {
-                    frame: &current,
-                    dst: &mut motion_output,
-                })?;
-                checksum =
-                    checksum.saturating_add(motion_output.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(RunningAverageBackgroundArgs {
+                        frame: &current,
+                        dst: &mut motion_output,
+                    })?;
+                    checksum =
+                        checksum.saturating_add(motion_output.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             return finish_report(
                 BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
                 op.metrics(),
@@ -175,14 +199,17 @@ pub(crate) fn run_motion_catalog_row(
         "running_variance_background" => {
             let mut op = RunningVarianceBackground::new(RunningVarianceBackgroundConfig::default())
                 .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(RunningVarianceBackgroundArgs {
-                    frame: &current,
-                    dst: &mut motion_output,
-                })?;
-                checksum =
-                    checksum.saturating_add(motion_output.as_frame().descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(RunningVarianceBackgroundArgs {
+                        frame: &current,
+                        dst: &mut motion_output,
+                    })?;
+                    checksum =
+                        checksum.saturating_add(motion_output.as_frame().descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             return finish_report(
                 BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
                 op.metrics(),
@@ -191,32 +218,41 @@ pub(crate) fn run_motion_catalog_row(
         "sparse_lucas_kanade" => {
             let mut op = SparseLucasKanadePlanner::new(SparseLucasKanadeConfig::default())
                 .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                let plan = op.plan(SparseLucasKanadeArgs {
-                    prev: &prev,
-                    current: &current,
-                    points: &points,
-                })?;
-                checksum = checksum.saturating_add(plan.point_count as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    let plan = op.plan(SparseLucasKanadeArgs {
+                        prev: &prev,
+                        current: &current,
+                        points: &points,
+                    })?;
+                    checksum = checksum.saturating_add(plan.point_count as u64);
+                }
+                Ok(())
+            })?;
             Some(op.metrics().clone())
         }
         "dense_block_matching" => {
             let mut op = DenseBlockMatchingPlanner::new(DenseBlockMatchingConfig::default())
                 .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                let plan = op.plan(&prev, &current)?;
-                checksum = checksum.saturating_add(plan.grid_width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    let plan = op.plan(&prev, &current)?;
+                    checksum = checksum.saturating_add(plan.grid_width as u64);
+                }
+                Ok(())
+            })?;
             Some(op.metrics().clone())
         }
         "extract_regions" => {
             let mut op = MotionRegionExtractor::new().with_metrics_level(CvMetricsLevel::Summary);
             let mut regions = Components::default();
-            for _ in 0..iterations {
-                op.apply(&motion_input, &mut regions)?;
-                checksum = checksum.saturating_add(regions.items.len() as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(&motion_input, &mut regions)?;
+                    checksum = checksum.saturating_add(regions.items.len() as u64);
+                }
+                Ok(())
+            })?;
             Some(op.metrics().clone())
         }
         "scene_change" => {
@@ -225,10 +261,13 @@ pub(crate) fn run_motion_catalog_row(
                 ..SceneChangeConfig::default()
             })
             .with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                let score = op.score(&prev, &current)?;
-                checksum = checksum.saturating_add(score.mean_abs_delta.to_bits() as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    let score = op.score(&prev, &current)?;
+                    checksum = checksum.saturating_add(score.mean_abs_delta.to_bits() as u64);
+                }
+                Ok(())
+            })?;
             Some(op.metrics().clone())
         }
         _ => {

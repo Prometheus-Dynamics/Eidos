@@ -15,59 +15,72 @@ pub(crate) fn run_temporal_catalog_row(
         "smooth_detections" => {
             let mut op =
                 eidos_temporal::DetectionSmoother::new(eidos_temporal::SmoothingConfig::default());
-            for i in 0..iterations {
-                op.apply_for_frame(&mut detections, i);
-                checksum = checksum.saturating_add(detections.items.len() as u64);
-            }
+            crate::case::counted(|| {
+                for i in 0..iterations {
+                    op.apply_for_frame(&mut detections, i);
+                    checksum = checksum.saturating_add(detections.items.len() as u64);
+                }
+            });
         }
         "smooth_observations" => {
             let mut op = eidos_temporal::ObservationSmoother::new(
                 eidos_temporal::ObservationSmoothingConfig::default(),
             );
-            for i in 0..iterations {
-                op.apply_for_frame(&mut observations, i);
-                checksum = checksum.saturating_add(observations.len() as u64);
-            }
+            crate::case::counted(|| {
+                for i in 0..iterations {
+                    op.apply_for_frame(&mut observations, i);
+                    checksum = checksum.saturating_add(observations.len() as u64);
+                }
+            });
         }
         "smooth_pose_observations" => {
             let mut op = eidos_temporal::PoseObservationSmoother::new(
                 eidos_temporal::PoseSmoothingConfig::default(),
                 5,
             );
-            for i in 0..iterations {
-                op.apply_for_frame(&mut poses, i);
-                checksum = checksum.saturating_add(poses.len() as u64);
-            }
+            crate::case::counted(|| {
+                for i in 0..iterations {
+                    op.apply_for_frame(&mut poses, i);
+                    checksum = checksum.saturating_add(poses.len() as u64);
+                }
+            });
         }
         "stabilize_tracks" => {
             let mut op = eidos_temporal::TrackStabilizer::new(
                 eidos_temporal::TrackStabilizationConfig::default(),
             );
-            for i in 0..iterations {
-                checksum =
-                    checksum.saturating_add(op.update_for_frame(&observations, i).len() as u64);
-            }
+            crate::case::counted(|| {
+                for i in 0..iterations {
+                    checksum =
+                        checksum.saturating_add(op.update_for_frame(&observations, i).len() as u64);
+                }
+            });
         }
         "fuse_observations" => {
             let mut op = eidos_temporal::ObservationConsensus::new(
                 eidos_temporal::ConsensusConfig::default(),
             );
-            for _ in 0..iterations {
-                checksum = checksum.saturating_add(op.update(&observations).accepted.len() as u64);
-            }
+            crate::case::counted(|| {
+                for _ in 0..iterations {
+                    checksum =
+                        checksum.saturating_add(op.update(&observations).accepted.len() as u64);
+                }
+            });
         }
         "predict" => {
             let history = observations.clone();
-            for _ in 0..iterations {
-                checksum = checksum.saturating_add(
-                    eidos_temporal::predict_observation(
-                        &history,
-                        eidos_temporal::PredictionConfig::default(),
-                    )
-                    .map(|p| p.observation.points.len() as u64)
-                    .unwrap_or(0),
-                );
-            }
+            crate::case::counted(|| {
+                for _ in 0..iterations {
+                    checksum = checksum.saturating_add(
+                        eidos_temporal::predict_observation(
+                            &history,
+                            eidos_temporal::PredictionConfig::default(),
+                        )
+                        .map(|p| p.observation.points.len() as u64)
+                        .unwrap_or(0),
+                    );
+                }
+            });
         }
         _ => return missing_runner("temporal", row.operation),
     }

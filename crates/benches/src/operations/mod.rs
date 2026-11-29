@@ -28,10 +28,13 @@ pub fn run_mask_threshold_luma_smoke(
         ThresholdLuma::new(ThresholdConfig { level: 128 }).with_metrics_level(metrics_level);
     let start = Instant::now();
     let mut checksum = 0u64;
-    for i in 0..iterations {
-        let mask = op.apply_to_new(&frame, i)?;
-        checksum = checksum.saturating_add(mask.as_frame().descriptor().width as u64);
-    }
+    crate::case::counted(|| -> Result<(), EidosError> {
+        for i in 0..iterations {
+            let mask = op.apply_to_new(&frame, i)?;
+            checksum = checksum.saturating_add(mask.as_frame().descriptor().width as u64);
+        }
+        Ok(())
+    })?;
     black_box(checksum);
     let operation_elapsed_ns = start.elapsed().as_nanos();
     let metrics = (*op.metrics()).clone();

@@ -349,12 +349,15 @@ fn fast(size: BenchFrameSize, iterations: u64) -> Result<u64, String> {
     });
     let mut keypoints = Vec::new();
     let mut sum = 0;
-    for _ in 0..iterations {
-        detector
-            .detect(img.as_borrowed(), &mut keypoints)
-            .map_err(err)?;
-        sum += keypoints.len() as u64;
-    }
+    crate::case::counted(|| -> Result<(), String> {
+        for _ in 0..iterations {
+            detector
+                .detect(img.as_borrowed(), &mut keypoints)
+                .map_err(err)?;
+            sum += keypoints.len() as u64;
+        }
+        Ok(())
+    })?;
     Ok(sum)
 }
 
@@ -373,12 +376,15 @@ fn good_features(size: BenchFrameSize, iterations: u64) -> Result<u64, String> {
     let mut detector = GoodFeatures::new(gftt_config());
     let mut corners = Vec::new();
     let mut sum = 0;
-    for _ in 0..iterations {
-        detector
-            .detect(img.as_borrowed(), &mut corners)
-            .map_err(err)?;
-        sum += corners.len() as u64;
-    }
+    crate::case::counted(|| -> Result<(), String> {
+        for _ in 0..iterations {
+            detector
+                .detect(img.as_borrowed(), &mut corners)
+                .map_err(err)?;
+            sum += corners.len() as u64;
+        }
+        Ok(())
+    })?;
     Ok(sum)
 }
 
@@ -392,14 +398,17 @@ fn corner_subpix(size: BenchFrameSize, iterations: u64) -> Result<u64, String> {
     let mut subpix = CornerSubPix::new(CornerSubPixConfig::default());
     let mut corners = Vec::with_capacity(initial.len());
     let mut sum = 0;
-    for _ in 0..iterations {
-        corners.clear();
-        corners.extend_from_slice(&initial);
-        subpix
-            .refine(img.as_borrowed(), &mut corners)
-            .map_err(err)?;
-        sum += corners.len() as u64;
-    }
+    crate::case::counted(|| -> Result<(), String> {
+        for _ in 0..iterations {
+            corners.clear();
+            corners.extend_from_slice(&initial);
+            subpix
+                .refine(img.as_borrowed(), &mut corners)
+                .map_err(err)?;
+            sum += corners.len() as u64;
+        }
+        Ok(())
+    })?;
     Ok(sum)
 }
 
@@ -409,11 +418,14 @@ fn orb(size: BenchFrameSize, iterations: u64) -> Result<u64, String> {
     let mut orb = Orb::new(OrbConfig::default());
     let (mut keypoints, mut descriptors) = (Vec::new(), BinaryDescriptors::default());
     let mut sum = 0;
-    for _ in 0..iterations {
-        orb.detect_and_compute(img.as_borrowed(), &mut keypoints, &mut descriptors)
-            .map_err(err)?;
-        sum += keypoints.len() as u64;
-    }
+    crate::case::counted(|| -> Result<(), String> {
+        for _ in 0..iterations {
+            orb.detect_and_compute(img.as_borrowed(), &mut keypoints, &mut descriptors)
+                .map_err(err)?;
+            sum += keypoints.len() as u64;
+        }
+        Ok(())
+    })?;
     Ok(sum)
 }
 
@@ -433,14 +445,17 @@ fn brief(size: BenchFrameSize, iterations: u64) -> Result<u64, String> {
         BinaryDescriptors::default(),
     );
     let mut sum = 0;
-    for _ in 0..iterations {
-        keypoints.clear();
-        keypoints.extend_from_slice(&points);
-        brief
-            .compute(img.as_borrowed(), &mut keypoints, &mut descriptors)
-            .map_err(err)?;
-        sum += keypoints.len() as u64;
-    }
+    crate::case::counted(|| -> Result<(), String> {
+        for _ in 0..iterations {
+            keypoints.clear();
+            keypoints.extend_from_slice(&points);
+            brief
+                .compute(img.as_borrowed(), &mut keypoints, &mut descriptors)
+                .map_err(err)?;
+            sum += keypoints.len() as u64;
+        }
+        Ok(())
+    })?;
     Ok(sum)
 }
 
@@ -448,10 +463,12 @@ fn feature_pyramid(size: BenchFrameSize, iterations: u64) -> Result<u64, String>
     let data = image(Scene::Texture, size);
     let img = luma(&data, size)?;
     let mut sum = 0;
-    for _ in 0..iterations {
-        let levels = orb_pyramid(img.as_borrowed(), 8, 1.2, 31);
-        sum += black_box(levels.len()) as u64;
-    }
+    crate::case::counted(|| {
+        for _ in 0..iterations {
+            let levels = orb_pyramid(img.as_borrowed(), 8, 1.2, 31);
+            sum += black_box(levels.len()) as u64;
+        }
+    });
     Ok(sum)
 }
 
@@ -468,12 +485,15 @@ fn matching(size: BenchFrameSize, iterations: u64) -> Result<u64, String> {
     let mut matcher = BruteForceMatcher::new(false);
     let mut matches = Vec::new();
     let mut sum = 0;
-    for _ in 0..iterations {
-        matcher
-            .match_hamming(&query, &train, &mut matches)
-            .map_err(err)?;
-        sum += matches.len() as u64;
-    }
+    crate::case::counted(|| -> Result<(), String> {
+        for _ in 0..iterations {
+            matcher
+                .match_hamming(&query, &train, &mut matches)
+                .map_err(err)?;
+            sum += matches.len() as u64;
+        }
+        Ok(())
+    })?;
     Ok(sum)
 }
 
@@ -501,19 +521,22 @@ fn lucas_kanade(size: BenchFrameSize, iterations: u64) -> Result<u64, String> {
         SparseLucasKanade::new(SparseLucasKanadeConfig::opencv(21, 3, 30, 0.01, 1e-4));
     let mut out: Vec<SparseFlowObservation> = Vec::new();
     let mut sum = 0;
-    for _ in 0..iterations {
-        tracker
-            .track_into(
-                SparseLucasKanadeArgs {
-                    prev: &prev,
-                    current: &current,
-                    points: &points,
-                },
-                &mut out,
-            )
-            .map_err(err)?;
-        sum += out.len() as u64;
-    }
+    crate::case::counted(|| -> Result<(), String> {
+        for _ in 0..iterations {
+            tracker
+                .track_into(
+                    SparseLucasKanadeArgs {
+                        prev: &prev,
+                        current: &current,
+                        points: &points,
+                    },
+                    &mut out,
+                )
+                .map_err(err)?;
+            sum += out.len() as u64;
+        }
+        Ok(())
+    })?;
     Ok(sum)
 }
 
@@ -525,12 +548,15 @@ fn stereo_bm(size: BenchFrameSize, iterations: u64) -> Result<u64, String> {
     let mut matcher = StereoBm::new(StereoBmConfig::default());
     let mut out = Vec::new();
     let mut sum = 0;
-    for _ in 0..iterations {
-        matcher
-            .compute(luma(&l, size)?, luma(&r, size)?, &mut out)
-            .map_err(err)?;
-        sum += out.len() as u64;
-    }
+    crate::case::counted(|| -> Result<(), String> {
+        for _ in 0..iterations {
+            matcher
+                .compute(luma(&l, size)?, luma(&r, size)?, &mut out)
+                .map_err(err)?;
+            sum += out.len() as u64;
+        }
+        Ok(())
+    })?;
     Ok(sum)
 }
 
@@ -540,12 +566,15 @@ fn stereo_sgbm(size: BenchFrameSize, iterations: u64) -> Result<u64, String> {
     let mut matcher = StereoSgbm::new(StereoSgbmConfig::default());
     let mut out = Vec::new();
     let mut sum = 0;
-    for _ in 0..iterations {
-        matcher
-            .compute(luma(&l, size)?, luma(&r, size)?, &mut out)
-            .map_err(err)?;
-        sum += out.len() as u64;
-    }
+    crate::case::counted(|| -> Result<(), String> {
+        for _ in 0..iterations {
+            matcher
+                .compute(luma(&l, size)?, luma(&r, size)?, &mut out)
+                .map_err(err)?;
+            sum += out.len() as u64;
+        }
+        Ok(())
+    })?;
     Ok(sum)
 }
 
@@ -576,17 +605,20 @@ fn aruco_mask_runs(size: BenchFrameSize, iterations: u64) -> Result<u64, String>
     let mut slices = eidos_mask::CompactRunSlices::default();
     let mut sum = 0;
     // The detector's route: the sliced pass, fed in strips of 16 rows (as the still path).
-    for _ in 0..iterations {
-        prep.begin_runs_slices((&frame).into(), &mut runs, &mut slices)
-            .map_err(err)?;
-        let mut ready = 0;
-        while ready < h / 2 {
-            ready = (ready + 16).min(h / 2);
-            prep.advance_runs_slices((&frame).into(), ready, &mut runs, &mut slices)
+    crate::case::counted(|| -> Result<(), String> {
+        for _ in 0..iterations {
+            prep.begin_runs_slices((&frame).into(), &mut runs, &mut slices)
                 .map_err(err)?;
+            let mut ready = 0;
+            while ready < h / 2 {
+                ready = (ready + 16).min(h / 2);
+                prep.advance_runs_slices((&frame).into(), ready, &mut runs, &mut slices)
+                    .map_err(err)?;
+            }
+            sum += runs.runs().len() as u64;
         }
-        sum += runs.runs().len() as u64;
-    }
+        Ok(())
+    })?;
     Ok(sum)
 }
 
@@ -595,10 +627,13 @@ fn run_quad_tracer(size: BenchFrameSize, iterations: u64) -> Result<u64, String>
     let mut finder = CandidateQuadFinder::new(CandidateQuadFinderConfig::default());
     let mut quads = ArucoQuads::default();
     let mut sum = 0;
-    for _ in 0..iterations {
-        finder.apply_runs_into(&runs, &mut quads).map_err(err)?;
-        sum += quads.items.len() as u64;
-    }
+    crate::case::counted(|| -> Result<(), String> {
+        for _ in 0..iterations {
+            finder.apply_runs_into(&runs, &mut quads).map_err(err)?;
+            sum += quads.items.len() as u64;
+        }
+        Ok(())
+    })?;
     Ok(sum)
 }
 
@@ -635,17 +670,20 @@ fn aruco_decode(size: BenchFrameSize, iterations: u64) -> Result<u64, String> {
     );
     let mut detections = ArucoDetections::default();
     let mut sum = 0;
-    for _ in 0..iterations {
-        decoder
-            .apply_into(
-                DecodeQuadsArgs {
-                    frame: (&frame).into(),
-                    quads: &scaled,
-                },
-                &mut detections,
-            )
-            .map_err(err)?;
-        sum += detections.items.len() as u64;
-    }
+    crate::case::counted(|| -> Result<(), String> {
+        for _ in 0..iterations {
+            decoder
+                .apply_into(
+                    DecodeQuadsArgs {
+                        frame: (&frame).into(),
+                        quads: &scaled,
+                    },
+                    &mut detections,
+                )
+                .map_err(err)?;
+            sum += detections.items.len() as u64;
+        }
+        Ok(())
+    })?;
     Ok(sum)
 }
