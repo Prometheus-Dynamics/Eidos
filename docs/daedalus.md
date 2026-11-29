@@ -115,8 +115,8 @@ the same pipeline: every node and template takes them through `dictionary`.
 
 | Node id | Inputs | Outputs | Stage |
 | --- | --- | --- | --- |
-| `eidos:aruco.mask_prep` | `frame` | `mask` | `ArucoMaskPrep::apply` |
-| `eidos:aruco.mask_prep_runs` | `frame` | `runs` | `ArucoMaskPrep::apply_runs_into` |
+| `eidos:aruco.mask_prep` | `frame`, `level?` | `mask` | `ArucoMaskPrep::apply` |
+| `eidos:aruco.mask_prep_runs` | `frame`, `level?` | `runs` | `ArucoMaskPrep::apply_runs_into` |
 | `eidos:aruco.quads` | `mask` | `quads` | `CandidateQuadFinder::apply` |
 | `eidos:aruco.quads_from_runs` | `runs` | `quads` | `CandidateQuadFinder::apply_runs_into` |
 | `eidos:aruco.decode` | `frame`, `quads` | `detections` | `QuadDetectionDecoder` with a `QuadDecodePolicy` |
@@ -281,7 +281,12 @@ value changes. Enum ports (`dictionary`, `sampler`) name their registered
 enum type (`eidos:aruco_dictionary`, `eidos:aruco_sampler`, whose schemas list
 the variants) and take a variant by name, case-insensitive, or by index.
 
-`aruco.mask_prep`, `aruco.mask_prep_runs` (`MaskPrepConfig`):
+`aruco.mask_prep`, `aruco.mask_prep_runs` (`MaskPrepConfig`). The optional
+`level` input is the frame's half-size level, paired with the frame by the
+host (Styx `next` frames carry no companions; an ISP output of the same job
+shares the frame's entry id). It is read in place, must be half the frame's
+size (either rounding), and a coarser `pyramid_level` is built from it.
+Without it the node falls back to the frame itself:
 
 | Port | Type | Default | Range | Meaning |
 | --- | --- | --- | --- | --- |
@@ -289,7 +294,7 @@ the variants) and take a variant by name, case-insensitive, or by index.
 | `offset` | int | 7 | -255..=255 | Subtracted from the local mean |
 | `invert` | bool | true | | Dark pixels (marker borders) are foreground |
 | `pyramid_level` | int | 1 | 0..=3 | Level to threshold: 0 full frame, 1 half, 2 quarter |
-| `downscale_missing` | bool | true | | Without a companion: downscale in the node, or use the full frame |
+| `downscale_missing` | bool | true | | When the level is not wired in: downscale in the node (from `level` when given), or use the closest level there is (`level`, else the full frame) |
 
 `aruco.quads`, `aruco.quads_from_runs` (`QuadConfig`), in pixels of the mask's level:
 

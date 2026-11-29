@@ -17,6 +17,22 @@ use eidos_core::stage_timing::CopyStats;
 /// Row alignment of the levels the node downscales itself.
 const LEVEL_STRIDE_ALIGNMENT: usize = 64;
 
+/// The fault of a mask stage fed a `level` that is not the frame's
+/// half-size level.
+pub const WRONG_LEVEL_SIZE: &str = "level input is not the half-size level of the frame";
+
+/// A level-selection error as a node fault: a wrong-size `level` input is
+/// named, everything else is [`node_error`]'s generic fault.
+fn select_error(error: EidosError) -> Fault {
+    match error {
+        EidosError::InvalidFrameDescriptor { reason } if reason == WRONG_LEVEL_SIZE => Fault {
+            code: 1,
+            reason: WRONG_LEVEL_SIZE,
+        },
+        other => node_error(other),
+    }
+}
+
 /// Adaptive-mean threshold of the ArUco mask stage (`ArucoMaskPrep`)
 /// and the pyramid level it runs on.
 #[derive(Clone, Copy, Debug, PartialEq, NodeConfig)]
@@ -49,7 +65,7 @@ pub struct MaskPrepConfig {
     pub pyramid_level: u8,
     #[port(
         default = true,
-        description = "When the frame carries no companion at `pyramid_level`: true box-downscales the frame in the node, false thresholds the full frame."
+        description = "When the requested level is not wired in (`level` gives the half-size one): true box-downscales it in the node (from `level` when given, else from the frame), false thresholds the closest level there is (`level`, else the full frame)."
     )]
     pub downscale_missing: bool,
 }
@@ -79,9 +95,10 @@ impl MaskPrepConfig {
     }
 }
 
-/// Picks the plane a mask stage thresholds: the frame's pyramid companion
-/// at the requested level, else a level downscaled here, else the frame.
-/// The frame is read in place; a downscaled level reads its source once.
+/// Picks the plane a mask stage thresholds: the half-size level the caller
+/// wired in (paired with the frame by the host, e.g. an ISP output of the
+/// same job), else a level downscaled here, else the frame. The frame and a
+/// given level are read in place; a downscaled level reads its source once.
 #[derive(Default)]
 pub(crate) struct LevelSource {
     /// The levels below the requested one this call built, then the
@@ -243,6 +260,7 @@ impl LevelSource {
     pub(crate) fn select<'a>(
         &'a mut self,
         frame: &'a Arc<FrameLease>,
+        half: Option<&'a FrameLease>,
         level: u8,
         downscale_missing: bool,
     ) -> Result<(&'a FrameLease, PyramidPlacement), EidosError> {
@@ -261,10 +279,28 @@ impl LevelSource {
                 frame_height,
             }
         };
-        if level == 0 || !downscale_missing {
+        if level == 0 {
             return Ok((&**frame, placement(0, frame)));
         }
-        let start: &FrameLease = frame;
+        if let Some(half) = half {
+            let (width, height) = frame_size(half);
+            let halves = |full: u32, got: u32| got == full / 2 || got == full.div_ceil(2);
+            if !halves(frame_width, width) || !halves(frame_height, height) {
+                return Err(EidosError::InvalidFrameDescriptor {
+                    reason: WRONG_LEVEL_SIZE,
+                });
+            }
+            if level == 1 || !downscale_missing {
+                return Ok((half, placement(1, half)));
+            }
+        } else if !downscale_missing {
+            return Ok((&**frame, placement(0, frame)));
+        }
+        // The chain starts at the given half-size level when there is one.
+        let (start, first): (&FrameLease, u8) = match half {
+            Some(half) => (half, 1),
+            None => (frame, 0),
+        };
         let mut shared = SHARED_LEVELS
             .lock()
             .map_err(|_| EidosError::InvalidFrameDescriptor {
@@ -275,7 +311,7 @@ impl LevelSource {
             let plane: &'a FrameLease = self.shared.insert(plane);
             return Ok((plane, placement(level, plane)));
         }
-        for step in 0..level {
+        for step in first..level {
             let prev = self.levels.last().unwrap_or(start);
             if step + 1 == level {
                 let plane = shared.downscale_into(frame, level, prev)?;
@@ -302,16 +338,23 @@ pub struct MaskPrepState {
 }
 
 /// Thresholds a pyramid level of `frame` into a byte mask (`eidos:mask`).
+/// `level`, when wired, is the frame's half-size level (the host pairs it,
+/// e.g. by entry id); without it the node builds the level from the frame.
 #[node(
     id = "eidos:aruco.mask_prep",
     summary = "ArUco mask prep: adaptive-mean threshold into a byte mask",
-    inputs(port(name = frame, type_key = "styx:framelease"), config = MaskPrepConfig),
+    inputs(
+        port(name = frame, type_key = "styx:framelease"),
+        port(name = level, type_key = "styx:framelease"),
+        config = MaskPrepConfig
+    ),
     outputs("mask"),
     state(MaskPrepState),
     shareable
 )]
 pub fn mask_prep(
     frame: Arc<FrameLease>,
+    level: Option<&FrameLease>,
     config: MaskPrepConfig,
     state: &mut MaskPrepState,
 ) -> Result<Arc<Mask>, Fault> {
@@ -322,8 +365,13 @@ pub fn mask_prep(
     } = state;
     let prep = stage.get(config, |config| ArucoMaskPrep::new(config.stage_config()));
     let (plane, placement) = source
-        .select(&frame, config.pyramid_level, config.downscale_missing)
-        .map_err(node_error)?;
+        .select(
+            &frame,
+            level,
+            config.pyramid_level,
+            config.downscale_missing,
+        )
+        .map_err(select_error)?;
     let mask = outputs
         .fill(
             || {
@@ -356,17 +404,22 @@ pub struct MaskPrepRunsState {
 
 /// Thresholds a pyramid level of `frame` straight into foreground runs
 /// (`eidos:runs`); no mask is written. The runs are exactly the runs of the
-/// mask `aruco.mask_prep` writes.
+/// mask `aruco.mask_prep` writes; `level` is as there.
 #[node(
     id = "eidos:aruco.mask_prep_runs",
     summary = "ArUco mask prep: adaptive-mean threshold into foreground runs",
-    inputs(port(name = frame, type_key = "styx:framelease"), config = MaskPrepConfig),
+    inputs(
+        port(name = frame, type_key = "styx:framelease"),
+        port(name = level, type_key = "styx:framelease"),
+        config = MaskPrepConfig
+    ),
     outputs("runs"),
     state(MaskPrepRunsState),
     shareable
 )]
 pub fn mask_prep_runs(
     frame: Arc<FrameLease>,
+    level: Option<&FrameLease>,
     config: MaskPrepConfig,
     state: &mut MaskPrepRunsState,
 ) -> Result<Arc<Runs>, Fault> {
@@ -377,8 +430,13 @@ pub fn mask_prep_runs(
     } = state;
     let prep = stage.get(config, |config| ArucoMaskPrep::new(config.stage_config()));
     let (plane, placement) = source
-        .select(&frame, config.pyramid_level, config.downscale_missing)
-        .map_err(node_error)?;
+        .select(
+            &frame,
+            level,
+            config.pyramid_level,
+            config.downscale_missing,
+        )
+        .map_err(select_error)?;
     let runs = outputs
         .fill(
             || Ok(Runs::default()),
@@ -429,14 +487,14 @@ mod tests {
     fn a_reused_frame_allocation_never_gets_the_old_frames_level() {
         let mut frame = grey(64, 40, 1);
         let mut first = LevelSource::default();
-        let (old, _) = first.select(&frame, 1, true).expect("level");
+        let (old, _) = first.select(&frame, None, 1, true).expect("level");
         let old = pixels(old);
         drop(first);
         if let Some(reused) = Arc::get_mut(&mut frame) {
             paint(reused, 101);
         }
         let mut second = LevelSource::default();
-        let (got, _) = second.select(&frame, 1, true).expect("level");
+        let (got, _) = second.select(&frame, None, 1, true).expect("level");
         let want = box_downscale_luma(&frame, LEVEL_STRIDE_ALIGNMENT).expect("level");
         assert_eq!(
             pixels(got),
@@ -456,8 +514,8 @@ mod tests {
     fn stages_share_downscaled_level_per_frame() {
         let frame = grey(64, 40, 1);
         let (mut first, mut second) = (LevelSource::default(), LevelSource::default());
-        let (a, pa) = first.select(&frame, 1, true).expect("level");
-        let (b, pb) = second.select(&frame, 1, true).expect("level");
+        let (a, pa) = first.select(&frame, None, 1, true).expect("level");
+        let (b, pb) = second.select(&frame, None, 1, true).expect("level");
         assert!(core::ptr::eq(a, b), "one level for both stages");
         assert_eq!(pa, pb);
         assert_eq!((pa.width, pa.height), (32, 20));
@@ -465,12 +523,65 @@ mod tests {
     }
 
     #[test]
+    fn a_given_half_level_is_read_in_place() {
+        let frame = grey(64, 40, 5);
+        let half = grey(32, 20, 9);
+        let mut source = LevelSource::default();
+        let (read, at) = source.select(&frame, Some(&half), 1, true).expect("level");
+        assert!(core::ptr::eq(read, &*half), "the given level, not a copy");
+        assert_eq!((at.level, at.width, at.height), (1, 32, 20));
+        assert_eq!((at.frame_width, at.frame_height), (64, 40));
+        assert_eq!(source.copies.count, 0);
+        // Without downscaling, a coarser request thresholds the given level.
+        let (read, at) = source.select(&frame, Some(&half), 2, false).expect("level");
+        assert!(core::ptr::eq(read, &*half));
+        assert_eq!(at.level, 1);
+        // Level 0 is the frame whatever is given.
+        let (read, _) = source.select(&frame, Some(&half), 0, true).expect("frame");
+        assert!(core::ptr::eq(read, &*frame));
+    }
+
+    #[test]
+    fn a_coarser_level_is_built_from_the_given_half_level() {
+        let frame = grey(64, 40, 5);
+        let half = grey(32, 20, 77);
+        let mut source = LevelSource::default();
+        let (read, at) = source.select(&frame, Some(&half), 2, true).expect("level");
+        let want = box_downscale_luma(&half, LEVEL_STRIDE_ALIGNMENT).expect("level");
+        assert_eq!(
+            pixels(read),
+            pixels(&want),
+            "level 2 from the given level 1"
+        );
+        assert_eq!((at.level, at.width, at.height), (2, 16, 10));
+        assert_eq!(source.copies.count, 1);
+    }
+
+    #[test]
+    fn a_given_level_of_the_wrong_size_is_refused() {
+        let frame = grey(64, 40, 5);
+        for (w, h) in [(64, 40), (31, 20), (32, 19), (16, 10)] {
+            let wrong = grey(w, h, 0);
+            let mut source = LevelSource::default();
+            let Err(error) = source.select(&frame, Some(&wrong), 1, true) else {
+                panic!("{w}x{h} is not the half level of 64x40");
+            };
+            assert_eq!(select_error(error).reason, WRONG_LEVEL_SIZE);
+        }
+        let odd = grey(65, 41, 5);
+        for (w, h) in [(32, 20), (33, 21)] {
+            let mut source = LevelSource::default();
+            assert!(source.select(&odd, Some(&grey(w, h, 0)), 1, true).is_ok());
+        }
+    }
+
+    #[test]
     fn full_frame_is_read_in_place() {
         let frame = grey(64, 40, 3);
         let mut source = LevelSource::default();
-        let (read, _) = source.select(&frame, 0, true).expect("frame");
+        let (read, _) = source.select(&frame, None, 0, true).expect("frame");
         assert!(core::ptr::eq(read, &*frame));
-        let (read, _) = source.select(&frame, 2, false).expect("frame");
+        let (read, _) = source.select(&frame, None, 2, false).expect("frame");
         assert!(core::ptr::eq(read, &*frame));
         assert_eq!(source.copies.count, 0);
     }

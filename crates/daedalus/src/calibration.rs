@@ -596,7 +596,7 @@ pub fn calibration_camera(
     match detector.as_mut() {
         None => view.reason = Some("no_target".to_owned()),
         Some(detector) => {
-            let (level, _) = source.select(&frame, 1, true).map_err(node_error)?;
+            let (level, _) = source.select(&frame, None, 1, true).map_err(node_error)?;
             let found = detector.detect(&frame, level).map_err(node_error)?;
             view = judge_views(session, &found);
         }

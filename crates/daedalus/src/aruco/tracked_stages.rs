@@ -340,7 +340,7 @@ pub fn track_plan(
     }
     let change = if tracker.config().change_threshold > 0.0 {
         let (level, _) = source
-            .select(&frame, config.pyramid_level, config.downscale_missing)
+            .select(&frame, None, config.pyramid_level, config.downscale_missing)
             .map_err(node_error)?;
         track
             .lock_detector()?
@@ -602,7 +602,12 @@ pub fn track_windows(
         )
     });
     let (level, placement) = source
-        .select(&shared_frame, mask.pyramid_level, mask.downscale_missing)
+        .select(
+            &shared_frame,
+            None,
+            mask.pyramid_level,
+            mask.downscale_missing,
+        )
         .map_err(node_error)?;
     if placement.width > placement.frame_width || placement.height > placement.frame_height {
         return Err(node_error(EidosError::IncompatibleFrames {
@@ -818,6 +823,7 @@ pub fn track_probation(
     let (level, _) = source
         .select(
             &shared_frame,
+            None,
             probation.pyramid_level,
             probation.downscale_missing,
         )
@@ -938,6 +944,7 @@ pub fn track_coarse(
     let (level, _) = source
         .select(
             &shared_frame,
+            None,
             windows.pyramid_level,
             windows.downscale_missing,
         )
@@ -1173,6 +1180,7 @@ pub fn track_fine_windows(
             let (level, _) = source
                 .select(
                     &shared_frame,
+                    None,
                     windows.pyramid_level,
                     windows.downscale_missing,
                 )
@@ -1278,6 +1286,7 @@ pub fn track_fine_band(
     let (level, _) = source
         .select(
             &shared_frame,
+            None,
             windows.pyramid_level,
             windows.downscale_missing,
         )

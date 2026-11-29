@@ -53,7 +53,7 @@ pub use group::{
 };
 pub use mask::{
     MASK_PREP_NODE, MASK_PREP_RUNS_NODE, MaskPrepConfig, MaskPrepRunsState, MaskPrepState,
-    mask_prep, mask_prep_runs,
+    WRONG_LEVEL_SIZE, mask_prep, mask_prep_runs,
 };
 pub use params::{Dictionary, LossSearch, Sampler};
 pub use pose::{

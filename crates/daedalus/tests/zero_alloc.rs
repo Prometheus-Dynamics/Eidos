@@ -147,18 +147,20 @@ fn empty_mask() -> Mask {
     }
 }
 
-#[node(id = "eidos:aruco.mask_prep", inputs(port(name = frame, type_key = "styx:framelease"), config = MaskPrepConfig), outputs("mask"), state(SlotMask))]
+#[node(id = "eidos:aruco.mask_prep", inputs(port(name = frame, type_key = "styx:framelease"), port(name = level, type_key = "styx:framelease"), config = MaskPrepConfig), outputs("mask"), state(SlotMask))]
 fn shadow_mask_prep(
     _frame: &FrameLease,
+    _level: Option<&FrameLease>,
     _config: MaskPrepConfig,
     state: &mut SlotMask,
 ) -> Result<Arc<Mask>, Fault> {
     Ok(state.get(empty_mask))
 }
 
-#[node(id = "eidos:aruco.mask_prep_runs", inputs(port(name = frame, type_key = "styx:framelease"), config = MaskPrepConfig), outputs("runs"), state(SlotRuns))]
+#[node(id = "eidos:aruco.mask_prep_runs", inputs(port(name = frame, type_key = "styx:framelease"), port(name = level, type_key = "styx:framelease"), config = MaskPrepConfig), outputs("runs"), state(SlotRuns))]
 fn shadow_mask_prep_runs(
     _frame: &FrameLease,
+    _level: Option<&FrameLease>,
     _config: MaskPrepConfig,
     state: &mut SlotRuns,
 ) -> Result<Arc<Runs>, Fault> {
