@@ -736,11 +736,15 @@ def icount_skips(icount):
 
 
 def record_icount(status, rc, icount):
-    """The op-icount step's result: nothing to count is a skip the record names; any other
-    failure fails the aarch64 a76 variant, which turns the verdict red."""
-    if rc == ICOUNT_NOTHING:
+    """The op-icount step's result, on the Gate-Lanes line like every step that ran: passed;
+    nothing to count is a skip the record names; any other failure is failed and also fails the
+    aarch64 a76 variant, which turns the verdict red."""
+    if rc == 0:
+        status["step:op-icount"] = "passed"
+    elif rc == ICOUNT_NOTHING:
         status["step:op-icount"] = "not-run(no-baseline-op-in-" + "-".join(icount) + ")"
-    elif rc != 0:
+    else:
+        status["step:op-icount"] = "failed"
         status["aarch64:a76"] = "failed"
 
 

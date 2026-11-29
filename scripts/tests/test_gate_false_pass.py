@@ -197,20 +197,25 @@ class Steps(unittest.TestCase):
         self.assertNotEqual(gate.steps_rc(rcs), 0, rcs)
 
     def test_op_icount_nothing_to_count_is_a_skip_and_a_failure_is_red(self):
-        # op-icount-check.sh exits 3 when no baseline op is in the crates, 1 when a count fails.
+        # op-icount-check.sh exits 0 when every count is in bounds, 3 when no baseline op is in
+        # the crates, 1 when a count fails; each is on the Gate-Lanes line.
         icount = ["eidos-daedalus"]
-        for code, printed, green in ((3, "SKIPPED (no baseline op in eidos-daedalus)", True),
-                                     (1, "FAILED (exit 1)", False)):
+        for code, printed, green, record in (
+                (0, "ok", True, "passed"),
+                (3, "SKIPPED (no baseline op in eidos-daedalus)", True, "not-run(no-baseline-op-in-eidos-daedalus)"),
+                (1, "FAILED (exit 1)", False, "failed")):
             with tempfile.TemporaryDirectory() as logdir:
                 env = dict(os.environ, EIDOS_GATE_RECORDS=logdir)
                 out = subprocess.run(
                     [sys.executable, "-c", PIECE_CHILD, str(ROOT / "scripts" / "gate.py"), logdir, str(code)],
                     env=env, capture_output=True, text=True, check=True).stdout
             self.assertIn(f"==> gate: op-icount: {printed} ", out, (code, out))
-            self.assertNotIn("SKIPPED" if code != 3 else "FAILED", out, (code, out))
+            for other in {"SKIPPED", "FAILED"} - {printed.split()[0]}:
+                self.assertNotIn(other, out, (code, out))
             status = {"aarch64:a76": "passed"}
             gate.record_icount(status, code, icount)
             self.assertEqual(gate.verdict(status, ["aarch64:a76"]), green, (code, status))
+            self.assertIn(f" step:op-icount={record}", gate.trailer_of(status), (code, status))
 
     def test_exit_0_without_end_marker(self):
         # A gate script that exits 0 before its last line (an echo, a trap, a missing errexit).
