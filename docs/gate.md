@@ -52,6 +52,19 @@ at its catch-up run (the variant is behind, so the catch-up rule runs it
 within 10 commits or 3 days, and bisects and blocks it when red). Add the
 lane with `--lanes` when you know a generic change reaches it.
 
+`step:shipped-paths` (`scripts/check-shipped-paths.sh`) builds every
+cdylib and staticlib of the workspace in release, what ships, and fails when
+one holds a path of the build machine: the repository root, `HOME`,
+`EIDOS_AREA`, the cargo home, `TMPDIR` or `/tmp`. It is a release build, so
+it is not in every gate: it runs on a full run (which every change to the
+manifests, the lock file, `.cargo`, the toolchain or a `build.rs` makes, by
+`gate-lanes.map`) and when the check itself or `scripts/cargo-home.sh`
+changes, and it adds `host:main`. A red step turns the gate red. Its limit:
+crate code that starts embedding an absolute path (`env!("CARGO_MANIFEST_DIR")`
+in shipped code, say) is caught at the next full run, not at its own gate.
+Test and dev binaries are not shipped and keep their paths (the dependency
+sources' line tables).
+
 `--lanes LIST` adds lanes; `--drop LANE:REASON` drops a default lane and
 records it as not run with the reason; `--dry-run` prints the selection.
 

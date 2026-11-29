@@ -701,6 +701,28 @@ def workspace_rdeps(crates):
     return sorted(seen)
 
 
+# step:shipped-paths (scripts/check-shipped-paths.sh): the release cdylib/staticlib hold no
+# path of the build machine. It runs on a full run (every variant selected: which every
+# change to the manifests, the lock file, .cargo, the toolchain or a build.rs makes, by
+# gate-lanes.map) and when one of these files changes; not in every gate (a release build).
+SHIPPED_PATHS_FILES = ("scripts/check-shipped-paths.sh", "scripts/cargo-home.sh")
+
+
+def shipped_paths_reason(files, full):
+    """Why step:shipped-paths runs for a change touching FILES (FULL: every variant runs), or None."""
+    if full:
+        return "full run"
+    hit = sorted(f for f in files if f in SHIPPED_PATHS_FILES)
+    return "; ".join(hit) or None
+
+
+def verdict(status, selected):
+    """Green: every selected variant passed, no compile-only check failed, and every step that
+    ran passed (a step that did not run says not-run(WHY))."""
+    return (all(lane_ok(status[v]) for v in selected) and "check-failed" not in status.values()
+            and all(v == "passed" or v.startswith("not-run") for k, v in status.items() if k.startswith("step:")))
+
+
 def icount_crates(crates):
     """The crates scripts/op-icount-check.sh counts the ops of (each and its dependents). Every
     op (eidos-core and its dependents) when the counting tool, the case list or the shared code
@@ -713,8 +735,9 @@ def icount_crates(crates):
         or ["eidos-core"]
 
 
-def run_selection(selected, crates, tree, logdir, check=()):
-    """CHECK: variants not selected that get the compile-only cross check (status `not-run(compiled-only)`)."""
+def run_selection(selected, crates, tree, logdir, check=(), shipped=None):
+    """CHECK: variants not selected that get the compile-only cross check (status `not-run(compiled-only)`).
+    SHIPPED: why step:shipped-paths runs (shipped_paths_reason), or None."""
     """Run the selected variants; returns {variant: status}. Two tracks side by side under one
     budget of job slots when EIDOS_GATE_PARALLEL=1 (until its proofs land, the default runs every
     step one after another, as before):
@@ -749,6 +772,9 @@ def run_selection(selected, crates, tree, logdir, check=()):
             mark(["host:checks"], rcs[0])  # ci.sh runs the checks first
         elif "host:checks" in sel:
             mark(["host:checks"], runner.piece("ci-checks", ["scripts/ci.sh", "checks"], env))
+        if shipped:
+            rc = runner.piece("shipped-paths", ["scripts/check-shipped-paths.sh"], env)
+            status["step:shipped-paths"] = "passed" if rc == 0 else "failed"
         for v in LANES["bare"]:
             if f"bare:{v}" in sel:
                 mark([f"bare:{v}"], runner.piece(f"nostd-{BARE_SECTION[v]}",
@@ -852,6 +878,7 @@ END_MARKERS = {
     "check-nostd.sh": r"^no_std checks passed",
     "ci-backend-lanes.sh": r"^LANE_DONE ",
     "op-icount-check.sh": r"^OP_ICOUNT_DONE fail=0 ",
+    "check-shipped-paths.sh": r"^SHIPPED_PATHS_DONE hits=0 ",
 }
 
 
@@ -903,7 +930,8 @@ def trailer_of(status):
     toks = []
     for v in ALL:
         toks.append(f"{v}={status.get(v, 'not-run')}")
-    # Steps of a variant that did not run although the variant did (step:NAME=not-run(reason)).
+    # Steps: one that ran (step:shipped-paths=passed), or one of a variant that did not run
+    # although the variant did (step:NAME=not-run(reason)).
     toks += [f"{k}={v}" for k, v in sorted(status.items()) if k.startswith("step:")]
     return "Gate-Lanes: " + " ".join(toks)
 
@@ -1037,6 +1065,10 @@ def cmd_run(a):
         print(f"  compile-only cross check (status `not-run(compiled-only)`): {' '.join(check)}")
     if "aarch64:a76" in selected:
         print(f"  op-icount counts the ops of: {' '.join(icount_crates(crates))}")
+    shipped = None if a.catch_up else shipped_paths_reason(changed_files(base), set(selected) >= set(ALL))
+    if shipped and "host:main" not in selected:
+        selected = ordered(selected + ["host:main"])
+    print(f"  step:shipped-paths   {'run      ' + shipped if shipped else 'not run  (no shipped-build input changed)'}")
     if a.dry_run:
         return 0
     if not selected and not check:
@@ -1048,12 +1080,12 @@ def cmd_run(a):
     os.makedirs(logs, exist_ok=True)
     logdir = tempfile.mkdtemp(prefix="eidos-gate.", dir=logs)
     print("gate: logs in", logdir)
-    status = run_selection(selected, crates, tree, logdir, check=check)
+    status = run_selection(selected, crates, tree, logdir, check=check, shipped=shipped)
     for v, reason in dropped.items():
         status[v] = "not-run(dropped:" + re.sub(r"[^A-Za-z0-9_.,/-]+", "_", reason) + ")"
     for v in ALL:
         status.setdefault(v, "not-run(behind)")
-    green = all(lane_ok(status[v]) for v in selected) and "check-failed" not in status.values()
+    green = verdict(status, selected)
     if a.catch_up:
         head = git("rev-parse", "HEAD").strip()
         with open(os.path.join(records_dir(), "catchup.tsv"), "a") as f:
