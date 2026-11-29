@@ -65,6 +65,16 @@ in shipped code, say) is caught at the next full run, not at its own gate.
 Test and dev binaries are not shipped and keep their paths (the dependency
 sources' line tables).
 
+`step:dylib-load` (`scripts/check-dylib-load.sh`) runs
+`crates/daedalus/tests/dylib_load.rs`, which plain test runs skip
+(`#[ignore]`: it starts its own cargo build of `eidos-daedalus-plugin`): the
+loader plugin builds as a cdylib, opens with `daedalus_loader::Loader`, and
+joins a registry, and the in-process detector template runs. It runs on a
+full run, when the script changes, and when the change touches
+`eidos-daedalus-plugin` or a workspace crate it builds from (its dependents,
+by `cargo metadata`, include the plugin), so not in every gate. A red step
+turns the gate red; only `DYLIB_LOAD_DONE` as the last line counts as passed.
+
 `--lanes LIST` adds lanes; `--drop LANE:REASON` drops a default lane and
 records it as not run with the reason; `--dry-run` prints the selection.
 

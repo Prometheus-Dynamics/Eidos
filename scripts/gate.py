@@ -720,6 +720,26 @@ def shipped_paths_reason(files, full):
     return "; ".join(hit) or None
 
 
+# step:dylib-load (scripts/check-dylib-load.sh): the loader plugin builds as a cdylib, loads and
+# joins a registry (crates/daedalus/tests/dylib_load.rs, #[ignore]d in plain test runs). It runs on
+# a full run, when its script changes, and when the change touches eidos-daedalus-plugin or a
+# workspace crate it builds from (a dependency's change reaches it through workspace_rdeps).
+DYLIB_LOAD_FILES = ("scripts/check-dylib-load.sh",)
+DYLIB_PACKAGE = "eidos-daedalus-plugin"
+
+
+def dylib_load_reason(files, full, touched):
+    """Why step:dylib-load runs: FULL (every variant runs), a change to its script among FILES,
+    or DYLIB_PACKAGE among TOUCHED (the touched workspace packages and their dependents,
+    workspace_rdeps); None when none holds."""
+    if full:
+        return "full run"
+    hit = sorted(f for f in files if f in DYLIB_LOAD_FILES)
+    if DYLIB_PACKAGE in touched:
+        hit.append(DYLIB_PACKAGE + " builds from the change")
+    return "; ".join(hit) or None
+
+
 def verdict(status, selected):
     """Green: every selected variant passed, no compile-only check failed, and every step that
     ran passed (a step that did not run says not-run(WHY))."""
@@ -760,9 +780,10 @@ def icount_crates(crates):
         or ["eidos-core"]
 
 
-def run_selection(selected, crates, tree, logdir, check=(), shipped=None):
+def run_selection(selected, crates, tree, logdir, check=(), shipped=None, dylib=None):
     """CHECK: variants not selected that get the compile-only cross check (status `not-run(compiled-only)`).
-    SHIPPED: why step:shipped-paths runs (shipped_paths_reason), or None."""
+    SHIPPED: why step:shipped-paths runs (shipped_paths_reason), or None.
+    DYLIB: why step:dylib-load runs (dylib_load_reason), or None."""
     """Run the selected variants; returns {variant: status}. Two tracks side by side under one
     budget of job slots when EIDOS_GATE_PARALLEL=1 (until its proofs land, the default runs every
     step one after another, as before):
@@ -800,6 +821,9 @@ def run_selection(selected, crates, tree, logdir, check=(), shipped=None):
         if shipped:
             rc = runner.piece("shipped-paths", ["scripts/check-shipped-paths.sh"], env)
             status["step:shipped-paths"] = "passed" if rc == 0 else "failed"
+        if dylib:
+            rc = runner.piece("dylib-load", ["scripts/check-dylib-load.sh"], env)
+            status["step:dylib-load"] = "passed" if rc == 0 else "failed"
         for v in LANES["bare"]:
             if f"bare:{v}" in sel:
                 mark([f"bare:{v}"], runner.piece(f"nostd-{BARE_SECTION[v]}",
@@ -900,6 +924,7 @@ END_MARKERS = {
     "ci-backend-lanes.sh": r"^LANE_DONE ",
     "op-icount-check.sh": r"^OP_ICOUNT_DONE fail=0 ",
     "check-shipped-paths.sh": r"^SHIPPED_PATHS_DONE hits=0 ",
+    "check-dylib-load.sh": r"^DYLIB_LOAD_DONE$",
 }
 
 
@@ -1090,6 +1115,10 @@ def cmd_run(a):
     if shipped and "host:main" not in selected:
         selected = ordered(selected + ["host:main"])
     print(f"  step:shipped-paths   {'run      ' + shipped if shipped else 'not run  (no shipped-build input changed)'}")
+    full = set(selected) >= set(ALL)
+    dylib = None if a.catch_up else dylib_load_reason(
+        changed_files(base), full, [] if full or not crates else workspace_rdeps(crates))
+    print(f"  step:dylib-load      {'run      ' + dylib if dylib else 'not run  (the loader plugin builds from nothing changed)'}")
     if a.dry_run:
         return 0
     if not selected and not check:
@@ -1101,7 +1130,7 @@ def cmd_run(a):
     os.makedirs(logs, exist_ok=True)
     logdir = tempfile.mkdtemp(prefix="eidos-gate.", dir=logs)
     print("gate: logs in", logdir)
-    status = run_selection(selected, crates, tree, logdir, check=check, shipped=shipped)
+    status = run_selection(selected, crates, tree, logdir, check=check, shipped=shipped, dylib=dylib)
     for v, reason in dropped.items():
         status[v] = "not-run(dropped:" + re.sub(r"[^A-Za-z0-9_.,/-]+", "_", reason) + ")"
     for v in ALL:
