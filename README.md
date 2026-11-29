@@ -45,44 +45,39 @@ cargo doc --workspace --no-deps
   # eidos-detectors, and any other eidos-* crate the app uses.
   ```
 
-- **Styx frame types.** Frames are `styx_core::buffer::FrameLease` from
-  `styx-core-rs`. An app that pins Styx another way (by path, or by another
-  revision) should `[patch]` `styx-core-rs` from
-  `https://github.com/Prometheus-Dynamics/Styx.git`. That way both sides share
-  one `FrameLease` type. A mismatch gives two distinct `FrameLease` types, and
-  apps that pass frames through type-erased graphs only see that at runtime.
+- **Styx frame types.** Frames are `styx_frame::FrameLease` from the Styx
+  `next` leaf crate `styx-frame` (re-exported as `eidos_core::FrameLease`).
+  Styx `next` has no umbrella crate (`styx-core-rs` and the `styx` facade are
+  gone; Styx `docs/guide/dev-to-next.md`). An app that pins Styx another way
+  (by path, or by another revision) should `[patch]` every Styx crate Eidos
+  uses from `https://github.com/Prometheus-Dynamics/Styx.git`, so both sides
+  share one `FrameLease` type.
 
 - **Daedalus nodes (optional).** The `daedalus` feature of the `eidos` facade
   adds `eidos::daedalus` (the `eidos-daedalus` crate): Eidos operations as
-  [Daedalus](https://github.com/Prometheus-Dynamics/Daedalus) graph nodes. It
-  turns on `styx-core-rs`'s own `daedalus` feature, which registers the frame
-  type; without the feature nothing in Eidos depends on Daedalus.
+  [Daedalus](https://github.com/Prometheus-Dynamics/Daedalus) `next` graph
+  nodes. Without the feature nothing in Eidos depends on Daedalus.
 
   ```toml
   eidos = { version = "1", features = ["daedalus"] }
-  daedalus = { package = "daedalus-rs", version = "3", features = ["engine", "plugins"] }
   ```
 
-  - **Plugin.** `eidos::daedalus::install(&mut registry)` installs Styx's
-    `StyxFramesPlugin` (unless present) and `EidosPlugin` (plugin id
-    `eidos`). The `eidos-daedalus-plugin` crate exports the same plugin as a
-    `cdylib` for `daedalus::PluginLibrary` (plugin ABI 9, Daedalus 3). Its
-    frame and hand-off types are Rust types, which only Daedalus's Rust-ABI
-    install path carries: build it in the same `cargo build` as the host
-    (workspace, lockfile, toolchain and Daedalus features), and expect
-    `install_into` to return `InstallPath::RustAbi`; a library from another
-    build would fall back to the stable path, which has no Rust types.
-  - **Shipping the plugin in a product.** `eidos-daedalus-plugin` is
-    `cdylib`-only, so a product workspace cannot build it as a member or
-    forward `simd`/`neon` to it. Add a one-line leaf crate instead
-    (`crate-type = ["cdylib"]`, depending on `eidos-daedalus` with `dylib`,
-    with features `simd = ["eidos-daedalus/simd"]`,
-    `neon = ["eidos-daedalus/neon"]`, `x86 = ["eidos-daedalus/x86"]`) whose
-    `lib.rs` is `eidos_daedalus::export_eidos_plugin!();`, and build it in
-    the same `cargo build` as the engine that loads it (one workspace,
-    lockfile and toolchain, so the boundary types and features match). The
-    template is in [docs/daedalus.md](docs/daedalus.md#shipping-the-plugin-from-a-product-workspace).
-  - **Nodes.** One node per ArUco/AprilTag stage: `eidos:aruco.mask_prep`,
+  - **In-process (the full node set).** `eidos::daedalus::register(&mut registry)`
+    registers every hand-written `#[node]` record, the detector node groups
+    and every op-catalog node into a `daedalus_registry::Registry`;
+    `register_serializers` adds the host inspection serializers. Node ids
+    are `eidos:<name>` (`PLUGIN_ID` is `eidos`). Daedalus `next` has no
+    Rust-ABI plugin path and no plugin fingerprints: a Rust host that wants
+    Eidos's nodes links the crate and registers them (Daedalus
+    `docs/migration-from-dev.md`, "Plugins that were built with their host").
+  - **Loader plugin.** `eidos-daedalus-plugin` is a `cdylib` written with
+    `daedalus_loader::export_plugin!` (C-ABI entry points
+    `daedalus_plugin_shapes`, `daedalus_plugin_describe`), opened with
+    `daedalus_loader::Loader` and joined into a registry. Its node table is
+    empty today (TODO A7): values cross a plugin boundary only in their
+    crossing form or as foreign values (Daedalus `docs/plugins.md`,
+    `docs/foreign-values.md`), and the frame has no such form yet (TODO B9).
+- **Nodes.** One node per ArUco/AprilTag stage: `eidos:aruco.mask_prep`,
     `.mask_prep_runs`, `.quads`, `.quads_from_runs`, `.decode`, `.validate`,
     `.refine`, `.pose` (tag pose through the camera's pinhole or fisheye
     lens model, with both IPPE solutions and the ambiguity),
@@ -121,20 +116,20 @@ cargo doc --workspace --no-deps
   - **Templates.** `eidos::daedalus::templates` builds the detector graph
     (`detector_graph`, `detector_document`) and the one-node group graph
     (`detector_group_graph`, `detector_group_document`) as Daedalus graphs or
-    `GraphDocument`s; the detector graph takes optional tag pose and
-    multi-tag pose tails, with the camera as a constant or a held host input; `detector_group_graph_for(registry, dictionary,
+    `GraphDoc`s; the detector graph takes optional tag pose and
+    multi-tag pose tails, with the camera as a constant or a held host input; `detector_group_graph_for(dictionary,
     SearchMode)` picks the full or the tracked group with one value.
 
   See [docs/daedalus.md](docs/daedalus.md) for the node catalog, parameters
   and templates.
 
-- **One Daedalus for Styx and Eidos.** `daedalus-rs` is a git dependency
-  with the same spec Styx uses: `branch = "dev"` of
-  `https://github.com/Prometheus-Dynamics/Daedalus.git`. Cargo treats
-  `branch` and `rev` as different sources, and two `daedalus` crates mean two
-  incompatible type registries. An app must depend on Daedalus with that same
-  spec, or patch Styx, Eidos and Daedalus all to one checkout. `Cargo.lock`
-  records the commit each build used.
+- **One Daedalus for Styx and Eidos.** Eidos pins the Daedalus `next`
+  crates (`daedalus`, `daedalus-registry`, `daedalus-cpu`, `daedalus-loader`
+  and the rest) by `rev`, at the rev Styx pins, and the two pins move as a
+  pair (TODO DO-2). Two `daedalus` crates mean two incompatible type
+  registries. An app must depend on Daedalus with that same spec, or patch
+  Styx, Eidos and Daedalus all to one checkout. `Cargo.lock` records the
+  commit each build used.
 
 - **Developing against local checkouts.** To build against sibling Styx and
   Daedalus checkouts (for example unpushed changes), override the git sources
@@ -143,26 +138,31 @@ cargo doc --workspace --no-deps
 
   ```toml
   [patch."https://github.com/Prometheus-Dynamics/Styx.git"]
-  styx = { path = "../Styx/crates/styx" }
-  styx-capture = { path = "../Styx/crates/capture" }
-  styx-codec = { path = "../Styx/crates/codec" }
-  styx-core-rs = { path = "../Styx/crates/core" }
-  styx-kernel = { path = "../Styx/crates/kernel" }
-  styx-v4l2 = { path = "../Styx/crates/v4l2" }
+  styx-controls = { path = "../Styx/crates/core/controls" }
+  styx-daedalus = { path = "../Styx/crates/out/daedalus" }
+  styx-format = { path = "../Styx/crates/core/format" }
+  styx-frame = { path = "../Styx/crates/core/frame" }
+  styx-math = { path = "../Styx/crates/core/math" }
+  styx-simd = { path = "../Styx/crates/core/simd" }
 
   [patch."https://github.com/Prometheus-Dynamics/Daedalus.git"]
-  daedalus-rs = { path = "../Daedalus/crates/daedalus" }
+  daedalus = { path = "../Daedalus/core/daedalus" }
+  daedalus-abi = { path = "../Daedalus/core/abi" }
+  daedalus-cpu = { path = "../Daedalus/backends/cpu" }
+  daedalus-cpu-author = { path = "../Daedalus/backends/cpu-author" }
+  daedalus-dmabuf = { path = "../Daedalus/backends/dmabuf" }
+  daedalus-loader = { path = "../Daedalus/core/loader" }
+  daedalus-registry = { path = "../Daedalus/core/registry" }
+  daedalus-runner = { path = "../Daedalus/core/runner" }
+  daedalus-types = { path = "../Daedalus/core/types" }
   ```
 
   Paths are relative to the directory holding `.cargo`. Patch every Styx
-  crate the lockfile has, so all of them come from one checkout; the local
-  Styx's own Daedalus dependency then resolves to the patched Daedalus too.
-  While the override is active Cargo rewrites those `Cargo.lock` entries to
-  path sources (same packages and versions, no `source` line). Restore the
-  committed lock (`git checkout Cargo.lock`) before committing: it pins
-  Styx's `dev` branch and Daedalus's rev to exact commits. Dropping the
-  override without restoring the lock makes Cargo re-resolve those entries
-  from git, which takes the Styx branch's current head.
+  and Daedalus crate the lockfile has, so all of them come from one
+  checkout. While the override is active Cargo rewrites those `Cargo.lock`
+  entries to path sources (same packages and versions, no `source` line).
+  Restore the committed lock (`git checkout Cargo.lock`) before committing:
+  it pins Styx and Daedalus to exact revs.
 
 ### Without `std`
 

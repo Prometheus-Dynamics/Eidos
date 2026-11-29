@@ -103,7 +103,7 @@ Dependency order. The site counts come from the scope note.
     - Done when: no op depends on a growing Styx pool.
     - Blocked by: A5.1.
   - [x] **A5.4 (D4) Levels beside the frame.**
-    - What: companion and pyramid data moves off the frame into an Eidos value beside it. An ISP-made level is paired with its frame by entry id.
+    - What: companion and pyramid data moves off the frame into an Eidos value beside it. An ISP-made level is paired with its frame by entry id (Styx `next`: the ISP outputs of one job share the entry id; Styx TODO P3, `StyxFrame::second()`).
     - Why: `next` frames carry none (247 lines, 50 files).
     - Done when: no site reads levels from the frame. Section A10 holds the pyramid op itself.
     - Blocked by: A5.1.
@@ -212,7 +212,7 @@ Eidos doesn't copy dependency features; each gap is asked of its owner. Ask text
 - [ ] **B6 (G8), Styx:** turning on Styx's Daedalus support must not pull in wgpu and the shared-memory ring. It blocks A1 in a CPU-only build.
 - [ ] **B7 (G10), Styx:** frame crop. It is needed by A5.2.
 - [x] **B8 (G11), Styx:** a clock hook without std. Superseded: the clock is Eidos-owned (`eidos_core::time` keeps the platform clock hook, A5.8).
-- [ ] **B9 (G12), Styx:** a C-ABI form of the frame for loader plugins. It is needed by A7.
+- [ ] **B9 (G12), Styx:** a frame form that crosses the loader-plugin boundary. It is needed by A7. Daedalus `next` plugins carry values only in their crossing form or as foreign values (Daedalus `docs/plugins.md`, `docs/foreign-values.md`), so this is Styx's foreign-value frame handle, routed to Styx as FRAME-FOREIGN-VALUE (2026-11-29; not yet in Styx's TODO). An erased in-build lease (ERASED-LEASE, also routed to Styx) is for in-build boundaries only.
 - [x] **B10 (G7), Daedalus:** a per-node custom metric for the stage records. Landed: Daedalus 5718e20f (node metrics, PR 344) and 24bfd9db (metrics off). The Eidos wiring is DO-2.
 - [ ] **B11, Daedalus:** host input policy `Held` ignored for single-consumer slots. No Daedalus commit found; recheck at DO-2 (per-reader queues, 2f939017, may cover it).
 - [x] **B12, Daedalus:** a const may set one config field through group expansion. Landed: Daedalus e7fdb59b.

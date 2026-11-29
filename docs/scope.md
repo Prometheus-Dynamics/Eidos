@@ -98,9 +98,12 @@ formats. An application's need is a valid reason for a feature, but the
 feature is general and named in computer-vision terms. Organisation crates
 enter only at fixed points:
 
-- **Styx:** only the frame types from `styx-core` (zero-copy frames, buffer
-  pools, pyramid companions and their kernels). Eidos does not depend on any
-  other Styx crate.
+- **Styx:** only the `next` leaf crates for frames and their basics:
+  `styx-frame` (zero-copy frames, buffer pools), `styx-format`,
+  `styx-controls`, `styx-math`, `styx-simd`, and `styx-daedalus` (the
+  `styx:frame` graph value) in `crates/daedalus`. Styx `next` has no
+  umbrella crate, and its frames carry no pyramid companions: levels are
+  Eidos's (TODO A5.4, A10). Eidos does not depend on any other Styx crate.
 - **Daedalus:** only in `crates/daedalus` and `crates/daedalus-plugin`, the
   graph nodes and the plugin. The other crates never depend on it.
 - **Lemnos:** `lemnos-abi` only in `crates/capi`, the C surface, for frame

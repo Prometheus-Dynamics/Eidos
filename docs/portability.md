@@ -61,9 +61,9 @@ and an entry point that runs the op set.
 
 - **Clock.** Stage timings and metrics use `eidos_core::time::Instant`. With
   `std` it is `std::time::Instant`. Without it, it reads the platform clock
-  the application gave Styx (`eidos_core::time::set_platform_clock`, which
-  is Styx's `styx_core::buffer::set_platform_clock`: a function returning
-  monotonic nanoseconds). With no clock set every timing is zero. Timings are
+  the application registers with `eidos_core::time::set_platform_clock`
+  (Eidos's own hook: a `fn(TimestampClock) -> Option<u64>` returning
+  nanoseconds; Styx `next` has no clock hook). With no clock set every timing is zero. Timings are
   diagnostics; no op reads the clock for its result.
 - **`critical-section`.** Without `std`, Eidos's locks (once-cells, the few
   global tables, `eidos_core::thread_local!`) are spin locks over atomics.
@@ -139,7 +139,7 @@ and its `with` closure must not reach the same key again.
 ## Float math: what can differ in the last bit
 
 Without `std`, the float methods `core` lacks come from
-`eidos_core::math::Float`, which is Styx's `styx_core::math::Float` over
+`eidos_core::math::Float`, which is Styx's `styx_math::Float` over
 `libm`, under std's names. With `std` the inherent methods run, unchanged.
 
 - **Exact** (bit for bit the same as std): `sqrt`, `floor`, `ceil`, `round`,

@@ -10,7 +10,7 @@ What Eidos needs from Styx and Daedalus and does not build itself (Eidos doesn't
 - **B4 (G5): a safe wrapper for caller-owned or static memory,** so A5.5 has no `unsafe` of its own.
 - **B6 (G8): Styx's Daedalus feature without wgpu and the shared-memory ring,** so a CPU-only build pulls in neither.
 - **B7 (G10): a frame crop on the frame entry,** or a ruling that crop is Eidos's. Crop reuse was removed on next (A5.2).
-- **B9 (G12): a C-ABI frame for loader plugins,** a fixed-layout handle for `styx:frame` that crosses the `daedalus_loader` boundary without copying pixels. Needed for frame nodes in the plugin (A7).
+- **B9 (G12): a frame for loader plugins,** a handle for `styx:frame` that crosses the `daedalus_loader` boundary without copying pixels. A plugin edge carries only a type's crossing form or a foreign value (Daedalus `docs/plugins.md`, `docs/foreign-values.md`; Daedalus `next` has no Rust-ABI plugin path, `docs/migration-from-dev.md`), so the handle is a Styx foreign value (FRAME-FOREIGN-VALUE, routed to Styx 2026-11-29). Needed for frame nodes in the plugin (A7).
 
 ## Daedalus
 
