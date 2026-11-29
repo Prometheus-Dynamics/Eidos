@@ -6,11 +6,13 @@ use std::sync::{Arc, Mutex};
 use daedalus::prelude::{NodeConfig, node};
 use daedalus_cpu_author::Fault;
 use eidos_aruco::{ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig};
-use eidos_core::{EidosError, FrameLease};
-use eidos_frame::pyramid::{box_downscale_luma, box_downscale_luma_into};
+use eidos_core::{EidosError, FrameLease, FrameRef};
+#[cfg(test)]
+use eidos_frame::pyramid::box_downscale_luma;
+use eidos_frame::pyramid::{box_downscale_luma_into_ref, box_downscale_luma_ref};
 use eidos_mask::AdaptiveThresholdConfig;
 
-use crate::frames::{FrameIdentity, StyxFrame, lease_of};
+use crate::frames::{FrameIdentity, FrameRead, StyxFrame, read_frame};
 use crate::support::{CachedStage, OutputPool, frame_size, node_error};
 use crate::types::{Mask, PyramidPlacement, Runs};
 use eidos_core::stage_timing::CopyStats;
@@ -94,6 +96,14 @@ pub(crate) struct LevelSource {
     /// requested level (shared with the graph's other stages).
     levels: Vec<FrameLease>,
     shared: Option<Arc<FrameLease>>,
+    /// The requested level, built by this stage for a frame whose levels are
+    /// not shared (refilled in place frame after frame: no allocation once
+    /// warm).
+    own: Option<FrameLease>,
+    /// Why the last frame's levels were not shared between stages
+    /// ([`crate::frames::LEVELS_NOT_SHARED_METADATA`] and the like), when
+    /// they were not and a level had to be built.
+    pub(crate) not_shared: Option<&'static str>,
     /// The levels the last call downscaled itself (the software pyramid):
     /// count and bytes (their time is not taken: `ns` stays 0).
     pub(crate) copies: CopyStats,
@@ -148,10 +158,10 @@ impl SharedLevels {
         &mut self,
         frame: &FrameLease,
         level: u8,
-        src: &FrameLease,
+        src: FrameRef<'_>,
     ) -> Result<Arc<FrameLease>, EidosError> {
         self.make_room();
-        let (src_w, src_h) = frame_size(src);
+        let (src_w, src_h) = frame_size(&src);
         let target = (src_w / 2, src_h / 2);
         let free = self
             .spare
@@ -162,13 +172,13 @@ impl SharedLevels {
                 let mut spare = self.spare.swap_remove(index);
                 match Arc::get_mut(&mut spare) {
                     Some(slot) => {
-                        box_downscale_luma_into(src, slot)?;
+                        box_downscale_luma_into_ref(src, slot)?;
                         spare
                     }
-                    None => Arc::new(box_downscale_luma(src, LEVEL_STRIDE_ALIGNMENT)?),
+                    None => Arc::new(box_downscale_luma_ref(src, LEVEL_STRIDE_ALIGNMENT)?),
                 }
             }
-            None => Arc::new(box_downscale_luma(src, LEVEL_STRIDE_ALIGNMENT)?),
+            None => Arc::new(box_downscale_luma_ref(src, LEVEL_STRIDE_ALIGNMENT)?),
         };
         Ok(self.push(frame, level, plane))
     }
@@ -244,7 +254,18 @@ fn plane_pixels(frame: &FrameLease) -> u64 {
     u64::from(width) * u64::from(height)
 }
 
+/// The plane [`LevelSource::pick`] chose.
+enum Picked {
+    Frame,
+    Half,
+    Shared,
+    Own,
+}
+
 impl LevelSource {
+    /// The plane to threshold for `frame` (see [`LevelSource`]); `half` is
+    /// the half-size level wired in, if any.
+    #[cfg(test)]
     pub(crate) fn select<'a>(
         &'a mut self,
         frame: &'a FrameLease,
@@ -252,26 +273,85 @@ impl LevelSource {
         level: u8,
         downscale_missing: bool,
     ) -> Result<(&'a FrameLease, PyramidPlacement), EidosError> {
+        let (plane, placement) = self.pick(
+            frame.into(),
+            Ok(frame),
+            half.map(FrameRef::from),
+            level,
+            downscale_missing,
+        )?;
+        let plane = plane.as_lease().ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "pyramid level of a lease is not a lease",
+        })?;
+        Ok((plane, placement))
+    }
+
+    /// [`LevelSource::select`] for a frame read by [`read_frame`], whatever
+    /// made it. A frame whose levels cannot be named safely between stages
+    /// ([`FrameRead`]'s refusals) never meets the shared levels: its level is
+    /// built here, and [`LevelSource::not_shared`] says why.
+    pub(crate) fn select_read<'a>(
+        &'a mut self,
+        frame: &'a FrameRead<'_>,
+        half: Option<FrameRef<'a>>,
+        level: u8,
+        downscale_missing: bool,
+    ) -> Result<(FrameRef<'a>, PyramidPlacement), EidosError> {
+        self.pick(
+            frame.frame_ref(),
+            frame.level_key(),
+            half,
+            level,
+            downscale_missing,
+        )
+    }
+
+    /// `key` is the lease the shared levels name `frame` by, or why they may
+    /// not.
+    fn pick<'a>(
+        &'a mut self,
+        frame: FrameRef<'a>,
+        key: Result<&FrameLease, &'static str>,
+        half: Option<FrameRef<'a>>,
+        level: u8,
+        downscale_missing: bool,
+    ) -> Result<(FrameRef<'a>, PyramidPlacement), EidosError> {
+        let (picked, placement) = self.build(frame, key, half, level, downscale_missing)?;
+        let plane = match picked {
+            Picked::Frame => frame,
+            Picked::Half => half.unwrap_or(frame),
+            Picked::Shared => self.shared.as_deref().map_or(frame, FrameRef::from),
+            Picked::Own => self.own.as_ref().map_or(frame, FrameRef::from),
+        };
+        Ok((plane, placement))
+    }
+
+    fn build(
+        &mut self,
+        frame: FrameRef<'_>,
+        key: Result<&FrameLease, &'static str>,
+        half: Option<FrameRef<'_>>,
+        level: u8,
+        downscale_missing: bool,
+    ) -> Result<(Picked, PyramidPlacement), EidosError> {
         // Dropping last frame's levels returns their buffers to the pool.
         self.levels.clear();
         self.shared = None;
+        self.not_shared = None;
         self.copies = CopyStats::default();
-        let (frame_width, frame_height) = frame_size(frame);
-        let placement = |level: u8, plane: &FrameLease| {
-            let (width, height) = frame_size(plane);
-            PyramidPlacement {
-                level,
-                width,
-                height,
-                frame_width,
-                frame_height,
-            }
+        let (frame_width, frame_height) = frame_size(&frame);
+        let placement = |level: u8, (width, height): (u32, u32)| PyramidPlacement {
+            level,
+            width,
+            height,
+            frame_width,
+            frame_height,
         };
         if level == 0 {
-            return Ok((frame, placement(0, frame)));
+            return Ok((Picked::Frame, placement(0, (frame_width, frame_height))));
         }
         if let Some(half) = half {
-            let (width, height) = frame_size(half);
+            let (width, height) = frame_size(&half);
             let halves = |full: u32, got: u32| got == full / 2 || got == full.div_ceil(2);
             if !halves(frame_width, width) || !halves(frame_height, height) {
                 return Err(EidosError::InvalidFrameDescriptor {
@@ -279,36 +359,85 @@ impl LevelSource {
                 });
             }
             if level == 1 || !downscale_missing {
-                return Ok((half, placement(1, half)));
+                return Ok((Picked::Half, placement(1, (width, height))));
             }
         } else if !downscale_missing {
-            return Ok((frame, placement(0, frame)));
+            return Ok((Picked::Frame, placement(0, (frame_width, frame_height))));
         }
         // The chain starts at the given half-size level when there is one.
-        let (start, first): (&FrameLease, u8) = match half {
+        let (start, first) = match half {
             Some(half) => (half, 1),
             None => (frame, 0),
+        };
+        let key = match key {
+            Ok(key) => key,
+            Err(reason) => {
+                self.not_shared = Some(reason);
+                return self.build_own(start, first, level, placement);
+            }
         };
         let mut shared = SHARED_LEVELS
             .lock()
             .map_err(|_| EidosError::InvalidFrameDescriptor {
                 reason: "shared pyramid levels lock poisoned",
             })?;
-        if let Some(plane) = shared.find(frame, level) {
+        if let Some(plane) = shared.find(key, level) {
             drop(shared);
-            let plane: &'a FrameLease = self.shared.insert(plane);
-            return Ok((plane, placement(level, plane)));
+            let size = frame_size(&*plane);
+            self.shared = Some(plane);
+            return Ok((Picked::Shared, placement(level, size)));
         }
         for step in first..level {
-            let prev = self.levels.last().unwrap_or(start);
+            let prev = self.levels.last().map_or(start, FrameRef::from);
             if step + 1 == level {
-                let plane = shared.downscale_into(frame, level, prev)?;
+                let plane = shared.downscale_into(key, level, prev)?;
                 self.copies.add(plane_pixels(&plane) as usize, 0);
                 drop(shared);
-                let plane: &'a FrameLease = self.shared.insert(plane);
-                return Ok((plane, placement(level, plane)));
+                let size = frame_size(&*plane);
+                self.shared = Some(plane);
+                return Ok((Picked::Shared, placement(level, size)));
             }
-            let next = box_downscale_luma(prev, LEVEL_STRIDE_ALIGNMENT)?;
+            let next = box_downscale_luma_ref(prev, LEVEL_STRIDE_ALIGNMENT)?;
+            self.copies.add(plane_pixels(&next) as usize, 0);
+            self.levels.push(next);
+        }
+        Err(EidosError::InvalidFrameDescriptor {
+            reason: "pyramid level not built",
+        })
+    }
+
+    /// Builds the level of a frame whose levels are not shared from `start`
+    /// (level `first`), the requested level into [`LevelSource::own`].
+    fn build_own(
+        &mut self,
+        start: FrameRef<'_>,
+        first: u8,
+        level: u8,
+        placement: impl Fn(u8, (u32, u32)) -> PyramidPlacement,
+    ) -> Result<(Picked, PyramidPlacement), EidosError> {
+        for step in first..level {
+            let prev = self.levels.last().map_or(start, FrameRef::from);
+            if step + 1 == level {
+                let (width, height) = frame_size(&prev);
+                let target = (width / 2, height / 2);
+                match self.own.as_mut() {
+                    Some(own) if frame_size(own) == target => {
+                        box_downscale_luma_into_ref(prev, own)?;
+                    }
+                    _ => {
+                        self.own = Some(box_downscale_luma_ref(prev, LEVEL_STRIDE_ALIGNMENT)?);
+                    }
+                }
+                let own = self
+                    .own
+                    .as_ref()
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "pyramid level not built",
+                    })?;
+                self.copies.add(plane_pixels(own) as usize, 0);
+                return Ok((Picked::Own, placement(level, frame_size(own))));
+            }
+            let next = box_downscale_luma_ref(prev, LEVEL_STRIDE_ALIGNMENT)?;
             self.copies.add(plane_pixels(&next) as usize, 0);
             self.levels.push(next);
         }
@@ -352,12 +481,12 @@ pub fn mask_prep(
         outputs,
     } = state;
     let prep = stage.get(config, |config| ArucoMaskPrep::new(config.stage_config()));
-    let frame = lease_of(frame).map_err(node_error)?;
-    let level = level.map(lease_of).transpose().map_err(node_error)?;
+    let frame = read_frame(frame).map_err(node_error)?;
+    let level = level.map(read_frame).transpose().map_err(node_error)?;
     let (plane, placement) = source
-        .select(
+        .select_read(
             &frame,
-            level.as_ref(),
+            level.as_ref().map(FrameRead::frame_ref),
             config.pyramid_level,
             config.downscale_missing,
         )
@@ -376,7 +505,7 @@ pub fn mask_prep(
                 }
                 mask.placement = placement;
                 prep.apply(ArucoMaskPrepArgs {
-                    src: plane.into(),
+                    src: plane,
                     dst: &mut mask.mask,
                 })
             },
@@ -419,12 +548,12 @@ pub fn mask_prep_runs(
         outputs,
     } = state;
     let prep = stage.get(config, |config| ArucoMaskPrep::new(config.stage_config()));
-    let frame = lease_of(frame).map_err(node_error)?;
-    let level = level.map(lease_of).transpose().map_err(node_error)?;
+    let frame = read_frame(frame).map_err(node_error)?;
+    let level = level.map(read_frame).transpose().map_err(node_error)?;
     let (plane, placement) = source
-        .select(
+        .select_read(
             &frame,
-            level.as_ref(),
+            level.as_ref().map(FrameRead::frame_ref),
             config.pyramid_level,
             config.downscale_missing,
         )
@@ -434,7 +563,7 @@ pub fn mask_prep_runs(
             || Ok(Runs::default()),
             |runs| {
                 runs.placement = placement;
-                prep.apply_runs_into(plane.into(), &mut runs.runs)
+                prep.apply_runs_into(plane, &mut runs.runs)
             },
         )
         .map_err(node_error)?;

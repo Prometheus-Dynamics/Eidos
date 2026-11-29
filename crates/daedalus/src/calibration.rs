@@ -40,7 +40,7 @@ use eidos_detectors::calibration_target::{
 use serde::{Deserialize, Serialize};
 
 use crate::aruco::{Dictionary, LevelSource};
-use crate::frames::{StyxFrame, lease_of};
+use crate::frames::{StyxFrame, read_frame};
 use crate::mapping::LensSetting;
 use crate::support::{frame_size, node_error};
 use crate::types::{
@@ -555,8 +555,8 @@ pub fn calibration_camera(
     ),
     Fault,
 > {
-    let frame = lease_of(frame).map_err(node_error)?;
-    let (width, height) = frame_size(&frame);
+    let frame = read_frame(frame).map_err(node_error)?;
+    let (width, height) = frame_size(&frame.frame_ref());
     let solve_now = rising(solve, &mut state.solve_high);
     let reset_now = rising(reset, &mut state.reset_high);
 
@@ -597,8 +597,12 @@ pub fn calibration_camera(
     match detector.as_mut() {
         None => view.reason = Some("no_target".to_owned()),
         Some(detector) => {
-            let (level, _) = source.select(&frame, None, 1, true).map_err(node_error)?;
-            let found = detector.detect(&frame, level).map_err(node_error)?;
+            let (level, _) = source
+                .select_read(&frame, None, 1, true)
+                .map_err(node_error)?;
+            let found = detector
+                .detect_ref(frame.frame_ref(), level)
+                .map_err(node_error)?;
             view = judge_views(session, &found);
         }
     }

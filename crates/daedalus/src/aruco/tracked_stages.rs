@@ -58,9 +58,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use daedalus::prelude::{NodeConfig, node};
 use daedalus_cpu_author::Fault;
 use daedalus_types::{TypeExpr, TypeKey, Typed};
-use eidos_core::{EidosError, FrameLease};
+use eidos_core::EidosError;
 
-use crate::frames::{StyxFrame, lease_of, styx_frame_size};
+use crate::frames::{StyxFrame, read_frame, styx_frame_size};
 use eidos_detectors::aruco::{
     FINE_FULL_SEARCH_MAX_AREA, FINE_RELEASE_SIDE, FullSearchReason,
     LossSearch as TrackerLossSearch, TagTracker, TrackRoi, TrackWindowSearch, TrackedDetections,
@@ -334,8 +334,8 @@ pub fn track_plan(
             reason: "track plan state missing",
         });
     };
-    let lease = lease_of(frame).map_err(node_error)?;
-    let (frame_width, frame_height) = frame_size(&lease);
+    let read = read_frame(frame).map_err(node_error)?;
+    let (frame_width, frame_height) = frame_size(&read.frame_ref());
     track.lock_fine_seen()?.clear();
     let mut tracker = track.lock()?;
     if config.full_search {
@@ -343,11 +343,11 @@ pub fn track_plan(
     }
     let change = if tracker.config().change_threshold > 0.0 {
         let (level, _) = source
-            .select(&lease, None, config.pyramid_level, config.downscale_missing)
+            .select_read(&read, None, config.pyramid_level, config.downscale_missing)
             .map_err(node_error)?;
         track
             .lock_detector()?
-            .measure_change(level)
+            .measure_change_ref(level)
             .map_err(node_error)?
     } else {
         None
@@ -562,7 +562,7 @@ pub fn track_windows(
     let mask = config.mask();
     let quads = config.quads();
     // The shared frame, for its level shared across the stages.
-    let shared_frame = lease_of(frame).map_err(node_error)?;
+    let shared_frame = read_frame(frame).map_err(node_error)?;
     let Some(windows) = windows else {
         return Ok(full_quads);
     };
@@ -605,7 +605,7 @@ pub fn track_windows(
         )
     });
     let (level, placement) = source
-        .select(
+        .select_read(
             &shared_frame,
             None,
             mask.pyramid_level,
@@ -622,7 +622,7 @@ pub fn track_windows(
             || Ok(Quads::default()),
             |out| {
                 let frame_dims = (windows.frame_width, windows.frame_height);
-                search.apply_windows_into(level.into(), searched, frame_dims, &mut out.quads)?;
+                search.apply_windows_into(level, searched, frame_dims, &mut out.quads)?;
                 subpixel_quads_to_frame(&out.quads, &placement, true, &mut out.subpixel);
                 rescale_quads_to_frame(&mut out.quads, &placement);
                 out.frame_width = placement.frame_width;
@@ -809,8 +809,8 @@ pub fn track_probation(
     state: &mut TrackProbationState,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), Fault> {
     // The shared frame, for its level shared across the stages.
-    let shared_frame = lease_of(frame).map_err(node_error)?;
-    let frame: &FrameLease = &shared_frame;
+    let shared_frame = read_frame(frame).map_err(node_error)?;
+    let frame = shared_frame.frame_ref();
     let TrackProbationState {
         source,
         out,
@@ -821,10 +821,10 @@ pub fn track_probation(
         out.validated.rejected.clear();
         out.corners.items.clear();
         out.refined.items.clear();
-        return outputs.fill(out, frame_size(frame));
+        return outputs.fill(out, frame_size(&frame));
     }
     let (level, _) = source
-        .select(
+        .select_read(
             &shared_frame,
             None,
             probation.pyramid_level,
@@ -833,23 +833,16 @@ pub fn track_probation(
         .map_err(node_error)?;
     let (_, decoded) = track
         .lock_detector()?
-        .probation_detections_into(
-            TrackedTagArgs {
-                frame: frame.into(),
-                level: level.into(),
-            },
-            &probation.windows,
-            out,
-        )
+        .probation_detections_into(TrackedTagArgs { frame, level }, &probation.windows, out)
         .map_err(node_error)?;
     if !decoded {
         out.validated.kept.items.clear();
         out.validated.rejected.clear();
         out.corners.items.clear();
         out.refined.items.clear();
-        return outputs.fill(out, frame_size(frame));
+        return outputs.fill(out, frame_size(&frame));
     }
-    let (kept, rejected, refined) = outputs.fill(out, frame_size(frame))?;
+    let (kept, rejected, refined) = outputs.fill(out, frame_size(&frame))?;
     Ok((kept, rejected, refined))
 }
 
@@ -924,8 +917,8 @@ pub fn track_coarse(
     Fault,
 > {
     // The shared frame, for its level shared across the stages.
-    let shared_frame = lease_of(frame).map_err(node_error)?;
-    let frame: &FrameLease = &shared_frame;
+    let shared_frame = read_frame(frame).map_err(node_error)?;
+    let frame = shared_frame.frame_ref();
     // Not due, or the frame runs a second pass (`detectors.track_loss`).
     if track.lock()?.plan().full_search.is_some()
         || !track.coarse_due.load(Ordering::Relaxed)
@@ -945,7 +938,7 @@ pub fn track_coarse(
         refined,
     } = state;
     let (level, _) = source
-        .select(
+        .select_read(
             &shared_frame,
             None,
             windows.pyramid_level,
@@ -955,7 +948,7 @@ pub fn track_coarse(
     if !coarse_fits(
         &windows.windows,
         (windows.frame_width, windows.frame_height),
-        frame_size(level),
+        frame_size(&level),
     ) {
         return Ok((None, None, None));
     }
@@ -991,17 +984,9 @@ pub fn track_coarse(
     };
     track
         .lock_detector()?
-        .coarse_new_detections_into(
-            TrackedTagArgs {
-                frame: frame.into(),
-                level: level.into(),
-            },
-            known,
-            None,
-            out,
-        )
+        .coarse_new_detections_into(TrackedTagArgs { frame, level }, known, None, out)
         .map_err(node_error)?;
-    let (frame_width, frame_height) = frame_size(frame);
+    let (frame_width, frame_height) = frame_size(&frame);
     let kept = detections_pool.fill::<Fault>(
         || Ok(Detections::default()),
         |dst| {
@@ -1153,8 +1138,8 @@ pub fn track_fine_windows(
     state: &mut TrackFineWindowsState,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), Fault> {
     // The shared frame, for its level shared across the stages.
-    let shared_frame = lease_of(frame).map_err(node_error)?;
-    let frame: &FrameLease = &shared_frame;
+    let shared_frame = read_frame(frame).map_err(node_error)?;
+    let frame = shared_frame.frame_ref();
     let mut tracker = track.lock()?;
     if !tracker.tracks().iter().any(|track| track.full_res) {
         return Ok((detections, rejected, refined_corners));
@@ -1181,7 +1166,7 @@ pub fn track_fine_windows(
         // the ones that read nothing on the level.
         Some(windows) => {
             let (level, _) = source
-                .select(
+                .select_read(
                     &shared_frame,
                     None,
                     windows.pyramid_level,
@@ -1190,10 +1175,7 @@ pub fn track_fine_windows(
                 .map_err(node_error)?;
             let (_, _, added) = detector
                 .fine_tracked_into(
-                    TrackedTagArgs {
-                        frame: frame.into(),
-                        level: level.into(),
-                    },
+                    TrackedTagArgs { frame, level },
                     &tracker,
                     windows.full_mask,
                     None,
@@ -1205,13 +1187,7 @@ pub fn track_fine_windows(
         // A full search: the predicted windows the search did not read.
         None => {
             detector
-                .fine_windows_into(
-                    frame.into(),
-                    &tracker,
-                    false,
-                    FINE_FULL_SEARCH_MAX_AREA,
-                    out,
-                )
+                .fine_windows_into(frame, &tracker, false, FINE_FULL_SEARCH_MAX_AREA, out)
                 .map_err(node_error)?
                 .1
         }
@@ -1227,7 +1203,7 @@ pub fn track_fine_windows(
         &out.validated.kept.items[kept - added..],
         &out.refined.items[kept - added..],
     ));
-    let result = outputs.fill(out, frame_size(frame))?;
+    let result = outputs.fill(out, frame_size(&frame))?;
     Ok(result)
 }
 
@@ -1276,8 +1252,8 @@ pub fn track_fine_band(
     Fault,
 > {
     // The shared frame, for its level shared across the stages.
-    let shared_frame = lease_of(frame).map_err(node_error)?;
-    let frame: &FrameLease = &shared_frame;
+    let shared_frame = read_frame(frame).map_err(node_error)?;
+    let frame = shared_frame.frame_ref();
     if track.lock()?.plan().full_search.is_some() || second_pass.unwrap_or(false) {
         return Ok((None, None, None));
     }
@@ -1287,7 +1263,7 @@ pub fn track_fine_band(
         outputs,
     } = state;
     let (level, _) = source
-        .select(
+        .select_read(
             &shared_frame,
             None,
             windows.pyramid_level,
@@ -1295,7 +1271,7 @@ pub fn track_fine_band(
         )
         .map_err(node_error)?;
     let frame_dims = (windows.frame_width, windows.frame_height);
-    let level_size = frame_size(level);
+    let level_size = frame_size(&level);
     // The coarse pass takes the frame when it is due and has room
     // (`detectors.track_coarse`); the band waits.
     let coarse_runs = track.coarse_due.load(Ordering::Relaxed)
@@ -1305,9 +1281,9 @@ pub fn track_fine_band(
     }
     track
         .lock_detector()?
-        .fine_band_into(frame.into(), None, out)
+        .fine_band_into(frame, None, out)
         .map_err(node_error)?;
-    let (kept, rejected, refined) = outputs.fill(out, frame_size(frame))?;
+    let (kept, rejected, refined) = outputs.fill(out, frame_size(&frame))?;
     Ok((Some(kept), Some(rejected), Some(refined)))
 }
 

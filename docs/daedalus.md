@@ -19,15 +19,37 @@ from a lease (`frames::styx_frame`) copies nothing and, in steady state,
 allocates nothing, and a host feeds it with
 `Host::feed_foreign(port, frame.handle())`.
 
-A node linked into the program reads the frame in place through its lease
-(`StyxFrame::lease`, shared as `FrameLease<()>`: one atomic increment). A
-frame without a lease in this build (made by another build) or whose
-metadata is not `()` faults the node with code 107
-(`INVALID_FRAME_DESCRIPTOR`) and a named reason; reading a plugin-built
-frame through its entry and bytes is the next item (PLUGIN-FRAME-READ), and
-a host pool's `FrameLease<M>` with other metadata stays TODO B15. Frames of
-one pool buffer are told apart by their generation (styx:frame v2), so the
-shared pyramid levels are keyed on (pool, buffer, generation). A catalog
+Every frame-reading node reads the frame in place, whoever made it
+(`frames::read_frame`, a borrowed `eidos_core::FrameRef`): a frame of this
+build with `()` metadata through its lease (one more share, one atomic
+increment), a frame of this build whose pool carries other metadata
+(`FrameLease<M>`) through its erased lease's entry and an open CPU read
+window, and a frame of another build (a plugin's host), which has no lease
+here, through its `styx:frame` entry and bytes (`StyxFrame::entry`,
+`StyxFrame::bytes`). None of them copies or allocates. A frame this process
+cannot map for the CPU faults the node with code 103
+(`FrameNotReadable`), and a frame of another build whose entry is not a
+frame's (no size, too many planes) with 107 and a named reason. The
+catalog's op nodes and `mapping.live_map` still read a `FrameLease<()>`
+(`frames::lease_of`) and refuse the other frames with 107 by name (items
+CATALOG-FRAME-REF and the mapping frame read).
+
+Frames of one pool buffer are told apart by their generation (styx:frame
+v2), so the pyramid levels the mask stages share are keyed on (pool, buffer,
+generation), the pool held. Only a frame of this build with `()` metadata
+can be named so. The others are refused sharing by name
+(`FrameRead::levels_not_shared`): a lease with other metadata gives no pool
+to hold, so its buffer and generation would also name a later pool's frame
+(`LEVELS_NOT_SHARED_METADATA`); a descriptor number of another build is
+reused once closed, with generations from 1 again
+(`LEVELS_NOT_SHARED_FOREIGN_FD`); a host-memory frame of another build has
+no buffer identity at all (`LEVELS_NOT_SHARED_FOREIGN_HOST`). Each stage
+then builds that frame's level itself, refilled in place frame after frame,
+and never takes another frame's level
+(`crates/daedalus/tests/plugin_frame_read_levels.rs`). The cost: for those
+frames, each stage that reads a level pays its own downscale, one per stage
+instead of one per graph (allocation-free once warm). Sharing them needs a
+stable pool or buffer id from Styx, a later ask. A catalog
 node's frame output is refilled in place once the graph lets it go
 (`StyxFrame::try_reclaim`). Outside a graph the detectors take
 `FrameLease<M>` directly.
@@ -81,8 +103,9 @@ state or a fire rule (Daedalus `docs/migration-from-dev.md`). A port on an
 edge that crosses the boundary is read and written in its type's crossing
 form (16 bytes or less of plain data in place, bytes by handle, anything
 else as its wire form; `#[derive(WireForm)]`) or carried as a foreign value
-(Daedalus `docs/plugins.md`, `docs/foreign-values.md`). The frame has no
-such form yet: a frame handle for plugins is Styx's item (TODO B9).
+(Daedalus `docs/plugins.md`, `docs/foreign-values.md`). A frame crosses as
+Styx's `styx:frame` foreign value (`StyxFrame`), which the frame-reading
+nodes read on either side through its entry and bytes (see above).
 `crates/daedalus/tests/dylib_load.rs` builds, opens and joins the library
 (`cargo test -p eidos-daedalus --features dylib --test dylib_load -- --ignored`).
 

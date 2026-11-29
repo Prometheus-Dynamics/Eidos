@@ -85,7 +85,6 @@ use daedalus::prelude::{NodeConfig, node};
 use daedalus_cpu_author::{Ctx, Fault};
 use daedalus_types::{Scalar, TypeExpr, TypeKey, Typed};
 use eidos_calibration::{CameraCalibration as Calibration, Se3Transform};
-use eidos_core::FrameLease;
 use eidos_depth::{
     CoarseToFine, DepthMap, FamilyCombine, MAX_SWEEP_DIRECTIONS, PlaneFill, PlaneFillConfig,
     PlaneSweep, PlaneSweepConfig, SgmPaths, SweepView, downsample_halvings,
@@ -96,7 +95,7 @@ use eidos_reconstruction::{
 };
 
 use crate::backend::{BackendStatus, ComputeBackend, resolve_backend};
-use crate::frames::{StyxFrame, lease_of};
+use crate::frames::{IntoFrameRef, StyxFrame, read_frame};
 use crate::mapping::{MapPose, POSE_TYPE, pose_value};
 use crate::support::{OutputPool, node_error};
 use crate::types::CameraCalibration;
@@ -2303,8 +2302,15 @@ pub fn dense_map(
     Fault,
 > {
     // The macro reads the output ports from the tuple written out here.
-    let frame = lease_of(frame).map_err(node_error)?;
-    dense_map_tick(Some(ctx), &frame, pose, calibration.copied(), config, state)
+    let frame = read_frame(frame).map_err(node_error)?;
+    dense_map_tick(
+        Some(ctx),
+        frame.frame_ref(),
+        pose,
+        calibration.copied(),
+        config,
+        state,
+    )
 }
 
 /// The outputs of a `dense.map` tick: timing, depth, mesh chunks,
@@ -2318,10 +2324,11 @@ pub type DenseOutputs = (
 );
 
 /// One tick of `dense.map` (the node's handler), callable without a graph:
-/// `ctx` is the node's execution context (`None` outside a graph).
-pub fn dense_map_tick(
+/// `ctx` is the node's execution context (`None` outside a graph). `frame` is
+/// a borrowed view of any frame (an Eidos lease converts).
+pub fn dense_map_tick<'a>(
     ctx: Option<&Ctx>,
-    frame: &FrameLease,
+    frame: impl IntoFrameRef<'a>,
     pose: Arc<MapPose>,
     calibration: Option<CameraCalibration>,
     config: DenseConfig,
@@ -2329,7 +2336,8 @@ pub fn dense_map_tick(
 ) -> Result<DenseOutputs, Fault> {
     // Read in place: the mapper reads it once, halving it into its own
     // buffer, which is the one copy.
-    let image = BorrowedLuma::from_frame(frame).map_err(node_error)?;
+    let frame = frame.into_frame_ref();
+    let image = BorrowedLuma::from_frame_ref(frame).map_err(node_error)?;
     let t_ns = frame.timestamp_ns() as i64;
 
     // An uncalibrated camera (`fx` or `fy` 0) is no calibration: the node waits.

@@ -1,6 +1,6 @@
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
-use eidos_core::{CvMetricsState, FrameLease, HeatMapFrame, MaskFrame, MotionMask};
+use eidos_core::{CvMetricsState, FrameLease, FrameRef, HeatMapFrame, MaskFrame, MotionMask};
 use eidos_frame::{FrameRoi, LumaPolicy};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -556,6 +556,25 @@ pub struct SparseLucasKanadeArgs<'a> {
     pub prev: &'a FrameLease,
     pub current: &'a FrameLease,
     pub points: &'a [MotionPoint],
+}
+
+/// [`SparseLucasKanadeArgs`] over borrowed frame views: frames of any pool,
+/// or of no Eidos pool at all (a frame read through its entry and bytes).
+#[derive(Clone, Copy)]
+pub struct SparseLucasKanadeFrames<'a> {
+    pub prev: FrameRef<'a>,
+    pub current: FrameRef<'a>,
+    pub points: &'a [MotionPoint],
+}
+
+impl<'a> From<SparseLucasKanadeArgs<'a>> for SparseLucasKanadeFrames<'a> {
+    fn from(args: SparseLucasKanadeArgs<'a>) -> Self {
+        Self {
+            prev: args.prev.into(),
+            current: args.current.into(),
+            points: args.points,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -11,21 +11,21 @@ use eidos_aruco::{
     MarkerValidationConfig, MarkerValidator, QuadDecodePolicy, QuadDetectionDecoder,
     ValidatedDetections, dictionary,
 };
-use eidos_core::FrameLease;
+use eidos_core::FrameRef;
 
 use super::params::{Dictionary, Sampler};
-use crate::frames::{StyxFrame, lease_of};
+use crate::frames::{StyxFrame, read_frame};
 use crate::support::{CachedStage, OutputPool, frame_size, node_error};
 use crate::types::{Detections, Quads, RefinedCorners, RejectedMarkers};
 
 /// Errors when `frame` is not the frame the coordinates refer to.
-fn check_frame(ctx: &Ctx, frame: &FrameLease, width: u32, height: u32) -> Result<(), Fault> {
-    if frame_size(frame) == (width, height) {
+fn check_frame(ctx: &Ctx, frame: FrameRef<'_>, width: u32, height: u32) -> Result<(), Fault> {
+    if frame_size(&frame) == (width, height) {
         Ok(())
     } else {
         ctx.detail_fmt(format_args!(
             "frame is {:?} but the markers are in a {width}x{height} frame",
-            frame_size(frame)
+            frame_size(&frame)
         ));
         Err(Fault {
             code: 1,
@@ -137,7 +137,8 @@ pub fn decode(
     state: &mut DecodeState,
     ctx: &Ctx,
 ) -> Result<Arc<Detections>, Fault> {
-    let frame = &lease_of(frame).map_err(node_error)?;
+    let read = read_frame(frame).map_err(node_error)?;
+    let frame = read.frame_ref();
     check_frame(ctx, frame, quads.frame_width, quads.frame_height)?;
     let DecodeState { stage, outputs } = state;
     let decoder = stage.get(config, DecodeConfig::decoder);
@@ -151,7 +152,7 @@ pub fn decode(
                 match quads.subpixel_corners() {
                     Some(subpixel) => decoder.apply_subpixel_into(
                         DecodeSubpixelQuadsArgs {
-                            frame: frame.into(),
+                            frame,
                             quads: subpixel,
                         },
                         &mut out.detections,
@@ -161,7 +162,7 @@ pub fn decode(
                         out.subpixel.items.clear();
                         decoder.apply_into(
                             DecodeQuadsArgs {
-                                frame: frame.into(),
+                                frame,
                                 quads: &quads.quads,
                             },
                             &mut out.detections,
@@ -293,7 +294,8 @@ pub fn validate(
     state: &mut ValidateState,
     ctx: &Ctx,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>), Fault> {
-    let frame = &lease_of(frame).map_err(node_error)?;
+    let read = read_frame(frame).map_err(node_error)?;
+    let frame = read.frame_ref();
     check_frame(ctx, frame, detections.frame_width, detections.frame_height)?;
     let ValidateState {
         stage,
@@ -307,7 +309,7 @@ pub fn validate(
     match subpixel {
         Some(corners) => validator.apply_subpixel_into(
             MarkerValidateSubpixelArgs {
-                frame: frame.into(),
+                frame,
                 detections: &detections.detections,
                 corners,
             },
@@ -316,7 +318,7 @@ pub fn validate(
         ),
         None => validator.apply_into(
             MarkerValidateArgs {
-                frame: frame.into(),
+                frame,
                 detections: &detections.detections,
             },
             validated,
@@ -449,7 +451,8 @@ pub fn refine(
     state: &mut RefineState,
     ctx: &Ctx,
 ) -> Result<Arc<RefinedCorners>, Fault> {
-    let frame = &lease_of(frame).map_err(node_error)?;
+    let read = read_frame(frame).map_err(node_error)?;
+    let frame = read.frame_ref();
     check_frame(ctx, frame, detections.frame_width, detections.frame_height)?;
     let RefineState { stage, outputs } = state;
     let refiner = stage.get(config, |config| CornerRefiner::new(config.stage_config()));
@@ -459,15 +462,12 @@ pub fn refine(
             || Ok(RefinedCorners::default()),
             |out| match detections.subpixel_corners() {
                 Some(corners) => refiner.apply_corners_into(
-                    CornerRefineCornersArgs {
-                        frame: frame.into(),
-                        corners,
-                    },
+                    CornerRefineCornersArgs { frame, corners },
                     &mut out.corners,
                 ),
                 None => refiner.apply_into(
                     CornerRefineArgs {
-                        frame: frame.into(),
+                        frame,
                         detections: &detections.detections,
                     },
                     &mut out.corners,

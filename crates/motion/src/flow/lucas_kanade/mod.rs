@@ -49,22 +49,23 @@
 
 use crate::{
     EidosResult, FlowVector, FrameGeneration, MotionPoint, SparseFlowObservation, SparseFlowStatus,
-    SparseLucasKanade, SparseLucasKanadeArgs, SparseLucasKanadeConfig, SparseLucasKanadeStages,
+    SparseLucasKanade, SparseLucasKanadeArgs, SparseLucasKanadeConfig, SparseLucasKanadeFrames,
+    SparseLucasKanadeStages,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 use eidos_core::{
     CvBackendKind, CvDimensions, CvMetricsState, CvOperationId, CvRun, EidosError, FourCc,
-    FrameLease,
+    FrameLease, FrameRef,
 };
 use eidos_frame::catalog::frame_size;
 use eidos_frame::pyramid::FrameLevels;
-use eidos_frame::{BorrowedLuma, LumaPolicy, luma_source};
+use eidos_frame::{BorrowedLuma, LumaPolicy, luma_source_ref};
 
 use super::planning::{
     SPARSE_LUCAS_KANADE_PATHS, validate_flow_points, validate_sparse_lucas_kanade_config,
 };
-use crate::luma_pair::{luma_pair_path, luma_pair_rows};
+use crate::luma_pair::{luma_pair_path, luma_pair_rows_ref};
 
 /// OpenCV's `FLT_SCALE`: products of two Scharr-scale derivatives (the
 /// kernel's output, 32 times the per-pixel gradient) are divided by `2^20`
@@ -185,7 +186,14 @@ impl SparseLucasKanade {
         args: SparseLucasKanadeArgs<'_>,
         out: &mut Vec<SparseFlowObservation>,
     ) -> EidosResult<()> {
-        self.track_impl(args, None, Chain::Untracked, (None, None), false, out)
+        self.track_impl(
+            args.into(),
+            None,
+            Chain::Untracked,
+            (None, None),
+            false,
+            out,
+        )
     }
 
     /// [`track_into`](Self::track_into) for a sequence of frames. The frame
@@ -205,7 +213,7 @@ impl SparseLucasKanade {
         out: &mut Vec<SparseFlowObservation>,
     ) -> EidosResult<()> {
         self.track_impl(
-            args,
+            args.into(),
             None,
             Chain::Chained {
                 prev: prev_generation,
@@ -233,7 +241,7 @@ impl SparseLucasKanade {
         out: &mut Vec<SparseFlowObservation>,
     ) -> EidosResult<()> {
         self.track_impl(
-            args,
+            args.into(),
             None,
             Chain::Reversed {
                 prev: prev_generation,
@@ -254,6 +262,28 @@ impl SparseLucasKanade {
     pub fn track_chained_pyramid_into(
         &mut self,
         args: SparseLucasKanadeArgs<'_>,
+        prev_levels: Option<&FrameLevels>,
+        current_levels: Option<&FrameLevels>,
+        prev_generation: FrameGeneration,
+        current_generation: FrameGeneration,
+        out: &mut Vec<SparseFlowObservation>,
+    ) -> EidosResult<()> {
+        self.track_chained_pyramid_frames_into(
+            args.into(),
+            prev_levels,
+            current_levels,
+            prev_generation,
+            current_generation,
+            out,
+        )
+    }
+
+    /// [`track_chained_pyramid_into`](Self::track_chained_pyramid_into) over
+    /// borrowed frame views ([`SparseLucasKanadeFrames`]): frames of any pool,
+    /// or read through their entry and bytes.
+    pub fn track_chained_pyramid_frames_into(
+        &mut self,
+        args: SparseLucasKanadeFrames<'_>,
         prev_levels: Option<&FrameLevels>,
         current_levels: Option<&FrameLevels>,
         prev_generation: FrameGeneration,
@@ -284,7 +314,7 @@ impl SparseLucasKanade {
     ) -> EidosResult<()> {
         check_guesses(args.points.len(), guesses)?;
         self.track_impl(
-            args,
+            args.into(),
             Some(guesses),
             Chain::Untracked,
             (None, None),
@@ -309,7 +339,7 @@ impl SparseLucasKanade {
     ) -> EidosResult<()> {
         check_guesses(args.points.len(), guesses)?;
         self.track_impl(
-            args,
+            args.into(),
             Some(guesses),
             Chain::Chained {
                 prev: prev_generation,
@@ -332,7 +362,7 @@ impl SparseLucasKanade {
     ) -> EidosResult<()> {
         check_guesses(args.points.len(), guesses)?;
         self.track_impl(
-            args,
+            args.into(),
             Some(guesses),
             Chain::Reversed {
                 prev: prev_generation,
@@ -345,7 +375,7 @@ impl SparseLucasKanade {
 
     fn track_impl(
         &mut self,
-        args: SparseLucasKanadeArgs<'_>,
+        args: SparseLucasKanadeFrames<'_>,
         guesses: Option<&[MotionPoint]>,
         chain: Chain,
         companion_levels: (Option<&FrameLevels>, Option<&FrameLevels>),
@@ -361,7 +391,7 @@ impl SparseLucasKanade {
             CvDimensions::from(&descriptor),
             || {
                 validate_sparse_lucas_kanade_config(config)?;
-                let (prev_rows, current_rows) = luma_pair_rows(
+                let (prev_rows, current_rows) = luma_pair_rows_ref(
                     args.prev,
                     args.current,
                     config.luma_policy,
@@ -686,8 +716,8 @@ impl LucasKanadeWorkspace {
     #[allow(clippy::too_many_arguments)]
     fn build(
         &mut self,
-        prev: Option<&FrameLease>,
-        current: &FrameLease,
+        prev: Option<FrameRef<'_>>,
+        current: FrameRef<'_>,
         prev_levels: Option<&FrameLevels>,
         current_levels: Option<&FrameLevels>,
         levels: usize,
@@ -838,8 +868,8 @@ struct LevelView<'a> {
 }
 
 /// The frame's luma size: the rows [`pack_luma`] copies.
-fn luma_size(frame: &FrameLease) -> EidosResult<(usize, usize)> {
-    let source = luma_source(frame, LumaPolicy::PreferNative)?;
+fn luma_size(frame: FrameRef<'_>) -> EidosResult<(usize, usize)> {
+    let source = luma_source_ref(frame, LumaPolicy::PreferNative)?;
     let rows = source.rows()?;
     Ok((rows.width(), rows.len()))
 }
@@ -849,7 +879,7 @@ fn luma_size(frame: &FrameLease) -> EidosResult<(usize, usize)> {
 /// (`companions` on), when it holds one byte of luma per pixel. These are
 /// the bytes [`pack_luma`] would copy.
 fn level_source<'a>(
-    frame: &'a FrameLease,
+    frame: FrameRef<'a>,
     companion_levels: &'a [FrameLease],
     index: usize,
     companions: bool,
@@ -859,9 +889,9 @@ fn level_source<'a>(
     let level = if index == 0 {
         frame
     } else {
-        companion_level(companion_levels, index, companions, width, height)?
+        companion_level(companion_levels, index, companions, width, height)?.into()
     };
-    let luma = BorrowedLuma::from_frame(level).ok()?;
+    let luma = BorrowedLuma::from_frame_ref(level).ok()?;
     (luma.width() == width && luma.height() == height).then_some(luma)
 }
 
@@ -870,7 +900,7 @@ fn level_source<'a>(
 /// the frame or its companion, else reduced from `parent` (its buffer,
 /// whether it is read in place, its size).
 fn fill_level(
-    frame: &FrameLease,
+    frame: FrameRef<'_>,
     companion_levels: &[FrameLease],
     index: usize,
     companions: bool,
@@ -893,7 +923,7 @@ fn fill_level(
             pack_luma(frame, dst)?;
         }
         (Some(companion), Some(_)) => {
-            pack_luma(companion, dst)?;
+            pack_luma(companion.into(), dst)?;
         }
         (None, Some((packed, in_place, parent_width, parent_height))) => {
             let src = side_source(
@@ -914,7 +944,7 @@ fn fill_level(
 /// Level `index` of one frame as [`build`](LucasKanadeWorkspace::build)
 /// left it: in place in `frame`, else `packed` (stride `width`).
 fn side_source<'a>(
-    frame: &'a FrameLease,
+    frame: FrameRef<'a>,
     companion_levels: &'a [FrameLease],
     index: usize,
     in_place: bool,
@@ -951,8 +981,8 @@ fn companion_level(
 }
 
 /// Copies a luma frame's visible pixels into `dst`, row after row.
-fn pack_luma(frame: &FrameLease, dst: &mut Vec<u8>) -> EidosResult<(usize, usize)> {
-    let source = luma_source(frame, LumaPolicy::PreferNative)?;
+fn pack_luma(frame: FrameRef<'_>, dst: &mut Vec<u8>) -> EidosResult<(usize, usize)> {
+    let source = luma_source_ref(frame, LumaPolicy::PreferNative)?;
     let rows = source.rows()?;
     let (width, height) = (rows.width(), rows.len());
     dst.resize(width * height, 0);

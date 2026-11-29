@@ -1,8 +1,8 @@
 //! Shared plumbing for operations that read a previous/current luma pair.
 
 use crate::EidosResult;
-use eidos_core::{CvPathKind, EidosError, FrameLease};
-use eidos_frame::{LumaPolicy, LumaRows, LumaSourceKind, luma_source, validate_same_dimensions};
+use eidos_core::{CvPathKind, EidosError, FrameLease, FrameRef};
+use eidos_frame::{LumaPolicy, LumaRows, LumaSourceKind, luma_source_ref};
 
 /// Path a luma pair takes: native only when both sources expose a luma plane.
 pub(crate) fn luma_pair_path(prev: LumaSourceKind, current: LumaSourceKind) -> CvPathKind {
@@ -26,9 +26,24 @@ pub(crate) fn luma_pair_rows<'a>(
     luma_policy: LumaPolicy,
     shape_mismatch: &'static str,
 ) -> EidosResult<(LumaRows<'a>, LumaRows<'a>)> {
-    validate_same_dimensions(prev, current)?;
-    let prev = luma_source(prev, luma_policy)?;
-    let current = luma_source(current, luma_policy)?;
+    luma_pair_rows_ref(prev.into(), current.into(), luma_policy, shape_mismatch)
+}
+
+/// [`luma_pair_rows`] over borrowed frame views.
+pub(crate) fn luma_pair_rows_ref<'a>(
+    prev: FrameRef<'a>,
+    current: FrameRef<'a>,
+    luma_policy: LumaPolicy,
+    shape_mismatch: &'static str,
+) -> EidosResult<(LumaRows<'a>, LumaRows<'a>)> {
+    let (src, dst) = (prev.descriptor(), current.descriptor());
+    if src.width != dst.width || src.height != dst.height {
+        return Err(EidosError::IncompatibleFrames {
+            reason: "source and destination dimensions differ",
+        });
+    }
+    let prev = luma_source_ref(prev, luma_policy)?;
+    let current = luma_source_ref(current, luma_policy)?;
     let prev_rows = prev.rows()?;
     let current_rows = current.rows()?;
     if prev_rows.len() != current_rows.len() || prev_rows.width() != current_rows.width() {
