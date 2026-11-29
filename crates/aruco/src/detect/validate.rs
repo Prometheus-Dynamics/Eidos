@@ -28,8 +28,7 @@ use crate::{
     ArucoDetection2d, ArucoDetections, ArucoDictionary, ArucoQuad, EidosResult, PointF,
     RefinedCorners, RefinedQuad,
 };
-use eidos_core::FrameLease;
-use eidos_core::FrameLeaseCompat as _;
+use eidos_core::FrameRef;
 
 /// Thresholds of the marker validation gates; see the module table for the
 /// OpenCV parameter each one mirrors. Rates are integers (per mille or
@@ -126,7 +125,7 @@ pub struct ValidatedDetections {
 pub struct MarkerValidateArgs<'a> {
     /// The frame the detections were decoded on (any luma source; one-byte
     /// luma planes are read in place).
-    pub frame: &'a FrameLease,
+    pub frame: FrameRef<'a>,
     pub detections: &'a ArucoDetections,
 }
 
@@ -134,7 +133,7 @@ pub struct MarkerValidateArgs<'a> {
 /// sub-pixel corners, `corners.items[k]` for `detections.items[k]`, as a
 /// decoder's `apply_subpixel_into` writes them.
 pub struct MarkerValidateSubpixelArgs<'a> {
-    pub frame: &'a FrameLease,
+    pub frame: FrameRef<'a>,
     pub detections: &'a ArucoDetections,
     pub corners: &'a RefinedCorners,
 }

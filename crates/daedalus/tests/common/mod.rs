@@ -372,7 +372,7 @@ impl DirectChain {
                 let mask = self.mask.as_mut().expect("mask");
                 self.prep
                     .apply(ArucoMaskPrepArgs {
-                        src: plane,
+                        src: plane.into(),
                         dst: mask,
                     })
                     .expect("mask prep");
@@ -384,7 +384,7 @@ impl DirectChain {
             }
             MaskRoute::Runs => {
                 self.prep
-                    .apply_runs_into(plane, &mut self.runs)
+                    .apply_runs_into(plane.into(), &mut self.runs)
                     .expect("runs prep");
                 self.finder
                     .apply_runs_into(&self.runs, &mut self.quads)
@@ -396,7 +396,7 @@ impl DirectChain {
         self.decoder
             .apply_subpixel_into(
                 DecodeSubpixelQuadsArgs {
-                    frame,
+                    frame: frame.into(),
                     quads: &self.subpixel,
                 },
                 &mut self.decoded,
@@ -406,7 +406,7 @@ impl DirectChain {
         self.validator
             .apply_subpixel_into(
                 MarkerValidateSubpixelArgs {
-                    frame,
+                    frame: frame.into(),
                     detections: &self.decoded,
                     corners: &self.decoded_corners,
                 },
@@ -417,7 +417,7 @@ impl DirectChain {
         self.refiner
             .apply_corners_into(
                 CornerRefineCornersArgs {
-                    frame,
+                    frame: frame.into(),
                     corners: &self.kept_corners,
                 },
                 &mut self.refined,

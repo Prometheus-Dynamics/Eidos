@@ -9,7 +9,6 @@ use super::*;
 use crate::decode::validate::{
     allowed_correction_bits, is_border_quad, off_frame_usable, validate_marker,
 };
-use eidos_core::FrameLeaseCompat as _;
 
 impl QuadDetectionDecoder {
     /// Decoder with the default per-quad adaptive policy,
@@ -263,7 +262,7 @@ fn decode_quads_into(
     validation: Option<MarkerValidationConfig>,
     weak_refine: Option<crate::CornerRefinerConfig>,
     require_dark_border: bool,
-    frame: &FrameLease,
+    frame: FrameRef<'_>,
     quads: QuadInputs<'_>,
     detections: &mut ArucoDetections,
     mut corners_out: Option<&mut RefinedCorners>,
@@ -294,7 +293,7 @@ fn decode_quads_into(
     );
     let grid_sample_mode = sampler.config.sample_mode == BitGridSampleMode::Mean3x3Otsu;
     let adaptive_rows = if adaptive_sample_mode {
-        Some(luma_source(frame, LumaPolicy::PreferNative)?.rows()?)
+        Some(luma_source_ref(frame, LumaPolicy::PreferNative)?.rows()?)
     } else {
         None
     };

@@ -614,7 +614,7 @@ pub fn track_windows(
             || Ok(Quads::default()),
             |out| {
                 let frame_dims = (windows.frame_width, windows.frame_height);
-                search.apply_windows_into(level, searched, frame_dims, &mut out.quads)?;
+                search.apply_windows_into(level.into(), searched, frame_dims, &mut out.quads)?;
                 subpixel_quads_to_frame(&out.quads, &placement, true, &mut out.subpixel);
                 rescale_quads_to_frame(&mut out.quads, &placement);
                 out.frame_width = placement.frame_width;
@@ -824,7 +824,14 @@ pub fn track_probation(
         .map_err(node_error)?;
     let (_, decoded) = track
         .lock_detector()?
-        .probation_detections_into(TrackedTagArgs { frame, level }, &probation.windows, out)
+        .probation_detections_into(
+            TrackedTagArgs {
+                frame: frame.into(),
+                level: level.into(),
+            },
+            &probation.windows,
+            out,
+        )
         .map_err(node_error)?;
     if !decoded {
         out.validated.kept.items.clear();
@@ -974,7 +981,15 @@ pub fn track_coarse(
     };
     track
         .lock_detector()?
-        .coarse_new_detections_into(TrackedTagArgs { frame, level }, known, None, out)
+        .coarse_new_detections_into(
+            TrackedTagArgs {
+                frame: frame.into(),
+                level: level.into(),
+            },
+            known,
+            None,
+            out,
+        )
         .map_err(node_error)?;
     let (frame_width, frame_height) = frame_size(frame);
     let kept = detections_pool.fill::<Fault>(
@@ -1164,7 +1179,10 @@ pub fn track_fine_windows(
                 .map_err(node_error)?;
             let (_, _, added) = detector
                 .fine_tracked_into(
-                    TrackedTagArgs { frame, level },
+                    TrackedTagArgs {
+                        frame: frame.into(),
+                        level: level.into(),
+                    },
                     &tracker,
                     windows.full_mask,
                     None,
@@ -1176,7 +1194,13 @@ pub fn track_fine_windows(
         // A full search: the predicted windows the search did not read.
         None => {
             detector
-                .fine_windows_into(frame, &tracker, false, FINE_FULL_SEARCH_MAX_AREA, out)
+                .fine_windows_into(
+                    frame.into(),
+                    &tracker,
+                    false,
+                    FINE_FULL_SEARCH_MAX_AREA,
+                    out,
+                )
                 .map_err(node_error)?
                 .1
         }
@@ -1269,7 +1293,7 @@ pub fn track_fine_band(
     }
     track
         .lock_detector()?
-        .fine_band_into(frame, None, out)
+        .fine_band_into(frame.into(), None, out)
         .map_err(node_error)?;
     let (kept, rejected, refined) = outputs.fill(out, frame_size(frame))?;
     Ok((Some(kept), Some(rejected), Some(refined)))

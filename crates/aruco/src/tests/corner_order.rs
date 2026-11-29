@@ -214,7 +214,7 @@ fn decoders_report_marker_order_for_every_start_corner_and_winding() {
                     };
                     let detections = decoder
                         .apply(DecodeQuadsArgs {
-                            frame: &frame,
+                            frame: (&frame).into(),
                             quads: &quads,
                         })
                         .expect("decode")
@@ -228,7 +228,7 @@ fn decoders_report_marker_order_for_every_start_corner_and_winding() {
                     refiner
                         .apply_into(
                             CornerRefineArgs {
-                                frame: &frame,
+                                frame: (&frame).into(),
                                 detections: &detections,
                             },
                             &mut refined,
@@ -250,7 +250,7 @@ fn decoders_report_marker_order_for_every_start_corner_and_winding() {
                     decoder
                         .apply_subpixel_into(
                             DecodeSubpixelQuadsArgs {
-                                frame: &frame,
+                                frame: (&frame).into(),
                                 quads: &subpixel,
                             },
                             &mut decoded,
@@ -265,7 +265,7 @@ fn decoders_report_marker_order_for_every_start_corner_and_winding() {
                     refiner
                         .apply_corners_into(
                             CornerRefineCornersArgs {
-                                frame: &frame,
+                                frame: (&frame).into(),
                                 corners: &corners,
                             },
                             &mut refined,
@@ -306,7 +306,7 @@ fn weak_decode_refinement_reports_marker_order() {
         decoder
             .apply_subpixel_into(
                 DecodeSubpixelQuadsArgs {
-                    frame,
+                    frame: frame.into(),
                     quads: &subpixel,
                 },
                 &mut detections,
@@ -379,7 +379,7 @@ fn pipeline(
     if runs_route {
         let mut runs = crate::CompactRunImage::default();
         mask_prep
-            .apply_runs_into(&frame, &mut runs)
+            .apply_runs_into((&frame).into(), &mut runs)
             .expect("runs prep");
         finder
             .apply_runs_into(&runs, &mut quads)
@@ -388,7 +388,7 @@ fn pipeline(
         let mut mask = mask_for(&frame);
         mask_prep
             .apply(ArucoMaskPrepArgs {
-                src: &frame,
+                src: (&frame).into(),
                 dst: &mut mask,
             })
             .expect("mask prep");
@@ -419,7 +419,7 @@ fn pipeline(
         decoder
             .apply_subpixel_into(
                 DecodeSubpixelQuadsArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     quads: &candidates,
                 },
                 &mut decoded,
@@ -430,7 +430,7 @@ fn pipeline(
         validator
             .apply_subpixel_into(
                 MarkerValidateSubpixelArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     detections: &decoded,
                     corners: &corners,
                 },
@@ -451,7 +451,7 @@ fn pipeline(
         refiner
             .apply_corners_into(
                 CornerRefineCornersArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     corners: &kept,
                 },
                 &mut refined,
@@ -461,7 +461,7 @@ fn pipeline(
         decoder
             .apply_into(
                 DecodeQuadsArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     quads: &quads,
                 },
                 &mut decoded,
@@ -470,7 +470,7 @@ fn pipeline(
         validator
             .apply_into(
                 MarkerValidateArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     detections: &decoded,
                 },
                 &mut validated,
@@ -479,7 +479,7 @@ fn pipeline(
         refiner
             .apply_into(
                 CornerRefineArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     detections: &validated.kept,
                 },
                 &mut refined,

@@ -976,8 +976,8 @@ fn tracked_template_matches_the_default_detector_on_a_real_frame() {
         direct
             .apply_into(
                 TrackedTagArgs {
-                    frame: &frame,
-                    level: &level,
+                    frame: (&*frame).into(),
+                    level: (&level).into(),
                 },
                 &mut out,
             )

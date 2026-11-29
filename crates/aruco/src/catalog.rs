@@ -128,7 +128,7 @@ impl CatalogOp for MaskPrepRunsOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
         let src = inputs.get::<FrameLease>(0)?;
         self.op
-            .apply_runs_into(src, outputs.get::<CompactRunImage>(0)?)
+            .apply_runs_into(src.into(), outputs.get::<CompactRunImage>(0)?)
     }
 }
 
@@ -169,7 +169,10 @@ impl CatalogOp for DecodeOp {
         let frame = inputs.get::<FrameLease>(0)?;
         let quads = inputs.get::<ArucoQuads>(1)?;
         self.op.apply_into(
-            DecodeQuadsArgs { frame, quads },
+            DecodeQuadsArgs {
+                frame: frame.into(),
+                quads,
+            },
             outputs.get::<ArucoDetections>(0)?,
         )
     }
@@ -185,7 +188,10 @@ impl CatalogOp for ValidateOp {
         let frame = inputs.get::<FrameLease>(0)?;
         let detections = inputs.get::<ArucoDetections>(1)?;
         self.op.apply_into(
-            MarkerValidateArgs { frame, detections },
+            MarkerValidateArgs {
+                frame: frame.into(),
+                detections,
+            },
             &mut self.validated,
         )?;
         let (kept, rejected) = outputs.pair::<ArucoDetections, Vec<RejectedMarker>>()?;
@@ -206,7 +212,10 @@ impl CatalogOp for RefineOp {
         let frame = inputs.get::<FrameLease>(0)?;
         let detections = inputs.get::<ArucoDetections>(1)?;
         self.op.apply_into(
-            CornerRefineArgs { frame, detections },
+            CornerRefineArgs {
+                frame: frame.into(),
+                detections,
+            },
             outputs.get::<RefinedCorners>(0)?,
         )
     }
@@ -270,7 +279,10 @@ pub(crate) fn sample_bit_grids(
     for quad in &quads.items {
         let quad = &crate::clockwise_quad(*quad);
         out.items
-            .push(sampler.sample_packed_bytes(BitGridSamplerArgs { frame, quad })?);
+            .push(sampler.sample_packed_bytes(BitGridSamplerArgs {
+                frame: frame.into(),
+                quad,
+            })?);
     }
     Ok(())
 }
@@ -331,7 +343,12 @@ const OPERATIONS: &[OpDescriptor] = &[
         instantiate: |params| {
             frame_to_mask(
                 ArucoMaskPrep::new(ArucoMaskPrepConfig::from_params(params)),
-                |op, src, dst| op.apply(ArucoMaskPrepArgs { src, dst }),
+                |op, src, dst| {
+                    op.apply(ArucoMaskPrepArgs {
+                        src: src.into(),
+                        dst,
+                    })
+                },
             )
         },
     },

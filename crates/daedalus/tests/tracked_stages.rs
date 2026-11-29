@@ -171,8 +171,8 @@ fn check(
         let report = detector
             .apply_into(
                 TrackedTagArgs {
-                    frame: reference,
-                    level: &level,
+                    frame: (&**reference).into(),
+                    level: (&level).into(),
                 },
                 &mut out,
             )
@@ -782,8 +782,8 @@ fn template_tracking_overrides_cover_the_tracking_ports_and_apply() {
         detector
             .apply_into(
                 TrackedTagArgs {
-                    frame,
-                    level: &level,
+                    frame: (&**frame).into(),
+                    level: (&level).into(),
                 },
                 &mut out,
             )

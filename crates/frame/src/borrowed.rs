@@ -5,8 +5,8 @@
 //! and hands the rows to a detector. Nothing is allocated or copied.
 
 use crate::{
-    EidosError, EidosResult, FourCc, FrameFormatClass, FrameLease, LumaPolicy, LumaSourceKind,
-    PlaneView, luma_source,
+    EidosError, EidosResult, FourCc, FrameFormatClass, FrameLease, FrameLeaseCompat, FrameRef,
+    LumaPolicy, LumaSourceKind, PlaneView, luma_source_ref,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
@@ -94,7 +94,14 @@ impl<'a> BorrowedLuma<'a> {
     /// per pixel (R8, GREY, and the Y plane of NV12, NV21, I420 and YV12;
     /// tight or strided). Nothing is copied.
     pub fn from_frame(frame: &'a FrameLease) -> EidosResult<BorrowedLuma<'a>> {
-        let source = luma_source(frame, LumaPolicy::PreferNative)?;
+        Self::from_frame_ref(frame.frame_ref())
+    }
+
+    /// [`BorrowedLuma::from_frame`] over a [`FrameRef`]: for a frame from
+    /// a pool with any metadata type, read through a CPU window the caller
+    /// holds open ([`FrameRef::new`]). Nothing is copied.
+    pub fn from_frame_ref(frame: FrameRef<'a>) -> EidosResult<BorrowedLuma<'a>> {
+        let source = luma_source_ref(frame, LumaPolicy::PreferNative)?;
         let fourcc = frame.format().code;
         if !matches!(source.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
             return Err(EidosError::UnsupportedFormat { fourcc });
@@ -113,6 +120,23 @@ impl<'a> BorrowedLuma<'a> {
             height,
             stride,
         })
+    }
+
+    /// Runs `f` on the luma plane of `frame`, a lease from a pool with any
+    /// metadata type `M`, read in place: the frame's CPU read window (a
+    /// dma-buf's sync bracket) is open while `f` runs and closes when this
+    /// returns. A view that outlives the call needs the caller's own window:
+    /// [`BorrowedLuma::from_frame_ref`].
+    pub fn with_frame<M, R>(
+        frame: &FrameLease<M>,
+        f: impl FnOnce(&BorrowedLuma<'_>) -> R,
+    ) -> EidosResult<R> {
+        let read = frame.read().ok_or(EidosError::FrameNotReadable {
+            residency: frame.memory_kind(),
+        })?;
+        let view = FrameRef::new(frame.entry(), read.bytes(), frame.memory_kind());
+        let luma = BorrowedLuma::from_frame_ref(view)?;
+        Ok(f(&luma))
     }
 
     /// Borrows this view as a slice-backed [`BorrowedLuma`].

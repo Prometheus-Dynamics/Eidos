@@ -1,10 +1,10 @@
 use crate::{
     BayerInfo, BayerRow, BayerRows, BayerSource, EidosError, EidosResult, FrameFormatClass,
-    FrameLease, FrameRoi, FrameRoiView, LumaPolicy, LumaRow, LumaRows, LumaSource, LumaSourceKind,
-    PackedChannels, PackedColorRow, PackedColorRowMut, PackedColorRows, PackedColorRowsMut,
-    PackedColorSink, PackedColorSource, PlaneRow, PlaneRowMut, PlaneRows, PlaneRowsMut, PlaneView,
-    RoiLumaRow, RoiLumaRows, RoiPackedColorRow, RoiPackedColorRows, luma_strided_row, packed_luma,
-    packed_luma_row,
+    FrameLease, FrameRef, FrameRoi, FrameRoiView, LumaPolicy, LumaRow, LumaRows, LumaSource,
+    LumaSourceKind, PackedChannels, PackedColorRow, PackedColorRowMut, PackedColorRows,
+    PackedColorRowsMut, PackedColorSink, PackedColorSource, PlaneRow, PlaneRowMut, PlaneRows,
+    PlaneRowsMut, PlaneView, RoiLumaRow, RoiLumaRows, RoiPackedColorRow, RoiPackedColorRows,
+    luma_strided_row, packed_luma, packed_luma_row,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
@@ -13,9 +13,9 @@ mod access;
 mod stats;
 
 pub use access::{
-    aligned_roi_view, bayer_source, luma_source, multi_plane_roi, packed_color_sink,
-    packed_color_source, plane_rows, plane_rows_mut, roi_view, sample_nv12_chroma,
-    sample_yuv_chroma, sample_yuyv_chroma,
+    aligned_roi_view, bayer_source, luma_source, luma_source_ref, multi_plane_roi,
+    packed_color_sink, packed_color_source, packed_color_source_ref, plane_rows, plane_rows_mut,
+    roi_view, roi_view_ref, sample_nv12_chroma, sample_yuv_chroma, sample_yuyv_chroma,
 };
 
 pub use stats::{
@@ -26,7 +26,7 @@ pub use stats::{
 };
 
 impl<'a> LumaSource<'a> {
-    pub fn frame(self) -> &'a FrameLease {
+    pub fn frame(self) -> FrameRef<'a> {
         self.frame
     }
 
@@ -60,7 +60,7 @@ impl<'a> LumaSource<'a> {
 }
 
 impl<'a> PackedColorSource<'a> {
-    pub fn frame(self) -> &'a FrameLease {
+    pub fn frame(self) -> FrameRef<'a> {
         self.frame
     }
 
@@ -420,7 +420,7 @@ impl<'a> PlaneRowMut<'a> {
 }
 
 impl<'a> FrameRoiView<'a> {
-    pub fn frame(self) -> &'a FrameLease {
+    pub fn frame(self) -> FrameRef<'a> {
         self.frame
     }
 
@@ -433,7 +433,7 @@ impl<'a> FrameRoiView<'a> {
     }
 
     pub fn luma_rows(self, policy: LumaPolicy) -> EidosResult<RoiLumaRows<'a>> {
-        let rows = luma_source(self.frame, policy)?.rows()?;
+        let rows = luma_source_ref(self.frame, policy)?.rows()?;
         Ok(RoiLumaRows {
             rows,
             roi: self.roi,
@@ -441,7 +441,7 @@ impl<'a> FrameRoiView<'a> {
     }
 
     pub fn packed_color_rows(self) -> EidosResult<RoiPackedColorRows<'a>> {
-        let rows = packed_color_source(self.frame)?.rows()?;
+        let rows = packed_color_source_ref(self.frame)?.rows()?;
         Ok(RoiPackedColorRows {
             rows,
             roi: self.roi,

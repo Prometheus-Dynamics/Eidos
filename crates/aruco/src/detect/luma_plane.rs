@@ -2,8 +2,8 @@
 //! stages.
 
 use crate::EidosResult;
-use eidos_core::FrameLease;
-use eidos_frame::{LumaPolicy, LumaSourceKind, luma_source};
+use eidos_core::FrameRef;
+use eidos_frame::{LumaPolicy, LumaSourceKind, luma_source_ref};
 
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 pub(crate) mod neon;
@@ -44,8 +44,8 @@ pub(crate) struct StridedLumaGuard<'a> {
 }
 
 impl<'a> StridedLumaGuard<'a> {
-    pub(crate) fn from_frame(frame: &'a FrameLease) -> EidosResult<Option<Self>> {
-        let source = luma_source(frame, LumaPolicy::PreferNative)?;
+    pub(crate) fn from_frame(frame: FrameRef<'a>) -> EidosResult<Option<Self>> {
+        let source = luma_source_ref(frame, LumaPolicy::PreferNative)?;
         if !matches!(source.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
             return Ok(None);
         }

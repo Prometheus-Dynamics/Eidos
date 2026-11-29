@@ -16,6 +16,14 @@ Daedalus value in `styx-daedalus` (`StyxFrame`, type key `styx:frame`,
 take the frame as `styx:framelease` until `StyxFrame` exposes its planes
 (ask B1, [upstream-asks.md](upstream-asks.md)).
 
+The stage nodes take `FrameLease<()>` only. A graph value is matched by
+`TypeId` (`daedalus-value` `value.rs`), so a host pool's `FrameLease<M>`
+never matches a `styx:framelease` port, whatever the registration; the fix
+is Styx's one frame key `styx:frame`, whose `StyxFrame` holds an M-erased
+lease (TODO B15, waiting on Styx's FRAME-FOREIGN-VALUE), not a registration
+generic over `M`. Outside a graph the detectors take
+`FrameLease<M>` directly.
+
 ## Registering the nodes
 
 | Item | What it is |

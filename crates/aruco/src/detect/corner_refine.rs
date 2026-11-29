@@ -44,7 +44,7 @@ mod x86;
 use crate::{
     ArucoDetections, ArucoQuad, ArucoQuads, EidosResult, PointF, RefinedCorners, RefinedQuad,
 };
-use eidos_core::{EidosError, FrameLease};
+use eidos_core::{EidosError, FrameRef};
 
 /// Profile samples along the normal are this far apart, in pixels.
 const PROFILE_STEP: f32 = 0.5;
@@ -147,12 +147,12 @@ impl Default for CornerRefinerConfig {
 pub struct CornerRefineArgs<'a> {
     /// One-byte luma frame (R8, GREY or NV12), tight or strided, read in
     /// place: the full-resolution frame the detections are in.
-    pub frame: &'a FrameLease,
+    pub frame: FrameRef<'a>,
     pub detections: &'a ArucoDetections,
 }
 
 pub struct CornerRefineQuadsArgs<'a> {
-    pub frame: &'a FrameLease,
+    pub frame: FrameRef<'a>,
     pub quads: &'a ArucoQuads,
 }
 
@@ -160,7 +160,7 @@ pub struct CornerRefineQuadsArgs<'a> {
 /// refine further, for example the output of a decoder's
 /// `apply_subpixel_into`.
 pub struct CornerRefineCornersArgs<'a> {
-    pub frame: &'a FrameLease,
+    pub frame: FrameRef<'a>,
     pub corners: &'a RefinedCorners,
 }
 
@@ -303,7 +303,7 @@ impl Default for CornerRefiner {
     }
 }
 
-fn refine_plane(frame: &FrameLease) -> EidosResult<StridedLumaGuard<'_>> {
+fn refine_plane(frame: FrameRef<'_>) -> EidosResult<StridedLumaGuard<'_>> {
     StridedLumaGuard::from_frame(frame)?.ok_or(EidosError::InvalidFrameDescriptor {
         reason: "corner refinement needs a one-byte luma plane (R8, GREY or NV12)",
     })

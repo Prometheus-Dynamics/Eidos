@@ -130,12 +130,13 @@ pub fn markers() -> Markers {
     let mut prep = ArucoMaskPrep::new(ArucoMaskPrepConfig::default());
     let mut mask = eidos_frame::allocate_mask(WIDTH, HEIGHT).expect("mask");
     prep.apply(ArucoMaskPrepArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut mask,
     })
     .expect("mask prep");
     let mut runs = CompactRunImage::default();
-    prep.apply_runs_into(&frame, &mut runs).expect("runs");
+    prep.apply_runs_into((&frame).into(), &mut runs)
+        .expect("runs");
     let mut finder = CandidateQuadFinder::new(CandidateQuadFinderConfig::default());
     let quads = finder
         .apply(CandidateQuadFinderArgs { mask: &mask })
@@ -153,7 +154,7 @@ pub fn markers() -> Markers {
     decoder
         .apply_into(
             DecodeQuadsArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 quads: &quads,
             },
             &mut detections,
@@ -164,7 +165,7 @@ pub fn markers() -> Markers {
     CornerRefiner::new(CornerRefinerConfig::default())
         .apply_into(
             CornerRefineArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 detections: &detections,
             },
             &mut refined,
@@ -194,7 +195,7 @@ pub fn markers() -> Markers {
             .map(|quad| {
                 sampler
                     .sample_packed_bytes(BitGridSamplerArgs {
-                        frame: &frame,
+                        frame: (&frame).into(),
                         quad,
                     })
                     .expect("bit grid")

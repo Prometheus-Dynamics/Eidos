@@ -38,27 +38,33 @@ impl HysteresisThreshold {
             diagnostics,
             metrics,
         } = self;
-        measure_luma_threshold(metrics, args.src, dst_format, full_region(args.src), || {
-            let source = luma_source(args.src, LumaPolicy::PreferNative)?;
-            validate_same_dimensions(args.src, args.dst.as_frame())?;
-            validate_mask_dst(args.dst)?;
-            validate_no_alias_if_required(args.src, args.dst.as_frame())?;
-            validate_writable(args.dst.as_frame_mut())?;
+        measure_luma_threshold(
+            metrics,
+            args.src.frame_ref(),
+            dst_format,
+            full_region(args.src.frame_ref()),
+            || {
+                let source = luma_source(args.src, LumaPolicy::PreferNative)?;
+                validate_same_dimensions(args.src, args.dst.as_frame())?;
+                validate_mask_dst(args.dst)?;
+                validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+                validate_writable(args.dst.as_frame_mut())?;
 
-            let source_rows = source.rows()?;
-            {
-                let dst_rows = args.dst.as_frame().visible_rows(0)?;
-                if source_rows.len() != dst_rows.len()
-                    || source_rows.width() != dst_rows.row_bytes()
+                let source_rows = source.rows()?;
                 {
-                    return Err(EidosError::IncompatibleFrames {
-                        reason: "hysteresis threshold source luma shape and destination mask shape differ",
-                    });
+                    let dst_rows = args.dst.as_frame().visible_rows(0)?;
+                    if source_rows.len() != dst_rows.len()
+                        || source_rows.width() != dst_rows.row_bytes()
+                    {
+                        return Err(EidosError::IncompatibleFrames {
+                            reason: "hysteresis threshold source luma shape and destination mask shape differ",
+                        });
+                    }
                 }
-            }
-            *diagnostics = hysteresis_threshold_rows(*config, source_rows, args.dst, scratch)?;
-            Ok(())
-        })
+                *diagnostics = hysteresis_threshold_rows(*config, source_rows, args.dst, scratch)?;
+                Ok(())
+            },
+        )
     }
 
     pub fn apply_with_output<'a>(

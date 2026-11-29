@@ -189,8 +189,8 @@ impl CatalogOp for TrackedDetectorOp {
         let frame = inputs.get::<FrameLease>(0)?;
         self.op.apply_into(
             TrackedTagArgs {
-                frame,
-                level: frame,
+                frame: frame.into(),
+                level: frame.into(),
             },
             &mut self.out,
         )?;

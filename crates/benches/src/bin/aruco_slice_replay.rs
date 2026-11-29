@@ -235,7 +235,10 @@ fn main() -> Result<(), BoxError> {
             },
         );
         for (frame, level) in &frames {
-            let args = TrackedTagArgs { frame, level };
+            let args = TrackedTagArgs {
+                frame: frame.into(),
+                level: level.into(),
+            };
             // Sliced: each slice's work starts when its last row lands.
             let start = Instant::now() + Duration::from_micros(200);
             let lands = |rows: usize| start + Duration::from_secs_f64(rows as f64 * row_time);

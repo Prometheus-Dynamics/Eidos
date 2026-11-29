@@ -56,7 +56,7 @@ pub(crate) fn run_aruco_catalog_row(
             for _ in 0..iterations {
                 checksum = checksum.saturating_add(
                     op.apply(eidos_aruco::BitGridSamplerArgs {
-                        frame: frame.as_ref().ok_or_else(input_missing)?,
+                        frame: frame.as_ref().ok_or_else(input_missing)?.into(),
                         quad: &quad,
                     })?
                     .size() as u64,
@@ -69,7 +69,7 @@ pub(crate) fn run_aruco_catalog_row(
             for _ in 0..iterations {
                 checksum = checksum.saturating_add(
                     op.apply(eidos_aruco::DecodeQuadsArgs {
-                        frame: frame.as_ref().ok_or_else(input_missing)?,
+                        frame: frame.as_ref().ok_or_else(input_missing)?.into(),
                         quads: &quads,
                     })?
                     .items

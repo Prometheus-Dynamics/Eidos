@@ -208,7 +208,13 @@ fn run(
     out: &mut TrackedTagOutput,
 ) -> TrackedFrameReport {
     detector
-        .apply_into(TrackedTagArgs { frame, level }, out)
+        .apply_into(
+            TrackedTagArgs {
+                frame: frame.into(),
+                level: level.into(),
+            },
+            out,
+        )
         .expect("tracked detector")
 }
 
@@ -235,8 +241,8 @@ fn still_frame_builds_its_levels_for_the_same_detections_without_allocating() {
     for index in 0..6 {
         let (frame, level) = scene(index);
         let args = TrackedTagArgs {
-            frame: &frame,
-            level: &level,
+            frame: (&frame).into(),
+            level: (&level).into(),
         };
         let report_a = whole.apply_still_into(args, &mut a).expect("whole");
         let report_b = strips
@@ -345,14 +351,23 @@ fn tracked_frames_report_what_full_search_reports_without_allocating() {
                 // offset, or the coarse pass's, bit for bit; new markers may wait
                 // for the next full search.
                 coarse
-                    .coarse_detections_into(TrackedTagArgs { frame, level }, &mut coarse_out)
+                    .coarse_detections_into(
+                        TrackedTagArgs {
+                            frame: frame.into(),
+                            level: level.into(),
+                        },
+                        &mut coarse_out,
+                    )
                     .expect("coarse pass");
                 let expected_coarse = signature(&coarse_out);
                 // A coarse quad over a tag the frame holds is not decoded.
                 let known = coarse_out.refined.items.clone();
                 coarse
                     .coarse_new_detections_into(
-                        TrackedTagArgs { frame, level },
+                        TrackedTagArgs {
+                            frame: frame.into(),
+                            level: level.into(),
+                        },
                         &known,
                         None,
                         &mut coarse_out,
@@ -398,7 +413,13 @@ fn tracked_frames_report_what_full_search_reports_without_allocating() {
         let allocations = allocations_during(|| {
             for (frame, level) in &frames {
                 tracked
-                    .apply_into(TrackedTagArgs { frame, level }, &mut tracked_out)
+                    .apply_into(
+                        TrackedTagArgs {
+                            frame: frame.into(),
+                            level: level.into(),
+                        },
+                        &mut tracked_out,
+                    )
                     .expect("tracked detector");
             }
         });
@@ -462,7 +483,13 @@ fn window_masks_digest() -> u64 {
         });
         for full_mask in [false, true] {
             let pixels = search
-                .apply_windows_mask_into(level, &windows, (WIDTH, HEIGHT), full_mask, &mut quads)
+                .apply_windows_mask_into(
+                    level.into(),
+                    &windows,
+                    (WIDTH, HEIGHT),
+                    full_mask,
+                    &mut quads,
+                )
                 .expect("window search");
             eat(pixels);
             eat(quads.items.len() as u64);

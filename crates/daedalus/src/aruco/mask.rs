@@ -338,7 +338,7 @@ pub fn mask_prep(
                 }
                 mask.placement = placement;
                 prep.apply(ArucoMaskPrepArgs {
-                    src: plane,
+                    src: plane.into(),
                     dst: &mut mask.mask,
                 })
             },
@@ -384,7 +384,7 @@ pub fn mask_prep_runs(
             || Ok(Runs::default()),
             |runs| {
                 runs.placement = placement;
-                prep.apply_runs_into(plane, &mut runs.runs)
+                prep.apply_runs_into(plane.into(), &mut runs.runs)
             },
         )
         .map_err(node_error)?;

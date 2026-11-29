@@ -1,9 +1,9 @@
 use crate::EidosResult;
-use eidos_core::{FrameLease, MaskFrame};
+use eidos_core::{FrameRef, MaskFrame};
 use eidos_frame::FrameRoi;
 use eidos_mask::{
     AdaptiveMeanThreshold, AdaptiveMeanThresholdDiagnostics, AdaptiveThresholdConfig,
-    CompactRunImage, CompactRunSlices, ThresholdArgs, ThresholdPolarity,
+    CompactRunImage, CompactRunSlices, ThresholdPolarity,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
@@ -28,7 +28,7 @@ impl Default for ArucoMaskPrepConfig {
 }
 
 pub struct ArucoMaskPrepArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut MaskFrame,
 }
 
@@ -47,18 +47,17 @@ impl ArucoMaskPrep {
 
     pub fn apply(&mut self, args: ArucoMaskPrepArgs<'_>) -> EidosResult<()> {
         if self.invert {
-            self.threshold.apply_with_polarity(
-                ThresholdArgs {
-                    src: args.src,
-                    dst: args.dst,
-                },
+            self.threshold.apply_ref_with_polarity(
+                args.src,
+                args.dst,
                 ThresholdPolarity::BinaryInv,
             )?;
         } else {
-            self.threshold.apply(ThresholdArgs {
-                src: args.src,
-                dst: args.dst,
-            })?;
+            self.threshold.apply_ref_with_polarity(
+                args.src,
+                args.dst,
+                ThresholdPolarity::Binary,
+            )?;
         }
         Ok(())
     }
@@ -73,11 +72,11 @@ impl ArucoMaskPrep {
     /// state makes no heap allocations.
     pub fn apply_runs_into(
         &mut self,
-        src: &FrameLease,
+        src: FrameRef<'_>,
         dst: &mut CompactRunImage,
     ) -> EidosResult<()> {
         self.threshold
-            .apply_compact_runs_with_polarity(src, dst, self.polarity())
+            .apply_compact_runs_with_polarity_ref(src, dst, self.polarity())
     }
 
     /// Starts [`ArucoMaskPrep::apply_runs_into`] over a frame whose rows
@@ -85,13 +84,13 @@ impl ArucoMaskPrep {
     /// the frame. Reads no pixels.
     pub fn begin_runs_slices(
         &mut self,
-        src: &FrameLease,
+        src: FrameRef<'_>,
         dst: &mut CompactRunImage,
         slices: &mut CompactRunSlices,
     ) -> EidosResult<()> {
         let polarity = self.polarity();
         self.threshold
-            .begin_compact_runs_slices(src, dst, polarity, slices)
+            .begin_compact_runs_slices_ref(src, dst, polarity, slices)
     }
 
     /// Thresholds the rows of `src` that rows `0..rows_ready` complete into
@@ -103,13 +102,13 @@ impl ArucoMaskPrep {
     /// rows were split.
     pub fn advance_runs_slices(
         &mut self,
-        src: &FrameLease,
+        src: FrameRef<'_>,
         rows_ready: usize,
         dst: &mut CompactRunImage,
         slices: &mut CompactRunSlices,
     ) -> EidosResult<usize> {
         self.threshold
-            .advance_compact_runs_slices(src, rows_ready, dst, slices)
+            .advance_compact_runs_slices_ref(src, rows_ready, dst, slices)
     }
 
     /// Thresholds the `roi` window of `src` into the window's foreground
@@ -124,12 +123,12 @@ impl ArucoMaskPrep {
     /// steady state makes no heap allocations.
     pub fn apply_runs_roi_into(
         &mut self,
-        src: &FrameLease,
+        src: FrameRef<'_>,
         roi: FrameRoi,
         dst: &mut CompactRunImage,
     ) -> EidosResult<()> {
         self.threshold
-            .apply_compact_runs_roi_with_polarity(src, roi, dst, self.polarity())
+            .apply_compact_runs_roi_with_polarity_ref(src, roi, dst, self.polarity())
     }
 
     /// The threshold settings and polarity (a GPU route's).
@@ -162,15 +161,8 @@ impl ArucoMaskPrep {
         row_end: usize,
     ) -> EidosResult<()> {
         let polarity = self.polarity();
-        self.threshold.apply_row_range_with_polarity(
-            ThresholdArgs {
-                src: args.src,
-                dst: args.dst,
-            },
-            row_start,
-            row_end,
-            polarity,
-        )
+        self.threshold
+            .apply_row_range_ref_with_polarity(args.src, args.dst, row_start, row_end, polarity)
     }
 
     pub fn diagnostics(&self) -> AdaptiveMeanThresholdDiagnostics {

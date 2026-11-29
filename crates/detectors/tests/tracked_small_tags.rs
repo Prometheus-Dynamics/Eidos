@@ -170,7 +170,10 @@ fn full_resolution_searches_find_and_keep_a_tag_too_thin_for_the_level() {
     );
     let (mut level_seen, mut fine_seen, mut first, mut added, mut bands) = (0, 0, None, 0, 0);
     for (index, (frame, level)) in frames.iter().enumerate() {
-        let args = TrackedTagArgs { frame, level };
+        let args = TrackedTagArgs {
+            frame: frame.into(),
+            level: level.into(),
+        };
         level_only
             .apply_into(args, &mut level_out)
             .expect("level only");

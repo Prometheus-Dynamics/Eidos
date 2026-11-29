@@ -560,7 +560,8 @@ fn tag_runs(size: BenchFrameSize) -> Result<(Vec<u8>, CompactRunImage), String> 
     let frame = r8_frame(&level, w / 2, h / 2)?;
     let mut prep = ArucoMaskPrep::new(ArucoMaskPrepConfig::default());
     let mut runs = CompactRunImage::default();
-    prep.apply_runs_into(&frame, &mut runs).map_err(err)?;
+    prep.apply_runs_into((&frame).into(), &mut runs)
+        .map_err(err)?;
     Ok((level, runs))
 }
 
@@ -576,12 +577,12 @@ fn aruco_mask_runs(size: BenchFrameSize, iterations: u64) -> Result<u64, String>
     let mut sum = 0;
     // The detector's route: the sliced pass, fed in strips of 16 rows (as the still path).
     for _ in 0..iterations {
-        prep.begin_runs_slices(&frame, &mut runs, &mut slices)
+        prep.begin_runs_slices((&frame).into(), &mut runs, &mut slices)
             .map_err(err)?;
         let mut ready = 0;
         while ready < h / 2 {
             ready = (ready + 16).min(h / 2);
-            prep.advance_runs_slices(&frame, ready, &mut runs, &mut slices)
+            prep.advance_runs_slices((&frame).into(), ready, &mut runs, &mut slices)
                 .map_err(err)?;
         }
         sum += runs.runs().len() as u64;
@@ -638,7 +639,7 @@ fn aruco_decode(size: BenchFrameSize, iterations: u64) -> Result<u64, String> {
         decoder
             .apply_into(
                 DecodeQuadsArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     quads: &scaled,
                 },
                 &mut detections,

@@ -115,9 +115,9 @@ use eidos_aruco::{
 };
 use eidos_core::prelude::*;
 use eidos_core::stage_probe::StageScope;
-use eidos_core::{EidosError, FrameLease, box2_row};
+use eidos_core::{EidosError, FrameLease, FrameRef, box2_row};
 use eidos_frame::FrameRoi;
-use eidos_frame::pyramid::box_downscale_luma;
+use eidos_frame::pyramid::box_downscale_luma_ref;
 use eidos_temporal::{
     ChangeCueSlices, FrameChangeCue, FramePlan, FullSearchReason, LossSearch, TagTracker,
     TagTrackerConfig, TrackRoi, TrackUpdate,
@@ -315,10 +315,10 @@ const DECODE_ROWS_BELOW: usize = 24;
 #[derive(Clone, Copy)]
 pub struct TrackedTagArgs<'a> {
     /// The full-resolution frame decode, validation and refinement read.
-    pub frame: &'a FrameLease,
+    pub frame: FrameRef<'a>,
     /// The plane mask prep thresholds: a pyramid level of `frame` (the
     /// half-size level by default), or `frame` itself.
-    pub level: &'a FrameLease,
+    pub level: FrameRef<'a>,
 }
 
 /// Outputs of one frame, reused across frames.
@@ -643,8 +643,9 @@ impl TrackedTagDetector {
         slices.change_threshold = tracker.config().change_threshold;
         slices.cue_on = slices.change_threshold > 0.0;
         if slices.cue_on {
-            let rows = eidos_frame::luma_source(args.level, eidos_frame::LumaPolicy::PreferNative)?
-                .rows()?;
+            let rows =
+                eidos_frame::luma_source_ref(args.level, eidos_frame::LumaPolicy::PreferNative)?
+                    .rows()?;
             self.cue
                 .begin_slices(rows.width(), rows.len(), &mut slices.cue);
         }
@@ -746,8 +747,9 @@ impl TrackedTagDetector {
         );
         slices.ready = (frame_rows, level_rows);
         if slices.cue_on {
-            let rows = eidos_frame::luma_source(args.level, eidos_frame::LumaPolicy::PreferNative)?
-                .rows()?;
+            let rows =
+                eidos_frame::luma_source_ref(args.level, eidos_frame::LumaPolicy::PreferNative)?
+                    .rows()?;
             self.cue.advance_slices(rows, level_rows, &mut slices.cue)?;
             let threshold = slices.change_threshold;
             if !slices.full && self.cue.exceeds_so_far(&slices.cue, threshold) {
@@ -850,6 +852,23 @@ impl TrackedTagDetector {
         self.frame_into(args.frame, &mut LevelInput::Given(args.level), None, out)
     }
 
+    /// [`Self::apply_frame_into_ref`] on a lease from a pool with any metadata
+    /// type (`FrameLease<()>` included): the frame's CPU read window is open
+    /// for the call and closed when it returns; nothing is copied.
+    pub fn apply_frame_into<M>(
+        &mut self,
+        frame: &FrameLease<M>,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<TrackedFrameReport> {
+        let read = frame.read().ok_or(EidosError::FrameNotReadable {
+            residency: frame.memory_kind(),
+        })?;
+        self.apply_frame_into_ref(
+            FrameRef::new(frame.entry(), read.bytes(), frame.memory_kind()),
+            out,
+        )
+    }
+
     /// [`Self::apply_into`] for a frame with no level: the half-size box
     /// level (each pixel the rounded mean of a 2x2 block, as
     /// `with_box_pyramid_in` and [`Self::apply_still_frame_into`] build it)
@@ -860,9 +879,9 @@ impl TrackedTagDetector {
     /// the one a whole level holds, so the detections, tracks and report
     /// are those of building the level and calling [`Self::apply_into`].
     /// The level buffer is kept for the next frame of its size.
-    pub fn apply_frame_into(
+    pub fn apply_frame_into_ref(
         &mut self,
-        frame: &FrameLease,
+        frame: FrameRef<'_>,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<TrackedFrameReport> {
         self.slice_generation = self.slice_generation.wrapping_add(1);
@@ -887,7 +906,7 @@ impl TrackedTagDetector {
     /// frame finished from `slices` instead of run whole.
     fn frame_into(
         &mut self,
-        frame: &FrameLease,
+        frame: FrameRef<'_>,
         level: &mut LevelInput<'_>,
         mut slices: Option<&mut TrackedTagSlices>,
         out: &mut TrackedTagOutput,
@@ -906,7 +925,7 @@ impl TrackedTagDetector {
             Some(slices) => self.finish_change(level.level(), slices)?,
             None if tracking.change_threshold > 0.0 => {
                 let level = level.cue_samples(self.cue.step())?;
-                self.measure_change(level)?
+                self.measure_change_ref(level)?
             }
             None => None,
         };
@@ -1125,11 +1144,24 @@ impl TrackedTagDetector {
         Ok(report)
     }
 
+    /// [`Self::measure_change_ref`] on a lease from a pool with any metadata
+    /// type, read in place as for [`Self::apply_frame_into`].
+    pub fn measure_change<M>(&mut self, level: &FrameLease<M>) -> EidosResult<Option<f32>> {
+        let read = level.read().ok_or(EidosError::FrameNotReadable {
+            residency: level.memory_kind(),
+        })?;
+        self.measure_change_ref(FrameRef::new(
+            level.entry(),
+            read.bytes(),
+            level.memory_kind(),
+        ))
+    }
+
     /// The change measure ([`FrameChangeCue::measure`]) of the complete
     /// `level` against the last one measured; `None` on the first.
-    pub fn measure_change(&mut self, level: &FrameLease) -> EidosResult<Option<f32>> {
+    pub fn measure_change_ref(&mut self, level: FrameRef<'_>) -> EidosResult<Option<f32>> {
         let rows =
-            eidos_frame::luma_source(level, eidos_frame::LumaPolicy::PreferNative)?.rows()?;
+            eidos_frame::luma_source_ref(level, eidos_frame::LumaPolicy::PreferNative)?.rows()?;
         self.cue.measure(rows)
     }
 
@@ -1139,14 +1171,14 @@ impl TrackedTagDetector {
     /// frame began with runs no change cue.
     pub fn finish_change(
         &mut self,
-        level: &FrameLease,
+        level: FrameRef<'_>,
         slices: &mut TrackedTagSlices,
     ) -> EidosResult<Option<f32>> {
         if !slices.cue_on {
             return Ok(None);
         }
         let rows =
-            eidos_frame::luma_source(level, eidos_frame::LumaPolicy::PreferNative)?.rows()?;
+            eidos_frame::luma_source_ref(level, eidos_frame::LumaPolicy::PreferNative)?.rows()?;
         self.cue.finish_slices(rows, &mut slices.cue)
     }
 
@@ -1158,7 +1190,7 @@ impl TrackedTagDetector {
     /// when no level search started.
     pub fn finish_full_search(
         &mut self,
-        level: &FrameLease,
+        level: FrameRef<'_>,
         slices: &mut TrackedTagSlices,
         quads: &mut ArucoQuads,
     ) -> EidosResult<Option<u64>> {
@@ -1191,25 +1223,43 @@ impl TrackedTagDetector {
         Ok(report)
     }
 
+    /// [`Self::apply_still_frame_into_ref`] on a lease from a pool with any
+    /// metadata type, read in place as for [`Self::apply_frame_into`].
+    pub fn apply_still_frame_into<M>(
+        &mut self,
+        frame: &FrameLease<M>,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<TrackedFrameReport> {
+        let read = frame.read().ok_or(EidosError::FrameNotReadable {
+            residency: frame.memory_kind(),
+        })?;
+        self.apply_still_frame_into_ref(
+            FrameRef::new(frame.entry(), read.bytes(), frame.memory_kind()),
+            out,
+        )
+    }
+
     /// [`Self::apply_still_into`] for an image with no level yet: the half
     /// and quarter levels are built here and thresholded strip by strip as
     /// they are written, for exactly the detections of building them first
     /// and calling [`Self::apply_still_into`]. The level is kept for the
     /// next image of its size.
-    pub fn apply_still_frame_into(
+    pub fn apply_still_frame_into_ref(
         &mut self,
-        frame: &FrameLease,
+        frame: FrameRef<'_>,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<TrackedFrameReport> {
         let (width, height) = size_of_frame(frame);
         let reuse = self
             .still_level
             .as_ref()
-            .is_some_and(|level| size_of_frame(level) == (width / 2, height / 2));
+            .is_some_and(|level| size_of_frame(level.into()) == (width / 2, height / 2));
         let mut level = match self.still_level.take() {
             Some(level) if reuse => level,
-            _ => box_downscale_luma(frame, 1).map_err(|_| EidosError::InvalidFrameDescriptor {
-                reason: "half level could not be built from the frame",
+            _ => box_downscale_luma_ref(frame, 1).map_err(|_| {
+                EidosError::InvalidFrameDescriptor {
+                    reason: "half level could not be built from the frame",
+                }
             })?,
         };
         let mut slices = core::mem::take(&mut self.still_slices);
@@ -1217,7 +1267,13 @@ impl TrackedTagDetector {
             self.still_strips(frame, &mut level, &mut slices, out)
         } else {
             let level = &level;
-            self.apply_still_into(TrackedTagArgs { frame, level }, out)
+            self.apply_still_into(
+                TrackedTagArgs {
+                    frame,
+                    level: level.into(),
+                },
+                out,
+            )
         };
         self.still_slices = slices;
         self.still_level = Some(level);
@@ -1228,15 +1284,21 @@ impl TrackedTagDetector {
     /// `level`, whose pixels are rewritten.
     fn still_strips(
         &mut self,
-        frame: &FrameLease,
+        frame: FrameRef<'_>,
         level: &mut FrameLease,
         slices: &mut TrackedTagSlices,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<TrackedFrameReport> {
         self.reset();
-        self.begin_frame(TrackedTagArgs { frame, level }, slices)?;
+        self.begin_frame(
+            TrackedTagArgs {
+                frame,
+                level: level.frame_ref(),
+            },
+            slices,
+        )?;
         if let Some(coarse) = self.coarse.as_mut()
-            && coarse.begin_slices(frame, level, &mut slices.coarse)?
+            && coarse.begin_slices(frame, level.frame_ref(), &mut slices.coarse)?
         {
             CoarseSearch::defer_quads(&mut slices.coarse);
         }
@@ -1245,7 +1307,7 @@ impl TrackedTagDetector {
             .map_err(|_| EidosError::InvalidFrameDescriptor {
                 reason: "tracked detector frame has no luma rows",
             })?;
-        let (width, height) = size_of_frame(level);
+        let (width, height) = size_of_frame(level.frame_ref());
         let (width, height) = (width as usize, height as usize);
         let mut done = 0;
         while done < height {
@@ -1275,15 +1337,18 @@ impl TrackedTagDetector {
             let stage = StageScope::enter("tag.mask");
             if slices.full {
                 self.search
-                    .advance_full_mask(level, done, &mut slices.level)?;
+                    .advance_full_mask(level.frame_ref(), done, &mut slices.level)?;
             }
             drop(stage);
             if let Some(coarse) = self.coarse.as_mut() {
                 let _stage = StageScope::enter("tag.coarse");
-                coarse.advance_slices(level, done, &mut slices.coarse)?;
+                coarse.advance_slices(level.frame_ref(), done, &mut slices.coarse)?;
             }
         }
-        let args = TrackedTagArgs { frame, level };
+        let args = TrackedTagArgs {
+            frame,
+            level: level.frame_ref(),
+        };
         let mut report = self.finish(args, slices, out)?;
         if self.coarse.is_some() {
             self.coarse_due = false;
@@ -1564,7 +1629,7 @@ impl TrackedTagDetector {
     /// thresholded and the detections added (the last ones of `out`).
     pub fn fine_windows_into(
         &mut self,
-        frame: &FrameLease,
+        frame: FrameRef<'_>,
         tracker: &TagTracker,
         full_mask: bool,
         budget: f32,
@@ -1641,7 +1706,7 @@ impl TrackedTagDetector {
     /// result.
     pub fn fine_band_into(
         &mut self,
-        frame: &FrameLease,
+        frame: FrameRef<'_>,
         slices: Option<&mut TrackedTagSlices>,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<(usize, u64)> {
@@ -1718,7 +1783,7 @@ impl TrackedTagDetector {
     /// ([`TrackWindowSearch::apply_windows_into`]).
     fn decode_chain(
         &mut self,
-        frame: &FrameLease,
+        frame: FrameRef<'_>,
         level_size: (u32, u32),
         frame_size: (u32, u32),
         out: &mut TrackedTagOutput,
@@ -1807,7 +1872,7 @@ impl TrackedTagDetector {
     /// (`self.subpixel`).
     fn decode_subpixel(
         &mut self,
-        frame: &FrameLease,
+        frame: FrameRef<'_>,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<()> {
         self.stages.run(frame, &self.subpixel, out)
@@ -1828,7 +1893,7 @@ impl DecodeStages {
     /// Decode, validation and refinement of the sub-pixel `quads` into `out`.
     fn run(
         &mut self,
-        frame: &FrameLease,
+        frame: FrameRef<'_>,
         quads: &RefinedCorners,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<()> {
@@ -1842,7 +1907,7 @@ impl DecodeStages {
 
     fn run_stages(
         &mut self,
-        frame: &FrameLease,
+        frame: FrameRef<'_>,
         quads: &RefinedCorners,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<()> {
@@ -2152,7 +2217,7 @@ impl FineSearch {
         &mut self,
         stages: &mut DecodeStages,
         edge_offset: f32,
-        frame: &FrameLease,
+        frame: FrameRef<'_>,
         full_mask: bool,
         early: Option<&mut FineEarly>,
         out: &mut TrackedTagOutput,
@@ -2181,7 +2246,7 @@ impl FineSearch {
         &mut self,
         stages: &mut DecodeStages,
         edge_offset: f32,
-        frame: &FrameLease,
+        frame: FrameRef<'_>,
         full_mask: bool,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<(u64, usize)> {
@@ -2212,7 +2277,7 @@ impl FineSearch {
         stages: &mut DecodeStages,
         edge_offset: f32,
         tracker: &TagTracker,
-        frame: &FrameLease,
+        frame: FrameRef<'_>,
         full_mask: bool,
         budget: f32,
         out: &mut TrackedTagOutput,
@@ -2229,7 +2294,7 @@ impl FineSearch {
         &mut self,
         stages: &mut DecodeStages,
         edge_offset: f32,
-        frame: &FrameLease,
+        frame: FrameRef<'_>,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<(usize, u64)> {
         let frame_size = size_of_frame(frame);
@@ -2267,7 +2332,7 @@ impl FineSearch {
         &mut self,
         stages: &mut DecodeStages,
         edge_offset: f32,
-        frame: &FrameLease,
+        frame: FrameRef<'_>,
         band: usize,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<u64> {
@@ -2291,7 +2356,7 @@ impl FineSearch {
         &mut self,
         stages: &mut DecodeStages,
         edge_offset: f32,
-        frame: &FrameLease,
+        frame: FrameRef<'_>,
         windows: &[TrackRoi],
         full_mask: bool,
         found: &mut TrackedTagOutput,
@@ -2313,7 +2378,7 @@ impl FineSearch {
         &mut self,
         stages: &mut DecodeStages,
         edge_offset: f32,
-        frame: &FrameLease,
+        frame: FrameRef<'_>,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<()> {
         let frame_size = size_of_frame(frame);
@@ -2629,7 +2694,7 @@ impl TrackWindowSearch {
     /// false) or the full search's mask (`full_mask` true).
     pub fn apply_windows_mask_into(
         &mut self,
-        level: &FrameLease,
+        level: FrameRef<'_>,
         windows: &[TrackRoi],
         frame_size: (u32, u32),
         full_mask: bool,
@@ -2732,7 +2797,7 @@ impl TrackWindowSearch {
     /// `roi.y..roi.y + roi.height` only.
     fn window_quads(
         &mut self,
-        level: &FrameLease,
+        level: FrameRef<'_>,
         roi: FrameRoi,
         full_mask: bool,
         quads: &mut Vec<ArucoQuad>,
@@ -2771,7 +2836,7 @@ impl TrackWindowSearch {
     /// from it instead of searching them again.
     fn apply_windows_mask_with(
         &mut self,
-        level: &FrameLease,
+        level: FrameRef<'_>,
         windows: &[TrackRoi],
         frame_size: (u32, u32),
         full_mask: bool,
@@ -2812,7 +2877,7 @@ impl TrackWindowSearch {
     /// The same quads and return value.
     pub fn apply_windows_sliced_into(
         &mut self,
-        level: &FrameLease,
+        level: FrameRef<'_>,
         windows: &[TrackRoi],
         frame_size: (u32, u32),
         quads: &mut ArucoQuads,
@@ -2832,7 +2897,7 @@ impl TrackWindowSearch {
     /// complete and that are not searched yet, at the window offset.
     fn advance_windows(
         &mut self,
-        level: &FrameLease,
+        level: FrameRef<'_>,
         level_rows: usize,
         early: &mut WindowSlices,
     ) -> EidosResult<()> {
@@ -2852,7 +2917,7 @@ impl TrackWindowSearch {
     /// Returns the level pixels thresholded.
     pub fn apply_full_into(
         &mut self,
-        level: &FrameLease,
+        level: FrameRef<'_>,
         quads: &mut ArucoQuads,
     ) -> EidosResult<u64> {
         self.rois.clear();
@@ -2869,7 +2934,7 @@ impl TrackWindowSearch {
     /// bottom; [`Self::advance_full_slices`] searches them as they come.
     pub fn begin_full_slices(
         &mut self,
-        level: &FrameLease,
+        level: FrameRef<'_>,
         slices: &mut LevelSlices,
     ) -> EidosResult<()> {
         self.full_mask_prep
@@ -2884,7 +2949,7 @@ impl TrackWindowSearch {
     /// then finds them whole.
     pub(crate) fn advance_full_mask(
         &mut self,
-        level: &FrameLease,
+        level: FrameRef<'_>,
         rows_ready: usize,
         slices: &mut LevelSlices,
     ) -> EidosResult<()> {
@@ -2902,7 +2967,7 @@ impl TrackWindowSearch {
     /// `level` complete, and traces the components they close.
     pub fn advance_full_slices(
         &mut self,
-        level: &FrameLease,
+        level: FrameRef<'_>,
         rows_ready: usize,
         slices: &mut LevelSlices,
     ) -> EidosResult<()> {
@@ -2921,7 +2986,7 @@ impl TrackWindowSearch {
     /// the level pixels thresholded.
     pub fn finish_full_slices(
         &mut self,
-        level: &FrameLease,
+        level: FrameRef<'_>,
         slices: &mut LevelSlices,
         quads: &mut ArucoQuads,
     ) -> EidosResult<u64> {
@@ -2943,7 +3008,7 @@ impl TrackWindowSearch {
     /// level pixels thresholded.
     pub fn apply_windows_into(
         &mut self,
-        level: &FrameLease,
+        level: FrameRef<'_>,
         windows: &[TrackRoi],
         frame_size: (u32, u32),
         quads: &mut ArucoQuads,
@@ -3077,7 +3142,7 @@ pub fn tracked_pairs<'a>(
         .map(|(detection, refined)| (detection.id, refined.corners))
 }
 
-fn size_of_frame(frame: &FrameLease) -> (u32, u32) {
+fn size_of_frame(frame: FrameRef<'_>) -> (u32, u32) {
     let resolution = frame.format().resolution;
     (resolution.width.get(), resolution.height.get())
 }
@@ -3095,9 +3160,9 @@ pub struct TrackWindowRoute {
 /// The level a frame's passes read: given whole by the caller, or built on
 /// demand from the frame ([`TrackedTagDetector::apply_frame_into`]).
 enum LevelInput<'a> {
-    Given(&'a FrameLease),
+    Given(FrameRef<'a>),
     Lazy {
-        frame: &'a FrameLease,
+        frame: FrameRef<'a>,
         lazy: &'a mut LazyLevel,
     },
 }
@@ -3105,21 +3170,21 @@ enum LevelInput<'a> {
 impl LevelInput<'_> {
     /// The level, as built so far (for its size, or for a pass that reads
     /// only the frame).
-    fn level(&self) -> &FrameLease {
+    fn level(&self) -> FrameRef<'_> {
         match self {
-            Self::Given(level) => level,
+            Self::Given(level) => *level,
             Self::Lazy { lazy, .. } => lazy.level(),
         }
     }
 
     /// The whole level.
-    fn whole(&mut self) -> EidosResult<&FrameLease> {
+    fn whole(&mut self) -> EidosResult<FrameRef<'_>> {
         match self {
-            Self::Given(level) => Ok(level),
+            Self::Given(level) => Ok(*level),
             Self::Lazy { frame, lazy } => {
                 let (width, height) = size_of_frame(lazy.level());
                 lazy.build(
-                    frame,
+                    *frame,
                     FrameRoi {
                         x: 0,
                         y: 0,
@@ -3139,9 +3204,9 @@ impl LevelInput<'_> {
         search: &TrackWindowSearch,
         windows: &[TrackRoi],
         frame_size: (u32, u32),
-    ) -> EidosResult<&FrameLease> {
+    ) -> EidosResult<FrameRef<'_>> {
         match self {
-            Self::Given(level) => Ok(level),
+            Self::Given(level) => Ok(*level),
             Self::Lazy { frame, lazy } => {
                 let mut rois = core::mem::take(&mut lazy.rois);
                 search.level_window_rois(
@@ -3150,7 +3215,7 @@ impl LevelInput<'_> {
                     frame_size,
                     &mut rois,
                 );
-                let result = rois.iter().try_for_each(|roi| lazy.build(frame, *roi));
+                let result = rois.iter().try_for_each(|roi| lazy.build(*frame, *roi));
                 lazy.rois = rois;
                 result.map(|()| lazy.level())
             }
@@ -3159,11 +3224,11 @@ impl LevelInput<'_> {
 
     /// The level with the change cue's rows, every `step` rows, built
     /// ([`FrameChangeCue::measure`] reads no others).
-    fn cue_samples(&mut self, step: usize) -> EidosResult<&FrameLease> {
+    fn cue_samples(&mut self, step: usize) -> EidosResult<FrameRef<'_>> {
         match self {
-            Self::Given(level) => Ok(level),
+            Self::Given(level) => Ok(*level),
             Self::Lazy { frame, lazy } => {
-                lazy.cue_samples(frame, step)?;
+                lazy.cue_samples(*frame, step)?;
                 Ok(lazy.level())
             }
         }
@@ -3194,22 +3259,23 @@ impl Default for LazyLevel {
 }
 
 impl LazyLevel {
-    fn level(&self) -> &FrameLease {
+    fn level(&self) -> FrameRef<'_> {
         self.level
             .as_ref()
             .expect("the lazy level is begun before it is read")
+            .into()
     }
 
     /// Starts a frame: the buffer of the last frame is reused when the
     /// sizes match (and nothing of it counts as built); otherwise a new
     /// level is built whole, as [`TrackedTagDetector::apply_still_frame_into`]
     /// does.
-    fn begin(&mut self, frame: &FrameLease) -> EidosResult<()> {
+    fn begin(&mut self, frame: FrameRef<'_>) -> EidosResult<()> {
         let (width, height) = size_of_frame(frame);
         let reuse = self
             .level
             .as_ref()
-            .is_some_and(|level| size_of_frame(level) == (width / 2, height / 2));
+            .is_some_and(|level| size_of_frame(level.into()) == (width / 2, height / 2));
         let built = if reuse {
             // Debug builds poison the pixels nothing has built yet, so a
             // pass reading one shows in the tests.
@@ -3224,7 +3290,7 @@ impl LazyLevel {
         } else {
             self.level = None;
             let _stage = StageScope::enter("tag.level");
-            self.level = Some(box_downscale_luma(frame, 1).map_err(|_| {
+            self.level = Some(box_downscale_luma_ref(frame, 1).map_err(|_| {
                 EidosError::InvalidFrameDescriptor {
                     reason: "half level could not be built from the frame",
                 }
@@ -3242,7 +3308,7 @@ impl LazyLevel {
     }
 
     /// Builds the tiles of `roi` not built yet this frame.
-    fn build(&mut self, frame: &FrameLease, roi: FrameRoi) -> EidosResult<()> {
+    fn build(&mut self, frame: FrameRef<'_>, roi: FrameRoi) -> EidosResult<()> {
         if roi.width == 0 || roi.height == 0 {
             return Ok(());
         }
@@ -3268,7 +3334,7 @@ impl LazyLevel {
         let Some(level) = self.level.as_mut() else {
             return Ok(());
         };
-        let width = size_of_frame(level).0 as usize;
+        let width = size_of_frame(level.frame_ref()).0 as usize;
         let mut planes = level.write().ok_or(EidosError::InvalidFrameDescriptor {
             reason: "lazy level buffer is not writable",
         })?;
@@ -3308,7 +3374,7 @@ impl LazyLevel {
     /// Builds every `step`-th row whole (the change cue's sampled rows): a
     /// vector box over the row reads the same frame lines as picking the
     /// samples one by one, in fewer instructions.
-    fn cue_samples(&mut self, frame: &FrameLease, step: usize) -> EidosResult<()> {
+    fn cue_samples(&mut self, frame: FrameRef<'_>, step: usize) -> EidosResult<()> {
         let step = step.max(1);
         let all = tile_span(0, self.tiles());
         if self
@@ -3328,7 +3394,7 @@ impl LazyLevel {
         let Some(level) = self.level.as_mut() else {
             return Ok(());
         };
-        let (width, height) = size_of_frame(level);
+        let (width, height) = size_of_frame(level.frame_ref());
         let (width, height) = (width as usize, height as usize);
         let mut planes = level.write().ok_or(EidosError::InvalidFrameDescriptor {
             reason: "lazy level buffer is not writable",
@@ -3361,7 +3427,9 @@ impl LazyLevel {
     /// Column tiles of a level row (at most 64).
     fn tiles(&self) -> usize {
         self.level.as_ref().map_or(1, |level| {
-            (size_of_frame(level).0 as usize).div_ceil(self.tile).max(1)
+            (size_of_frame(level.into()).0 as usize)
+                .div_ceil(self.tile)
+                .max(1)
         })
     }
 }

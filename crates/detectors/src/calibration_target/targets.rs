@@ -139,7 +139,13 @@ impl TargetDetector {
                 let Some((detector, out)) = self.tags.as_mut() else {
                     return Ok(Vec::new());
                 };
-                detector.apply_into(TrackedTagArgs { frame, level }, out)?;
+                detector.apply_into(
+                    TrackedTagArgs {
+                        frame: frame.into(),
+                        level: level.into(),
+                    },
+                    out,
+                )?;
                 let luma = BorrowedLuma::from_frame(frame)?;
                 let object = square_object_corners(*tag_size);
                 let mut views = Vec::new();

@@ -78,7 +78,7 @@ fn integer_corners_decode_validate_and_refine_as_the_integer_stages() {
     decoder
         .apply_into(
             DecodeQuadsArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 quads: &quads,
             },
             &mut integer,
@@ -89,7 +89,7 @@ fn integer_corners_decode_validate_and_refine_as_the_integer_stages() {
     decoder
         .apply_subpixel_into(
             DecodeSubpixelQuadsArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 quads: &subpixel,
             },
             &mut decoded,
@@ -117,7 +117,7 @@ fn integer_corners_decode_validate_and_refine_as_the_integer_stages() {
     validator
         .apply_into(
             MarkerValidateArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 detections: &decoded,
             },
             &mut expected,
@@ -128,7 +128,7 @@ fn integer_corners_decode_validate_and_refine_as_the_integer_stages() {
     validator
         .apply_subpixel_into(
             MarkerValidateSubpixelArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 detections: &decoded,
                 corners: &corners,
             },
@@ -142,7 +142,7 @@ fn integer_corners_decode_validate_and_refine_as_the_integer_stages() {
         validator
             .apply_subpixel_into(
                 MarkerValidateSubpixelArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     detections: &decoded,
                     corners: &RefinedCorners::default(),
                 },
@@ -158,7 +158,7 @@ fn integer_corners_decode_validate_and_refine_as_the_integer_stages() {
     refiner
         .apply_into(
             CornerRefineArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 detections: &decoded,
             },
             &mut expected_refined,
@@ -168,7 +168,7 @@ fn integer_corners_decode_validate_and_refine_as_the_integer_stages() {
     refiner
         .apply_corners_into(
             CornerRefineCornersArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 corners: &corners,
             },
             &mut refined,
@@ -211,7 +211,7 @@ fn subpixel_corners_from_a_half_size_search_decode_a_small_marker() {
     decoder
         .apply_subpixel_into(
             DecodeSubpixelQuadsArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 quads: &subpixel,
             },
             &mut detections,
@@ -266,7 +266,7 @@ fn weak_decodes_are_refined_and_decoded_again() {
         decoder
             .apply_into(
                 DecodeQuadsArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     quads: &quads,
                 },
                 &mut detections,
@@ -329,7 +329,7 @@ fn small_16h5_quads_retry_with_refined_corners() {
         decoder
             .apply_into(
                 DecodeQuadsArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     quads: &quads,
                 },
                 &mut detections,
@@ -362,7 +362,7 @@ fn quad_refinement_from_corners_matches_refinement_from_quads() {
     refiner
         .apply_quads_into(
             CornerRefineQuadsArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 quads: &quads,
             },
             &mut from_quads,
@@ -372,7 +372,7 @@ fn quad_refinement_from_corners_matches_refinement_from_quads() {
     refiner
         .apply_corners_into(
             CornerRefineCornersArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 corners: &as_subpixel(&quads),
             },
             &mut from_corners,

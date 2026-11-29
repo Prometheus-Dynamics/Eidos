@@ -22,9 +22,9 @@ pub use styx_format::{
     PlaneSize, Planes, Resolution, Storage, plane_geometry, plane_sizes,
 };
 pub use styx_frame::{
-    AcquireError, BufferMemory, BufferSize, CopyError, CpuAccess, CpuRead, FrameEntry, FrameLease,
-    FramePool, HostMemory, Layouts, MemoryKind, Plane, PlaneLayout, PlaneMut, PlanesMut, PoolError,
-    SetError, packed_layouts,
+    AcquireError, BufferMemory, BufferSize, COPY_INTO, CopyError, CpuAccess, CpuRead, FrameEntry,
+    FrameLease, FramePool, HostMemory, Layouts, MemoryKind, Plane, PlaneLayout, PlaneMut,
+    PlanesMut, PoolError, SetError, packed_layouts,
 };
 // One row of `box_downscale_luma_in`: lets a level arriving by rows be
 // downscaled row by row into the same pixels.
@@ -49,6 +49,7 @@ pub mod catalog;
 pub mod dataflow;
 mod features;
 pub mod frame_compat;
+mod frame_ref;
 pub mod math;
 mod metrics;
 pub mod prelude;
@@ -72,6 +73,7 @@ pub mod __private {
 pub use eidos_macros::{OpParams, ParamEnum};
 pub use features::*;
 pub use frame_compat::*;
+pub use frame_ref::FrameRef;
 pub use metrics::*;
 pub use values::*;
 

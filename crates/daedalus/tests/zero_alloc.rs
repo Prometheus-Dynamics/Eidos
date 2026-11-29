@@ -935,8 +935,8 @@ fn tracked_stage_nodes_allocate_nothing_in_eidos_code_per_frame() {
                 let report = detector
                     .apply_into(
                         eidos_detectors::aruco::TrackedTagArgs {
-                            frame,
-                            level: &level,
+                            frame: (&**frame).into(),
+                            level: (&level).into(),
                         },
                         &mut out,
                     )

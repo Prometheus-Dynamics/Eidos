@@ -178,13 +178,13 @@ fn run_seam_matches_byte_mask_stages() {
         let mut mask = mask_frame_for(&frame);
         mask_prep
             .apply(ArucoMaskPrepArgs {
-                src: &frame,
+                src: (&frame).into(),
                 dst: &mut mask,
             })
             .expect("mask prep");
         mask_runs.rebuild_from_mask(&mask).expect("mask runs");
         mask_prep
-            .apply_runs_into(&frame, &mut runs)
+            .apply_runs_into((&frame).into(), &mut runs)
             .expect("run prep");
         assert_eq!(
             runs.row_offsets(),

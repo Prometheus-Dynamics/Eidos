@@ -662,8 +662,8 @@ fn main() -> Result<(), BoxError> {
             let (l, level) = lease(&pixels, frame)?;
             detector.apply_into(
                 TrackedTagArgs {
-                    frame: &l,
-                    level: &level,
+                    frame: (&l).into(),
+                    level: (&level).into(),
                 },
                 &mut out,
             )?;
@@ -726,8 +726,8 @@ fn main() -> Result<(), BoxError> {
             stages.timed(0, || {
                 detector.apply_into(
                     TrackedTagArgs {
-                        frame: &l,
-                        level: &level,
+                        frame: (&l).into(),
+                        level: (&level).into(),
                     },
                     &mut out,
                 )
@@ -791,8 +791,8 @@ fn main() -> Result<(), BoxError> {
         }
         detector.apply_into(
             TrackedTagArgs {
-                frame: &l,
-                level: &level,
+                frame: (&l).into(),
+                level: (&level).into(),
             },
             &mut out,
         )?;

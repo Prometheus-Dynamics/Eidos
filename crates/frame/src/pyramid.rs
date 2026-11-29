@@ -3,8 +3,8 @@
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 use eidos_core::{
-    EidosError, EidosResult, FourCc, FrameLease, FrameMutability, MediaFormat, Resolution,
-    allocate_host_frame, box2_row,
+    EidosError, EidosResult, FourCc, FrameLease, FrameLeaseCompat, FrameMutability, FrameRef,
+    MediaFormat, Resolution, allocate_host_frame, box2_row,
 };
 
 /// A sequence of downscaled pyramid levels (1-based indexing: level 1 is half
@@ -54,6 +54,11 @@ impl FrameLevels {
 /// Downscales `src`'s luma plane 2x using a 2x2 box average into a newly
 /// allocated host-backed `GREY` frame with `stride_align` row alignment.
 pub fn box_downscale_luma(src: &FrameLease, stride_align: usize) -> EidosResult<FrameLease> {
+    box_downscale_luma_ref(src.frame_ref(), stride_align)
+}
+
+/// [`box_downscale_luma`] from a [`FrameRef`] (a frame of any pool).
+pub fn box_downscale_luma_ref(src: FrameRef<'_>, stride_align: usize) -> EidosResult<FrameLease> {
     if !src.has_luma_plane() {
         return Err(EidosError::UnsupportedFormat {
             fourcc: src.format().code,
@@ -68,13 +73,18 @@ pub fn box_downscale_luma(src: &FrameLease, stride_align: usize) -> EidosResult<
     let dst_fmt = MediaFormat::new(FourCc::GREY, dst_res, src_fmt.color, src_fmt.range);
     let align = (stride_align > 1).then_some(stride_align);
     let mut dst = allocate_host_frame(dst_fmt, src.timestamp_ns(), align, None)?;
-    box_downscale_luma_into(src, &mut dst)?;
+    box_downscale_luma_into_ref(src, &mut dst)?;
     Ok(dst)
 }
 
 /// Downscales `src`'s luma plane 2x using a 2x2 box average into pre-allocated
 /// `dst` without allocating.
 pub fn box_downscale_luma_into(src: &FrameLease, dst: &mut FrameLease) -> EidosResult<()> {
+    box_downscale_luma_into_ref(src.frame_ref(), dst)
+}
+
+/// [`box_downscale_luma_into`] from a [`FrameRef`] (a frame of any pool).
+pub fn box_downscale_luma_into_ref(src: FrameRef<'_>, dst: &mut FrameLease) -> EidosResult<()> {
     if !src.has_luma_plane() {
         return Err(EidosError::UnsupportedFormat {
             fourcc: src.format().code,

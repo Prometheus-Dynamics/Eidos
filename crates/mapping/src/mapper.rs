@@ -202,7 +202,13 @@ pub(crate) fn detect_tags(
     frame: &FrameLease,
     level: &FrameLease,
 ) -> Result<Vec<Sighting>, BoxError> {
-    detector.apply_into(TrackedTagArgs { frame, level }, out)?;
+    detector.apply_into(
+        TrackedTagArgs {
+            frame: frame.into(),
+            level: level.into(),
+        },
+        out,
+    )?;
     Ok(sightings_of(out))
 }
 
@@ -3768,8 +3774,8 @@ impl LiveMapper {
             None => {
                 detector.apply_into(
                     TrackedTagArgs {
-                        frame: current,
-                        level,
+                        frame: current.into(),
+                        level: level.into(),
                     },
                     out,
                 )?;

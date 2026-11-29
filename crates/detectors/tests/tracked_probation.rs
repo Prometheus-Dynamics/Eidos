@@ -105,8 +105,8 @@ fn a_tag_turned_away_by_the_full_search_is_found_on_the_next_tracked_frame() {
     let report = detector
         .apply_into(
             TrackedTagArgs {
-                frame: &first,
-                level: &level,
+                frame: (&first).into(),
+                level: (&level).into(),
             },
             &mut out,
         )
@@ -124,8 +124,8 @@ fn a_tag_turned_away_by_the_full_search_is_found_on_the_next_tracked_frame() {
     let report = detector
         .apply_into(
             TrackedTagArgs {
-                frame: &second,
-                level: &level,
+                frame: (&second).into(),
+                level: (&level).into(),
             },
             &mut out,
         )
@@ -138,8 +138,8 @@ fn a_tag_turned_away_by_the_full_search_is_found_on_the_next_tracked_frame() {
     let report = detector
         .apply_into(
             TrackedTagArgs {
-                frame: &second,
-                level: &level,
+                frame: (&second).into(),
+                level: (&level).into(),
             },
             &mut out,
         )

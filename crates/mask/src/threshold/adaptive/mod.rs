@@ -96,20 +96,21 @@ impl AdaptiveGaussianThreshold {
         } = self;
         measure_luma_threshold_executor(
             metrics,
-            args.src,
+            args.src.frame_ref(),
             dst_format,
-            full_region(args.src),
+            full_region(args.src.frame_ref()),
             || {
-                let mut args = args;
+                let args = args;
                 let rule = MeanRule {
                     offset: config.offset,
                     polarity: ThresholdPolarity::Binary,
                 };
                 if config.radius == 3
                     && binomial3_threshold_supported(rule)
-                    && let Some(executor) = try_parallel(&mut args, |rows, dst| {
-                        parallel.threshold(rule, 3, true, rows, dst)
-                    })?
+                    && let Some(executor) =
+                        try_parallel(args.src.frame_ref(), &mut *args.dst, |rows, dst| {
+                            parallel.threshold(rule, 3, true, rows, dst)
+                        })?
                 {
                     return Ok(executor);
                 }
@@ -210,23 +211,24 @@ impl BradleyRothThreshold {
         } = self;
         measure_luma_threshold_executor(
             metrics,
-            args.src,
+            args.src.frame_ref(),
             dst_format,
-            full_region(args.src),
+            full_region(args.src.frame_ref()),
             || {
                 if config.sensitivity_milli > 1000 {
                     return Err(EidosError::InvalidFrameDescriptor {
                         reason: "Bradley-Roth threshold sensitivity must be <= 1000 milli-units",
                     });
                 }
-                let mut args = args;
+                let args = args;
                 let rule = BradleyRothRule {
                     keep_milli: i32::from(1000 - config.sensitivity_milli),
                 };
                 if box_threshold_supported(rule, config.radius)
-                    && let Some(executor) = try_parallel(&mut args, |rows, dst| {
-                        parallel.threshold(rule, config.radius, false, rows, dst)
-                    })?
+                    && let Some(executor) =
+                        try_parallel(args.src.frame_ref(), &mut *args.dst, |rows, dst| {
+                            parallel.threshold(rule, config.radius, false, rows, dst)
+                        })?
                 {
                     return Ok(executor);
                 }

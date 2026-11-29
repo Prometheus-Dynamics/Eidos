@@ -384,7 +384,7 @@ fn bit_grid_sampler_reads_quad_from_luma_frame() {
         sample_mode: crate::BitGridSampleMode::Point,
     })
     .apply(BitGridSamplerArgs {
-        frame: &frame,
+        frame: (&frame).into(),
         quad: &quad,
     })
     .expect("sample");
@@ -398,7 +398,7 @@ fn bit_grid_sampler_reads_quad_from_luma_frame() {
         sample_mode: crate::BitGridSampleMode::Point,
     })
     .sample_packed_bytes(BitGridSamplerArgs {
-        frame: &frame,
+        frame: (&frame).into(),
         quad: &quad,
     })
     .expect("packed sample");
@@ -427,7 +427,7 @@ fn quad_detection_decoder_returns_structured_detection() {
         crate::QuadDecodePolicy::POINT_128,
     )
     .apply(DecodeQuadsArgs {
-        frame: &frame,
+        frame: (&frame).into(),
         quads: &quads,
     })
     .expect("decode")
@@ -476,7 +476,7 @@ fn quad_detection_decoder_config_names_payload_only_sampling() {
         },
     )
     .apply(DecodeQuadsArgs {
-        frame: &frame,
+        frame: (&frame).into(),
         quads: &quads,
     })
     .expect("decode")
@@ -514,7 +514,7 @@ fn quad_detection_decoder_clears_reused_output_when_candidate_rejects() {
     QuadDetectionDecoder::new(dict, 0)
         .apply_into(
             DecodeQuadsArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 quads: &quads,
             },
             &mut output,

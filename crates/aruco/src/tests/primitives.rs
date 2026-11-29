@@ -37,7 +37,7 @@ fn mask_prep_writes_to_caller_provided_mask() {
         invert: false,
     })
     .apply(ArucoMaskPrepArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut mask,
     })
     .expect("prep");

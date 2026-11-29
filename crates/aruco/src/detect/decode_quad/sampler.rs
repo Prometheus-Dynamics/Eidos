@@ -18,7 +18,7 @@ impl BitGridSampler {
     }
 
     pub fn sample_packed_bytes(&mut self, args: BitGridSamplerArgs<'_>) -> EidosResult<[u8; 7]> {
-        let source = luma_source(args.frame, LumaPolicy::PreferNative)?;
+        let source = luma_source_ref(args.frame, LumaPolicy::PreferNative)?;
         let rows = source.rows()?;
         let marker_size = self.config.marker_size as usize;
         let border_bits = self.config.border_bits as usize;

@@ -740,16 +740,16 @@ impl TrackBench {
             Some((detector, out)) if score => {
                 detector.coarse_detections_into(
                     TrackedTagArgs {
-                        frame: &frame.full,
-                        level,
+                        frame: (&frame.full).into(),
+                        level: level.into(),
                     },
                     out,
                 )?;
                 let mut found = detections_of(out);
                 detector.fine_detections_into(
                     TrackedTagArgs {
-                        frame: &frame.full,
-                        level,
+                        frame: (&frame.full).into(),
+                        level: level.into(),
                     },
                     out,
                 )?;
@@ -780,8 +780,8 @@ impl TrackBench {
             }
             let start = Instant::now();
             let args = TrackedTagArgs {
-                frame: &frame.full,
-                level,
+                frame: (&frame.full).into(),
+                level: level.into(),
             };
             let report = if self.still {
                 tracked.detector.apply_still_into(args, &mut tracked.out)?

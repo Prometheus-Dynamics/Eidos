@@ -52,6 +52,17 @@ cargo doc --workspace --no-deps
   (by path, or by another revision) should `[patch]` every Styx crate Eidos
   uses from `https://github.com/Prometheus-Dynamics/Styx.git`, so both sides
   share one `FrameLease` type.
+  The detector entry points (`ArucoDetector::apply`, `apply_with_report`,
+  `apply_into`, `CharucoDetector::detect`, `ChessboardDetector::detect_frame`,
+  `TrackedTagDetector::apply_frame_into`, `apply_still_frame_into`,
+  `measure_change`) take `&FrameLease<M>` for any pool metadata `M`, so a
+  host's own pool hands frames over without a copy; the read window is open
+  for the call. Their `*_ref` forms and the stage argument structs take
+  `eidos_core::FrameRef`, a borrowed view (`FrameRef::new(entry, read.bytes(),
+  kind)` over a read the caller holds, or `lease.frame_ref()`). API change:
+  code that builds a stage argument struct from an Eidos lease now writes
+  `frame.into()`; the structs hold only the borrowed view, so the copy-free
+  path is the only one.
 
 - **Daedalus nodes (optional).** The `daedalus` feature of the `eidos` facade
   adds `eidos::daedalus` (the `eidos-daedalus` crate): Eidos operations as

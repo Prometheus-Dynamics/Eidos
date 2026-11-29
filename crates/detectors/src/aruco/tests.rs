@@ -181,7 +181,7 @@ fn full_detector_accepts_candidate_roi() {
         decode: QuadDecodePolicy::POINT_128,
     })
     .apply_roi_with_report(ArucoDetectorRoiArgs {
-        frame: &frame,
+        frame: (&frame).into(),
         roi: FrameRoi {
             x: 0,
             y: 0,
@@ -215,7 +215,7 @@ fn full_detector_rejects_candidate_roi_outside_frame() {
     let mut detector = ArucoDetector::new(ArucoDetectorConfig::default());
     let err = detector
         .apply_roi_with_report(ArucoDetectorRoiArgs {
-            frame: &frame,
+            frame: (&frame).into(),
             roi: FrameRoi {
                 x: 3,
                 y: 0,

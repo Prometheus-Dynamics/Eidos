@@ -36,7 +36,7 @@ use eidos_aruco::{ArucoDetections, dictionary};
 use eidos_calibration::{
     CalibrationPointPair, PixelCoordinate, Point2, apply_homography, estimate_homography_normalized,
 };
-use eidos_core::FrameLease;
+use eidos_core::{EidosError, FrameLease, FrameRef};
 use eidos_frame::BorrowedLuma;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -135,9 +135,25 @@ impl CharucoDetector {
     /// Detects the board in a one-byte luma frame. `Ok(None)` when no marker
     /// of the board decodes, or when the decoded markers do not agree with
     /// the board's geometry.
-    pub fn detect(&mut self, frame: &FrameLease) -> EidosResult<Option<CharucoDetection>> {
-        let luma = BorrowedLuma::from_frame(frame)?;
-        let decoded = self.aruco.apply(frame)?;
+    ///
+    /// `frame` is a lease from a pool with any metadata type
+    /// (`FrameLease<()>` included): its CPU read window is open for the call
+    /// and closed when it returns; nothing is copied.
+    pub fn detect<M>(&mut self, frame: &FrameLease<M>) -> EidosResult<Option<CharucoDetection>> {
+        let read = frame.read().ok_or(EidosError::FrameNotReadable {
+            residency: frame.memory_kind(),
+        })?;
+        self.detect_ref(&FrameRef::new(
+            frame.entry(),
+            read.bytes(),
+            frame.memory_kind(),
+        ))
+    }
+
+    /// [`CharucoDetector::detect`] over a [`FrameRef`].
+    pub fn detect_ref(&mut self, frame: &FrameRef<'_>) -> EidosResult<Option<CharucoDetection>> {
+        let luma = BorrowedLuma::from_frame_ref(*frame)?;
+        let decoded = self.aruco.apply_ref(frame)?;
         let gray = Gray::from_luma(luma).blur(self.config.pre_blur_sigma);
         Ok(self.detect_markers(&gray, &decoded))
     }

@@ -17,7 +17,7 @@ pub(crate) fn run_detector_catalog_row(
             );
             for _ in 0..iterations {
                 op.apply(eidos_detectors::aruco::ArucoMaskPrepArgs {
-                    src: &frame,
+                    src: (&frame).into(),
                     dst: &mut mask,
                 })?;
                 checksum = checksum.saturating_add(mask.as_frame().descriptor().width as u64);

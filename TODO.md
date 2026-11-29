@@ -202,7 +202,7 @@ Dependency order. The site counts come from the scope note.
 
 Eidos doesn't copy dependency features; each gap is asked of its owner. Ask texts are in `docs/upstream-asks.md`. State checked against Styx `next` d80afe0c and Daedalus `next` on 2026-11-23. Confirmed sent (2026-11-23): B10, B12, B13, B15 to Daedalus (each has a Daedalus commit). Not confirmed sent: B1, B2, B3, B4, B6, B7, B9 to Styx and B11, B14 to Daedalus; the coordinator takes the Styx asks and A6.1 up with Styx when work resumes.
 
-- [ ] **B1 (G1), Styx:** the graph frame (`StyxFrame`) exposes plane layouts and a way back to the frame. Open, no Styx commit. On next the Eidos nodes take `styx:framelease` (crates/daedalus/src/types.rs:47), so a Styx graph's `styx:frame` does not reach them until this lands (see A6.1).
+- [ ] **B1 (G1), Styx:** the graph frame (`StyxFrame`) exposes plane layouts and a way back to the frame. Ruled by Styx 2026-11-29: `StyxFrame` holds an `ErasedLease` with `lease()` (planes, `read()`, progress, `meta_any`), landing with FRAME-FOREIGN-VALUE (B15); no Styx commit yet. On next the Eidos nodes take `styx:framelease` (crates/daedalus/src/types.rs:47), so a Styx graph's `styx:frame` does not reach them until this lands (see A6.1).
 - [ ] **B2 (G2), Styx:** row progress on frames, for row-slice detection. It blocks A5.7.
   - Removed on next (2026-11-23): sliced-frame handling in the eidos-daedalus tracked group (plan/windows/fine_windows/fine_band slice paths, aruco/sliced.rs) and tests/sliced_frames.rs; on next the nodes get complete frames (no progress), so they read each frame whole. Comes back with B2: dev 66b14d66 crates/daedalus/src/aruco/sliced.rs, tests/sliced_frames.rs; the `sliced_quads` ports are kept inactive.
 - [ ] **B3 (G4), Styx:** a hint that memory is uncached, for the copy-once path. It is needed by A5.6 and by F1.
@@ -213,6 +213,7 @@ Eidos doesn't copy dependency features; each gap is asked of its owner. Ask text
 - [ ] **B7 (G10), Styx:** frame crop. It is needed by A5.2.
 - [x] **B8 (G11), Styx:** a clock hook without std. Superseded: the clock is Eidos-owned (`eidos_core::time` keeps the platform clock hook, A5.8).
 - [ ] **B9 (G12), Styx:** a frame form that crosses the loader-plugin boundary. It is needed by A7. Daedalus `next` plugins carry values only in their crossing form or as foreign values (Daedalus `docs/plugins.md`, `docs/foreign-values.md`), so this is Styx's foreign-value frame handle, routed to Styx as FRAME-FOREIGN-VALUE (2026-11-29; not yet in Styx's TODO). An erased in-build lease (ERASED-LEASE, also routed to Styx) is for in-build boundaries only.
+- [ ] **B15, Styx: an M-erased lease behind the one frame key `styx:frame` (EIDOS-TYPED-LEASE 2).** Daedalus nodes take `FrameLease<()>` only, so a host pool's `FrameLease<M>` cannot reach them without a copy. The wall is the value downcast: `daedalus-value/src/value.rs:31` matches by `TypeId`, so a `FrameLease<M>` never matches a `styx:framelease` port, even on a hand-registered node. Generic registration does not get past it and is not asked of Daedalus (`#[node]` also emits module-level consts and fixed `generics(T, instance(..))` lists: `daedalus-macros/src/emit.rs:271`, `:292`, `:448-528`; `Registry::register` takes `&'static NodeRecord`, `daedalus-registry/src/registry.rs:115`). The fix is on the Styx side, ruled 2026-11-29: frames reach Daedalus through one key, `styx:frame`; `StyxFrame` holds an `ErasedLease` and exposes `lease() -> &ErasedLease` (planes, `read()`, progress, `meta_any`), landing with Styx's FRAME-FOREIGN-VALUE. Waiting on that, not on Daedalus. Then Eidos's ports move from `styx:framelease` to `styx:frame` (the second key retires) and take the frame through `FrameRef: From<&ErasedLease>`.
 - [x] **B10 (G7), Daedalus:** a per-node custom metric for the stage records. Landed: Daedalus 5718e20f (node metrics, PR 344) and 24bfd9db (metrics off). The Eidos wiring is DO-2.
 - [ ] **B11, Daedalus:** host input policy `Held` ignored for single-consumer slots. No Daedalus commit found; recheck at DO-2 (per-reader queues, 2f939017, may cover it).
 - [x] **B12, Daedalus:** a const may set one config field through group expansion. Landed: Daedalus e7fdb59b.
@@ -351,6 +352,10 @@ The alpha is for the Raze (CM5) only. Vision runs on the CPU (decision 4). Timin
   - Why: map quality.
   - Done when: each is fixed or retired with its numbers.
   - Blocked by: nothing.
+
+## C+. Sore thumbs (logged, not scheduled)
+
+- [ ] **One eidos-daedalus test binary runs about 350 s** (seen 2026-11-29 in the EIDOS-TYPED-LEASE checks, `cargo test -p eidos-daedalus` 701 s wall): over the one-minute rule. Logged after the speed push ended; not fixed in that lane.
 
 ## E. Deferred
 

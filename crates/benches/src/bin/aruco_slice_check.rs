@@ -134,7 +134,10 @@ impl DetectorCheck {
         filling_level: &mut FrameLease,
         label: &str,
     ) -> Result<(usize, usize), BoxError> {
-        let args = TrackedTagArgs { frame, level };
+        let args = TrackedTagArgs {
+            frame: frame.into(),
+            level: level.into(),
+        };
         let report = self.whole.apply_into(args, &mut self.expected)?;
         let (height, level_height) = (
             frame.descriptor().height as usize,
@@ -153,8 +156,8 @@ impl DetectorCheck {
             garble(filling_level);
             detector.begin_frame(
                 TrackedTagArgs {
-                    frame: filling,
-                    level: filling_level,
+                    frame: (&*filling).into(),
+                    level: (&*filling_level).into(),
                 },
                 &mut self.slices,
             )?;
@@ -166,8 +169,8 @@ impl DetectorCheck {
                 (copied, copied_level) = (mark, level_mark);
                 detector.rows_ready(
                     TrackedTagArgs {
-                        frame: filling,
-                        level: filling_level,
+                        frame: (&*filling).into(),
+                        level: (&*filling_level).into(),
                     },
                     mark,
                     level_mark,
@@ -178,8 +181,8 @@ impl DetectorCheck {
             copy_rows(level, filling_level, copied_level..level_height);
             let sliced_report = detector.finish(
                 TrackedTagArgs {
-                    frame: filling,
-                    level: filling_level,
+                    frame: (&*filling).into(),
+                    level: (&*filling_level).into(),
                 },
                 &mut self.slices,
                 &mut self.out,
@@ -254,17 +257,18 @@ impl Checker {
         plans: &[Vec<usize>],
         label: &str,
     ) -> Result<(usize, usize, usize), BoxError> {
-        self.prep.apply_runs_into(src, &mut self.expected_runs)?;
+        self.prep
+            .apply_runs_into(src.into(), &mut self.expected_runs)?;
         self.finder
             .apply_runs_into(&self.expected_runs, &mut self.expected_quads)?;
         let mut mismatches = 0;
         for plan in plans {
             self.prep
-                .begin_runs_slices(src, &mut self.runs, &mut self.mask_slices)?;
+                .begin_runs_slices(src.into(), &mut self.runs, &mut self.mask_slices)?;
             self.finder.begin_runs_slices(&mut self.quad_slices);
             for &mark in plan {
                 let done = self.prep.advance_runs_slices(
-                    src,
+                    src.into(),
                     mark,
                     &mut self.runs,
                     &mut self.mask_slices,

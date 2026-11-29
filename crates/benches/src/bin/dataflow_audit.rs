@@ -199,8 +199,8 @@ fn main() -> BoxResult<()> {
         }
         flow::reset();
         let args = TrackedTagArgs {
-            frame: &frame,
-            level: &level,
+            frame: (&frame).into(),
+            level: (&level).into(),
         };
         let report = if mode == "full" {
             detector.apply_still_into(args, &mut result)?
@@ -243,7 +243,7 @@ fn main() -> BoxResult<()> {
         line.push_str(&format!(",\"lines\":{lines:?},\"lines_any\":{any}"));
         if stats {
             let (l1, lw, lh, _, _) = plane_bytes(&level)?;
-            prep.apply_runs_into(&level, &mut runs)?;
+            prep.apply_runs_into((&level).into(), &mut runs)?;
             let mut fg = vec![false; lw * lh];
             let offsets = runs.row_offsets();
             for y in 0..lh {

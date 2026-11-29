@@ -149,7 +149,7 @@ pub fn decode(
                 match quads.subpixel_corners() {
                     Some(subpixel) => decoder.apply_subpixel_into(
                         DecodeSubpixelQuadsArgs {
-                            frame,
+                            frame: frame.into(),
                             quads: subpixel,
                         },
                         &mut out.detections,
@@ -159,7 +159,7 @@ pub fn decode(
                         out.subpixel.items.clear();
                         decoder.apply_into(
                             DecodeQuadsArgs {
-                                frame,
+                                frame: frame.into(),
                                 quads: &quads.quads,
                             },
                             &mut out.detections,
@@ -304,7 +304,7 @@ pub fn validate(
     match subpixel {
         Some(corners) => validator.apply_subpixel_into(
             MarkerValidateSubpixelArgs {
-                frame,
+                frame: frame.into(),
                 detections: &detections.detections,
                 corners,
             },
@@ -313,7 +313,7 @@ pub fn validate(
         ),
         None => validator.apply_into(
             MarkerValidateArgs {
-                frame,
+                frame: frame.into(),
                 detections: &detections.detections,
             },
             validated,
@@ -455,12 +455,15 @@ pub fn refine(
             || Ok(RefinedCorners::default()),
             |out| match detections.subpixel_corners() {
                 Some(corners) => refiner.apply_corners_into(
-                    CornerRefineCornersArgs { frame, corners },
+                    CornerRefineCornersArgs {
+                        frame: frame.into(),
+                        corners,
+                    },
                     &mut out.corners,
                 ),
                 None => refiner.apply_into(
                     CornerRefineArgs {
-                        frame,
+                        frame: frame.into(),
                         detections: &detections.detections,
                     },
                     &mut out.corners,
