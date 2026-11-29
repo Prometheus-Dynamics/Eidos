@@ -604,12 +604,14 @@ class Runner:
         self.parallel = parallel
         self.lock = threading.Lock()
 
-    def piece(self, name, cmd, env=None, slots=0):
+    def piece(self, name, cmd, env=None, slots=0, skips=None):
         """One gate step under scripts/gate_case.py (CPU bound, stall detector, wide wall backstop:
-        docs/gate.md#bounds). Slow, stalled and starved steps are red alike; nothing reruns."""
-        return self._piece(name, cmd, env, slots, wall=float((env or os.environ).get("EIDOS_GATE_STEP_WALL", "86400")))
+        docs/gate.md#bounds). Slow, stalled and starved steps are red alike; nothing reruns.
+        SKIPS maps an exit status the step uses for "nothing to do" to the reason it prints."""
+        return self._piece(name, cmd, env, slots, wall=float((env or os.environ).get("EIDOS_GATE_STEP_WALL", "86400")),
+                           skips=skips)
 
-    def _piece(self, name, cmd, env, slots, wall):
+    def _piece(self, name, cmd, env, slots, wall, skips=None):
         """Run one gate step in its own process group, its output in a log. Serial: the output also
         streams to the console; side by side: the log is printed when the step ends. SLOTS job
         slots are held from the pool while it runs (for work the pool does not see by itself)."""
@@ -661,6 +663,8 @@ class Runner:
             self.rows.append((name, rc, wall, cpu))
             what = {124: "FAILED (slow: over its CPU bound)", 125: "FAILED (stalled)",
                     75: "FAILED (starved at the wall backstop)"}.get(rc, f"FAILED (exit {rc})")
+            if rc in (skips or {}):
+                what = f"SKIPPED ({skips[rc]})"
             print(f"==> gate: {name}: {'ok' if rc == 0 else what} wall {wall:.0f}s cpu {cpu:.0f}s", flush=True)
         return rc
 
@@ -721,6 +725,23 @@ def verdict(status, selected):
     ran passed (a step that did not run says not-run(WHY))."""
     return (all(lane_ok(status[v]) for v in selected) and "check-failed" not in status.values()
             and all(v == "passed" or v.startswith("not-run") for k, v in status.items() if k.startswith("step:")))
+
+
+ICOUNT_NOTHING = 3  # scripts/op-icount-check.sh: no baseline op in the given crates
+
+
+def icount_skips(icount):
+    """What the op-icount step prints when it has nothing to count."""
+    return {ICOUNT_NOTHING: "no baseline op in " + " ".join(icount)}
+
+
+def record_icount(status, rc, icount):
+    """The op-icount step's result: nothing to count is a skip the record names; any other
+    failure fails the aarch64 a76 variant, which turns the verdict red."""
+    if rc == ICOUNT_NOTHING:
+        status["step:op-icount"] = "not-run(no-baseline-op-in-" + "-".join(icount) + ")"
+    elif rc != 0:
+        status["aarch64:a76"] = "failed"
 
 
 def icount_crates(crates):
@@ -829,12 +850,8 @@ def run_selection(selected, crates, tree, logdir, check=(), shipped=None):
             # op-icount runs JOBS (4) qemu cases at once outside the pool: it holds that many slots.
             jobs = int(env.get("JOBS", "4"))
             rc = runner.piece("op-icount", ["scripts/op-icount-check.sh", *icount], env,
-                              slots=min(jobs, pool.n) if pool else 0)
-            if rc == 3:
-                # No baseline op in these crates: the step did not run, and the record says so.
-                status["step:op-icount"] = "not-run(no-baseline-op-in-" + "-".join(icount) + ")"
-            elif rc != 0:
-                status["aarch64:a76"] = "failed"
+                              slots=min(jobs, pool.n) if pool else 0, skips=icount_skips(icount))
+            record_icount(status, rc, icount)
 
     def emulated_track():
         lane_piece("rvv")

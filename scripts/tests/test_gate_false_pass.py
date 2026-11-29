@@ -17,6 +17,7 @@ import pathlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -171,6 +172,17 @@ class Verdicts(unittest.TestCase):
             self.assertNotEqual(gate.steps_rc(rcs), 0, rcs)
 
 
+PIECE_CHILD = """
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+runner = gate.Runner(sys.argv[2], None, parallel=False)
+icount = ["eidos-daedalus"]
+runner.piece("op-icount", ["sh", "-c", "exit " + sys.argv[3]], skips=gate.icount_skips(icount))
+"""
+
+
 class Steps(unittest.TestCase):
     """Real steps through gate.py's Runner (gate_case.py, /usr/bin/time), as host:main runs them."""
 
@@ -183,6 +195,22 @@ class Steps(unittest.TestCase):
     def test_failing_first_step(self):
         rcs = self.run_steps(["false"], ["true"])
         self.assertNotEqual(gate.steps_rc(rcs), 0, rcs)
+
+    def test_op_icount_nothing_to_count_is_a_skip_and_a_failure_is_red(self):
+        # op-icount-check.sh exits 3 when no baseline op is in the crates, 1 when a count fails.
+        icount = ["eidos-daedalus"]
+        for code, printed, green in ((3, "SKIPPED (no baseline op in eidos-daedalus)", True),
+                                     (1, "FAILED (exit 1)", False)):
+            with tempfile.TemporaryDirectory() as logdir:
+                env = dict(os.environ, EIDOS_GATE_RECORDS=logdir)
+                out = subprocess.run(
+                    [sys.executable, "-c", PIECE_CHILD, str(ROOT / "scripts" / "gate.py"), logdir, str(code)],
+                    env=env, capture_output=True, text=True, check=True).stdout
+            self.assertIn(f"==> gate: op-icount: {printed} ", out, (code, out))
+            self.assertNotIn("SKIPPED" if code != 3 else "FAILED", out, (code, out))
+            status = {"aarch64:a76": "passed"}
+            gate.record_icount(status, code, icount)
+            self.assertEqual(gate.verdict(status, ["aarch64:a76"]), green, (code, status))
 
     def test_exit_0_without_end_marker(self):
         # A gate script that exits 0 before its last line (an echo, a trap, a missing errexit).
