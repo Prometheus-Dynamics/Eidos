@@ -108,6 +108,32 @@ The ArUco stage nodes' stage records (eidos-daedalus `stage-timing`) are
 removed on `next` until Eidos wires them to Daedalus's per-node metrics (ask B10 landed in Daedalus; the wiring is TODO DO-2).
 Library stage timing is unchanged; see [stage-timing.md](stage-timing.md).
 
+### Node faults
+
+A node that fails on an Eidos error reports it in `FaultReport`
+(`LoadedHost::fault_reports`) with a stable code for the error's kind and a
+reason, at the node that failed. The codes are in `eidos_daedalus::faults`
+and keep their meaning across releases; they start at 101, clear of the
+code 1 that node-specific faults (a reason of the node's own) use:
+
+| Code | Error | Reason |
+| --- | --- | --- |
+| 101 | `InvalidId` | `invalid Eidos id` |
+| 102 | `UnsupportedFormat` | `unsupported frame format` |
+| 103 | `FrameNotReadable` | `frame is not host-readable` |
+| 104 | `FrameNotWritable` | `frame is not writable` |
+| 105 | `IncompatibleFrames` | the error's own (e.g. `magnitude and orientation sizes differ`) |
+| 106 | `InvalidRasterRole` | `invalid raster role for the format` |
+| 107 | `InvalidFrameDescriptor` | the error's own (e.g. mask prep's `level input is not the half-size level of the frame`) |
+| 108 | `InvalidFrameLayout` | `invalid frame layout` |
+| 109 | `InvalidOperationPort` | the error's own |
+| 110 | `OperationFailed` | `operation failed` |
+| 111 | `AllocationFailed` | `allocation failed` |
+| 112 | `Io` | `IO error` |
+
+A catalog node also writes the op's full error to the fault detail
+(`LoadedHost::fault_detail`).
+
 ## ArUco and AprilTag stages
 
 One node per stage, in pipeline order. AprilTag families are dictionaries of

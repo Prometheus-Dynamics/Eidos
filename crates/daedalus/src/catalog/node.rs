@@ -108,6 +108,8 @@ fn read_param_slot(cell: &AbiSlot, spec: &ParamSpec) -> Option<ParamValue> {
 /// A catalog node's runtime step state.
 struct CatalogStep {
     descriptor: &'static OpDescriptor,
+    /// The graph node this step runs: an op failure is reported at it.
+    node: u32,
     op: Option<Box<dyn CatalogOp>>,
     /// Baseline values from plan constants (or `spec.default`).
     defaults: Vec<ParamValue>,
@@ -156,6 +158,7 @@ impl CatalogStep {
             .collect();
         Ok(Self {
             descriptor,
+            node: setup.node.0,
             op: Some(op),
             values: defaults.clone(),
             defaults,
@@ -268,7 +271,7 @@ impl OwnedStep for CatalogStep {
             &mut OpOutputs::new(&mut values[..out_len]),
         ) {
             cx.detail_fmt(format_args!("{}: {err}", self.descriptor.name));
-            cx.fault(None, "eidos catalog op failed");
+            cx.fail(self.node, &crate::faults::fault_of(&err));
             return StepEnd::Fault;
         }
 

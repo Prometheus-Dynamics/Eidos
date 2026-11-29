@@ -39,6 +39,7 @@ pub mod backend;
 pub mod calibration;
 pub mod catalog;
 pub mod dense;
+pub mod faults;
 pub mod feature_tracks;
 pub mod ids;
 pub mod mapping;

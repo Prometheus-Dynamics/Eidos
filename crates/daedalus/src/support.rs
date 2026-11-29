@@ -99,12 +99,10 @@ pub(crate) fn detail_fault(ctx: &Ctx, reason: &'static str, detail: &str) -> Fau
     Fault { code: 1, reason }
 }
 
-/// An Eidos error as a node fault (without context detail).
-pub(crate) fn node_error(_error: EidosError) -> Fault {
-    Fault {
-        code: 1,
-        reason: "eidos operation failed",
-    }
+/// An Eidos error as a node fault: its variant's stable code and reason
+/// ([`crate::faults::fault_of`]).
+pub(crate) fn node_error(error: EidosError) -> Fault {
+    crate::faults::fault_of(&error)
 }
 
 /// Visible size of `frame` in pixels.

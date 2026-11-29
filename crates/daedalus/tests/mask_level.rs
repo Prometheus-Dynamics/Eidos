@@ -76,7 +76,14 @@ fn tick(
     if report.faults != 0 {
         let reasons: Vec<String> = host
             .fault_reports()
-            .map(|fault| format!("{}: {}", fault.at.unwrap_or("?"), fault.reason()))
+            .map(|fault| {
+                format!(
+                    "{} {}: {}",
+                    fault.code,
+                    fault.at.unwrap_or("?"),
+                    fault.reason()
+                )
+            })
             .collect();
         return Err(reasons.join("; "));
     }
@@ -137,4 +144,32 @@ fn a_level_that_is_not_half_the_frame_faults() {
     // Both nodes fault, each naming the wrong level.
     let reason = eidos_daedalus::aruco::WRONG_LEVEL_SIZE;
     assert_eq!(fault.matches(reason).count(), 2, "{fault}");
+}
+
+/// Two different failures of the same nodes give two different faults: each
+/// carries its Eidos error's stable code and its own reason.
+#[test]
+fn two_failures_give_two_reasons_with_their_codes() {
+    let frame = Arc::new(scene(0));
+    let wrong = Arc::new(half_level(&half_level(&frame)));
+    let Err(wrong_level) = tick(&frame, Some(&wrong)) else {
+        panic!("a quarter level is refused");
+    };
+    // A frame too small to have a half-size level, with none fed.
+    let tiny = Arc::new(eidos_frame::allocate(eidos_core::FourCc::GREY, 1, 1).expect("frame"));
+    let Err(too_small) = tick(&tiny, None) else {
+        panic!("a 1x1 frame has no half-size level");
+    };
+    let code = eidos_daedalus::faults::INVALID_FRAME_DESCRIPTOR;
+    assert_eq!(
+        wrong_level,
+        two(code, eidos_daedalus::aruco::WRONG_LEVEL_SIZE)
+    );
+    assert!(too_small.starts_with(&format!("{code} ")), "{too_small}");
+    assert_ne!(wrong_level, too_small, "two failures, two reasons");
+}
+
+/// The fault text `tick` reports for both nodes failing with `reason`.
+fn two(code: u32, reason: &str) -> String {
+    format!("{code} mask_prep: {reason}; {code} runs: {reason}")
 }

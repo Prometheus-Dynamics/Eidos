@@ -668,3 +668,41 @@ fn the_docs_list_every_generated_node() {
         "docs/daedalus.md's catalog is stale; between the markers it should read:\n{table}"
     );
 }
+
+/// A catalog op's failure reaches the host with its Eidos error's stable
+/// code and reason, at the op's node (not a generic "op failed").
+#[test]
+fn a_catalog_op_failure_carries_its_code_and_reason() {
+    let registry = common::registry();
+    let mut b = TestGraph::new();
+    b.host_frame_input("magnitude", false);
+    b.host_frame_input("orientation", false);
+    b.add_node("eidos:filter.non_max_suppression", "nms");
+    b.from_host("magnitude", "nms", "magnitude");
+    b.from_host("orientation", "nms", "orientation");
+    b.to_host("nms", "frame", "frame");
+    let mut host = common::compile(&registry, b.build());
+    let frame = |width, height| {
+        Arc::new(eidos_frame::allocate(eidos_core::FourCc::GREY, width, height).expect("frame"))
+    };
+    host.host()
+        .feed_typed("magnitude", frame(32, 20))
+        .expect("feed magnitude");
+    host.host()
+        .feed_typed("orientation", frame(16, 10))
+        .expect("feed orientation");
+    let report = host.step().expect("tick");
+    assert_eq!(report.faults, 1, "{report:?}");
+    let faults: Vec<(u32, Option<&str>, String)> = host
+        .fault_reports()
+        .map(|fault| (fault.code, fault.at, fault.reason().to_owned()))
+        .collect();
+    assert_eq!(
+        faults,
+        [(
+            eidos_daedalus::faults::INCOMPATIBLE_FRAMES,
+            Some("nms"),
+            "magnitude and orientation sizes differ".to_owned()
+        )]
+    );
+}

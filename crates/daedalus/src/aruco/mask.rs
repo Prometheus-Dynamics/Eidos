@@ -17,21 +17,9 @@ use eidos_core::stage_timing::CopyStats;
 /// Row alignment of the levels the node downscales itself.
 const LEVEL_STRIDE_ALIGNMENT: usize = 64;
 
-/// The fault of a mask stage fed a `level` that is not the frame's
-/// half-size level.
+/// The fault reason of a mask stage fed a `level` that is not the frame's
+/// half-size level (code [`crate::faults::INVALID_FRAME_DESCRIPTOR`]).
 pub const WRONG_LEVEL_SIZE: &str = "level input is not the half-size level of the frame";
-
-/// A level-selection error as a node fault: a wrong-size `level` input is
-/// named, everything else is [`node_error`]'s generic fault.
-fn select_error(error: EidosError) -> Fault {
-    match error {
-        EidosError::InvalidFrameDescriptor { reason } if reason == WRONG_LEVEL_SIZE => Fault {
-            code: 1,
-            reason: WRONG_LEVEL_SIZE,
-        },
-        other => node_error(other),
-    }
-}
 
 /// Adaptive-mean threshold of the ArUco mask stage (`ArucoMaskPrep`)
 /// and the pyramid level it runs on.
@@ -371,7 +359,7 @@ pub fn mask_prep(
             config.pyramid_level,
             config.downscale_missing,
         )
-        .map_err(select_error)?;
+        .map_err(node_error)?;
     let mask = outputs
         .fill(
             || {
@@ -436,7 +424,7 @@ pub fn mask_prep_runs(
             config.pyramid_level,
             config.downscale_missing,
         )
-        .map_err(select_error)?;
+        .map_err(node_error)?;
     let runs = outputs
         .fill(
             || Ok(Runs::default()),
@@ -566,7 +554,7 @@ mod tests {
             let Err(error) = source.select(&frame, Some(&wrong), 1, true) else {
                 panic!("{w}x{h} is not the half level of 64x40");
             };
-            assert_eq!(select_error(error).reason, WRONG_LEVEL_SIZE);
+            assert_eq!(node_error(error).reason, WRONG_LEVEL_SIZE);
         }
         let odd = grey(65, 41, 5);
         for (w, h) in [(32, 20), (33, 21)] {
