@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use common::TestGraph;
 use daedalus::host::{Dir, HostValue, ValueSerializers};
-use daedalus_registry::{Entry, FieldRule, PortDecl, Registry, TypeRef};
+use daedalus_registry::{Entry, PortDecl, PortRule, Registry, TypeRef};
 use daedalus_types::{Literal, TypeExpr, Typed};
 use eidos_aruco::ArucoDictionaryKind;
 use eidos_core::FrameLease;
@@ -41,13 +41,15 @@ fn find_input<'a>(entry: &'a Entry, name: &str) -> &'a PortDecl {
         .unwrap_or_else(|| panic!("{} has no input {name}", entry.decl.id))
 }
 
-fn find_rule<'a>(entry: &'a Entry, name: &str) -> Option<&'a FieldRule> {
+/// The limits and step of config field `name` (each field carries its own).
+fn find_rule<'a>(entry: &'a Entry, name: &str) -> Option<&'a PortRule> {
     entry
         .decl
         .config
         .iter()
-        .flat_map(|c| c.rules.iter())
-        .find(|rule| rule.field == name)
+        .flat_map(|c| c.fields.iter())
+        .find(|field| field.name == name)
+        .map(|field| &field.rule)
 }
 
 fn port_key(entry: &Entry, ports: &[PortDecl], name: &str) -> String {

@@ -79,15 +79,15 @@ daedalus-accel = { path = "crates/accel", version = "1.0.1-dev", default-feature
 # The Daedalus graph runtime, for the optional integration in `eidos-daedalus`
 # only; no op crate depends on it. Pinned at the exact rev Styx `next` pins,
 # so the workspace resolves one `daedalus` and one type registry.
-daedalus = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "5d9007e49de00a8c46ac5ecae536516e05f42fec", default-features = false }
-daedalus-abi = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "5d9007e49de00a8c46ac5ecae536516e05f42fec", default-features = false }
-daedalus-cpu = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "5d9007e49de00a8c46ac5ecae536516e05f42fec", default-features = false }
-daedalus-cpu-author = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "5d9007e49de00a8c46ac5ecae536516e05f42fec", default-features = false }
-daedalus-dmabuf = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "5d9007e49de00a8c46ac5ecae536516e05f42fec", default-features = false }
-daedalus-loader = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "5d9007e49de00a8c46ac5ecae536516e05f42fec", default-features = false }
-daedalus-registry = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "5d9007e49de00a8c46ac5ecae536516e05f42fec", default-features = false }
-daedalus-runner = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "5d9007e49de00a8c46ac5ecae536516e05f42fec", default-features = false }
-daedalus-types = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "5d9007e49de00a8c46ac5ecae536516e05f42fec", default-features = false }
+daedalus = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "0ceb8b085ee8d904a5c168b957d8d371f3257bd0", default-features = false }
+daedalus-abi = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "0ceb8b085ee8d904a5c168b957d8d371f3257bd0", default-features = false }
+daedalus-cpu = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "0ceb8b085ee8d904a5c168b957d8d371f3257bd0", default-features = false }
+daedalus-cpu-author = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "0ceb8b085ee8d904a5c168b957d8d371f3257bd0", default-features = false }
+daedalus-dmabuf = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "0ceb8b085ee8d904a5c168b957d8d371f3257bd0", default-features = false }
+daedalus-loader = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "0ceb8b085ee8d904a5c168b957d8d371f3257bd0", default-features = false }
+daedalus-registry = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "0ceb8b085ee8d904a5c168b957d8d371f3257bd0", default-features = false }
+daedalus-runner = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "0ceb8b085ee8d904a5c168b957d8d371f3257bd0", default-features = false }
+daedalus-types = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "0ceb8b085ee8d904a5c168b957d8d371f3257bd0", default-features = false }
 font8x8 = "0.3.1"
 image = { version = "0.25.10", default-features = false }
 minifb = "0.29.0"
@@ -105,12 +105,12 @@ sha2 = "0.11.0"
 smallvec = "1.16.2"
 zune-jpeg = { version = "0.5.15", default-features = false, features = ["std"] }
 # Styx `next` leaf crates, locked by commit (d7bf1233).
-styx-controls = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "d7bf1233895534ba2d1de1e8aaf119b2340a6753", default-features = false }
-styx-daedalus = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "d7bf1233895534ba2d1de1e8aaf119b2340a6753", default-features = false }
-styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "d7bf1233895534ba2d1de1e8aaf119b2340a6753", default-features = false }
-styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "d7bf1233895534ba2d1de1e8aaf119b2340a6753", default-features = false }
-styx-math = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "d7bf1233895534ba2d1de1e8aaf119b2340a6753", default-features = false }
-styx-simd = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "d7bf1233895534ba2d1de1e8aaf119b2340a6753", default-features = false }
+styx-controls = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031", default-features = false }
+styx-daedalus = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031", default-features = false }
+styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031", default-features = false }
+styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031", default-features = false }
+styx-math = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031", default-features = false }
+styx-simd = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "393df5dbdb3ba38a866d8ad9266b623c400ce031", default-features = false }
 thiserror = { version = "2.0.21", default-features = false }
 tokio = { version = "1.53.2", default-features = false }
 tracing = "0.1.44"

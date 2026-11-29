@@ -2,7 +2,7 @@
 
 One list for the `next` line. `next` was cut from dev 66b14d66 on 2026-11-21. The port (A1 to A10, with the follow-up fixes) is committed and goes out with the gate-green push of 2026-11-23; the DO queue below is the order from there.
 
-**Targets.** The port as pushed builds on Styx `next` d7bf1233 and Daedalus `next` 5d9007e4. The next bump (DO-2) is the pair Daedalus `next` 0ceb8b08 exactly with the Styx `next` head (at or after e0b27255), whose lock must resolve Daedalus to 0ceb8b08. Eidos uses the Daedalus rev that Styx pins, so the graph holds one Daedalus and one type registry; the two pins move together, only as a pair.
+**Targets.** Eidos builds on Styx `next` 393df5db and Daedalus `next` 0ceb8b08, the pair Styx pins (moved 2026-11-29 from Styx d7bf1233 and Daedalus 5d9007e4, with Lemnos 1a89c101 as Styx pins it; the API changes only, DO-2's follow-ups below stay open). Eidos uses the Daedalus rev that Styx pins, so the graph holds one Daedalus and one type registry; the two pins move together, only as a pair.
 
 **Detail behind section A.** The scope note it cited was deleted with the scratch area in the 2026-11-23 cleanup; section A is done except the items still open below, and each open item carries its own detail.
 
