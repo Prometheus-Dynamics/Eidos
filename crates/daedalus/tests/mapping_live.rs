@@ -185,7 +185,7 @@ fn run_with(frames: usize, layout: Option<KnownTagPoses>, config: MappingConfig)
     (0..frames)
         .map(|index| {
             let (pose, delta, snapshot, _timing, log, _saved, trajectory) = mapping_live_map_impl(
-                frame(index),
+                &common::styx_frame(&frame(index)),
                 calibration.as_ref(),
                 None,
                 None,
@@ -228,7 +228,7 @@ fn uncached_frames_map_exactly_as_host_frames() {
                     host
                 };
                 let (pose, delta, ..) = mapping_live_map_impl(
-                    frame,
+                    &common::styx_frame(&frame),
                     Some(&calibration()),
                     None,
                     None,
@@ -266,7 +266,7 @@ fn a_saved_map_starts_a_run_that_poses_on_its_first_frame() {
         // `save` high from frame 9 on: one save, at its rising edge.
         let save = Some(index >= 9);
         let (_, _, _, _, _, out, _) = mapping_live_map_impl(
-            frame(index),
+            &common::styx_frame(&frame(index)),
             Some(&calibration()),
             None,
             None,
@@ -289,7 +289,7 @@ fn a_saved_map_starts_a_run_that_poses_on_its_first_frame() {
 
     let mut loaded = MappingState::default();
     let (pose, _delta, _snapshot, _timing, _log, out, _) = mapping_live_map_impl(
-        frame(12),
+        &common::styx_frame(&frame(12)),
         None,
         None,
         None,
@@ -312,7 +312,7 @@ fn a_saved_map_starts_a_run_that_poses_on_its_first_frame() {
         "no pose before the candidate is confirmed"
     );
     let (pose, _delta, snapshot, _timing, _log, _out, _) = mapping_live_map_impl(
-        frame(13),
+        &common::styx_frame(&frame(13)),
         None,
         None,
         None,
@@ -401,9 +401,7 @@ fn the_node_runs_in_a_graph_with_no_config_set() {
     }
     let mut host = common::compile(&registry, b.build());
     for index in 0..3 {
-        host.host()
-            .feed_typed(ports::FRAME, frame(index))
-            .expect("feed frame");
+        common::feed_frame(host.host(), ports::FRAME, &frame(index));
         let report = host
             .step()
             .unwrap_or_else(|error| panic!("tick {index}: {error}"));
@@ -447,9 +445,7 @@ fn a_zero_calibration_input_is_absent_and_the_node_calibrates() {
     }
     let mut host = common::compile(&registry, b.build());
     for index in 0..2 {
-        host.host()
-            .feed_typed(ports::FRAME, frame(index))
-            .expect("feed frame");
+        common::feed_frame(host.host(), ports::FRAME, &frame(index));
         host.host()
             .feed_typed("calibration", Arc::new(CameraCalibration::default()))
             .expect("feed calibration");
@@ -516,7 +512,7 @@ fn the_camera_is_reported_known_or_estimated() {
     let mut last_reason = String::new();
     for index in 0..240 {
         let (pose, ..) = mapping_live_map_impl(
-            frame(index),
+            &common::styx_frame(&frame(index)),
             None,
             None,
             None,
@@ -756,7 +752,7 @@ fn a_full_delta_log_is_flagged_until_the_next_snapshot() {
 fn rejected_markers_need_their_detections() {
     let mut state = MappingState::default();
     let result = mapping_live_map_impl(
-        frame(0),
+        &common::styx_frame(&frame(0)),
         Some(&calibration()),
         None,
         Some(Arc::new(RejectedMarkers::default())),
@@ -866,7 +862,7 @@ fn a_failed_mapper_is_rebuilt_after_its_backoff() {
         let f = frame_from_visible_bytes(*base.format(), index as u64 * 100_000_000, &pixels)
             .expect("frame");
         let result = mapping_live_map_impl(
-            Arc::new(f),
+            &common::styx_frame(&f),
             Some(&calibration()),
             None,
             None,
@@ -924,7 +920,7 @@ fn tags_and_the_live_map_allocate_nothing_once_warm() {
         let image = frame_at(position(tick), tick);
         let (count, result) = allocations_during(|| {
             mapping_live_map_impl(
-                image,
+                &common::styx_frame(&image),
                 calibration.as_ref(),
                 None,
                 None,

@@ -645,7 +645,12 @@ fn main() -> BoxResult<()> {
                     graph
                         .host
                         .host()
-                        .feed_typed(ports::FRAME, pushed)
+                        .feed_foreign(
+                            ports::FRAME,
+                            eidos_daedalus::frames::styx_frame(pushed.share())
+                                .expect("frame value")
+                                .into_handle(),
+                        )
                         .map_err(|e| format!("{e:?}"))
                 })?;
                 let t_push = Instant::now();

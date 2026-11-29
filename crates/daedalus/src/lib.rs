@@ -41,6 +41,7 @@ pub mod catalog;
 pub mod dense;
 pub mod faults;
 pub mod feature_tracks;
+pub mod frames;
 pub mod ids;
 pub mod mapping;
 pub mod palette;
@@ -200,7 +201,6 @@ mod copy_nodes {
     use std::sync::Arc;
 
     use daedalus::prelude::node;
-    use eidos_core::FrameLease;
 
     use crate::aruco::{TrackState, TrackWindows};
     use crate::mapping::MapPose;
@@ -208,16 +208,6 @@ mod copy_nodes {
         Bytes, CameraCalibration, CameraExtrinsics, Detections, KnownTagPoses, Mask, MultiTagPose,
         Quads, RefinedCorners, RejectedMarkers, Runs, TagPoseSolutions, TagPoses,
     };
-
-    #[node(
-        id = "eidos_copy:framelease",
-        inputs(port(name = value, type_key = "styx:framelease")),
-        outputs(port(name = value, type_key = "styx:framelease")),
-        conversion(cost = 0)
-    )]
-    pub fn copy_framelease(value: &Arc<FrameLease>) -> Arc<FrameLease> {
-        Arc::clone(value)
-    }
 
     macro_rules! arc_copy_node {
         ($fn_name:ident, $id:literal, $ty:ty) => {
@@ -281,7 +271,6 @@ mod copy_nodes {
 }
 
 const COPY_NODES: &[&NodeRecord] = &[
-    &copy_nodes::COPY_FRAMELEASE_NODE,
     &copy_nodes::COPY_MASK_NODE,
     &copy_nodes::COPY_RUNS_NODE,
     &copy_nodes::COPY_QUADS_NODE,

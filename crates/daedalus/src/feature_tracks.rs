@@ -41,6 +41,7 @@ use eidos_motion::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::frames::{StyxFrame, lease_of};
 use crate::support::{CachedStage, OutputPool, frame_size, node_error};
 use crate::types::{
     FeatureTrack, FeatureTrackStatus, FeatureTrackSummary, FeatureTracks, ImagePoint, ImagePoints,
@@ -543,28 +544,29 @@ pub struct DetectPointsState {
 #[node(
     id = "eidos:features.detect_points",
     summary = "Grid-spread corners of the frame (Shi-Tomasi, Harris or FAST) as image points, at least a minimum distance apart",
-    inputs(port(name = frame, type_key = "styx:framelease"), "mask"),
+    inputs(port(name = frame, type_key = "styx:frame"), "mask"),
     outputs("points"),
     state(DetectPointsState),
     shareable
 )]
 pub fn features_detect_points_node(
-    frame: Arc<FrameLease>,
+    frame: &StyxFrame,
     mask: Option<&Mask>,
     state: &mut DetectPointsState,
 ) -> Result<Arc<ImagePoints>, Fault> {
-    features_detect_points_impl(frame, mask, FeaturePointsConfig::default(), state)
+    let frame = lease_of(frame).map_err(node_error)?;
+    features_detect_points_impl(&frame, mask, FeaturePointsConfig::default(), state)
 }
 
 /// The grid-spread corners of `features.detect_points` with the settings
 /// given (the node runs them with the defaults).
 pub fn features_detect_points_impl(
-    frame: Arc<FrameLease>,
+    frame: &FrameLease,
     mask: Option<&Mask>,
     config: FeaturePointsConfig,
     state: &mut DetectPointsState,
 ) -> Result<Arc<ImagePoints>, Fault> {
-    let (width, height) = frame_size(&frame);
+    let (width, height) = frame_size(frame);
     let mask = mask_image(mask, width, height)?;
     let DetectPointsState {
         detector,
@@ -584,7 +586,7 @@ pub fn features_detect_points_impl(
         &mut 0,
         regions,
     );
-    corners(detector, config, &frame, regions, local, candidates)?;
+    corners(detector, config, frame, regions, local, candidates)?;
     selection.fill(
         candidates,
         mask.as_ref(),
@@ -665,7 +667,7 @@ pub struct FeatureTracksState {
     /// The previous frame itself: the LK tracker keeps its pyramid packed
     /// for the chain, so the frame is only read when that pyramid is not
     /// reusable. Holding it keeps its buffer, not a copy.
-    previous: Option<Arc<FrameLease>>,
+    previous: Option<FrameLease>,
     /// The generation of the frame `previous` holds.
     previous_generation: Option<u64>,
     /// The last generation handed out; each call takes the next.
@@ -690,18 +692,19 @@ pub struct FeatureTracksState {
 #[node(
     id = "eidos:features.track",
     summary = "Feature tracks: LK-tracked corners with stable ids, failed points dropped, empty grid cells replenished",
-    inputs(port(name = frame, type_key = "styx:framelease"), "mask", config = FeatureLkConfig),
+    inputs(port(name = frame, type_key = "styx:frame"), "mask", config = FeatureLkConfig),
     outputs("tracks"),
     state(FeatureTracksState)
 )]
 pub fn features_track_node(
-    frame: Arc<FrameLease>,
+    frame: &StyxFrame,
     mask: Option<&Mask>,
     follow: FeatureLkConfig,
     state: &mut FeatureTracksState,
 ) -> Result<Arc<FeatureTracks>, Fault> {
+    let frame = lease_of(frame).map_err(node_error)?;
     features_track_impl(
-        frame,
+        &frame,
         mask,
         FeaturePointsConfig::default(),
         follow,
@@ -713,14 +716,14 @@ pub fn features_track_node(
 /// The feature tracks of `features.track` with the detection and replenishment
 /// settings given (the node runs them with the defaults).
 pub fn features_track_impl(
-    frame: Arc<FrameLease>,
+    frame: &FrameLease,
     mask: Option<&Mask>,
     detect: FeaturePointsConfig,
     follow: FeatureLkConfig,
     replenish: ReplenishConfig,
     state: &mut FeatureTracksState,
 ) -> Result<Arc<FeatureTracks>, Fault> {
-    let (width, height) = frame_size(&frame);
+    let (width, height) = frame_size(frame);
     let mask = mask_image(mask, width, height)?;
     let started = Instant::now();
     let FeatureTracksState {
@@ -757,14 +760,14 @@ pub fn features_track_impl(
     let current = *generation;
     observations.clear();
     let previous_frame = previous
-        .as_deref()
+        .as_ref()
         .filter(|prev| frame_size(prev) == (width, height));
     match (previous_frame, *previous_generation) {
         (Some(prev), Some(prev_generation)) if !motion_points.is_empty() => lk
             .track_chained_pyramid_into(
                 SparseLucasKanadeArgs {
                     prev,
-                    current: &frame,
+                    current: frame,
                     points: motion_points.as_slice(),
                 },
                 None,
@@ -785,7 +788,7 @@ pub fn features_track_impl(
             error: 0.0,
         })),
     }
-    *previous = Some(Arc::clone(&frame));
+    *previous = Some(frame.share());
     *previous_generation = Some(current);
     let after_follow = Instant::now();
     if observations.len() != tracks.len() {
@@ -841,7 +844,7 @@ pub fn features_track_impl(
             cursor,
             regions,
         );
-        corners(detector, detect, &frame, regions, local, candidates)?;
+        corners(detector, detect, frame, regions, local, candidates)?;
         detect_ns = detecting.elapsed().as_nanos() as u64;
         selection.fill(
             candidates,

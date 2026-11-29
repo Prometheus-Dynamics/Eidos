@@ -355,7 +355,12 @@ fn main() -> Result<(), BoxError> {
             let (cycles_before, instructions_before) = (cycles.read(), instructions.read());
             let start = Instant::now();
             host.host()
-                .feed_typed(ports::FRAME, Arc::clone(frame))
+                .feed_foreign(
+                    ports::FRAME,
+                    eidos_daedalus::frames::styx_frame(frame.share())
+                        .expect("frame value")
+                        .into_handle(),
+                )
                 .map_err(|e| format!("{e:?}"))?;
             let _report = host.step().map_err(|e| format!("{e:?}"))?;
             if let Some(fault) = host.fault_reports().next() {
@@ -394,7 +399,12 @@ fn main() -> Result<(), BoxError> {
             }
             let (cycles_before, instructions_before) = (cycles.read(), instructions.read());
             host.host()
-                .feed_typed(ports::FRAME, Arc::clone(frame))
+                .feed_foreign(
+                    ports::FRAME,
+                    eidos_daedalus::frames::styx_frame(frame.share())
+                        .expect("frame value")
+                        .into_handle(),
+                )
                 .map_err(|e| format!("{e:?}"))?;
             let _report = host.step().map_err(|e| format!("{e:?}"))?;
             if let Some(fault) = host.fault_reports().next() {

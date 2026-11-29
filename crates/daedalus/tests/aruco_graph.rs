@@ -626,9 +626,7 @@ fn detector_outputs_report_corners_in_marker_order() {
                 .collect();
             let (frame, truth) = rotated_marker_scene(kind, &placements, 9.0);
             let frame = Arc::new(with_half_level(frame));
-            host.host()
-                .feed_typed(ports::FRAME, Arc::clone(&frame))
-                .expect("feed frame");
+            common::feed_frame(host.host(), ports::FRAME, &frame);
             let report = host.step().expect("tick");
             assert_eq!(report.faults, 0, "step faulted: {report:?}");
             let detections = host

@@ -6,7 +6,7 @@
 //! within `WINDOW` frames, the depth is fused into a TSDF volume, and the
 //! surface is meshed.
 //!
-//! Inputs: `frame` (`styx:framelease`, GREY), `pose` (`eidos:map_pose`, the
+//! Inputs: `frame` (`styx:frame`, GREY), `pose` (`eidos:map_pose`, the
 //! output of `mapping.live_map`, one per frame: its `pose.reference_from_camera`
 //! is used when `valid`) and `calibration` (`eidos:camera_calibration`,
 //! optional). Without a calibration the node waits and says so in `timing`.
@@ -96,6 +96,7 @@ use eidos_reconstruction::{
 };
 
 use crate::backend::{BackendStatus, ComputeBackend, resolve_backend};
+use crate::frames::{StyxFrame, lease_of};
 use crate::mapping::{MapPose, POSE_TYPE, pose_value};
 use crate::support::{OutputPool, node_error};
 use crate::types::CameraCalibration;
@@ -2279,14 +2280,14 @@ fn bump_epoch(state: &mut DenseState) {
 #[node(
     id = "eidos:dense.map",
     summary = "Dense reconstruction: keyframe plane sweeps from the posed frames, fused into a bounded TSDF with a rate-limited mesh",
-    inputs(port(name = frame, type_key = "styx:framelease"), "pose", "calibration", config = DenseConfig),
+    inputs(port(name = frame, type_key = "styx:frame"), "pose", "calibration", config = DenseConfig),
     outputs("timing", "depth", "mesh_chunk", "transforms", "status"),
     state(DenseState)
 )]
 #[allow(clippy::type_complexity)]
 pub fn dense_map(
     ctx: &Ctx,
-    frame: Arc<FrameLease>,
+    frame: &StyxFrame,
     pose: Arc<MapPose>,
     calibration: Option<&CameraCalibration>,
     config: DenseConfig,
@@ -2302,7 +2303,8 @@ pub fn dense_map(
     Fault,
 > {
     // The macro reads the output ports from the tuple written out here.
-    dense_map_tick(Some(ctx), frame, pose, calibration.copied(), config, state)
+    let frame = lease_of(frame).map_err(node_error)?;
+    dense_map_tick(Some(ctx), &frame, pose, calibration.copied(), config, state)
 }
 
 /// The outputs of a `dense.map` tick: timing, depth, mesh chunks,
@@ -2319,7 +2321,7 @@ pub type DenseOutputs = (
 /// `ctx` is the node's execution context (`None` outside a graph).
 pub fn dense_map_tick(
     ctx: Option<&Ctx>,
-    frame: Arc<FrameLease>,
+    frame: &FrameLease,
     pose: Arc<MapPose>,
     calibration: Option<CameraCalibration>,
     config: DenseConfig,
@@ -2327,7 +2329,7 @@ pub fn dense_map_tick(
 ) -> Result<DenseOutputs, Fault> {
     // Read in place: the mapper reads it once, halving it into its own
     // buffer, which is the one copy.
-    let image = BorrowedLuma::from_frame(&frame).map_err(node_error)?;
+    let image = BorrowedLuma::from_frame(frame).map_err(node_error)?;
     let t_ns = frame.timestamp_ns() as i64;
 
     // An uncalibrated camera (`fx` or `fy` 0) is no calibration: the node waits.

@@ -21,7 +21,7 @@
 //! | `eidos:detectors.track_fine_band` | `frame`, `track`, `windows`, `second_pass` | `detections`, `rejected`, `refined_corners` |
 //! | `eidos:detectors.track_update` | `track`, `detections`, `rejected`, `refined_corners`, `second_*`, `probation_*`, `coarse_*`, `band_*`, `full_frame`, `full_rejected` | `detections`, `rejected`, `refined_corners` |
 //!
-//! `frame` is a Styx `FrameLease` (`styx:framelease`). Mask prep runs on the
+//! `frame` is a Styx frame (`styx:frame`, [`crate::frames::StyxFrame`]). Mask prep runs on the
 //! frame's half-size pyramid companion by default and the quad nodes
 //! rescale their quads to the full frame, where decode, validation and
 //! refinement read the pixels.

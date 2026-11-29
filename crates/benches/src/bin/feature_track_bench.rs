@@ -250,7 +250,7 @@ fn main() -> BenchResult<()> {
         let before = state.follow_stats();
         let started = Instant::now();
         let out = features_track_impl(
-            frame,
+            &frame,
             None,
             args.detect,
             args.follow,

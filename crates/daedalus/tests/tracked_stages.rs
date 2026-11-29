@@ -47,9 +47,7 @@ impl Frame {
 }
 
 fn run(host: &mut LoadedHost, frame: &Arc<FrameLease>) -> Frame {
-    host.host()
-        .feed_typed(ports::FRAME, Arc::clone(frame))
-        .expect("feed frame");
+    common::feed_frame(host.host(), ports::FRAME, frame);
     let report = host.step().expect("tick");
     assert_eq!(report.faults, 0, "step faulted: {report:?}");
     let mut out = Frame::default();
@@ -486,9 +484,8 @@ fn flat_detectors_share_mask_prep_and_quads() {
         1,
     )));
     for (name, _) in &alone {
-        domain
-            .push_typed(name, ports::FRAME, Arc::clone(&frame))
-            .expect("push");
+        let graph = domain.graph(name).expect("domain graph");
+        common::feed_frame(graph.host(), ports::FRAME, &frame);
     }
     assert!(domain.tick().is_ok());
     for (name, host) in &mut alone {
@@ -535,9 +532,8 @@ fn tracked_and_full_groups_share_a_camera_as_domain_graphs() {
         .collect();
     for frame in drifting_frames(ArucoDictionaryKind::Aruco4x4_50, &[3, 10, 17], true) {
         for (name, _) in &alone {
-            domain
-                .push_typed(name, ports::FRAME, Arc::clone(&frame))
-                .expect("push");
+            let graph = domain.graph(name).expect("domain graph");
+            common::feed_frame(graph.host(), ports::FRAME, &frame);
         }
         assert!(domain.tick().is_ok());
         for (name, host) in &mut alone {
@@ -603,10 +599,7 @@ fn check_one_graph(groups: &[GroupSpec]) {
     let frames = drifting_frames(ArucoDictionaryKind::Aruco4x4_50, &[3, 10, 17], true);
     let mut detections_seen = 0;
     for (index, frame) in frames.iter().enumerate() {
-        together
-            .host()
-            .feed_typed(ports::FRAME, Arc::clone(frame))
-            .expect("feed frame");
+        common::feed_frame(together.host(), ports::FRAME, frame);
         let report = together.step().expect("tick");
         assert_eq!(report.faults, 0, "step faulted: {report:?}");
         for (alias, host) in &mut alone {

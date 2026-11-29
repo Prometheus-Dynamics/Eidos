@@ -62,7 +62,7 @@ fn tick(
     let ctx = Ctx::new();
     let (view, _coverage, views, _tilt, calibration, report) = calibration_camera(
         &ctx,
-        frame,
+        &common::styx_frame(&frame),
         target,
         None,
         solve,
@@ -96,9 +96,7 @@ fn the_node_runs_in_a_graph_with_no_config_set() {
     }
     let mut host = common::compile(&registry, b.build());
     for index in 0..2 {
-        host.host()
-            .feed_typed(ports::FRAME, blank(index))
-            .expect("feed frame");
+        common::feed_frame(host.host(), ports::FRAME, &blank(index));
         let report = host
             .step()
             .unwrap_or_else(|error| panic!("tick {index}: {error}"));

@@ -114,8 +114,8 @@ cargo doc --workspace --no-deps
     `eidos:draw.*`, ...), generated from the op crates' catalogs
     (`eidos_core::catalog`), so a new op is a node without Daedalus code.
     Parameters are config ports with defaults and ranges, derived from the
-    ops' config structs. Frames come in as Styx `FrameLease`s
-    (`styx:framelease`); mask prep takes the frame's half-size level as an
+    ops' config structs. Frames come in as Styx frames
+    (`styx:frame`, `StyxFrame`, read in place through their lease); mask prep takes the frame's half-size level as an
     optional `level` input the host pairs with the frame (e.g. an ISP output
     by entry id), and falls back to the frame itself without it.
   - **Type keys** (a stable contract): `eidos:mask`, `eidos:runs`,

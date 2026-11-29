@@ -1,7 +1,7 @@
 //! Stage 1, mask prep: adaptive-mean threshold into a byte mask or into
 //! foreground runs, on a pyramid level of the frame.
 
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex};
 
 use daedalus::prelude::{NodeConfig, node};
 use daedalus_cpu_author::Fault;
@@ -10,6 +10,7 @@ use eidos_core::{EidosError, FrameLease};
 use eidos_frame::pyramid::{box_downscale_luma, box_downscale_luma_into};
 use eidos_mask::AdaptiveThresholdConfig;
 
+use crate::frames::{FrameIdentity, StyxFrame, lease_of};
 use crate::support::{CachedStage, OutputPool, frame_size, node_error};
 use crate::types::{Mask, PyramidPlacement, Runs};
 use eidos_core::stage_timing::CopyStats;
@@ -99,13 +100,16 @@ pub(crate) struct LevelSource {
 }
 
 /// The software levels built for the frames in flight, shared by every
-/// stage of a graph: the stages of one tick get the same frame (one
-/// `Arc`), so the first one to need a missing level builds it and the
-/// others reuse it instead of downscaling the frame again. An entry holds a
-/// `Weak` to its frame, so the frame's allocation cannot be reused for
-/// another frame while the entry stands; entries of dropped frames are
-/// recycled. The level `Arc`s are reused once no stage holds them, so after
-/// warm-up nothing allocates.
+/// stage of a graph: the stages of one tick get the same frame, so the
+/// first one to need a missing level builds it and the others reuse it
+/// instead of downscaling the frame again. An entry names its frame by
+/// [`FrameIdentity`] (pool, buffer, generation), not by its address: a
+/// buffer refilled with another frame has a new generation, so a reused
+/// buffer never gets the old frame's level, and the entry holds no lease,
+/// so the buffer goes back to its pool as soon as the graph lets the frame
+/// go. An entry of an older frame of the same buffer is recycled when the
+/// buffer's next frame comes. The level `Arc`s are reused once no stage
+/// holds them, so after warm-up nothing allocates.
 struct SharedLevels {
     entries: Vec<SharedLevel>,
     /// Level `Arc`s no entry uses, to fill again (their buffers belong to
@@ -114,7 +118,7 @@ struct SharedLevels {
 }
 
 struct SharedLevel {
-    frame: Weak<FrameLease>,
+    frame: FrameIdentity,
     level: u8,
     plane: Arc<FrameLease>,
 }
@@ -129,11 +133,11 @@ static SHARED_LEVELS: Mutex<SharedLevels> = Mutex::new(SharedLevels {
 
 impl SharedLevels {
     /// The level `level` of `frame` built by any stage, if one did.
-    fn find(&mut self, frame: &Arc<FrameLease>, level: u8) -> Option<Arc<FrameLease>> {
-        self.recycle();
+    fn find(&mut self, frame: &FrameLease, level: u8) -> Option<Arc<FrameLease>> {
+        self.recycle(frame);
         self.entries
             .iter()
-            .find(|entry| entry.level == level && Weak::as_ptr(&entry.frame) == Arc::as_ptr(frame))
+            .find(|entry| entry.level == level && entry.frame.is(frame))
             .map(|entry| Arc::clone(&entry.plane))
     }
 
@@ -142,7 +146,7 @@ impl SharedLevels {
     /// of `frame`.
     fn downscale_into(
         &mut self,
-        frame: &Arc<FrameLease>,
+        frame: &FrameLease,
         level: u8,
         src: &FrameLease,
     ) -> Result<Arc<FrameLease>, EidosError> {
@@ -191,25 +195,21 @@ impl SharedLevels {
 
     /// Records `plane` as level `level` of `frame` (after
     /// [`SharedLevels::make_room`]).
-    fn push(
-        &mut self,
-        frame: &Arc<FrameLease>,
-        level: u8,
-        plane: Arc<FrameLease>,
-    ) -> Arc<FrameLease> {
+    fn push(&mut self, frame: &FrameLease, level: u8, plane: Arc<FrameLease>) -> Arc<FrameLease> {
         self.entries.push(SharedLevel {
-            frame: Arc::downgrade(frame),
+            frame: FrameIdentity::of(frame),
             level,
             plane: Arc::clone(&plane),
         });
         plane
     }
 
-    /// Entries of frames no one holds give their `Arc`s to the spares.
-    fn recycle(&mut self) {
+    /// Entries of older frames of `frame`'s buffer (refilled since) give
+    /// their `Arc`s to the spares.
+    fn recycle(&mut self, frame: &FrameLease) {
         let mut index = 0;
         while index < self.entries.len() {
-            if self.entries[index].frame.strong_count() == 0 {
+            if self.entries[index].frame.is_older_frame_of(frame) {
                 let entry = self.entries.swap_remove(index);
                 self.park(entry);
             } else {
@@ -229,7 +229,7 @@ impl SharedLevels {
 /// The level `level` of `frame` a mask stage of this graph has already
 /// downscaled (see [`SharedLevels`]), if one did: a reader outside the mask
 /// stages takes it rather than building its own copy of the same pixels.
-pub(crate) fn shared_level(frame: &Arc<FrameLease>, level: u8) -> Option<Arc<FrameLease>> {
+pub(crate) fn shared_level(frame: &FrameLease, level: u8) -> Option<Arc<FrameLease>> {
     SHARED_LEVELS.lock().ok()?.find(frame, level)
 }
 
@@ -247,7 +247,7 @@ fn plane_pixels(frame: &FrameLease) -> u64 {
 impl LevelSource {
     pub(crate) fn select<'a>(
         &'a mut self,
-        frame: &'a Arc<FrameLease>,
+        frame: &'a FrameLease,
         half: Option<&'a FrameLease>,
         level: u8,
         downscale_missing: bool,
@@ -268,7 +268,7 @@ impl LevelSource {
             }
         };
         if level == 0 {
-            return Ok((&**frame, placement(0, frame)));
+            return Ok((frame, placement(0, frame)));
         }
         if let Some(half) = half {
             let (width, height) = frame_size(half);
@@ -282,7 +282,7 @@ impl LevelSource {
                 return Ok((half, placement(1, half)));
             }
         } else if !downscale_missing {
-            return Ok((&**frame, placement(0, frame)));
+            return Ok((frame, placement(0, frame)));
         }
         // The chain starts at the given half-size level when there is one.
         let (start, first): (&FrameLease, u8) = match half {
@@ -332,8 +332,8 @@ pub struct MaskPrepState {
     id = "eidos:aruco.mask_prep",
     summary = "ArUco mask prep: adaptive-mean threshold into a byte mask",
     inputs(
-        port(name = frame, type_key = "styx:framelease"),
-        port(name = level, type_key = "styx:framelease"),
+        port(name = frame, type_key = "styx:frame"),
+        port(name = level, type_key = "styx:frame"),
         config = MaskPrepConfig
     ),
     outputs("mask"),
@@ -341,8 +341,8 @@ pub struct MaskPrepState {
     shareable
 )]
 pub fn mask_prep(
-    frame: Arc<FrameLease>,
-    level: Option<&FrameLease>,
+    frame: &StyxFrame,
+    level: Option<&StyxFrame>,
     config: MaskPrepConfig,
     state: &mut MaskPrepState,
 ) -> Result<Arc<Mask>, Fault> {
@@ -352,10 +352,12 @@ pub fn mask_prep(
         outputs,
     } = state;
     let prep = stage.get(config, |config| ArucoMaskPrep::new(config.stage_config()));
+    let frame = lease_of(frame).map_err(node_error)?;
+    let level = level.map(lease_of).transpose().map_err(node_error)?;
     let (plane, placement) = source
         .select(
             &frame,
-            level,
+            level.as_ref(),
             config.pyramid_level,
             config.downscale_missing,
         )
@@ -397,8 +399,8 @@ pub struct MaskPrepRunsState {
     id = "eidos:aruco.mask_prep_runs",
     summary = "ArUco mask prep: adaptive-mean threshold into foreground runs",
     inputs(
-        port(name = frame, type_key = "styx:framelease"),
-        port(name = level, type_key = "styx:framelease"),
+        port(name = frame, type_key = "styx:frame"),
+        port(name = level, type_key = "styx:frame"),
         config = MaskPrepConfig
     ),
     outputs("runs"),
@@ -406,8 +408,8 @@ pub struct MaskPrepRunsState {
     shareable
 )]
 pub fn mask_prep_runs(
-    frame: Arc<FrameLease>,
-    level: Option<&FrameLease>,
+    frame: &StyxFrame,
+    level: Option<&StyxFrame>,
     config: MaskPrepConfig,
     state: &mut MaskPrepRunsState,
 ) -> Result<Arc<Runs>, Fault> {
@@ -417,10 +419,12 @@ pub fn mask_prep_runs(
         outputs,
     } = state;
     let prep = stage.get(config, |config| ArucoMaskPrep::new(config.stage_config()));
+    let frame = lease_of(frame).map_err(node_error)?;
+    let level = level.map(lease_of).transpose().map_err(node_error)?;
     let (plane, placement) = source
         .select(
             &frame,
-            level,
+            level.as_ref(),
             config.pyramid_level,
             config.downscale_missing,
         )
@@ -442,10 +446,10 @@ mod tests {
     use super::*;
     use eidos_core::{FourCc, FrameLeaseCompat};
 
-    fn grey(width: u32, height: u32, seed: u8) -> Arc<FrameLease> {
+    fn grey(width: u32, height: u32, seed: u8) -> FrameLease {
         let mut host = eidos_frame::allocate(FourCc::GREY, width, height).expect("frame");
         paint(&mut host, seed);
-        Arc::new(host)
+        host
     }
 
     fn paint(frame: &mut FrameLease, seed: u8) {
@@ -468,19 +472,29 @@ mod tests {
     }
 
     /// A frame pool reuses a frame's allocation for the next frame: same
-    /// address, same buffer, and (as from a fixture or a source without
+    /// pool, same buffer, and (as from a fixture or a source without
     /// clocks) the same timestamp and sequence. A stage must never get the
-    /// level of the frame that was there before.
+    /// level of the frame that was there before, which the shared table
+    /// still holds.
     #[test]
     fn a_reused_frame_allocation_never_gets_the_old_frames_level() {
-        let mut frame = grey(64, 40, 1);
+        let frame = grey(64, 40, 1);
         let mut first = LevelSource::default();
         let (old, _) = first.select(&frame, None, 1, true).expect("level");
         let old = pixels(old);
         drop(first);
-        if let Some(reused) = Arc::get_mut(&mut frame) {
-            paint(reused, 101);
-        }
+        let (pool, entry, buffer, generation) = (
+            frame.pool(),
+            *frame.entry(),
+            frame.buffer_index(),
+            frame.generation(),
+        );
+        // The pool's one buffer goes back and is acquired for the next frame.
+        drop(frame);
+        let mut frame = pool.acquire(entry).expect("the buffer again");
+        assert_eq!(frame.buffer_index(), buffer, "the same buffer");
+        assert_ne!(frame.generation(), generation, "another frame of it");
+        paint(&mut frame, 101);
         let mut second = LevelSource::default();
         let (got, _) = second.select(&frame, None, 1, true).expect("level");
         let want = box_downscale_luma(&frame, LEVEL_STRIDE_ALIGNMENT).expect("level");
@@ -516,17 +530,17 @@ mod tests {
         let half = grey(32, 20, 9);
         let mut source = LevelSource::default();
         let (read, at) = source.select(&frame, Some(&half), 1, true).expect("level");
-        assert!(core::ptr::eq(read, &*half), "the given level, not a copy");
+        assert!(core::ptr::eq(read, &half), "the given level, not a copy");
         assert_eq!((at.level, at.width, at.height), (1, 32, 20));
         assert_eq!((at.frame_width, at.frame_height), (64, 40));
         assert_eq!(source.copies.count, 0);
         // Without downscaling, a coarser request thresholds the given level.
         let (read, at) = source.select(&frame, Some(&half), 2, false).expect("level");
-        assert!(core::ptr::eq(read, &*half));
+        assert!(core::ptr::eq(read, &half));
         assert_eq!(at.level, 1);
         // Level 0 is the frame whatever is given.
         let (read, _) = source.select(&frame, Some(&half), 0, true).expect("frame");
-        assert!(core::ptr::eq(read, &*frame));
+        assert!(core::ptr::eq(read, &frame));
     }
 
     #[test]
@@ -568,9 +582,9 @@ mod tests {
         let frame = grey(64, 40, 3);
         let mut source = LevelSource::default();
         let (read, _) = source.select(&frame, None, 0, true).expect("frame");
-        assert!(core::ptr::eq(read, &*frame));
+        assert!(core::ptr::eq(read, &frame));
         let (read, _) = source.select(&frame, None, 2, false).expect("frame");
-        assert!(core::ptr::eq(read, &*frame));
+        assert!(core::ptr::eq(read, &frame));
         assert_eq!(source.copies.count, 0);
     }
 }

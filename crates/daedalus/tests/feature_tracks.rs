@@ -59,8 +59,8 @@ fn grey(width: u32, height: u32, value: impl Fn(f32, f32) -> f32) -> FrameLease 
 
 /// The texture moved by `(dx, dy)`: a point at p in the previous frame is at
 /// p + (dx, dy) in this one.
-fn shifted(width: u32, height: u32, dx: f32, dy: f32) -> Arc<FrameLease> {
-    Arc::new(grey(width, height, move |x, y| texture(x - dx, y - dy)))
+fn shifted(width: u32, height: u32, dx: f32, dy: f32) -> FrameLease {
+    grey(width, height, move |x, y| texture(x - dx, y - dy))
 }
 
 /// A grey frame whose rows are padded by `padding` bytes (its stride is the
@@ -121,7 +121,7 @@ fn detect_config() -> FeaturePointsConfig {
 #[test]
 fn detected_corners_are_spread_and_spaced() {
     let (width, height) = (240u32, 160u32);
-    let frame = Arc::new(grey(width, height, texture));
+    let frame = grey(width, height, texture);
     let config = detect_config();
     let mut state = DetectPointsState::default();
     for detector in [
@@ -130,8 +130,7 @@ fn detected_corners_are_spread_and_spaced() {
         FeatureDetector::Fast,
     ] {
         let config = FeaturePointsConfig { detector, ..config };
-        let out = features_detect_points_impl(Arc::clone(&frame), None, config, &mut state)
-            .expect("detect");
+        let out = features_detect_points_impl(&frame, None, config, &mut state).expect("detect");
         let points = &out.points;
         assert!(!points.is_empty(), "{detector:?} finds corners");
         assert!(points.len() <= config.max_points as usize);
@@ -165,18 +164,17 @@ fn detected_corners_are_spread_and_spaced() {
 #[test]
 fn outputs_carry_the_image_size() {
     let (width, height) = (240u32, 160u32);
-    let frame = Arc::new(grey(width, height, texture));
+    let frame = grey(width, height, texture);
     let mut points_state = DetectPointsState::default();
-    let points =
-        features_detect_points_impl(Arc::clone(&frame), None, detect_config(), &mut points_state)
-            .expect("detect");
+    let points = features_detect_points_impl(&frame, None, detect_config(), &mut points_state)
+        .expect("detect");
     assert_eq!(
         points.image,
         Some(eidos_daedalus::types::ImageSize { width, height })
     );
     let mut state = FeatureTracksState::default();
     let tracks = features_track_impl(
-        frame,
+        &frame,
         None,
         detect_config(),
         FeatureLkConfig::default(),
@@ -209,33 +207,30 @@ fn outputs_carry_the_image_size() {
 #[test]
 fn detection_keeps_only_the_mask_foreground() {
     let (width, height) = (240u32, 160u32);
-    let frame = Arc::new(grey(width, height, texture));
+    let frame = grey(width, height, texture);
     let right_half = mask(width, height, |x, _| x >= 120);
     let mut state = DetectPointsState::default();
-    let out = features_detect_points_impl(
-        Arc::clone(&frame),
-        Some(&right_half),
-        detect_config(),
-        &mut state,
-    )
-    .expect("detect");
+    let out = features_detect_points_impl(&frame, Some(&right_half), detect_config(), &mut state)
+        .expect("detect");
     assert!(!out.points.is_empty());
     assert!(out.points.iter().all(|p| p.x >= 120.0), "{:?}", out.points);
 }
 
 #[test]
 fn a_mask_of_another_size_is_an_error() {
-    let frame = Arc::new(grey(240, 160, texture));
+    let frame = grey(240, 160, texture);
     let small = mask(120, 80, |_, _| true);
     let mut state = DetectPointsState::default();
-    assert!(features_detect_points_impl(frame, Some(&small), detect_config(), &mut state).is_err());
+    assert!(
+        features_detect_points_impl(&frame, Some(&small), detect_config(), &mut state).is_err()
+    );
 }
 
 #[test]
 fn tracks_follow_the_shift_and_keep_their_ids() {
     let (width, height) = (240u32, 160u32);
     let steps = [(1.5f32, -0.75f32), (1.0, 0.5), (-0.5, 1.0)];
-    let mut frames = vec![Arc::new(grey(width, height, texture))];
+    let mut frames = vec![(grey(width, height, texture))];
     for n in 1..=steps.len() {
         let (sx, sy) = shifted_total(&steps, n);
         frames.push(shifted(width, height, sx, sy));
@@ -246,7 +241,7 @@ fn tracks_follow_the_shift_and_keep_their_ids() {
     let mut previous: Option<Arc<FeatureTracks>> = None;
     for (tick, frame) in frames.iter().enumerate() {
         let out = features_track_impl(
-            Arc::clone(frame),
+            frame,
             None,
             config,
             follow,
@@ -331,10 +326,10 @@ fn empty_cells_are_replenished_with_new_ids() {
     let (width, height) = (240u32, 160u32);
     // Texture only in the right half on the first frame; the whole frame
     // on the second, which has corners in the left half's empty cells.
-    let half = Arc::new(grey(width, height, |x, y| {
+    let half = grey(width, height, |x, y| {
         if x >= 120.0 { texture(x, y) } else { 128.0 }
-    }));
-    let full = Arc::new(grey(width, height, texture));
+    });
+    let full = grey(width, height, texture);
     let config = FeaturePointsConfig {
         max_points: 120,
         ..detect_config()
@@ -342,7 +337,7 @@ fn empty_cells_are_replenished_with_new_ids() {
     let follow = FeatureLkConfig::default();
     let mut state = FeatureTracksState::default();
     let first = features_track_impl(
-        Arc::clone(&half),
+        &half,
         None,
         config,
         follow,
@@ -358,7 +353,7 @@ fn empty_cells_are_replenished_with_new_ids() {
     let max_first = first.tracks.iter().map(|t| t.id).max().unwrap_or(0);
 
     let second = features_track_impl(
-        full,
+        &full,
         None,
         config,
         follow,
@@ -402,10 +397,10 @@ fn empty_cells_are_replenished_with_new_ids() {
 #[test]
 fn replenishment_follows_its_cadence() {
     let (width, height) = (240u32, 160u32);
-    let half = Arc::new(grey(width, height, |x, y| {
+    let half = grey(width, height, |x, y| {
         if x >= 120.0 { texture(x, y) } else { 128.0 }
-    }));
-    let full = Arc::new(grey(width, height, texture));
+    });
+    let full = grey(width, height, texture);
     let config = FeaturePointsConfig {
         max_points: 120,
         ..detect_config()
@@ -418,11 +413,11 @@ fn replenishment_follows_its_cadence() {
         ..ReplenishConfig::default()
     };
     let mut state = FeatureTracksState::default();
-    let first = features_track_impl(half, None, config, follow, never, &mut state).expect("first");
+    let first = features_track_impl(&half, None, config, follow, never, &mut state).expect("first");
     assert!(first.tracks.len() < 120);
     for _ in 0..3 {
-        let out = features_track_impl(Arc::clone(&full), None, config, follow, never, &mut state)
-            .expect("tick");
+        let out =
+            features_track_impl(&full, None, config, follow, never, &mut state).expect("tick");
         assert!(out.tracks.iter().all(|t| t.status.name() == "tracked"));
     }
     // Every tick: the empty cells are filled on the next tick.
@@ -433,9 +428,9 @@ fn replenishment_follows_its_cadence() {
     };
     let mut state = FeatureTracksState::default();
     features_track_impl(
-        Arc::new(grey(width, height, |x, y| {
+        &grey(width, height, |x, y| {
             if x >= 120.0 { texture(x, y) } else { 128.0 }
-        })),
+        }),
         None,
         config,
         follow,
@@ -443,7 +438,7 @@ fn replenishment_follows_its_cadence() {
         &mut state,
     )
     .expect("first");
-    let out = features_track_impl(full, None, config, follow, every, &mut state).expect("tick");
+    let out = features_track_impl(&full, None, config, follow, every, &mut state).expect("tick");
     assert!(
         out.tracks
             .iter()
@@ -454,7 +449,7 @@ fn replenishment_follows_its_cadence() {
 #[test]
 fn a_tick_detects_in_at_most_its_cell_budget() {
     let (width, height) = (240u32, 160u32);
-    let frame = Arc::new(grey(width, height, texture));
+    let frame = grey(width, height, texture);
     let config = detect_config();
     let follow = FeatureLkConfig::default();
     let budget = |cells: u32| ReplenishConfig {
@@ -462,17 +457,10 @@ fn a_tick_detects_in_at_most_its_cell_budget() {
         ..ReplenishConfig::default()
     };
     let mut few_state = FeatureTracksState::default();
-    let few = features_track_impl(
-        Arc::clone(&frame),
-        None,
-        config,
-        follow,
-        budget(2),
-        &mut few_state,
-    )
-    .expect("few");
+    let few =
+        features_track_impl(&frame, None, config, follow, budget(2), &mut few_state).expect("few");
     let mut many_state = FeatureTracksState::default();
-    let many = features_track_impl(frame, None, config, follow, budget(1000), &mut many_state)
+    let many = features_track_impl(&frame, None, config, follow, budget(1000), &mut many_state)
         .expect("many");
     assert!(!few.tracks.is_empty());
     // Two cells of 40 px, with their margins, give a few corners; the whole
@@ -488,7 +476,7 @@ fn a_tick_detects_in_at_most_its_cell_budget() {
 #[test]
 fn round_robin_detection_fills_the_frame_over_ticks() {
     let (width, height) = (240u32, 160u32);
-    let frame = Arc::new(grey(width, height, texture));
+    let frame = grey(width, height, texture);
     let config = detect_config();
     let follow = FeatureLkConfig::default();
     let cadence = ReplenishConfig {
@@ -499,15 +487,8 @@ fn round_robin_detection_fills_the_frame_over_ticks() {
     let mut state = FeatureTracksState::default();
     let mut last = 0;
     for _ in 0..40 {
-        let out = features_track_impl(
-            Arc::clone(&frame),
-            None,
-            config,
-            follow,
-            cadence,
-            &mut state,
-        )
-        .expect("tick");
+        let out =
+            features_track_impl(&frame, None, config, follow, cadence, &mut state).expect("tick");
         last = out.tracks.len();
     }
     // 6 x 4 cells of 40 px, two points each: 48 is the most the grid holds.
@@ -522,11 +503,11 @@ fn round_robin_detection_fills_the_frame_over_ticks() {
 fn padded_rows_give_the_same_points_as_tight_rows() {
     let (width, height) = (240u32, 160u32);
     let config = detect_config();
-    let tight = Arc::new(grey_padded(width, height, 0, texture));
-    let padded = Arc::new(grey_padded(width, height, 37, texture));
+    let tight = grey_padded(width, height, 0, texture);
+    let padded = grey_padded(width, height, 37, texture);
     let mut state = DetectPointsState::default();
-    let a = features_detect_points_impl(tight, None, config, &mut state).expect("tight");
-    let b = features_detect_points_impl(padded, None, config, &mut state).expect("padded");
+    let a = features_detect_points_impl(&tight, None, config, &mut state).expect("tight");
+    let b = features_detect_points_impl(&padded, None, config, &mut state).expect("padded");
     assert_eq!(a.points, b.points);
 }
 
@@ -537,27 +518,27 @@ fn pyramid_companions_track_like_reduced_levels() {
     let (width, height) = (240u32, 160u32);
     let config = detect_config();
     let follow = FeatureLkConfig::default();
-    let frames = |companions: bool| -> Vec<Arc<FrameLease>> {
+    let frames = |companions: bool| -> Vec<FrameLease> {
         (0..4)
             .map(|i| {
                 let frame = grey(width, height, |x, y| {
                     texture(x - 0.75 * i as f32, y - 0.5 * i as f32)
                 });
-                Arc::new(if companions {
+                if companions {
                     common::with_half_level(frame)
                 } else {
                     frame
-                })
+                }
             })
             .collect()
     };
-    let run = |frames: Vec<Arc<FrameLease>>| {
+    let run = |frames: Vec<FrameLease>| {
         let mut state = FeatureTracksState::default();
         frames
             .into_iter()
             .map(|frame| {
                 features_track_impl(
-                    frame,
+                    &frame,
                     None,
                     config,
                     follow,
@@ -597,7 +578,7 @@ fn tracks_follow_a_large_shift_per_frame() {
     for tick in 0..4 {
         let frame = shifted(width, height, 20.0 * tick as f32, 0.0);
         let out = features_track_impl(
-            frame,
+            &frame,
             None,
             config,
             follow,
@@ -623,11 +604,11 @@ fn tracks_follow_a_large_shift_per_frame() {
 #[test]
 fn the_mask_limits_new_tracks() {
     let (width, height) = (240u32, 160u32);
-    let frame = Arc::new(grey(width, height, texture));
+    let frame = grey(width, height, texture);
     let right = mask(width, height, |x, _| x >= 120);
     let mut state = FeatureTracksState::default();
     let out = features_track_impl(
-        frame,
+        &frame,
         Some(&right),
         detect_config(),
         FeatureLkConfig::default(),
@@ -644,9 +625,9 @@ fn a_frame_size_change_ends_the_tracks_and_ids_go_on() {
     let config = detect_config();
     let follow = FeatureLkConfig::default();
     let mut state = FeatureTracksState::default();
-    let big = Arc::new(grey(240, 160, texture));
+    let big = grey(240, 160, texture);
     let before = features_track_impl(
-        big,
+        &big,
         None,
         config,
         follow,
@@ -654,9 +635,9 @@ fn a_frame_size_change_ends_the_tracks_and_ids_go_on() {
         &mut state,
     )
     .expect("big");
-    let small = Arc::new(grey(120, 80, texture));
+    let small = grey(120, 80, texture);
     let after = features_track_impl(
-        small,
+        &small,
         None,
         config,
         follow,
@@ -684,7 +665,7 @@ fn tracks_stay_finite_inside_the_frame_when_the_content_runs_off() {
     for tick in 0..8u32 {
         let frame = shifted(width, height, 5.0 * tick as f32, 0.0);
         let out = features_track_impl(
-            frame,
+            &frame,
             None,
             config,
             follow,
@@ -726,14 +707,14 @@ fn the_nodes_declare_their_typed_ports() {
         }
     };
     let detect = entry(ids::DETECT_POINTS);
-    assert_eq!(key(detect, detect.decl.inputs, "frame"), "styx:framelease");
+    assert_eq!(key(detect, detect.decl.inputs, "frame"), "styx:frame");
     assert_eq!(key(detect, detect.decl.inputs, "mask"), "eidos:mask");
     assert_eq!(
         key(detect, detect.decl.outputs, "points"),
         "eidos:image_points"
     );
     let track = entry(ids::FEATURE_TRACK);
-    assert_eq!(key(track, track.decl.inputs, "frame"), "styx:framelease");
+    assert_eq!(key(track, track.decl.inputs, "frame"), "styx:frame");
     assert_eq!(key(track, track.decl.inputs, "mask"), "eidos:mask");
     assert_eq!(
         key(track, track.decl.outputs, "tracks"),
@@ -797,7 +778,7 @@ fn steady_ticks_allocate_nothing_in_the_nodes() {
     };
     let follow = FeatureLkConfig::default();
     let warm = 12;
-    let frames: Vec<Arc<FrameLease>> = (0..warm + 8)
+    let frames: Vec<FrameLease> = (0..warm + 8)
         .map(|i| shifted(width, height, 0.5 * i as f32, 0.25 * i as f32))
         .collect();
     let mut state = FeatureTracksState::default();
@@ -805,7 +786,7 @@ fn steady_ticks_allocate_nothing_in_the_nodes() {
     for frame in &frames[..warm] {
         drop(
             features_track_impl(
-                Arc::clone(frame),
+                frame,
                 None,
                 config,
                 follow,
@@ -814,25 +795,21 @@ fn steady_ticks_allocate_nothing_in_the_nodes() {
             )
             .expect("warm"),
         );
-        drop(
-            features_detect_points_impl(Arc::clone(frame), None, config, &mut points_state)
-                .expect("warm"),
-        );
+        drop(features_detect_points_impl(frame, None, config, &mut points_state).expect("warm"));
     }
     let mut calls = 0u64;
     for frame in &frames[warm..] {
         ALLOCATIONS.with(|n| n.set(0));
         COUNTING.with(|c| c.set(true));
         let track = features_track_impl(
-            Arc::clone(frame),
+            frame,
             None,
             config,
             follow,
             ReplenishConfig::default(),
             &mut state,
         );
-        let points =
-            features_detect_points_impl(Arc::clone(frame), None, config, &mut points_state);
+        let points = features_detect_points_impl(frame, None, config, &mut points_state);
         COUNTING.with(|c| c.set(false));
         calls += ALLOCATIONS.with(Cell::get);
         drop((track, points));
@@ -909,9 +886,7 @@ fn the_nodes_run_in_a_graph_with_no_config_set() {
         b.to_host("node", output, output);
         let mut host = common::compile(&registry, b.build());
         for (dx, dy) in [(0.0, 0.0), (1.5, 0.5)] {
-            host.host()
-                .feed_typed(ports::FRAME, shifted(320, 240, dx, dy))
-                .expect("feed frame");
+            common::feed_frame(host.host(), ports::FRAME, &shifted(320, 240, dx, dy));
             let report = host
                 .step()
                 .unwrap_or_else(|error| panic!("{id} with no config: {error}"));

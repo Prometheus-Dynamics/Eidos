@@ -25,8 +25,8 @@ use eidos_core::CvOperationId;
 use eidos_core::catalog::{IoKind, OpDescriptor, OpInputs, OpOutputs, ParamKind, ParamValue};
 use eidos_daedalus::aruco::{APRILTAG_DETECTOR_GROUP_ID, APRILTAG_TRACKED_DETECTOR_GROUP_ID};
 use eidos_daedalus::catalog::{
-    HAND_WRITTEN, HAND_WRITTEN_ONLY, MAX_PORTS, catalogs, descriptor, descriptors, payload,
-    type_key, value,
+    HAND_WRITTEN, HAND_WRITTEN_ONLY, MAX_PORTS, ValueRef, catalogs, descriptor, descriptors,
+    payload, type_key, value,
 };
 
 #[global_allocator]
@@ -275,11 +275,15 @@ fn direct_case(descriptor: &OpDescriptor) -> Case {
             .collect();
         let mut op = descriptor.instantiate_default().expect("op");
         let mut run = || {
-            let values: Vec<Option<&dyn Any>> = descriptor
+            let read: Vec<Option<ValueRef<'_>>> = descriptor
                 .inputs
                 .iter()
                 .zip(&inputs)
                 .map(|(port, payload)| value(port.kind, payload))
+                .collect();
+            let values: Vec<Option<&dyn Any>> = read
+                .iter()
+                .map(|value| value.as_ref().map(ValueRef::get))
                 .collect();
             let mut slots: Vec<&mut dyn Any> = outputs
                 .iter_mut()
@@ -372,7 +376,8 @@ fn every_generated_node_matches_its_op_called_directly() {
                 .map(|(port, payload)| {
                     samples::describe(
                         value(port.kind, payload)
-                            .unwrap_or_else(|| panic!("{id}.{} is not its kind", port.name)),
+                            .unwrap_or_else(|| panic!("{id}.{} is not its kind", port.name))
+                            .get(),
                     )
                 })
                 .collect();
@@ -421,7 +426,7 @@ fn patched_parameters_rebuild_the_op() {
     let input = payload(IoKind::Frame, Box::new(frame)).expect("frame payload");
     let output = tick(&mut host, blur, &[input]);
     assert_eq!(
-        samples::describe(value(IoKind::Frame, &output[0]).expect("frame")),
+        samples::describe(value(IoKind::Frame, &output[0]).expect("frame").get()),
         samples::describe(&*expected)
     );
 }
@@ -449,9 +454,7 @@ fn catalog_masks_feed_the_aruco_quad_search() {
     b.to_host("decode", "detections", "out");
     b.set_const("threshold", "invert", Lit::Bool(true));
     let mut host = compile(&registry, b.build());
-    host.host()
-        .feed_typed("frame", Arc::clone(&frame))
-        .expect("feed frame");
+    common::feed_frame(host.host(), "frame", &frame);
     let report = host.step().expect("tick");
     assert_eq!(report.faults, 0, "step faulted: {report:?}");
     let detections = host
@@ -683,14 +686,10 @@ fn a_catalog_op_failure_carries_its_code_and_reason() {
     b.to_host("nms", "frame", "frame");
     let mut host = common::compile(&registry, b.build());
     let frame = |width, height| {
-        Arc::new(eidos_frame::allocate(eidos_core::FourCc::GREY, width, height).expect("frame"))
+        eidos_frame::allocate(eidos_core::FourCc::GREY, width, height).expect("frame")
     };
-    host.host()
-        .feed_typed("magnitude", frame(32, 20))
-        .expect("feed magnitude");
-    host.host()
-        .feed_typed("orientation", frame(16, 10))
-        .expect("feed orientation");
+    common::feed_frame(host.host(), "magnitude", &frame(32, 20));
+    common::feed_frame(host.host(), "orientation", &frame(16, 10));
     let report = host.step().expect("tick");
     assert_eq!(report.faults, 1, "{report:?}");
     let faults: Vec<(u32, Option<&str>, String)> = host

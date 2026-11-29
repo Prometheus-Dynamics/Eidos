@@ -12,7 +12,7 @@
 //! views by id, and `reset` clears them (`reset` is also acted on at its rising
 //! edge).
 //!
-//! Inputs: `frame` (a grey `FrameLease`, live or replayed); `target`
+//! Inputs: `frame` (a grey `styx:frame`, live or replayed); `target`
 //! (`eidos:calibration_target`; without one the node keeps no views and says
 //! so in `view.reason`); `prior` (`eidos:camera_prior`, used with a fixed
 //! `lens_model` only); `solve`, `reset` (`bool`); `drop_views`
@@ -34,13 +34,13 @@ use eidos_calibration::{
     LensModel, Outcome, Point3, Se3Transform, SessionConfig, Solution, TargetSession, TargetView,
     distortion_order, square_object_corners, transform_point,
 };
-use eidos_core::FrameLease;
 use eidos_detectors::calibration_target::{
     CharucoBoard, ChessboardBoard, LayoutTag, TargetDetector, TargetSpec,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::aruco::{Dictionary, LevelSource};
+use crate::frames::{StyxFrame, lease_of};
 use crate::mapping::LensSetting;
 use crate::support::{frame_size, node_error};
 use crate::types::{
@@ -522,7 +522,7 @@ pub fn judge_views(session: &mut TargetSession, found: &[TargetView]) -> Calibra
     id = "eidos:calibration.camera",
     summary = "Camera calibration from a planar target (chessboard, ChArUco or tags, with a layout optional): views kept per frame, coverage, a solve with its checks",
     inputs(
-        port(name = frame, type_key = "styx:framelease"),
+        port(name = frame, type_key = "styx:frame"),
         "target",
         "prior",
         "solve",
@@ -536,7 +536,7 @@ pub fn judge_views(session: &mut TargetSession, found: &[TargetView]) -> Calibra
 #[allow(clippy::type_complexity)]
 pub fn calibration_camera(
     _ctx: &Ctx,
-    frame: Arc<FrameLease>,
+    frame: &StyxFrame,
     target: Option<CalibrationTarget>,
     prior: Option<CameraPrior>,
     solve: Option<bool>,
@@ -555,6 +555,7 @@ pub fn calibration_camera(
     ),
     Fault,
 > {
+    let frame = lease_of(frame).map_err(node_error)?;
     let (width, height) = frame_size(&frame);
     let solve_now = rising(solve, &mut state.solve_high);
     let reset_now = rising(reset, &mut state.reset_high);

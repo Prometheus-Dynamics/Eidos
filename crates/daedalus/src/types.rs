@@ -44,7 +44,8 @@ use daedalus_types::{
 use eidos_aruco::{ArucoDetection2d, ArucoDetections, ArucoQuad, ArucoQuads, CompactRunImage};
 use eidos_core::{FrameLeaseCompat, MaskFrame};
 
-pub const FRAME_TYPE_KEY: &str = "styx:framelease";
+/// The key of a frame port: Styx's `styx:frame` ([`crate::frames::StyxFrame`]).
+pub const FRAME_TYPE_KEY: &str = crate::frames::FRAME_KEY;
 pub const MASK_TYPE_KEY: &str = "eidos:mask";
 pub const RUNS_TYPE_KEY: &str = "eidos:runs";
 pub const QUADS_TYPE_KEY: &str = "eidos:quads";

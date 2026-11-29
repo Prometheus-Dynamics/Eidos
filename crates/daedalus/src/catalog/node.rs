@@ -20,7 +20,7 @@ use eidos_core::catalog::{
     CatalogOp, OpDescriptor, OpInputs, OpOutputs, ParamKind, ParamSpec, ParamValue,
 };
 
-use super::kinds::{Context, OutputSlot, kind_spec};
+use super::kinds::{Context, OutputSlot, ValueRef, kind_spec};
 
 /// Most inputs or outputs a catalog op may have; registration refuses a
 /// descriptor with more.
@@ -214,13 +214,14 @@ impl OwnedStep for CatalogStep {
         }
 
         let mut context = Context::default();
-        let mut inputs: [Option<&dyn Any>; MAX_PORTS] = [None; MAX_PORTS];
+        // What each input cell carries: borrowed, or a frame's lease share.
+        let mut read: [Option<ValueRef<'_>>; MAX_PORTS] = [const { None }; MAX_PORTS];
         for ((port, cell), slot) in self
             .descriptor
             .inputs
             .iter()
             .zip(data_cells.iter())
-            .zip(inputs.iter_mut())
+            .zip(read.iter_mut())
         {
             if cell.state != SlotState::Full as u32 {
                 if port.optional {
@@ -246,6 +247,11 @@ impl OwnedStep for CatalogStep {
                     return StepEnd::Fault;
                 }
             }
+        }
+
+        let mut inputs: [Option<&dyn Any>; MAX_PORTS] = [None; MAX_PORTS];
+        for (input, value) in inputs.iter_mut().zip(read.iter()) {
+            *input = value.as_ref().map(ValueRef::get);
         }
 
         let Some(op) = self.op.as_mut() else {
@@ -276,7 +282,10 @@ impl OwnedStep for CatalogStep {
         }
 
         for (slot, out_cell) in self.outputs.iter_mut().zip(out_cells.iter_mut()) {
-            slot.push(out_cell, &context);
+            if let Err(reason) = slot.push(out_cell, &context) {
+                cx.fault(None, reason);
+                return StepEnd::Fault;
+            }
         }
         StepEnd::Done
     }

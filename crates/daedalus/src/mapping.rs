@@ -82,6 +82,7 @@ use eidos_mapping as mapping;
 use serde::{Deserialize, Serialize};
 
 use crate::aruco::Dictionary;
+use crate::frames::{StyxFrame, lease_of};
 use crate::retry::Retry;
 use crate::support::{OutputPool, frame_size, node_error};
 use crate::types::{
@@ -1261,7 +1262,7 @@ pub struct MappingState {
     builds: u64,
     /// The last frame the mapper took, which its tracker reads on the next
     /// tick.
-    previous: Option<Arc<FrameLease>>,
+    previous: Option<FrameLease>,
 }
 
 impl MappingState {
@@ -1574,7 +1575,7 @@ fn log_output(
     id = "eidos:mapping.live_map",
     summary = "Live mapper: camera pose and a growing map from tags and features, with per-tick deltas and rate-limited snapshots",
     inputs(
-        port(name = frame, type_key = "styx:framelease"),
+        port(name = frame, type_key = "styx:frame"),
         "calibration",
         "detections",
         "rejected",
@@ -1598,7 +1599,7 @@ fn log_output(
 )]
 #[allow(clippy::type_complexity)]
 pub fn mapping_live_map(
-    frame: Arc<FrameLease>,
+    frame: &StyxFrame,
     calibration: Option<&CameraCalibration>,
     detections: Option<Arc<Detections>>,
     rejected: Option<Arc<RejectedMarkers>>,
@@ -1627,6 +1628,7 @@ pub fn mapping_live_map(
     // An uncalibrated camera (`fx` or `fy` 0) is no calibration: the node
     // self-calibrates, with its lens as the hint.
     let lens = self_cal_lens(&config, calibration.as_ref());
+    let frame = lease_of(frame).map_err(node_error)?;
     let (width, height) = frame_size(&frame);
     let prior = self_cal_prior(calibration.as_ref(), lens, width, height)?;
     let calibration = calibration.filter(CameraCalibration::is_calibrated);
@@ -1838,7 +1840,7 @@ pub fn mapping_live_map(
         let shared_half = crate::aruco::shared_level(&frame, 1);
         // The frame is read in place, and the tracker reads the last tick's.
         let input = mapping::FrameInput::new(t_ns, &frame);
-        let input = match state.previous.as_deref() {
+        let input = match state.previous.as_ref() {
             Some(previous) => input.with_previous(previous),
             None => input,
         };
@@ -1873,7 +1875,7 @@ pub fn mapping_live_map(
         log_mapping("mapper recovered");
     }
     // The frame is the tracker's previous one on the next tick.
-    state.previous = Some(Arc::clone(&frame));
+    state.previous = Some(frame.share());
 
     let pose = state.poses.fill(
         || Ok::<_, Fault>(MapPose::default()),

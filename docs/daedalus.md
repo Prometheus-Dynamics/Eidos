@@ -12,16 +12,24 @@ eidos = { version = "1", features = ["daedalus"] }
 Frames are Styx `FrameLease`s (`styx-frame`). Styx `next` owns their
 Daedalus value in `styx-daedalus` (`StyxFrame`, type key `styx:frame`,
 `styx_daedalus::FRAME_KEY`); Styx `next` has no umbrella crate and no
-`StyxFramesPlugin` (Styx `docs/guide/dev-to-next.md`). Eidos's stage nodes
-take the frame as `styx:framelease` until `StyxFrame` exposes its planes
-(ask B1, [upstream-asks.md](upstream-asks.md)).
+`StyxFramesPlugin` (Styx `docs/guide/dev-to-next.md`). Eidos's frame ports
+take `styx:frame` (`crate::frames`, `types::FRAME_TYPE_KEY`), the key a Styx
+camera graph delivers. A `StyxFrame` is a counted foreign handle: making one
+from a lease (`frames::styx_frame`) copies nothing and, in steady state,
+allocates nothing, and a host feeds it with
+`Host::feed_foreign(port, frame.handle())`.
 
-The stage nodes take `FrameLease<()>` only. A graph value is matched by
-`TypeId` (`daedalus-value` `value.rs`), so a host pool's `FrameLease<M>`
-never matches a `styx:framelease` port, whatever the registration; the fix
-is Styx's one frame key `styx:frame`, whose `StyxFrame` holds an M-erased
-lease (TODO B15, waiting on Styx's FRAME-FOREIGN-VALUE), not a registration
-generic over `M`. Outside a graph the detectors take
+A node linked into the program reads the frame in place through its lease
+(`StyxFrame::lease`, shared as `FrameLease<()>`: one atomic increment). A
+frame without a lease in this build (made by another build) or whose
+metadata is not `()` faults the node with code 107
+(`INVALID_FRAME_DESCRIPTOR`) and a named reason; reading a plugin-built
+frame through its entry and bytes is the next item (PLUGIN-FRAME-READ), and
+a host pool's `FrameLease<M>` with other metadata stays TODO B15. Frames of
+one pool buffer are told apart by their generation (styx:frame v2), so the
+shared pyramid levels are keyed on (pool, buffer, generation). A catalog
+node's frame output is refilled in place once the graph lets it go
+(`StyxFrame::try_reclaim`). Outside a graph the detectors take
 `FrameLease<M>` directly.
 
 ## Registering the nodes
@@ -43,7 +51,8 @@ eidos::daedalus::register(&mut registry)?;
 let graph = detector_graph(&DetectorTemplate::apriltag())?;
 let planned = plan(&graph, &registry, &[&CpuBackend], &Config::default())?;
 let mut host = LoadedHost::load(planned, LoadOptions::default())?;
-host.host().feed_typed(ports::FRAME, Arc::clone(&frame))?;
+let value = eidos::daedalus::frames::styx_frame(frame.share()).expect("frame value");
+host.host().feed_foreign(ports::FRAME, value.into_handle())?;
 host.step()?;
 let detections = host.host().take::<Detections>(ports::DETECTIONS)?;
 ```
@@ -663,8 +672,8 @@ corners on its foreground, which is how a region of interest is given.
 
 | Node id | Inputs | Outputs | Config |
 | --- | --- | --- | --- |
-| `eidos:features.detect_points` | `frame`: `styx:framelease`, `mask`: `eidos:mask` (optional) | `points`: `eidos:image_points` | none: Shi-Tomasi, 200 points at least 8 px apart, 32 px cells with 2 points each, quality 0.01, block 3 (fixed; `FeaturePointsConfig::default()`) |
-| `eidos:features.track` | `frame`: `styx:framelease`, `mask`: `eidos:mask` (optional) | `tracks`: `eidos:feature_tracks` | `window_radius` (7), `pyramid_levels` (4), `max_iterations` (10), `epsilon` (0.01), `min_eigenvalue` (0.001): the LK tracker's window and iteration limits, with a stricter threshold, see below. The detection and replenishment settings are fixed (the detection defaults above, replenish below 0.8 of 200 points, every 5 ticks, 48 cells a tick) |
+| `eidos:features.detect_points` | `frame`: `styx:frame`, `mask`: `eidos:mask` (optional) | `points`: `eidos:image_points` | none: Shi-Tomasi, 200 points at least 8 px apart, 32 px cells with 2 points each, quality 0.01, block 3 (fixed; `FeaturePointsConfig::default()`) |
+| `eidos:features.track` | `frame`: `styx:frame`, `mask`: `eidos:mask` (optional) | `tracks`: `eidos:feature_tracks` | `window_radius` (7), `pyramid_levels` (4), `max_iterations` (10), `epsilon` (0.01), `min_eigenvalue` (0.001): the LK tracker's window and iteration limits, with a stricter threshold, see below. The detection and replenishment settings are fixed (the detection defaults above, replenish below 0.8 of 200 points, every 5 ticks, 48 cells a tick) |
 
 `eidos:image_points` is `{points: [{x, y}], image: {width, height}}`. Detection
 always sets `image` (the size of the frame the points are in). `image` is
@@ -869,7 +878,7 @@ rate-limited snapshot of the whole map, and the tick's timing.
 
 | Port | Type | Notes |
 | --- | --- | --- |
-| `frame` | `styx:framelease` | GREY luma, read in place |
+| `frame` | `styx:frame` | GREY luma, read in place |
 | `calibration` | `eidos:camera_calibration` (optional) | absent: the node self-calibrates (the window closes on the views' diversity, see below) and reports no pose meanwhile |
 | `detections`, `rejected`, `refined_corners` | `eidos:detections`, `eidos:rejected_markers`, `eidos:refined_corners` (optional) | the outputs of a tracked detector group (or the detector group), taken together; `detections` is required when either of the others is connected |
 | `extrinsics` | `eidos:camera_extrinsics` (optional) | `rig_from_camera`; adds `rig` to the pose |
@@ -1059,7 +1068,7 @@ target kind). `calibration.camera` is not `shareable`: it owns the kept views.
 
 | Port | Type | Notes |
 | --- | --- | --- |
-| `frame` | `styx:framelease` | GREY luma, read in place (live or replayed) |
+| `frame` | `styx:frame` | GREY luma, read in place (live or replayed) |
 | `target` | `eidos:calibration_target` (optional) | what to look for; without one the node keeps no views and `view.reason` is `no_target` |
 | `prior` | `eidos:camera_prior` (optional) | a camera of the same make and lens (`fx`, `fy`, `cx`, `cy`, `k1` to `k4`, `p1`, `p2`, `width`, `height`, `sigma`, `sigma_principal`, `sigma_distortion`); used with a fixed `lens_model` only |
 | `solve` | `bool` (optional) | a solve on the rising edge (held high is one solve) |
@@ -1476,7 +1485,7 @@ converting.
 | `eidos:bit_grids` | `eidos_aruco::catalog::PackedBitGrids` | opaque, inspected | Sampled marker bit grids |
 | `eidos:correspondences`, `eidos:residuals` | `eidos_calibration` values | opaque, inspected | 3D-2D point pairs; reprojection residuals |
 
-Catalog nodes hand frames on as Styx frames (`styx:framelease`) and masks as
+Catalog nodes hand frames on as Styx frames (`styx:frame`) and masks as
 `eidos:mask`; their enum parameters are inline enum ports, not named types.
 The Eidos values (`eidos:contours` and the others without a wrapper) are
 registered as foreign types under their keys, each with an inspection

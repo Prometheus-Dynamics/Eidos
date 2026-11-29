@@ -64,13 +64,9 @@ fn tick(
     b.to_host("mask_prep", "mask", "mask");
     b.to_host("runs", "runs", "runs");
     let mut host = compile(&registry, b.build());
-    host.host()
-        .feed_typed("frame", Arc::clone(frame))
-        .expect("feed frame");
+    common::feed_frame(host.host(), "frame", frame);
     if let Some(level) = level {
-        host.host()
-            .feed_typed("level", Arc::clone(level))
-            .expect("feed level");
+        common::feed_frame(host.host(), "level", level);
     }
     let report = host.step().expect("tick");
     if report.faults != 0 {

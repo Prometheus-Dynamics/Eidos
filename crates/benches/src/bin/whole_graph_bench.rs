@@ -233,7 +233,12 @@ fn main() -> Result<(), BoxError> {
         let frame = grey_frame(&clip.pixels, args.width, args.height, t_ns);
         let started = Instant::now();
         host.host()
-            .feed_typed(ports::FRAME, frame)
+            .feed_foreign(
+                ports::FRAME,
+                eidos_daedalus::frames::styx_frame(frame.share())
+                    .expect("frame value")
+                    .into_handle(),
+            )
             .map_err(|e| format!("{e:?}"))?;
         let _report = host.step().map_err(|e| format!("{e:?}"))?;
         if let Some(fault) = host.fault_reports().next() {
