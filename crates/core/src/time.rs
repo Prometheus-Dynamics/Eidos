@@ -1,8 +1,8 @@
 //! Stage timings: [`Instant`] for every Eidos crate.
 //!
 //! With `std` it is `std::time::Instant`, unchanged. Without `std` it reads
-//! the platform clock the application gave Styx
-//! ([`set_platform_clock`], monotonic nanoseconds); when none was given,
+//! the platform clock the application set with Eidos's own hook
+//! ([`set_platform_clock`], monotonic nanoseconds); when none was set,
 //! every instant is zero and every duration is zero. Nothing has to be set:
 //! timings are diagnostics, and the operations never read the clock for
 //! their results.
