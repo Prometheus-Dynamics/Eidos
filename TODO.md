@@ -355,6 +355,7 @@ The alpha is for the Raze (CM5) only. Vision runs on the CPU (decision 4). Timin
 
 ## C+. Sore thumbs (logged, not scheduled)
 
+- [ ] **Fault: `depth.stereo_block_matching` and `depth.stereo_sgbm` time out under op-icount's qemu (900.1 s each).** Seen 2026-11-29 in `UPDATE=1 scripts/op-icount-check.sh eidos-core` (qemu-aarch64 `-cpu cortex-a76`, 1280x800, load about 65): `error: timeout 900.1s` for both, so neither has a baseline row. The host sweep's counts per call are 2979M and 3094M instructions (`docs/op-metrics.md`). Logged, not fixed (coordinator 2026-11-29).
 - [ ] **One eidos-daedalus test binary runs about 350 s** (seen 2026-11-29 in the EIDOS-TYPED-LEASE checks, `cargo test -p eidos-daedalus` 701 s wall): over the one-minute rule. Logged after the speed push ended; not fixed in that lane.
 
 ## E. Deferred
