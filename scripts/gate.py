@@ -337,6 +337,34 @@ def is_text(path, code):
 COMPILED = "not-run(compiled-only)"
 
 
+def partial_note(status):
+    """What a partial green leaves out, for the GATE line: each lane not passed, grouped by why,
+    a whole group named `group:*` (`bare:* compile-only, full run behind; armv7:neon0 behind`).
+    Empty when every lane passed. The trailer is unchanged; this only names the partial."""
+    why = {}
+    for v in ALL:
+        value = status.get(v, "not-run(behind)")
+        if lane_ok(value):
+            continue
+        if value == COMPILED:
+            reason = "compile-only, full run behind"
+        else:
+            m = re.fullmatch(r"not-run\((.*)\)", value)
+            reason = m.group(1) if m else value
+        why.setdefault(reason, []).append(v)
+    parts = []
+    for reason, lanes in why.items():
+        names = []
+        for group, variants in LANES.items():
+            mine = [v for v in lanes if v.split(":", 1)[0] == group]
+            if mine and len(mine) == len(variants):
+                names.append(f"{group}:*")
+            else:
+                names.extend(mine)
+        parts.append(f"{', '.join(names)} {reason}")
+    return "; ".join(parts)
+
+
 def lane_ok(value):
     """A Gate-Lanes value that counts as passed: `passed` or `passed(N-of-M-reused)`
     (the shared grammar), or `reused`, which trailers written before it carry."""
@@ -1153,7 +1181,8 @@ def cmd_run(a):
     trailer = trailer_of(status)
     write_record(tree, base, trailer, green)
     summary = ", ".join(f"{v} {status[v]}" for v in [*ALL, *sorted(k for k in status if k.startswith("step:"))])
-    print(f"GATE {'green' if green else 'RED'}{' (partial)' if partial and green else ''}: {summary}")
+    note = partial_note(status) if partial and green else ""
+    print(f"GATE {'green' if green else 'RED'}{f' (partial: {note})' if note else ''}: {summary}")
     if green and not a.catch_up:
         print("Commit with these trailers (scripts/gate.sh --trailer prints them again):")
         print(trailer)

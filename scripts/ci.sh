@@ -46,7 +46,7 @@ echo "==> Checking that no code reads the gate's own settings (EIDOS_GATE_*, EID
 "$root_dir/scripts/check-gate-env.sh"
 
 echo "==> Testing the gate: verify-push (docs and notes cost no gate run), and no false pass"
-python3 -m unittest -q "$root_dir/scripts/tests/test_gate_verify_push.py" "$root_dir/scripts/tests/test_gate_false_pass.py" "$root_dir/scripts/tests/test_gate_checkout.py" "$root_dir/scripts/tests/test_gate_cargo_home.py" "$root_dir/scripts/tests/test_gate_rekey.py" "$root_dir/scripts/tests/test_shipped_paths.py" "$root_dir/scripts/tests/test_nice_run.py" "$root_dir/scripts/tests/test_dylib_load.py"
+python3 -m unittest -q "$root_dir/scripts/tests/test_gate_verify_push.py" "$root_dir/scripts/tests/test_gate_false_pass.py" "$root_dir/scripts/tests/test_gate_checkout.py" "$root_dir/scripts/tests/test_gate_cargo_home.py" "$root_dir/scripts/tests/test_gate_rekey.py" "$root_dir/scripts/tests/test_gate_partial.py" "$root_dir/scripts/tests/test_shipped_paths.py" "$root_dir/scripts/tests/test_nice_run.py" "$root_dir/scripts/tests/test_dylib_load.py"
 
 if [ "$only" = checks ]; then
     echo "CI_DONE checks"
