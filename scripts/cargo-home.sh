@@ -38,10 +38,21 @@ fetch_key() {
     } | sha256sum | cut -c1-64
 }
 
-# The config every build and run home holds: offline, sources replaced by vendor/.
+# The config every build and run home holds: offline, sources replaced by vendor/, and
+# HOME's path remapped to `cargo-home` in everything rustc writes (panic locations,
+# debug info), so no shipped binary holds this machine's path to a dependency's
+# sources (scripts/check-shipped-paths.sh). The gate and every build in these homes
+# read the same flags; trim-paths would do it per profile but is unstable on the
+# pinned toolchain. A lane that sets its target's own RUSTFLAGS replaces these.
 home_config() {
+    local real flags
+    real=$(cd "$home" && pwd -P)
+    case "$home$real" in *'"'* | *\\*) echo "cargo-home: $home: a quote or backslash in the path" >&2; exit 2 ;; esac
+    flags="\"--remap-path-prefix=${home%/}=cargo-home\""
+    [ "$real" = "${home%/}" ] || flags="$flags, \"--remap-path-prefix=$real=cargo-home\""
     printf '%s\n' "# Written by scripts/cargo-home.sh: a home of the gate's cargo home $home." \
-        "[net]" "offline = true" "[cache]" 'auto-clean-frequency = "never"' ""
+        "[net]" "offline = true" "[cache]" 'auto-clean-frequency = "never"' \
+        "[build]" "rustflags = [$flags]" ""
     cat "$home/vendor.toml"
 }
 

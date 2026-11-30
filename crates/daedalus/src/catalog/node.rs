@@ -12,10 +12,10 @@ use std::sync::Arc;
 
 use daedalus::layers::graph::Lit;
 use daedalus_abi::{OwnedStep, Slot as AbiSlot, SlotState, Slots, Step, StepCx, StepEnd};
-use daedalus_cpu::steps::{CpuStepBody, Setup, field as setup_field};
+use daedalus_cpu::steps::{CpuStepBody, Setup};
 use daedalus_registry::{OwnedBody, OwnedDecl, OwnedPort, TypeRef};
 use daedalus_runner::{read_inline, typed_view};
-use daedalus_types::{Literal, Scalar, TypeExpr};
+use daedalus_types::{Scalar, TypeExpr};
 use eidos_core::catalog::{
     CatalogOp, OpDescriptor, OpInputs, OpOutputs, ParamKind, ParamSpec, ParamValue,
 };
@@ -49,19 +49,6 @@ fn param_from_lit(lit: &Lit, spec: &ParamSpec) -> Option<ParamValue> {
             name,
             payload: None,
         } => spec.variant(name)?,
-        _ => return None,
-    };
-    spec.coerce(raw)
-}
-
-/// Converts a Daedalus plan constant [`Literal`] into a coerced [`ParamValue`].
-fn param_from_literal(lit: &Literal, spec: &ParamSpec) -> Option<ParamValue> {
-    let raw = match lit {
-        Literal::Bool(v) => ParamValue::Bool(*v),
-        Literal::Int(v) => ParamValue::Int(*v),
-        Literal::Float(v) => ParamValue::Float(*v),
-        Literal::Str(s) => spec.variant(s)?,
-        Literal::Enum(name, None) => spec.variant(name)?,
         _ => return None,
     };
     spec.coerce(raw)
@@ -124,7 +111,6 @@ struct CatalogStep {
 
 impl CatalogStep {
     fn from_setup(descriptor: &'static OpDescriptor, setup: &Setup<'_>) -> Result<Self, String> {
-        let const_fields = setup.config_fields();
         let mut defaults = Vec::with_capacity(descriptor.params.len());
         for spec in descriptor.params {
             let direct = setup
@@ -139,8 +125,8 @@ impl CatalogStep {
                         descriptor.name, spec.name
                     )
                 })?
-            } else if let Some(lit) = setup_field(&const_fields, spec.name) {
-                param_from_literal(lit, spec).ok_or_else(|| {
+            } else if let Some(lit) = setup.config_field(spec.name) {
+                param_from_lit(lit, spec).ok_or_else(|| {
                     format!(
                         "{}: invalid constant for parameter `{}`",
                         descriptor.name, spec.name

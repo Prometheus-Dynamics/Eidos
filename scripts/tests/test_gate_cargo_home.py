@@ -104,6 +104,26 @@ class Homes(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in (runs / s).iterdir()), ["config.toml"], "no sources in a run home")
             self.assertEqual((runs / s / "config.toml").read_text(), build)
 
+    def test_every_home_remaps_the_cargo_home_out_of_what_rustc_writes(self):
+        # A panic location in a vendored crate would otherwise ship this machine's path
+        # (scripts/check-shipped-paths.sh); the gate and every build read the same flags.
+        self.script("fetch", str(self.home))
+        runs = pathlib.Path(self.script("runs", str(self.home), "1").stdout.strip())
+        flags = [f'"--remap-path-prefix={p}=cargo-home"'
+                 for p in dict.fromkeys([str(self.home), str(self.home.resolve())])]
+        expected = "rustflags = [" + ", ".join(flags) + "]"
+        for config in (self.home / "build" / "config.toml", runs / "s1" / "config.toml"):
+            text = config.read_text()
+            self.assertIn("[build]\n" + expected + "\n", text, config)
+
+    def test_a_home_reached_through_a_link_remaps_both_paths(self):
+        link = self.tmp / "link"
+        link.symlink_to(self.home)
+        self.script("fetch", str(link))
+        build = (self.home / "build" / "config.toml").read_text()
+        self.assertIn(f'"--remap-path-prefix={link}=cargo-home", '
+                      f'"--remap-path-prefix={self.home.resolve()}=cargo-home"', build)
+
     def test_sources_are_vendored_again_only_when_the_fetch_changes(self):
         self.script("fetch", str(self.home))
         self.script("fetch", str(self.home))

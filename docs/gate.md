@@ -198,8 +198,12 @@ the builds, and one of `cargo-home/runs/sN` for each emulated run side by side.
 Cargo takes the package cache's lock even offline, so runs side by side in one
 home wait on each other; and cargo fingerprints a dependency by the absolute
 path of its sources, so a run whose home put the sources elsewhere (a copy of
-the home) would rebuild every dependency the build compiled. Binaries hold the
-`vendor` paths. Which home a run uses is not a key input (`CARGO_HOME`,
+the home) would rebuild every dependency the build compiled. The same
+`config.toml` remaps the home's path to `cargo-home` in everything rustc writes
+(`--remap-path-prefix` in `build.rustflags`; `trim-paths` is unstable on the
+pinned toolchain), so binaries name a dependency's sources as
+`cargo-home/vendor/...` and the gate's shipped builds and every other build in
+these homes take the same flags (`step:shipped-paths`). Which home a run uses is not a key input (`CARGO_HOME`,
 `EIDOS_CARGO_HOME`, `EIDOS_CARGO_RUN_HOMES`); the sources are the lock files',
 and what is built from them is keyed by content.
 
