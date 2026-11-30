@@ -30,9 +30,12 @@ here, through its `styx:frame` entry and bytes (`StyxFrame::entry`,
 cannot map for the CPU faults the node with code 103
 (`FrameNotReadable`), and a frame of another build whose entry is not a
 frame's (no size, too many planes) with 107 and a named reason. The
-catalog's op nodes and `mapping.live_map` still read a `FrameLease<()>`
-(`frames::lease_of`) and refuse the other frames with 107 by name (items
-CATALOG-FRAME-REF and the mapping frame read).
+catalog's op nodes read their frame inputs the same way. `mapping.live_map`
+also holds each frame for the next tick, where its tracker reads it as the
+previous frame: it hands the mapper an owned `eidos_mapping::MapFrame` (a
+share of the lease, `()` or erased, or for a frame of another build its
+`styx:frame` value in a reused `FrameHolder`), so nothing is copied for any
+kind of frame either.
 
 Frames of one pool buffer are told apart by their generation (styx:frame
 v2), so the pyramid levels the mask stages share are keyed on (pool, buffer,

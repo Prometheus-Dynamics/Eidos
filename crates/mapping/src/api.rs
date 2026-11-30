@@ -18,7 +18,7 @@
 //! - Frame indices count the frames given to [`crate::LiveMapper::process`],
 //!   from 0.
 
-use eidos_core::FrameLease;
+use eidos_core::FrameRef;
 use eidos_frame::BorrowedLuma;
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -29,6 +29,7 @@ use eidos_calibration::{
 };
 use eidos_estimation::PoseSigma;
 
+use crate::held::MapFrame;
 use crate::mapper::TrajectoryRecord;
 
 /// Errors from the mapper and the calibrator.
@@ -310,27 +311,20 @@ pub struct RelativeMotion {
 
 /// The pixels of one [`FrameInput`].
 pub enum FrameSource<'a> {
-    /// The caller's frame, read in place for the tick.
-    Frame(&'a FrameLease),
+    /// The caller's frame, read in place for the tick (see [`FrameInput::new`]).
+    Frame(FrameRef<'a>),
+    /// A frame the mapper holds past the tick, read in place (see
+    /// [`FrameInput::held`]).
+    Held(MapFrame),
     /// A grey view the mapper copies (see [`FrameInput::copied`]).
     CopyOf(BorrowedLuma<'a>),
-}
-
-impl FrameSource<'_> {
-    /// Re-borrows this frame source without moving it.
-    pub fn as_borrowed(&self) -> FrameSource<'_> {
-        match self {
-            Self::Frame(frame) => FrameSource::Frame(frame),
-            Self::CopyOf(grey) => FrameSource::CopyOf(grey.as_borrowed()),
-        }
-    }
 }
 
 /// A half-size level of the frame offered to the mapper (see
 /// [`FrameInput::half`]).
 #[derive(Clone, Copy)]
 pub struct HalfLevel<'a> {
-    pub level: &'a FrameLease,
+    pub level: FrameRef<'a>,
     /// The caller vouches that `level` is the frame's 2x2 box reduction, so
     /// the sampled check is skipped.
     pub trusted: bool,
@@ -348,9 +342,10 @@ pub struct FrameInput<'a> {
     pub frame: FrameSource<'a>,
     /// The frame given to the previous successful [`FrameInput`] of this
     /// mapper, which the tracker reads. The caller keeps it alive across the
-    /// tick; `None` tracks nothing this frame. Unused by [`FrameInput::copied`]
-    /// frames (the mapper holds its own copy).
-    pub previous: Option<&'a FrameLease>,
+    /// tick; `None` tracks nothing this frame. Unused by [`FrameInput::held`]
+    /// and [`FrameInput::copied`] frames (the mapper holds the previous one
+    /// itself).
+    pub previous: Option<FrameRef<'a>>,
     /// The half-size level the tag detector and the map-guided search read:
     /// used when it is the frame's 2x2 box reduction (checked on sampled rows
     /// unless trusted), else built by the mapper. `None` offers the frame's
@@ -381,14 +376,33 @@ pub struct FrameInput<'a> {
 
 impl<'a> FrameInput<'a> {
     /// A frame read in place, with the mapper's own detector and no
-    /// constraints. Nothing of it is copied per frame. The tracker reads the
+    /// constraints: an Eidos lease (`&FrameLease`) or any borrowed
+    /// [`FrameRef`]. Nothing of it is copied per frame. The tracker reads the
     /// previous frame too: give it with [`Self::with_previous`] and keep it
     /// alive for the tick.
-    pub fn new(t_ns: i64, frame: &'a FrameLease) -> Self {
-        Self::from_source(t_ns, FrameSource::Frame(frame))
+    ///
+    /// The one copy on this path: with a map budget set
+    /// ([`MapperConfig::map_budget_us`]), a commit the budget defers past the
+    /// tick cannot keep a frame lent for one call, so it holds a copy of the
+    /// frame's luma. [`Self::held`] never copies; a host feeding camera
+    /// frames (a graph node included) uses it for every frame.
+    pub fn new(t_ns: i64, frame: impl Into<FrameRef<'a>>) -> Self {
+        Self::from_source(t_ns, FrameSource::Frame(frame.into()))
     }
 
-    /// For callers without a [`FrameLease`]; copies the frame. The mapper
+    /// A frame the mapper holds past the tick, read in place: an Eidos lease,
+    /// a share of a lease of any metadata, or a caller's [`FrameHolder`]
+    /// (a frame of another build). The mapper keeps it as the next frame's
+    /// previous frame (so [`FrameInput::previous`] is not used), and a
+    /// commit the map budget leaves queued holds another share of it.
+    /// Nothing of it is ever copied.
+    ///
+    /// [`FrameHolder`]: crate::FrameHolder
+    pub fn held(t_ns: i64, frame: impl Into<MapFrame>) -> Self {
+        Self::from_source(t_ns, FrameSource::Held(frame.into()))
+    }
+
+    /// For callers without a [`FrameLease`](eidos_core::FrameLease); copies the frame. The mapper
     /// then holds the copy as the next frame's previous frame. Prefer
     /// [`Self::new`].
     pub fn copied(t_ns: i64, grey: BorrowedLuma<'a>) -> Self {
@@ -410,16 +424,16 @@ impl<'a> FrameInput<'a> {
     }
 
     /// The frame this mapper was last given (see [`FrameInput::previous`]).
-    pub fn with_previous(mut self, previous: &'a FrameLease) -> Self {
-        self.previous = Some(previous);
+    pub fn with_previous(mut self, previous: impl Into<FrameRef<'a>>) -> Self {
+        self.previous = Some(previous.into());
         self
     }
 
     /// A half-size level of the frame, used if it passes the sampled box
     /// check (see [`FrameInput::half`]).
-    pub fn with_half(mut self, level: &'a FrameLease) -> Self {
+    pub fn with_half(mut self, level: impl Into<FrameRef<'a>>) -> Self {
         self.half = Some(HalfLevel {
-            level,
+            level: level.into(),
             trusted: false,
         });
         self
@@ -427,9 +441,9 @@ impl<'a> FrameInput<'a> {
 
     /// [`FrameInput::with_half`] for a level known to be the frame's 2x2 box
     /// reduction: no check.
-    pub fn with_trusted_half(mut self, level: &'a FrameLease) -> Self {
+    pub fn with_trusted_half(mut self, level: impl Into<FrameRef<'a>>) -> Self {
         self.half = Some(HalfLevel {
-            level,
+            level: level.into(),
             trusted: true,
         });
         self

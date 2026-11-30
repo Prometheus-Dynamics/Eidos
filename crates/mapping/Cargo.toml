@@ -18,6 +18,7 @@ eidos-estimation = { workspace = true, features = ["std"] }
 eidos-features = { workspace = true, features = ["std"] }
 eidos-motion = { workspace = true, features = ["std"] }
 serde_json.workspace = true
+styx-frame = { workspace = true, features = ["std"] }
 
 [dev-dependencies]
 # Conformance evidence for the acceleration inventory (eidos-accel-registry).

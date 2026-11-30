@@ -934,6 +934,7 @@ dependencies = [
  "eidos-frame",
  "eidos-motion",
  "serde_json",
+ "styx-frame",
 ]
 
 [[package]]

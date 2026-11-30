@@ -16,8 +16,7 @@
 //!   [`StyxFrame::bytes`]).
 //!
 //! None of them copies a pixel or allocates. [`lease_of`] is the `FrameLease`
-//! for the readers that need one (the catalog's ops, the mapper), and refuses
-//! the other frames by name.
+//! for a reader that needs one, and refuses the other frames by name.
 
 use std::sync::Arc;
 
@@ -223,6 +222,21 @@ pub fn read_frame(frame: &StyxFrame) -> Result<FrameRead<'_>, EidosError> {
 
 /// A frame of another build, through the `styx:frame` interface.
 fn foreign(frame: &StyxFrame) -> Result<Read<'_>, EidosError> {
+    let (entry, kind) = foreign_entry(frame)?;
+    let bytes = frame
+        .bytes()
+        .ok_or(EidosError::FrameNotReadable { residency: kind })?;
+    Ok(Read::Foreign {
+        entry,
+        bytes,
+        kind,
+        fd: frame.buffer().fd,
+    })
+}
+
+/// The entry and memory kind of a frame of another build, rebuilt from its
+/// `styx:frame` interface record (see [`read_frame`] for the refusals).
+pub(crate) fn foreign_entry(frame: &StyxFrame) -> Result<(FrameEntry, MemoryKind), EidosError> {
     let record = frame.entry();
     let buffer = frame.buffer();
     let kind = match buffer.kind {
@@ -258,15 +272,10 @@ fn foreign(frame: &StyxFrame) -> Result<Read<'_>, EidosError> {
             reason: FOREIGN_FRAME_EMPTY,
         })?;
     let format = MediaFormat::with_defaults(FourCc::new(record.fourcc.to_le_bytes()), resolution);
-    let bytes = frame
-        .bytes()
-        .ok_or(EidosError::FrameNotReadable { residency: kind })?;
-    Ok(Read::Foreign {
-        entry: FrameEntry::new(record.id, record.timestamp_ns, format, layouts),
-        bytes,
+    Ok((
+        FrameEntry::new(record.id, record.timestamp_ns, format, layouts),
         kind,
-        fd: buffer.fd,
-    })
+    ))
 }
 
 /// `lease` as a `styx:frame` value: one share of its buffer, its pool's

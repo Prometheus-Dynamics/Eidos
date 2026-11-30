@@ -5,6 +5,14 @@ All notable changes to this workspace should be documented in this file.
 The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
+- **Mapping: `mapping.live_map` reads any `styx:frame` and holds it across ticks with no copy (MAPPING-FRAME-READ).** eidos-mapping gets an owned frame holder, `MapFrame`: an Eidos lease, a share of an `ErasedLease` (a lease of any metadata), or a caller's `Arc<dyn FrameHolder>` that gives a `FrameRef` each tick (a frame of another build). The mapper's previous frame and deferred commits hold a `MapFrame`; `FrameInput::held` hands one over. The node passes a `()` lease as a lease, any other metadata as an erased share, and another build's frame as a pooled holder (reused once its count drops to 1, so no steady-state allocation). Before, HostMeta leases and frames of another build faulted with 107 on every tick. Mapper output on `()` leases is unchanged: the synth replay is byte-equal apart from wall-clock fields (seed 0, noise seeds 1 and 2, budget 0), and the synth-only mapper gate (10 seeds) passes with every cell worse-by +0.
+  API:
+  - new `eidos_mapping::{MapFrame, FrameHolder, MapFrameRead}`, `FrameInput::held`, `FrameSource::Held`;
+  - the `FrameInput` constructors take `impl Into<FrameRef>`, `FrameInput::previous` and `HalfLevel::level` are `FrameRef`s, and `FrameSource::Frame` holds a `FrameRef`; `&FrameLease` callers compile unchanged;
+  - removed `FrameSource::as_borrowed` (no callers);
+  - a borrowed frame (`FrameInput::new`) with a map budget still holds a copy of its luma for a commit deferred past the tick (documented at `FrameInput::new`); that copy now takes one allocation fewer. `FrameInput::held` never copies.
+  Pyramid half levels are shared only for `()` leases, as for the other nodes. `eidos_daedalus::frames::lease_of` has no caller left and stays as public API.
+  Tests: `crates/daedalus/tests/plugin_frame_read_mapping.rs` (every kind of frame, outputs bit-equal to the `()` run, at least 20 of 40 ticks posed, no extra warm allocation) and `plugin_frame_read_mapping_held.rs` (the held previous frame is the right kind at the source buffer's address; with map budget 0 the previous and deferred frames held as Relay holders and as HostMeta erased shares give ticks and snapshots equal to the `()` run).
 - **Daedalus: catalog op nodes read any `styx:frame` in place as a borrowed `FrameRef`: a `()` lease, a `FrameLease<M>` of any metadata and another build's frame (CATALOG-FRAME-REF).** Each frame input is opened once per tick through `frames::read_frame` and handed to the op as a `FrameRef`; nothing is copied and steady-state allocation is unchanged. Before, every frame-reading catalog node refused a non-`()` frame with `input type mismatch`. Frame outputs are unchanged (`&mut FrameLease`).
   API:
   - op argument structs hold frame inputs as `FrameRef<'a>`, one type per op (color 14, filter 5, frame 2, geometry 15, io 5, mask 9, motion 12 structs); callers write `(&lease).into()`;
@@ -14,7 +22,7 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   - new in eidos-frame: `catalog::FrameSize`.
   op-icount: one row rebaselined, `motion.sparse_lucas_kanade` 2714 -> 2651 (-2.32%): the plan path passes the frames through as `FrameRef` instead of building one from the lease per call.
   Tests: `crates/daedalus/tests/plugin_frame_read_catalog.rs` runs every generated catalog node with a frame input (117, in 9 op crates) on the three kinds and requires bit-equal outputs and no extra allocation; `plugin_frame_read_catalog_address.rs` checks each kind is read at the source buffer's first pixel and covers the detector nodes. eidos-frame (the adapter layer) and eidos-io (frame outputs only) have no frame-reading catalog op.
-  Still on `FrameLease<()>` with the named 107: `mapping.live_map` (MAPPING-FRAME-READ).
+  Still on `FrameLease<()>` with the named 107: `mapping.live_map` (MAPPING-FRAME-READ, since closed).
 - **Daedalus: frame-reading nodes read any `styx:frame` in place: another build's (a plugin's host) and any pool metadata (closes TODO B9 and B15).** Until now these nodes faulted with 107 on a frame without a lease in this build ("frame was made by another build") and on a lease whose pool metadata is not `()`. The nodes are the ArUco mask (frame and `level` input), decode and tracked stages, `calibration.camera`, `features.detect_points`, `features.track` and `dense.map`. They now read a borrowed `eidos_core::FrameRef` from `eidos_daedalus::frames::read_frame`:
   - a frame of this build with `()` metadata, through its lease (one more share, as before);
   - one with other metadata (`FrameLease<M>`), through its erased lease's entry and a CPU read window, with no downcast;
@@ -30,7 +38,7 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   - new `frames::{FrameRead, read_frame, IntoFrameRef}` and `feature_tracks::FeatureFrame`;
   - new `eidos_motion::SparseLucasKanadeFrames` and `track_chained_pyramid_frames_into` (the LK internals read `FrameRef`);
   - new `eidos_detectors::calibration_target::TargetDetector::detect_ref`.
-  Still on `FrameLease<()>` with the named 107: the catalog op nodes (CATALOG-FRAME-REF, since closed) and `mapping.live_map` (MAPPING-FRAME-READ).
+  Still on `FrameLease<()>` with the named 107: the catalog op nodes (CATALOG-FRAME-REF, since closed) and `mapping.live_map` (MAPPING-FRAME-READ, since closed).
   Tests:
   - `crates/daedalus/tests/plugin_frame_read.rs` (9 tests) feeds every node group a `FrameLease<()>`, a `FrameLease<HostMeta>` and a frame of another build (its own `styx:frame` table, as a plugin's host gives it). Each output is first shown non-trivial on the `()` lease (tags, mask pixels and runs, corners and tracks, a dense keyframe, a detected target), then the kinds must be bit-equal. Calibration covers the tags, chessboard and ChArUco targets at the node and through `detect_ref`. On the tree before the change, the 7 original tests failed with 107.
   - `plugin_frame_read_levels.rs` (9 tests) checks reads in place with zero allocations, triggers each of the three refusals with a colliding pair, and checks allocation-free steady ticks.
