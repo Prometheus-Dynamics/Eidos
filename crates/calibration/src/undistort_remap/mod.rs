@@ -18,6 +18,7 @@
 //! mode decides what they read: `Clamp` replicates the nearest edge pixel.
 //! [`UndistortRemap::outside_source_count`] reports how many there are.
 
+use crate::camera::with_lens_distortion;
 use crate::{
     CalibrationStatus, CameraCalibration, CameraIntrinsics, PixelCoordinate, Point2,
     RotationMatrix3, distort_norm, undistort_norm, unproject_pixel,
@@ -249,16 +250,17 @@ pub fn distort_points(
     calibration: &CameraCalibration,
     new_intrinsics: CameraIntrinsics,
 ) -> Vec<Option<PixelCoordinate>> {
-    points
-        .iter()
-        .map(|&pixel| {
-            let normalized = new_intrinsics.normalize(pixel);
-            let distorted =
-                distort_norm(normalized, calibration.distortion, calibration.lens_model);
-            let source = calibration.intrinsics.project_normalized(distorted);
-            (source.u.is_finite() && source.v.is_finite()).then_some(source)
-        })
-        .collect()
+    with_lens_distortion!(calibration.lens_model, |distort| {
+        points
+            .iter()
+            .map(|&pixel| {
+                let normalized = new_intrinsics.normalize(pixel);
+                let distorted = distort(normalized, calibration.distortion);
+                let source = calibration.intrinsics.project_normalized(distorted);
+                (source.u.is_finite() && source.v.is_finite()).then_some(source)
+            })
+            .collect()
+    })
 }
 
 /// The undistorted normalized point of each source border sample, grouped by

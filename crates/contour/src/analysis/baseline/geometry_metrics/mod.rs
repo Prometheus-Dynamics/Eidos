@@ -351,11 +351,13 @@ pub(crate) fn distance(a: PointI, b: PointI) -> f32 {
 }
 
 pub(crate) fn metric_value(metric: LargestContourMetric, contour: &Contour) -> f32 {
-    let measurement = measure_contour(contour);
+    // The bounds scan only where the metric reads it: the other arms never
+    // did, and a caller with a run-time metric would otherwise pay for it.
     match metric {
-        LargestContourMetric::PointCount => measurement.point_count as f32,
+        LargestContourMetric::PointCount => contour.points.len() as f32,
         LargestContourMetric::BoundsArea => {
-            measurement.bounds.width as f32 * measurement.bounds.height as f32
+            let bounds = measure_contour(contour).bounds;
+            bounds.width as f32 * bounds.height as f32
         }
         LargestContourMetric::Area => analyze_contour(contour).area,
         LargestContourMetric::Perimeter => analyze_contour(contour).perimeter,

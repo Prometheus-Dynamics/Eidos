@@ -5,9 +5,9 @@ aarch64-a76,aruco.detect_and_decode_quads,1280x800,16791
 aarch64-a76,aruco.estimate_tag_pose,1280x800,45236
 aarch64-a76,aruco.mask_runs,1280x800,1496572
 aarch64-a76,aruco.sample_bit_grid,1280x800,4633
-aarch64-a76,calibration.calibrate_camera,1280x800,1639054
+aarch64-a76,calibration.calibrate_camera,1280x800,1588666
 aarch64-a76,calibration.estimate_pose,1280x800,14593
-aarch64-a76,calibration.solve_fixed_intrinsics,1280x800,465
+aarch64-a76,calibration.solve_fixed_intrinsics,1280x800,332
 aarch64-a76,calibration.solve_stereo,1280x800,47087
 aarch64-a76,calibration.undistort_map,1280x800,5247731
 aarch64-a76,color.adjust_color,1280x800,3365060
@@ -50,10 +50,10 @@ aarch64-a76,contour.filter_contours,1280x800,28228
 aarch64-a76,contour.link_runs_ccomp_boundaries,1280x800,16980393
 aarch64-a76,contour.link_runs_external_boundaries,1280x800,11544563
 aarch64-a76,contour.measure_contours,1280x800,4381
-aarch64-a76,contour.rank_contours,1280x800,43470
+aarch64-a76,contour.rank_contours,1280x800,36159
 aarch64-a76,contour.raster_boundary_scan,1280x800,13906139
 aarch64-a76,contour.run_quad_tracer,1280x800,4234484
-aarch64-a76,contour.select_largest_contour,1280x800,41172
+aarch64-a76,contour.select_largest_contour,1280x800,17054
 aarch64-a76,contour.shape_matching,1280x800,140756
 aarch64-a76,contour.simplify_contours,1280x800,57235
 aarch64-a76,contour.suzuki_abe_ccomp_border_following,1280x800,22600595

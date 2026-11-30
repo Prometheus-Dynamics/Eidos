@@ -256,6 +256,30 @@ pub fn distort_norm(point: Point2, dist: DistortionCoefficients, lens_model: Len
     }
 }
 
+/// Runs `$body` with `$distort` bound to the lens model's own forward
+/// distortion ([`distort_norm_pinhole`] or [`distort_norm_fisheye`]), one
+/// copy of `$body` per model. A per-point loop inside `$body` matches the
+/// model once instead of once per point through [`distort_norm`], and the
+/// pinhole function inlines into it. Each copy calls the function
+/// [`distort_norm`] would call with the same arguments, so results are equal
+/// bit for bit. `$body` may `return` or `continue` like any inline block.
+macro_rules! with_lens_distortion {
+    ($model:expr, |$distort:ident| $body:expr) => {
+        match $model {
+            $crate::LensModel::Pinhole => {
+                let $distort = $crate::camera::distort_norm_pinhole;
+                $body
+            }
+            $crate::LensModel::Fisheye => {
+                let $distort = $crate::camera::distort_norm_fisheye;
+                $body
+            }
+        }
+    };
+}
+pub(crate) use with_lens_distortion;
+
+#[inline]
 pub fn distort_norm_pinhole(point: Point2, dist: DistortionCoefficients) -> Point2 {
     let x = point.x;
     let y = point.y;
@@ -341,14 +365,36 @@ pub fn project_camera_point(
     Some(calibration.intrinsics.project_normalized(distorted))
 }
 
+/// [`project_camera_point`] with the lens model's distortion function given
+/// (see [`with_lens_distortion`]): the same steps, for per-point loops that
+/// chose the model once.
+#[inline]
+pub(crate) fn project_camera_point_with(
+    point: Point3,
+    calibration: &CameraCalibration,
+    distort: impl Fn(Point2, DistortionCoefficients) -> Point2,
+) -> Option<PixelCoordinate> {
+    if point.z.abs() < 1e-12 {
+        return None;
+    }
+    let normalized = Point2 {
+        x: point.x / point.z,
+        y: point.y / point.z,
+    };
+    let distorted = distort(normalized, calibration.distortion);
+    Some(calibration.intrinsics.project_normalized(distorted))
+}
+
 pub fn project_camera_points(
     points: &[Point3],
     calibration: CameraCalibration,
 ) -> Vec<Option<PixelCoordinate>> {
-    points
-        .iter()
-        .map(|&point| project_camera_point(point, calibration))
-        .collect()
+    with_lens_distortion!(calibration.lens_model, |distort| {
+        points
+            .iter()
+            .map(|&point| project_camera_point_with(point, &calibration, distort))
+            .collect()
+    })
 }
 
 pub fn undistort_points_iter(

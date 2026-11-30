@@ -1,5 +1,6 @@
 use super::*;
 mod camera_bundle;
+mod lens_hoist;
 mod lie;
 mod pnp_general;
 mod pnp_synthetic;

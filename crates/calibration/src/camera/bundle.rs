@@ -11,6 +11,7 @@
 //! The object points are planar (`z = 0`); each [`crate::CalibrationView`]
 //! gives its object `(x, y)` in the target's metres and the observed pixels.
 
+use crate::camera::with_lens_distortion;
 use crate::types::{IntrinsicsSigma, mat3_mul};
 use crate::{
     CalibrationSolveError, CalibrationView, CameraCalibration, CameraIntrinsics,
@@ -441,30 +442,28 @@ impl LeastSquaresProblem for PoseProblem<'_> {
         .m;
         let t = [params[3], params[4], params[5]];
         let k = self.calibration.intrinsics;
-        for pair in &self.view.points {
-            let (x, y) = (pair.object.x, pair.object.y);
-            let cam = [
-                rotation[0][0] * x + rotation[0][1] * y + t[0],
-                rotation[1][0] * x + rotation[1][1] * y + t[1],
-                rotation[2][0] * x + rotation[2][1] * y + t[2],
-            ];
-            if cam[2] <= 1e-9 {
-                out.push(1.0e4);
-                out.push(1.0e4);
-                continue;
+        with_lens_distortion!(self.calibration.lens_model, |distort| {
+            for pair in &self.view.points {
+                let (x, y) = (pair.object.x, pair.object.y);
+                let cam = [
+                    rotation[0][0] * x + rotation[0][1] * y + t[0],
+                    rotation[1][0] * x + rotation[1][1] * y + t[1],
+                    rotation[2][0] * x + rotation[2][1] * y + t[2],
+                ];
+                if cam[2] <= 1e-9 {
+                    out.push(1.0e4);
+                    out.push(1.0e4);
+                    continue;
+                }
+                let normalized = crate::Point2 {
+                    x: cam[0] / cam[2],
+                    y: cam[1] / cam[2],
+                };
+                let distorted = distort(normalized, self.calibration.distortion);
+                out.push(k.fx * distorted.x + k.cx - pair.image.x);
+                out.push(k.fy * distorted.y + k.cy - pair.image.y);
             }
-            let normalized = crate::Point2 {
-                x: cam[0] / cam[2],
-                y: cam[1] / cam[2],
-            };
-            let distorted = distort_norm(
-                normalized,
-                self.calibration.distortion,
-                self.calibration.lens_model,
-            );
-            out.push(k.fx * distorted.x + k.cx - pair.image.x);
-            out.push(k.fy * distorted.y + k.cy - pair.image.y);
-        }
+        });
     }
 }
 
@@ -844,29 +843,30 @@ impl BundleProblem<'_> {
             })
             .m;
             let t = [params[base + 3], params[base + 4], params[base + 5]];
-            for pair in &view.points {
-                let x = pair.object.x;
-                let y = pair.object.y;
-                let cam = [
-                    rotation[0][0] * x + rotation[0][1] * y + t[0],
-                    rotation[1][0] * x + rotation[1][1] * y + t[1],
-                    rotation[2][0] * x + rotation[2][1] * y + t[2],
-                ];
-                if cam[2] <= 1e-9 {
-                    out.push(1.0e4);
-                    out.push(1.0e4);
-                    continue;
+            with_lens_distortion!(calibration.lens_model, |distort| {
+                for pair in &view.points {
+                    let x = pair.object.x;
+                    let y = pair.object.y;
+                    let cam = [
+                        rotation[0][0] * x + rotation[0][1] * y + t[0],
+                        rotation[1][0] * x + rotation[1][1] * y + t[1],
+                        rotation[2][0] * x + rotation[2][1] * y + t[2],
+                    ];
+                    if cam[2] <= 1e-9 {
+                        out.push(1.0e4);
+                        out.push(1.0e4);
+                        continue;
+                    }
+                    let normalized = crate::Point2 {
+                        x: cam[0] / cam[2],
+                        y: cam[1] / cam[2],
+                    };
+                    let distorted = distort(normalized, calibration.distortion);
+                    let k = calibration.intrinsics;
+                    out.push(k.fx * distorted.x + k.cx - pair.image.x);
+                    out.push(k.fy * distorted.y + k.cy - pair.image.y);
                 }
-                let normalized = crate::Point2 {
-                    x: cam[0] / cam[2],
-                    y: cam[1] / cam[2],
-                };
-                let distorted =
-                    distort_norm(normalized, calibration.distortion, calibration.lens_model);
-                let k = calibration.intrinsics;
-                out.push(k.fx * distorted.x + k.cx - pair.image.x);
-                out.push(k.fy * distorted.y + k.cy - pair.image.y);
-            }
+            });
         }
     }
 }
@@ -1635,6 +1635,152 @@ pub(crate) fn initial_pose(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `PoseProblem` and `BundleProblem` residuals match the lens model once
+    /// per call (ISOLATED-RISES-FIX); they equal the per-point `distort_norm`
+    /// code they replace bit for bit, pinhole and fisheye.
+    #[test]
+    fn hoisted_bundle_residuals_equal_the_per_point_code_bit_for_bit() {
+        // The per-point code both residual loops ran before the hoist.
+        fn old_view(
+            view: &CalibrationView,
+            calibration: &CameraCalibration,
+            rotation: [[f64; 3]; 3],
+            t: [f64; 3],
+            out: &mut Vec<f64>,
+        ) {
+            let k = calibration.intrinsics;
+            for pair in &view.points {
+                let (x, y) = (pair.object.x, pair.object.y);
+                let cam = [
+                    rotation[0][0] * x + rotation[0][1] * y + t[0],
+                    rotation[1][0] * x + rotation[1][1] * y + t[1],
+                    rotation[2][0] * x + rotation[2][1] * y + t[2],
+                ];
+                if cam[2] <= 1e-9 {
+                    out.push(1.0e4);
+                    out.push(1.0e4);
+                    continue;
+                }
+                let normalized = crate::Point2 {
+                    x: cam[0] / cam[2],
+                    y: cam[1] / cam[2],
+                };
+                let distorted =
+                    distort_norm(normalized, calibration.distortion, calibration.lens_model);
+                out.push(k.fx * distorted.x + k.cx - pair.image.x);
+                out.push(k.fy * distorted.y + k.cy - pair.image.y);
+            }
+        }
+        let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        let mut points = Vec::new();
+        for r in 0..6 {
+            for c in 0..8 {
+                points.push(crate::CalibrationPointPair {
+                    object: crate::Point2 {
+                        x: f64::from(c) * 0.03,
+                        y: f64::from(r) * 0.03,
+                    },
+                    image: crate::Point2 {
+                        x: 100.0 + 37.0 * f64::from(c),
+                        y: 80.0 + 41.0 * f64::from(r),
+                    },
+                });
+            }
+        }
+        let views = [
+            CalibrationView::new(points.clone()),
+            CalibrationView::new(points[..30].to_vec()),
+        ];
+        let poses = [
+            [0.1, -0.2, 0.05, -0.1, -0.08, 0.6],
+            // Turned so some points fall behind the camera (the 1e4 rows).
+            [0.2, 1.7, -0.1, 0.05, 0.02, 0.01],
+        ];
+        for (lens_model, distortion) in [
+            (
+                LensModel::Pinhole,
+                DistortionCoefficients {
+                    k1: -0.25,
+                    k2: 0.08,
+                    p1: 0.001,
+                    p2: -0.0008,
+                    k3: -0.01,
+                    ..DistortionCoefficients::default()
+                },
+            ),
+            (
+                LensModel::Fisheye,
+                DistortionCoefficients {
+                    k1: 0.05,
+                    k2: -0.01,
+                    k3: 0.002,
+                    k4: -0.0005,
+                    ..DistortionCoefficients::default()
+                },
+            ),
+        ] {
+            let calibration = CameraCalibration {
+                intrinsics: CameraIntrinsics::new(640.0, 642.0, 322.0, 238.0),
+                distortion,
+                undistort_iters: 5,
+                lens_model,
+            };
+            let rotation_of = |p: &[f64; 6]| {
+                rodrigues_to_matrix(RodriguesVector {
+                    x: p[0],
+                    y: p[1],
+                    z: p[2],
+                })
+                .m
+            };
+            let mut behind = 0;
+            for (view, pose) in views.iter().zip(&poses) {
+                let problem = PoseProblem { view, calibration };
+                let (mut new, mut old) = (Vec::new(), Vec::new());
+                problem.residuals(pose, &mut new);
+                old_view(
+                    view,
+                    &calibration,
+                    rotation_of(pose),
+                    [pose[3], pose[4], pose[5]],
+                    &mut old,
+                );
+                assert_eq!(bits(&new), bits(&old), "pose {lens_model:?}");
+                behind += old.iter().filter(|v| **v == 1.0e4).count();
+            }
+            assert!(behind > 0, "{lens_model:?}: no point behind the camera");
+
+            let values = distortion_values(&distortion, lens_model);
+            let nd = values.len();
+            let mut params = vec![640.0, 642.0, 322.0, 238.0];
+            params.extend(&values);
+            for pose in &poses {
+                params.extend(pose);
+            }
+            let problem = BundleProblem {
+                views: &views,
+                lens_model,
+                nd,
+                bound: f64::INFINITY,
+                prior: None,
+            };
+            let mut new = Vec::new();
+            problem.residuals(&params, &mut new);
+            let shared = problem.calibration(&params);
+            let mut old = Vec::new();
+            for (view, pose) in views.iter().zip(&poses) {
+                old_view(
+                    view,
+                    &shared,
+                    rotation_of(pose),
+                    [pose[3], pose[4], pose[5]],
+                    &mut old,
+                );
+            }
+            assert_eq!(bits(&new), bits(&old), "bundle {lens_model:?}");
+        }
+    }
 
     /// The block-eliminated damped step equals Gaussian elimination's on the
     /// same normal equations, to rounding.
