@@ -62,3 +62,31 @@ nulls' range and the new build.
 
 All three nulls are worse on off400 error by 0.13-0.26 cm, more than the base's seed interval.
 The base sits at a favourable point of that cell, and v1 reads any change there as a loss.
+
+## Synth-only mode, null rebase, control C1 (2026-11-30)
+
+**Why.** The 1280x800 recording and its reference map are no longer on this machine (TODO
+MAPGATE-REAL-REBUILD). Nulls N1 and N3 no longer applied to `next` (mapper.rs changed in the
+frame-model port and the frame-read items), so `run.sh nulls` failed for every change.
+
+**Changes.**
+- `run.sh` refuses to run without `MAPGATE_VIDEO`/`MAPGATE_REF` unless `MAPGATE_SYNTH_ONLY=1`;
+  in that mode it runs and judges the synth cells only (3 of 15) and every step says so.
+- N1 and N3 rebased onto f8f05879: hunks moved only, same perturbation. N1's sigma now goes
+  into `sightings_into`, the buffer-reusing split of `sightings_of`; its per-frame normalisation
+  stays behind knob bit 8, which N1 leaves off, as before. N2 unchanged. New sums in
+  `nulls/MANIFEST`.
+- `scripts/check-mapgate-patches.sh` (in `scripts/ci.sh`, so the gate's host lane) checks that
+  every null and control applies to the tree under test and matches its MANIFEST.
+- Positive control C1 (`controls/`): every other tag sighting of a frame dropped. Half the
+  tag evidence gone must cost posed frames, jumps and error; a judge that passes it cannot fail
+  any build, so it cannot gate one.
+
+**Validation** (base f8f05879, synth only, 10 seeds each):
+- Each rebased null judged against the other two: N1 PASS, N2 PASS, N3 PASS.
+- C1 against the base: FAIL on all three cells, median and tail each. Posed 1564 -> 1218
+  (worse by +320, seed CI +238..+392, nulls -8.4..-4.7), jumps 2 -> 4 (+4.7), error
+  0.760 -> 1.414 cm (+0.683, nulls +0.014..+0.034).
+- MAPPING-FRAME-READ (new vs base): PASS, every cell worse-by +0 with seed CI 0..0 (the
+  synth replay is byte-equal apart from wall-clock fields).
+

@@ -1,9 +1,9 @@
 diff --git a/crates/mapping/src/mapper.rs b/crates/mapping/src/mapper.rs
-index 408c37c1..f5e85ebb 100644
+index 0507a08c..d54add3d 100644
 --- a/crates/mapping/src/mapper.rs
 +++ b/crates/mapping/src/mapper.rs
-@@ -4133,7 +4133,8 @@ impl LiveMapper {
-             let mut weight: Vec<f64> = Vec::new();
+@@ -4694,7 +4694,8 @@ impl LiveMapper {
+             weight.clear();
              for s in &sightings {
                  if let Some((reference_from_tag, _)) = tags.get(&s.id) {
 -                    for (corner, pixel) in square_object_corners(side).iter().zip(&s.corners) {
