@@ -1,4 +1,5 @@
 use super::*;
+use eidos_core::FrameRef;
 pub fn describe_for_debug(frame: &FrameLease) -> EidosResult<String> {
     describe_for_debug_with_role(frame, RasterRole::Frame)
 }
@@ -32,10 +33,11 @@ pub fn frame_metadata_report(frame: &FrameLease) -> EidosResult<FrameMetadataRep
     frame_metadata_report_with_role(frame, RasterRole::Frame)
 }
 
-pub fn frame_metadata_report_with_role(
-    frame: &FrameLease,
+pub fn frame_metadata_report_with_role<'a>(
+    frame: impl Into<FrameRef<'a>>,
     role: RasterRole,
 ) -> EidosResult<FrameMetadataReport> {
+    let frame = frame.into();
     frame.validate_plane_layouts()?;
     let descriptor = frame.descriptor();
     let mut planes = Vec::with_capacity(descriptor.planes.len());
@@ -117,9 +119,9 @@ pub fn write_json_metadata_report(
 }
 
 #[cfg(feature = "json")]
-pub fn write_frame_metadata_json(
+pub fn write_frame_metadata_json<'a>(
     path: impl AsRef<Path>,
-    frame: &FrameLease,
+    frame: impl Into<FrameRef<'a>>,
     role: RasterRole,
 ) -> EidosResult<()> {
     let report = frame_metadata_report_with_role(frame, role)?;
@@ -343,8 +345,8 @@ pub fn operation_metrics_markdown(metrics: &CvOperationMetrics) -> String {
     out
 }
 
-pub fn operation_diagnostics_bundle(
-    frame: &FrameLease,
+pub fn operation_diagnostics_bundle<'a>(
+    frame: impl Into<FrameRef<'a>>,
     role: RasterRole,
     operation: CvOperationMetrics,
     diagnostic: OperationDiagnosticReport,

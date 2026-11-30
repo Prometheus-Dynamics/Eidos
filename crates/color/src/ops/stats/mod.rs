@@ -182,8 +182,8 @@ impl ColorStats {
             }),
         );
         let result = (|| {
-            let src = validate_readable(args.src)?;
-            let channels = packed_channels(src.format_class(), descriptor.fourcc)?;
+            let src_class = validate_readable_ref(args.src)?;
+            let channels = packed_channels(src_class, descriptor.fourcc)?;
             validate_roi(args.src, args.roi)?;
             stats_roi(args.src, channels, args.roi)
         })();
@@ -212,9 +212,9 @@ impl ColorStats {
             None,
         );
         let result = (|| {
-            let src = validate_readable(args.src)?;
-            let channels = packed_channels(src.format_class(), descriptor.fourcc)?;
-            validate_same_dimensions(args.src, args.mask.as_frame())?;
+            let src_class = validate_readable_ref(args.src)?;
+            let channels = packed_channels(src_class, descriptor.fourcc)?;
+            validate_same_dimensions_ref(args.src, args.mask.as_frame())?;
             validate_mask_dst(args.mask)?;
             stats_masked(args.src, channels, args.mask)
         })();
@@ -304,13 +304,13 @@ eidos_core::impl_cv_instrumented_op!(
 fn calculate_full_stats(
     args: ColorStatsArgs<'_>,
 ) -> EidosResult<(ColorStatsResult, CvBackendKind, RowExecutionReport)> {
-    let src = validate_readable(args.src)?;
-    let channels = packed_channels(src.format_class(), args.src.descriptor().fourcc)?;
+    let src_class = validate_readable_ref(args.src)?;
+    let channels = packed_channels(src_class, args.src.descriptor().fourcc)?;
     let width = args.src.plane_shape(0)?.width;
     let bytes_per_pixel = channels.bytes_per_pixel();
     let offsets = packed_channel_offsets(channels);
     let (accumulator, execution) = eidos_frame::row_execution::fold_visible_rows(
-        src.frame(),
+        args.src,
         0,
         StatsAccumulator::new,
         |accumulator, _, row| {
@@ -338,13 +338,13 @@ fn calculate_full_stats(
 fn calculate_full_percentiles(
     args: ColorStatsArgs<'_>,
 ) -> EidosResult<(ColorPercentiles, [[u32; 256]; 4], RowExecutionReport)> {
-    let src = validate_readable(args.src)?;
-    let channels = packed_channels(src.format_class(), args.src.descriptor().fourcc)?;
+    let src_class = validate_readable_ref(args.src)?;
+    let channels = packed_channels(src_class, args.src.descriptor().fourcc)?;
     let width = args.src.plane_shape(0)?.width;
     let bytes_per_pixel = channels.bytes_per_pixel();
     let offsets = packed_channel_offsets(channels);
     let (accumulator, execution) = eidos_frame::row_execution::fold_visible_rows(
-        src.frame(),
+        args.src,
         0,
         PercentileAccumulator::new,
         |accumulator, _, row| {

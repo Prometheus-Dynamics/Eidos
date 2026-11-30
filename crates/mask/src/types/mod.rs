@@ -1,6 +1,6 @@
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
-use eidos_core::{CvMetricsState, FourCc, FrameLease, MaskFrame};
+use eidos_core::{CvMetricsState, FourCc, FrameLease, FrameRef, MaskFrame};
 use eidos_frame::FrameRoi;
 use eidos_scratch::Scratch;
 
@@ -115,7 +115,7 @@ pub struct MaskSpec {
 }
 
 pub struct ThresholdArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut MaskFrame,
 }
 
@@ -125,7 +125,7 @@ pub enum MaskOutput<'a> {
 }
 
 pub struct ThresholdOutputArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub output: MaskOutput<'a>,
 }
 
@@ -140,12 +140,12 @@ pub struct InvertMaskArgs<'a> {
 }
 
 pub struct OtsuThresholdArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut MaskFrame,
 }
 
 pub struct RoiThresholdArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut MaskFrame,
     pub roi: FrameRoi,
 }
@@ -195,8 +195,8 @@ pub struct GrayscaleArithmeticConfig {
 }
 
 pub struct GrayscaleArithmeticArgs<'a> {
-    pub lhs: &'a FrameLease,
-    pub rhs: &'a FrameLease,
+    pub lhs: FrameRef<'a>,
+    pub rhs: FrameRef<'a>,
     pub dst: &'a mut MaskFrame,
 }
 
@@ -340,7 +340,7 @@ pub struct GrayscaleMorphology3x3Config {
 }
 
 pub struct GrayscaleMorphology3x3Args<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut FrameLease,
 }
 
@@ -457,7 +457,7 @@ pub struct FloodFillOutputArgs<'a> {
 }
 
 pub struct LumaFloodFillArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut MaskFrame,
     pub seed_x: u32,
     pub seed_y: u32,
@@ -784,7 +784,7 @@ pub struct GradientGateConfig {
 
 pub struct GradientGateArgs<'a> {
     pub mask: &'a mut MaskFrame,
-    pub gray: &'a FrameLease,
+    pub gray: FrameRef<'a>,
 }
 
 pub struct GradientGate {

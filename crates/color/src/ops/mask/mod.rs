@@ -1,7 +1,7 @@
 use super::*;
 use crate::ops::baseline::{mask_packed_roi, validate_roi};
 use crate::rows::{LumaRangeSource, luma_range_source_row};
-use eidos_core::{FrameLease, FrameLeaseCompat as _, MaskFrame};
+use eidos_core::{FrameLeaseCompat as _, FrameRef, MaskFrame};
 use eidos_frame::row_execution::RowExecutionWorkHint;
 
 /// Packed YUV sources the color mask reads, with bytes read per pixel for the
@@ -78,12 +78,12 @@ impl ColorMask {
             output_format,
             Some(args.roi),
             || {
-                validate_same_dimensions(args.src, args.dst.as_frame())?;
+                validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
                 validate_mask_dst(args.dst)?;
-                validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+                validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
                 validate_writable(args.dst.as_frame_mut())?;
-                let src = validate_readable(args.src)?;
-                let channels = match src.format_class() {
+                let src_class = validate_readable_ref(args.src)?;
+                let channels = match src_class {
                     FrameFormatClass::PackedColor(channels) => channels,
                     _ => {
                         return Err(EidosError::UnsupportedFormat {
@@ -144,12 +144,12 @@ eidos_core::impl_cv_instrumented_op!(
 /// Writes the full-frame color mask and returns what ran.
 fn mask_frame(
     config: &ColorMaskConfig,
-    src_frame: &FrameLease,
+    src_frame: FrameRef<'_>,
     dst: &mut MaskFrame,
 ) -> EidosResult<CvRun> {
-    validate_same_dimensions(src_frame, dst.as_frame())?;
+    validate_same_dimensions_ref(src_frame, dst.as_frame())?;
     validate_mask_dst(dst)?;
-    validate_no_alias_if_required(src_frame, dst.as_frame())?;
+    validate_no_alias_if_required_ref(src_frame, dst.as_frame())?;
     validate_writable(dst.as_frame_mut())?;
 
     let descriptor = src_frame.descriptor();
@@ -159,8 +159,8 @@ fn mask_frame(
     } else {
         CvPathKind::Converted
     };
-    let src = validate_readable(src_frame)?;
-    match src.format_class() {
+    let src_class = validate_readable_ref(src_frame)?;
+    match src_class {
         FrameFormatClass::PackedColor(channels) => {
             let src_rows = src_frame.visible_rows(0)?;
             let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;

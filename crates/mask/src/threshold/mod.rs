@@ -20,8 +20,8 @@ use eidos_core::{
 use eidos_frame::row_execution::ExecutionSummary;
 use eidos_frame::{
     LumaPolicy, LumaSourceKind, PackedChannels, allocate_mask_like, luma_source, luma_source_ref,
-    roi_view, validate_mask_dst, validate_no_alias_if_required, validate_no_alias_if_required_ref,
-    validate_same_dimensions, validate_same_dimensions_ref, validate_writable,
+    roi_view_ref, validate_mask_dst, validate_no_alias_if_required_ref,
+    validate_same_dimensions_ref, validate_writable,
 };
 use eidos_scratch::{Scratch, ScratchDiagnostics};
 pub(crate) use parallel::ParallelWindow;

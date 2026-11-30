@@ -15,7 +15,7 @@ pub(crate) fn run_threshold_row(
     crate::case::counted(|| -> Result<(), EidosError> {
         for _ in 0..iterations {
             let mask = op.apply_with_output(ThresholdOutputArgs {
-                src: &src,
+                src: (&src).into(),
                 output: eidos_mask::MaskOutput::Borrowed(&mut dst),
             })?;
             let width = match mask {
@@ -66,7 +66,7 @@ pub(crate) fn run_mask_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     checksum = checksum.saturating_add(op.apply(OtsuThresholdArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })? as u64);
                 }
@@ -80,7 +80,7 @@ pub(crate) fn run_mask_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     checksum = checksum.saturating_add(op.apply(OtsuThresholdArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })? as u64);
                 }
@@ -97,7 +97,7 @@ pub(crate) fn run_mask_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(ThresholdArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
@@ -119,7 +119,7 @@ pub(crate) fn run_mask_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(ThresholdArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
@@ -141,7 +141,7 @@ pub(crate) fn run_mask_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(ThresholdArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
@@ -163,7 +163,7 @@ pub(crate) fn run_mask_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(ThresholdArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
@@ -182,7 +182,7 @@ pub(crate) fn run_mask_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(ThresholdArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
@@ -204,7 +204,7 @@ pub(crate) fn run_mask_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(ThresholdArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
@@ -226,7 +226,7 @@ pub(crate) fn run_mask_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(ThresholdArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
@@ -248,7 +248,7 @@ pub(crate) fn run_mask_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(ThresholdArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
@@ -270,7 +270,7 @@ pub(crate) fn run_mask_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(ThresholdArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
@@ -294,7 +294,7 @@ pub(crate) fn run_mask_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(ThresholdArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
@@ -328,8 +328,8 @@ pub(crate) fn run_mask_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(GrayscaleArithmeticArgs {
-                        lhs: &src,
-                        rhs: &src_b,
+                        lhs: (&src).into(),
+                        rhs: (&src_b).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
@@ -559,7 +559,7 @@ pub(crate) fn run_mask_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     checksum = checksum.saturating_add(op.apply(LumaFloodFillArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                         seed_x: size.width / 2,
                         seed_y: size.height / 2,
@@ -729,7 +729,7 @@ pub(crate) fn run_mask_catalog_row(
                 for _ in 0..iterations {
                     op.apply(GradientGateArgs {
                         mask: &mut dst,
-                        gray: &src,
+                        gray: (&src).into(),
                     })?;
                     checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
                 }

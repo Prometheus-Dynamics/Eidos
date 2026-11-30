@@ -19,7 +19,7 @@ pub(crate) fn run_resize_row(
     crate::case::counted(|| -> Result<(), EidosError> {
         for _ in 0..iterations {
             op.apply(ResizeArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 interpolation,
             })?;
@@ -81,7 +81,7 @@ pub(crate) fn run_geometry_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(RotateArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                         rotation: Rotation::Rotate180,
                     })?;
@@ -96,7 +96,7 @@ pub(crate) fn run_geometry_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(FlipArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                         axis: FlipAxis::Horizontal,
                     })?;
@@ -111,7 +111,7 @@ pub(crate) fn run_geometry_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(CropArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                         rect,
                     })?;
@@ -126,7 +126,7 @@ pub(crate) fn run_geometry_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(RemapArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                         map: &map.points,
                         interpolation: Interpolation::Nearest,
@@ -144,7 +144,7 @@ pub(crate) fn run_geometry_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(RemapArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                         map: &linear_map.points,
                         interpolation: Interpolation::Linear,
@@ -162,7 +162,7 @@ pub(crate) fn run_geometry_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(RemapArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                         map: &general_map.points,
                         interpolation: Interpolation::Nearest,
@@ -180,7 +180,7 @@ pub(crate) fn run_geometry_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply_prepared(PreparedRemapArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                         plan: &translation_plan,
                         interpolation: Interpolation::Nearest,
@@ -198,7 +198,7 @@ pub(crate) fn run_geometry_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply_prepared(PreparedRemapArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                         plan: &fixed_linear_plan,
                         interpolation: Interpolation::Linear,
@@ -216,7 +216,7 @@ pub(crate) fn run_geometry_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply_prepared(PreparedRemapArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                         plan: &compact_fixed_linear_plan,
                         interpolation: Interpolation::Linear,
@@ -234,7 +234,7 @@ pub(crate) fn run_geometry_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.warp_affine(WarpAffineArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                         dst_to_src: AffineTransform::IDENTITY,
                         interpolation: Interpolation::Nearest,
@@ -251,7 +251,7 @@ pub(crate) fn run_geometry_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.warp_affine(WarpAffineArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                         dst_to_src: AffineTransform::translation(1.0, 1.0),
                         interpolation: Interpolation::Nearest,
@@ -268,7 +268,7 @@ pub(crate) fn run_geometry_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.warp_affine(WarpAffineArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                         dst_to_src: AffineTransform::translation(0.5, 0.5),
                         interpolation: Interpolation::Linear,
@@ -285,7 +285,7 @@ pub(crate) fn run_geometry_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.warp_affine(WarpAffineArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                         dst_to_src: AffineTransform::translation(0.5, 0.5),
                         interpolation: Interpolation::Cubic,
@@ -302,7 +302,7 @@ pub(crate) fn run_geometry_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(RemapArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                         map: &linear_map.points,
                         interpolation: Interpolation::Cubic,
@@ -320,7 +320,7 @@ pub(crate) fn run_geometry_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.warp_affine(WarpAffineArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                         dst_to_src: AffineTransform::translation(0.5, 0.5),
                         interpolation: Interpolation::Lanczos3,
@@ -337,7 +337,7 @@ pub(crate) fn run_geometry_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(RemapArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                         map: &linear_map.points,
                         interpolation: Interpolation::Lanczos3,
@@ -355,7 +355,7 @@ pub(crate) fn run_geometry_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.warp_perspective(WarpPerspectiveArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                         dst_to_src: BENCH_KEYSTONE,
                         interpolation: Interpolation::Linear,
@@ -372,7 +372,7 @@ pub(crate) fn run_geometry_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.warp_perspective(WarpPerspectiveArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                         dst_to_src: BENCH_KEYSTONE,
                         interpolation: Interpolation::Cubic,
@@ -389,7 +389,7 @@ pub(crate) fn run_geometry_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.warp_perspective(WarpPerspectiveArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                         dst_to_src: BENCH_KEYSTONE,
                         interpolation: Interpolation::Lanczos3,

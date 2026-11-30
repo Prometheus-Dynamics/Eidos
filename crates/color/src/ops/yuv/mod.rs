@@ -149,9 +149,9 @@ fn convert_yuv(args: YuvToRgbArgs<'_>) -> EidosResult<CvRun> {
     let layout = YuvLayout::of(input.fourcc).ok_or(EidosError::UnsupportedFormat {
         fourcc: input.fourcc,
     })?;
-    validate_same_dimensions(args.src, args.dst)?;
-    validate_host_readable_layout(args.src)?;
-    validate_no_alias_if_required(args.src, args.dst)?;
+    validate_same_dimensions_ref(args.src, &*args.dst)?;
+    validate_host_readable_layout_ref(args.src)?;
+    validate_no_alias_if_required_ref(args.src, args.dst)?;
     let dst_channels = match validate_writable(args.dst)?.format_class() {
         FrameFormatClass::PackedColor(channels) => channels,
         _ => {

@@ -19,6 +19,7 @@
 
 use crate::grey_dimensions;
 use alloc::vec::Vec;
+use eidos_core::FrameRef;
 use eidos_frame::BorrowedLuma;
 
 use crate::route::{self, Route};
@@ -27,7 +28,6 @@ use crate::{EidosResult, KeyPoint};
 use eidos_core::prelude::*;
 use eidos_core::{
     CvBackendKind, CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind, CvRun, FourCc,
-    FrameLease,
 };
 
 #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
@@ -213,8 +213,13 @@ impl FastDetector {
 
     /// [`detect`](Self::detect) on the luma plane of `frame` (see
     /// [`BorrowedLuma::from_frame`]).
-    pub fn detect_frame(&mut self, frame: &FrameLease, out: &mut Vec<KeyPoint>) -> EidosResult<()> {
-        let image = BorrowedLuma::from_frame(frame)?;
+    pub fn detect_frame<'f>(
+        &mut self,
+        frame: impl Into<FrameRef<'f>>,
+        out: &mut Vec<KeyPoint>,
+    ) -> EidosResult<()> {
+        let frame = frame.into();
+        let image = BorrowedLuma::from_frame_ref(frame)?;
         self.detect_routed(image, frame.format().code, out, Route::best())
     }
 

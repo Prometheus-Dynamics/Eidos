@@ -1,4 +1,5 @@
 use super::*;
+use eidos_core::FrameRef;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 use eidos_frame::vector::{I16x, Lane1, U8Kernel, U8x};
@@ -65,12 +66,12 @@ pub(crate) fn affine_axis_aligned(
 // EidosError has drop glue: built eagerly, every call drops it again.
 #[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn execute_translate_nearest_clamp_first_plane(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     tx: i32,
     ty: i32,
 ) -> EidosResult<WarpRowExecution> {
-    let format_class = validate_readable(src)?.format_class();
+    let format_class = validate_readable_ref(src)?;
     let bpp = first_plane_bytes_per_pixel(format_class)?;
     let src_width = src.descriptor().width as usize;
     let src_height = src.descriptor().height as usize;
@@ -111,7 +112,7 @@ pub(crate) fn execute_translate_nearest_clamp_first_plane(
 }
 
 pub(crate) fn execute_scale_nearest_clamp_first_plane(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     bpp: usize,
     sx: f32,
@@ -169,7 +170,7 @@ pub(crate) fn execute_scale_nearest_clamp_first_plane(
 // EidosError has drop glue: built eagerly, every call drops it again.
 #[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn execute_translate_linear_clamp_first_plane(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     bpp: usize,
     tx: f32,

@@ -84,6 +84,8 @@ enum Read<'a> {
     /// A frame of this build with `()` metadata: a share of its lease, read
     /// lazily as every Eidos lease is.
     Lease(FrameLease),
+    /// The same, borrowing a share the caller holds.
+    Borrowed(&'a FrameLease),
     /// A frame of this build with other metadata: its lease's entry, and a
     /// read window held open for the call.
     Erased {
@@ -105,6 +107,7 @@ impl<'a> FrameRead<'a> {
     pub fn frame_ref(&self) -> FrameRef<'_> {
         match &self.inner {
             Read::Lease(lease) => FrameRef::from(lease),
+            Read::Borrowed(lease) => FrameRef::from(*lease),
             Read::Erased { lease, read } => {
                 FrameRef::new(lease.entry(), read.bytes(), lease.memory_kind())
             }
@@ -118,6 +121,7 @@ impl<'a> FrameRead<'a> {
     pub fn lease(&self) -> Option<&FrameLease> {
         match &self.inner {
             Read::Lease(lease) => Some(lease),
+            Read::Borrowed(lease) => Some(lease),
             Read::Erased { .. } | Read::Foreign { .. } => None,
         }
     }
@@ -138,9 +142,20 @@ impl<'a> FrameRead<'a> {
     pub(crate) fn level_key(&self) -> Result<&FrameLease, &'static str> {
         match &self.inner {
             Read::Lease(lease) => Ok(lease),
+            Read::Borrowed(lease) => Ok(lease),
             Read::Erased { .. } => Err(LEVELS_NOT_SHARED_METADATA),
             Read::Foreign { fd, .. } if *fd >= 0 => Err(LEVELS_NOT_SHARED_FOREIGN_FD),
             Read::Foreign { .. } => Err(LEVELS_NOT_SHARED_FOREIGN_HOST),
+        }
+    }
+}
+
+impl<'a> FrameRead<'a> {
+    /// `lease`, a share the caller holds for the call, as a frame read
+    /// (no further share is taken).
+    pub(crate) fn of_lease(lease: &'a FrameLease) -> Self {
+        Self {
+            inner: Read::Borrowed(lease),
         }
     }
 }

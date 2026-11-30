@@ -1,5 +1,5 @@
 use super::*;
-pub(super) fn allocate_mask_from_spec(src: &FrameLease, spec: MaskSpec) -> EidosResult<MaskFrame> {
+pub(super) fn allocate_mask_from_spec(src: FrameRef<'_>, spec: MaskSpec) -> EidosResult<MaskFrame> {
     allocate_mask_like(eidos_frame::AllocateMaskLike {
         src,
         timestamp: spec.timestamp,
@@ -21,7 +21,7 @@ pub(super) fn apply_threshold_output<'a, F>(
     mut apply: F,
 ) -> EidosResult<MaskOutputResult<'a>>
 where
-    F: FnMut(&'a FrameLease, &mut MaskFrame) -> EidosResult<()>,
+    F: FnMut(FrameRef<'a>, &mut MaskFrame) -> EidosResult<()>,
 {
     match args.output {
         MaskOutput::Borrowed(dst) => {

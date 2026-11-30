@@ -36,7 +36,7 @@ use eidos_motion::SceneChangeScore;
 use eidos_motion::catalog::FlowObservations;
 use eidos_sampling::{BorderMode, DenseRemapMap};
 
-use crate::frames::{StyxFrame, lease_of, styx_frame};
+use crate::frames::{FrameRead, StyxFrame, read_frame, styx_frame};
 use crate::support::frame_size;
 use crate::types::{
     Bytes, Detections, DrawPrimitives, FRAME_TYPE_KEY, LookupTable, Mask, PyramidPlacement, Quads,
@@ -67,19 +67,48 @@ impl Context {
 pub type AnyValue = Box<dyn Any + Send + Sync>;
 
 /// The Eidos value a cell or [`Value`] carries, read in place: borrowed from
-/// the carrier, or for a frame (a `styx:frame` handle) a share of its lease
-/// (one atomic increment, no allocation, no copy).
+/// the carrier, or a frame (a `styx:frame` handle, [`FrameValue`]).
 pub enum ValueRef<'a> {
     Borrowed(&'a dyn Any),
-    Frame(FrameLease),
+    Frame(FrameValue),
 }
 
 impl ValueRef<'_> {
-    /// The Eidos value: the carrier's, or the frame's [`FrameLease`].
+    /// The Eidos value: the carrier's, or for a frame its [`FrameLease`]
+    /// (a frame of this build with `()` metadata) or its [`StyxFrame`].
     pub fn get(&self) -> &dyn Any {
         match self {
             Self::Borrowed(value) => *value,
-            Self::Frame(frame) => frame,
+            Self::Frame(FrameValue::Lease(lease)) => lease,
+            Self::Frame(FrameValue::Other(frame)) => frame,
+        }
+    }
+
+    /// The frame, read in place for a call ([`FrameValue::read`]); `None`
+    /// for a value of another kind.
+    pub fn frame(&self) -> Option<Result<FrameRead<'_>, eidos_core::EidosError>> {
+        match self {
+            Self::Borrowed(_) => None,
+            Self::Frame(frame) => Some(frame.read()),
+        }
+    }
+}
+
+/// A frame on a catalog node's input: a share of its lease (one atomic
+/// increment) for a frame of this build with `()` metadata, else the frame
+/// itself (one count), read through [`read_frame`]. Nothing is copied.
+pub enum FrameValue {
+    Lease(FrameLease),
+    Other(StyxFrame),
+}
+
+impl FrameValue {
+    /// The frame read in place for one call ([`read_frame`]): its
+    /// [`FrameRead::frame_ref`] is what the op reads.
+    pub fn read(&self) -> Result<FrameRead<'_>, eidos_core::EidosError> {
+        match self {
+            Self::Lease(lease) => Ok(FrameRead::of_lease(lease)),
+            Self::Other(frame) => read_frame(frame),
         }
     }
 }
@@ -657,28 +686,41 @@ fn feed_host<C: Carrier>(
     Ok(())
 }
 
-/// The frame a `styx:frame` handle names, as the Eidos [`FrameLease`] (a
-/// share of its lease), noting its size; `None` for a handle that is not a
-/// `styx:frame` or a frame this build cannot read in place.
-fn frame_lease(shared: SharedForeign, context: &mut Context) -> Option<FrameLease> {
+/// The frame a `styx:frame` handle names (a share of its lease when this
+/// build made it with `()` metadata), noting its size; `None` for a handle
+/// that is not a `styx:frame`. A frame this process cannot read faults when
+/// the node reads it ([`FrameValue::read`]).
+fn frame_value(shared: SharedForeign, context: &mut Context) -> Option<FrameValue> {
     let frame = StyxFrame::checked(shared).ok()?;
-    let lease = lease_of(&frame).ok()?;
-    context.frame.get_or_insert(frame_size(&lease));
-    Some(lease)
+    let lease = frame
+        .lease()
+        .filter(|lease| lease.is::<()>())
+        .and_then(|lease| lease.share().downcast::<()>().ok());
+    Some(match lease {
+        Some(lease) => {
+            context.frame.get_or_insert(frame_size(&lease));
+            FrameValue::Lease(lease)
+        }
+        None => {
+            let entry = frame.entry();
+            context.frame.get_or_insert((entry.width, entry.height));
+            FrameValue::Other(frame)
+        }
+    })
 }
 
 fn read_frame_slot<'a>(cell: &'a AbiSlot, context: &mut Context) -> Option<ValueRef<'a>> {
     if cell.state != SlotState::Full as u32 {
         return None;
     }
-    frame_lease(retain_foreign(cell)?, context).map(ValueRef::Frame)
+    frame_value(retain_foreign(cell)?, context).map(ValueRef::Frame)
 }
 
 fn read_frame_value<'a>(value: &'a Value, context: &mut Context) -> Option<ValueRef<'a>> {
     let Owner::Foreign(shared) = &value.owner else {
         return None;
     };
-    frame_lease(shared.clone(), context).map(ValueRef::Frame)
+    frame_value(shared.clone(), context).map(ValueRef::Frame)
 }
 
 fn wrap_frame(value: AnyValue) -> Result<Value, AnyValue> {

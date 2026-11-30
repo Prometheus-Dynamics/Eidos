@@ -260,7 +260,7 @@ struct DrawOnto<Op, T> {
 
 impl<Op: Send, T: 'static> CatalogOp for DrawOnto<Op, T> {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let what = inputs.get::<T>(1)?;
         let dst = outputs.get::<FrameLease>(0)?;
         ensure_like(dst, src)?;
@@ -287,7 +287,7 @@ struct PoseAxesOp {
 #[cfg(feature = "aruco")]
 impl CatalogOp for PoseAxesOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let poses = inputs.get::<TagPoses>(1)?;
         let dst = outputs.get::<FrameLease>(0)?;
         ensure_like(dst, src)?;
@@ -323,8 +323,8 @@ struct HeatMapOp {
 
 impl CatalogOp for HeatMapOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
-        let heatmap = self.heat.copy_of(inputs.get::<FrameLease>(1)?)?;
+        let src = inputs.frame(0)?;
+        let heatmap = self.heat.copy_of(inputs.frame(1)?)?;
         let dst = outputs.get::<FrameLease>(0)?;
         ensure_like(dst, src)?;
         stamp(dst, src);
@@ -343,15 +343,15 @@ struct FrameOverlayOp {
 
 impl CatalogOp for FrameOverlayOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
-        let overlay_in = inputs.get::<FrameLease>(1)?;
+        let src = inputs.frame(0)?;
+        let overlay_in = inputs.frame(1)?;
         let overlay = match &mut self.overlay {
             Some(overlay) => overlay,
             empty => empty.insert(OverlayFrame::from_frame_unchecked(
                 eidos_frame::allocate_resized_like(
                     overlay_in,
-                    frame_size(overlay_in).0,
-                    frame_size(overlay_in).1,
+                    frame_size(&overlay_in).0,
+                    frame_size(&overlay_in).1,
                 )?,
             )),
         };

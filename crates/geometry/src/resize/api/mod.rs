@@ -7,7 +7,9 @@ use eidos_core::prelude::*;
 pub(crate) use eidos_core::{
     CvBackendKind, CvDimensions, CvOperationId, CvPathDeclaration, CvPathKind, EidosError, FourCc,
 };
-pub(crate) use eidos_frame::{validate_no_alias_if_required, validate_readable, validate_writable};
+pub(crate) use eidos_frame::{
+    validate_no_alias_if_required_ref, validate_readable_ref, validate_writable,
+};
 
 /// The visible pixels of `frame`.
 fn frame_pixels(frame: &eidos_core::FrameLease) -> usize {
@@ -83,9 +85,9 @@ impl NearestResizer {
             None,
         );
         validate_compatible_format(args.src, args.dst)?;
-        validate_no_alias_if_required(args.src, args.dst)?;
+        validate_no_alias_if_required_ref(args.src, args.dst)?;
         let kernel = nearest_resize_kernel(src_descriptor.fourcc, dst_descriptor.fourcc)?;
-        validate_readable(args.src)?;
+        validate_readable_ref(args.src)?;
         validate_writable(args.dst)?;
         let bpp = kernel.bytes_per_pixel as usize;
         let src_width = args.src.descriptor().width as usize;
@@ -282,9 +284,9 @@ impl NearestResizer {
             }),
         );
         validate_compatible_format(args.src, args.dst)?;
-        validate_no_alias_if_required(args.src, args.dst)?;
+        validate_no_alias_if_required_ref(args.src, args.dst)?;
         let kernel = nearest_resize_kernel(src_descriptor.fourcc, dst_descriptor.fourcc)?;
-        validate_readable(args.src)?;
+        validate_readable_ref(args.src)?;
         validate_writable(args.dst)?;
         let bpp = kernel.bytes_per_pixel as usize;
         let src_width = args.src.descriptor().width as usize;

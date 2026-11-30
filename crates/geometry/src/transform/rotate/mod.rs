@@ -1,4 +1,5 @@
 use super::*;
+use eidos_core::FrameRef;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
@@ -30,8 +31,8 @@ impl FrameRotator {
 
 fn rotate_frame(args: RotateArgs<'_>) -> EidosResult<TransformExecution> {
     validate_compatible_format(args.src, args.dst)?;
-    validate_no_alias_if_required(args.src, args.dst)?;
-    let readable = validate_readable(args.src)?;
+    validate_no_alias_if_required_ref(args.src, args.dst)?;
+    let readable = validate_readable_ref(args.src)?;
     validate_writable(args.dst)?;
     let src_width = args.src.descriptor().width as usize;
     let src_height = args.src.descriptor().height as usize;
@@ -45,8 +46,7 @@ fn rotate_frame(args: RotateArgs<'_>) -> EidosResult<TransformExecution> {
             reason: "rotation destination must have the rotated source dimensions",
         });
     }
-    let bpp =
-        writable_transform_bytes_per_pixel(readable.format_class(), args.src.descriptor().fourcc)?;
+    let bpp = writable_transform_bytes_per_pixel(readable, args.src.descriptor().fourcc)?;
     if matches!(args.rotation, Rotation::Rotate90 | Rotation::Rotate270) {
         return rotate_quarter_turn(
             args.src,
@@ -111,7 +111,7 @@ fn rotate_frame(args: RotateArgs<'_>) -> EidosResult<TransformExecution> {
 const QUARTER_TURN_BAND_ROWS: usize = 32;
 
 fn rotate_quarter_turn(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     rotation: Rotation,
     src_width: usize,

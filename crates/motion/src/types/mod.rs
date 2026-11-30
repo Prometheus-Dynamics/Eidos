@@ -38,14 +38,14 @@ pub struct MotionCleanupConfig {
 }
 
 pub struct FrameDifferenceArgs<'a> {
-    pub prev: &'a FrameLease,
-    pub current: &'a FrameLease,
+    pub prev: FrameRef<'a>,
+    pub current: FrameRef<'a>,
     pub dst: &'a mut MotionMask,
 }
 
 pub struct FrameDifferenceRoiArgs<'a> {
-    pub prev: &'a FrameLease,
-    pub current: &'a FrameLease,
+    pub prev: FrameRef<'a>,
+    pub current: FrameRef<'a>,
     pub dst: &'a mut MotionMask,
     pub roi: FrameRoi,
 }
@@ -58,14 +58,14 @@ pub struct FrameDifference {
 }
 
 pub struct AbsoluteDifferenceArgs<'a> {
-    pub prev: &'a FrameLease,
-    pub current: &'a FrameLease,
+    pub prev: FrameRef<'a>,
+    pub current: FrameRef<'a>,
     pub dst: &'a mut HeatMapFrame,
 }
 
 pub struct AbsoluteDifferenceRoiArgs<'a> {
-    pub prev: &'a FrameLease,
-    pub current: &'a FrameLease,
+    pub prev: FrameRef<'a>,
+    pub current: FrameRef<'a>,
     pub dst: &'a mut HeatMapFrame,
     pub roi: FrameRoi,
 }
@@ -261,7 +261,7 @@ pub struct BackgroundConfidence {
 }
 
 pub struct RunningAverageBackgroundArgs<'a> {
-    pub frame: &'a FrameLease,
+    pub frame: FrameRef<'a>,
     pub dst: &'a mut MotionMask,
 }
 
@@ -325,7 +325,7 @@ pub enum BackgroundModelBoundary {
 }
 
 pub struct RunningVarianceBackgroundArgs<'a> {
-    pub frame: &'a FrameLease,
+    pub frame: FrameRef<'a>,
     pub dst: &'a mut MotionMask,
 }
 
@@ -553,8 +553,8 @@ impl Default for SparseLucasKanadeConfig {
 }
 
 pub struct SparseLucasKanadeArgs<'a> {
-    pub prev: &'a FrameLease,
-    pub current: &'a FrameLease,
+    pub prev: FrameRef<'a>,
+    pub current: FrameRef<'a>,
     pub points: &'a [MotionPoint],
 }
 
@@ -570,8 +570,8 @@ pub struct SparseLucasKanadeFrames<'a> {
 impl<'a> From<SparseLucasKanadeArgs<'a>> for SparseLucasKanadeFrames<'a> {
     fn from(args: SparseLucasKanadeArgs<'a>) -> Self {
         Self {
-            prev: args.prev.into(),
-            current: args.current.into(),
+            prev: args.prev,
+            current: args.current,
             points: args.points,
         }
     }

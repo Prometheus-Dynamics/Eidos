@@ -27,15 +27,15 @@ impl GrayscaleArithmetic {
             CvDimensions::from(&descriptor),
             None,
         );
-        validate_same_dimensions(args.lhs, args.rhs)?;
-        validate_same_dimensions(args.lhs, args.dst.as_frame())?;
+        validate_same_dimensions_ref(args.lhs, args.rhs)?;
+        validate_same_dimensions_ref(args.lhs, args.dst.as_frame())?;
         validate_mask_dst(args.dst)?;
-        validate_no_alias_if_required(args.lhs, args.dst.as_frame())?;
-        validate_no_alias_if_required(args.rhs, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.lhs, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.rhs, args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
 
-        let lhs = luma_source(args.lhs, LumaPolicy::PreferNative)?;
-        let rhs = luma_source(args.rhs, LumaPolicy::PreferNative)?;
+        let lhs = luma_source_ref(args.lhs, LumaPolicy::PreferNative)?;
+        let rhs = luma_source_ref(args.rhs, LumaPolicy::PreferNative)?;
         let lhs_rows = lhs.rows()?;
         let rhs_rows = rhs.rows()?;
         let path = grayscale_arithmetic_path(lhs_rows.kind(), rhs_rows.kind());

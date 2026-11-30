@@ -5,10 +5,10 @@ use eidos_aruco::{
     ArucoDetections, ArucoDictionaryKind, BitGridSampleMode, CornerRefiner, MarkerValidationConfig,
     MarkerValidator, QuadDecodePolicy, QuadDetectionDecoder, SUBPIXEL_QUAD_EDGE_OFFSET, dictionary,
 };
+use eidos_core::CvOperationId;
 use eidos_core::catalog::{
     CatalogOp, IoKind, OpDescriptor, OpInputs, OpOutputs, OpParams, OpPort, boxed, no_paths,
 };
-use eidos_core::{CvOperationId, FrameLease};
 
 use crate::EidosResult;
 use crate::aruco::{
@@ -76,9 +76,13 @@ struct DetectorOp {
 
 impl CatalogOp for DetectorOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let frame = inputs.get::<FrameLease>(0)?;
-        self.op
-            .apply_into(frame, outputs.get::<ArucoDetections>(0)?)
+        let frame = inputs.frame(0)?;
+        let detections = outputs.get::<ArucoDetections>(0)?;
+        // A lease is read through one window for the whole call, as before.
+        match frame.as_lease() {
+            Some(lease) => self.op.apply_into(lease, detections),
+            None => self.op.apply_into_ref(&frame, detections),
+        }
     }
 }
 
@@ -186,11 +190,11 @@ struct TrackedDetectorOp {
 
 impl CatalogOp for TrackedDetectorOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let frame = inputs.get::<FrameLease>(0)?;
+        let frame = inputs.frame(0)?;
         self.op.apply_into(
             TrackedTagArgs {
-                frame: frame.into(),
-                level: frame.into(),
+                frame,
+                level: frame,
             },
             &mut self.out,
         )?;

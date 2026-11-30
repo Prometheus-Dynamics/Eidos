@@ -96,9 +96,9 @@ impl AdaptiveGaussianThreshold {
         } = self;
         measure_luma_threshold_executor(
             metrics,
-            args.src.frame_ref(),
+            args.src,
             dst_format,
-            full_region(args.src.frame_ref()),
+            full_region(args.src),
             || {
                 let args = args;
                 let rule = MeanRule {
@@ -107,17 +107,16 @@ impl AdaptiveGaussianThreshold {
                 };
                 if config.radius == 3
                     && binomial3_threshold_supported(rule)
-                    && let Some(executor) =
-                        try_parallel(args.src.frame_ref(), &mut *args.dst, |rows, dst| {
-                            parallel.threshold(rule, 3, true, rows, dst)
-                        })?
+                    && let Some(executor) = try_parallel(args.src, &mut *args.dst, |rows, dst| {
+                        parallel.threshold(rule, 3, true, rows, dst)
+                    })?
                 {
                     return Ok(executor);
                 }
-                let source = luma_source(args.src, LumaPolicy::PreferNative)?;
-                validate_same_dimensions(args.src, args.dst.as_frame())?;
+                let source = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
+                validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
                 validate_mask_dst(args.dst)?;
-                validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+                validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
                 validate_writable(args.dst.as_frame_mut())?;
 
                 let source_rows = source.rows()?;
@@ -211,9 +210,9 @@ impl BradleyRothThreshold {
         } = self;
         measure_luma_threshold_executor(
             metrics,
-            args.src.frame_ref(),
+            args.src,
             dst_format,
-            full_region(args.src.frame_ref()),
+            full_region(args.src),
             || {
                 if config.sensitivity_milli > 1000 {
                     return Err(EidosError::InvalidFrameDescriptor {
@@ -225,17 +224,16 @@ impl BradleyRothThreshold {
                     keep_milli: i32::from(1000 - config.sensitivity_milli),
                 };
                 if box_threshold_supported(rule, config.radius)
-                    && let Some(executor) =
-                        try_parallel(args.src.frame_ref(), &mut *args.dst, |rows, dst| {
-                            parallel.threshold(rule, config.radius, false, rows, dst)
-                        })?
+                    && let Some(executor) = try_parallel(args.src, &mut *args.dst, |rows, dst| {
+                        parallel.threshold(rule, config.radius, false, rows, dst)
+                    })?
                 {
                     return Ok(executor);
                 }
-                let source = luma_source(args.src, LumaPolicy::PreferNative)?;
-                validate_same_dimensions(args.src, args.dst.as_frame())?;
+                let source = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
+                validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
                 validate_mask_dst(args.dst)?;
-                validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+                validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
                 validate_writable(args.dst.as_frame_mut())?;
 
                 let source_rows = source.rows()?;

@@ -114,8 +114,8 @@ impl ColorHistogram {
             Some(roi_dimensions),
         );
         let result = (|| {
-            let src = validate_readable(args.src)?;
-            let channels = match src.format_class() {
+            let src_class = validate_readable_ref(args.src)?;
+            let channels = match src_class {
                 FrameFormatClass::PackedColor(channels) => channels,
                 _ => {
                     return Err(EidosError::UnsupportedFormat {
@@ -159,8 +159,8 @@ fn calculate_color_histogram(
     args: ColorHistogramArgs<'_>,
     channels_out: &mut ColorHistogramBins,
 ) -> EidosResult<(usize, RowExecutionReport)> {
-    let src = validate_readable(args.src)?;
-    let channels = match src.format_class() {
+    let src_class = validate_readable_ref(args.src)?;
+    let channels = match src_class {
         FrameFormatClass::PackedColor(channels) => channels,
         _ => {
             return Err(EidosError::UnsupportedFormat {
@@ -172,7 +172,7 @@ fn calculate_color_histogram(
     let bytes_per_pixel = channels.bytes_per_pixel();
     let offsets = packed_channel_offsets(channels);
     let (histogram, execution) = eidos_frame::row_execution::fold_visible_rows(
-        src.frame(),
+        args.src,
         0,
         || [[0u32; 256]; 4],
         |histogram, _, row| {
@@ -467,8 +467,8 @@ fn calculate_joint_histogram(
     bins_out: &mut [u32],
     partials: &mut Vec<u32>,
 ) -> EidosResult<(ExecutionSummary, usize)> {
-    let src = validate_readable(args.src)?;
-    let channels = match src.format_class() {
+    let src_class = validate_readable_ref(args.src)?;
+    let channels = match src_class {
         FrameFormatClass::PackedColor(channels) => channels,
         _ => {
             return Err(EidosError::UnsupportedFormat {
@@ -529,7 +529,7 @@ fn calculate_joint_histogram(
         bins_out.fill(0);
         let bins = eidos_core::sync::Mutex::new(Some(bins_out));
         let (_, execution) = eidos_frame::row_execution::fold_visible_rows_with_policy(
-            src.frame(),
+            args.src,
             0,
             RowExecutionPolicy::Serial,
             || {

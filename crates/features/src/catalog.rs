@@ -7,12 +7,12 @@
 use alloc::vec::Vec;
 use eidos_frame::BorrowedLuma;
 
+use eidos_core::CvOperationId;
 use eidos_core::catalog::{
     CatalogOp, IoKind, OpDescriptor, OpInputs, OpOutputs, OpParams, OpPort, boxed,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
-use eidos_core::{CvOperationId, FrameLease};
 
 use crate::{
     BinaryDescriptors, Brief, BriefConfig, BruteForceMatcher, CornerSubPix, CornerSubPixConfig,
@@ -185,7 +185,7 @@ struct FastOp(FastDetector);
 
 impl CatalogOp for FastOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let frame = inputs.get::<FrameLease>(0)?;
+        let frame = inputs.frame(0)?;
         self.0
             .detect_frame(frame, &mut outputs.get::<KeyPoints>(0)?.items)
     }
@@ -195,7 +195,7 @@ struct GoodFeaturesOp(GoodFeatures);
 
 impl CatalogOp for GoodFeaturesOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let frame = inputs.get::<FrameLease>(0)?;
+        let frame = inputs.frame(0)?;
         self.0
             .detect_frame(frame, &mut outputs.get::<KeyPoints>(0)?.items)
     }
@@ -206,7 +206,7 @@ struct CornerSubPixOp(CornerSubPix);
 
 impl CatalogOp for CornerSubPixOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let image = BorrowedLuma::from_frame(inputs.get::<FrameLease>(0)?)?;
+        let image = BorrowedLuma::from_frame_ref(inputs.frame(0)?)?;
         let input = inputs.get::<KeyPoints>(1)?;
         let out = outputs.get::<KeyPoints>(0)?;
         out.items.clear();
@@ -219,7 +219,7 @@ struct OrbOp(Orb);
 
 impl CatalogOp for OrbOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let frame = inputs.get::<FrameLease>(0)?;
+        let frame = inputs.frame(0)?;
         let (descriptors, keypoints) = outputs.pair::<BinaryDescriptors, KeyPoints>()?;
         self.0
             .detect_and_compute_frame(frame, &mut keypoints.items, descriptors)
@@ -232,7 +232,7 @@ struct BriefOp(Brief);
 
 impl CatalogOp for BriefOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let frame = inputs.get::<FrameLease>(0)?;
+        let frame = inputs.frame(0)?;
         let input = inputs.get::<KeyPoints>(1)?;
         let (descriptors, keypoints) = outputs.pair::<BinaryDescriptors, KeyPoints>()?;
         keypoints.items.clear();

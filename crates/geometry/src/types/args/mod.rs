@@ -1,4 +1,5 @@
 use super::*;
+use eidos_core::FrameRef;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
@@ -33,13 +34,13 @@ pub enum FlipAxis {
 }
 
 pub struct ResizeArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut FrameLease,
     pub interpolation: Interpolation,
 }
 
 pub struct ResizeRoiArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut FrameLease,
     pub src_roi: RectI,
     pub interpolation: Interpolation,
@@ -51,7 +52,7 @@ pub struct ResizeRoiArgs<'a> {
 /// the center of the top-left source pixel. Interpolation samples around those
 /// centers instead of treating coordinates as pixel corners.
 pub struct RemapArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut FrameLease,
     pub map: &'a [PointF],
     pub interpolation: Interpolation,
@@ -59,7 +60,7 @@ pub struct RemapArgs<'a> {
 }
 
 pub struct RemapWindowArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut FrameLease,
     pub dst_window: RectI,
     pub map: &'a [PointF],
@@ -68,7 +69,7 @@ pub struct RemapWindowArgs<'a> {
 }
 
 pub struct FixedPointRemapArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut FrameLease,
     pub map: &'a FixedPointRemapGrid,
     pub interpolation: Interpolation,
@@ -76,7 +77,7 @@ pub struct FixedPointRemapArgs<'a> {
 }
 
 pub struct FixedPointRemapWindowArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut FrameLease,
     pub dst_window: RectI,
     pub map: &'a FixedPointRemapGrid,
@@ -85,7 +86,7 @@ pub struct FixedPointRemapWindowArgs<'a> {
 }
 
 pub struct PreparedRemapArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut FrameLease,
     pub plan: &'a PreparedRemapPlan,
     pub interpolation: Interpolation,
@@ -93,7 +94,7 @@ pub struct PreparedRemapArgs<'a> {
 }
 
 pub struct PreparedRemapWindowArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut FrameLease,
     pub dst_window: RectI,
     pub plan: &'a PreparedRemapPlan,
@@ -102,7 +103,7 @@ pub struct PreparedRemapWindowArgs<'a> {
 }
 
 pub struct WarpAffineArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut FrameLease,
     pub dst_to_src: AffineTransform,
     pub interpolation: Interpolation,
@@ -110,7 +111,7 @@ pub struct WarpAffineArgs<'a> {
 }
 
 pub struct WarpAffineWindowArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut FrameLease,
     pub dst_window: RectI,
     pub dst_to_src: AffineTransform,
@@ -119,7 +120,7 @@ pub struct WarpAffineWindowArgs<'a> {
 }
 
 pub struct WarpPerspectiveArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut FrameLease,
     pub dst_to_src: PerspectiveTransform,
     pub interpolation: Interpolation,
@@ -127,7 +128,7 @@ pub struct WarpPerspectiveArgs<'a> {
 }
 
 pub struct WarpPerspectiveWindowArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut FrameLease,
     pub dst_window: RectI,
     pub dst_to_src: PerspectiveTransform,
@@ -136,19 +137,19 @@ pub struct WarpPerspectiveWindowArgs<'a> {
 }
 
 pub struct RotateArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut FrameLease,
     pub rotation: Rotation,
 }
 
 pub struct FlipArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut FrameLease,
     pub axis: FlipAxis,
 }
 
 pub struct CropArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut FrameLease,
     pub rect: RectI,
 }

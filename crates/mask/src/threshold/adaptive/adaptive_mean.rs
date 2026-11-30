@@ -90,7 +90,7 @@ impl AdaptiveMeanThreshold {
         args: ThresholdArgs<'_>,
         polarity: ThresholdPolarity,
     ) -> EidosResult<()> {
-        self.apply_ref_with_polarity(args.src.frame_ref(), args.dst, polarity)
+        self.apply_ref_with_polarity(args.src, args.dst, polarity)
     }
 
     /// [`Self::apply_with_polarity`] with a [`FrameRef`] source (a frame of any pool).
@@ -490,12 +490,12 @@ impl AdaptiveMeanThreshold {
             metrics,
             ..
         } = self;
-        measure_luma_threshold(metrics, args.src.frame_ref(), dst_format, region, || {
-            let roi = roi_view(args.src, args.roi)?;
+        measure_luma_threshold(metrics, args.src, dst_format, region, || {
+            let roi = roi_view_ref(args.src, args.roi)?;
             let source_rows = roi.luma_rows(LumaPolicy::PreferNative)?;
-            validate_same_dimensions(args.src, args.dst.as_frame())?;
+            validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
             validate_mask_dst(args.dst)?;
-            validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+            validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
             validate_writable(args.dst.as_frame_mut())?;
 
             let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
@@ -517,13 +517,7 @@ impl AdaptiveMeanThreshold {
         row_end: usize,
         polarity: ThresholdPolarity,
     ) -> EidosResult<()> {
-        self.apply_row_range_ref_with_polarity(
-            args.src.frame_ref(),
-            args.dst,
-            row_start,
-            row_end,
-            polarity,
-        )
+        self.apply_row_range_ref_with_polarity(args.src, args.dst, row_start, row_end, polarity)
     }
 
     /// [`Self::apply_row_range_with_polarity`] with a [`FrameRef`] source.

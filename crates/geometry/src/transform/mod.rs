@@ -3,6 +3,7 @@ use crate::{
     CropArgs, EidosResult, FlipArgs, FlipAxis, FrameCropper, FrameFlipper, FrameRotator, RectI,
     RotateArgs, Rotation,
 };
+use eidos_core::FrameRef;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 use eidos_core::{
@@ -11,7 +12,7 @@ use eidos_core::{
 };
 use eidos_frame::vector::{U8Kernel, U8x};
 use eidos_frame::{
-    FrameFormatClass, validate_no_alias_if_required, validate_readable, validate_writable,
+    FrameFormatClass, validate_no_alias_if_required_ref, validate_readable_ref, validate_writable,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -673,7 +674,7 @@ fn copy_reversed_plane_rows_serial(
 /// Vertical flip is therefore a reversed row copy; horizontal flip reverses
 /// pixels only; flip-both and rotate-180 select both transformations.
 fn transfer_visible_rows_serial(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     width: usize,
     height: usize,

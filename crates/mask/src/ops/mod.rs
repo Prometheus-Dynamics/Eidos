@@ -12,9 +12,10 @@ use eidos_core::{
     CvPathPolicy, CvRun, EidosError, FourCc, MaskFrame,
 };
 use eidos_frame::{
-    FrameFormatClass, LumaPolicy, LumaSourceKind, PackedChannels, allocate_mask_like, luma_source,
-    validate_mask_dst, validate_no_alias_if_required, validate_readable, validate_same_dimensions,
-    validate_writable, visible_frame_bytes,
+    FrameFormatClass, LumaPolicy, LumaSourceKind, PackedChannels, allocate_mask_like,
+    luma_source_ref, validate_mask_dst, validate_no_alias_if_required,
+    validate_no_alias_if_required_ref, validate_readable_ref, validate_same_dimensions,
+    validate_same_dimensions_ref, validate_writable, visible_frame_bytes,
 };
 
 mod baseline;

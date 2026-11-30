@@ -19,8 +19,8 @@ pub(crate) fn run_frame_difference_row(
     crate::case::counted(|| -> Result<(), EidosError> {
         for _ in 0..iterations {
             op.apply(FrameDifferenceArgs {
-                prev: &prev,
-                current: &current,
+                prev: (&prev).into(),
+                current: (&current).into(),
                 dst: &mut dst,
             })?;
             checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
@@ -88,8 +88,8 @@ pub(crate) fn run_motion_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(AbsoluteDifferenceArgs {
-                        prev: &prev,
-                        current: &current,
+                        prev: (&prev).into(),
+                        current: (&current).into(),
                         dst: &mut heatmap,
                     })?;
                     checksum =
@@ -108,8 +108,8 @@ pub(crate) fn run_motion_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(FrameDifferenceArgs {
-                        prev: &prev,
-                        current: &current,
+                        prev: (&prev).into(),
+                        current: (&current).into(),
                         dst: &mut motion_output,
                     })?;
                     checksum =
@@ -183,7 +183,7 @@ pub(crate) fn run_motion_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(RunningAverageBackgroundArgs {
-                        frame: &current,
+                        frame: (&current).into(),
                         dst: &mut motion_output,
                     })?;
                     checksum =
@@ -202,7 +202,7 @@ pub(crate) fn run_motion_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(RunningVarianceBackgroundArgs {
-                        frame: &current,
+                        frame: (&current).into(),
                         dst: &mut motion_output,
                     })?;
                     checksum =
@@ -221,8 +221,8 @@ pub(crate) fn run_motion_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     let plan = op.plan(SparseLucasKanadeArgs {
-                        prev: &prev,
-                        current: &current,
+                        prev: (&prev).into(),
+                        current: (&current).into(),
                         points: &points,
                     })?;
                     checksum = checksum.saturating_add(plan.point_count as u64);

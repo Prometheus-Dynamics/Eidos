@@ -201,7 +201,7 @@ aarch64-a76,motion.lucas_kanade_driver,1280x800,40912780
 aarch64-a76,motion.running_average_background,1280x800,4727806
 aarch64-a76,motion.running_variance_background,1280x800,8451121
 aarch64-a76,motion.scene_change,1280x800,465909
-aarch64-a76,motion.sparse_lucas_kanade,1280x800,2714
+aarch64-a76,motion.sparse_lucas_kanade,1280x800,2651
 aarch64-a76,motion.threshold_difference,1280x800,2638685
 aarch64-a76,motion.trail_motion,1280x800,642818
 aarch64-a76,sampling.extract_patch,1280x800,3444

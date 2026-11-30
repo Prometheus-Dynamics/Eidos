@@ -40,9 +40,9 @@ impl SauvolaThreshold {
         let parallel = &mut self.parallel;
         measure_luma_threshold_executor(
             &mut self.metrics,
-            src.frame_ref(),
+            src,
             dst_format,
-            full_region(src.frame_ref()),
+            full_region(src),
             || {
                 let mut args = args;
                 let mode = LocalThresholdMode::Sauvola;
@@ -93,9 +93,9 @@ impl NiblackThreshold {
         let parallel = &mut self.parallel;
         measure_luma_threshold_executor(
             &mut self.metrics,
-            src.frame_ref(),
+            src,
             dst_format,
-            full_region(src.frame_ref()),
+            full_region(src),
             || {
                 let mut args = args;
                 let mode = LocalThresholdMode::Niblack;
@@ -154,32 +154,18 @@ impl IntegralSauvolaThreshold {
             parallel,
             metrics,
         } = self;
-        measure_luma_threshold_executor(
-            metrics,
-            src.frame_ref(),
-            dst_format,
-            full_region(src.frame_ref()),
-            || {
-                let mut args = args;
-                let mode = LocalThresholdMode::Sauvola;
-                let (width, height) = (src.descriptor().width, src.descriptor().height);
-                if integral_fits(width as usize, height as usize)
-                    && let Some(executor) =
-                        local_stats_parallel(&mut args, *config, mode, parallel)?
-                {
-                    return Ok(executor);
-                }
-                integral_local_stats_threshold(
-                    args,
-                    *config,
-                    mode,
-                    integral,
-                    squared_integral,
-                    window,
-                )
+        measure_luma_threshold_executor(metrics, src, dst_format, full_region(src), || {
+            let mut args = args;
+            let mode = LocalThresholdMode::Sauvola;
+            let (width, height) = (src.descriptor().width, src.descriptor().height);
+            if integral_fits(width as usize, height as usize)
+                && let Some(executor) = local_stats_parallel(&mut args, *config, mode, parallel)?
+            {
+                return Ok(executor);
+            }
+            integral_local_stats_threshold(args, *config, mode, integral, squared_integral, window)
                 .map(|()| ExecutionSummary::serial())
-            },
-        )
+        })
     }
 
     pub fn apply_with_output<'a>(
@@ -238,32 +224,18 @@ impl IntegralNiblackThreshold {
             parallel,
             metrics,
         } = self;
-        measure_luma_threshold_executor(
-            metrics,
-            src.frame_ref(),
-            dst_format,
-            full_region(src.frame_ref()),
-            || {
-                let mut args = args;
-                let mode = LocalThresholdMode::Niblack;
-                let (width, height) = (src.descriptor().width, src.descriptor().height);
-                if integral_fits(width as usize, height as usize)
-                    && let Some(executor) =
-                        local_stats_parallel(&mut args, *config, mode, parallel)?
-                {
-                    return Ok(executor);
-                }
-                integral_local_stats_threshold(
-                    args,
-                    *config,
-                    mode,
-                    integral,
-                    squared_integral,
-                    window,
-                )
+        measure_luma_threshold_executor(metrics, src, dst_format, full_region(src), || {
+            let mut args = args;
+            let mode = LocalThresholdMode::Niblack;
+            let (width, height) = (src.descriptor().width, src.descriptor().height);
+            if integral_fits(width as usize, height as usize)
+                && let Some(executor) = local_stats_parallel(&mut args, *config, mode, parallel)?
+            {
+                return Ok(executor);
+            }
+            integral_local_stats_threshold(args, *config, mode, integral, squared_integral, window)
                 .map(|()| ExecutionSummary::serial())
-            },
-        )
+        })
     }
 
     pub fn apply_with_output<'a>(
@@ -307,10 +279,10 @@ fn integral_local_stats_threshold(
     squared_integral: &mut Vec<u64>,
     window: &mut WindowStatsBuffers,
 ) -> EidosResult<()> {
-    let source = luma_source(args.src, LumaPolicy::PreferNative)?;
-    validate_same_dimensions(args.src, args.dst.as_frame())?;
+    let source = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
+    validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
     validate_mask_dst(args.dst)?;
-    validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+    validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
     validate_writable(args.dst.as_frame_mut())?;
 
     let source_rows = source.rows()?;
@@ -586,19 +558,15 @@ fn local_stats_parallel(
     parallel: &mut ParallelWindow,
 ) -> EidosResult<Option<ExecutionSummary>> {
     let k_milli = config.k_milli;
-    try_parallel(
-        args.src.frame_ref(),
-        &mut *args.dst,
-        |rows, dst| match mode {
-            LocalThresholdMode::Sauvola => {
-                parallel.stats(LocalStatsRule::<true> { k_milli }, config.radius, rows, dst)
-            }
-            LocalThresholdMode::Niblack => parallel.stats(
-                LocalStatsRule::<false> { k_milli },
-                config.radius,
-                rows,
-                dst,
-            ),
-        },
-    )
+    try_parallel(args.src, &mut *args.dst, |rows, dst| match mode {
+        LocalThresholdMode::Sauvola => {
+            parallel.stats(LocalStatsRule::<true> { k_milli }, config.radius, rows, dst)
+        }
+        LocalThresholdMode::Niblack => parallel.stats(
+            LocalStatsRule::<false> { k_milli },
+            config.radius,
+            rows,
+            dst,
+        ),
+    })
 }

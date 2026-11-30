@@ -23,8 +23,8 @@ use crate::frame_compat::{
 #[allow(unused_imports)]
 use crate::prelude::*;
 use crate::{
-    CpuRead, EidosError, FrameEntry, FrameLease, FrameResidency, Layouts, MediaFormat, MemoryKind,
-    PlaneLayout, plane_geometry,
+    CpuRead, EidosError, FrameEntry, FrameLease, FrameMutability, FrameResidency, Layouts,
+    MediaFormat, MemoryKind, PlaneLayout, plane_geometry,
 };
 use smallvec::SmallVec;
 
@@ -56,6 +56,15 @@ impl<'a> From<&'a FrameLease> for FrameRef<'a> {
             kind: lease.memory_kind(),
             source: Source::Lease(lease),
         }
+    }
+}
+
+impl<'a> From<&'a mut FrameLease> for FrameRef<'a> {
+    /// A lease held for writing, viewed for reading (the borrow is shared
+    /// for `'a`).
+    #[inline]
+    fn from(lease: &'a mut FrameLease) -> Self {
+        Self::from(&*lease)
     }
 }
 
@@ -123,6 +132,17 @@ impl<'a> FrameRef<'a> {
         match self.source {
             Source::Lease(lease) => Some(lease),
             Source::Bytes(_) => None,
+        }
+    }
+
+    /// Whether the frame can be written through its lease
+    /// ([`FrameLeaseCompat::mutability`](crate::FrameLeaseCompat::mutability));
+    /// a view over a caller's open read is read-only.
+    #[inline]
+    pub fn mutability(&self) -> FrameMutability {
+        match self.source {
+            Source::Lease(lease) => crate::FrameLeaseCompat::mutability(lease),
+            Source::Bytes(_) => FrameMutability::ReadOnly,
         }
     }
 

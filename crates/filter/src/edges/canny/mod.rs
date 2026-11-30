@@ -93,12 +93,12 @@ impl Canny {
             output_format,
             CvDimensions::from(&descriptor),
             || {
-                validate_same_dimensions(args.src, args.dst.as_frame())?;
+                validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
                 validate_edge_dst(args.dst)?;
-                validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+                validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
                 validate_writable(args.dst.as_frame_mut())?;
                 let kernel = luma_filter_kernel(descriptor.fourcc, output_format)?;
-                let src = luma_source(args.src, LumaPolicy::PreferNative)?;
+                let src = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
                 let path = crate::blur::luma_source_path(src.kind());
                 if policy == CvPathPolicy::RequireNative && !path.is_native() {
                     return Err(EidosError::OperationFailed {

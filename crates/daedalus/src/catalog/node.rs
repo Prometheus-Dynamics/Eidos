@@ -21,6 +21,8 @@ use eidos_core::catalog::{
 };
 
 use super::kinds::{Context, OutputSlot, ValueRef, kind_spec};
+use crate::frames::FrameRead;
+use eidos_core::FrameRef;
 
 /// Most inputs or outputs a catalog op may have; registration refuses a
 /// descriptor with more.
@@ -253,6 +255,33 @@ impl OwnedStep for CatalogStep {
         for (input, value) in inputs.iter_mut().zip(read.iter()) {
             *input = value.as_ref().map(ValueRef::get);
         }
+        // Each frame input read in place for the call (its CPU window held
+        // open until the op returns), whoever made it.
+        let mut frame_reads: [Option<FrameRead<'_>>; MAX_PORTS] = [const { None }; MAX_PORTS];
+        for ((port, frame), value) in self
+            .descriptor
+            .inputs
+            .iter()
+            .zip(frame_reads.iter_mut())
+            .zip(read.iter())
+        {
+            match value.as_ref().and_then(ValueRef::frame) {
+                Some(Ok(read)) => *frame = Some(read),
+                Some(Err(err)) => {
+                    cx.detail_fmt(format_args!(
+                        "{}: input `{}`: {err}",
+                        self.descriptor.name, port.name
+                    ));
+                    cx.fail(self.node, &crate::faults::fault_of(&err));
+                    return StepEnd::Fault;
+                }
+                None => {}
+            }
+        }
+        let mut frames: [Option<FrameRef<'_>>; MAX_PORTS] = [None; MAX_PORTS];
+        for (frame, read) in frames.iter_mut().zip(frame_reads.iter()) {
+            *frame = read.as_ref().map(FrameRead::frame_ref);
+        }
 
         let Some(op) = self.op.as_mut() else {
             return StepEnd::Done;
@@ -273,7 +302,7 @@ impl OwnedStep for CatalogStep {
         }
 
         if let Err(err) = op.apply(
-            &OpInputs::new(&inputs[..data_in_len]),
+            &OpInputs::with_frames(&inputs[..data_in_len], &frames[..data_in_len]),
             &mut OpOutputs::new(&mut values[..out_len]),
         ) {
             cx.detail_fmt(format_args!("{}: {err}", self.descriptor.name));

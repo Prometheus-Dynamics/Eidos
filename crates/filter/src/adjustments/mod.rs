@@ -15,8 +15,8 @@ use eidos_core::{
 };
 use eidos_frame::row_execution::ExecutionSummary;
 use eidos_frame::{
-    LumaPolicy, LumaSourceKind, luma_source, row_execution, validate_no_alias_if_required,
-    validate_same_dimensions, validate_writable,
+    LumaPolicy, LumaSourceKind, luma_source_ref, row_execution, validate_no_alias_if_required_ref,
+    validate_same_dimensions_ref, validate_writable,
 };
 
 mod baseline;

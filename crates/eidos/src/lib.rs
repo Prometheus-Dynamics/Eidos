@@ -134,7 +134,10 @@
 //!     frame: &FrameLease,
 //!     dst: &mut MaskFrame,
 //! ) -> eidos::core::EidosResult<()> {
-//!     op.apply(mask::ThresholdArgs { src: frame, dst })
+//!     op.apply(mask::ThresholdArgs {
+//!         src: frame.into(),
+//!         dst,
+//!     })
 //! }
 //! ```
 // Unit tests link std (the harness) while the code under test takes the

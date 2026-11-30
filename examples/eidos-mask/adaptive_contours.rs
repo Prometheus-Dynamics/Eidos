@@ -32,7 +32,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         offset: OFFSET,
     })
     .apply(mask::ThresholdArgs {
-        src,
+        src: src.into(),
         dst: &mut mask_frame,
     })?;
 

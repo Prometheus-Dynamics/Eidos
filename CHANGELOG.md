@@ -5,6 +5,16 @@ All notable changes to this workspace should be documented in this file.
 The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
+- **Daedalus: catalog op nodes read any `styx:frame` in place as a borrowed `FrameRef`: a `()` lease, a `FrameLease<M>` of any metadata and another build's frame (CATALOG-FRAME-REF).** Each frame input is opened once per tick through `frames::read_frame` and handed to the op as a `FrameRef`; nothing is copied and steady-state allocation is unchanged. Before, every frame-reading catalog node refused a non-`()` frame with `input type mismatch`. Frame outputs are unchanged (`&mut FrameLease`).
+  API:
+  - op argument structs hold frame inputs as `FrameRef<'a>`, one type per op (color 14, filter 5, frame 2, geometry 15, io 5, mask 9, motion 12 structs); callers write `(&lease).into()`;
+  - public functions that read a frame take `impl Into<FrameRef<'a>>`, so `&FrameLease` callers compile unchanged: eidos-frame `allocate_resized_like`, `copy_visible_plane[_with_policy]`, `fold_visible_rows[_with_policy]`, `validate_visible_plane_copy_pair`, `validate_same_dimensions_ref` (dst); eidos-io `frame_metadata_report_with_role`, `write_frame_metadata_json`, `operation_diagnostics_bundle`; eidos-features `detect_frame` (fast, gftt), `detect_and_compute_frame` (orb), `compute_frame` (brief); eidos-motion `SceneChangeScorer::score`, `DenseBlockMatching::apply_into`;
+  - new in eidos-core: `OpInputs::{with_frames, frame, optional_frame}`, `FrameRef::mutability`, `From<&mut FrameLease> for FrameRef`;
+  - new in eidos-daedalus: `catalog::FrameValue`, `ValueRef::Frame`, `ValueRef::frame`;
+  - new in eidos-frame: `catalog::FrameSize`.
+  op-icount: one row rebaselined, `motion.sparse_lucas_kanade` 2714 -> 2651 (-2.32%): the plan path passes the frames through as `FrameRef` instead of building one from the lease per call.
+  Tests: `crates/daedalus/tests/plugin_frame_read_catalog.rs` runs every generated catalog node with a frame input (117, in 9 op crates) on the three kinds and requires bit-equal outputs and no extra allocation; `plugin_frame_read_catalog_address.rs` checks each kind is read at the source buffer's first pixel and covers the detector nodes. eidos-frame (the adapter layer) and eidos-io (frame outputs only) have no frame-reading catalog op.
+  Still on `FrameLease<()>` with the named 107: `mapping.live_map` (MAPPING-FRAME-READ).
 - **Daedalus: frame-reading nodes read any `styx:frame` in place: another build's (a plugin's host) and any pool metadata (closes TODO B9 and B15).** Until now these nodes faulted with 107 on a frame without a lease in this build ("frame was made by another build") and on a lease whose pool metadata is not `()`. The nodes are the ArUco mask (frame and `level` input), decode and tracked stages, `calibration.camera`, `features.detect_points`, `features.track` and `dense.map`. They now read a borrowed `eidos_core::FrameRef` from `eidos_daedalus::frames::read_frame`:
   - a frame of this build with `()` metadata, through its lease (one more share, as before);
   - one with other metadata (`FrameLease<M>`), through its erased lease's entry and a CPU read window, with no downcast;
@@ -20,7 +30,7 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   - new `frames::{FrameRead, read_frame, IntoFrameRef}` and `feature_tracks::FeatureFrame`;
   - new `eidos_motion::SparseLucasKanadeFrames` and `track_chained_pyramid_frames_into` (the LK internals read `FrameRef`);
   - new `eidos_detectors::calibration_target::TargetDetector::detect_ref`.
-  Still on `FrameLease<()>` with the named 107: the catalog op nodes (next item, CATALOG-FRAME-REF) and `mapping.live_map` (MAPPING-FRAME-READ).
+  Still on `FrameLease<()>` with the named 107: the catalog op nodes (CATALOG-FRAME-REF, since closed) and `mapping.live_map` (MAPPING-FRAME-READ).
   Tests:
   - `crates/daedalus/tests/plugin_frame_read.rs` (9 tests) feeds every node group a `FrameLease<()>`, a `FrameLease<HostMeta>` and a frame of another build (its own `styx:frame` table, as a plugin's host gives it). Each output is first shown non-trivial on the `()` lease (tags, mask pixels and runs, corners and tracks, a dense keyframe, a detected target), then the kinds must be bit-equal. Calibration covers the tags, chessboard and ChArUco targets at the node and through `detect_ref`. On the tree before the change, the 7 original tests failed with 107.
   - `plugin_frame_read_levels.rs` (9 tests) checks reads in place with zero allocations, triggers each of the three refusals with a colliding pair, and checks allocation-free steady ticks.

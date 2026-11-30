@@ -1,16 +1,17 @@
 pub(crate) use super::*;
+use eidos_core::FrameRef;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
 pub(crate) fn validate_warp_frames(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
 ) -> EidosResult<()> {
     validate_compatible_format(src, dst)?;
-    validate_no_alias_if_required(src, dst)?;
-    let readable = validate_readable(src)?;
+    validate_no_alias_if_required_ref(src, dst)?;
+    let readable = validate_readable_ref(src)?;
     validate_writable(dst)?;
-    match readable.format_class() {
+    match readable {
         FrameFormatClass::Luma8 | FrameFormatClass::PackedColor(_) => Ok(()),
         _ => Err(EidosError::UnsupportedFormat {
             fourcc: src.descriptor().fourcc,
@@ -19,7 +20,7 @@ pub(crate) fn validate_warp_frames(
 }
 
 pub(crate) fn execute_nearest_clamp_dense_rows(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     map: &[PointF],
 ) -> EidosResult<WarpRowExecution> {
@@ -37,7 +38,7 @@ fn no_coordinates<T>(_: &[T]) -> Option<&[f32]> {
 }
 
 pub(crate) fn execute_nearest_clamp_dense_fixed_rows(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     map: &[(i32, i32)],
     scale_bits: u8,
@@ -56,7 +57,7 @@ pub(crate) fn execute_nearest_clamp_dense_fixed_rows(
 }
 
 pub(crate) fn execute_nearest_clamp_dense_compact_rows(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     map: &[(i16, i16)],
     scale_bits: u8,
@@ -75,7 +76,7 @@ pub(crate) fn execute_nearest_clamp_dense_compact_rows(
 }
 
 fn execute_nearest_clamp_dense_full<T, F>(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     map: &[T],
     point: F,
@@ -120,7 +121,7 @@ where
 /// full-frame plans use `(0, 0)`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_nearest_clamp_dense_rows_validated_window(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     window: RectI,
     map: &[PointF],
@@ -146,7 +147,7 @@ pub(crate) fn execute_nearest_clamp_dense_rows_validated_window(
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_nearest_clamp_dense_fixed_rows_validated_window(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     window: RectI,
     map: &[(i32, i32)],
@@ -177,7 +178,7 @@ pub(crate) fn execute_nearest_clamp_dense_fixed_rows_validated_window(
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_nearest_clamp_dense_compact_rows_validated_window(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     window: RectI,
     map: &[(i16, i16)],
@@ -208,7 +209,7 @@ pub(crate) fn execute_nearest_clamp_dense_compact_rows_validated_window(
 
 #[allow(clippy::too_many_arguments)]
 fn execute_nearest_clamp_dense_rows_layout<T, F>(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     x_start: usize,
     x_end: usize,
@@ -225,7 +226,7 @@ where
     T: Sync,
     F: Fn(&T) -> PointF + Copy + Sync,
 {
-    let format_class = validate_readable(src)?.format_class();
+    let format_class = validate_readable_ref(src)?;
     let bpp = first_plane_bytes_per_pixel(format_class)?;
     let src_width = src.descriptor().width as usize;
     let src_height = src.descriptor().height as usize;
@@ -332,7 +333,7 @@ where
 // EidosError has drop glue: built eagerly, every call drops it again.
 #[allow(clippy::unnecessary_lazy_evaluations)]
 fn execute_nearest_clamp_dense_rows_bpp<const BPP: usize, T, F>(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     src_width: usize,
     src_height: usize,
     dst: &mut eidos_core::FrameLease,
@@ -407,7 +408,7 @@ where
 }
 
 pub(crate) fn execute_remap_rows<F>(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     interpolation: Interpolation,
     border: BorderMode,
@@ -416,7 +417,7 @@ pub(crate) fn execute_remap_rows<F>(
 where
     F: Fn(usize, usize) -> PointF + Sync,
 {
-    let format_class = validate_readable(src)?.format_class();
+    let format_class = validate_readable_ref(src)?;
     let bpp = first_plane_bytes_per_pixel(format_class)?;
     let src_width = src.descriptor().width as usize;
     let src_height = src.descriptor().height as usize;
@@ -492,7 +493,7 @@ fn kernel_of(interpolation: Interpolation) -> EidosResult<crate::interp_weights:
 /// [`execute_remap_rows`] over a dense full-frame map, whose rows bilinear
 /// Clamp sampling reads directly instead of point by point.
 pub(crate) fn execute_remap_dense_rows(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     interpolation: Interpolation,
     border: BorderMode,
@@ -505,7 +506,7 @@ pub(crate) fn execute_remap_dense_rows(
         Interpolation::LinearFixedPoint if border == BorderMode::Clamp => LinearMath::FixedPoint,
         _ => return execute_remap_rows(src, dst, interpolation, border, at),
     };
-    let bpp = first_plane_bytes_per_pixel(validate_readable(src)?.format_class())?;
+    let bpp = first_plane_bytes_per_pixel(validate_readable_ref(src)?)?;
     let (src_width, src_height) = (
         src.descriptor().width as usize,
         src.descriptor().height as usize,
@@ -533,7 +534,7 @@ pub(crate) fn execute_remap_dense_rows(
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn execute_linear_remap_rows<F>(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     src_rows: eidos_core::RowSlice<'_>,
     src_width: usize,
     src_height: usize,
@@ -599,7 +600,7 @@ where
 }
 
 pub(crate) fn execute_remap_rows_validated_window<F>(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     window: RectI,
     interpolation: Interpolation,
@@ -609,7 +610,7 @@ pub(crate) fn execute_remap_rows_validated_window<F>(
 where
     F: Fn(usize, usize) -> PointF + Sync,
 {
-    let format_class = validate_readable(src)?.format_class();
+    let format_class = validate_readable_ref(src)?;
     let bpp = first_plane_bytes_per_pixel(format_class)?;
     let src_width = src.descriptor().width as usize;
     let src_height = src.descriptor().height as usize;
@@ -674,7 +675,7 @@ where
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn execute_linear_remap_rows_window<F>(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     src_rows: eidos_core::RowSlice<'_>,
     src_width: usize,
     src_height: usize,
@@ -743,7 +744,7 @@ where
 
 #[allow(clippy::too_many_arguments)]
 fn execute_linear_clamp_remap_rows<F>(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     src_rows: eidos_core::RowSlice<'_>,
     src_width: usize,
     src_height: usize,
@@ -815,7 +816,7 @@ where
 
 #[allow(clippy::too_many_arguments)]
 fn execute_linear_clamp_remap_rows_bpp<const BPP: usize, F>(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     src_rows: eidos_core::RowSlice<'_>,
     src_width: usize,
     src_height: usize,
@@ -912,7 +913,7 @@ where
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn execute_nearest_remap_rows<F>(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     src_rows: eidos_core::RowSlice<'_>,
     src_width: usize,
     src_height: usize,
@@ -956,7 +957,7 @@ where
 
 #[allow(clippy::too_many_arguments)]
 fn execute_nearest_clamp_remap_rows<F>(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     src_width: usize,
     src_height: usize,
     dst: &mut eidos_core::FrameLease,
@@ -988,7 +989,7 @@ where
 
 #[allow(clippy::too_many_arguments)]
 fn execute_nearest_clamp_remap_rows_bpp<const BPP: usize, F>(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     src_width: usize,
     src_height: usize,
     dst: &mut eidos_core::FrameLease,

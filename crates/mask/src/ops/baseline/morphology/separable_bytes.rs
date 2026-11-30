@@ -23,6 +23,7 @@
 
 use super::*;
 use crate::luma_vector::{blocks, nonzero};
+use eidos_core::FrameRef;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 use eidos_frame::vector::{Lane1, U8Kernel, U8x, dispatch};
@@ -167,7 +168,7 @@ pub(crate) fn morphology_rect_fused(
 
 /// Grayscale 3x3 erode, dilate or gradient from `src` into `dst`.
 pub(crate) fn grayscale_morphology_rect3x3(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     op: GrayscaleMorphology3x3Op,
     scratch: &RectScratchPool,

@@ -56,7 +56,7 @@ fn generate_threshold_contour_fixture()
         offset: 3,
     })
     .apply(ThresholdArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut mask,
     })?;
 
@@ -93,7 +93,7 @@ fn generate_warp_fixture() -> Result<(std::path::PathBuf, u64), Box<dyn std::err
     let src = synthetic_luma_frame(160, 96)?;
     let mut dst = allocate_frame(FourCc::R8, 160, 96, ColorSpace::Unknown)?;
     FrameWarper::new().warp_affine(WarpAffineArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
         dst_to_src: AffineTransform::new([[1.0, 0.18, -10.0], [-0.10, 1.0, 8.0]]),
         interpolation: Interpolation::Linear,
@@ -163,7 +163,7 @@ fn generate_demosaic_fixture() -> Result<(std::path::PathBuf, u64), Box<dyn std:
     let mut dst = allocate_frame(FourCc::RGB3, 160, 96, ColorSpace::Srgb)?;
     BayerDemosaicToRgb::new_with_algorithm(BayerDemosaicAlgorithm::Bilinear3x3).apply(
         ColorConvertArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         },
     )?;
@@ -180,11 +180,11 @@ fn generate_hsv_roundtrip_fixture() -> Result<(std::path::PathBuf, u64), Box<dyn
     let mut hsv = allocate_frame(FourCc::RGBA, 160, 96, ColorSpace::Srgb)?;
     let mut roundtrip = allocate_frame(FourCc::RGBA, 160, 96, ColorSpace::Srgb)?;
     RgbToHsvFrame::new().apply(ColorConvertArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut hsv,
     })?;
     HsvToRgbFrame::new().apply(ColorConvertArgs {
-        src: &hsv,
+        src: (&hsv).into(),
         dst: &mut roundtrip,
     })?;
 
@@ -200,11 +200,11 @@ fn generate_lab_roundtrip_fixture() -> Result<(std::path::PathBuf, u64), Box<dyn
     let mut lab = allocate_frame(FourCc::RGBA, 160, 96, ColorSpace::Srgb)?;
     let mut roundtrip = allocate_frame(FourCc::RGBA, 160, 96, ColorSpace::Srgb)?;
     RgbToLabFrame::new().apply(ColorConvertArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut lab,
     })?;
     LabToRgbFrame::new().apply(ColorConvertArgs {
-        src: &lab,
+        src: (&lab).into(),
         dst: &mut roundtrip,
     })?;
 

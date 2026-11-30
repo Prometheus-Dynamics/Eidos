@@ -394,9 +394,12 @@ pub fn validate_same_dimensions(src: &FrameLease, dst: &FrameLease) -> EidosResu
 }
 
 /// [`validate_same_dimensions`] with a [`FrameRef`] source.
-pub fn validate_same_dimensions_ref(src: FrameRef<'_>, dst: &FrameLease) -> EidosResult<()> {
+pub fn validate_same_dimensions_ref<'b>(
+    src: FrameRef<'_>,
+    dst: impl Into<FrameRef<'b>>,
+) -> EidosResult<()> {
     let src = src.descriptor();
-    let dst = dst.descriptor();
+    let dst = dst.into().descriptor();
     if src.width == dst.width && src.height == dst.height {
         Ok(())
     } else {

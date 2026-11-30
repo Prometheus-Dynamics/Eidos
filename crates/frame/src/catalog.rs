@@ -33,11 +33,31 @@ use eidos_core::catalog::{CatalogOp, OpInputs, OpOutputs};
 use eidos_core::prelude::*;
 use eidos_core::{EdgeFrame, HeatMapFrame, LumaFrame, MotionMask, OverlayFrame};
 
-use crate::{EidosResult, FourCc, FrameLease, LumaPolicy, MaskFrame};
+use crate::{EidosResult, FourCc, FrameLease, FrameRef, LumaPolicy, MaskFrame, MediaFormat};
+
+/// A frame [`frame_size`] reads the size of: a lease, or a view of a frame
+/// of any build ([`FrameRef`]).
+pub trait FrameSize {
+    fn media_format(&self) -> &MediaFormat;
+}
+
+impl FrameSize for FrameLease {
+    #[inline]
+    fn media_format(&self) -> &MediaFormat {
+        self.format()
+    }
+}
+
+impl FrameSize for FrameRef<'_> {
+    #[inline]
+    fn media_format(&self) -> &MediaFormat {
+        self.format()
+    }
+}
 
 /// Visible size of `frame` in pixels.
-pub fn frame_size(frame: &FrameLease) -> (u32, u32) {
-    let resolution = frame.format().resolution;
+pub fn frame_size(frame: &(impl FrameSize + ?Sized)) -> (u32, u32) {
+    let resolution = frame.media_format().resolution;
     (resolution.width.get(), resolution.height.get())
 }
 
@@ -59,7 +79,7 @@ pub fn ensure_frame(
 /// space, reallocating only when it is not one already.
 pub fn ensure_resized_like(
     dst: &mut FrameLease,
-    src: &FrameLease,
+    src: FrameRef<'_>,
     width: u32,
     height: u32,
 ) -> EidosResult<()> {
@@ -75,8 +95,8 @@ pub fn ensure_resized_like(
 }
 
 /// Makes `dst` a frame of `src`'s format, colour space and size.
-pub fn ensure_like(dst: &mut FrameLease, src: &FrameLease) -> EidosResult<()> {
-    let (width, height) = frame_size(src);
+pub fn ensure_like(dst: &mut FrameLease, src: FrameRef<'_>) -> EidosResult<()> {
+    let (width, height) = frame_size(&src);
     ensure_resized_like(dst, src, width, height)
 }
 
@@ -90,7 +110,7 @@ pub fn ensure_mask(dst: &mut MaskFrame, width: u32, height: u32) -> EidosResult<
 }
 
 /// Copies `src`'s timestamp to `dst`.
-pub fn stamp(dst: &mut FrameLease, src: &FrameLease) {
+pub fn stamp(dst: &mut FrameLease, src: FrameRef<'_>) {
     let mut entry = *dst.entry();
     entry.timestamp_ns = src.timestamp_ns();
     let _ = dst.set_entry(entry);
@@ -98,8 +118,8 @@ pub fn stamp(dst: &mut FrameLease, src: &FrameLease) {
 
 /// Copies the luma of `src` (any luma source: R8, GREY, NV12, YUYV or
 /// packed RGB) into the visible pixels of `dst`, an R8 frame of its size.
-pub fn copy_luma(src: &FrameLease, dst: &mut FrameLease) -> EidosResult<()> {
-    let rows = crate::luma_source(src, LumaPolicy::PreferNative)?.rows()?;
+pub fn copy_luma(src: FrameRef<'_>, dst: &mut FrameLease) -> EidosResult<()> {
+    let rows = crate::luma_source_ref(src, LumaPolicy::PreferNative)?.rows()?;
     let mut copied = Ok(());
     dst.visible_rows_mut(0)?.for_each_row_mut(|y, mut row| {
         if copied.is_ok() {
@@ -114,7 +134,7 @@ pub fn copy_luma(src: &FrameLease, dst: &mut FrameLease) -> EidosResult<()> {
 
 /// Copies the visible pixels of the first plane of `src` into `dst`, a
 /// single-plane frame of the same format and size.
-pub fn copy_plane(src: &FrameLease, dst: &mut FrameLease) -> EidosResult<()> {
+pub fn copy_plane(src: FrameRef<'_>, dst: &mut FrameLease) -> EidosResult<()> {
     let rows = src.visible_rows(0)?;
     dst.visible_rows_mut(0)?.for_each_row_mut(|y, mut row| {
         if let Some(source) = rows.row(y) {
@@ -179,8 +199,8 @@ impl<W> Default for Held<W> {
 
 impl<W: Raster> Held<W> {
     /// The held raster, holding the luma of `src`.
-    pub fn copy_of(&mut self, src: &FrameLease) -> EidosResult<&mut W> {
-        let (width, height) = frame_size(src);
+    pub fn copy_of(&mut self, src: FrameRef<'_>) -> EidosResult<&mut W> {
+        let (width, height) = frame_size(&src);
         let raster = match &mut self.raster {
             Some(raster) => raster,
             empty => empty.insert(W::wrap(crate::allocate(FourCc::R8, width, height)?)),
@@ -227,14 +247,14 @@ impl<W: Raster> Lender<W> {
 pub struct FrameToRaster<Op, W> {
     op: Op,
     lender: Lender<W>,
-    apply: fn(&mut Op, &FrameLease, &mut W) -> EidosResult<()>,
+    apply: fn(&mut Op, FrameRef<'_>, &mut W) -> EidosResult<()>,
 }
 
 impl<Op: Send, W: Raster + Send> CatalogOp for FrameToRaster<Op, W> {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let dst = outputs.get::<FrameLease>(0)?;
-        let (width, height) = frame_size(src);
+        let (width, height) = frame_size(&src);
         ensure_frame(dst, FourCc::R8, width, height)?;
         stamp(dst, src);
         let Self { op, lender, apply } = self;
@@ -245,7 +265,7 @@ impl<Op: Send, W: Raster + Send> CatalogOp for FrameToRaster<Op, W> {
 /// An op that reads a frame and writes a `LumaFrame` of its size.
 pub fn frame_to_luma<Op: Send + 'static>(
     op: Op,
-    apply: fn(&mut Op, &FrameLease, &mut LumaFrame) -> EidosResult<()>,
+    apply: fn(&mut Op, FrameRef<'_>, &mut LumaFrame) -> EidosResult<()>,
 ) -> EidosResult<Box<dyn CatalogOp>> {
     Ok(Box::new(FrameToRaster {
         op,
@@ -257,7 +277,7 @@ pub fn frame_to_luma<Op: Send + 'static>(
 /// An op that reads a frame and writes an `EdgeFrame` of its size.
 pub fn frame_to_edge<Op: Send + 'static>(
     op: Op,
-    apply: fn(&mut Op, &FrameLease, &mut EdgeFrame) -> EidosResult<()>,
+    apply: fn(&mut Op, FrameRef<'_>, &mut EdgeFrame) -> EidosResult<()>,
 ) -> EidosResult<Box<dyn CatalogOp>> {
     Ok(Box::new(FrameToRaster {
         op,
@@ -269,14 +289,14 @@ pub fn frame_to_edge<Op: Send + 'static>(
 /// [`frame_to_r8`]'s adapter.
 pub struct FrameToR8<Op> {
     op: Op,
-    apply: fn(&mut Op, &FrameLease, &mut FrameLease) -> EidosResult<()>,
+    apply: fn(&mut Op, FrameRef<'_>, &mut FrameLease) -> EidosResult<()>,
 }
 
 impl<Op: Send> CatalogOp for FrameToR8<Op> {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let dst = outputs.get::<FrameLease>(0)?;
-        let (width, height) = frame_size(src);
+        let (width, height) = frame_size(&src);
         ensure_frame(dst, FourCc::R8, width, height)?;
         stamp(dst, src);
         (self.apply)(&mut self.op, src, dst)
@@ -286,14 +306,14 @@ impl<Op: Send> CatalogOp for FrameToR8<Op> {
 /// An op that reads a frame and writes an R8 frame of its size.
 pub fn frame_to_r8<Op: Send + 'static>(
     op: Op,
-    apply: fn(&mut Op, &FrameLease, &mut FrameLease) -> EidosResult<()>,
+    apply: fn(&mut Op, FrameRef<'_>, &mut FrameLease) -> EidosResult<()>,
 ) -> EidosResult<Box<dyn CatalogOp>> {
     Ok(Box::new(FrameToR8 { op, apply }))
 }
 
 /// Copies every plane's visible pixels of `src` into `dst`, a frame of the
 /// same format and size.
-pub fn copy_frame(src: &FrameLease, dst: &mut FrameLease) -> EidosResult<()> {
+pub fn copy_frame(src: FrameRef<'_>, dst: &mut FrameLease) -> EidosResult<()> {
     for plane in 0..src.layout_slice().len() {
         let rows = src.visible_rows(plane)?;
         dst.visible_rows_mut(plane)?.for_each_row_mut(|y, mut row| {
@@ -312,14 +332,14 @@ pub fn copy_frame(src: &FrameLease, dst: &mut FrameLease) -> EidosResult<()> {
 pub struct FrameToFormat<Op> {
     op: Op,
     fourcc: Option<FourCc>,
-    apply: fn(&mut Op, &FrameLease, &mut FrameLease) -> EidosResult<()>,
+    apply: fn(&mut Op, FrameRef<'_>, &mut FrameLease) -> EidosResult<()>,
 }
 
 impl<Op: Send> CatalogOp for FrameToFormat<Op> {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let dst = outputs.get::<FrameLease>(0)?;
-        let (width, height) = frame_size(src);
+        let (width, height) = frame_size(&src);
         match self.fourcc {
             Some(fourcc) => ensure_frame(dst, fourcc, width, height)?,
             None => ensure_like(dst, src)?,
@@ -334,7 +354,7 @@ impl<Op: Send> CatalogOp for FrameToFormat<Op> {
 pub fn frame_to_format<Op: Send + 'static>(
     op: Op,
     fourcc: Option<FourCc>,
-    apply: fn(&mut Op, &FrameLease, &mut FrameLease) -> EidosResult<()>,
+    apply: fn(&mut Op, FrameRef<'_>, &mut FrameLease) -> EidosResult<()>,
 ) -> EidosResult<Box<dyn CatalogOp>> {
     Ok(Box::new(FrameToFormat { op, fourcc, apply }))
 }
@@ -347,7 +367,7 @@ pub struct FrameInPlace<Op> {
 
 impl<Op: Send> CatalogOp for FrameInPlace<Op> {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let dst = outputs.get::<FrameLease>(0)?;
         ensure_like(dst, src)?;
         stamp(dst, src);
@@ -374,9 +394,9 @@ pub struct LumaInPlace<Op> {
 
 impl<Op: Send> CatalogOp for LumaInPlace<Op> {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let dst = outputs.get::<FrameLease>(0)?;
-        let (width, height) = frame_size(src);
+        let (width, height) = frame_size(&src);
         ensure_frame(dst, FourCc::R8, width, height)?;
         stamp(dst, src);
         copy_luma(src, dst)?;
@@ -401,14 +421,14 @@ pub fn luma_in_place<Op: Send + 'static>(
 /// [`frame_to_mask`]'s adapter.
 pub struct FrameToMask<Op> {
     op: Op,
-    apply: fn(&mut Op, &FrameLease, &mut MaskFrame) -> EidosResult<()>,
+    apply: fn(&mut Op, FrameRef<'_>, &mut MaskFrame) -> EidosResult<()>,
 }
 
 impl<Op: Send> CatalogOp for FrameToMask<Op> {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let dst = outputs.get::<MaskFrame>(0)?;
-        let (width, height) = frame_size(src);
+        let (width, height) = frame_size(&src);
         ensure_mask(dst, width, height)?;
         stamp(dst.as_frame_mut(), src);
         (self.apply)(&mut self.op, src, dst)
@@ -418,7 +438,7 @@ impl<Op: Send> CatalogOp for FrameToMask<Op> {
 /// An op that reads a frame and writes a mask of its size.
 pub fn frame_to_mask<Op: Send + 'static>(
     op: Op,
-    apply: fn(&mut Op, &FrameLease, &mut MaskFrame) -> EidosResult<()>,
+    apply: fn(&mut Op, FrameRef<'_>, &mut MaskFrame) -> EidosResult<()>,
 ) -> EidosResult<Box<dyn CatalogOp>> {
     Ok(Box::new(FrameToMask { op, apply }))
 }
@@ -435,7 +455,7 @@ impl<Op: Send> CatalogOp for MaskToMask<Op> {
         let dst = outputs.get::<MaskFrame>(0)?;
         let (width, height) = frame_size(src.as_frame());
         ensure_mask(dst, width, height)?;
-        stamp(dst.as_frame_mut(), src.as_frame());
+        stamp(dst.as_frame_mut(), src.as_frame().into());
         (self.apply)(&mut self.op, src, dst)
     }
 }
@@ -460,8 +480,8 @@ impl<Op: Send> CatalogOp for MaskInPlace<Op> {
         let dst = outputs.get::<MaskFrame>(0)?;
         let (width, height) = frame_size(src.as_frame());
         ensure_mask(dst, width, height)?;
-        stamp(dst.as_frame_mut(), src.as_frame());
-        copy_plane(src.as_frame(), dst.as_frame_mut())?;
+        stamp(dst.as_frame_mut(), src.as_frame().into());
+        copy_plane(src.as_frame().into(), dst.as_frame_mut())?;
         (self.apply)(&mut self.op, dst)
     }
 }

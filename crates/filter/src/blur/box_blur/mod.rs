@@ -65,9 +65,9 @@ impl BoxBlur {
             dimensions,
             None,
         );
-        validate_same_dimensions(args.src, args.dst.as_frame())?;
+        validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
         validate_luma_dst(args.dst)?;
-        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
 
         let kernel = box_blur_kernel(descriptor.fourcc, args.dst.as_frame().descriptor().fourcc)?;
@@ -82,7 +82,7 @@ impl BoxBlur {
             });
         }
         self.metrics.select_path(path);
-        let src = luma_source(args.src, LumaPolicy::PreferNative)?;
+        let src = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
         let src_rows = src.rows()?;
         // Under Rayon, derived luma is decoded once so the native 3x3, 5x5
         // and 7x7 routes run in parallel; the other routes stream their own

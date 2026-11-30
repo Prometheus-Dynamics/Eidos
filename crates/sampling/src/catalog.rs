@@ -10,7 +10,7 @@ use eidos_core::catalog::{
 use eidos_core::prelude::*;
 use eidos_core::{CvOperationId, EidosResult, FourCc, FrameLease};
 use eidos_frame::catalog::{ensure_frame, stamp};
-use eidos_frame::{LumaPolicy, luma_source};
+use eidos_frame::{LumaPolicy, luma_source_ref};
 
 use crate::{
     BorderMode, DenseRemapMap, GridSampler, InterpolationKernel, LumaGridSampler,
@@ -108,12 +108,12 @@ struct GridOp {
 
 impl CatalogOp for GridOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let params = self.params;
         self.samples.resize(params.cells_x * params.cells_y, 0);
         self.op.sample_centers(
             params.border,
-            luma_source(src, LumaPolicy::PreferNative)?,
+            luma_source_ref(src, LumaPolicy::PreferNative)?,
             GridSampler {
                 origin: SamplePoint {
                     x: params.origin_x,
@@ -150,12 +150,12 @@ struct PatchOp {
 
 impl CatalogOp for PatchOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let params = self.params;
         self.samples.resize(params.width * params.height, 0);
         self.op.fill(
             params.border,
-            luma_source(src, LumaPolicy::PreferNative)?,
+            luma_source_ref(src, LumaPolicy::PreferNative)?,
             PatchOrigin {
                 x: params.x,
                 y: params.y,
@@ -181,10 +181,10 @@ struct RemapOp {
 
 impl CatalogOp for RemapOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let map = inputs.get::<DenseRemapMap>(1)?;
         self.samples.resize(map.width * map.height, 0);
-        let luma = luma_source(src, LumaPolicy::PreferNative)?;
+        let luma = luma_source_ref(src, LumaPolicy::PreferNative)?;
         match self.params.interpolation {
             SampleInterpolation::Nearest => {
                 self.op

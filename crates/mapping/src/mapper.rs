@@ -1082,8 +1082,8 @@ fn lk_pass(
     // current frame.
     let mut guessed = rotation.is_some();
     let args = SparseLucasKanadeArgs {
-        prev,
-        current,
+        prev: prev.into(),
+        current: current.into(),
         points: &*starts,
     };
     let (g0, g1) = (
@@ -1116,8 +1116,8 @@ fn lk_pass(
         std::mem::swap(flow_out, back_out);
         flow.track_chained_pyramid_into(
             SparseLucasKanadeArgs {
-                prev,
-                current,
+                prev: prev.into(),
+                current: current.into(),
                 points: &*starts,
             },
             None,
@@ -1167,8 +1167,8 @@ fn lk_pass(
     );
     if !back_pts.is_empty() {
         let args = SparseLucasKanadeArgs {
-            prev: current,
-            current: prev,
+            prev: current.into(),
+            current: prev.into(),
             points: &*back_pts,
         };
         match rotation.filter(|_| guessed) {

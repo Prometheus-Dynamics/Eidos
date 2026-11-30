@@ -10,8 +10,8 @@ use eidos_core::{
     CvParallelismKind, CvPathDeclaration, CvPathKind, CvPathPolicy, EidosError, FourCc,
 };
 use eidos_frame::{
-    FrameFormatClass, LumaPolicy, LumaRows, LumaSourceKind, PackedChannels, luma_source,
-    validate_no_alias_if_required, validate_same_dimensions, validate_writable,
+    FrameFormatClass, LumaPolicy, LumaRows, LumaSourceKind, PackedChannels, luma_source_ref,
+    validate_no_alias_if_required_ref, validate_same_dimensions_ref, validate_writable,
     visible_frame_bytes,
 };
 use eidos_sampling::{border_coord, sample_luma};

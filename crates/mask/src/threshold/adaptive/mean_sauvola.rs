@@ -66,27 +66,25 @@ impl MeanSauvolaCascadeThreshold {
         } = self;
         measure_luma_threshold_executor(
             metrics,
-            args.src.frame_ref(),
+            args.src,
             dst_format,
-            full_region(args.src.frame_ref()),
+            full_region(args.src),
             || {
                 let args = args;
                 let rule = CascadeRule { config: *config };
-                if let Some(executor) =
-                    try_parallel(args.src.frame_ref(), &mut *args.dst, |rows, dst| {
-                        if rule.fits(config.radius, rows.width(), rows.len()) {
-                            parallel.stats(rule, config.radius, rows, dst)
-                        } else {
-                            Ok(None)
-                        }
-                    })?
-                {
+                if let Some(executor) = try_parallel(args.src, &mut *args.dst, |rows, dst| {
+                    if rule.fits(config.radius, rows.width(), rows.len()) {
+                        parallel.stats(rule, config.radius, rows, dst)
+                    } else {
+                        Ok(None)
+                    }
+                })? {
                     return Ok(executor);
                 }
-                let source = luma_source(args.src, LumaPolicy::PreferNative)?;
-                validate_same_dimensions(args.src, args.dst.as_frame())?;
+                let source = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
+                validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
                 validate_mask_dst(args.dst)?;
-                validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+                validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
                 validate_writable(args.dst.as_frame_mut())?;
 
                 let source_rows = source.rows()?;

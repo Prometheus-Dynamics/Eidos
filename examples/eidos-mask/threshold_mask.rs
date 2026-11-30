@@ -22,7 +22,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut threshold = mask::ThresholdLuma::new(mask::ThresholdConfig { level: 2 });
     let start = Instant::now();
     threshold.apply(mask::ThresholdArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut dst,
     })?;
     let operation_ms = start.elapsed().as_secs_f64() * 1_000.0;

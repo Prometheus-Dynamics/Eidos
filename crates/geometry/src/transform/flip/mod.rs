@@ -15,8 +15,8 @@ impl FrameFlipper {
 
 fn flip_frame(args: FlipArgs<'_>) -> EidosResult<TransformExecution> {
     validate_compatible_format(args.src, args.dst)?;
-    validate_no_alias_if_required(args.src, args.dst)?;
-    let readable = validate_readable(args.src)?;
+    validate_no_alias_if_required_ref(args.src, args.dst)?;
+    let readable = validate_readable_ref(args.src)?;
     validate_writable(args.dst)?;
     let src_width = args.src.descriptor().width as usize;
     let src_height = args.src.descriptor().height as usize;
@@ -27,8 +27,7 @@ fn flip_frame(args: FlipArgs<'_>) -> EidosResult<TransformExecution> {
             reason: "flip destination dimensions must match source dimensions",
         });
     }
-    let bpp =
-        writable_transform_bytes_per_pixel(readable.format_class(), args.src.descriptor().fourcc)?;
+    let bpp = writable_transform_bytes_per_pixel(readable, args.src.descriptor().fourcc)?;
     let visible_bytes = src_width.saturating_mul(src_height).saturating_mul(bpp);
     if !crate::helpers::rayon_pays(src_height, visible_bytes, crate::helpers::RowWork::Copy) {
         let backend = transfer_visible_rows_serial(

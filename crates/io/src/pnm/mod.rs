@@ -1,11 +1,13 @@
 use super::*;
+#[cfg(feature = "json")]
+use eidos_core::FrameRef;
 
 mod codec;
 pub use codec::*;
 
 #[cfg(feature = "json")]
 pub(super) fn write_debug_preview(
-    frame: &FrameLease,
+    frame: FrameRef<'_>,
     directory: &Path,
 ) -> EidosResult<Option<String>> {
     match frame.descriptor().fourcc {
@@ -76,7 +78,7 @@ pub fn write_pgm_roi_with_report<P: AsRef<Path>>(
         return Err(EidosError::UnsupportedFormat { fourcc });
     }
     args.frame.validate_plane_layouts()?;
-    let roi = roi_view(args.frame, args.roi)?;
+    let roi = roi_view_ref(args.frame, args.roi)?;
     let rows = roi.luma_rows(LumaPolicy::PreferNative)?;
     let mut file = BufWriter::new(File::create(args.path)?);
     write!(file, "P5\n{} {}\n255\n", args.roi.width, args.roi.height)?;
@@ -160,7 +162,7 @@ pub fn write_ppm_roi_with_report<P: AsRef<Path>>(
         eidos_core::FourCc::BGRA => PackedDebugChannels::Bgra,
         _ => return Err(EidosError::UnsupportedFormat { fourcc }),
     };
-    let roi = roi_view(args.frame, args.roi)?;
+    let roi = roi_view_ref(args.frame, args.roi)?;
     let rows = roi.packed_color_rows()?;
     debug_assert_eq!(
         rows.channels().bytes_per_pixel(),

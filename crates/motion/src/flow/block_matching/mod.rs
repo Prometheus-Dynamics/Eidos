@@ -12,7 +12,7 @@ use crate::{
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 use eidos_core::{
-    CvBackendKind, CvDimensions, CvMetricsState, CvOperationId, CvRun, FourCc, FrameLease,
+    CvBackendKind, CvDimensions, CvMetricsState, CvOperationId, CvRun, FourCc, FrameLease, FrameRef,
 };
 use eidos_frame::LumaRows;
 
@@ -20,7 +20,7 @@ use super::planning::{DENSE_BLOCK_MATCHING_PATHS, validate_dense_block_matching_
 
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
-use crate::luma_pair::{luma_pair_path, luma_pair_rows};
+use crate::luma_pair::{luma_pair_path, luma_pair_rows_ref};
 
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 mod rvv;
@@ -51,12 +51,13 @@ impl DenseBlockMatcher {
     }
 
     /// Replaces `field` with the flow of every grid point, row-major.
-    pub fn apply_into(
+    pub fn apply_into<'p, 'c>(
         &mut self,
-        prev: &FrameLease,
-        current: &FrameLease,
+        prev: impl Into<FrameRef<'p>>,
+        current: impl Into<FrameRef<'c>>,
         field: &mut DenseFlowField,
     ) -> EidosResult<()> {
+        let (prev, current) = (prev.into(), current.into());
         let config = self.config;
         let (prev_pixels, current_pixels) = (&mut self.prev, &mut self.current);
         let descriptor = prev.descriptor();
@@ -66,7 +67,7 @@ impl DenseBlockMatcher {
             CvDimensions::from(&descriptor),
             || {
                 validate_dense_block_matching_config(config)?;
-                let (prev_rows, current_rows) = luma_pair_rows(
+                let (prev_rows, current_rows) = luma_pair_rows_ref(
                     prev,
                     current,
                     config.luma_policy,

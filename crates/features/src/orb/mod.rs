@@ -28,6 +28,7 @@
 
 use crate::grey_dimensions;
 use alloc::vec::Vec;
+use eidos_core::FrameRef;
 use eidos_frame::BorrowedLuma;
 
 use crate::fast::{FastScratch, detect_fast};
@@ -40,7 +41,7 @@ use crate::{BinaryDescriptors, EidosResult, FastConfig, FastType, KeyPoint};
 use eidos_core::prelude::*;
 use eidos_core::{
     CvBackendKind, CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind, CvRun, EidosError,
-    FourCc, FrameLease,
+    FourCc,
 };
 
 /// Bytes of an ORB (or BRIEF) descriptor: 256 tests.
@@ -189,13 +190,14 @@ impl Orb {
 
     /// [`detect_and_compute`](Self::detect_and_compute) on the luma plane
     /// of `frame`.
-    pub fn detect_and_compute_frame(
+    pub fn detect_and_compute_frame<'f>(
         &mut self,
-        frame: &FrameLease,
+        frame: impl Into<FrameRef<'f>>,
         keypoints: &mut Vec<KeyPoint>,
         descriptors: &mut BinaryDescriptors,
     ) -> EidosResult<()> {
-        let image = BorrowedLuma::from_frame(frame)?;
+        let frame = frame.into();
+        let image = BorrowedLuma::from_frame_ref(frame)?;
         self.run(
             image,
             frame.format().code,

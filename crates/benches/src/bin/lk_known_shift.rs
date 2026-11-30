@@ -230,8 +230,8 @@ fn main() -> BenchResult<()> {
                 eidos_frame::pyramid::build_box_pyramid(&current, a.levels as u8, 1)?;
             lk.track_chained_pyramid_into(
                 SparseLucasKanadeArgs {
-                    prev: &original,
-                    current: &current,
+                    prev: (&original).into(),
+                    current: (&current).into(),
                     points: &points,
                 },
                 original_levels.as_ref(),
@@ -243,8 +243,8 @@ fn main() -> BenchResult<()> {
         } else {
             lk.track_into(
                 SparseLucasKanadeArgs {
-                    prev: &original,
-                    current: &current,
+                    prev: (&original).into(),
+                    current: (&current).into(),
                     points: &points,
                 },
                 &mut out,

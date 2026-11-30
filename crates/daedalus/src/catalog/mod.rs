@@ -25,7 +25,7 @@ use daedalus::layers::value::Value;
 use daedalus_registry::{RegError, Registry};
 use eidos_core::catalog::{IoKind, OpDescriptor};
 
-pub use kinds::{AnyValue, ValueRef};
+pub use kinds::{AnyValue, FrameValue, ValueRef};
 pub(crate) use kinds::{bytes_inspection, draw_primitives_inspection, lut_inspection};
 pub use node::MAX_PORTS;
 
@@ -73,8 +73,9 @@ pub fn payload(kind: IoKind, value: AnyValue) -> Result<Value, AnyValue> {
 }
 
 /// The Eidos value of `kind` that `value` carries (the `MaskFrame` of a mask
-/// value, the [`eidos_core::FrameLease`] of a frame), read with
-/// [`ValueRef::get`]; `None` when it carries another type.
+/// value, the [`eidos_core::FrameLease`] of a frame of this build with `()`
+/// metadata), read with [`ValueRef::get`] (a frame of any build with
+/// [`ValueRef::frame`]); `None` when it carries another type.
 pub fn value(kind: IoKind, value: &Value) -> Option<ValueRef<'_>> {
     kinds::kind_spec(kind).read_value(value, &mut kinds::Context::default())
 }

@@ -1,7 +1,7 @@
 use crate::{BorderMode, EdgeFrame, LumaFrame};
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
-use eidos_core::{CvMetricsState, FourCc, FrameLease};
+use eidos_core::{CvMetricsState, FourCc, FrameLease, FrameRef};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct BlurConfig {
@@ -139,28 +139,28 @@ impl ClaheConfig {
 }
 
 pub struct FrameToFrameArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut LumaFrame,
 }
 
 /// A packed RGB, BGR, RGBA or BGRA frame filtered into a destination of the
 /// same format and size.
 pub struct ColorFrameArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut FrameLease,
 }
 
 pub struct FrameToOwnedPyramidArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
 }
 
 pub struct EdgeArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut EdgeFrame,
 }
 
 pub struct GradientOutputArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub magnitude: &'a mut EdgeFrame,
     pub orientation: Option<&'a mut LumaFrame>,
 }

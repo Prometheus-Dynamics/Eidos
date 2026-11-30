@@ -1,4 +1,5 @@
 pub(crate) use super::*;
+use eidos_core::FrameRef;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 mod output;
@@ -248,17 +249,17 @@ pub(crate) fn seeded_flood_fill_output(
 }
 
 pub(crate) fn tolerance_luma_flood_fill(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut MaskFrame,
     seed_x: u32,
     seed_y: u32,
     config: LumaFloodFillConfig,
     scratch: &mut Scratch,
 ) -> EidosResult<FloodFillRunStats> {
-    let source = luma_source(src, LumaPolicy::PreferNative)?;
-    validate_same_dimensions(src, dst.as_frame())?;
+    let source = luma_source_ref(src, LumaPolicy::PreferNative)?;
+    validate_same_dimensions_ref(src, dst.as_frame())?;
     validate_mask_dst(dst)?;
-    validate_no_alias_if_required(src, dst.as_frame())?;
+    validate_no_alias_if_required_ref(src, dst.as_frame())?;
     validate_writable(dst.as_frame_mut())?;
     let rows = source.rows()?;
     let width = rows.width();

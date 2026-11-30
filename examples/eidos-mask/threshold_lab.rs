@@ -147,29 +147,44 @@ fn run_operation(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let start = Instant::now();
     match lab.mode {
-        Mode::Fixed => mask::ThresholdLuma::new(mask::ThresholdConfig { level: lab.level })
-            .apply(mask::ThresholdArgs { src: frame, dst })?,
+        Mode::Fixed => mask::ThresholdLuma::new(mask::ThresholdConfig { level: lab.level }).apply(
+            mask::ThresholdArgs {
+                src: frame.into(),
+                dst,
+            },
+        )?,
         Mode::Otsu => {
-            lab.level =
-                mask::OtsuThreshold::new().apply(mask::OtsuThresholdArgs { src: frame, dst })?;
+            lab.level = mask::OtsuThreshold::new().apply(mask::OtsuThresholdArgs {
+                src: frame.into(),
+                dst,
+            })?;
         }
         Mode::AdaptiveMean => mask::AdaptiveMeanThreshold::new(mask::AdaptiveThresholdConfig {
             radius: lab.radius,
             offset: lab.offset,
         })
-        .apply(mask::ThresholdArgs { src: frame, dst })?,
+        .apply(mask::ThresholdArgs {
+            src: frame.into(),
+            dst,
+        })?,
         Mode::AdaptiveGaussian => {
             mask::AdaptiveGaussianThreshold::new(mask::AdaptiveThresholdConfig {
                 radius: lab.radius,
                 offset: lab.offset,
             })
-            .apply(mask::ThresholdArgs { src: frame, dst })?
+            .apply(mask::ThresholdArgs {
+                src: frame.into(),
+                dst,
+            })?
         }
         Mode::Hysteresis => mask::HysteresisThreshold::new(mask::HysteresisThresholdConfig {
             low: lab.low,
             high: lab.high,
         })
-        .apply(mask::ThresholdArgs { src: frame, dst })?,
+        .apply(mask::ThresholdArgs {
+            src: frame.into(),
+            dst,
+        })?,
     }
     lab.operation_ms = start.elapsed().as_secs_f64() * 1_000.0;
     lab.active_pixels = active_mask_pixels(dst.as_frame())?;

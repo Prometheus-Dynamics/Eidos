@@ -18,7 +18,7 @@ pub(crate) fn run_box_blur_row(
     crate::case::counted(|| -> Result<(), EidosError> {
         for _ in 0..iterations {
             op.apply(FrameToFrameArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })?;
             checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
@@ -68,7 +68,7 @@ pub(crate) fn run_filter_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
@@ -88,7 +88,7 @@ pub(crate) fn run_filter_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
@@ -107,7 +107,7 @@ pub(crate) fn run_filter_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
@@ -131,7 +131,7 @@ pub(crate) fn run_filter_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
@@ -148,7 +148,7 @@ pub(crate) fn run_filter_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(EdgeArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut edge,
                     })?;
                     checksum = checksum.saturating_add(edge.as_frame().descriptor().width as u64);
@@ -165,7 +165,7 @@ pub(crate) fn run_filter_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(EdgeArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut edge,
                     })?;
                     checksum = checksum.saturating_add(edge.as_frame().descriptor().width as u64);
@@ -181,7 +181,7 @@ pub(crate) fn run_filter_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(EdgeArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut edge,
                     })?;
                     checksum = checksum.saturating_add(edge.as_frame().descriptor().width as u64);
@@ -198,7 +198,7 @@ pub(crate) fn run_filter_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(EdgeArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut edge,
                     })?;
                     checksum = checksum.saturating_add(edge.as_frame().descriptor().width as u64);
@@ -215,7 +215,7 @@ pub(crate) fn run_filter_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(EdgeArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut edge,
                     })?;
                     checksum = checksum.saturating_add(edge.as_frame().descriptor().width as u64);
@@ -231,7 +231,7 @@ pub(crate) fn run_filter_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(GradientOutputArgs {
-                        src: &src,
+                        src: (&src).into(),
                         magnitude: &mut edge,
                         orientation: Some(&mut orientation),
                     })?;
@@ -258,7 +258,7 @@ pub(crate) fn run_filter_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
@@ -360,7 +360,7 @@ pub(crate) fn run_filter_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
@@ -430,7 +430,7 @@ pub(crate) fn run_filter_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
@@ -452,7 +452,7 @@ pub(crate) fn run_filter_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
@@ -473,7 +473,7 @@ pub(crate) fn run_filter_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
@@ -493,7 +493,7 @@ pub(crate) fn run_filter_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
@@ -513,7 +513,7 @@ pub(crate) fn run_filter_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
@@ -533,7 +533,7 @@ pub(crate) fn run_filter_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
@@ -553,7 +553,7 @@ pub(crate) fn run_filter_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(EdgeArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut edge,
                     })?;
                     checksum = checksum.saturating_add(edge.as_frame().descriptor().width as u64);
@@ -588,7 +588,7 @@ pub(crate) fn run_filter_catalog_row(
             let mut output = ImagePyramidOutput::default();
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
-                    op.apply_into(FrameToOwnedPyramidArgs { src: &src }, &mut output)?;
+                    op.apply_into(FrameToOwnedPyramidArgs { src: (&src).into() }, &mut output)?;
                     checksum = checksum.saturating_add(output.levels.len() as u64);
                 }
                 Ok(())

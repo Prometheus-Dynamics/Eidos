@@ -331,7 +331,7 @@ impl Drop for HistogramShard<'_> {
 /// destination by the histogram pass and thresholded there in place, as the
 /// serial route does. Counts are integers, so shard order never matters.
 pub(crate) fn histogram_threshold_parallel(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     rows: &eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
     histogram: &mut [u32; 256],

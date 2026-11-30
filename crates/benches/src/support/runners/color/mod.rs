@@ -14,7 +14,7 @@ pub(crate) fn run_color_to_luma_row(
     crate::case::counted(|| -> Result<(), EidosError> {
         for _ in 0..iterations {
             op.apply(ColorToLumaArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })?;
             checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
@@ -66,7 +66,7 @@ pub(crate) fn run_color_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(ColorMaskArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut mask_dst,
                     })?;
                     checksum =
@@ -101,7 +101,7 @@ pub(crate) fn run_color_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(ColorToLumaArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut *dst,
                     })?;
                     checksum = checksum.saturating_add(dst.as_frame().descriptor().width as u64);
@@ -120,7 +120,7 @@ pub(crate) fn run_color_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(ColorConvertArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.descriptor().width as u64);
@@ -134,7 +134,7 @@ pub(crate) fn run_color_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(ColorConvertArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.descriptor().width as u64);
@@ -181,7 +181,7 @@ pub(crate) fn run_color_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(ColorConvertArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.descriptor().width as u64);
@@ -195,7 +195,7 @@ pub(crate) fn run_color_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(ColorConvertArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.descriptor().width as u64);
@@ -209,7 +209,7 @@ pub(crate) fn run_color_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(ColorConvertArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.descriptor().width as u64);
@@ -223,7 +223,7 @@ pub(crate) fn run_color_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(ColorConvertArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.descriptor().width as u64);
@@ -237,7 +237,7 @@ pub(crate) fn run_color_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(ColorConvertArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.descriptor().width as u64);
@@ -251,7 +251,7 @@ pub(crate) fn run_color_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(ColorConvertArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.descriptor().width as u64);
@@ -265,7 +265,7 @@ pub(crate) fn run_color_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(ColorConvertArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.descriptor().width as u64);
@@ -279,7 +279,7 @@ pub(crate) fn run_color_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(ColorConvertArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.descriptor().width as u64);
@@ -293,7 +293,7 @@ pub(crate) fn run_color_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(ColorConvertArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.descriptor().width as u64);
@@ -307,7 +307,7 @@ pub(crate) fn run_color_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(ColorConvertArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.descriptor().width as u64);
@@ -321,7 +321,7 @@ pub(crate) fn run_color_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(ColorConvertArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.descriptor().width as u64);
@@ -335,7 +335,7 @@ pub(crate) fn run_color_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(ColorConvertArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })?;
                     checksum = checksum.saturating_add(dst.descriptor().width as u64);
@@ -349,7 +349,7 @@ pub(crate) fn run_color_catalog_row(
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
                     op.apply(YuvToRgbArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                         config: YuvToRgbConfig::default(),
                     })?;
@@ -363,7 +363,7 @@ pub(crate) fn run_color_catalog_row(
             let mut op = ColorHistogram::new().with_metrics_level(CvMetricsLevel::Summary);
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
-                    let result = op.calculate(ColorHistogramArgs { src: &src })?;
+                    let result = op.calculate(ColorHistogramArgs { src: (&src).into() })?;
                     checksum = checksum.saturating_add(result.channels[0][0] as u64);
                 }
                 Ok(())
@@ -376,7 +376,8 @@ pub(crate) fn run_color_catalog_row(
             let mut bins = vec![0u32; JointHistogram::BIN_COUNT];
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
-                    let result = op.calculate_into(JointHistogramArgs { src: &src }, &mut bins)?;
+                    let result =
+                        op.calculate_into(JointHistogramArgs { src: (&src).into() }, &mut bins)?;
                     checksum = checksum.saturating_add(result.bins.len() as u64);
                 }
                 Ok(())
@@ -388,7 +389,7 @@ pub(crate) fn run_color_catalog_row(
             let mut op = ColorStats::new().with_metrics_level(CvMetricsLevel::Summary);
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
-                    let result = op.calculate(ColorStatsArgs { src: &src })?;
+                    let result = op.calculate(ColorStatsArgs { src: (&src).into() })?;
                     checksum = checksum.saturating_add(result.count);
                 }
                 Ok(())
@@ -400,7 +401,7 @@ pub(crate) fn run_color_catalog_row(
             let mut op = ColorPercentileStats::new().with_metrics_level(CvMetricsLevel::Summary);
             crate::case::counted(|| -> Result<(), EidosError> {
                 for _ in 0..iterations {
-                    let result = op.calculate(ColorStatsArgs { src: &src })?;
+                    let result = op.calculate(ColorStatsArgs { src: (&src).into() })?;
                     checksum = checksum.saturating_add(result.p50[0] as u64);
                 }
                 Ok(())

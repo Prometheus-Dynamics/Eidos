@@ -1,13 +1,11 @@
 use super::*;
-use crate::luma_pair::{luma_pair_path, luma_pair_paths, luma_pair_rows};
+use crate::luma_pair::{luma_pair_path, luma_pair_paths, luma_pair_rows_ref};
 pub(crate) use crate::{
     EidosResult, SceneChangeConfig, SceneChangeMode, SceneChangeReport, SceneChangeScore,
     SceneChangeScorer,
 };
-pub(crate) use eidos_core::FrameLease;
-use eidos_core::{
-    CvBackendKind, CvDimensions, CvOperationId, CvRun, FourCc, FrameLeaseCompat as _,
-};
+use eidos_core::{CvBackendKind, CvDimensions, CvOperationId, CvRun, FourCc};
+pub(crate) use eidos_core::{FrameLease, FrameRef};
 pub(crate) use eidos_frame::LumaRows;
 use eidos_frame::luma_row_pair_delta_stats_backend;
 use eidos_frame::row_execution::ExecutionSummary;
@@ -43,11 +41,12 @@ impl SceneChangeScorer {
     }
 
     /// Scores the change in the configured [`SceneChangeMode`].
-    pub fn score(
+    pub fn score<'p, 'c>(
         &mut self,
-        prev: &FrameLease,
-        current: &FrameLease,
+        prev: impl Into<FrameRef<'p>>,
+        current: impl Into<FrameRef<'c>>,
     ) -> EidosResult<SceneChangeScore> {
+        let (prev, current) = (prev.into(), current.into());
         let config = self.config;
         self.measure(prev, current, |prev_rows, current_rows| {
             let kinds = (prev_rows.kind(), current_rows.kind());
@@ -76,17 +75,18 @@ impl SceneChangeScorer {
         current: &FrameLease,
     ) -> EidosResult<SceneChangeReport> {
         let config = self.config;
-        self.measure(prev, current, |prev_rows, current_rows| {
+        self.measure(prev.into(), current.into(), |prev_rows, current_rows| {
             let backend = luma_row_pair_delta_stats_backend(prev_rows.kind(), current_rows.kind());
-            let (report, executor) = report_scene_rows(prev, prev_rows, current_rows, config)?;
+            let (report, executor) =
+                report_scene_rows(prev.into(), prev_rows, current_rows, config)?;
             Ok((report, backend, executor))
         })
     }
 
     fn measure<T>(
         &mut self,
-        prev: &FrameLease,
-        current: &FrameLease,
+        prev: FrameRef<'_>,
+        current: FrameRef<'_>,
         work: impl FnOnce(
             &LumaRows<'_>,
             &LumaRows<'_>,
@@ -101,7 +101,7 @@ impl SceneChangeScorer {
             CvDimensions::from(&descriptor),
             || {
                 let (prev_rows, current_rows) =
-                    luma_pair_rows(prev, current, luma_policy, SHAPE_MISMATCH)?;
+                    luma_pair_rows_ref(prev, current, luma_policy, SHAPE_MISMATCH)?;
                 let path = luma_pair_path(prev_rows.kind(), current_rows.kind());
                 let pixels = (prev_rows.width() as u64).saturating_mul(prev_rows.len() as u64);
                 let (value, backend, executor) = work(&prev_rows, &current_rows)?;

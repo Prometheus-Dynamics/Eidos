@@ -526,8 +526,8 @@ fn lucas_kanade(size: BenchFrameSize, iterations: u64) -> Result<u64, String> {
             tracker
                 .track_into(
                     SparseLucasKanadeArgs {
-                        prev: &prev,
-                        current: &current,
+                        prev: (&prev).into(),
+                        current: (&current).into(),
                         points: &points,
                     },
                     &mut out,
