@@ -146,7 +146,7 @@ fn crop_reads_padded_stride_and_clips_partial_rect() {
 
     FrameCropper::new()
         .apply(CropArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             rect: RectI {
                 x: 2,
@@ -187,7 +187,7 @@ fn crop_preserves_alias_read_write_and_clipped_dimension_error_precedence() {
 
     let unknown_alias_error = FrameCropper::new()
         .apply(CropArgs {
-            src: &unreadable_source,
+            src: (&unreadable_source).into(),
             dst: &mut read_only_destination,
             rect: mismatched_rect,
         })
@@ -205,7 +205,7 @@ fn crop_preserves_alias_read_write_and_clipped_dimension_error_precedence() {
     .expect("GPU-only destination");
     assert!(matches!(
         FrameCropper::new().apply(CropArgs {
-            src: &unreadable_source,
+            src: (&unreadable_source).into(),
             dst: &mut unreadable_destination,
             rect: mismatched_rect,
         }),
@@ -215,7 +215,7 @@ fn crop_preserves_alias_read_write_and_clipped_dimension_error_precedence() {
     let readable_source = FrameFixture::new(size).build().expect("readable source");
     assert!(matches!(
         FrameCropper::new().apply(CropArgs {
-            src: &readable_source,
+            src: (&readable_source).into(),
             dst: &mut read_only_destination,
             rect: mismatched_rect,
         }),
@@ -238,7 +238,7 @@ fn crop_preserves_alias_read_write_and_clipped_dimension_error_precedence() {
     let destination_before = writable_destination.planes()[0].data().to_vec();
     assert!(matches!(
         FrameCropper::new().apply(CropArgs {
-            src: &readable_source,
+            src: (&readable_source).into(),
             dst: &mut writable_destination,
             rect: RectI {
                 x: i32::MAX,
@@ -275,7 +275,7 @@ fn resize_nearest_and_linear_write_expected_pixels() {
     .expect("nearest dst");
     NearestResizer::new()
         .apply(ResizeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut nearest,
             interpolation: Interpolation::Nearest,
         })
@@ -291,7 +291,7 @@ fn resize_nearest_and_linear_write_expected_pixels() {
     .expect("linear dst");
     NearestResizer::new()
         .apply(ResizeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut linear,
             interpolation: Interpolation::Linear,
         })
@@ -366,7 +366,7 @@ fn linear_double_packed_aliases_preserve_source_padding_and_serial_route() {
                 .expect("linear-double packed3 destination");
                 let mut op = NearestResizer::new().with_metrics_level(CvMetricsLevel::Summary);
                 op.apply(ResizeArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                     interpolation: Interpolation::Linear,
                 })
@@ -430,7 +430,7 @@ fn resize_metrics_report_native_path_roi_and_supported_paths() {
     let mut op = NearestResizer::new().with_metrics_level(CvMetricsLevel::Summary);
 
     op.apply_roi(ResizeRoiArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
         src_roi: RectI {
             x: 0,
@@ -516,7 +516,7 @@ fn linear_double_large_r8_rayon_matches_exact_serial_oracle_and_preserves_storag
     serial_pool
         .install(|| {
             serial_op.apply(ResizeArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut serial_dst,
                 interpolation: Interpolation::Linear,
             })
@@ -525,7 +525,7 @@ fn linear_double_large_r8_rayon_matches_exact_serial_oracle_and_preserves_storag
     parallel_pool
         .install(|| {
             rayon_op.apply(ResizeArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut rayon_dst,
                 interpolation: Interpolation::Linear,
             })
@@ -632,7 +632,7 @@ fn linear_resize_parallel_rows_match_serial_rows_and_preserve_padding() {
     serial_pool
         .install(|| {
             serial_op.apply(ResizeArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut serial_dst,
                 interpolation: Interpolation::Linear,
             })
@@ -641,7 +641,7 @@ fn linear_resize_parallel_rows_match_serial_rows_and_preserve_padding() {
     parallel_pool
         .install(|| {
             rayon_op.apply(ResizeArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut rayon_dst,
                 interpolation: Interpolation::Linear,
             })
@@ -690,7 +690,7 @@ fn area_resize_downscales_integer_ratios() {
 
     NearestResizer::new()
         .apply(ResizeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             interpolation: Interpolation::Area,
         })
@@ -763,7 +763,7 @@ fn half_area_and_linear_packed_aliases_match_oracle_and_preserve_storage() {
                     .expect("packed half destination");
                     let mut op = NearestResizer::new().with_metrics_level(CvMetricsLevel::Summary);
                     op.apply(ResizeArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                         interpolation,
                     })
@@ -887,7 +887,7 @@ fn nearest_half_packed3_aliases_match_even_pixel_oracle_and_preserve_storage() {
                     .fill(0xa5);
                 let mut op = NearestResizer::new().with_metrics_level(CvMetricsLevel::Summary);
                 op.apply(ResizeArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                     interpolation: Interpolation::Nearest,
                 })
@@ -951,7 +951,7 @@ fn half_area_resize_reports_specialized_backend() {
     let mut op = NearestResizer::new().with_metrics_level(CvMetricsLevel::Summary);
 
     op.apply(ResizeArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
         interpolation: Interpolation::Area,
     })
@@ -1046,7 +1046,7 @@ fn half_resize_simd_prefixes_and_scalar_tails_match_full_frame_oracles() {
             );
             let mut op = NearestResizer::new().with_metrics_level(CvMetricsLevel::Summary);
             op.apply(ResizeArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 interpolation,
             })
@@ -1120,7 +1120,7 @@ fn half_resize_simd_rayon_matches_serial_on_large_padded_frames() {
         serial_pool
             .install(|| {
                 serial_op.apply(ResizeArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut serial_dst,
                     interpolation,
                 })
@@ -1129,7 +1129,7 @@ fn half_resize_simd_rayon_matches_serial_on_large_padded_frames() {
         parallel_pool
             .install(|| {
                 parallel_op.apply(ResizeArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut parallel_dst,
                     interpolation,
                 })
@@ -1182,7 +1182,7 @@ fn resize_luma_modes_match_full_frame_oracles() {
     let mut nearest = luma_frame(7, 3, 2, &[0; 21]);
     NearestResizer::new()
         .apply(ResizeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut nearest,
             interpolation: Interpolation::Nearest,
         })
@@ -1195,7 +1195,7 @@ fn resize_luma_modes_match_full_frame_oracles() {
     let mut linear = luma_frame(4, 6, 1, &[0; 24]);
     NearestResizer::new()
         .apply(ResizeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut linear,
             interpolation: Interpolation::Linear,
         })
@@ -1212,7 +1212,7 @@ fn resize_luma_modes_match_full_frame_oracles() {
     let mut area = luma_frame(3, 2, 4, &[0; 6]);
     NearestResizer::new()
         .apply(ResizeArgs {
-            src: &area_src,
+            src: (&area_src).into(),
             dst: &mut area,
             interpolation: Interpolation::Area,
         })
@@ -1259,7 +1259,7 @@ fn area_quarter_fast_path_matches_packed_oracle_and_preserves_padding() {
 
         NearestResizer::new()
             .apply(ResizeArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 interpolation: Interpolation::Area,
             })
@@ -1353,7 +1353,7 @@ fn packed4_nearest_quarter_facade_matches_oracle_padding_and_scalar_route() {
                     .fill(0xa5);
                 let mut op = NearestResizer::new().with_metrics_level(CvMetricsLevel::Summary);
                 op.apply(ResizeArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                     interpolation: Interpolation::Nearest,
                 })
@@ -1393,7 +1393,7 @@ fn resize_luma_modes_preserve_padding_on_one_column_frames() {
     let mut nearest = luma_frame(1, 3, 2, &[0; 3]);
     NearestResizer::new()
         .apply(ResizeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut nearest,
             interpolation: Interpolation::Nearest,
         })
@@ -1407,7 +1407,7 @@ fn resize_luma_modes_preserve_padding_on_one_column_frames() {
     let mut linear = luma_frame(1, 4, 2, &[0; 4]);
     NearestResizer::new()
         .apply(ResizeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut linear,
             interpolation: Interpolation::Linear,
         })
@@ -1441,7 +1441,7 @@ fn packed_color_and_roi_resize_paths_use_first_plane_pixels() {
 
     NearestResizer::new()
         .apply(ResizeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut packed,
             interpolation: Interpolation::Nearest,
         })
@@ -1468,7 +1468,7 @@ fn packed_color_and_roi_resize_paths_use_first_plane_pixels() {
 
     NearestResizer::new()
         .apply_roi(ResizeRoiArgs {
-            src: &roi_src,
+            src: (&roi_src).into(),
             dst: &mut roi_dst,
             src_roi: RectI {
                 x: 1,
@@ -1499,7 +1499,7 @@ fn rotate_non_square_frame_requires_destination_with_swapped_dimensions() {
     .expect("wrong dst");
 
     let err = match FrameRotator::new().apply(RotateArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut wrong,
         rotation: Rotation::Rotate90,
     }) {
@@ -1533,7 +1533,7 @@ fn flip_writes_to_matching_destination() {
 
     let mut op = FrameFlipper::new().with_metrics_level(CvMetricsLevel::Summary);
     op.apply(FlipArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
         axis: FlipAxis::Both,
     })
@@ -1658,7 +1658,7 @@ fn crop_direct_layouts_share_rectangular_copy_and_preserve_padding_source_and_me
 
         operation
             .apply(CropArgs {
-                src: &source,
+                src: (&source).into(),
                 dst: &mut destination,
                 rect,
             })
@@ -1753,7 +1753,7 @@ fn vertical_flip_direct_layouts_preserve_pixels_padding_source_and_metrics() {
         let mut op = FrameFlipper::new().with_metrics_level(CvMetricsLevel::Summary);
 
         op.apply(FlipArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             axis: FlipAxis::Vertical,
         })
@@ -1822,7 +1822,7 @@ fn flip_and_rotate_reject_read_only_chroma_layouts_without_writing_or_claiming_a
 
         let flip_error = flipper
             .apply(FlipArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut flip_dst,
                 axis: FlipAxis::Both,
             })
@@ -1876,7 +1876,7 @@ fn flip_and_rotate_reject_read_only_chroma_layouts_without_writing_or_claiming_a
 
             let rotate_error = rotator
                 .apply(RotateArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut rotate_dst,
                     rotation,
                 })
@@ -1942,7 +1942,7 @@ fn flip_parallel_rows_match_full_frame_oracle_and_preserve_padding() {
 
     pool.install(|| {
         op.apply(FlipArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             axis: FlipAxis::Both,
         })
@@ -1979,7 +1979,7 @@ fn rotate_flip_and_crop_luma_match_full_frame_oracles() {
             );
             FrameRotator::new()
                 .apply(RotateArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                     rotation,
                 })
@@ -1995,7 +1995,7 @@ fn rotate_flip_and_crop_luma_match_full_frame_oracles() {
             let mut dst = luma_frame(4, 3, 2, &[0; 12]);
             FrameFlipper::new()
                 .apply(FlipArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                     axis,
                 })
@@ -2016,7 +2016,7 @@ fn rotate_flip_and_crop_luma_match_full_frame_oracles() {
         };
         FrameCropper::new()
             .apply(CropArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut crop,
                 rect,
             })
@@ -2046,7 +2046,7 @@ fn rotate_flip_and_crop_luma_match_one_column_oracles_without_touching_padding()
         );
         FrameRotator::new()
             .apply(RotateArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 rotation,
             })
@@ -2064,7 +2064,7 @@ fn rotate_flip_and_crop_luma_match_one_column_oracles_without_touching_padding()
         let mut dst = luma_frame(1, 5, 3, &[0; 5]);
         FrameFlipper::new()
             .apply(FlipArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 axis,
             })
@@ -2087,7 +2087,7 @@ fn rotate_flip_and_crop_luma_match_one_column_oracles_without_touching_padding()
     let mut crop = luma_frame(1, 3, 3, &[0; 3]);
     FrameCropper::new()
         .apply(CropArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut crop,
             rect,
         })
@@ -2130,7 +2130,7 @@ fn rotate_preserves_packed_pixel_channel_groups() {
 
     FrameRotator::new()
         .apply(RotateArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             rotation: Rotation::Rotate90,
         })
@@ -2202,7 +2202,7 @@ fn quarter_turn_word_tiles_cover_all_direct_layout_tails_and_padding() {
 
                     FrameRotator::new()
                         .apply(RotateArgs {
-                            src: &src,
+                            src: (&src).into(),
                             dst: &mut dst,
                             rotation,
                         })
@@ -2294,7 +2294,7 @@ fn quarter_turn_later_bands_and_tiles_cover_all_direct_layouts() {
 
                     FrameRotator::new()
                         .apply(RotateArgs {
-                            src: &src,
+                            src: (&src).into(),
                             dst: &mut dst,
                             rotation,
                         })
@@ -2365,7 +2365,7 @@ fn quarter_turn_luma_source_blocks_cover_block_boundaries_and_padding() {
 
                 FrameRotator::new()
                     .apply(RotateArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                         rotation,
                     })
@@ -2427,7 +2427,7 @@ fn quarter_turn_scalar_metrics_cover_luma_packed3_and_packed4() {
             let mut op = FrameRotator::new().with_metrics_level(CvMetricsLevel::Summary);
 
             op.apply(RotateArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 rotation,
             })
@@ -2520,7 +2520,7 @@ fn quarter_turn_parallel_bands_match_oracles_and_preserve_padding() {
 
         pool.install(|| {
             op.apply(RotateArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 rotation,
             })
@@ -2593,7 +2593,7 @@ fn quarter_turn_parallel_packed_layouts_match_oracles_padding_and_metrics() {
 
             pool.install(|| {
                 op.apply(RotateArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                     rotation,
                 })
@@ -2698,7 +2698,7 @@ fn horizontal_flip_and_rotate_180_cover_word_tails_for_every_direct_layout() {
                 .expect("tail-layout flip destination");
             FrameFlipper::new()
                 .apply(FlipArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut flipped,
                     axis: FlipAxis::Horizontal,
                 })
@@ -2717,7 +2717,7 @@ fn horizontal_flip_and_rotate_180_cover_word_tails_for_every_direct_layout() {
                 .expect("tail-layout rotate destination");
             FrameRotator::new()
                 .apply(RotateArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut rotated,
                     rotation: Rotation::Rotate180,
                 })
@@ -2786,7 +2786,7 @@ fn packed_horizontal_flip_and_rotate_180_cover_every_odd_width_through_129() {
                 .expect("odd-width flip destination");
             FrameFlipper::new()
                 .apply(FlipArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut flipped,
                     axis: FlipAxis::Horizontal,
                 })
@@ -2805,7 +2805,7 @@ fn packed_horizontal_flip_and_rotate_180_cover_every_odd_width_through_129() {
                 .expect("odd-width rotate destination");
             FrameRotator::new()
                 .apply(RotateArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut rotated,
                     rotation: Rotation::Rotate180,
                 })
@@ -2881,7 +2881,7 @@ fn packed_horizontal_flip_covers_tiled_row_and_group_boundaries() {
 
                 FrameFlipper::new()
                     .apply(FlipArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                         axis: FlipAxis::Horizontal,
                     })

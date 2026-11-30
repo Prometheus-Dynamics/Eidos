@@ -166,10 +166,14 @@ fn odd_padded_yuyv_pyramid_matches_native_at_every_level() {
         border: BorderMode::Clamp,
     };
     let native_output = ImagePyramid::new(config)
-        .apply(FrameToOwnedPyramidArgs { src: &native })
+        .apply(FrameToOwnedPyramidArgs {
+            src: (&native).into(),
+        })
         .expect("native pyramid");
     let yuyv_output = ImagePyramid::new(config)
-        .apply(FrameToOwnedPyramidArgs { src: &yuyv })
+        .apply(FrameToOwnedPyramidArgs {
+            src: (&yuyv).into(),
+        })
         .expect("YUYV pyramid");
 
     assert_outputs_match(&native_output, &yuyv_output, "native/YUYV");
@@ -208,11 +212,11 @@ fn assert_fused_matches_fallback(
     let config = ImagePyramidConfig { levels: 8, border };
 
     let mut tight = ImagePyramidOutput::default();
-    let tight_result =
-        ImagePyramid::new(config).apply_into(FrameToOwnedPyramidArgs { src: &src }, &mut tight);
+    let tight_result = ImagePyramid::new(config)
+        .apply_into(FrameToOwnedPyramidArgs { src: (&src).into() }, &mut tight);
     let mut padded = padded_first_two_levels(width, height);
-    let padded_result =
-        ImagePyramid::new(config).apply_into(FrameToOwnedPyramidArgs { src: &src }, &mut padded);
+    let padded_result = ImagePyramid::new(config)
+        .apply_into(FrameToOwnedPyramidArgs { src: (&src).into() }, &mut padded);
 
     let context = format!("{format:?} {width}x{height} {border:?}");
     assert_eq!(
@@ -398,7 +402,7 @@ fn every_level_matches_area_oracle_and_reports_reducing_backend() {
                         border: BorderMode::Clamp,
                     });
                     let output = op
-                        .apply(FrameToOwnedPyramidArgs { src: &src })
+                        .apply(FrameToOwnedPyramidArgs { src: (&src).into() })
                         .expect("pyramid");
                     let (mut level_width, mut level_height) = (width as usize, height as usize);
                     for (index, frame) in output.levels.iter().enumerate() {

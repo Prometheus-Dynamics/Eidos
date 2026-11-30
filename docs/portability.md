@@ -198,7 +198,7 @@ let mut out = [0u8; 64 * 48];
 // SAFETY: `out` outlives the frame, and nothing else touches it meanwhile.
 let region = unsafe { MemoryRegion::from_raw_mut(out.as_mut_ptr(), out.len(), ()) };
 let mut dst = eidos_frame::frame_in_region(FourCc::R8, 64, 48, region)?;
-// ... op.apply(FrameToFrameArgs { src: &src, dst: &mut dst })?;
+// ... op.apply(FrameToFrameArgs { src: (&src).into(), dst: &mut dst })?;
 drop(dst); // `out` now holds the result
 ```
 

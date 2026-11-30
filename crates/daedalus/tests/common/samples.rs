@@ -90,7 +90,7 @@ pub fn mask() -> MaskFrame {
     let mut threshold = ThresholdLuma::new(ThresholdConfig { level: 100 });
     threshold
         .apply(ThresholdArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut mask,
         })
         .expect("threshold");

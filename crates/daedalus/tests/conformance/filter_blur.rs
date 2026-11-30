@@ -101,7 +101,7 @@ fn cpu_run(
         let src = frame_for(variant, pad);
         let mut dst = luma_dst(variant.w, variant.h, pad);
         let result = apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         });
         outcome(result.map(|_| tight_bytes(dst.as_frame(), variant.w, variant.h)))

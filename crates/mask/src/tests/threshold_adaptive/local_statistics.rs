@@ -27,7 +27,7 @@ fn bradley_roth_threshold_uses_integral_local_mean_rule() {
     });
     threshold
         .apply(ThresholdArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut mask,
         })
         .expect("Bradley-Roth threshold");
@@ -67,7 +67,7 @@ fn sauvola_and_niblack_threshold_use_local_statistics() {
         k_milli: 500,
     })
     .apply(ThresholdArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut sauvola_mask,
     })
     .expect("sauvola");
@@ -76,7 +76,7 @@ fn sauvola_and_niblack_threshold_use_local_statistics() {
         k_milli: -200,
     })
     .apply(ThresholdArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut niblack_mask,
     })
     .expect("niblack");
@@ -136,7 +136,7 @@ fn sauvola_radius_three_matches_local_statistics_oracle() {
     });
     threshold
         .apply(ThresholdArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut mask,
         })
         .expect("sauvola");
@@ -213,7 +213,7 @@ fn niblack_radius_three_matches_bgr_luma_local_statistics_oracle() {
         k_milli: -200,
     })
     .apply(ThresholdArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut mask,
     })
     .expect("niblack");
@@ -278,7 +278,7 @@ fn integral_sauvola_and_niblack_match_local_statistics_oracle() {
     });
     sauvola
         .apply(ThresholdArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut sauvola_mask,
         })
         .expect("integral sauvola");
@@ -288,7 +288,7 @@ fn integral_sauvola_and_niblack_match_local_statistics_oracle() {
     });
     niblack
         .apply(ThresholdArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut niblack_mask,
         })
         .expect("integral niblack");
@@ -376,7 +376,7 @@ fn local_statistics_thresholds_one_column_native_match_oracles_and_preserve_padd
             LocalStatisticsOracleMode::Sauvola => {
                 SauvolaThreshold::new(LocalThresholdConfig { radius: 3, k_milli }).apply(
                     ThresholdArgs {
-                        src: &frame,
+                        src: (&frame).into(),
                         dst: &mut mask,
                     },
                 )
@@ -384,7 +384,7 @@ fn local_statistics_thresholds_one_column_native_match_oracles_and_preserve_padd
             LocalStatisticsOracleMode::Niblack => {
                 NiblackThreshold::new(LocalThresholdConfig { radius: 3, k_milli }).apply(
                     ThresholdArgs {
-                        src: &frame,
+                        src: (&frame).into(),
                         dst: &mut mask,
                     },
                 )
@@ -445,7 +445,7 @@ fn mean_sauvola_cascade_matches_oracle_and_preserves_padding() {
     let mut cascade = MeanSauvolaCascadeThreshold::new(config);
     cascade
         .apply(ThresholdArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut mask,
         })
         .expect("mean-Sauvola cascade");
@@ -508,7 +508,7 @@ fn mean_sauvola_cascade_full_margin_matches_sauvola() {
         confidence_margin: u8::MAX,
     })
     .apply(ThresholdArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut cascade_mask,
     })
     .expect("mean-Sauvola cascade");
@@ -517,7 +517,7 @@ fn mean_sauvola_cascade_full_margin_matches_sauvola() {
         k_milli: 200,
     })
     .apply(ThresholdArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut sauvola_mask,
     })
     .expect("Sauvola");

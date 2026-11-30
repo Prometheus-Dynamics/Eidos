@@ -1498,7 +1498,7 @@ fn speckle_rows_cpu(input: &Input) -> Output {
             border: BorderMode::Clamp,
         })
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("speckle");
@@ -2037,8 +2037,8 @@ fn lk_runs_cpu(input: &Input) -> Vec<Vec<SparseFlowObservation>> {
     let current = grey_frame(&input.others[0], w, h);
     let points = lk_points(input);
     let args = || SparseLucasKanadeArgs {
-        prev: &prev,
-        current: &current,
+        prev: (&prev).into(),
+        current: (&current).into(),
         points: &points,
     };
     let mut runs: Vec<Vec<SparseFlowObservation>> = lk_configs()

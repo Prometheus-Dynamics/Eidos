@@ -232,7 +232,7 @@ fn gradient_gate_reuses_work_masks_between_frames() {
 
     gate.apply(GradientGateArgs {
         mask: &mut mask,
-        gray: gray.as_frame(),
+        gray: gray.as_frame().into(),
     })
     .expect("gradient gate");
     let gray_ptr = gate
@@ -263,7 +263,7 @@ fn gradient_gate_reuses_work_masks_between_frames() {
     let mut next_mask = mask_frame(4, 4, 0, &[255; 16]);
     gate.apply(GradientGateArgs {
         mask: &mut next_mask,
-        gray: gray.as_frame(),
+        gray: gray.as_frame().into(),
     })
     .expect("second gradient gate");
 
@@ -311,7 +311,7 @@ fn gradient_gate_applies_thresholded_local_gradient_mask() {
     })
     .apply(GradientGateArgs {
         mask: &mut mask,
-        gray: gray.as_frame(),
+        gray: gray.as_frame().into(),
     })
     .expect("gradient gate");
 

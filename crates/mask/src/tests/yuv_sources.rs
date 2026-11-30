@@ -56,7 +56,10 @@ fn yuv_sources_threshold_like_their_luma() {
         ops.push((
             format!("fixed {level}"),
             Box::new(move |src, dst| {
-                ThresholdLuma::new(ThresholdConfig { level }).apply(ThresholdArgs { src, dst })
+                ThresholdLuma::new(ThresholdConfig { level }).apply(ThresholdArgs {
+                    src: src.into(),
+                    dst,
+                })
             }),
         ));
     }
@@ -64,23 +67,34 @@ fn yuv_sources_threshold_like_their_luma() {
         ops.push((
             format!("adaptive mean r{radius}"),
             Box::new(move |src, dst| {
-                AdaptiveMeanThreshold::new(AdaptiveThresholdConfig { radius, offset: 3 })
-                    .apply(ThresholdArgs { src, dst })
+                AdaptiveMeanThreshold::new(AdaptiveThresholdConfig { radius, offset: 3 }).apply(
+                    ThresholdArgs {
+                        src: src.into(),
+                        dst,
+                    },
+                )
             }),
         ));
     }
     ops.push((
         "hysteresis".to_owned(),
         Box::new(|src, dst| {
-            HysteresisThreshold::new(HysteresisThresholdConfig { low: 64, high: 160 })
-                .apply(ThresholdArgs { src, dst })
+            HysteresisThreshold::new(HysteresisThresholdConfig { low: 64, high: 160 }).apply(
+                ThresholdArgs {
+                    src: src.into(),
+                    dst,
+                },
+            )
         }),
     ));
     ops.push((
         "otsu".to_owned(),
         Box::new(|src, dst| {
             OtsuThreshold::new()
-                .apply(OtsuThresholdArgs { src, dst })
+                .apply(OtsuThresholdArgs {
+                    src: src.into(),
+                    dst,
+                })
                 .map(|_| ())
         }),
     ));
@@ -109,8 +123,13 @@ fn yuv_sources_combine_like_their_luma() {
     ] {
         let run = |lhs: &FrameLease, rhs: &FrameLease| {
             mask_bytes(&mut |dst| {
-                GrayscaleArithmetic::new(GrayscaleArithmeticConfig { op, threshold })
-                    .apply(GrayscaleArithmeticArgs { lhs, rhs, dst })
+                GrayscaleArithmetic::new(GrayscaleArithmeticConfig { op, threshold }).apply(
+                    GrayscaleArithmeticArgs {
+                        lhs: lhs.into(),
+                        rhs: rhs.into(),
+                        dst,
+                    },
+                )
             })
         };
         let expected = run(&lhs_ref, &rhs_ref);

@@ -16,7 +16,7 @@ fn box_blur_radius_zero_copies_luma_to_destination() {
         border: BorderMode::Clamp,
     })
     .apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect("blur");
@@ -42,7 +42,7 @@ fn box_blur_uses_constant_border() {
         border: BorderMode::Constant(0),
     })
     .apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect("blur");
@@ -67,14 +67,14 @@ fn box_blur_reuses_row_scratch_for_large_radius() {
     });
 
     blur.apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect("first blur");
     assert_eq!(blur.scratch_capacity_pixels(), 5);
 
     blur.apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect("second blur");
@@ -98,7 +98,7 @@ fn box_blur_metrics_report_native_path_destination_writes_and_scratch() {
     .with_metrics_level(CvMetricsLevel::Detailed);
 
     blur.apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect("blur");
@@ -141,7 +141,7 @@ fn box_blur_reads_packed_bgr_luma_without_materializing_gray() {
         border: BorderMode::Clamp,
     })
     .apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect("blur");
@@ -169,7 +169,7 @@ fn box_blur_metrics_report_derived_luma_and_native_policy_rejection() {
     .with_metrics_level(CvMetricsLevel::Summary);
 
     blur.apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect("blur");
@@ -183,7 +183,7 @@ fn box_blur_metrics_report_derived_luma_and_native_policy_rejection() {
     blur.set_path_policy(CvPathPolicy::RequireNative);
     let err = blur
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect_err("derived path should fail when native is required");
@@ -237,7 +237,7 @@ fn box_blur_reads_all_first_cut_luma_sources() {
             border: BorderMode::Clamp,
         })
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("blur");
@@ -317,13 +317,13 @@ fn scalar_block_blurs_match_luma_oracles_for_every_declared_source_layout() {
 
         box_blur
             .apply(FrameToFrameArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut box_dst,
             })
             .expect("box blur");
         gaussian
             .apply(FrameToFrameArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut gaussian_dst,
             })
             .expect("Gaussian blur");
@@ -358,7 +358,7 @@ fn scalar_box_3x3_row_pairs_cover_odd_heights_short_rows_and_scratch_reuse() {
 
         for _ in 0..2 {
             blur.apply(FrameToFrameArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("row-pair box blur");
@@ -431,7 +431,7 @@ fn scalar_box_3x3_row_pairs_cover_tight_destinations_and_all_source_layouts() {
 
         for _ in 0..2 {
             blur.apply(FrameToFrameArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("tight-destination row-pair box blur");
@@ -507,7 +507,7 @@ fn radius_two_contiguous_row_pairs_match_oracle_across_layout_transitions() {
                 );
 
                 blur.apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                 })
                 .expect("box 5x5 contiguous-pair blur");
@@ -605,7 +605,7 @@ fn radius_two_clamp_blurs_match_exact_oracles_for_every_declared_source_layout()
             border: BorderMode::Clamp,
         })
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut box_dst,
         })
         .expect("radius-two box blur");
@@ -614,7 +614,7 @@ fn radius_two_clamp_blurs_match_exact_oracles_for_every_declared_source_layout()
             border: BorderMode::Clamp,
         })
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut gaussian_dst,
         })
         .expect("radius-two Gaussian blur");
@@ -662,13 +662,13 @@ fn radius_two_clamp_blurs_cover_short_rows_columns_and_ring_reuse() {
         for _ in 0..2 {
             box_blur
                 .apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut box_dst,
                 })
                 .expect("short-row box blur");
             gaussian
                 .apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut gaussian_dst,
                 })
                 .expect("short-row Gaussian blur");
@@ -756,7 +756,7 @@ fn radius_two_box_blur_covers_tiny_strided_layouts_and_cross_shape_scratch_reuse
             // frame catches stale ring tags as well as grow/shrink reuse.
             for _ in 0..2 {
                 blur.apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                 })
                 .expect("tiny radius-two box blur");
@@ -811,7 +811,7 @@ fn box_radius_three_clamp_matches_oracle_for_short_rows_and_all_sources() {
 
         for _ in 0..2 {
             blur.apply(FrameToFrameArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("radius-three box blur");
@@ -837,7 +837,7 @@ fn box_radius_three_clamp_matches_oracle_for_short_rows_and_all_sources() {
             border: BorderMode::Clamp,
         })
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("short radius-three box blur");
@@ -864,7 +864,7 @@ fn blur_filters_match_full_frame_luma_oracles() {
         border: BorderMode::Constant(7),
     })
     .apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut box_dst,
     })
     .expect("box blur");
@@ -879,7 +879,7 @@ fn blur_filters_match_full_frame_luma_oracles() {
         border: BorderMode::Clamp,
     })
     .apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut gaussian_dst,
     })
     .expect("gaussian blur");
@@ -898,7 +898,7 @@ fn blur_filters_match_full_frame_luma_oracles() {
         border: BorderMode::Clamp,
     })
     .apply(FrameToFrameArgs {
-        src: &median_src,
+        src: (&median_src).into(),
         dst: &mut median_dst,
     })
     .expect("median blur");
@@ -958,7 +958,7 @@ fn box_blur_parallel_bands_match_oracle_at_seams_tails_stride_and_formats() {
         serial_pool
             .install(|| {
                 serial.apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut serial_dst,
                 })
             })
@@ -966,7 +966,7 @@ fn box_blur_parallel_bands_match_oracle_at_seams_tails_stride_and_formats() {
         parallel_pool
             .install(|| {
                 parallel.apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut parallel_dst,
                 })
             })
@@ -1039,7 +1039,7 @@ fn box_blur_auto_fallback_keeps_serial_three_row_ring_below_gate() {
 
     pool.install(|| {
         blur.apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
     })
@@ -1136,7 +1136,7 @@ fn box_3x3_derived_luma_matches_oracle_for_every_width_and_reports_its_backend()
                 })
                 .with_metrics_level(CvMetricsLevel::Summary);
                 blur.apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                 })
                 .expect("derived box blur");

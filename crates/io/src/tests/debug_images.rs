@@ -216,7 +216,7 @@ pub(super) fn pgm_writer_outputs_visible_luma_without_padding() {
     let path = std::env::temp_dir().join(format!("eidos-pgm-{}.pgm", std::process::id()));
 
     write_pgm(WriteDebugImage {
-        frame: &frame,
+        frame: (&frame).into(),
         path: &path,
     })
     .expect("pgm");
@@ -244,7 +244,7 @@ pub(super) fn pgm_roi_writer_crops_luma_debug_output() {
     let path = std::env::temp_dir().join(format!("eidos-pgm-roi-{}.pgm", std::process::id()));
 
     let report = write_pgm_roi_with_report(WriteDebugImageRoi {
-        frame: &frame,
+        frame: (&frame).into(),
         path: &path,
         roi: FrameRoi {
             x: 1,
@@ -279,7 +279,7 @@ pub(super) fn ppm_writer_outputs_rgb_from_bgr_source() {
     let path = std::env::temp_dir().join(format!("eidos-ppm-{}.ppm", std::process::id()));
 
     write_ppm(WriteDebugImage {
-        frame: &frame,
+        frame: (&frame).into(),
         path: &path,
     })
     .expect("ppm");
@@ -305,7 +305,7 @@ pub(super) fn ppm_roi_writer_crops_and_reorders_debug_output() {
     let path = std::env::temp_dir().join(format!("eidos-ppm-roi-{}.ppm", std::process::id()));
 
     let report = write_ppm_roi_with_report(WriteDebugImageRoi {
-        frame: &frame,
+        frame: (&frame).into(),
         path: &path,
         roi: FrameRoi {
             x: 1,
@@ -341,7 +341,7 @@ pub(super) fn ppm_writer_reports_no_conversion_for_rgb_source() {
         std::env::temp_dir().join(format!("eidos-ppm-report-rgb-{}.ppm", std::process::id()));
 
     let report = write_ppm_with_report(WriteDebugImage {
-        frame: &frame,
+        frame: (&frame).into(),
         path: &path,
     })
     .expect("ppm");
@@ -380,7 +380,7 @@ pub(super) fn ppm_writer_reports_bgra_reorder_and_alpha_drop() {
     let report_path = base.with_extension("json");
 
     let report = write_ppm_with_report(WriteDebugImage {
-        frame: &frame,
+        frame: (&frame).into(),
         path: &ppm_path,
     })
     .expect("ppm");
@@ -436,7 +436,7 @@ pub(super) fn ppm_writer_outputs_one_column_bgra_without_padding_or_alpha() {
     ));
 
     let report = write_ppm_with_report(WriteDebugImage {
-        frame: &frame,
+        frame: (&frame).into(),
         path: &path,
     })
     .expect("ppm");
@@ -468,7 +468,7 @@ pub(super) fn ppm_writer_rejects_unsupported_format() {
     .expect("frame");
 
     let err = write_ppm(WriteDebugImage {
-        frame: &frame,
+        frame: (&frame).into(),
         path: std::env::temp_dir().join("unused.ppm"),
     })
     .expect_err("R8 should not be PPM");
@@ -633,7 +633,7 @@ pub(super) fn pnm_writers_round_trip_through_their_loaders() {
     }
     let pgm = std::env::temp_dir().join(format!("eidos-pgm-roundtrip-{}.pgm", std::process::id()));
     write_pgm(WriteDebugImage {
-        frame: &luma,
+        frame: (&luma).into(),
         path: &pgm,
     })
     .expect("pgm");
@@ -667,7 +667,7 @@ pub(super) fn pnm_writers_round_trip_through_their_loaders() {
     }
     let ppm = std::env::temp_dir().join(format!("eidos-ppm-roundtrip-{}.ppm", std::process::id()));
     write_ppm(WriteDebugImage {
-        frame: &bgr,
+        frame: (&bgr).into(),
         path: &ppm,
     })
     .expect("ppm");

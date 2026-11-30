@@ -35,7 +35,10 @@ fn apply_median5(src: &FrameLease, width: usize, height: usize) -> (Vec<u8>, Med
     })
     .with_metrics_level(CvMetricsLevel::Summary);
     median
-        .apply(FrameToFrameArgs { src, dst: &mut dst })
+        .apply(FrameToFrameArgs {
+            src: src.into(),
+            dst: &mut dst,
+        })
         .expect("median 5x5");
     assert_luma_padding(dst.as_frame(), width, height, 0xA5);
     (visible_luma_bytes(dst.as_frame(), width, height), median)

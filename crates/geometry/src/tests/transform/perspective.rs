@@ -8,7 +8,7 @@ fn warp_perspective_window_updates_only_requested_destination_region() {
 
     FrameWarper::new()
         .warp_perspective_window(WarpPerspectiveWindowArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_window: RectI {
                 x: 1,
@@ -42,7 +42,7 @@ fn warp_perspective_nearest_uses_fixed_point_stepping() {
 
     FrameWarper::new()
         .warp_perspective(WarpPerspectiveArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_to_src: transform,
             interpolation: Interpolation::Nearest,
@@ -79,7 +79,7 @@ fn warp_perspective_window_uses_fixed_point_stepping() {
 
     FrameWarper::new()
         .warp_perspective_window(WarpPerspectiveWindowArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_window: RectI {
                 x: 1,
@@ -125,7 +125,7 @@ fn warp_perspective_linear_luma_uses_fixed_point_stepping() {
 
     FrameWarper::new()
         .warp_perspective(WarpPerspectiveArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_to_src: transform,
             interpolation: Interpolation::Linear,
@@ -162,7 +162,7 @@ fn warp_perspective_window_linear_luma_uses_fixed_point_stepping() {
 
     FrameWarper::new()
         .warp_perspective_window(WarpPerspectiveWindowArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_window: RectI {
                 x: 1,
@@ -230,7 +230,7 @@ fn warp_perspective_linear_packed4_uses_fixed_point_stepping() {
 
     FrameWarper::new()
         .warp_perspective(WarpPerspectiveArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_to_src: transform,
             interpolation: Interpolation::Linear,
@@ -288,7 +288,7 @@ fn warp_perspective_linear_packed3_uses_const_generic_fixed_point_stepping() {
 
     FrameWarper::new()
         .warp_perspective(WarpPerspectiveArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_to_src: transform,
             interpolation: Interpolation::Linear,
@@ -347,7 +347,7 @@ fn warp_perspective_window_linear_packed4_uses_fixed_point_stepping() {
 
     FrameWarper::new()
         .warp_perspective_window(WarpPerspectiveWindowArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_window: RectI {
                 x: 1,
@@ -453,7 +453,7 @@ fn fixed_point_warp_luma_paths_match_oracles_across_fixture_patterns() {
         let mut affine_dst = luma_frame(8, 6, 1, &[0; 48]);
         FrameWarper::new()
             .warp_affine(WarpAffineArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut affine_dst,
                 dst_to_src: affine,
                 interpolation: Interpolation::Linear,
@@ -479,7 +479,7 @@ fn fixed_point_warp_luma_paths_match_oracles_across_fixture_patterns() {
         let mut perspective_dst = luma_frame(8, 6, 1, &[0; 48]);
         FrameWarper::new()
             .warp_perspective(WarpPerspectiveArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut perspective_dst,
                 dst_to_src: perspective,
                 interpolation: Interpolation::Linear,

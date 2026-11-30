@@ -60,7 +60,7 @@
 //! let rotation = geometry::Rotation::Rotate90;
 //! let mut rotated = geometry::FrameRotator::allocate_output(&src, rotation)?;
 //! geometry::FrameRotator::new().apply(geometry::RotateArgs {
-//!     src: &src,
+//!     src: (&src).into(),
 //!     dst: &mut rotated,
 //!     rotation,
 //! })?;
@@ -72,12 +72,12 @@
 //!     border: filter::BorderMode::Clamp,
 //! })
 //! .apply(filter::FrameToFrameArgs {
-//!     src: &rotated,
+//!     src: (&rotated).into(),
 //!     dst: &mut blurred,
 //! })?;
 //! let mut binary = frame::allocate_mask(height, width)?;
 //! mask::ThresholdLuma::new(mask::ThresholdConfig { level: 120 }).apply(mask::ThresholdArgs {
-//!     src: blurred.as_frame(),
+//!     src: blurred.as_frame().into(),
 //!     dst: &mut binary,
 //! })?;
 //!
@@ -95,7 +95,7 @@
 //!     let _description = frame::describe(frame);
 //!     let mut op = mask::ThresholdLuma::new(mask::ThresholdConfig { level: 120 });
 //!     op.apply(mask::ThresholdArgs {
-//!         src: frame,
+//!         src: frame.into(),
 //!         dst: mask_frame,
 //!     })
 //! }

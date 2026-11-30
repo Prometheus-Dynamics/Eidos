@@ -17,7 +17,7 @@ fn output_helper_tracks_borrowed_and_allocated_destinations() {
 fn allocate_frame_like_reuses_resolution_and_allocation_policy() {
     let src = frame(FourCc::R8, 5, 3, 5);
     let dst = allocate_frame_like(AllocateFrameLike {
-        src: &src,
+        src: (&src).into(),
         fourcc: FourCc::RGBA,
         color_space: Some(ColorSpace::Srgb),
         timestamp: 42,

@@ -52,7 +52,7 @@ fn remapper_uses_coordinate_map_with_linear_interpolation() {
 
     Remapper::new()
         .apply(RemapArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             map: &map,
             interpolation: Interpolation::Linear,
@@ -73,7 +73,7 @@ fn remapper_window_updates_only_requested_destination_region() {
 
     Remapper::new()
         .apply_window(RemapWindowArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_window: RectI {
                 x: 1,
@@ -113,7 +113,7 @@ fn remap_linear_matches_coordinate_oracle_with_constant_border() {
 
         Remapper::new()
             .apply(RemapArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 map: &map,
                 interpolation: Interpolation::Linear,
@@ -153,7 +153,7 @@ fn remap_nearest_luma_matches_border_mode_matrix() {
         let mut dst = luma_frame(map.len() as u32, 1, 2, &vec![0; map.len()]);
         Remapper::new()
             .apply(RemapArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 map: &map,
                 interpolation: Interpolation::Nearest,
@@ -171,7 +171,7 @@ fn remap_nearest_luma_matches_border_mode_matrix() {
     let mut dst = luma_frame(1, 1, 0, &[0]);
     let err = Remapper::new()
         .apply(RemapArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             map: &[PointF { x: -1.0, y: 0.0 }],
             interpolation: Interpolation::Nearest,
@@ -196,7 +196,7 @@ fn remap_linear_fractional_offsets_match_reflect101_oracle() {
 
     Remapper::new()
         .apply(RemapArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             map: &map,
             interpolation: Interpolation::Linear,
@@ -249,7 +249,7 @@ fn remap_nearest_preserves_packed_bgra_groups_and_constant_border() {
 
     Remapper::new()
         .apply(RemapArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             map: &map,
             interpolation: Interpolation::Nearest,
@@ -286,7 +286,7 @@ fn remap_nearest_clamp_matches_oracle_for_every_direct_format() {
 
         Remapper::new()
             .apply(RemapArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 map: &map,
                 interpolation: Interpolation::Nearest,
@@ -332,7 +332,7 @@ fn remap_nearest_clamp_covers_tiny_axes_for_every_direct_format() {
 
             Remapper::new()
                 .apply(RemapArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                     map: &map,
                     interpolation: Interpolation::Nearest,
@@ -393,7 +393,7 @@ fn remap_nearest_clamp_window_preserves_outside_and_padding_for_every_direct_for
 
         Remapper::new()
             .apply_window(RemapWindowArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 dst_window: window,
                 map: &map,
@@ -444,7 +444,7 @@ fn remap_nearest_clamp_nonfinite_errors_preserve_serial_prefix() {
         ];
         let err = Remapper::new()
             .apply(RemapArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 map: &map,
                 interpolation: Interpolation::Nearest,
@@ -473,7 +473,7 @@ fn remap_linear_clamp_covers_exhaustive_fraction_grid_tiny_axes_and_direct_forma
 
             Remapper::new()
                 .apply(RemapArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                     map: &map,
                     interpolation: Interpolation::Linear,
@@ -532,7 +532,7 @@ fn remap_linear_clamp_window_preserves_outside_and_padding_for_every_direct_form
 
         Remapper::new()
             .apply_window(RemapWindowArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 dst_window: window,
                 map: &map,
@@ -589,7 +589,7 @@ fn remap_linear_clamp_rejects_aliasing_before_sampling() {
 
     assert!(matches!(
         Remapper::new().apply(RemapArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             map: &map,
             interpolation: Interpolation::Linear,
@@ -870,7 +870,7 @@ fn warp_perspective_packed_translation_rows_match_clamp_oracle() {
                     let transform = PerspectiveTransform::new(matrix);
                     FrameWarper::new()
                         .warp_perspective(WarpPerspectiveArgs {
-                            src: &src,
+                            src: (&src).into(),
                             dst: &mut dst,
                             dst_to_src: transform,
                             interpolation: Interpolation::Linear,

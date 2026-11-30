@@ -161,29 +161,29 @@ fn cpu_job(job: &Job, layout: Layout, w: usize, h: usize, bytes: &[u8], pad: usi
     let mut dst = frame_of(layout, dw, dh, &vec![0; dw * dh * bpp], pad);
     let result = match job.clone() {
         Job::Flip(axis) => FrameFlipper::new().apply(FlipArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             axis,
         }),
         Job::Rotate(rotation) => FrameRotator::new().apply(RotateArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             rotation,
         }),
         Job::Crop(rect) => FrameCropper::new().apply(CropArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             rect,
         }),
         Job::Resize { interpolation, .. } => NearestResizer::new().apply(ResizeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             interpolation,
         }),
         Job::ResizeRoi {
             roi, interpolation, ..
         } => NearestResizer::new().apply_roi(ResizeRoiArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             src_roi: roi,
             interpolation,
@@ -196,14 +196,14 @@ fn cpu_job(job: &Job, layout: Layout, w: usize, h: usize, bytes: &[u8], pad: usi
             ..
         } => match window {
             None => Remapper::new().apply(RemapArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 map: &map,
                 interpolation,
                 border,
             }),
             Some(dst_window) => Remapper::new().apply_window(RemapWindowArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 dst_window,
                 map: &map,
@@ -219,7 +219,7 @@ fn cpu_job(job: &Job, layout: Layout, w: usize, h: usize, bytes: &[u8], pad: usi
             ..
         } => match window {
             None => Remapper::new().apply_fixed_point(FixedPointRemapArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 map: &map,
                 interpolation,
@@ -227,7 +227,7 @@ fn cpu_job(job: &Job, layout: Layout, w: usize, h: usize, bytes: &[u8], pad: usi
             }),
             Some(dst_window) => {
                 Remapper::new().apply_fixed_point_window(FixedPointRemapWindowArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                     dst_window,
                     map: &map,
@@ -244,14 +244,14 @@ fn cpu_job(job: &Job, layout: Layout, w: usize, h: usize, bytes: &[u8], pad: usi
             ..
         } => match window {
             None => Remapper::new().apply_prepared(PreparedRemapArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 plan: &plan,
                 interpolation,
                 border,
             }),
             Some(dst_window) => Remapper::new().apply_prepared_window(PreparedRemapWindowArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 dst_window,
                 plan: &plan,
@@ -267,14 +267,14 @@ fn cpu_job(job: &Job, layout: Layout, w: usize, h: usize, bytes: &[u8], pad: usi
             ..
         } => match window {
             None => FrameWarper::new().warp_affine(WarpAffineArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 dst_to_src: transform,
                 interpolation,
                 border,
             }),
             Some(dst_window) => FrameWarper::new().warp_affine_window(WarpAffineWindowArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 dst_window,
                 dst_to_src: transform,
@@ -290,7 +290,7 @@ fn cpu_job(job: &Job, layout: Layout, w: usize, h: usize, bytes: &[u8], pad: usi
             ..
         } => match window {
             None => FrameWarper::new().warp_perspective(WarpPerspectiveArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 dst_to_src: transform,
                 interpolation,
@@ -298,7 +298,7 @@ fn cpu_job(job: &Job, layout: Layout, w: usize, h: usize, bytes: &[u8], pad: usi
             }),
             Some(dst_window) => {
                 FrameWarper::new().warp_perspective_window(WarpPerspectiveWindowArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                     dst_window,
                     dst_to_src: transform,

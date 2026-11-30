@@ -44,8 +44,8 @@ fn difference(prev: &FrameLease, current: &FrameLease, threshold: u8) -> Vec<u8>
         ..FrameDifferenceConfig::default()
     })
     .apply(FrameDifferenceArgs {
-        prev,
-        current,
+        prev: prev.into(),
+        current: current.into(),
         dst: &mut dst,
     })
     .expect("difference");
@@ -58,7 +58,7 @@ fn background(frames: &[FrameLease]) -> Vec<u8> {
     for frame in frames {
         model
             .apply(RunningAverageBackgroundArgs {
-                frame,
+                frame: frame.into(),
                 dst: &mut dst,
             })
             .expect("background");

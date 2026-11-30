@@ -41,7 +41,7 @@ fn blur(out: &'static mut [u8]) -> EidosResult<LumaFrame> {
         border: BorderMode::Reflect101,
     };
     GaussianBlur::new(config).apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })?;
     Ok(dst)

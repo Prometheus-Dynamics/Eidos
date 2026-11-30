@@ -31,7 +31,7 @@ fn fast_guided_layouts_agree_and_label_follows_output_registers() {
                 let mut op =
                     FastGuidedFilter::new(config).with_metrics_level(CvMetricsLevel::Summary);
                 op.apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                 })
                 .expect("guided");

@@ -23,7 +23,7 @@ fn run_gradient(
     let mut orientation = luma_dst(width as u32, height as u32, 5);
     let mut op = GradientOutput::new(config);
     op.apply(GradientOutputArgs {
-        src,
+        src: src.into(),
         magnitude: &mut magnitude,
         orientation: Some(&mut orientation),
     })

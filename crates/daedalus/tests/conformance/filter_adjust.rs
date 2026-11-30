@@ -502,7 +502,7 @@ pub(super) fn row_ring_cpu(input: &Input) -> Output {
                 let mut dst = luma_dst(variant.w, variant.h, pad);
                 let result =
                     RowRingMeanStddevNormalize::new(row_ring_config(job)).apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     });
                 assert_eq!(result.is_err(), refused, "{}: refusal", input.name);

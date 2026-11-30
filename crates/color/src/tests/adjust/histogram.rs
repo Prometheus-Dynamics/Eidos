@@ -32,7 +32,9 @@ fn color_histogram_counts_logical_channels() {
     );
 
     let histogram = ColorHistogram::new()
-        .calculate(ColorHistogramArgs { src: &frame })
+        .calculate(ColorHistogramArgs {
+            src: (&frame).into(),
+        })
         .expect("histogram");
 
     assert_eq!(histogram.channel_count, 3);
@@ -59,7 +61,9 @@ fn color_histogram_reports_native_scalar_reduction_metrics() {
     );
     let mut operation = ColorHistogram::new().with_metrics_level(CvMetricsLevel::Summary);
     let histogram = operation
-        .calculate(ColorHistogramArgs { src: &frame })
+        .calculate(ColorHistogramArgs {
+            src: (&frame).into(),
+        })
         .expect("histogram");
 
     assert_eq!(histogram.channel_count, 4);
@@ -107,10 +111,18 @@ fn color_histogram_rayon_matches_serial_for_large_strided_bgra() {
     let mut parallel = ColorHistogram::new().with_metrics_level(CvMetricsLevel::Summary);
 
     let serial_result = serial_pool
-        .install(|| serial.calculate(ColorHistogramArgs { src: &frame }))
+        .install(|| {
+            serial.calculate(ColorHistogramArgs {
+                src: (&frame).into(),
+            })
+        })
         .expect("serial histogram");
     let parallel_result = parallel_pool
-        .install(|| parallel.calculate(ColorHistogramArgs { src: &frame }))
+        .install(|| {
+            parallel.calculate(ColorHistogramArgs {
+                src: (&frame).into(),
+            })
+        })
         .expect("parallel histogram");
 
     assert_eq!(parallel_result, serial_result);
@@ -173,7 +185,12 @@ fn joint_histogram_reports_native_scalar_reduction_metrics_and_paths() {
     let mut bins = vec![7u32; JointHistogram::BIN_COUNT];
     let mut operation = JointHistogram::new().with_metrics_level(CvMetricsLevel::Summary);
     let histogram = operation
-        .calculate_into(JointHistogramArgs { src: &frame }, &mut bins)
+        .calculate_into(
+            JointHistogramArgs {
+                src: (&frame).into(),
+            },
+            &mut bins,
+        )
         .expect("joint histogram");
 
     assert_eq!(histogram.bins[5 * 256 + 9], 2);
@@ -285,10 +302,17 @@ fn joint_histogram_preserves_logical_rgb_semantics_for_every_packed_layout() {
             let before = frame.planes().pop().expect("source plane").data().to_vec();
             let mut operation = JointHistogram::new();
             let full = operation
-                .calculate(JointHistogramArgs { src: &frame })
+                .calculate(JointHistogramArgs {
+                    src: (&frame).into(),
+                })
                 .expect("full joint histogram");
             let quantized = operation
-                .calculate_quantized(JointHistogramArgs { src: &frame }, bins_per_channel)
+                .calculate_quantized(
+                    JointHistogramArgs {
+                        src: (&frame).into(),
+                    },
+                    bins_per_channel,
+                )
                 .expect("quantized joint histogram");
 
             assert_eq!(full.bins, expected, "{format:?}");
@@ -337,10 +361,24 @@ fn joint_histogram_full_and_quantized_rayon_match_serial_on_padded_bgra() {
     let mut parallel_bins = vec![0u32; JointHistogram::BIN_COUNT];
 
     serial_pool
-        .install(|| serial.calculate_into(JointHistogramArgs { src: &frame }, &mut serial_bins))
+        .install(|| {
+            serial.calculate_into(
+                JointHistogramArgs {
+                    src: (&frame).into(),
+                },
+                &mut serial_bins,
+            )
+        })
         .expect("serial full joint histogram");
     parallel_pool
-        .install(|| parallel.calculate_into(JointHistogramArgs { src: &frame }, &mut parallel_bins))
+        .install(|| {
+            parallel.calculate_into(
+                JointHistogramArgs {
+                    src: (&frame).into(),
+                },
+                &mut parallel_bins,
+            )
+        })
         .expect("parallel full joint histogram");
 
     assert_eq!(parallel_bins, serial_bins);
@@ -363,7 +401,9 @@ fn joint_histogram_full_and_quantized_rayon_match_serial_on_padded_bgra() {
     serial_pool
         .install(|| {
             serial.calculate_quantized_into(
-                JointHistogramArgs { src: &frame },
+                JointHistogramArgs {
+                    src: (&frame).into(),
+                },
                 bins_per_channel,
                 &mut serial_quantized,
             )
@@ -372,7 +412,9 @@ fn joint_histogram_full_and_quantized_rayon_match_serial_on_padded_bgra() {
     parallel_pool
         .install(|| {
             parallel.calculate_quantized_into(
-                JointHistogramArgs { src: &frame },
+                JointHistogramArgs {
+                    src: (&frame).into(),
+                },
                 bins_per_channel,
                 &mut parallel_quantized,
             )
@@ -440,7 +482,9 @@ fn color_stats_reductions_report_native_scalar_metrics_and_paths() {
     let frame = packed_frame(FixtureFormat::Bgra, 3, 2, 7, &pixels);
     let mut stats = ColorStats::new().with_metrics_level(CvMetricsLevel::Summary);
     let result = stats
-        .calculate(ColorStatsArgs { src: &frame })
+        .calculate(ColorStatsArgs {
+            src: (&frame).into(),
+        })
         .expect("stats");
 
     assert_color_stats_eq(&result, &color_stats_oracle(&pixels, 4));
@@ -464,7 +508,9 @@ fn color_stats_reductions_report_native_scalar_metrics_and_paths() {
 
     let mut percentiles = ColorPercentileStats::new().with_metrics_level(CvMetricsLevel::Summary);
     let percentile_result = percentiles
-        .calculate(ColorStatsArgs { src: &frame })
+        .calculate(ColorStatsArgs {
+            src: (&frame).into(),
+        })
         .expect("percentiles");
     assert_eq!(percentile_result, color_percentiles_oracle(&pixels, 4));
     assert_eq!(
@@ -564,12 +610,16 @@ fn color_stats_reductions_match_all_packed_channel_orders_with_padding() {
     ] {
         let frame = packed_frame(format, 3, 2, 9, &pixels);
         let stats = ColorStats::new()
-            .calculate(ColorStatsArgs { src: &frame })
+            .calculate(ColorStatsArgs {
+                src: (&frame).into(),
+            })
             .expect("stats");
         assert_color_stats_eq(&stats, &color_stats_oracle(&pixels, channel_count));
 
         let percentiles = ColorPercentileStats::new()
-            .calculate(ColorStatsArgs { src: &frame })
+            .calculate(ColorStatsArgs {
+                src: (&frame).into(),
+            })
             .expect("percentiles");
         assert_eq!(
             percentiles,
@@ -606,10 +656,18 @@ fn color_stats_reductions_rayon_match_serial_for_large_strided_bgra() {
     let mut serial_stats = ColorStats::new().with_metrics_level(CvMetricsLevel::Summary);
     let mut parallel_stats = ColorStats::new().with_metrics_level(CvMetricsLevel::Summary);
     let serial_stats_result = serial_pool
-        .install(|| serial_stats.calculate(ColorStatsArgs { src: &frame }))
+        .install(|| {
+            serial_stats.calculate(ColorStatsArgs {
+                src: (&frame).into(),
+            })
+        })
         .expect("serial stats");
     let parallel_stats_result = parallel_pool
-        .install(|| parallel_stats.calculate(ColorStatsArgs { src: &frame }))
+        .install(|| {
+            parallel_stats.calculate(ColorStatsArgs {
+                src: (&frame).into(),
+            })
+        })
         .expect("parallel stats");
     assert_eq!(parallel_stats_result, serial_stats_result);
     assert_eq!(
@@ -627,10 +685,18 @@ fn color_stats_reductions_rayon_match_serial_for_large_strided_bgra() {
     let mut parallel_percentiles =
         ColorPercentileStats::new().with_metrics_level(CvMetricsLevel::Summary);
     let serial_percentile_result = serial_pool
-        .install(|| serial_percentiles.calculate(ColorStatsArgs { src: &frame }))
+        .install(|| {
+            serial_percentiles.calculate(ColorStatsArgs {
+                src: (&frame).into(),
+            })
+        })
         .expect("serial percentiles");
     let parallel_percentile_result = parallel_pool
-        .install(|| parallel_percentiles.calculate(ColorStatsArgs { src: &frame }))
+        .install(|| {
+            parallel_percentiles.calculate(ColorStatsArgs {
+                src: (&frame).into(),
+            })
+        })
         .expect("parallel percentiles");
     assert_eq!(parallel_percentile_result, serial_percentile_result);
     assert_eq!(
@@ -684,7 +750,10 @@ fn color_stats_roi_masked_and_weighted_routes_report_serial_metrics() {
         height: 1,
     };
     let roi_result = stats
-        .calculate_roi(ColorStatsRoiArgs { src: &frame, roi })
+        .calculate_roi(ColorStatsRoiArgs {
+            src: (&frame).into(),
+            roi,
+        })
         .expect("ROI stats");
     assert_eq!(roi_result.count, 2);
     assert_eq!(
@@ -705,7 +774,7 @@ fn color_stats_roi_masked_and_weighted_routes_report_serial_metrics() {
         .for_each_row_mut(|_, mut row| row.data().copy_from_slice(&[0, 255, 255]));
     let masked = stats
         .calculate_masked(ColorStatsMaskedArgs {
-            src: &frame,
+            src: (&frame).into(),
             mask: &gate,
         })
         .expect("masked stats");
@@ -882,7 +951,9 @@ fn color_histogram_matches_expected_fixture_shapes() {
     for (name, pixels) in cases {
         let frame = packed_frame(FixtureFormat::Bgra, 3, 2, 2, pixels);
         let histogram = ColorHistogram::new()
-            .calculate(ColorHistogramArgs { src: &frame })
+            .calculate(ColorHistogramArgs {
+                src: (&frame).into(),
+            })
             .expect("histogram");
         assert_eq!(histogram.channel_count, 4, "{name}");
         assert_eq!(
@@ -919,7 +990,9 @@ fn color_stats_reports_mean_stddev_min_max() {
     );
 
     let stats = ColorStats::new()
-        .calculate(ColorStatsArgs { src: &frame })
+        .calculate(ColorStatsArgs {
+            src: (&frame).into(),
+        })
         .expect("stats");
 
     assert_eq!(stats.channel_count, 4);
@@ -1006,7 +1079,9 @@ fn color_histogram_stats_and_percentiles_match_full_frame_oracles() {
             let histogram_scratch = std::mem::size_of::<[[u32; 256]; 4]>();
             assert_eq!(owned_histogram.scratch_capacity_bytes(), histogram_scratch);
             let histogram = owned_histogram
-                .calculate(ColorHistogramArgs { src: &frame })
+                .calculate(ColorHistogramArgs {
+                    src: (&frame).into(),
+                })
                 .expect("histogram");
             let expected_histogram = color_histogram_oracle(&pixels, 4);
             assert_eq!(histogram.channel_count, 4);
@@ -1016,13 +1091,20 @@ fn color_histogram_stats_and_percentiles_match_full_frame_oracles() {
             let mut reusable_histogram = [[7u32; 256]; 4];
             let mut color_histogram = ColorHistogram::new();
             let histogram_view = color_histogram
-                .calculate_into(ColorHistogramArgs { src: &frame }, &mut reusable_histogram)
+                .calculate_into(
+                    ColorHistogramArgs {
+                        src: (&frame).into(),
+                    },
+                    &mut reusable_histogram,
+                )
                 .expect("histogram into");
             assert_eq!(histogram_view.channel_count, 4);
             assert_eq!(histogram_view.channels, &expected_histogram);
 
             let joint = JointHistogram::new()
-                .calculate(JointHistogramArgs { src: &frame })
+                .calculate(JointHistogramArgs {
+                    src: (&frame).into(),
+                })
                 .expect("joint");
             assert_eq!(joint.first_channel, 0);
             assert_eq!(joint.second_channel, 1);
@@ -1031,7 +1113,12 @@ fn color_histogram_stats_and_percentiles_match_full_frame_oracles() {
             let mut reusable_bins = vec![7u32; JointHistogram::BIN_COUNT];
             let mut joint_histogram = JointHistogram::new();
             let joint_view = joint_histogram
-                .calculate_into(JointHistogramArgs { src: &frame }, &mut reusable_bins)
+                .calculate_into(
+                    JointHistogramArgs {
+                        src: (&frame).into(),
+                    },
+                    &mut reusable_bins,
+                )
                 .expect("joint into");
             assert_eq!(joint_view.first_channel, 0);
             assert_eq!(joint_view.second_channel, 1);
@@ -1040,7 +1127,9 @@ fn color_histogram_stats_and_percentiles_match_full_frame_oracles() {
             let mut quantized_bins = vec![3u32; 4 * 4];
             let quantized = joint_histogram
                 .calculate_quantized_into(
-                    JointHistogramArgs { src: &frame },
+                    JointHistogramArgs {
+                        src: (&frame).into(),
+                    },
                     4,
                     &mut quantized_bins,
                 )
@@ -1053,21 +1142,30 @@ fn color_histogram_stats_and_percentiles_match_full_frame_oracles() {
             assert!(quantized.bins[2..].iter().all(|count| *count == 0));
 
             let owned_quantized = joint_histogram
-                .calculate_quantized(JointHistogramArgs { src: &frame }, 4)
+                .calculate_quantized(
+                    JointHistogramArgs {
+                        src: (&frame).into(),
+                    },
+                    4,
+                )
                 .expect("quantized joint owned");
             assert_eq!(owned_quantized.first_channel, 0);
             assert_eq!(owned_quantized.second_channel, 1);
             assert_eq!(owned_quantized.bins, quantized.bins);
 
             let stats = ColorStats::new()
-                .calculate(ColorStatsArgs { src: &frame })
+                .calculate(ColorStatsArgs {
+                    src: (&frame).into(),
+                })
                 .expect("stats");
             assert_color_stats_eq(&stats, &color_stats_oracle(&pixels, 4));
 
             let mut percentile_stats = ColorPercentileStats::new();
             assert_eq!(percentile_stats.scratch_capacity_bytes(), histogram_scratch);
             let percentiles = percentile_stats
-                .calculate(ColorStatsArgs { src: &frame })
+                .calculate(ColorStatsArgs {
+                    src: (&frame).into(),
+                })
                 .expect("percentiles");
             assert_eq!(percentiles, color_percentiles_oracle(&pixels, 4));
             assert_eq!(percentile_stats.scratch_capacity_bytes(), histogram_scratch);
@@ -1127,14 +1225,16 @@ fn joint_histogram_roi_mask_weighted_and_percentile_stats_are_available() {
     );
 
     let joint = JointHistogram::new()
-        .calculate(JointHistogramArgs { src: &frame })
+        .calculate(JointHistogramArgs {
+            src: (&frame).into(),
+        })
         .expect("joint");
     assert_eq!(joint.bins[10 * 256 + 20], 1);
     assert_eq!(joint.bins[30 * 256 + 40], 1);
 
     let roi_stats = ColorStats::new()
         .calculate_roi(ColorStatsRoiArgs {
-            src: &frame,
+            src: (&frame).into(),
             roi: eidos_frame::FrameRoi {
                 x: 1,
                 y: 0,
@@ -1154,7 +1254,7 @@ fn joint_histogram_roi_mask_weighted_and_percentile_stats_are_available() {
         .for_each_row_mut(|_, mut row| row.data().copy_from_slice(&[0, 255, 255]));
     let masked = ColorStats::new()
         .calculate_masked(ColorStatsMaskedArgs {
-            src: &frame,
+            src: (&frame).into(),
             mask: &gate,
         })
         .expect("masked stats");
@@ -1181,14 +1281,16 @@ fn joint_histogram_roi_mask_weighted_and_percentile_stats_are_available() {
     assert_eq!(weighted.mean[0], 75.0);
 
     let percentiles = ColorPercentileStats::new()
-        .calculate(ColorStatsArgs { src: &frame })
+        .calculate(ColorStatsArgs {
+            src: (&frame).into(),
+        })
         .expect("percentiles");
     assert_eq!(percentiles.p50[0], 30);
     assert_eq!(percentiles.p90[0], 50);
 
     let roi_histogram = ColorHistogram::new()
         .calculate_roi(ColorHistogramRoiArgs {
-            src: &frame,
+            src: (&frame).into(),
             roi: eidos_frame::FrameRoi {
                 x: 1,
                 y: 0,

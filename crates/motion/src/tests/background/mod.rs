@@ -22,7 +22,7 @@ fn running_average_background_initializes_from_first_frame() {
 
     model
         .apply(RunningAverageBackgroundArgs {
-            frame: &frame,
+            frame: (&frame).into(),
             dst: &mut dst,
         })
         .expect("background");
@@ -50,7 +50,7 @@ fn background_models_report_model_footprint_metrics() {
         .with_metrics_level(CvMetricsLevel::Summary);
     average
         .apply(RunningAverageBackgroundArgs {
-            frame: &frame,
+            frame: (&frame).into(),
             dst: &mut dst,
         })
         .expect("average");
@@ -67,7 +67,7 @@ fn background_models_report_model_footprint_metrics() {
         .with_metrics_level(CvMetricsLevel::Summary);
     variance
         .apply(RunningVarianceBackgroundArgs {
-            frame: &frame,
+            frame: (&frame).into(),
             dst: &mut dst,
         })
         .expect("variance");
@@ -100,7 +100,7 @@ fn background_native_policy_rejects_derived_packed_luma() {
     let error = RunningAverageBackground::new(RunningAverageBackgroundConfig::default())
         .with_path_policy(CvPathPolicy::RequireNative)
         .apply(RunningAverageBackgroundArgs {
-            frame: &frame,
+            frame: (&frame).into(),
             dst: &mut dst,
         })
         .expect_err("packed luma must be rejected by native-only policy");
@@ -132,13 +132,13 @@ fn running_average_background_marks_changes_and_adapts_model() {
 
     model
         .apply(RunningAverageBackgroundArgs {
-            frame: &first,
+            frame: (&first).into(),
             dst: &mut dst,
         })
         .expect("initialize");
     model
         .apply(RunningAverageBackgroundArgs {
-            frame: &second,
+            frame: (&second).into(),
             dst: &mut dst,
         })
         .expect("second");
@@ -149,7 +149,7 @@ fn running_average_background_marks_changes_and_adapts_model() {
 
     model
         .apply(RunningAverageBackgroundArgs {
-            frame: &second,
+            frame: (&second).into(),
             dst: &mut dst,
         })
         .expect("third");
@@ -185,7 +185,7 @@ fn running_average_background_matches_full_frame_oracle_for_update_policies() {
 
         model
             .apply(RunningAverageBackgroundArgs {
-                frame: &first,
+                frame: (&first).into(),
                 dst: &mut dst,
             })
             .expect("initialize");
@@ -199,7 +199,7 @@ fn running_average_background_matches_full_frame_oracle_for_update_policies() {
             running_average_oracle_step(config, &mut expected_model, &second_values);
         model
             .apply(RunningAverageBackgroundArgs {
-                frame: &second,
+                frame: (&second).into(),
                 dst: &mut dst,
             })
             .expect("second");
@@ -213,7 +213,7 @@ fn running_average_background_matches_full_frame_oracle_for_update_policies() {
             running_average_oracle_step(config, &mut expected_model, &third_values);
         model
             .apply(RunningAverageBackgroundArgs {
-                frame: &third,
+                frame: (&third).into(),
                 dst: &mut dst,
             })
             .expect("third");
@@ -266,13 +266,13 @@ fn background_models_expose_confidence_update_controls_and_boundaries() {
 
     model
         .apply(RunningAverageBackgroundArgs {
-            frame: &first,
+            frame: (&first).into(),
             dst: &mut dst,
         })
         .expect("initialize");
     model
         .apply(RunningAverageBackgroundArgs {
-            frame: &second,
+            frame: (&second).into(),
             dst: &mut dst,
         })
         .expect("frozen update");
@@ -328,13 +328,13 @@ fn running_average_background_reads_first_class_luma_sources() {
 
         model
             .apply(RunningAverageBackgroundArgs {
-                frame: &first,
+                frame: (&first).into(),
                 dst: &mut dst,
             })
             .expect("initialize");
         model
             .apply(RunningAverageBackgroundArgs {
-                frame: &second,
+                frame: (&second).into(),
                 dst: &mut dst,
             })
             .expect("second");
@@ -363,7 +363,7 @@ fn running_average_background_reset_allows_new_dimensions() {
 
     model
         .apply(RunningAverageBackgroundArgs {
-            frame: &first,
+            frame: (&first).into(),
             dst: &mut dst,
         })
         .expect("initialize");
@@ -373,7 +373,7 @@ fn running_average_background_reset_allows_new_dimensions() {
     let mut dst = motion_mask(3, 1, 0);
     model
         .apply(RunningAverageBackgroundArgs {
-            frame: &second,
+            frame: (&second).into(),
             dst: &mut dst,
         })
         .expect("reinitialize");
@@ -403,7 +403,7 @@ fn running_average_background_rejects_invalid_alpha_and_restart_on_shape_changes
     });
     let err = invalid
         .apply(RunningAverageBackgroundArgs {
-            frame: &first,
+            frame: (&first).into(),
             dst: &mut dst,
         })
         .expect_err("invalid alpha should fail");
@@ -412,7 +412,7 @@ fn running_average_background_rejects_invalid_alpha_and_restart_on_shape_changes
     let mut model = RunningAverageBackground::new(RunningAverageBackgroundConfig::default());
     model
         .apply(RunningAverageBackgroundArgs {
-            frame: &first,
+            frame: (&first).into(),
             dst: &mut dst,
         })
         .expect("initialize");
@@ -422,7 +422,7 @@ fn running_average_background_rejects_invalid_alpha_and_restart_on_shape_changes
     for _ in 0..2 {
         model
             .apply(RunningAverageBackgroundArgs {
-                frame: &second,
+                frame: (&second).into(),
                 dst: &mut dst,
             })
             .expect("a new size starts the model over");
@@ -500,7 +500,7 @@ fn running_background_models_match_one_and_two_thread_pools_across_luma_sources(
             serial_pool
                 .install(|| {
                     serial_average.apply(RunningAverageBackgroundArgs {
-                        frame,
+                        frame: frame.into(),
                         dst: &mut serial_average_dst,
                     })
                 })
@@ -508,7 +508,7 @@ fn running_background_models_match_one_and_two_thread_pools_across_luma_sources(
             parallel_pool
                 .install(|| {
                     parallel_average.apply(RunningAverageBackgroundArgs {
-                        frame,
+                        frame: frame.into(),
                         dst: &mut parallel_average_dst,
                     })
                 })
@@ -562,7 +562,7 @@ fn running_background_models_match_one_and_two_thread_pools_across_luma_sources(
             serial_pool
                 .install(|| {
                     serial_variance.apply(RunningVarianceBackgroundArgs {
-                        frame,
+                        frame: frame.into(),
                         dst: &mut serial_variance_dst,
                     })
                 })
@@ -570,7 +570,7 @@ fn running_background_models_match_one_and_two_thread_pools_across_luma_sources(
             parallel_pool
                 .install(|| {
                     parallel_variance.apply(RunningVarianceBackgroundArgs {
-                        frame,
+                        frame: frame.into(),
                         dst: &mut parallel_variance_dst,
                     })
                 })

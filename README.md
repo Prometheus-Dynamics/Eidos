@@ -222,7 +222,7 @@ pub fn blur(out: &'static mut [u8]) -> EidosResult<LumaFrame> {
         FourCc::R8, WIDTH, HEIGHT, region,
     )?)?;
     let config = BlurConfig { radius: 2, border: BorderMode::Reflect101 };
-    GaussianBlur::new(config).apply(FrameToFrameArgs { src: &src, dst: &mut dst })?;
+    GaussianBlur::new(config).apply(FrameToFrameArgs { src: (&src).into(), dst: &mut dst })?;
     Ok(dst)
 }
 ```

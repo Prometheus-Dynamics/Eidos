@@ -30,7 +30,7 @@ fn color_to_luma_metrics_report_conversion_roi_and_coefficients() {
 
     op.apply_roi_with_coefficients(
         ColorToLumaRoiArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             roi: eidos_frame::FrameRoi {
                 x: 1,
@@ -91,7 +91,7 @@ fn color_to_luma_reports_the_backend_that_really_writes_pixels() {
     let mut op = ColorToLuma::new().with_metrics_level(CvMetricsLevel::Summary);
 
     op.apply(ColorToLumaArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect("portable luma");
@@ -147,7 +147,7 @@ fn color_to_luma_supported_paths_and_native_policy_rejection_are_reported() {
 
     let err = op
         .apply(ColorToLumaArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect_err("converted path should fail when native is required");
@@ -203,7 +203,7 @@ fn color_to_luma_auto_parallelizes_large_strided_frames_without_touching_padding
 
     pool.install(|| {
         op.apply(ColorToLumaArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
     })
@@ -271,13 +271,13 @@ fn lab_pixel_and_frame_conversions_round_trip() {
 
     RgbToLabFrame::new()
         .apply(ColorConvertArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut lab_frame,
         })
         .expect("to lab");
     LabToRgbFrame::new()
         .apply(ColorConvertArgs {
-            src: &lab_frame,
+            src: (&lab_frame).into(),
             dst: &mut dst,
         })
         .expect("to rgb");
@@ -326,7 +326,7 @@ fn encoded_lab_paths_track_exact_lab_math() {
         .expect("lab");
         RgbToLabFrame::new()
             .apply(ColorConvertArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut lab_frame,
             })
             .expect("to lab");
@@ -380,7 +380,7 @@ fn encoded_lab_paths_track_exact_lab_math() {
         .expect("dst");
         LabToRgbFrame::new()
             .apply(ColorConvertArgs {
-                src: &lab_frame,
+                src: (&lab_frame).into(),
                 dst: &mut dst,
             })
             .expect("to rgb");
@@ -429,7 +429,7 @@ fn rgb_to_lab_roi_matches_encoded_oracle_without_touching_other_pixels() {
 
     RgbToLabFrame::new()
         .apply_roi(ColorConvertRoiArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut roi,
             roi: eidos_frame::FrameRoi {
                 x: 1,
@@ -494,7 +494,7 @@ fn packed_color_conversion_can_be_roi_limited() {
 
     let mut op = ChannelSwap::new().with_metrics_level(CvMetricsLevel::Summary);
     op.apply_roi(ColorConvertRoiArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
         roi: eidos_frame::FrameRoi {
             x: 1,
@@ -556,22 +556,38 @@ fn packed_colorspace_rows_run_on_rayon_and_match_single_thread_output() {
     let converts: [Convert; 4] = [
         |src, dst| {
             let mut op = RgbToHsvFrame::new();
-            op.apply(ColorConvertArgs { src, dst }).expect("hsv");
+            op.apply(ColorConvertArgs {
+                src: src.into(),
+                dst,
+            })
+            .expect("hsv");
             op.metrics().selected_parallelism
         },
         |src, dst| {
             let mut op = HsvToRgbFrame::new();
-            op.apply(ColorConvertArgs { src, dst }).expect("from hsv");
+            op.apply(ColorConvertArgs {
+                src: src.into(),
+                dst,
+            })
+            .expect("from hsv");
             op.metrics().selected_parallelism
         },
         |src, dst| {
             let mut op = RgbToLabFrame::new();
-            op.apply(ColorConvertArgs { src, dst }).expect("lab");
+            op.apply(ColorConvertArgs {
+                src: src.into(),
+                dst,
+            })
+            .expect("lab");
             op.metrics().selected_parallelism
         },
         |src, dst| {
             let mut op = LabToRgbFrame::new();
-            op.apply(ColorConvertArgs { src, dst }).expect("from lab");
+            op.apply(ColorConvertArgs {
+                src: src.into(),
+                dst,
+            })
+            .expect("from lab");
             op.metrics().selected_parallelism
         },
     ];

@@ -19,7 +19,7 @@ fn warp_and_remap_facades_report_native_scalar_execution_and_supported_paths() {
 
     warper
         .warp_affine(WarpAffineArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut affine_dst,
             dst_to_src: AffineTransform::new([[1.0, 0.125, 0.0], [0.25, 1.0, 0.0]]),
             interpolation: Interpolation::Nearest,
@@ -53,7 +53,7 @@ fn warp_and_remap_facades_report_native_scalar_execution_and_supported_paths() {
     .expect("perspective dst");
     warper
         .warp_perspective(WarpPerspectiveArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut perspective_dst,
             dst_to_src: PerspectiveTransform::new([
                 [1.0, 0.0, 0.25],
@@ -97,7 +97,7 @@ fn warp_and_remap_facades_report_native_scalar_execution_and_supported_paths() {
     let mut remapper = Remapper::new().with_metrics_level(CvMetricsLevel::Summary);
     remapper
         .apply(RemapArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut remap_dst,
             map: &map,
             interpolation: Interpolation::Nearest,
@@ -161,7 +161,7 @@ fn parallel_fast_luma_warp_and_packed_nearest_clamp_remap_match_serial_and_prese
     serial_pool
         .install(|| {
             serial_warper.warp_affine(WarpAffineArgs {
-                src: &luma_src,
+                src: (&luma_src).into(),
                 dst: &mut serial_luma,
                 dst_to_src: transform,
                 interpolation: Interpolation::Linear,
@@ -172,7 +172,7 @@ fn parallel_fast_luma_warp_and_packed_nearest_clamp_remap_match_serial_and_prese
     parallel_pool
         .install(|| {
             rayon_warper.warp_affine(WarpAffineArgs {
-                src: &luma_src,
+                src: (&luma_src).into(),
                 dst: &mut rayon_luma,
                 dst_to_src: transform,
                 interpolation: Interpolation::Linear,
@@ -222,7 +222,7 @@ fn parallel_fast_luma_warp_and_packed_nearest_clamp_remap_match_serial_and_prese
     serial_pool
         .install(|| {
             serial_warper.warp_perspective(WarpPerspectiveArgs {
-                src: &luma_src,
+                src: (&luma_src).into(),
                 dst: &mut serial_perspective,
                 dst_to_src: perspective,
                 interpolation: Interpolation::Nearest,
@@ -233,7 +233,7 @@ fn parallel_fast_luma_warp_and_packed_nearest_clamp_remap_match_serial_and_prese
     parallel_pool
         .install(|| {
             rayon_warper.warp_perspective(WarpPerspectiveArgs {
-                src: &luma_src,
+                src: (&luma_src).into(),
                 dst: &mut rayon_perspective,
                 dst_to_src: perspective,
                 interpolation: Interpolation::Nearest,
@@ -298,7 +298,7 @@ fn parallel_fast_luma_warp_and_packed_nearest_clamp_remap_match_serial_and_prese
     serial_pool
         .install(|| {
             serial_remapper.apply(RemapArgs {
-                src: &packed_src,
+                src: (&packed_src).into(),
                 dst: &mut serial_packed,
                 map: &map,
                 interpolation: Interpolation::Nearest,
@@ -309,7 +309,7 @@ fn parallel_fast_luma_warp_and_packed_nearest_clamp_remap_match_serial_and_prese
     parallel_pool
         .install(|| {
             rayon_remapper.apply(RemapArgs {
-                src: &packed_src,
+                src: (&packed_src).into(),
                 dst: &mut rayon_packed,
                 map: &map,
                 interpolation: Interpolation::Nearest,
@@ -383,7 +383,7 @@ fn integer_translation_auto_route_matches_serial_and_reports_selected_executor()
     serial_pool
         .install(|| {
             serial.warp_affine(WarpAffineArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut serial_dst,
                 dst_to_src: transform,
                 interpolation: Interpolation::Nearest,
@@ -394,7 +394,7 @@ fn integer_translation_auto_route_matches_serial_and_reports_selected_executor()
     parallel_pool
         .install(|| {
             auto.warp_affine(WarpAffineArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut auto_dst,
                 dst_to_src: transform,
                 interpolation: Interpolation::Nearest,
@@ -482,7 +482,7 @@ fn downscales_gate_rayon_on_the_source_they_read() {
                             NearestResizer::new().with_metrics_level(CvMetricsLevel::Summary);
                         resizer
                             .apply(ResizeArgs {
-                                src: &src,
+                                src: (&src).into(),
                                 dst: &mut dst,
                                 interpolation,
                             })

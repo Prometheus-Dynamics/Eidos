@@ -44,7 +44,7 @@ fn bayer_to_luma_and_demosaic_are_owned_by_color() {
 
         BayerToLuma::new()
             .apply(ColorToLumaArgs {
-                src: &bayer,
+                src: (&bayer).into(),
                 dst: &mut luma,
             })
             .expect("bayer luma");
@@ -55,7 +55,7 @@ fn bayer_to_luma_and_demosaic_are_owned_by_color() {
         );
         demosaic
             .apply(ColorConvertArgs {
-                src: &bayer,
+                src: (&bayer).into(),
                 dst: &mut rgb,
             })
             .expect("demosaic");
@@ -101,7 +101,7 @@ fn bayer_demosaic_uses_bilinear_neighbors_for_interior_pixels() {
 
     BayerDemosaicToRgb::new()
         .apply(ColorConvertArgs {
-            src: &bayer,
+            src: (&bayer).into(),
             dst: &mut rgb,
         })
         .expect("demosaic");
@@ -141,7 +141,7 @@ fn bayer_demosaic_standard_bilinear_keeps_measured_green_sites() {
 
     BayerDemosaicToRgb::new_with_algorithm(BayerDemosaicAlgorithm::Bilinear3x3)
         .apply(ColorConvertArgs {
-            src: &bayer,
+            src: (&bayer).into(),
             dst: &mut rgb,
         })
         .expect("demosaic");
@@ -181,7 +181,7 @@ fn bayer_demosaic_handles_repeated_rows_at_edges() {
 
     BayerDemosaicToRgb::new_with_algorithm(BayerDemosaicAlgorithm::Bilinear3x3)
         .apply(ColorConvertArgs {
-            src: &bayer,
+            src: (&bayer).into(),
             dst: &mut rgb,
         })
         .expect("demosaic");
@@ -238,7 +238,7 @@ fn bayer_bilinear_matches_full_frame_oracle_for_patterns_and_layouts() {
 
             BayerDemosaicToRgb::new_with_algorithm(BayerDemosaicAlgorithm::Bilinear3x3)
                 .apply(ColorConvertArgs {
-                    src: &bayer,
+                    src: (&bayer).into(),
                     dst: &mut rgb,
                 })
                 .expect("demosaic");
@@ -300,7 +300,7 @@ fn bayer_bilinear_equal_rows_match_oracle_for_patterns_and_layouts() {
 
             BayerDemosaicToRgb::new_with_algorithm(BayerDemosaicAlgorithm::Bilinear3x3)
                 .apply(ColorConvertArgs {
-                    src: &bayer,
+                    src: (&bayer).into(),
                     dst: &mut rgb,
                 })
                 .expect("demosaic");
@@ -362,7 +362,7 @@ fn bayer_bilinear_wide_rows_match_oracle_for_x86_chunked_paths() {
 
             BayerDemosaicToRgb::new_with_algorithm(BayerDemosaicAlgorithm::Bilinear3x3)
                 .apply(ColorConvertArgs {
-                    src: &bayer,
+                    src: (&bayer).into(),
                     dst: &mut rgb,
                 })
                 .expect("demosaic");
@@ -461,7 +461,7 @@ fn bayer_bilinear_matches_oracle_across_bench_fixture_patterns() {
 
                 BayerDemosaicToRgb::new_with_algorithm(BayerDemosaicAlgorithm::Bilinear3x3)
                     .apply(ColorConvertArgs {
-                        src: &bayer,
+                        src: (&bayer).into(),
                         dst: &mut rgb,
                     })
                     .expect("demosaic");
@@ -506,7 +506,7 @@ fn color_to_luma_supports_coefficients_and_roi() {
     ColorToLuma::new()
         .apply_roi_with_coefficients(
             ColorToLumaRoiArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 roi: eidos_frame::FrameRoi {
                     x: 1,
@@ -733,7 +733,7 @@ fn bayer_demosaic_matches_oracle_at_every_width_for_both_algorithms() {
                     .expect("rgb");
                     BayerDemosaicToRgb::new_with_algorithm(algorithm)
                         .apply(ColorConvertArgs {
-                            src: &bayer,
+                            src: (&bayer).into(),
                             dst: &mut rgb,
                         })
                         .expect("demosaic");
@@ -903,7 +903,7 @@ fn bayer_demosaic_rows_match_the_oracle_at_every_width_and_tail() {
                                 .expect("rgb");
                                 BayerDemosaicToRgb::new_with_algorithm(algorithm)
                                     .apply(ColorConvertArgs {
-                                        src: &bayer,
+                                        src: (&bayer).into(),
                                         dst: &mut rgb,
                                     })
                                     .expect("demosaic");

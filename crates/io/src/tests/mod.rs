@@ -251,13 +251,13 @@ pub(super) fn raw_plane_dump_can_preserve_or_strip_padding() {
     let visible = base.join("visible");
 
     dump_raw_planes(DumpRawPlanes {
-        frame: &frame,
+        frame: (&frame).into(),
         directory: &padded,
         include_padding: true,
     })
     .expect("padded dump");
     dump_raw_planes(DumpRawPlanes {
-        frame: &frame,
+        frame: (&frame).into(),
         directory: &visible,
         include_padding: false,
     })
@@ -371,7 +371,7 @@ pub(super) fn debug_bundle_can_include_padding_and_rgb_preview() {
     let base = std::env::temp_dir().join(format!("eidos-bundle-rgb-{}", std::process::id()));
 
     let manifest = write_debug_bundle(WriteDebugBundle {
-        frame: &frame,
+        frame: (&frame).into(),
         directory: &base,
         role: RasterRole::Overlay,
         include_padding: true,

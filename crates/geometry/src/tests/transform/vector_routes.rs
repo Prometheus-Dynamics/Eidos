@@ -87,7 +87,7 @@ fn horizontal_flip_and_rotate_180_match_pixel_reversal_at_every_register_tail() 
                         let mut flipper = FrameFlipper::new();
                         flipper
                             .apply(FlipArgs {
-                                src: &src,
+                                src: (&src).into(),
                                 dst: &mut flipped,
                                 axis: FlipAxis::Horizontal,
                             })
@@ -102,7 +102,7 @@ fn horizontal_flip_and_rotate_180_match_pixel_reversal_at_every_register_tail() 
                         let mut rotator = FrameRotator::new();
                         rotator
                             .apply(RotateArgs {
-                                src: &src,
+                                src: (&src).into(),
                                 dst: &mut rotated,
                                 rotation: Rotation::Rotate180,
                             })
@@ -140,7 +140,7 @@ fn time_pixel_reversal() {
                 for _ in 0..samples {
                     FrameFlipper::new()
                         .apply(FlipArgs {
-                            src: &src,
+                            src: (&src).into(),
                             dst: &mut dst,
                             axis: FlipAxis::Horizontal,
                         })
@@ -151,7 +151,7 @@ fn time_pixel_reversal() {
                 for _ in 0..samples {
                     FrameRotator::new()
                         .apply(RotateArgs {
-                            src: &src,
+                            src: (&src).into(),
                             dst: &mut dst,
                             rotation: Rotation::Rotate180,
                         })
@@ -212,7 +212,7 @@ fn quarter_turns_match_pixel_transposition_at_every_tile_tail() {
                             let mut rotated = patterned_frame(format, height, width, 0);
                             FrameRotator::new()
                                 .apply(RotateArgs {
-                                    src: &src,
+                                    src: (&src).into(),
                                     dst: &mut rotated,
                                     rotation,
                                 })

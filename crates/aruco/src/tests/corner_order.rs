@@ -585,7 +585,8 @@ fn catalog_bit_grid_decode_reports_marker_order() {
                 sample_mode: crate::BitGridSampleMode::Mean3x3,
             });
             let mut grids = catalog::PackedBitGrids::default();
-            catalog::sample_bit_grids(&mut sampler, &frame, &quads, &mut grids).expect("sample");
+            catalog::sample_bit_grids(&mut sampler, (&frame).into(), &quads, &mut grids)
+                .expect("sample");
             let mut detections = ArucoDetections::default();
             catalog::decode_bit_grids(
                 &crate::QuadDecoder::new(dict),

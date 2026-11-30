@@ -126,7 +126,7 @@ fn row_ring_normalize_matches_the_window_formula_for_every_layout() {
                                 min_stddev: min,
                             })
                             .apply(FrameToFrameArgs {
-                                src: &src,
+                                src: (&src).into(),
                                 dst: &mut dst,
                             })
                             .expect("row ring");

@@ -22,7 +22,7 @@ fn nearest_window_warp_with_a_saturated_fixed_point_sum_clamps() {
 
     FrameWarper::new()
         .warp_affine_window(WarpAffineWindowArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_window: RectI {
                 x: 0,
@@ -60,7 +60,7 @@ fn identity_warp_and_remap_clamp_into_destinations_of_any_size() {
         let mut warped = luma_frame(width as u32, height as u32, 2, &vec![99; width * height]);
         FrameWarper::new()
             .warp_affine(WarpAffineArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut warped,
                 dst_to_src: AffineTransform::IDENTITY,
                 interpolation: Interpolation::Nearest,
@@ -82,7 +82,7 @@ fn identity_warp_and_remap_clamp_into_destinations_of_any_size() {
         let mut remapped = luma_frame(width as u32, height as u32, 2, &vec![99; width * height]);
         Remapper::new()
             .apply(RemapArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut remapped,
                 map: &map,
                 interpolation: Interpolation::Nearest,
@@ -114,7 +114,7 @@ fn prepared_translation_refuses_non_finite_offsets_on_every_route() {
         ] {
             let mut dst = luma_frame(4, 3, 1, &[99; 12]);
             let full = Remapper::new().apply_prepared(PreparedRemapArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 plan: &plan,
                 interpolation,
@@ -125,7 +125,7 @@ fn prepared_translation_refuses_non_finite_offsets_on_every_route() {
                 "full frame {interpolation:?} ({dx}, {dy}) was not refused"
             );
             let window = Remapper::new().apply_prepared_window(PreparedRemapWindowArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 dst_window: RectI {
                     x: 0,

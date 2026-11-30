@@ -161,7 +161,7 @@ fn arbitrary_kernels_preserve_border_normalization_anchor_and_padding_semantics(
             normalization: KernelNormalization::Sum,
         })
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("arbitrary i16 convolution");
@@ -213,7 +213,7 @@ fn arbitrary_kernels_preserve_border_normalization_anchor_and_padding_semantics(
         let mut dst = luma_dst(WIDTH as u32, HEIGHT as u32, 11);
         ConvolveLumaF32::new(plan)
             .apply(FrameToFrameArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("arbitrary f32 convolution");
@@ -289,7 +289,7 @@ fn integral_f32_emboss_matches_frozen_generic_evaluator_for_every_declared_sourc
                     .with_metrics_level(CvMetricsLevel::Detailed);
                 convolution
                     .apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })
                     .expect("integral emboss convolution");
@@ -322,7 +322,7 @@ fn convolution_metrics_paths_and_native_policy_are_truthful() {
 
     convolution
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("instrumented convolution");
@@ -386,7 +386,7 @@ fn convolution_metrics_paths_and_native_policy_are_truthful() {
         .with_path_policy(CvPathPolicy::RequireNative);
     let error = native_only
         .apply(FrameToFrameArgs {
-            src: &packed_src,
+            src: (&packed_src).into(),
             dst: &mut rejected_dst,
         })
         .expect_err("derived-luma convolution must respect native-only policy");
@@ -420,7 +420,7 @@ fn cross_sharpen_matches_scalar_oracle_and_reports_the_executed_backend() {
 
     convolution
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("cross-sharpen convolution");
@@ -506,7 +506,7 @@ fn cross_sharpen_matches_luma_oracle_for_every_declared_source_layout() {
             normalization: KernelNormalization::None,
         })
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("cross sharpen");
@@ -579,7 +579,7 @@ fn yuyv_cross_sharpen_ring_matches_tiny_odd_and_tail_oracles() {
             let mut convolution = cross_sharpen_convolution();
             convolution
                 .apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                 })
                 .expect("YUYV cross sharpen");
@@ -621,7 +621,7 @@ fn yuyv_cross_sharpen_ring_reports_truthful_detailed_metrics() {
 
     convolution
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("instrumented YUYV cross sharpen");
@@ -681,13 +681,13 @@ fn generic_yuyv_i16_convolution_remains_row_local() {
     let mut native_convolution = i16_convolution();
 
     yuyv.apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut yuyv_dst,
     })
     .expect("generic YUYV convolution");
     native_convolution
         .apply(FrameToFrameArgs {
-            src: &native,
+            src: (&native).into(),
             dst: &mut native_dst,
         })
         .expect("generic native convolution");
@@ -732,13 +732,13 @@ fn generic_yuyv_f32_convolution_remains_row_local() {
     let mut native_convolution = ConvolveLumaF32::new(f32_plan());
 
     yuyv.apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut yuyv_dst,
     })
     .expect("generic YUYV f32 convolution");
     native_convolution
         .apply(FrameToFrameArgs {
-            src: &native,
+            src: (&native).into(),
             dst: &mut native_dst,
         })
         .expect("generic native f32 convolution");
@@ -782,7 +782,7 @@ fn exact_yuyv_f32_emboss_uses_ring_only_without_rayon() {
 
     convolution
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("exact YUYV f32 emboss");
@@ -875,7 +875,7 @@ fn cross_sharpen_auto_route_is_backend_sensitive_and_exact() {
     serial_pool
         .install(|| {
             serial.apply(FrameToFrameArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut serial_dst,
             })
         })
@@ -883,7 +883,7 @@ fn cross_sharpen_auto_route_is_backend_sensitive_and_exact() {
     parallel_pool
         .install(|| {
             auto.apply(FrameToFrameArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut auto_dst,
             })
         })
@@ -936,7 +936,7 @@ fn packed_3x3_convolution_keeps_derived_luma_ring_serial() {
 
     convolution
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("packed convolution");
@@ -997,7 +997,7 @@ fn convolution_native_and_yuyv_rows_match_serial_with_stride_padding() {
         serial_pool
             .install(|| {
                 serial_i16.apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut serial_i16_dst,
                 })
             })
@@ -1005,7 +1005,7 @@ fn convolution_native_and_yuyv_rows_match_serial_with_stride_padding() {
         parallel_pool
             .install(|| {
                 parallel_i16.apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut parallel_i16_dst,
                 })
             })
@@ -1045,7 +1045,7 @@ fn convolution_native_and_yuyv_rows_match_serial_with_stride_padding() {
         serial_pool
             .install(|| {
                 serial_f32.apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut serial_f32_dst,
                 })
             })
@@ -1053,7 +1053,7 @@ fn convolution_native_and_yuyv_rows_match_serial_with_stride_padding() {
         parallel_pool
             .install(|| {
                 parallel_f32.apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut parallel_f32_dst,
                 })
             })
@@ -1131,7 +1131,7 @@ fn integral_f32_emboss_is_exact_across_serial_and_rayon_rows() {
         serial_pool
             .install(|| {
                 serial.apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut serial_dst,
                 })
             })
@@ -1139,7 +1139,7 @@ fn integral_f32_emboss_is_exact_across_serial_and_rayon_rows() {
         parallel_pool
             .install(|| {
                 parallel.apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut parallel_dst,
                 })
             })
@@ -1248,7 +1248,7 @@ fn generic_f32_clamp_kernels_match_the_oracle_for_every_tail() {
             let mut dst = luma_dst(width as u32, height as u32, 7);
             let mut op = ConvolveLumaF32::new(plan.clone());
             op.apply(FrameToFrameArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("generic f32 convolution");
@@ -1290,7 +1290,7 @@ fn time_generic_f32_convolution() {
         let start = std::time::Instant::now();
         for _ in 0..5 {
             op.apply(FrameToFrameArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("convolution");

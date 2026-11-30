@@ -170,8 +170,8 @@ fn absolute_difference_matches_oracle_across_bench_fixture_patterns() {
 
         AbsoluteDifference::new(eidos_frame::LumaPolicy::PreferNative)
             .apply(AbsoluteDifferenceArgs {
-                prev: &prev,
-                current: &current,
+                prev: (&prev).into(),
+                current: (&current).into(),
                 dst: &mut dst,
             })
             .expect("absolute difference");
@@ -255,15 +255,15 @@ fn absolute_difference_tight_native_planes_match_strided_routes_and_metrics() {
 
                 tight_op
                     .apply(AbsoluteDifferenceArgs {
-                        prev: &prev,
-                        current: &current,
+                        prev: (&prev).into(),
+                        current: (&current).into(),
                         dst: &mut tight,
                     })
                     .expect("tight absolute difference");
                 strided_op
                     .apply(AbsoluteDifferenceArgs {
-                        prev: &prev,
-                        current: &current,
+                        prev: (&prev).into(),
+                        current: (&current).into(),
                         dst: &mut strided,
                     })
                     .expect("strided absolute difference");
@@ -401,15 +401,15 @@ fn absolute_difference_tight_encoded_planes_match_strided_routes_and_metrics() {
 
             tight_op
                 .apply(AbsoluteDifferenceArgs {
-                    prev: &prev,
-                    current: &current,
+                    prev: (&prev).into(),
+                    current: (&current).into(),
                     dst: &mut tight,
                 })
                 .expect("tight encoded absolute difference");
             strided_op
                 .apply(AbsoluteDifferenceArgs {
-                    prev: &prev,
-                    current: &current,
+                    prev: (&prev).into(),
+                    current: (&current).into(),
                     dst: &mut strided,
                 })
                 .expect("strided encoded absolute difference");
@@ -504,8 +504,8 @@ fn absolute_difference_large_tight_native_planes_keep_auto_rayon() {
 
     pool.install(|| {
         op.apply(AbsoluteDifferenceArgs {
-            prev: &prev,
-            current: &current,
+            prev: (&prev).into(),
+            current: (&current).into(),
             dst: &mut dst,
         })
     })
@@ -555,8 +555,8 @@ fn frame_difference_metrics_report_derived_luma_policy_and_supported_paths() {
     .with_metrics_level(CvMetricsLevel::Summary);
 
     op.apply(FrameDifferenceArgs {
-        prev: &prev,
-        current: &current,
+        prev: (&prev).into(),
+        current: (&current).into(),
         dst: &mut dst,
     })
     .expect("difference");
@@ -573,8 +573,8 @@ fn frame_difference_metrics_report_derived_luma_policy_and_supported_paths() {
     op.set_path_policy(CvPathPolicy::RequireNative);
     let err = op
         .apply(FrameDifferenceArgs {
-            prev: &prev,
-            current: &current,
+            prev: (&prev).into(),
+            current: (&current).into(),
             dst: &mut dst,
         })
         .expect_err("derived path should fail when native is required");
@@ -611,8 +611,8 @@ fn frame_difference_reads_packed_bgr_luma_without_gray_copy() {
         ..FrameDifferenceConfig::default()
     })
     .apply(FrameDifferenceArgs {
-        prev: &prev,
-        current: &current,
+        prev: (&prev).into(),
+        current: (&current).into(),
         dst: &mut dst,
     })
     .expect("difference");
@@ -772,8 +772,8 @@ fn frame_difference_modes_match_packed_luma_oracle_for_layout_pairs() {
                 ..FrameDifferenceConfig::default()
             })
             .apply(FrameDifferenceArgs {
-                prev: &prev,
-                current: &current,
+                prev: (&prev).into(),
+                current: (&current).into(),
                 dst: &mut dst,
             })
             .expect("difference");
@@ -887,8 +887,8 @@ fn frame_difference_tight_planes_match_luma_oracle_for_every_declared_layout_and
                 .with_metrics_level(CvMetricsLevel::Summary);
 
                 op.apply(FrameDifferenceArgs {
-                    prev: &prev,
-                    current: &current,
+                    prev: (&prev).into(),
+                    current: (&current).into(),
                     dst: &mut dst,
                 })
                 .expect("tight frame difference");
@@ -992,8 +992,8 @@ fn frame_difference_tight_cross_layout_pairs_match_luma_oracle_for_every_mode() 
                 ..FrameDifferenceConfig::default()
             })
             .apply(FrameDifferenceArgs {
-                prev: &prev,
-                current: &current,
+                prev: (&prev).into(),
+                current: (&current).into(),
                 dst: &mut dst,
             })
             .expect("tight cross-layout frame difference");
@@ -1080,8 +1080,8 @@ fn frame_difference_mixed_tight_source_kinds_keep_the_generic_fallback_exact() {
                     ..FrameDifferenceConfig::default()
                 })
                 .apply(FrameDifferenceArgs {
-                    prev: &prev,
-                    current: &current,
+                    prev: (&prev).into(),
+                    current: (&current).into(),
                     dst: &mut dst,
                 })
                 .expect("mixed frame difference");
@@ -1134,8 +1134,8 @@ fn frame_difference_handles_padded_non_native_luma_sources() {
         ..FrameDifferenceConfig::default()
     })
     .apply(FrameDifferenceArgs {
-        prev: &prev,
-        current: &current,
+        prev: (&prev).into(),
+        current: (&current).into(),
         dst: &mut dst,
     })
     .expect("difference");

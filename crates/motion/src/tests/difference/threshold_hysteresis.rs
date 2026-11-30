@@ -55,8 +55,8 @@ fn threshold_hysteresis_matches_one_hop_clamp_oracle_for_all_formats_and_dst_lay
                 });
 
                 op.apply(FrameDifferenceArgs {
-                    prev: &prev,
-                    current: &current,
+                    prev: (&prev).into(),
+                    current: (&current).into(),
                     dst: &mut dst,
                 })
                 .expect("threshold hysteresis");
@@ -110,8 +110,8 @@ fn threshold_hysteresis_tight_odd_height_uses_scalar_tail_row() {
         ..ThresholdDifferenceConfig::default()
     })
     .apply(FrameDifferenceArgs {
-        prev: &prev,
-        current: &current,
+        prev: (&prev).into(),
+        current: (&current).into(),
         dst: &mut dst,
     })
     .expect("tight odd-height threshold hysteresis");
@@ -143,8 +143,8 @@ fn threshold_hysteresis_tiny_clamped_frames_do_not_promote_a_second_weak_hop() {
             ..ThresholdDifferenceConfig::default()
         })
         .apply(FrameDifferenceArgs {
-            prev: &prev,
-            current: &current,
+            prev: (&prev).into(),
+            current: (&current).into(),
             dst: &mut dst,
         })
         .expect("tiny threshold hysteresis");
@@ -328,8 +328,8 @@ fn threshold_hysteresis_vector_rows_match_oracle_for_every_width_format_pair_and
                     );
                     let mut op = ThresholdDifference::new(ThresholdDifferenceConfig::default());
                     op.apply(FrameDifferenceArgs {
-                        prev: &prev,
-                        current: &current,
+                        prev: (&prev).into(),
+                        current: (&current).into(),
                         dst: &mut dst,
                     })
                     .expect("threshold hysteresis");

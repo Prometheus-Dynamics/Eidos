@@ -562,7 +562,7 @@ fn row_ring_mean_stddev_normalize_uses_local_windows_and_preserves_padding() {
         min_stddev: 4,
     });
     op.apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect("row-ring mean/stddev normalize");
@@ -771,7 +771,7 @@ fn image_pyramid_declares_and_accepts_its_ten_luma_sources() {
         })
         .with_metrics_level(CvMetricsLevel::Summary);
         let output = pyramid
-            .apply(FrameToOwnedPyramidArgs { src: &src })
+            .apply(FrameToOwnedPyramidArgs { src: (&src).into() })
             .unwrap_or_else(|error| {
                 panic!("declared pyramid path for {input_format:?} was rejected: {error}")
             });
@@ -804,7 +804,7 @@ fn image_pyramid_builds_owned_luma_levels() {
         levels: 3,
         border: BorderMode::Clamp,
     })
-    .apply(FrameToOwnedPyramidArgs { src: &src })
+    .apply(FrameToOwnedPyramidArgs { src: (&src).into() })
     .expect("pyramid");
 
     assert_eq!(output.levels.len(), 3);
@@ -899,7 +899,7 @@ fn image_pyramid_can_reuse_owned_levels_between_frames() {
     let mut output = ImagePyramidOutput::default();
 
     pyramid
-        .apply_into(FrameToOwnedPyramidArgs { src: &src }, &mut output)
+        .apply_into(FrameToOwnedPyramidArgs { src: (&src).into() }, &mut output)
         .expect("first pyramid");
     let level_ptrs: Vec<*const u8> = output
         .levels
@@ -911,7 +911,7 @@ fn image_pyramid_can_reuse_owned_levels_between_frames() {
     entry.timestamp_ns = 44;
     src.set_entry(entry).expect("set entry");
     pyramid
-        .apply_into(FrameToOwnedPyramidArgs { src: &src }, &mut output)
+        .apply_into(FrameToOwnedPyramidArgs { src: (&src).into() }, &mut output)
         .expect("second pyramid");
 
     assert_eq!(output.levels.len(), 3);

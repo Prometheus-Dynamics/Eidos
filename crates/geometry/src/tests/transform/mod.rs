@@ -485,7 +485,7 @@ fn allocate_output_sizes_rotations_and_round_trips_through_bytes() {
 
         FrameRotator::new()
             .apply(RotateArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 rotation,
             })
@@ -500,7 +500,7 @@ fn allocate_output_sizes_rotations_and_round_trips_through_bytes() {
     let mut wrong = eidos_frame::allocate(FourCc::R8, width, height).expect("unrotated size");
     assert!(matches!(
         FrameRotator::new().apply(RotateArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut wrong,
             rotation: Rotation::Rotate90,
         }),

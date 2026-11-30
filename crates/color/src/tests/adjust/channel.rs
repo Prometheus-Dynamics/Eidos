@@ -24,7 +24,7 @@ fn channel_swap_copies_rgb_to_bgr_order_without_touching_padding() {
 
     ChannelSwap::new()
         .apply(ColorConvertArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("channel swap");
@@ -81,7 +81,7 @@ fn channel_swap_uses_direct_alpha_add_and_drop_rows() {
 
         ChannelSwap::new()
             .apply(ColorConvertArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("channel copy");
@@ -132,7 +132,7 @@ fn channel_swap_matches_expected_odd_and_degenerate_shapes() {
 
         ChannelSwap::new()
             .apply(ColorConvertArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("channel swap");
@@ -200,7 +200,7 @@ fn channel_swap_is_byte_exact_for_all_declared_pairs_tails_and_strides() {
 
                     ChannelSwap::new()
                         .apply(ColorConvertArgs {
-                            src: &src,
+                            src: (&src).into(),
                             dst: &mut dst,
                         })
                         .expect("channel swap");
@@ -472,7 +472,7 @@ fn color_pointwise_capabilities_and_metrics_report_real_routes() {
     .expect("dst");
     let mut swap = ChannelSwap::new().with_metrics_level(CvMetricsLevel::Summary);
     swap.apply(ColorConvertArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect("channel swap");
@@ -571,7 +571,7 @@ fn color_pointwise_rayon_matches_serial_on_large_strided_frames_and_preserves_pa
     serial_pool
         .install(|| {
             serial_swap.apply(ColorConvertArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut serial_swap_dst,
             })
         })
@@ -579,7 +579,7 @@ fn color_pointwise_rayon_matches_serial_on_large_strided_frames_and_preserves_pa
     parallel_pool
         .install(|| {
             parallel_swap.apply(ColorConvertArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut parallel_swap_dst,
             })
         })
