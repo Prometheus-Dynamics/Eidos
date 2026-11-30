@@ -326,27 +326,19 @@ pub(crate) fn owned_decl(descriptor: &'static OpDescriptor, id: String) -> Owned
     let mut inputs = Vec::with_capacity(descriptor.inputs.len() + descriptor.params.len());
     for port in descriptor.inputs {
         let kind = kind_spec(port.kind);
-        inputs.push(OwnedPort {
-            name: port.name.to_owned(),
-            ty: kind.type_ref(),
-            optional: port.optional,
-        });
+        let mut owned = OwnedPort::new(port.name, kind.type_ref());
+        owned.optional = port.optional;
+        inputs.push(owned);
     }
     for spec in descriptor.params {
-        inputs.push(OwnedPort {
-            name: spec.name.to_owned(),
-            ty: param_type_ref(spec),
-            optional: true,
-        });
+        let mut owned = OwnedPort::new(spec.name, param_type_ref(spec));
+        owned.optional = true;
+        inputs.push(owned);
     }
     let outputs = descriptor
         .outputs
         .iter()
-        .map(|port| OwnedPort {
-            name: port.name.to_owned(),
-            ty: kind_spec(port.kind).type_ref(),
-            optional: false,
-        })
+        .map(|port| OwnedPort::new(port.name, kind_spec(port.kind).type_ref()))
         .collect();
     let body = OwnedBody::code(
         "cpu",
@@ -355,12 +347,11 @@ pub(crate) fn owned_decl(descriptor: &'static OpDescriptor, id: String) -> Owned
             CatalogStep::from_setup(descriptor, setup).map(Step::boxed)
         })),
     );
-    OwnedDecl {
+    OwnedDecl::new(
         id,
-        source: format!("eidos_catalog::{}", descriptor.name),
+        format!("eidos_catalog::{}", descriptor.name),
         inputs,
         outputs,
         body,
-        conversion: None,
-    }
+    )
 }

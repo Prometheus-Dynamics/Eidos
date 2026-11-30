@@ -42,6 +42,9 @@ echo "==> Checking that the mapper gate's null and control patches apply (benche
 echo "==> Checking that allocation-counting tests run one at a time (common::alloc::exclusive)"
 "$root_dir/scripts/check-alloc-exclusive.sh"
 
+echo "==> Checking for one revision of each org git crate in Cargo.lock (Daedalus, Styx, Lemnos)"
+"$root_dir/scripts/check-one-dep-revision.sh"
+
 echo "==> Checking that no code reads the gate's own settings (EIDOS_GATE_*, EIDOS_LANES_*)"
 "$root_dir/scripts/check-gate-env.sh"
 

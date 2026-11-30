@@ -513,21 +513,17 @@ fn register_shadow(registry: &mut Registry, descriptor: &'static OpDescriptor) -
         .decl
         .inputs
         .iter()
-        .map(|port| OwnedPort {
-            name: port.name.to_owned(),
-            ty: real.port_type(port),
-            optional: port.optional,
+        .map(|port| {
+            let mut owned = OwnedPort::new(port.name, real.port_type(port));
+            owned.optional = port.optional;
+            owned
         })
         .collect();
     let outputs_decl = real
         .decl
         .outputs
         .iter()
-        .map(|port| OwnedPort {
-            name: port.name.to_owned(),
-            ty: real.port_type(port),
-            optional: false,
-        })
+        .map(|port| OwnedPort::new(port.name, real.port_type(port)))
         .collect();
     let body = OwnedBody::code(
         "cpu",
@@ -540,14 +536,13 @@ fn register_shadow(registry: &mut Registry, descriptor: &'static OpDescriptor) -
         })),
     );
     registry
-        .register_owned(OwnedDecl {
-            id: id.clone(),
-            source: format!("shadow::{}", descriptor.name),
+        .register_owned(OwnedDecl::new(
+            id.clone(),
+            format!("shadow::{}", descriptor.name),
             inputs,
-            outputs: outputs_decl,
+            outputs_decl,
             body,
-            conversion: None,
-        })
+        ))
         .expect("shadow decl");
     id
 }
