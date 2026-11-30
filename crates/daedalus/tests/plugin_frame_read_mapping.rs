@@ -13,7 +13,7 @@ mod common;
 mod mapping_scene;
 mod plugin_frame;
 
-use common::alloc::{CountingAllocator, allocations_during};
+use common::alloc::{CountingAllocator, allocations_during, exclusive};
 use eidos_daedalus::mapping::{
     MapDelta, MapPose, MapTrajectory, MappingState, mapping_live_map as mapping_live_map_impl,
 };
@@ -82,6 +82,7 @@ fn run(kind: usize) -> (Vec<Tick>, Vec<u64>) {
 
 #[test]
 fn live_map_reads_every_kind_of_frame() {
+    let _exclusive = exclusive();
     let (unit, unit_counts) = run(0);
     // The `()` run is not trivial: every tick succeeds and the scene poses.
     let posed = unit

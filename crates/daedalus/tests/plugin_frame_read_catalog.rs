@@ -25,9 +25,8 @@ mod common;
 mod plugin_frame;
 
 use std::collections::BTreeMap;
-use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use common::alloc::{CountingAllocator, allocations_during};
+use common::alloc::{CountingAllocator, allocations_during, exclusive};
 use common::samples;
 use common::{TestGraph, compile};
 use daedalus::layers::graph::GraphBody;
@@ -44,17 +43,6 @@ use plugin_frame::{KINDS, kinds};
 
 #[global_allocator]
 static GLOBAL: CountingAllocator = CountingAllocator;
-
-/// Held by every test in this binary for its whole run. A node's output
-/// frame takes a recycled owner from Styx's process-wide free list and boxes
-/// a new one only when the list is empty, so a test making frames on another
-/// thread can drain it and put that box on the counted thread: one
-/// allocation more on a tick picked by the scheduler (FRAME-REF-ALLOC-FLAKE).
-static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-
-fn one_at_a_time() -> MutexGuard<'static, ()> {
-    ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// The op crates with a generated catalog node that reads a frame. The
 /// other crates whose catalog code reads frames: `detectors` (both its frame
@@ -300,7 +288,7 @@ fn run_case(registry: &daedalus_registry::Registry, descriptor: &'static OpDescr
 
 #[test]
 fn every_catalog_node_reads_every_kind_of_frame() {
-    let _alone = one_at_a_time();
+    let _exclusive = exclusive();
     let registry = common::registry();
     let ops: Vec<&'static OpDescriptor> = generated().filter(|d| reads_a_frame(d)).collect();
     let cases = std::sync::Mutex::new(Vec::new());
@@ -374,7 +362,7 @@ fn allocations_per_frame(
 /// outside the node are the same for every kind).
 #[test]
 fn reading_another_kind_of_frame_allocates_nothing_more() {
-    let _alone = one_at_a_time();
+    let _exclusive = exclusive();
     let registry = common::registry();
     for name in [
         "filter.gaussian_blur",

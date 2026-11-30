@@ -39,6 +39,9 @@ python3 "$root_dir/scripts/accel_inventory.py" check
 echo "==> Checking that the mapper gate's null and control patches apply (benches/mapper-gate/nulls, controls)"
 "$root_dir/scripts/check-mapgate-patches.sh"
 
+echo "==> Checking that allocation-counting tests run one at a time (common::alloc::exclusive)"
+"$root_dir/scripts/check-alloc-exclusive.sh"
+
 echo "==> Checking that no code reads the gate's own settings (EIDOS_GATE_*, EIDOS_LANES_*)"
 "$root_dir/scripts/check-gate-env.sh"
 

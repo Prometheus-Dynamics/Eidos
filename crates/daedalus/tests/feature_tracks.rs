@@ -7,12 +7,11 @@
 mod common;
 
 use eidos_daedalus::ids;
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use common::TestGraph;
+use common::alloc::{CountingAllocator, allocations_during, exclusive};
 use daedalus_registry::{PortDecl, TypeRef};
 use eidos_core::{FrameLease, FrameLeaseCompat as _, MaskFrame};
 use eidos_daedalus::feature_tracks::{
@@ -120,6 +119,7 @@ fn detect_config() -> FeaturePointsConfig {
 
 #[test]
 fn detected_corners_are_spread_and_spaced() {
+    let _exclusive = exclusive();
     let (width, height) = (240u32, 160u32);
     let frame = grey(width, height, texture);
     let config = detect_config();
@@ -163,6 +163,7 @@ fn detected_corners_are_spread_and_spaced() {
 
 #[test]
 fn outputs_carry_the_image_size() {
+    let _exclusive = exclusive();
     let (width, height) = (240u32, 160u32);
     let frame = grey(width, height, texture);
     let mut points_state = DetectPointsState::default();
@@ -206,6 +207,7 @@ fn outputs_carry_the_image_size() {
 
 #[test]
 fn detection_keeps_only_the_mask_foreground() {
+    let _exclusive = exclusive();
     let (width, height) = (240u32, 160u32);
     let frame = grey(width, height, texture);
     let right_half = mask(width, height, |x, _| x >= 120);
@@ -218,6 +220,7 @@ fn detection_keeps_only_the_mask_foreground() {
 
 #[test]
 fn a_mask_of_another_size_is_an_error() {
+    let _exclusive = exclusive();
     let frame = grey(240, 160, texture);
     let small = mask(120, 80, |_, _| true);
     let mut state = DetectPointsState::default();
@@ -228,6 +231,7 @@ fn a_mask_of_another_size_is_an_error() {
 
 #[test]
 fn tracks_follow_the_shift_and_keep_their_ids() {
+    let _exclusive = exclusive();
     let (width, height) = (240u32, 160u32);
     let steps = [(1.5f32, -0.75f32), (1.0, 0.5), (-0.5, 1.0)];
     let mut frames = vec![(grey(width, height, texture))];
@@ -323,6 +327,7 @@ fn shifted_total(steps: &[(f32, f32)], n: usize) -> (f32, f32) {
 
 #[test]
 fn empty_cells_are_replenished_with_new_ids() {
+    let _exclusive = exclusive();
     let (width, height) = (240u32, 160u32);
     // Texture only in the right half on the first frame; the whole frame
     // on the second, which has corners in the left half's empty cells.
@@ -396,6 +401,7 @@ fn empty_cells_are_replenished_with_new_ids() {
 
 #[test]
 fn replenishment_follows_its_cadence() {
+    let _exclusive = exclusive();
     let (width, height) = (240u32, 160u32);
     let half = grey(width, height, |x, y| {
         if x >= 120.0 { texture(x, y) } else { 128.0 }
@@ -448,6 +454,7 @@ fn replenishment_follows_its_cadence() {
 
 #[test]
 fn a_tick_detects_in_at_most_its_cell_budget() {
+    let _exclusive = exclusive();
     let (width, height) = (240u32, 160u32);
     let frame = grey(width, height, texture);
     let config = detect_config();
@@ -475,6 +482,7 @@ fn a_tick_detects_in_at_most_its_cell_budget() {
 
 #[test]
 fn round_robin_detection_fills_the_frame_over_ticks() {
+    let _exclusive = exclusive();
     let (width, height) = (240u32, 160u32);
     let frame = grey(width, height, texture);
     let config = detect_config();
@@ -501,6 +509,7 @@ fn round_robin_detection_fills_the_frame_over_ticks() {
 
 #[test]
 fn padded_rows_give_the_same_points_as_tight_rows() {
+    let _exclusive = exclusive();
     let (width, height) = (240u32, 160u32);
     let config = detect_config();
     let tight = grey_padded(width, height, 0, texture);
@@ -513,6 +522,7 @@ fn padded_rows_give_the_same_points_as_tight_rows() {
 
 #[test]
 fn pyramid_companions_track_like_reduced_levels() {
+    let _exclusive = exclusive();
     // The same frames with their half-size companions attached (the producer's
     // levels, which the tracker reads in place) and without (it reduces them).
     let (width, height) = (240u32, 160u32);
@@ -570,6 +580,7 @@ fn pyramid_companions_track_like_reduced_levels() {
 
 #[test]
 fn tracks_follow_a_large_shift_per_frame() {
+    let _exclusive = exclusive();
     // About 20 px per frame: the LK pyramid covers it, and most tracks follow.
     let (width, height) = (240u32, 160u32);
     let config = detect_config();
@@ -603,6 +614,7 @@ fn tracks_follow_a_large_shift_per_frame() {
 
 #[test]
 fn the_mask_limits_new_tracks() {
+    let _exclusive = exclusive();
     let (width, height) = (240u32, 160u32);
     let frame = grey(width, height, texture);
     let right = mask(width, height, |x, _| x >= 120);
@@ -622,6 +634,7 @@ fn the_mask_limits_new_tracks() {
 
 #[test]
 fn a_frame_size_change_ends_the_tracks_and_ids_go_on() {
+    let _exclusive = exclusive();
     let config = detect_config();
     let follow = FeatureLkConfig::default();
     let mut state = FeatureTracksState::default();
@@ -655,6 +668,7 @@ fn a_frame_size_change_ends_the_tracks_and_ids_go_on() {
 
 #[test]
 fn tracks_stay_finite_inside_the_frame_when_the_content_runs_off() {
+    let _exclusive = exclusive();
     let (width, height) = (160u32, 120u32);
     let config = detect_config();
     let follow = FeatureLkConfig::default();
@@ -690,6 +704,7 @@ fn tracks_stay_finite_inside_the_frame_when_the_content_runs_off() {
 
 #[test]
 fn the_nodes_declare_their_typed_ports() {
+    let _exclusive = exclusive();
     let registry = common::registry();
     let entry = |id: &str| {
         registry
@@ -737,38 +752,12 @@ fn the_nodes_declare_their_typed_ports() {
     );
 }
 
-// Allocation calls on this thread, counted while `ALLOCATIONS` is armed.
-struct CountingAllocator;
-
-thread_local! {
-    static COUNTING: Cell<bool> = const { Cell::new(false) };
-    static ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
-}
-
-// SAFETY: every method forwards to `System` with the caller's arguments
-// unchanged; the bookkeeping touches only const-initialised thread-locals.
-unsafe impl GlobalAlloc for CountingAllocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let _ = COUNTING.try_with(|c| {
-            if c.get() {
-                let _ = ALLOCATIONS.try_with(|n| n.set(n.get() + 1));
-            }
-        });
-        // SAFETY: forwarded unchanged.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: forwarded unchanged; `ptr` came from `System`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-}
-
 #[global_allocator]
 static GLOBAL: CountingAllocator = CountingAllocator;
 
 #[test]
 fn steady_ticks_allocate_nothing_in_the_nodes() {
+    let _exclusive = exclusive();
     let (width, height) = (240u32, 160u32);
     // A target the tracks reach within the warm-up: the output and the
     // buffers grow until then, and only then stop.
@@ -799,20 +788,20 @@ fn steady_ticks_allocate_nothing_in_the_nodes() {
     }
     let mut calls = 0u64;
     for frame in &frames[warm..] {
-        ALLOCATIONS.with(|n| n.set(0));
-        COUNTING.with(|c| c.set(true));
-        let track = features_track_impl(
-            frame,
-            None,
-            config,
-            follow,
-            ReplenishConfig::default(),
-            &mut state,
-        );
-        let points = features_detect_points_impl(frame, None, config, &mut points_state);
-        COUNTING.with(|c| c.set(false));
-        calls += ALLOCATIONS.with(Cell::get);
-        drop((track, points));
+        let (count, outputs) = allocations_during(|| {
+            let track = features_track_impl(
+                frame,
+                None,
+                config,
+                follow,
+                ReplenishConfig::default(),
+                &mut state,
+            );
+            let points = features_detect_points_impl(frame, None, config, &mut points_state);
+            (track, points)
+        });
+        calls += count;
+        drop(outputs);
     }
     assert_eq!(calls, 0, "steady ticks allocated {calls} times");
 }
@@ -824,6 +813,7 @@ fn steady_ticks_allocate_nothing_in_the_nodes() {
 /// poses and covariances.
 #[test]
 fn the_pose_nodes_run_in_a_graph_with_no_config_set() {
+    let _exclusive = exclusive();
     let registry = common::registry();
     let mut b = TestGraph::new();
     b.host_input_typed::<Detections>(ports::DETECTIONS, false);
@@ -874,6 +864,7 @@ fn the_pose_nodes_run_in_a_graph_with_no_config_set() {
 
 #[test]
 fn the_nodes_run_in_a_graph_with_no_config_set() {
+    let _exclusive = exclusive();
     let registry = common::registry();
     for (id, output) in [
         (ids::FEATURE_TRACK, "tracks"),

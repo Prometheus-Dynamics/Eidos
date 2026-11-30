@@ -13,10 +13,10 @@
 
 mod common;
 
-use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::Arc;
 
+use common::alloc::{CountingAllocator, exclusive};
 use common::{TestGraph, half_level};
 use daedalus::layers::graph::Lit;
 use daedalus::prelude::{LoadedHost, Registry, node};
@@ -40,75 +40,12 @@ use eidos_daedalus::types::{
     Vector3,
 };
 
-struct CountingAllocator;
-
-thread_local! {
-    static COUNTING: Cell<bool> = const { Cell::new(false) };
-    static ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
-}
-
-fn note_allocation() {
-    // `try_with` because the allocator also runs while thread-locals are
-    // being torn down.
-    let _ = COUNTING.try_with(|counting| {
-        if counting.get() {
-            let _ = ALLOCATIONS.try_with(|count| count.set(count.get() + 1));
-        }
-    });
-}
-
-// SAFETY: every method forwards to `System` with the caller's arguments
-// unchanged, so `System`'s guarantees carry over; the bookkeeping only
-// touches const-initialised thread-locals, which never allocate.
-unsafe impl GlobalAlloc for CountingAllocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        note_allocation();
-        // SAFETY: forwarded unchanged; the caller upholds `alloc`'s contract.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        note_allocation();
-        // SAFETY: forwarded unchanged; the caller upholds `alloc_zeroed`'s
-        // contract.
-        unsafe { System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        note_allocation();
-        // SAFETY: forwarded unchanged; the caller upholds `realloc`'s
-        // contract for `ptr`, which `System` allocated.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: forwarded unchanged; `ptr` came from `System` with
-        // `layout`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-}
-
 #[global_allocator]
 static GLOBAL: CountingAllocator = CountingAllocator;
 
 /// Heap allocation calls made by `call` on this thread.
 fn allocations_during(call: impl FnOnce()) -> u64 {
-    ALLOCATIONS.with(|count| count.set(0));
-    COUNTING.with(|counting| counting.set(true));
-    call();
-    COUNTING.with(|counting| counting.set(false));
-    ALLOCATIONS.with(Cell::get)
-}
-
-/// Held by every test: the stages' level and host-copy cache is
-/// process-wide, and these tests replay the same frames, so a test running
-/// beside another would see its cached levels evicted and rebuilt.
-static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-fn serial() -> std::sync::MutexGuard<'static, ()> {
-    SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    common::alloc::allocations_during(call).0
 }
 
 // Shadow nodes: the Eidos node signatures, no work.
@@ -767,7 +704,7 @@ fn allocations_per_frame(host: &mut LoadedHost, frames: &[Arc<FrameLease>]) -> (
 
 #[test]
 fn detector_graph_allocates_nothing_in_eidos_nodes_per_frame() {
-    let _serial = serial();
+    let _exclusive = exclusive();
     let kind = ArucoDictionaryKind::Aruco4x4_50;
     let frames: Vec<Arc<FrameLease>> = (0..4)
         .map(|index| {
@@ -883,7 +820,7 @@ fn tracked_group_graph(registry: &Registry, config: &TrackedGroupConfig) -> Load
 
 #[test]
 fn tracked_stage_nodes_allocate_nothing_in_eidos_code_per_frame() {
-    let _serial = serial();
+    let _exclusive = exclusive();
     let kind = ArucoDictionaryKind::Aruco4x4_50;
     // Markers drifting, jumping (recovery windows, losses), and two
     // leaving: the passes cover full searches, tracked frames, recovery
@@ -1004,7 +941,7 @@ fn probe_configured(frame: &StyxFrame, config: DecodeConfig) -> Result<StyxFrame
 
 #[test]
 fn derived_config_ports_allocate_nothing_per_frame() {
-    let _serial = serial();
+    let _exclusive = exclusive();
     let mut registry = Registry::new();
     registry.register(&PROBE_PLAIN_NODE).expect("probe plain");
     registry
@@ -1087,7 +1024,7 @@ fn tracked_pose_graph(
 /// pose tails), so that difference is not attributed to graph overhead here.
 #[test]
 fn pose_tails_allocate_nothing_per_tick_over_tracked_group() {
-    let _serial = serial();
+    let _exclusive = exclusive();
     let kind = ArucoDictionaryKind::Aruco4x4_50;
     // Markers drifting, jumping, and one frame where two leave: full
     // searches, tracked frames and lost tracks all run in the window.

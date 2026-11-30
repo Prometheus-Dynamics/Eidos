@@ -12,7 +12,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use common::TestGraph;
-use common::alloc::{CountingAllocator, allocations_during};
+use common::alloc::{CountingAllocator, allocations_during, exclusive};
 use common::samples::{self, Sample};
 use daedalus::layers::graph::{GraphBody, Lit};
 use daedalus::layers::value::Value;
@@ -104,6 +104,7 @@ fn port_type_key(entry: &Entry, port: &daedalus_registry::PortDecl) -> String {
 
 #[test]
 fn every_operation_has_a_descriptor_and_every_descriptor_a_node() {
+    let _exclusive = exclusive();
     // Every operation the planners do not only plan is in a catalog, once.
     for descriptor in descriptors() {
         assert!(
@@ -190,6 +191,7 @@ fn every_operation_has_a_descriptor_and_every_descriptor_a_node() {
 
 #[test]
 fn earlier_node_ids_are_kept() {
+    let _exclusive = exclusive();
     let registry = common::registry();
     let nodes = node_entries(&registry);
     for name in EARLIER_IDS {
@@ -200,6 +202,7 @@ fn earlier_node_ids_are_kept() {
 
 #[test]
 fn generated_nodes_declare_their_descriptor() {
+    let _exclusive = exclusive();
     let registry = common::registry();
     let nodes = node_entries(&registry);
     for descriptor in generated() {
@@ -360,6 +363,7 @@ fn tick(host: &mut LoadedHost, descriptor: &OpDescriptor, inputs: &[Value]) -> V
 
 #[test]
 fn every_generated_node_matches_its_op_called_directly() {
+    let _exclusive = exclusive();
     let registry = common::registry();
     // Each node gets its own graph, so the nodes are independent.
     let generated: Vec<_> = generated().collect();
@@ -388,6 +392,7 @@ fn every_generated_node_matches_its_op_called_directly() {
 
 #[test]
 fn patched_parameters_rebuild_the_op() {
+    let _exclusive = exclusive();
     let registry = common::registry();
     let blur = descriptor("filter.gaussian_blur").expect("blur");
     let radius = blur
@@ -433,6 +438,7 @@ fn patched_parameters_rebuild_the_op() {
 
 #[test]
 fn catalog_masks_feed_the_aruco_quad_search() {
+    let _exclusive = exclusive();
     let registry = common::registry();
     let frame = Arc::new(common::marker_scene(
         eidos_aruco::ArucoDictionaryKind::Aruco4x4_50,
@@ -571,6 +577,7 @@ fn allocations_per_frame(
 /// same per frame.
 #[test]
 fn generated_nodes_allocate_nothing_in_eidos_code_per_frame() {
+    let _exclusive = exclusive();
     let mut registry = common::registry();
     let mut cases = Vec::new();
     for descriptor in generated() {
@@ -657,6 +664,7 @@ fn catalog_table() -> String {
 
 #[test]
 fn the_docs_list_every_generated_node() {
+    let _exclusive = exclusive();
     const START: &str = "<!-- catalog:start -->\n";
     const END: &str = "<!-- catalog:end -->";
     let docs = std::fs::read_to_string(
@@ -676,6 +684,7 @@ fn the_docs_list_every_generated_node() {
 /// code and reason, at the op's node (not a generic "op failed").
 #[test]
 fn a_catalog_op_failure_carries_its_code_and_reason() {
+    let _exclusive = exclusive();
     let registry = common::registry();
     let mut b = TestGraph::new();
     b.host_frame_input("magnitude", false);

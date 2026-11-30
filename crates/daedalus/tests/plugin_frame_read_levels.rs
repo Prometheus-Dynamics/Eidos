@@ -12,7 +12,7 @@
 mod common;
 mod plugin_frame;
 
-use common::alloc::{CountingAllocator, allocations_during};
+use common::alloc::{CountingAllocator, allocations_during, exclusive};
 use common::{half_level, marker_scene, visible_bytes};
 use eidos_aruco::{ArucoDictionaryKind, ArucoMaskPrep, ArucoMaskPrepArgs};
 use eidos_core::{FrameLease, FrameRef};
@@ -90,6 +90,7 @@ fn node_mask(frame: &StyxFrame) -> Vec<u8> {
 
 #[test]
 fn every_kind_of_frame_is_read_in_place_without_allocating() {
+    let _exclusive = exclusive();
     let frame = scene(0);
     let rows = FrameRef::from(&frame).luma_rows().expect("luma");
     let first_row = rows.row(0).expect("row").data();
@@ -134,6 +135,7 @@ fn every_kind_of_frame_is_read_in_place_without_allocating() {
 
 #[test]
 fn a_unit_lease_shares_its_levels() {
+    let _exclusive = exclusive();
     let frame = scene(0);
     let value = unit(&frame);
     assert_eq!(read_frame(&value).expect("read").levels_not_shared(), None);
@@ -142,6 +144,7 @@ fn a_unit_lease_shares_its_levels() {
 
 #[test]
 fn steady_ticks_on_unshared_frames_allocate_nothing() {
+    let _exclusive = exclusive();
     let frames = [scene(0), scene(6)];
     for (name, make) in [
         ("lease<HostMeta>", host_meta as fn(&FrameLease) -> StyxFrame),
@@ -174,6 +177,7 @@ fn steady_ticks_on_unshared_frames_allocate_nothing() {
 /// new frame gets its own level.
 #[test]
 fn a_new_pool_with_the_same_buffer_and_generation_is_refused_sharing() {
+    let _exclusive = exclusive();
     let old = scene(0);
     let new = scene(40);
     assert_ne!(mask_of_half_level(&old), mask_of_half_level(&new));
@@ -231,6 +235,7 @@ fn dmabuf_record(fd: i32) -> FrameBufferC {
 /// level.
 #[test]
 fn a_reused_descriptor_with_the_same_generation_is_refused_sharing() {
+    let _exclusive = exclusive();
     let old = scene(0);
     let new = scene(40);
     let first = relay_with(unit(&old), Some(dmabuf_record(9)), Some(1));
@@ -261,6 +266,7 @@ fn a_reused_descriptor_with_the_same_generation_is_refused_sharing() {
 /// sharing, named so, each frame its own level.
 #[test]
 fn a_host_memory_frame_of_another_build_is_refused_sharing() {
+    let _exclusive = exclusive();
     let old = scene(0);
     let new = scene(40);
     let first = relay_with(unit(&old), None, Some(1));
@@ -315,6 +321,7 @@ fn detect_ref_on_every_kind(scene: &FrameLease, target: &CalibrationTarget) {
 
 #[test]
 fn detect_ref_reads_a_chessboard_of_every_kind() {
+    let _exclusive = exclusive();
     detect_ref_on_every_kind(
         &plugin_frame::chessboard_scene(5, 7, 1),
         &CalibrationTarget {
@@ -329,6 +336,7 @@ fn detect_ref_reads_a_chessboard_of_every_kind() {
 
 #[test]
 fn detect_ref_reads_a_charuco_board_of_every_kind() {
+    let _exclusive = exclusive();
     let board =
         CharucoBoard::new(6, 5, 0.04, 0.03, ArucoDictionaryKind::Aruco4x4_50).expect("board");
     detect_ref_on_every_kind(
@@ -347,6 +355,7 @@ fn detect_ref_reads_a_charuco_board_of_every_kind() {
 
 #[test]
 fn detect_ref_reads_tags_of_every_kind() {
+    let _exclusive = exclusive();
     detect_ref_on_every_kind(
         &marker_scene(
             ArucoDictionaryKind::Aruco4x4_50,
