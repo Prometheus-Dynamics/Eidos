@@ -803,9 +803,12 @@ pub(crate) fn refine_wide_side_plane_relock(
     }
     let min_rad = config.min_radius.min((0.12 * length).max(1.5));
     let side_radius = (config.search_rate * length)
-        .clamp(min_rad, config.max_radius)
+        .max(min_rad)
+        .min(config.max_radius)
         .min(((MAX_PROFILE - 1) as f32 * PROFILE_STEP) * 0.5);
-    let samples = ((length * STAGE_WIDE_DENSITY) as usize).clamp(4, max_samples);
+    let samples = ((length * STAGE_WIDE_DENSITY) as usize)
+        .max(4)
+        .min(max_samples);
     let span = 0.7f32;
     let first = (1.0 - span) * 0.5;
     let needed = samples / 2 + 1;
@@ -868,9 +871,10 @@ pub(crate) fn refine_wide_side_plane_relock(
                     break;
                 }
             }
+            let n = count.min(8);
             if tight_ok
-                && count >= needed
-                && let Some(line) = fit_wide_side_robust(&points[..count], &peaks[..count], needed)
+                && n >= needed
+                && let Some(line) = fit_wide_side_robust(&points[..n], &peaks[..n], needed)
             {
                 return Some((line, side_radius));
             }
@@ -899,10 +903,11 @@ pub(crate) fn refine_wide_side_plane_relock(
                 return None;
             }
         }
-        if count < needed {
+        let n = count.min(8);
+        if n < needed {
             return None;
         }
-        let line = fit_wide_side_robust(&points[..count], &peaks[..count], needed)?;
+        let line = fit_wide_side_robust(&points[..n], &peaks[..n], needed)?;
         return Some((line, side_radius));
     }
 
@@ -1034,10 +1039,64 @@ fn edge_offset_tight3_interior(
     Some((-RADIUS + ((best + 1) as f32 + shift), peak as f32 * INV_Q22))
 }
 
-/// Intersects the 4 independently fitted sides from [`refine_wide_side_plane_relock`]
-/// and checks the `2 * max_radius` corner displacement bound (bit-identical to
-/// [`refine_pass_timed`]).
+/// Intersects 4 fitted quad side lines using a 4-way Montgomery batch
+/// reciprocal (`1 fdiv.s` instead of `4`) and enforces the `2 * max_radius`
+/// corner displacement bound. Shared by [`intersect_wide_sides`] and
+/// [`refine_pass_timed`] so serial and multi-core paths match bit-for-bit.
 #[inline(never)]
+fn intersect_four_sides(
+    corners: [PointF; 4],
+    lines: [Line; 4],
+    max_radius: f32,
+) -> Option<[PointF; 4]> {
+    let [l0, l1, l2, l3] = lines;
+    let c0 = l3.dir.x * l0.dir.y - l3.dir.y * l0.dir.x;
+    let c1 = l0.dir.x * l1.dir.y - l0.dir.y * l1.dir.x;
+    let c2 = l1.dir.x * l2.dir.y - l1.dir.y * l2.dir.x;
+    let c3 = l2.dir.x * l3.dir.y - l2.dir.y * l3.dir.x;
+    if !(c0.abs() >= 1e-3 && c1.abs() >= 1e-3 && c2.abs() >= 1e-3 && c3.abs() >= 1e-3)
+        || !(c0 + c1 + c2 + c3).is_finite()
+    {
+        return None;
+    }
+    let p01 = c0 * c1;
+    let p23 = c2 * c3;
+    let p0123 = p01 * p23;
+    let inv_cross = if p0123 != 0.0 && p0123.is_finite() {
+        let inv_all = 1.0 / p0123;
+        let inv_01 = p23 * inv_all;
+        let inv_23 = p01 * inv_all;
+        [c1 * inv_01, c0 * inv_01, c3 * inv_23, c2 * inv_23]
+    } else {
+        [1.0 / c0, 1.0 / c1, 1.0 / c2, 1.0 / c3]
+    };
+    let mut refined = [PointF::default(); 4];
+    let max_disp_sq = (2.0 * max_radius) * (2.0 * max_radius);
+    for corner in 0..4 {
+        let first = lines[(corner + 3) & 3];
+        let second = lines[corner];
+        let (p, d) = (first.point, first.dir);
+        let (q, e) = (second.point, second.dir);
+        let t = ((q.x - p.x) * e.y - (q.y - p.y) * e.x) * inv_cross[corner];
+        let point = PointF {
+            x: d.x * t + p.x,
+            y: d.y * t + p.y,
+        };
+        refined[corner] = point;
+        let dx = point.x - corners[corner].x;
+        let dy = point.y - corners[corner].y;
+        if dx * dx + dy * dy > max_disp_sq {
+            return None;
+        }
+    }
+    Some(refined)
+}
+
+/// Intersects the 4 independently fitted sides from [`refine_wide_side_plane_relock`]
+/// using a 4-way Montgomery batch reciprocal (`1 fdiv.s` instead of `4`) and
+/// checks the `2 * max_radius` corner displacement bound (bit-identical to
+/// [`refine_pass_timed`]).
+#[inline]
 pub(crate) fn intersect_wide_sides(
     corners: [PointF; 4],
     sides: [Option<(Line, f32)>; 4],
@@ -1046,20 +1105,7 @@ pub(crate) fn intersect_wide_sides(
     let (l1, r1) = sides[1]?;
     let (l2, r2) = sides[2]?;
     let (l3, r3) = sides[3]?;
-    let lines = [l0, l1, l2, l3];
-    let max_radius = r0.max(r1).max(r2).max(r3);
-    let mut refined = [PointF::default(); 4];
-    let max_disp_sq = (2.0 * max_radius) * (2.0 * max_radius);
-    for corner in 0..4 {
-        let point = intersect(lines[(corner + 3) % 4], lines[corner])?;
-        refined[corner] = point;
-        let dx = refined[corner].x - corners[corner].x;
-        let dy = refined[corner].y - corners[corner].y;
-        if dx * dx + dy * dy > max_disp_sq {
-            return None;
-        }
-    }
-    Some(refined)
+    intersect_four_sides(corners, [l0, l1, l2, l3], r0.max(r1).max(r2).max(r3))
 }
 
 fn refine_pass(
@@ -1235,21 +1281,10 @@ fn refine_pass_timed<C: StageLapLive>(
         };
         clock.lap(&mut phases.fit);
     }
-    let mut refined = [PointF::default(); 4];
-    let max_disp_sq = (2.0 * max_radius) * (2.0 * max_radius);
-    for corner in 0..4 {
-        let Some(point) = intersect(lines[(corner + 3) % 4], lines[corner]) else {
-            clock.lap(&mut phases.intersect);
-            return None;
-        };
-        refined[corner] = point;
-        let dx = refined[corner].x - corners[corner].x;
-        let dy = refined[corner].y - corners[corner].y;
-        if dx * dx + dy * dy > max_disp_sq {
-            clock.lap(&mut phases.intersect);
-            return None;
-        }
-    }
+    let Some(refined) = intersect_four_sides(corners, lines, max_radius) else {
+        clock.lap(&mut phases.intersect);
+        return None;
+    };
     clock.lap(&mut phases.intersect);
     let ramp = if ramp_n > 0 {
         ramp_sum / ramp_n as f32
@@ -1292,6 +1327,163 @@ fn acute_trim(at: PointF, other: PointF, toward: PointF, radius: f32, length: f3
 /// positive gradient and its sum, else the strongest step with parabolic
 /// sub-sample interpolation and its height. With `ramp`, also the profile's
 /// contrast over its strongest step (the ramp width in pixels), else 0.
+#[inline]
+fn peak_from_q22(
+    q22: &[i32],
+    half_span: usize,
+    radius: f32,
+    prof_step: f32,
+    min_step: f32,
+) -> Option<(f32, f32, f32)> {
+    const Q22_SCALE: f32 = 4_194_304.0;
+    const INV_Q22: f32 = 1.0 / Q22_SCALE;
+    let span = half_span * 2;
+    let tail = q22.get(span..)?;
+    if tail.is_empty() {
+        return None;
+    }
+    let mut best = 0usize;
+    let mut peak = tail[0] - q22[0];
+    for (g, (&va, &vb)) in q22.iter().zip(tail).enumerate().skip(1) {
+        let value = vb - va;
+        if value >= peak {
+            peak = value;
+            best = g;
+        }
+    }
+    let min_step_q22 = (min_step * Q22_SCALE) as i32;
+    if peak < min_step_q22 {
+        return None;
+    }
+    let mut shift = 0.0f32;
+    if best > 0
+        && best + 1 < tail.len()
+        && let (Some(&l0), Some(&l1), Some(&r0), Some(&r1)) = (
+            q22.get(best - 1),
+            q22.get(best + span - 1),
+            q22.get(best + 1),
+            q22.get(best + span + 1),
+        )
+    {
+        let left = l1 - l0;
+        let right = r1 - r0;
+        let denom = (left - 2 * peak + right) as f32;
+        if denom.abs() > 1.0 {
+            shift = (0.5 * (left - right) as f32 / denom).clamp(-0.5, 0.5);
+        }
+    }
+    Some((
+        -radius + ((best + half_span) as f32 + shift) * prof_step,
+        peak as f32 * INV_Q22,
+        0.0,
+    ))
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn edge_offset_q22_wide(
+    plane: StridedLuma<'_>,
+    start: PointF,
+    normal: PointF,
+    step: PointF,
+    radius: f32,
+    min_step: f32,
+    n: usize,
+    fast_interior: bool,
+    fast_len: usize,
+) -> Option<(f32, f32, f32)> {
+    let mut q22 = [0i32; MAX_PROFILE];
+    if fast_interior {
+        let len = fast_len.min(MAX_PROFILE);
+        plane.fast_1d_interior_steps_q22((start.x, start.y), (normal.x, normal.y), &mut q22[..len]);
+        return peak_from_q22(&q22[..len], 1, radius, 1.0, min_step);
+    }
+    let len = n.min(MAX_PROFILE);
+    plane.bilinear_interior_steps_q22((start.x, start.y), (step.x, step.y), &mut q22[..len]);
+    // Shifted 2×2-box Bayer8 filters a sharp step into a 2 px linear ramp,
+    // so a 2 px central difference (`q22[g + 4] - q22[g]`) yields a strictly
+    // unimodal triangular peak centered at `g + 2` with zero flat-top bias.
+    let hs = if plane.is_bayer() && len >= 5 { 2 } else { 1 };
+    peak_from_q22(&q22[..len], hs, radius, PROFILE_STEP, min_step)
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn edge_offset_f32_slow(
+    plane: StridedLuma<'_>,
+    start: PointF,
+    step: PointF,
+    radius: f32,
+    min_step: f32,
+    n: usize,
+    interior: bool,
+    centroid: bool,
+    ramp: bool,
+) -> Option<(f32, f32, f32)> {
+    let len = n.min(MAX_PROFILE);
+    let mut values = [0.0f32; MAX_PROFILE];
+    if interior {
+        plane.bilinear_interior_steps((start.x, start.y), (step.x, step.y), &mut values[..len]);
+    } else {
+        for (j, value) in values.iter_mut().enumerate().take(len) {
+            let s = j as f32;
+            *value = plane.bilinear(step.x * s + start.x, step.y * s + start.y);
+        }
+    }
+    // Central differences over j in 1..n-1; gradient index g is profile
+    // index g + 1. On ties the last maximum wins.
+    let gradient_at = |g: usize| values[g + 2] - values[g];
+    let gradient_len = len - 2;
+    let mut best = 0usize;
+    let mut peak = gradient_at(0);
+    for g in 1..gradient_len {
+        let value = gradient_at(g);
+        if value >= peak {
+            peak = value;
+            best = g;
+        }
+    }
+    if peak.is_nan() || peak < min_step {
+        return None;
+    }
+    let width = if ramp {
+        let (mut low, mut high) = (f32::MAX, f32::MIN);
+        for &value in &values[..len] {
+            low = low.min(value);
+            high = high.max(value);
+        }
+        (high - low) / peak
+    } else {
+        0.0
+    };
+    if centroid {
+        let (mut sum, mut moment) = (0.0f32, 0.0f32);
+        for g in 0..gradient_len {
+            let value = gradient_at(g);
+            if value > 0.0 {
+                sum += value;
+                moment += value * (g + 1) as f32;
+            }
+        }
+        return Some((-radius + moment / sum * PROFILE_STEP, sum, width));
+    }
+    let mut shift = 0.0f32;
+    if best > 0 && best + 1 < gradient_len {
+        let (left, right) = (gradient_at(best - 1), gradient_at(best + 1));
+        let denom = left - 2.0 * peak + right;
+        if denom.abs() > f32::EPSILON {
+            shift = (0.5 * (left - right) / denom).clamp(-0.5, 0.5);
+        }
+    }
+    Some((
+        -radius + (best + 1) as f32 * PROFILE_STEP + shift * PROFILE_STEP,
+        peak,
+        width,
+    ))
+}
+
 /// `None` when the strongest step is under `min_step`.
 fn edge_offset(
     plane: StridedLuma<'_>,
@@ -1325,47 +1517,6 @@ fn edge_offset(
     //   parabolic peak reconstruction.
     // - On Bayer8 or tiny `radius < 3.0` tags, keep the 0.5 px bilinear path.
     if interior && !centroid && !ramp {
-        #[inline(always)]
-        fn peak_from_q22(
-            q22: &[i32],
-            half_span: usize,
-            radius: f32,
-            prof_step: f32,
-            min_step: f32,
-        ) -> Option<(f32, f32, f32)> {
-            const Q22_SCALE: f32 = 4_194_304.0;
-            const INV_Q22: f32 = 1.0 / Q22_SCALE;
-            let span = half_span * 2;
-            let gradient_len = q22.len() - span;
-            let mut best = 0usize;
-            let mut peak = q22[span] - q22[0];
-            for g in 1..gradient_len {
-                let value = q22[g + span] - q22[g];
-                if value >= peak {
-                    peak = value;
-                    best = g;
-                }
-            }
-            let min_step_q22 = (min_step * Q22_SCALE) as i32;
-            if peak < min_step_q22 {
-                return None;
-            }
-            let mut shift = 0.0f32;
-            if best > 0 && best + 1 < gradient_len {
-                let left = q22[best + span - 1] - q22[best - 1];
-                let right = q22[best + span + 1] - q22[best + 1];
-                let denom = (left - 2 * peak + right) as f32;
-                if denom.abs() > 1.0 {
-                    shift = (0.5 * (left - right) as f32 / denom).clamp(-0.5, 0.5);
-                }
-            }
-            Some((
-                -radius + ((best + half_span) as f32 + shift) * prof_step,
-                peak as f32 * INV_Q22,
-                0.0,
-            ))
-        }
-
         let use_fast_1d = !plane.is_bayer() && radius >= 3.0;
         let two_r = 2.0 * radius;
         let ceil_2r = {
@@ -1392,81 +1543,21 @@ fn edge_offset(
             );
             return peak_from_q22(&q22[..fast_len], 1, radius, 1.0, min_step);
         }
-        let mut q22 = [0i32; MAX_PROFILE];
-        if fast_interior {
-            plane.fast_1d_interior_steps_q22(
-                (start.x, start.y),
-                (normal.x, normal.y),
-                &mut q22[..fast_len],
-            );
-            return peak_from_q22(&q22[..fast_len], 1, radius, 1.0, min_step);
-        }
-        plane.bilinear_interior_steps_q22((start.x, start.y), (step.x, step.y), &mut q22[..n]);
-        // Shifted 2×2-box Bayer8 filters a sharp step into a 2 px linear ramp,
-        // so a 2 px central difference (`q22[g + 4] - q22[g]`) yields a strictly
-        // unimodal triangular peak centered at `g + 2` with zero flat-top bias.
-        let hs = if plane.is_bayer() && n >= 5 { 2 } else { 1 };
-        return peak_from_q22(&q22[..n], hs, radius, PROFILE_STEP, min_step);
+        return edge_offset_q22_wide(
+            plane,
+            start,
+            normal,
+            step,
+            radius,
+            min_step,
+            n,
+            fast_interior,
+            fast_len,
+        );
     }
-    let mut values = [0.0f32; MAX_PROFILE];
-    if interior {
-        plane.bilinear_interior_steps((start.x, start.y), (step.x, step.y), &mut values[..n]);
-    } else {
-        for (j, value) in values.iter_mut().enumerate().take(n) {
-            let s = j as f32;
-            *value = plane.bilinear(step.x * s + start.x, step.y * s + start.y);
-        }
-    }
-    // Central differences over j in 1..n-1; gradient index g is profile
-    // index g + 1. On ties the last maximum wins.
-    let gradient_at = |g: usize| values[g + 2] - values[g];
-    let gradient_len = n - 2;
-    let mut best = 0usize;
-    let mut peak = gradient_at(0);
-    for g in 1..gradient_len {
-        let value = gradient_at(g);
-        if value >= peak {
-            peak = value;
-            best = g;
-        }
-    }
-    if peak.is_nan() || peak < min_step {
-        return None;
-    }
-    let width = if ramp {
-        let (mut low, mut high) = (f32::MAX, f32::MIN);
-        for &value in &values[..n] {
-            low = low.min(value);
-            high = high.max(value);
-        }
-        (high - low) / peak
-    } else {
-        0.0
-    };
-    if centroid {
-        let (mut sum, mut moment) = (0.0f32, 0.0f32);
-        for g in 0..gradient_len {
-            let value = gradient_at(g);
-            if value > 0.0 {
-                sum += value;
-                moment += value * (g + 1) as f32;
-            }
-        }
-        return Some((-radius + moment / sum * PROFILE_STEP, sum, width));
-    }
-    let mut shift = 0.0f32;
-    if best > 0 && best + 1 < gradient_len {
-        let (left, right) = (gradient_at(best - 1), gradient_at(best + 1));
-        let denom = left - 2.0 * peak + right;
-        if denom.abs() > f32::EPSILON {
-            shift = (0.5 * (left - right) / denom).clamp(-0.5, 0.5);
-        }
-    }
-    Some((
-        -radius + (best + 1) as f32 * PROFILE_STEP + shift * PROFILE_STEP,
-        peak,
-        width,
-    ))
+    edge_offset_f32_slow(
+        plane, start, step, radius, min_step, n, interior, centroid, ramp,
+    )
 }
 
 /// Total least squares line through `points`.
@@ -1502,7 +1593,23 @@ fn fit_line_unweighted(points: &[PointF]) -> Line {
         sum_x += point.x;
         sum_y += point.y;
     }
-    let inv_n = 1.0 / points.len() as f32;
+    const INV_N: [f32; 9] = [
+        0.0,
+        1.0,
+        0.5,
+        1.0 / 3.0,
+        0.25,
+        0.2,
+        1.0 / 6.0,
+        1.0 / 7.0,
+        0.125,
+    ];
+    let n = points.len();
+    let inv_n = if n < INV_N.len() {
+        INV_N[n]
+    } else {
+        1.0 / n as f32
+    };
     let mean = PointF {
         x: sum_x * inv_n,
         y: sum_y * inv_n,
@@ -1731,27 +1838,34 @@ fn fit_wide_side_robust_slow(
 /// `[[sxx, sxy], [sxy, syy]]`, matching `(0.5 * (2*sxy).atan2(sxx - syy))`
 /// without invoking `atan2` or `sin_cos` (which pull in software `f64` math
 /// under `no_std`).
+///
+/// Uses the direct half-angle eigenvector `(d + r, b)` (`d >= 0`) /
+/// `(|b|, sign(b) * (r - d))` (`d < 0`) normalized once (`1 fdiv.s + 2 fsqrt.s`
+/// instead of `3 fdiv.s + 2 fsqrt.s`), rescaling only on extreme magnitudes.
 #[inline(always)]
 fn principal_unit_dir(sxx: f32, sxy: f32, syy: f32) -> PointF {
-    let d = sxx - syy;
-    let b = 2.0 * sxy;
+    let mut d = sxx - syy;
+    let mut b = 2.0 * sxy;
     let scale = d.abs().max(b.abs());
     if scale == 0.0 || !scale.is_finite() {
         return PointF { x: 1.0, y: 0.0 };
     }
-    let inv = 1.0 / scale;
-    let ds = d * inv;
-    let bs = b * inv;
-    let r = (ds * ds + bs * bs).sqrt();
-    if ds >= 0.0 {
-        let cos = (0.5 * (1.0 + ds / r)).sqrt();
-        let sin = (0.5 * bs) / (r * cos);
-        PointF { x: cos, y: sin }
+    if !(1e-15..=1e15).contains(&scale) {
+        let inv = 1.0 / scale;
+        d *= inv;
+        b *= inv;
+    }
+    let r = (d * d + b * b).sqrt();
+    let (vx, vy) = if d >= 0.0 {
+        (d + r, b)
     } else {
-        let sin_mag = (0.5 * (1.0 - ds / r)).sqrt();
-        let sin = if bs < 0.0 { -sin_mag } else { sin_mag };
-        let cos = (0.5 * bs.abs()) / (r * sin_mag);
-        PointF { x: cos, y: sin }
+        let vy_mag = r - d;
+        (b.abs(), if b < 0.0 { -vy_mag } else { vy_mag })
+    };
+    let inv_len = 1.0 / (vx * vx + vy * vy).sqrt();
+    PointF {
+        x: vx * inv_len,
+        y: vy * inv_len,
     }
 }
 

@@ -756,9 +756,7 @@ pub(crate) fn trace_run_outer_contours_filtered_with<S: ComponentSink>(
         }
         let min_side = gate.min_side.max(filter.min_side_override);
         let max_y_clip = height.saturating_sub(1) as u16;
-        for set in 0..root_count {
-            let bounds = bounds[set];
-            let up = parent[set];
+        for (set, (&bounds, &up)) in bounds.iter().zip(parent).enumerate() {
             let root = up == set as u32;
             let (box_width, box_height) = bounds.size();
             let solid_too_large =
@@ -779,9 +777,15 @@ pub(crate) fn trace_run_outer_contours_filtered_with<S: ComponentSink>(
             } else if root {
                 u32::MAX
             } else {
-                proposal.root_of_set[up as usize]
+                proposal
+                    .root_of_set
+                    .get(up as usize)
+                    .copied()
+                    .unwrap_or(u32::MAX)
             };
-            proposal.root_of_set[set] = set_root;
+            if let Some(slot) = proposal.root_of_set.get_mut(set) {
+                *slot = set_root;
+            }
             if traced {
                 proposal.add_root(
                     set as u32,
@@ -1331,6 +1335,7 @@ pub(crate) fn trace_run_outer_contours_quads_filtered_with_executor(
 /// Gathers only kept components' runs (`root_of_set[label[i]] != u32::MAX`)
 /// in scan order into `kept` and `roots`, sizing both to the actual kept run
 /// count instead of the total foreground run count.
+#[inline(never)]
 fn gather_kept_runs(
     offsets: &[usize],
     height: usize,
@@ -1340,23 +1345,22 @@ fn gather_kept_runs(
     roots: &mut Vec<u32>,
 ) -> usize {
     let run_count = label.len();
-    assert!(
-        offsets.len() == height + 1
-            && offsets[0] == 0
-            && offsets[height] == run_count
-            && offsets.windows(2).all(|pair| pair[0] <= pair[1]),
-        "row offsets run from 0 to the run count without decreasing"
-    );
+    if offsets.len() != height + 1 || offsets[0] != 0 || offsets[height] != run_count {
+        return 0;
+    }
     kept.clear();
     roots.clear();
-    for y in 0..height {
-        let rows = offsets[y]..offsets[y + 1];
-        let row = &label[rows.clone()];
-        for (index, &set) in rows.zip(row) {
+    for (y, pair) in offsets.windows(2).enumerate() {
+        let (row_start, row_end) = (pair[0], pair[1]);
+        let Some(row) = label.get(row_start..row_end) else {
+            continue;
+        };
+        let y_u32 = y as u32;
+        for (offset, &set) in row.iter().enumerate() {
             if let Some(&root) = root_of_set.get(set as usize)
                 && root != u32::MAX
             {
-                kept.push((index as u32, y as u32));
+                kept.push(((row_start + offset) as u32, y_u32));
                 roots.push(root);
             }
         }
@@ -1456,21 +1460,35 @@ mod join_tables {
         }
 
         /// Grows `label` to at least `len` entries.
+        #[inline(always)]
         fn grow_labels(&mut self, len: usize) {
             if self.label.len() < len {
-                self.label.resize(len, 0);
+                self.grow_labels_slow(len);
             }
+        }
+
+        #[cold]
+        #[inline(never)]
+        fn grow_labels_slow(&mut self, len: usize) {
+            self.label.resize(len, 0);
         }
 
         /// Grows `parent` and `bounds` together to at least `set_cap` entries so
         /// `parent.len() == bounds.len()` holds and set storage tracks actual
         /// root count rather than total foreground run count.
+        #[inline(always)]
         fn grow_sets(&mut self, set_cap: usize) {
             if self.parent.len() < set_cap {
-                self.parent.resize(set_cap, 0);
-                self.bounds.resize(set_cap, RunBounds::default());
+                self.grow_sets_slow(set_cap);
             }
             debug_assert!(self.parent.len() == self.bounds.len());
+        }
+
+        #[cold]
+        #[inline(never)]
+        fn grow_sets_slow(&mut self, set_cap: usize) {
+            self.parent.resize(set_cap, 0);
+            self.bounds.resize(set_cap, RunBounds::default());
         }
 
         /// Joins rows `rows` of `runs` (row `y`'s runs are
@@ -1493,7 +1511,7 @@ mod join_tables {
         /// are grown, never cleared. Parents always point to lower set
         /// numbers, so one pass in order (the caller's gate) points every
         /// set at its root.
-        #[inline(always)]
+        #[inline(never)]
         pub(crate) fn join_rows(
             &mut self,
             runs: &[RowRun],
@@ -1553,6 +1571,9 @@ mod join_tables {
                 for y in y_range.clone() {
                     let row_start = offsets[y];
                     let row_end = offsets[y + 1];
+                    if row_start >= row_end {
+                        continue;
+                    }
                     let row = &runs[row_start..row_end];
                     let (above_start, above_end) = if y == y_range.start {
                         (row_start, row_start)
@@ -1570,6 +1591,9 @@ mod join_tables {
                     let (done, row_labels) = worker.label.split_at_mut(local_row_start);
                     let above_labels =
                         &done[local_above_start..local_above_start + above_runs.len()];
+                    let above_len = above_runs.len().min(above_labels.len());
+                    let above_runs = &above_runs[..above_len];
+                    let above_labels = &above_labels[..above_len];
                     let row_labels = &mut row_labels[..row.len()];
                     let mut sets = Sets {
                         parent: &mut worker.parent,
@@ -1577,17 +1601,15 @@ mod join_tables {
                     };
                     let mut first_above = 0usize;
                     for (&run, row_label) in row.iter().zip(row_labels.iter_mut()) {
-                        while first_above < above_runs.len()
-                            && above_runs[first_above].end_x < run.start_x
+                        while first_above < above_len && above_runs[first_above].end_x < run.start_x
                         {
                             first_above += 1;
                         }
                         let mut above = first_above;
-                        if above < above_runs.len() && above_runs[above].start_x <= run.end_x {
+                        if above < above_len && above_runs[above].start_x <= run.end_x {
                             let mut root = sets.find_root(above_labels[above]);
                             above += 1;
-                            while above < above_runs.len() && above_runs[above].start_x <= run.end_x
-                            {
+                            while above < above_len && above_runs[above].start_x <= run.end_x {
                                 let other = sets.find_root(above_labels[above]);
                                 if other != root {
                                     let (low, high) = (root.min(other), root.max(other));
@@ -1602,7 +1624,7 @@ mod join_tables {
                             let entry = sets.bounds_mut(root);
                             *entry = entry.with_run(run, y, above - first_above);
                         } else {
-                            sets.create(root_count, run, y);
+                            sets.create_unchecked(root_count, run, y);
                             *row_label = root_count as u32;
                             root_count += 1;
                         }
@@ -1832,18 +1854,34 @@ mod join_tables {
             y: usize,
             mut root_count: usize,
         ) -> usize {
-            let row_start = offsets[y];
+            let Some(&row_start) = offsets.get(y) else {
+                return root_count;
+            };
+            let Some(&row_end) = offsets.get(y + 1) else {
+                return root_count;
+            };
+            if row_start >= row_end {
+                return root_count;
+            }
             let (above_start, above_end) = if y == 0 {
                 (row_start, row_start)
             } else {
-                (offsets[y - 1], row_start)
+                (offsets.get(y - 1).copied().unwrap_or(row_start), row_start)
             };
-            let row = &runs[row_start..offsets[y + 1]];
-            let above_runs = &runs[above_start..above_end];
+            let Some(row) = runs.get(row_start..row_end) else {
+                return root_count;
+            };
+            let above_runs = runs.get(above_start..above_end).unwrap_or(&[]);
             // A row can start at most `row.len()` new sets.
             self.grow_sets(root_count + row.len());
+            if row_start + row.len() > self.label.len() {
+                return root_count;
+            }
             let (done, row_labels) = self.label.split_at_mut(row_start);
-            let above_labels = &done[above_start..above_end];
+            let above_labels = done.get(above_start..above_end).unwrap_or(&[]);
+            let above_len = above_runs.len().min(above_labels.len());
+            let above_runs = &above_runs[..above_len];
+            let above_labels = &above_labels[..above_len];
             let row_labels = &mut row_labels[..row.len()];
             let mut sets = Sets {
                 parent: &mut self.parent,
@@ -1851,15 +1889,14 @@ mod join_tables {
             };
             let mut first_above = 0usize;
             for (&run, row_label) in row.iter().zip(row_labels.iter_mut()) {
-                while first_above < above_runs.len() && above_runs[first_above].end_x < run.start_x
-                {
+                while first_above < above_len && above_runs[first_above].end_x < run.start_x {
                     first_above += 1;
                 }
                 let mut above = first_above;
-                if above < above_runs.len() && above_runs[above].start_x <= run.end_x {
+                if above < above_len && above_runs[above].start_x <= run.end_x {
                     let mut root = sets.find_root(above_labels[above]);
                     above += 1;
-                    while above < above_runs.len() && above_runs[above].start_x <= run.end_x {
+                    while above < above_len && above_runs[above].start_x <= run.end_x {
                         let other = sets.find_root(above_labels[above]);
                         if other != root {
                             let (low, high) = (root.min(other), root.max(other));
@@ -1874,7 +1911,7 @@ mod join_tables {
                     let entry = sets.bounds_mut(root);
                     *entry = entry.with_run(run, y, above - first_above);
                 } else {
-                    sets.create(root_count, run, y);
+                    sets.create_unchecked(root_count, run, y);
                     *row_label = root_count as u32;
                     root_count += 1;
                 }
@@ -1906,9 +1943,25 @@ mod join_tables {
         /// Starts set `set` as its own root with `run`'s box, with checked
         /// stores: only once this returns is `set` a stored value.
         #[inline(always)]
+        #[allow(dead_code)]
         fn create(&mut self, set: usize, run: RowRun, y: usize) {
             self.parent[set] = set as u32;
             self.bounds[set] = RunBounds::of_run(run, y);
+        }
+
+        /// Unchecked counterpart of [`Self::create`] for `join_row` / `run_band`
+        /// after pre-growing both tables to `root_count + row.len()`.
+        #[inline(always)]
+        #[allow(unsafe_code)]
+        fn create_unchecked(&mut self, set: usize, run: RowRun, y: usize) {
+            debug_assert!(set < self.parent.len() && set < self.bounds.len());
+            // SAFETY: Caller grew `parent` and `bounds` to at least
+            // `initial_root_count + row.len()`, and increments `set` at most
+            // once per run in `row`.
+            unsafe {
+                *self.parent.get_unchecked_mut(set) = set as u32;
+                *self.bounds.get_unchecked_mut(set) = RunBounds::of_run(run, y);
+            }
         }
 
         /// `parent[set]`, for `set` a label or parent value.

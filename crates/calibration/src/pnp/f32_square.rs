@@ -86,6 +86,56 @@ pub(super) fn sqrt_nonneg_f32(x: f32) -> f32 {
     }
 }
 
+/// 8-way batch reciprocal (`[1/z0, ..., 1/z7]`) using Montgomery's trick
+/// (1 `fdiv.s` instead of 8 `fdiv.s`). Returns `None` if any `z` is non-finite
+/// or `<= 1e-6`.
+#[inline(always)]
+pub(super) fn inv_z8_f32(z: [f32; 8]) -> Option<[f32; 8]> {
+    let [z0, z1, z2, z3, z4, z5, z6, z7] = z;
+    if !(z0 > 1e-6
+        && z1 > 1e-6
+        && z2 > 1e-6
+        && z3 > 1e-6
+        && z4 > 1e-6
+        && z5 > 1e-6
+        && z6 > 1e-6
+        && z7 > 1e-6)
+        || !(z0 + z1 + z2 + z3 + z4 + z5 + z6 + z7).is_finite()
+    {
+        return None;
+    }
+    let p01 = z0 * z1;
+    let p23 = z2 * z3;
+    let p45 = z4 * z5;
+    let p67 = z6 * z7;
+    let p0123 = p01 * p23;
+    let p4567 = p45 * p67;
+    let total = p0123 * p4567;
+    if !(total > 0.0 && total.is_finite()) {
+        // Underflow/overflow on extreme depths: fall back to two 4-way batches.
+        let a = inv_z4_f32([z0, z1, z2, z3])?;
+        let b = inv_z4_f32([z4, z5, z6, z7])?;
+        return Some([a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3]]);
+    }
+    let inv_all = 1.0 / total;
+    let inv_0123 = p4567 * inv_all;
+    let inv_4567 = p0123 * inv_all;
+    let inv_01 = p23 * inv_0123;
+    let inv_23 = p01 * inv_0123;
+    let inv_45 = p67 * inv_4567;
+    let inv_67 = p45 * inv_4567;
+    Some([
+        z1 * inv_01,
+        z0 * inv_01,
+        z3 * inv_23,
+        z2 * inv_23,
+        z5 * inv_45,
+        z4 * inv_45,
+        z7 * inv_67,
+        z6 * inv_67,
+    ])
+}
+
 /// 4-way batch reciprocal (`[1/z0, 1/z1, 1/z2, 1/z3]`) using Montgomery's trick
 /// (1 `fdiv.s` + 8 `fmul.s` instead of 4 `fdiv.s`). Returns `None` if any `z`
 /// is non-finite or `<= 1e-6`.
@@ -287,6 +337,29 @@ impl PreparedCameraF32 {
         }
     }
 
+    #[cold]
+    #[inline(never)]
+    fn distort_norms_cold(&self, norms: &mut [[f32; 2]]) {
+        match self.mode {
+            LensModeF32::PinholeUndistorted => {}
+            LensModeF32::PinholeRadial5 => {
+                for n in norms {
+                    *n = distort_pinhole_f32::<false>(*n, &self.cal);
+                }
+            }
+            LensModeF32::PinholeRational => {
+                for n in norms {
+                    *n = distort_pinhole_f32::<true>(*n, &self.cal);
+                }
+            }
+            LensModeF32::Fisheye => {
+                for n in norms {
+                    *n = distort_fisheye_f32(*n, &self.cal);
+                }
+            }
+        }
+    }
+
     /// Projects four camera-frame 3D points using one shared 4-way batch depth
     /// inversion (`1 fdiv.s` instead of `4`) and a single hoisted lens-mode
     /// dispatch so the undistorted pinhole path stays compact in I-cache.
@@ -299,23 +372,8 @@ impl PreparedCameraF32 {
             [pts[2][0] * inv_z[2], pts[2][1] * inv_z[2]],
             [pts[3][0] * inv_z[3], pts[3][1] * inv_z[3]],
         ];
-        match self.mode {
-            LensModeF32::PinholeUndistorted => {}
-            LensModeF32::PinholeRadial5 => {
-                for n in &mut norms {
-                    *n = distort_pinhole_f32::<false>(*n, &self.cal);
-                }
-            }
-            LensModeF32::PinholeRational => {
-                for n in &mut norms {
-                    *n = distort_pinhole_f32::<true>(*n, &self.cal);
-                }
-            }
-            LensModeF32::Fisheye => {
-                for n in &mut norms {
-                    *n = distort_fisheye_f32(*n, &self.cal);
-                }
-            }
+        if self.mode != LensModeF32::PinholeUndistorted {
+            self.distort_norms_cold(&mut norms);
         }
         let fx = self.cal.fx;
         let fy = self.cal.fy;
@@ -352,6 +410,47 @@ impl PreparedCameraF32 {
         if !(out[0].0 + out[0].1 + out[1].0 + out[1].1 + out[2].0 + out[2].1 + out[3].0 + out[3].1)
             .is_finite()
         {
+            return None;
+        }
+        Some(out)
+    }
+
+    /// Projects eight camera-frame 3D points (e.g. an AR wireframe cube) using
+    /// one shared 8-way Montgomery depth inversion (`1 fdiv.s` instead of `8`)
+    /// and a single hoisted lens-mode dispatch.
+    #[inline]
+    pub(super) fn project_eight(&self, pts: [[f32; 3]; 8]) -> Option<[(f32, f32); 8]> {
+        let inv_z = inv_z8_f32([
+            pts[0][2], pts[1][2], pts[2][2], pts[3][2], pts[4][2], pts[5][2], pts[6][2], pts[7][2],
+        ])?;
+        let mut norms = core::array::from_fn::<[f32; 2], 8, _>(|i| {
+            [pts[i][0] * inv_z[i], pts[i][1] * inv_z[i]]
+        });
+        if self.mode != LensModeF32::PinholeUndistorted {
+            self.distort_norms_cold(&mut norms);
+        }
+        let fx = self.cal.fx;
+        let fy = self.cal.fy;
+        let cx = self.cal.cx;
+        let cy = self.cal.cy;
+        let skew = self.cal.skew;
+        let out = if self.has_skew {
+            core::array::from_fn::<(f32, f32), 8, _>(|i| {
+                (
+                    fx * norms[i][0] + skew * norms[i][1] + cx,
+                    fy * norms[i][1] + cy,
+                )
+            })
+        } else {
+            core::array::from_fn::<(f32, f32), 8, _>(|i| {
+                (fx * norms[i][0] + cx, fy * norms[i][1] + cy)
+            })
+        };
+        let mut sum = 0.0f32;
+        for &(u, v) in &out {
+            sum += u + v;
+        }
+        if !sum.is_finite() {
             return None;
         }
         Some(out)
@@ -412,6 +511,24 @@ pub struct Se3TransformF32 {
 }
 
 impl Se3TransformF32 {
+    /// Builds a rigid transform directly from an already-normalized unit
+    /// quaternion `[x, y, z, w]` (skipping a redundant `fsqrt.s + fdiv.s`).
+    #[inline]
+    pub(super) fn from_unit_quaternion_xyzw(unit_xyzw: [f32; 4], translation: [f32; 3]) -> Self {
+        let [x, y, z, w] = unit_xyzw;
+        let (xx, yy, zz) = (x * x, y * y, z * z);
+        let (xy, xz, yz) = (x * y, x * z, y * z);
+        let (wx, wy, wz) = (w * x, w * y, w * z);
+        Self {
+            rotation: [
+                [1.0 - 2.0 * (yy + zz), 2.0 * (xy - wz), 2.0 * (xz + wy)],
+                [2.0 * (xy + wz), 1.0 - 2.0 * (xx + zz), 2.0 * (yz - wx)],
+                [2.0 * (xz - wy), 2.0 * (yz + wx), 1.0 - 2.0 * (xx + yy)],
+            ],
+            translation,
+        }
+    }
+
     /// Builds a rigid transform from a unit quaternion `[x, y, z, w]` (matching
     /// `eidos_aruco::TagPose::rotation`) and translation `[tx, ty, tz]` in pure
     /// `f32`, normalizing the quaternion first. Returns `None` if any component
@@ -427,18 +544,10 @@ impl Se3TransformF32 {
             return None;
         }
         let inv = rsqrt_positive_f32(norm_sq);
-        let (x, y, z, w) = (qx * inv, qy * inv, qz * inv, qw * inv);
-        let (xx, yy, zz) = (x * x, y * y, z * z);
-        let (xy, xz, yz) = (x * y, x * z, y * z);
-        let (wx, wy, wz) = (w * x, w * y, w * z);
-        Some(Self {
-            rotation: [
-                [1.0 - 2.0 * (yy + zz), 2.0 * (xy - wz), 2.0 * (xz + wy)],
-                [2.0 * (xy + wz), 1.0 - 2.0 * (xx + zz), 2.0 * (yz - wx)],
-                [2.0 * (xz - wy), 2.0 * (yz + wx), 1.0 - 2.0 * (xx + yy)],
-            ],
+        Some(Self::from_unit_quaternion_xyzw(
+            [qx * inv, qy * inv, qz * inv, qw * inv],
             translation,
-        })
+        ))
     }
 
     /// Transforms an object-frame 3D point into the camera frame (`R * p + t`).
@@ -532,7 +641,13 @@ impl Se3TransformF32 {
             )
         };
         let norm_sq = x * x + y * y + z * z + w * w;
-        if norm_sq > 0.0 && norm_sq.is_finite() {
+        if (norm_sq - 1.0).abs() < 1e-2 {
+            // Orthogonal SO(3) rotation matrices already yield `norm_sq ~= 1.0`;
+            // one Newton-Raphson step (`1.5 - 0.5 * norm_sq`) achieves full
+            // 24-bit `f32` precision with zero `fsqrt.s` and zero `fdiv.s`.
+            let inv = 1.5 - 0.5 * norm_sq;
+            [x * inv, y * inv, z * inv, w * inv]
+        } else if norm_sq > 0.0 && norm_sq.is_finite() {
             let inv = rsqrt_positive_f32(norm_sq);
             [x * inv, y * inv, z * inv, w * inv]
         } else {
@@ -776,18 +891,18 @@ pub fn project_se3_cube_prepared_f32(
         t[2] - hx[2] + hy[2],
     ];
 
-    let top = [
+    let pts = [
+        b0,
+        b1,
+        b2,
+        b3,
         [b0[0] - hz[0], b0[1] - hz[1], b0[2] - hz[2]],
         [b1[0] - hz[0], b1[1] - hz[1], b1[2] - hz[2]],
         [b2[0] - hz[0], b2[1] - hz[1], b2[2] - hz[2]],
         [b3[0] - hz[0], b3[1] - hz[1], b3[2] - hz[2]],
     ];
 
-    let base_px = calibration.project_four([b0, b1, b2, b3])?;
-    let top_px = calibration.project_four(top)?;
-    Some([
-        base_px[0], base_px[1], base_px[2], base_px[3], top_px[0], top_px[1], top_px[2], top_px[3],
-    ])
+    calibration.project_eight(pts)
 }
 
 /// The two closed-form IPPE poses of a square of edge `side` whose corners
