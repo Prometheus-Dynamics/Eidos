@@ -44,7 +44,7 @@ fn time_transform_call_overhead() {
             let crop = best_ns(iterations, || {
                 cropper
                     .apply(CropArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut half,
                         rect: RectI {
                             x: (width / 4) as i32,
@@ -59,7 +59,7 @@ fn time_transform_call_overhead() {
             let flip = best_ns(iterations, || {
                 flipper
                     .apply(FlipArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut same,
                         axis: FlipAxis::Vertical,
                     })
@@ -69,7 +69,7 @@ fn time_transform_call_overhead() {
             let rotate = best_ns(iterations, || {
                 rotator
                     .apply(RotateArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut turned,
                         rotation: Rotation::Rotate270,
                     })
@@ -79,7 +79,7 @@ fn time_transform_call_overhead() {
             let area = best_ns(iterations, || {
                 resizer
                     .apply(ResizeArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut half,
                         interpolation: Interpolation::Area,
                     })

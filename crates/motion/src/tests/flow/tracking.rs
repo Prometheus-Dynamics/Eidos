@@ -88,8 +88,8 @@ fn track(
 ) -> Vec<SparseFlowObservation> {
     track_sparse_lucas_kanade(
         SparseLucasKanadeArgs {
-            prev,
-            current,
+            prev: prev.into(),
+            current: current.into(),
             points,
         },
         config,
@@ -244,8 +244,8 @@ fn lucas_kanade_guesses_start_the_search_and_lost_guesses_are_out_of_bounds() {
     let mut tracker = SparseLucasKanade::new(config);
     let mut out = Vec::new();
     let args = || SparseLucasKanadeArgs {
-        prev: &prev,
-        current: &current,
+        prev: (&prev).into(),
+        current: (&current).into(),
         points: &points,
     };
     tracker
@@ -293,8 +293,8 @@ fn lucas_kanade_validates_points_and_config() {
         SparseLucasKanade::new(SparseLucasKanadeConfig::default())
             .track_into(
                 SparseLucasKanadeArgs {
-                    prev: &prev,
-                    current: &current,
+                    prev: (&prev).into(),
+                    current: (&current).into(),
                     points: &outside,
                 },
                 &mut Vec::new(),
@@ -309,8 +309,8 @@ fn lucas_kanade_validates_points_and_config() {
     assert!(
         track_sparse_lucas_kanade(
             SparseLucasKanadeArgs {
-                prev: &prev,
-                current: &current,
+                prev: (&prev).into(),
+                current: (&current).into(),
                 points: &inside,
             },
             zero_window,
@@ -442,8 +442,8 @@ fn companion_pyramids_track_identically_to_the_internal_pyramid() {
             chained
                 .track_chained_pyramid_into(
                     SparseLucasKanadeArgs {
-                        prev: &with[step],
-                        current: &with[step + 1],
+                        prev: (&with[step]).into(),
+                        current: (&with[step + 1]).into(),
                         points: &points,
                     },
                     Some(&with_levels[step]),
@@ -490,8 +490,8 @@ fn reversed_calls_on_levels_read_in_place_match_track_into() {
         chained
             .track_chained_pyramid_into(
                 SparseLucasKanadeArgs {
-                    prev,
-                    current,
+                    prev: prev.into(),
+                    current: current.into(),
                     points: &points,
                 },
                 Some(&with_levels[step]),
@@ -506,8 +506,8 @@ fn reversed_calls_on_levels_read_in_place_match_track_into() {
         chained
             .track_reversed_chained_into(
                 SparseLucasKanadeArgs {
-                    prev: current,
-                    current: prev,
+                    prev: current.into(),
+                    current: prev.into(),
                     points: &ends,
                 },
                 generation(step as u64 + 2),
@@ -537,8 +537,8 @@ fn chained_tracking_reuses_the_pyramid_and_matches_track_into() {
     chained
         .track_chained_into(
             SparseLucasKanadeArgs {
-                prev: &a,
-                current: &b,
+                prev: (&a).into(),
+                current: (&b).into(),
                 points: &points,
             },
             generation(1),
@@ -550,8 +550,8 @@ fn chained_tracking_reuses_the_pyramid_and_matches_track_into() {
     chained
         .track_chained_into(
             SparseLucasKanadeArgs {
-                prev: &b,
-                current: &c,
+                prev: (&b).into(),
+                current: (&c).into(),
                 points: &points,
             },
             generation(2),
@@ -566,8 +566,8 @@ fn chained_tracking_reuses_the_pyramid_and_matches_track_into() {
     chained
         .track_chained_into(
             SparseLucasKanadeArgs {
-                prev: &a,
-                current: &b,
+                prev: (&a).into(),
+                current: (&b).into(),
                 points: &points,
             },
             generation(7),
@@ -596,7 +596,7 @@ fn a_second_call_on_the_held_pair_builds_nothing() {
     };
     chained
         .track_chained_into(
-            pair(&a, &b, &points),
+            pair((&a).into(), (&b).into(), &points),
             generation(1),
             generation(2),
             &mut out,
@@ -605,13 +605,18 @@ fn a_second_call_on_the_held_pair_builds_nothing() {
     // The same generations again: the held pyramids answer, so frames the
     // caller passes are not read (here deliberately wrong ones).
     chained
-        .track_chained_into(pair(&c, &c, &more), generation(1), generation(2), &mut out)
+        .track_chained_into(
+            pair((&c).into(), (&c).into(), &more),
+            generation(1),
+            generation(2),
+            &mut out,
+        )
         .expect("same pair");
     assert_eq!(out, track(&a, &b, &more, config));
     // The chain goes on from the held current frame.
     chained
         .track_chained_into(
-            pair(&c, &c, &points),
+            pair((&c).into(), (&c).into(), &points),
             generation(2),
             generation(3),
             &mut out,

@@ -67,14 +67,14 @@ pub enum LocalStatistic {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct LocalFilterParams {
     /// Window radius in pixels.
-    #[param(default = 1, range(1, 15))]
+    #[param(default = 1, range(1, 15), unit = "px")]
     pub radius: u32,
     /// Window statistic.
     #[param(default = LocalStatistic::Median)]
     pub statistic: LocalStatistic,
     /// Percentile of the `rank` statistic: 0 the smallest value of the
     /// window, 100 the largest.
-    #[param(default = 0, range(0, 100))]
+    #[param(default = 0, range(0, 100), unit = "%")]
     pub rank: u8,
     /// Pixels outside the frame.
     #[param(default = BorderMode::Reflect101)]
@@ -178,7 +178,7 @@ struct ConvolveF32Op {
 
 impl CatalogOp for ConvolveF32Op {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let kernel = inputs.get::<F32KernelConfig>(1)?;
         if self
             .op
@@ -191,7 +191,7 @@ impl CatalogOp for ConvolveF32Op {
             return Ok(());
         };
         let dst = outputs.get::<FrameLease>(0)?;
-        let (width, height) = frame_size(src);
+        let (width, height) = frame_size(&src);
         ensure_frame(dst, FourCc::R8, width, height)?;
         stamp(dst, src);
         self.lender
@@ -209,14 +209,14 @@ struct ApplyLutOp {
 
 impl CatalogOp for ApplyLutOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let table = inputs.get::<[u8; 256]>(1)?;
         if *table != self.table {
             self.table = *table;
             self.op = ApplyLut::new(*table);
         }
         let dst = outputs.get::<FrameLease>(0)?;
-        let (width, height) = frame_size(src);
+        let (width, height) = frame_size(&src);
         ensure_frame(dst, FourCc::R8, width, height)?;
         stamp(dst, src);
         eidos_frame::catalog::copy_luma(src, dst)?;
@@ -234,8 +234,8 @@ struct GradientOp {
 
 impl CatalogOp for GradientOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
-        let (width, height) = frame_size(src);
+        let src = inputs.frame(0)?;
+        let (width, height) = frame_size(&src);
         let (magnitude, orientation) = outputs.pair::<FrameLease, FrameLease>()?;
         for dst in [&mut *magnitude, &mut *orientation] {
             ensure_frame(dst, FourCc::R8, width, height)?;
@@ -270,10 +270,10 @@ struct NonMaxOp {
 
 impl CatalogOp for NonMaxOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let magnitude_in = inputs.get::<FrameLease>(0)?;
-        let orientation_in = inputs.get::<FrameLease>(1)?;
-        let (width, height) = frame_size(magnitude_in);
-        if frame_size(orientation_in) != (width, height) {
+        let magnitude_in = inputs.frame(0)?;
+        let orientation_in = inputs.frame(1)?;
+        let (width, height) = frame_size(&magnitude_in);
+        if frame_size(&orientation_in) != (width, height) {
             return Err(EidosError::IncompatibleFrames {
                 reason: "magnitude and orientation sizes differ",
             });
@@ -306,7 +306,7 @@ struct PyramidOp {
 
 impl CatalogOp for PyramidOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let pyramid = outputs.get::<ImagePyramidOutput>(0)?;
         self.op
             .apply_into(FrameToOwnedPyramidArgs { src }, pyramid)?;

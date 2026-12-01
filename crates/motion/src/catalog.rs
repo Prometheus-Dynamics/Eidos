@@ -12,7 +12,7 @@ use eidos_core::catalog::{
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 use eidos_core::{
-    CvOperationId, EidosError, FourCc, FrameLease, HeatMapFrame, MaskFrame, MotionMask,
+    CvOperationId, EidosError, FourCc, FrameLease, FrameRef, HeatMapFrame, MaskFrame, MotionMask,
 };
 use eidos_frame::LumaPolicy;
 use eidos_frame::catalog::{
@@ -106,10 +106,10 @@ impl HighlightParams {
 #[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
 pub struct SparseFlowParams {
     /// Pixels between tracked grid points (the first is half a spacing in).
-    #[param(default = 16, range(2, 1024))]
+    #[param(default = 16, range(2, 1024), unit = "px")]
     pub spacing: u32,
     /// The tracking window is `2 * window_radius + 1` pixels square.
-    #[param(default = 7, range(1, 63))]
+    #[param(default = 7, range(1, 63), unit = "px")]
     pub window_radius: u32,
     /// Pyramid levels including the full-size one (OpenCV's `maxLevel + 1`).
     #[param(default = 3, range(1, 8))]
@@ -118,7 +118,7 @@ pub struct SparseFlowParams {
     #[param(default = 10, range(1, 1000))]
     pub max_iterations: u16,
     /// A step at most this long, in pixels, ends a level.
-    #[param(default = 0.01, range(0.000001, 10.0))]
+    #[param(default = 0.01, range(0.000001, 10.0), unit = "px")]
     pub epsilon: f32,
     /// OpenCV's `minEigThreshold`: weaker windows are low texture.
     #[param(default = 0.0001, range(0.0, 1.0))]
@@ -142,13 +142,13 @@ impl SparseFlowParams {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct BlockFlowParams {
     /// Blocks are `2 * block_radius + 1` pixels square.
-    #[param(default = 4, range(1, 32))]
+    #[param(default = 4, range(1, 32), unit = "px")]
     pub block_radius: u32,
     /// Largest displacement searched along each axis, in pixels.
-    #[param(default = 8, range(1, 64))]
+    #[param(default = 8, range(1, 64), unit = "px")]
     pub search_radius: u32,
     /// Pixels between grid points.
-    #[param(default = 8, range(1, 1024))]
+    #[param(default = 8, range(1, 1024), unit = "px")]
     pub stride: u32,
 }
 
@@ -172,15 +172,15 @@ pub struct PreviousLuma {
 
 impl PreviousLuma {
     /// The stored luma when it has `frame`'s size.
-    pub fn of_size(&self, frame: &FrameLease) -> Option<&FrameLease> {
+    pub fn of_size(&self, frame: FrameRef<'_>) -> Option<&FrameLease> {
         self.luma
             .as_ref()
-            .filter(|luma| frame_size(luma) == frame_size(frame))
+            .filter(|luma| frame_size(*luma) == frame_size(&frame))
     }
 
     /// Stores the luma of `frame` for the next call.
-    pub fn store(&mut self, frame: &FrameLease) -> EidosResult<()> {
-        let (width, height) = frame_size(frame);
+    pub fn store(&mut self, frame: FrameRef<'_>) -> EidosResult<()> {
+        let (width, height) = frame_size(&frame);
         let luma = match &mut self.luma {
             Some(luma) => luma,
             empty => empty.insert(eidos_frame::allocate(FourCc::R8, width, height)?),
@@ -196,14 +196,14 @@ struct DifferenceMaskOp<Op> {
     op: Op,
     previous: PreviousLuma,
     lender: Lender<MotionMask>,
-    apply: fn(&mut Op, &FrameLease, &FrameLease, &mut MotionMask) -> EidosResult<()>,
+    apply: fn(&mut Op, FrameRef<'_>, FrameRef<'_>, &mut MotionMask) -> EidosResult<()>,
 }
 
 impl<Op: Send> CatalogOp for DifferenceMaskOp<Op> {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let frame = inputs.get::<FrameLease>(0)?;
+        let frame = inputs.frame(0)?;
         let dst = outputs.get::<MaskFrame>(0)?;
-        let (width, height) = frame_size(frame);
+        let (width, height) = frame_size(&frame);
         ensure_mask(dst, width, height)?;
         stamp(dst.as_frame_mut(), frame);
         let Self {
@@ -213,9 +213,9 @@ impl<Op: Send> CatalogOp for DifferenceMaskOp<Op> {
             apply,
         } = self;
         match previous.of_size(frame) {
-            Some(prev) => {
-                lender.lend(dst.as_frame_mut(), |motion| apply(op, prev, frame, motion))?
-            }
+            Some(prev) => lender.lend(dst.as_frame_mut(), |motion| {
+                apply(op, prev.into(), frame, motion)
+            })?,
             None => clear(dst.as_frame_mut())?,
         }
         previous.store(frame)
@@ -224,7 +224,7 @@ impl<Op: Send> CatalogOp for DifferenceMaskOp<Op> {
 
 fn difference_mask<Op: Send + 'static>(
     op: Op,
-    apply: fn(&mut Op, &FrameLease, &FrameLease, &mut MotionMask) -> EidosResult<()>,
+    apply: fn(&mut Op, FrameRef<'_>, FrameRef<'_>, &mut MotionMask) -> EidosResult<()>,
 ) -> EidosResult<Box<dyn CatalogOp>> {
     boxed(DifferenceMaskOp {
         op,
@@ -243,9 +243,9 @@ struct AbsoluteDifferenceOp {
 
 impl CatalogOp for AbsoluteDifferenceOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let frame = inputs.get::<FrameLease>(0)?;
+        let frame = inputs.frame(0)?;
         let dst = outputs.get::<FrameLease>(0)?;
-        let (width, height) = frame_size(frame);
+        let (width, height) = frame_size(&frame);
         ensure_frame(dst, FourCc::R8, width, height)?;
         stamp(dst, frame);
         let Self {
@@ -256,7 +256,7 @@ impl CatalogOp for AbsoluteDifferenceOp {
         match previous.of_size(frame) {
             Some(prev) => lender.lend(dst, |heat| {
                 op.apply(AbsoluteDifferenceArgs {
-                    prev,
+                    prev: prev.into(),
                     current: frame,
                     dst: heat,
                 })
@@ -275,9 +275,9 @@ struct SceneChangeOp {
 
 impl CatalogOp for SceneChangeOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let frame = inputs.get::<FrameLease>(0)?;
+        let frame = inputs.frame(0)?;
         let score = outputs.get::<SceneChangeScore>(0)?;
-        let (width, height) = frame_size(frame);
+        let (width, height) = frame_size(&frame);
         *score = match self.previous.of_size(frame) {
             Some(prev) => self.op.score(prev, frame)?,
             None => SceneChangeScore {
@@ -301,14 +301,14 @@ impl CatalogOp for SceneChangeOp {
 struct BackgroundOp<Op> {
     op: Op,
     lender: Lender<MotionMask>,
-    apply: fn(&mut Op, &FrameLease, &mut MotionMask) -> EidosResult<()>,
+    apply: fn(&mut Op, FrameRef<'_>, &mut MotionMask) -> EidosResult<()>,
 }
 
 impl<Op: Send> CatalogOp for BackgroundOp<Op> {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let frame = inputs.get::<FrameLease>(0)?;
+        let frame = inputs.frame(0)?;
         let dst = outputs.get::<MaskFrame>(0)?;
-        let (width, height) = frame_size(frame);
+        let (width, height) = frame_size(&frame);
         ensure_mask(dst, width, height)?;
         stamp(dst.as_frame_mut(), frame);
         let Self { op, lender, apply } = self;
@@ -318,7 +318,7 @@ impl<Op: Send> CatalogOp for BackgroundOp<Op> {
 
 fn background<Op: Send + 'static>(
     op: Op,
-    apply: fn(&mut Op, &FrameLease, &mut MotionMask) -> EidosResult<()>,
+    apply: fn(&mut Op, FrameRef<'_>, &mut MotionMask) -> EidosResult<()>,
 ) -> EidosResult<Box<dyn CatalogOp>> {
     boxed(BackgroundOp {
         op,
@@ -347,15 +347,15 @@ impl CatalogOp for TrailOp {
                 height,
             )?)),
         };
-        let mask = self.mask.copy_of(mask_in.as_frame())?;
+        let mask = self.mask.copy_of(mask_in.as_frame().into())?;
         self.op.apply(MotionTrailArgs {
             mask,
             heatmap: heat,
         })?;
         let dst = outputs.get::<FrameLease>(0)?;
         ensure_frame(dst, FourCc::R8, width, height)?;
-        stamp(dst, mask_in.as_frame());
-        copy_frame(heat.as_frame(), dst)
+        stamp(dst, mask_in.as_frame().into());
+        copy_frame(heat.as_frame().into(), dst)
     }
 }
 
@@ -367,7 +367,7 @@ struct FadeOp {
 
 impl CatalogOp for FadeOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let dst = outputs.get::<FrameLease>(0)?;
         ensure_like(dst, src)?;
         stamp(dst, src);
@@ -386,7 +386,7 @@ struct HighlightOp {
 
 impl CatalogOp for HighlightOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let mask = inputs.get::<MaskFrame>(1)?;
         let dst = outputs.get::<FrameLease>(0)?;
         ensure_like(dst, src)?;
@@ -405,7 +405,9 @@ struct RegionsOp {
 
 impl CatalogOp for RegionsOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let mask = self.mask.copy_of(inputs.get::<MaskFrame>(0)?.as_frame())?;
+        let mask = self
+            .mask
+            .copy_of(inputs.get::<MaskFrame>(0)?.as_frame().into())?;
         self.op.apply(mask, outputs.get::<Components>(0)?)
     }
 }
@@ -422,9 +424,9 @@ struct SparseFlowOp {
 
 impl CatalogOp for SparseFlowOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let frame = inputs.get::<FrameLease>(0)?;
+        let frame = inputs.frame(0)?;
         let flow = outputs.get::<FlowObservations>(0)?;
-        let size = frame_size(frame);
+        let size = frame_size(&frame);
         if self.grid_size != size {
             self.grid_size = size;
             self.points.clear();
@@ -445,7 +447,7 @@ impl CatalogOp for SparseFlowOp {
         match self.previous.of_size(frame) {
             Some(prev) => self.op.track_into(
                 SparseLucasKanadeArgs {
-                    prev,
+                    prev: prev.into(),
                     current: frame,
                     points: &self.points,
                 },
@@ -467,7 +469,7 @@ struct BlockFlowOp {
 
 impl CatalogOp for BlockFlowOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let frame = inputs.get::<FrameLease>(0)?;
+        let frame = inputs.frame(0)?;
         let flow = outputs.get::<FlowObservations>(0)?;
         flow.items.clear();
         if let Some(prev) = self.previous.of_size(frame) {

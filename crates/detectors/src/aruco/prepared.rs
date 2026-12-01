@@ -33,9 +33,15 @@ impl PreparedArucoDetectorPlan {
         ArucoDetector::new(self.config)
     }
 
-    pub fn ensure_compatible(&self, frame: &FrameLease) -> EidosResult<()> {
-        let descriptor = frame.descriptor();
-        if descriptor.width != self.width || descriptor.height != self.height {
+    /// Checks `frame` (a lease from a pool with any metadata type) has the
+    /// planned size.
+    pub fn ensure_compatible<M>(&self, frame: &FrameLease<M>) -> EidosResult<()> {
+        self.ensure_compatible_ref(&frame.entry().format)
+    }
+
+    fn ensure_compatible_ref(&self, format: &MediaFormat) -> EidosResult<()> {
+        let resolution = format.resolution;
+        if resolution.width.get() != self.width || resolution.height.get() != self.height {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "frame dimensions do not match prepared ArUco detector plan",
             });
@@ -43,10 +49,10 @@ impl PreparedArucoDetectorPlan {
         Ok(())
     }
 
-    pub fn apply_with_report(
+    pub fn apply_with_report<M>(
         &self,
         detector: &mut ArucoDetector,
-        frame: &FrameLease,
+        frame: &FrameLease<M>,
     ) -> EidosResult<ArucoDetectorOutput> {
         self.ensure_compatible(frame)?;
         if detector.config() != self.config {
@@ -57,20 +63,20 @@ impl PreparedArucoDetectorPlan {
         detector.apply_with_report(frame)
     }
 
-    pub fn apply_into(
+    pub fn apply_into<M>(
         &self,
         detector: &mut ArucoDetector,
-        frame: &FrameLease,
+        frame: &FrameLease<M>,
         detections: &mut ArucoDetections,
     ) -> EidosResult<()> {
         self.apply_into_with_report(detector, frame, detections)
             .map(|_| ())
     }
 
-    pub fn apply_into_with_report(
+    pub fn apply_into_with_report<M>(
         &self,
         detector: &mut ArucoDetector,
-        frame: &FrameLease,
+        frame: &FrameLease<M>,
         detections: &mut ArucoDetections,
     ) -> EidosResult<DetectorPipelineReport> {
         self.ensure_compatible(frame)?;
@@ -87,7 +93,7 @@ impl PreparedArucoDetectorPlan {
         detector: &mut ArucoDetector,
         args: ArucoDetectorRoiArgs<'_>,
     ) -> EidosResult<ArucoDetectorOutput> {
-        self.ensure_compatible(args.frame)?;
+        self.ensure_compatible_ref(args.frame.format())?;
         if detector.config() != self.config {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "detector config does not match prepared ArUco detector plan",
@@ -112,7 +118,7 @@ impl PreparedArucoDetectorPlan {
         args: ArucoDetectorRoiArgs<'_>,
         detections: &mut ArucoDetections,
     ) -> EidosResult<DetectorPipelineReport> {
-        self.ensure_compatible(args.frame)?;
+        self.ensure_compatible_ref(args.frame.format())?;
         if detector.config() != self.config {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "detector config does not match prepared ArUco detector plan",

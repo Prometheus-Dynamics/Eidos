@@ -7,7 +7,7 @@ use eidos_aruco::{
 };
 use eidos_core::prelude::*;
 use eidos_core::{
-    ColorRange, ColorSpace, EidosError, FourCc, FrameLease, MaskFrame, MediaFormat,
+    ColorRange, ColorSpace, EidosError, FourCc, FrameLease, FrameRef, MaskFrame, MediaFormat,
     allocate_host_frame,
 };
 use eidos_frame::FrameRoi;
@@ -69,7 +69,7 @@ pub struct ArucoDetectorOutput {
 }
 
 pub struct ArucoDetectorRoiArgs<'a> {
-    pub frame: &'a FrameLease,
+    pub frame: FrameRef<'a>,
     pub roi: FrameRoi,
 }
 

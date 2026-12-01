@@ -13,10 +13,10 @@
 
 mod common;
 
-use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::Arc;
 
+use common::alloc::{CountingAllocator, exclusive};
 use common::{TestGraph, half_level};
 use daedalus::layers::graph::Lit;
 use daedalus::prelude::{LoadedHost, Registry, node};
@@ -29,6 +29,7 @@ use eidos_daedalus::aruco::{
     QuadConfig, RefineConfig, Sampler, TrackWindows, TrackWindowsConfig, TrackedGroupConfig,
     ValidateConfig,
 };
+use eidos_daedalus::frames::StyxFrame;
 use eidos_daedalus::templates::{
     CameraInput, DetectorTemplate, MaskRoute, MultiTagPoseTemplate, StructuredInput,
     TrackedDetectorTemplate, TrackingOverrides, detector_graph, ports, tracked_detector_graph,
@@ -39,75 +40,12 @@ use eidos_daedalus::types::{
     Vector3,
 };
 
-struct CountingAllocator;
-
-thread_local! {
-    static COUNTING: Cell<bool> = const { Cell::new(false) };
-    static ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
-}
-
-fn note_allocation() {
-    // `try_with` because the allocator also runs while thread-locals are
-    // being torn down.
-    let _ = COUNTING.try_with(|counting| {
-        if counting.get() {
-            let _ = ALLOCATIONS.try_with(|count| count.set(count.get() + 1));
-        }
-    });
-}
-
-// SAFETY: every method forwards to `System` with the caller's arguments
-// unchanged, so `System`'s guarantees carry over; the bookkeeping only
-// touches const-initialised thread-locals, which never allocate.
-unsafe impl GlobalAlloc for CountingAllocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        note_allocation();
-        // SAFETY: forwarded unchanged; the caller upholds `alloc`'s contract.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        note_allocation();
-        // SAFETY: forwarded unchanged; the caller upholds `alloc_zeroed`'s
-        // contract.
-        unsafe { System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        note_allocation();
-        // SAFETY: forwarded unchanged; the caller upholds `realloc`'s
-        // contract for `ptr`, which `System` allocated.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: forwarded unchanged; `ptr` came from `System` with
-        // `layout`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-}
-
 #[global_allocator]
 static GLOBAL: CountingAllocator = CountingAllocator;
 
 /// Heap allocation calls made by `call` on this thread.
 fn allocations_during(call: impl FnOnce()) -> u64 {
-    ALLOCATIONS.with(|count| count.set(0));
-    COUNTING.with(|counting| counting.set(true));
-    call();
-    COUNTING.with(|counting| counting.set(false));
-    ALLOCATIONS.with(Cell::get)
-}
-
-/// Held by every test: the stages' level and host-copy cache is
-/// process-wide, and these tests replay the same frames, so a test running
-/// beside another would see its cached levels evicted and rebuilt.
-static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-fn serial() -> std::sync::MutexGuard<'static, ()> {
-    SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    common::alloc::allocations_during(call).0
 }
 
 // Shadow nodes: the Eidos node signatures, no work.
@@ -147,18 +85,20 @@ fn empty_mask() -> Mask {
     }
 }
 
-#[node(id = "eidos:aruco.mask_prep", inputs(port(name = frame, type_key = "styx:framelease"), config = MaskPrepConfig), outputs("mask"), state(SlotMask))]
+#[node(id = "eidos:aruco.mask_prep", inputs("frame", "level", config = MaskPrepConfig), outputs("mask"), state(SlotMask))]
 fn shadow_mask_prep(
-    _frame: &FrameLease,
+    _frame: &StyxFrame,
+    _level: Option<&StyxFrame>,
     _config: MaskPrepConfig,
     state: &mut SlotMask,
 ) -> Result<Arc<Mask>, Fault> {
     Ok(state.get(empty_mask))
 }
 
-#[node(id = "eidos:aruco.mask_prep_runs", inputs(port(name = frame, type_key = "styx:framelease"), config = MaskPrepConfig), outputs("runs"), state(SlotRuns))]
+#[node(id = "eidos:aruco.mask_prep_runs", inputs("frame", "level", config = MaskPrepConfig), outputs("runs"), state(SlotRuns))]
 fn shadow_mask_prep_runs(
-    _frame: &FrameLease,
+    _frame: &StyxFrame,
+    _level: Option<&StyxFrame>,
     _config: MaskPrepConfig,
     state: &mut SlotRuns,
 ) -> Result<Arc<Runs>, Fault> {
@@ -193,9 +133,9 @@ fn shadow_quads_from_runs(
     }))
 }
 
-#[node(id = "eidos:aruco.decode", inputs(port(name = frame, type_key = "styx:framelease"), "quads", config = DecodeConfig), outputs("detections"), state(SlotDetections))]
+#[node(id = "eidos:aruco.decode", inputs("frame", "quads", config = DecodeConfig), outputs("detections"), state(SlotDetections))]
 fn shadow_decode(
-    _frame: &FrameLease,
+    _frame: &StyxFrame,
     _quads: &Quads,
     _config: DecodeConfig,
     state: &mut SlotDetections,
@@ -211,12 +151,12 @@ struct ShadowValidateState {
 
 #[node(
     id = "eidos:aruco.validate",
-    inputs(port(name = frame, type_key = "styx:framelease"), "detections", config = ValidateConfig),
+    inputs("frame", "detections", config = ValidateConfig),
     outputs("detections", "rejected"),
     state(ShadowValidateState)
 )]
 fn shadow_validate(
-    _frame: &FrameLease,
+    _frame: &StyxFrame,
     _detections: &Detections,
     _config: ValidateConfig,
     state: &mut ShadowValidateState,
@@ -227,9 +167,9 @@ fn shadow_validate(
     ))
 }
 
-#[node(id = "eidos:aruco.refine", inputs(port(name = frame, type_key = "styx:framelease"), "detections", config = RefineConfig), outputs("refined_corners"), state(SlotRefinedCorners))]
+#[node(id = "eidos:aruco.refine", inputs("frame", "detections", config = RefineConfig), outputs("refined_corners"), state(SlotRefinedCorners))]
 fn shadow_refine(
-    _frame: &FrameLease,
+    _frame: &StyxFrame,
     _detections: &Detections,
     _config: RefineConfig,
     state: &mut SlotRefinedCorners,
@@ -322,13 +262,13 @@ struct ShadowTrackPlanState {
 
 #[node(
     id = "eidos:detectors.track_plan",
-    inputs(port(name = frame, type_key = "styx:framelease"), config = TrackedGroupConfig),
+    inputs("frame", config = TrackedGroupConfig),
     outputs(
         "track",
-        port(name = full_frame, type_key = "styx:framelease"),
+        "full_frame",
         "windows",
         "probation",
-        port(name = search_frame, type_key = "styx:framelease"),
+        "search_frame",
         "sliced_quads",
         "coarse_windows",
         "band_windows"
@@ -337,16 +277,16 @@ struct ShadowTrackPlanState {
 )]
 #[allow(clippy::type_complexity)]
 fn shadow_track_plan(
-    frame: Arc<FrameLease>,
+    frame: &StyxFrame,
     _config: TrackedGroupConfig,
     state: &mut ShadowTrackPlanState,
 ) -> Result<
     (
         Arc<ShadowTrackState>,
-        Option<Arc<FrameLease>>,
+        Option<StyxFrame>,
         Option<Arc<TrackWindows>>,
         Option<Arc<TrackWindows>>,
-        Option<Arc<FrameLease>>,
+        Option<StyxFrame>,
         Option<Arc<Quads>>,
         Option<Arc<TrackWindows>>,
         Option<Arc<TrackWindows>>,
@@ -358,10 +298,10 @@ fn shadow_track_plan(
     if plan.full {
         Ok((
             track,
-            Some(Arc::clone(&frame)),
+            Some(frame.clone()),
             None,
             None,
-            Some(frame),
+            Some(frame.clone()),
             None,
             None,
             None,
@@ -384,7 +324,7 @@ fn shadow_track_plan(
 #[node(
     id = "eidos:detectors.track_windows",
     inputs(
-        port(name = frame, type_key = "styx:framelease"),
+        "frame",
         "windows",
         "full_quads",
         "sliced_quads",
@@ -396,7 +336,7 @@ fn shadow_track_plan(
 )]
 #[allow(clippy::too_many_arguments)]
 fn shadow_track_windows(
-    _frame: &FrameLease,
+    _frame: &StyxFrame,
     windows: Option<&TrackWindows>,
     full_quads: Option<Arc<Quads>>,
     _sliced_quads: Option<Arc<Quads>>,
@@ -417,12 +357,12 @@ struct ShadowTrackLossState {
 
 #[node(
     id = "eidos:detectors.track_probation",
-    inputs(port(name = frame, type_key = "styx:framelease"), "track", "probation"),
+    inputs("frame", "track", "probation"),
     outputs("detections", "rejected", "refined_corners")
 )]
 #[allow(clippy::type_complexity)]
 fn shadow_track_probation(
-    _frame: &FrameLease,
+    _frame: &StyxFrame,
     _track: &ShadowTrackState,
     _probation: &TrackWindows,
 ) -> Result<
@@ -439,7 +379,7 @@ fn shadow_track_probation(
 #[node(
     id = "eidos:detectors.track_loss",
     inputs(
-        port(name = frame, type_key = "styx:framelease"),
+        "frame",
         "track",
         "windows",
         "detections",
@@ -447,17 +387,12 @@ fn shadow_track_probation(
         "probation_detections",
         "probation_refined_corners"
     ),
-    outputs(
-        port(name = second_frame, type_key = "styx:framelease"),
-        "recovery_windows",
-        port(name = full_frame, type_key = "styx:framelease"),
-        "second_pass"
-    ),
+    outputs("second_frame", "recovery_windows", "full_frame", "second_pass"),
     state(ShadowTrackLossState)
 )]
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn shadow_track_loss(
-    frame: Arc<FrameLease>,
+    frame: &StyxFrame,
     _track: &ShadowTrackState,
     _windows: &TrackWindows,
     _detections: &Detections,
@@ -467,9 +402,9 @@ fn shadow_track_loss(
     state: &mut ShadowTrackLossState,
 ) -> Result<
     (
-        Option<Arc<FrameLease>>,
+        Option<StyxFrame>,
         Option<Arc<TrackWindows>>,
-        Option<Arc<FrameLease>>,
+        Option<StyxFrame>,
         bool,
     ),
     Fault,
@@ -477,9 +412,9 @@ fn shadow_track_loss(
     let plan = scheduled(false);
     if plan.recovery {
         let windows = state.windows.get(TrackWindows::default);
-        Ok((Some(frame), Some(windows), None, true))
+        Ok((Some(frame.clone()), Some(windows), None, true))
     } else if plan.same_frame {
-        Ok((Some(Arc::clone(&frame)), None, Some(frame), true))
+        Ok((Some(frame.clone()), None, Some(frame.clone()), true))
     } else {
         Ok((None, None, None, false))
     }
@@ -488,7 +423,7 @@ fn shadow_track_loss(
 #[node(
     id = "eidos:detectors.track_coarse",
     inputs(
-        port(name = frame, type_key = "styx:framelease"),
+        "frame",
         "track",
         "windows",
         "second_pass",
@@ -501,7 +436,7 @@ fn shadow_track_loss(
 )]
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn shadow_track_coarse(
-    _frame: &FrameLease,
+    _frame: &StyxFrame,
     _track: &ShadowTrackState,
     _windows: &TrackWindows,
     _second_pass: Option<bool>,
@@ -523,10 +458,10 @@ fn shadow_track_coarse(
 #[node(
     id = "eidos:detectors.track_fine_windows",
     inputs(
-        port(name = frame, type_key = "styx:framelease"),
+        "frame",
         "track",
         "windows",
-        port(name = full_frame, type_key = "styx:framelease"),
+        "full_frame",
         "detections",
         "rejected",
         "refined_corners"
@@ -535,10 +470,10 @@ fn shadow_track_coarse(
 )]
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn shadow_track_fine_windows(
-    _frame: &FrameLease,
+    _frame: &StyxFrame,
     _track: &ShadowTrackState,
     _windows: Option<&TrackWindows>,
-    _full_frame: Option<&FrameLease>,
+    _full_frame: Option<&StyxFrame>,
     detections: Arc<Detections>,
     rejected: Arc<RejectedMarkers>,
     refined_corners: Arc<RefinedCorners>,
@@ -548,17 +483,12 @@ fn shadow_track_fine_windows(
 
 #[node(
     id = "eidos:detectors.track_fine_band",
-    inputs(
-        port(name = frame, type_key = "styx:framelease"),
-        "track",
-        "windows",
-        "second_pass"
-    ),
+    inputs("frame", "track", "windows", "second_pass"),
     outputs("detections", "rejected", "refined_corners")
 )]
 #[allow(clippy::type_complexity)]
 fn shadow_track_fine_band(
-    _frame: &FrameLease,
+    _frame: &StyxFrame,
     _track: &ShadowTrackState,
     _windows: &TrackWindows,
     _second_pass: Option<bool>,
@@ -593,7 +523,7 @@ fn shadow_track_fine_band(
         "band_detections",
         "band_rejected",
         "band_refined_corners",
-        port(name = full_frame, type_key = "styx:framelease"),
+        "full_frame",
         "full_rejected"
     ),
     outputs("detections", "rejected", "refined_corners"),
@@ -618,7 +548,7 @@ fn shadow_track_update(
     _band_detections: Option<Arc<Detections>>,
     _band_rejected: Option<Arc<RejectedMarkers>>,
     _band_refined_corners: Option<Arc<RefinedCorners>>,
-    _full_frame: Option<&FrameLease>,
+    _full_frame: Option<&StyxFrame>,
     _full_rejected: Option<&RejectedMarkers>,
     state: &mut ShadowTrackedState,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), Fault> {
@@ -720,9 +650,7 @@ fn compile_serial(registry: &Registry, template: &DetectorTemplate) -> LoadedHos
 
 /// One frame through `host`: push, tick, take and drop every output.
 fn round_trip(host: &mut LoadedHost, frame: &Arc<FrameLease>) -> usize {
-    host.host()
-        .feed_typed(ports::FRAME, Arc::clone(frame))
-        .expect("feed frame");
+    common::feed_frame(host.host(), ports::FRAME, frame);
     let report = host.step().expect("tick");
     assert_eq!(report.faults, 0, "step faulted: {report:?}");
     let mut detections = 0;
@@ -766,7 +694,7 @@ fn allocations_per_frame(host: &mut LoadedHost, frames: &[Arc<FrameLease>]) -> (
 
 #[test]
 fn detector_graph_allocates_nothing_in_eidos_nodes_per_frame() {
-    let _serial = serial();
+    let _exclusive = exclusive();
     let kind = ArucoDictionaryKind::Aruco4x4_50;
     let frames: Vec<Arc<FrameLease>> = (0..4)
         .map(|index| {
@@ -882,7 +810,7 @@ fn tracked_group_graph(registry: &Registry, config: &TrackedGroupConfig) -> Load
 
 #[test]
 fn tracked_stage_nodes_allocate_nothing_in_eidos_code_per_frame() {
-    let _serial = serial();
+    let _exclusive = exclusive();
     let kind = ArucoDictionaryKind::Aruco4x4_50;
     // Markers drifting, jumping (recovery windows, losses), and two
     // leaving: the passes cover full searches, tracked frames, recovery
@@ -935,8 +863,8 @@ fn tracked_stage_nodes_allocate_nothing_in_eidos_code_per_frame() {
                 let report = detector
                     .apply_into(
                         eidos_detectors::aruco::TrackedTagArgs {
-                            frame,
-                            level: &level,
+                            frame: (&**frame).into(),
+                            level: (&level).into(),
                         },
                         &mut out,
                     )
@@ -989,24 +917,21 @@ fn tracked_stage_nodes_allocate_nothing_in_eidos_code_per_frame() {
 // Config ports cost nothing per frame: a node reading a derived config
 // (with an enum constant) allocates exactly what one without config does.
 
-#[node(id = "probe:probe.plain", inputs(port(name = frame, type_key = "styx:framelease")), outputs(port(name = frame, type_key = "styx:framelease")))]
-fn probe_plain(frame: Arc<FrameLease>) -> Result<Arc<FrameLease>, Fault> {
-    Ok(frame)
+#[node(id = "probe:probe.plain", inputs("frame"), outputs("frame"))]
+fn probe_plain(frame: &StyxFrame) -> Result<StyxFrame, Fault> {
+    Ok(frame.clone())
 }
 
-#[node(id = "probe:probe.configured", inputs(port(name = frame, type_key = "styx:framelease"), config = DecodeConfig), outputs(port(name = frame, type_key = "styx:framelease")))]
-fn probe_configured(
-    frame: Arc<FrameLease>,
-    config: DecodeConfig,
-) -> Result<Arc<FrameLease>, Fault> {
+#[node(id = "probe:probe.configured", inputs("frame", config = DecodeConfig), outputs("frame"))]
+fn probe_configured(frame: &StyxFrame, config: DecodeConfig) -> Result<StyxFrame, Fault> {
     assert_eq!(config.dictionary, Dictionary::AprilTag36h11);
     assert_eq!(config.sampler, Sampler::Point);
-    Ok(frame)
+    Ok(frame.clone())
 }
 
 #[test]
 fn derived_config_ports_allocate_nothing_per_frame() {
-    let _serial = serial();
+    let _exclusive = exclusive();
     let mut registry = Registry::new();
     registry.register(&PROBE_PLAIN_NODE).expect("probe plain");
     registry
@@ -1033,9 +958,7 @@ fn derived_config_ports_allocate_nothing_per_frame() {
         }
         let mut host = common::compile(&registry, b.build());
         let mut step = || {
-            host.host()
-                .feed_typed("frame", Arc::clone(&frame))
-                .expect("feed frame");
+            common::feed_frame(host.host(), "frame", &frame);
             let report = host.step().expect("tick");
             assert_eq!(report.faults, 0, "step faulted: {report:?}");
             assert!(host.host().take_value("out").expect("take").is_some());
@@ -1091,7 +1014,7 @@ fn tracked_pose_graph(
 /// pose tails), so that difference is not attributed to graph overhead here.
 #[test]
 fn pose_tails_allocate_nothing_per_tick_over_tracked_group() {
-    let _serial = serial();
+    let _exclusive = exclusive();
     let kind = ArucoDictionaryKind::Aruco4x4_50;
     // Markers drifting, jumping, and one frame where two leave: full
     // searches, tracked frames and lost tracks all run in the window.

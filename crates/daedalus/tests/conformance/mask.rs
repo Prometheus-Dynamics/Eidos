@@ -48,7 +48,7 @@ fn mask_of(input: &Input, apply: impl FnOnce(ThresholdArgs<'_>)) -> Vec<u8> {
     .build_mask()
     .expect("mask");
     apply(ThresholdArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     });
     let plane = dst.as_frame().planes().pop().expect("plane");
@@ -233,7 +233,7 @@ fn global_cpu(input: &Input, otsu: bool) -> Output {
     .build_mask()
     .expect("mask");
     let args = OtsuThresholdArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     };
     let level = if otsu {
@@ -430,8 +430,8 @@ pub(super) fn arithmetic_cpu(input: &Input) -> Output {
             let mut dst = mask_frame(&vec![0; w * h], w, h);
             GrayscaleArithmetic::new(GrayscaleArithmeticConfig { op, threshold })
                 .apply(GrayscaleArithmeticArgs {
-                    lhs: &lhs,
-                    rhs: &rhs,
+                    lhs: (&lhs).into(),
+                    rhs: (&rhs).into(),
                     dst: &mut dst,
                 })
                 .expect("arithmetic");

@@ -321,7 +321,7 @@ macro_rules! frame_cases {
                         let src = packed_frame(src_format, 32, &pixels);
                         let mut dst = packed_frame(dst_format, 32, &[]);
                         let mut op = $type::new();
-                        op.apply(ColorConvertArgs { src: &src, dst: &mut dst })
+                        op.apply(ColorConvertArgs { src: (&src).into(), dst: &mut dst })
                             .expect("convert");
                         let src_alpha = matches!(src_format, FixtureFormat::Rgba | FixtureFormat::Bgra);
                         for (index, out) in read_rgb(&dst).iter().enumerate() {
@@ -341,7 +341,7 @@ macro_rules! frame_cases {
                         let mut prepared = packed_frame(dst_format, 32, &[]);
                         let plan = op.prepare(&src, &prepared).expect("plan");
                         assert_eq!(plan.algorithm, ColorConversionAlgorithm::$algorithm);
-                        op.apply_prepared(plan, ColorConvertArgs { src: &src, dst: &mut prepared })
+                        op.apply_prepared(plan, ColorConvertArgs { src: (&src).into(), dst: &mut prepared })
                             .expect("prepared");
                         assert_eq!(read_rgb(&prepared), read_rgb(&dst), "{} prepared", stringify!($type));
                     }
@@ -351,7 +351,7 @@ macro_rules! frame_cases {
                 let mut dst = packed_frame(FixtureFormat::Rgb3, 32, &pixels);
                 $type::new()
                     .apply_roi(ColorConvertRoiArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                         roi: eidos_frame::FrameRoi { x: 4, y: 0, width: 9, height: 1 },
                     })
@@ -409,7 +409,7 @@ fn yuv_to_rgb(src: &FrameLease, dst_format: FixtureFormat, config: YuvToRgbConfi
     .expect("dst");
     YuvToRgbFrame::new()
         .apply(YuvToRgbArgs {
-            src,
+            src: src.into(),
             dst: &mut dst,
             config,
         })
@@ -591,7 +591,7 @@ fn yuv_rejects_other_sources_and_mismatched_sizes() {
     .expect("dst");
     let err = YuvToRgbFrame::new()
         .apply(YuvToRgbArgs {
-            src: &rgb,
+            src: (&rgb).into(),
             dst: &mut dst,
             config: YuvToRgbConfig::default(),
         })
@@ -600,7 +600,7 @@ fn yuv_rejects_other_sources_and_mismatched_sizes() {
     let nv12 = yuv_frame(FourCc::NV12, 6, 4, &[&Y_PLANE, &UV_PLANE]);
     let err = YuvToRgbFrame::new()
         .apply(YuvToRgbArgs {
-            src: &nv12,
+            src: (&nv12).into(),
             dst: &mut dst,
             config: YuvToRgbConfig::default(),
         })

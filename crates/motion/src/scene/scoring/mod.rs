@@ -9,7 +9,7 @@ use eidos_frame::{LumaRowPairDeltaHistogramStats, LumaSourceKind};
 /// statistic here is an integer sum, count or maximum, so the fold order
 /// never changes the result.
 fn fold_row_pairs<State: Send>(
-    prev_frame: &FrameLease,
+    prev_frame: FrameRef<'_>,
     prev: &LumaRows<'_>,
     current: &LumaRows<'_>,
     init: impl Fn() -> State + Sync,
@@ -33,7 +33,7 @@ fn fold_row_pairs<State: Send>(
 /// Sums the absolute luma deltas and returns the score with the backend
 /// that summed them; a frame without rows reports `ScalarSpecialized`.
 pub(crate) fn sum_scene_rows(
-    prev_frame: &FrameLease,
+    prev_frame: FrameRef<'_>,
     prev: &LumaRows<'_>,
     current: &LumaRows<'_>,
 ) -> EidosResult<(SceneChangeScore, CvBackendKind, ExecutionSummary)> {
@@ -119,7 +119,7 @@ fn lanes_sum_faster(prev: LumaSourceKind, current: LumaSourceKind) -> bool {
 }
 
 pub(crate) fn score_scene_rows(
-    prev_frame: &FrameLease,
+    prev_frame: FrameRef<'_>,
     prev: &LumaRows<'_>,
     current: &LumaRows<'_>,
     config: SceneChangeConfig,
@@ -147,7 +147,7 @@ pub(crate) fn score_scene_rows(
 }
 
 pub(crate) fn report_scene_rows(
-    prev_frame: &FrameLease,
+    prev_frame: FrameRef<'_>,
     prev: &LumaRows<'_>,
     current: &LumaRows<'_>,
     config: SceneChangeConfig,

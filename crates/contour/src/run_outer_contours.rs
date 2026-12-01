@@ -1854,6 +1854,7 @@ mod join_tables {
         }
 
         #[cfg(test)]
+        #[allow(clippy::type_complexity)]
         pub(crate) fn debug_capacities(
             &mut self,
         ) -> ((usize, usize, usize), Vec<(usize, usize, usize)>) {
@@ -2683,18 +2684,22 @@ fn window_of_code(code: u8) -> usize {
 #[inline(always)]
 fn lanes_available() -> bool {
     #[cfg(all(feature = "x86", target_arch = "x86_64"))]
-    if x86::available() {
-        return true;
+    {
+        x86::available()
     }
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    if neon::available() {
-        return true;
+    {
+        neon::available()
     }
     #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
     {
         rvv::available()
     }
-    #[cfg(not(all(feature = "rvv", target_arch = "riscv64")))]
+    #[cfg(not(any(
+        all(feature = "x86", target_arch = "x86_64"),
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "rvv", target_arch = "riscv64"),
+    )))]
     {
         false
     }

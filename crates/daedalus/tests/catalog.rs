@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use common::TestGraph;
 use daedalus::host::{Dir, HostValue, ValueSerializers};
-use daedalus_registry::{Entry, FieldRule, PortDecl, Registry, TypeRef};
+use daedalus_registry::{Entry, PortDecl, PortRule, Registry, TypeRef};
 use daedalus_types::{Literal, TypeExpr, Typed};
 use eidos_aruco::ArucoDictionaryKind;
 use eidos_core::FrameLease;
@@ -41,13 +41,15 @@ fn find_input<'a>(entry: &'a Entry, name: &str) -> &'a PortDecl {
         .unwrap_or_else(|| panic!("{} has no input {name}", entry.decl.id))
 }
 
-fn find_rule<'a>(entry: &'a Entry, name: &str) -> Option<&'a FieldRule> {
+/// The limits and step of config field `name` (each field carries its own).
+fn find_rule<'a>(entry: &'a Entry, name: &str) -> Option<&'a PortRule> {
     entry
         .decl
         .config
         .iter()
-        .flat_map(|c| c.rules.iter())
-        .find(|rule| rule.field == name)
+        .flat_map(|c| c.fields.iter())
+        .find(|field| field.name == name)
+        .map(|field| &field.rule)
 }
 
 fn port_key(entry: &Entry, ports: &[PortDecl], name: &str) -> String {
@@ -154,7 +156,7 @@ fn stage_nodes_carry_typed_ports_and_config_ranges() {
         assert_eq!(port_key(e, e.decl.outputs, output), output_key, "{id}");
     }
     let mask = entry(&registry, ids::MASK_PREP);
-    assert_eq!(port_key(mask, mask.decl.inputs, "frame"), "styx:framelease");
+    assert_eq!(port_key(mask, mask.decl.inputs, "frame"), "styx:frame");
     let radius = find_input(mask, "radius");
     assert_eq!(radius.default, Some(Literal::Int(3)));
     let radius_rule = find_rule(mask, "radius").expect("radius rule");
@@ -180,10 +182,7 @@ fn detector_groups_expose_every_stage_parameter() {
         (APRILTAG_DETECTOR_GROUP_ID, "apriltag_36h11"),
     ] {
         let group = entry(&registry, id);
-        assert_eq!(
-            port_key(group, group.decl.inputs, "frame"),
-            "styx:framelease"
-        );
+        assert_eq!(port_key(group, group.decl.inputs, "frame"), "styx:frame");
         let inputs = all_inputs(group);
         for (name, _) in &ports.config {
             assert!(
@@ -246,9 +245,7 @@ fn every_hand_off_type_is_inspectable() {
     b.to_host("quads", "quads", "quads");
     b.to_host("decode", "detections", "detections");
     let mut host = common::compile(&registry, b.build());
-    host.host()
-        .feed_typed("frame", Arc::clone(&frame))
-        .expect("feed frame");
+    common::feed_frame(host.host(), "frame", &frame);
     let report = host.step().expect("tick");
     assert_eq!(report.faults, 0, "step faulted: {report:?}");
     let mut seen = Vec::new();
@@ -350,10 +347,7 @@ fn tracked_groups_expose_the_group_ports_and_the_tracking_ports() {
         (APRILTAG_TRACKED_DETECTOR_GROUP_ID, "apriltag_36h11"),
     ] {
         let group = entry(&registry, id);
-        assert_eq!(
-            port_key(group, group.decl.inputs, "frame"),
-            "styx:framelease"
-        );
+        assert_eq!(port_key(group, group.decl.inputs, "frame"), "styx:frame");
         let inputs = all_inputs(group);
         for (name, _) in full.config.iter().filter(|(name, _)| name != "subpixel") {
             assert!(tracked.contains(name), "{id} has the group port {name}");
@@ -470,9 +464,7 @@ fn pose_types_are_inspectable_and_take_constants() {
             Arc::new(types::CameraExtrinsics::default()),
         )
         .expect("feed extrinsics");
-    host.host()
-        .feed_typed(ports::FRAME, Arc::clone(&frame))
-        .expect("feed frame");
+    common::feed_frame(host.host(), ports::FRAME, &frame);
     let report = host.step().expect("tick");
     assert_eq!(report.faults, 0, "step faulted: {report:?}");
 

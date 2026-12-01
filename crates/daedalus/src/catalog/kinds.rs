@@ -16,9 +16,9 @@ use std::sync::Arc;
 
 use daedalus::host::{HostValue, ValueSerializers};
 use daedalus::layers::value::{Owner, Value};
-use daedalus_abi::{Slot as AbiSlot, SlotState};
+use daedalus_abi::{SharedForeign, Slot as AbiSlot, SlotState, retain_foreign};
 use daedalus_registry::TypeRef;
-use daedalus_runner::{UNSTAMPED, put_typed, typed_view};
+use daedalus_runner::{UNSTAMPED, put_foreign, put_typed, typed_view};
 use daedalus_types::TypeKey;
 use eidos_aruco::catalog::PackedBitGrids;
 use eidos_calibration::ReprojectionResiduals;
@@ -36,6 +36,7 @@ use eidos_motion::SceneChangeScore;
 use eidos_motion::catalog::FlowObservations;
 use eidos_sampling::{BorderMode, DenseRemapMap};
 
+use crate::frames::{FrameRead, StyxFrame, read_frame, styx_frame};
 use crate::support::frame_size;
 use crate::types::{
     Bytes, Detections, DrawPrimitives, FRAME_TYPE_KEY, LookupTable, Mask, PyramidPlacement, Quads,
@@ -64,6 +65,53 @@ impl Context {
 
 /// An Eidos value of some kind, type-erased.
 pub type AnyValue = Box<dyn Any + Send + Sync>;
+
+/// The Eidos value a cell or [`Value`] carries, read in place: borrowed from
+/// the carrier, or a frame (a `styx:frame` handle, [`FrameValue`]).
+pub enum ValueRef<'a> {
+    Borrowed(&'a dyn Any),
+    Frame(FrameValue),
+}
+
+impl ValueRef<'_> {
+    /// The Eidos value: the carrier's, or for a frame its [`FrameLease`]
+    /// (a frame of this build with `()` metadata) or its [`StyxFrame`].
+    pub fn get(&self) -> &dyn Any {
+        match self {
+            Self::Borrowed(value) => *value,
+            Self::Frame(FrameValue::Lease(lease)) => lease,
+            Self::Frame(FrameValue::Other(frame)) => frame,
+        }
+    }
+
+    /// The frame, read in place for a call ([`FrameValue::read`]); `None`
+    /// for a value of another kind.
+    pub fn frame(&self) -> Option<Result<FrameRead<'_>, eidos_core::EidosError>> {
+        match self {
+            Self::Borrowed(_) => None,
+            Self::Frame(frame) => Some(frame.read()),
+        }
+    }
+}
+
+/// A frame on a catalog node's input: a share of its lease (one atomic
+/// increment) for a frame of this build with `()` metadata, else the frame
+/// itself (one count), read through [`read_frame`]. Nothing is copied.
+pub enum FrameValue {
+    Lease(FrameLease),
+    Other(StyxFrame),
+}
+
+impl FrameValue {
+    /// The frame read in place for one call ([`read_frame`]): its
+    /// [`FrameRead::frame_ref`] is what the op reads.
+    pub fn read(&self) -> Result<FrameRead<'_>, eidos_core::EidosError> {
+        match self {
+            Self::Lease(lease) => Ok(FrameRead::of_lease(lease)),
+            Self::Other(frame) => read_frame(frame),
+        }
+    }
+}
 
 /// A kind's carrier value.
 pub(crate) trait Carrier: Send + Sync + Sized + 'static {
@@ -184,30 +232,6 @@ bare_carrier! {
     PackedBitGrids => PackedBitGrids::default();
     PointCorrespondences => PointCorrespondences::default();
     ReprojectionResiduals => ReprojectionResiduals::default();
-}
-
-impl Carrier for FrameLease {
-    type Inner = Self;
-
-    fn empty() -> EidosResult<Self> {
-        eidos_frame::allocate(FourCc::R8, 1, 1)
-    }
-
-    fn wrap(inner: Self) -> Self {
-        inner
-    }
-
-    fn inner(&self) -> &Self {
-        self
-    }
-
-    fn inner_mut(&mut self) -> &mut Self {
-        self
-    }
-
-    fn note(&self, context: &mut Context) {
-        context.frame.get_or_insert(frame_size(self));
-    }
 }
 
 fn full_frame(width: u32, height: u32) -> PyramidPlacement {
@@ -406,7 +430,7 @@ pub(crate) trait OutputSlot: Send {
     /// A free carrier's Eidos value, for the op to write.
     fn prepare(&mut self) -> Result<&mut dyn Any, &'static str>;
     /// Completes the prepared carrier and writes it into `cell`.
-    fn push(&mut self, cell: &mut AbiSlot, context: &Context);
+    fn push(&mut self, cell: &mut AbiSlot, context: &Context) -> Result<(), &'static str>;
 }
 
 struct PooledSlot<C> {
@@ -443,14 +467,101 @@ impl<C: Carrier> OutputSlot for PooledSlot<C> {
         }
     }
 
-    fn push(&mut self, cell: &mut AbiSlot, context: &Context) {
+    fn push(&mut self, cell: &mut AbiSlot, context: &Context) -> Result<(), &'static str> {
         let Some(carrier) = self.pooled.get_mut(self.current) else {
-            return;
+            return Err("eidos output was not prepared");
         };
         if let Some(value) = Arc::get_mut(carrier) {
             value.finish(context);
         }
         put_typed(cell, UNSTAMPED.0, UNSTAMPED.1, Arc::clone(carrier));
+        Ok(())
+    }
+}
+
+/// One frame output of a node in [`FrameSlot`]: a lease the op writes, or
+/// the frame last pushed, while the graph may still hold it.
+enum FrameOut {
+    Free(FrameLease),
+    Out(StyxFrame),
+    /// Neither, for a moment (or for good when making a value of a lease
+    /// failed): refilled with a new frame on the next prepare.
+    Taken,
+}
+
+/// A frame output port: its own frames, refilled in place once the graph
+/// has let them go ([`StyxFrame::try_reclaim`] gives the lease back,
+/// writable and renewed, when this slot holds the frame's only count), so a
+/// running node allocates nothing for its frames.
+struct FrameSlot {
+    pooled: Vec<FrameOut>,
+    current: usize,
+    next_replace: usize,
+}
+
+impl FrameSlot {
+    fn empty() -> Result<FrameLease, &'static str> {
+        eidos_frame::allocate(FourCc::R8, 1, 1).map_err(|_| "eidos output allocation failed")
+    }
+
+    /// Takes back every pushed frame the graph has let go.
+    fn reclaim(&mut self) {
+        for out in &mut self.pooled {
+            if matches!(out, FrameOut::Out(_)) {
+                let FrameOut::Out(frame) = core::mem::replace(out, FrameOut::Taken) else {
+                    unreachable!("matched just above");
+                };
+                *out = match frame.try_reclaim::<()>() {
+                    Ok(lease) => FrameOut::Free(lease),
+                    Err(frame) => FrameOut::Out(frame),
+                };
+            }
+        }
+    }
+}
+
+impl OutputSlot for FrameSlot {
+    fn prepare(&mut self) -> Result<&mut dyn Any, &'static str> {
+        self.reclaim();
+        let free = self
+            .pooled
+            .iter()
+            .position(|out| !matches!(out, FrameOut::Out(_)));
+        let index = match free {
+            Some(index) => index,
+            None if self.pooled.len() < MAX_POOLED => {
+                self.pooled.push(FrameOut::Free(Self::empty()?));
+                self.pooled.len() - 1
+            }
+            None => {
+                let index = self.next_replace % MAX_POOLED;
+                self.next_replace = self.next_replace.wrapping_add(1);
+                self.pooled[index] = FrameOut::Free(Self::empty()?);
+                index
+            }
+        };
+        self.current = index;
+        let out = &mut self.pooled[index];
+        if matches!(out, FrameOut::Taken) {
+            *out = FrameOut::Free(Self::empty()?);
+        }
+        match out {
+            FrameOut::Free(lease) => Ok(lease),
+            FrameOut::Out(_) | FrameOut::Taken => Err("pooled output frame is shared"),
+        }
+    }
+
+    fn push(&mut self, cell: &mut AbiSlot, _context: &Context) -> Result<(), &'static str> {
+        let Some(out) = self.pooled.get_mut(self.current) else {
+            return Err("eidos output was not prepared");
+        };
+        let FrameOut::Free(lease) = core::mem::replace(out, FrameOut::Taken) else {
+            return Err("eidos output frame was already pushed");
+        };
+        let frame = styx_frame(lease).ok_or("eidos output frame size overflowed")?;
+        put_foreign(cell, UNSTAMPED.0, UNSTAMPED.1, frame.shared().clone());
+        *out = FrameOut::Out(frame);
+        Ok(())
     }
 }
 
@@ -459,11 +570,11 @@ impl<C: Carrier> OutputSlot for PooledSlot<C> {
 #[derive(Clone, Copy)]
 pub(crate) struct KindSpec {
     pub key: &'static str,
-    read_slot: for<'a> fn(&'a AbiSlot, &mut Context) -> Option<&'a dyn Any>,
-    read_value: for<'a> fn(&'a Value, &mut Context) -> Option<&'a dyn Any>,
+    read_slot: for<'a> fn(&'a AbiSlot, &mut Context) -> Option<ValueRef<'a>>,
+    read_value: for<'a> fn(&'a Value, &mut Context) -> Option<ValueRef<'a>>,
     wrap: fn(AnyValue) -> Result<Value, AnyValue>,
     share: fn(&Value) -> Option<Value>,
-    feed_host: fn(&mut daedalus::host::Host<'_>, &str, &Value) -> Result<(), String>,
+    feed_host: fn(&mut daedalus::host::Host<'_>, &str, &'static str, &Value) -> Result<(), String>,
     slot: fn() -> Box<dyn OutputSlot>,
     register_serializer: fn(&mut ValueSerializers, &'static str),
 }
@@ -476,13 +587,13 @@ impl KindSpec {
 
     /// The Eidos value `cell` carries, noting what it tells the outputs;
     /// `None` when it is empty or carries another type.
-    pub fn read_slot<'a>(&self, cell: &'a AbiSlot, context: &mut Context) -> Option<&'a dyn Any> {
+    pub fn read_slot<'a>(&self, cell: &'a AbiSlot, context: &mut Context) -> Option<ValueRef<'a>> {
         (self.read_slot)(cell, context)
     }
 
     /// The Eidos value `value` carries, noting what it tells the outputs;
     /// `None` when it carries another type.
-    pub fn read_value<'a>(&self, value: &'a Value, context: &mut Context) -> Option<&'a dyn Any> {
+    pub fn read_value<'a>(&self, value: &'a Value, context: &mut Context) -> Option<ValueRef<'a>> {
         (self.read_value)(value, context)
     }
 
@@ -498,14 +609,27 @@ impl KindSpec {
         (self.share)(value)
     }
 
-    /// Feeds `value` into `host` on input `port` using the typed feed.
+    /// Feeds `value` into `host` on input `port`: the carrier under this
+    /// kind's key (`Host::feed_typed_as`), or for a frame the foreign feed
+    /// (`Host::feed_foreign`).
     pub fn feed_host(
         &self,
         host: &mut daedalus::host::Host<'_>,
         port: &str,
         value: &Value,
     ) -> Result<(), String> {
-        (self.feed_host)(host, port, value)
+        let spec = host
+            .ports()
+            .find(port)
+            .ok_or_else(|| format!("port {port}: no such input"))?;
+        if spec.key.as_str() != self.key {
+            return Err(format!(
+                "port {port}: takes `{}`, not `{}`",
+                spec.key.as_str(),
+                self.key
+            ));
+        }
+        (self.feed_host)(host, port, self.key, value)
     }
 
     pub fn slot(&self) -> Box<dyn OutputSlot> {
@@ -517,19 +641,19 @@ impl KindSpec {
     }
 }
 
-fn read_slot<'a, C: Carrier>(cell: &'a AbiSlot, context: &mut Context) -> Option<&'a dyn Any> {
+fn read_slot<'a, C: Carrier>(cell: &'a AbiSlot, context: &mut Context) -> Option<ValueRef<'a>> {
     if cell.state != SlotState::Full as u32 {
         return None;
     }
     let carrier = typed_view::<C>(cell)?;
     carrier.note(context);
-    Some(carrier.inner())
+    Some(ValueRef::Borrowed(carrier.inner()))
 }
 
-fn read_value<'a, C: Carrier>(value: &'a Value, context: &mut Context) -> Option<&'a dyn Any> {
+fn read_value<'a, C: Carrier>(value: &'a Value, context: &mut Context) -> Option<ValueRef<'a>> {
     let carrier = value.typed::<C>()?;
     carrier.note(context);
-    Some(carrier.inner())
+    Some(ValueRef::Borrowed(carrier.inner()))
 }
 
 fn wrap<C: Carrier>(value: AnyValue) -> Result<Value, AnyValue> {
@@ -545,17 +669,102 @@ fn share<C: Carrier>(value: &Value) -> Option<Value> {
 fn feed_host<C: Carrier>(
     host: &mut daedalus::host::Host<'_>,
     port: &str,
+    key: &'static str,
     value: &Value,
 ) -> Result<(), String> {
-    let daedalus::layers::value::Owner::Typed(arc) = &value.owner else {
+    let Owner::Typed(payload) = &value.owner else {
         return Err(format!("port {port}: value is not typed"));
     };
-    let typed = Arc::clone(arc)
+    let payload: Arc<dyn core::any::Any + Send + Sync> = Arc::clone(payload);
+    let carrier = payload
         .downcast::<C>()
         .map_err(|_| format!("port {port}: carrier type mismatch"))?;
-    host.feed_typed(port, typed)
+    // The carrier is another crate's type with no `Typed` impl: it goes in
+    // under this kind's key, which Daedalus checks against the port's.
+    host.feed_typed_as(port, key, carrier)
         .map_err(|err| format!("{err:?}"))?;
     Ok(())
+}
+
+/// The frame a `styx:frame` handle names (a share of its lease when this
+/// build made it with `()` metadata), noting its size; `None` for a handle
+/// that is not a `styx:frame`. A frame this process cannot read faults when
+/// the node reads it ([`FrameValue::read`]).
+fn frame_value(shared: SharedForeign, context: &mut Context) -> Option<FrameValue> {
+    let frame = StyxFrame::checked(shared).ok()?;
+    let lease = frame
+        .lease()
+        .filter(|lease| lease.is::<()>())
+        .and_then(|lease| lease.share().downcast::<()>().ok());
+    Some(match lease {
+        Some(lease) => {
+            context.frame.get_or_insert(frame_size(&lease));
+            FrameValue::Lease(lease)
+        }
+        None => {
+            let entry = frame.entry();
+            context.frame.get_or_insert((entry.width, entry.height));
+            FrameValue::Other(frame)
+        }
+    })
+}
+
+fn read_frame_slot<'a>(cell: &'a AbiSlot, context: &mut Context) -> Option<ValueRef<'a>> {
+    if cell.state != SlotState::Full as u32 {
+        return None;
+    }
+    frame_value(retain_foreign(cell)?, context).map(ValueRef::Frame)
+}
+
+fn read_frame_value<'a>(value: &'a Value, context: &mut Context) -> Option<ValueRef<'a>> {
+    let Owner::Foreign(shared) = &value.owner else {
+        return None;
+    };
+    frame_value(shared.clone(), context).map(ValueRef::Frame)
+}
+
+fn wrap_frame(value: AnyValue) -> Result<Value, AnyValue> {
+    let lease = value.downcast::<FrameLease>()?;
+    // A lease of a pool whose buffer size overflows is one no pool can make.
+    let Some(frame) = styx_frame(*lease) else {
+        unreachable!("an Eidos frame's pool has a representable buffer size");
+    };
+    Ok(Value {
+        ty: UNSTAMPED.0,
+        space: UNSTAMPED.1,
+        owner: Owner::Foreign(frame.into_shared()),
+    })
+}
+
+fn share_frame(value: &Value) -> Option<Value> {
+    let Owner::Foreign(shared) = &value.owner else {
+        return None;
+    };
+    StyxFrame::checked(shared.clone()).ok()?;
+    Some(value.clone_inline())
+}
+
+fn feed_frame(
+    host: &mut daedalus::host::Host<'_>,
+    port: &str,
+    _key: &'static str,
+    value: &Value,
+) -> Result<(), String> {
+    let Owner::Foreign(shared) = &value.owner else {
+        return Err(format!("port {port}: value is not a frame"));
+    };
+    let frame = StyxFrame::checked(shared.clone()).map_err(|err| format!("port {port}: {err}"))?;
+    host.feed_foreign(port, frame.handle())
+        .map_err(|err| format!("{err:?}"))?;
+    Ok(())
+}
+
+fn frame_slot() -> Box<dyn OutputSlot> {
+    Box::new(FrameSlot {
+        pooled: Vec::new(),
+        current: 0,
+        next_replace: 0,
+    })
 }
 
 fn slot<C: Carrier>() -> Box<dyn OutputSlot> {
@@ -601,7 +810,16 @@ fn bare<C: Carrier + Inspect>(key: &'static str) -> KindSpec {
 /// The graph mapping of `kind`.
 pub(crate) fn kind_spec(kind: IoKind) -> KindSpec {
     match kind {
-        IoKind::Frame => spec::<FrameLease>(FRAME_TYPE_KEY, registered_elsewhere),
+        IoKind::Frame => KindSpec {
+            key: FRAME_TYPE_KEY,
+            read_slot: read_frame_slot,
+            read_value: read_frame_value,
+            wrap: wrap_frame,
+            share: share_frame,
+            feed_host: feed_frame,
+            slot: frame_slot,
+            register_serializer: registered_elsewhere,
+        },
         IoKind::Mask => spec::<Mask>("eidos:mask", registered_elsewhere),
         IoKind::Runs => spec::<Runs>("eidos:runs", registered_elsewhere),
         IoKind::Quads => spec::<Quads>("eidos:quads", registered_elsewhere),

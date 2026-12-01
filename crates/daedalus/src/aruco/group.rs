@@ -9,8 +9,8 @@ use std::sync::OnceLock;
 
 use daedalus::layers::graph::{EdgePolicy, GroupDef, StagePort};
 use daedalus_registry::{
-    BodyRecord, ConfigDecl, FieldRule, Fire, NoCode, NodeDecl, NodeRecord, PortDecl, RegError,
-    Registry, SourceAt, TypeRef,
+    BodyRecord, ConfigDecl, Fire, NoCode, NodeDecl, NodeRecord, PortDecl, RegError, Registry,
+    SourceAt, TypeRef,
 };
 use daedalus_types::{Literal, TypeKey, Typed};
 use eidos_detectors::aruco::LEVEL_MIN_COMPONENT_SIDE;
@@ -38,7 +38,6 @@ struct Stage {
     alias: &'static str,
     id: &'static str,
     ports: &'static [PortDecl],
-    rules: &'static [FieldRule],
 }
 
 fn stages() -> [Stage; 5] {
@@ -47,31 +46,26 @@ fn stages() -> [Stage; 5] {
             alias: "mask_prep",
             id: ids::MASK_PREP_RUNS,
             ports: MaskPrepConfig::FIELDS,
-            rules: MaskPrepConfig::RULES,
         },
         Stage {
             alias: "quads",
             id: ids::QUADS_FROM_RUNS,
             ports: QuadConfig::FIELDS,
-            rules: QuadConfig::RULES,
         },
         Stage {
             alias: "decode",
             id: ids::DECODE,
             ports: DecodeConfig::FIELDS,
-            rules: DecodeConfig::RULES,
         },
         Stage {
             alias: "validate",
             id: ids::VALIDATE,
             ports: ValidateConfig::FIELDS,
-            rules: ValidateConfig::RULES,
         },
         Stage {
             alias: "refine",
             id: ids::REFINE,
             ports: RefineConfig::FIELDS,
-            rules: RefineConfig::RULES,
         },
     ]
 }
@@ -202,7 +196,6 @@ fn build_untracked_group(
     let ports = detector_group_ports();
 
     let mut config_fields: Vec<PortDecl> = Vec::new();
-    let mut config_rules: Vec<FieldRule> = Vec::new();
     for (name, feeds) in &ports.config {
         let stage = stage_list
             .iter()
@@ -217,19 +210,16 @@ fn build_untracked_group(
         if port.name == "dictionary" {
             port.default = Some(Literal::Str(dict));
         }
+        // Each field carries its own limits and step (`PortDecl::rule`).
         config_fields.push(port);
-        if let Some(rule) = stage.rules.iter().find(|r| r.field == name)
-            && !config_rules.iter().any(|r| r.field == rule.field)
-        {
-            config_rules.push(*rule);
-        }
     }
 
     let config_decl: &'static [ConfigDecl] = leak_slice(vec![ConfigDecl {
         name: "config",
         ty: TypeRef::Key(TypeKey::new("eidos:detectors.aruco_config")),
         fields: leak_slice(config_fields),
-        rules: leak_slice(config_rules),
+        // Assembled from the stages' fields: no config type of its own to check.
+        self_check: daedalus_registry::self_check::nothing,
     }]);
 
     let group_stages: &'static [(&'static str, &'static str)] =
@@ -295,6 +285,8 @@ fn build_untracked_group(
         shareable: false,
         conversion: None,
         group: Some(group_def),
+        metrics: &[],
+        provider: daedalus_registry::provider!(),
     }));
 
     Box::leak(Box::new(NodeRecord {
@@ -347,7 +339,7 @@ fn build_tracked_group(
         name: "config",
         ty: TypeRef::Key(TrackedGroupConfig::KEY),
         fields: leak_slice(config_fields),
-        rules: TrackedGroupConfig::RULES,
+        self_check: TrackedGroupConfig::self_check,
     }]);
 
     let connects: &'static [(StagePort, StagePort)] = leak_slice(vec![
@@ -640,6 +632,8 @@ fn build_tracked_group(
         shareable: false,
         conversion: None,
         group: Some(group_def),
+        metrics: &[],
+        provider: daedalus_registry::provider!(),
     }));
 
     Box::leak(Box::new(NodeRecord {

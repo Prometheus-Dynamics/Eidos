@@ -97,18 +97,18 @@ fn gradient_output(
     luma_scratch: &mut Vec<u8>,
     derived_luma: &mut DerivedLumaPlane,
 ) -> EidosResult<(CvPathKind, CvBackendKind, ExecutionSummary)> {
-    validate_same_dimensions(args.src, args.magnitude.as_frame())?;
+    validate_same_dimensions_ref(args.src, args.magnitude.as_frame())?;
     validate_edge_dst(args.magnitude)?;
-    validate_no_alias_if_required(args.src, args.magnitude.as_frame())?;
+    validate_no_alias_if_required_ref(args.src, args.magnitude.as_frame())?;
     validate_writable(args.magnitude.as_frame_mut())?;
     if let Some(orientation) = args.orientation.as_ref() {
-        validate_same_dimensions(args.src, orientation.as_frame())?;
+        validate_same_dimensions_ref(args.src, orientation.as_frame())?;
         validate_luma_dst(orientation)?;
-        validate_no_alias_if_required(args.src, orientation.as_frame())?;
+        validate_no_alias_if_required_ref(args.src, orientation.as_frame())?;
         validate_no_alias_if_required(args.magnitude.as_frame(), orientation.as_frame())?;
     }
 
-    let src = luma_source(args.src, LumaPolicy::PreferNative)?;
+    let src = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
     let src_rows = src.rows()?;
     let path = luma_source_path(src_rows.kind());
     let mut executor = ExecutionSummary::serial();

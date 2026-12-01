@@ -40,7 +40,7 @@ pub fn build_luma_area_pyramid(
         let src_level = &prev[level - 1];
         let dst_level = &mut rest[0];
         resizer.apply(ResizeArgs {
-            src: src_level.as_frame(),
+            src: src_level.as_frame().into(),
             dst: dst_level.as_frame_mut(),
             interpolation: Interpolation::Area,
         })?;

@@ -137,7 +137,7 @@ fn packed_colorspace_reports_the_route_that_ran() {
     let mut dst = fixture(FixtureFormat::Bgra, 64);
     ycbcr
         .apply(ColorConvertArgs {
-            src: &rgba,
+            src: (&rgba).into(),
             dst: &mut dst,
         })
         .expect("rgba ycbcr");
@@ -159,7 +159,7 @@ fn packed_colorspace_reports_the_route_that_ran() {
     let mut dst = fixture(FixtureFormat::Rgb3, 64);
     ycbcr
         .apply(ColorConvertArgs {
-            src: &rgb,
+            src: (&rgb).into(),
             dst: &mut dst,
         })
         .expect("rgb ycbcr");
@@ -180,7 +180,7 @@ fn packed_colorspace_reports_the_route_that_ran() {
         .apply_prepared(
             plan,
             ColorConvertArgs {
-                src: &rgba,
+                src: (&rgba).into(),
                 dst: &mut dst,
             },
         )
@@ -200,7 +200,7 @@ fn packed_colorspace_reports_the_route_that_ran() {
     let mut hsv = RgbToHsvFrame::new();
     let mut dst = fixture(FixtureFormat::Bgra, 64);
     hsv.apply(ColorConvertArgs {
-        src: &rgb,
+        src: (&rgb).into(),
         dst: &mut dst,
     })
     .expect("rgb hsv");
@@ -215,7 +215,7 @@ fn packed_colorspace_reports_the_route_that_ran() {
     let mut back = fixture(FixtureFormat::Rgb3, 64);
     from_hsv
         .apply(ColorConvertArgs {
-            src: &dst,
+            src: (&dst).into(),
             dst: &mut back,
         })
         .expect("hsv rgb");
@@ -229,7 +229,7 @@ fn packed_colorspace_reports_the_route_that_ran() {
     let mut to_lab = RgbToLabFrame::new();
     to_lab
         .apply(ColorConvertArgs {
-            src: &rgb,
+            src: (&rgb).into(),
             dst: &mut back,
         })
         .expect("rgb lab");
@@ -245,7 +245,7 @@ fn packed_colorspace_reports_the_route_that_ran() {
     let mut lab = RgbToLabFrame::new();
     let mut dst = fixture(FixtureFormat::Rgb3, 64);
     lab.apply_roi(ColorConvertRoiArgs {
-        src: &rgb,
+        src: (&rgb).into(),
         dst: &mut dst,
         roi: eidos_frame::FrameRoi {
             x: 1,
@@ -290,7 +290,7 @@ fn bayer_demosaic_reports_the_vector_rows_for_both_algorithms() {
         let mut demosaic = BayerDemosaicToRgb::new_with_algorithm(algorithm);
         demosaic
             .apply(ColorConvertArgs {
-                src: &bayer,
+                src: (&bayer).into(),
                 dst: &mut dst,
             })
             .expect("demosaic");
@@ -306,7 +306,7 @@ fn bayer_demosaic_reports_the_vector_rows_for_both_algorithms() {
         let mut narrow_dst = fixture(FixtureFormat::Rgba, 8);
         demosaic
             .apply(ColorConvertArgs {
-                src: &narrow,
+                src: (&narrow).into(),
                 dst: &mut narrow_dst,
             })
             .expect("narrow demosaic");
@@ -318,25 +318,43 @@ fn bayer_demosaic_reports_the_vector_rows_for_both_algorithms() {
 }
 
 fn apply_rgb_to_hsv(src: &FrameLease, dst: &mut FrameLease) -> EidosResult<()> {
-    RgbToHsvFrame::new().apply(ColorConvertArgs { src, dst })
+    RgbToHsvFrame::new().apply(ColorConvertArgs {
+        src: src.into(),
+        dst,
+    })
 }
 
 fn apply_hsv_to_rgb(src: &FrameLease, dst: &mut FrameLease) -> EidosResult<()> {
-    HsvToRgbFrame::new().apply(ColorConvertArgs { src, dst })
+    HsvToRgbFrame::new().apply(ColorConvertArgs {
+        src: src.into(),
+        dst,
+    })
 }
 
 fn apply_rgb_to_ycbcr(src: &FrameLease, dst: &mut FrameLease) -> EidosResult<()> {
-    RgbToYcbcrFrame::new().apply(ColorConvertArgs { src, dst })
+    RgbToYcbcrFrame::new().apply(ColorConvertArgs {
+        src: src.into(),
+        dst,
+    })
 }
 
 fn apply_ycbcr_to_rgb(src: &FrameLease, dst: &mut FrameLease) -> EidosResult<()> {
-    YcbcrToRgbFrame::new().apply(ColorConvertArgs { src, dst })
+    YcbcrToRgbFrame::new().apply(ColorConvertArgs {
+        src: src.into(),
+        dst,
+    })
 }
 
 fn apply_rgb_to_lab(src: &FrameLease, dst: &mut FrameLease) -> EidosResult<()> {
-    RgbToLabFrame::new().apply(ColorConvertArgs { src, dst })
+    RgbToLabFrame::new().apply(ColorConvertArgs {
+        src: src.into(),
+        dst,
+    })
 }
 
 fn apply_lab_to_rgb(src: &FrameLease, dst: &mut FrameLease) -> EidosResult<()> {
-    LabToRgbFrame::new().apply(ColorConvertArgs { src, dst })
+    LabToRgbFrame::new().apply(ColorConvertArgs {
+        src: src.into(),
+        dst,
+    })
 }

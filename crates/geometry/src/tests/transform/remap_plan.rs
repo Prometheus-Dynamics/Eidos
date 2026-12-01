@@ -17,7 +17,7 @@ fn remap_contract_is_destination_required() {
     let map = [PointF { x: 0.0, y: 0.0 }];
 
     let remap = RemapArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut remap_dst,
         map: &map,
         interpolation: Interpolation::Linear,
@@ -154,7 +154,7 @@ fn remapper_applies_fixed_point_grid_without_materializing_float_map() {
 
     Remapper::new()
         .apply_fixed_point(FixedPointRemapArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut fixed_dst,
             map: &fixed,
             interpolation: Interpolation::Linear,
@@ -163,7 +163,7 @@ fn remapper_applies_fixed_point_grid_without_materializing_float_map() {
         .expect("fixed remap");
     Remapper::new()
         .apply(RemapArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut float_dst,
             map: &float.points,
             interpolation: Interpolation::Linear,
@@ -188,7 +188,7 @@ fn fixed_point_remapper_window_updates_only_requested_destination_region() {
 
     Remapper::new()
         .apply_fixed_point_window(FixedPointRemapWindowArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_window: RectI {
                 x: 1,
@@ -227,7 +227,7 @@ fn prepared_remap_plan_reuses_compact_fixed_point_map_across_frames() {
     let mut remapper = Remapper::new();
     remapper
         .apply_prepared(PreparedRemapArgs {
-            src: &src_a,
+            src: (&src_a).into(),
             dst: &mut dst_a,
             plan: &plan,
             interpolation: Interpolation::Linear,
@@ -236,7 +236,7 @@ fn prepared_remap_plan_reuses_compact_fixed_point_map_across_frames() {
         .expect("first prepared remap");
     remapper
         .apply_prepared(PreparedRemapArgs {
-            src: &src_b,
+            src: (&src_b).into(),
             dst: &mut dst_b,
             plan: &plan,
             interpolation: Interpolation::Linear,
@@ -275,7 +275,7 @@ fn prepared_remap_plan_supports_compact_fixed_point_map_storage() {
 
     Remapper::new()
         .apply_prepared(PreparedRemapArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut compact_dst,
             plan: &compact_plan,
             interpolation: Interpolation::Linear,
@@ -284,7 +284,7 @@ fn prepared_remap_plan_supports_compact_fixed_point_map_storage() {
         .expect("compact prepared remap");
     Remapper::new()
         .apply_prepared(PreparedRemapArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut fixed_dst,
             plan: &fixed_plan,
             interpolation: Interpolation::Linear,
@@ -311,7 +311,7 @@ fn prepared_remap_window_uses_full_plan_for_requested_destination_region() {
 
     Remapper::new()
         .apply_prepared_window(PreparedRemapWindowArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_window: RectI {
                 x: 1,
@@ -352,7 +352,7 @@ fn prepared_remap_plan_supports_zero_storage_translation_and_affine_maps() {
 
             Remapper::new()
                 .apply_prepared(PreparedRemapArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut translated,
                     plan: &translation_plan,
                     interpolation: Interpolation::Nearest,
@@ -361,7 +361,7 @@ fn prepared_remap_plan_supports_zero_storage_translation_and_affine_maps() {
                 .expect("translation plan");
             Remapper::new()
                 .apply_prepared(PreparedRemapArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut affine,
                     plan: &affine_plan,
                     interpolation: Interpolation::Nearest,
@@ -477,7 +477,7 @@ fn nearest_clamp_fixed_compact_and_prepared_maps_match_raw_full_and_window_route
         let mut prepared_compact_dst = make_dst();
         Remapper::new()
             .apply(RemapArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut raw_dst,
                 map: &float_points,
                 interpolation: Interpolation::Nearest,
@@ -486,7 +486,7 @@ fn nearest_clamp_fixed_compact_and_prepared_maps_match_raw_full_and_window_route
             .expect("raw full remap");
         Remapper::new()
             .apply_fixed_point(FixedPointRemapArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut fixed_dst,
                 map: &fixed_grid,
                 interpolation: Interpolation::Nearest,
@@ -500,7 +500,7 @@ fn nearest_clamp_fixed_compact_and_prepared_maps_match_raw_full_and_window_route
         ] {
             Remapper::new()
                 .apply_prepared(PreparedRemapArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst,
                     plan,
                     interpolation: Interpolation::Nearest,
@@ -537,7 +537,7 @@ fn nearest_clamp_fixed_compact_and_prepared_maps_match_raw_full_and_window_route
         let mut prepared_compact_window_dst = make_dst();
         Remapper::new()
             .apply_window(RemapWindowArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut raw_window_dst,
                 dst_window: window,
                 map: &window_float_points,
@@ -547,7 +547,7 @@ fn nearest_clamp_fixed_compact_and_prepared_maps_match_raw_full_and_window_route
             .expect("raw window remap");
         Remapper::new()
             .apply_fixed_point_window(FixedPointRemapWindowArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut fixed_window_dst,
                 dst_window: window,
                 map: &fixed_window_grid,
@@ -562,7 +562,7 @@ fn nearest_clamp_fixed_compact_and_prepared_maps_match_raw_full_and_window_route
         ] {
             Remapper::new()
                 .apply_prepared_window(PreparedRemapWindowArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst,
                     dst_window: window,
                     plan,

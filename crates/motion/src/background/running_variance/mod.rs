@@ -79,12 +79,12 @@ impl RunningVarianceBackground {
         )?;
         validate_sigma_threshold(self.config.sigma_threshold)?;
         validate_initial_variance(self.config.initial_variance)?;
-        validate_same_dimensions(args.frame, args.dst.as_frame())?;
+        validate_same_dimensions_ref(args.frame, args.dst.as_frame())?;
         validate_motion_dst(args.dst)?;
-        validate_no_alias_if_required(args.frame, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.frame, args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
 
-        let source = luma_source(args.frame, self.config.luma_policy)?;
+        let source = luma_source_ref(args.frame, self.config.luma_policy)?;
         let path = background_luma_path(source.kind());
         if self.path_policy() == CvPathPolicy::RequireNative && !path.is_native() {
             self.metrics

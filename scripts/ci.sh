@@ -5,8 +5,8 @@ root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root_dir"
 
 # `scripts/ci.sh checks` runs only the text checks (formatting, file sizes,
-# names, the acceleration inventory): what a change to documentation alone
-# needs (scripts/gate.sh). With no argument everything runs.
+# names, the acceleration inventory) and the push check's unit test: what a
+# change to documentation alone needs (scripts/gate.sh, gate.py verify-push). With no argument everything runs.
 case "${1:-all}" in
     all | checks) only=${1:-all} ;;
     *) echo "usage: scripts/ci.sh [checks]" >&2; exit 2 ;;
@@ -36,10 +36,23 @@ echo "==> Checking for downstream names"
 echo "==> Checking the acceleration inventory (every SIMD/GPU kernel file has a row)"
 python3 "$root_dir/scripts/accel_inventory.py" check
 
+echo "==> Checking that the mapper gate's null and control patches apply (benches/mapper-gate/nulls, controls)"
+"$root_dir/scripts/check-mapgate-patches.sh"
+
+echo "==> Checking that allocation-counting tests run one at a time (common::alloc::exclusive)"
+"$root_dir/scripts/check-alloc-exclusive.sh"
+
+echo "==> Checking for one revision of each org git crate in Cargo.lock (Daedalus, Styx, Lemnos)"
+"$root_dir/scripts/check-one-dep-revision.sh"
+
 echo "==> Checking that no code reads the gate's own settings (EIDOS_GATE_*, EIDOS_LANES_*)"
 "$root_dir/scripts/check-gate-env.sh"
 
+echo "==> Testing the gate: verify-push (docs and notes cost no gate run), and no false pass"
+python3 -m unittest -q "$root_dir/scripts/tests/test_gate_verify_push.py" "$root_dir/scripts/tests/test_gate_false_pass.py" "$root_dir/scripts/tests/test_gate_checkout.py" "$root_dir/scripts/tests/test_gate_cargo_home.py" "$root_dir/scripts/tests/test_gate_rekey.py" "$root_dir/scripts/tests/test_gate_partial.py" "$root_dir/scripts/tests/test_shipped_paths.py" "$root_dir/scripts/tests/test_nice_run.py" "$root_dir/scripts/tests/test_dylib_load.py"
+
 if [ "$only" = checks ]; then
+    echo "CI_DONE checks"
     exit 0
 fi
 
@@ -75,3 +88,4 @@ echo "==> Running the acceleration inventory's generator tests"
 echo "==> Running the row-parallel tests with Rayon"
 "$root_dir/scripts/pool-slots.sh" "${EIDOS_RAYON_TEST_SLOTS:-4}" \
     cargo test -p eidos-filter -p eidos-mask -p eidos-motion -p eidos-draw --features rayon
+echo "CI_DONE all"

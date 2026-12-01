@@ -8,7 +8,6 @@ pub mod samples;
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Arc;
 
 use daedalus::host::HostValue;
 use daedalus::layers::graph::{
@@ -32,6 +31,7 @@ use eidos_daedalus::aruco::{
     DecodeConfig, MaskPrepConfig, QuadConfig, RefineConfig, ValidateConfig, rescale_quads_to_frame,
     subpixel_quads_to_frame,
 };
+use eidos_daedalus::frames::StyxFrame;
 use eidos_daedalus::templates::{MaskRoute, ports};
 use eidos_daedalus::types::{
     Detections, PyramidPlacement, RefinedCorners as RefinedOutput, RejectedMarkers,
@@ -278,11 +278,22 @@ pub struct Output {
     pub refined: RefinedCorners,
 }
 
-/// Feeds `frame`, steps once and takes the detector outputs.
-pub fn run_graph(host: &mut LoadedHost, frame: &Arc<FrameLease>) -> Output {
-    host.host()
-        .feed_typed(ports::FRAME, Arc::clone(frame))
+/// `frame` as a `styx:frame` value: one more share of its lease, nothing
+/// copied.
+pub fn styx_frame(frame: &FrameLease) -> StyxFrame {
+    eidos_daedalus::frames::styx_frame(frame.share()).expect("frame value")
+}
+
+/// Feeds `frame` into the host's input `port` as a `styx:frame` value (one
+/// more share of its lease, nothing copied).
+pub fn feed_frame(host: &mut daedalus::host::Host<'_>, port: &str, frame: &FrameLease) {
+    host.feed_foreign(port, styx_frame(frame).into_handle())
         .expect("feed frame");
+}
+
+/// Feeds `frame`, steps once and takes the detector outputs.
+pub fn run_graph(host: &mut LoadedHost, frame: &FrameLease) -> Output {
+    feed_frame(host.host(), ports::FRAME, frame);
     let report = host.step().expect("tick");
     assert_eq!(report.faults, 0, "graph step faulted: {report:?}");
     let mut output = Output::default();
@@ -372,7 +383,7 @@ impl DirectChain {
                 let mask = self.mask.as_mut().expect("mask");
                 self.prep
                     .apply(ArucoMaskPrepArgs {
-                        src: plane,
+                        src: plane.into(),
                         dst: mask,
                     })
                     .expect("mask prep");
@@ -384,7 +395,7 @@ impl DirectChain {
             }
             MaskRoute::Runs => {
                 self.prep
-                    .apply_runs_into(plane, &mut self.runs)
+                    .apply_runs_into(plane.into(), &mut self.runs)
                     .expect("runs prep");
                 self.finder
                     .apply_runs_into(&self.runs, &mut self.quads)
@@ -396,7 +407,7 @@ impl DirectChain {
         self.decoder
             .apply_subpixel_into(
                 DecodeSubpixelQuadsArgs {
-                    frame,
+                    frame: frame.into(),
                     quads: &self.subpixel,
                 },
                 &mut self.decoded,
@@ -406,7 +417,7 @@ impl DirectChain {
         self.validator
             .apply_subpixel_into(
                 MarkerValidateSubpixelArgs {
-                    frame,
+                    frame: frame.into(),
                     detections: &self.decoded,
                     corners: &self.decoded_corners,
                 },
@@ -417,7 +428,7 @@ impl DirectChain {
         self.refiner
             .apply_corners_into(
                 CornerRefineCornersArgs {
-                    frame,
+                    frame: frame.into(),
                     corners: &self.kept_corners,
                 },
                 &mut self.refined,

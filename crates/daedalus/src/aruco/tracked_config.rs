@@ -710,6 +710,15 @@ impl TrackedGroupConfig {
         )
     }
 
+    /// The detector using the same adaptive-mean mask stages as the staged
+    /// Daedalus graph's `aruco.mask_prep_runs` nodes.
+    pub fn staged_mask_detector(&self) -> TrackedTagDetector {
+        let mut detector = self.detector();
+        detector.set_full_tile_extrema(None);
+        detector.set_coarse_tile_extrema(None, None);
+        detector
+    }
+
     /// The settings that shape the detector: everything but the per-frame
     /// `full_search` request, so toggling it keeps the tracks.
     pub(crate) fn shape(&self) -> Self {

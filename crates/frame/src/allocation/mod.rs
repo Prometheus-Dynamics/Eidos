@@ -9,7 +9,7 @@
 
 use crate::{
     BufferMemory, BufferSize, ColorRange, ColorSpace, EidosError, EidosResult, FourCc, FrameEntry,
-    FrameLease, FrameMutability, FramePool, Layouts, MaskFrame, MediaFormat, PlaneLayout,
+    FrameLease, FrameMutability, FramePool, FrameRef, Layouts, MaskFrame, MediaFormat, PlaneLayout,
     Resolution,
 };
 #[allow(unused_imports)]
@@ -17,7 +17,7 @@ use eidos_core::prelude::*;
 
 #[derive(Clone, Copy)]
 pub struct AllocateMaskLike<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub timestamp: u64,
     pub stride_alignment: Option<usize>,
     pub plane_alignment: Option<usize>,
@@ -25,7 +25,7 @@ pub struct AllocateMaskLike<'a> {
 
 #[derive(Clone, Copy)]
 pub struct AllocateFrameLike<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub fourcc: FourCc,
     pub color_space: Option<ColorSpace>,
     pub timestamp: u64,
@@ -52,7 +52,12 @@ pub fn allocate_mask(width: u32, height: u32) -> EidosResult<MaskFrame> {
 /// Allocates a zeroed frame with the format, color space and timestamp of
 /// `src` but a new size, for operations whose output size differs from their
 /// input (rotation, crop, resize).
-pub fn allocate_resized_like(src: &FrameLease, width: u32, height: u32) -> EidosResult<FrameLease> {
+pub fn allocate_resized_like<'a>(
+    src: impl Into<FrameRef<'a>>,
+    width: u32,
+    height: u32,
+) -> EidosResult<FrameLease> {
+    let src = src.into();
     let src_format = *src.format();
     let format = MediaFormat::new(
         src_format.code,

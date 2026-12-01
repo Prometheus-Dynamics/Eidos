@@ -311,8 +311,8 @@ impl Runner {
         drop(level_stage);
         let t1 = Instant::now();
         let args = TrackedTagArgs {
-            frame: &frame,
-            level: &level_frame,
+            frame: (&frame).into(),
+            level: (&level_frame).into(),
         };
         let detect_stage = StageScope::enter("tag.detect");
         let report = match self.mode {

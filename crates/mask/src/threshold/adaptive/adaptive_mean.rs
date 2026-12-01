@@ -92,7 +92,17 @@ impl AdaptiveMeanThreshold {
         args: ThresholdArgs<'_>,
         polarity: ThresholdPolarity,
     ) -> EidosResult<()> {
-        let dst_format = args.dst.as_frame().descriptor().fourcc;
+        self.apply_ref_with_polarity(args.src, args.dst, polarity)
+    }
+
+    /// [`Self::apply_with_polarity`] with a [`FrameRef`] source (a frame of any pool).
+    pub fn apply_ref_with_polarity(
+        &mut self,
+        src: FrameRef<'_>,
+        dst: &mut MaskFrame,
+        polarity: ThresholdPolarity,
+    ) -> EidosResult<()> {
+        let dst_format = dst.as_frame().descriptor().fourcc;
         let Self {
             config,
             scratch,
@@ -103,60 +113,51 @@ impl AdaptiveMeanThreshold {
             metrics,
             ..
         } = self;
-        measure_luma_threshold_executor(
-            metrics,
-            args.src,
-            dst_format,
-            full_region(args.src),
-            || {
-                *diagnostics = AdaptiveMeanThresholdDiagnostics::default();
-                let mut args = args;
-                let rule = MeanRule {
-                    offset: config.offset,
-                    polarity,
-                };
-                // The serial radius-3 rows of x86 and NEON stream one window
-                // down the frame faster than four Rayon workers ran the
-                // per-row window route (79 against 143 us at 640x480, 382
-                // against 594 us at 1080p on a Ryzen 9 5900X), so they stay
-                // serial.
-                let serial_rows = config.radius == 3 && crate::luma_vector::native_lanes();
-                if !serial_rows
-                    && box_threshold_supported(rule, config.radius)
-                    && let Some(executor) = try_parallel(&mut args, |rows, dst| {
-                        parallel.threshold(rule, config.radius, false, rows, dst)
-                    })?
-                {
-                    return Ok(executor);
-                }
-                let source = luma_source(args.src, LumaPolicy::PreferNative)?;
-                validate_same_dimensions(args.src, args.dst.as_frame())?;
-                validate_mask_dst(args.dst)?;
-                validate_no_alias_if_required(args.src, args.dst.as_frame())?;
-                validate_writable(args.dst.as_frame_mut())?;
+        measure_luma_threshold_executor(metrics, src, dst_format, full_region(src), || {
+            *diagnostics = AdaptiveMeanThresholdDiagnostics::default();
+            let rule = MeanRule {
+                offset: config.offset,
+                polarity,
+            };
+            // The serial radius-3 rows of x86 and NEON stream one window
+            // down the frame faster than four Rayon workers ran the
+            // per-row window route (79 against 143 us at 640x480, 382
+            // against 594 us at 1080p on a Ryzen 9 5900X), so they stay
+            // serial.
+            let serial_rows = config.radius == 3 && crate::luma_vector::native_lanes();
+            if !serial_rows
+                && box_threshold_supported(rule, config.radius)
+                && let Some(executor) = try_parallel(src, &mut *dst, |rows, dst| {
+                    parallel.threshold(rule, config.radius, false, rows, dst)
+                })?
+            {
+                return Ok(executor);
+            }
+            let source = luma_source_ref(src, LumaPolicy::PreferNative)?;
+            validate_same_dimensions_ref(src, dst.as_frame())?;
+            validate_mask_dst(dst)?;
+            validate_no_alias_if_required_ref(src, dst.as_frame())?;
+            validate_writable(dst.as_frame_mut())?;
 
-                let source_rows = source.rows()?;
-                let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
-                if source_rows.len() != dst_rows.len()
-                    || source_rows.width() != dst_rows.row_bytes()
-                {
-                    return Err(EidosError::IncompatibleFrames {
-                        reason: "adaptive threshold source luma shape and destination mask shape differ",
-                    });
-                }
-                adaptive_mean_threshold_rows(
-                    *config,
-                    polarity,
-                    source_rows,
-                    &mut dst_rows,
-                    scratch,
-                    luma_row_ring,
-                    luma_row_tags,
-                    diagnostics,
-                )
-                .map(|()| ExecutionSummary::serial())
-            },
-        )
+            let source_rows = source.rows()?;
+            let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
+            if source_rows.len() != dst_rows.len() || source_rows.width() != dst_rows.row_bytes() {
+                return Err(EidosError::IncompatibleFrames {
+                    reason: "adaptive threshold source luma shape and destination mask shape differ",
+                });
+            }
+            adaptive_mean_threshold_rows(
+                *config,
+                polarity,
+                source_rows,
+                &mut dst_rows,
+                scratch,
+                luma_row_ring,
+                luma_row_tags,
+                diagnostics,
+            )
+            .map(|()| ExecutionSummary::serial())
+        })
     }
 
     pub fn apply_runs_with_polarity(
@@ -232,8 +233,18 @@ impl AdaptiveMeanThreshold {
         dst: &mut CompactRunImage,
         polarity: ThresholdPolarity,
     ) -> EidosResult<()> {
+        self.apply_compact_runs_with_polarity_ref(src.frame_ref(), dst, polarity)
+    }
+
+    /// [`Self::apply_compact_runs_with_polarity`] with a [`FrameRef`] source (a frame of any pool).
+    pub fn apply_compact_runs_with_polarity_ref(
+        &mut self,
+        src: FrameRef<'_>,
+        dst: &mut CompactRunImage,
+        polarity: ThresholdPolarity,
+    ) -> EidosResult<()> {
         self.diagnostics = AdaptiveMeanThresholdDiagnostics::default();
-        let source = luma_source(src, LumaPolicy::PreferNative)?;
+        let source = luma_source_ref(src, LumaPolicy::PreferNative)?;
         let source_rows = source.rows()?;
         adaptive_mean_threshold_compact_runs(
             self.config,
@@ -257,8 +268,19 @@ impl AdaptiveMeanThreshold {
         polarity: ThresholdPolarity,
         slices: &mut crate::CompactRunSlices,
     ) -> EidosResult<()> {
+        self.begin_compact_runs_slices_ref(src.frame_ref(), dst, polarity, slices)
+    }
+
+    /// [`Self::begin_compact_runs_slices`] with a [`FrameRef`] source (a frame of any pool).
+    pub fn begin_compact_runs_slices_ref(
+        &mut self,
+        src: FrameRef<'_>,
+        dst: &mut CompactRunImage,
+        polarity: ThresholdPolarity,
+        slices: &mut crate::CompactRunSlices,
+    ) -> EidosResult<()> {
         self.diagnostics = AdaptiveMeanThresholdDiagnostics::default();
-        let source = luma_source(src, LumaPolicy::PreferNative)?;
+        let source = luma_source_ref(src, LumaPolicy::PreferNative)?;
         let rows = source.rows()?;
         dst.reset_dimensions(rows.width() as u32, rows.len() as u32)?;
         dst.reserve_runs(rows.width().saturating_mul(rows.len()).saturating_div(32));
@@ -286,7 +308,18 @@ impl AdaptiveMeanThreshold {
         dst: &mut CompactRunImage,
         slices: &mut crate::CompactRunSlices,
     ) -> EidosResult<usize> {
-        let source = luma_source(src, LumaPolicy::PreferNative)?;
+        self.advance_compact_runs_slices_ref(src.frame_ref(), rows_ready, dst, slices)
+    }
+
+    /// [`Self::advance_compact_runs_slices`] with a [`FrameRef`] source (a frame of any pool).
+    pub fn advance_compact_runs_slices_ref(
+        &mut self,
+        src: FrameRef<'_>,
+        rows_ready: usize,
+        dst: &mut CompactRunImage,
+        slices: &mut crate::CompactRunSlices,
+    ) -> EidosResult<usize> {
+        let source = luma_source_ref(src, LumaPolicy::PreferNative)?;
         let rows = source.rows()?;
         let crate::CompactRunSlices {
             route,
@@ -327,8 +360,19 @@ impl AdaptiveMeanThreshold {
         dst: &mut CompactRunImage,
         polarity: ThresholdPolarity,
     ) -> EidosResult<()> {
+        self.apply_compact_runs_roi_with_polarity_ref(src.frame_ref(), roi, dst, polarity)
+    }
+
+    /// [`Self::apply_compact_runs_roi_with_polarity`] with a [`FrameRef`] source (a frame of any pool).
+    pub fn apply_compact_runs_roi_with_polarity_ref(
+        &mut self,
+        src: FrameRef<'_>,
+        roi: eidos_frame::FrameRoi,
+        dst: &mut CompactRunImage,
+        polarity: ThresholdPolarity,
+    ) -> EidosResult<()> {
         self.diagnostics = AdaptiveMeanThresholdDiagnostics::default();
-        let source = luma_source(src, LumaPolicy::PreferNative)?;
+        let source = luma_source_ref(src, LumaPolicy::PreferNative)?;
         let source_rows = source.rows()?.window(
             roi.x as usize,
             roi.y as usize,
@@ -375,14 +419,14 @@ impl AdaptiveMeanThreshold {
     /// Produces run-for-run identical output to
     /// [`Self::apply_compact_runs_with_polarity`] regardless of worker count or
     /// band weights.
-    pub fn apply_compact_runs_with_executor(
+    pub fn apply_compact_runs_with_executor<'a>(
         &mut self,
-        src: &FrameLease,
+        src: impl Into<FrameRef<'a>>,
         dst: &mut CompactRunImage,
         polarity: ThresholdPolarity,
         exec: &impl eidos_core::BandExecutor,
     ) -> EidosResult<()> {
-        self.apply_compact_runs_opt_roi_with_executor(src, None, dst, polarity, exec)
+        self.apply_compact_runs_opt_roi_with_executor(src.into(), None, dst, polarity, exec)
     }
 
     /// Thresholds the `roi` window of `src` into per-row foreground runs in
@@ -392,33 +436,33 @@ impl AdaptiveMeanThreshold {
     /// Produces run-for-run identical output to
     /// [`Self::apply_compact_runs_roi_with_polarity`] regardless of worker
     /// count or band weights.
-    pub fn apply_compact_runs_roi_with_executor(
+    pub fn apply_compact_runs_roi_with_executor<'a>(
         &mut self,
-        src: &FrameLease,
+        src: impl Into<FrameRef<'a>>,
         roi: eidos_frame::FrameRoi,
         dst: &mut CompactRunImage,
         polarity: ThresholdPolarity,
         exec: &impl eidos_core::BandExecutor,
     ) -> EidosResult<()> {
-        self.apply_compact_runs_opt_roi_with_executor(src, Some(roi), dst, polarity, exec)
+        self.apply_compact_runs_opt_roi_with_executor(src.into(), Some(roi), dst, polarity, exec)
     }
 
     fn apply_compact_runs_opt_roi_with_executor(
         &mut self,
-        src: &FrameLease,
+        src: FrameRef<'_>,
         roi: Option<eidos_frame::FrameRoi>,
         dst: &mut CompactRunImage,
         polarity: ThresholdPolarity,
         exec: &impl eidos_core::BandExecutor,
     ) -> EidosResult<()> {
         let run_serial = |this: &mut Self, dst: &mut CompactRunImage| match roi {
-            Some(r) => this.apply_compact_runs_roi_with_polarity(src, r, dst, polarity),
-            None => this.apply_compact_runs_with_polarity(src, dst, polarity),
+            Some(r) => this.apply_compact_runs_roi_with_polarity_ref(src, r, dst, polarity),
+            None => this.apply_compact_runs_with_polarity_ref(src, dst, polarity),
         };
         if exec.worker_count() <= 1 {
             return run_serial(self, dst);
         }
-        let source = luma_source(src, LumaPolicy::PreferNative)?;
+        let source = luma_source_ref(src, LumaPolicy::PreferNative)?;
         if !matches!(
             source.kind(),
             LumaSourceKind::Native | LumaSourceKind::Nv12 | LumaSourceKind::Yuyv
@@ -461,7 +505,7 @@ impl AdaptiveMeanThreshold {
         let first_err = eidos_core::sync::Mutex::new(None::<EidosError>);
 
         exec.run_bands(height, |band_idx, y_range| {
-            let Ok(band_src) = luma_source(src, LumaPolicy::PreferNative) else {
+            let Ok(band_src) = luma_source_ref(src, LumaPolicy::PreferNative) else {
                 return;
             };
             let Ok(full_rows) = band_src.rows() else {
@@ -639,9 +683,9 @@ impl AdaptiveMeanThreshold {
     ///
     /// Produces bit-for-bit identical runs to downscaling `src` into a `GREY`
     /// frame and calling [`Self::apply_compact_runs_with_executor`].
-    pub fn apply_box_downscaled_compact_runs_with_executor(
+    pub fn apply_box_downscaled_compact_runs_with_executor<'a>(
         &mut self,
-        src: &FrameLease,
+        src: impl Into<FrameRef<'a>>,
         shift: u32,
         dst: &mut CompactRunImage,
         polarity: ThresholdPolarity,
@@ -668,9 +712,9 @@ impl AdaptiveMeanThreshold {
     /// halo-row context above `row_start` and below `row_end`), with zero
     /// intermediate downscaled frame buffer traffic.
     #[allow(clippy::too_many_arguments)]
-    pub fn apply_box_downscaled_compact_runs_row_range_with_executor(
+    pub fn apply_box_downscaled_compact_runs_row_range_with_executor<'a>(
         &mut self,
-        src: &FrameLease,
+        src: impl Into<FrameRef<'a>>,
         shift: u32,
         row_start: usize,
         row_end: usize,
@@ -679,7 +723,14 @@ impl AdaptiveMeanThreshold {
         exec: &impl eidos_core::BandExecutor,
     ) -> EidosResult<()> {
         self.apply_box_downscaled_compact_runs_row_range_impl(
-            src, shift, false, row_start, row_end, dst, polarity, exec,
+            src.into(),
+            shift,
+            false,
+            row_start,
+            row_end,
+            dst,
+            polarity,
+            exec,
         )
     }
 
@@ -691,9 +742,9 @@ impl AdaptiveMeanThreshold {
     /// 2-in-8 at `shift == 3`), cutting external-RAM bandwidth 2×–4× on
     /// discovery strips and dense-board fallback passes.
     #[allow(clippy::too_many_arguments)]
-    pub fn apply_coarse_downscaled_compact_runs_row_range_with_executor(
+    pub fn apply_coarse_downscaled_compact_runs_row_range_with_executor<'a>(
         &mut self,
-        src: &FrameLease,
+        src: impl Into<FrameRef<'a>>,
         shift: u32,
         row_start: usize,
         row_end: usize,
@@ -702,14 +753,21 @@ impl AdaptiveMeanThreshold {
         exec: &impl eidos_core::BandExecutor,
     ) -> EidosResult<()> {
         self.apply_box_downscaled_compact_runs_row_range_impl(
-            src, shift, true, row_start, row_end, dst, polarity, exec,
+            src.into(),
+            shift,
+            true,
+            row_start,
+            row_end,
+            dst,
+            polarity,
+            exec,
         )
     }
 
     #[allow(clippy::too_many_arguments)]
     fn apply_box_downscaled_compact_runs_row_range_impl(
         &mut self,
-        src: &FrameLease,
+        src: FrameRef<'_>,
         shift: u32,
         strided_coarse: bool,
         row_start: usize,
@@ -1002,16 +1060,16 @@ impl AdaptiveMeanThreshold {
         if exec.worker_count() <= 1 {
             return self.apply_with_polarity(args, polarity);
         }
-        let source = luma_source(args.src, LumaPolicy::PreferNative)?;
+        let source = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
         if !matches!(
             source.kind(),
             LumaSourceKind::Native | LumaSourceKind::Nv12 | LumaSourceKind::Yuyv
         ) {
             return self.apply_with_polarity(args, polarity);
         }
-        validate_same_dimensions(args.src, args.dst.as_frame())?;
+        validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
         validate_mask_dst(args.dst)?;
-        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
 
         let source_rows = source.rows()?;
@@ -1058,7 +1116,7 @@ impl AdaptiveMeanThreshold {
             dst_stride,
             dst_data,
             |band_idx, y_range, dst_band| {
-                let Ok(band_src) = luma_source(src, LumaPolicy::PreferNative) else {
+                let Ok(band_src) = luma_source_ref(src, LumaPolicy::PreferNative) else {
                     return;
                 };
                 let Ok(band_rows) = band_src.rows() else {
@@ -1217,11 +1275,11 @@ impl AdaptiveMeanThreshold {
             ..
         } = self;
         measure_luma_threshold(metrics, args.src, dst_format, region, || {
-            let roi = roi_view(args.src, args.roi)?;
+            let roi = roi_view_ref(args.src, args.roi)?;
             let source_rows = roi.luma_rows(LumaPolicy::PreferNative)?;
-            validate_same_dimensions(args.src, args.dst.as_frame())?;
+            validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
             validate_mask_dst(args.dst)?;
-            validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+            validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
             validate_writable(args.dst.as_frame_mut())?;
 
             let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
@@ -1243,8 +1301,20 @@ impl AdaptiveMeanThreshold {
         row_end: usize,
         polarity: ThresholdPolarity,
     ) -> EidosResult<()> {
-        let dst_format = args.dst.as_frame().descriptor().fourcc;
-        let (width, height) = full_region(args.src);
+        self.apply_row_range_ref_with_polarity(args.src, args.dst, row_start, row_end, polarity)
+    }
+
+    /// [`Self::apply_row_range_with_polarity`] with a [`FrameRef`] source.
+    pub fn apply_row_range_ref_with_polarity(
+        &mut self,
+        src: FrameRef<'_>,
+        dst: &mut MaskFrame,
+        row_start: usize,
+        row_end: usize,
+        polarity: ThresholdPolarity,
+    ) -> EidosResult<()> {
+        let dst_format = dst.as_frame().descriptor().fourcc;
+        let (width, height) = full_region(src);
         let rows = (row_end.min(height as usize).saturating_sub(row_start)) as u32;
         let Self {
             config,
@@ -1255,16 +1325,16 @@ impl AdaptiveMeanThreshold {
             metrics,
             ..
         } = self;
-        measure_luma_threshold(metrics, args.src, dst_format, (width, rows), || {
+        measure_luma_threshold(metrics, src, dst_format, (width, rows), || {
             *diagnostics = AdaptiveMeanThresholdDiagnostics::default();
-            let source = luma_source(args.src, LumaPolicy::PreferNative)?;
-            validate_same_dimensions(args.src, args.dst.as_frame())?;
-            validate_mask_dst(args.dst)?;
-            validate_no_alias_if_required(args.src, args.dst.as_frame())?;
-            validate_writable(args.dst.as_frame_mut())?;
+            let source = luma_source_ref(src, LumaPolicy::PreferNative)?;
+            validate_same_dimensions_ref(src, dst.as_frame())?;
+            validate_mask_dst(dst)?;
+            validate_no_alias_if_required_ref(src, dst.as_frame())?;
+            validate_writable(dst.as_frame_mut())?;
 
             let source_rows = source.rows()?;
-            let mut dst_rows = args.dst.as_frame_mut().visible_rows_mut(0)?;
+            let mut dst_rows = dst.as_frame_mut().visible_rows_mut(0)?;
             if source_rows.len() != dst_rows.len() || source_rows.width() != dst_rows.row_bytes() {
                 return Err(EidosError::IncompatibleFrames {
                     reason: "adaptive threshold source luma shape and destination mask shape differ",
@@ -1506,7 +1576,7 @@ mod executor_tests {
                 serial_op
                     .apply_with_polarity(
                         ThresholdArgs {
-                            src: &src,
+                            src: (&src).into(),
                             dst: &mut want_mask,
                         },
                         polarity,
@@ -1531,7 +1601,7 @@ mod executor_tests {
                     exec_op
                         .apply_with_polarity_and_executor(
                             ThresholdArgs {
-                                src: &src,
+                                src: (&src).into(),
                                 dst: &mut got_mask,
                             },
                             polarity,

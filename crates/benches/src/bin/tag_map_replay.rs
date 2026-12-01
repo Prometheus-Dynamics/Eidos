@@ -355,8 +355,8 @@ fn detect(args: &Args, frames: &mut Frames) -> Result<Detected, BoxError> {
         let level = eidos_frame::pyramid::box_downscale_luma(&lease, 1)?;
         detector.apply_into(
             TrackedTagArgs {
-                frame: &lease,
-                level: &level,
+                frame: (&lease).into(),
+                level: (&level).into(),
             },
             &mut out,
         )?;

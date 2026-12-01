@@ -190,7 +190,7 @@ fn run_eidos_benchmarks(
     let mut binary_mask = if wants_binary_morphology {
         let mut mask = allocate_mask(width, height)?;
         ThresholdLuma::new(ThresholdConfig { level: 128 }).apply(ThresholdArgs {
-            src: inputs.luma_frame.as_frame(),
+            src: inputs.luma_frame.as_frame().into(),
             dst: &mut mask,
         })?;
         Some(mask)
@@ -209,7 +209,7 @@ fn run_eidos_benchmarks(
             |action| match action {
                 BenchAction::Run => {
                     op.apply(ColorToLumaArgs {
-                        src: &inputs.rgb_frame,
+                        src: (&inputs.rgb_frame).into(),
                         dst: &mut dst,
                     })?;
                     black_box(dst.as_frame());
@@ -232,7 +232,7 @@ fn run_eidos_benchmarks(
             |action| match action {
                 BenchAction::Run => {
                     op.apply(ThresholdArgs {
-                        src: inputs.luma_frame.as_frame(),
+                        src: inputs.luma_frame.as_frame().into(),
                         dst: &mut dst,
                     })?;
                     black_box(dst.as_frame());
@@ -255,7 +255,7 @@ fn run_eidos_benchmarks(
             |action| match action {
                 BenchAction::Run => {
                     op.apply(ResizeArgs {
-                        src: inputs.luma_frame.as_frame(),
+                        src: inputs.luma_frame.as_frame().into(),
                         dst: &mut dst,
                         interpolation: Interpolation::Nearest,
                     })?;
@@ -279,7 +279,7 @@ fn run_eidos_benchmarks(
             |action| match action {
                 BenchAction::Run => {
                     op.apply(ResizeArgs {
-                        src: inputs.luma_frame.as_frame(),
+                        src: inputs.luma_frame.as_frame().into(),
                         dst: &mut dst,
                         interpolation: Interpolation::Linear,
                     })?;
@@ -303,7 +303,7 @@ fn run_eidos_benchmarks(
             |action| match action {
                 BenchAction::Run => {
                     op.apply(ResizeArgs {
-                        src: inputs.luma_frame.as_frame(),
+                        src: inputs.luma_frame.as_frame().into(),
                         dst: &mut dst,
                         interpolation: Interpolation::Area,
                     })?;
@@ -330,7 +330,7 @@ fn run_eidos_benchmarks(
             |action| match action {
                 BenchAction::Run => {
                     op.apply(FrameToFrameArgs {
-                        src: inputs.luma_frame.as_frame(),
+                        src: inputs.luma_frame.as_frame().into(),
                         dst: &mut dst,
                     })?;
                     black_box(dst.as_frame());
@@ -356,7 +356,7 @@ fn run_eidos_benchmarks(
             |action| match action {
                 BenchAction::Run => {
                     op.apply(FrameToFrameArgs {
-                        src: inputs.luma_frame.as_frame(),
+                        src: inputs.luma_frame.as_frame().into(),
                         dst: &mut dst,
                     })?;
                     black_box(dst.as_frame());
@@ -382,7 +382,7 @@ fn run_eidos_benchmarks(
             |action| match action {
                 BenchAction::Run => {
                     op.apply(FrameToFrameArgs {
-                        src: inputs.luma_frame.as_frame(),
+                        src: inputs.luma_frame.as_frame().into(),
                         dst: &mut dst,
                     })?;
                     black_box(dst.as_frame());
@@ -413,7 +413,7 @@ fn run_eidos_benchmarks(
             |action| match action {
                 BenchAction::Run => {
                     op.apply(FrameToFrameArgs {
-                        src: inputs.luma_frame.as_frame(),
+                        src: inputs.luma_frame.as_frame().into(),
                         dst: &mut dst,
                     })?;
                     black_box(dst.as_frame());
@@ -436,7 +436,7 @@ fn run_eidos_benchmarks(
             |action| match action {
                 BenchAction::Run => {
                     op.apply(EdgeArgs {
-                        src: inputs.luma_frame.as_frame(),
+                        src: inputs.luma_frame.as_frame().into(),
                         dst: &mut dst,
                     })?;
                     black_box(dst.as_frame());
@@ -459,7 +459,7 @@ fn run_eidos_benchmarks(
             |action| match action {
                 BenchAction::Run => {
                     op.apply(FlipArgs {
-                        src: inputs.luma_frame.as_frame(),
+                        src: inputs.luma_frame.as_frame().into(),
                         dst: &mut dst,
                         axis: FlipAxis::Horizontal,
                     })?;
@@ -483,7 +483,7 @@ fn run_eidos_benchmarks(
             |action| match action {
                 BenchAction::Run => {
                     op.apply(RotateArgs {
-                        src: inputs.luma_frame.as_frame(),
+                        src: inputs.luma_frame.as_frame().into(),
                         dst: &mut dst,
                         rotation: Rotation::Rotate180,
                     })?;
@@ -508,7 +508,7 @@ fn run_eidos_benchmarks(
             |action| match action {
                 BenchAction::Run => {
                     op.apply(CropArgs {
-                        src: inputs.luma_frame.as_frame(),
+                        src: inputs.luma_frame.as_frame().into(),
                         dst: &mut dst,
                         rect,
                     })?;
@@ -588,7 +588,7 @@ fn run_eidos_benchmarks(
             |action| match action {
                 BenchAction::Run => {
                     op.warp_affine(WarpAffineArgs {
-                        src: inputs.luma_frame.as_frame(),
+                        src: inputs.luma_frame.as_frame().into(),
                         dst: &mut dst,
                         dst_to_src,
                         interpolation: Interpolation::Nearest,

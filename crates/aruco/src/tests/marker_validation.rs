@@ -102,7 +102,7 @@ fn monitor_ui_widget_decodes_without_validation_and_is_rejected_with_it() {
     let mut unvalidated = best_hamming_decoder(None);
     let decoded = unvalidated
         .apply(DecodeQuadsArgs {
-            frame: &frame,
+            frame: (&frame).into(),
             quads: &quads,
         })
         .expect("decode")
@@ -113,7 +113,7 @@ fn monitor_ui_widget_decodes_without_validation_and_is_rejected_with_it() {
     let mut validated_decoder = best_hamming_decoder(Some(MarkerValidationConfig::DEFAULT));
     let kept = validated_decoder
         .apply(DecodeQuadsArgs {
-            frame: &frame,
+            frame: (&frame).into(),
             quads: &quads,
         })
         .expect("decode");
@@ -128,7 +128,7 @@ fn monitor_ui_widget_decodes_without_validation_and_is_rejected_with_it() {
     validator
         .apply_into(
             MarkerValidateArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 detections: &decoded,
             },
             &mut out,
@@ -158,7 +158,7 @@ fn monitor_ui_widget_decodes_without_validation_and_is_rejected_with_it() {
     validator
         .apply_into(
             MarkerValidateArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 detections: &decoded,
             },
             &mut out,
@@ -185,7 +185,7 @@ fn default_staged_pipeline_finds_nothing_on_the_monitor_ui_negative() {
     );
     ArucoMaskPrep::new(ArucoMaskPrepConfig::default())
         .apply(ArucoMaskPrepArgs {
-            src: &half,
+            src: (&half).into(),
             dst: &mut mask,
         })
         .expect("mask prep");
@@ -205,7 +205,7 @@ fn default_staged_pipeline_finds_nothing_on_the_monitor_ui_negative() {
     QuadDetectionDecoder::new(dict, dict.max_correction_bits)
         .apply_into(
             DecodeQuadsArgs {
-                frame: &full,
+                frame: (&full).into(),
                 quads: &scaled,
             },
             &mut detections,
@@ -261,7 +261,7 @@ fn validator_names_each_gate_and_keeps_good_markers_in_order() {
     validator
         .apply_into(
             MarkerValidateArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 detections: &detections,
             },
             &mut out,
@@ -294,7 +294,7 @@ fn validator_names_each_gate_and_keeps_good_markers_in_order() {
     MarkerValidator::new(dict, lenient)
         .apply_into(
             MarkerValidateArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 detections: &ArucoDetections {
                     items: vec![detections.items[4]],
                 },
@@ -326,7 +326,7 @@ fn steady_state_validation_does_not_allocate() {
         validator
             .apply_into(
                 MarkerValidateArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     detections: &detections,
                 },
                 out,
@@ -374,7 +374,7 @@ fn small_dim_cells_pass_on_their_centres_when_their_3x3_means_blur() {
     validator
         .apply_into(
             MarkerValidateArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 detections: &detections,
             },
             &mut out,

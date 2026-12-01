@@ -1,9 +1,10 @@
 pub(crate) use super::*;
 use eidos_core::FrameLeaseCompat as _;
+use eidos_core::FrameRef;
 pub(crate) fn luma_frame_with_coefficients(
     channels: PackedChannels,
     width: usize,
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     coefficients: LumaCoefficients,
     work_hint: eidos_frame::row_execution::RowExecutionWorkHint,
@@ -91,7 +92,7 @@ pub(crate) fn luma_frame_with_coefficients(
 
 pub(crate) fn luma_roi(
     channels: PackedChannels,
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::LumaFrame,
     roi: FrameRoi,
     coefficients: LumaCoefficients,
@@ -127,7 +128,7 @@ pub(crate) fn luma_roi(
 /// Copies a single-plane source into `dst`: tight planes as whole-row
 /// bands, else row by row on the calling thread.
 pub(crate) fn copy_single_plane_to_luma(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::LumaFrame,
 ) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     if let Some(src_data) = src.try_as_contiguous_visible_plane(0)?

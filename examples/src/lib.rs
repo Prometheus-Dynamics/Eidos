@@ -44,8 +44,10 @@ pub fn new_mask_dims(width: u32, height: u32) -> Result<MaskFrame, EidosError> {
 
 pub fn threshold_mask(src: &FrameLease, level: u8) -> Result<MaskFrame, EidosError> {
     let mut dst = new_mask(src)?;
-    mask::ThresholdLuma::new(mask::ThresholdConfig { level })
-        .apply(mask::ThresholdArgs { src, dst: &mut dst })?;
+    mask::ThresholdLuma::new(mask::ThresholdConfig { level }).apply(mask::ThresholdArgs {
+        src: src.into(),
+        dst: &mut dst,
+    })?;
     Ok(dst)
 }
 

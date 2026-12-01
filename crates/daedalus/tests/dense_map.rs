@@ -232,9 +232,7 @@ fn node_graph_run(steps: Option<u32>) {
     let frames = if check_outputs { GRAPH_FRAMES } else { FRAMES };
     let mut index = 0;
     while index < frames && (meshes == 0 || depths == 0 || !check_outputs) {
-        host.host()
-            .feed_typed(ports::FRAME, frame(index))
-            .expect("feed frame");
+        common::feed_frame(host.host(), ports::FRAME, &frame(index));
         host.host()
             .feed_typed("pose", Arc::new(map_pose(index)))
             .expect("feed pose");
@@ -300,7 +298,7 @@ fn the_node_matches_the_mapper_it_wraps() {
 
         let (_timing, _depth, batch, ..) = dense_map_tick(
             None,
-            Arc::clone(&f),
+            &f,
             Arc::new(map_pose(index)),
             Some(calibration()),
             config,
@@ -510,7 +508,7 @@ fn full_size_run_refit(
     for index in 0..frames {
         let (t, _depth, batch, ..) = dense_map_tick(
             None,
-            frame_at(index),
+            &frame_at(index),
             Arc::new(pose(index)),
             Some(CameraCalibration {
                 fx: cal.fx
@@ -667,7 +665,7 @@ fn a_short_clip_flushed_at_its_end_emits_a_mesh_with_vertices() {
         }
         let (t, _depth, batch, ..) = dense_map_tick(
             None,
-            frame_stepped(index, SHORT_STEP_M),
+            &frame_stepped(index, SHORT_STEP_M),
             Arc::new(posed),
             Some(calibration()),
             config,
@@ -724,9 +722,7 @@ fn the_graph_chunk_outputs_digest_for_identity() {
     };
     let (mut batches, mut last_submaps) = (0usize, 0u64);
     for index in 0..GRAPH_FRAMES {
-        host.host()
-            .feed_typed(ports::FRAME, frame(index))
-            .expect("feed frame");
+        common::feed_frame(host.host(), ports::FRAME, &frame(index));
         host.host()
             .feed_typed("pose", Arc::new(map_pose(index)))
             .expect("feed pose");
@@ -816,9 +812,7 @@ fn the_submap_chunks_in_a_graph_are_consistent() {
     let mut last_status: Option<DenseStatus> = None;
     let mut last_timing: Option<DenseTiming> = None;
     for index in 0..GRAPH_FRAMES {
-        host.host()
-            .feed_typed(ports::FRAME, frame(index))
-            .expect("feed frame");
+        common::feed_frame(host.host(), ports::FRAME, &frame(index));
         host.host()
             .feed_typed("pose", Arc::new(map_pose(index)))
             .expect("feed pose");
@@ -981,9 +975,7 @@ fn chunk_graph_run(steps: Option<u32>) {
     let mut epoch = None;
     let mut index = 0;
     while index < frames && (batches == 0 || transforms == 0 || !check_outputs) {
-        host.host()
-            .feed_typed(ports::FRAME, frame(index))
-            .expect("feed frame");
+        common::feed_frame(host.host(), ports::FRAME, &frame(index));
         host.host()
             .feed_typed("pose", Arc::new(map_pose(index)))
             .expect("feed pose");

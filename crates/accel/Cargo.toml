@@ -6,7 +6,6 @@ rust-version.workspace = true
 description = "Acceleration inventory: kernels register per op and backend, conformance tests record CI evidence, and a generator writes the backend matrix."
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 readme = "README.md"
 keywords = ["simd", "gpu", "conformance", "inventory"]
 categories = ["development-tools::testing", "no-std"]

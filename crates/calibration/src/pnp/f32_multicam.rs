@@ -27,21 +27,21 @@ use super::f32_square::{
 };
 
 /// Calibrated intrinsics and rigid mounting pose of one camera on a multi-camera
-/// rig/robot frame.
+/// rig frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CameraExtrinsicF32 {
     /// Caller-assigned camera identifier matching [`MultiCamTagObservationF32::camera_id`].
     pub camera_id: u8,
-    /// Rigid transform mapping camera-optical points into the robot/rig frame
-    /// (`p_robot = R * p_cam + t`).
+    /// Rigid transform mapping camera-optical points into the rig frame
+    /// (`p_rig = R * p_cam + t`).
     pub robot_from_camera: Se3F32,
     /// Precomputed pure-`f32` camera intrinsics and lens distortion model.
     pub camera: PreparedCameraF32,
 }
 
 impl CameraExtrinsicF32 {
-    /// Rigid inverse mapping robot-frame points into this camera's optical frame
-    /// (`p_cam = R * p_robot + t`).
+    /// Rigid inverse mapping rig-frame points into this camera's optical frame
+    /// (`p_cam = R * p_rig + t`).
     #[inline]
     pub fn camera_from_robot(&self) -> Se3F32 {
         self.robot_from_camera.inverse()
@@ -95,9 +95,9 @@ impl Default for MultiCamConfigF32 {
 /// Pure-`f32` multi-camera rig field localization result.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MultiCamPoseSolutionF32 {
-    /// Robot/rig pose in the fixed field frame (`p_field = R * p_robot + t`).
+    /// Rig pose in the fixed field frame (`p_field = R * p_rig + t`).
     pub field_from_robot: Se3F32,
-    /// Field pose in the robot/rig frame (`p_robot = R * p_field + t`).
+    /// Field pose in the rig frame (`p_rig = R * p_field + t`).
     pub robot_from_field: Se3F32,
     /// Root-mean-square corner reprojection error in pixels over all visible
     /// observed tags across all contributing cameras.
@@ -226,7 +226,7 @@ fn eval_multicam_cost(
 
 /// Accumulates damped-LM normal equations `H = sum w J^T J` (lower triangle)
 /// and `g = sum w J^T r` over all cameras' observed corners with respect to
-/// a left-perturbation `d(p_robot) = omega x p_robot + dt` in the robot frame.
+/// a left-perturbation `d(p_rig) = omega x p_rig + dt` in the rig frame.
 fn build_multicam_normal_equations_f32(
     cameras: &[CameraExtrinsicF32],
     observations: &[MultiCamTagObservationF32],
@@ -331,7 +331,7 @@ fn build_multicam_normal_equations_f32(
     (h, g, corner_count)
 }
 
-/// Estimates the 6-DOF robot/rig pose (`field_from_robot` and its inverse
+/// Estimates the 6-DOF rig pose (`field_from_robot` and its inverse
 /// `robot_from_field`) jointly across `cameras` and `observations` in pure
 /// single precision with zero heap allocations.
 ///
@@ -364,7 +364,7 @@ pub fn estimate_multicam_field_pose_f32(
     }
 
     // 1. Disambiguated multi-camera seeding: score both IPPE branches of every
-    //    observed tag mapped into the robot frame against all `4 * M` corners.
+    //    observed tag mapped into the rig frame against all `4 * M` corners.
     let mut best_pose: Option<Se3F32> = None;
     let mut best_visible = 0usize;
     let mut best_cost = f32::INFINITY;
@@ -642,7 +642,7 @@ mod tests {
     #[test]
     fn multicam_f32_recovers_submillimeter_robot_pose_across_2_to_4_cameras() {
         let side = 0.1651f64;
-        // 4 heterogeneous cameras mounted around a robot chassis (front-left,
+        // 4 heterogeneous cameras mounted around a rig chassis (front-left,
         // front-right, left-angled, right-angled) with pinhole, radial, and
         // fisheye optics.
         let cam_specs = [
@@ -704,7 +704,7 @@ mod tests {
             ),
         ];
 
-        // True robot pose in field frame.
+        // True rig pose in field frame.
         let true_field_from_robot = make_se3(0.06, 0.18, -0.05, 1.25, -0.42, 0.35);
 
         // Place one field tag cleanly in front of each camera (each camera sees

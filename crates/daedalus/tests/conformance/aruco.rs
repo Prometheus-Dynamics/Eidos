@@ -1079,7 +1079,7 @@ fn subpixel_quads(input: &Input) -> Vec<RefinedQuad> {
             16,
         )
         .apply_windows_mask_into(
-            &frame,
+            (&frame).into(),
             &[TrackRoi {
                 x0: 0.0,
                 y0: 0.0,
@@ -1097,7 +1097,7 @@ fn subpixel_quads(input: &Input) -> Vec<RefinedQuad> {
         CornerRefiner::default()
             .apply_quads_into(
                 CornerRefineQuadsArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     quads: &quads,
                 },
                 &mut refined,
@@ -1348,7 +1348,7 @@ pub(super) fn aruco_cpu(input: &Input) -> Output {
         decoder
             .apply_into(
                 DecodeQuadsArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     quads: &integer,
                 },
                 &mut detections,
@@ -1358,7 +1358,7 @@ pub(super) fn aruco_cpu(input: &Input) -> Output {
         decoder
             .apply_subpixel_into(
                 DecodeSubpixelQuadsArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     quads: &subpixel,
                 },
                 &mut detections,
@@ -1804,7 +1804,7 @@ fn refine_detections(input: &Input, integer: &ArucoQuads) -> ArucoDetections {
         QuadDetectionDecoder::new(d, d.max_correction_bits)
             .apply_into(
                 DecodeQuadsArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     quads: integer,
                 },
                 &mut found,
@@ -1849,7 +1849,7 @@ pub(super) fn refine_cpu(input: &Input) -> Output {
         refiner
             .apply_into(
                 CornerRefineArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     detections: &detections,
                 },
                 &mut refined,
@@ -1859,7 +1859,7 @@ pub(super) fn refine_cpu(input: &Input) -> Output {
         refiner
             .apply_quads_into(
                 CornerRefineQuadsArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     quads: &integer,
                 },
                 &mut refined,
@@ -1869,7 +1869,7 @@ pub(super) fn refine_cpu(input: &Input) -> Output {
         refiner
             .apply_corners_into(
                 CornerRefineCornersArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     corners: &subpixel,
                 },
                 &mut refined,

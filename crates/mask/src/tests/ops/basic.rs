@@ -667,8 +667,8 @@ fn grayscale_arithmetic_writes_raw_and_thresholded_mask_outputs() {
         threshold: None,
     })
     .apply(GrayscaleArithmeticArgs {
-        lhs: &lhs,
-        rhs: &rhs,
+        lhs: (&lhs).into(),
+        rhs: (&rhs).into(),
         dst: &mut raw,
     })
     .expect("raw abs diff");
@@ -678,8 +678,8 @@ fn grayscale_arithmetic_writes_raw_and_thresholded_mask_outputs() {
         threshold: Some(4),
     })
     .apply(GrayscaleArithmeticArgs {
-        lhs: &lhs,
-        rhs: &rhs,
+        lhs: (&lhs).into(),
+        rhs: (&rhs).into(),
         dst: &mut thresholded,
     })
     .expect("thresholded add");
@@ -736,8 +736,8 @@ fn grayscale_arithmetic_metrics_report_pair_io_bytes() {
     .with_metrics_level(CvMetricsLevel::Summary);
 
     op.apply(GrayscaleArithmeticArgs {
-        lhs: &lhs,
-        rhs: &rhs,
+        lhs: (&lhs).into(),
+        rhs: (&rhs).into(),
         dst: &mut dst,
     })
     .expect("grayscale arithmetic");
@@ -787,8 +787,8 @@ fn reported_backend_for_grayscale_arithmetic(
     let mut op = GrayscaleArithmetic::new(config).with_metrics_level(CvMetricsLevel::Summary);
 
     op.apply(GrayscaleArithmeticArgs {
-        lhs: &lhs,
-        rhs: &rhs,
+        lhs: (&lhs).into(),
+        rhs: (&rhs).into(),
         dst: &mut dst,
     })
     .expect("grayscale arithmetic");
@@ -1080,8 +1080,8 @@ fn grayscale_arithmetic_parallel_native_rows_match_oracle_and_preserve_padding()
 
     pool.install(|| {
         op.apply(GrayscaleArithmeticArgs {
-            lhs: &lhs,
-            rhs: &rhs,
+            lhs: (&lhs).into(),
+            rhs: (&rhs).into(),
             dst: &mut dst,
         })
     })
@@ -1140,8 +1140,8 @@ fn grayscale_arithmetic_same_packed_absdiff_uses_luma_oracle() {
         threshold: None,
     })
     .apply(GrayscaleArithmeticArgs {
-        lhs: &lhs,
-        rhs: &rhs,
+        lhs: (&lhs).into(),
+        rhs: (&rhs).into(),
         dst: &mut dst,
     })
     .expect("packed absdiff");
@@ -1253,8 +1253,8 @@ fn grayscale_arithmetic_yuyv_and_packed_routes_match_luma_oracle_and_preserve_pa
                     threshold,
                 })
                 .apply(GrayscaleArithmeticArgs {
-                    lhs: &lhs,
-                    rhs: &rhs,
+                    lhs: (&lhs).into(),
+                    rhs: (&rhs).into(),
                     dst: &mut dst,
                 })
                 .expect("grayscale arithmetic");
@@ -1306,8 +1306,8 @@ fn grayscale_arithmetic_packed_absdiff_threshold_matches_ge_semantics() {
         threshold: Some(2),
     })
     .apply(GrayscaleArithmeticArgs {
-        lhs: &lhs,
-        rhs: &rhs,
+        lhs: (&lhs).into(),
+        rhs: (&rhs).into(),
         dst: &mut ge_threshold,
     })
     .expect("GE packed abs diff");
@@ -1317,8 +1317,8 @@ fn grayscale_arithmetic_packed_absdiff_threshold_matches_ge_semantics() {
         threshold: Some(3),
     })
     .apply(GrayscaleArithmeticArgs {
-        lhs: &lhs,
-        rhs: &rhs,
+        lhs: (&lhs).into(),
+        rhs: (&rhs).into(),
         dst: &mut gt_threshold,
     })
     .expect("GT packed abs diff");
@@ -1356,8 +1356,8 @@ fn grayscale_arithmetic_preserves_padding_on_one_column_frames() {
         threshold: None,
     })
     .apply(GrayscaleArithmeticArgs {
-        lhs: lhs.as_frame(),
-        rhs: rhs.as_frame(),
+        lhs: lhs.as_frame().into(),
+        rhs: rhs.as_frame().into(),
         dst: &mut dst,
     })
     .expect("one-column grayscale arithmetic");
@@ -1465,8 +1465,8 @@ fn grayscale_arithmetic_tight_native_planes_cover_all_ops_thresholds_and_mask_al
                     .with_metrics_level(CvMetricsLevel::Summary);
 
                     op.apply(GrayscaleArithmeticArgs {
-                        lhs: &lhs,
-                        rhs: &rhs,
+                        lhs: (&lhs).into(),
+                        rhs: (&rhs).into(),
                         dst: &mut dst,
                     })
                     .expect("tight grayscale arithmetic");
@@ -1542,8 +1542,8 @@ fn grayscale_arithmetic_strided_native_fallback_preserves_padding() {
 
             GrayscaleArithmetic::new(GrayscaleArithmeticConfig { op, threshold })
                 .apply(GrayscaleArithmeticArgs {
-                    lhs: &lhs,
-                    rhs: &rhs,
+                    lhs: (&lhs).into(),
+                    rhs: (&rhs).into(),
                     dst: &mut dst,
                 })
                 .expect("strided grayscale arithmetic");
@@ -1605,8 +1605,8 @@ fn grayscale_arithmetic_rejects_tight_source_destination_alias_before_dispatch()
         threshold: None,
     })
     .apply(GrayscaleArithmeticArgs {
-        lhs: &lhs,
-        rhs: &rhs,
+        lhs: (&lhs).into(),
+        rhs: (&rhs).into(),
         dst: &mut dst,
     })
     .expect_err("aliased source and destination must be rejected");
@@ -1657,8 +1657,8 @@ fn grayscale_arithmetic_large_tight_native_plane_keeps_auto_rayon_route() {
 
     pool.install(|| {
         op.apply(GrayscaleArithmeticArgs {
-            lhs: &lhs,
-            rhs: &rhs,
+            lhs: (&lhs).into(),
+            rhs: (&rhs).into(),
             dst: &mut dst,
         })
     })

@@ -7,8 +7,8 @@ pub(crate) use crate::{
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use eidos_core::sync::Arc;
-pub(crate) use eidos_core::{EidosError, FrameLease};
-pub(crate) use eidos_frame::{LumaPolicy, LumaRows, luma_source};
+pub(crate) use eidos_core::{EidosError, FrameRef};
+pub(crate) use eidos_frame::{LumaPolicy, LumaRows, luma_source_ref};
 pub(crate) use eidos_sampling::{
     BorderMode, SamplePoint, SampleQuad, sample_luma, sample_quad_point,
 };
@@ -324,12 +324,12 @@ pub struct QuadDetectionDecoderConfig {
 }
 
 pub struct BitGridSamplerArgs<'a> {
-    pub frame: &'a FrameLease,
+    pub frame: FrameRef<'a>,
     pub quad: &'a ArucoQuad,
 }
 
 pub struct DecodeQuadsArgs<'a> {
-    pub frame: &'a FrameLease,
+    pub frame: FrameRef<'a>,
     pub quads: &'a ArucoQuads,
 }
 
@@ -339,7 +339,7 @@ pub struct DecodeQuadsArgs<'a> {
 /// [`crate::CornerRefiner::apply_quads_into`] or
 /// [`crate::rescale_quads_subpixel`].
 pub struct DecodeSubpixelQuadsArgs<'a> {
-    pub frame: &'a FrameLease,
+    pub frame: FrameRef<'a>,
     pub quads: &'a RefinedCorners,
 }
 

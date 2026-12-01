@@ -90,9 +90,9 @@ impl DifferenceOfGaussians {
         let timer = self
             .metrics
             .begin(descriptor.fourcc, output_format, dimensions, None);
-        validate_same_dimensions(args.src, args.dst.as_frame())?;
+        validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
         validate_luma_dst(args.dst)?;
-        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
         if self.config.small_radius > self.config.large_radius {
             self.metrics.finish(timer);
@@ -114,7 +114,7 @@ impl DifferenceOfGaussians {
         self.metrics.select_path(path);
 
         let luma_start = Instant::now();
-        let src = luma_source(args.src, LumaPolicy::PreferNative)?;
+        let src = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
         let rows = src.rows()?;
         self.metrics
             .record_stage_timing(1, luma_start.elapsed().as_nanos());

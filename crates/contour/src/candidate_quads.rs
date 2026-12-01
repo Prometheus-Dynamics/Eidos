@@ -344,10 +344,10 @@ pub struct ContourCandidateQuadFinderConfig {
     #[param(default = ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing)]
     pub contour_algorithm: ContourTraceAlgorithm,
     /// Douglas-Peucker tolerance as a fraction of the contour perimeter, in thousandths.
-    #[param(default = 50, range(1, 500), name = "dp_fraction_x1000")]
+    #[param(default = 50, range(1, 500), name = "dp_fraction_x1000", unit = "‰")]
     pub douglas_peucker_fraction_x1000: u32,
     /// Smallest Douglas-Peucker tolerance, in hundredths of a pixel.
-    #[param(default = 100, range(0, 10000), name = "dp_min_x100")]
+    #[param(default = 100, range(0, 10000), name = "dp_min_x100", unit = "0.01 px")]
     pub douglas_peucker_min_x100: u32,
     #[param(skip = false)]
     pub preserve_contour_points: bool,
@@ -357,7 +357,7 @@ pub struct ContourCandidateQuadFinderConfig {
     /// marker's dark border encloses its bright cells, so larger holeless
     /// components are background texture: on a 36h11 test recording they are
     /// two thirds of the traced contours and none of the markers.
-    #[param(default = 12, range(0, 65535))]
+    #[param(default = 12, range(0, 65535), unit = "px")]
     pub solid_max_side: u32,
     /// Run route only: a foreground component whose larger bounding-box
     /// side is below this many pixels is not traced (0 or anything up to
@@ -371,7 +371,7 @@ pub struct ContourCandidateQuadFinderConfig {
     /// (`ContourQuadExtractionConfig::hull_fallback_min_side`): markers whose
     /// outline touches clutter keep their quad; below 16 px only a contour
     /// enclosing at least 88% of its hull quad keeps it. 0 turns it off.
-    #[param(default = 12, range(0, 65535))]
+    #[param(default = 12, range(0, 65535), unit = "px")]
     pub dp_hull_fallback_min_side: u32,
 }
 

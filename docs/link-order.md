@@ -33,7 +33,10 @@ Two link options fix most of the clean part.
 | library file | 14.26 MB | 13.96 MB |
 
 The table is for `crates/daedalus-plugin/aarch64.order` applied to an
-aarch64 `eidos-daedalus-plugin` (neon, simd, fat LTO), linked by lld. The
+aarch64 `eidos-daedalus-plugin` (neon, simd, fat LTO), linked by lld. It was
+measured on the dev-line Rust-ABI plugin, which carried every node; the
+`next` loader plugin's node table is empty today (TODO A7), so the numbers
+apply again once it carries the frame path. The
 order file holds 343 frame-path functions (395 KB) and 667 setup functions
 (1.1 MB). That build is older than the order file and had no GPU code,
 so 90 % of the entries were in it. Expected on the board: about 6.3 → 2.1 MB
@@ -59,8 +62,8 @@ it clean. Private_Dirty is unchanged.
   - It holds demangled names without crate disambiguators, because the
     mangled names (v0 or legacy) change with every build's metadata.
 
-In a product workspace that builds the leaf plugin crate
-([Shipping the plugin](daedalus.md#shipping-the-plugin-from-a-product-workspace)),
+In a product workspace that builds its own plugin library
+([The loader plugin](daedalus.md#the-loader-plugin)),
 copy `tools/link-order/link.py` and the order file next to the leaf crate.
 Then set, in the workspace's `.cargo/config.toml`:
 

@@ -7,6 +7,7 @@
 
 use crate::grey_dimensions;
 use alloc::vec::Vec;
+use eidos_core::FrameRef;
 use eidos_frame::BorrowedLuma;
 
 use crate::orb::{Sampler, run_by_image_border};
@@ -15,7 +16,6 @@ use crate::route::Route;
 use crate::{BinaryDescriptors, EidosResult, KeyPoint};
 use eidos_core::{
     CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind, CvRun, EidosError, FourCc,
-    FrameLease,
 };
 
 /// Configuration of [`Brief`].
@@ -97,13 +97,14 @@ impl Brief {
     }
 
     /// [`compute`](Self::compute) on the luma plane of `frame`.
-    pub fn compute_frame(
+    pub fn compute_frame<'f>(
         &mut self,
-        frame: &FrameLease,
+        frame: impl Into<FrameRef<'f>>,
         keypoints: &mut Vec<KeyPoint>,
         descriptors: &mut BinaryDescriptors,
     ) -> EidosResult<()> {
-        let image = BorrowedLuma::from_frame(frame)?;
+        let frame = frame.into();
+        let image = BorrowedLuma::from_frame_ref(frame)?;
         self.compute_routed(
             image,
             frame.format().code,

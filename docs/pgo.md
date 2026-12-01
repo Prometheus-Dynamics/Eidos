@@ -222,7 +222,7 @@ flags. The symbol names in it carry each crate's build hash. Cargo leaves
 match.
 
 A product workspace that builds the plugin (see
-[daedalus.md](daedalus.md#shipping-the-plugin-from-a-product-workspace)) records
+[daedalus.md](daedalus.md#the-loader-plugin)) records
 its own profile:
 
 1. **Instrumented build.** Run the same `cargo build` as the release, with

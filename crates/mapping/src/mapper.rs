@@ -14,13 +14,16 @@ use crate::api::{
 };
 use crate::calibrate::{MIN_VIEW_SIDE_PX, VIEW_GAP_S, tag_geometry};
 use crate::guided;
+use crate::held::{MapFrame, MapFrameRead};
 use crate::mapfile::{FileKeyframe, FilePoint, FileTag, MapFile};
 use eidos_frame::BorrowedLuma;
-use eidos_frame::pyramid::{FrameLevels, box_downscale_luma, box_downscale_luma_into};
+use eidos_frame::pyramid::{
+    FrameLevels, box_downscale_luma_into, box_downscale_luma_into_ref, box_downscale_luma_ref,
+};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::ops::{Index, RangeInclusive};
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use eidos_calibration::{
@@ -38,8 +41,8 @@ use eidos_calibration::{
 };
 use eidos_core::catalog::OpParams;
 use eidos_core::{
-    BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FrameLease, FramePool, MediaFormat,
-    Resolution, packed_layouts,
+    BufferSize, ColorRange, ColorSpace, FourCc, FrameEntry, FrameLease, FramePool, FrameRef,
+    MediaFormat, Resolution, packed_layouts,
 };
 use eidos_detectors::aruco::{TrackedTagArgs, TrackedTagOutput};
 use eidos_detectors::catalog::TrackedDetectorParams;
@@ -199,8 +202,8 @@ const FB_PX: f32 = 0.5;
 pub(crate) fn detect_tags(
     detector: &mut eidos_detectors::aruco::TrackedTagDetector,
     out: &mut TrackedTagOutput,
-    frame: &FrameLease,
-    level: &FrameLease,
+    frame: FrameRef<'_>,
+    level: FrameRef<'_>,
 ) -> Result<Vec<Sighting>, BoxError> {
     detector.apply_into(TrackedTagArgs { frame, level }, out)?;
     Ok(sightings_of(out))
@@ -335,15 +338,15 @@ fn box_downscale_into_pool(
 /// The offered half-size level of `current` when it can stand in for the box
 /// reduction: the right size, and trusted or exact on sampled rows.
 fn usable_half<'a>(
-    current: &'a FrameLease,
+    current: FrameRef<'a>,
     given: Option<HalfLevel<'a>>,
-) -> Result<Option<&'a FrameLease>, BoxError> {
+) -> Result<Option<FrameRef<'a>>, BoxError> {
     let Some(HalfLevel { level, trusted }) = given else {
         return Ok(None);
     };
     let (parent, child) = (
-        BorrowedLuma::from_frame(current)?,
-        BorrowedLuma::from_frame(level)?,
+        BorrowedLuma::from_frame_ref(current)?,
+        BorrowedLuma::from_frame_ref(level)?,
     );
     let usable = child.width() == parent.width() / 2
         && child.height() == parent.height() / 2
@@ -1033,8 +1036,8 @@ fn pick_scouts(
 #[allow(clippy::too_many_arguments)]
 fn lk_pass(
     flow: &mut SparseLucasKanade,
-    prev: &FrameLease,
-    current: &FrameLease,
+    prev: FrameRef<'_>,
+    current: FrameRef<'_>,
     frame: usize,
     rotation: Option<RotationMatrix3>,
     levels: u8,
@@ -2739,8 +2742,10 @@ struct FrontEnd {
     spare_sightings: Vec<Vec<Sighting>>,
     /// The tag sightings the tag map's refit samples (see `TagViews`).
     tag_views: TagViews,
-    /// The copy kept of the last [`FrameInput::copied`] frame.
-    prev: Option<FrameLease>,
+    /// The frame the mapper kept of the last tick: a [`FrameInput::held`]
+    /// frame, or the copy of a [`FrameInput::copied`] one. The tracker reads
+    /// it as the next frame's previous frame.
+    prev: Option<MapFrame>,
     /// Reusable half-size level scratch for borrowed frames without a caller-provided level.
     half_scratch: Option<FrameLease>,
     corners_buf: Vec<KeyPoint>,
@@ -3210,7 +3215,10 @@ pub struct LiveMapper {
 /// What the frame path hands the map work.
 struct MapInputs<'a> {
     frame: usize,
-    current: &'a FrameLease,
+    current: FrameRef<'a>,
+    /// The frame's holder when the caller gave one ([`FrameInput::held`]): a
+    /// commit the budget leaves queued holds a share of it instead of a copy.
+    held: Option<&'a MapFrame>,
     sightings: Vec<Sighting>,
     committed: Option<Committed>,
     ctx: MapCtx,
@@ -3444,7 +3452,13 @@ impl LiveMapper {
     pub fn process(&mut self, input: FrameInput<'_>) -> Result<FrameOutput<'_>, MapError> {
         let (input_width, input_height) = match &input.frame {
             FrameSource::Frame(frame) => {
-                let grey = BorrowedLuma::from_frame(frame).map_err(MapError::internal)?;
+                let grey = BorrowedLuma::from_frame_ref(*frame).map_err(MapError::internal)?;
+                (grey.width(), grey.height())
+            }
+            FrameSource::Held(held) => {
+                let read = held.read().map_err(MapError::internal)?;
+                let grey =
+                    BorrowedLuma::from_frame_ref(read.frame_ref()).map_err(MapError::internal)?;
                 (grey.width(), grey.height())
             }
             FrameSource::CopyOf(grey) => (grey.width(), grey.height()),
@@ -3509,16 +3523,17 @@ impl LiveMapper {
     }
 
     /// Resolves the frame, its half-size level and the previous frame, then
-    /// runs the tick on them. A borrowed frame is read in place; only a
-    /// [`FrameInput::copied`] one is copied, and its copy kept for the next
-    /// tick. A failed tick leaves that copy as it was.
+    /// runs the tick on them. A borrowed frame is read in place; a held one
+    /// ([`FrameInput::held`]) is read in place and kept for the next tick; only
+    /// a [`FrameInput::copied`] one is copied, and its copy kept for the next
+    /// tick. A failed tick leaves the kept frame as it was.
     #[allow(clippy::too_many_arguments)]
     fn advance(
         &mut self,
         frame: usize,
         t_ns: i64,
         source: FrameSource<'_>,
-        previous: Option<&FrameLease>,
+        previous: Option<FrameRef<'_>>,
         half: Option<HalfLevel<'_>>,
         external: Option<&TrackedTagOutput>,
         priors: &[PosePrior],
@@ -3526,19 +3541,26 @@ impl LiveMapper {
     ) -> Result<(), BoxError> {
         let tick = Instant::now();
         let stage = StageLog::start("frame+level");
-        let is_copy = matches!(source, FrameSource::CopyOf(_));
-        let (borrowed, copied, copied_levels) = match source {
+        // The frame this tick keeps as the next one's previous frame, when the
+        // mapper holds it (a held or a copied frame); a borrowed frame's
+        // previous frame is the caller's.
+        let (borrowed, kept, copied_levels) = match source {
             FrameSource::Frame(frame) => (Some(frame), None, None),
+            FrameSource::Held(held) => (None, Some(held), None),
             FrameSource::CopyOf(grey) => {
                 let (frame, levels) = lease(grey, &self.front.pools, frame, provided)?;
-                (None, Some(frame), Some(levels))
+                (None, Some(MapFrame::Lease(frame)), Some(levels))
             }
         };
-        let current = borrowed.or(copied.as_ref()).ok_or("no frame")?;
-        let offered = if is_copy {
-            copied_levels.as_ref().and_then(|l| l.level(1))
-        } else {
-            usable_half(current, half)?
+        let kept_read = kept.as_ref().map(MapFrame::read).transpose()?;
+        let current = match (borrowed, kept_read.as_ref()) {
+            (Some(frame), _) => frame,
+            (None, Some(read)) => read.frame_ref(),
+            (None, None) => return Err("no frame".into()),
+        };
+        let offered = match copied_levels.as_ref() {
+            Some(levels) => levels.level(1).map(FrameRef::from),
+            None => usable_half(current, half)?,
         };
         let built = match offered {
             Some(_) => None,
@@ -3552,27 +3574,46 @@ impl LiveMapper {
                 });
                 let level = if reuse {
                     let mut dst = scratch.take().ok_or("half scratch")?;
-                    box_downscale_luma_into(current, &mut dst)?;
+                    box_downscale_luma_into_ref(current, &mut dst)?;
                     dst
                 } else {
-                    box_downscale_luma(current, 1)?
+                    box_downscale_luma_ref(current, 1)?
                 };
                 Some(level)
             }
         };
-        let level = offered.or(built.as_ref()).ok_or("no half-size level")?;
+        let level = offered
+            .or(built.as_ref().map(FrameRef::from))
+            .ok_or("no half-size level")?;
         self.front.stages.add(frame, "frame+level", stage);
         let held = self.front.prev.take();
-        let previous = if is_copy { held.as_ref() } else { previous };
+        let held_read = match (&kept, &held) {
+            (Some(_), Some(prev)) => Some(prev.read()?),
+            _ => None,
+        };
+        let previous = match kept {
+            Some(_) => held_read.as_ref().map(MapFrameRead::frame_ref),
+            None => previous,
+        };
         let result = self.tick(
-            frame, t_ns, current, level, previous, external, priors, tick,
+            frame,
+            t_ns,
+            current,
+            level,
+            previous,
+            kept.as_ref(),
+            external,
+            priors,
+            tick,
         );
+        drop(held_read);
+        drop(kept_read);
         if let Some(level) = built {
             self.front.half_scratch = Some(level);
         }
         match result {
             Ok(()) => {
-                self.front.prev = copied;
+                self.front.prev = kept;
                 Ok(())
             }
             Err(error) => {
@@ -3589,9 +3630,10 @@ impl LiveMapper {
         &mut self,
         frame: usize,
         t_ns: i64,
-        current: &FrameLease,
-        level: &FrameLease,
-        previous: Option<&FrameLease>,
+        current: FrameRef<'_>,
+        level: FrameRef<'_>,
+        previous: Option<FrameRef<'_>>,
+        held: Option<&MapFrame>,
         external: Option<&TrackedTagOutput>,
         priors: &[PosePrior],
         tick: Instant,
@@ -3632,6 +3674,7 @@ impl LiveMapper {
         let inputs = MapInputs {
             frame,
             current,
+            held,
             sightings,
             committed,
             ctx,
@@ -3654,9 +3697,9 @@ impl LiveMapper {
         &mut self,
         frame: usize,
         t_ns: i64,
-        current: &FrameLease,
-        level: &FrameLease,
-        prev: Option<&FrameLease>,
+        current: FrameRef<'_>,
+        level: FrameRef<'_>,
+        prev: Option<FrameRef<'_>>,
         external: Option<&TrackedTagOutput>,
         priors: &[PosePrior],
         tick: Instant,
@@ -3922,8 +3965,8 @@ impl LiveMapper {
             if let Some(pose) = scouted {
                 let t_align = StageLog::start("map track");
                 let camera_from_map = se3_compose(camera.camera_from_rig, se3_inverse(pose));
-                let l0 = BorrowedLuma::from_frame(current)?;
-                let l1 = BorrowedLuma::from_frame(level)?;
+                let l0 = BorrowedLuma::from_frame_ref(current)?;
+                let l1 = BorrowedLuma::from_frame_ref(level)?;
                 for &i in &*guided_idx {
                     let t = &mut tracks[i];
                     let point = points[t.point.expect("mature")].p;
@@ -4297,7 +4340,7 @@ impl LiveMapper {
             *detected_frame = Some(frame);
             reloc_corners.clone_from(&*detected);
             brief.compute(
-                BorrowedLuma::from_frame(current)?,
+                BorrowedLuma::from_frame_ref(current)?,
                 &mut *reloc_corners,
                 &mut *reloc_desc,
             )?;
@@ -4347,7 +4390,7 @@ impl LiveMapper {
             reloc_corners.clone_from(&*detected);
             reloc_corners.truncate(reloc_queries);
             brief.compute(
-                BorrowedLuma::from_frame(current)?,
+                BorrowedLuma::from_frame_ref(current)?,
                 &mut *reloc_corners,
                 &mut *reloc_desc,
             )?;
@@ -5520,8 +5563,8 @@ impl LiveMapper {
     fn finish_frame(
         &mut self,
         frame: usize,
-        current: &FrameLease,
-        level: &FrameLease,
+        current: FrameRef<'_>,
+        level: FrameRef<'_>,
         tick: Instant,
     ) -> Result<(), BoxError> {
         let Self {
@@ -5584,8 +5627,8 @@ impl LiveMapper {
         if let Some(record) = live.back().filter(|l| l.frame == frame) {
             let t_ref = StageLog::start("reference");
             let camera_from_map = se3_compose(camera.camera_from_rig, se3_inverse(record.pose));
-            let l0 = BorrowedLuma::from_frame(current)?;
-            let l1 = BorrowedLuma::from_frame(level)?;
+            let l0 = BorrowedLuma::from_frame_ref(current)?;
+            let l1 = BorrowedLuma::from_frame_ref(level)?;
             for t in tracks.iter_mut() {
                 let Some(p) = t.point.filter(|&p| points[p].valid) else {
                     continue;
@@ -5650,7 +5693,7 @@ impl LiveMapper {
                 *c = c.saturating_add(1);
             }
             corners_buf.clear();
-            let image = BorrowedLuma::from_frame(current)?;
+            let image = BorrowedLuma::from_frame_ref(current)?;
             for cy in 0..rows {
                 let mut cx = 0;
                 while cx < cols {
@@ -6177,6 +6220,18 @@ impl LiveMapper {
         }
     }
 
+    /// The frames this mapper holds past their tick, for tests: the tracker's
+    /// previous frame first (when it holds one), then the frame of each
+    /// commit the map budget left queued.
+    #[doc(hidden)]
+    pub fn held_frames(&self) -> Vec<&MapFrame> {
+        let deferred = self.map.jobs.iter().filter_map(|job| match job {
+            MapJob::Commit { deferred, .. } => deferred.as_ref(),
+            _ => None,
+        });
+        self.front.prev.iter().chain(deferred).collect()
+    }
+
     pub fn snapshot(&self) -> MapSnapshot {
         let mut out = MapSnapshot::empty(self.calibration_info, self.calibration, self.side);
         self.snapshot_fill(&mut out, &mut Vec::new());
@@ -6563,10 +6618,11 @@ enum MapJob {
         frame: usize,
         committed: Box<Committed>,
         sightings: Vec<Sighting>,
-        /// A copy of the frame's luma when the job outlived its tick (a map
-        /// budget); `None` while the job is on its own tick, which reads the
+        /// The frame when the job outlived its tick (a map budget): a share
+        /// of a held frame ([`FrameInput::held`]), else a copy of the frame's
+        /// luma; `None` while the job is on its own tick, which reads the
         /// caller's frame in place.
-        deferred: Option<Arc<FrameLease>>,
+        deferred: Option<MapFrame>,
     },
     /// The keyframe window's graph.
     WindowBuild { frame: usize },
@@ -6589,6 +6645,7 @@ fn map_work(
     let MapInputs {
         frame,
         current,
+        held,
         sightings,
         committed,
         ctx,
@@ -6628,14 +6685,20 @@ fn map_work(
     }
     map.jobs.push_back(MapJob::TagMap { frame });
     run_map_jobs(map, front, &ctx, budget, Some(current))?;
-    // A commit the budget left queued reads this frame on a later tick: only
-    // then is the frame copied (its luma, the only level a commit reads).
+    // A commit the budget left queued reads this frame on a later tick: it
+    // holds another share of a held frame, and only a borrowed frame is
+    // copied (its luma, the only level a commit reads).
     for job in &mut map.jobs {
         if let MapJob::Commit { deferred, .. } = job
             && deferred.is_none()
         {
-            let view = BorrowedLuma::from_frame(current)?;
-            *deferred = Some(Arc::new(copy_grey(view, front.pools.level(0)?, frame)?));
+            *deferred = Some(match held {
+                Some(held) => held.share(),
+                None => {
+                    let view = BorrowedLuma::from_frame_ref(current)?;
+                    MapFrame::Lease(copy_grey(view, front.pools.level(0)?, frame)?)
+                }
+            });
         }
     }
     Ok(map.pending_calibration.take())
@@ -6649,7 +6712,7 @@ fn run_map_jobs(
     front: &mut FrontEnd,
     ctx: &MapCtx,
     budget: Option<Duration>,
-    tick_frame: Option<&FrameLease>,
+    tick_frame: Option<FrameRef<'_>>,
 ) -> Result<(), BoxError> {
     let start = Instant::now();
     let mut first = true;
@@ -6675,8 +6738,10 @@ fn run_map_jobs(
                 sightings,
                 deferred,
             } => {
-                let current = deferred
-                    .as_deref()
+                let deferred_read = deferred.as_ref().map(MapFrame::read).transpose()?;
+                let current = deferred_read
+                    .as_ref()
+                    .map(MapFrameRead::frame_ref)
                     .or(tick_frame)
                     .ok_or("a queued commit without its frame")?;
                 let value = *committed;
@@ -6734,7 +6799,7 @@ fn commit_job(
     frame: usize,
     committed: Committed,
     sightings: Vec<Sighting>,
-    current: &FrameLease,
+    current: FrameRef<'_>,
 ) -> Result<(), BoxError> {
     let FrontEnd {
         ref mut tracks,
@@ -6783,7 +6848,7 @@ fn commit_job(
         ..
     } = *ctx;
     let t_map = StageLog::start("map update");
-    let image = BorrowedLuma::from_frame(current)?;
+    let image = BorrowedLuma::from_frame_ref(current)?;
     let pose = committed.pose;
     poses.insert(frame, pose);
     dirty_poses.push(frame);
@@ -7008,7 +7073,7 @@ fn commit_job(
     }
     if !pending_desc.is_empty() {
         brief.compute(
-            BorrowedLuma::from_frame(current)?,
+            BorrowedLuma::from_frame_ref(current)?,
             &mut *pending_desc,
             &mut *described,
         )?;

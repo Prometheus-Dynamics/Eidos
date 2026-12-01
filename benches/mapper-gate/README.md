@@ -42,6 +42,29 @@ benches/mapper-gate/run.sh judge BASE NEW                     # exit 0 = PASS
 `MAPGATE_CORES` picks the two CPUs, and `MAPGATE_SEEDS` sets the seed count (10). `JUDGE=v1`
 judges with the old rule.
 
+### Synth only
+
+Without the recording (`MAPGATE_VIDEO` and `MAPGATE_REF` unset), `run.sh` refuses to run unless
+`MAPGATE_SYNTH_ONLY=1` is set. With it, each step prints that the real-recording check is skipped,
+`runs` and `nulls` run only the synth scene, and `judge` (v2 only; `JUDGE=v1` is refused) judges
+the synth run's 3 cells with the same rule: Holm at the same alpha over the judged cells, the same
+tail bound and the same null tests. A synth-only verdict says nothing about the recording's 12
+cells (posed frames, jumps and path error on `all`, `off400`, `off1200`, `t300`).
+
+```sh
+export MAPGATE_SYNTH=... MAPGATE_RUNS=... MAPGATE_SYNTH_ONLY=1
+benches/mapper-gate/run.sh runs  path/to/base/live_map_replay BASE
+benches/mapper-gate/run.sh runs  path/to/new/live_map_replay  NEW
+benches/mapper-gate/run.sh nulls path/to/base-checkout
+benches/mapper-gate/run.sh judge BASE NEW
+```
+
+The recording and its reference were lost from this machine in 2026-11; until they are rebuilt
+(TODO MAPGATE-REAL-REBUILD: a new 1280x800 grey sequence, its offline reference, both kept with
+`SHA256SUMS` under `/mnt/ssd-samsung/eidos-mapgate/`, their paths and sums written here), every
+mapper-gate verdict is synth-only and says so. A change that touches tracking, detection or the
+map is judged on the recording again once it is back.
+
 ## Screen: temporal side jitter
 
 `side_jitter.py BASE NEW` takes two runs' tracked detections of the recording (napa-compare's
@@ -77,4 +100,20 @@ fixing before a full gate run.
 
 The patches are fixed for every judgement made with v2, and their sha256 sums are in
 `nulls/MANIFEST`. They apply to the base named there; for a later base they are rebased as they
-are, with no change of size.
+are, with no change of size. The gate's host lane checks that every null still applies
+(`scripts/check-mapgate-patches.sh`, run by `scripts/ci.sh`), so a mapper edit that moves a
+null's context fails at once; rebase it then and note it in `GATE-CHANGES.md`.
+
+A null must PASS when judged against the other two (`MAPGATE_NULLS=N2,N3 run.sh judge BASE N1`);
+a null the judge rejects means the judge is broken, not the null.
+
+## Controls
+
+| Patch | Change |
+| --- | --- |
+| `C1-drop-every-other-sighting.patch` | every other tag sighting of each frame dropped before the mapper |
+
+A positive control is a build the gate must REJECT: it shows the judge (synth-only included)
+can still fail a build. `run.sh controls path/to/base-checkout` builds and runs them like the
+nulls; `run.sh judge BASE C1` must exit 1. Sums are in `controls/MANIFEST`, and the host-lane
+check covers them too.

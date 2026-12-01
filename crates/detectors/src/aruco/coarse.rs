@@ -23,8 +23,8 @@ use eidos_aruco::{
 };
 use eidos_core::prelude::*;
 use eidos_core::stage_probe::StageScope;
-use eidos_core::{EidosError, FrameLease, box2_row};
-use eidos_frame::pyramid::{box_downscale_luma, box_downscale_luma_into};
+use eidos_core::{EidosError, FrameLease, FrameRef, box2_row};
+use eidos_frame::pyramid::{box_downscale_luma_into_ref, box_downscale_luma_ref};
 
 /// A coarse search of a level whose rows arrive top to bottom
 /// ([`CoarseSearch::begin_slices`]): the coarse rows built so far and the
@@ -208,8 +208,8 @@ impl CoarseSearch {
     /// buffer. Returns the coarse-level pixels thresholded.
     pub fn apply_into(
         &mut self,
-        frame: &FrameLease,
-        level: &FrameLease,
+        frame: FrameRef<'_>,
+        level: FrameRef<'_>,
         edge_offset: f32,
         subpixel: &mut RefinedCorners,
     ) -> EidosResult<u64> {
@@ -218,17 +218,20 @@ impl CoarseSearch {
         let want = (lw / 2, lh / 2);
         {
             let _stage = StageScope::enter("tag.coarse level");
-            let reuse = self.built.as_ref().is_some_and(|b| size_of(b) == want);
+            let reuse = self
+                .built
+                .as_ref()
+                .is_some_and(|b| size_of(b.into()) == want);
             if reuse {
                 if let Some(built) = self.built.as_mut() {
-                    box_downscale_luma_into(level, built).map_err(|_| {
+                    box_downscale_luma_into_ref(level, built).map_err(|_| {
                         EidosError::InvalidFrameDescriptor {
                             reason: "coarse level could not be built from the level",
                         }
                     })?;
                 }
             } else {
-                let built = box_downscale_luma(level, 1).map_err(|_| {
+                let built = box_downscale_luma_ref(level, 1).map_err(|_| {
                     EidosError::InvalidFrameDescriptor {
                         reason: "coarse level could not be built from the level",
                     }
@@ -242,7 +245,7 @@ impl CoarseSearch {
             .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "coarse level missing",
             })?;
-        let (cw, ch) = size_of(coarse);
+        let (cw, ch) = size_of(coarse.into());
         let stage = StageScope::enter("tag.mask");
         if let Some(tile_extrema) = self.tile_extrema.as_mut() {
             let polarity = if self.invert {
@@ -252,7 +255,8 @@ impl CoarseSearch {
             };
             tile_extrema.apply_compact_runs(coarse, &mut self.runs, polarity)?;
         } else {
-            self.mask_prep.apply_runs_into(coarse, &mut self.runs)?;
+            self.mask_prep
+                .apply_runs_into(coarse.into(), &mut self.runs)?;
         }
         drop(stage);
         let stage = StageScope::enter("tag.quads");
@@ -276,8 +280,8 @@ impl CoarseSearch {
     /// coarse level, which the search then reads whole.
     pub fn begin_slices(
         &mut self,
-        _frame: &FrameLease,
-        level: &FrameLease,
+        _frame: FrameRef<'_>,
+        level: FrameRef<'_>,
         slices: &mut CoarseSlices,
     ) -> EidosResult<bool> {
         slices.active = false;
@@ -290,12 +294,13 @@ impl CoarseSearch {
         let reuse = self
             .built
             .as_ref()
-            .is_some_and(|built| size_of(built) == want);
+            .is_some_and(|built| size_of(built.into()) == want);
         if !reuse {
-            let built =
-                box_downscale_luma(level, 1).map_err(|_| EidosError::InvalidFrameDescriptor {
+            let built = box_downscale_luma_ref(level, 1).map_err(|_| {
+                EidosError::InvalidFrameDescriptor {
                     reason: "coarse level could not be built from the level",
-                })?;
+                }
+            })?;
             self.built = Some(built);
         }
         let built = self
@@ -305,7 +310,7 @@ impl CoarseSearch {
                 reason: "coarse level missing",
             })?;
         self.mask_prep
-            .begin_runs_slices(built, &mut slices.runs, &mut slices.mask)?;
+            .begin_runs_slices(built.into(), &mut slices.runs, &mut slices.mask)?;
         self.quad_finder.begin_runs_slices(&mut slices.quads);
         slices.rows_built = 0;
         slices.quads_at_end = false;
@@ -318,7 +323,7 @@ impl CoarseSearch {
     /// coarse rows they finish.
     pub fn advance_slices(
         &mut self,
-        level: &FrameLease,
+        level: FrameRef<'_>,
         level_rows: usize,
         slices: &mut CoarseSlices,
     ) -> EidosResult<()> {
@@ -331,7 +336,7 @@ impl CoarseSearch {
             .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "coarse level missing",
             })?;
-        let (cw, ch) = size_of(built);
+        let (cw, ch) = size_of(built.frame_ref());
         let ready = (level_rows / 2).min(ch as usize);
         if ready > slices.rows_built {
             let source = level
@@ -365,7 +370,7 @@ impl CoarseSearch {
                 reason: "coarse level missing",
             })?;
         let done = self.mask_prep.advance_runs_slices(
-            built,
+            built.into(),
             slices.rows_built,
             &mut slices.runs,
             &mut slices.mask,
@@ -390,8 +395,8 @@ impl CoarseSearch {
     /// when the search was not sliced.
     pub fn finish_slices_into(
         &mut self,
-        frame: &FrameLease,
-        level: &FrameLease,
+        frame: FrameRef<'_>,
+        level: FrameRef<'_>,
         edge_offset: f32,
         subpixel: &mut RefinedCorners,
         slices: &mut CoarseSlices,
@@ -409,7 +414,7 @@ impl CoarseSearch {
             .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "coarse level missing",
             })?;
-        let (cw, ch) = size_of(built);
+        let (cw, ch) = size_of(built.into());
         if slices.quads_at_end {
             self.quad_finder
                 .apply_runs_into(&slices.runs, &mut self.quads)?;
@@ -442,7 +447,7 @@ impl CoarseSearch {
     }
 }
 
-fn size_of(frame: &FrameLease) -> (u32, u32) {
+fn size_of(frame: FrameRef<'_>) -> (u32, u32) {
     let resolution = frame.format().resolution;
     (resolution.width.get(), resolution.height.get())
 }

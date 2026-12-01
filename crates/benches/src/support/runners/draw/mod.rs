@@ -24,13 +24,16 @@ pub(crate) fn run_draw_catalog_row(
     let operation_metrics = match row.operation {
         "draw_primitives" => {
             let mut op = eidos_draw::PrimitiveDrawer::new(eidos_draw::DrawConfig::default());
-            for _ in 0..iterations {
-                op.apply_batch(eidos_draw::PreparedDrawBatchArgs {
-                    frame: &mut frame,
-                    batch: &primitive_batch,
-                })?;
-                checksum = checksum.saturating_add(frame.descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply_batch(eidos_draw::PreparedDrawBatchArgs {
+                        frame: &mut frame,
+                        batch: &primitive_batch,
+                    })?;
+                    checksum = checksum.saturating_add(frame.descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             Some(op.metrics().clone())
         }
         "overlay_mask"
@@ -50,14 +53,17 @@ pub(crate) fn run_draw_catalog_row(
                     ..eidos_draw::DrawConfig::default()
                 },
             );
-            for _ in 0..iterations {
-                op.apply_prepared(eidos_draw::PreparedMaskOverlayArgs {
-                    frame: &mut frame,
-                    mask: &mask,
-                    window: overlay_window,
-                })?;
-                checksum = checksum.saturating_add(frame.descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply_prepared(eidos_draw::PreparedMaskOverlayArgs {
+                        frame: &mut frame,
+                        mask: &mask,
+                        window: overlay_window,
+                    })?;
+                    checksum = checksum.saturating_add(frame.descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             Some(op.metrics().clone())
         }
         "draw_contours" => {
@@ -70,13 +76,16 @@ pub(crate) fn run_draw_catalog_row(
                 },
                 eidos_draw::DrawConfig::default(),
             );
-            for _ in 0..iterations {
-                op.apply(eidos_draw::ContourDrawArgs {
-                    frame: &mut frame,
-                    contours: &contours,
-                })?;
-                checksum = checksum.saturating_add(contours.items.len() as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(eidos_draw::ContourDrawArgs {
+                        frame: &mut frame,
+                        contours: &contours,
+                    })?;
+                    checksum = checksum.saturating_add(contours.items.len() as u64);
+                }
+                Ok(())
+            })?;
             Some(op.metrics().clone())
         }
         "draw_detections" => {
@@ -89,13 +98,16 @@ pub(crate) fn run_draw_catalog_row(
                 },
                 eidos_draw::DrawConfig::default(),
             );
-            for _ in 0..iterations {
-                op.apply(eidos_draw::DetectionDrawArgs {
-                    frame: &mut frame,
-                    detections: &detections,
-                })?;
-                checksum = checksum.saturating_add(detections.items.len() as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(eidos_draw::DetectionDrawArgs {
+                        frame: &mut frame,
+                        detections: &detections,
+                    })?;
+                    checksum = checksum.saturating_add(detections.items.len() as u64);
+                }
+                Ok(())
+            })?;
             Some(op.metrics().clone())
         }
         "draw_component_labels" => {
@@ -103,15 +115,18 @@ pub(crate) fn run_draw_catalog_row(
                 eidos_draw::ComponentLabelStyle::default(),
                 eidos_draw::DrawConfig::default(),
             );
-            for _ in 0..iterations {
-                checksum = checksum.saturating_add(
-                    op.apply(eidos_draw::ComponentLabelDrawArgs {
-                        frame: &mut frame,
-                        components: &components,
-                    })?
-                    .len() as u64,
-                );
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    checksum = checksum.saturating_add(
+                        op.apply(eidos_draw::ComponentLabelDrawArgs {
+                            frame: &mut frame,
+                            components: &components,
+                        })?
+                        .len() as u64,
+                    );
+                }
+                Ok(())
+            })?;
             Some(op.metrics().clone())
         }
         "draw_pose_axes" => {
@@ -119,14 +134,17 @@ pub(crate) fn run_draw_catalog_row(
                 eidos_draw::PoseAxesStyle::default(),
                 eidos_draw::DrawConfig::default(),
             );
-            for _ in 0..iterations {
-                op.apply(eidos_draw::PoseAxesDrawArgs {
-                    frame: &mut frame,
-                    pose: synthetic_device_pose(),
-                    calibration,
-                })?;
-                checksum = checksum.saturating_add(frame.descriptor().height as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(eidos_draw::PoseAxesDrawArgs {
+                        frame: &mut frame,
+                        pose: synthetic_device_pose(),
+                        calibration,
+                    })?;
+                    checksum = checksum.saturating_add(frame.descriptor().height as u64);
+                }
+                Ok(())
+            })?;
             Some(op.metrics().clone())
         }
         "draw_flow_vectors" => {
@@ -134,13 +152,16 @@ pub(crate) fn run_draw_catalog_row(
                 eidos_draw::FlowVectorStyle::default(),
                 eidos_draw::DrawConfig::default(),
             );
-            for _ in 0..iterations {
-                op.apply(eidos_draw::FlowVectorDrawArgs {
-                    frame: &mut frame,
-                    observations: &flow,
-                })?;
-                checksum = checksum.saturating_add(flow.len() as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(eidos_draw::FlowVectorDrawArgs {
+                        frame: &mut frame,
+                        observations: &flow,
+                    })?;
+                    checksum = checksum.saturating_add(flow.len() as u64);
+                }
+                Ok(())
+            })?;
             Some(op.metrics().clone())
         }
         "draw_heat_map" => {
@@ -148,13 +169,16 @@ pub(crate) fn run_draw_catalog_row(
                 eidos_draw::HeatMapStyle::default(),
                 eidos_draw::DrawConfig::default(),
             );
-            for _ in 0..iterations {
-                op.apply(eidos_draw::HeatMapDrawArgs {
-                    frame: &mut frame,
-                    heatmap: &heatmap,
-                })?;
-                checksum = checksum.saturating_add(frame.descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(eidos_draw::HeatMapDrawArgs {
+                        frame: &mut frame,
+                        heatmap: &heatmap,
+                    })?;
+                    checksum = checksum.saturating_add(frame.descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             Some(op.metrics().clone())
         }
         "draw_label_map" => {
@@ -162,17 +186,20 @@ pub(crate) fn run_draw_catalog_row(
                 eidos_draw::LabelMapStyle::default(),
                 eidos_draw::DrawConfig::default(),
             );
-            for _ in 0..iterations {
-                op.apply(eidos_draw::LabelMapDrawArgs {
-                    frame: &mut frame,
-                    labels: eidos_draw::LabelMapView {
-                        labels: &labels,
-                        width: size.width,
-                        height: size.height,
-                    },
-                })?;
-                checksum = checksum.saturating_add(labels.len() as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(eidos_draw::LabelMapDrawArgs {
+                        frame: &mut frame,
+                        labels: eidos_draw::LabelMapView {
+                            labels: &labels,
+                            width: size.width,
+                            height: size.height,
+                        },
+                    })?;
+                    checksum = checksum.saturating_add(labels.len() as u64);
+                }
+                Ok(())
+            })?;
             Some(op.metrics().clone())
         }
         "overlay_frame"
@@ -185,14 +212,17 @@ pub(crate) fn run_draw_catalog_row(
                 ..eidos_draw::DrawConfig::default()
             });
             let src = eidos_core::OverlayFrame::try_from_frame(overlay)?;
-            for _ in 0..iterations {
-                op.apply_prepared(eidos_draw::PreparedFrameOverlayArgs {
-                    src: &src,
-                    dst: &mut frame,
-                    window: overlay_window,
-                })?;
-                checksum = checksum.saturating_add(frame.descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply_prepared(eidos_draw::PreparedFrameOverlayArgs {
+                        src: &src,
+                        dst: &mut frame,
+                        window: overlay_window,
+                    })?;
+                    checksum = checksum.saturating_add(frame.descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             Some(op.metrics().clone())
         }
         _ => return missing_runner("draw", row.operation),

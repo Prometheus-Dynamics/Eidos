@@ -72,8 +72,8 @@ fn a_begin_frame_that_fails_leaves_nothing_started() {
     // frame is a full search, whose level search cannot start on it.
     let (wide, wide_level) = (frame(65536, 2), frame(65536, 1));
     let args = TrackedTagArgs {
-        frame: &wide,
-        level: &wide_level,
+        frame: (&wide).into(),
+        level: (&wide_level).into(),
     };
     assert!(sliced.begin_frame(args, &mut slices).is_err());
     assert!(sliced.rows_ready(args, 1, 1, &mut slices).is_err());
@@ -82,8 +82,8 @@ fn a_begin_frame_that_fails_leaves_nothing_started() {
     // The next frame begins clean and matches the whole-frame call.
     let (full, level) = (frame(320, 200), frame(160, 100));
     let args = TrackedTagArgs {
-        frame: &full,
-        level: &level,
+        frame: (&full).into(),
+        level: (&level).into(),
     };
     let mut whole = detector();
     let mut expected = TrackedTagOutput::default();
@@ -99,8 +99,8 @@ fn a_begin_frame_that_fails_leaves_nothing_started() {
 fn a_sliced_frame_the_detector_moved_past_is_refused() {
     let (full, level) = (frame(320, 200), frame(160, 100));
     let args = TrackedTagArgs {
-        frame: &full,
-        level: &level,
+        frame: (&full).into(),
+        level: (&level).into(),
     };
     let mut detector = detector();
     let (mut first, mut second) = (TrackedTagSlices::default(), TrackedTagSlices::default());

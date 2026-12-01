@@ -924,7 +924,7 @@ mod tests {
             });
         adaptive
             .apply(eidos_mask::ThresholdArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut mask,
             })
             .expect("adaptive mean");
@@ -942,7 +942,7 @@ mod tests {
         let mut canny = eidos_filter::Canny::new(eidos_filter::CannyConfig::new(50.0, 150.0));
         canny
             .apply(eidos_filter::EdgeArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut edges,
             })
             .expect("canny");
@@ -980,8 +980,8 @@ mod tests {
             ..eidos_motion::FrameDifferenceConfig::default()
         });
         diff.apply(eidos_motion::FrameDifferenceArgs {
-            prev: &prev,
-            current: &curr,
+            prev: (&prev).into(),
+            current: (&curr).into(),
             dst: &mut motion_mask,
         })
         .expect("frame diff");

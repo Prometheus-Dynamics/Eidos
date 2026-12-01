@@ -22,7 +22,7 @@ fn adaptive_mean_threshold_reads_bgr_luma() {
         offset: 0,
     })
     .apply(ThresholdArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut mask,
     })
     .expect("adaptive threshold");
@@ -68,7 +68,7 @@ fn adaptive_mean_radius3_threshold_reads_yuyv_luma() {
         offset: 5,
     })
     .apply(ThresholdArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut mask,
     })
     .expect("adaptive threshold");
@@ -114,7 +114,7 @@ fn adaptive_mean_radius3_wide_native_matches_oracle() {
         offset: 5,
     })
     .apply(ThresholdArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut mask,
     })
     .expect("adaptive threshold");
@@ -160,7 +160,7 @@ fn adaptive_mean_radius3_one_column_native_matches_oracle_and_preserves_padding(
         offset: 5,
     })
     .apply(ThresholdArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut mask,
     })
     .expect("adaptive threshold one-column");

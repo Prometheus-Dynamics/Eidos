@@ -24,8 +24,11 @@ fn dog_1_2(src: &FrameLease, width: usize, height: usize) -> (Vec<u8>, CvBackend
         border: BorderMode::Clamp,
     })
     .with_metrics_level(CvMetricsLevel::Summary);
-    op.apply(FrameToFrameArgs { src, dst: &mut dst })
-        .expect("dog");
+    op.apply(FrameToFrameArgs {
+        src: src.into(),
+        dst: &mut dst,
+    })
+    .expect("dog");
     assert_luma_padding(dst.as_frame(), width, height, 0xA5);
     (
         visible_luma_bytes(dst.as_frame(), width, height),

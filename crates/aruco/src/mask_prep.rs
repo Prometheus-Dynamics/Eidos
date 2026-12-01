@@ -1,5 +1,5 @@
 use crate::EidosResult;
-use eidos_core::{FrameLease, MaskFrame};
+use eidos_core::{FrameRef, MaskFrame};
 use eidos_frame::FrameRoi;
 use eidos_mask::{
     AdaptiveMeanThreshold, AdaptiveMeanThresholdDiagnostics, AdaptiveThresholdConfig,
@@ -28,7 +28,7 @@ impl Default for ArucoMaskPrepConfig {
 }
 
 pub struct ArucoMaskPrepArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut MaskFrame,
 }
 
@@ -47,18 +47,17 @@ impl ArucoMaskPrep {
 
     pub fn apply(&mut self, args: ArucoMaskPrepArgs<'_>) -> EidosResult<()> {
         if self.invert {
-            self.threshold.apply_with_polarity(
-                ThresholdArgs {
-                    src: args.src,
-                    dst: args.dst,
-                },
+            self.threshold.apply_ref_with_polarity(
+                args.src,
+                args.dst,
                 ThresholdPolarity::BinaryInv,
             )?;
         } else {
-            self.threshold.apply(ThresholdArgs {
-                src: args.src,
-                dst: args.dst,
-            })?;
+            self.threshold.apply_ref_with_polarity(
+                args.src,
+                args.dst,
+                ThresholdPolarity::Binary,
+            )?;
         }
         Ok(())
     }
@@ -89,17 +88,17 @@ impl ArucoMaskPrep {
     /// state makes no heap allocations.
     pub fn apply_runs_into(
         &mut self,
-        src: &FrameLease,
+        src: FrameRef<'_>,
         dst: &mut CompactRunImage,
     ) -> EidosResult<()> {
         self.threshold
-            .apply_compact_runs_with_polarity(src, dst, self.polarity())
+            .apply_compact_runs_with_polarity_ref(src, dst, self.polarity())
     }
 
     /// Runs [`Self::apply_runs_into`] dispatching disjoint row bands through `exec`.
-    pub fn apply_runs_with_executor(
+    pub fn apply_runs_with_executor<'a>(
         &mut self,
-        src: &FrameLease,
+        src: impl Into<FrameRef<'a>>,
         dst: &mut CompactRunImage,
         exec: &impl eidos_core::BandExecutor,
     ) -> EidosResult<()> {
@@ -111,9 +110,9 @@ impl ArucoMaskPrep {
     /// or raw Bayer8 `src` frame with radius-3 adaptive-mean compact-run
     /// extraction across `exec`, eliminating intermediate downscaled frame
     /// traffic and one multi-core barrier.
-    pub fn apply_box_downscaled_runs_with_executor(
+    pub fn apply_box_downscaled_runs_with_executor<'a>(
         &mut self,
-        src: &FrameLease,
+        src: impl Into<FrameRef<'a>>,
         shift: u32,
         dst: &mut CompactRunImage,
         exec: &impl eidos_core::BandExecutor,
@@ -126,9 +125,9 @@ impl ArucoMaskPrep {
     /// direct-luma `src` frame with radius-3 adaptive-mean compact-run
     /// extraction over the downscaled row range `row_start..row_end` across
     /// `exec`.
-    pub fn apply_box_downscaled_runs_row_range_with_executor(
+    pub fn apply_box_downscaled_runs_row_range_with_executor<'a>(
         &mut self,
-        src: &FrameLease,
+        src: impl Into<FrameRef<'a>>,
         shift: u32,
         row_start: usize,
         row_end: usize,
@@ -152,9 +151,9 @@ impl ArucoMaskPrep {
     /// strided row reads (`1-in-4` for 2-bpp / `2-in-4` for 1-bpp at
     /// `shift == 2`, and `1-in-8` / `2-in-8` at `shift == 3`) to cut external
     /// RAM bandwidth on discovery strips and dense-board fallback passes.
-    pub fn apply_coarse_downscaled_runs_row_range_with_executor(
+    pub fn apply_coarse_downscaled_runs_row_range_with_executor<'a>(
         &mut self,
-        src: &FrameLease,
+        src: impl Into<FrameRef<'a>>,
         shift: u32,
         row_start: usize,
         row_end: usize,
@@ -178,13 +177,13 @@ impl ArucoMaskPrep {
     /// the frame. Reads no pixels.
     pub fn begin_runs_slices(
         &mut self,
-        src: &FrameLease,
+        src: FrameRef<'_>,
         dst: &mut CompactRunImage,
         slices: &mut CompactRunSlices,
     ) -> EidosResult<()> {
         let polarity = self.polarity();
         self.threshold
-            .begin_compact_runs_slices(src, dst, polarity, slices)
+            .begin_compact_runs_slices_ref(src, dst, polarity, slices)
     }
 
     /// Thresholds the rows of `src` that rows `0..rows_ready` complete into
@@ -196,13 +195,13 @@ impl ArucoMaskPrep {
     /// rows were split.
     pub fn advance_runs_slices(
         &mut self,
-        src: &FrameLease,
+        src: FrameRef<'_>,
         rows_ready: usize,
         dst: &mut CompactRunImage,
         slices: &mut CompactRunSlices,
     ) -> EidosResult<usize> {
         self.threshold
-            .advance_compact_runs_slices(src, rows_ready, dst, slices)
+            .advance_compact_runs_slices_ref(src, rows_ready, dst, slices)
     }
 
     /// Thresholds the `roi` window of `src` into the window's foreground
@@ -217,19 +216,19 @@ impl ArucoMaskPrep {
     /// steady state makes no heap allocations.
     pub fn apply_runs_roi_into(
         &mut self,
-        src: &FrameLease,
+        src: FrameRef<'_>,
         roi: FrameRoi,
         dst: &mut CompactRunImage,
     ) -> EidosResult<()> {
         self.threshold
-            .apply_compact_runs_roi_with_polarity(src, roi, dst, self.polarity())
+            .apply_compact_runs_roi_with_polarity_ref(src, roi, dst, self.polarity())
     }
 
     /// Runs [`Self::apply_runs_roi_into`] dispatching disjoint row bands of
     /// `roi` through `exec`.
-    pub fn apply_runs_roi_with_executor(
+    pub fn apply_runs_roi_with_executor<'a>(
         &mut self,
-        src: &FrameLease,
+        src: impl Into<FrameRef<'a>>,
         roi: FrameRoi,
         dst: &mut CompactRunImage,
         exec: &impl eidos_core::BandExecutor,
@@ -268,15 +267,8 @@ impl ArucoMaskPrep {
         row_end: usize,
     ) -> EidosResult<()> {
         let polarity = self.polarity();
-        self.threshold.apply_row_range_with_polarity(
-            ThresholdArgs {
-                src: args.src,
-                dst: args.dst,
-            },
-            row_start,
-            row_end,
-            polarity,
-        )
+        self.threshold
+            .apply_row_range_ref_with_polarity(args.src, args.dst, row_start, row_end, polarity)
     }
 
     pub fn diagnostics(&self) -> AdaptiveMeanThresholdDiagnostics {

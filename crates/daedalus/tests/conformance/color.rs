@@ -278,12 +278,29 @@ macro_rules! conversion_case {
         pub(super) fn $cpu(input: &Input) -> Output {
             convert_cpu(
                 input,
-                &|src, dst| $op::new().apply(ColorConvertArgs { src, dst }),
-                &|src, dst, roi| $op::new().apply_roi(ColorConvertRoiArgs { src, dst, roi }),
+                &|src, dst| {
+                    $op::new().apply(ColorConvertArgs {
+                        src: src.into(),
+                        dst,
+                    })
+                },
+                &|src, dst, roi| {
+                    $op::new().apply_roi(ColorConvertRoiArgs {
+                        src: src.into(),
+                        dst,
+                        roi,
+                    })
+                },
                 Some(&|src, dst| {
                     let mut op = $op::new();
                     let plan = op.prepare(src, dst)?;
-                    op.apply_prepared(plan, ColorConvertArgs { src, dst })
+                    op.apply_prepared(
+                        plan,
+                        ColorConvertArgs {
+                            src: src.into(),
+                            dst,
+                        },
+                    )
                 }),
             )
         }
@@ -306,8 +323,19 @@ conversion_case!(ycbcr_to_rgb_cpu, YcbcrToRgbFrame, ycbcr_to_rgb);
 pub(super) fn channel_swap_cpu(input: &Input) -> Output {
     convert_cpu(
         input,
-        &|src, dst| ChannelSwap::new().apply(ColorConvertArgs { src, dst }),
-        &|src, dst, roi| ChannelSwap::new().apply_roi(ColorConvertRoiArgs { src, dst, roi }),
+        &|src, dst| {
+            ChannelSwap::new().apply(ColorConvertArgs {
+                src: src.into(),
+                dst,
+            })
+        },
+        &|src, dst, roi| {
+            ChannelSwap::new().apply_roi(ColorConvertRoiArgs {
+                src: src.into(),
+                dst,
+                roi,
+            })
+        },
         None,
     )
 }
@@ -464,7 +492,7 @@ fn demosaic_cpu(input: &Input, make: impl Fn() -> BayerDemosaicToRgb) -> Output 
             let mut target = blank(dst, w, h, pad);
             make()
                 .apply(ColorConvertArgs {
-                    src: &source,
+                    src: (&source).into(),
                     dst: &mut target,
                 })
                 .expect("demosaic");
@@ -494,7 +522,7 @@ pub(super) fn bayer_to_luma_cpu(input: &Input) -> Output {
             let mut dst = luma_dst(w, h, pad);
             BayerToLuma::new()
                 .apply(ColorToLumaArgs {
-                    src: &source,
+                    src: (&source).into(),
                     dst: &mut dst,
                 })
                 .expect("bayer to luma");
@@ -523,7 +551,7 @@ pub(super) fn to_luma_cpu(input: &Input) -> Output {
                 ColorToLuma::new()
                     .apply_with_coefficients(
                         ColorToLumaArgs {
-                            src: &source,
+                            src: (&source).into(),
                             dst: &mut dst,
                         },
                         coefficients,
@@ -533,7 +561,7 @@ pub(super) fn to_luma_cpu(input: &Input) -> Output {
                 ColorToLuma::new()
                     .apply_roi_with_coefficients(
                         ColorToLumaRoiArgs {
-                            src: &source,
+                            src: (&source).into(),
                             dst: &mut region_dst,
                             roi: roi_of(region(w, h)),
                         },
@@ -646,7 +674,7 @@ pub(super) fn yuv_cpu(input: &Input) -> Output {
                     let mut target = blank(dst, job.w, job.h, pad);
                     YuvToRgbFrame::new()
                         .apply(YuvToRgbArgs {
-                            src: &source,
+                            src: (&source).into(),
                             dst: &mut target,
                             config,
                         })
@@ -744,7 +772,7 @@ pub(super) fn color_mask_cpu(input: &Input) -> Output {
                 let source = job.source(pad);
                 let mut dst = MaskFrame::from_frame_unchecked(blank_grey(w, h, pad));
                 let result = ColorMask::new(config.clone()).apply(ColorMaskArgs {
-                    src: &source,
+                    src: (&source).into(),
                     dst: &mut dst,
                 });
                 assert_eq!(result.is_err(), refused, "color mask refusal");
@@ -776,7 +804,7 @@ fn mask_three_routes(
     let mut dst = MaskFrame::from_frame_unchecked(blank_grey(w, h, pad));
     ColorMask::new(config.clone())
         .apply(ColorMaskArgs {
-            src: source,
+            src: source.into(),
             dst: &mut dst,
         })
         .expect("color mask");
@@ -784,7 +812,7 @@ fn mask_three_routes(
     let mut region_dst = MaskFrame::from_frame_unchecked(blank_grey(w, h, pad));
     ColorMask::new(config.clone())
         .apply_roi(ColorMaskRoiArgs {
-            src: source,
+            src: source.into(),
             dst: &mut region_dst,
             roi: roi_of(region(w, h)),
         })
@@ -794,7 +822,7 @@ fn mask_three_routes(
         let gate = mask_frame(&test_mask(mw, mh), mw, mh);
         let mut gated = MaskFrame::from_frame_unchecked(blank_grey(w, h, pad));
         let result = ColorMask::new(config.clone()).apply_masked(ColorMaskMaskedArgs {
-            src: source,
+            src: source.into(),
             gate: &gate,
             dst: &mut gated,
         });
@@ -875,11 +903,13 @@ pub(super) fn histogram_cpu(input: &Input) -> Output {
         out.extend(both_routes(|pad| {
             let source = packed_frame(layout, w, h, &bytes, pad);
             let full = ColorHistogram::new()
-                .calculate(ColorHistogramArgs { src: &source })
+                .calculate(ColorHistogramArgs {
+                    src: (&source).into(),
+                })
                 .expect("histogram");
             let boxed = ColorHistogram::new()
                 .calculate_roi(ColorHistogramRoiArgs {
-                    src: &source,
+                    src: (&source).into(),
                     roi: roi_of(region(w, h)),
                 })
                 .expect("histogram region");
@@ -915,8 +945,12 @@ pub(super) fn joint_cpu(input: &Input) -> Output {
         for (bins, refused) in JOINT_BINS {
             out.extend(both_routes(|pad| {
                 let source = packed_frame(layout, w, h, &bytes, pad);
-                let result = JointHistogram::new()
-                    .calculate_quantized(JointHistogramArgs { src: &source }, bins);
+                let result = JointHistogram::new().calculate_quantized(
+                    JointHistogramArgs {
+                        src: (&source).into(),
+                    },
+                    bins,
+                );
                 assert_eq!(result.is_err(), refused, "joint histogram refusal");
                 outcome(result.map(|histogram| {
                     assert_eq!(
@@ -930,7 +964,9 @@ pub(super) fn joint_cpu(input: &Input) -> Output {
         }
         let source = packed_frame(layout, w, h, &bytes, 0);
         let plain = JointHistogram::new()
-            .calculate(JointHistogramArgs { src: &source })
+            .calculate(JointHistogramArgs {
+                src: (&source).into(),
+            })
             .expect("joint histogram");
         out.extend(joint_bytes(&plain.bins));
     }
@@ -953,7 +989,9 @@ pub(super) fn percentiles_cpu(input: &Input) -> Output {
         out.extend(both_routes(|pad| {
             let source = packed_frame(layout, w, h, &bytes, pad);
             let result = ColorPercentileStats::new()
-                .calculate(ColorStatsArgs { src: &source })
+                .calculate(ColorStatsArgs {
+                    src: (&source).into(),
+                })
                 .expect("percentiles");
             percentile_bytes(result.channel_count, result.p50, result.p90)
         }));
@@ -1003,11 +1041,13 @@ pub(super) fn stats_cpu(input: &Input) -> Output {
         out.extend(both_routes(|pad| {
             let source = packed_frame(layout, w, h, &bytes, pad);
             let full = ColorStats::new()
-                .calculate(ColorStatsArgs { src: &source })
+                .calculate(ColorStatsArgs {
+                    src: (&source).into(),
+                })
                 .expect("stats");
             let boxed = ColorStats::new()
                 .calculate_roi(ColorStatsRoiArgs {
-                    src: &source,
+                    src: (&source).into(),
                     roi: roi_of(region(w, h)),
                 })
                 .expect("stats region");
@@ -1016,7 +1056,7 @@ pub(super) fn stats_cpu(input: &Input) -> Output {
             for (mw, mh, refused) in mask_sizes(w, h) {
                 let mask = mask_frame(&test_mask(mw, mh), mw, mh);
                 let result = ColorStats::new().calculate_masked(ColorStatsMaskedArgs {
-                    src: &source,
+                    src: (&source).into(),
                     mask: &mask,
                 });
                 assert_eq!(result.is_err(), refused, "masked stats refusal");
@@ -1025,7 +1065,7 @@ pub(super) fn stats_cpu(input: &Input) -> Output {
             let empty = mask_frame(&vec![0; w * h], w, h);
             let none = ColorStats::new()
                 .calculate_masked(ColorStatsMaskedArgs {
-                    src: &source,
+                    src: (&source).into(),
                     mask: &empty,
                 })
                 .expect("empty masked stats");

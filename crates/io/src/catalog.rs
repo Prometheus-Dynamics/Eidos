@@ -100,10 +100,10 @@ pub struct RawFrameParams {
     #[param(default = RawFormat::R8)]
     pub format: RawFormat,
     /// Width in pixels.
-    #[param(default = 640, range(1, 16384))]
+    #[param(default = 640, range(1, 16384), unit = "px")]
     pub width: u32,
     /// Height in pixels.
-    #[param(default = 480, range(1, 16384))]
+    #[param(default = 480, range(1, 16384), unit = "px")]
     pub height: u32,
     /// Bytes from one row to the next; 0 is tightly packed.
     #[param(default = 0, range(0, 1048576))]

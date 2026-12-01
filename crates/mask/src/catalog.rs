@@ -11,7 +11,7 @@ use eidos_core::catalog::{
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
-use eidos_core::{CvOperationId, EidosError, FrameLease, MaskFrame};
+use eidos_core::{CvOperationId, EidosError, MaskFrame};
 use eidos_frame::catalog::{
     copy_plane, ensure_mask, frame_size, frame_to_mask, frame_to_r8, mask_in_place, mask_to_mask,
     stamp,
@@ -52,7 +52,7 @@ const TWO_MASKS_IN: &[OpPort] = &[
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct AdaptiveMeanThresholdParams {
     /// Window radius in pixels; the window is `2 * radius + 1` wide.
-    #[param(default = 3, range(1, 63))]
+    #[param(default = 3, range(1, 63), unit = "px")]
     pub radius: usize,
     /// Subtracted from the local mean.
     #[param(default = 7, range(-255, 255))]
@@ -84,7 +84,7 @@ impl AdaptiveMeanThresholdParams {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct NiblackParams {
     /// Window radius in pixels.
-    #[param(default = 7, range(1, 255))]
+    #[param(default = 7, range(1, 255), unit = "px")]
     pub radius: usize,
     /// `k`, in thousandths: the threshold is `mean + k * stddev`.
     #[param(default = -200, range(-2000, 2000))]
@@ -271,7 +271,7 @@ impl<Op: Send> CatalogOp for TwoMasksToMask<Op> {
         let dst = outputs.get::<MaskFrame>(0)?;
         let (width, height) = frame_size(lhs.as_frame());
         ensure_mask(dst, width, height)?;
-        stamp(dst.as_frame_mut(), lhs.as_frame());
+        stamp(dst.as_frame_mut(), lhs.as_frame().into());
         (self.apply)(&mut self.op, lhs, rhs, dst)
     }
 }
@@ -290,10 +290,10 @@ struct ArithmeticOp {
 
 impl CatalogOp for ArithmeticOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let lhs = inputs.get::<FrameLease>(0)?;
-        let rhs = inputs.get::<FrameLease>(1)?;
+        let lhs = inputs.frame(0)?;
+        let rhs = inputs.frame(1)?;
         let dst = outputs.get::<MaskFrame>(0)?;
-        let (width, height) = frame_size(lhs);
+        let (width, height) = frame_size(&lhs);
         ensure_mask(dst, width, height)?;
         stamp(dst.as_frame_mut(), lhs);
         self.op.apply(GrayscaleArithmeticArgs { lhs, rhs, dst })
@@ -330,7 +330,7 @@ impl CatalogOp for DownscaleOp {
         let (width, height) = frame_size(src.as_frame());
         let factor = self.factor.max(1);
         ensure_mask(dst, (width / factor).max(1), (height / factor).max(1))?;
-        stamp(dst.as_frame_mut(), src.as_frame());
+        stamp(dst.as_frame_mut(), src.as_frame().into());
         self.op.apply(MaskDownscaleArgs { src, dst })
     }
 }
@@ -343,9 +343,9 @@ struct LumaFloodFillOp {
 
 impl CatalogOp for LumaFloodFillOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let dst = outputs.get::<MaskFrame>(0)?;
-        let (width, height) = frame_size(src);
+        let (width, height) = frame_size(&src);
         ensure_mask(dst, width, height)?;
         stamp(dst.as_frame_mut(), src);
         self.op
@@ -367,12 +367,12 @@ struct GradientGateOp {
 impl CatalogOp for GradientGateOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
         let mask = inputs.get::<MaskFrame>(0)?;
-        let gray = inputs.get::<FrameLease>(1)?;
+        let gray = inputs.frame(1)?;
         let dst = outputs.get::<MaskFrame>(0)?;
         let (width, height) = frame_size(mask.as_frame());
         ensure_mask(dst, width, height)?;
-        stamp(dst.as_frame_mut(), mask.as_frame());
-        copy_plane(mask.as_frame(), dst.as_frame_mut())?;
+        stamp(dst.as_frame_mut(), mask.as_frame().into());
+        copy_plane(mask.as_frame().into(), dst.as_frame_mut())?;
         self.op.apply(GradientGateArgs { mask: dst, gray })
     }
 }
@@ -396,8 +396,8 @@ impl CatalogOp for SparseApplyOp {
             });
         }
         ensure_mask(dst, width, height)?;
-        stamp(dst.as_frame_mut(), mask.as_frame());
-        copy_plane(mask.as_frame(), dst.as_frame_mut())?;
+        stamp(dst.as_frame_mut(), mask.as_frame().into());
+        copy_plane(mask.as_frame().into(), dst.as_frame_mut())?;
         self.op
             .apply(MaskSparseApplyArgs {
                 src: selection,

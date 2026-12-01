@@ -349,7 +349,7 @@ impl BareChain {
             frame_width,
             frame_height,
         };
-        self.prep.apply_runs_into(plane, &mut self.runs)?;
+        self.prep.apply_runs_into(plane.into(), &mut self.runs)?;
         let t2 = Instant::now();
         self.finder.apply_runs_into(&self.runs, &mut self.quads)?;
         subpixel_quads_to_frame(&self.quads, &placement, true, &mut self.subpixel);
@@ -357,7 +357,7 @@ impl BareChain {
         let t3 = Instant::now();
         self.decoder.apply_subpixel_into(
             DecodeSubpixelQuadsArgs {
-                frame,
+                frame: frame.into(),
                 quads: &self.subpixel,
             },
             &mut self.decoded,
@@ -366,7 +366,7 @@ impl BareChain {
         let t4 = Instant::now();
         self.validator.apply_subpixel_into(
             MarkerValidateSubpixelArgs {
-                frame,
+                frame: frame.into(),
                 detections: &self.decoded,
                 corners: &self.decoded_corners,
             },
@@ -376,7 +376,7 @@ impl BareChain {
         let t5 = Instant::now();
         self.refiner.apply_corners_into(
             CornerRefineCornersArgs {
-                frame,
+                frame: frame.into(),
                 corners: &self.kept_corners,
             },
             &mut self.refined,
@@ -416,9 +416,13 @@ impl TrackedBare {
                 &downscaled
             }
         };
-        let report = self
-            .detector
-            .apply_into(TrackedTagArgs { frame, level }, &mut self.out)?;
+        let report = self.detector.apply_into(
+            TrackedTagArgs {
+                frame: frame.into(),
+                level: level.into(),
+            },
+            &mut self.out,
+        )?;
         self.ns = ns(start.elapsed());
         self.full = !report.tracked_pass;
         Ok(())
@@ -641,7 +645,12 @@ fn main() -> BoxResult<()> {
                     graph
                         .host
                         .host()
-                        .feed_typed(ports::FRAME, pushed)
+                        .feed_foreign(
+                            ports::FRAME,
+                            eidos_daedalus::frames::styx_frame(pushed.share())
+                                .expect("frame value")
+                                .into_handle(),
+                        )
                         .map_err(|e| format!("{e:?}"))
                 })?;
                 let t_push = Instant::now();

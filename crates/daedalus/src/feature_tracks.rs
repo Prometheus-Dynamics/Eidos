@@ -30,17 +30,18 @@ use std::time::Instant;
 use daedalus::prelude::{NodeConfig, Type, node};
 use daedalus_cpu_author::Fault;
 use daedalus_types::{Code, Error as TypeError, FromLiteral, Literal};
-use eidos_core::{EidosResult, FrameLease};
+use eidos_core::{EidosResult, FrameLease, FrameRef};
 use eidos_features::{
     FastConfig, FastDetector, FastType, GoodFeatures, GoodFeaturesConfig, KeyPoint,
 };
 use eidos_frame::LumaPolicy;
 use eidos_motion::{
     FlowVector, FrameGeneration, MotionPoint, SparseFlowObservation, SparseFlowStatus,
-    SparseLucasKanade, SparseLucasKanadeArgs, SparseLucasKanadeConfig,
+    SparseLucasKanade, SparseLucasKanadeConfig, SparseLucasKanadeFrames,
 };
 use serde::{Deserialize, Serialize};
 
+use crate::frames::{FrameRead, IntoFrameRef, StyxFrame, read_frame};
 use crate::support::{CachedStage, OutputPool, frame_size, node_error};
 use crate::types::{
     FeatureTrack, FeatureTrackStatus, FeatureTrackSummary, FeatureTracks, ImagePoint, ImagePoints,
@@ -268,13 +269,13 @@ struct Region {
 fn corners(
     stage: &mut CachedStage<FeaturePointsConfig, Detector>,
     config: FeaturePointsConfig,
-    frame: &FrameLease,
+    frame: FrameRef<'_>,
     regions: &[Region],
     local: &mut Vec<KeyPoint>,
     candidates: &mut Vec<KeyPoint>,
 ) -> Result<(), Fault> {
     let detector = stage.get(config, Detector::new);
-    let image = BorrowedLuma::from_frame(frame).map_err(node_error)?;
+    let image = BorrowedLuma::from_frame_ref(frame).map_err(node_error)?;
     let (data, stride) = (image.data(), image.stride());
     candidates.clear();
     for region in regions {
@@ -543,27 +544,35 @@ pub struct DetectPointsState {
 #[node(
     id = "eidos:features.detect_points",
     summary = "Grid-spread corners of the frame (Shi-Tomasi, Harris or FAST) as image points, at least a minimum distance apart",
-    inputs(port(name = frame, type_key = "styx:framelease"), "mask"),
+    inputs("frame", "mask"),
     outputs("points"),
     state(DetectPointsState),
     shareable
 )]
 pub fn features_detect_points_node(
-    frame: Arc<FrameLease>,
+    frame: &StyxFrame,
     mask: Option<&Mask>,
     state: &mut DetectPointsState,
 ) -> Result<Arc<ImagePoints>, Fault> {
-    features_detect_points_impl(frame, mask, FeaturePointsConfig::default(), state)
+    let frame = read_frame(frame).map_err(node_error)?;
+    features_detect_points_impl(
+        frame.frame_ref(),
+        mask,
+        FeaturePointsConfig::default(),
+        state,
+    )
 }
 
 /// The grid-spread corners of `features.detect_points` with the settings
-/// given (the node runs them with the defaults).
-pub fn features_detect_points_impl(
-    frame: Arc<FrameLease>,
+/// given (the node runs them with the defaults). `frame` is a borrowed view
+/// of any frame (an Eidos lease converts).
+pub fn features_detect_points_impl<'a>(
+    frame: impl IntoFrameRef<'a>,
     mask: Option<&Mask>,
     config: FeaturePointsConfig,
     state: &mut DetectPointsState,
 ) -> Result<Arc<ImagePoints>, Fault> {
+    let frame = frame.into_frame_ref();
     let (width, height) = frame_size(&frame);
     let mask = mask_image(mask, width, height)?;
     let DetectPointsState {
@@ -584,7 +593,7 @@ pub fn features_detect_points_impl(
         &mut 0,
         regions,
     );
-    corners(detector, config, &frame, regions, local, candidates)?;
+    corners(detector, config, frame, regions, local, candidates)?;
     selection.fill(
         candidates,
         mask.as_ref(),
@@ -650,6 +659,65 @@ impl FeatureTracksState {
 }
 
 /// `features.track`: the detector, the LK tracker and the live tracks.
+/// The frame a `features.track` tick reads: an Eidos lease (a host or a bench
+/// driving [`features_track_impl`]) or the node's `styx:frame` value, of this
+/// build or another.
+#[derive(Clone, Copy)]
+pub enum FeatureFrame<'a> {
+    Lease(&'a FrameLease),
+    Styx(&'a StyxFrame),
+}
+
+impl<'a> From<&'a FrameLease> for FeatureFrame<'a> {
+    fn from(lease: &'a FrameLease) -> Self {
+        Self::Lease(lease)
+    }
+}
+
+impl<'a> From<&'a Arc<FrameLease>> for FeatureFrame<'a> {
+    fn from(lease: &'a Arc<FrameLease>) -> Self {
+        Self::Lease(lease)
+    }
+}
+
+impl<'a> From<&'a StyxFrame> for FeatureFrame<'a> {
+    fn from(frame: &'a StyxFrame) -> Self {
+        Self::Styx(frame)
+    }
+}
+
+impl<'a> FeatureFrame<'a> {
+    fn read(self) -> EidosResult<FrameRead<'a>> {
+        match self {
+            Self::Lease(lease) => Ok(FrameRead::from(lease.share())),
+            Self::Styx(frame) => read_frame(frame),
+        }
+    }
+
+    /// One more share of the frame, for the next tick.
+    fn hold(self) -> HeldFrame {
+        match self {
+            Self::Lease(lease) => HeldFrame::Lease(lease.share()),
+            Self::Styx(frame) => HeldFrame::Styx(frame.clone()),
+        }
+    }
+}
+
+/// The previous tick's frame, held (its buffer, not a copy).
+enum HeldFrame {
+    Lease(FrameLease),
+    Styx(StyxFrame),
+}
+
+impl HeldFrame {
+    fn read(&self) -> EidosResult<FrameRead<'_>> {
+        match self {
+            Self::Lease(lease) => Ok(FrameRead::from(lease.share())),
+            Self::Styx(frame) => read_frame(frame),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct FeatureTracksState {
     /// The last tick's stage times and counts.
@@ -665,7 +733,7 @@ pub struct FeatureTracksState {
     /// The previous frame itself: the LK tracker keeps its pyramid packed
     /// for the chain, so the frame is only read when that pyramid is not
     /// reusable. Holding it keeps its buffer, not a copy.
-    previous: Option<Arc<FrameLease>>,
+    previous: Option<HeldFrame>,
     /// The generation of the frame `previous` holds.
     previous_generation: Option<u64>,
     /// The last generation handed out; each call takes the next.
@@ -690,12 +758,12 @@ pub struct FeatureTracksState {
 #[node(
     id = "eidos:features.track",
     summary = "Feature tracks: LK-tracked corners with stable ids, failed points dropped, empty grid cells replenished",
-    inputs(port(name = frame, type_key = "styx:framelease"), "mask", config = FeatureLkConfig),
+    inputs("frame", "mask", config = FeatureLkConfig),
     outputs("tracks"),
     state(FeatureTracksState)
 )]
 pub fn features_track_node(
-    frame: Arc<FrameLease>,
+    frame: &StyxFrame,
     mask: Option<&Mask>,
     follow: FeatureLkConfig,
     state: &mut FeatureTracksState,
@@ -711,15 +779,20 @@ pub fn features_track_node(
 }
 
 /// The feature tracks of `features.track` with the detection and replenishment
-/// settings given (the node runs them with the defaults).
-pub fn features_track_impl(
-    frame: Arc<FrameLease>,
+/// settings given (the node runs them with the defaults). `frame` is an Eidos
+/// lease or a `styx:frame` value ([`FeatureFrame`]); the next tick's tracking
+/// holds it (one more share, no copy).
+pub fn features_track_impl<'a>(
+    frame: impl Into<FeatureFrame<'a>>,
     mask: Option<&Mask>,
     detect: FeaturePointsConfig,
     follow: FeatureLkConfig,
     replenish: ReplenishConfig,
     state: &mut FeatureTracksState,
 ) -> Result<Arc<FeatureTracks>, Fault> {
+    let input = frame.into();
+    let read = input.read().map_err(node_error)?;
+    let frame = read.frame_ref();
     let (width, height) = frame_size(&frame);
     let mask = mask_image(mask, width, height)?;
     let started = Instant::now();
@@ -756,15 +829,20 @@ pub fn features_track_impl(
     *generation += 1;
     let current = *generation;
     observations.clear();
-    let previous_frame = previous
-        .as_deref()
+    let previous_read = match previous.as_ref() {
+        Some(held) if !motion_points.is_empty() => Some(held.read().map_err(node_error)?),
+        _ => None,
+    };
+    let previous_frame = previous_read
+        .as_ref()
+        .map(FrameRead::frame_ref)
         .filter(|prev| frame_size(prev) == (width, height));
     match (previous_frame, *previous_generation) {
         (Some(prev), Some(prev_generation)) if !motion_points.is_empty() => lk
-            .track_chained_pyramid_into(
-                SparseLucasKanadeArgs {
+            .track_chained_pyramid_frames_into(
+                SparseLucasKanadeFrames {
                     prev,
-                    current: &frame,
+                    current: frame,
                     points: motion_points.as_slice(),
                 },
                 None,
@@ -785,7 +863,8 @@ pub fn features_track_impl(
             error: 0.0,
         })),
     }
-    *previous = Some(Arc::clone(&frame));
+    drop(previous_read);
+    *previous = Some(input.hold());
     *previous_generation = Some(current);
     let after_follow = Instant::now();
     if observations.len() != tracks.len() {
@@ -841,7 +920,7 @@ pub fn features_track_impl(
             cursor,
             regions,
         );
-        corners(detector, detect, &frame, regions, local, candidates)?;
+        corners(detector, detect, frame, regions, local, candidates)?;
         detect_ns = detecting.elapsed().as_nanos() as u64;
         selection.fill(
             candidates,

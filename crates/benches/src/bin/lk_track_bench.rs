@@ -208,8 +208,8 @@ fn main() -> BenchResult<()> {
             (&prev, &current)
         };
         let frames = SparseLucasKanadeArgs {
-            prev: from,
-            current: to,
+            prev: from.into(),
+            current: to.into(),
             points: &points,
         };
         let result = if args.chain {
@@ -233,16 +233,16 @@ fn main() -> BenchResult<()> {
         let (mut want_fwd, mut want_bwd) = (Vec::new(), Vec::new());
         plain.track_into(
             SparseLucasKanadeArgs {
-                prev: &prev,
-                current: &current,
+                prev: (&prev).into(),
+                current: (&current).into(),
                 points: &points,
             },
             &mut want_fwd,
         )?;
         plain.track_into(
             SparseLucasKanadeArgs {
-                prev: &current,
-                current: &prev,
+                prev: (&current).into(),
+                current: (&prev).into(),
                 points: &points,
             },
             &mut want_bwd,

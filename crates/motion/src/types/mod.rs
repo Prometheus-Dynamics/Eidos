@@ -1,6 +1,6 @@
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
-use eidos_core::{CvMetricsState, FrameLease, HeatMapFrame, MaskFrame, MotionMask};
+use eidos_core::{CvMetricsState, FrameLease, FrameRef, HeatMapFrame, MaskFrame, MotionMask};
 use eidos_frame::{FrameRoi, LumaPolicy};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,14 +38,14 @@ pub struct MotionCleanupConfig {
 }
 
 pub struct FrameDifferenceArgs<'a> {
-    pub prev: &'a FrameLease,
-    pub current: &'a FrameLease,
+    pub prev: FrameRef<'a>,
+    pub current: FrameRef<'a>,
     pub dst: &'a mut MotionMask,
 }
 
 pub struct FrameDifferenceRoiArgs<'a> {
-    pub prev: &'a FrameLease,
-    pub current: &'a FrameLease,
+    pub prev: FrameRef<'a>,
+    pub current: FrameRef<'a>,
     pub dst: &'a mut MotionMask,
     pub roi: FrameRoi,
 }
@@ -58,14 +58,14 @@ pub struct FrameDifference {
 }
 
 pub struct AbsoluteDifferenceArgs<'a> {
-    pub prev: &'a FrameLease,
-    pub current: &'a FrameLease,
+    pub prev: FrameRef<'a>,
+    pub current: FrameRef<'a>,
     pub dst: &'a mut HeatMapFrame,
 }
 
 pub struct AbsoluteDifferenceRoiArgs<'a> {
-    pub prev: &'a FrameLease,
-    pub current: &'a FrameLease,
+    pub prev: FrameRef<'a>,
+    pub current: FrameRef<'a>,
     pub dst: &'a mut HeatMapFrame,
     pub roi: FrameRoi,
 }
@@ -261,7 +261,7 @@ pub struct BackgroundConfidence {
 }
 
 pub struct RunningAverageBackgroundArgs<'a> {
-    pub frame: &'a FrameLease,
+    pub frame: FrameRef<'a>,
     pub dst: &'a mut MotionMask,
 }
 
@@ -325,7 +325,7 @@ pub enum BackgroundModelBoundary {
 }
 
 pub struct RunningVarianceBackgroundArgs<'a> {
-    pub frame: &'a FrameLease,
+    pub frame: FrameRef<'a>,
     pub dst: &'a mut MotionMask,
 }
 
@@ -553,9 +553,28 @@ impl Default for SparseLucasKanadeConfig {
 }
 
 pub struct SparseLucasKanadeArgs<'a> {
-    pub prev: &'a FrameLease,
-    pub current: &'a FrameLease,
+    pub prev: FrameRef<'a>,
+    pub current: FrameRef<'a>,
     pub points: &'a [MotionPoint],
+}
+
+/// [`SparseLucasKanadeArgs`] over borrowed frame views: frames of any pool,
+/// or of no Eidos pool at all (a frame read through its entry and bytes).
+#[derive(Clone, Copy)]
+pub struct SparseLucasKanadeFrames<'a> {
+    pub prev: FrameRef<'a>,
+    pub current: FrameRef<'a>,
+    pub points: &'a [MotionPoint],
+}
+
+impl<'a> From<SparseLucasKanadeArgs<'a>> for SparseLucasKanadeFrames<'a> {
+    fn from(args: SparseLucasKanadeArgs<'a>) -> Self {
+        Self {
+            prev: args.prev,
+            current: args.current,
+            points: args.points,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

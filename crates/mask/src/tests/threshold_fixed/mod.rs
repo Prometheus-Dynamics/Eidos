@@ -28,7 +28,7 @@ fn thresholds_native_luma_into_mask() {
 
     ThresholdLuma::new(ThresholdConfig { level: 2 })
         .apply(ThresholdArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut mask,
         })
         .expect("threshold");
@@ -64,7 +64,7 @@ fn tightly_packed_native_threshold_matches_all_boundary_levels() {
             );
             ThresholdLuma::new(ThresholdConfig { level })
                 .apply(ThresholdArgs {
-                    src: &frame,
+                    src: (&frame).into(),
                     dst: &mut mask,
                 })
                 .expect("threshold");
@@ -108,7 +108,7 @@ fn threshold_level_zero_reports_scalar_fill_across_source_kinds() {
             .with_metrics_level(CvMetricsLevel::Summary);
 
         op.apply(ThresholdArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut mask,
         })
         .expect("level-zero threshold");
@@ -149,7 +149,7 @@ fn threshold_level_zero_roi_reports_scalar_fill_backend() {
         .with_metrics_level(CvMetricsLevel::Summary);
 
     op.apply_roi(RoiThresholdArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut mask,
         roi: FrameRoi {
             x: 1,
@@ -249,7 +249,7 @@ fn fixed_threshold_matches_oracle_across_bench_fixture_patterns() {
 
         ThresholdLuma::new(ThresholdConfig { level: 128 })
             .apply(ThresholdArgs {
-                src: &frame,
+                src: (&frame).into(),
                 dst: &mut mask,
             })
             .expect("threshold");
@@ -287,7 +287,7 @@ fn threshold_metrics_report_native_path_after_normal_apply() {
         .with_metrics_level(CvMetricsLevel::Summary);
 
     op.apply(ThresholdArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut mask,
     })
     .expect("threshold");
@@ -324,7 +324,7 @@ fn threshold_validation_rejection_does_not_claim_a_path_or_backend() {
 
     let error = op
         .apply(ThresholdArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut mask,
         })
         .expect_err("mismatched dimensions must be rejected");
@@ -365,7 +365,7 @@ fn threshold_metrics_report_portable_simd_when_it_is_the_preferred_backend() {
         .with_metrics_level(CvMetricsLevel::Summary);
 
     op.apply(ThresholdArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut mask,
     })
     .expect("threshold");
@@ -419,7 +419,7 @@ fn threshold_auto_parallelizes_large_strided_frames_and_reports_workers() {
 
     pool.install(|| {
         op.apply(ThresholdArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut mask,
         })
     })
@@ -495,7 +495,7 @@ fn threshold_metrics_report_derived_luma_and_native_policy_rejection() {
         .with_metrics_level(CvMetricsLevel::Summary);
 
     op.apply(ThresholdArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut mask,
     })
     .expect("threshold");
@@ -511,7 +511,7 @@ fn threshold_metrics_report_derived_luma_and_native_policy_rejection() {
     op.set_path_policy(CvPathPolicy::RequireNative);
     let err = op
         .apply(ThresholdArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut mask,
         })
         .expect_err("derived path should fail when native is required");
@@ -561,7 +561,7 @@ fn threshold_can_target_roi_without_touching_rest_of_mask() {
 
     ThresholdLuma::new(ThresholdConfig { level: 2 })
         .apply_roi(RoiThresholdArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut mask,
             roi: FrameRoi {
                 x: 1,
@@ -600,7 +600,7 @@ fn threshold_roi_uses_packed_luma_without_touching_rest_of_mask() {
 
     ThresholdLuma::new(ThresholdConfig { level: 5 })
         .apply_roi(RoiThresholdArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut mask,
             roi: FrameRoi {
                 x: 1,
@@ -640,7 +640,7 @@ fn thresholds_packed_bgr_without_materializing_luma_frame() {
 
     ThresholdLuma::new(ThresholdConfig { level: 200 })
         .apply(ThresholdArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut mask,
         })
         .expect("threshold");
@@ -670,7 +670,7 @@ fn thresholds_padded_native_luma_rows() {
 
     ThresholdLuma::new(ThresholdConfig { level: 2 })
         .apply(ThresholdArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut mask,
         })
         .expect("threshold");
@@ -707,7 +707,7 @@ fn thresholds_one_column_native_luma_rows_without_touching_padding() {
 
     ThresholdLuma::new(ThresholdConfig { level: 50 })
         .apply(ThresholdArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut mask,
         })
         .expect("threshold one-column");
@@ -745,7 +745,7 @@ fn thresholds_yuyv_luma_without_unpacking() {
 
     ThresholdLuma::new(ThresholdConfig { level: 128 })
         .apply(ThresholdArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut mask,
         })
         .expect("threshold");
@@ -775,7 +775,7 @@ fn threshold_metrics_report_yuyv_derived_luma_path() {
         .with_metrics_level(CvMetricsLevel::Summary);
 
     op.apply(ThresholdArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut mask,
     })
     .expect("threshold");
@@ -819,7 +819,7 @@ fn thresholds_nv12_luma_plane_without_touching_uv() {
         let mut mask = mask_fixture_with_format(size, output_format);
         ThresholdLuma::new(ThresholdConfig { level: 128 })
             .apply(ThresholdArgs {
-                src: &frame,
+                src: (&frame).into(),
                 dst: &mut mask,
             })
             .expect("threshold");
@@ -863,7 +863,7 @@ fn threshold_metrics_report_nv12_direct_y_plane_path() {
         .with_metrics_level(CvMetricsLevel::Summary);
 
     op.apply(ThresholdArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut mask,
     })
     .expect("threshold");
@@ -928,7 +928,7 @@ fn threshold_output_policy_can_allocate_mask() {
 
     let output = op
         .apply_with_output(ThresholdOutputArgs {
-            src: &frame,
+            src: (&frame).into(),
             output: MaskOutput::Alloc(MaskSpec {
                 timestamp: 88,
                 stride_alignment: Some(4),
@@ -974,7 +974,7 @@ fn threshold_output_policy_accepts_grey_borrowed_mask() {
 
     let output = op
         .apply_with_output(ThresholdOutputArgs {
-            src: &frame,
+            src: (&frame).into(),
             output: MaskOutput::Borrowed(&mut mask),
         })
         .expect("threshold");

@@ -155,7 +155,7 @@ fn remap_fixed(src: &FrameLease, map: &[PointF], border: BorderMode) -> FrameLea
         eidos_frame::allocate(descriptor.fourcc, descriptor.width, descriptor.height).expect("dst");
     Remapper::new()
         .apply(RemapArgs {
-            src,
+            src: src.into(),
             dst: &mut dst,
             map,
             interpolation: Interpolation::LinearFixedPoint,
@@ -277,7 +277,7 @@ fn fixed_point_remaps_reject_non_finite_points_like_linear() {
     let mut dst = eidos_frame::allocate(src.descriptor().fourcc, 9, 3).expect("dst");
     for interpolation in [Interpolation::Linear, Interpolation::LinearFixedPoint] {
         let result = Remapper::new().apply(RemapArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             map: &map,
             interpolation,
@@ -310,7 +310,7 @@ fn fixed_point_affine_warps_match_the_reference() {
                         eidos_frame::allocate(src.descriptor().fourcc, width, height).expect("dst");
                     FrameWarper::new()
                         .warp_affine(WarpAffineArgs {
-                            src: &src,
+                            src: (&src).into(),
                             dst: &mut dst,
                             dst_to_src: AffineTransform { m },
                             interpolation: Interpolation::LinearFixedPoint,
@@ -368,7 +368,7 @@ fn fixed_point_perspective_warps_match_the_reference() {
                     eidos_frame::allocate(src.descriptor().fourcc, width, height).expect("dst");
                 FrameWarper::new()
                     .warp_perspective(WarpPerspectiveArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                         dst_to_src: PerspectiveTransform { m },
                         interpolation: Interpolation::LinearFixedPoint,
@@ -423,7 +423,7 @@ fn fixed_point_tracks_the_float_contract() {
         let mut float = eidos_frame::allocate(src.descriptor().fourcc, width, height).expect("dst");
         Remapper::new()
             .apply(RemapArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut float,
                 map: &exact,
                 interpolation: Interpolation::Linear,
@@ -443,7 +443,7 @@ fn fixed_point_tracks_the_float_contract() {
             .collect();
         Remapper::new()
             .apply(RemapArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut float,
                 map: &arbitrary,
                 interpolation: Interpolation::Linear,

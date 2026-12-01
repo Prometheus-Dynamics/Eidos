@@ -156,7 +156,13 @@ fn mean_check(
     .build_mask()
     .expect("mask");
     AdaptiveMeanThreshold::new(AdaptiveThresholdConfig { radius, offset })
-        .apply_with_polarity(ThresholdArgs { src, dst: &mut dst }, polarity)
+        .apply_with_polarity(
+            ThresholdArgs {
+                src: src.into(),
+                dst: &mut dst,
+            },
+            polarity,
+        )
         .expect("mean threshold");
     assert_eq!(mask_rows(&dst, width, height), expected, "mean {label}");
 }
@@ -180,7 +186,10 @@ fn gaussian_check(src: &FrameLease, radius: usize, offset: i16, label: &str) {
     .build_mask()
     .expect("mask");
     AdaptiveGaussianThreshold::new(AdaptiveThresholdConfig { radius, offset })
-        .apply(ThresholdArgs { src, dst: &mut dst })
+        .apply(ThresholdArgs {
+            src: src.into(),
+            dst: &mut dst,
+        })
         .expect("gaussian threshold");
     assert_eq!(mask_rows(&dst, width, height), expected, "gaussian {label}");
 }
@@ -400,7 +409,10 @@ fn gaussian_check_big(src: &FrameLease, radius: usize, offset: i16, label: &str)
     .build_mask()
     .expect("mask");
     AdaptiveGaussianThreshold::new(AdaptiveThresholdConfig { radius, offset })
-        .apply(ThresholdArgs { src, dst: &mut dst })
+        .apply(ThresholdArgs {
+            src: src.into(),
+            dst: &mut dst,
+        })
         .expect("gaussian threshold");
     assert_eq!(mask_rows(&dst, width, height), expected, "gaussian {label}");
 }

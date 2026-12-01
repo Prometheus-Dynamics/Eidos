@@ -24,7 +24,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         level: THRESHOLD_LEVEL,
     })
     .apply(mask::ThresholdArgs {
-        src: frame,
+        src: frame.into(),
         dst: &mut dst,
     })?;
     let operation_ms = start.elapsed().as_secs_f64() * 1_000.0;

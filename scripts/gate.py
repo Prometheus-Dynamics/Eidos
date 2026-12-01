@@ -35,9 +35,13 @@ LANES_CHECK_ONLY; bare: check-nostd.sh NOSTD_CHECK_ONLY): a lane broken
 through a caller or a dependent crate fails the gate. It runs nothing, so a
 behaviour change that compiles is left to the lane's catch-up.
 
-Record. A run writes, per variant, passed (ran green), reused (every run of
-it reused a green run of equal content key), compiled (cross check only, still
-behind), failed, check-failed, or not-run (and why), to
+Record. A green run writes, per variant, one of the three values the deps
+share in Gate-Lanes: passed (ran green), passed(N-of-M-reused) (N of its M
+runs reused a green run of equal content key; M-of-M when all did), or
+not-run(WHY) (behind, dropped:REASON, nothing-to-check, no-baseline-op-in-CRATES, compiled-only:
+the cross check alone, still behind; release-check refuses every not-run).
+A red run, which makes no commit, also records failed and check-failed. All
+go to
 the records dir (EIDOS_GATE_RECORDS, default ~/.local/state/eidos-gate) as one
 line per gate in gates.tsv, keyed by the tested tree. `gate.sh --trailer`
 prints the commit trailers for the current tree's green record:
@@ -45,9 +49,13 @@ prints the commit trailers for the current tree's green record:
   Gate-Lanes: host:checks=passed host:main=passed ... armv7:neon0=not-run(behind)
   Gate-Tree: <tree id>
 
-`gate.py verify-push` (safe_push.sh) refuses a push whose tip has no trailers,
-whose trailers differ from a green record of their tree, or whose tree differs
-from it other than by files the push's base moved and the change did not touch.
+`gate.py verify-push` (safe_push.sh) refuses a push whose trailers differ from
+a green record of their tree, or whose CODE tree differs from it other than by
+files the push's base moved and the change did not touch. Docs and notes
+(Markdown, licences: `is_notes`) are not code: commits above the gated commit
+that change only those push without a gate run, after the text checks
+(ci.sh checks). The trailers are read from the nearest first-parent commit
+that has them.
 
 Behind. `lanes-behind.sh [REV]` reads the trailers of REV's first-parent
 history and the catch-up records: per variant, the last commit it passed at
@@ -90,6 +98,16 @@ UPSTREAM = os.environ.get("EIDOS_GATE_UPSTREAM", "origin/dev")
 DRIFT_COMMITS = 10
 DRIFT_DAYS = 3
 VK_ICD = "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json"
+# Every gate builds and runs in this one checkout (see run_in_checkout): the same path
+# for every worktree, so the binaries (which hold their source path) and the emulated
+# runs' keys match across worktrees, and a checkout touches only the files that changed.
+GATE_CHECKOUT = os.environ.get("EIDOS_GATE_CHECKOUT") or os.path.join(
+    os.environ.get("EIDOS_AREA", "/mnt/nvme-wd/eidos"), "wt", "gate")
+# The gate's own CARGO_HOME (scripts/cargo-home.sh), filled before every gate; never ~/.cargo.
+CARGO_HOME = os.environ.get("EIDOS_CARGO_HOME") or os.path.join(
+    os.environ.get("EIDOS_AREA", "/mnt/nvme-wd/eidos"), "cache", "cargo-home")
+# Homes of their own for the emulated runs side by side (the lanes' run slots, LANES_RUNS).
+CARGO_RUN_HOMES = int(os.environ.get("LANES_RUNS", "6"))
 
 # Arch markers in a Rust file's text and path.
 ARCH_TEXT = [
@@ -299,7 +317,11 @@ def code_files():
 
 
 def is_text(path, code):
-    if not (path.startswith("docs/") or path.endswith(".md") or path.startswith("LICENSE")):
+    if is_notes(path):
+        # Markdown and licences are text even when a script names them: no
+        # build, test or lane reads them (the text checks do).
+        return True
+    if not path.startswith("docs/"):
         return False
     name = os.path.basename(path)
     for p in code:
@@ -312,7 +334,41 @@ def is_text(path, code):
 
 # --- history: trailers, catch-ups, blocks ----------------------------------------
 
-STATUS_OK = ("passed", "reused")
+COMPILED = "not-run(compiled-only)"
+
+
+def partial_note(status):
+    """What a partial green leaves out, for the GATE line: each lane not passed, grouped by why,
+    a whole group named `group:*` (`bare:* compile-only, full run behind; armv7:neon0 behind`).
+    Empty when every lane passed. The trailer is unchanged; this only names the partial."""
+    why = {}
+    for v in ALL:
+        value = status.get(v, "not-run(behind)")
+        if lane_ok(value):
+            continue
+        if value == COMPILED:
+            reason = "compile-only, full run behind"
+        else:
+            m = re.fullmatch(r"not-run\((.*)\)", value)
+            reason = m.group(1) if m else value
+        why.setdefault(reason, []).append(v)
+    parts = []
+    for reason, lanes in why.items():
+        names = []
+        for group, variants in LANES.items():
+            mine = [v for v in lanes if v.split(":", 1)[0] == group]
+            if mine and len(mine) == len(variants):
+                names.append(f"{group}:*")
+            else:
+                names.extend(mine)
+        parts.append(f"{', '.join(names)} {reason}")
+    return "; ".join(parts)
+
+
+def lane_ok(value):
+    """A Gate-Lanes value that counts as passed: `passed` or `passed(N-of-M-reused)`
+    (the shared grammar), or `reused`, which trailers written before it carry."""
+    return value == "passed" or value.startswith("passed(") or value == "reused"
 
 
 def parse_trailer(msg):
@@ -349,14 +405,14 @@ def behind(rev=UPSTREAM):
         commits.append((h, int(ct), parse_trailer(body)))
     caught = {}
     for commit, variant, status, _ in catchups():
-        if status in STATUS_OK:
+        if lane_ok(status):
             caught.setdefault(commit, set()).add(variant)
     now = time.time()
     out = {}
     for v in ALL:
         last, n = None, 0
         for h, ct, lanes in commits:
-            if lanes.get(v, "").split("(")[0] in STATUS_OK or v in caught.get(h, ()):
+            if lane_ok(lanes.get(v, "")) or v in caught.get(h, ()):
                 last = h
                 break
             n += 1
@@ -394,6 +450,148 @@ def worktree_tree():
         git("read-tree", "HEAD", env=env)
         git("add", "-A", env=env)
         return git("write-tree", env=env).strip()
+
+
+# --- the gate checkout ----------------------------------------------------------
+
+def _start_time(pid):
+    """The process's start time (clock ticks since boot), or None when it is gone."""
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError):
+        return None
+
+
+def lock_path():
+    return GATE_CHECKOUT.rstrip("/") + ".lock"
+
+
+def take_lock(what):
+    """Holds the gate checkout for this process: one gate at a time. A lock whose holder
+    lives, or one left by a holder that is gone, is reported and never broken here."""
+    path = lock_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    line = f"{os.getpid()} {_start_time(os.getpid())} {datetime.datetime.now().isoformat(timespec='seconds')} {what}\n"
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except FileExistsError:
+        try:
+            held = open(path).read().strip()
+        except OSError:
+            held = "(unreadable)"
+        parts = held.split()
+        pid = parts[0] if parts else "?"
+        alive = len(parts) > 1 and pid.isdigit() and _start_time(pid) == parts[1]
+        if alive:
+            sys.exit(f"gate: the gate checkout is busy: {path} is held by pid {pid} ({held})")
+        sys.exit(f"gate: stale lock {path}: pid {pid} is gone ({held}); nothing ran. "
+                 "Check what it was doing, then remove the file by hand.")
+    with os.fdopen(fd, "w") as f:
+        f.write(line)
+    return line
+
+
+def drop_lock(line):
+    path = lock_path()
+    try:
+        if open(path).read() == line:
+            os.unlink(path)
+    except OSError:
+        pass
+
+
+def gate_commit():
+    """A commit of this worktree's tree as the gate sees it (untracked files included),
+    on top of HEAD: HEAD itself when nothing is uncommitted."""
+    tree = worktree_tree()
+    head = git("rev-parse", "HEAD").strip()
+    if git("rev-parse", "HEAD^{tree}").strip() == tree:
+        return head, tree
+    commit = git("commit-tree", tree, "-p", head, "-m", f"gate: uncommitted tree of {ROOT}").strip()
+    return commit, tree
+
+
+def run_in_checkout(argv, child=None):
+    """Runs the gate on this worktree's tree in GATE_CHECKOUT, under the lock: refuses when
+    the checkout has local changes or untracked files (a checkout would carry them into
+    the gated tree), checks the tree out there (only changed files are written) and
+    runs the gate from it. Returns the gate's exit status."""
+    commit, tree = gate_commit()
+    line = take_lock(f"tree {tree} from {ROOT}")
+    proc = None
+
+    def forward(signum, _frame):
+        if proc is not None and proc.poll() is None:
+            proc.send_signal(signum)
+
+    old = {s: signal.signal(s, forward) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+    try:
+        if not os.path.isdir(os.path.join(GATE_CHECKOUT, ".git")) and not os.path.isfile(
+                os.path.join(GATE_CHECKOUT, ".git")):
+            git("worktree", "add", "-q", "--detach", GATE_CHECKOUT, commit)
+        else:
+            dirty = subprocess.run(["git", "-C", GATE_CHECKOUT, "status", "--porcelain", "--untracked-files=all"],
+                                   capture_output=True, text=True, check=True).stdout
+            if dirty.strip():
+                print(f"gate: the gate checkout {GATE_CHECKOUT} has local changes; nothing ran:\n{dirty}",
+                      file=sys.stderr)
+                return 2
+            subprocess.run(["git", "-C", GATE_CHECKOUT, "checkout", "-q", "--detach", commit], check=True)
+        print(f"gate: tree {tree} of {ROOT}, run in {GATE_CHECKOUT}", flush=True)
+        runs = fill_cargo_home()
+        if runs is None:
+            return 2
+        cmd = child or [sys.executable, os.path.join(GATE_CHECKOUT, "scripts", "gate.py"), "run", *argv]
+        env = dict(os.environ, EIDOS_GATE_LOCKED=line.split()[0],
+                   CARGO_HOME=os.path.join(CARGO_HOME, "build"), EIDOS_CARGO_RUN_HOMES=runs)
+        proc = subprocess.Popen(cmd, cwd=GATE_CHECKOUT, env=env)
+        return proc.wait()
+    finally:
+        for s, h in old.items():
+            signal.signal(s, h)
+        drop_lock(line)
+
+
+def _lock_holder():
+    try:
+        return open(lock_path()).read().split()[0]
+    except (OSError, IndexError):
+        return None
+
+
+def fill_cargo_home():
+    """Fetches every committed lock file's crates into the gate's CARGO_HOME (the gated
+    tree's scripts/cargo-home.sh, online), vendors their sources and makes the build
+    home and the run homes; the gate then runs offline in them, every home reading the
+    sources at one path. Prints the fetch record's summary; returns the run homes' directory,
+    or None when the fetch failed (the log names why) and nothing may run."""
+    logs = os.environ.get("EIDOS_GATE_LOGS") or os.path.join(
+        os.environ.get("EIDOS_AREA", "/mnt/nvme-wd/eidos"), "logs", "gate")
+    os.makedirs(logs, exist_ok=True)
+    log = os.path.join(logs, f"fetch-{datetime.datetime.now():%Y%m%d-%H%M%S}-{os.getpid()}.log")
+    script = os.path.join(GATE_CHECKOUT, "scripts", "cargo-home.sh")
+    with open(log, "w") as f:
+        rc = subprocess.run([script, "fetch", CARGO_HOME], cwd=GATE_CHECKOUT, stdout=f,
+                            stderr=subprocess.STDOUT).returncode
+    text = open(log).read()
+    for l in text.splitlines():
+        if re.match(r"fetch: (\d+ registry|\d+ git|\d+ packages|sources|key|\S*Cargo.lock sha256)", l):
+            print("gate:", l[:220], flush=True)
+    if rc:
+        print(f"gate: the gate's CARGO_HOME could not be filled; nothing ran (see {log}):", file=sys.stderr)
+        print("\n".join(text.splitlines()[-8:]), file=sys.stderr)
+        return None
+    r = subprocess.run([script, "runs", CARGO_HOME, str(CARGO_RUN_HOMES)], cwd=GATE_CHECKOUT,
+                       capture_output=True, text=True)
+    if r.returncode:
+        print(f"gate: the run homes of {CARGO_HOME} could not be made; nothing ran:\n{r.stderr}", file=sys.stderr)
+        return None
+    return r.stdout.strip()
+
+
+def in_checkout():
+    return os.path.realpath(ROOT) == os.path.realpath(GATE_CHECKOUT)
 
 
 class Pool:
@@ -434,7 +632,14 @@ class Runner:
         self.parallel = parallel
         self.lock = threading.Lock()
 
-    def piece(self, name, cmd, env=None, slots=0):
+    def piece(self, name, cmd, env=None, slots=0, skips=None):
+        """One gate step under scripts/gate_case.py (CPU bound, stall detector, wide wall backstop:
+        docs/gate.md#bounds). Slow, stalled and starved steps are red alike; nothing reruns.
+        SKIPS maps an exit status the step uses for "nothing to do" to the reason it prints."""
+        return self._piece(name, cmd, env, slots, wall=float((env or os.environ).get("EIDOS_GATE_STEP_WALL", "86400")),
+                           skips=skips)
+
+    def _piece(self, name, cmd, env, slots, wall, skips=None):
         """Run one gate step in its own process group, its output in a log. Serial: the output also
         streams to the console; side by side: the log is printed when the step ends. SLOTS job
         slots are held from the pool while it runs (for work the pool does not see by itself)."""
@@ -446,7 +651,10 @@ class Runner:
         try:
             with open(log, "w") as out:
                 # time(1)'s CPU-s per piece: RUSAGE_CHILDREN mixes the two tracks' pieces.
-                timed = ["/usr/bin/time", "-o", log + ".time", "-f", "%U %S", *cmd]
+                key = "step:" + name
+                bounded = [sys.executable, os.path.join(ROOT, "scripts", "gate_case.py"), "run", "--key", key,
+                           "--stall", "600", "--wall", f"{wall:.0f}", "--", *cmd]
+                timed = ["/usr/bin/time", "-o", log + ".time", "-f", "%U %S", *bounded]
                 p = subprocess.Popen(timed, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                      stdin=subprocess.DEVNULL, start_new_session=True)
                 try:
@@ -463,6 +671,13 @@ class Runner:
             if self.pool:
                 self.pool.give(held)
         wall = time.monotonic() - t0
+        marker = end_marker(cmd)
+        if rc == 0 and marker:
+            with open(log, errors="replace") as f:
+                if not re.search(marker, f.read(), re.M):
+                    with self.lock:
+                        print(f"==> gate: {name}: exit 0 without its end marker ({marker}): failed", flush=True)
+                    rc = 1
         try:
             u, s_ = open(log + ".time").read().split()[-2:]
             cpu = float(u) + float(s_)
@@ -474,8 +689,11 @@ class Runner:
                 with open(log) as f:
                     sys.stdout.write(f.read())
             self.rows.append((name, rc, wall, cpu))
-            print(f"==> gate: {name}: {'ok' if rc == 0 else f'FAILED (exit {rc})'} wall {wall:.0f}s cpu {cpu:.0f}s",
-                  flush=True)
+            what = {124: "FAILED (slow: over its CPU bound)", 125: "FAILED (stalled)",
+                    75: "FAILED (starved at the wall backstop)"}.get(rc, f"FAILED (exit {rc})")
+            if rc in (skips or {}):
+                what = f"SKIPPED ({skips[rc]})"
+            print(f"==> gate: {name}: {'ok' if rc == 0 else what} wall {wall:.0f}s cpu {cpu:.0f}s", flush=True)
         return rc
 
 
@@ -515,6 +733,69 @@ def workspace_rdeps(crates):
     return sorted(seen)
 
 
+# step:shipped-paths (scripts/check-shipped-paths.sh): the release cdylib/staticlib hold no
+# path of the build machine. It runs on a full run (every variant selected: which every
+# change to the manifests, the lock file, .cargo, the toolchain or a build.rs makes, by
+# gate-lanes.map) and when one of these files changes; not in every gate (a release build).
+SHIPPED_PATHS_FILES = ("scripts/check-shipped-paths.sh", "scripts/cargo-home.sh")
+
+
+def shipped_paths_reason(files, full):
+    """Why step:shipped-paths runs for a change touching FILES (FULL: every variant runs), or None."""
+    if full:
+        return "full run"
+    hit = sorted(f for f in files if f in SHIPPED_PATHS_FILES)
+    return "; ".join(hit) or None
+
+
+# step:dylib-load (scripts/check-dylib-load.sh): the loader plugin builds as a cdylib, loads and
+# joins a registry (crates/daedalus/tests/dylib_load.rs, #[ignore]d in plain test runs). It runs on
+# a full run, when its script changes, and when the change touches eidos-daedalus-plugin or a
+# workspace crate it builds from (a dependency's change reaches it through workspace_rdeps).
+DYLIB_LOAD_FILES = ("scripts/check-dylib-load.sh",)
+DYLIB_PACKAGE = "eidos-daedalus-plugin"
+
+
+def dylib_load_reason(files, full, touched):
+    """Why step:dylib-load runs: FULL (every variant runs), a change to its script among FILES,
+    or DYLIB_PACKAGE among TOUCHED (the touched workspace packages and their dependents,
+    workspace_rdeps); None when none holds."""
+    if full:
+        return "full run"
+    hit = sorted(f for f in files if f in DYLIB_LOAD_FILES)
+    if DYLIB_PACKAGE in touched:
+        hit.append(DYLIB_PACKAGE + " builds from the change")
+    return "; ".join(hit) or None
+
+
+def verdict(status, selected):
+    """Green: every selected variant passed, no compile-only check failed, and every step that
+    ran passed (a step that did not run says not-run(WHY))."""
+    return (all(lane_ok(status[v]) for v in selected) and "check-failed" not in status.values()
+            and all(v == "passed" or v.startswith("not-run") for k, v in status.items() if k.startswith("step:")))
+
+
+ICOUNT_NOTHING = 3  # scripts/op-icount-check.sh: no baseline op in the given crates
+
+
+def icount_skips(icount):
+    """What the op-icount step prints when it has nothing to count."""
+    return {ICOUNT_NOTHING: "no baseline op in " + " ".join(icount)}
+
+
+def record_icount(status, rc, icount):
+    """The op-icount step's result, on the Gate-Lanes line like every step that ran: passed;
+    nothing to count is a skip the record names; any other failure is failed and also fails the
+    aarch64 a76 variant, which turns the verdict red."""
+    if rc == 0:
+        status["step:op-icount"] = "passed"
+    elif rc == ICOUNT_NOTHING:
+        status["step:op-icount"] = "not-run(no-baseline-op-in-" + "-".join(icount) + ")"
+    else:
+        status["step:op-icount"] = "failed"
+        status["aarch64:a76"] = "failed"
+
+
 def icount_crates(crates):
     """The crates scripts/op-icount-check.sh counts the ops of (each and its dependents). Every
     op (eidos-core and its dependents) when the counting tool, the case list or the shared code
@@ -527,8 +808,10 @@ def icount_crates(crates):
         or ["eidos-core"]
 
 
-def run_selection(selected, crates, tree, logdir, check=()):
-    """CHECK: variants not selected that get the compile-only cross check (status `compiled`)."""
+def run_selection(selected, crates, tree, logdir, check=(), shipped=None, dylib=None):
+    """CHECK: variants not selected that get the compile-only cross check (status `not-run(compiled-only)`).
+    SHIPPED: why step:shipped-paths runs (shipped_paths_reason), or None.
+    DYLIB: why step:dylib-load runs (dylib_load_reason), or None."""
     """Run the selected variants; returns {variant: status}. Two tracks side by side under one
     budget of job slots when EIDOS_GATE_PARALLEL=1 (until its proofs land, the default runs every
     step one after another, as before):
@@ -559,10 +842,16 @@ def run_selection(selected, crates, tree, logdir, check=()):
             rcs = [runner.piece("ci", ["scripts/ci.sh"], env)]
             for section in ("host-scalar", "host-x86-simd", "smoke"):
                 rcs.append(runner.piece(f"nostd-{section}", ["scripts/check-nostd.sh", section], env))
-            mark(["host:main"], max(rcs))
+            mark(["host:main"], steps_rc(rcs))
             mark(["host:checks"], rcs[0])  # ci.sh runs the checks first
         elif "host:checks" in sel:
             mark(["host:checks"], runner.piece("ci-checks", ["scripts/ci.sh", "checks"], env))
+        if shipped:
+            rc = runner.piece("shipped-paths", ["scripts/check-shipped-paths.sh"], env)
+            status["step:shipped-paths"] = "passed" if rc == 0 else "failed"
+        if dylib:
+            rc = runner.piece("dylib-load", ["scripts/check-dylib-load.sh"], env)
+            status["step:dylib-load"] = "passed" if rc == 0 else "failed"
         for v in LANES["bare"]:
             if f"bare:{v}" in sel:
                 mark([f"bare:{v}"], runner.piece(f"nostd-{BARE_SECTION[v]}",
@@ -573,7 +862,7 @@ def run_selection(selected, crates, tree, logdir, check=()):
             if f"bare:{v}" in check:
                 rc = runner.piece(f"check-nostd-{BARE_SECTION[v]}", ["scripts/check-nostd.sh", BARE_SECTION[v]],
                                   dict(env, NOSTD_CHECK_ONLY="1"))
-                status[f"bare:{v}"] = "compiled" if rc == 0 else "check-failed"
+                status[f"bare:{v}"] = COMPILED if rc == 0 else "check-failed"
 
     def check_piece(lane):
         """The compile-only cross check of a lane none of whose variants run (scripts/ci-backend-lanes.sh
@@ -588,7 +877,7 @@ def run_selection(selected, crates, tree, logdir, check=()):
         rc = runner.piece(f"check-{lane}", ["scripts/ci-backend-lanes.sh", lane, "0", "1"], lenv)
         for v in variants:
             # Exit 3: no crate of the list builds for this lane (nothing to check): not run, never compiled.
-            status[f"{lane}:{v}"] = ("compiled" if rc == 0 else
+            status[f"{lane}:{v}"] = (COMPILED if rc == 0 else
                                      "not-run(nothing-to-check)" if rc == 3 else "check-failed")
 
     def lane_piece(lane):
@@ -601,37 +890,24 @@ def run_selection(selected, crates, tree, logdir, check=()):
         open(results, "w").close()
         rc = runner.piece(f"lane-{lane}", ["scripts/ci-backend-lanes.sh", lane, "0", "1"], lenv)
         rows = [l.rstrip("\n").split("\t") for l in open(results) if l.strip()]
-        any_fail = any(r[5] == "fail" for r in rows)
         nokey = sum(1 for r in rows if r[1] != "*" and r[6] == "-" and r[5] != "not-run")
         if nokey:
             print(f"==> gate: lane-{lane}: {nokey} of {len(rows)} runs had no content key (not reusable; see the lane log)")
         for v in LANES[lane]:
             if v not in variants and f"{lane}:{v}" in check:
                 # The lane's build is the same for every variant: this one compiled, did not run.
-                status[f"{lane}:{v}"] = "compiled" if rc == 0 else "check-failed"
-        for v in variants:
-            # not-run rows: crates with no tests of their own (built, not run).
-            mine = [r[5] for r in rows if r[1] in (v, "*") and r[5] != "not-run"]
-            if "fail" in mine or (rc != 0 and not any_fail):
-                # A failed step outside the runs (`*`), or a failure the lane
-                # did not attribute, fails every selected variant of the lane.
-                st = "failed"
-            elif mine and all(s == "reused" for s in mine):
-                st = "reused"
-            else:
-                st = "passed"
+                status[f"{lane}:{v}"] = COMPILED if rc == 0 else "check-failed"
+        log = os.path.join(logdir, f"lane-{lane}.log")
+        done = lane_done(open(log, errors="replace").read() if os.path.exists(log) else "")
+        for v, st in variant_statuses(variants, rows, rc, done).items():
             status[f"{lane}:{v}"] = st
         if lane == "aarch64":
             icount = icount_crates(crates)
             # op-icount runs JOBS (4) qemu cases at once outside the pool: it holds that many slots.
             jobs = int(env.get("JOBS", "4"))
             rc = runner.piece("op-icount", ["scripts/op-icount-check.sh", *icount], env,
-                              slots=min(jobs, pool.n) if pool else 0)
-            if rc == 3:
-                # No baseline op in these crates: the step did not run, and the record says so.
-                status["step:op-icount"] = "not-run(no-baseline-op-in-" + "-".join(icount) + ")"
-            elif rc != 0:
-                status["aarch64:a76"] = "failed"
+                              slots=min(jobs, pool.n) if pool else 0, skips=icount_skips(icount))
+            record_icount(status, rc, icount)
 
     def emulated_track():
         lane_piece("rvv")
@@ -668,11 +944,68 @@ def run_selection(selected, crates, tree, logdir, check=()):
     return status
 
 
+# The line each gate script prints as its last, after every step it runs passed:
+# a step whose log lacks it did not run to its end, whatever its exit status.
+END_MARKERS = {
+    "ci.sh": r"^CI_DONE ",
+    "check-nostd.sh": r"^no_std checks passed",
+    "ci-backend-lanes.sh": r"^LANE_DONE ",
+    "op-icount-check.sh": r"^OP_ICOUNT_DONE fail=0 ",
+    "check-shipped-paths.sh": r"^SHIPPED_PATHS_DONE hits=0 ",
+    "check-dylib-load.sh": r"^DYLIB_LOAD_DONE$",
+}
+
+
+def end_marker(cmd):
+    return END_MARKERS.get(os.path.basename(cmd[0])) if cmd else None
+
+
+def steps_rc(rcs):
+    """The exit status of a lane made of several steps: 0 only when every step
+    returned exactly 0. A step whose process was killed returns a negative
+    status from subprocess, so max() would have passed it."""
+    return 0 if rcs and all(rc == 0 for rc in rcs) else 1
+
+
+def lane_done(text):
+    """The `fail=N` of the lane script's last LANE_DONE line, or None when the
+    script did not reach its end (scripts/ci-backend-lanes.sh prints it last)."""
+    found = None
+    for line in text.splitlines():
+        m = re.match(r"LANE_DONE .* fail=(\d+)\s*$", line)
+        if m:
+            found = int(m.group(1))
+    return found
+
+
+def variant_statuses(variants, rows, rc, done):
+    """Each selected variant's status from the lane's result rows (lane,
+    variant, crate, kind, name, pass|fail|reused|not-run, key), the lane's exit
+    status and its LANE_DONE fail count. A variant passes only when it has rows,
+    none failed, and the lane proved it finished: LANE_DONE printed with a fail
+    count equal to the fail rows (a run the rows do not show fails everything)."""
+    fails = sum(1 for r in rows if r[5] == "fail")
+    whole = done is not None and done == fails and (rc == 0) == (fails == 0)
+    out = {}
+    for v in variants:
+        # not-run rows: crates with no tests of their own (built, not run).
+        mine = [r[5] for r in rows if r[1] in (v, "*") and r[5] != "not-run"]
+        if not whole or not mine or "fail" in mine:
+            out[v] = "failed"
+        elif any(s == "reused" for s in mine):
+            # The shared grammar: N of the variant's M runs reused a green run's result.
+            out[v] = f"passed({sum(s == 'reused' for s in mine)}-of-{len(mine)}-reused)"
+        else:
+            out[v] = "passed"
+    return out
+
+
 def trailer_of(status):
     toks = []
     for v in ALL:
         toks.append(f"{v}={status.get(v, 'not-run')}")
-    # Steps of a variant that did not run although the variant did (step:NAME=not-run(reason)).
+    # Steps: one that ran (step:shipped-paths=passed), or one of a variant that did not run
+    # although the variant did (step:NAME=not-run(reason)).
     toks += [f"{k}={v}" for k, v in sorted(status.items()) if k.startswith("step:")]
     return "Gate-Lanes: " + " ".join(toks)
 
@@ -703,11 +1036,53 @@ def green_record(tree):
     return None
 
 
+def variant_bases(fallback, limit=200):
+    """Per variant, the nearest first-parent ancestor of HEAD whose gate
+    trailers say it passed (or reused) there and whose tree has a green
+    record: the change is everything since then. A variant with no such
+    ancestor within LIMIT commits takes FALLBACK (the merge-base with
+    UPSTREAM)."""
+    bases = {}
+    for c in git("rev-list", "--first-parent", f"--max-count={limit}", "HEAD").split():
+        if len(bases) == len(ALL):
+            break
+        msg = git("log", "-1", "--format=%B", c)
+        trees = [l for l in msg.splitlines() if l.startswith("Gate-Tree:")]
+        if not trees:
+            continue
+        tree = trees[-1].split(":", 1)[1].strip()
+        if tree != git("rev-parse", f"{c}^{{tree}}").strip() or not green_record(tree):
+            continue
+        lanes = parse_trailer(msg)
+        for v in ALL:
+            if v not in bases and lane_ok(lanes.get(v, "")):
+                bases[v] = c
+    if fallback:
+        for v in ALL:
+            bases.setdefault(v, fallback)
+    return bases
+
+
+def select_since(bases):
+    """select_default per distinct base; each variant keeps its own base's verdict."""
+    picks, crates, cache = {}, set(), {}
+    for v in ALL:
+        b = bases[v]
+        if b not in cache:
+            cache[b] = select_default(b)
+        p, c, _ = cache[b]
+        if v in p:
+            picks[v] = p[v]
+            crates |= set(c)
+    return picks, sorted(crates)
+
+
 def cmd_run(a):
     if UPSTREAM == "origin/dev":
         git("fetch", "-q", "origin", check=False)
     base = git("merge-base", UPSTREAM, "HEAD").strip()
-    picks, crates, _ = select_default(base)
+    bases = variant_bases(base) if not a.catch_up else {v: base for v in ALL}
+    picks, crates = select_since(bases)
     behind_now = behind(UPSTREAM)
     blocked = blocks()
     forced = {}
@@ -745,7 +1120,8 @@ def cmd_run(a):
                 dropped[v] = reason
     added = expand(a.lanes.replace(",", " ").split()) if a.lanes else []
     selected = ordered([v for v in default if v not in dropped] + added)
-    print("gate: base", base[:12])
+    print("gate: base", base[:12], "| per-lane bases:",
+          " ".join(sorted({f"{bases[v][:9]}" for v in ALL})))
     for v in ALL:
         if v in selected:
             why = "; ".join(sorted(default.get(v, {"--lanes"})))[:200]
@@ -760,40 +1136,53 @@ def cmd_run(a):
     # (a caller or a dependent can break a lane the files do not name).
     check = [] if a.catch_up or not crates else [v for v in ALL if v not in selected and v not in dropped]
     if check:
-        print(f"  compile-only cross check (status `compiled`): {' '.join(check)}")
+        print(f"  compile-only cross check (status `not-run(compiled-only)`): {' '.join(check)}")
     if "aarch64:a76" in selected:
         print(f"  op-icount counts the ops of: {' '.join(icount_crates(crates))}")
+    shipped = None if a.catch_up else shipped_paths_reason(changed_files(base), set(selected) >= set(ALL))
+    if shipped and "host:main" not in selected:
+        selected = ordered(selected + ["host:main"])
+    print(f"  step:shipped-paths   {'run      ' + shipped if shipped else 'not run  (no shipped-build input changed)'}")
+    full = set(selected) >= set(ALL)
+    dylib = None if a.catch_up else dylib_load_reason(
+        changed_files(base), full, [] if full or not crates else workspace_rdeps(crates))
+    print(f"  step:dylib-load      {'run      ' + dylib if dylib else 'not run  (the loader plugin builds from nothing changed)'}")
     if a.dry_run:
         return 0
     if not selected and not check:
         sys.exit("gate: nothing selected")
     tree = worktree_tree()
-    logdir = tempfile.mkdtemp(prefix="eidos-gate.", dir=os.environ.get("EIDOS_GATE_LOGS"))
+    # Kept for re-checking a landed gate by its end markers: never a temporary dir.
+    logs = os.environ.get("EIDOS_GATE_LOGS") or os.path.join(
+        os.environ.get("EIDOS_AREA", "/mnt/nvme-wd/eidos"), "logs", "gate")
+    os.makedirs(logs, exist_ok=True)
+    logdir = tempfile.mkdtemp(prefix="eidos-gate.", dir=logs)
     print("gate: logs in", logdir)
-    status = run_selection(selected, crates, tree, logdir, check=check)
+    status = run_selection(selected, crates, tree, logdir, check=check, shipped=shipped, dylib=dylib)
     for v, reason in dropped.items():
         status[v] = "not-run(dropped:" + re.sub(r"[^A-Za-z0-9_.,/-]+", "_", reason) + ")"
     for v in ALL:
         status.setdefault(v, "not-run(behind)")
-    green = all(status[v] in STATUS_OK for v in selected) and "check-failed" not in status.values()
+    green = verdict(status, selected)
     if a.catch_up:
         head = git("rev-parse", "HEAD").strip()
         with open(os.path.join(records_dir(), "catchup.tsv"), "a") as f:
             for v in selected:
                 f.write(f"{head}\t{v}\t{status[v]}\t{datetime.datetime.now().isoformat(timespec='seconds')}\n")
         for v in selected:
-            if status[v] in STATUS_OK:
+            if lane_ok(status[v]):
                 clear_block(v)
             else:
                 bisect(v, behind_now[v][0], head, crates, logdir)
     else:
         for v in selected:
-            if status[v] in STATUS_OK:
+            if lane_ok(status[v]):
                 clear_block(v)
     trailer = trailer_of(status)
     write_record(tree, base, trailer, green)
     summary = ", ".join(f"{v} {status[v]}" for v in [*ALL, *sorted(k for k in status if k.startswith("step:"))])
-    print(f"GATE {'green' if green else 'RED'}{' (partial)' if partial and green else ''}: {summary}")
+    note = partial_note(status) if partial and green else ""
+    print(f"GATE {'green' if green else 'RED'}{f' (partial: {note})' if note else ''}: {summary}")
     if green and not a.catch_up:
         print("Commit with these trailers (scripts/gate.sh --trailer prints them again):")
         print(trailer)
@@ -816,7 +1205,7 @@ def bisect(variant, good, bad, crates, logdir):
             git("checkout", "-q", "--detach", revs[mid])
             st = run_selection([variant], crates, worktree_tree(), logdir).get(variant)
             print(f"gate: bisect {variant}: {revs[mid][:12]} {st}", flush=True)
-            if st in STATUS_OK:
+            if lane_ok(st):
                 lo = mid + 1
             else:
                 hi = mid
@@ -846,13 +1235,60 @@ def cmd_trailer(a):
     print(f"Gate-Tree: {tree}")
 
 
+def is_notes(path):
+    """Docs and notes: Markdown anywhere and the licence texts. No build, test
+    or lane reads them (the text checks do, and verify-push runs those), so a
+    commit that changes only these never costs a gate run. Data under docs/
+    (eidos-ops.toml, the op-icount baseline, the matrix CSV) is code."""
+    name = os.path.basename(path)
+    return path.endswith(".md") or name.startswith("LICENSE")
+
+
+def code_paths(paths):
+    return {p for p in paths if not is_notes(p)}
+
+
+def gated_ancestor(head, limit=64):
+    """The nearest first-parent commit with gate trailers, and the commits
+    above it (newest first)."""
+    above = []
+    for c in git("rev-list", "--first-parent", f"--max-count={limit}", head).split():
+        msg = git("log", "-1", "--format=%B", c)
+        lanes = [l for l in msg.splitlines() if l.startswith("Gate-Lanes:")]
+        trees = [l for l in msg.splitlines() if l.startswith("Gate-Tree:")]
+        if lanes and trees:
+            return c, lanes[-1], trees[-1].split(":", 1)[1].strip(), above
+        above.append(c)
+    return None, None, None, above
+
+
+def run_text_checks():
+    """The text checks a notes-only change needs (ci.sh checks: formatting,
+    file sizes, names, inventory, gate settings). Seconds, not a gate."""
+    if os.environ.get("EIDOS_VERIFY_PUSH_NO_TEXT_CHECKS") == "1":  # unit tests only
+        return
+    r = subprocess.run([os.path.join(ROOT, "scripts", "ci.sh"), "checks"], cwd=ROOT)
+    if r.returncode:
+        sys.exit("REFUSED: the text checks failed on the notes-only commits (scripts/ci.sh checks)")
+
+
 def cmd_verify_push(a):
     head = git("rev-parse", a.rev).strip()
-    msg = git("log", "-1", "--format=%B", head)
-    lanes_line = [l for l in msg.splitlines() if l.startswith("Gate-Lanes:")]
-    tree_line = [l for l in msg.splitlines() if l.startswith("Gate-Tree:")]
-    if not lanes_line or not tree_line:
-        sys.exit("REFUSED: the tip commit has no Gate-Lanes/Gate-Tree trailers (scripts/gate.sh --trailer)")
+    gated, lanes_trailer, tested_trailer, above = gated_ancestor(head)
+    if gated is None:
+        sys.exit("REFUSED: no commit in the tip's first-parent history has Gate-Lanes/Gate-Tree trailers (scripts/gate.sh --trailer)")
+    lanes_line = [lanes_trailer]
+    tree_line = [f"Gate-Tree: {tested_trailer}"]
+    notes_only = False
+    if above:
+        changed = set(git("diff", "--name-only", gated, head).split())
+        code = code_paths(changed)
+        if code:
+            sys.exit(f"REFUSED: the commits above the gated commit {gated[:12]} change code, not only docs and notes "
+                     f"({' '.join(sorted(code)[:5])}); gate the tip (scripts/gate.sh --trailer)")
+        run_text_checks()
+        notes_only = True
+        print(f"gate: {len(above)} docs/notes-only commit(s) above gated {gated[:12]}; text checks passed, no gate run needed")
     tested = tree_line[-1].split(":", 1)[1].strip()
     rec = green_record(tested)
     if not rec:
@@ -862,16 +1298,22 @@ def cmd_verify_push(a):
                  f"  commit: {lanes_line[-1]}\n  record: {rec[5]}")
     tree = git("rev-parse", f"{head}^{{tree}}").strip()
     if tree != tested:
+        # Compare the CODE trees: docs and notes never need a gate.
         base = rec[1]
-        moved = set(git("diff", "--name-only", base, a.onto).split())
-        mine = set(git("diff", "--name-only", base, tested).split())
-        differs = set(git("diff", "--name-only", tested, tree).split())
-        if moved & mine:
-            sys.exit(f"REFUSED: dev changed files the change also changes ({' '.join(sorted(moved & mine)[:5])}); rerun the gate")
-        if not differs <= moved:
-            sys.exit(f"REFUSED: the pushed tree differs from the tested one in files dev did not move "
-                     f"({' '.join(sorted(differs - moved)[:5])}); rerun the gate")
-        print(f"gate: tested tree {tested[:12]}, pushed after a rebase over {len(differs)} files dev moved")
+        moved = code_paths(git("diff", "--name-only", base, a.onto).split())
+        mine = code_paths(git("diff", "--name-only", base, tested).split())
+        differs = code_paths(git("diff", "--name-only", tested, tree).split())
+        if not differs:
+            if not notes_only:
+                run_text_checks()
+            print(f"gate: tested tree {tested[:12]}; the pushed tree differs only in docs and notes")
+        else:
+            if moved & mine:
+                sys.exit(f"REFUSED: dev changed files the change also changes ({' '.join(sorted(moved & mine)[:5])}); rerun the gate")
+            if not differs <= moved:
+                sys.exit(f"REFUSED: the pushed tree differs from the tested one in files dev did not move "
+                         f"({' '.join(sorted(differs - moved)[:5])}); rerun the gate")
+            print(f"gate: tested tree {tested[:12]}, pushed after a rebase over {len(differs)} files dev moved")
     bl = blocks()
     for v in bl:
         if rec[5].find(f"{v}=passed") < 0 and rec[5].find(f"{v}=reused") < 0:
@@ -888,8 +1330,8 @@ def cmd_behind(a):
 def cmd_release_check(a):
     commit = git("rev-parse", a.commit).strip()
     lanes = parse_trailer(git("log", "-1", "--format=%B", commit))
-    caught = {v for c, v, s, _ in catchups() if c == commit and s in STATUS_OK}
-    missing = [v for v in ALL if lanes.get(v, "").split("(")[0] not in STATUS_OK and v not in caught]
+    caught = {v for c, v, s, _ in catchups() if c == commit and lane_ok(s)}
+    missing = [v for v in ALL if not lane_ok(lanes.get(v, "")) and v not in caught]
     if missing:
         print(f"release-check: REFUSED for {commit[:12]}: not passed at this commit: {' '.join(missing)}")
         print("  (the user's tagging step runs `scripts/gate.sh --lanes all` on this exact commit first)")
@@ -915,6 +1357,15 @@ def main():
     rc = sub.add_parser("release-check")
     rc.add_argument("commit")
     a = p.parse_args()
+    if a.cmd == "run" and not a.dry_run:
+        if not in_checkout():
+            sys.exit(run_in_checkout(sys.argv[2:]))
+        if os.environ.get("EIDOS_GATE_LOCKED") != _lock_holder():
+            line = take_lock(f"run in place in {ROOT}")
+            try:
+                sys.exit(cmd_run(a) or 0)
+            finally:
+                drop_lock(line)
     fn = {"run": cmd_run, "trailer": cmd_trailer, "verify-push": cmd_verify_push, "behind": cmd_behind,
           "release-check": cmd_release_check}[a.cmd]
     sys.exit(fn(a) or 0)

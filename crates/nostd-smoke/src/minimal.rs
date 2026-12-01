@@ -100,14 +100,14 @@ pub fn run_direct(
         StaticMutMemory::new(edge_buf),
     )?)?;
     SobelEdges::new().apply(EdgeArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut edges,
     })?;
 
     // 2. Otsu threshold directly into caller RAM.
     let mut mask = mask_in_memory(WIDTH, HEIGHT, StaticMutMemory::new(mask_buf))?;
     let otsu_level = OtsuThreshold::new().apply(OtsuThresholdArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut mask,
     })?;
 

@@ -17,6 +17,12 @@ and fails a cell only when NEW is worse than both the seed spread and the null s
 Every report line shows, per cell, the seed spread (v1's CI of the paired differences and its
 tail bound), the null spread (the nulls' mean differences and second-worst seeds) and NEW.
 Exit status 0 = PASS, 1 = FAIL, 2 = missing inputs.
+
+Synth only (MAPGATE_SYNTH_ONLY=1, run.sh sets it): only the synth run's 3 cells are judged, and
+the real-recording runs need not exist (their files are not read). The rule is the same: Holm at
+the same alpha over the judged cells, and the same tail and null tests. The report's first line
+says the real-recording check was skipped. Without the flag a missing run is a missing input
+(exit 2), as before.
 """
 import os
 import sys
@@ -27,9 +33,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gate10_v1 as v1  # noqa: E402
 
 
-def load(prefix, n):
+def load(prefix, n, runs=v1.RUNS):
     out = {}
-    for r in v1.RUNS:
+    for r in runs:
         v = v1.scores(prefix, r, range(n))
         if any(x is None for x in v):
             return None, r
@@ -50,24 +56,54 @@ def beyond(x, ref, sign):
     return x > ref if sign > 0 else x < ref
 
 
+def present(prefix, n, r):
+    """Whether every seed of run `r` of `prefix` has its output file."""
+    return all(os.path.exists(os.path.join(v1.RUNS_DIR, f'{prefix}_s{k}_{r}.json')) for k in range(n))
+
+
+def judge(A, B, runs):
+    """v1.judge over `runs` only: the same per-cell statistics, Holm over the judged cells."""
+    stats = {}
+    for r in runs:
+        for m, name, sign, count in v1.METRICS:
+            stats[(r, name)] = (sign,) + v1.cell_stats(A[r], B[r], m, sign, count)
+    order = sorted(stats, key=lambda c: stats[c][1])
+    rejected, M = set(), len(order)
+    for i, c in enumerate(order):
+        if stats[c][1] <= v1.ALPHA / (M - i):
+            rejected.add(c)
+        else:
+            break
+    return stats, rejected
+
+
 def compare(base, new, nulls, n, k):
-    A, miss = load(base, n)
-    B, miss2 = load(new, n)
+    runs = v1.RUNS
+    if os.environ.get('MAPGATE_SYNTH_ONLY') == '1':
+        prefixes = [base, new] + nulls
+        runs = ['synth']
+        if not all(present(p, n, 'synth') for p in prefixes):
+            print(f'synth only: missing synth seeds among s0..s{n-1} of {", ".join(prefixes)}'); return 2
+        skipped = [r for r in v1.RUNS if r not in runs]
+        print(f'SYNTH ONLY (MAPGATE_SYNTH_ONLY=1): the real-recording check is skipped; judged: '
+              f'{", ".join(runs)} ({len(runs) * len(v1.METRICS)} cells); not judged: {", ".join(skipped) or "none"}')
+    A, miss = load(base, n, runs)
+    B, miss2 = load(new, n, runs)
     N = []
     for p in nulls:
-        d, m = load(p, n)
+        d, m = load(p, n, runs)
         if d is None:
             print(f'{p}: missing {m} seeds among s0..s{n-1}'); return 2
         N.append(d)
     if A is None or B is None:
         print(f'missing {miss or miss2} seeds among s0..s{n-1} of {base} or {new}'); return 2
-    stats, rejected = v1.judge(A, B)
+    stats, rejected = judge(A, B, runs)
     rng = np.random.default_rng(0)
     print(f'gate v2: {new} vs {base}, {n} seeds a side paired by noise seed, nulls {",".join(nulls)}; '
           f'a cell fails only beyond both the seed spread (v1: Holm over {len(stats)} cells at {v1.ALPHA}; '
           f'second-worst <= base second-worst + {k} * 1.4826 MAD) and the null spread')
     verdict = True
-    for r in v1.RUNS:
+    for r in runs:
         parts = []
         for m, name, sign, count in v1.METRICS:
             _, p, worst, bsd, base_worst, mean, t = stats[(r, name)]

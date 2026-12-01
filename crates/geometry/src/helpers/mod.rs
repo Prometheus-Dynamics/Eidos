@@ -1,8 +1,8 @@
 use crate::EidosResult;
-use eidos_core::{EidosError, FrameLease, FrameLeaseCompat as _};
+use eidos_core::{EidosError, FrameLease, FrameLeaseCompat as _, FrameRef};
 use eidos_frame::{FrameFormatClass, visible_row_bytes};
 
-pub(crate) fn validate_compatible_format(src: &FrameLease, dst: &FrameLease) -> EidosResult<()> {
+pub(crate) fn validate_compatible_format(src: FrameRef<'_>, dst: &FrameLease) -> EidosResult<()> {
     if src.descriptor().fourcc != dst.descriptor().fourcc {
         return Err(EidosError::IncompatibleFrames {
             reason: "source and destination formats differ",

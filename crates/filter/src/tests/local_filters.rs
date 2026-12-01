@@ -29,7 +29,10 @@ fn local_filters_cover_rank_min_max_mean_and_range_modes() {
             mode,
             border: BorderMode::Clamp,
         })
-        .apply(FrameToFrameArgs { src: &src, dst })
+        .apply(FrameToFrameArgs {
+            src: (&src).into(),
+            dst,
+        })
         .expect("local filter");
     }
 
@@ -94,7 +97,7 @@ fn local_filter_metrics_report_native_path_and_scratch() {
 
     filter
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("local filter");
@@ -187,7 +190,7 @@ fn local_filters_match_full_frame_clamp_oracles() {
                     border: BorderMode::Clamp,
                 })
                 .apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                 })
                 .expect("local filter");
@@ -223,7 +226,7 @@ fn generic_local_min_max_mean_range_stream_without_window_scratch() {
         });
         filter
             .apply(FrameToFrameArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("local filter");
@@ -308,7 +311,7 @@ fn local_5x5_extrema_match_materialized_luma_oracle_for_every_supported_source()
                     .with_metrics_level(CvMetricsLevel::Summary);
                     filter
                         .apply(FrameToFrameArgs {
-                            src: &src,
+                            src: (&src).into(),
                             dst: &mut dst,
                         })
                         .expect("local 5x5 extrema");
@@ -612,7 +615,7 @@ fn local_5x5_extrema_metrics_report_mode_and_source_aware_scratch() {
         .with_metrics_level(CvMetricsLevel::Detailed);
         filter
             .apply(FrameToFrameArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("local 5x5 metrics filter");
@@ -653,7 +656,7 @@ fn large_local_min_max_range_use_separable_clamp_path() {
         });
         filter
             .apply(FrameToFrameArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("large local min/max filter");
@@ -682,7 +685,7 @@ fn local_window_filters_match_oracles_for_one_row_and_one_column() {
         border: BorderMode::Clamp,
     })
     .apply(FrameToFrameArgs {
-        src: &row_src,
+        src: (&row_src).into(),
         dst: &mut gaussian_row,
     })
     .expect("one-row gaussian blur");
@@ -698,7 +701,7 @@ fn local_window_filters_match_oracles_for_one_row_and_one_column() {
         border: BorderMode::Clamp,
     })
     .apply(FrameToFrameArgs {
-        src: &row_src,
+        src: (&row_src).into(),
         dst: &mut local_row,
     })
     .expect("one-row local range");
@@ -715,7 +718,7 @@ fn local_window_filters_match_oracles_for_one_row_and_one_column() {
         border: BorderMode::Clamp,
     })
     .apply(FrameToFrameArgs {
-        src: &column_src,
+        src: (&column_src).into(),
         dst: &mut median_column,
     })
     .expect("one-column median blur");
@@ -794,7 +797,7 @@ fn local_filter_parallel_rows_match_serial_for_formats_modes_radii_and_borders()
             serial_pool
                 .install(|| {
                     serial.apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut serial_dst,
                     })
                 })
@@ -802,7 +805,7 @@ fn local_filter_parallel_rows_match_serial_for_formats_modes_radii_and_borders()
             parallel_pool
                 .install(|| {
                     parallel.apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut parallel_dst,
                     })
                 })
@@ -922,7 +925,7 @@ fn local_5x5_derived_extrema_rayon_matches_serial_and_reports_worker_scratch() {
             serial_pool
                 .install(|| {
                     serial.apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut serial_dst,
                     })
                 })
@@ -930,7 +933,7 @@ fn local_5x5_derived_extrema_rayon_matches_serial_and_reports_worker_scratch() {
             parallel_pool
                 .install(|| {
                     parallel.apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut parallel_dst,
                     })
                 })
@@ -1010,7 +1013,7 @@ fn local_filter_rejects_a_rank_above_100_on_every_route() {
                         border,
                     })
                     .apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     });
                     assert!(
@@ -1034,7 +1037,10 @@ fn local_filter_rejects_a_rank_above_100_on_every_route() {
                         mode,
                         border,
                     })
-                    .apply(FrameToFrameArgs { src: &src, dst })
+                    .apply(FrameToFrameArgs {
+                        src: (&src).into(),
+                        dst,
+                    })
                     .expect("local filter");
                 }
                 assert_eq!(

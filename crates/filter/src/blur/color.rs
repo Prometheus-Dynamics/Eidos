@@ -14,9 +14,10 @@ use crate::{
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
-use eidos_core::{EidosError, FourCc, FrameLease};
+use eidos_core::{EidosError, FourCc, FrameLease, FrameRef};
 use eidos_frame::{
-    FrameFormatClass, validate_no_alias_if_required, validate_same_dimensions, validate_writable,
+    FrameFormatClass, validate_no_alias_if_required_ref, validate_same_dimensions_ref,
+    validate_writable,
 };
 use eidos_sampling::border_coord;
 
@@ -73,8 +74,8 @@ fn validate_color_args(args: &mut ColorFrameArgs<'_>) -> EidosResult<usize> {
     if dst_format != src_format {
         return Err(EidosError::UnsupportedFormat { fourcc: dst_format });
     }
-    validate_same_dimensions(args.src, args.dst)?;
-    validate_no_alias_if_required(args.src, args.dst)?;
+    validate_same_dimensions_ref(args.src, &*args.dst)?;
+    validate_no_alias_if_required_ref(args.src, args.dst)?;
     validate_writable(args.dst)?;
     Ok(channels)
 }
@@ -149,7 +150,10 @@ macro_rules! per_channel_color_filter {
             pub fn apply_color(&mut self, args: ColorFrameArgs<'_>) -> EidosResult<()> {
                 let mut planes = core::mem::take(&mut self.color_planes);
                 let result = apply_per_channel(&mut planes, args, |src, dst| {
-                    self.apply(FrameToFrameArgs { src, dst })
+                    self.apply(FrameToFrameArgs {
+                        src: src.into(),
+                        dst,
+                    })
                 });
                 self.color_planes = planes;
                 result
@@ -206,7 +210,7 @@ pub(crate) struct BilateralColorTap {
 fn bilateral_color_rows(
     config: BilateralConfig,
     channels: usize,
-    src: &FrameLease,
+    src: FrameRef<'_>,
     dst: &mut FrameLease,
     taps: &mut Vec<BilateralColorTap>,
     range_weights: &mut Vec<f32>,

@@ -135,12 +135,12 @@ fn main() -> Result<(), BoxError> {
     let mut new_score = Score::default();
     for (k, file) in files.iter().enumerate() {
         mask_prep.apply(ArucoMaskPrepArgs {
-            src: &half[k],
+            src: (&half[k]).into(),
             dst: &mut mask,
         })?;
         let (quads, _) = quad_finder.apply(CandidateQuadFinderArgs { mask: &mask })?;
         old_quads.items.clone_from(&quads.items);
-        mask_prep.apply_runs_into(&half[k], &mut runs_image)?;
+        mask_prep.apply_runs_into((&half[k]).into(), &mut runs_image)?;
         mask_runs.rebuild_from_mask(&mask)?;
         if mask_runs.runs() != runs_image.runs()
             || mask_runs.row_offsets() != runs_image.row_offsets()
@@ -178,7 +178,7 @@ fn main() -> Result<(), BoxError> {
             scale_quads(quads, &mut scaled, (full_w, full_h), (half_w, half_h));
             decoder.apply_into(
                 DecodeQuadsArgs {
-                    frame: &full[k],
+                    frame: (&full[k]).into(),
                     quads: &scaled,
                 },
                 &mut detections,
@@ -212,14 +212,14 @@ fn main() -> Result<(), BoxError> {
         for k in 0..files.len() {
             let t0 = Instant::now();
             mask_prep.apply(ArucoMaskPrepArgs {
-                src: &half[k],
+                src: (&half[k]).into(),
                 dst: &mut mask,
             })?;
             let t1 = Instant::now();
             let (quads, _) = quad_finder.apply(CandidateQuadFinderArgs { mask: &mask })?;
             std::hint::black_box(quads.items.len());
             let t2 = Instant::now();
-            mask_prep.apply_runs_into(&half[k], &mut runs_image)?;
+            mask_prep.apply_runs_into((&half[k]).into(), &mut runs_image)?;
             let t3 = Instant::now();
             quad_finder.apply_runs_into(&runs_image, &mut new_quads)?;
             std::hint::black_box(new_quads.items.len());
@@ -252,7 +252,7 @@ fn main() -> Result<(), BoxError> {
         for k in 0..files.len() {
             let (result, stats) = counter.measure_call(|| {
                 mask_prep.apply(ArucoMaskPrepArgs {
-                    src: &half[k],
+                    src: (&half[k]).into(),
                     dst: &mut mask,
                 })
             });
@@ -265,8 +265,8 @@ fn main() -> Result<(), BoxError> {
             });
             result?;
             allocs[1] += stats.allocs;
-            let (result, stats) =
-                counter.measure_call(|| mask_prep.apply_runs_into(&half[k], &mut runs_image));
+            let (result, stats) = counter
+                .measure_call(|| mask_prep.apply_runs_into((&half[k]).into(), &mut runs_image));
             result?;
             allocs[2] += stats.allocs;
             let (result, stats) =

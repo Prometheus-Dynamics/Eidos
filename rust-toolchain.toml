@@ -2,7 +2,7 @@
 # `rust-version` in the root Cargo.toml and the toolchain in
 # .github/workflows/ci.yml.
 [toolchain]
-channel = "1.99.0"
+channel = "1.100.1"
 components = ["rustfmt", "clippy"]
 targets = [
     # AArch64 Linux: the NEON backends, cross checks and the qemu test runs.

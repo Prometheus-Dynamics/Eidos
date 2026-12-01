@@ -40,7 +40,7 @@ pub fn undistort_frame(
     interpolation: Interpolation,
 ) -> EidosResult<()> {
     remapper.apply_prepared(PreparedRemapArgs {
-        src,
+        src: src.into(),
         dst,
         plan,
         interpolation,

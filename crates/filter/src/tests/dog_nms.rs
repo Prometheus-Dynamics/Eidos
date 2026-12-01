@@ -273,7 +273,7 @@ fn dog_radius_1_2_preserves_repeated_row_binomial_result() {
         border: BorderMode::Clamp,
     })
     .apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect("dog");
@@ -320,7 +320,7 @@ fn dog_radius_modes_match_full_frame_gaussian_oracles() {
             border: BorderMode::Clamp,
         })
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("dog");
@@ -411,7 +411,7 @@ fn dog_matches_oracle_across_bench_fixture_patterns() {
             border: BorderMode::Clamp,
         })
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("dog");
@@ -438,7 +438,7 @@ fn dog_radius_modes_match_one_column_oracles_without_touching_padding() {
             border: BorderMode::Clamp,
         })
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("one-column dog");
@@ -474,7 +474,7 @@ fn scharr_edge_config_writes_edges() {
 
     EdgeLuma::new(EdgeConfig::scharr())
         .apply(EdgeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("scharr");
@@ -499,7 +499,7 @@ fn prewitt_edge_config_writes_edges() {
     let mut prewitt = EdgeLuma::new(EdgeConfig::prewitt());
     prewitt
         .apply(EdgeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("prewitt");
@@ -529,7 +529,7 @@ fn gradient_output_writes_magnitude_and_orientation_frames() {
     let mut gradient = GradientOutput::new(EdgeConfig::sobel());
     gradient
         .apply(GradientOutputArgs {
-            src: &src,
+            src: (&src).into(),
             magnitude: &mut magnitude,
             orientation: Some(&mut orientation),
         })
@@ -568,7 +568,7 @@ fn gradient_output_can_write_magnitude_only() {
 
     GradientOutput::new(EdgeConfig::prewitt())
         .apply(GradientOutputArgs {
-            src: &src,
+            src: (&src).into(),
             magnitude: &mut magnitude,
             orientation: None,
         })

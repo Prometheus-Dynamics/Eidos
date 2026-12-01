@@ -563,7 +563,12 @@ fn main() -> Result<(), BoxError> {
         .as_secs_f64()
             * 1e3;
         host.host()
-            .feed_typed(ports::FRAME, frame)
+            .feed_foreign(
+                ports::FRAME,
+                eidos_daedalus::frames::styx_frame(frame.share())
+                    .expect("frame value")
+                    .into_handle(),
+            )
             .map_err(|e| format!("feed frame {frame_index}: {e}"))?;
         host.host()
             .feed_typed("pose", Arc::new(map_pose(frame_index as u64, pose, t_ns)))

@@ -58,7 +58,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use daedalus::prelude::{NodeConfig, node};
 use daedalus_cpu_author::Fault;
 use daedalus_types::{TypeExpr, TypeKey, Typed};
-use eidos_core::{EidosError, FrameLease};
+use eidos_core::EidosError;
+
+use crate::frames::{StyxFrame, read_frame, styx_frame_size};
 use eidos_detectors::aruco::{
     FINE_FULL_SEARCH_MAX_AREA, FINE_RELEASE_SIDE, FullSearchReason,
     LossSearch as TrackerLossSearch, TagTracker, TrackRoi, TrackWindowSearch, TrackedDetections,
@@ -249,13 +251,13 @@ pub struct TrackPlanState {
 #[node(
     id = "eidos:detectors.track_plan",
     summary = "Tracked tag detection, stage 1: full search or windows around the tracks, from the tracker and the change cue",
-    inputs(port(name = frame, type_key = "styx:framelease"), config = TrackedGroupConfig),
+    inputs("frame", config = TrackedGroupConfig),
     outputs(
         "track",
-        port(name = full_frame, type_key = "styx:framelease"),
+        "full_frame",
         "windows",
         "probation",
-        port(name = search_frame, type_key = "styx:framelease"),
+        "search_frame",
         // inactive on next until Styx row progress (B2); never written
         "sliced_quads",
         "coarse_windows",
@@ -265,16 +267,16 @@ pub struct TrackPlanState {
 )]
 #[allow(clippy::type_complexity)]
 pub fn track_plan(
-    frame: Arc<FrameLease>,
+    frame: &StyxFrame,
     config: TrackedGroupConfig,
     state: &mut TrackPlanState,
 ) -> Result<
     (
         Arc<TrackState>,
-        Option<Arc<FrameLease>>,
+        Option<StyxFrame>,
         Option<Arc<TrackWindows>>,
         Option<Arc<TrackWindows>>,
-        Option<Arc<FrameLease>>,
+        Option<StyxFrame>,
         Option<Arc<Quads>>,
         Option<Arc<TrackWindows>>,
         Option<Arc<TrackWindows>>,
@@ -298,7 +300,7 @@ pub fn track_plan(
                 && built.pyramid_level == shape.pyramid_level
                 && built.downscale_missing == shape.downscale_missing
         });
-        let detector = config.detector();
+        let detector = config.staged_mask_detector();
         match track {
             Some(track) => {
                 *track.lock_detector()? = detector;
@@ -332,7 +334,8 @@ pub fn track_plan(
             reason: "track plan state missing",
         });
     };
-    let (frame_width, frame_height) = frame_size(&frame);
+    let read = read_frame(frame).map_err(node_error)?;
+    let (frame_width, frame_height) = frame_size(&read.frame_ref());
     track.lock_fine_seen()?.clear();
     let mut tracker = track.lock()?;
     if config.full_search {
@@ -340,18 +343,18 @@ pub fn track_plan(
     }
     let change = if tracker.config().change_threshold > 0.0 {
         let (level, _) = source
-            .select(&frame, config.pyramid_level, config.downscale_missing)
+            .select_read(&read, None, config.pyramid_level, config.downscale_missing)
             .map_err(node_error)?;
         track
             .lock_detector()?
-            .measure_change(level)
+            .measure_change_ref(level)
             .map_err(node_error)?
     } else {
         None
     };
     let plan = tracker.plan_frame(frame_width, frame_height, change);
     let (full_frame, planned, probation) = if plan.full_search.is_some() {
-        (Some(Arc::clone(&frame)), None, None)
+        (Some(frame.clone()), None, None)
     } else {
         let max_windows = tracker.config().max_tracks;
         let planned = windows.fill::<Fault>(
@@ -534,7 +537,7 @@ impl TrackWindowsConfig {
     id = "eidos:detectors.track_windows",
     summary = "Tracked tag detection: candidate quads inside the track windows only",
     inputs(
-        port(name = frame, type_key = "styx:framelease"),
+        "frame",
         "windows",
         "full_quads",
         // inactive on next until Styx row progress (B2); never written
@@ -548,7 +551,7 @@ impl TrackWindowsConfig {
 )]
 #[allow(clippy::too_many_arguments)]
 pub fn track_windows(
-    frame: Arc<FrameLease>,
+    frame: &StyxFrame,
     windows: Option<&TrackWindows>,
     full_quads: Option<Arc<Quads>>,
     _sliced_quads: Option<Arc<Quads>>,
@@ -559,7 +562,7 @@ pub fn track_windows(
     let mask = config.mask();
     let quads = config.quads();
     // The shared frame, for its level shared across the stages.
-    let shared_frame = frame;
+    let shared_frame = read_frame(frame).map_err(node_error)?;
     let Some(windows) = windows else {
         return Ok(full_quads);
     };
@@ -602,7 +605,12 @@ pub fn track_windows(
         )
     });
     let (level, placement) = source
-        .select(&shared_frame, mask.pyramid_level, mask.downscale_missing)
+        .select_read(
+            &shared_frame,
+            None,
+            mask.pyramid_level,
+            mask.downscale_missing,
+        )
         .map_err(node_error)?;
     if placement.width > placement.frame_width || placement.height > placement.frame_height {
         return Err(node_error(EidosError::IncompatibleFrames {
@@ -655,7 +663,7 @@ pub struct TrackLossState {
     id = "eidos:detectors.track_loss",
     summary = "Tracked tag detection: recovery windows around missed tracks, or a full search of the same frame",
     inputs(
-        port(name = frame, type_key = "styx:framelease"),
+        "frame",
         "track",
         "windows",
         "detections",
@@ -663,17 +671,12 @@ pub struct TrackLossState {
         "probation_detections",
         "probation_refined_corners"
     ),
-    outputs(
-        port(name = second_frame, type_key = "styx:framelease"),
-        "recovery_windows",
-        port(name = full_frame, type_key = "styx:framelease"),
-        "second_pass"
-    ),
+    outputs("second_frame", "recovery_windows", "full_frame", "second_pass"),
     state(TrackLossState)
 )]
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn track_loss(
-    frame: Arc<FrameLease>,
+    frame: &StyxFrame,
     track: &TrackState,
     windows: &TrackWindows,
     detections: &Detections,
@@ -683,9 +686,9 @@ pub fn track_loss(
     state: &mut TrackLossState,
 ) -> Result<
     (
-        Option<Arc<FrameLease>>,
+        Option<StyxFrame>,
         Option<Arc<TrackWindows>>,
-        Option<Arc<FrameLease>>,
+        Option<StyxFrame>,
         bool,
     ),
     Fault,
@@ -718,7 +721,7 @@ pub fn track_loss(
                     Ok(())
                 },
             )?;
-            Ok((Some(frame), Some(recovery), None, true))
+            Ok((Some(frame.clone()), Some(recovery), None, true))
         }
         TrackerLossSearch::SameFrame => {
             // The tracked pass with the probation windows' new detections,
@@ -761,7 +764,7 @@ pub fn track_loss(
                 return Ok((None, None, None, false));
             }
             tracker.escalate_to_full_search(FullSearchReason::TrackLost);
-            Ok((Some(Arc::clone(&frame)), None, Some(frame), true))
+            Ok((Some(frame.clone()), None, Some(frame.clone()), true))
         }
         _ => Ok((None, None, None, false)),
     }
@@ -789,20 +792,20 @@ pub struct TrackProbationState {
 #[node(
     id = "eidos:detectors.track_probation",
     summary = "Tracked tag detection: windows around the quads the last full search turned away",
-    inputs(port(name = frame, type_key = "styx:framelease"), "track", "probation"),
+    inputs("frame", "track", "probation"),
     outputs("detections", "rejected", "refined_corners"),
     state(TrackProbationState)
 )]
 #[allow(clippy::type_complexity)]
 pub fn track_probation(
-    frame: Arc<FrameLease>,
+    frame: &StyxFrame,
     track: &TrackState,
     probation: &TrackWindows,
     state: &mut TrackProbationState,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), Fault> {
     // The shared frame, for its level shared across the stages.
-    let shared_frame = frame;
-    let frame: &FrameLease = &shared_frame;
+    let shared_frame = read_frame(frame).map_err(node_error)?;
+    let frame = shared_frame.frame_ref();
     let TrackProbationState {
         source,
         out,
@@ -813,11 +816,12 @@ pub fn track_probation(
         out.validated.rejected.clear();
         out.corners.items.clear();
         out.refined.items.clear();
-        return outputs.fill(out, frame_size(frame));
+        return outputs.fill(out, frame_size(&frame));
     }
     let (level, _) = source
-        .select(
+        .select_read(
             &shared_frame,
+            None,
             probation.pyramid_level,
             probation.downscale_missing,
         )
@@ -831,9 +835,9 @@ pub fn track_probation(
         out.validated.rejected.clear();
         out.corners.items.clear();
         out.refined.items.clear();
-        return outputs.fill(out, frame_size(frame));
+        return outputs.fill(out, frame_size(&frame));
     }
-    let (kept, rejected, refined) = outputs.fill(out, frame_size(frame))?;
+    let (kept, rejected, refined) = outputs.fill(out, frame_size(&frame))?;
     Ok((kept, rejected, refined))
 }
 
@@ -876,7 +880,7 @@ pub struct TrackCoarseState {
     id = "eidos:detectors.track_coarse",
     summary = "Tracked tag detection: candidate quads on the coarse level, on the first tracked frame after each full search",
     inputs(
-        port(name = frame, type_key = "styx:framelease"),
+        "frame",
         "track",
         "windows",
         "second_pass",
@@ -890,7 +894,7 @@ pub struct TrackCoarseState {
 )]
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn track_coarse(
-    frame: Arc<FrameLease>,
+    frame: &StyxFrame,
     track: &TrackState,
     windows: &TrackWindows,
     second_pass: Option<bool>,
@@ -908,8 +912,8 @@ pub fn track_coarse(
     Fault,
 > {
     // The shared frame, for its level shared across the stages.
-    let shared_frame = frame;
-    let frame: &FrameLease = &shared_frame;
+    let shared_frame = read_frame(frame).map_err(node_error)?;
+    let frame = shared_frame.frame_ref();
     // Not due, or the frame runs a second pass (`detectors.track_loss`).
     if track.lock()?.plan().full_search.is_some()
         || !track.coarse_due.load(Ordering::Relaxed)
@@ -929,8 +933,9 @@ pub fn track_coarse(
         refined,
     } = state;
     let (level, _) = source
-        .select(
+        .select_read(
             &shared_frame,
+            None,
             windows.pyramid_level,
             windows.downscale_missing,
         )
@@ -938,7 +943,7 @@ pub fn track_coarse(
     if !coarse_fits(
         &windows.windows,
         (windows.frame_width, windows.frame_height),
-        frame_size(level),
+        frame_size(&level),
     ) {
         return Ok((None, None, None));
     }
@@ -976,7 +981,7 @@ pub fn track_coarse(
         .lock_detector()?
         .coarse_new_detections_into(TrackedTagArgs { frame, level }, known, None, out)
         .map_err(node_error)?;
-    let (frame_width, frame_height) = frame_size(frame);
+    let (frame_width, frame_height) = frame_size(&frame);
     let kept = detections_pool.fill::<Fault>(
         || Ok(Detections::default()),
         |dst| {
@@ -1105,10 +1110,10 @@ pub struct TrackFineWindowsState {
     id = "eidos:detectors.track_fine_windows",
     summary = "Tracked tag detection: full-resolution windows of the small tracks the level does not read",
     inputs(
-        port(name = frame, type_key = "styx:framelease"),
+        "frame",
         "track",
         "windows",
-        port(name = full_frame, type_key = "styx:framelease"),
+        "full_frame",
         "detections",
         "rejected",
         "refined_corners"
@@ -1118,18 +1123,18 @@ pub struct TrackFineWindowsState {
 )]
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn track_fine_windows(
-    frame: Arc<FrameLease>,
+    frame: &StyxFrame,
     track: &TrackState,
     windows: Option<&TrackWindows>,
-    full_frame: Option<&FrameLease>,
+    full_frame: Option<&StyxFrame>,
     detections: Arc<Detections>,
     rejected: Arc<RejectedMarkers>,
     refined_corners: Arc<RefinedCorners>,
     state: &mut TrackFineWindowsState,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), Fault> {
     // The shared frame, for its level shared across the stages.
-    let shared_frame = frame;
-    let frame: &FrameLease = &shared_frame;
+    let shared_frame = read_frame(frame).map_err(node_error)?;
+    let frame = shared_frame.frame_ref();
     let mut tracker = track.lock()?;
     if !tracker.tracks().iter().any(|track| track.full_res) {
         return Ok((detections, rejected, refined_corners));
@@ -1156,8 +1161,9 @@ pub fn track_fine_windows(
         // the ones that read nothing on the level.
         Some(windows) => {
             let (level, _) = source
-                .select(
+                .select_read(
                     &shared_frame,
+                    None,
                     windows.pyramid_level,
                     windows.downscale_missing,
                 )
@@ -1192,7 +1198,7 @@ pub fn track_fine_windows(
         &out.validated.kept.items[kept - added..],
         &out.refined.items[kept - added..],
     ));
-    let result = outputs.fill(out, frame_size(frame))?;
+    let result = outputs.fill(out, frame_size(&frame))?;
     Ok(result)
 }
 
@@ -1216,18 +1222,13 @@ pub struct TrackFineBandState {
 #[node(
     id = "eidos:detectors.track_fine_band",
     summary = "Tracked tag detection: one full-resolution band of the frame on a light tracked frame",
-    inputs(
-        port(name = frame, type_key = "styx:framelease"),
-        "track",
-        "windows",
-        "second_pass"
-    ),
+    inputs("frame", "track", "windows", "second_pass"),
     outputs("detections", "rejected", "refined_corners"),
     state(TrackFineBandState)
 )]
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn track_fine_band(
-    frame: Arc<FrameLease>,
+    frame: &StyxFrame,
     track: &TrackState,
     windows: &TrackWindows,
     second_pass: Option<bool>,
@@ -1241,8 +1242,8 @@ pub fn track_fine_band(
     Fault,
 > {
     // The shared frame, for its level shared across the stages.
-    let shared_frame = frame;
-    let frame: &FrameLease = &shared_frame;
+    let shared_frame = read_frame(frame).map_err(node_error)?;
+    let frame = shared_frame.frame_ref();
     if track.lock()?.plan().full_search.is_some() || second_pass.unwrap_or(false) {
         return Ok((None, None, None));
     }
@@ -1252,14 +1253,15 @@ pub fn track_fine_band(
         outputs,
     } = state;
     let (level, _) = source
-        .select(
+        .select_read(
             &shared_frame,
+            None,
             windows.pyramid_level,
             windows.downscale_missing,
         )
         .map_err(node_error)?;
     let frame_dims = (windows.frame_width, windows.frame_height);
-    let level_size = frame_size(level);
+    let level_size = frame_size(&level);
     // The coarse pass takes the frame when it is due and has room
     // (`detectors.track_coarse`); the band waits.
     let coarse_runs = track.coarse_due.load(Ordering::Relaxed)
@@ -1271,7 +1273,7 @@ pub fn track_fine_band(
         .lock_detector()?
         .fine_band_into(frame, None, out)
         .map_err(node_error)?;
-    let (kept, rejected, refined) = outputs.fill(out, frame_size(frame))?;
+    let (kept, rejected, refined) = outputs.fill(out, frame_size(&frame))?;
     Ok((Some(kept), Some(rejected), Some(refined)))
 }
 
@@ -1309,7 +1311,7 @@ pub fn track_fine_band(
         "band_detections",
         "band_rejected",
         "band_refined_corners",
-        port(name = full_frame, type_key = "styx:framelease"),
+        "full_frame",
         "full_rejected"
     ),
     outputs("detections", "rejected", "refined_corners"),
@@ -1334,7 +1336,7 @@ pub fn track_update(
     band_detections: Option<Arc<Detections>>,
     band_rejected: Option<Arc<RejectedMarkers>>,
     band_refined_corners: Option<Arc<RefinedCorners>>,
-    full_frame: Option<&FrameLease>,
+    full_frame: Option<&StyxFrame>,
     full_rejected: Option<&RejectedMarkers>,
     state: &mut TrackUpdateState,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), Fault> {
@@ -1343,7 +1345,7 @@ pub fn track_update(
         // The full search's turned-away quads, until the next full search.
         probation_windows_into(
             &full_rejected.items,
-            frame_size(frame),
+            styx_frame_size(frame),
             tracker.config().max_tracks,
             &mut *track.lock_probation()?,
         );

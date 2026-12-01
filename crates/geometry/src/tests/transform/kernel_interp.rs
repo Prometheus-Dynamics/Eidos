@@ -179,12 +179,12 @@ fn run_resize(
     let mut op = NearestResizer::new();
     match roi {
         None => op.apply(ResizeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             interpolation,
         }),
         Some(src_roi) => op.apply_roi(ResizeRoiArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             src_roi,
             interpolation,
@@ -461,7 +461,7 @@ fn kernel_warp_affine_and_perspective_match_reference() {
                         let mut dst = blank_frame(dw, dh, bpp);
                         FrameWarper::new()
                             .warp_affine(WarpAffineArgs {
-                                src: &src,
+                                src: (&src).into(),
                                 dst: &mut dst,
                                 dst_to_src: affine,
                                 interpolation,
@@ -488,7 +488,7 @@ fn kernel_warp_affine_and_perspective_match_reference() {
                         let mut dst = blank_frame(dw, dh, bpp);
                         FrameWarper::new()
                             .warp_perspective(WarpPerspectiveArgs {
-                                src: &src,
+                                src: (&src).into(),
                                 dst: &mut dst,
                                 dst_to_src: perspective,
                                 interpolation,
@@ -546,7 +546,7 @@ fn kernel_remap_and_windows_match_reference() {
                         let mut dst = blank_frame(dw, dh, bpp);
                         Remapper::new()
                             .apply(RemapArgs {
-                                src: &src,
+                                src: (&src).into(),
                                 dst: &mut dst,
                                 map: &map,
                                 interpolation,
@@ -570,7 +570,7 @@ fn kernel_remap_and_windows_match_reference() {
                         let mut dst = blank_frame(dw, dh, bpp);
                         Remapper::new()
                             .apply_window(RemapWindowArgs {
-                                src: &src,
+                                src: (&src).into(),
                                 dst: &mut dst,
                                 dst_window: window,
                                 map: &window_map,
@@ -615,7 +615,7 @@ fn kernel_warps_reproduce_integer_translations_and_skip_fails() {
         let mut dst = blank_frame(sw, sh, 1);
         FrameWarper::new()
             .warp_affine(WarpAffineArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 dst_to_src: AffineTransform::IDENTITY,
                 interpolation,
@@ -627,7 +627,7 @@ fn kernel_warps_reproduce_integer_translations_and_skip_fails() {
         let mut dst = blank_frame(sw, sh, 1);
         let err = FrameWarper::new()
             .warp_affine(WarpAffineArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 dst_to_src: AffineTransform::new([[1.0, 0.0, 0.5], [0.0, 1.0, 0.0]]),
                 interpolation,
@@ -717,7 +717,7 @@ fn kernel_remap_lanes_match_the_scalar_sampler_exactly() {
                         let mut dst = blank_frame(dw, dh, bpp);
                         Remapper::new()
                             .apply(RemapArgs {
-                                src: &src,
+                                src: (&src).into(),
                                 dst: &mut dst,
                                 map: &map,
                                 interpolation,

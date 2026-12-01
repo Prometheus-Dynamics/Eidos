@@ -28,7 +28,7 @@ fn hysteresis_threshold_keeps_weak_pixels_connected_to_strong_pixels() {
     let mut threshold = HysteresisThreshold::new(HysteresisThresholdConfig { low: 64, high: 128 });
     threshold
         .apply(ThresholdArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut mask,
         })
         .expect("hysteresis threshold");
@@ -66,7 +66,7 @@ fn hysteresis_threshold_reads_packed_luma_and_allocates_output() {
         high: 200,
     })
     .apply_with_output(ThresholdOutputArgs {
-        src: &frame,
+        src: (&frame).into(),
         output: MaskOutput::Alloc(MaskSpec {
             timestamp: 72,
             ..MaskSpec::default()
@@ -105,7 +105,7 @@ fn hysteresis_threshold_clears_reused_destination_state() {
 
     HysteresisThreshold::new(HysteresisThresholdConfig { low: 64, high: 128 })
         .apply(ThresholdArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut mask,
         })
         .expect("hysteresis threshold");
@@ -176,7 +176,7 @@ fn hysteresis_threshold_has_expected_outputs_for_degenerate_shapes() {
 
         HysteresisThreshold::new(HysteresisThresholdConfig { low: 64, high: 128 })
             .apply(ThresholdArgs {
-                src: &frame,
+                src: (&frame).into(),
                 dst: &mut mask,
             })
             .expect("hysteresis threshold");
@@ -285,7 +285,7 @@ fn hysteresis_threshold_matches_oracle_across_bench_fixture_patterns() {
 
             HysteresisThreshold::new(HysteresisThresholdConfig { low: 64, high: 128 })
                 .apply(ThresholdArgs {
-                    src: &frame,
+                    src: (&frame).into(),
                     dst: &mut mask,
                 })
                 .expect("hysteresis threshold");

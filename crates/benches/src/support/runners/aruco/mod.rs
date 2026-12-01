@@ -53,53 +53,64 @@ pub(crate) fn run_aruco_catalog_row(
                 border_bits: 0,
                 sample_mode: eidos_aruco::BitGridSampleMode::Point,
             });
-            for _ in 0..iterations {
-                checksum = checksum.saturating_add(
-                    op.apply(eidos_aruco::BitGridSamplerArgs {
-                        frame: frame.as_ref().ok_or_else(input_missing)?,
-                        quad: &quad,
-                    })?
-                    .size() as u64,
-                );
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    checksum = checksum.saturating_add(
+                        op.apply(eidos_aruco::BitGridSamplerArgs {
+                            frame: frame.as_ref().ok_or_else(input_missing)?.into(),
+                            quad: &quad,
+                        })?
+                        .size() as u64,
+                    );
+                }
+                Ok(())
+            })?;
         }
         "detect_and_decode_quads" => {
             let mut op =
                 eidos_aruco::QuadDetectionDecoder::new(dictionary, dictionary.max_correction_bits);
-            for _ in 0..iterations {
-                checksum = checksum.saturating_add(
-                    op.apply(eidos_aruco::DecodeQuadsArgs {
-                        frame: frame.as_ref().ok_or_else(input_missing)?,
-                        quads: &quads,
-                    })?
-                    .items
-                    .len() as u64,
-                );
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    checksum = checksum.saturating_add(
+                        op.apply(eidos_aruco::DecodeQuadsArgs {
+                            frame: frame.as_ref().ok_or_else(input_missing)?.into(),
+                            quads: &quads,
+                        })?
+                        .items
+                        .len() as u64,
+                    );
+                }
+                Ok(())
+            })?;
         }
         "decode_quad" => {
             let op = eidos_aruco::QuadDecoder::new(dictionary);
             let grid = grid.as_ref().ok_or_else(input_missing)?;
-            for _ in 0..iterations {
-                checksum = checksum.saturating_add(
-                    op.decode_bits(grid)
-                        .map(|marker| marker.id as u64)
-                        .unwrap_or(0),
-                );
-            }
+            crate::case::counted(|| {
+                for _ in 0..iterations {
+                    checksum = checksum.saturating_add(
+                        op.decode_bits(grid)
+                            .map(|marker| marker.id as u64)
+                            .unwrap_or(0),
+                    );
+                }
+            });
         }
         "estimate_tag_pose" => {
             let mut op = eidos_aruco::TagPoseEstimator::new(0.1);
-            for _ in 0..iterations {
-                checksum = checksum.saturating_add(
-                    op.apply(eidos_aruco::PoseArgs {
-                        detections: &detections,
-                        calibration: &calibration,
-                    })?
-                    .items
-                    .len() as u64,
-                );
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    checksum = checksum.saturating_add(
+                        op.apply(eidos_aruco::PoseArgs {
+                            detections: &detections,
+                            calibration: &calibration,
+                        })?
+                        .items
+                        .len() as u64,
+                    );
+                }
+                Ok(())
+            })?;
         }
         _ => return missing_runner("aruco", row.operation),
     }

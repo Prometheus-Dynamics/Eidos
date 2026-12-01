@@ -1,12 +1,12 @@
 use crate::{BorderMode, EdgeFrame, LumaFrame};
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
-use eidos_core::{CvMetricsState, FourCc, FrameLease};
+use eidos_core::{CvMetricsState, FourCc, FrameLease, FrameRef};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct BlurConfig {
     /// Kernel radius in pixels; the kernel is `2 * radius + 1` wide.
-    #[param(default = 2, range(1, 63))]
+    #[param(default = 2, range(1, 63), unit = "px")]
     pub radius: u32,
     /// Pixels outside the frame.
     #[param(default = BorderMode::Reflect101)]
@@ -95,10 +95,10 @@ pub struct ClaheConfig {
     /// This is not an OpenCV-style tile grid count. Use
     /// [`ClaheConfig::from_grid`] when translating a grid such as `8x8` into
     /// pixel tile dimensions for a known frame size.
-    #[param(default = 64, range(8, 4096))]
+    #[param(default = 64, range(8, 4096), unit = "px")]
     pub tile_width: u32,
     /// Height of each CLAHE tile in pixels.
-    #[param(default = 64, range(8, 4096))]
+    #[param(default = 64, range(8, 4096), unit = "px")]
     pub tile_height: u32,
     /// Per-bin clip limit. `0` disables clipping.
     #[param(default = 40, range(0, 65535))]
@@ -139,28 +139,28 @@ impl ClaheConfig {
 }
 
 pub struct FrameToFrameArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut LumaFrame,
 }
 
 /// A packed RGB, BGR, RGBA or BGRA frame filtered into a destination of the
 /// same format and size.
 pub struct ColorFrameArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut FrameLease,
 }
 
 pub struct FrameToOwnedPyramidArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
 }
 
 pub struct EdgeArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub dst: &'a mut EdgeFrame,
 }
 
 pub struct GradientOutputArgs<'a> {
-    pub src: &'a FrameLease,
+    pub src: FrameRef<'a>,
     pub magnitude: &'a mut EdgeFrame,
     pub orientation: Option<&'a mut LumaFrame>,
 }
@@ -240,16 +240,16 @@ pub struct ContrastStretch {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct TilePercentileContrastConfig {
     /// Tile width in pixels.
-    #[param(default = 64, range(1, 4096))]
+    #[param(default = 64, range(1, 4096), unit = "px")]
     pub tile_width: u32,
     /// Tile height in pixels.
-    #[param(default = 64, range(1, 4096))]
+    #[param(default = 64, range(1, 4096), unit = "px")]
     pub tile_height: u32,
     /// Percentile mapped to 0, in thousandths.
-    #[param(default = 10, range(0, 1000))]
+    #[param(default = 10, range(0, 1000), unit = "‰")]
     pub low_percentile_milli: u16,
     /// Percentile mapped to 255, in thousandths.
-    #[param(default = 990, range(0, 1000))]
+    #[param(default = 990, range(0, 1000), unit = "‰")]
     pub high_percentile_milli: u16,
 }
 
@@ -266,10 +266,10 @@ pub struct TilePercentileContrastStretch {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct TileMeanStddevNormalizeConfig {
     /// Tile width in pixels.
-    #[param(default = 64, range(1, 4096))]
+    #[param(default = 64, range(1, 4096), unit = "px")]
     pub tile_width: u32,
     /// Tile height in pixels.
-    #[param(default = 64, range(1, 4096))]
+    #[param(default = 64, range(1, 4096), unit = "px")]
     pub tile_height: u32,
     /// Mean each tile is mapped to.
     #[param(default = 128)]
@@ -303,7 +303,7 @@ pub struct TileMeanStddevFixedPointNormalize {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct IntegralMeanStddevNormalizeConfig {
     /// Window radius in pixels.
-    #[param(default = 15, range(1, 255))]
+    #[param(default = 15, range(1, 255), unit = "px")]
     pub radius: usize,
     /// Mean each window is mapped to.
     #[param(default = 128)]
@@ -330,7 +330,7 @@ pub struct IntegralMeanStddevNormalize {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct RowRingMeanStddevNormalizeConfig {
     /// Window radius in pixels.
-    #[param(default = 15, range(1, 255))]
+    #[param(default = 15, range(1, 255), unit = "px")]
     pub radius: usize,
     /// Mean each window is mapped to.
     #[param(default = 128)]
@@ -355,10 +355,10 @@ pub struct RowRingMeanStddevNormalize {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct TileMeanGainMapConfig {
     /// Tile width in pixels.
-    #[param(default = 64, range(1, 4096))]
+    #[param(default = 64, range(1, 4096), unit = "px")]
     pub tile_width: u32,
     /// Tile height in pixels.
-    #[param(default = 64, range(1, 4096))]
+    #[param(default = 64, range(1, 4096), unit = "px")]
     pub tile_height: u32,
     /// Mean each tile is brought to.
     #[param(default = 128)]
@@ -393,10 +393,10 @@ pub struct ApplyLut {
 #[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
 pub struct BilateralConfig {
     /// Window radius in pixels.
-    #[param(default = 2, range(1, 15))]
+    #[param(default = 2, range(1, 15), unit = "px")]
     pub radius: u32,
     /// Spatial Gaussian sigma, in pixels.
-    #[param(default = 3.0, range(0.01, 100.0))]
+    #[param(default = 3.0, range(0.01, 100.0), unit = "px")]
     pub spatial_sigma: f32,
     /// Range (luma difference) Gaussian sigma.
     #[param(default = 25.0, range(0.01, 255.0))]
@@ -436,7 +436,7 @@ pub struct BilateralFilter {
 #[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
 pub struct FastGuidedFilterConfig {
     /// Window radius in pixels, at full resolution.
-    #[param(default = 4, range(1, 63))]
+    #[param(default = 4, range(1, 63), unit = "px")]
     pub radius: u32,
     /// Regularization: larger smooths more across edges.
     #[param(default = 100.0, range(0.0, 65025.0))]
@@ -504,7 +504,7 @@ pub struct LocalFilter {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct SpeckleDenoiseConfig {
     /// Window radius in pixels.
-    #[param(default = 1, range(1, 7))]
+    #[param(default = 1, range(1, 7), unit = "px")]
     pub radius: u32,
     /// Smallest difference from the local median that counts as speckle.
     #[param(default = 24)]
@@ -560,7 +560,7 @@ pub struct DifferenceOfGaussians {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct LaplacianOfGaussianConfig {
     /// Gaussian radius in pixels.
-    #[param(default = 2, range(1, 31))]
+    #[param(default = 2, range(1, 31), unit = "px")]
     pub radius: u32,
     /// Pixels outside the frame.
     #[param(default = BorderMode::Reflect101)]
@@ -722,7 +722,7 @@ pub type PyramidWorkspace = ImagePyramidOutput;
 /// saturated to the accepted luma range.
 pub struct UnsharpMaskConfig {
     /// Blur radius in pixels.
-    #[param(default = 2, range(1, 31))]
+    #[param(default = 2, range(1, 31), unit = "px")]
     pub radius: u32,
     /// Strength: output is `input + amount * (input - blurred)`.
     #[param(default = 1.0, range(0.0, 10.0))]
@@ -739,7 +739,7 @@ pub struct UnsharpMaskConfig {
 /// saturated to the accepted luma range.
 pub struct HighBoostConfig {
     /// Blur radius in pixels.
-    #[param(default = 2, range(1, 31))]
+    #[param(default = 2, range(1, 31), unit = "px")]
     pub radius: u32,
     /// Boost factor, at least 1: output is `boost * input - blurred`.
     #[param(default = 1.5, range(1.0, 10.0))]
@@ -790,7 +790,7 @@ pub struct GaussianBlur {
 #[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
 pub struct RecursiveGaussianConfig {
     /// Gaussian sigma in pixels.
-    #[param(default = 2.0, range(0.1, 200.0))]
+    #[param(default = 2.0, range(0.1, 200.0), unit = "px")]
     pub sigma: f32,
     /// Pixels outside the frame.
     #[param(default = BorderMode::Clamp)]

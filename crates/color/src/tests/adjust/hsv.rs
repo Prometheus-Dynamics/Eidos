@@ -25,7 +25,7 @@ fn rgb_to_hsv_converts_packed_frame_and_preserves_alpha() {
 
     RgbToHsvFrame::new()
         .apply(ColorConvertArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("rgb to hsv");
@@ -89,7 +89,7 @@ fn prepared_rgb_to_hsv_matches_direct_conversion() {
     let plan = op.prepare(&src, &prepared).expect("plan");
     RgbToHsvFrame::new()
         .apply(ColorConvertArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut direct,
         })
         .expect("direct");
@@ -97,7 +97,7 @@ fn prepared_rgb_to_hsv_matches_direct_conversion() {
         .apply_prepared(
             plan,
             ColorConvertArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut prepared,
             },
         )
@@ -200,13 +200,13 @@ fn prepared_rgb_to_lab_plan_reuses_static_tables_across_frames() {
         .expect("plan");
     RgbToLabFrame::new()
         .apply(ColorConvertArgs {
-            src: &src_a,
+            src: (&src_a).into(),
             dst: &mut direct_a,
         })
         .expect("direct a");
     RgbToLabFrame::new()
         .apply(ColorConvertArgs {
-            src: &src_b,
+            src: (&src_b).into(),
             dst: &mut direct_b,
         })
         .expect("direct b");
@@ -214,7 +214,7 @@ fn prepared_rgb_to_lab_plan_reuses_static_tables_across_frames() {
     op.apply_prepared(
         plan,
         ColorConvertArgs {
-            src: &src_a,
+            src: (&src_a).into(),
             dst: &mut prepared_a,
         },
     )
@@ -222,7 +222,7 @@ fn prepared_rgb_to_lab_plan_reuses_static_tables_across_frames() {
     op.apply_prepared(
         plan,
         ColorConvertArgs {
-            src: &src_b,
+            src: (&src_b).into(),
             dst: &mut prepared_b,
         },
     )
@@ -261,7 +261,7 @@ fn prepared_conversion_rejects_wrong_algorithm_for_operation() {
         .apply_prepared(
             plan,
             ColorConvertArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             },
         )
@@ -296,7 +296,7 @@ fn rgb_to_hsv_adds_opaque_alpha_for_rgb_to_rgba_output() {
 
     RgbToHsvFrame::new()
         .apply(ColorConvertArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("rgb to hsv");
@@ -329,7 +329,7 @@ fn rgb_to_hsv_drops_alpha_for_rgba_to_rgb_output() {
 
     RgbToHsvFrame::new()
         .apply(ColorConvertArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("rgb to hsv");
@@ -373,7 +373,7 @@ fn rgb_to_hsv_roi_matches_encoded_oracle_without_touching_other_pixels() {
 
     RgbToHsvFrame::new()
         .apply_roi(ColorConvertRoiArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut roi,
             roi: eidos_frame::FrameRoi {
                 x: 1,
@@ -429,7 +429,7 @@ fn hsv_to_rgb_converts_encoded_hsv_frame() {
 
     HsvToRgbFrame::new()
         .apply(ColorConvertArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("hsv to rgb");
@@ -480,13 +480,13 @@ fn hsv_to_rgb_roi_matches_encoded_oracle_without_touching_other_pixels() {
 
     RgbToHsvFrame::new()
         .apply(ColorConvertArgs {
-            src: &rgb_src,
+            src: (&rgb_src).into(),
             dst: &mut hsv_src,
         })
         .expect("rgb to hsv");
     HsvToRgbFrame::new()
         .apply_roi(ColorConvertRoiArgs {
-            src: &hsv_src,
+            src: (&hsv_src).into(),
             dst: &mut roi,
             roi: eidos_frame::FrameRoi {
                 x: 1,
@@ -583,7 +583,7 @@ fn rgb_to_hsv_static_layouts_match_all_aliases_widths_padding_and_entry_points()
                     .expect("RGB-to-HSV prepared plan");
                 RgbToHsvFrame::new()
                     .apply(ColorConvertArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut direct,
                     })
                     .expect("direct RGB-to-HSV");
@@ -591,7 +591,7 @@ fn rgb_to_hsv_static_layouts_match_all_aliases_widths_padding_and_entry_points()
                     .apply_prepared(
                         plan,
                         ColorConvertArgs {
-                            src: &src,
+                            src: (&src).into(),
                             dst: &mut prepared,
                         },
                     )
@@ -622,7 +622,7 @@ fn rgb_to_hsv_static_layouts_match_all_aliases_widths_padding_and_entry_points()
                 };
                 RgbToHsvFrame::new()
                     .apply_roi(ColorConvertRoiArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut roi_dst,
                         roi,
                     })
@@ -704,7 +704,7 @@ fn hsv_to_rgb_static_layouts_match_all_aliases_widths_padding_and_entry_points()
                     .expect("HSV-to-RGB prepared plan");
                 HsvToRgbFrame::new()
                     .apply(ColorConvertArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut direct,
                     })
                     .expect("direct HSV-to-RGB");
@@ -712,7 +712,7 @@ fn hsv_to_rgb_static_layouts_match_all_aliases_widths_padding_and_entry_points()
                     .apply_prepared(
                         plan,
                         ColorConvertArgs {
-                            src: &src,
+                            src: (&src).into(),
                             dst: &mut prepared,
                         },
                     )
@@ -743,7 +743,7 @@ fn hsv_to_rgb_static_layouts_match_all_aliases_widths_padding_and_entry_points()
                 };
                 HsvToRgbFrame::new()
                     .apply_roi(ColorConvertRoiArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut roi_dst,
                         roi,
                     })

@@ -32,8 +32,8 @@ fn frame_difference_identical_frames_produce_empty_mask() {
         ..FrameDifferenceConfig::default()
     })
     .apply(FrameDifferenceArgs {
-        prev: &prev,
-        current: &current,
+        prev: (&prev).into(),
+        current: (&current).into(),
         dst: &mut dst,
     })
     .expect("difference");
@@ -74,8 +74,8 @@ fn frame_difference_marks_changed_region() {
         ..FrameDifferenceConfig::default()
     })
     .apply(FrameDifferenceArgs {
-        prev: &prev,
-        current: &current,
+        prev: (&prev).into(),
+        current: (&current).into(),
         dst: &mut dst,
     })
     .expect("difference");
@@ -125,8 +125,8 @@ fn difference_rows_preserve_padding_on_one_column_frames() {
         ..FrameDifferenceConfig::default()
     })
     .apply(FrameDifferenceArgs {
-        prev: &prev,
-        current: &current,
+        prev: (&prev).into(),
+        current: (&current).into(),
         dst: &mut mask,
     })
     .expect("frame difference one-column");
@@ -145,8 +145,8 @@ fn difference_rows_preserve_padding_on_one_column_frames() {
     let mut diff = heatmap(1, 5, 2);
     AbsoluteDifference::new(eidos_frame::LumaPolicy::PreferNative)
         .apply(AbsoluteDifferenceArgs {
-            prev: &prev,
-            current: &current,
+            prev: (&prev).into(),
+            current: (&current).into(),
             dst: &mut diff,
         })
         .expect("absolute difference one-column");
@@ -193,8 +193,8 @@ fn frame_difference_metrics_report_native_path_and_roi() {
     .with_metrics_level(CvMetricsLevel::Summary);
 
     op.apply_roi(FrameDifferenceRoiArgs {
-        prev: &prev,
-        current: &current,
+        prev: (&prev).into(),
+        current: (&current).into(),
         dst: &mut dst,
         roi: eidos_frame::FrameRoi {
             x: 2,
@@ -255,8 +255,8 @@ fn frame_difference_x86_metrics_match_the_kernel_selected_for_each_source_kind()
         })
         .with_metrics_level(CvMetricsLevel::Summary);
         op.apply(FrameDifferenceArgs {
-            prev: &prev,
-            current: &current,
+            prev: (&prev).into(),
+            current: (&current).into(),
             dst: &mut dst,
         })
         .expect("frame difference");
@@ -342,8 +342,8 @@ fn mixed_yuyv_and_native_luma_pairs_report_the_vector_lanes_at_every_width() {
                 .with_metrics_level(CvMetricsLevel::Summary);
             absolute
                 .apply(AbsoluteDifferenceArgs {
-                    prev: &prev,
-                    current: &current,
+                    prev: (&prev).into(),
+                    current: (&current).into(),
                     dst: &mut heat,
                 })
                 .expect("absolute difference");
@@ -360,8 +360,8 @@ fn mixed_yuyv_and_native_luma_pairs_report_the_vector_lanes_at_every_width() {
             .with_metrics_level(CvMetricsLevel::Summary);
             frame
                 .apply(FrameDifferenceArgs {
-                    prev: &prev,
-                    current: &current,
+                    prev: (&prev).into(),
+                    current: (&current).into(),
                     dst: &mut mask,
                 })
                 .expect("frame difference");
@@ -429,8 +429,8 @@ fn frame_difference_parallel_native_rows_match_oracle_and_preserve_padding() {
 
     pool.install(|| {
         op.apply(FrameDifferenceArgs {
-            prev: &prev,
-            current: &current,
+            prev: (&prev).into(),
+            current: (&current).into(),
             dst: &mut dst,
         })
     })
@@ -452,8 +452,8 @@ fn frame_difference_parallel_native_rows_match_oracle_and_preserve_padding() {
         .with_metrics_level(CvMetricsLevel::Summary);
     pool.install(|| {
         absolute.apply(AbsoluteDifferenceArgs {
-            prev: &prev,
-            current: &current,
+            prev: (&prev).into(),
+            current: (&current).into(),
             dst: &mut heatmap,
         })
     })
@@ -537,8 +537,8 @@ fn frame_difference_large_tight_planes_keep_rayon_selection_for_every_mode() {
 
         pool.install(|| {
             op.apply(FrameDifferenceArgs {
-                prev: &prev,
-                current: &current,
+                prev: (&prev).into(),
+                current: (&current).into(),
                 dst: &mut dst,
             })
         })
@@ -589,8 +589,8 @@ fn absolute_roi_threshold_and_heatmap_trail_primitives_work() {
         let mut diff = heatmap(4, 2, 1);
         AbsoluteDifference::new(eidos_frame::LumaPolicy::PreferNative)
             .apply(AbsoluteDifferenceArgs {
-                prev: &prev,
-                current: &current,
+                prev: (&prev).into(),
+                current: (&current).into(),
                 dst: &mut diff,
             })
             .expect("absolute difference");
@@ -602,8 +602,8 @@ fn absolute_roi_threshold_and_heatmap_trail_primitives_work() {
             .with_metrics_level(CvMetricsLevel::Summary);
         roi_absolute
             .apply_roi(AbsoluteDifferenceRoiArgs {
-                prev: &prev,
-                current: &current,
+                prev: (&prev).into(),
+                current: (&current).into(),
                 dst: &mut roi_diff,
                 roi: eidos_frame::FrameRoi {
                     x: 2,
@@ -634,8 +634,8 @@ fn absolute_roi_threshold_and_heatmap_trail_primitives_work() {
         .with_metrics_level(CvMetricsLevel::Summary);
         roi_difference
             .apply_roi(FrameDifferenceRoiArgs {
-                prev: &prev,
-                current: &current,
+                prev: (&prev).into(),
+                current: (&current).into(),
                 dst: &mut roi_mask,
                 roi: eidos_frame::FrameRoi {
                     x: 2,
@@ -662,16 +662,16 @@ fn absolute_roi_threshold_and_heatmap_trail_primitives_work() {
         .with_metrics_level(CvMetricsLevel::Summary);
         threshold
             .apply(FrameDifferenceArgs {
-                prev: &prev,
-                current: &current,
+                prev: (&prev).into(),
+                current: (&current).into(),
                 dst: &mut hysteresis,
             })
             .expect("hysteresis");
         let scratch_capacity = threshold.scratch_capacity_bytes();
         threshold
             .apply(FrameDifferenceArgs {
-                prev: &prev,
-                current: &current,
+                prev: (&prev).into(),
+                current: (&current).into(),
                 dst: &mut hysteresis,
             })
             .expect("hysteresis reuse");
@@ -926,8 +926,8 @@ fn frame_difference_cleanup_removes_isolated_motion() {
     .with_metrics_level(CvMetricsLevel::Summary);
 
     op.apply(FrameDifferenceArgs {
-        prev: &prev,
-        current: &current,
+        prev: (&prev).into(),
+        current: (&current).into(),
         dst: &mut dst,
     })
     .expect("difference");
@@ -983,8 +983,8 @@ fn frame_difference_reads_first_class_luma_sources() {
             ..FrameDifferenceConfig::default()
         })
         .apply(FrameDifferenceArgs {
-            prev: &prev,
-            current: &current,
+            prev: (&prev).into(),
+            current: (&current).into(),
             dst: &mut dst,
         })
         .expect("difference");
@@ -1015,8 +1015,8 @@ fn frame_difference_rejects_mismatched_sizes_and_compressed_sources() {
         ..FrameDifferenceConfig::default()
     })
     .apply(FrameDifferenceArgs {
-        prev: &prev,
-        current: &current,
+        prev: (&prev).into(),
+        current: (&current).into(),
         dst: &mut dst,
     })
     .expect_err("mismatched size should fail");
@@ -1041,8 +1041,8 @@ fn frame_difference_rejects_mismatched_sizes_and_compressed_sources() {
         ..FrameDifferenceConfig::default()
     })
     .apply(FrameDifferenceArgs {
-        prev: &compressed,
-        current: &current,
+        prev: (&compressed).into(),
+        current: (&current).into(),
         dst: &mut dst,
     })
     .expect_err("compressed source should fail");
@@ -1078,8 +1078,8 @@ fn frame_difference_rejects_wrong_destination_format() {
         ..FrameDifferenceConfig::default()
     })
     .apply(FrameDifferenceArgs {
-        prev: &prev,
-        current: &current,
+        prev: (&prev).into(),
+        current: (&current).into(),
         dst: &mut dst,
     })
     .expect_err("destination format should fail");
@@ -1138,8 +1138,8 @@ fn luma_pair_rows_and_rois_match_oracle_for_every_format_width_and_mode() {
                 let mut absolute = AbsoluteDifference::new(eidos_frame::LumaPolicy::PreferNative);
                 absolute
                     .apply(AbsoluteDifferenceArgs {
-                        prev: &prev,
-                        current: &current,
+                        prev: (&prev).into(),
+                        current: (&current).into(),
                         dst: &mut heat,
                     })
                     .expect("absolute difference");
@@ -1155,8 +1155,8 @@ fn luma_pair_rows_and_rois_match_oracle_for_every_format_width_and_mode() {
                 );
                 absolute
                     .apply_roi(AbsoluteDifferenceRoiArgs {
-                        prev: &prev,
-                        current: &current,
+                        prev: (&prev).into(),
+                        current: (&current).into(),
                         dst: &mut heat,
                         roi,
                     })
@@ -1197,8 +1197,8 @@ fn luma_pair_rows_and_rois_match_oracle_for_every_format_width_and_mode() {
                             ..FrameDifferenceConfig::default()
                         });
                         op.apply(FrameDifferenceArgs {
-                            prev: &prev,
-                            current: &current,
+                            prev: (&prev).into(),
+                            current: (&current).into(),
                             dst: &mut mask,
                         })
                         .expect("frame difference");
@@ -1208,8 +1208,8 @@ fn luma_pair_rows_and_rois_match_oracle_for_every_format_width_and_mode() {
                             "{mode:?}/{threshold} {prev_format:?}->{current_format:?} width {width}"
                         );
                         op.apply_roi(FrameDifferenceRoiArgs {
-                            prev: &prev,
-                            current: &current,
+                            prev: (&prev).into(),
+                            current: (&current).into(),
                             dst: &mut mask,
                             roi,
                         })

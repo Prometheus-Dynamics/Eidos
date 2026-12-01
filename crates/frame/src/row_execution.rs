@@ -4,7 +4,7 @@
 //! rows to workers without exposing row padding. Callers keep algorithm policy
 //! in a small row closure and may immutably capture source rows.
 
-use crate::{EidosError, EidosResult, FrameFormatClass, FrameLease};
+use crate::{EidosError, EidosResult, FrameFormatClass, FrameLease, FrameRef};
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
@@ -384,8 +384,8 @@ fn copy_in_chunks(dst: &mut [u8], src: &[u8]) {
 /// Tight serial planes use one contiguous copy. Strided planes and calls for
 /// which the automatic scheduler selects Rayon use the shared row executor,
 /// so callers get the same scheduling report as other row-streaming kernels.
-pub fn copy_visible_plane(
-    src: &FrameLease,
+pub fn copy_visible_plane<'a>(
+    src: impl Into<FrameRef<'a>>,
     dst: &mut FrameLease,
     plane_index: usize,
 ) -> EidosResult<RowExecutionReport> {
@@ -393,13 +393,14 @@ pub fn copy_visible_plane(
 }
 
 /// Policy-selectable variant of [`copy_visible_plane`].
-pub fn copy_visible_plane_with_policy(
-    src: &FrameLease,
+pub fn copy_visible_plane_with_policy<'a>(
+    src: impl Into<FrameRef<'a>>,
     dst: &mut FrameLease,
     plane_index: usize,
     policy: RowExecutionPolicy,
 ) -> EidosResult<RowExecutionReport> {
-    crate::validate_no_alias_if_required(src, dst)?;
+    let src = src.into();
+    crate::validate_no_alias_if_required_ref(src, dst)?;
     let src_shape = src.plane_shape(plane_index)?;
     let dst_shape = dst.plane_shape(plane_index)?;
     let height = src_shape.height;
@@ -515,7 +516,7 @@ pub fn copy_visible_plane_window_with_policy(
 /// [`validate_visible_plane_copy_pair`]. Holding both borrows keeps the
 /// non-alias proof valid while raw plane spans are borrowed for copying.
 pub struct ValidatedVisiblePlaneCopy<'src, 'dst> {
-    src: &'src FrameLease,
+    src: FrameRef<'src>,
     dst: &'dst mut FrameLease,
     source_format_class: FrameFormatClass,
 }
@@ -564,11 +565,12 @@ impl ValidatedVisiblePlaneCopy<'_, '_> {
 /// in their public contract, inspect the validated source format, and perform
 /// a window copy without repeating whole-frame validation.
 pub fn validate_visible_plane_copy_pair<'src, 'dst>(
-    src: &'src FrameLease,
+    src: impl Into<FrameRef<'src>>,
     dst: &'dst mut FrameLease,
 ) -> EidosResult<ValidatedVisiblePlaneCopy<'src, 'dst>> {
-    crate::validate_no_alias_if_required(src, dst)?;
-    let source_format_class = crate::validate_readable(src)?.format_class();
+    let src = src.into();
+    crate::validate_no_alias_if_required_ref(src, dst)?;
+    let source_format_class = crate::validate_readable_ref(src)?;
     crate::validate_writable(dst)?;
     Ok(ValidatedVisiblePlaneCopy {
         src,
@@ -578,7 +580,7 @@ pub fn validate_visible_plane_copy_pair<'src, 'dst>(
 }
 
 fn copy_visible_plane_window_validated_with_policy(
-    src: &FrameLease,
+    src: FrameRef<'_>,
     dst: &mut FrameLease,
     plane_index: usize,
     source_x_bytes: usize,
@@ -1412,8 +1414,8 @@ impl BandRowsMut<'_> {
 /// Under Rayon, `init` creates task-local accumulators and `reduce` merges
 /// them. The reducer should be associative; callers requiring a fixed
 /// floating-point reduction order should request [`RowExecutionPolicy::Serial`].
-pub fn fold_visible_rows<State, Init, Fold, Reduce>(
-    frame: &FrameLease,
+pub fn fold_visible_rows<'a, State, Init, Fold, Reduce>(
+    frame: impl Into<FrameRef<'a>>,
     plane_index: usize,
     init: Init,
     fold: Fold,
@@ -1436,8 +1438,8 @@ where
 }
 
 /// Policy-selectable variant of [`fold_visible_rows`].
-pub fn fold_visible_rows_with_policy<State, Init, Fold, Reduce>(
-    frame: &FrameLease,
+pub fn fold_visible_rows_with_policy<'a, State, Init, Fold, Reduce>(
+    frame: impl Into<FrameRef<'a>>,
     plane_index: usize,
     policy: RowExecutionPolicy,
     init: Init,
@@ -1452,6 +1454,7 @@ where
 {
     #[cfg(not(feature = "rayon"))]
     let _ = &reduce;
+    let frame = frame.into();
     let shape = frame.plane_shape(plane_index)?;
     let height = shape.height;
     {

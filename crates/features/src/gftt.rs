@@ -19,6 +19,7 @@
 
 use crate::grey_dimensions;
 use alloc::vec::Vec;
+use eidos_core::FrameRef;
 use eidos_frame::BorrowedLuma;
 
 use crate::response::{
@@ -31,7 +32,6 @@ use crate::{EidosResult, KeyPoint};
 use eidos_core::prelude::*;
 use eidos_core::{
     CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind, CvRun, EidosError, FourCc,
-    FrameLease,
 };
 
 /// Configuration of [`GoodFeatures`] (`goodFeaturesToTrack`'s parameters).
@@ -216,8 +216,13 @@ impl GoodFeatures {
     }
 
     /// [`detect`](Self::detect) on the luma plane of `frame`.
-    pub fn detect_frame(&mut self, frame: &FrameLease, out: &mut Vec<KeyPoint>) -> EidosResult<()> {
-        let image = BorrowedLuma::from_frame(frame)?;
+    pub fn detect_frame<'f>(
+        &mut self,
+        frame: impl Into<FrameRef<'f>>,
+        out: &mut Vec<KeyPoint>,
+    ) -> EidosResult<()> {
+        let frame = frame.into();
+        let image = BorrowedLuma::from_frame_ref(frame)?;
         self.detect_routed(image, frame.format().code, out, Route::best())
     }
 

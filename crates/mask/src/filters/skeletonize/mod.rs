@@ -348,7 +348,7 @@ fn ensure_reusable_mask_like(src: &MaskFrame, slot: &mut Option<MaskFrame>) -> E
         .unwrap_or(false);
     if !reuse {
         *slot = Some(allocate_mask_like(eidos_frame::AllocateMaskLike {
-            src: src.as_frame(),
+            src: src.as_frame().into(),
             timestamp: src.as_frame().timestamp_ns(),
             stride_alignment: None,
             plane_alignment: None,

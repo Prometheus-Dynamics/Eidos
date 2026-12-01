@@ -9,7 +9,7 @@
 //! zero `f64`, and zero `libm` trig/exp/sqrt calls**.
 //!
 //! Suppresses single-frame PnP corner jitter at rest while automatically raising
-//! the cutoff frequency during rapid camera or robot motion to remain low-lag.
+//! the cutoff frequency during rapid camera or rig motion to remain low-lag.
 
 use super::f32_multitag::Se3F32;
 use super::f32_square::{SquarePoseSolutionF32, rsqrt_positive_f32, sqrt_nonneg_f32};
@@ -40,7 +40,7 @@ pub struct OneEuroPoseConfigF32 {
 }
 
 impl OneEuroPoseConfigF32 {
-    /// Balanced robot-localization default (`min_cutoff = 1.5 Hz`,
+    /// Balanced rig-localization default (`min_cutoff = 1.5 Hz`,
     /// `pos_beta = 15.0 Hz/(m/s)`, `rot_beta = 5.0 Hz/(rad/s)`,
     /// `d_cutoff = 1.0 Hz`, translation filtered, no snap).
     pub const DEFAULT: Self = Self {

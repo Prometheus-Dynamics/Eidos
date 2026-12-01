@@ -141,6 +141,8 @@ bin_q! {
     vminq_u8: uint8x16_t => "vmin.u8";
     vqaddq_u8: uint8x16_t => "vqadd.u8";
     vqsubq_u8: uint8x16_t => "vqsub.u8";
+    vrhaddq_u8: uint8x16_t => "vrhadd.u8";
+    vsubq_u8: uint8x16_t => "vsub.i8";
     vsubq_s16: int16x8_t => "vsub.i16";
     vsubq_u16: uint16x8_t => "vsub.i16";
     vsubq_u32: uint32x4_t => "vsub.i32";
@@ -164,6 +166,41 @@ bin_d! {
 #[inline(always)]
 pub unsafe fn vcleq_u8(a: uint8x16_t, b: uint8x16_t) -> uint8x16_t {
     unsafe { vcgeq_u8(b, a) }
+}
+
+#[inline(always)]
+pub unsafe fn vcltq_u8(a: uint8x16_t, b: uint8x16_t) -> uint8x16_t {
+    unsafe { vcgtq_u8(b, a) }
+}
+
+#[inline(always)]
+pub unsafe fn vpminq_u8(a: uint8x16_t, b: uint8x16_t) -> uint8x16_t {
+    uint8x16_t(d3!("vpmin.u8", a.0, a.1), d3!("vpmin.u8", b.0, b.1))
+}
+
+#[inline(always)]
+pub unsafe fn vpmaxq_u8(a: uint8x16_t, b: uint8x16_t) -> uint8x16_t {
+    uint8x16_t(d3!("vpmax.u8", a.0, a.1), d3!("vpmax.u8", b.0, b.1))
+}
+
+#[inline(always)]
+pub unsafe fn vqtbl1q_u8(t: uint8x16_t, idx: uint8x16_t) -> uint8x16_t {
+    let (o0, o1): (f64, f64);
+    unsafe {
+        asm!(
+            ".fpu neon",
+            "vtbl.8 {o0}, {{d16, d17}}, {i0}",
+            "vtbl.8 {o1}, {{d16, d17}}, {i1}",
+            in("d16") t.0,
+            in("d17") t.1,
+            i0 = in(dreg) idx.0,
+            i1 = in(dreg) idx.1,
+            o0 = lateout(dreg) o0,
+            o1 = lateout(dreg) o1,
+            options(pure, nomem, nostack, preserves_flags),
+        );
+    }
+    uint8x16_t(o0, o1)
 }
 
 #[inline(always)]
@@ -464,6 +501,7 @@ reinterpret_q! {
     vreinterpretq_u32_u8: uint8x16_t -> uint32x4_t;
     vreinterpretq_u8_u16: uint16x8_t -> uint8x16_t;
     vreinterpretq_u8_u32: uint32x4_t -> uint8x16_t;
+    vreinterpretq_u8_u64: uint64x2_t -> uint8x16_t;
 }
 #[inline(always)]
 pub unsafe fn vreinterpret_u64_u8(a: uint8x8_t) -> uint64x1_t {
@@ -496,6 +534,11 @@ pub unsafe fn vgetq_lane_u16<const N: i32>(a: uint16x8_t) -> u16 {
 pub unsafe fn vgetq_lane_s16<const N: i32>(a: int16x8_t) -> i16 {
     let half = if N < 4 { a.0 } else { a.1 };
     (half.to_bits() >> (16 * (N % 4))) as i16
+}
+#[inline(always)]
+pub unsafe fn vgetq_lane_u32<const N: i32>(a: uint32x4_t) -> u32 {
+    let half = if N < 2 { a.0 } else { a.1 };
+    (half.to_bits() >> (32 * (N % 2))) as u32
 }
 
 /// `vdup` of a general register into one half.
@@ -540,6 +583,11 @@ pub unsafe fn vdupq_n_s16(value: i16) -> int16x8_t {
 pub unsafe fn vdupq_n_u32(value: u32) -> uint32x4_t {
     let d = dup!("vdup.32", value);
     uint32x4_t(d, d)
+}
+#[inline(always)]
+pub unsafe fn vdupq_n_u64(value: u64) -> uint64x2_t {
+    let d = f64::from_bits(value);
+    uint64x2_t(d, d)
 }
 #[inline(always)]
 pub unsafe fn vdupq_n_f32(value: f32) -> float32x4_t {
@@ -894,12 +942,35 @@ macro_rules! shrn {
     }};
 }
 #[inline(always)]
+pub unsafe fn vmovn_u16(a: uint16x8_t) -> uint8x8_t {
+    let o: f64;
+    unsafe {
+        asm!(
+            ".fpu neon",
+            "vmovn.i16 {o}, q8",
+            in("d16") a.0,
+            in("d17") a.1,
+            o = out(dreg) o,
+            options(pure, nomem, nostack, preserves_flags),
+        );
+    }
+    uint8x8_t(o)
+}
+#[inline(always)]
 pub unsafe fn vshrn_n_u16<const N: i32>(a: uint16x8_t) -> uint8x8_t {
     uint8x8_t(shrn!("vshrn.i16", a, N, [1 2 3 4 5 6 7 8]))
 }
 #[inline(always)]
+pub unsafe fn vrshrn_n_u16<const N: i32>(a: uint16x8_t) -> uint8x8_t {
+    uint8x8_t(shrn!("vrshrn.i16", a, N, [1 2 3 4 5 6 7 8]))
+}
+#[inline(always)]
 pub unsafe fn vshrn_n_u32<const N: i32>(a: uint32x4_t) -> uint16x4_t {
     uint16x4_t(shrn!("vshrn.i32", a, N, [1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16]))
+}
+#[inline(always)]
+pub unsafe fn vrshrn_n_u32<const N: i32>(a: uint32x4_t) -> uint16x4_t {
+    uint16x4_t(shrn!("vrshrn.i32", a, N, [1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16]))
 }
 
 /// An immediate shift of both halves, one arm per legal count.
@@ -924,6 +995,11 @@ macro_rules! shift_q {
             _ => panic!("shift count out of range"),
         }
     }};
+}
+#[inline(always)]
+pub unsafe fn vshrq_n_u8<const N: i32>(a: uint8x16_t) -> uint8x16_t {
+    let (o0, o1) = shift_q!("vshr.u8", a, N, [1 2 3 4 5 6 7 8]);
+    uint8x16_t(o0, o1)
 }
 #[inline(always)]
 pub unsafe fn vshlq_n_u16<const N: i32>(a: uint16x8_t) -> uint16x8_t {

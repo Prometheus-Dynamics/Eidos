@@ -51,19 +51,28 @@ fn yuv_sources_filter_like_their_luma() {
             ops.push((
                 format!("box r{radius} {border:?}"),
                 Box::new(move |src, dst| {
-                    BoxBlur::new(blur(radius, border)).apply(FrameToFrameArgs { src, dst })
+                    BoxBlur::new(blur(radius, border)).apply(FrameToFrameArgs {
+                        src: src.into(),
+                        dst,
+                    })
                 }),
             ));
             ops.push((
                 format!("gaussian r{radius} {border:?}"),
                 Box::new(move |src, dst| {
-                    GaussianBlur::new(blur(radius, border)).apply(FrameToFrameArgs { src, dst })
+                    GaussianBlur::new(blur(radius, border)).apply(FrameToFrameArgs {
+                        src: src.into(),
+                        dst,
+                    })
                 }),
             ));
             ops.push((
                 format!("median r{radius} {border:?}"),
                 Box::new(move |src, dst| {
-                    MedianBlur::new(blur(radius, border)).apply(FrameToFrameArgs { src, dst })
+                    MedianBlur::new(blur(radius, border)).apply(FrameToFrameArgs {
+                        src: src.into(),
+                        dst,
+                    })
                 }),
             ));
         }
@@ -82,7 +91,10 @@ fn yuv_sources_filter_like_their_luma() {
                             mode,
                             border,
                         })
-                        .apply(FrameToFrameArgs { src, dst })
+                        .apply(FrameToFrameArgs {
+                            src: src.into(),
+                            dst,
+                        })
                     }),
                 ));
             }
@@ -96,7 +108,10 @@ fn yuv_sources_filter_like_their_luma() {
                         threshold: 20,
                         border,
                     })
-                    .apply(FrameToFrameArgs { src, dst })
+                    .apply(FrameToFrameArgs {
+                        src: src.into(),
+                        dst,
+                    })
                 }),
             ));
             ops.push((
@@ -109,7 +124,10 @@ fn yuv_sources_filter_like_their_luma() {
                         border,
                         spatial_support: BilateralSpatialSupport::Square,
                     })
-                    .apply(FrameToFrameArgs { src, dst })
+                    .apply(FrameToFrameArgs {
+                        src: src.into(),
+                        dst,
+                    })
                 }),
             ));
         }
@@ -121,7 +139,10 @@ fn yuv_sources_filter_like_their_luma() {
                     large_radius: 2,
                     border,
                 })
-                .apply(FrameToFrameArgs { src, dst })
+                .apply(FrameToFrameArgs {
+                    src: src.into(),
+                    dst,
+                })
             }),
         ));
     }
@@ -143,7 +164,10 @@ fn yuv_sources_edge_like_their_luma() {
     let run = |src: &FrameLease, config: EdgeConfig| {
         let mut dst = edge_dst(width, height, 5);
         EdgeLuma::new(config)
-            .apply(EdgeArgs { src, dst: &mut dst })
+            .apply(EdgeArgs {
+                src: src.into(),
+                dst: &mut dst,
+            })
             .expect("edges");
         visible_luma_bytes(dst.as_frame(), width as usize, height as usize)
     };

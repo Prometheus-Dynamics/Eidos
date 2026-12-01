@@ -1,5 +1,5 @@
 use super::*;
-use eidos_core::FrameLeaseCompat as _;
+use eidos_core::FrameRef;
 /// The backend that wrote most demosaiced pixels and the executor that ran
 /// the rows.
 pub(crate) type DemosaicRun = (CvBackendKind, eidos_frame::row_execution::ExecutionSummary);
@@ -29,7 +29,7 @@ where
 /// Demosaics `src` into packed `dst` and returns the backend that wrote most
 /// pixels and the executor that ran.
 pub(crate) fn demosaic_bayer_to_packed(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     pattern: BayerPattern,
     dst_channels: PackedChannels,

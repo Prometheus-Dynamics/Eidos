@@ -279,10 +279,10 @@ fn integral_local_stats_threshold(
     squared_integral: &mut Vec<u64>,
     window: &mut WindowStatsBuffers,
 ) -> EidosResult<()> {
-    let source = luma_source(args.src, LumaPolicy::PreferNative)?;
-    validate_same_dimensions(args.src, args.dst.as_frame())?;
+    let source = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
+    validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
     validate_mask_dst(args.dst)?;
-    validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+    validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
     validate_writable(args.dst.as_frame_mut())?;
 
     let source_rows = source.rows()?;
@@ -558,7 +558,7 @@ fn local_stats_parallel(
     parallel: &mut ParallelWindow,
 ) -> EidosResult<Option<ExecutionSummary>> {
     let k_milli = config.k_milli;
-    try_parallel(args, |rows, dst| match mode {
+    try_parallel(args.src, &mut *args.dst, |rows, dst| match mode {
         LocalThresholdMode::Sauvola => {
             parallel.stats(LocalStatsRule::<true> { k_milli }, config.radius, rows, dst)
         }

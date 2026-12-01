@@ -5,8 +5,8 @@ use crate::rgb565::rgb565_to_luma_u8;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 use eidos_core::{
-    EidosError, EidosResult, FOURCC_RGB565, FOURCC_RGB565_BE, FourCc, FrameLease, FrameMutability,
-    MediaFormat, Resolution, allocate_host_frame, box2_row, box4_row,
+    EidosError, EidosResult, FOURCC_RGB565, FOURCC_RGB565_BE, FourCc, FrameLease, FrameLeaseCompat,
+    FrameMutability, FrameRef, MediaFormat, Resolution, allocate_host_frame, box2_row, box4_row,
 };
 
 /// Single-plane pixel format supported by zero-copy direct luma ingest across
@@ -52,8 +52,8 @@ impl DirectLumaFormat {
 
     /// Classifies `frame`'s pixel format for zero-copy direct luma ingest.
     #[inline]
-    pub fn from_frame(frame: &FrameLease) -> Option<Self> {
-        Self::from_fourcc(frame.format().code)
+    pub fn from_frame<'a>(frame: impl Into<FrameRef<'a>>) -> Option<Self> {
+        Self::from_fourcc(frame.into().format().code)
     }
 
     /// Bytes per pixel in plane 0 (`1` for luma/Bayer8, `2` for YUYV/UYVY/RGB565).
@@ -86,7 +86,7 @@ impl DirectLumaFormat {
 /// packed 4:2:2 YUV (`YUYV`/`YVYU`/`UYVY`/`VYUY`), or packed 16-bit RGB565
 /// (`FOURCC_RGB565` / `FOURCC_RGB565_BE`).
 #[inline]
-pub fn is_box_downscale_luma_source(src: &FrameLease) -> bool {
+pub fn is_box_downscale_luma_source<'a>(src: impl Into<FrameRef<'a>>) -> bool {
     DirectLumaFormat::from_frame(src).is_some()
 }
 
@@ -1518,7 +1518,12 @@ impl FrameLevels {
 /// into a newly allocated host-backed `GREY` frame with `stride_align` row
 /// alignment.
 pub fn box_downscale_luma(src: &FrameLease, stride_align: usize) -> EidosResult<FrameLease> {
-    if !is_box_downscale_luma_source(src) {
+    box_downscale_luma_ref(src.frame_ref(), stride_align)
+}
+
+/// [`box_downscale_luma`] from a [`FrameRef`] (a frame of any pool).
+pub fn box_downscale_luma_ref(src: FrameRef<'_>, stride_align: usize) -> EidosResult<FrameLease> {
+    if DirectLumaFormat::from_fourcc(src.format().code).is_none() {
         return Err(EidosError::UnsupportedFormat {
             fourcc: src.format().code,
         });
@@ -1532,14 +1537,19 @@ pub fn box_downscale_luma(src: &FrameLease, stride_align: usize) -> EidosResult<
     let dst_fmt = MediaFormat::new(FourCc::GREY, dst_res, src_fmt.color, src_fmt.range);
     let align = (stride_align > 1).then_some(stride_align);
     let mut dst = allocate_host_frame(dst_fmt, src.timestamp_ns(), align, Some(16))?;
-    box_downscale_luma_into(src, &mut dst)?;
+    box_downscale_luma_into_ref(src, &mut dst)?;
     Ok(dst)
 }
 
 /// Downscales `src`'s luma (or raw Bayer8) plane 2x using a 2x2 box average
 /// into pre-allocated `dst` without allocating.
 pub fn box_downscale_luma_into(src: &FrameLease, dst: &mut FrameLease) -> EidosResult<()> {
-    let Some(fmt) = DirectLumaFormat::from_frame(src) else {
+    box_downscale_luma_into_ref(src.frame_ref(), dst)
+}
+
+/// [`box_downscale_luma_into`] from a [`FrameRef`] (a frame of any pool).
+pub fn box_downscale_luma_into_ref(src: FrameRef<'_>, dst: &mut FrameLease) -> EidosResult<()> {
+    let Some(fmt) = DirectLumaFormat::from_fourcc(src.format().code) else {
         return Err(EidosError::UnsupportedFormat {
             fourcc: src.format().code,
         });
@@ -1590,11 +1600,12 @@ pub fn box_downscale_luma_into(src: &FrameLease, dst: &mut FrameLease) -> EidosR
 /// Downscales `src`'s luma (or raw Bayer8) plane 2x using a 2x2 box average
 /// into a newly allocated host-backed `GREY` frame with `stride_align` row
 /// alignment, dispatching row bands through `exec`.
-pub fn box_downscale_luma_with_executor(
-    src: &FrameLease,
+pub fn box_downscale_luma_with_executor<'a>(
+    src: impl Into<FrameRef<'a>>,
     stride_align: usize,
     exec: &impl eidos_core::BandExecutor,
 ) -> EidosResult<FrameLease> {
+    let src: FrameRef<'a> = src.into();
     if !is_box_downscale_luma_source(src) {
         return Err(EidosError::UnsupportedFormat {
             fourcc: src.format().code,
@@ -1619,13 +1630,14 @@ pub fn box_downscale_luma_with_executor(
 ///
 /// Produces byte-identical output to [`box_downscale_luma_into`] for any worker
 /// count or heterogeneous band weights.
-pub fn box_downscale_luma_into_with_executor(
-    src: &FrameLease,
+pub fn box_downscale_luma_into_with_executor<'a>(
+    src: impl Into<FrameRef<'a>>,
     dst: &mut FrameLease,
     exec: &impl eidos_core::BandExecutor,
 ) -> EidosResult<()> {
+    let src: FrameRef<'a> = src.into();
     if exec.worker_count() <= 1 {
-        return box_downscale_luma_into(src, dst);
+        return box_downscale_luma_into_ref(src, dst);
     }
     let Some(fmt) = DirectLumaFormat::from_frame(src) else {
         return Err(EidosError::UnsupportedFormat {
@@ -1723,11 +1735,12 @@ pub fn box_downscale_luma_into_with_executor(
 /// Downscales `src`'s luma (or raw Bayer8) plane 4x in a single pass using a
 /// 4x4 box average into a newly allocated host-backed `GREY` frame,
 /// dispatching row bands through `exec`.
-pub fn box4_downscale_luma_with_executor(
-    src: &FrameLease,
+pub fn box4_downscale_luma_with_executor<'a>(
+    src: impl Into<FrameRef<'a>>,
     stride_align: usize,
     exec: &impl eidos_core::BandExecutor,
 ) -> EidosResult<FrameLease> {
+    let src: FrameRef<'a> = src.into();
     if !is_box_downscale_luma_source(src) {
         return Err(EidosError::UnsupportedFormat {
             fourcc: src.format().code,
@@ -1749,11 +1762,12 @@ pub fn box4_downscale_luma_with_executor(
 /// Downscales `src`'s luma (or raw Bayer8) plane 4x in a single pass into
 /// pre-allocated `dst` (`src_w / 4` x `src_h / 4`), dispatching disjoint
 /// destination row bands through `exec`.
-pub fn box4_downscale_luma_into_with_executor(
-    src: &FrameLease,
+pub fn box4_downscale_luma_into_with_executor<'a>(
+    src: impl Into<FrameRef<'a>>,
     dst: &mut FrameLease,
     exec: &impl eidos_core::BandExecutor,
 ) -> EidosResult<()> {
+    let src: FrameRef<'a> = src.into();
     let Some(fmt) = DirectLumaFormat::from_frame(src) else {
         return Err(EidosError::UnsupportedFormat {
             fourcc: src.format().code,

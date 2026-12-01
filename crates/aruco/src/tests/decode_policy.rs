@@ -97,7 +97,7 @@ fn decode(decoder: &mut QuadDetectionDecoder, frame: &FrameLease, quad: ArucoQua
     let quads = ArucoQuads { items: vec![quad] };
     decoder
         .apply(DecodeQuadsArgs {
-            frame,
+            frame: frame.into(),
             quads: &quads,
         })
         .expect("decode")
@@ -164,7 +164,7 @@ fn default_decoder_reads_tight_and_strided_frames_alike() {
                 };
                 let detections = decoder
                     .apply(DecodeQuadsArgs {
-                        frame: &frame,
+                        frame: (&frame).into(),
                         quads: &quads,
                     })
                     .expect("decode");
@@ -202,7 +202,7 @@ fn otsu_counts_the_dark_level_itself_as_dark() {
         sample_mode: BitGridSampleMode::Mean3x3Otsu,
     })
     .sample_packed_bytes(BitGridSamplerArgs {
-        frame: &frame,
+        frame: (&frame).into(),
         quad: &quad,
     })
     .expect("packed");

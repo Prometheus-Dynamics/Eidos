@@ -148,7 +148,13 @@ pub(super) fn tracked_cpu(input: &Input) -> Output {
         for (frame, windows) in window_sets(input) {
             for full_mask in [false, true] {
                 let pixels = search
-                    .apply_windows_mask_into(&level, &windows, frame, full_mask, &mut quads)
+                    .apply_windows_mask_into(
+                        (&level).into(),
+                        &windows,
+                        frame,
+                        full_mask,
+                        &mut quads,
+                    )
                     .expect("window search");
                 push_quads(&mut out, &quads.items, pixels);
             }

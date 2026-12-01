@@ -9,7 +9,7 @@
 
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
-use eidos_core::{EidosResult, FrameLease};
+use eidos_core::{EidosResult, FrameLease, MaskFrame};
 use eidos_frame::derived_luma::DerivedLumaPlane;
 use eidos_frame::row_execution::RowExecutionWorkHint;
 use eidos_frame::row_execution::{self, ExecutionSummary};
@@ -102,21 +102,22 @@ impl ParallelWindow {
 /// the automatic scheduler prefers Rayon, hands its luma rows and mask to
 /// `route`. `None` leaves the call to the serial route.
 pub(crate) fn try_parallel(
-    args: &mut crate::ThresholdArgs<'_>,
+    src: eidos_core::FrameRef<'_>,
+    dst: &mut MaskFrame,
     route: impl FnOnce(LumaRows<'_>, &mut FrameLease) -> EidosResult<Option<ExecutionSummary>>,
 ) -> EidosResult<Option<ExecutionSummary>> {
-    let source = eidos_frame::luma_source(args.src, eidos_frame::LumaPolicy::PreferNative)?;
-    eidos_frame::validate_same_dimensions(args.src, args.dst.as_frame())?;
-    eidos_frame::validate_mask_dst(args.dst)?;
-    eidos_frame::validate_no_alias_if_required(args.src, args.dst.as_frame())?;
-    eidos_frame::validate_writable(args.dst.as_frame_mut())?;
+    let source = eidos_frame::luma_source_ref(src, eidos_frame::LumaPolicy::PreferNative)?;
+    eidos_frame::validate_same_dimensions_ref(src, dst.as_frame())?;
+    eidos_frame::validate_mask_dst(dst)?;
+    eidos_frame::validate_no_alias_if_required_ref(src, dst.as_frame())?;
+    eidos_frame::validate_writable(dst.as_frame_mut())?;
     let rows = source.rows()?;
-    let shape = args.dst.as_frame().plane_shape(0)?;
+    let shape = dst.as_frame().plane_shape(0)?;
     if rows.len() != shape.height
         || rows.width() != shape.row_bytes
         || !ParallelWindow::applies(&rows)
     {
         return Ok(None);
     }
-    route(rows, args.dst.as_frame_mut())
+    route(rows, dst.as_frame_mut())
 }

@@ -6,13 +6,14 @@ pub(crate) use crate::{
     RemapWindowArgs, Remapper, WarpAffineArgs, WarpAffineWindowArgs, WarpPerspectiveArgs,
     WarpPerspectiveWindowArgs,
 };
+use eidos_core::FrameRef;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 pub(crate) use eidos_core::{
     CvDimensions, CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind, EidosError, FourCc,
 };
 pub(crate) use eidos_frame::{
-    FrameFormatClass, validate_no_alias_if_required, validate_readable, validate_writable,
+    FrameFormatClass, validate_no_alias_if_required_ref, validate_readable_ref, validate_writable,
 };
 pub(crate) use eidos_sampling::{BorderMode, border_coord};
 
@@ -88,7 +89,7 @@ fn finish_warp_metrics(
 
 fn decorate_execution(
     execution: WarpRowExecution,
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     output_pixels: usize,
     bytes_per_pixel: usize,
 ) -> WarpOperationExecution {
@@ -219,14 +220,14 @@ eidos_core::impl_cv_instrumented_op!(Remapper, CvOperationId::GeometryRemapper);
 
 /// Whether the identity copy covers the destination: it copies the
 /// source's rows, so any other size takes the general (clamping) route.
-fn same_size(src: &eidos_core::FrameLease, dst: &eidos_core::FrameLease) -> bool {
+fn same_size(src: FrameRef<'_>, dst: &eidos_core::FrameLease) -> bool {
     let (src, dst) = (src.descriptor(), dst.descriptor());
     src.width == dst.width && src.height == dst.height
 }
 
 fn remap_apply(args: RemapArgs<'_>) -> EidosResult<WarpOperationExecution> {
     validate_warp_frames(args.src, args.dst)?;
-    let bpp = first_plane_bytes_per_pixel(validate_readable(args.src)?.format_class())?;
+    let bpp = first_plane_bytes_per_pixel(validate_readable_ref(args.src)?)?;
     let dst_width = args.dst.descriptor().width as usize;
     let dst_height = args.dst.descriptor().height as usize;
     let expected = dst_width
@@ -261,7 +262,7 @@ fn remap_apply(args: RemapArgs<'_>) -> EidosResult<WarpOperationExecution> {
 
 fn remap_apply_window(args: RemapWindowArgs<'_>) -> EidosResult<WarpOperationExecution> {
     validate_warp_frames(args.src, args.dst)?;
-    let bpp = first_plane_bytes_per_pixel(validate_readable(args.src)?.format_class())?;
+    let bpp = first_plane_bytes_per_pixel(validate_readable_ref(args.src)?)?;
     let dst_width = args.dst.descriptor().width as usize;
     let dst_height = args.dst.descriptor().height as usize;
     let window = validate_dst_window(args.dst_window, dst_width, dst_height)?;
@@ -304,7 +305,7 @@ fn remap_apply_window(args: RemapWindowArgs<'_>) -> EidosResult<WarpOperationExe
 
 fn remap_apply_fixed_point(args: FixedPointRemapArgs<'_>) -> EidosResult<WarpOperationExecution> {
     validate_warp_frames(args.src, args.dst)?;
-    let bpp = first_plane_bytes_per_pixel(validate_readable(args.src)?.format_class())?;
+    let bpp = first_plane_bytes_per_pixel(validate_readable_ref(args.src)?)?;
     let dst_width = args.dst.descriptor().width as usize;
     let dst_height = args.dst.descriptor().height as usize;
     let expected = dst_width
@@ -352,7 +353,7 @@ fn remap_apply_fixed_point_window(
     args: FixedPointRemapWindowArgs<'_>,
 ) -> EidosResult<WarpOperationExecution> {
     validate_warp_frames(args.src, args.dst)?;
-    let bpp = first_plane_bytes_per_pixel(validate_readable(args.src)?.format_class())?;
+    let bpp = first_plane_bytes_per_pixel(validate_readable_ref(args.src)?)?;
     let dst_width = args.dst.descriptor().width as usize;
     let dst_height = args.dst.descriptor().height as usize;
     let window = validate_dst_window(args.dst_window, dst_width, dst_height)?;
@@ -407,7 +408,7 @@ fn remap_apply_fixed_point_window(
 
 fn remap_apply_prepared(args: PreparedRemapArgs<'_>) -> EidosResult<WarpOperationExecution> {
     validate_warp_frames(args.src, args.dst)?;
-    let bpp = first_plane_bytes_per_pixel(validate_readable(args.src)?.format_class())?;
+    let bpp = first_plane_bytes_per_pixel(validate_readable_ref(args.src)?)?;
     let dst_width = args.dst.descriptor().width as usize;
     let dst_height = args.dst.descriptor().height as usize;
     validate_prepared_plan_dimensions(
@@ -552,7 +553,7 @@ fn remap_apply_prepared_window(
     args: PreparedRemapWindowArgs<'_>,
 ) -> EidosResult<WarpOperationExecution> {
     validate_warp_frames(args.src, args.dst)?;
-    let bpp = first_plane_bytes_per_pixel(validate_readable(args.src)?.format_class())?;
+    let bpp = first_plane_bytes_per_pixel(validate_readable_ref(args.src)?)?;
     let dst_width = args.dst.descriptor().width as usize;
     let dst_height = args.dst.descriptor().height as usize;
     let window = validate_dst_window(args.dst_window, dst_width, dst_height)?;
@@ -787,7 +788,7 @@ eidos_core::impl_cv_instrumented_op!(FrameWarper, CvOperationId::GeometryFrameWa
 
 fn warp_affine_apply(args: WarpAffineArgs<'_>) -> EidosResult<WarpOperationExecution> {
     validate_warp_frames(args.src, args.dst)?;
-    let bpp = first_plane_bytes_per_pixel(validate_readable(args.src)?.format_class())?;
+    let bpp = first_plane_bytes_per_pixel(validate_readable_ref(args.src)?)?;
     let execution = if args.interpolation == Interpolation::Nearest
         && args.border == BorderMode::Clamp
         && args.dst_to_src == crate::AffineTransform::IDENTITY
@@ -859,7 +860,7 @@ fn warp_affine_apply(args: WarpAffineArgs<'_>) -> EidosResult<WarpOperationExecu
 }
 
 fn execute_affine_general(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     transform: crate::AffineTransform,
     interpolation: Interpolation,
@@ -875,7 +876,7 @@ fn execute_affine_general(
 
 fn warp_affine_window_apply(args: WarpAffineWindowArgs<'_>) -> EidosResult<WarpOperationExecution> {
     validate_warp_frames(args.src, args.dst)?;
-    let bpp = first_plane_bytes_per_pixel(validate_readable(args.src)?.format_class())?;
+    let bpp = first_plane_bytes_per_pixel(validate_readable_ref(args.src)?)?;
     let window = validate_dst_window(
         args.dst_window,
         args.dst.descriptor().width as usize,
@@ -950,7 +951,7 @@ fn warp_affine_window_apply(args: WarpAffineWindowArgs<'_>) -> EidosResult<WarpO
 }
 
 fn execute_affine_general_window(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     window: RectI,
     transform: crate::AffineTransform,
@@ -967,7 +968,7 @@ fn execute_affine_general_window(
 
 fn warp_perspective_apply(args: WarpPerspectiveArgs<'_>) -> EidosResult<WarpOperationExecution> {
     validate_warp_frames(args.src, args.dst)?;
-    let bpp = first_plane_bytes_per_pixel(validate_readable(args.src)?.format_class())?;
+    let bpp = first_plane_bytes_per_pixel(validate_readable_ref(args.src)?)?;
     let execution =
         if args.interpolation == Interpolation::Nearest && args.border == BorderMode::Clamp {
             if let Some(execution) = execute_perspective_nearest_fixed_point_clamp_first_plane(
@@ -1031,7 +1032,7 @@ fn warp_perspective_apply(args: WarpPerspectiveArgs<'_>) -> EidosResult<WarpOper
 }
 
 fn execute_perspective_general(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     transform: crate::PerspectiveTransform,
     interpolation: Interpolation,
@@ -1054,7 +1055,7 @@ fn warp_perspective_window_apply(
     args: WarpPerspectiveWindowArgs<'_>,
 ) -> EidosResult<WarpOperationExecution> {
     validate_warp_frames(args.src, args.dst)?;
-    let bpp = first_plane_bytes_per_pixel(validate_readable(args.src)?.format_class())?;
+    let bpp = first_plane_bytes_per_pixel(validate_readable_ref(args.src)?)?;
     let window = validate_dst_window(
         args.dst_window,
         args.dst.descriptor().width as usize,
@@ -1130,7 +1131,7 @@ fn warp_perspective_window_apply(
 }
 
 fn execute_perspective_general_window(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     window: RectI,
     transform: crate::PerspectiveTransform,

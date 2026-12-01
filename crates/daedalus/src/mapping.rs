@@ -76,12 +76,13 @@ use daedalus_types::{
     Code, Error as TypeError, FromLiteral, Literal, Scalar, TypeExpr, TypeKey, Typed,
 };
 use eidos_calibration::{Se3Transform, se3_quaternion};
-use eidos_core::FrameLease;
+use eidos_core::{EidosError, FrameEntry, FrameRef, MemoryKind};
 use eidos_detectors::aruco::TrackedTagOutput;
 use eidos_mapping as mapping;
 use serde::{Deserialize, Serialize};
 
 use crate::aruco::Dictionary;
+use crate::frames::{StyxFrame, foreign_entry, read_frame};
 use crate::retry::Retry;
 use crate::support::{OutputPool, frame_size, node_error};
 use crate::types::{
@@ -1259,9 +1260,66 @@ pub struct MappingState {
     /// Mapper failures still to inject (tests), and the mappers built.
     inject: u32,
     builds: u64,
-    /// The last frame the mapper took, which its tracker reads on the next
-    /// tick.
-    previous: Option<Arc<FrameLease>>,
+    /// Holders of frames of another build the mapper keeps (its previous
+    /// frame), reused once the mapper lets them go: no allocation per frame.
+    foreign: Vec<Arc<ForeignFrame>>,
+}
+
+/// A frame of another build (a plugin's host) the mapper holds across ticks
+/// ([`mapping::FrameHolder`]): the frame's `styx:frame` value (one count) and
+/// its entry rebuilt from the interface record, read in place.
+struct ForeignFrame {
+    frame: StyxFrame,
+    entry: FrameEntry,
+    kind: MemoryKind,
+}
+
+impl mapping::FrameHolder for ForeignFrame {
+    fn frame_ref(&self) -> Result<FrameRef<'_>, EidosError> {
+        let bytes = self.frame.bytes().ok_or(EidosError::FrameNotReadable {
+            residency: self.kind,
+        })?;
+        Ok(FrameRef::new(&self.entry, bytes, self.kind))
+    }
+}
+
+/// `frame` as a frame the mapper may hold, whoever made it, copying nothing:
+/// a share of its lease (as the Eidos `FrameLease` when its metadata is `()`,
+/// else erased), or for a frame of another build one more count of the value
+/// in a holder from `holders` (a free one is reused).
+fn map_frame(
+    frame: &StyxFrame,
+    holders: &mut Vec<Arc<ForeignFrame>>,
+) -> Result<mapping::MapFrame, EidosError> {
+    if let Some(lease) = frame.lease() {
+        return Ok(match lease.share().downcast::<()>() {
+            Ok(lease) => mapping::MapFrame::Lease(lease),
+            Err(erased) => mapping::MapFrame::Erased(erased),
+        });
+    }
+    let (entry, kind) = foreign_entry(frame)?;
+    let held = ForeignFrame {
+        frame: frame.clone(),
+        entry,
+        kind,
+    };
+    let free = holders.iter().position(|h| Arc::strong_count(h) == 1);
+    let holder = match free.and_then(|i| holders.get_mut(i)) {
+        Some(free) => {
+            // Only `holders` holds it (and no weak count is ever made).
+            let slot = Arc::get_mut(free).ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "a free frame holder is held elsewhere",
+            })?;
+            *slot = held;
+            Arc::clone(free)
+        }
+        None => {
+            let holder = Arc::new(held);
+            holders.push(Arc::clone(&holder));
+            holder
+        }
+    };
+    Ok(mapping::MapFrame::Holder(holder))
 }
 
 impl MappingState {
@@ -1276,6 +1334,16 @@ impl MappingState {
     #[doc(hidden)]
     pub fn mapper_builds(&self) -> u64 {
         self.builds
+    }
+
+    /// Test hook: the frames the mapper holds past their tick (its tracker's
+    /// previous frame, then any deferred commit's), none before it runs.
+    #[doc(hidden)]
+    pub fn held_frames(&self) -> Vec<&mapping::MapFrame> {
+        match &self.phase {
+            Phase::Mapping { mapper, .. } => mapper.held_frames(),
+            _ => Vec::new(),
+        }
     }
 }
 
@@ -1574,7 +1642,7 @@ fn log_output(
     id = "eidos:mapping.live_map",
     summary = "Live mapper: camera pose and a growing map from tags and features, with per-tick deltas and rate-limited snapshots",
     inputs(
-        port(name = frame, type_key = "styx:framelease"),
+        "frame",
         "calibration",
         "detections",
         "rejected",
@@ -1598,7 +1666,7 @@ fn log_output(
 )]
 #[allow(clippy::type_complexity)]
 pub fn mapping_live_map(
-    frame: Arc<FrameLease>,
+    frame: &StyxFrame,
     calibration: Option<&CameraCalibration>,
     detections: Option<Arc<Detections>>,
     rejected: Option<Arc<RejectedMarkers>>,
@@ -1627,14 +1695,17 @@ pub fn mapping_live_map(
     // An uncalibrated camera (`fx` or `fy` 0) is no calibration: the node
     // self-calibrates, with its lens as the hint.
     let lens = self_cal_lens(&config, calibration.as_ref());
-    let (width, height) = frame_size(&frame);
+    // The frame read in place, whoever made it (see `frames::read_frame`).
+    let read = read_frame(frame).map_err(node_error)?;
+    let view = read.frame_ref();
+    let (width, height) = frame_size(&view);
     let prior = self_cal_prior(calibration.as_ref(), lens, width, height)?;
     let calibration = calibration.filter(CameraCalibration::is_calibrated);
     let (frame_width, frame_height) = {
-        let image = BorrowedLuma::from_frame(&frame).map_err(node_error)?;
+        let image = BorrowedLuma::from_frame_ref(view).map_err(node_error)?;
         (image.width(), image.height())
     };
-    let t_ns = frame.timestamp_ns() as i64;
+    let t_ns = view.timestamp_ns() as i64;
     let external = fill_tags(
         &mut state.tags,
         detections.as_deref(),
@@ -1686,7 +1757,6 @@ pub fn mapping_live_map(
         // A new mapper starts a new trajectory, with no previous frame.
         state.builds += 1;
         state.epoch += 1;
-        state.previous = None;
         state.trajectory_ticks.clear();
         state.phase = match (&key.map, key.calibration) {
             (Some(map), _) => Phase::Mapping {
@@ -1722,7 +1792,7 @@ pub fn mapping_live_map(
         calibrator, frames, ..
     } = &mut state.phase
     {
-        let grey = BorrowedLuma::from_frame(&frame).map_err(node_error)?;
+        let grey = BorrowedLuma::from_frame_ref(view).map_err(node_error)?;
         calibrator.observe(grey, tags, t_ns).map_err(map_error)?;
         *frames += 1;
     }
@@ -1812,7 +1882,7 @@ pub fn mapping_live_map(
     // due this frame replaces the mapper's camera, and once it has converged
     // the refiner is dropped.
     if let Some(calibrator) = refiner.as_mut() {
-        let grey = BorrowedLuma::from_frame(&frame).map_err(node_error)?;
+        let grey = BorrowedLuma::from_frame_ref(view).map_err(node_error)?;
         calibrator.observe(grey, tags, t_ns).map_err(map_error)?;
         if calibrator.refit_due() {
             if let Some(fit) = calibrator.refit().map_err(map_error)? {
@@ -1835,13 +1905,16 @@ pub fn mapping_live_map(
         // Without a companion, the half-size level a tag stage of this graph
         // built for the frame (the same box reduction the mapper would build)
         // is taken instead of building it again.
-        let shared_half = crate::aruco::shared_level(&frame, 1);
-        // The frame is read in place, and the tracker reads the last tick's.
-        let input = mapping::FrameInput::new(t_ns, &frame);
-        let input = match state.previous.as_deref() {
-            Some(previous) => input.with_previous(previous),
-            None => input,
-        };
+        // Only a frame of this build with `()` metadata shares levels (see
+        // `FrameRead::levels_not_shared`); the mapper builds the others' own.
+        let shared_half = read
+            .level_key()
+            .ok()
+            .and_then(|lease| crate::aruco::shared_level(lease, 1));
+        // The frame is read in place and held by the mapper, which reads it
+        // as the previous frame on the next tick: nothing is copied.
+        let held = map_frame(frame, &mut state.foreign).map_err(node_error)?;
+        let input = mapping::FrameInput::held(t_ns, held);
         // The half-size level the mapper reads as a box reduction: the shared
         // level is a box built here.
         let input = match shared_half.as_deref() {
@@ -1872,8 +1945,6 @@ pub fn mapping_live_map(
     if state.rebuild.recovered() {
         log_mapping("mapper recovered");
     }
-    // The frame is the tracker's previous one on the next tick.
-    state.previous = Some(Arc::clone(&frame));
 
     let pose = state.poses.fill(
         || Ok::<_, Fault>(MapPose::default()),

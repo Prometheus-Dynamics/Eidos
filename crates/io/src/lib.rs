@@ -14,7 +14,7 @@ use eidos_core::{
     FrameEntry, FrameLease, FramePool, MediaFormat, OperationContext, RasterRole, Resolution,
     layouts_from_slice, plane_layout_with_stride,
 };
-use eidos_frame::{FrameFormatClass, LumaPolicy, roi_view, visible_row_bytes};
+use eidos_frame::{FrameFormatClass, LumaPolicy, roi_view_ref, visible_row_bytes};
 
 pub mod catalog;
 mod types;

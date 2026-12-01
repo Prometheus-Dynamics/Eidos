@@ -263,7 +263,7 @@ mod band_tests {
         .expect("edge frame");
         SobelEdges::new()
             .apply(EdgeArgs {
-                src: &src_frame,
+                src: (&src_frame).into(),
                 dst: &mut full_dst,
             })
             .expect("full sobel");

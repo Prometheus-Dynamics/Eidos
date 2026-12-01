@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 rust-version.workspace = true
 description = "Dense reconstruction for Eidos: TSDF fusion with voxel hashing, marching cubes, raycasting and mesh export."
 

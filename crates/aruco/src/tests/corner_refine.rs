@@ -82,7 +82,7 @@ fn refine_one(frame: &FrameLease, input: ArucoQuad) -> RefinedQuad {
     CornerRefiner::default()
         .apply_quads_into(
             CornerRefineQuadsArgs {
-                frame,
+                frame: frame.into(),
                 quads: &ArucoQuads { items: vec![input] },
             },
             &mut out,
@@ -255,7 +255,7 @@ fn refines_decoded_marker_corners_in_detection_order() {
     refiner
         .apply_into(
             CornerRefineArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 detections: &detections,
             },
             &mut out,
@@ -308,7 +308,7 @@ fn steady_state_refine_does_not_allocate() {
         refiner
             .apply_into(
                 CornerRefineArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     detections: &detections,
                 },
                 out,
@@ -380,7 +380,7 @@ fn steady_state_multiband_mask_decode_and_refine_do_not_allocate() {
     decoder
         .apply_into_with_executor(
             crate::DecodeQuadsArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 quads: &quads,
             },
             &mut decoded,
@@ -390,7 +390,7 @@ fn steady_state_multiband_mask_decode_and_refine_do_not_allocate() {
     refiner
         .apply_quads_into_with_executor(
             CornerRefineQuadsArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 quads: &quads,
             },
             &mut refined,
@@ -406,7 +406,7 @@ fn steady_state_multiband_mask_decode_and_refine_do_not_allocate() {
         decoder
             .apply_into_with_executor(
                 crate::DecodeQuadsArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     quads: &quads,
                 },
                 &mut decoded,
@@ -416,7 +416,7 @@ fn steady_state_multiband_mask_decode_and_refine_do_not_allocate() {
         refiner
             .apply_quads_into_with_executor(
                 CornerRefineQuadsArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     quads: &quads,
                 },
                 &mut refined,

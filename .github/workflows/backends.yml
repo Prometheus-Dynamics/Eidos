@@ -33,7 +33,7 @@ env:
   CARGO_PROFILE_TEST_LTO: "off"
   # The toolchain below, not rust-toolchain.toml: that file lists every
   # target and rustup would install them all on the first cargo call.
-  RUSTUP_TOOLCHAIN: "1.99.0"
+  RUSTUP_TOOLCHAIN: "1.100.1"
 
 jobs:
   accel-inventory:
@@ -45,7 +45,7 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.99.0
+        uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: rustfmt
 
@@ -68,7 +68,7 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.99.0
+        uses: dtolnay/rust-toolchain@1.100.1
         with:
           targets: aarch64-unknown-linux-musl
 
@@ -98,7 +98,7 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.99.0
+        uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy
           targets: armv7-unknown-linux-musleabihf
@@ -130,7 +130,7 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.99.0
+        uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy
           targets: riscv64gc-unknown-linux-musl

@@ -20,6 +20,7 @@ OPM_TMP (default: the output's directory) holds qemu_icount's FIFOs.
 """
 
 import argparse
+import hashlib
 import concurrent.futures as cf
 import csv
 import os
@@ -187,9 +188,22 @@ def qemu_cmd(arch, cpu):
     return ["qemu-riscv64-static", "-cpu", cpu or "rv64,v=true,vlen=128"]
 
 
-def qemu_one(icount, binary, arch, cpu, label, case_id, size, hot_dir):
+def gate_bounded(cmd, key, wall):
+    """Under scripts/gate.sh (EIDOS_GATE_TREE set) a case runs under scripts/gate_case.py: a
+    CPU bound and a stall detector instead of the wall-clock timeout, and a wide wall backstop
+    that reports a starved case (exit 75) for one rerun alone (docs/gate.md#bounds)."""
+    if not os.environ.get("EIDOS_GATE_TREE"):
+        return cmd, CASE_TIMEOUT
+    tool = Path(__file__).resolve().parent / "gate_case.py"
+    return [sys.executable, str(tool), "run", "--key", key, "--stall", "120", "--wall", str(wall), "--", *cmd], None
+
+
+def qemu_one(icount, binary, arch, cpu, label, case_id, size, hot_dir, wall=7200):
     cmd = [icount, "--isa", arch, "--", *qemu_cmd(arch, cpu), binary, "marked", "--op", case_id, "--size", size]
-    p = run(cmd, timeout=CASE_TIMEOUT)
+    cmd, timeout = gate_bounded(cmd, f"icount:{label}:{case_id}:{size}", wall)
+    p = run(cmd, timeout=timeout)
+    if p.returncode == 75:
+        return {"id": case_id, "size": size, "label": label, "status": "starved"}
     opm = opm_line(p.stdout)
     if p.returncode != 0 or opm is None:
         err = (p.stderr.strip().splitlines() or ["error"])[-1][:200]
@@ -490,6 +504,54 @@ def cmd_crates(a):
     print("\n".join(sorted(crate_dependents(a.names))))
 
 
+def icount_cache_dir():
+    """Counted cases, by content key (OPM_NO_CACHE=1 turns it off)."""
+    if os.environ.get("OPM_NO_CACHE") == "1":
+        return None
+    d = os.environ.get("EIDOS_GATE_RECORDS") or os.path.expanduser("~/.local/state/eidos-gate")
+    return Path(d)
+
+
+def icount_keys(icount, binary, cpu, size, case_ids):
+    """A case's count is a deterministic function of the guest binary, the
+    counter, the emulator and its CPU model, the case and its size, and the
+    scripts that run and read it: the key hashes exactly those, so an equal key may reuse the count (the baseline
+    comparison still runs on it)."""
+    h = hashlib.sha256()
+    for path in (binary, icount):
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                h.update(chunk)
+        h.update(b"\0")
+    # The scripts that run and read the count: editing any of them recounts every case.
+    here = Path(__file__).resolve().parent
+    for script in ("op-metrics.py", "op-icount-check.sh", "gate_case.py", "gate.py"):
+        h.update((here / script).read_bytes())
+        h.update(b"\0")
+    q = run([qemu_cmd("aarch64", cpu)[0], "--version"]).stdout.strip()
+    h.update(f"{q}\0{cpu}\0{size}\0".encode())
+    common = h.hexdigest()
+    return {c: hashlib.sha256(f"{common}\0{c}".encode()).hexdigest() for c in case_ids}
+
+
+def icount_cache_read(d):
+    out = {}
+    path = d / "icount-cache.tsv"
+    if path.exists():
+        for line in path.read_text().splitlines():
+            parts = line.split("\t")
+            if len(parts) == 3:
+                out[parts[0]] = (int(parts[1]), int(parts[2]))
+    return out
+
+
+def icount_cache_write(d, rows):
+    d.mkdir(parents=True, exist_ok=True)
+    with open(d / "icount-cache.tsv", "a") as fh:
+        for key, insns, blocks in rows:
+            fh.write(f"{key}\t{insns}\t{blocks}\n")
+
+
 def cmd_check(a):
     base = {}
     if Path(a.baseline).exists():
@@ -518,8 +580,33 @@ def cmd_check(a):
         sys.exit(1)
     tmp = os.environ.get("OPM_TMP") or str(Path(a.baseline).resolve().parent)
     if a.backend == "aarch64":
-        jobs = [(a.icount, a.bin, "aarch64", a.cpu, "check", c["id"], a.size, None) for c in cases]
-        rows = parallel(qemu_one, jobs, a.j)
+        cache = icount_cache_dir()
+        keys = icount_keys(a.icount, a.bin, a.cpu, a.size, [c["id"] for c in cases]) if cache else {}
+        known = icount_cache_read(cache) if cache else {}
+        rows = []
+        todo = []
+        for c in cases:
+            hit = known.get(keys.get(c["id"], ""))
+            if hit:
+                rows.append({"id": c["id"], "size": a.size, "label": "check", "status": "ok",
+                             "insns": hit[0], "blocks": hit[1], "reused": True})
+            else:
+                todo.append(c)
+        if rows:
+            print(f"REUSE {len(rows)} of {len(cases)} cases (equal content key: same binary, counter, emulator, case)")
+        jobs = [(a.icount, a.bin, "aarch64", a.cpu, "check", c["id"], a.size, None) for c in todo]
+        fresh = parallel(qemu_one, jobs, a.j) if jobs else []
+        # Cases the gate's wall backstop found starved: once more each, alone, without it.
+        for i, r in enumerate(fresh):
+            if r["status"] == "starved":
+                print(f"STARVED {r['id']}: rerun alone", flush=True)
+                fresh[i] = qemu_one(a.icount, a.bin, "aarch64", a.cpu, "check", r["id"], a.size, None, wall=0)
+                if fresh[i]["status"] == "starved":
+                    fresh[i]["status"] = "error: starved twice"
+        rows += fresh
+        if cache:
+            icount_cache_write(cache, [(keys[r["id"]], r["insns"], r["blocks"]) for r in fresh
+                                       if r["status"] == "ok" and "insns" in r])
     else:
         jobs = [(a.bin, c["id"], a.size, tmp) for c in cases]
         rows = parallel(cg_ir_one, jobs, a.j)

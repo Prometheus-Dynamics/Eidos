@@ -10,7 +10,7 @@ use eidos_core::catalog::{
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
-use eidos_core::{CvOperationId, EidosError, FrameLease, MaskFrame};
+use eidos_core::{CvOperationId, EidosError, FrameRef, MaskFrame};
 use eidos_frame::catalog::frame_to_mask;
 
 use crate::{
@@ -91,7 +91,7 @@ pub struct ValidateParams {
 #[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
 pub struct PoseParams {
     /// Edge length of the marker's black square, in metres.
-    #[param(default = 0.1, range(0.000001, 1000.0))]
+    #[param(default = 0.1, range(0.000001, 1000.0), unit = "m")]
     pub tag_size_m: f64,
     #[param(flatten)]
     pub camera: CameraParams,
@@ -128,7 +128,7 @@ struct MaskPrepRunsOp {
 
 impl CatalogOp for MaskPrepRunsOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         self.op
             .apply_runs_into(src, outputs.get::<CompactRunImage>(0)?)
     }
@@ -168,7 +168,7 @@ struct DecodeOp {
 
 impl CatalogOp for DecodeOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let frame = inputs.get::<FrameLease>(0)?;
+        let frame = inputs.frame(0)?;
         let quads = inputs.get::<ArucoQuads>(1)?;
         self.op.apply_into(
             DecodeQuadsArgs { frame, quads },
@@ -184,7 +184,7 @@ struct ValidateOp {
 
 impl CatalogOp for ValidateOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let frame = inputs.get::<FrameLease>(0)?;
+        let frame = inputs.frame(0)?;
         let detections = inputs.get::<ArucoDetections>(1)?;
         self.op.apply_into(
             MarkerValidateArgs { frame, detections },
@@ -205,7 +205,7 @@ struct RefineOp {
 
 impl CatalogOp for RefineOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let frame = inputs.get::<FrameLease>(0)?;
+        let frame = inputs.frame(0)?;
         let detections = inputs.get::<ArucoDetections>(1)?;
         self.op.apply_into(
             CornerRefineArgs { frame, detections },
@@ -253,7 +253,7 @@ struct SampleOp {
 
 impl CatalogOp for SampleOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let frame = inputs.get::<FrameLease>(0)?;
+        let frame = inputs.frame(0)?;
         let quads = inputs.get::<ArucoQuads>(1)?;
         let out = outputs.get::<PackedBitGrids>(0)?;
         sample_bit_grids(&mut self.op, frame, quads, out)
@@ -264,7 +264,7 @@ impl CatalogOp for SampleOp {
 /// quad made clockwise, as the decoder samples (`crate::corner_order`).
 pub(crate) fn sample_bit_grids(
     sampler: &mut BitGridSampler,
-    frame: &FrameLease,
+    frame: FrameRef<'_>,
     quads: &ArucoQuads,
     out: &mut PackedBitGrids,
 ) -> EidosResult<()> {

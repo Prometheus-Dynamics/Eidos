@@ -74,9 +74,9 @@ impl MedianBlur {
         let timer = self
             .metrics
             .begin(descriptor.fourcc, output_format, dimensions, None);
-        validate_same_dimensions(args.src, args.dst.as_frame())?;
+        validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
         validate_luma_dst(args.dst)?;
-        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
 
         let kernel = luma_filter_kernel(descriptor.fourcc, output_format)?;
@@ -92,7 +92,7 @@ impl MedianBlur {
         self.metrics.select_path(kernel.path_kind);
 
         let luma_start = Instant::now();
-        let src = luma_source(args.src, LumaPolicy::PreferNative)?;
+        let src = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
         let src_rows = src.rows()?;
         // Under Rayon, derived luma the median would stream serially through
         // a ring is decoded once so the native route runs in parallel; the

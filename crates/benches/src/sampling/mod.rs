@@ -27,18 +27,21 @@ pub fn run_sampling_luma_bilinear_smoke(
     let setup_elapsed_ns = setup_start.elapsed().as_nanos();
     let start = Instant::now();
     let mut checksum = 0u64;
-    for i in 0..iterations {
-        let x = (i as usize % source_size.width.saturating_sub(1).max(1)) as f32 + 0.25;
-        let y = (i as usize % source_size.height.saturating_sub(1).max(1)) as f32 + 0.75;
-        checksum = checksum.saturating_add(sample_luma_bilinear(
-            BorderMode::Clamp,
-            &rows,
-            source_size.width,
-            source_size.height,
-            x,
-            y,
-        )? as u64);
-    }
+    crate::case::counted(|| -> Result<(), EidosError> {
+        for i in 0..iterations {
+            let x = (i as usize % source_size.width.saturating_sub(1).max(1)) as f32 + 0.25;
+            let y = (i as usize % source_size.height.saturating_sub(1).max(1)) as f32 + 0.75;
+            checksum = checksum.saturating_add(sample_luma_bilinear(
+                BorderMode::Clamp,
+                &rows,
+                source_size.width,
+                source_size.height,
+                x,
+                y,
+            )? as u64);
+        }
+        Ok(())
+    })?;
     black_box(checksum);
     let operation_elapsed_ns = start.elapsed().as_nanos();
     Ok(BenchReport {
@@ -101,11 +104,15 @@ pub fn run_sampling_aruco_quad_patch_smoke(
     let setup_elapsed_ns = setup_start.elapsed().as_nanos();
     let start = Instant::now();
     let mut checksum = 0u64;
-    for _ in 0..iterations {
-        let patch =
-            extract_quad_luma_patch(BorderMode::Clamp, &rows, source_size, quad, patch_size)?;
-        checksum = checksum.saturating_add(patch.pixels.iter().map(|value| *value as u64).sum());
-    }
+    crate::case::counted(|| -> Result<(), EidosError> {
+        for _ in 0..iterations {
+            let patch =
+                extract_quad_luma_patch(BorderMode::Clamp, &rows, source_size, quad, patch_size)?;
+            checksum =
+                checksum.saturating_add(patch.pixels.iter().map(|value| *value as u64).sum());
+        }
+        Ok(())
+    })?;
     black_box(checksum);
     let operation_elapsed_ns = start.elapsed().as_nanos();
     Ok(BenchReport {

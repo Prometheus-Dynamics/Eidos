@@ -908,7 +908,7 @@ fn grayscale_morphology_3x3_preserves_extrema_and_border_contract() {
             .with_metrics_level(CvMetricsLevel::Summary);
         morphology
             .apply(GrayscaleMorphology3x3Args {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("grayscale morphology");
@@ -968,7 +968,7 @@ fn grayscale_morphology_3x3_matches_tiny_padded_aliases_and_preserves_source() {
                             .expect("tiny grayscale destination");
                         GrayscaleMorphology3x3::new(GrayscaleMorphology3x3Config { op })
                             .apply(GrayscaleMorphology3x3Args {
-                                src: &src,
+                                src: (&src).into(),
                                 dst: &mut dst,
                             })
                             .expect("tiny grayscale morphology");
@@ -1042,7 +1042,7 @@ fn grayscale_morphology_3x3_separable_exhausts_binary_neighborhoods_and_reuses_s
 
             morphology
                 .apply(GrayscaleMorphology3x3Args {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                 })
                 .expect("exhaustive separable grayscale morphology");
@@ -1110,7 +1110,7 @@ fn grayscale_morphology_3x3_separable_matches_tail_widths_and_retains_padding() 
                     GrayscaleMorphology3x3::new(GrayscaleMorphology3x3Config { op });
                 morphology
                     .apply(GrayscaleMorphology3x3Args {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })
                     .expect("tail-width separable grayscale morphology");
@@ -1144,7 +1144,7 @@ fn grayscale_morphology_3x3_preserves_validation_errors_including_alias_rejectio
     });
     assert!(matches!(
         morphology.apply(GrayscaleMorphology3x3Args {
-            src: &rgb,
+            src: (&rgb).into(),
             dst: &mut luma,
         }),
         Err(eidos_core::EidosError::UnsupportedFormat { .. })
@@ -1160,7 +1160,7 @@ fn grayscale_morphology_3x3_preserves_validation_errors_including_alias_rejectio
         .expect("RGB destination");
     assert!(matches!(
         morphology.apply(GrayscaleMorphology3x3Args {
-            src: &luma_src,
+            src: (&luma_src).into(),
             dst: &mut rgb_dst,
         }),
         Err(eidos_core::EidosError::UnsupportedFormat { .. })
@@ -1175,7 +1175,7 @@ fn grayscale_morphology_3x3_preserves_validation_errors_including_alias_rejectio
     .expect("wrong-shape destination");
     assert!(matches!(
         morphology.apply(GrayscaleMorphology3x3Args {
-            src: &luma_src,
+            src: (&luma_src).into(),
             dst: &mut wrong_shape,
         }),
         Err(eidos_core::EidosError::IncompatibleFrames { .. })
@@ -1218,7 +1218,7 @@ fn grayscale_morphology_3x3_preserves_validation_errors_including_alias_rejectio
         .expect("alias_dst");
     assert!(matches!(
         morphology.apply(GrayscaleMorphology3x3Args {
-            src: &alias_src,
+            src: (&alias_src).into(),
             dst: &mut alias_dst,
         }),
         Err(eidos_core::EidosError::IncompatibleFrames { .. })
@@ -1471,7 +1471,7 @@ fn configurable_kernel_and_grayscale_morphology_use_rayon_without_touching_paddi
         serial_pool
             .install(|| {
                 serial.apply(GrayscaleMorphology3x3Args {
-                    src: &grayscale_src,
+                    src: (&grayscale_src).into(),
                     dst: &mut grayscale_serial,
                 })
             })
@@ -1479,7 +1479,7 @@ fn configurable_kernel_and_grayscale_morphology_use_rayon_without_touching_paddi
         parallel_pool
             .install(|| {
                 parallel.apply(GrayscaleMorphology3x3Args {
-                    src: &grayscale_src,
+                    src: (&grayscale_src).into(),
                     dst: &mut grayscale_parallel,
                 })
             })

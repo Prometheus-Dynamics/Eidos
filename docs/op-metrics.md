@@ -102,20 +102,38 @@ $P table --perf perf-x86.csv --cg cg-*.csv --qemu q-*.csv --mca mca.csv \
 counts one steady-state call of each baseline op of those crates and of the
 crates that depend on them (dev-dependencies aside) at 1280x800 under
 `qemu -cpu cortex-a76`, and compares with `docs/op-icount-baseline.csv`.
-The baseline holds the ops of at most 40M instructions per call, so a check
-stays short under qemu, plus the cubic `remap`, `resize`, `warp_affine` and
-`warp_perspective` (81M to 141M); the heavier ones are counted by the full
-sweep. A
-change that reaches no baseline op skips the build. A count more than 2% above its
+The baseline holds the ops of up to 150M instructions per call; the largest
+today is `mask.distance_transform_signed_l2_bias128` at 142.7M. Ops above that
+are sweep-only, counted by the full sweep and not by the check: the lanczos3
+`warp_perspective`, `remap` and `warp_affine` (745.7M to 853.8M), and
+`depth.stereo_block_matching` and `depth.stereo_sgbm` (2979M and 3094M, which
+time out under qemu). A change that reaches no baseline op skips the build. A count more than 2% above its
 baseline fails (`TOL`); below it, the case prints `BETTER` and passes.
 `UPDATE=1` rewrites the baseline rows of the cases it ran, for an intended
 change. The counts are exact: the same commit gives the same numbers on any
-host, and a change in a count is a change in the code that runs (or in what
-LTO inlined around it, which the 2% absorbs). Six ops vary between two runs
+host, and a change in a count is a change in the code that runs (each case
+is isolated from the other rows, see below). Six ops vary between two runs
 of one binary by at most 0.05% (heap addresses steer a few branches):
 `draw_label_map`, `tile_percentile_contrast_stretch`, `histogram_color`,
 `convert_to_luma`, `sample_grid` and `sample_homography_grid_direct`. `ci-targeted.sh` runs it on the
 crates it tests (`EIDOS_OP_ICOUNT=0` skips it).
+
+### Case isolation
+
+Every measured loop in `eidos-benches` runs inside `case::counted`, a generic
+`#[inline(never)]` function. Each call site gets its own instance, and that
+instance holds the loop and the op it calls as one unit. Before this, fat LTO
+folded the loops into the shared dispatcher `run_support_row`, so a change to
+any other row moved a case's register allocation and block layout.
+`temporal.smooth_detections` went from 406 to 407 instructions when only
+styx-frame (frame rows) changed: two adds where a load had been, two spill
+reloads fewer, and one more branch block at the loop exit.
+
+The check proves the isolation every time it runs. It builds a second
+`op_metrics` with `EIDOS_ISOLATION_PROBE=1`, which drops the frame rows from
+the dispatcher. It then counts eight small cases from six runners on both
+builds (`ISOLATED op N`) and fails unless every count matches exactly
+(`NOT-ISOLATED`). `ISOLATION=0` skips the probe, and `UPDATE=1` runs skip it.
 
 ## Ops measured through another case
 

@@ -47,10 +47,10 @@ fn histogram_threshold_rows(
     level_for_histogram: fn(&[u32; 256]) -> u8,
     incompatible_shape_reason: &'static str,
 ) -> EidosResult<(u8, CvBackendKind, ExecutionSummary)> {
-    let source = luma_source(args.src, LumaPolicy::PreferNative)?;
-    validate_same_dimensions(args.src, args.dst.as_frame())?;
+    let source = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
+    validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
     validate_mask_dst(args.dst)?;
-    validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+    validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
     validate_writable(args.dst.as_frame_mut())?;
 
     let source_rows = source.rows()?;
@@ -129,13 +129,16 @@ impl OtsuThreshold {
         timestamp: u64,
     ) -> EidosResult<(MaskFrame, u8)> {
         let mut dst = allocate_mask_from_spec(
-            src,
+            src.into(),
             MaskSpec {
                 timestamp,
                 ..MaskSpec::default()
             },
         )?;
-        let level = self.apply(OtsuThresholdArgs { src, dst: &mut dst })?;
+        let level = self.apply(OtsuThresholdArgs {
+            src: src.into(),
+            dst: &mut dst,
+        })?;
         Ok((dst, level))
     }
 
@@ -426,7 +429,7 @@ mod band_tests {
         let mut full_mask = eidos_frame::allocate_mask(w as u32, h as u32).expect("mask");
         let want_level = OtsuThreshold::new()
             .apply(OtsuThresholdArgs {
-                src: &src_frame,
+                src: (&src_frame).into(),
                 dst: &mut full_mask,
             })
             .expect("full otsu");

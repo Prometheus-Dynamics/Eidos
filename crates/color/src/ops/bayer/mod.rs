@@ -27,9 +27,9 @@ impl BayerToLuma {
         let input = args.src.descriptor();
         let output_format = args.dst.as_frame().descriptor().fourcc;
         measure_color(&mut self.metrics, &input, output_format, None, || {
-            validate_same_dimensions(args.src, args.dst.as_frame())?;
-            validate_no_alias_if_required(args.src, args.dst.as_frame())?;
-            validate_host_readable_layout(args.src)?;
+            validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
+            validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
+            validate_host_readable_layout_ref(args.src)?;
             validate_writable(args.dst.as_frame_mut())?;
             validate_luma_dst(args.dst)?;
             if !matches!(
@@ -86,9 +86,9 @@ impl BayerDemosaicToRgb {
         let output_format = args.dst.descriptor().fourcc;
         let algorithm = self.algorithm;
         measure_color(&mut self.metrics, &input, output_format, None, || {
-            validate_same_dimensions(args.src, args.dst)?;
-            validate_no_alias_if_required(args.src, args.dst)?;
-            validate_host_readable_layout(args.src)?;
+            validate_same_dimensions_ref(args.src, &*args.dst)?;
+            validate_no_alias_if_required_ref(args.src, args.dst)?;
+            validate_host_readable_layout_ref(args.src)?;
             let pattern = match FrameFormatClass::from_fourcc(input.fourcc) {
                 FrameFormatClass::Bayer(pattern) => pattern,
                 _ => {

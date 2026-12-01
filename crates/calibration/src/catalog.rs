@@ -24,16 +24,16 @@ pub struct PointCorrespondences {
 #[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
 pub struct CameraParams {
     /// Focal length along x, in pixels.
-    #[param(default = 1.0, range(0.000001, 1000000.0))]
+    #[param(default = 1.0, range(0.000001, 1000000.0), unit = "px")]
     pub fx: f64,
     /// Focal length along y, in pixels.
-    #[param(default = 1.0, range(0.000001, 1000000.0))]
+    #[param(default = 1.0, range(0.000001, 1000000.0), unit = "px")]
     pub fy: f64,
     /// Principal point x, in pixels.
-    #[param(default = 0.0)]
+    #[param(default = 0.0, unit = "px")]
     pub cx: f64,
     /// Principal point y, in pixels.
-    #[param(default = 0.0)]
+    #[param(default = 0.0, unit = "px")]
     pub cy: f64,
     /// Radial distortion k1.
     #[param(default = 0.0)]

@@ -8,8 +8,8 @@ pub(crate) use eidos_core::EidosError;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 pub(crate) use eidos_frame::{
-    LumaPolicy, LumaRow, LumaRows, LumaSourceKind, PackedChannels, luma_source,
-    validate_no_alias_if_required, validate_same_dimensions, validate_writable,
+    LumaPolicy, LumaRow, LumaRows, LumaSourceKind, PackedChannels, luma_source_ref,
+    validate_no_alias_if_required_ref, validate_same_dimensions_ref, validate_writable,
 };
 
 pub(crate) use crate::validation::validate_luma_dst;
@@ -62,9 +62,9 @@ impl ConvolveLuma {
         let timer = self
             .metrics
             .begin(descriptor.fourcc, output_format, dimensions, None);
-        validate_same_dimensions(args.src, args.dst.as_frame())?;
+        validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
         validate_luma_dst(args.dst)?;
-        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
         validate_kernel(self.config)?;
 
@@ -80,7 +80,7 @@ impl ConvolveLuma {
         }
         self.metrics.select_path(kernel.path_kind);
 
-        let src = luma_source(args.src, LumaPolicy::PreferNative)?;
+        let src = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
         let src_rows = src.rows()?;
         // Under Rayon, derived luma the serial ring route would read is
         // decoded once so the native route runs in parallel.
@@ -213,9 +213,9 @@ impl ConvolveLumaF32 {
         let timer = self
             .metrics
             .begin(descriptor.fourcc, output_format, dimensions, None);
-        validate_same_dimensions(args.src, args.dst.as_frame())?;
+        validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
         validate_luma_dst(args.dst)?;
-        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
 
         let kernel = luma_filter_kernel(descriptor.fourcc, output_format)?;
@@ -230,7 +230,7 @@ impl ConvolveLumaF32 {
         }
         self.metrics.select_path(kernel.path_kind);
 
-        let src = luma_source(args.src, LumaPolicy::PreferNative)?;
+        let src = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
         let src_rows = src.rows()?;
         let evaluator = self.plan.evaluator();
         // Under Rayon, derived luma the serial ring route would read is

@@ -21,10 +21,10 @@ use eidos_aruco::ArucoDictionaryKind;
 use eidos_calibration::{
     CalibrationPointPair, PixelCoordinate, Point2, TargetView, square_object_corners,
 };
-use eidos_core::FrameLease;
 use eidos_core::catalog::OpParams;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
+use eidos_core::{FrameLease, FrameRef};
 use eidos_frame::BorrowedLuma;
 
 /// The target a session detects.
@@ -100,18 +100,28 @@ impl TargetDetector {
         frame: &FrameLease,
         level: &FrameLease,
     ) -> EidosResult<Vec<TargetView>> {
+        self.detect_ref(frame.into(), level.into())
+    }
+
+    /// [`TargetDetector::detect`] on borrowed views of the frame and its
+    /// level ([`FrameRef`]: a frame of any pool or build, read in place).
+    pub fn detect_ref(
+        &mut self,
+        frame: FrameRef<'_>,
+        level: FrameRef<'_>,
+    ) -> EidosResult<Vec<TargetView>> {
         match &self.spec {
             TargetSpec::Chessboard(board) => {
                 let Some(detector) = self.chessboard.as_ref() else {
                     return Ok(Vec::new());
                 };
-                let Some(found) = detector.detect_frame(frame)? else {
+                let Some(found) = detector.detect_frame_ref(&frame)? else {
                     return Ok(Vec::new());
                 };
                 let Some(view) = chessboard_view(*board, &found) else {
                     return Ok(Vec::new());
                 };
-                let luma = BorrowedLuma::from_frame(frame)?;
+                let luma = BorrowedLuma::from_frame_ref(frame)?;
                 Ok(vec![TargetView {
                     tag: 0,
                     sharpness: sharpness(&luma, &found.corners),
@@ -122,13 +132,13 @@ impl TargetDetector {
                 let Some(detector) = self.charuco.as_mut() else {
                     return Ok(Vec::new());
                 };
-                let Some(found) = detector.detect(frame)? else {
+                let Some(found) = detector.detect_ref(&frame)? else {
                     return Ok(Vec::new());
                 };
                 let view = charuco_view(board, &found);
                 let positions: Vec<PixelCoordinate> =
                     found.corners.iter().map(|c| c.position).collect();
-                let luma = BorrowedLuma::from_frame(frame)?;
+                let luma = BorrowedLuma::from_frame_ref(frame)?;
                 Ok(vec![TargetView {
                     tag: 0,
                     sharpness: sharpness(&luma, &positions),
@@ -142,7 +152,7 @@ impl TargetDetector {
                     return Ok(Vec::new());
                 };
                 detector.apply_into(TrackedTagArgs { frame, level }, out)?;
-                let luma = BorrowedLuma::from_frame(frame)?;
+                let luma = BorrowedLuma::from_frame_ref(frame)?;
                 let object = square_object_corners(*tag_size);
                 let mut views = Vec::new();
                 let mut layout_points = Vec::new();

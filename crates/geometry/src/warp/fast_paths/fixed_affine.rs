@@ -1,14 +1,15 @@
 use super::*;
 use eidos_core::FrameLeaseCompat as _;
+use eidos_core::FrameRef;
 
 // Clippy's lazy-evaluation lint assumes building the error is free, but
 // EidosError has drop glue: built eagerly, every call drops it again.
 #[allow(clippy::unnecessary_lazy_evaluations)]
 pub(crate) fn execute_copy_first_plane(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
 ) -> EidosResult<WarpRowExecution> {
-    let format_class = validate_readable(src)?.format_class();
+    let format_class = validate_readable_ref(src)?;
     let bpp = first_plane_bytes_per_pixel(format_class)?;
     let width_bytes = (src.descriptor().width as usize).checked_mul(bpp).ok_or(
         EidosError::InvalidFrameDescriptor {
@@ -44,14 +45,14 @@ pub(crate) fn execute_copy_first_plane(
 }
 
 pub(crate) fn execute_affine_nearest_fixed_point_clamp_first_plane(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     transform: crate::AffineTransform,
 ) -> EidosResult<Option<WarpRowExecution>> {
     let Some(fixed) = FixedAffine2d::from_transform(transform) else {
         return Ok(None);
     };
-    let bpp = first_plane_bytes_per_pixel(validate_readable(src)?.format_class())?;
+    let bpp = first_plane_bytes_per_pixel(validate_readable_ref(src)?)?;
     if bpp == 0 || bpp > 4 {
         return Ok(None);
     }
@@ -59,7 +60,7 @@ pub(crate) fn execute_affine_nearest_fixed_point_clamp_first_plane(
 }
 
 pub(crate) fn execute_affine_nearest_fixed_point_clamp_first_plane_window(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     window: RectI,
     transform: crate::AffineTransform,
@@ -67,7 +68,7 @@ pub(crate) fn execute_affine_nearest_fixed_point_clamp_first_plane_window(
     let Some(fixed) = FixedAffine2d::from_transform(transform) else {
         return Ok(None);
     };
-    let bpp = first_plane_bytes_per_pixel(validate_readable(src)?.format_class())?;
+    let bpp = first_plane_bytes_per_pixel(validate_readable_ref(src)?)?;
     if bpp == 0 || bpp > 4 {
         return Ok(None);
     }
@@ -76,7 +77,7 @@ pub(crate) fn execute_affine_nearest_fixed_point_clamp_first_plane_window(
 }
 
 pub(crate) fn execute_affine_linear_fixed_point_clamp_luma(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     transform: crate::AffineTransform,
     math: LinearMath,
@@ -84,14 +85,14 @@ pub(crate) fn execute_affine_linear_fixed_point_clamp_luma(
     let Some(fixed) = FixedAffine2d::from_transform(transform) else {
         return Ok(None);
     };
-    if first_plane_bytes_per_pixel(validate_readable(src)?.format_class())? != 1 {
+    if first_plane_bytes_per_pixel(validate_readable_ref(src)?)? != 1 {
         return Ok(None);
     }
     execute_fixed_affine_linear_rows(src, dst, None, fixed, 1, math).map(Some)
 }
 
 pub(crate) fn execute_affine_linear_fixed_point_clamp_luma_window(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     window: RectI,
     transform: crate::AffineTransform,
@@ -100,7 +101,7 @@ pub(crate) fn execute_affine_linear_fixed_point_clamp_luma_window(
     let Some(fixed) = FixedAffine2d::from_transform(transform) else {
         return Ok(None);
     };
-    if first_plane_bytes_per_pixel(validate_readable(src)?.format_class())? != 1 {
+    if first_plane_bytes_per_pixel(validate_readable_ref(src)?)? != 1 {
         return Ok(None);
     }
     let window = validate_affine_window(dst, window)?;
@@ -108,7 +109,7 @@ pub(crate) fn execute_affine_linear_fixed_point_clamp_luma_window(
 }
 
 pub(crate) fn execute_affine_linear_fixed_point_clamp_packed_first_plane(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     transform: crate::AffineTransform,
     math: LinearMath,
@@ -116,7 +117,7 @@ pub(crate) fn execute_affine_linear_fixed_point_clamp_packed_first_plane(
     let Some(fixed) = FixedAffine2d::from_transform(transform) else {
         return Ok(None);
     };
-    let bpp = first_plane_bytes_per_pixel(validate_readable(src)?.format_class())?;
+    let bpp = first_plane_bytes_per_pixel(validate_readable_ref(src)?)?;
     if bpp <= 1 || bpp > 4 {
         return Ok(None);
     }
@@ -124,7 +125,7 @@ pub(crate) fn execute_affine_linear_fixed_point_clamp_packed_first_plane(
 }
 
 pub(crate) fn execute_affine_linear_fixed_point_clamp_packed_first_plane_window(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     window: RectI,
     transform: crate::AffineTransform,
@@ -133,7 +134,7 @@ pub(crate) fn execute_affine_linear_fixed_point_clamp_packed_first_plane_window(
     let Some(fixed) = FixedAffine2d::from_transform(transform) else {
         return Ok(None);
     };
-    let bpp = first_plane_bytes_per_pixel(validate_readable(src)?.format_class())?;
+    let bpp = first_plane_bytes_per_pixel(validate_readable_ref(src)?)?;
     if bpp <= 1 || bpp > 4 {
         return Ok(None);
     }
@@ -142,7 +143,7 @@ pub(crate) fn execute_affine_linear_fixed_point_clamp_packed_first_plane_window(
 }
 
 fn execute_fixed_affine_linear_rows(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     window: Option<RectI>,
     fixed: FixedAffine2d,
@@ -160,7 +161,7 @@ fn execute_fixed_affine_linear_rows(
 }
 
 fn execute_fixed_affine_linear_rows_bpp<const BPP: usize>(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     window: Option<RectI>,
     fixed: FixedAffine2d,
@@ -243,7 +244,7 @@ fn execute_fixed_affine_linear_rows_bpp<const BPP: usize>(
 }
 
 fn execute_fixed_affine_nearest_rows(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     window: Option<RectI>,
     fixed: FixedAffine2d,
@@ -260,7 +261,7 @@ fn execute_fixed_affine_nearest_rows(
 }
 
 fn execute_fixed_affine_nearest_rows_bpp<const BPP: usize>(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::FrameLease,
     window: Option<RectI>,
     fixed: FixedAffine2d,

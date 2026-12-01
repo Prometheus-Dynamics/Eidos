@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 rust-version.workspace = true
 description = "A no_std library over the Eidos operation crates: built for bare-metal targets, its op set run as a host test with every Eidos crate built without std."
 publish = false

@@ -4,7 +4,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 rust-version.workspace = true
 publish = false
 description = "Top-level examples for the Eidos workspace."
@@ -13,7 +12,7 @@ description = "Top-level examples for the Eidos workspace."
 eidos = { workspace = true, features = ["std", "aruco", "detectors", "temporal", "io"] }
 eidos-test-fixtures = { workspace = true, features = ["std"] }
 csv = { workspace = true, optional = true }
-font8x8.workspace = true
+font8x8 = { workspace = true, optional = true }
 image = { workspace = true, features = ["png", "jpeg", "pnm"] }
 minifb = { workspace = true, optional = true }
 rayon = { workspace = true, optional = true }
@@ -23,7 +22,7 @@ default = []
 ccl-root-hit-diagnostics = ["ccl-run-counters", "eidos/ccl-root-hit-diagnostics"]
 ccl-run-counters = ["eidos/ccl-run-counters"]
 csv = ["dep:csv"]
-preview-window = ["dep:minifb"]
+preview-window = ["dep:minifb", "dep:font8x8"]
 rayon = ["eidos/rayon", "dep:rayon"]
 simd = ["eidos/simd"]
 neon = ["eidos/neon"]

@@ -590,7 +590,8 @@ impl Pipeline {
             .ok_or("frame has no pyramid level")?;
         match self.route {
             Route::Runs => {
-                self.mask_prep.apply_runs_into(source, &mut self.runs)?;
+                self.mask_prep
+                    .apply_runs_into(source.into(), &mut self.runs)?;
                 let diagnostics = self.mask_prep.diagnostics();
                 self.substage_ns[0] += diagnostics.column_init_ns;
                 self.substage_ns[1] += diagnostics.column_update_ns;
@@ -612,8 +613,10 @@ impl Pipeline {
                     )?));
                 }
                 let dst = self.mask.as_mut().ok_or("mask missing")?;
-                self.mask_prep
-                    .apply(ArucoMaskPrepArgs { src: source, dst })?;
+                self.mask_prep.apply(ArucoMaskPrepArgs {
+                    src: source.into(),
+                    dst,
+                })?;
             }
         }
         Ok(())
@@ -685,14 +688,14 @@ impl Pipeline {
         match self.corners {
             CornerMode::Subpixel => self.predecode_refiner.apply_corners_into(
                 CornerRefineCornersArgs {
-                    frame,
+                    frame: frame.into(),
                     corners: &self.subpixel_quads,
                 },
                 &mut self.predecode_refined,
             )?,
             CornerMode::Integer => self.predecode_refiner.apply_quads_into(
                 CornerRefineQuadsArgs {
-                    frame,
+                    frame: frame.into(),
                     quads: &self.quads,
                 },
                 &mut self.predecode_refined,
@@ -705,7 +708,7 @@ impl Pipeline {
         if !self.subpixel() {
             self.decoder.apply_into(
                 DecodeQuadsArgs {
-                    frame,
+                    frame: frame.into(),
                     quads: &self.quads,
                 },
                 &mut self.decoded,
@@ -718,7 +721,10 @@ impl Pipeline {
             &self.predecode_refined
         };
         self.decoder.apply_subpixel_into(
-            DecodeSubpixelQuadsArgs { frame, quads },
+            DecodeSubpixelQuadsArgs {
+                frame: frame.into(),
+                quads,
+            },
             &mut self.decoded,
             &mut self.decoded_corners,
         )?;
@@ -729,7 +735,7 @@ impl Pipeline {
         if !self.subpixel() {
             self.validator.apply_into(
                 MarkerValidateArgs {
-                    frame,
+                    frame: frame.into(),
                     detections: &self.decoded,
                 },
                 &mut self.validated,
@@ -738,7 +744,7 @@ impl Pipeline {
         }
         self.validator.apply_subpixel_into(
             MarkerValidateSubpixelArgs {
-                frame,
+                frame: frame.into(),
                 detections: &self.decoded,
                 corners: &self.decoded_corners,
             },
@@ -752,7 +758,7 @@ impl Pipeline {
         if !self.subpixel() {
             self.refiner.apply_into(
                 CornerRefineArgs {
-                    frame,
+                    frame: frame.into(),
                     detections: &self.validated.kept,
                 },
                 &mut self.refined,
@@ -761,7 +767,7 @@ impl Pipeline {
         }
         self.refiner.apply_corners_into(
             CornerRefineCornersArgs {
-                frame,
+                frame: frame.into(),
                 corners: &self.kept_corners,
             },
             &mut self.refined,

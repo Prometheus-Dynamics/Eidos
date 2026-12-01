@@ -120,7 +120,11 @@ jobs_max=${LANES_JOBS:-${CARGO_BUILD_JOBS:-$(nproc)}}
 runs_max=${LANES_RUNS:-6}
 run_dir=""
 run_pids=()
-declare -A run_name run_log run_t0 run_key run_crate run_kind run_variant
+declare -A run_name run_log run_t0 run_key run_crate run_kind run_variant run_slot
+declare -a slot_pid=()
+# Every run is bounded by scripts/gate_case.py (CPU bound, stall detector, wide wall backstop).
+run_wall=${EIDOS_GATE_RUN_WALL:-21600}
+run_stall=300
 records=${EIDOS_GATE_RECORDS:-${CARGO_TARGET_DIR:-$PWD/target}/eidos-gate-records}
 reuse=${LANES_REUSE:-1}
 build_json=""
@@ -140,7 +144,13 @@ if [ "$runner" = nextest ]; then
         --part "rustc $(rustc -vV 2>&1)"
         --part "qemu $(sha256sum "$(command -v $qemu)" 2>&1)"
         --part "host $(uname -srm) $(grep -m1 'model name' /proc/cpuinfo)"
-        --part "scripts $(cat scripts/ci-backend-lanes.sh scripts/qemu-token.sh scripts/qemu-arm.sh scripts/qemu-riscv64.sh scripts/gate_keys.py | sha256sum)")
+        # What runs a case and decides its verdict: the emulator wrappers and the case
+        # runner (its bounds, stall and starved rules), and the stall and wall it is given.
+        # The command, its environment and the binaries are keyed as their own parts;
+        # the gate's selection and reports (gate.py), this script's plumbing and the key
+        # code (gate_keys.py, which versions its own format) cannot change a run's result.
+        --part "runner $(cat scripts/qemu-token.sh scripts/qemu-arm.sh scripts/qemu-riscv64.sh scripts/gate_case.py | sha256sum)"
+        --part "case --stall $run_stall --wall $run_wall")
 fi
 result() { [ -n "${LANES_RESULT_FILE:-}" ] && printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$lane" "$@" >>"$LANES_RESULT_FILE"; return 0; }
 case "$lane" in
@@ -177,6 +187,7 @@ trap 'exit 143' TERM
 # One run finished: print its log and count a failure.
 run_done() {
     local pid=$1 rc=$2 p keep=()
+    [ "${run_slot[$pid]:-0}" = 0 ] || slot_pid[${run_slot[$pid]}]=""
     echo "### ${run_name[$pid]}"
     cat "${run_log[$pid]}"
     if ((rc == 0)); then
@@ -184,7 +195,9 @@ run_done() {
             "${run_key[$pid]}" "$lane" "${run_name[$pid]}" "${run_crate[$pid]}" "${run_kind[$pid]}"
         result "${run_variant[$pid]}" "${run_crate[$pid]}" "${run_kind[$pid]}" "${run_name[$pid]}" pass "${run_key[$pid]:--}"
     else
-        echo "FAILED: ${run_name[$pid]} (exit $rc)"
+        # Slow (124), stalled (125) and starved (75, runnable at the wall backstop
+        # but not given the CPU) are red alike, named by scripts/gate_case.py; nothing reruns.
+        echo "FAILED: ${run_name[$pid]} (exit $rc$( ((rc == 75)) && echo ", starved at the wall backstop"))"
         fail=$((fail + 1))
         result "${run_variant[$pid]}" "${run_crate[$pid]}" "${run_kind[$pid]}" "${run_name[$pid]}" fail "${run_key[$pid]:--}"
     fi
@@ -208,8 +221,20 @@ queue() {
     shift
     while ((${#run_pids[@]} >= runs_max)); do wait_one; done
     log=$(mktemp "$run_dir/run.XXXXXX")
-    setsid env "${envs[@]}" "$@" >"$log" 2>&1 </dev/null &
+    local bkey="run:$lane:$variant:$crate:$kind" slot=0
+    # Each run side by side resolves in a cargo home of its own (scripts/cargo-home.sh
+    # runs), so none waits on another's package-cache lock; every home reads the
+    # dependencies' sources at the build's path, so nothing is rebuilt.
+    if [ -n "${EIDOS_CARGO_RUN_HOMES:-}" ]; then
+        for slot in $(seq 1 "$runs_max"); do [ -z "${slot_pid[$slot]:-}" ] && break; done
+        [ -d "$EIDOS_CARGO_RUN_HOMES/s$slot" ] || { echo "FAILED: no cargo home $EIDOS_CARGO_RUN_HOMES/s$slot for run $name"; exit 1; }
+        envs+=("CARGO_HOME=$EIDOS_CARGO_RUN_HOMES/s$slot")
+    fi
+    setsid python3 scripts/gate_case.py run --key "$bkey" --stall "$run_stall" --wall "$run_wall" -- \
+        env "${envs[@]}" "$@" >"$log" 2>&1 </dev/null &
     run_pids+=("$!")
+    run_slot[$!]=$slot
+    ((slot == 0)) || slot_pid[$slot]=$!
     run_name[$!]=$name
     run_log[$!]=$log
     run_t0[$!]=$SECONDS
@@ -332,7 +357,7 @@ lane_aarch64() {
 
 lane_armv7() {
     local t=armv7-unknown-linux-musleabihf c expect
-    export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_RUSTFLAGS="-C linker=rust-lld -C linker-flavor=ld.lld"
+    export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_RUSTFLAGS="-C linker=rust-lld -C linker-flavor=ld.lld -C target-cpu=cortex-a7"
     export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_RUNNER="$PWD/scripts/qemu-token.sh $PWD/scripts/qemu-arm.sh"
     for c in "${crates[@]}"; do
         # eidos-core's math::tests::exact_functions_match_std_bit_for_bit fails
@@ -408,6 +433,9 @@ lane_rvv() {
             fi
             step cargo clippy --target $t --all-targets --no-default-features --features "${std}rvv" -p "$c" -- -D warnings
             build_tests $t --no-default-features --features "${std}rvv" -p "$c"
+            # Known gap: no vlen=1024 point (no targeted board runs RVV at 1024, and a
+            # lane costs gate time). Its strip boundaries would be covered by the
+            # kernel tests' existing lengths 1000, 1281 and 1283 if one were added.
             for run in "v128:rv64,v=true,vlen=128:1" "v256:rv64,v=true,vlen=256:1" "v512:rv64,v=true,vlen=512:1" "voff:rv64,v=false:0"; do
                 variant=${run%%:*}
                 cpu=${run#*:}

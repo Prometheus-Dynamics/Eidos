@@ -244,7 +244,7 @@ pub(super) fn convolve_int_cpu(input: &Input) -> Output {
                 let src = frame_for(&variant, pad);
                 let mut dst = luma_dst(variant.w, variant.h, pad);
                 let result = ConvolveLuma::new(config).apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                 });
                 outcome(result.map(|_| tight_bytes(dst.as_frame(), variant.w, variant.h)))
@@ -346,7 +346,7 @@ pub(super) fn convolve_f32_cpu(input: &Input) -> Output {
                 let mut dst = luma_dst(variant.w, variant.h, pad);
                 let plan = F32KernelPlan::new(config.clone()).expect("plan");
                 let result = ConvolveLumaF32::new(plan).apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                 });
                 outcome(result.map(|_| tight_bytes(dst.as_frame(), variant.w, variant.h)))
@@ -361,7 +361,7 @@ pub(super) fn convolve_f32_cpu(input: &Input) -> Output {
 fn pyramid_cpu_levels(variant: &Variant, levels: usize, border: BorderMode, pad: usize) -> Vec<u8> {
     let src = frame_for(variant, pad);
     let result = ImagePyramid::new(ImagePyramidConfig { levels, border })
-        .apply(FrameToOwnedPyramidArgs { src: &src });
+        .apply(FrameToOwnedPyramidArgs { src: (&src).into() });
     outcome(result.map(|output| {
         let mut out = vec![output.levels.len() as u8];
         for level in &output.levels {
@@ -444,7 +444,7 @@ fn edge_cpu_bytes(variant: &Variant, config: EdgeConfig, pad: usize) -> Vec<u8> 
     let src = frame_for(variant, pad);
     let mut dst = edge_dst(variant.w, variant.h, pad);
     let result = EdgeLuma::new(config).apply(EdgeArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     });
     outcome(result.map(|_| tight_bytes(dst.as_frame(), variant.w, variant.h)))
@@ -486,7 +486,7 @@ pub(super) fn sobel_edges_cpu(input: &Input) -> Output {
             let mut dst = edge_dst(variant.w, variant.h, pad);
             SobelEdges::new()
                 .apply(EdgeArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                 })
                 .expect("sobel");
@@ -555,7 +555,7 @@ fn gradient_cpu_case(
     let mut magnitude = edge_dst(variant.w, variant.h, pad);
     let mut orient = luma_dst(variant.w, variant.h, pad);
     let result = GradientOutput::new(config).apply(GradientOutputArgs {
-        src: &src,
+        src: (&src).into(),
         magnitude: &mut magnitude,
         orientation: if orientation { Some(&mut orient) } else { None },
     });
@@ -610,7 +610,7 @@ pub(super) fn canny_cpu(input: &Input) -> Output {
                 let src = frame_for(&variant, pad);
                 let mut dst = edge_dst(variant.w, variant.h, pad);
                 let result = Canny::new(config).apply(EdgeArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                 });
                 outcome(result.map(|_| tight_bytes(dst.as_frame(), variant.w, variant.h)))
@@ -655,7 +655,7 @@ pub(super) fn log_cpu(input: &Input) -> Output {
                 let src = frame_for(&variant, pad);
                 let mut dst = edge_dst(variant.w, variant.h, pad);
                 let result = LaplacianOfGaussian::new(config).apply(EdgeArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                 });
                 outcome(result.map(|_| tight_bytes(dst.as_frame(), variant.w, variant.h)))
@@ -705,7 +705,7 @@ pub(super) fn dog_cpu(input: &Input) -> Output {
                 let src = frame_for(&variant, pad);
                 let mut dst = luma_dst(variant.w, variant.h, pad);
                 let result = DifferenceOfGaussians::new(config).apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                 });
                 outcome(result.map(|_| tight_bytes(dst.as_frame(), variant.w, variant.h)))

@@ -16,7 +16,8 @@
 # below it passes and says BETTER (refresh the baseline with UPDATE=1 when
 # that is the intended change). Cases missing from the baseline print NEW.
 # Builds `op_metrics` (aarch64-unknown-linux-musl, neon,simd, release with
-# symbols) and the host `qemu_icount` into CARGO_TARGET_DIR. Needs
+# symbols) and the host `qemu_icount` into CARGO_TARGET_DIR (and, for the
+# case-isolation probe, a second op_metrics without the frame rows). Needs
 # qemu-aarch64-static. JOBS cases run at once (default 4); OPM_TMP holds the
 # trace FIFOs (default: the target dir).
 set -euo pipefail
@@ -49,11 +50,48 @@ if [ -z "${OPS:-}" ] && [ -z "${UPDATE:-}" ] && [ -f docs/op-icount-baseline.csv
 fi
 export CARGO_PROFILE_RELEASE_STRIP=none
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=${CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER:-rust-lld}
-cargo build -q --release --target aarch64-unknown-linux-musl -p eidos-benches \
-    --bin op_metrics --features op-metrics,neon,simd
+BIN="$T/aarch64-unknown-linux-musl/release/op_metrics"
+build_op_metrics() {
+    cargo build -q --release --target aarch64-unknown-linux-musl -p eidos-benches \
+        --bin op_metrics --features op-metrics,neon,simd
+}
 cargo build -q --release -p eidos-benches --bin qemu_icount --features op-metrics
 export OPM_TMP=${OPM_TMP:-$T}
+# Case isolation (docs/op-metrics.md#case-isolation): a build that drops the
+# frame rows from the dispatcher (EIDOS_ISOLATION_PROBE) must count these
+# cases exactly as the full build does. A count that moves when an unrelated
+# row goes away measures LTO placement, not the op. Exact equality, no TOL.
+# These ops come from six runners and none of them is one of the noisy six.
+# ISOLATION=0 skips the probe; UPDATE runs skip it too.
+ISOLATION_OPS="temporal.smooth_detections aruco.decode_quad aruco.sample_bit_grid sampling.extract_patch motion.sparse_lucas_kanade motion.dense_block_matching draw.draw_component_labels color.bayer_to_luma"
+if [ -z "${UPDATE:-}" ] && [ "${ISOLATION:-1}" != 0 ]; then
+    EIDOS_ISOLATION_PROBE=1 build_op_metrics
+    mv "$BIN" "$BIN.probe"
+    build_op_metrics
+    iso_fail=0
+    for op in $ISOLATION_OPS; do
+        count() {
+            "$T/release/qemu_icount" --isa aarch64 -- qemu-aarch64-static -cpu cortex-a76 \
+                "$1" marked --op "$op" --size 1280x800 | sed -n 's/^QIC diff insns=\([0-9-]*\) .*/\1/p'
+        }
+        full=$(count "$BIN")
+        probe=$(count "$BIN.probe")
+        if [ -n "$full" ] && [ "$full" = "$probe" ]; then
+            echo "ISOLATED $op $full"
+        else
+            echo "NOT-ISOLATED $op full=${full:-error} without-frame-rows=${probe:-error}"
+            iso_fail=1
+        fi
+    done
+    rm -f "$BIN.probe"
+    if [ "$iso_fail" != 0 ]; then
+        echo "OP_ICOUNT_ISOLATION failed: a case's count depends on the frame rows" >&2
+        exit 1
+    fi
+else
+    build_op_metrics
+fi
 python3 -I scripts/op-metrics.py check --backend aarch64 --cpu cortex-a76 \
-    --bin "$T/aarch64-unknown-linux-musl/release/op_metrics" \
+    --bin "$BIN" \
     --icount "$T/release/qemu_icount" \
     --baseline docs/op-icount-baseline.csv --tol "$TOL" -j "$JOBS" "${args[@]}"

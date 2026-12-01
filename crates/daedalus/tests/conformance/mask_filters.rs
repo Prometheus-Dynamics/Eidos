@@ -173,7 +173,7 @@ pub(super) fn flood_cpu(input: &Input) -> Output {
                 let mut dst = mask_frame(&vec![7; w * h], w, h);
                 ToleranceLumaFloodFill::new(LumaFloodFillConfig { tolerance, output })
                     .apply(LumaFloodFillArgs {
-                        src: &luma,
+                        src: (&luma).into(),
                         dst: &mut dst,
                         seed_x,
                         seed_y,
@@ -221,7 +221,7 @@ pub(super) fn gradient_gate_cpu(input: &Input) -> Output {
                 })
                 .apply(GradientGateArgs {
                     mask: args.mask,
-                    gray: &gray,
+                    gray: (&gray).into(),
                 })
                 .expect("gradient gate")
             }));

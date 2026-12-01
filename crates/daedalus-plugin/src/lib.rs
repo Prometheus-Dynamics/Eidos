@@ -31,6 +31,7 @@ mod __eidos_plugin_export {
         name: eidos_daedalus::PLUGIN_ID,
         backends: &["eidos.cpu"],
         nodes: &NODES,
+        made: &[],
         codecs: &[],
         produce: None,
     });

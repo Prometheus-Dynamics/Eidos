@@ -1,7 +1,8 @@
 pub(crate) use super::*;
+use eidos_core::FrameRef;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
-pub(crate) fn validate_roi(frame: &eidos_core::FrameLease, roi: FrameRoi) -> EidosResult<()> {
+pub(crate) fn validate_roi(frame: FrameRef<'_>, roi: FrameRoi) -> EidosResult<()> {
     if roi.width == 0
         || roi.height == 0
         || roi.x.saturating_add(roi.width) > frame.descriptor().width
@@ -17,7 +18,7 @@ pub(crate) fn validate_roi(frame: &eidos_core::FrameLease, roi: FrameRoi) -> Eid
 pub(crate) fn mask_packed_roi(
     config: &ColorMaskConfig,
     channels: PackedChannels,
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     dst: &mut eidos_core::MaskFrame,
     roi: FrameRoi,
 ) -> EidosResult<()> {
@@ -54,7 +55,7 @@ pub(crate) fn mask_packed_roi(
 }
 
 pub(crate) fn histogram_roi(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     channels: PackedChannels,
     roi: FrameRoi,
     histograms: &mut [[u32; 256]; 4],
@@ -92,7 +93,7 @@ pub(crate) fn histogram_roi(
 }
 
 pub(crate) fn stats_roi(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     channels: PackedChannels,
     roi: FrameRoi,
 ) -> EidosResult<ColorStatsResult> {
@@ -119,7 +120,7 @@ pub(crate) fn stats_roi(
 }
 
 pub(crate) fn stats_masked(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     channels: PackedChannels,
     mask: &eidos_core::MaskFrame,
 ) -> EidosResult<ColorStatsResult> {

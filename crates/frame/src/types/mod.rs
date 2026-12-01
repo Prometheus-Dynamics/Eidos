@@ -1,6 +1,6 @@
 use crate::{
     BitDepth, ColorSpace, FormatInfo, FourCc, FrameLease, FrameLeaseDescriptor, FrameMutability,
-    FrameResidency, PackedChannelOrder, RasterRole, Storage,
+    FrameRef, FrameResidency, PackedChannelOrder, RasterRole, Storage,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
@@ -386,13 +386,13 @@ pub struct YuvChroma {
 
 #[derive(Clone, Copy)]
 pub struct LumaSource<'a> {
-    pub(crate) frame: &'a FrameLease,
+    pub(crate) frame: FrameRef<'a>,
     pub(crate) kind: LumaSourceKind,
 }
 
 #[derive(Clone, Copy)]
 pub struct PackedColorSource<'a> {
-    pub(crate) frame: &'a FrameLease,
+    pub(crate) frame: FrameRef<'a>,
     pub(crate) channels: PackedChannels,
 }
 
@@ -481,7 +481,7 @@ pub struct FrameRoi {
 
 #[derive(Clone, Copy)]
 pub struct FrameRoiView<'a> {
-    pub(crate) frame: &'a FrameLease,
+    pub(crate) frame: FrameRef<'a>,
     pub(crate) roi: FrameRoi,
     pub(crate) format_class: FrameFormatClass,
 }
@@ -511,7 +511,7 @@ pub struct RoiPackedColorRow<'a> {
 }
 
 pub struct LumaRows<'a> {
-    pub(crate) frame: &'a FrameLease,
+    pub(crate) frame: FrameRef<'a>,
     pub(crate) visible: eidos_core::VisibleRows<'a>,
     pub(crate) width: usize,
     pub(crate) kind: LumaSourceKind,

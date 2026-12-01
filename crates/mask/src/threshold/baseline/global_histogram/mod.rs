@@ -483,7 +483,7 @@ impl Drop for HistogramShard<'_> {
 /// serial route does. Counts are integers, so shard order never matters.
 #[cfg(not(all(feature = "rayon", not(target_pointer_width = "32"))))]
 pub(crate) fn histogram_threshold_parallel(
-    _src: &eidos_core::FrameLease,
+    _src: FrameRef<'_>,
     _rows: &eidos_frame::LumaRows<'_>,
     _dst: &mut eidos_core::FrameLease,
     _histogram: &mut [u32; 256],
@@ -494,7 +494,7 @@ pub(crate) fn histogram_threshold_parallel(
 
 #[cfg(all(feature = "rayon", not(target_pointer_width = "32")))]
 pub(crate) fn histogram_threshold_parallel(
-    src: &eidos_core::FrameLease,
+    src: FrameRef<'_>,
     rows: &eidos_frame::LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
     histogram: &mut [u32; 256],

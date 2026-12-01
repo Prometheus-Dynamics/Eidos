@@ -1,6 +1,7 @@
+use crate::camera::{project_camera_point_with, with_lens_distortion};
 use crate::{
     CalibrationSolveError, CameraCalibration, FixedIntrinsicsSolver, PixelCoordinate, Point3,
-    ReprojectionResiduals, RobustLoss, SolverDiagnostics, project_camera_point,
+    ReprojectionResiduals, RobustLoss, SolverDiagnostics,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
@@ -48,17 +49,19 @@ pub fn reprojection_error(
 ) -> f64 {
     let mut sum = 0.0;
     let mut count = 0u64;
-    for (object, image) in object_points.iter().zip(image_points.iter()) {
-        let Some(projected) = project_camera_point(*object, calibration) else {
-            continue;
-        };
-        let du = projected.u - image.u;
-        let dv = projected.v - image.v;
-        if du.is_finite() && dv.is_finite() {
-            sum += du * du + dv * dv;
-            count += 1;
+    with_lens_distortion!(calibration.lens_model, |distort| {
+        for (object, image) in object_points.iter().zip(image_points.iter()) {
+            let Some(projected) = project_camera_point_with(*object, &calibration, distort) else {
+                continue;
+            };
+            let du = projected.u - image.u;
+            let dv = projected.v - image.v;
+            if du.is_finite() && dv.is_finite() {
+                sum += du * du + dv * dv;
+                count += 1;
+            }
         }
-    }
+    });
     if count == 0 {
         return 0.0;
     }
@@ -85,17 +88,20 @@ pub fn reprojection_residuals_into(
 ) {
     out.residuals.clear();
     let mut sum = 0.0;
-    for (object, image) in object_points.iter().zip(image_points.iter()) {
-        let Some(projected) = project_camera_point(*object, calibration) else {
-            continue;
-        };
-        let du = projected.u - image.u;
-        let dv = projected.v - image.v;
-        if du.is_finite() && dv.is_finite() {
-            out.residuals.push((du, dv));
-            sum += du * du + dv * dv;
+    // The lens model is matched once, not per point (ISOLATED-RISES-FIX).
+    with_lens_distortion!(calibration.lens_model, |distort| {
+        for (object, image) in object_points.iter().zip(image_points.iter()) {
+            let Some(projected) = project_camera_point_with(*object, &calibration, distort) else {
+                continue;
+            };
+            let du = projected.u - image.u;
+            let dv = projected.v - image.v;
+            if du.is_finite() && dv.is_finite() {
+                out.residuals.push((du, dv));
+                sum += du * du + dv * dv;
+            }
         }
-    }
+    });
     out.rms = if out.residuals.is_empty() {
         0.0
     } else {

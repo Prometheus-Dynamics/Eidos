@@ -286,7 +286,7 @@ fn main() -> BenchResult<()> {
         raw.read_exact(&mut pixels)?;
         let frame = Arc::new(lease(&pixels, index as u64, &pool, args.companions)?);
         let out = features_track_impl(
-            frame,
+            &frame,
             None,
             args.detect,
             args.follow,

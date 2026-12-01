@@ -26,12 +26,12 @@ impl<'a> GridSource<'a> {
         }
     }
 
-    pub(crate) fn from_frame(frame: &'a FrameLease) -> EidosResult<Self> {
+    pub(crate) fn from_frame(frame: FrameRef<'a>) -> EidosResult<Self> {
         if let Some(plane) = StridedLumaGuard::from_frame(frame)? {
             return Ok(Self::Plane(plane));
         }
         Ok(Self::Rows(
-            luma_source(frame, LumaPolicy::PreferNative)?.rows()?,
+            luma_source_ref(frame, LumaPolicy::PreferNative)?.rows()?,
         ))
     }
 
@@ -1028,6 +1028,7 @@ pub(crate) fn key_bit_for_index(index: usize, byte_count: usize) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eidos_core::FrameLease;
 
     /// The sorted-sweep Otsu the counting form replaces (exact integer
     /// cross-multiply on scalar targets, `f32` on AArch64 NEON to match
@@ -1273,7 +1274,7 @@ mod tests {
                     }
                 }
             });
-        let guard = StridedLumaGuard::from_frame(&frame)
+        let guard = StridedLumaGuard::from_frame((&frame).into())
             .expect("plane")
             .expect("luma");
         let plane = guard.as_strided();
@@ -1465,7 +1466,7 @@ mod tests {
         let id = 31;
         let (frame, quad, bytes) = steep_tag_frame(id);
         let source = GridSource::Plane(
-            StridedLumaGuard::from_frame(&frame)
+            StridedLumaGuard::from_frame((&frame).into())
                 .expect("plane")
                 .expect("luma"),
         );
@@ -1499,7 +1500,7 @@ mod tests {
         let quads = crate::ArucoQuads { items: vec![quad] };
         let detections = decoder
             .apply(crate::DecodeQuadsArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 quads: &quads,
             })
             .expect("decode");
@@ -1515,7 +1516,7 @@ mod tests {
         validator
             .apply_into(
                 crate::MarkerValidateArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     detections: &detections,
                 },
                 &mut out,
@@ -1555,7 +1556,7 @@ mod tests {
         let id = 0;
         let (frame, quad, _) = steep_tag_frame_of(kind, id);
         let source = GridSource::Plane(
-            StridedLumaGuard::from_frame(&frame)
+            StridedLumaGuard::from_frame((&frame).into())
                 .expect("plane")
                 .expect("luma"),
         );
@@ -1589,7 +1590,7 @@ mod tests {
         let quads = crate::ArucoQuads { items: vec![quad] };
         let detections = decoder
             .apply(crate::DecodeQuadsArgs {
-                frame: &frame,
+                frame: (&frame).into(),
                 quads: &quads,
             })
             .expect("decode");

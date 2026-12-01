@@ -455,7 +455,7 @@ fn tolerance_luma_flood_fill_on_grey_frames_matches_a_breadth_first_search() {
             });
             let filled = flood
                 .apply(LumaFloodFillArgs {
-                    src: &frame,
+                    src: (&frame).into(),
                     dst: &mut dst,
                     seed_x: seed_x as u32,
                     seed_y: seed_y as u32,
@@ -500,7 +500,7 @@ fn tolerance_luma_flood_fill_uses_frame_luma_policy() {
 
         let filled = flood
             .apply(LumaFloodFillArgs {
-                src: &frame,
+                src: (&frame).into(),
                 dst: &mut dst,
                 seed_x: 1,
                 seed_y: 0,

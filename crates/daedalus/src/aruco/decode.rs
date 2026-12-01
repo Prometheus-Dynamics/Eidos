@@ -11,20 +11,21 @@ use eidos_aruco::{
     MarkerValidationConfig, MarkerValidator, QuadDecodePolicy, QuadDetectionDecoder,
     ValidatedDetections, dictionary,
 };
-use eidos_core::FrameLease;
+use eidos_core::FrameRef;
 
 use super::params::{Dictionary, Sampler};
+use crate::frames::{StyxFrame, read_frame};
 use crate::support::{CachedStage, OutputPool, frame_size, node_error};
 use crate::types::{Detections, Quads, RefinedCorners, RejectedMarkers};
 
 /// Errors when `frame` is not the frame the coordinates refer to.
-fn check_frame(ctx: &Ctx, frame: &FrameLease, width: u32, height: u32) -> Result<(), Fault> {
-    if frame_size(frame) == (width, height) {
+fn check_frame(ctx: &Ctx, frame: FrameRef<'_>, width: u32, height: u32) -> Result<(), Fault> {
+    if frame_size(&frame) == (width, height) {
         Ok(())
     } else {
         ctx.detail_fmt(format_args!(
             "frame is {:?} but the markers are in a {width}x{height} frame",
-            frame_size(frame)
+            frame_size(&frame)
         ));
         Err(Fault {
             code: 1,
@@ -124,18 +125,20 @@ pub struct DecodeState {
 #[node(
     id = "eidos:aruco.decode",
     summary = "ArUco/AprilTag decode: bit-grid sampling and dictionary lookup",
-    inputs(port(name = frame, type_key = "styx:framelease"), "quads", config = DecodeConfig),
+    inputs("frame", "quads", config = DecodeConfig),
     outputs("detections"),
     state(DecodeState),
     shareable
 )]
 pub fn decode(
-    frame: &FrameLease,
+    frame: &StyxFrame,
     quads: &Quads,
     config: DecodeConfig,
     state: &mut DecodeState,
     ctx: &Ctx,
 ) -> Result<Arc<Detections>, Fault> {
+    let read = read_frame(frame).map_err(node_error)?;
+    let frame = read.frame_ref();
     check_frame(ctx, frame, quads.frame_width, quads.frame_height)?;
     let DecodeState { stage, outputs } = state;
     let decoder = stage.get(config, DecodeConfig::decoder);
@@ -279,18 +282,20 @@ pub struct ValidateState {
 #[node(
     id = "eidos:aruco.validate",
     summary = "ArUco/AprilTag marker validation gates",
-    inputs(port(name = frame, type_key = "styx:framelease"), "detections", config = ValidateConfig),
+    inputs("frame", "detections", config = ValidateConfig),
     outputs("detections", "rejected"),
     state(ValidateState),
     shareable
 )]
 pub fn validate(
-    frame: &FrameLease,
+    frame: &StyxFrame,
     detections: &Detections,
     config: ValidateConfig,
     state: &mut ValidateState,
     ctx: &Ctx,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>), Fault> {
+    let read = read_frame(frame).map_err(node_error)?;
+    let frame = read.frame_ref();
     check_frame(ctx, frame, detections.frame_width, detections.frame_height)?;
     let ValidateState {
         stage,
@@ -434,18 +439,20 @@ pub struct RefineState {
 #[node(
     id = "eidos:aruco.refine",
     summary = "ArUco/AprilTag sub-pixel corner refinement",
-    inputs(port(name = frame, type_key = "styx:framelease"), "detections", config = RefineConfig),
+    inputs("frame", "detections", config = RefineConfig),
     outputs("refined_corners"),
     state(RefineState),
     shareable
 )]
 pub fn refine(
-    frame: &FrameLease,
+    frame: &StyxFrame,
     detections: &Detections,
     config: RefineConfig,
     state: &mut RefineState,
     ctx: &Ctx,
 ) -> Result<Arc<RefinedCorners>, Fault> {
+    let read = read_frame(frame).map_err(node_error)?;
+    let frame = read.frame_ref();
     check_frame(ctx, frame, detections.frame_width, detections.frame_height)?;
     let RefineState { stage, outputs } = state;
     let refiner = stage.get(config, |config| CornerRefiner::new(config.stage_config()));

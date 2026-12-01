@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use daedalus_cpu_author::{Ctx, Fault};
-use eidos_core::{EidosError, FrameLease};
+use eidos_core::{EidosError, FrameLease, FrameRef, MediaFormat};
 
 /// Most outputs a node keeps for reuse; more in flight than this and the
 /// oldest is replaced instead of kept.
@@ -99,16 +99,44 @@ pub(crate) fn detail_fault(ctx: &Ctx, reason: &'static str, detail: &str) -> Fau
     Fault { code: 1, reason }
 }
 
-/// An Eidos error as a node fault (without context detail).
-pub(crate) fn node_error(_error: EidosError) -> Fault {
-    Fault {
-        code: 1,
-        reason: "eidos operation failed",
+/// An Eidos error as a node fault: its variant's stable code and reason
+/// ([`crate::faults::fault_of`]).
+pub(crate) fn node_error(error: EidosError) -> Fault {
+    crate::faults::fault_of(&error)
+}
+
+/// A frame whose visible size [`frame_size`] reads: an Eidos lease or a
+/// borrowed [`FrameRef`].
+pub(crate) trait FrameFormat {
+    fn media_format(&self) -> &MediaFormat;
+}
+
+impl FrameFormat for FrameLease {
+    fn media_format(&self) -> &MediaFormat {
+        self.format()
+    }
+}
+
+impl FrameFormat for FrameRef<'_> {
+    fn media_format(&self) -> &MediaFormat {
+        self.format()
+    }
+}
+
+impl<T: FrameFormat + ?Sized> FrameFormat for &T {
+    fn media_format(&self) -> &MediaFormat {
+        (**self).media_format()
+    }
+}
+
+impl<T: FrameFormat + ?Sized> FrameFormat for Arc<T> {
+    fn media_format(&self) -> &MediaFormat {
+        (**self).media_format()
     }
 }
 
 /// Visible size of `frame` in pixels.
-pub(crate) fn frame_size(frame: &FrameLease) -> (u32, u32) {
-    let resolution = frame.format().resolution;
+pub(crate) fn frame_size(frame: &impl FrameFormat) -> (u32, u32) {
+    let resolution = frame.media_format().resolution;
     (resolution.width.get(), resolution.height.get())
 }

@@ -21,7 +21,6 @@
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use daedalus::prelude::{Config, LoadOptions, LoadedHost, Registry, plan};
 use daedalus_cpu::CpuBackend;
@@ -69,8 +68,9 @@ fn run(
         ColorRange::Full,
     );
     let frame = frame_from_visible_bytes(format, timestamp, pixels).expect("frame");
+    let frame = eidos_daedalus::frames::styx_frame(frame).expect("frame value");
     host.host()
-        .feed_typed(ports::FRAME, Arc::new(frame))
+        .feed_foreign(ports::FRAME, frame.into_handle())
         .expect("feed frame");
     host.step().expect("tick");
     let detections = host

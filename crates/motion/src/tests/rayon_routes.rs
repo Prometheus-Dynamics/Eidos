@@ -67,8 +67,8 @@ fn rayon_threshold_difference_matches_serial() {
                     let mut dst = motion_mask(width, height, if threads == 1 { 0 } else { 3 });
                     for _ in 0..2 {
                         op.apply(FrameDifferenceArgs {
-                            prev: &prev,
-                            current: &current,
+                            prev: (&prev).into(),
+                            current: (&current).into(),
                             dst: &mut dst,
                         })
                         .expect("threshold difference");

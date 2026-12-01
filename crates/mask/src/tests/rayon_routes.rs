@@ -120,7 +120,13 @@ fn rayon_window_thresholds_match_serial() {
                     planned(BALANCED, width, height)
                 }
             },
-            |op, src, dst| op.apply(ThresholdArgs { src, dst }).expect("apply"),
+            |op, src, dst| {
+                op.apply(ThresholdArgs {
+                    src: src.into(),
+                    dst,
+                })
+                .expect("apply")
+            },
         );
     }
     check_with(
@@ -139,15 +145,27 @@ fn rayon_window_thresholds_match_serial() {
             }
         },
         |op, src, dst| {
-            op.apply_with_polarity(ThresholdArgs { src, dst }, ThresholdPolarity::BinaryInv)
-                .expect("apply")
+            op.apply_with_polarity(
+                ThresholdArgs {
+                    src: src.into(),
+                    dst,
+                },
+                ThresholdPolarity::BinaryInv,
+            )
+            .expect("apply")
         },
     );
     for offset in [5, -3] {
         check(
             "adaptive gaussian",
             || AdaptiveGaussianThreshold::new(AdaptiveThresholdConfig { radius: 3, offset }),
-            |op, src, dst| op.apply(ThresholdArgs { src, dst }).expect("apply"),
+            |op, src, dst| {
+                op.apply(ThresholdArgs {
+                    src: src.into(),
+                    dst,
+                })
+                .expect("apply")
+            },
         );
     }
     for (radius, sensitivity_milli) in [(8, 150), (2, 0)] {
@@ -159,7 +177,13 @@ fn rayon_window_thresholds_match_serial() {
                     sensitivity_milli,
                 })
             },
-            |op, src, dst| op.apply(ThresholdArgs { src, dst }).expect("apply"),
+            |op, src, dst| {
+                op.apply(ThresholdArgs {
+                    src: src.into(),
+                    dst,
+                })
+                .expect("apply")
+            },
         );
     }
 }
@@ -171,22 +195,46 @@ fn rayon_local_statistics_thresholds_match_serial() {
         check(
             "Sauvola",
             || SauvolaThreshold::new(config),
-            |op, src, dst| op.apply(ThresholdArgs { src, dst }).expect("apply"),
+            |op, src, dst| {
+                op.apply(ThresholdArgs {
+                    src: src.into(),
+                    dst,
+                })
+                .expect("apply")
+            },
         );
         check(
             "Niblack",
             || NiblackThreshold::new(config),
-            |op, src, dst| op.apply(ThresholdArgs { src, dst }).expect("apply"),
+            |op, src, dst| {
+                op.apply(ThresholdArgs {
+                    src: src.into(),
+                    dst,
+                })
+                .expect("apply")
+            },
         );
         check(
             "integral Sauvola",
             || IntegralSauvolaThreshold::new(config),
-            |op, src, dst| op.apply(ThresholdArgs { src, dst }).expect("apply"),
+            |op, src, dst| {
+                op.apply(ThresholdArgs {
+                    src: src.into(),
+                    dst,
+                })
+                .expect("apply")
+            },
         );
         check(
             "integral Niblack",
             || IntegralNiblackThreshold::new(config),
-            |op, src, dst| op.apply(ThresholdArgs { src, dst }).expect("apply"),
+            |op, src, dst| {
+                op.apply(ThresholdArgs {
+                    src: src.into(),
+                    dst,
+                })
+                .expect("apply")
+            },
         );
     }
     check(
@@ -199,17 +247,31 @@ fn rayon_local_statistics_thresholds_match_serial() {
                 confidence_margin: 4,
             })
         },
-        |op, src, dst| op.apply(ThresholdArgs { src, dst }).expect("apply"),
+        |op, src, dst| {
+            op.apply(ThresholdArgs {
+                src: src.into(),
+                dst,
+            })
+            .expect("apply")
+        },
     );
 }
 
 #[test]
 fn rayon_histogram_thresholds_match_serial() {
     check("Otsu", OtsuThreshold::new, |op, src, dst| {
-        op.apply(OtsuThresholdArgs { src, dst }).expect("apply");
+        op.apply(OtsuThresholdArgs {
+            src: src.into(),
+            dst,
+        })
+        .expect("apply");
     });
     check("triangle", TriangleThreshold::new, |op, src, dst| {
-        op.apply(OtsuThresholdArgs { src, dst }).expect("apply");
+        op.apply(OtsuThresholdArgs {
+            src: src.into(),
+            dst,
+        })
+        .expect("apply");
     });
 }
 
@@ -417,8 +479,11 @@ fn rayon_mask_pixel_ops_match_serial() {
             } else {
                 &gray_small
             };
-            op.apply(GradientGateArgs { mask: dst, gray })
-                .expect("gradient gate")
+            op.apply(GradientGateArgs {
+                mask: dst,
+                gray: gray.into(),
+            })
+            .expect("gradient gate")
         },
     );
 }

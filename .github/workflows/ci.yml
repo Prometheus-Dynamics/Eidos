@@ -31,7 +31,7 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.99.0
+        uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: rustfmt, clippy
 
@@ -62,13 +62,13 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.99.0
+        uses: dtolnay/rust-toolchain@1.100.1
 
       - name: Cache Rust artifacts
         uses: Swatinem/rust-cache@v2
 
       - name: Run release-only tests
-        run: cargo test --release --locked -p eidos-daedalus --test mapping_live -- --ignored
+        run: cargo test --release --locked -p eidos-daedalus --test mapping_live_alloc -- --ignored
 
   rayon-rows:
     # Its own job: the Rayon builds share no Eidos crate with the workspace
@@ -80,7 +80,7 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.99.0
+        uses: dtolnay/rust-toolchain@1.100.1
 
       - name: Cache Rust artifacts
         uses: Swatinem/rust-cache@v2
@@ -98,7 +98,7 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.99.0
+        uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: rustfmt, clippy
 
@@ -127,7 +127,7 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.99.0
+        uses: dtolnay/rust-toolchain@1.100.1
 
       - name: Cache Rust artifacts
         uses: Swatinem/rust-cache@v2
@@ -149,7 +149,7 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.99.0
+        uses: dtolnay/rust-toolchain@1.100.1
 
       - name: Cache Rust artifacts
         uses: Swatinem/rust-cache@v2
@@ -198,7 +198,7 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.99.0
+        uses: dtolnay/rust-toolchain@1.100.1
         with:
           targets: aarch64-unknown-linux-gnu
 

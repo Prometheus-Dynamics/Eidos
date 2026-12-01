@@ -1,8 +1,8 @@
 diff --git a/crates/mapping/src/calibrate.rs b/crates/mapping/src/calibrate.rs
-index fd0e63ef..36ec6ac6 100644
+index 87beec3c..38552a3e 100644
 --- a/crates/mapping/src/calibrate.rs
 +++ b/crates/mapping/src/calibrate.rs
-@@ -880,7 +880,11 @@ mod tests {
+@@ -959,7 +959,11 @@ mod tests {
                  return None;
              }
          }
@@ -16,7 +16,7 @@ index fd0e63ef..36ec6ac6 100644
  
      /// Feeds `frames` frames at `fps`, the tag at `pose_of(view)` for the view
 diff --git a/crates/mapping/src/mapper.rs b/crates/mapping/src/mapper.rs
-index 408c37c1..7ed4f636 100644
+index 0507a08c..b3a4e00d 100644
 --- a/crates/mapping/src/mapper.rs
 +++ b/crates/mapping/src/mapper.rs
 @@ -5,6 +5,8 @@
@@ -27,46 +27,36 @@ index 408c37c1..7ed4f636 100644
 +    pub(crate) sigma_px: f64,
  }
  use crate::api::{
-     AlignmentState, CalibrationInfo, CameraSetup, FrameInput, FrameOutput, Hypothesis,
-@@ -206,21 +208,61 @@ pub(crate) fn detect_tags(
- /// The sightings of a detector output: its kept detections with their
- /// refined corners, in the detector's marker order.
- pub(crate) fn sightings_of(out: &TrackedTagOutput) -> Vec<Sighting> {
-+    let mut seen = sightings_raw(out);
-+    if exp_knobs().4 as u32 & 8 != 0 && !seen.is_empty() {
+     AlignmentState, CalibrationInfo, CameraSetup, FrameInput, FrameOutput, FrameSource, HalfLevel,
+@@ -229,14 +231,49 @@ fn sightings_into(out: &TrackedTagOutput, sightings: &mut Vec<Sighting>) {
+             .items
+             .iter()
+             .zip(&out.refined.items)
+-            .map(|(d, r)| Sighting {
+-                id: d.id,
+-                corners: r.corners.map(|p| PixelCoordinate {
++            .map(|(d, r)| {
++                let corners = r.corners.map(|p| PixelCoordinate {
+                     u: f64::from(p.x),
+                     v: f64::from(p.y),
+-                }),
++                });
++                Sighting {
++                    id: d.id,
++                    corners,
++                    sigma_px: sighting_sigma_px(&corners, d.hamming_distance),
++                }
+             }),
+     );
++    if exp_knobs().4 as u32 & 8 != 0 && !sightings.is_empty() {
 +        // Relative weights within the frame: the mean information stays.
-+        let mean = seen.iter().map(|s| (TAG_CORNER_SIGMA_PX / s.sigma_px).powi(2)).sum::<f64>() / seen.len() as f64;
-+        for s in &mut seen {
++        let mean = sightings.iter().map(|s| (TAG_CORNER_SIGMA_PX / s.sigma_px).powi(2)).sum::<f64>() / sightings.len() as f64;
++        for s in sightings.iter_mut() {
 +            s.sigma_px *= mean.sqrt();
 +        }
 +    }
-+    seen
 +}
 +
-+fn sightings_raw(out: &TrackedTagOutput) -> Vec<Sighting> {
-     out.validated
-         .kept
-         .items
-         .iter()
-         .zip(&out.refined.items)
--        .map(|(d, r)| Sighting {
--            id: d.id,
--            corners: r.corners.map(|p| PixelCoordinate {
-+        .map(|(d, r)| {
-+            let corners = r.corners.map(|p| PixelCoordinate {
-                 u: f64::from(p.x),
-                 v: f64::from(p.y),
--            }),
-+            });
-+            Sighting {
-+                id: d.id,
-+                corners,
-+                sigma_px: sighting_sigma_px(&corners, d.hamming_distance),
-+            }
-         })
-         .collect()
- }
- 
 +/// A sighting's corner sigma, px: [`TAG_CORNER_SIGMA_PX`] for a sharp,
 +/// head-on tag with wide cells and no corrected bit, more for narrow cells,
 +/// an oblique view and corrected bits.
@@ -89,13 +79,11 @@ index 408c37c1..7ed4f636 100644
 +fn exp_knobs() -> (f64, f64, f64, f64, f64) {
 +    // Null perturbation N1: a 3e-4 sigma scale per corrected bit.
 +    (0.0001, 0.0, 0.0003, 1.0, 7.0)
-+}
-+
+ }
+ 
  /// Coarser levels the caller provided for a frame (see
- /// [`FrameInput::pyramid`]).
- #[derive(Clone, Copy)]
-@@ -4133,11 +4175,16 @@ impl LiveMapper {
-             let mut weight: Vec<f64> = Vec::new();
+@@ -4694,11 +4731,16 @@ impl LiveMapper {
+             weight.clear();
              for s in &sightings {
                  if let Some((reference_from_tag, _)) = tags.get(&s.id) {
 +                    let w = if exp_knobs().4 as u32 & 1 != 0 {
@@ -112,7 +100,7 @@ index 408c37c1..7ed4f636 100644
                      }
                  }
              }
-@@ -6547,7 +6594,7 @@ fn window_build(
+@@ -7224,7 +7266,7 @@ fn window_build(
                              PixelObservation::isotropic(
                                  Timestamp::from_nanos(f as i64),
                                  *px,
@@ -121,7 +109,7 @@ index 408c37c1..7ed4f636 100644
                              ),
                              RobustLoss::Huber { delta: 2.0 },
                          )?;
-@@ -6600,9 +6647,9 @@ fn window_solve(
+@@ -7289,9 +7331,9 @@ fn window_solve(
  
  /// A tag corner's pixel sigma in the window adjustment: the corner noise and
  /// the tag's placement excess, in quadrature.
@@ -133,7 +121,7 @@ index 408c37c1..7ed4f636 100644
  }
  
  /// Updates each tag's placement excess from the window's sightings: the
-@@ -6643,7 +6690,8 @@ fn update_tag_excess(
+@@ -7332,7 +7374,8 @@ fn update_tag_excess(
              }
              // Per axis: the corner noise's expectation is TAG_CORNER_SIGMA_PX squared.
              let variance = squared / (2.0 * n as f64);
@@ -143,7 +131,7 @@ index 408c37c1..7ed4f636 100644
              let running = excess.entry(s.id).or_insert(0.0);
              *running += TAG_EXCESS_WEIGHT * (sample - *running);
              *running = running.min(TAG_EXCESS_MAX_PX2);
-@@ -6976,6 +7024,7 @@ const POSE_REACH: usize = 2 * KEYFRAME_EVERY * FEATURE_WINDOW_KEYFRAMES;
+@@ -7741,6 +7784,7 @@ const POSE_REACH: usize = 2 * KEYFRAME_EVERY * FEATURE_WINDOW_KEYFRAMES;
  struct StoredSighting {
      id: u32,
      corners: [f32; 8],
@@ -151,7 +139,7 @@ index 408c37c1..7ed4f636 100644
  }
  
  impl StoredSighting {
-@@ -6985,7 +7034,11 @@ impl StoredSighting {
+@@ -7750,7 +7794,11 @@ impl StoredSighting {
              corners[2 * k] = c.u as f32;
              corners[2 * k + 1] = c.v as f32;
          }
@@ -164,7 +152,7 @@ index 408c37c1..7ed4f636 100644
      }
  
      fn sighting(&self) -> Sighting {
-@@ -6995,6 +7048,7 @@ impl StoredSighting {
+@@ -7760,6 +7808,7 @@ impl StoredSighting {
                  u: f64::from(self.corners[2 * k]),
                  v: f64::from(self.corners[2 * k + 1]),
              }),
@@ -172,7 +160,7 @@ index 408c37c1..7ed4f636 100644
          }
      }
  }
-@@ -8079,6 +8133,7 @@ mod admission_tests {
+@@ -8996,6 +9045,7 @@ mod admission_tests {
              let s = StoredSighting {
                  id: i as u32,
                  corners: [i as f32; 8],

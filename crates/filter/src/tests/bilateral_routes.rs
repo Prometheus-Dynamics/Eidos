@@ -66,8 +66,11 @@ fn bilateral_radius_one_matches_luma_route_and_label_for_every_layout() {
                     let mut dst = luma_dst(width as u32, height as u32, 2);
                     let mut op =
                         BilateralFilter::new(config).with_metrics_level(CvMetricsLevel::Summary);
-                    op.apply(FrameToFrameArgs { src, dst: &mut dst })
-                        .expect("bilateral");
+                    op.apply(FrameToFrameArgs {
+                        src: src.into(),
+                        dst: &mut dst,
+                    })
+                    .expect("bilateral");
                     assert_luma_padding(dst.as_frame(), width, height, 0xA5);
                     (
                         visible_luma_bytes(dst.as_frame(), width, height),

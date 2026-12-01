@@ -42,9 +42,9 @@ use super::image::{
 };
 use crate::EidosResult;
 use eidos_calibration::PixelCoordinate;
-use eidos_core::FrameLease;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
+use eidos_core::{FrameLease, FrameRef};
 use eidos_frame::BorrowedLuma;
 
 const SADDLE_SCALES: [f64; 3] = [2.0, 3.0, 4.5];
@@ -133,9 +133,21 @@ impl ChessboardDetector {
         self.board
     }
 
-    /// Detects the board in a one-byte luma frame.
-    pub fn detect_frame(&self, frame: &FrameLease) -> EidosResult<Option<ChessboardDetection>> {
-        let luma = BorrowedLuma::from_frame(frame)?;
+    /// Detects the board in a one-byte luma frame: a lease from a pool with
+    /// any metadata type, read in place for the call.
+    pub fn detect_frame<M>(
+        &self,
+        frame: &FrameLease<M>,
+    ) -> EidosResult<Option<ChessboardDetection>> {
+        BorrowedLuma::with_frame(frame, |luma| self.detect_luma(luma.as_borrowed()))
+    }
+
+    /// [`ChessboardDetector::detect_frame`] over a [`FrameRef`].
+    pub fn detect_frame_ref(
+        &self,
+        frame: &FrameRef<'_>,
+    ) -> EidosResult<Option<ChessboardDetection>> {
+        let luma = BorrowedLuma::from_frame_ref(*frame)?;
         Ok(self.detect_luma(luma))
     }
 

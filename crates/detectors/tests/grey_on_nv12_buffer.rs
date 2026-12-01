@@ -129,8 +129,8 @@ fn detect(frame: FrameLease) -> (Signature, FrameLease) {
     detector()
         .apply_still_into(
             TrackedTagArgs {
-                frame: &frame,
-                level: &level,
+                frame: (&frame).into(),
+                level: (&level).into(),
             },
             &mut out,
         )

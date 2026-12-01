@@ -19,7 +19,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let start = Instant::now();
     let level = mask::OtsuThreshold::new().apply(mask::OtsuThresholdArgs {
-        src: frame,
+        src: frame.into(),
         dst: &mut dst,
     })?;
     let operation_ms = start.elapsed().as_secs_f64() * 1_000.0;

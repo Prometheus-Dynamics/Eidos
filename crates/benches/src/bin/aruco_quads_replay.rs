@@ -186,7 +186,7 @@ fn main() -> BoxResult<()> {
         }
         let level = eidos_frame::pyramid::box_downscale_luma(&frame, 1)?;
         let mut runs = CompactRunImage::default();
-        mask_prep.apply_runs_into(&level, &mut runs)?;
+        mask_prep.apply_runs_into((&level).into(), &mut runs)?;
         frames.push(Frame {
             index,
             runs,

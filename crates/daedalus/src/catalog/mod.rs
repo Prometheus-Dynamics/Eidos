@@ -20,14 +20,12 @@
 pub(crate) mod kinds;
 mod node;
 
-use std::any::Any;
-
 use daedalus::host::ValueSerializers;
 use daedalus::layers::value::Value;
 use daedalus_registry::{RegError, Registry};
 use eidos_core::catalog::{IoKind, OpDescriptor};
 
-pub use kinds::AnyValue;
+pub use kinds::{AnyValue, FrameValue, ValueRef};
 pub(crate) use kinds::{bytes_inspection, draw_primitives_inspection, lut_inspection};
 pub use node::MAX_PORTS;
 
@@ -75,8 +73,10 @@ pub fn payload(kind: IoKind, value: AnyValue) -> Result<Value, AnyValue> {
 }
 
 /// The Eidos value of `kind` that `value` carries (the `MaskFrame` of a mask
-/// value); `None` when it carries another type.
-pub fn value(kind: IoKind, value: &Value) -> Option<&dyn Any> {
+/// value, the [`eidos_core::FrameLease`] of a frame of this build with `()`
+/// metadata), read with [`ValueRef::get`] (a frame of any build with
+/// [`ValueRef::frame`]); `None` when it carries another type.
+pub fn value(kind: IoKind, value: &Value) -> Option<ValueRef<'_>> {
     kinds::kind_spec(kind).read_value(value, &mut kinds::Context::default())
 }
 
@@ -86,7 +86,8 @@ pub fn share(kind: IoKind, value: &Value) -> Option<Value> {
     kinds::kind_spec(kind).share(value)
 }
 
-/// Feeds `value` (carrying `kind`) into `host` on input `port` using the typed feed.
+/// Feeds `value` (carrying `kind`) into `host` on input `port` using the typed feed (the foreign
+/// one for a frame).
 pub fn feed_host(
     kind: IoKind,
     host: &mut daedalus::host::Host<'_>,

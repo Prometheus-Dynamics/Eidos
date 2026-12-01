@@ -12,7 +12,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use common::TestGraph;
-use common::alloc::{CountingAllocator, allocations_during};
+use common::alloc::{CountingAllocator, allocations_during, exclusive};
 use common::samples::{self, Sample};
 use daedalus::layers::graph::{GraphBody, Lit};
 use daedalus::layers::value::Value;
@@ -25,8 +25,8 @@ use eidos_core::CvOperationId;
 use eidos_core::catalog::{IoKind, OpDescriptor, OpInputs, OpOutputs, ParamKind, ParamValue};
 use eidos_daedalus::aruco::{APRILTAG_DETECTOR_GROUP_ID, APRILTAG_TRACKED_DETECTOR_GROUP_ID};
 use eidos_daedalus::catalog::{
-    HAND_WRITTEN, HAND_WRITTEN_ONLY, MAX_PORTS, catalogs, descriptor, descriptors, payload,
-    type_key, value,
+    HAND_WRITTEN, HAND_WRITTEN_ONLY, MAX_PORTS, ValueRef, catalogs, descriptor, descriptors,
+    payload, type_key, value,
 };
 
 #[global_allocator]
@@ -104,6 +104,7 @@ fn port_type_key(entry: &Entry, port: &daedalus_registry::PortDecl) -> String {
 
 #[test]
 fn every_operation_has_a_descriptor_and_every_descriptor_a_node() {
+    let _exclusive = exclusive();
     // Every operation the planners do not only plan is in a catalog, once.
     for descriptor in descriptors() {
         assert!(
@@ -190,6 +191,7 @@ fn every_operation_has_a_descriptor_and_every_descriptor_a_node() {
 
 #[test]
 fn earlier_node_ids_are_kept() {
+    let _exclusive = exclusive();
     let registry = common::registry();
     let nodes = node_entries(&registry);
     for name in EARLIER_IDS {
@@ -200,6 +202,7 @@ fn earlier_node_ids_are_kept() {
 
 #[test]
 fn generated_nodes_declare_their_descriptor() {
+    let _exclusive = exclusive();
     let registry = common::registry();
     let nodes = node_entries(&registry);
     for descriptor in generated() {
@@ -275,11 +278,15 @@ fn direct_case(descriptor: &OpDescriptor) -> Case {
             .collect();
         let mut op = descriptor.instantiate_default().expect("op");
         let mut run = || {
-            let values: Vec<Option<&dyn Any>> = descriptor
+            let read: Vec<Option<ValueRef<'_>>> = descriptor
                 .inputs
                 .iter()
                 .zip(&inputs)
                 .map(|(port, payload)| value(port.kind, payload))
+                .collect();
+            let values: Vec<Option<&dyn Any>> = read
+                .iter()
+                .map(|value| value.as_ref().map(ValueRef::get))
                 .collect();
             let mut slots: Vec<&mut dyn Any> = outputs
                 .iter_mut()
@@ -356,6 +363,7 @@ fn tick(host: &mut LoadedHost, descriptor: &OpDescriptor, inputs: &[Value]) -> V
 
 #[test]
 fn every_generated_node_matches_its_op_called_directly() {
+    let _exclusive = exclusive();
     let registry = common::registry();
     // Each node gets its own graph, so the nodes are independent.
     let generated: Vec<_> = generated().collect();
@@ -372,7 +380,8 @@ fn every_generated_node_matches_its_op_called_directly() {
                 .map(|(port, payload)| {
                     samples::describe(
                         value(port.kind, payload)
-                            .unwrap_or_else(|| panic!("{id}.{} is not its kind", port.name)),
+                            .unwrap_or_else(|| panic!("{id}.{} is not its kind", port.name))
+                            .get(),
                     )
                 })
                 .collect();
@@ -383,6 +392,7 @@ fn every_generated_node_matches_its_op_called_directly() {
 
 #[test]
 fn patched_parameters_rebuild_the_op() {
+    let _exclusive = exclusive();
     let registry = common::registry();
     let blur = descriptor("filter.gaussian_blur").expect("blur");
     let radius = blur
@@ -421,13 +431,65 @@ fn patched_parameters_rebuild_the_op() {
     let input = payload(IoKind::Frame, Box::new(frame)).expect("frame payload");
     let output = tick(&mut host, blur, &[input]);
     assert_eq!(
-        samples::describe(value(IoKind::Frame, &output[0]).expect("frame")),
+        samples::describe(value(IoKind::Frame, &output[0]).expect("frame").get()),
         samples::describe(&*expected)
     );
 }
 
+/// The constant a parameter's default stands for on its port: the variant's
+/// name for an enum, the value otherwise.
+fn default_lit(spec: &eidos_core::catalog::ParamSpec) -> Lit {
+    match (spec.default, spec.kind) {
+        (ParamValue::Bool(v), _) => Lit::Bool(v),
+        (ParamValue::Int(v), _) => Lit::Int(v),
+        (ParamValue::Float(v), _) => Lit::Float(v),
+        (ParamValue::Enum(index), ParamKind::Enum(variants)) => {
+            Lit::Str(variants[usize::from(index)].name.to_owned())
+        }
+        (ParamValue::Enum(index), _) => Lit::Int(i64::from(index)),
+    }
+}
+
+#[test]
+fn the_planner_gives_every_unset_parameter_its_default() {
+    let _exclusive = exclusive();
+    let registry = common::registry();
+    let config = daedalus::layers::planner::Config::default();
+    let mut checked = 0usize;
+    for descriptor in generated() {
+        let id = format!("eidos:{}", descriptor.name);
+        // Inputs only: solving needs no outputs, and no constants are set.
+        let mut graph = TestGraph::new();
+        for (index, port) in descriptor.inputs.iter().enumerate() {
+            graph.host_input(INPUTS[index], type_key(port.kind), false);
+        }
+        graph.add_node(&id, "op");
+        for (index, port) in descriptor.inputs.iter().enumerate() {
+            graph.from_host(INPUTS[index], "op", port.name);
+        }
+        let solved = daedalus::layers::planner::solve(&graph.build(), &registry, &config)
+            .unwrap_or_else(|errors| panic!("{id}: {errors:?}"));
+        let node = solved
+            .nodes
+            .iter()
+            .find(|node| node.doc.id == id)
+            .unwrap_or_else(|| panic!("{id} is not in the solved graph"));
+        for spec in descriptor.params {
+            assert_eq!(
+                node.consts.get(spec.name),
+                Some(&default_lit(spec)),
+                "{id}.{}",
+                spec.name
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 300, "only {checked} parameters checked");
+}
+
 #[test]
 fn catalog_masks_feed_the_aruco_quad_search() {
+    let _exclusive = exclusive();
     let registry = common::registry();
     let frame = Arc::new(common::marker_scene(
         eidos_aruco::ArucoDictionaryKind::Aruco4x4_50,
@@ -449,9 +511,7 @@ fn catalog_masks_feed_the_aruco_quad_search() {
     b.to_host("decode", "detections", "out");
     b.set_const("threshold", "invert", Lit::Bool(true));
     let mut host = compile(&registry, b.build());
-    host.host()
-        .feed_typed("frame", Arc::clone(&frame))
-        .expect("feed frame");
+    common::feed_frame(host.host(), "frame", &frame);
     let report = host.step().expect("tick");
     assert_eq!(report.faults, 0, "step faulted: {report:?}");
     let detections = host
@@ -504,21 +564,17 @@ fn register_shadow(registry: &mut Registry, descriptor: &'static OpDescriptor) -
         .decl
         .inputs
         .iter()
-        .map(|port| OwnedPort {
-            name: port.name.to_owned(),
-            ty: real.port_type(port),
-            optional: port.optional,
+        .map(|port| {
+            let mut owned = OwnedPort::new(port.name, real.port_type(port));
+            owned.optional = port.optional;
+            owned
         })
         .collect();
     let outputs_decl = real
         .decl
         .outputs
         .iter()
-        .map(|port| OwnedPort {
-            name: port.name.to_owned(),
-            ty: real.port_type(port),
-            optional: false,
-        })
+        .map(|port| OwnedPort::new(port.name, real.port_type(port)))
         .collect();
     let body = OwnedBody::code(
         "cpu",
@@ -531,14 +587,13 @@ fn register_shadow(registry: &mut Registry, descriptor: &'static OpDescriptor) -
         })),
     );
     registry
-        .register_owned(OwnedDecl {
-            id: id.clone(),
-            source: format!("shadow::{}", descriptor.name),
+        .register_owned(OwnedDecl::new(
+            id.clone(),
+            format!("shadow::{}", descriptor.name),
             inputs,
-            outputs: outputs_decl,
+            outputs_decl,
             body,
-            conversion: None,
-        })
+        ))
         .expect("shadow decl");
     id
 }
@@ -568,6 +623,7 @@ fn allocations_per_frame(
 /// same per frame.
 #[test]
 fn generated_nodes_allocate_nothing_in_eidos_code_per_frame() {
+    let _exclusive = exclusive();
     let mut registry = common::registry();
     let mut cases = Vec::new();
     for descriptor in generated() {
@@ -654,6 +710,7 @@ fn catalog_table() -> String {
 
 #[test]
 fn the_docs_list_every_generated_node() {
+    let _exclusive = exclusive();
     const START: &str = "<!-- catalog:start -->\n";
     const END: &str = "<!-- catalog:end -->";
     let docs = std::fs::read_to_string(
@@ -666,5 +723,40 @@ fn the_docs_list_every_generated_node() {
     assert!(
         docs[start..end] == table,
         "docs/daedalus.md's catalog is stale; between the markers it should read:\n{table}"
+    );
+}
+
+/// A catalog op's failure reaches the host with its Eidos error's stable
+/// code and reason, at the op's node (not a generic "op failed").
+#[test]
+fn a_catalog_op_failure_carries_its_code_and_reason() {
+    let _exclusive = exclusive();
+    let registry = common::registry();
+    let mut b = TestGraph::new();
+    b.host_frame_input("magnitude", false);
+    b.host_frame_input("orientation", false);
+    b.add_node("eidos:filter.non_max_suppression", "nms");
+    b.from_host("magnitude", "nms", "magnitude");
+    b.from_host("orientation", "nms", "orientation");
+    b.to_host("nms", "frame", "frame");
+    let mut host = common::compile(&registry, b.build());
+    let frame = |width, height| {
+        eidos_frame::allocate(eidos_core::FourCc::GREY, width, height).expect("frame")
+    };
+    common::feed_frame(host.host(), "magnitude", &frame(32, 20));
+    common::feed_frame(host.host(), "orientation", &frame(16, 10));
+    let report = host.step().expect("tick");
+    assert_eq!(report.faults, 1, "{report:?}");
+    let faults: Vec<(u32, Option<&str>, String)> = host
+        .fault_reports()
+        .map(|fault| (fault.code, fault.at, fault.reason().to_owned()))
+        .collect();
+    assert_eq!(
+        faults,
+        [(
+            eidos_daedalus::faults::INCOMPATIBLE_FRAMES,
+            Some("nms"),
+            "magnitude and orientation sizes differ".to_owned()
+        )]
     );
 }

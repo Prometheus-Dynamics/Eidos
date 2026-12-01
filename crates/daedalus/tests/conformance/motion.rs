@@ -301,16 +301,16 @@ pub(super) fn absolute_cpu(input: &Input) -> Output {
             match roi {
                 Some(roi) => op
                     .apply_roi(AbsoluteDifferenceRoiArgs {
-                        prev: &prev,
-                        current: &current,
+                        prev: (&prev).into(),
+                        current: (&current).into(),
                         dst: &mut dst,
                         roi,
                     })
                     .expect("abs diff roi"),
                 None => op
                     .apply(AbsoluteDifferenceArgs {
-                        prev: &prev,
-                        current: &current,
+                        prev: (&prev).into(),
+                        current: (&current).into(),
                         dst: &mut dst,
                     })
                     .expect("abs diff"),
@@ -381,16 +381,16 @@ pub(super) fn difference_cpu(input: &Input) -> Output {
             match roi {
                 Some(roi) => op
                     .apply_roi(FrameDifferenceRoiArgs {
-                        prev: &prev,
-                        current: &current,
+                        prev: (&prev).into(),
+                        current: (&current).into(),
                         dst: &mut dst,
                         roi,
                     })
                     .expect("difference roi"),
                 None => op
                     .apply(FrameDifferenceArgs {
-                        prev: &prev,
-                        current: &current,
+                        prev: (&prev).into(),
+                        current: (&current).into(),
                         dst: &mut dst,
                     })
                     .expect("difference"),
@@ -439,8 +439,8 @@ pub(super) fn threshold_cpu(input: &Input) -> Output {
             let mut dst = MotionMask::from_frame_unchecked(grey_of(&vec![7; w * h], w, h, pad));
             ThresholdDifference::new(config)
                 .apply(FrameDifferenceArgs {
-                    prev: &prev,
-                    current: &current,
+                    prev: (&prev).into(),
+                    current: (&current).into(),
                     dst: &mut dst,
                 })
                 .expect("threshold difference");
@@ -743,7 +743,7 @@ pub(super) fn average_cpu(input: &Input) -> Output {
                 let mut dst =
                     MotionMask::from_frame_unchecked(grey_of(&vec![7; w * h], *w, *h, pad));
                 op.apply(RunningAverageBackgroundArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     dst: &mut dst,
                 })
                 .expect("average");
@@ -833,7 +833,7 @@ pub(super) fn variance_cpu(input: &Input) -> Output {
                 let mut dst =
                     MotionMask::from_frame_unchecked(grey_of(&vec![7; w * h], *w, *h, pad));
                 op.apply(RunningVarianceBackgroundArgs {
-                    frame: &frame,
+                    frame: (&frame).into(),
                     dst: &mut dst,
                 })
                 .expect("variance");

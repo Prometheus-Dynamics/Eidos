@@ -7,76 +7,110 @@ optional: the `eidos` facade re-exports it as `eidos::daedalus` behind its
 
 ```toml
 eidos = { version = "1", features = ["daedalus"] }
-daedalus = { package = "daedalus-rs", version = "3", features = ["engine", "plugins"] }
 ```
 
-Frames are Styx `FrameLease`s. `styx-core-rs` owns their Daedalus
-integration (its `daedalus` feature, `styx_core::daedalus`):
-`StyxFramesPlugin` registers the frame type `styx:framelease`, its descriptor
-and inspection. Eidos turns that feature on and never registers frames
-itself.
+Frames are Styx `FrameLease`s (`styx-frame`). Styx `next` owns their
+Daedalus value in `styx-daedalus` (`StyxFrame`, type key `styx:frame`,
+`styx_daedalus::FRAME_KEY`); Styx `next` has no umbrella crate and no
+`StyxFramesPlugin` (Styx `docs/guide/dev-to-next.md`). Eidos's frame ports
+take `styx:frame` (`crate::frames`, `types::FRAME_TYPE_KEY`), the key a Styx
+camera graph delivers. A `StyxFrame` is a counted foreign handle: making one
+from a lease (`frames::styx_frame`) copies nothing and, in steady state,
+allocates nothing, and a host feeds it with
+`Host::feed_foreign(port, frame.handle())`.
 
-## Plugins
+Every frame-reading node reads the frame in place, whoever made it
+(`frames::read_frame`, a borrowed `eidos_core::FrameRef`): a frame of this
+build with `()` metadata through its lease (one more share, one atomic
+increment), a frame of this build whose pool carries other metadata
+(`FrameLease<M>`) through its erased lease's entry and an open CPU read
+window, and a frame of another build (a plugin's host), which has no lease
+here, through its `styx:frame` entry and bytes (`StyxFrame::entry`,
+`StyxFrame::bytes`). None of them copies or allocates. A frame this process
+cannot map for the CPU faults the node with code 103
+(`FrameNotReadable`), and a frame of another build whose entry is not a
+frame's (no size, too many planes) with 107 and a named reason. The
+catalog's op nodes read their frame inputs the same way. `mapping.live_map`
+also holds each frame for the next tick, where its tracker reads it as the
+previous frame: it hands the mapper an owned `eidos_mapping::MapFrame` (a
+share of the lease, `()` or erased, or for a frame of another build its
+`styx:frame` value in a reused `FrameHolder`), so nothing is copied for any
+kind of frame either.
+
+Frames of one pool buffer are told apart by their generation (styx:frame
+v2), so the pyramid levels the mask stages share are keyed on (pool, buffer,
+generation), the pool held. Only a frame of this build with `()` metadata
+can be named so. The others are refused sharing by name
+(`FrameRead::levels_not_shared`): a lease with other metadata gives no pool
+to hold, so its buffer and generation would also name a later pool's frame
+(`LEVELS_NOT_SHARED_METADATA`); a descriptor number of another build is
+reused once closed, with generations from 1 again
+(`LEVELS_NOT_SHARED_FOREIGN_FD`); a host-memory frame of another build has
+no buffer identity at all (`LEVELS_NOT_SHARED_FOREIGN_HOST`). Each stage
+then builds that frame's level itself, refilled in place frame after frame,
+and never takes another frame's level
+(`crates/daedalus/tests/plugin_frame_read_levels.rs`). The cost: for those
+frames, each stage that reads a level pays its own downscale, one per stage
+instead of one per graph (allocation-free once warm). Sharing them needs a
+stable pool or buffer id from Styx, a later ask. A catalog
+node's frame output is refilled in place once the graph lets it go
+(`StyxFrame::try_reclaim`). Outside a graph the detectors take
+`FrameLease<M>` directly.
+
+## Registering the nodes
 
 | Item | What it is |
 | --- | --- |
-| `EidosPlugin` (`"eidos"`) | Every node below, the hand-off types with their inspection serializers, and the detector node groups. Node ids are `eidos:<name>`. Declares its dependency on `styx.frames`. |
-| `install(&mut registry)` | Installs `StyxFramesPlugin` (unless the registry already has it) and `EidosPlugin`. |
-| `export_eidos_plugin!()` | Exports `EidosPlugin` (with `styx.frames` as its dependency) from a `cdylib` crate: the whole body of a leaf plugin crate (see [Shipping the plugin](#shipping-the-plugin-from-a-product-workspace)). Needs the `dylib` feature. |
-| `eidos-daedalus-plugin` | The same plugin as a `cdylib` (one `export_eidos_plugin!()` call), for hosts that load plugins with `daedalus::PluginLibrary`. |
+| `register(&mut registry)` | Registers every hand-written `#[node]` record, the detector node groups, the copy nodes and every op-catalog node into a `daedalus_registry::Registry`. Node ids are `eidos:<name>`; `PLUGIN_ID` is `"eidos"`. |
+| `register_serializers(&mut serializers)` | Host inspection serializers for every Eidos hand-off type and catalog kind, into a `daedalus::host::ValueSerializers`. |
+| `eidos-daedalus-plugin` | A `cdylib` for `daedalus_loader` (see [The loader plugin](#the-loader-plugin)). Its node table is empty today. |
 
 ```rust
-use daedalus::engine::{Engine, EngineConfig};
-use daedalus::runtime::plugins::PluginRegistry;
-use eidos::daedalus::templates::{DetectorTemplate, detector_document, ports};
-use styx_core::daedalus::shared_frame_payload;
+use daedalus::prelude::{Config, LoadOptions, LoadedHost, Registry, plan};
+use daedalus_cpu::CpuBackend;
+use eidos::daedalus::templates::{DetectorTemplate, detector_graph, ports};
+use eidos::daedalus::types::Detections;
 
-let mut registry = PluginRegistry::new();
-eidos::daedalus::install(&mut registry)?;
-let document = detector_document(&registry, &DetectorTemplate::apriltag())?;
-let mut graph = Engine::new(EngineConfig::default())?.compile_document(&registry, document)?;
-graph.set_latest_input(ports::FRAME)?;
-graph.push_payload(ports::FRAME, shared_frame_payload(frame));
-graph.tick()?;
-let detections = graph.take_payload(ports::DETECTIONS);
+let mut registry = Registry::new();
+eidos::daedalus::register(&mut registry)?;
+let graph = detector_graph(&DetectorTemplate::apriltag())?;
+let planned = plan(&graph, &registry, &[&CpuBackend], &Config::default())?;
+let mut host = LoadedHost::load(planned, LoadOptions::default())?;
+let value = eidos::daedalus::frames::styx_frame(frame.share()).expect("frame value");
+host.host().feed_foreign(ports::FRAME, value.into_handle())?;
+host.step()?;
+let detections = host.host().take::<Detections>(ports::DETECTIONS)?;
 ```
 
-**Native plugin library.** `cargo build -p eidos-daedalus-plugin --release`
-builds `libeidos_daedalus_plugin.so`. A host installs `StyxFramesPlugin`, then
-loads the library and calls `install_into`, which refuses to install before
-`styx.frames` is there (the schema lists it under `dependencies`; the library
-links Styx's frame plugin for its own schema extraction). Daedalus passes
-Rust types across that boundary, so the library and the host must come from
-one workspace,
-lockfile and toolchain, and every crate whose types cross it must be built
-with the same features on both sides: `FrameLease` changes with the features
-of `styx-core-rs` *and* of everything it depends on, Daedalus included. A host
-that enables Daedalus's `engine` builds the library with `daedalus/engine`
-too. `install_into` checks the frame type and refuses a library whose
-`FrameLease` differs (`BoundaryTypeConflict`).
+(`crates/daedalus/tests/common/mod.rs` runs the same calls.)
 
-Daedalus 3 plugins are `PLUGIN_ABI_VERSION` 9: rebuild the library against
-the host's Daedalus 3.0, or loading fails with `AbiMismatch`. `install_into`
-returns the `InstallPath` it took. A library from the host's own `cargo
-build` (same Daedalus version, rustc and build fingerprint) takes
-`InstallPath::RustAbi`; one from another rustc or Daedalus patch release
-would take `InstallPath::Stable`, which carries schema nodes and `Value`s
-but no Rust types, so `FrameLease` and the Eidos hand-off types cannot cross
-it. Build `eidos-daedalus-plugin` in the same cargo build as the host, and
-check that `install_into` returned `InstallPath::RustAbi` (or call
-`install_into_as(&mut registry, InstallPath::RustAbi)`, which fails with
-`Incompatible` instead of falling back). The Eidos hand-off types inside a loaded library are
-the library's own Rust types: a host that does not link Eidos itself reads
-them through the inspection serializers the library registers.
-`eidos-daedalus` registers its crate build (`#[plugin(.., crate_build)]`,
-with the features `crates/daedalus/build.rs` exports), so a
-`BoundaryTypeConflict` and `PluginLibrary::crate_build_diff` name the
-`eidos-daedalus` features that differ between host and library.
-`crates/daedalus/tests/dylib_load.rs` builds, loads and runs it
-(`cargo test -p eidos-daedalus --features dylib --test dylib_load -- --ignored`;
-it is ignored by default because a workspace-wide build unifies other
-members' features into the host's `styx-core-rs` dependencies, and the
-separately built library then rightly fails the frame-type check).
+### The loader plugin
+
+Daedalus `next` has no Rust-ABI plugin path, no plugin fingerprints and no
+versioned plugin handshake; a plugin describes its layout and the host
+checks it at load (Daedalus `docs/migration-from-dev.md`, "What has no
+successor"; `docs/plugins.md`). A Rust host that wants Eidos's `#[node]`
+bodies links `eidos-daedalus` and calls `register`: everything a declaration
+carries (labels, config, limits, fire rule, metrics) then arrives, because
+nothing crosses a boundary.
+
+`cargo build -p eidos-daedalus-plugin --release` builds
+`libeidos_daedalus_plugin.so`, exporting `daedalus_plugin_shapes` and
+`daedalus_plugin_describe` through `daedalus_loader::export_plugin!`
+(`PluginDef`, backend `eidos.cpu`). A host opens it with
+`daedalus_loader::Loader` and joins it into a `Registry` with
+`Plugin::join`. Its `NodeDef` table is empty today (TODO A7). A plugin node
+declares only its id, source, port names, type keys and optionality, its
+backend and a `run` function; it cannot declare labels, limits, config,
+state or a fire rule (Daedalus `docs/migration-from-dev.md`). A port on an
+edge that crosses the boundary is read and written in its type's crossing
+form (16 bytes or less of plain data in place, bytes by handle, anything
+else as its wire form; `#[derive(WireForm)]`) or carried as a foreign value
+(Daedalus `docs/plugins.md`, `docs/foreign-values.md`). A frame crosses as
+Styx's `styx:frame` foreign value (`StyxFrame`), which the frame-reading
+nodes read on either side through its entry and bytes (see above).
+`crates/daedalus/tests/dylib_load.rs` builds, opens and joins the library
+(`cargo test -p eidos-daedalus --features dylib --test dylib_load -- --ignored`).
 
 ### Node declarations for palettes
 
@@ -93,81 +127,47 @@ place (`eidos_daedalus::palette`):
   (`detectors.track_*`): the list of groups they make up
   (`eidos:detectors.aruco_tracked`, `eidos:detectors.apriltag_tracked`), so a
   palette can show them under the groups rather than as nodes of their own.
-- `inputs.<port>.min` and `.max` on every numeric config input, and
-  `inputs.<port>.step` on the float ones: the power of ten that cuts the
-  range into 100 to 1000 steps.
+- The limits of every numeric config input are its field's
+  `PortDecl::rule` (`PortRule { min, max, step, odd, policy }`, Daedalus
+  `daedalus-registry` `record.rs`), not node metadata.
+  `palette::float_step` gives a float slider step: the power of ten that
+  cuts the range into 100 to 1000 steps.
 
 The detector groups' embedded graphs (`daedalus.embedded_graph`) leave out
 the stages' summaries, input descriptions and ranges, which each stage's own
 declaration carries.
 
-### Shipping the plugin from a product workspace
-
-`eidos-daedalus-plugin` is `cdylib`-only: another workspace cannot build it
-as a member or forward `simd`/`neon` to it. A product that ships Eidos as a
-native plugin adds its own one-line leaf crate to its workspace instead, and
-builds it in the same `cargo build` as its engine:
-
-```toml
-# my-product/crates/eidos-plugin/Cargo.toml
-[package]
-name = "my-product-eidos-plugin"
-version = "0.1.0"
-edition = "2024"
-publish = false
-
-[lib]
-crate-type = ["cdylib"]
-
-[dependencies]
-# The spec the engine uses for Eidos (git, path or registry), with `dylib`.
-eidos-daedalus = { version = "1", features = ["dylib"] }
-
-[features]
-# Forward the backend features the engine builds Eidos with.
-simd = ["eidos-daedalus/simd"]
-neon = ["eidos-daedalus/neon"]
-x86 = ["eidos-daedalus/x86"]
-rayon = ["eidos-daedalus/rayon"]
-
-# `export_eidos_plugin!` emits `#[unsafe(no_mangle)]` entry points: `deny`
-# unsafe code if you like, but do not `forbid` it.
-[lints.rust]
-unsafe_code = "deny"
-```
-
-```rust
-// my-product/crates/eidos-plugin/src/lib.rs
-eidos_daedalus::export_eidos_plugin!();
-```
-
-The macro expands to `daedalus::export_plugin!(eidos_daedalus::EidosPlugin,
-deps[styx_core::daedalus::StyxFramesPlugin])` in a module that allows the
-two `#[unsafe(no_mangle)]` entry points; expand it once per library.
-
-**The same-cargo-build rule.** Build the leaf crate in the same `cargo build`
-(one workspace, one `Cargo.lock`, one toolchain) as the engine that loads it,
-for example `cargo build --release -p my-engine -p my-product-eidos-plugin
---features neon,simd`. Cargo then unifies the features of every crate whose
-types cross the boundary (`styx-core-rs`, Daedalus, Eidos) on both sides, so
-`FrameLease` and the hand-off types are one type and `install_into` takes
-`InstallPath::RustAbi`. A library built in another `cargo build` (other
-features, another rustc or lockfile) is refused (`BoundaryTypeConflict`) or
-falls back to `InstallPath::Stable`, which carries no Rust types. Turn on
-the same `simd`/`neon`/`x86`/`rayon` features in the leaf as the engine
-uses for Eidos; the forwarding features above do that from one command line.
-
-**Link order.** On aarch64, link the leaf with lld, `-z pack-relative-relocs`
-and the hot-path order file ([link-order.md](link-order.md)). This keeps the
-frame path in a few 64 KB pages, where it is otherwise spread over most of
-the library: about 3.1 → 0.9 MB of resident code while a tag graph runs on
-a CM5.
-
 ### Stage records
 
 The ArUco stage nodes' stage records (eidos-daedalus `stage-timing`) are
-removed on `next` until Daedalus adds per-node custom metrics (ask B10).
+removed on `next` until Eidos wires them to Daedalus's per-node metrics (ask B10 landed in Daedalus; the wiring is TODO DO-2).
 Library stage timing is unchanged; see [stage-timing.md](stage-timing.md).
+
+### Node faults
+
+A node that fails on an Eidos error reports it in `FaultReport`
+(`LoadedHost::fault_reports`) with a stable code for the error's kind and a
+reason, at the node that failed. The codes are in `eidos_daedalus::faults`
+and keep their meaning across releases; they start at 101, clear of the
+code 1 that node-specific faults (a reason of the node's own) use:
+
+| Code | Error | Reason |
+| --- | --- | --- |
+| 101 | `InvalidId` | `invalid Eidos id` |
+| 102 | `UnsupportedFormat` | `unsupported frame format` |
+| 103 | `FrameNotReadable` | `frame is not host-readable` |
+| 104 | `FrameNotWritable` | `frame is not writable` |
+| 105 | `IncompatibleFrames` | the error's own (e.g. `magnitude and orientation sizes differ`) |
+| 106 | `InvalidRasterRole` | `invalid raster role for the format` |
+| 107 | `InvalidFrameDescriptor` | the error's own (e.g. mask prep's `level input is not the half-size level of the frame`) |
+| 108 | `InvalidFrameLayout` | `invalid frame layout` |
+| 109 | `InvalidOperationPort` | the error's own |
+| 110 | `OperationFailed` | `operation failed` |
+| 111 | `AllocationFailed` | `allocation failed` |
+| 112 | `Io` | `IO error` |
+
+A catalog node also writes the op's full error to the fault detail
+(`LoadedHost::fault_detail`).
 
 ## ArUco and AprilTag stages
 
@@ -176,8 +176,8 @@ the same pipeline: every node and template takes them through `dictionary`.
 
 | Node id | Inputs | Outputs | Stage |
 | --- | --- | --- | --- |
-| `eidos:aruco.mask_prep` | `frame` | `mask` | `ArucoMaskPrep::apply` |
-| `eidos:aruco.mask_prep_runs` | `frame` | `runs` | `ArucoMaskPrep::apply_runs_into` |
+| `eidos:aruco.mask_prep` | `frame`, `level?` | `mask` | `ArucoMaskPrep::apply` |
+| `eidos:aruco.mask_prep_runs` | `frame`, `level?` | `runs` | `ArucoMaskPrep::apply_runs_into` |
 | `eidos:aruco.quads` | `mask` | `quads` | `CandidateQuadFinder::apply` |
 | `eidos:aruco.quads_from_runs` | `runs` | `quads` | `CandidateQuadFinder::apply_runs_into` |
 | `eidos:aruco.decode` | `frame`, `quads` | `detections` | `QuadDetectionDecoder` with a `QuadDecodePolicy` |
@@ -327,10 +327,10 @@ graph allocates nothing in Eidos code per frame;
 ### Parameters
 
 Config ports, each with a typed schema, a default and, for numbers, a range
-in the node metadata (`inputs.<port>.min`, `.max`, `.description`). The
+in the field's `PortDecl::rule` and a `PortDecl::description`. The
 main nodes also declare a `label`, a `unit` (where a value has one), a
-`group` (its stage or section) and an `advanced` flag, as
-`inputs.<port>.label`, `.unit`, `.group` and `.advanced` (a boolean). A UI
+`group` (its stage or section) and an `advanced` flag, as the
+`PortDecl` fields `label`, `unit`, `group` and `advanced` (a boolean). A UI
 shows the ports with `advanced` false first and folds the rest. The nodes
 are `eidos:detectors.track_plan` (groups: mask prep, candidate quads,
 decode, validation, refinement, tracking), `eidos:mapping.live_map`,
@@ -342,7 +342,12 @@ value changes. Enum ports (`dictionary`, `sampler`) name their registered
 enum type (`eidos:aruco_dictionary`, `eidos:aruco_sampler`, whose schemas list
 the variants) and take a variant by name, case-insensitive, or by index.
 
-`aruco.mask_prep`, `aruco.mask_prep_runs` (`MaskPrepConfig`):
+`aruco.mask_prep`, `aruco.mask_prep_runs` (`MaskPrepConfig`). The optional
+`level` input is the frame's half-size level, paired with the frame by the
+host (Styx `next` frames carry no companions; an ISP output of the same job
+shares the frame's entry id). It is read in place, must be half the frame's
+size (either rounding), and a coarser `pyramid_level` is built from it.
+Without it the node falls back to the frame itself:
 
 | Port | Type | Default | Range | Meaning |
 | --- | --- | --- | --- | --- |
@@ -350,7 +355,7 @@ the variants) and take a variant by name, case-insensitive, or by index.
 | `offset` | int | 7 | -255..=255 | Subtracted from the local mean |
 | `invert` | bool | true | | Dark pixels (marker borders) are foreground |
 | `pyramid_level` | int | 1 | 0..=3 | Level to threshold: 0 full frame, 1 half, 2 quarter |
-| `downscale_missing` | bool | true | | Without a companion: downscale in the node, or use the full frame |
+| `downscale_missing` | bool | true | | When the level is not wired in: downscale in the node (from `level` when given), or use the closest level there is (`level`, else the full frame) |
 
 `aruco.quads`, `aruco.quads_from_runs` (`QuadConfig`), in pixels of the mask's level:
 
@@ -693,8 +698,8 @@ corners on its foreground, which is how a region of interest is given.
 
 | Node id | Inputs | Outputs | Config |
 | --- | --- | --- | --- |
-| `eidos:features.detect_points` | `frame`: `styx:framelease`, `mask`: `eidos:mask` (optional) | `points`: `eidos:image_points` | none: Shi-Tomasi, 200 points at least 8 px apart, 32 px cells with 2 points each, quality 0.01, block 3 (fixed; `FeaturePointsConfig::default()`) |
-| `eidos:features.track` | `frame`: `styx:framelease`, `mask`: `eidos:mask` (optional) | `tracks`: `eidos:feature_tracks` | `window_radius` (7), `pyramid_levels` (4), `max_iterations` (10), `epsilon` (0.01), `min_eigenvalue` (0.001): the LK tracker's window and iteration limits, with a stricter threshold, see below. The detection and replenishment settings are fixed (the detection defaults above, replenish below 0.8 of 200 points, every 5 ticks, 48 cells a tick) |
+| `eidos:features.detect_points` | `frame`: `styx:frame`, `mask`: `eidos:mask` (optional) | `points`: `eidos:image_points` | none: Shi-Tomasi, 200 points at least 8 px apart, 32 px cells with 2 points each, quality 0.01, block 3 (fixed; `FeaturePointsConfig::default()`) |
+| `eidos:features.track` | `frame`: `styx:frame`, `mask`: `eidos:mask` (optional) | `tracks`: `eidos:feature_tracks` | `window_radius` (7), `pyramid_levels` (4), `max_iterations` (10), `epsilon` (0.01), `min_eigenvalue` (0.001): the LK tracker's window and iteration limits, with a stricter threshold, see below. The detection and replenishment settings are fixed (the detection defaults above, replenish below 0.8 of 200 points, every 5 ticks, 48 cells a tick) |
 
 `eidos:image_points` is `{points: [{x, y}], image: {width, height}}`. Detection
 always sets `image` (the size of the frame the points are in). `image` is
@@ -899,7 +904,7 @@ rate-limited snapshot of the whole map, and the tick's timing.
 
 | Port | Type | Notes |
 | --- | --- | --- |
-| `frame` | `styx:framelease` | GREY luma, read in place |
+| `frame` | `styx:frame` | GREY luma, read in place |
 | `calibration` | `eidos:camera_calibration` (optional) | absent: the node self-calibrates (the window closes on the views' diversity, see below) and reports no pose meanwhile |
 | `detections`, `rejected`, `refined_corners` | `eidos:detections`, `eidos:rejected_markers`, `eidos:refined_corners` (optional) | the outputs of a tracked detector group (or the detector group), taken together; `detections` is required when either of the others is connected |
 | `extrinsics` | `eidos:camera_extrinsics` (optional) | `rig_from_camera`; adds `rig` to the pose |
@@ -1089,7 +1094,7 @@ target kind). `calibration.camera` is not `shareable`: it owns the kept views.
 
 | Port | Type | Notes |
 | --- | --- | --- |
-| `frame` | `styx:framelease` | GREY luma, read in place (live or replayed) |
+| `frame` | `styx:frame` | GREY luma, read in place (live or replayed) |
 | `target` | `eidos:calibration_target` (optional) | what to look for; without one the node keeps no views and `view.reason` is `no_target` |
 | `prior` | `eidos:camera_prior` (optional) | a camera of the same make and lens (`fx`, `fy`, `cx`, `cy`, `k1` to `k4`, `p1`, `p2`, `width`, `height`, `sigma`, `sigma_principal`, `sigma_distortion`); used with a fixed `lens_model` only |
 | `solve` | `bool` (optional) | a solve on the rising edge (held high is one solve) |
@@ -1207,11 +1212,12 @@ its crate lists it, with no code in `eidos-daedalus`.
 
 A generated node has:
 
-- its data inputs, then one config port per parameter with the default as a
-  constant (enum parameters take a variant name, matched case-insensitively);
-  the node metadata holds each parameter's description and numeric range
-  (`inputs.<port>.description`, `.min`, `.max`), the op's `summary`, and its
-  `eidos.operation` name and `eidos.operation_id`;
+- its data inputs, then one optional port per parameter (a constant on it
+  sets the value at setup, an unset one takes the op's default; enum
+  parameters take a variant name, matched case-insensitively). The generated
+  declaration (`catalog::node::owned_decl`, a Daedalus `OwnedDecl`) carries
+  only the port names and types: parameter descriptions, ranges and the op's
+  summary stay in the op crate's `OpDescriptor`, not in node metadata;
 - its outputs, pooled in node state and rewritten in place once the graph
   drops them, so a running node allocates nothing in Eidos code per frame.
 
@@ -1505,7 +1511,7 @@ converting.
 | `eidos:bit_grids` | `eidos_aruco::catalog::PackedBitGrids` | opaque, inspected | Sampled marker bit grids |
 | `eidos:correspondences`, `eidos:residuals` | `eidos_calibration` values | opaque, inspected | 3D-2D point pairs; reprojection residuals |
 
-Catalog nodes hand frames on as Styx frames (`styx:framelease`) and masks as
+Catalog nodes hand frames on as Styx frames (`styx:frame`) and masks as
 `eidos:mask`; their enum parameters are inline enum ports, not named types.
 The Eidos values (`eidos:contours` and the others without a wrapper) are
 registered as foreign types under their keys, each with an inspection
@@ -1520,15 +1526,15 @@ pixels.
 ## Templates
 
 `eidos_daedalus::templates` builds ready-made graphs and their
-`GraphDocument`s, with plugin requirements filled in:
+`GraphDoc`s (Daedalus `next`), with the `eidos` requirement filled in:
 
 | Builder | Graph |
 | --- | --- |
-| `detector_graph(&registry, &DetectorTemplate)` | The stage nodes. `DetectorTemplate` picks the dictionary, the mask route (`Runs` or `Mask`), the pyramid level, a separate validation stage or the decoder's own, refinement, and the optional tails: a tag pose stage (`pose: Some(PoseConfig)`) and a multi-tag pose stage (`multi_tag_pose: Some(MultiTagPoseTemplate { config, known_tags, extrinsics })`, the known tags a graph constant), with the camera `camera: CameraInput`. `DetectorTemplate::aruco(dictionary)` and `DetectorTemplate::apriltag()` are the full chain without them. |
-| `detector_group_graph(&registry, dictionary)` | One detector group node. |
-| `tracked_detector_group_graph(&registry, dictionary, full_search_every)` | One tracked detector group node (`eidos:detectors.*_tracked`, expanded into the tracked stage nodes), same ports. |
-| `tracked_detector_graph(&registry, &TrackedDetectorTemplate)` | The tracked group with the same optional `pose` and `multi_tag_pose` tails and `camera` as `DetectorTemplate`, reading the refined corners; outputs as the stage template with those tails. `tracking: TrackingOverrides` sets any of the group's tracking ports (each member is the port's name, `None` keeps its default), e.g. `loss_full_search_after: Some(0)` and `margin_growth_misses: Some(6)`. |
-| `detector_group_graph_for(&registry, dictionary, SearchMode)` | `SearchMode::Full` or `SearchMode::Tracked { full_search_every }`: a host picks full or tracked search with one value. |
+| `detector_graph(&DetectorTemplate)` | The stage nodes. `DetectorTemplate` picks the dictionary, the mask route (`Runs` or `Mask`), the pyramid level, a separate validation stage or the decoder's own, refinement, and the optional tails: a tag pose stage (`pose: Some(PoseConfig)`) and a multi-tag pose stage (`multi_tag_pose: Some(MultiTagPoseTemplate { config, known_tags, extrinsics })`, the known tags a graph constant), with the camera `camera: CameraInput`. `DetectorTemplate::aruco(dictionary)` and `DetectorTemplate::apriltag()` are the full chain without them. |
+| `detector_group_graph(dictionary)` | One detector group node. |
+| `tracked_detector_group_graph(dictionary, full_search_every)` | One tracked detector group node (`eidos:detectors.*_tracked`, expanded into the tracked stage nodes), same ports. |
+| `tracked_detector_graph(&TrackedDetectorTemplate)` | The tracked group with the same optional `pose` and `multi_tag_pose` tails and `camera` as `DetectorTemplate`, reading the refined corners; outputs as the stage template with those tails. `tracking: TrackingOverrides` sets any of the group's tracking ports (each member is the port's name, `None` keeps its default), e.g. `loss_full_search_after: Some(0)` and `margin_growth_misses: Some(6)`. |
+| `detector_group_graph_for(dictionary, SearchMode)` | `SearchMode::Full` or `SearchMode::Tracked { full_search_every }`: a host picks full or tracked search with one value. |
 | `detector_document`, `detector_group_document`, `detector_group_document_for` | The same as graph documents. |
 
 Host ports (`templates::ports`): input `frame` (declared as `FrameLease`);

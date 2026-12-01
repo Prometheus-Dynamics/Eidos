@@ -297,9 +297,9 @@ impl QuadDetectionDecoder {
     /// `&QuadDetectionDecoder` across workers inside a single `run_bands`
     /// barrier.
     #[allow(clippy::too_many_arguments)]
-    pub fn relock_subpixel_inline(
+    pub fn relock_subpixel_inline<'a>(
         &self,
-        frame: &FrameLease,
+        frame: impl Into<FrameRef<'a>>,
         candidates: &[RelockCandidate],
         refiner_config: crate::CornerRefinerConfig,
         marker_cells: u8,
@@ -308,6 +308,7 @@ impl QuadDetectionDecoder {
         corners: &mut RefinedCorners,
         matched_indices: &mut Vec<usize>,
     ) -> EidosResult<()> {
+        let frame: FrameRef<'a> = frame.into();
         detections.items.clear();
         corners.items.clear();
         matched_indices.clear();
@@ -360,9 +361,9 @@ impl QuadDetectionDecoder {
     /// (parallel, in exact input candidate order), dispatching across `exec` in
     /// a single `run_bands` pass.
     #[allow(clippy::too_many_arguments)]
-    pub fn relock_subpixel_into_with_executor(
+    pub fn relock_subpixel_into_with_executor<'a>(
         &mut self,
-        frame: &FrameLease,
+        frame: impl Into<FrameRef<'a>>,
         candidates: &[RelockCandidate],
         refiner_config: crate::CornerRefinerConfig,
         marker_cells: u8,
@@ -372,6 +373,7 @@ impl QuadDetectionDecoder {
         matched_indices: &mut Vec<usize>,
         exec: &impl eidos_core::BandExecutor,
     ) -> EidosResult<()> {
+        let frame: FrameRef<'a> = frame.into();
         detections.items.clear();
         corners.items.clear();
         matched_indices.clear();
@@ -779,7 +781,7 @@ fn decode_quads_into_with_executor(
     validation: Option<MarkerValidationConfig>,
     weak_refine: Option<crate::CornerRefinerConfig>,
     require_dark_border: bool,
-    frame: &FrameLease,
+    frame: FrameRef<'_>,
     quads: QuadInputs<'_>,
     detections: &mut ArucoDetections,
     mut corners: Option<&mut RefinedCorners>,
@@ -1505,7 +1507,7 @@ fn decode_quads_into(
     validation: Option<MarkerValidationConfig>,
     weak_refine: Option<crate::CornerRefinerConfig>,
     require_dark_border: bool,
-    frame: &FrameLease,
+    frame: FrameRef<'_>,
     quads: QuadInputs<'_>,
     detections: &mut ArucoDetections,
     mut corners_out: Option<&mut RefinedCorners>,
@@ -1546,7 +1548,7 @@ fn decode_quads_into(
     );
     let grid_sample_mode = sampler.config.sample_mode == BitGridSampleMode::Mean3x3Otsu;
     let adaptive_rows = if adaptive_sample_mode {
-        Some(luma_source(frame, LumaPolicy::PreferNative)?.rows()?)
+        Some(luma_source_ref(frame, LumaPolicy::PreferNative)?.rows()?)
     } else {
         None
     };
@@ -2336,7 +2338,7 @@ fn decode_weak_refine_retry(
 fn decode_legacy_packed_quad(
     decoder: &QuadDecoder,
     sampler: &mut BitGridSampler,
-    frame: &FrameLease,
+    frame: FrameRef<'_>,
     quad_value: &ArucoQuad,
 ) -> EidosResult<Result<crate::DecodedMarker, DecodeReject>> {
     let packed = sampler.sample_packed_bytes(BitGridSamplerArgs {

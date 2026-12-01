@@ -9,7 +9,7 @@ use eidos_core::{
     EidosError, FourCc, FrameLease,
 };
 use eidos_frame::row_execution::{self, ExecutionSummary};
-use eidos_frame::{LumaPolicy, LumaSourceKind, luma_source};
+use eidos_frame::{LumaPolicy, LumaSourceKind, luma_source, luma_source_ref};
 use eidos_sampling::sample_luma;
 
 mod fusion;
@@ -174,7 +174,7 @@ impl ImagePyramid {
                 reason: "image pyramid must request at least one level",
             });
         }
-        let src = luma_source(args.src, LumaPolicy::PreferNative)?;
+        let src = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
         let src_rows = src.rows()?;
         ensure_luma_level(
             output,

@@ -1,5 +1,6 @@
 # Null perturbations for the mapper gate v2. Fixed 2026-11-06, before any variant was judged with v2.
-base bd8b81c3
-b0387a33983066eca9e8cb711a20c06bd4d33e25487416ad7d686be20e62d405  N1-hamming-sigma-3e-4.patch
+# N1 and N3 rebased 2026-11-30 onto f8f05879 (hunks moved only; same perturbation). N2 unchanged.
+base f8f05879
+84edf110f396dfa1b8c5805130670efd4eeeb3862cf107562c6a96848a60da33  N1-hamming-sigma-3e-4.patch
 f6b50cce488de8eacc43afcdc1a8225fb9014204da8605bc55bf206d728cdb77  N2-weak-point-weight-1e-4.patch
-e8b2e6dc0e344486b7e2ce33530f4df3009410f941f836b674ce799f9beb7595  N3-tag-corner-order.patch
+50926b1d79713b1dd163736d6be38c3fd4ad72c14608df3c9fc4a59e1089e192  N3-tag-corner-order.patch

@@ -24,8 +24,8 @@ fn sparse_lucas_kanade_plan_defines_ordered_work() {
 
     let plan = plan_sparse_lucas_kanade(
         SparseLucasKanadeArgs {
-            prev: &prev,
-            current: &current,
+            prev: (&prev).into(),
+            current: (&current).into(),
             points: &points,
         },
         SparseLucasKanadeConfig::default(),
@@ -123,8 +123,8 @@ fn flow_plans_accept_one_column_and_one_row_luma_sources() {
 
     let sparse = plan_sparse_lucas_kanade(
         SparseLucasKanadeArgs {
-            prev: &column_prev,
-            current: &column_current,
+            prev: (&column_prev).into(),
+            current: (&column_current).into(),
             points: &column_points,
         },
         SparseLucasKanadeConfig::default(),
@@ -169,8 +169,8 @@ fn flow_plans_accept_one_column_and_one_row_luma_sources() {
 
     let sparse = plan_sparse_lucas_kanade(
         SparseLucasKanadeArgs {
-            prev: &row_prev,
-            current: &row_current,
+            prev: (&row_prev).into(),
+            current: (&row_current).into(),
             points: &row_points,
         },
         SparseLucasKanadeConfig::default(),
@@ -223,8 +223,8 @@ fn sparse_lucas_kanade_plan_reads_first_class_luma_sources() {
 
         let plan = plan_sparse_lucas_kanade(
             SparseLucasKanadeArgs {
-                prev: &prev,
-                current: &current,
+                prev: (&prev).into(),
+                current: (&current).into(),
                 points: &points,
             },
             SparseLucasKanadeConfig::default(),
@@ -274,8 +274,8 @@ fn sparse_lucas_kanade_plan_rejects_invalid_config() {
     ] {
         let err = plan_sparse_lucas_kanade(
             SparseLucasKanadeArgs {
-                prev: &prev,
-                current: &current,
+                prev: (&prev).into(),
+                current: (&current).into(),
                 points: &points,
             },
             config,
@@ -345,8 +345,8 @@ fn sparse_lucas_kanade_plan_rejects_bad_points_and_frames() {
     ] {
         let err = plan_sparse_lucas_kanade(
             SparseLucasKanadeArgs {
-                prev: &prev,
-                current: &current,
+                prev: (&prev).into(),
+                current: (&current).into(),
                 points: &points,
             },
             SparseLucasKanadeConfig::default(),
@@ -364,8 +364,8 @@ fn sparse_lucas_kanade_plan_rejects_bad_points_and_frames() {
     let points = [MotionPoint { x: 1.0, y: 1.0 }];
     let err = plan_sparse_lucas_kanade(
         SparseLucasKanadeArgs {
-            prev: &prev,
-            current: &current,
+            prev: (&prev).into(),
+            current: (&current).into(),
             points: &points,
         },
         SparseLucasKanadeConfig::default(),
@@ -388,8 +388,8 @@ fn sparse_lucas_kanade_plan_rejects_bad_points_and_frames() {
     .expect("current");
     let err = plan_sparse_lucas_kanade(
         SparseLucasKanadeArgs {
-            prev: &compressed,
-            current: &current,
+            prev: (&compressed).into(),
+            current: (&current).into(),
             points: &points,
         },
         SparseLucasKanadeConfig::default(),

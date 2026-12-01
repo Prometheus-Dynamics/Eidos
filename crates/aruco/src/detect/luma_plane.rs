@@ -2,11 +2,11 @@
 //! stages.
 
 use crate::EidosResult;
-use eidos_core::FrameLease;
+use eidos_core::FrameRef;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 use eidos_frame::rgb565::rgb565_to_luma_u8;
-use eidos_frame::{DirectLumaFormat, LumaPolicy, LumaSourceKind, luma_source};
+use eidos_frame::{DirectLumaFormat, LumaPolicy, LumaSourceKind, luma_source_ref};
 
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 pub(crate) mod neon;
@@ -336,8 +336,8 @@ pub(crate) struct StridedLumaGuard<'a> {
 }
 
 impl<'a> StridedLumaGuard<'a> {
-    pub(crate) fn from_frame(frame: &'a FrameLease) -> EidosResult<Option<Self>> {
-        let Some(format) = DirectLumaFormat::from_frame(frame) else {
+    pub(crate) fn from_frame(frame: FrameRef<'a>) -> EidosResult<Option<Self>> {
+        let Some(format) = DirectLumaFormat::from_fourcc(frame.format().code) else {
             return Ok(None);
         };
         if format != DirectLumaFormat::Plane1Bpp {
@@ -367,7 +367,7 @@ impl<'a> StridedLumaGuard<'a> {
                 format,
             }));
         }
-        let source = luma_source(frame, LumaPolicy::PreferNative)?;
+        let source = luma_source_ref(frame, LumaPolicy::PreferNative)?;
         if !matches!(source.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
             return Ok(None);
         }

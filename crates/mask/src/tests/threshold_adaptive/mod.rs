@@ -44,7 +44,7 @@ fn adaptive_mean_threshold_uses_local_window() {
     });
     threshold
         .apply(ThresholdArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut mask,
         })
         .expect("adaptive threshold");
@@ -94,14 +94,14 @@ fn adaptive_mean_threshold_binary_inv_matches_inverted_binary() {
 
     threshold
         .apply(ThresholdArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut binary,
         })
         .expect("binary threshold");
     threshold
         .apply_with_polarity(
             ThresholdArgs {
-                src: &frame,
+                src: (&frame).into(),
                 dst: &mut binary_inv,
             },
             ThresholdPolarity::BinaryInv,
@@ -162,7 +162,7 @@ fn adaptive_mean_row_ranges_match_full_frame_output() {
     threshold
         .apply_with_polarity(
             ThresholdArgs {
-                src: &frame,
+                src: (&frame).into(),
                 dst: &mut full,
             },
             ThresholdPolarity::BinaryInv,
@@ -173,7 +173,7 @@ fn adaptive_mean_row_ranges_match_full_frame_output() {
         threshold
             .apply_row_range_with_polarity(
                 ThresholdArgs {
-                    src: &frame,
+                    src: (&frame).into(),
                     dst: &mut banded,
                 },
                 start,
@@ -242,7 +242,7 @@ fn adaptive_mean_threshold_roi_only_writes_roi() {
     });
     threshold
         .apply_roi(RoiThresholdArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut mask,
             roi,
         })

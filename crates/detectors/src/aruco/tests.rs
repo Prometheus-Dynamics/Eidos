@@ -181,7 +181,7 @@ fn full_detector_accepts_candidate_roi() {
         decode: QuadDecodePolicy::POINT_128,
     })
     .apply_roi_with_report(ArucoDetectorRoiArgs {
-        frame: &frame,
+        frame: (&frame).into(),
         roi: FrameRoi {
             x: 0,
             y: 0,
@@ -215,7 +215,7 @@ fn full_detector_rejects_candidate_roi_outside_frame() {
     let mut detector = ArucoDetector::new(ArucoDetectorConfig::default());
     let err = detector
         .apply_roi_with_report(ArucoDetectorRoiArgs {
-            frame: &frame,
+            frame: (&frame).into(),
             roi: FrameRoi {
                 x: 3,
                 y: 0,
@@ -2904,6 +2904,7 @@ fn bench_isp_uyvy_rgb565_vs_bggr8_grey8() {
     let grid36_960 = make_grid(1280, 960, 6, 6, 8, 4, 24, 0, 0);
     let grid30_960 = make_grid(1280, 960, 5, 6, 6, 5, 24, 0, 0);
 
+    #[allow(clippy::type_complexity)]
     let scenarios: &[(
         &str,
         usize,
@@ -3123,7 +3124,7 @@ fn discovery_slices_eliminates_full_searches_and_recalls_boundary_appearing_disa
                 for dy in 0..20usize {
                     let row = (gy + dy) * stride;
                     for dx in 0..20usize {
-                        let border = dy < 4 || dy >= 16 || dx < 4 || dx >= 16;
+                        let border = !(4..16).contains(&dy) || !(4..16).contains(&dx);
                         data[row + gx + dx] = if border { 24 } else { 225 };
                     }
                 }
@@ -3250,7 +3251,7 @@ fn bench_discovery_slices_100f_p50_p90_p99_max() {
                     for dy in 0..20usize {
                         let row = (gy + dy) * stride;
                         for dx in 0..20usize {
-                            let border = dy < 4 || dy >= 16 || dx < 4 || dx >= 16;
+                            let border = !(4..16).contains(&dy) || !(4..16).contains(&dx);
                             data[row + gx + dx] = if border { 24 } else { 225 };
                         }
                     }
@@ -4659,7 +4660,7 @@ fn overlapped_dual_core_commits_speculative_slice_on_first_miss_and_overlaps_fal
 
 #[test]
 #[ignore = "1280x720 UYVY 5-locked + 1-border/missed-tag --release benchmark (AVG/P50/P90/P99/MAX)"]
-#[allow(unsafe_code)]
+#[allow(clippy::print_stderr, unsafe_code)]
 fn bench_2core_uyvy_720p_border_and_missed_tag() {
     use core::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Condvar, Mutex};
@@ -5083,7 +5084,7 @@ fn split_coarse_slices_720p_slices16_recalls_midline_giant_and_seam_tags_with_bo
 
 #[test]
 #[ignore = "1280x720 UYVY slices=16 per-tier (s0 shift=4 vs s1..2 shift=3 halves vs s3..15 fine) --release bench"]
-#[allow(unsafe_code)]
+#[allow(clippy::print_stderr, unsafe_code)]
 fn bench_2core_uyvy_720p_slices16_flat_det_max() {
     use core::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Condvar, Mutex};
@@ -5356,6 +5357,7 @@ fn bench_2core_uyvy_720p_slices16_flat_det_max() {
 
 #[test]
 #[ignore = "Per-stage --release profiler (box4, adaptive_mean, contours+quad_fit, clutter decode, direct_relock 6/30 tags)"]
+#[allow(clippy::print_stderr)]
 fn bench_stage_breakdown_720p_clutter_and_30tag() {
     use eidos_aruco::{
         ArucoDetections, ArucoMaskPrep, ArucoMaskPrepConfig, ArucoQuads, CandidateQuadFinder,
@@ -5546,7 +5548,7 @@ fn bench_stage_breakdown_720p_clutter_and_30tag() {
         || {
             dec.apply_subpixel_into_with_executor(
                 DecodeSubpixelQuadsArgs {
-                    frame: &uyvy_6_clutter,
+                    frame: (&uyvy_6_clutter).into(),
                     quads: &sub_clutter,
                 },
                 &mut dec_out,
@@ -5650,7 +5652,7 @@ fn bench_stage_breakdown_720p_clutter_and_30tag() {
         refiner
             .apply_corners_into_with_executor(
                 CornerRefineCornersArgs {
-                    frame: &uyvy_6_clutter,
+                    frame: (&uyvy_6_clutter).into(),
                     corners: &refined_in_6,
                 },
                 &mut ref_out,
@@ -5662,7 +5664,7 @@ fn bench_stage_breakdown_720p_clutter_and_30tag() {
         refiner
             .apply_corners_into_with_executor(
                 CornerRefineCornersArgs {
-                    frame: &uyvy_30,
+                    frame: (&uyvy_30).into(),
                     corners: &refined_in_30,
                 },
                 &mut ref_out,
@@ -5840,7 +5842,7 @@ fn bench_stage_breakdown_720p_clutter_and_30tag() {
             bench(&format!("{label} decode(n={dec_n})"), 300, || {
                 dec.apply_subpixel_into_with_executor(
                     DecodeSubpixelQuadsArgs {
-                        frame: &uyvy_6_clutter,
+                        frame: (&uyvy_6_clutter).into(),
                         quads: &sub,
                     },
                     &mut dec_out,

@@ -18,8 +18,9 @@ use eidos_core::{
 };
 use eidos_frame::{
     Gradient3x3MagnitudeMode, LumaPolicy, LumaRow, LumaRows, LumaSourceKind, PackedChannels,
-    gradient_3x3_magnitude_u8_clamp_row, luma_source, row_execution, validate_no_alias_if_required,
-    validate_same_dimensions, validate_writable,
+    gradient_3x3_magnitude_u8_clamp_row, luma_source_ref, row_execution,
+    validate_no_alias_if_required, validate_no_alias_if_required_ref, validate_same_dimensions,
+    validate_same_dimensions_ref, validate_writable,
 };
 use eidos_sampling::sample_luma;
 

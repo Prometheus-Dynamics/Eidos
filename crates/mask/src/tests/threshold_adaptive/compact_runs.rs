@@ -66,7 +66,7 @@ fn assert_runs_match_mask(
     threshold
         .apply_with_polarity(
             ThresholdArgs {
-                src,
+                src: src.into(),
                 dst: &mut mask,
             },
             polarity,
@@ -208,7 +208,7 @@ fn fixed_offset_inverted_runs_match_mask_runs_at_every_width() {
                 threshold
                     .apply_with_polarity(
                         ThresholdArgs {
-                            src: &src,
+                            src: (&src).into(),
                             dst: &mut mask,
                         },
                         polarity,

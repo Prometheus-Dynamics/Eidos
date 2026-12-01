@@ -98,7 +98,7 @@ fn ycbcr_rayon_rows_match_serial_rows_for_every_layout_pair() {
                     let mut dst = noise(dst_format, 3);
                     let mut op = RgbToYcbcrFrame::new().with_metrics_level(CvMetricsLevel::Summary);
                     op.apply(ColorConvertArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })
                     .expect("rgb to ycbcr");
@@ -115,7 +115,7 @@ fn ycbcr_rayon_rows_match_serial_rows_for_every_layout_pair() {
                     op.apply_prepared(
                         plan,
                         ColorConvertArgs {
-                            src: &src,
+                            src: (&src).into(),
                             dst: &mut dst,
                         },
                     )
@@ -150,7 +150,7 @@ fn bayer_rayon_rows_match_serial_rows() {
                         let mut op = BayerDemosaicToRgb::new_with_algorithm(algorithm)
                             .with_metrics_level(CvMetricsLevel::Summary);
                         op.apply(ColorConvertArgs {
-                            src: &src,
+                            src: (&src).into(),
                             dst: &mut dst,
                         })
                         .expect("demosaic");
@@ -167,7 +167,7 @@ fn bayer_rayon_rows_match_serial_rows() {
                     let mut dst = LumaFrame::try_from_frame(noise(dst_format, 3)).expect("luma");
                     let mut op = BayerToLuma::new().with_metrics_level(CvMetricsLevel::Summary);
                     op.apply(ColorToLumaArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })
                     .expect("bayer to luma");
@@ -212,7 +212,7 @@ fn mask_rayon_rows_match_serial_rows() {
                     let mut op = ColorMask::new(ColorMaskConfig::LumaRange { min, max })
                         .with_metrics_level(CvMetricsLevel::Summary);
                     op.apply(ColorMaskArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })
                     .expect("luma range mask");

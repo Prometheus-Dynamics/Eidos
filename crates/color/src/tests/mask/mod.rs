@@ -45,7 +45,7 @@ fn rgb_range_mask_reads_rgb_channel_order() {
         },
     })
     .apply(ColorMaskArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut dst,
     })
     .expect("mask");
@@ -90,7 +90,7 @@ fn rgb_range_mask_reads_bgr_channel_order_without_swap_buffer() {
         },
     })
     .apply(ColorMaskArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut dst,
     })
     .expect("mask");
@@ -126,7 +126,7 @@ fn rgb_range_mask_reads_yuyv_without_unpacking_frame() {
         },
     })
     .apply(ColorMaskArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut dst,
     })
     .expect("mask");
@@ -167,7 +167,7 @@ fn rgb_range_mask_reads_nv12_chroma_directly() {
         },
     })
     .apply(ColorMaskArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut dst,
     })
     .expect("mask");
@@ -201,7 +201,7 @@ fn hsv_range_mask_supports_wraparound_hue() {
         max_v: 1.0,
     }))
     .apply(ColorMaskArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut dst,
     })
     .expect("mask");
@@ -284,7 +284,7 @@ fn rgb_ranges_mask_matches_full_frame_bgra_oracle_with_padding() {
 
     ColorMask::new(config.clone())
         .apply(ColorMaskArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut dst,
         })
         .expect("mask");
@@ -349,7 +349,7 @@ fn color_mask_matches_one_column_oracles_without_touching_padding() {
     let mut rgb_mask = mask(1, 5, 3);
     ColorMask::new(config)
         .apply(ColorMaskArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut rgb_mask,
         })
         .expect("one-column RGB mask");
@@ -366,7 +366,7 @@ fn color_mask_matches_one_column_oracles_without_touching_padding() {
     let mut alpha_mask = mask(1, 5, 3);
     ColorMask::new(ColorMaskConfig::AlphaRange { min: 0, max: 50 })
         .apply_masked(ColorMaskMaskedArgs {
-            src: &frame,
+            src: (&frame).into(),
             gate: &gate,
             dst: &mut alpha_mask,
         })
@@ -411,7 +411,7 @@ fn color_mask_supports_hsl_luma_alpha_roi_and_mask_gate() {
         max_l: 0.6,
     }))
     .apply(ColorMaskArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut hsl,
     })
     .expect("hsl");
@@ -428,7 +428,7 @@ fn color_mask_supports_hsl_luma_alpha_roi_and_mask_gate() {
     let mut luma = mask(3, 1, 0);
     ColorMask::new(ColorMaskConfig::LumaRange { min: 140, max: 160 })
         .apply_roi(ColorMaskRoiArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut luma,
             roi: eidos_frame::FrameRoi {
                 x: 0,
@@ -456,7 +456,7 @@ fn color_mask_supports_hsl_luma_alpha_roi_and_mask_gate() {
         .for_each_row_mut(|_, mut row| row.data().copy_from_slice(&[255, 0, 255]));
     ColorMask::new(ColorMaskConfig::AlphaRange { min: 0, max: 20 })
         .apply_masked(ColorMaskMaskedArgs {
-            src: &frame,
+            src: (&frame).into(),
             gate: &gate,
             dst: &mut alpha,
         })
@@ -501,7 +501,7 @@ fn rgb_range_mask_supports_rgba_and_preserves_source_alpha() {
         },
     })
     .apply(ColorMaskArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut dst,
     })
     .expect("mask");
@@ -551,7 +551,7 @@ fn rgb_range_mask_reads_bgra_without_swap_buffer() {
         },
     })
     .apply(ColorMaskArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut dst,
     })
     .expect("mask");
@@ -580,7 +580,7 @@ fn rgb_range_mask_rejects_luma_source() {
         },
     })
     .apply(ColorMaskArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut dst,
     })
     .expect_err("luma source should fail");
@@ -614,7 +614,7 @@ fn color_to_luma_writes_luma_frame_without_touching_padding() {
 
     ColorToLuma::new()
         .apply(ColorToLumaArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut dst,
         })
         .expect("luma conversion");
@@ -663,7 +663,7 @@ fn color_to_luma_preserves_padding_on_one_column_packed_rows() {
 
     ColorToLuma::new()
         .apply(ColorToLumaArgs {
-            src: &frame,
+            src: (&frame).into(),
             dst: &mut dst,
         })
         .expect("one-column luma conversion");
@@ -736,7 +736,7 @@ fn color_to_luma_matches_all_packed_layouts_at_scalar_tail_widths() {
 
             ColorToLuma::new()
                 .apply(ColorToLumaArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                 })
                 .expect("color to luma");
@@ -796,7 +796,7 @@ fn color_mask_output_is_accepted_by_contour_api() {
         },
     })
     .apply(ColorMaskArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut dst,
     })
     .expect("mask");
@@ -830,7 +830,7 @@ fn color_mask_rejects_compressed_source() {
         },
     })
     .apply(ColorMaskArgs {
-        src: &frame,
+        src: (&frame).into(),
         dst: &mut dst,
     })
     .expect_err("compressed source should fail");
@@ -879,7 +879,7 @@ fn luma_range_mask_matches_per_pixel_luma_oracle_for_every_packed_layout_and_tai
                 let mut dst = mask(width, height, 3);
                 ColorMask::new(ColorMaskConfig::LumaRange { min, max })
                     .apply(ColorMaskArgs {
-                        src: &frame,
+                        src: (&frame).into(),
                         dst: &mut dst,
                     })
                     .expect("luma range mask");

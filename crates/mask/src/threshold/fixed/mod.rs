@@ -40,10 +40,10 @@ impl ThresholdLuma {
                 reason: "selected threshold path is not native".to_owned(),
             });
         }
-        let source = luma_source(args.src, LumaPolicy::PreferNative)?;
-        validate_same_dimensions(args.src, args.dst.as_frame())?;
+        let source = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
+        validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
         validate_mask_dst(args.dst)?;
-        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
 
         let source_rows = source.rows()?;
@@ -88,12 +88,12 @@ impl ThresholdLuma {
             .begin(descriptor.fourcc, dst_format, dimensions, roi_dimensions);
         let kernel = threshold_luma_kernel(descriptor.fourcc, dst_format)?;
         let path = kernel.path_kind;
-        validate_same_dimensions(args.src, args.dst.as_frame())?;
+        validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
         validate_mask_dst(args.dst)?;
-        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
 
-        let roi = roi_view(args.src, args.roi)?;
+        let roi = roi_view_ref(args.src, args.roi)?;
         let source_rows = roi.luma_rows(LumaPolicy::PreferNative)?;
         if self.path_policy() == CvPathPolicy::RequireNative && !path.is_native() {
             self.metrics
@@ -128,7 +128,7 @@ impl ThresholdLuma {
 
     pub fn allocate_dst(&self, src: &FrameLease, timestamp: u64) -> EidosResult<MaskFrame> {
         allocate_mask_from_spec(
-            src,
+            src.into(),
             MaskSpec {
                 timestamp,
                 ..MaskSpec::default()
@@ -161,7 +161,7 @@ impl ThresholdLuma {
 
     pub fn apply_to_new(&mut self, src: &FrameLease, timestamp: u64) -> EidosResult<MaskFrame> {
         match self.apply_with_output(ThresholdOutputArgs {
-            src,
+            src: src.into(),
             output: MaskOutput::Alloc(MaskSpec {
                 timestamp,
                 ..MaskSpec::default()

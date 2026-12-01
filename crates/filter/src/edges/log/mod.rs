@@ -67,9 +67,9 @@ impl LaplacianOfGaussian {
         let timer = self
             .metrics
             .begin(descriptor.fourcc, output_format, dimensions, None);
-        validate_same_dimensions(args.src, args.dst.as_frame())?;
+        validate_same_dimensions_ref(args.src, args.dst.as_frame())?;
         validate_edge_dst(args.dst)?;
-        validate_no_alias_if_required(args.src, args.dst.as_frame())?;
+        validate_no_alias_if_required_ref(args.src, args.dst.as_frame())?;
         validate_writable(args.dst.as_frame_mut())?;
         let kernel = log_kernel(descriptor.fourcc, output_format)?;
         let path = kernel.path_kind;
@@ -85,7 +85,7 @@ impl LaplacianOfGaussian {
         self.metrics.select_path(path);
 
         let luma_start = Instant::now();
-        let src = luma_source(args.src, LumaPolicy::PreferNative)?;
+        let src = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
         let rows = src.rows()?;
         let fast_radius1 = self.config.radius == 1 && self.config.border == BorderMode::Clamp;
         // Under Rayon, derived luma is decoded once so the parallel radius-1

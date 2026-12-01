@@ -77,7 +77,7 @@ pub struct PrimitiveParams {
     #[param(default = BlendMode::Replace)]
     pub blend: BlendMode,
     /// Width of lines and outlines in pixels; 1 draws single-pixel lines.
-    #[param(default = 1, range(1, 64))]
+    #[param(default = 1, range(1, 64), unit = "px")]
     pub thickness: u32,
     /// Rasterization of lines and outlines; filled shapes stay aliased.
     #[param(default = LineType::Connected8)]
@@ -129,19 +129,19 @@ pub struct PoseAxesParams {
     #[param(default = 0.05, range(0.000001, 1000.0))]
     pub axis_length: f64,
     /// Arrow head length in pixels.
-    #[param(default = 4, range(0, 64))]
+    #[param(default = 4, range(0, 64), unit = "px")]
     pub head_len: u32,
     /// Focal length along x, in pixels.
-    #[param(default = 1.0, range(0.000001, 1000000.0))]
+    #[param(default = 1.0, range(0.000001, 1000000.0), unit = "px")]
     pub fx: f64,
     /// Focal length along y, in pixels.
-    #[param(default = 1.0, range(0.000001, 1000000.0))]
+    #[param(default = 1.0, range(0.000001, 1000000.0), unit = "px")]
     pub fy: f64,
     /// Principal point x, in pixels.
-    #[param(default = 0.0)]
+    #[param(default = 0.0, unit = "px")]
     pub cx: f64,
     /// Principal point y, in pixels.
-    #[param(default = 0.0)]
+    #[param(default = 0.0, unit = "px")]
     pub cy: f64,
 }
 
@@ -180,7 +180,7 @@ pub struct FlowVectorParams {
     #[param(default = 1.0, range(0.0, 1000.0))]
     pub scale: f32,
     /// Arrow head length in pixels.
-    #[param(default = 3, range(0, 64))]
+    #[param(default = 3, range(0, 64), unit = "px")]
     pub head_len: u32,
 }
 
@@ -260,7 +260,7 @@ struct DrawOnto<Op, T> {
 
 impl<Op: Send, T: 'static> CatalogOp for DrawOnto<Op, T> {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let what = inputs.get::<T>(1)?;
         let dst = outputs.get::<FrameLease>(0)?;
         ensure_like(dst, src)?;
@@ -287,7 +287,7 @@ struct PoseAxesOp {
 #[cfg(feature = "aruco")]
 impl CatalogOp for PoseAxesOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
+        let src = inputs.frame(0)?;
         let poses = inputs.get::<TagPoses>(1)?;
         let dst = outputs.get::<FrameLease>(0)?;
         ensure_like(dst, src)?;
@@ -323,8 +323,8 @@ struct HeatMapOp {
 
 impl CatalogOp for HeatMapOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
-        let heatmap = self.heat.copy_of(inputs.get::<FrameLease>(1)?)?;
+        let src = inputs.frame(0)?;
+        let heatmap = self.heat.copy_of(inputs.frame(1)?)?;
         let dst = outputs.get::<FrameLease>(0)?;
         ensure_like(dst, src)?;
         stamp(dst, src);
@@ -343,15 +343,15 @@ struct FrameOverlayOp {
 
 impl CatalogOp for FrameOverlayOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let src = inputs.get::<FrameLease>(0)?;
-        let overlay_in = inputs.get::<FrameLease>(1)?;
+        let src = inputs.frame(0)?;
+        let overlay_in = inputs.frame(1)?;
         let overlay = match &mut self.overlay {
             Some(overlay) => overlay,
             empty => empty.insert(OverlayFrame::from_frame_unchecked(
                 eidos_frame::allocate_resized_like(
                     overlay_in,
-                    frame_size(overlay_in).0,
-                    frame_size(overlay_in).1,
+                    frame_size(&overlay_in).0,
+                    frame_size(&overlay_in).1,
                 )?,
             )),
         };

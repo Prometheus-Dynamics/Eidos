@@ -16,14 +16,17 @@ pub(crate) fn run_resize_row(
     let setup_elapsed_ns = setup_start.elapsed().as_nanos();
     let start = Instant::now();
     let mut checksum = 0u64;
-    for _ in 0..iterations {
-        op.apply(ResizeArgs {
-            src: &src,
-            dst: &mut dst,
-            interpolation,
-        })?;
-        checksum = checksum.saturating_add(dst.descriptor().width as u64);
-    }
+    crate::case::counted(|| -> Result<(), EidosError> {
+        for _ in 0..iterations {
+            op.apply(ResizeArgs {
+                src: (&src).into(),
+                dst: &mut dst,
+                interpolation,
+            })?;
+            checksum = checksum.saturating_add(dst.descriptor().width as u64);
+        }
+        Ok(())
+    })?;
     finish_report(
         BenchReportContext::new(row, size, iterations, setup_elapsed_ns, start, checksum),
         op.metrics(),
@@ -75,270 +78,327 @@ pub(crate) fn run_geometry_catalog_row(
     match row.operation {
         "rotate" => {
             let mut op = FrameRotator::new().with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(RotateArgs {
-                    src: &src,
-                    dst: &mut dst,
-                    rotation: Rotation::Rotate180,
-                })?;
-                checksum = checksum.saturating_add(dst.descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(RotateArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                        rotation: Rotation::Rotate180,
+                    })?;
+                    checksum = checksum.saturating_add(dst.descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
         }
         "flip" => {
             let mut op = FrameFlipper::new().with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(FlipArgs {
-                    src: &src,
-                    dst: &mut dst,
-                    axis: FlipAxis::Horizontal,
-                })?;
-                checksum = checksum.saturating_add(dst.descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(FlipArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                        axis: FlipAxis::Horizontal,
+                    })?;
+                    checksum = checksum.saturating_add(dst.descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
         }
         "crop" => {
             let mut op = FrameCropper::new().with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(CropArgs {
-                    src: &src,
-                    dst: &mut dst,
-                    rect,
-                })?;
-                checksum = checksum.saturating_add(dst.descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(CropArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                        rect,
+                    })?;
+                    checksum = checksum.saturating_add(dst.descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
         }
         "remap" => {
             let mut op = Remapper::new().with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(RemapArgs {
-                    src: &src,
-                    dst: &mut dst,
-                    map: &map.points,
-                    interpolation: Interpolation::Nearest,
-                    border: BorderMode::Clamp,
-                })?;
-                checksum = checksum.saturating_add(dst.descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(RemapArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                        map: &map.points,
+                        interpolation: Interpolation::Nearest,
+                        border: BorderMode::Clamp,
+                    })?;
+                    checksum = checksum.saturating_add(dst.descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             retained_buffer_bytes = map.storage_bytes();
             operation_metrics = Some(op.metrics().clone());
         }
         "remap_linear" => {
             let mut op = Remapper::new().with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(RemapArgs {
-                    src: &src,
-                    dst: &mut dst,
-                    map: &linear_map.points,
-                    interpolation: Interpolation::Linear,
-                    border: BorderMode::Clamp,
-                })?;
-                checksum = checksum.saturating_add(dst.descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(RemapArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                        map: &linear_map.points,
+                        interpolation: Interpolation::Linear,
+                        border: BorderMode::Clamp,
+                    })?;
+                    checksum = checksum.saturating_add(dst.descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             retained_buffer_bytes = linear_map.storage_bytes();
             operation_metrics = Some(op.metrics().clone());
         }
         "remap_general_nearest" => {
             let mut op = Remapper::new().with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(RemapArgs {
-                    src: &src,
-                    dst: &mut dst,
-                    map: &general_map.points,
-                    interpolation: Interpolation::Nearest,
-                    border: BorderMode::Clamp,
-                })?;
-                checksum = checksum.saturating_add(dst.descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(RemapArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                        map: &general_map.points,
+                        interpolation: Interpolation::Nearest,
+                        border: BorderMode::Clamp,
+                    })?;
+                    checksum = checksum.saturating_add(dst.descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             retained_buffer_bytes = general_map.storage_bytes();
             operation_metrics = Some(op.metrics().clone());
         }
         "remap_prepared_translation_nearest" => {
             let mut op = Remapper::new().with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply_prepared(PreparedRemapArgs {
-                    src: &src,
-                    dst: &mut dst,
-                    plan: &translation_plan,
-                    interpolation: Interpolation::Nearest,
-                    border: BorderMode::Clamp,
-                })?;
-                checksum = checksum.saturating_add(dst.descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply_prepared(PreparedRemapArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                        plan: &translation_plan,
+                        interpolation: Interpolation::Nearest,
+                        border: BorderMode::Clamp,
+                    })?;
+                    checksum = checksum.saturating_add(dst.descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             retained_buffer_bytes = translation_plan.storage_bytes();
             operation_metrics = Some(op.metrics().clone());
         }
         "remap_prepared_fixed_point_linear" => {
             let mut op = Remapper::new().with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply_prepared(PreparedRemapArgs {
-                    src: &src,
-                    dst: &mut dst,
-                    plan: &fixed_linear_plan,
-                    interpolation: Interpolation::Linear,
-                    border: BorderMode::Clamp,
-                })?;
-                checksum = checksum.saturating_add(dst.descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply_prepared(PreparedRemapArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                        plan: &fixed_linear_plan,
+                        interpolation: Interpolation::Linear,
+                        border: BorderMode::Clamp,
+                    })?;
+                    checksum = checksum.saturating_add(dst.descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             retained_buffer_bytes = fixed_linear_plan.storage_bytes();
             operation_metrics = Some(op.metrics().clone());
         }
         "remap_prepared_compact_fixed_point_linear" => {
             let mut op = Remapper::new().with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply_prepared(PreparedRemapArgs {
-                    src: &src,
-                    dst: &mut dst,
-                    plan: &compact_fixed_linear_plan,
-                    interpolation: Interpolation::Linear,
-                    border: BorderMode::Clamp,
-                })?;
-                checksum = checksum.saturating_add(dst.descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply_prepared(PreparedRemapArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                        plan: &compact_fixed_linear_plan,
+                        interpolation: Interpolation::Linear,
+                        border: BorderMode::Clamp,
+                    })?;
+                    checksum = checksum.saturating_add(dst.descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             retained_buffer_bytes = compact_fixed_linear_plan.storage_bytes();
             operation_metrics = Some(op.metrics().clone());
         }
         "warp_affine_identity_copy" => {
             let mut op = FrameWarper::new().with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.warp_affine(WarpAffineArgs {
-                    src: &src,
-                    dst: &mut dst,
-                    dst_to_src: AffineTransform::IDENTITY,
-                    interpolation: Interpolation::Nearest,
-                    border: BorderMode::Clamp,
-                })?;
-                checksum = checksum.saturating_add(dst.descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.warp_affine(WarpAffineArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                        dst_to_src: AffineTransform::IDENTITY,
+                        interpolation: Interpolation::Nearest,
+                        border: BorderMode::Clamp,
+                    })?;
+                    checksum = checksum.saturating_add(dst.descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
         }
         "warp_affine_translation_nearest" => {
             let mut op = FrameWarper::new().with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.warp_affine(WarpAffineArgs {
-                    src: &src,
-                    dst: &mut dst,
-                    dst_to_src: AffineTransform::translation(1.0, 1.0),
-                    interpolation: Interpolation::Nearest,
-                    border: BorderMode::Clamp,
-                })?;
-                checksum = checksum.saturating_add(dst.descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.warp_affine(WarpAffineArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                        dst_to_src: AffineTransform::translation(1.0, 1.0),
+                        interpolation: Interpolation::Nearest,
+                        border: BorderMode::Clamp,
+                    })?;
+                    checksum = checksum.saturating_add(dst.descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
         }
         "warp_affine_linear" => {
             let mut op = FrameWarper::new().with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.warp_affine(WarpAffineArgs {
-                    src: &src,
-                    dst: &mut dst,
-                    dst_to_src: AffineTransform::translation(0.5, 0.5),
-                    interpolation: Interpolation::Linear,
-                    border: BorderMode::Clamp,
-                })?;
-                checksum = checksum.saturating_add(dst.descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.warp_affine(WarpAffineArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                        dst_to_src: AffineTransform::translation(0.5, 0.5),
+                        interpolation: Interpolation::Linear,
+                        border: BorderMode::Clamp,
+                    })?;
+                    checksum = checksum.saturating_add(dst.descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
         }
         "warp_affine_cubic" => {
             let mut op = FrameWarper::new().with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.warp_affine(WarpAffineArgs {
-                    src: &src,
-                    dst: &mut dst,
-                    dst_to_src: AffineTransform::translation(0.5, 0.5),
-                    interpolation: Interpolation::Cubic,
-                    border: BorderMode::Clamp,
-                })?;
-                checksum = checksum.saturating_add(dst.descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.warp_affine(WarpAffineArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                        dst_to_src: AffineTransform::translation(0.5, 0.5),
+                        interpolation: Interpolation::Cubic,
+                        border: BorderMode::Clamp,
+                    })?;
+                    checksum = checksum.saturating_add(dst.descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
         }
         "remap_cubic" => {
             let mut op = Remapper::new().with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(RemapArgs {
-                    src: &src,
-                    dst: &mut dst,
-                    map: &linear_map.points,
-                    interpolation: Interpolation::Cubic,
-                    border: BorderMode::Clamp,
-                })?;
-                checksum = checksum.saturating_add(dst.descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(RemapArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                        map: &linear_map.points,
+                        interpolation: Interpolation::Cubic,
+                        border: BorderMode::Clamp,
+                    })?;
+                    checksum = checksum.saturating_add(dst.descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             retained_buffer_bytes = linear_map.storage_bytes();
             operation_metrics = Some(op.metrics().clone());
         }
         "warp_affine_lanczos3" => {
             let mut op = FrameWarper::new().with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.warp_affine(WarpAffineArgs {
-                    src: &src,
-                    dst: &mut dst,
-                    dst_to_src: AffineTransform::translation(0.5, 0.5),
-                    interpolation: Interpolation::Lanczos3,
-                    border: BorderMode::Clamp,
-                })?;
-                checksum = checksum.saturating_add(dst.descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.warp_affine(WarpAffineArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                        dst_to_src: AffineTransform::translation(0.5, 0.5),
+                        interpolation: Interpolation::Lanczos3,
+                        border: BorderMode::Clamp,
+                    })?;
+                    checksum = checksum.saturating_add(dst.descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
         }
         "remap_lanczos3" => {
             let mut op = Remapper::new().with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.apply(RemapArgs {
-                    src: &src,
-                    dst: &mut dst,
-                    map: &linear_map.points,
-                    interpolation: Interpolation::Lanczos3,
-                    border: BorderMode::Clamp,
-                })?;
-                checksum = checksum.saturating_add(dst.descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.apply(RemapArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                        map: &linear_map.points,
+                        interpolation: Interpolation::Lanczos3,
+                        border: BorderMode::Clamp,
+                    })?;
+                    checksum = checksum.saturating_add(dst.descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             retained_buffer_bytes = linear_map.storage_bytes();
             operation_metrics = Some(op.metrics().clone());
         }
         "warp_perspective_linear" => {
             let mut op = FrameWarper::new().with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.warp_perspective(WarpPerspectiveArgs {
-                    src: &src,
-                    dst: &mut dst,
-                    dst_to_src: BENCH_KEYSTONE,
-                    interpolation: Interpolation::Linear,
-                    border: BorderMode::Clamp,
-                })?;
-                checksum = checksum.saturating_add(dst.descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.warp_perspective(WarpPerspectiveArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                        dst_to_src: BENCH_KEYSTONE,
+                        interpolation: Interpolation::Linear,
+                        border: BorderMode::Clamp,
+                    })?;
+                    checksum = checksum.saturating_add(dst.descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
         }
         "warp_perspective_cubic" => {
             let mut op = FrameWarper::new().with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.warp_perspective(WarpPerspectiveArgs {
-                    src: &src,
-                    dst: &mut dst,
-                    dst_to_src: BENCH_KEYSTONE,
-                    interpolation: Interpolation::Cubic,
-                    border: BorderMode::Clamp,
-                })?;
-                checksum = checksum.saturating_add(dst.descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.warp_perspective(WarpPerspectiveArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                        dst_to_src: BENCH_KEYSTONE,
+                        interpolation: Interpolation::Cubic,
+                        border: BorderMode::Clamp,
+                    })?;
+                    checksum = checksum.saturating_add(dst.descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
         }
         "warp_perspective_lanczos3" => {
             let mut op = FrameWarper::new().with_metrics_level(CvMetricsLevel::Summary);
-            for _ in 0..iterations {
-                op.warp_perspective(WarpPerspectiveArgs {
-                    src: &src,
-                    dst: &mut dst,
-                    dst_to_src: BENCH_KEYSTONE,
-                    interpolation: Interpolation::Lanczos3,
-                    border: BorderMode::Clamp,
-                })?;
-                checksum = checksum.saturating_add(dst.descriptor().width as u64);
-            }
+            crate::case::counted(|| -> Result<(), EidosError> {
+                for _ in 0..iterations {
+                    op.warp_perspective(WarpPerspectiveArgs {
+                        src: (&src).into(),
+                        dst: &mut dst,
+                        dst_to_src: BENCH_KEYSTONE,
+                        interpolation: Interpolation::Lanczos3,
+                        border: BorderMode::Clamp,
+                    })?;
+                    checksum = checksum.saturating_add(dst.descriptor().width as u64);
+                }
+                Ok(())
+            })?;
             operation_metrics = Some(op.metrics().clone());
         }
         _ => {

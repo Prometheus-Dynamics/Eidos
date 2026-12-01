@@ -23,7 +23,7 @@ fn gaussian_blur_uses_weighted_local_window() {
     });
 
     blur.apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect("gaussian blur");
@@ -113,7 +113,7 @@ fn gaussian_blur_matches_oracle_across_bench_fixture_patterns() {
             border: BorderMode::Clamp,
         })
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("gaussian blur");
@@ -197,7 +197,7 @@ fn gaussian_radius_one_scalar_fenceposts_match_oracle_for_all_formats_and_stride
                 );
 
                 blur.apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                 })
                 .expect("Gaussian fencepost blur");
@@ -281,7 +281,7 @@ fn gaussian_radius_one_contiguous_row_pairs_match_oracle_across_layout_transitio
                 );
 
                 blur.apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                 })
                 .expect("Gaussian contiguous-pair blur");
@@ -324,7 +324,7 @@ fn gaussian_blur_reads_packed_bgr_luma() {
         border: BorderMode::Clamp,
     })
     .apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect("gaussian blur");
@@ -374,7 +374,7 @@ fn gaussian_radius_three_clamp_matches_oracle_for_short_rows_and_all_sources() {
         for _ in 0..2 {
             gaussian
                 .apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                 })
                 .expect("radius-three Gaussian blur");
@@ -400,7 +400,7 @@ fn gaussian_radius_three_clamp_matches_oracle_for_short_rows_and_all_sources() {
             border: BorderMode::Clamp,
         })
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .expect("short radius-three Gaussian blur");
@@ -483,7 +483,7 @@ fn gaussian_radius_two_reuses_scratch_across_source_layouts() {
             );
 
             blur.apply(FrameToFrameArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
             })
             .expect("radius-two cross-layout Gaussian blur");
@@ -522,7 +522,7 @@ fn gaussian_blur_metrics_report_path_io_scratch_and_stages() {
     .with_metrics_level(CvMetricsLevel::Detailed);
 
     blur.apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect("gaussian blur");
@@ -578,7 +578,7 @@ fn recursive_gaussian_blur_is_named_opt_in_and_smooths_impulses() {
     });
 
     blur.apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect("recursive gaussian");
@@ -606,7 +606,7 @@ fn recursive_gaussian_rejects_non_positive_sigma_and_non_clamp_border() {
         border: BorderMode::Clamp,
     })
     .apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect_err("invalid sigma");
@@ -617,7 +617,7 @@ fn recursive_gaussian_rejects_non_positive_sigma_and_non_clamp_border() {
         border: BorderMode::Mirror,
     })
     .apply(FrameToFrameArgs {
-        src: &src,
+        src: (&src).into(),
         dst: &mut dst,
     })
     .expect_err("unsupported border");
@@ -644,7 +644,7 @@ fn gaussian_blur_rejects_derived_luma_when_native_path_required() {
 
     assert!(matches!(
         blur.apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         }),
         Err(EidosError::OperationFailed { .. })
@@ -707,7 +707,7 @@ fn gaussian_parallel_bands_match_oracle_at_seams_tails_stride_and_formats() {
         serial_pool
             .install(|| {
                 serial.apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut serial_dst,
                 })
             })
@@ -715,7 +715,7 @@ fn gaussian_parallel_bands_match_oracle_at_seams_tails_stride_and_formats() {
         parallel_pool
             .install(|| {
                 parallel.apply(FrameToFrameArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut parallel_dst,
                 })
             })
@@ -780,7 +780,7 @@ fn gaussian_auto_fallback_keeps_serial_three_row_ring_below_gate() {
 
     pool.install(|| {
         blur.apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
     })
@@ -915,7 +915,7 @@ fn recursive_gaussian_matches_the_scalar_recursion_for_every_tail_and_sigma() {
                 border: BorderMode::Clamp,
             });
             blur.apply(FrameToFrameArgs {
-                src: &src_frame,
+                src: (&src_frame).into(),
                 dst: &mut dst,
             })
             .expect("recursive gaussian");
@@ -1039,8 +1039,11 @@ fn gaussian_apply_bytes(
     let mut blur = GaussianBlur::new(config);
     // Twice: the second run reuses the first one's scratch.
     for _ in 0..2 {
-        blur.apply(FrameToFrameArgs { src, dst: &mut dst })
-            .expect("gaussian blur");
+        blur.apply(FrameToFrameArgs {
+            src: src.into(),
+            dst: &mut dst,
+        })
+        .expect("gaussian blur");
     }
     assert_luma_padding(dst.as_frame(), width, height, 0xA5);
     visible_luma_bytes(dst.as_frame(), width, height)
@@ -1205,7 +1208,7 @@ fn gaussian_blur_rejects_a_radius_above_the_documented_range() {
     let mut dst = luma_dst(4, 4, 0);
     for border in [BorderMode::Clamp, BorderMode::Reflect101] {
         let result = GaussianBlur::new(BlurConfig { radius: 64, border }).apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         });
         assert!(result.is_err(), "{border:?}");
@@ -1268,7 +1271,7 @@ fn dog_with_long_radii_on_bright_images_is_the_difference_of_gaussian_blurs() {
                 // Twice: the second run reuses the first one's scratch.
                 for _ in 0..2 {
                     dog.apply(FrameToFrameArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })
                     .expect("dog");
@@ -1318,7 +1321,7 @@ fn log_with_long_radii_on_bright_images_is_the_laplacian_of_the_gaussian_blur() 
                 let mut dst = edge_dst(width as u32, height as u32, 3);
                 for _ in 0..2 {
                     log.apply(EdgeArgs {
-                        src: &src,
+                        src: (&src).into(),
                         dst: &mut dst,
                     })
                     .expect("log");
@@ -1339,7 +1342,7 @@ fn log_with_long_radii_on_bright_images_is_the_laplacian_of_the_gaussian_blur() 
                     border: BorderMode::Clamp,
                 })
                 .apply(EdgeArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                 })
                 .expect("log");
@@ -1365,7 +1368,7 @@ fn dog_and_log_refuse_a_radius_above_63() {
             border: BorderMode::Clamp,
         })
         .apply(FrameToFrameArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .is_err()
@@ -1377,7 +1380,7 @@ fn dog_and_log_refuse_a_radius_above_63() {
             border: BorderMode::Reflect101,
         })
         .apply(EdgeArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
         })
         .is_err()

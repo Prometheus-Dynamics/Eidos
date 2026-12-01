@@ -20,7 +20,7 @@ fn warp_affine_translates_destination_to_source_coordinates() {
 
     FrameWarper::new()
         .warp_affine(WarpAffineArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_to_src: AffineTransform::translation(1.0, 0.0),
             interpolation: Interpolation::Nearest,
@@ -56,7 +56,7 @@ fn warp_affine_integer_translation_clamps_with_direct_row_copy() {
 
         FrameWarper::new()
             .warp_affine(WarpAffineArgs {
-                src: &src,
+                src: (&src).into(),
                 dst: &mut dst,
                 dst_to_src: AffineTransform::translation(1.0, -1.0),
                 interpolation: Interpolation::Nearest,
@@ -98,7 +98,7 @@ fn warp_affine_nearest_axis_aligned_scale_clamps_with_direct_row_path() {
 
     FrameWarper::new()
         .warp_affine(WarpAffineArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_to_src: AffineTransform::new([[1.5, 0.0, -0.4], [0.0, 0.75, 0.6]]),
             interpolation: Interpolation::Nearest,
@@ -136,7 +136,7 @@ fn warp_affine_nearest_axis_aligned_scale_preserves_packed_pixels() {
 
     FrameWarper::new()
         .warp_affine(WarpAffineArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_to_src: AffineTransform::new([[0.75, 0.0, 0.0], [0.0, 1.0, 0.0]]),
             interpolation: Interpolation::Nearest,
@@ -159,7 +159,7 @@ fn warp_affine_nearest_uses_fixed_point_stepping_for_shear() {
 
     FrameWarper::new()
         .warp_affine(WarpAffineArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_to_src: transform,
             interpolation: Interpolation::Nearest,
@@ -192,7 +192,7 @@ fn warp_affine_window_updates_only_requested_destination_region() {
 
     FrameWarper::new()
         .warp_affine_window(WarpAffineWindowArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_window: RectI {
                 x: 1,
@@ -221,7 +221,7 @@ fn warp_affine_window_uses_fixed_point_stepping_for_shear() {
 
     FrameWarper::new()
         .warp_affine_window(WarpAffineWindowArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_window: RectI {
                 x: 1,
@@ -264,7 +264,7 @@ fn warp_affine_linear_luma_uses_fixed_point_stepping_for_shear() {
 
     FrameWarper::new()
         .warp_affine(WarpAffineArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_to_src: transform,
             interpolation: Interpolation::Linear,
@@ -298,7 +298,7 @@ fn warp_affine_window_linear_luma_uses_fixed_point_stepping_for_shear() {
 
     FrameWarper::new()
         .warp_affine_window(WarpAffineWindowArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_window: RectI {
                 x: 1,
@@ -363,7 +363,7 @@ fn warp_affine_linear_packed4_uses_fixed_point_stepping_for_shear() {
 
     FrameWarper::new()
         .warp_affine(WarpAffineArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_to_src: transform,
             interpolation: Interpolation::Linear,
@@ -419,7 +419,7 @@ fn warp_affine_window_linear_packed4_uses_fixed_point_stepping_for_shear() {
 
     FrameWarper::new()
         .warp_affine_window(WarpAffineWindowArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_window: RectI {
                 x: 1,
@@ -462,7 +462,7 @@ fn warp_affine_window_rejects_out_of_bounds_destination_region() {
 
     let err = FrameWarper::new()
         .warp_affine_window(WarpAffineWindowArgs {
-            src: &src,
+            src: (&src).into(),
             dst: &mut dst,
             dst_window: RectI {
                 x: 1,
@@ -517,7 +517,7 @@ fn warp_affine_identity_nearest_clamp_copies_every_layout_and_keeps_padding() {
 
             FrameWarper::new()
                 .warp_affine(WarpAffineArgs {
-                    src: &src,
+                    src: (&src).into(),
                     dst: &mut dst,
                     dst_to_src: AffineTransform::IDENTITY,
                     interpolation: Interpolation::Nearest,

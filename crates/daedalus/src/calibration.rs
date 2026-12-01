@@ -12,7 +12,7 @@
 //! views by id, and `reset` clears them (`reset` is also acted on at its rising
 //! edge).
 //!
-//! Inputs: `frame` (a grey `FrameLease`, live or replayed); `target`
+//! Inputs: `frame` (a grey `styx:frame`, live or replayed); `target`
 //! (`eidos:calibration_target`; without one the node keeps no views and says
 //! so in `view.reason`); `prior` (`eidos:camera_prior`, used with a fixed
 //! `lens_model` only); `solve`, `reset` (`bool`); `drop_views`
@@ -34,13 +34,13 @@ use eidos_calibration::{
     LensModel, Outcome, Point3, Se3Transform, SessionConfig, Solution, TargetSession, TargetView,
     distortion_order, square_object_corners, transform_point,
 };
-use eidos_core::FrameLease;
 use eidos_detectors::calibration_target::{
     CharucoBoard, ChessboardBoard, LayoutTag, TargetDetector, TargetSpec,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::aruco::{Dictionary, LevelSource};
+use crate::frames::{StyxFrame, read_frame};
 use crate::mapping::LensSetting;
 use crate::support::{frame_size, node_error};
 use crate::types::{
@@ -522,7 +522,7 @@ pub fn judge_views(session: &mut TargetSession, found: &[TargetView]) -> Calibra
     id = "eidos:calibration.camera",
     summary = "Camera calibration from a planar target (chessboard, ChArUco or tags, with a layout optional): views kept per frame, coverage, a solve with its checks",
     inputs(
-        port(name = frame, type_key = "styx:framelease"),
+        "frame",
         "target",
         "prior",
         "solve",
@@ -536,7 +536,7 @@ pub fn judge_views(session: &mut TargetSession, found: &[TargetView]) -> Calibra
 #[allow(clippy::type_complexity)]
 pub fn calibration_camera(
     _ctx: &Ctx,
-    frame: Arc<FrameLease>,
+    frame: &StyxFrame,
     target: Option<CalibrationTarget>,
     prior: Option<CameraPrior>,
     solve: Option<bool>,
@@ -555,7 +555,8 @@ pub fn calibration_camera(
     ),
     Fault,
 > {
-    let (width, height) = frame_size(&frame);
+    let frame = read_frame(frame).map_err(node_error)?;
+    let (width, height) = frame_size(&frame.frame_ref());
     let solve_now = rising(solve, &mut state.solve_high);
     let reset_now = rising(reset, &mut state.reset_high);
 
@@ -596,8 +597,12 @@ pub fn calibration_camera(
     match detector.as_mut() {
         None => view.reason = Some("no_target".to_owned()),
         Some(detector) => {
-            let (level, _) = source.select(&frame, 1, true).map_err(node_error)?;
-            let found = detector.detect(&frame, level).map_err(node_error)?;
+            let (level, _) = source
+                .select_read(&frame, None, 1, true)
+                .map_err(node_error)?;
+            let found = detector
+                .detect_ref(frame.frame_ref(), level)
+                .map_err(node_error)?;
             view = judge_views(session, &found);
         }
     }

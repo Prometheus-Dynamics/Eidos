@@ -16,7 +16,7 @@ use eidos_core::FrameLeaseCompat as _;
 
 use crate::{BorderMode, EidosResult, FrameToFrameArgs, LumaFrame};
 use eidos_core::{EidosError, FourCc, FrameLease};
-use eidos_frame::{LumaPolicy, luma_source};
+use eidos_frame::{LumaPolicy, luma_source_ref};
 use eidos_sampling::border_coord;
 
 /// Whether a filter with `border` runs its Clamp kernels on a padded copy.
@@ -98,7 +98,7 @@ pub(crate) fn apply_padded(
     args: FrameToFrameArgs<'_>,
     clamp_apply: impl FnOnce(FrameToFrameArgs<'_>) -> EidosResult<()>,
 ) -> EidosResult<()> {
-    let src = luma_source(args.src, LumaPolicy::PreferNative)?;
+    let src = luma_source_ref(args.src, LumaPolicy::PreferNative)?;
     let src_rows = src.rows()?;
     let (width, height) = (src_rows.width(), src_rows.len());
     if width == 0 || height == 0 {
@@ -170,7 +170,7 @@ pub(crate) fn apply_padded(
         }
         let padded_dst = padded_dst.as_mut().expect("set above");
         clamp_apply(FrameToFrameArgs {
-            src: padded_src.as_ref().expect("set above"),
+            src: padded_src.as_ref().expect("set above").into(),
             dst: padded_dst,
         })?;
         copy_interior(
