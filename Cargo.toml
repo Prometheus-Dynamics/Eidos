@@ -102,11 +102,11 @@ sha2 = "0.11.0"
 smallvec = "1.16.2"
 zune-jpeg = { version = "0.5.15", default-features = false, features = ["std"] }
 # Styx `next` leaf crates, locked by commit (d7bf1233).
-styx-daedalus = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "72d3d94a1a0d7fe9db799b178eed1e88eba1ce74", default-features = false }
-styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "72d3d94a1a0d7fe9db799b178eed1e88eba1ce74", default-features = false }
-styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "72d3d94a1a0d7fe9db799b178eed1e88eba1ce74", default-features = false }
-styx-math = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "72d3d94a1a0d7fe9db799b178eed1e88eba1ce74", default-features = false }
-styx-simd = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "72d3d94a1a0d7fe9db799b178eed1e88eba1ce74", default-features = false }
+styx-daedalus = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "ed278c844e2aa097d98b7f7c575d21aeb536d18b", default-features = false }
+styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "ed278c844e2aa097d98b7f7c575d21aeb536d18b", default-features = false }
+styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "ed278c844e2aa097d98b7f7c575d21aeb536d18b", default-features = false }
+styx-math = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "ed278c844e2aa097d98b7f7c575d21aeb536d18b", default-features = false }
+styx-simd = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "ed278c844e2aa097d98b7f7c575d21aeb536d18b", default-features = false }
 thiserror = { version = "2.0.21", default-features = false }
 trybuild = "1.0.121"
 wide = { version = "=1.7.1", default-features = false }
