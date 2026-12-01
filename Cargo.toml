@@ -105,12 +105,12 @@ sha2 = "0.11.0"
 smallvec = "1.16.2"
 zune-jpeg = { version = "0.5.15", default-features = false, features = ["std"] }
 # Styx `next` leaf crates, locked by commit (d7bf1233).
-styx-controls = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "e4d44c3fd7e8b933bd1d403ba59731dc6a4881ff", default-features = false }
-styx-daedalus = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "e4d44c3fd7e8b933bd1d403ba59731dc6a4881ff", default-features = false }
-styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "e4d44c3fd7e8b933bd1d403ba59731dc6a4881ff", default-features = false }
-styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "e4d44c3fd7e8b933bd1d403ba59731dc6a4881ff", default-features = false }
-styx-math = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "e4d44c3fd7e8b933bd1d403ba59731dc6a4881ff", default-features = false }
-styx-simd = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "e4d44c3fd7e8b933bd1d403ba59731dc6a4881ff", default-features = false }
+styx-controls = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "2e383246fed9918697251a2e7d2c0b3408e8f7a4", default-features = false }
+styx-daedalus = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "2e383246fed9918697251a2e7d2c0b3408e8f7a4", default-features = false }
+styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "2e383246fed9918697251a2e7d2c0b3408e8f7a4", default-features = false }
+styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "2e383246fed9918697251a2e7d2c0b3408e8f7a4", default-features = false }
+styx-math = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "2e383246fed9918697251a2e7d2c0b3408e8f7a4", default-features = false }
+styx-simd = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "2e383246fed9918697251a2e7d2c0b3408e8f7a4", default-features = false }
 thiserror = { version = "2.0.21", default-features = false }
 tokio = { version = "1.53.2", default-features = false }
 tracing = "0.1.44"
