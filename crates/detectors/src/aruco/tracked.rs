@@ -2815,16 +2815,7 @@ impl TrackedTagDetector {
                                     )
                                 });
                                 if !window_subpixel.items.is_empty() {
-                                    if cap > 0 && window_subpixel.items.len() > cap {
-                                        window_subpixel.items.select_nth_unstable_by(
-                                            cap,
-                                            |a, b| {
-                                                quad_mean_edge_sq(&b.corners)
-                                                    .total_cmp(&quad_mean_edge_sq(&a.corners))
-                                            },
-                                        );
-                                        window_subpixel.items.truncate(cap);
-                                    }
+                                    cap_largest_quads(&mut window_subpixel.items, cap);
                                     decoder.decode_subpixel_inline(
                                         DecodeSubpixelQuadsArgs {
                                             frame,
@@ -3954,14 +3945,7 @@ impl TrackedTagDetector {
             return Ok(());
         }
         // Hard per-slice decode cap so cluttered scenes can never spike MAX.
-        if cap > 0 && self.window_subpixel.items.len() > cap {
-            self.window_subpixel
-                .items
-                .select_nth_unstable_by(cap, |a, b| {
-                    quad_mean_edge_sq(&b.corners).total_cmp(&quad_mean_edge_sq(&a.corners))
-                });
-            self.window_subpixel.items.truncate(cap);
-        }
+        cap_largest_quads(&mut self.window_subpixel.items, cap);
 
         let mut window = core::mem::take(&mut self.recovered);
         core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
@@ -4993,11 +4977,17 @@ pub fn mark_unreadable_tracks(tracker: &mut TagTracker, quads: &RefinedCorners) 
         let Some((expected, side)) = tracker.predicted_centre_side(track) else {
             continue;
         };
+        let max_dist_sq = (0.5 * side) * (0.5 * side);
+        let inv_side = 1.0 / side.max(1.0);
         let present = quads.items.iter().any(|quad| {
             let (x, y) = quad_centre(&quad.corners);
-            let ratio = quad_side(&quad.corners) / side.max(1.0);
-            ((x - expected.x).powi(2) + (y - expected.y).powi(2)).sqrt() <= 0.5 * side
-                && (0.6..=1.6).contains(&ratio)
+            let dx = x - expected.x;
+            let dy = y - expected.y;
+            if dx * dx + dy * dy > max_dist_sq {
+                return false;
+            }
+            let ratio = quad_side(&quad.corners) * inv_side;
+            (0.6..=1.6).contains(&ratio)
         });
         if present {
             tracker.mark_unreadable(track);
@@ -6162,9 +6152,9 @@ fn discovery_slice_y_range(slice_idx: u8, slices: u8, height: u32) -> (u32, u32)
     (y0, y1)
 }
 
-/// Rotation-invariant squared mean side length (`sqrt`-free pure `f32`).
+/// Sum of squared edge lengths (`sqrt`-free pure `f32`).
 #[inline]
-fn quad_mean_edge_sq(corners: &[PointF; 4]) -> f32 {
+fn quad_edge_sq_sum(corners: &[PointF; 4]) -> f32 {
     let mut sum = 0.0f32;
     for i in 0..4 {
         let a = corners[i];
@@ -6173,7 +6163,32 @@ fn quad_mean_edge_sq(corners: &[PointF; 4]) -> f32 {
         let dy = b.y - a.y;
         sum += dx * dx + dy * dy;
     }
-    0.25 * sum
+    sum
+}
+
+/// Rotation-invariant squared mean side length (`sqrt`-free pure `f32`).
+#[inline]
+fn quad_mean_edge_sq(corners: &[PointF; 4]) -> f32 {
+    0.25 * quad_edge_sq_sum(corners)
+}
+
+#[inline(never)]
+fn cmp_quad_edge_sq_desc(a: &RefinedQuad, b: &RefinedQuad) -> core::cmp::Ordering {
+    quad_edge_sq_sum(&b.corners).total_cmp(&quad_edge_sq_sum(&a.corners))
+}
+
+/// Keeps the `cap` largest quads by squared side length without allocating.
+/// Uses a single shared comparator function so `select_nth_unstable_by` is
+/// instantiated once and stays compact on small-flash MCUs.
+#[inline(never)]
+fn cap_largest_quads(quads: &mut Vec<RefinedQuad>, cap: usize) {
+    if cap > 0 && quads.len() > cap {
+        quads.select_nth_unstable_by(
+            cap,
+            cmp_quad_edge_sq_desc as fn(&RefinedQuad, &RefinedQuad) -> core::cmp::Ordering,
+        );
+        quads.truncate(cap);
+    }
 }
 
 /// Pure-`f32` `sqrt`-free check whether a candidate discovery quad either
@@ -6215,10 +6230,13 @@ fn quad_overlaps_relock_candidates(cands: &[RelockCandidate], corners: &[PointF;
 /// twice (by two windows, or by a window and a full search).
 pub fn repeats_quad(known: &[RefinedQuad], corners: &[PointF; 4]) -> bool {
     let (x, y) = quad_centre(corners);
-    let side = quad_side(corners);
+    let half_side = 0.5 * quad_side(corners);
+    let half_side_sq = half_side * half_side;
     known.iter().any(|k| {
         let (kx, ky) = quad_centre(&k.corners);
-        ((kx - x).powi(2) + (ky - y).powi(2)).sqrt() < 0.5 * side
+        let dx = kx - x;
+        let dy = ky - y;
+        dx * dx + dy * dy < half_side_sq
     })
 }
 
@@ -6228,13 +6246,32 @@ pub fn repeats_quad(known: &[RefinedQuad], corners: &[PointF; 4]) -> bool {
 /// known one, or a smaller one inside it, is not.
 fn covers_known(known: &[RefinedQuad], corners: &[PointF; 4]) -> bool {
     let side = quad_side(corners);
+    let upper_reach = 0.25 * side;
+    let upper_reach2 = upper_reach * upper_reach;
     known.iter().any(|k| {
+        // Since `reach = 0.25 * min(side, k_side) <= 0.25 * side`, any
+        // matching rotation must first pass `upper_reach2`; checking that
+        // first avoids 4 `sqrt` calls in `quad_side(&k.corners)` for every
+        // non-overlapping known quad.
+        let near = (0..4).any(|r| {
+            (0..4).all(|c| {
+                let (a, b) = (corners[c], k.corners[(c + r) & 3]);
+                let dx = a.x - b.x;
+                let dy = a.y - b.y;
+                dx * dx + dy * dy < upper_reach2
+            })
+        });
+        if !near {
+            return false;
+        }
         let reach = 0.25 * side.min(quad_side(&k.corners));
         let reach2 = reach * reach;
         (0..4).any(|r| {
             (0..4).all(|c| {
-                let (a, b) = (corners[c], k.corners[(c + r) % 4]);
-                (a.x - b.x).powi(2) + (a.y - b.y).powi(2) < reach2
+                let (a, b) = (corners[c], k.corners[(c + r) & 3]);
+                let dx = a.x - b.x;
+                let dy = a.y - b.y;
+                dx * dx + dy * dy < reach2
             })
         })
     })

@@ -705,11 +705,16 @@ impl TagTracker {
 
     /// Margin of `track`'s window at `frame`, full-frame pixels.
     fn margin(&self, track: &TagTrack, predicted: &[PointF; 4]) -> f32 {
-        let travel = predicted
+        let travel_sq = predicted
             .iter()
             .zip(&track.corners)
-            .map(|(p, c)| ((p.x - c.x).powi(2) + (p.y - c.y).powi(2)).sqrt())
+            .map(|(p, c)| distance_sq(*p, *c))
             .fold(0.0f32, f32::max);
+        let travel = if travel_sq > 0.0 {
+            travel_sq.sqrt()
+        } else {
+            0.0
+        };
         let config = self.config;
         let growth = track.missed.min(config.margin_growth_misses);
         finite(config.roi_margin) * (1.0 + growth as f32)

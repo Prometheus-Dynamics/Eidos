@@ -462,13 +462,14 @@ fn drop_repeated_tags(kept: &mut Vec<ArucoDetection2d>, corners: &mut Vec<Refine
     }
     let mut k = 1;
     while k < kept.len().min(corners.len()) {
-        let c = centre(&corners[k].corners);
-        let s = side(&corners[k].corners);
         let id_k = kept[k].id;
+        let mut cached: Option<((f32, f32), f32)> = None;
         let twin = (0..k).find(|&j| {
             if kept[j].id != id_k {
                 return false;
             }
+            let (c, s) = *cached
+                .get_or_insert_with(|| (centre(&corners[k].corners), side(&corners[k].corners)));
             let o = centre(&corners[j].corners);
             let reach = 0.5 * s.max(side(&corners[j].corners));
             let dx = o.0 - c.0;
@@ -506,26 +507,11 @@ pub fn is_nested_read(
     if outer.hamming_distance >= inner.hamming_distance {
         return false;
     }
-    fn side(c: &[PointF; 4]) -> f32 {
-        (0..4)
-            .map(|k| {
-                let (a, b) = (c[k], c[(k + 1) % 4]);
-                ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
-            })
-            .sum::<f32>()
-            * 0.25
-    }
-    let (outer_side, inner_side) = (side(outer_corners), side(inner_corners));
-    if outer_side * NESTED_SIDE_RATIO <= inner_side
-        || outer_side * NESTED_MIN_SIDE_RATIO > inner_side
-    {
-        return false;
-    }
     let x = inner_corners.iter().map(|p| p.x).sum::<f32>() * 0.25;
     let y = inner_corners.iter().map(|p| p.y).sum::<f32>() * 0.25;
     let mut sign = 0.0f32;
     for k in 0..4 {
-        let (a, b) = (outer_corners[k], outer_corners[(k + 1) % 4]);
+        let (a, b) = (outer_corners[k], outer_corners[(k + 1) & 3]);
         let cross = (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
         if cross != 0.0 {
             if sign != 0.0 && (cross > 0.0) != (sign > 0.0) {
@@ -534,7 +520,20 @@ pub fn is_nested_read(
             sign = cross;
         }
     }
-    true
+    fn side(c: &[PointF; 4]) -> f32 {
+        (0..4)
+            .map(|k| {
+                let (a, b) = (c[k], c[(k + 1) & 3]);
+                let dx = a.x - b.x;
+                let dy = a.y - b.y;
+                (dx * dx + dy * dy).sqrt()
+            })
+            .sum::<f32>()
+            * 0.25
+    }
+    let (outer_side, inner_side) = (side(outer_corners), side(inner_corners));
+    !(outer_side * NESTED_SIDE_RATIO <= inner_side
+        || outer_side * NESTED_MIN_SIDE_RATIO > inner_side)
 }
 
 /// Largest side, as a share of the enclosing detection's side, of a quad

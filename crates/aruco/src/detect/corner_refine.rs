@@ -647,11 +647,17 @@ fn refine_from(
     }
     report.refined_count += 1;
     let corners = if config.polish_radius > 0.0 {
-        let min_side = (0..4)
-            .map(|k| distance(first[k], first[(k + 1) % 4]))
+        let min_side_sq = (0..4)
+            .map(|k| {
+                let (a, b) = (first[k], first[(k + 1) & 3]);
+                let (dx, dy) = (b.x - a.x, b.y - a.y);
+                dx * dx + dy * dy
+            })
             .fold(f32::MAX, f32::min);
-        let lobe = min_side >= 8.0 * LOBE_MIN_CELL
-            || (min_side >= 8.0 * LOBE_BLUR_MIN_CELL && ramp > LOBE_BLUR_RAMP);
+        const LOBE_MIN_SIDE_SQ: f32 = (8.0 * LOBE_MIN_CELL) * (8.0 * LOBE_MIN_CELL);
+        const LOBE_BLUR_MIN_SIDE_SQ: f32 = (8.0 * LOBE_BLUR_MIN_CELL) * (8.0 * LOBE_BLUR_MIN_CELL);
+        let lobe = min_side_sq >= LOBE_MIN_SIDE_SQ
+            || (min_side_sq >= LOBE_BLUR_MIN_SIDE_SQ && ramp > LOBE_BLUR_RAMP);
         let polished = if lobe {
             lobe_polish(plane, first, config)
         } else {
@@ -1314,12 +1320,20 @@ impl StageLapLive for eidos_core::stage_timing::NoLapClock {
 fn acute_trim(at: PointF, other: PointF, toward: PointF, radius: f32, length: f32) -> f32 {
     let (ux, uy) = (toward.x - at.x, toward.y - at.y);
     let (vx, vy) = (other.x - at.x, other.y - at.y);
-    let cos = (ux * vx + uy * vy) / ((ux * ux + uy * uy) * (vx * vx + vy * vy)).sqrt();
-    if cos.is_nan() || cos <= 0.0 {
+    let dot = ux * vx + uy * vy;
+    if dot.is_nan() || dot <= 0.0 || radius <= 0.0 {
         return 0.0;
     }
-    let tan = (1.0 - cos * cos).max(f32::EPSILON).sqrt() / cos;
-    (radius / tan / length).min(ACUTE_MAX_TRIM)
+    // For acute angle `theta`, `tan(theta) = |u x v| / (u . v)`, so
+    // `radius / (tan(theta) * length) = (radius * dot) / (|u x v| * length)` —
+    // zero `sqrt`, at most one division, and avoids `1 - cos^2` cancellation.
+    let cross = (ux * vy - uy * vx).abs();
+    let num = radius * dot;
+    let denom = cross * length;
+    if denom.is_nan() || num >= ACUTE_MAX_TRIM * denom {
+        return ACUTE_MAX_TRIM;
+    }
+    (num / denom).min(ACUTE_MAX_TRIM)
 }
 
 /// Signed distance along `normal` from `p` to the dark-to-light edge within
@@ -2495,14 +2509,11 @@ fn project(h: &[f32; 9], u: f32, v: f32) -> PointF {
 /// `cell - width = 2 delta (1 - 1 / cells)`. Applied only when the quiet
 /// zone or the border reads clipped and all four sides agree.
 fn clip_correct(plane: StridedLuma<'_>, corners: [PointF; 4], cells: u8) -> Option<[PointF; 4]> {
-    let mut side_len = f32::MAX;
-    for k in 0..4 {
-        side_len = side_len.min(distance(corners[k], corners[(k + 1) % 4]));
-    }
     let n_cells = f32::from(cells);
+    let inv_n_cells = 1.0 / n_cells;
     let h = unit_square_to_quad(corners);
     let unit = |side: usize, a: f32, t: f32| -> PointF {
-        let (a, t) = (a / n_cells, t / n_cells);
+        let (a, t) = (a * inv_n_cells, t * inv_n_cells);
         let (u, v) = match side {
             0 => (a, t),
             1 => (1.0 - t, a),
@@ -2515,16 +2526,25 @@ fn clip_correct(plane: StridedLuma<'_>, corners: [PointF; 4], cells: u8) -> Opti
     // Levels: the quiet zone and the border, a half cell either side of
     // the outline, at the middle of each side.
     let (mut light, mut dark) = (0.0f32, 0.0f32);
+    let mid_a = 0.5 * n_cells;
     for side in 0..4 {
-        let a = 0.5 * n_cells;
-        light += sample(unit(side, a, -0.5));
-        dark += sample(unit(side, a, 0.5));
+        light += sample(unit(side, mid_a, -0.5));
+        dark += sample(unit(side, mid_a, 0.5));
     }
     let (light, dark) = (light * 0.25, dark * 0.25);
     if light < CLIP_LIGHT && dark > CLIP_DARK {
         return None;
     }
+    let mut min_side_sq = f32::MAX;
+    for k in 0..4 {
+        let (a, b) = (corners[k], corners[(k + 1) & 3]);
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        min_side_sq = min_side_sq.min(dx * dx + dy * dy);
+    }
+    let side_len = min_side_sq.sqrt();
     let mid = 0.5 * (light + dark);
+    let inv_clip_scale = -0.5 / (1.0 - inv_n_cells);
+    const INV_PROFILE_STEP: f32 = 1.0 / PROFILE_STEP;
     let mut side_sum = [0.0f32; 4];
     let mut side_n = [0usize; 4];
     let mut buffer = [0.0f32; 2 * MAX_PROFILE];
@@ -2539,23 +2559,25 @@ fn clip_correct(plane: StridedLuma<'_>, corners: [PointF; 4], cells: u8) -> Opti
             // on short profiles along the local inward direction.
             let (p0, p1) = (unit(side, a, 0.0), unit(side, a, 1.0));
             let cell = distance(p0, p1);
+            let inv_cell = 1.0 / cell;
             let inward = PointF {
-                x: (p1.x - p0.x) / cell,
-                y: (p1.y - p0.y) / cell,
+                x: (p1.x - p0.x) * inv_cell,
+                y: (p1.y - p0.y) * inv_cell,
             };
             let outward = PointF {
                 x: -inward.x,
                 y: -inward.y,
             };
-            let radius =
-                ((0.4 * cell).clamp(MIN_POLISH_RADIUS, 3.0) / PROFILE_STEP).round() * PROFILE_STEP;
+            let steps = (0.4 * cell).clamp(MIN_POLISH_RADIUS, 3.0) * INV_PROFILE_STEP;
+            let steps_i = steps as i32;
+            let radius = (steps_i + i32::from(steps - steps_i as f32 >= 0.5)) as f32 * PROFILE_STEP;
             let (Some(outer), Some(inner)) = (
                 lobe_edge(plane, p0, outward, radius, side_len, 4.0, None, &mut buffer),
                 lobe_edge(plane, p1, inward, radius, side_len, 4.0, None, &mut buffer),
             ) else {
                 continue;
             };
-            let d = -(outer.offset + inner.offset) / (2.0 * (1.0 - 1.0 / n_cells));
+            let d = (outer.offset + inner.offset) * inv_clip_scale;
             side_sum[side] += d;
             side_n[side] += 1;
         }

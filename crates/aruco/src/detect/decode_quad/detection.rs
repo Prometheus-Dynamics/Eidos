@@ -972,6 +972,21 @@ const LOW_CORRECTION_RETRY_SLACK: u32 = 3;
 /// so they skip the second read.
 const PERSPECTIVE_RETRY_SLACK_BITS: u8 = 3;
 
+/// Exact `(v.round() as i32).clamp(0, max)` for finite `v` and `max >= 0`,
+/// avoiding `libm::roundf` on soft-float targets.
+#[inline(always)]
+fn round_clamped_nonneg(v: f32, max: i32) -> i32 {
+    if v <= 0.0 {
+        return 0;
+    }
+    let max_f = max as f32;
+    if v >= max_f {
+        return max;
+    }
+    let floor = v as i32;
+    floor + i32::from(v - floor as f32 >= 0.5)
+}
+
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
 fn relock_range_into(
@@ -1112,8 +1127,8 @@ fn relock_range_into(
         // corners are validated via `off_frame_cells` + `off_frame_usable`.
         let quad_value = ArucoQuad {
             corners: sample_corners.map(|p| crate::PointI {
-                x: (p.x.round() as i32).clamp(0, width_i32 - 1),
-                y: (p.y.round() as i32).clamp(0, height_i32 - 1),
+                x: round_clamped_nonneg(p.x, width_i32 - 1),
+                y: round_clamped_nonneg(p.y, height_i32 - 1),
             }),
         };
         let corner_off_frame = sample_corners

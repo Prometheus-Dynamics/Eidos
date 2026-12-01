@@ -77,20 +77,52 @@ pub(crate) fn offset_outline(corners: [PointF; 4], offset: f32) -> [PointF; 4] {
     // In image coordinates (y down) a positive area is clockwise on screen,
     // and the outward normal of a side along `(dx, dy)` is `(dy, -dx)`.
     let sign = if twice_area >= 0.0 { offset } else { -offset };
-    let mut lines = [(PointF::default(), PointF::default()); 4];
-    for (i, line) in lines.iter_mut().enumerate() {
-        let (a, b) = (corners[i], corners[(i + 1) % 4]);
+    let mut diffs = [(0.0f32, 0.0f32); 4];
+    let mut lengths = [0.0f32; 4];
+    for i in 0..4 {
+        let (a, b) = (corners[i], corners[(i + 1) & 3]);
         let (dx, dy) = (b.x - a.x, b.y - a.y);
         let length = (dx * dx + dy * dy).sqrt();
         if length.is_nan() || length <= 0.01 {
             return corners;
         }
-        let inv_length = 1.0 / length;
+        diffs[i] = (dx, dy);
+        lengths[i] = length;
+    }
+    // Batch all 4 side reciprocals with Montgomery's trick (1 division instead of 4).
+    let inv_lengths = {
+        let p01 = lengths[0] * lengths[1];
+        let p23 = lengths[2] * lengths[3];
+        let prod = p01 * p23;
+        if prod.is_finite() && prod > 1e-24 {
+            let inv_all = 1.0 / prod;
+            let inv01 = inv_all * p23;
+            let inv23 = inv_all * p01;
+            [
+                inv01 * lengths[1],
+                inv01 * lengths[0],
+                inv23 * lengths[3],
+                inv23 * lengths[2],
+            ]
+        } else {
+            [
+                1.0 / lengths[0],
+                1.0 / lengths[1],
+                1.0 / lengths[2],
+                1.0 / lengths[3],
+            ]
+        }
+    };
+    let mut lines = [(PointF::default(), PointF::default()); 4];
+    for i in 0..4 {
+        let a = corners[i];
+        let (dx, dy) = diffs[i];
+        let inv_length = inv_lengths[i];
         let dir = PointF {
             x: dx * inv_length,
             y: dy * inv_length,
         };
-        *line = (
+        lines[i] = (
             PointF {
                 x: dir.y * sign + a.x,
                 y: (-dir.x) * sign + a.y,
@@ -98,16 +130,51 @@ pub(crate) fn offset_outline(corners: [PointF; 4], offset: f32) -> [PointF; 4] {
             dir,
         );
     }
-    let mut grown = corners;
-    for (i, corner) in grown.iter_mut().enumerate() {
-        let (p, d) = lines[(i + 3) % 4];
-        let (q, e) = lines[i];
+    let mut crosses = [0.0f32; 4];
+    let mut valid = [false; 4];
+    for i in 0..4 {
+        let (_, d) = lines[(i + 3) & 3];
+        let (_, e) = lines[i];
         let cross = d.x * e.y - d.y * e.x;
-        if cross.abs() < 1e-4 {
+        crosses[i] = cross;
+        valid[i] = cross.abs() >= 1e-4;
+    }
+    let mut grown = corners;
+    if valid[0] && valid[1] && valid[2] && valid[3] {
+        // Common path: batch all 4 corner intersection reciprocals (1 division instead of 4).
+        let p01 = crosses[0] * crosses[1];
+        let p23 = crosses[2] * crosses[3];
+        let prod = p01 * p23;
+        if prod.is_finite() && prod.abs() > 1e-24 {
+            let inv_all = 1.0 / prod;
+            let inv01 = inv_all * p23;
+            let inv23 = inv_all * p01;
+            let inv_cross = [
+                inv01 * crosses[1],
+                inv01 * crosses[0],
+                inv23 * crosses[3],
+                inv23 * crosses[2],
+            ];
+            for i in 0..4 {
+                let (p, d) = lines[(i + 3) & 3];
+                let (q, e) = lines[i];
+                let t = ((q.x - p.x) * e.y - (q.y - p.y) * e.x) * inv_cross[i];
+                grown[i] = PointF {
+                    x: d.x * t + p.x,
+                    y: d.y * t + p.y,
+                };
+            }
+            return grown;
+        }
+    }
+    for i in 0..4 {
+        if !valid[i] {
             continue;
         }
-        let t = ((q.x - p.x) * e.y - (q.y - p.y) * e.x) / cross;
-        *corner = PointF {
+        let (p, d) = lines[(i + 3) & 3];
+        let (q, e) = lines[i];
+        let t = ((q.x - p.x) * e.y - (q.y - p.y) * e.x) / crosses[i];
+        grown[i] = PointF {
             x: d.x * t + p.x,
             y: d.y * t + p.y,
         };

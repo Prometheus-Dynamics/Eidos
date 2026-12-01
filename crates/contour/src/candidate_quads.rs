@@ -94,7 +94,125 @@ pub(crate) fn propose_quad_component(
     // Inside the convex quad the distance to the outline is the least
     // distance to a side's line (`max_k signed_dist_k >= -eps`, equivalent to
     // `exists k: sc_k^2 <= eps^2 * l2_k`); outside it the exact squared segment
-    // distance decides — zero `fsqrt.s` and zero `fdiv.s`.
+    // distance decides — exact integer fast path for normal image coordinates
+    // (`|coord| <= 16_000`, zero float ops per row on soft-float MCUs), with
+    // a cold `f32` fallback for extreme coordinates.
+    let supported = if let Some(ok) = propose_quad_supported_int(&q, component, eps) {
+        ok
+    } else {
+        propose_quad_supported_f32(&q, component.rows, eps)
+    };
+    if supported {
+        Decision::Accept(candidate)
+    } else {
+        Decision::Walk
+    }
+}
+
+/// Exact integer row-support test for `|x|, |y| <= 16_000`.
+/// Every `dx`, `dy`, `px - ax`, `py - ay` has magnitude `<= 32_000`, so
+/// `l2`, `sc`, `dot`, and `ux^2 + uy^2` are bounded by `2 * 32_000^2 = 2.048e9 < i32::MAX`.
+fn propose_quad_supported_int(
+    q: &[PointI; 4],
+    component: &RunComponent<'_>,
+    eps: f32,
+) -> Option<bool> {
+    const MAX_COORD: i32 = 16_000;
+    const THRESH_CAP: f32 = 4.5e18;
+    let eps_sq = eps * eps;
+    if !eps_sq.is_finite() || eps_sq < 0.0 {
+        return None;
+    }
+    for p in q.iter().chain(component.hull.iter()) {
+        if p.x.abs() > MAX_COORD || p.y.abs() > MAX_COORD {
+            return None;
+        }
+    }
+    let mut area2 = 0i64;
+    for k in 0..4 {
+        let (a, b) = (q[k], q[(k + 1) & 3]);
+        area2 += i64::from(a.x) * i64::from(b.y) - i64::from(b.x) * i64::from(a.y);
+    }
+    let sign = if area2 >= 0 { 1i32 } else { -1i32 };
+    let eps_sq_i32 = if eps_sq >= i32::MAX as f32 {
+        i32::MAX
+    } else {
+        eps_sq as i32
+    };
+    let mut lines = [(0i32, 0i32, 0i32, 0i32, 0i64); 4];
+    let mut edges = [(0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32); 4];
+    for k in 0..4 {
+        let (a, b) = (q[k], q[(k + 1) & 3]);
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        let l2 = dx * dx + dy * dy;
+        let nx = sign * dy;
+        let ny = -sign * dx;
+        let prod = eps_sq * (l2 as f32);
+        if !prod.is_finite() || prod >= THRESH_CAP {
+            return None;
+        }
+        lines[k] = (nx, ny, a.x, a.y, prod as i64);
+        edges[k] = (a.x, a.y, b.x, b.y, dx, dy, l2);
+    }
+    let near_row_x = |px: i32, py: i32, row_y: &[i32; 4]| -> bool {
+        let sc0 = lines[0].0 * (px - lines[0].2) + row_y[0];
+        let sc1 = lines[1].0 * (px - lines[1].2) + row_y[1];
+        let sc2 = lines[2].0 * (px - lines[2].2) + row_y[2];
+        let sc3 = lines[3].0 * (px - lines[3].2) + row_y[3];
+        if sc0 <= 0 && sc1 <= 0 && sc2 <= 0 && sc3 <= 0 {
+            let s0 = i64::from(sc0);
+            let s1 = i64::from(sc1);
+            let s2 = i64::from(sc2);
+            let s3 = i64::from(sc3);
+            return s0 * s0 <= lines[0].4
+                || s1 * s1 <= lines[1].4
+                || s2 * s2 <= lines[2].4
+                || s3 * s3 <= lines[3].4;
+        }
+        let sc = [sc0, sc1, sc2, sc3];
+        for k in 0..4 {
+            let s = sc[k];
+            if s > 0 && i64::from(s) * i64::from(s) > lines[k].4 {
+                return false;
+            }
+        }
+        for k in 0..4 {
+            let (ax, ay, bx, by, dx, dy, l2) = edges[k];
+            let ux = px - ax;
+            let uy = py - ay;
+            let dot = ux * dx + uy * dy;
+            let ok = if dot <= 0 {
+                ux * ux + uy * uy <= eps_sq_i32
+            } else if dot >= l2 {
+                let vx = px - bx;
+                let vy = py - by;
+                vx * vx + vy * vy <= eps_sq_i32
+            } else {
+                let s = i64::from(sc[k]);
+                s * s <= lines[k].4
+            };
+            if ok {
+                return true;
+            }
+        }
+        false
+    };
+    Some(component.rows.iter().all(|row| {
+        let py = row[0];
+        let row_y = [
+            lines[0].1 * (py - lines[0].3),
+            lines[1].1 * (py - lines[1].3),
+            lines[2].1 * (py - lines[2].3),
+            lines[3].1 * (py - lines[3].3),
+        ];
+        near_row_x(row[1], py, &row_y) && near_row_x(row[2], py, &row_y)
+    }))
+}
+
+#[cold]
+#[inline(never)]
+fn propose_quad_supported_f32(q: &[PointI; 4], rows: &[[i32; 3]], eps: f32) -> bool {
     let mut area2 = 0.0f32;
     for k in 0..4 {
         let (a, b) = (q[k], q[(k + 1) & 3]);
@@ -102,8 +220,6 @@ pub(crate) fn propose_quad_component(
     }
     let sign = if area2 >= 0.0 { 1.0f32 } else { -1.0f32 };
     let eps_sq = eps * eps;
-    // Unnormalized outward-facing half-plane `(nx, ny, c)` with `sc = nx*x + ny*y + c == d * len`,
-    // plus segment geometry `(ax, ay, bx, by, dx, dy, l2, eps_sq * l2)`.
     let mut lines = [(0.0f32, 0.0f32, 0.0f32, 0.0f32); 4];
     let mut edges = [(0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32); 4];
     for k in 0..4 {
@@ -154,7 +270,7 @@ pub(crate) fn propose_quad_component(
         }
         false
     };
-    let supported = component.rows.iter().all(|row| {
+    rows.iter().all(|row| {
         let py = row[0] as f32;
         let row_c = [
             lines[0].1 * py + lines[0].2,
@@ -163,12 +279,7 @@ pub(crate) fn propose_quad_component(
             lines[3].1 * py + lines[3].2,
         ];
         near_row_x(row[1] as f32, py, &row_c) && near_row_x(row[2] as f32, py, &row_c)
-    });
-    if supported {
-        Decision::Accept(candidate)
-    } else {
-        Decision::Walk
-    }
+    })
 }
 
 impl<P: FnMut(u32, QuadCandidate)> ComponentSink for QuadSink<'_, P> {

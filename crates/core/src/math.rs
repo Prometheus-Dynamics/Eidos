@@ -66,7 +66,7 @@ pub trait Float: Sized + sealed::Sealed {
 }
 
 macro_rules! impl_float_delegate {
-    ($t:ty, $hw_sqrt:expr, $hw_fma:expr) => {
+    ($t:ty, $hw_sqrt:expr, $hw_fma:expr, $hw_floor:expr, $hw_ceil:expr, $hw_round:expr, $hw_trunc:expr) => {
         impl Float for $t {
             #[inline(always)]
             fn sqrt(self) -> Self {
@@ -74,15 +74,15 @@ macro_rules! impl_float_delegate {
             }
             #[inline(always)]
             fn floor(self) -> Self {
-                styx_math::Float::floor(self)
+                $hw_floor(self)
             }
             #[inline(always)]
             fn ceil(self) -> Self {
-                styx_math::Float::ceil(self)
+                $hw_ceil(self)
             }
             #[inline(always)]
             fn round(self) -> Self {
-                styx_math::Float::round(self)
+                $hw_round(self)
             }
             #[inline(always)]
             fn round_ties_even(self) -> Self {
@@ -90,7 +90,7 @@ macro_rules! impl_float_delegate {
             }
             #[inline(always)]
             fn trunc(self) -> Self {
-                styx_math::Float::trunc(self)
+                $hw_trunc(self)
             }
             #[inline(always)]
             fn fract(self) -> Self {
@@ -188,6 +188,132 @@ macro_rules! impl_float_delegate {
     };
 }
 
+/// Bit-exact IEEE-754 single-precision `sqrt` built from hardware FPU
+/// `mul.s`/`add.s`/`sub.s` and one 32x32->64 exact-rounding check, for
+/// single-precision FP targets that lack a single-instruction `fsqrt.s`.
+#[cfg(any(test, all(target_arch = "xtensa", target_feature = "fp")))]
+#[inline(never)]
+fn sqrt_f32_fp(x: f32) -> f32 {
+    let bits = x.to_bits();
+    if bits.wrapping_sub(0x0080_0000) < (0x7f80_0000 - 0x0080_0000) {
+        let exp_biased = bits >> 23;
+        let is_odd = (exp_biased ^ 1) & 1;
+        let mant_low = bits & 0x007f_ffff;
+        let norm_bits = (0x3f80_0000 + (is_odd << 23)) | mant_low;
+        let x_norm = f32::from_bits(norm_bits);
+        let hx = 0.5 * x_norm;
+        let mut y = f32::from_bits(0x5f37_5a86 - (norm_bits >> 1));
+        y = y * (1.5 - hx * y * y);
+        y = y * (1.5 - hx * y * y);
+        let s0 = x_norm * y;
+        let s = s0 + (x_norm - s0 * s0) * (0.5 * y);
+        let s_bits = s.to_bits();
+        let mut m = if s_bits < 0x3f80_0000 {
+            0x0080_0000
+        } else if s_bits >= 0x4000_0000 {
+            0x00ff_ffff
+        } else {
+            (s_bits & 0x007f_ffff) | 0x0080_0000
+        };
+        let x_target = u64::from(mant_low | 0x0080_0000) << (25 + is_odd);
+        let m64 = u64::from(m);
+        let four_sq = (m64 * m64) << 2;
+        let four_m = m64 << 2;
+        if four_sq + four_m < x_target {
+            m += 1;
+        } else if four_sq - four_m >= x_target {
+            m -= 1;
+        }
+        let out_exp = (exp_biased + 127 - is_odd) >> 1;
+        return f32::from_bits(((out_exp - 1) << 23) + m);
+    }
+    sqrt_special_f32_fp(x)
+}
+
+#[cfg(any(test, all(target_arch = "xtensa", target_feature = "fp")))]
+#[cold]
+#[inline(never)]
+fn sqrt_special_f32_fp(x: f32) -> f32 {
+    let bits = x.to_bits();
+    if (bits & 0x7fff_ffff) == 0 || bits == 0x7f80_0000 {
+        return x;
+    }
+    if x.is_nan() || x < 0.0 {
+        return f32::NAN;
+    }
+    // Positive subnormal: scale up into normal range by 2^24, then back by 2^-12.
+    sqrt_f32_fp(x * 16_777_216.0) * (1.0 / 4096.0)
+}
+
+#[cfg(any(
+    test,
+    eidos_riscv_f,
+    all(target_arch = "xtensa", target_feature = "fp")
+))]
+#[inline]
+fn trunc_f32_fp(x: f32) -> f32 {
+    if x.abs() < 8_388_608.0 {
+        ((x as i32) as f32).copysign(x)
+    } else {
+        x
+    }
+}
+
+#[cfg(any(
+    test,
+    eidos_riscv_f,
+    all(target_arch = "xtensa", target_feature = "fp")
+))]
+#[inline]
+fn floor_f32_fp(x: f32) -> f32 {
+    if x.abs() < 8_388_608.0 {
+        let t = (x as i32) as f32;
+        let r = if x < t { t - 1.0 } else { t };
+        if r == 0.0 { 0.0f32.copysign(x) } else { r }
+    } else {
+        x
+    }
+}
+
+#[cfg(any(
+    test,
+    eidos_riscv_f,
+    all(target_arch = "xtensa", target_feature = "fp")
+))]
+#[inline]
+fn ceil_f32_fp(x: f32) -> f32 {
+    if x.abs() < 8_388_608.0 {
+        let t = (x as i32) as f32;
+        let r = if x > t { t + 1.0 } else { t };
+        if r == 0.0 { 0.0f32.copysign(x) } else { r }
+    } else {
+        x
+    }
+}
+
+#[cfg(any(
+    test,
+    eidos_riscv_f,
+    all(target_arch = "xtensa", target_feature = "fp")
+))]
+#[inline]
+fn round_f32_fp(x: f32) -> f32 {
+    if x.abs() < 8_388_608.0 {
+        let t = (x as i32) as f32;
+        let frac = x - t;
+        let r = if frac >= 0.5 {
+            t + 1.0
+        } else if frac <= -0.5 {
+            t - 1.0
+        } else {
+            t
+        };
+        r.copysign(x)
+    } else {
+        x
+    }
+}
+
 #[inline(always)]
 fn sqrt_f32_impl(x: f32) -> f32 {
     #[cfg(eidos_riscv_f)]
@@ -206,9 +332,61 @@ fn sqrt_f32_impl(x: f32) -> f32 {
         }
         out
     }
-    #[cfg(not(eidos_riscv_f))]
+    #[cfg(all(not(eidos_riscv_f), target_arch = "xtensa", target_feature = "fp"))]
+    {
+        sqrt_f32_fp(x)
+    }
+    #[cfg(not(any(eidos_riscv_f, all(target_arch = "xtensa", target_feature = "fp"))))]
     {
         styx_math::Float::sqrt(x)
+    }
+}
+
+#[inline(always)]
+fn floor_f32_impl(x: f32) -> f32 {
+    #[cfg(any(eidos_riscv_f, all(target_arch = "xtensa", target_feature = "fp")))]
+    {
+        floor_f32_fp(x)
+    }
+    #[cfg(not(any(eidos_riscv_f, all(target_arch = "xtensa", target_feature = "fp"))))]
+    {
+        styx_math::Float::floor(x)
+    }
+}
+
+#[inline(always)]
+fn ceil_f32_impl(x: f32) -> f32 {
+    #[cfg(any(eidos_riscv_f, all(target_arch = "xtensa", target_feature = "fp")))]
+    {
+        ceil_f32_fp(x)
+    }
+    #[cfg(not(any(eidos_riscv_f, all(target_arch = "xtensa", target_feature = "fp"))))]
+    {
+        styx_math::Float::ceil(x)
+    }
+}
+
+#[inline(always)]
+fn round_f32_impl(x: f32) -> f32 {
+    #[cfg(any(eidos_riscv_f, all(target_arch = "xtensa", target_feature = "fp")))]
+    {
+        round_f32_fp(x)
+    }
+    #[cfg(not(any(eidos_riscv_f, all(target_arch = "xtensa", target_feature = "fp"))))]
+    {
+        styx_math::Float::round(x)
+    }
+}
+
+#[inline(always)]
+fn trunc_f32_impl(x: f32) -> f32 {
+    #[cfg(any(eidos_riscv_f, all(target_arch = "xtensa", target_feature = "fp")))]
+    {
+        trunc_f32_fp(x)
+    }
+    #[cfg(not(any(eidos_riscv_f, all(target_arch = "xtensa", target_feature = "fp"))))]
+    {
+        styx_math::Float::trunc(x)
     }
 }
 
@@ -288,8 +466,24 @@ fn fma_f64_impl(x: f64, a: f64, b: f64) -> f64 {
     }
 }
 
-impl_float_delegate!(f32, sqrt_f32_impl, fma_f32_impl);
-impl_float_delegate!(f64, sqrt_f64_impl, fma_f64_impl);
+impl_float_delegate!(
+    f32,
+    sqrt_f32_impl,
+    fma_f32_impl,
+    floor_f32_impl,
+    ceil_f32_impl,
+    round_f32_impl,
+    trunc_f32_impl
+);
+impl_float_delegate!(
+    f64,
+    sqrt_f64_impl,
+    fma_f64_impl,
+    styx_math::Float::floor,
+    styx_math::Float::ceil,
+    styx_math::Float::round,
+    styx_math::Float::trunc
+);
 
 #[cfg(test)]
 mod tests {
@@ -349,6 +543,29 @@ mod tests {
             if bits < 0 { i32::MIN - bits } else { bits }
         };
         key(a).abs_diff(key(b))
+    }
+
+    #[test]
+    fn fp_helpers_match_std_bit_for_bit() {
+        let extra = [
+            f32::NAN,
+            f32::from_bits(1),
+            f32::from_bits(0x007f_ffff),
+            f32::from_bits(0x8000_0001),
+            f32::from_bits(0x3eff_ffff), // 0.5 - ulp/2
+            f32::from_bits(0xbeff_ffff), // -(0.5 - ulp/2)
+            f32::from_bits(0x4b00_0000), // 2^23
+            f32::from_bits(0xcb00_0000), // -2^23
+            f32::from_bits(0x4aff_ffff), // 2^23 - 0.5
+            f32::from_bits(0xcaff_ffff), // -(2^23 - 0.5)
+        ];
+        for x in samples_f32().chain(extra) {
+            assert!(same_f32(super::sqrt_f32_fp(x), x.sqrt()), "sqrt_fp {x}");
+            assert!(same_f32(super::trunc_f32_fp(x), x.trunc()), "trunc_fp {x}");
+            assert!(same_f32(super::floor_f32_fp(x), x.floor()), "floor_fp {x}");
+            assert!(same_f32(super::ceil_f32_fp(x), x.ceil()), "ceil_fp {x}");
+            assert!(same_f32(super::round_f32_fp(x), x.round()), "round_fp {x}");
+        }
     }
 
     #[test]
