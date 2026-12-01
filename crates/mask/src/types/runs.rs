@@ -308,13 +308,6 @@ impl CompactRunImage {
     /// zero-reallocation cursor directly over the spare buffer, committing the
     /// final length once on return. Eliminates per-run `Vec::push` capacity
     /// checks and cold `RawVec::grow_one` calls from inner scalar loops.
-    #[cfg(any(
-        all(
-            target_pointer_width = "32",
-            not(all(feature = "neon", target_arch = "arm", target_os = "linux"))
-        ),
-        test
-    ))]
     #[inline(always)]
     #[allow(unsafe_code)]
     pub(crate) fn with_reserved_row<R>(
@@ -372,26 +365,12 @@ impl CompactRunImage {
 }
 
 /// Direct spare-capacity writer for one row of [`CompactRunImage`].
-#[cfg(any(
-    all(
-        target_pointer_width = "32",
-        not(all(feature = "neon", target_arch = "arm", target_os = "linux"))
-    ),
-    test
-))]
 pub(crate) struct ReservedRowRuns<'a> {
     spare: &'a mut [core::mem::MaybeUninit<RowRun>],
     written: usize,
     width: u32,
 }
 
-#[cfg(any(
-    all(
-        target_pointer_width = "32",
-        not(all(feature = "neon", target_arch = "arm", target_os = "linux"))
-    ),
-    test
-))]
 impl ReservedRowRuns<'_> {
     #[inline(always)]
     #[allow(unsafe_code)]

@@ -47,11 +47,24 @@ pub struct CoarseSlices {
 pub struct CoarseSearch {
     mask_prep: ArucoMaskPrep,
     quad_finder: CandidateQuadFinder,
+    quads_cfg: CandidateQuadFinderConfig,
+    invert: bool,
+    tile_extrema: Option<Box<eidos_mask::TileExtremaThreshold>>,
     runs: CompactRunImage,
     /// Coarse quads of the last search, coarse-level pixels.
     quads: ArucoQuads,
     /// The coarse level built from the caller's level, reused across frames.
     built: Option<FrameLease>,
+    /// Reusable `box4` luma plane emitted for free by a `TILE = 2` full-search
+    /// `TileExtremaThreshold` pass (zero extra downscale pass).
+    pub(crate) fused_box4: Vec<u8>,
+    /// Dimensions `(width, height)` of the valid `fused_box4` plane, or `(0, 0)`
+    /// if no fused plane is available.
+    pub(crate) fused_size: (usize, usize),
+    /// Reusable coarse-plane skip boxes for already-detected tags (zero steady-state alloc).
+    skip_boxes: Vec<[u16; 4]>,
+    /// Hard cap on coarse kept components (`0` = unlimited).
+    max_kept: usize,
 }
 
 impl CoarseSearch {
@@ -61,10 +74,131 @@ impl CoarseSearch {
         Self {
             mask_prep: ArucoMaskPrep::new(mask),
             quad_finder: CandidateQuadFinder::new(quads),
+            quads_cfg: quads,
+            invert: mask.invert,
+            tile_extrema: None,
             runs: CompactRunImage::default(),
             quads: ArucoQuads::default(),
             built: None,
+            fused_box4: Vec::new(),
+            fused_size: (0, 0),
+            skip_boxes: Vec::new(),
+            max_kept: 0,
         }
+    }
+
+    /// Heap-allocates a [`CoarseSearch`] in its own stack frame so callers
+    /// constructing [`crate::TrackedTagDetector`] keep peak stack minimal.
+    #[inline(never)]
+    pub(crate) fn new_boxed(
+        mask: ArucoMaskPrepConfig,
+        quads: CandidateQuadFinderConfig,
+    ) -> Box<Self> {
+        Box::new(Self::new(mask, quads))
+    }
+
+    /// Switches coarse thresholding to streaming [`eidos_mask::TileExtremaThreshold`]
+    /// with an optional higher `min_side` (e.g. `10` px on `box4` = `>= 40 px`
+    /// full-res large/steep tags only, skipping tiny coarse clutter).
+    #[inline(never)]
+    pub fn set_tile_extrema(
+        &mut self,
+        cfg: Option<eidos_mask::TileExtremaConfig>,
+        min_side_override: Option<u32>,
+    ) {
+        self.tile_extrema = cfg.map(|c| Box::new(eidos_mask::TileExtremaThreshold::new(c)));
+        let mut qcfg = self.quads_cfg;
+        if let Some(ms) = min_side_override {
+            qcfg.min_side = qcfg.min_side.max(ms);
+        }
+        self.quad_finder = CandidateQuadFinder::new(qcfg);
+        self.max_kept = if cfg.is_some() { 48 } else { 0 };
+    }
+
+    /// Searches the pre-populated `fused_box4` plane emitted for free during
+    /// the preceding `TILE = 2` full-search pass, skipping components inside
+    /// `known` already-detected quads before contour tracing.
+    pub fn apply_fused_plane_into(
+        &mut self,
+        frame_size: (u32, u32),
+        edge_offset: f32,
+        known: &[eidos_aruco::RefinedQuad],
+        subpixel: &mut RefinedCorners,
+    ) -> EidosResult<u64> {
+        let (cw, ch) = self.fused_size;
+        if cw == 0 || ch == 0 || self.fused_box4.len() < cw * ch {
+            subpixel.items.clear();
+            return Ok(0);
+        }
+        let Some(tile_extrema) = self.tile_extrema.as_mut() else {
+            subpixel.items.clear();
+            return Ok(0);
+        };
+        let polarity = if self.invert {
+            eidos_mask::ThresholdPolarity::BinaryInv
+        } else {
+            eidos_mask::ThresholdPolarity::Binary
+        };
+        let stage = StageScope::enter("tag.mask");
+        tile_extrema.apply_luma_plane_compact_runs_into(
+            &self.fused_box4,
+            cw,
+            cw,
+            ch,
+            &mut self.runs,
+            polarity,
+        )?;
+        drop(stage);
+        let stage = StageScope::enter("tag.quads");
+        self.skip_boxes.clear();
+        if !known.is_empty() && frame_size.0 > 0 && frame_size.1 > 0 {
+            let sx = cw as f32 / frame_size.0 as f32;
+            let sy = ch as f32 / frame_size.1 as f32;
+            let max_x = cw.saturating_sub(1) as f32;
+            let max_y = ch.saturating_sub(1) as f32;
+            for quad in known {
+                let mut x0 = f32::MAX;
+                let mut y0 = f32::MAX;
+                let mut x1 = 0.0f32;
+                let mut y1 = 0.0f32;
+                for p in &quad.corners {
+                    x0 = x0.min(p.x * sx);
+                    y0 = y0.min(p.y * sy);
+                    x1 = x1.max(p.x * sx);
+                    y1 = y1.max(p.y * sy);
+                }
+                let bx0 = (x0 - 2.0).max(0.0) as u16;
+                let by0 = (y0 - 2.0).max(0.0) as u16;
+                let bx1 = (x1 + 2.0).min(max_x) as u16;
+                let by1 = (y1 + 2.0).min(max_y) as u16;
+                self.skip_boxes.push([bx0, by0, bx1, by1]);
+            }
+        }
+        // Coarse rescue targets large/steep tags hollowed by the finer level;
+        // scale the minimum side gently with resolution so 1080p/4K skip tiny
+        // coarse noise blobs while still catching every 40..540 px steep tag.
+        let min_side_override = ((cw as u32) / 32).max(10);
+        let filter = eidos_aruco::RunComponentFilter {
+            skip_boxes: &self.skip_boxes,
+            max_kept: self.max_kept,
+            min_side_override,
+            ..eidos_aruco::RunComponentFilter::default()
+        };
+        self.quad_finder.apply_runs_filtered_into_with_executor(
+            &self.runs,
+            filter,
+            &mut self.quads,
+            &eidos_core::InlineExecutor,
+        )?;
+        drop(stage);
+        rescale_quads_subpixel(
+            &self.quads,
+            (cw, ch),
+            (frame_size.0 as usize, frame_size.1 as usize),
+            edge_offset,
+            subpixel,
+        );
+        Ok((cw as u64) * (ch as u64))
     }
 
     /// Searches the coarse level of `level` (a pyramid level of `frame`, or
@@ -110,7 +244,16 @@ impl CoarseSearch {
             })?;
         let (cw, ch) = size_of(coarse);
         let stage = StageScope::enter("tag.mask");
-        self.mask_prep.apply_runs_into(coarse, &mut self.runs)?;
+        if let Some(tile_extrema) = self.tile_extrema.as_mut() {
+            let polarity = if self.invert {
+                eidos_mask::ThresholdPolarity::BinaryInv
+            } else {
+                eidos_mask::ThresholdPolarity::Binary
+            };
+            tile_extrema.apply_compact_runs(coarse, &mut self.runs, polarity)?;
+        } else {
+            self.mask_prep.apply_runs_into(coarse, &mut self.runs)?;
+        }
         drop(stage);
         let stage = StageScope::enter("tag.quads");
         self.quad_finder

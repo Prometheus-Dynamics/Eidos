@@ -1691,8 +1691,9 @@ fn decode_quads_into(
                 if placement == CellPlacement::Bilinear
                     && let Some(plane) = source.plane()
                     && plane.format() != eidos_frame::DirectLumaFormat::Bayer8
-                    && cell_pitch_ge(sample_corners, sample_size, 4.0)
+                    && cell_pitch_ge(sample_corners, sample_size, 2.0)
                 {
+                    let allow_fast_accept = cell_pitch_ge(sample_corners, sample_size, 4.0);
                     let fast_count = sample_full_grid_nearest_at(
                         plane,
                         sample_corners,
@@ -1708,6 +1709,11 @@ fn decode_quads_into(
                     let fmax = bmax.max(pay_max);
                     let fcontrast = fmax.saturating_sub(fmin);
                     let flat_floor = validation.map_or(6u8, |cfg| (cfg.min_contrast / 2).max(6));
+                    let pay_floor = if allow_fast_accept {
+                        flat_floor
+                    } else {
+                        flat_floor.min(4)
+                    };
                     let has_border = border_bits > 0 && border_bits * 2 < sample_size;
                     if fcontrast < flat_floor {
                         grid_count = fast_count;
@@ -1719,7 +1725,7 @@ fn decode_quads_into(
                         grid_count = fast_count;
                         near_miss = false;
                         fast_result = Some(Err(DecodeReject::BorderNotDark));
-                    } else if has_border && pay_max.saturating_sub(pay_min) < flat_floor {
+                    } else if has_border && pay_max.saturating_sub(pay_min) < pay_floor {
                         // Hollow dark-bordered frame / window / monitor bezel with a
                         // uniform interior cannot match any fiducial code (skip Otsu).
                         grid_count = fast_count;
@@ -1739,16 +1745,18 @@ fn decode_quads_into(
                         } else {
                             (0, 0)
                         };
+                        let reject_pct = if allow_fast_accept { 70 } else { 75 };
                         if require_dark_border
                             && total_border > 0
-                            && bright_border * 100 > total_border * 70
+                            && bright_border * 100 > total_border * reject_pct
                         {
                             grid_count = fast_count;
                             near_miss = false;
                             fast_result = Some(Err(DecodeReject::BorderNotDark));
-                        } else if !(require_dark_border
-                            && total_border > 0
-                            && bright_border * 100 > total_border * MAX_BRIGHT_BORDER_PERCENT)
+                        } else if allow_fast_accept
+                            && !(require_dark_border
+                                && total_border > 0
+                                && bright_border * 100 > total_border * MAX_BRIGHT_BORDER_PERCENT)
                         {
                             clock.lap(&mut phases.otsu);
                             let key = payload_key_above(

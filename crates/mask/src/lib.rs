@@ -418,6 +418,7 @@ mod run_label;
 mod run_materialize;
 mod telemetry;
 mod threshold;
+mod tile_extrema;
 mod tile_mean;
 mod types;
 
@@ -491,6 +492,9 @@ pub use row_threshold_runs::{
     TileRectStatsCollector, TileRectStatsConfig,
 };
 pub use threshold::OtsuThreshold;
+pub use tile_extrema::{
+    TileCutoffMode, TileExtremaConfig, TileExtremaScratch, TileExtremaThreshold,
+};
 pub use tile_mean::{
     TileMeanMaskConfig, TileMeanMaskScratch, threshold_tile_mean_to_mask,
     threshold_tile_mean_to_mask_with_scratch,

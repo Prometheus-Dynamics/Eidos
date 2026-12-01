@@ -1038,7 +1038,7 @@ pub(crate) fn adaptive_mean_radius3_box_downscaled_compact_runs_range(
         width: usize,
     ) {
         let (s0, s1) = match fmt {
-            eidos_frame::DirectLumaFormat::Plane1Bpp | eidos_frame::DirectLumaFormat::Bayer8 => {
+            eidos_frame::DirectLumaFormat::Bayer8 => {
                 let r2 = (y * 4 + 2) * src_stride;
                 (r2, r2 + src_stride)
             }

@@ -688,6 +688,7 @@ impl TrackedGroupConfig {
             // Part of the one default, not a port.
             coarse_pass: TrackedTagConfig::DEFAULT.coarse_pass,
             fine_pass: TrackedTagConfig::DEFAULT.fine_pass,
+            probation_pass: TrackedTagConfig::DEFAULT.probation_pass,
             direct_relock: TrackedTagConfig::DEFAULT.direct_relock,
             relock_velocity_extrapolation: TrackedTagConfig::DEFAULT.relock_velocity_extrapolation,
             relock_max_velocity_px: TrackedTagConfig::DEFAULT.relock_max_velocity_px,

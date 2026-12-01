@@ -451,7 +451,11 @@ pub(crate) fn trace_closed_components_with<S: ComponentSink>(
         let (box_width, box_height) = bounds.size();
         let solid_too_large =
             (gate.solid_max_side > 0) & (box_width.max(box_height) >= gate.solid_max_side);
-        let traced = (box_width.max(box_height) >= gate.min_side)
+        let needle_box = (gate.solid_max_side > 0)
+            & ((box_width > box_height.saturating_mul(9))
+                | (box_height > box_width.saturating_mul(9)));
+        let traced = !needle_box
+            & (box_width.max(box_height) >= gate.min_side)
             & (box_width >= gate.min_width)
             & (box_height >= gate.min_height)
             & !(solid_too_large & !bounds.has_hole());
@@ -505,7 +509,7 @@ pub(crate) fn trace_closed_components_with<S: ComponentSink>(
     if !walk.is_empty() {
         planes.ensure_size(width, height);
         planes.paint_runs(all_runs, walk);
-        planes.refresh_codes(first_row as usize..rows_done);
+        planes.refresh_codes_if_dense(first_row as usize..rows_done, walk.len(), width);
     }
     clock.lap(&mut report.substage_ns.paint);
     // Accepted candidates are keyed by their first run: the order is the
@@ -761,10 +765,14 @@ pub(crate) fn trace_run_outer_contours_filtered_with<S: ComponentSink>(
             let (box_width, box_height) = bounds.size();
             let solid_too_large =
                 (gate.solid_max_side > 0) & (box_width.max(box_height) >= gate.solid_max_side);
+            let needle_box = (gate.solid_max_side > 0)
+                & ((box_width > box_height.saturating_mul(9))
+                    | (box_height > box_width.saturating_mul(9)));
             let seam_clipped = (filter.clip_top & (bounds.min_y == 0))
                 | (filter.clip_bot & (bounds.max_y >= max_y_clip));
             let mut traced = root
                 & !seam_clipped
+                & !needle_box
                 & (box_width.max(box_height) >= min_side)
                 & (box_width >= gate.min_width)
                 & (box_height >= gate.min_height)
@@ -860,7 +868,7 @@ pub(crate) fn trace_run_outer_contours_filtered_with<S: ComponentSink>(
         }
         planes.paint_runs(all_runs, walk);
         if let (Some(&(_, first)), Some(&(_, last))) = (walk.first(), walk.last()) {
-            planes.refresh_codes(first as usize..last as usize + 1);
+            planes.refresh_codes_if_dense(first as usize..last as usize + 1, walk.len(), width);
         }
     }
     clock.lap(&mut report.substage_ns.paint);
@@ -1001,10 +1009,14 @@ pub(crate) fn trace_run_outer_contours_quads_filtered_with_executor(
             let (box_width, box_height) = b.size();
             let solid_too_large =
                 (gate.solid_max_side > 0) & (box_width.max(box_height) >= gate.solid_max_side);
+            let needle_box = (gate.solid_max_side > 0)
+                & ((box_width > box_height.saturating_mul(9))
+                    | (box_height > box_width.saturating_mul(9)));
             let seam_clipped =
                 (filter.clip_top & (b.min_y == 0)) | (filter.clip_bot & (b.max_y >= max_y_clip));
             let mut traced = root
                 & !seam_clipped
+                & !needle_box
                 & (box_width.max(box_height) >= min_side)
                 & (box_width >= gate.min_width)
                 & (box_height >= gate.min_height)
@@ -1087,7 +1099,7 @@ pub(crate) fn trace_run_outer_contours_quads_filtered_with_executor(
         planes.ensure_size(width, height);
         planes.paint_runs(all_runs, walk);
         if let (Some(&(_, first)), Some(&(_, last))) = (walk.first(), walk.last()) {
-            planes.refresh_codes(first as usize..last as usize + 1);
+            planes.refresh_codes_if_dense(first as usize..last as usize + 1, walk.len(), width);
         }
     }
     clock.lap(&mut report.substage_ns.paint);
@@ -2076,7 +2088,12 @@ struct BitPlanes {
     codes: Vec<u8>,
     code_bytes: Vec<u8>,
     steps8: Vec<i32>,
+    /// True when the neighbour-code SIMD lane is enabled and allocated.
     codes_on: bool,
+    /// True when `codes` was refreshed for the current painted `walk` batch
+    /// (skipped on sparse frames where direct bitplane tracing avoids writing
+    /// hundreds of KB of `codes`).
+    codes_ready: bool,
     /// Tests turn the lanes off to compare them with the scalar walk.
     #[cfg(test)]
     lanes_off: bool,
@@ -2147,6 +2164,29 @@ impl BitPlanes {
             return false;
         }
         lanes_available()
+    }
+
+    /// Refreshes the neighbour codes only when the painted `walk` batch is
+    /// dense enough to amortise scanning and writing `rows.len() * pitch`
+    /// bytes of `self.codes`; otherwise leaves `codes_ready = false` so
+    /// `trace_with_chain` reads directly from the 8x smaller `foreground`
+    /// bitplane (bit-exact output, zero L2/L3 thrashing on sparse frames).
+    #[inline]
+    fn refresh_codes_if_dense(
+        &mut self,
+        rows: core::ops::Range<usize>,
+        walk_runs: usize,
+        width: usize,
+    ) {
+        if self.codes_on
+            && rows.start < rows.end
+            && walk_runs.saturating_mul(16) >= rows.len().saturating_mul(width)
+        {
+            self.refresh_codes(rows);
+            self.codes_ready = true;
+        } else {
+            self.codes_ready = false;
+        }
     }
 
     /// Refreshes the neighbour codes of image rows `rows` after a paint
@@ -2363,7 +2403,7 @@ impl BitPlanes {
         let first_bit =
             start_bit.wrapping_add_signed(first_dx as isize + first_dy as isize * pitch as isize);
         if CHAIN_APPROX_SIMPLE {
-            if self.codes_on {
+            if self.codes_ready {
                 self.trace_chain::<true>(
                     start_bit,
                     first_bit,

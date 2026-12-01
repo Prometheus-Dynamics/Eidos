@@ -522,12 +522,12 @@ pub struct TrackedFrameReport {
 
 /// Tracked ArUco/AprilTag detector; see the module docs.
 pub struct TrackedTagDetector {
-    search: TrackWindowSearch,
+    search: Box<TrackWindowSearch>,
     full_window_pass: bool,
     window_only_margin: f32,
-    stages: DecodeStages,
+    stages: Box<DecodeStages>,
     edge_offset: f32,
-    tracker: TagTracker,
+    tracker: Box<TagTracker>,
     cue: FrameChangeCue,
     level_quads: ArucoQuads,
     subpixel: RefinedCorners,
@@ -548,7 +548,7 @@ pub struct TrackedTagDetector {
     /// corners), before the window pass.
     full_pairs: Vec<(u32, [PointF; 4])>,
     /// The coarse pass; `None` with [`TrackedTagConfig::coarse_pass`] off.
-    coarse: Option<CoarseSearch>,
+    coarse: Option<Box<CoarseSearch>>,
     /// The next tracked frame runs the coarse pass (set by a full search).
     coarse_due: bool,
     /// Frames begun or run, for the staleness check of
@@ -556,15 +556,15 @@ pub struct TrackedTagDetector {
     slice_generation: u64,
     /// The full-resolution searches; `None` with
     /// [`TrackedTagConfig::fine_pass`] off.
-    fine: Option<FineSearch>,
+    fine: Option<Box<FineSearch>>,
     /// The half level [`Self::apply_still_frame_into`] builds, reused from
-    /// image to image, and its sliced state.
+    /// image to image, and its lazily-allocated sliced state.
     still_level: Option<FrameLease>,
-    still_slices: TrackedTagSlices,
+    still_slices: Option<Box<TrackedTagSlices>>,
     /// The half/quarter level [`Self::apply_frame_into`] builds where a frame's
     /// passes read it, reused from frame to frame (`None` until the first
     /// such frame, and while one runs).
-    lazy_level: Option<LazyLevel>,
+    lazy_level: Option<Box<LazyLevel>>,
     /// Power-of-two downscale shift for [`Self::apply_frame_into`] (`1` = 2×
     /// half-res default, `2` = 4× quarter-res for high-resolution 720p/1080p
     /// acquisition and tracking; decoding and corner refinement still run on
@@ -634,6 +634,7 @@ impl TrackedTagDetector {
         self.stages.decoder.marker_cells()
     }
 
+    #[inline(never)]
     pub fn new(stages: TrackedTagStages, config: TrackedTagConfig) -> Self {
         let max_tracks = config.tracking.max_tracks;
         let marker_cells = stages.decoder.marker_cells();
@@ -643,19 +644,51 @@ impl TrackedTagDetector {
             min_side: stages.quads.min_side.max(LEVEL_MIN_COMPONENT_SIDE),
             ..stages.quads
         };
+        let mut search =
+            TrackWindowSearch::new_boxed(stages.mask, window_mask, level_quads, max_tracks);
+        let mut coarse = config
+            .coarse_pass
+            .then(|| CoarseSearch::new_boxed(stages.mask, stages.quads));
+        if stages.mask.adaptive.radius == 3 {
+            let base_offset = stages.mask.adaptive.offset.unsigned_abs().clamp(1, 255) as u8;
+            search.set_tile_extrema(Some(eidos_mask::TileExtremaConfig {
+                tile: 2,
+                min_contrast: 18,
+                mode: eidos_mask::TileCutoffMode::AdaptiveMean {
+                    offset: base_offset,
+                    range_shift: 3,
+                },
+            }));
+            if let Some(c) = coarse.as_deref_mut() {
+                c.set_tile_extrema(
+                    Some(eidos_mask::TileExtremaConfig {
+                        tile: 4,
+                        min_contrast: 26,
+                        mode: eidos_mask::TileCutoffMode::AdaptiveMean {
+                            offset: base_offset.saturating_add(2),
+                            range_shift: 3,
+                        },
+                    }),
+                    Some(10),
+                );
+            }
+        }
+        let fine = config
+            .fine_pass
+            .then(|| FineSearch::new_boxed(stages.mask, window_mask, stages.quads, max_tracks));
+        let decode_stages = DecodeStages::new_boxed(
+            stages.decoder,
+            stages.validator,
+            stages.refiner.with_marker_cells(marker_cells),
+        );
+        let tracker = new_tracker_boxed(config.tracking);
         Self {
-            search: TrackWindowSearch::new(stages.mask, window_mask, level_quads, max_tracks),
+            search,
             full_window_pass: config.full_window_pass,
             window_only_margin: config.window_only_margin,
-            stages: DecodeStages {
-                decoder: stages.decoder,
-                validator: stages.validator,
-                refiner: stages.refiner.with_marker_cells(marker_cells),
-                decoded: ArucoDetections::default(),
-                decoded_corners: RefinedCorners::default(),
-            },
+            stages: decode_stages,
             edge_offset: stages.edge_offset,
-            tracker: TagTracker::new(config.tracking),
+            tracker,
             cue: FrameChangeCue::new(config.change_step),
             level_quads: ArucoQuads::default(),
             subpixel: RefinedCorners::default(),
@@ -673,13 +706,11 @@ impl TrackedTagDetector {
             } else {
                 Vec::new()
             },
-            coarse: config
-                .coarse_pass
-                .then(|| CoarseSearch::new(stages.mask, stages.quads)),
+            coarse,
             coarse_due: false,
             slice_generation: 0,
             still_level: None,
-            still_slices: TrackedTagSlices::default(),
+            still_slices: None,
             lazy_level: None,
             level_shift: 1,
             base_quads_cfg: stages.quads,
@@ -724,18 +755,7 @@ impl TrackedTagDetector {
             } else {
                 Vec::new()
             },
-            fine: config.fine_pass.then(|| FineSearch {
-                search: TrackWindowSearch::new(stages.mask, window_mask, stages.quads, max_tracks),
-                small: Vec::with_capacity(max_tracks),
-                level: Vec::with_capacity(max_tracks),
-                retry: Vec::with_capacity(max_tracks),
-                quads: ArucoQuads::default(),
-                subpixel: RefinedCorners::default(),
-                found: TrackedTagOutput::default(),
-                band_found: TrackedTagOutput::default(),
-                seen: Vec::with_capacity(max_tracks),
-                band: 0,
-            }),
+            fine,
         }
     }
 
@@ -744,6 +764,7 @@ impl TrackedTagDetector {
     /// [`TrackedTagConfig::FAST_TRACK`] (`O(ROI)` tracked frames, no full-res
     /// `fine_pass` band sweep or `coarse_pass`), referencing only `dictionary`
     /// so bare-metal linkers dead-strip all unused dictionary tables.
+    #[inline(never)]
     pub fn new_fast(dictionary: &'static ArucoDictionary) -> Self {
         Self::new(
             TrackedTagStages::fast(dictionary),
@@ -761,6 +782,7 @@ impl TrackedTagDetector {
     /// Automatically scales the level quad-finder minimum component size and
     /// Douglas-Peucker floor to match the downscale factor so small dense tags
     /// (down to 16–24 full-res px) remain detectable at `shift = 2`.
+    #[inline(never)]
     pub fn with_level_shift(mut self, shift: u8) -> Self {
         let shift = shift.clamp(1, 2);
         self.level_shift = shift;
@@ -788,12 +810,14 @@ impl TrackedTagDetector {
             }
         };
         let max_tracks = self.tracker.config().max_tracks;
-        self.search = TrackWindowSearch::new(
+        let tile_cfg = self.search.tile_extrema.as_ref().map(|t| t.config());
+        self.search = TrackWindowSearch::new_boxed(
             self.search.full_mask_cfg,
             self.search.window_mask_cfg,
             scaled_quads,
             max_tracks,
         );
+        self.search.set_tile_extrema(tile_cfg);
         self
     }
 
@@ -1754,16 +1778,24 @@ impl TrackedTagDetector {
                 }
                 LevelInput::Given(_) => false,
             };
+        let want_fused_box4 = self.search.uses_tile_extrema() && self.coarse.is_some();
         report.level_pixels = if can_fuse_lazy {
             let LevelInput::Lazy { frame, lazy } = level else {
                 unreachable!();
             };
-            self.search.apply_full_box_downscaled_into_with_executor(
-                frame,
-                u32::from(lazy.shift),
-                &mut self.level_quads,
-                exec,
-            )?
+            let box4_out = if want_fused_box4 {
+                self.coarse.as_mut().map(|c| &mut c.fused_box4)
+            } else {
+                None
+            };
+            self.search
+                .apply_full_box_downscaled_into_with_box4_executor(
+                    frame,
+                    u32::from(lazy.shift),
+                    &mut self.level_quads,
+                    box4_out,
+                    exec,
+                )?
         } else {
             let level_frame = level.whole_with_executor(exec)?;
             let early = match slices {
@@ -1777,13 +1809,28 @@ impl TrackedTagDetector {
             };
             match early {
                 Some(pixels) => pixels,
-                None => self.search.apply_full_into_with_executor(
-                    level_frame,
-                    &mut self.level_quads,
-                    exec,
-                )?,
+                None => {
+                    let box4_out = if want_fused_box4 {
+                        self.coarse.as_mut().map(|c| &mut c.fused_box4)
+                    } else {
+                        None
+                    };
+                    self.search.apply_full_into_with_box4_executor(
+                        level_frame,
+                        &mut self.level_quads,
+                        box4_out,
+                        exec,
+                    )?
+                }
             }
         };
+        if let Some(coarse) = self.coarse.as_mut() {
+            if want_fused_box4 && !coarse.fused_box4.is_empty() {
+                coarse.fused_size = (level_size.0 as usize / 2, level_size.1 as usize / 2);
+            } else {
+                coarse.fused_size = (0, 0);
+            }
+        }
         report.candidate_quads = self.level_quads.items.len();
         rescale_quads_subpixel(
             &self.level_quads,
@@ -1938,6 +1985,31 @@ impl TrackedTagDetector {
     /// pass on the same image, which a stream runs on its next frame instead.
     /// Its detections are merged in; the tracks are left as the full search
     /// made them.
+    /// Configures streaming tile-extrema thresholding for full-frame searches.
+    pub fn set_full_tile_extrema(&mut self, config: Option<eidos_mask::TileExtremaConfig>) {
+        self.search.set_tile_extrema(config);
+    }
+
+    /// Configures streaming tile-extrema thresholding and minimum coarse-level
+    /// side for the secondary coarse pass.
+    pub fn set_coarse_tile_extrema(
+        &mut self,
+        config: Option<eidos_mask::TileExtremaConfig>,
+        min_side_override: Option<u32>,
+    ) {
+        if let Some(coarse) = self.coarse.as_mut() {
+            coarse.set_tile_extrema(config, min_side_override);
+        }
+    }
+
+    /// Enables or disables the secondary coarse pass at runtime.
+    pub fn set_coarse_pass_enabled(&mut self, enabled: bool) {
+        if !enabled {
+            self.coarse = None;
+            self.coarse_due = false;
+        }
+    }
+
     pub fn apply_still_into(
         &mut self,
         args: TrackedTagArgs<'_>,
@@ -1948,7 +2020,15 @@ impl TrackedTagDetector {
         let mut report = self.apply_into(TrackedTagArgs { frame, level }, out)?;
         if self.coarse.is_some() {
             self.coarse_due = false;
-            self.coarse_pass(TrackedTagArgs { frame, level }, &mut report, None, out)?;
+            if self
+                .coarse
+                .as_ref()
+                .is_some_and(|c| c.fused_size.0 > 0 && c.fused_size.1 > 0)
+            {
+                self.coarse_pass_fused(frame, &mut report, out)?;
+            } else {
+                self.coarse_pass(TrackedTagArgs { frame, level }, &mut report, None, out)?;
+            }
         }
         Ok(report)
     }
@@ -1963,6 +2043,15 @@ impl TrackedTagDetector {
         frame: &FrameLease,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<TrackedFrameReport> {
+        if self.search.uses_tile_extrema() && is_box_downscale_luma_source(frame) {
+            self.reset();
+            let mut report = self.apply_frame_into(frame, out)?;
+            if self.coarse.is_some() {
+                self.coarse_due = false;
+                self.coarse_pass_fused(frame, &mut report, out)?;
+            }
+            return Ok(report);
+        }
         let (width, height) = size_of_frame(frame);
         let reuse = self
             .still_level
@@ -1974,14 +2063,17 @@ impl TrackedTagDetector {
                 reason: "half level could not be built from the frame",
             })?,
         };
-        let mut slices = core::mem::take(&mut self.still_slices);
+        let mut slices = self
+            .still_slices
+            .take()
+            .unwrap_or_else(|| Box::new(TrackedTagSlices::default()));
         let result = if reuse {
             self.still_strips(frame, &mut level, &mut slices, out)
         } else {
             let level = &level;
             self.apply_still_into(TrackedTagArgs { frame, level }, out)
         };
-        self.still_slices = slices;
+        self.still_slices = Some(slices);
         self.still_level = Some(level);
         result
     }
@@ -2129,6 +2221,45 @@ impl TrackedTagDetector {
     /// The coarse pass over the whole coarse level ([`CoarseSearch`]): its
     /// quads are decoded, and the detections the frame does not have yet
     /// are merged in ([`merge_new_detections`]).
+    /// Runs the secondary coarse pass directly on the `box4` plane emitted for
+    /// free during the preceding `TILE = 2` full-search pass (zero extra
+    /// downscale pass).
+    #[inline(never)]
+    fn coarse_pass_fused(
+        &mut self,
+        frame: &FrameLease,
+        report: &mut TrackedFrameReport,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<()> {
+        let _stage = StageScope::enter("tag.coarse");
+        let Some(coarse) = self.coarse.as_mut() else {
+            return Ok(());
+        };
+        eidos_core::dataflow::set_pass(eidos_core::dataflow::P_COARSE);
+        let frame_size = size_of_frame(frame);
+        let known = &out.refined.items;
+        report.coarse_pixels = coarse.apply_fused_plane_into(
+            frame_size,
+            self.edge_offset,
+            known,
+            &mut self.window_subpixel,
+        )?;
+        self.window_subpixel
+            .items
+            .retain(|quad| !covers_known(known, &quad.corners));
+        if self.window_subpixel.items.is_empty() {
+            return Ok(());
+        }
+        core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
+        let mut found = core::mem::take(&mut self.recovered);
+        let result = self.decode_subpixel(frame, &mut found);
+        core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
+        report.coarse_added =
+            merge_new_detections(TrackedDetectionsMut::of(out), TrackedDetections::of(&found));
+        self.recovered = found;
+        result
+    }
+
     #[inline(never)]
     fn coarse_pass(
         &mut self,
@@ -4168,7 +4299,27 @@ struct DecodeStages {
     decoded_corners: RefinedCorners,
 }
 
+#[inline(never)]
+fn new_tracker_boxed(config: TagTrackerConfig) -> Box<TagTracker> {
+    Box::new(TagTracker::new(config))
+}
+
 impl DecodeStages {
+    #[inline(never)]
+    fn new_boxed(
+        decoder: QuadDetectionDecoder,
+        validator: MarkerValidator,
+        refiner: CornerRefiner,
+    ) -> Box<Self> {
+        Box::new(Self {
+            decoder,
+            validator,
+            refiner,
+            decoded: ArucoDetections::default(),
+            decoded_corners: RefinedCorners::default(),
+        })
+    }
+
     /// Decode, validation and refinement of the sub-pixel `quads` into `out`.
     fn run(
         &mut self,
@@ -4379,6 +4530,27 @@ struct FineSearch {
 }
 
 impl FineSearch {
+    #[inline(never)]
+    fn new_boxed(
+        full_mask: ArucoMaskPrepConfig,
+        window_mask: ArucoMaskPrepConfig,
+        quads: CandidateQuadFinderConfig,
+        max_tracks: usize,
+    ) -> Box<Self> {
+        Box::new(Self {
+            search: TrackWindowSearch::new(full_mask, window_mask, quads, max_tracks),
+            small: Vec::with_capacity(max_tracks),
+            level: Vec::with_capacity(max_tracks),
+            retry: Vec::with_capacity(max_tracks),
+            quads: ArucoQuads::default(),
+            subpixel: RefinedCorners::default(),
+            found: TrackedTagOutput::default(),
+            band_found: TrackedTagOutput::default(),
+            seen: Vec::with_capacity(max_tracks),
+            band: 0,
+        })
+    }
+
     /// The tracker's windows into `small` whose track is marked
     /// [`TagTrack::full_res`](eidos_temporal::TagTrack::full_res), is not read in `out` (no detection of its id
     /// centred in the window) and spans at most [`FINE_WINDOW_MAX_AREA`], in
@@ -5068,6 +5240,8 @@ impl RoiBandWorker {
 pub struct TrackWindowSearch {
     /// Full-level mask prep (the mask stage's offset).
     full_mask_prep: ArucoMaskPrep,
+    /// Optional streaming tile-extrema threshold for full-frame searches.
+    tile_extrema: Option<Box<eidos_mask::TileExtremaThreshold>>,
     /// Window mask prep ([`TrackedTagConfig::window_threshold_offset`]).
     mask_prep: ArucoMaskPrep,
     quad_finder: CandidateQuadFinder,
@@ -5095,6 +5269,7 @@ impl TrackWindowSearch {
     ) -> Self {
         Self {
             full_mask_prep: ArucoMaskPrep::new(full_mask),
+            tile_extrema: None,
             mask_prep: ArucoMaskPrep::new(window_mask),
             quad_finder: CandidateQuadFinder::new(quads),
             full_mask_cfg: full_mask,
@@ -5105,6 +5280,16 @@ impl TrackWindowSearch {
             rois: Vec::with_capacity(max_windows),
             roi_workers: Vec::new(),
         }
+    }
+
+    #[inline(never)]
+    pub(crate) fn new_boxed(
+        full_mask: ArucoMaskPrepConfig,
+        window_mask: ArucoMaskPrepConfig,
+        quads: CandidateQuadFinderConfig,
+        max_windows: usize,
+    ) -> Box<Self> {
+        Box::new(Self::new(full_mask, window_mask, quads, max_windows))
     }
 
     fn clear_rois(&mut self) {
@@ -5527,16 +5712,28 @@ impl TrackWindowSearch {
         self.apply_full_into_with_executor(level, quads, &eidos_core::InlineExecutor)
     }
 
+    /// Configures streaming tile-extrema thresholding for full-frame searches.
+    #[inline(never)]
+    pub fn set_tile_extrema(&mut self, config: Option<eidos_mask::TileExtremaConfig>) {
+        self.tile_extrema = config.map(|c| Box::new(eidos_mask::TileExtremaThreshold::new(c)));
+    }
+
+    /// Whether full-frame searches use streaming tile-extrema thresholding.
+    #[inline]
+    pub fn uses_tile_extrema(&self) -> bool {
+        self.tile_extrema.is_some()
+    }
+
     /// Whether [`Self::apply_full_box_downscaled_into_with_executor`] can fuse
     /// 2x2 / 4x4 box downscaling with radius-3 adaptive thresholding.
     #[inline]
     pub(crate) fn can_fuse_box_downscale(&self) -> bool {
-        self.full_mask_prep.radius() == 3
+        self.tile_extrema.is_some() || self.full_mask_prep.radius() == 3
     }
 
     /// Runs [`Self::apply_full_into_with_executor`] by fusing 2x2 (`shift == 1`)
-    /// or 4x4 (`shift == 2`) box downscaling of `src` directly with radius-3
-    /// adaptive-mean compact-run extraction in a single `exec` pass.
+    /// or 4x4 (`shift == 2`) box downscaling of `src` directly with compact-run
+    /// extraction in a single `exec` pass.
     pub(crate) fn apply_full_box_downscaled_into_with_executor(
         &mut self,
         src: &FrameLease,
@@ -5544,10 +5741,42 @@ impl TrackWindowSearch {
         quads: &mut ArucoQuads,
         exec: &impl eidos_core::BandExecutor,
     ) -> EidosResult<u64> {
+        self.apply_full_box_downscaled_into_with_box4_executor(src, shift, quads, None, exec)
+    }
+
+    /// Runs [`Self::apply_full_into_with_executor`] by fusing 2x2 (`shift == 1`)
+    /// or 4x4 (`shift == 2`) box downscaling of `src` directly with compact-run
+    /// extraction in a single `exec` pass, optionally also emitting the `2×2`
+    /// rounded box-mean plane (`box4`) when `TILE = 2`.
+    pub(crate) fn apply_full_box_downscaled_into_with_box4_executor(
+        &mut self,
+        src: &FrameLease,
+        shift: u32,
+        quads: &mut ArucoQuads,
+        box4_out: Option<&mut Vec<u8>>,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<u64> {
         self.rois.clear();
         let stage = StageScope::enter("tag.mask");
-        self.full_mask_prep
-            .apply_box_downscaled_runs_with_executor(src, shift, &mut self.runs, exec)?;
+        if let Some(tile_extrema) = self.tile_extrema.as_mut() {
+            let polarity = if self.full_mask_cfg.invert {
+                eidos_mask::ThresholdPolarity::BinaryInv
+            } else {
+                eidos_mask::ThresholdPolarity::Binary
+            };
+            tile_extrema.apply_box_downscaled_compact_runs_with_box4_executor(
+                src,
+                shift,
+                false,
+                &mut self.runs,
+                polarity,
+                box4_out,
+                exec,
+            )?;
+        } else {
+            self.full_mask_prep
+                .apply_box_downscaled_runs_with_executor(src, shift, &mut self.runs, exec)?;
+        }
         drop(stage);
         let _stage = StageScope::enter("tag.quads");
         self.quad_finder
@@ -5659,10 +5888,35 @@ impl TrackWindowSearch {
         quads: &mut ArucoQuads,
         exec: &impl eidos_core::BandExecutor,
     ) -> EidosResult<u64> {
+        self.apply_full_into_with_box4_executor(level, quads, None, exec)
+    }
+
+    pub(crate) fn apply_full_into_with_box4_executor(
+        &mut self,
+        level: &FrameLease,
+        quads: &mut ArucoQuads,
+        box4_out: Option<&mut Vec<u8>>,
+        exec: &impl eidos_core::BandExecutor,
+    ) -> EidosResult<u64> {
         self.rois.clear();
         let stage = StageScope::enter("tag.mask");
-        self.full_mask_prep
-            .apply_runs_with_executor(level, &mut self.runs, exec)?;
+        if let Some(tile_extrema) = self.tile_extrema.as_mut() {
+            let polarity = if self.full_mask_cfg.invert {
+                eidos_mask::ThresholdPolarity::BinaryInv
+            } else {
+                eidos_mask::ThresholdPolarity::Binary
+            };
+            tile_extrema.apply_compact_runs_with_box4_executor(
+                level,
+                &mut self.runs,
+                polarity,
+                box4_out,
+                exec,
+            )?;
+        } else {
+            self.full_mask_prep
+                .apply_runs_with_executor(level, &mut self.runs, exec)?;
+        }
         drop(stage);
         let _stage = StageScope::enter("tag.quads");
         self.quad_finder
@@ -5678,6 +5932,10 @@ impl TrackWindowSearch {
         level: &FrameLease,
         slices: &mut LevelSlices,
     ) -> EidosResult<()> {
+        if self.tile_extrema.is_some() {
+            slices.quads_at_end = true;
+            return Ok(());
+        }
         self.full_mask_prep
             .begin_runs_slices(level, &mut slices.runs, &mut slices.mask)?;
         self.quad_finder.begin_runs_slices(&mut slices.quads);
@@ -5694,6 +5952,10 @@ impl TrackWindowSearch {
         rows_ready: usize,
         slices: &mut LevelSlices,
     ) -> EidosResult<()> {
+        if self.tile_extrema.is_some() {
+            slices.quads_at_end = true;
+            return Ok(());
+        }
         slices.quads_at_end = true;
         self.full_mask_prep.advance_runs_slices(
             level,
@@ -5712,6 +5974,10 @@ impl TrackWindowSearch {
         rows_ready: usize,
         slices: &mut LevelSlices,
     ) -> EidosResult<()> {
+        if self.tile_extrema.is_some() {
+            slices.quads_at_end = true;
+            return Ok(());
+        }
         let done = self.full_mask_prep.advance_runs_slices(
             level,
             rows_ready,
@@ -5731,6 +5997,9 @@ impl TrackWindowSearch {
         slices: &mut LevelSlices,
         quads: &mut ArucoQuads,
     ) -> EidosResult<u64> {
+        if self.tile_extrema.is_some() {
+            return self.apply_full_into(level, quads);
+        }
         self.rois.clear();
         let (width, height) = size_of_frame(level);
         if slices.quads_at_end {
@@ -6610,7 +6879,7 @@ impl LazyLevel {
                 // the fused coarse discovery/fallback downscaler.
                 let (Some(r2), Some(r3)) = (
                     source.row(4 * y + 2),
-                    if bpp == 1 {
+                    if fmt == DirectLumaFormat::Bayer8 {
                         source.row(4 * y + 3)
                     } else {
                         source.row(4 * y + 2)

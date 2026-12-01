@@ -5862,3 +5862,12 @@ fn bench_stage_breakdown_720p_clutter_and_30tag() {
         }
     }
 }
+
+#[test]
+fn tracked_tag_detector_size_stays_small_for_mcu_stacks() {
+    let det_bytes = core::mem::size_of::<TrackedTagDetector>();
+    assert!(
+        det_bytes <= 2048,
+        "TrackedTagDetector is {det_bytes} B (> 2048 B MCU stack budget)"
+    );
+}

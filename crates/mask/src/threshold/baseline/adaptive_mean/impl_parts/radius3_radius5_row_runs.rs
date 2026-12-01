@@ -1351,7 +1351,7 @@ pub(crate) fn adaptive_mean_radius3_fused_row_compact_runs_scalar(
                 writer,
             )
         } else {
-            radius3_fused_interior_scalar::<false>(
+            radius3_fused_interior_scalar_binary(
                 src_data,
                 new_row,
                 old_row,
@@ -1382,6 +1382,38 @@ pub(crate) fn adaptive_mean_radius3_fused_row_compact_runs_scalar(
             });
         }
     });
+}
+
+#[cfg(any(
+    all(
+        target_pointer_width = "32",
+        not(all(feature = "neon", target_arch = "arm", target_os = "linux"))
+    ),
+    test
+))]
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn radius3_fused_interior_scalar_binary(
+    src: &[u8],
+    new_row: &[u8],
+    old_row: &[u8],
+    column_sums: &mut [u16],
+    width: usize,
+    adj_window: i32,
+    run_start: usize,
+    writer: &mut crate::types::ReservedRowRuns<'_>,
+) -> usize {
+    radius3_fused_interior_scalar::<false>(
+        src,
+        new_row,
+        old_row,
+        column_sums,
+        width,
+        adj_window,
+        run_start,
+        writer,
+    )
 }
 
 #[cfg(any(

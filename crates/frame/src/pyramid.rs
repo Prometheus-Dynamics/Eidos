@@ -862,8 +862,59 @@ pub fn box4_coarse_row_direct(
         aligned_px
     }
 
+    #[inline(always)]
+    fn box4_1bpp_1row_swar(r0: &[u8], dst: &mut [u8], width: usize) -> usize {
+        let word_count = width / 4;
+        let aligned_px = word_count * 4;
+        let aligned_src = aligned_px * 4;
+        if word_count == 0
+            || (r0.as_ptr() as usize) & 3 != 0
+            || (dst.as_ptr() as usize) & 3 != 0
+            || r0.len() < aligned_src
+            || dst.len() < aligned_px
+        {
+            return 0;
+        }
+        #[allow(unsafe_code)]
+        // SAFETY: Both pointers are verified 4-byte aligned above and
+        // lengths are exact multiples of 4 bytes within slice bounds.
+        let (w0, wd) = unsafe {
+            (
+                core::slice::from_raw_parts(r0.as_ptr().cast::<u32>(), word_count * 4),
+                core::slice::from_raw_parts_mut(dst.as_mut_ptr().cast::<u32>(), word_count),
+            )
+        };
+        #[inline(always)]
+        fn avg4(a: u32) -> u32 {
+            let a = u32::from_le(a);
+            let s = (a & 0x00FF_00FF) + ((a >> 8) & 0x00FF_00FF);
+            s.wrapping_add(s << 16).wrapping_add(0x0002_0000) >> 18
+        }
+        for (d, c0) in wd.iter_mut().zip(w0.chunks_exact(4)) {
+            let p0 = avg4(c0[0]);
+            let p1 = avg4(c0[1]);
+            let p2 = avg4(c0[2]);
+            let p3 = avg4(c0[3]);
+            *d = (p0 | (p1 << 8) | (p2 << 16) | (p3 << 24)).to_le();
+        }
+        aligned_px
+    }
+
     match fmt {
-        DirectLumaFormat::Plane1Bpp | DirectLumaFormat::Bayer8 => {
+        DirectLumaFormat::Plane1Bpp => {
+            let done = box4_1bpp_1row_swar(r0, dst, width);
+            if done < width {
+                let need = width * 4;
+                for (a, out) in r0[done * 4..need]
+                    .chunks_exact(4)
+                    .zip(dst[done..width].iter_mut())
+                {
+                    let sum = u16::from(a[0]) + u16::from(a[1]) + u16::from(a[2]) + u16::from(a[3]);
+                    *out = ((sum + 2) >> 2) as u8;
+                }
+            }
+        }
+        DirectLumaFormat::Bayer8 => {
             let done = box4_1bpp_2row_swar(r0, r1, dst, width);
             if done < width {
                 let need = width * 4;
