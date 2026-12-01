@@ -749,6 +749,8 @@ pub(crate) fn trace_run_outer_contours_filtered_with<S: ComponentSink>(
     // traced root (or none), which the set copies: the gather below then
     // reads one entry per run, not the run's root and then the root's flag.
     let (mut components, mut kept_components) = (0usize, 0usize);
+    let mut first_kept_y = height;
+    let mut last_kept_y = 0usize;
     let has_skip = !filter.skip_boxes.is_empty();
     let prop_min_side = sink.proposal_min_side();
     {
@@ -785,16 +787,12 @@ pub(crate) fn trace_run_outer_contours_filtered_with<S: ComponentSink>(
             } else if root {
                 u32::MAX
             } else {
-                proposal
-                    .root_of_set
-                    .get(up as usize)
-                    .copied()
-                    .unwrap_or(u32::MAX)
+                proposal.root_of_set[up as usize]
             };
-            if let Some(slot) = proposal.root_of_set.get_mut(set) {
-                *slot = set_root;
-            }
+            proposal.root_of_set[set] = set_root;
             if traced {
+                first_kept_y = first_kept_y.min(usize::from(bounds.min_y));
+                last_kept_y = last_kept_y.max(usize::from(bounds.max_y));
                 proposal.add_root(
                     set as u32,
                     u32::from(bounds.min_y),
@@ -821,6 +819,8 @@ pub(crate) fn trace_run_outer_contours_filtered_with<S: ComponentSink>(
                 proposal,
                 rank_buf,
             );
+            first_kept_y = 0;
+            last_kept_y = height.saturating_sub(1);
         }
     }
     report.components = components;
@@ -837,6 +837,8 @@ pub(crate) fn trace_run_outer_contours_filtered_with<S: ComponentSink>(
     let kept_runs = gather_kept_runs(
         offsets,
         height,
+        first_kept_y,
+        (last_kept_y + 1).min(height),
         &label[..run_count],
         &proposal.root_of_set[..root_count],
         kept,
@@ -992,6 +994,8 @@ pub(crate) fn trace_run_outer_contours_quads_filtered_with_executor(
         side => side,
     };
     let (mut components, mut kept_components) = (0usize, 0usize);
+    let mut first_kept_y = height;
+    let mut last_kept_y = 0usize;
     let has_skip = !filter.skip_boxes.is_empty();
     {
         let parent = &parent[..root_count];
@@ -1033,6 +1037,8 @@ pub(crate) fn trace_run_outer_contours_quads_filtered_with_executor(
             };
             proposal.root_of_set[set] = set_root;
             if traced {
+                first_kept_y = first_kept_y.min(usize::from(b.min_y));
+                last_kept_y = last_kept_y.max(usize::from(b.max_y));
                 proposal.add_root(
                     set as u32,
                     u32::from(b.min_y),
@@ -1053,6 +1059,8 @@ pub(crate) fn trace_run_outer_contours_quads_filtered_with_executor(
                 proposal,
                 rank_buf,
             );
+            first_kept_y = 0;
+            last_kept_y = height.saturating_sub(1);
         }
     }
     report.components = components;
@@ -1065,6 +1073,8 @@ pub(crate) fn trace_run_outer_contours_quads_filtered_with_executor(
     let kept_runs = gather_kept_runs(
         offsets,
         height,
+        first_kept_y,
+        (last_kept_y + 1).min(height),
         &label[..run_count],
         &proposal.root_of_set[..root_count],
         kept,
@@ -1348,9 +1358,12 @@ pub(crate) fn trace_run_outer_contours_quads_filtered_with_executor(
 /// in scan order into `kept` and `roots`, sizing both to the actual kept run
 /// count instead of the total foreground run count.
 #[inline(never)]
+#[allow(clippy::too_many_arguments)]
 fn gather_kept_runs(
     offsets: &[usize],
     height: usize,
+    y_start: usize,
+    y_end: usize,
     label: &[u32],
     root_of_set: &[u32],
     kept: &mut Vec<(u32, u32)>,
@@ -1362,16 +1375,22 @@ fn gather_kept_runs(
     }
     kept.clear();
     roots.clear();
-    for (y, pair) in offsets.windows(2).enumerate() {
-        let (row_start, row_end) = (pair[0], pair[1]);
-        let Some(row) = label.get(row_start..row_end) else {
+    let y0 = y_start.min(height);
+    let y1 = y_end.min(height);
+    if y0 >= y1 {
+        return 0;
+    }
+    for y in y0..y1 {
+        let row_start = offsets[y];
+        let row_end = offsets[y + 1];
+        if row_start >= row_end {
             continue;
-        };
+        }
+        let row = &label[row_start..row_end];
         let y_u32 = y as u32;
         for (offset, &set) in row.iter().enumerate() {
-            if let Some(&root) = root_of_set.get(set as usize)
-                && root != u32::MAX
-            {
+            let root = root_of_set[set as usize];
+            if root != u32::MAX {
                 kept.push(((row_start + offset) as u32, y_u32));
                 roots.push(root);
             }

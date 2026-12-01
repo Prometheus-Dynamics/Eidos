@@ -112,7 +112,7 @@ impl CoarseSearch {
             qcfg.min_side = qcfg.min_side.max(ms);
         }
         self.quad_finder = CandidateQuadFinder::new(qcfg);
-        self.max_kept = if cfg.is_some() { 48 } else { 0 };
+        self.max_kept = if cfg.is_some() { 12 } else { 0 };
     }
 
     /// Searches the pre-populated `fused_box4` plane emitted for free during
@@ -167,10 +167,10 @@ impl CoarseSearch {
                     x1 = x1.max(p.x * sx);
                     y1 = y1.max(p.y * sy);
                 }
-                let bx0 = (x0 - 2.0).max(0.0) as u16;
-                let by0 = (y0 - 2.0).max(0.0) as u16;
-                let bx1 = (x1 + 2.0).min(max_x) as u16;
-                let by1 = (y1 + 2.0).min(max_y) as u16;
+                let bx0 = (x0 - 3.0).max(0.0) as u16;
+                let by0 = (y0 - 3.0).max(0.0) as u16;
+                let bx1 = (x1 + 3.0).min(max_x) as u16;
+                let by1 = (y1 + 3.0).min(max_y) as u16;
                 self.skip_boxes.push([bx0, by0, bx1, by1]);
             }
         }

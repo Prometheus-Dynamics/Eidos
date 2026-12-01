@@ -108,14 +108,14 @@ impl TileWork {
             self.ring_u32.resize(ring_words, 0);
         }
         let tw_pad = tw.div_ceil(32) * 32;
-        if self.raw_min.len() < tw_pad {
-            self.raw_min.resize(tw_pad, 0);
+        if self.raw_min.len() < 3 * tw_pad {
+            self.raw_min.resize(3 * tw_pad, 0);
         }
-        if self.raw_max.len() < tw_pad {
-            self.raw_max.resize(tw_pad, 0);
+        if self.raw_max.len() < 3 * tw_pad {
+            self.raw_max.resize(3 * tw_pad, 0);
         }
-        if self.raw_mean.len() < tw_pad {
-            self.raw_mean.resize(tw_pad, 0);
+        if self.raw_mean.len() < 3 * tw_pad {
+            self.raw_mean.resize(3 * tw_pad, 0);
         }
         if self.h_min.len() < 3 * tw_pad {
             self.h_min.resize(3 * tw_pad, 0);
@@ -283,8 +283,8 @@ impl TileExtremaThreshold {
             );
         }
         let tile_rows = height.div_ceil(tile);
-        let band_count = workers.min(tile_rows / 2).max(1);
-        if band_count <= 1 {
+        let band_count = workers.min(tile_rows);
+        if band_count <= 1 || tile_rows < 2 {
             return tile_luma_runs_range(
                 self.config,
                 polarity,
@@ -498,8 +498,8 @@ impl TileExtremaThreshold {
             );
         }
         let tile_rows = height.div_ceil(tile);
-        let band_count = workers.min(tile_rows / 2).max(1);
-        if band_count <= 1 {
+        let band_count = workers.min(tile_rows);
+        if band_count <= 1 || tile_rows < 2 {
             return tile_box_downscaled_runs_range(
                 self.config,
                 polarity,
@@ -667,6 +667,8 @@ fn prop_cutoff_u8(nmin: u8, nmax: u8, frac_16: u8) -> u8 {
 }
 
 /// 1D horizontal 3-tap min/max (+ `[1,2,1]/4` mean when `need_mean`) over `0..tw`.
+/// When the tile row is uniform (`row_range.0 == row_range.1`), fills output
+/// buffers directly without touching `raw_*` or running the 3-tap filter.
 #[inline]
 #[allow(clippy::too_many_arguments)]
 fn h3_filter(
@@ -678,8 +680,18 @@ fn h3_filter(
     h_mean: &mut [u8],
     tw: usize,
     need_mean: bool,
+    row_range: (u8, u8),
 ) {
     if tw == 0 {
+        return;
+    }
+    if row_range.0 == row_range.1 {
+        let v = row_range.0;
+        h_min[..tw].fill(v);
+        h_max[..tw].fill(v);
+        if need_mean {
+            h_mean[..tw].fill(v);
+        }
         return;
     }
     if tw == 1 {
@@ -715,20 +727,45 @@ fn h3_filter(
         }
     }
     let last = tw - 1;
+    if x < last {
+        let mut mn_p = raw_min[x - 1];
+        let mut mn_c = raw_min[x];
+        let mut mx_p = raw_max[x - 1];
+        let mut mx_c = raw_max[x];
+        if need_mean {
+            let mut m_p = raw_mean[x - 1];
+            let mut m_c = raw_mean[x];
+            while x < last {
+                let mn_n = raw_min[x + 1];
+                let mx_n = raw_max[x + 1];
+                let m_n = raw_mean[x + 1];
+                h_min[x] = mn_p.min(mn_c).min(mn_n);
+                h_max[x] = mx_p.max(mx_c).max(mx_n);
+                h_mean[x] = ravg_u8(ravg_u8(m_p, m_n), m_c);
+                mn_p = mn_c;
+                mn_c = mn_n;
+                mx_p = mx_c;
+                mx_c = mx_n;
+                m_p = m_c;
+                m_c = m_n;
+                x += 1;
+            }
+        } else {
+            while x < last {
+                let mn_n = raw_min[x + 1];
+                let mx_n = raw_max[x + 1];
+                h_min[x] = mn_p.min(mn_c).min(mn_n);
+                h_max[x] = mx_p.max(mx_c).max(mx_n);
+                mn_p = mn_c;
+                mn_c = mn_n;
+                mx_p = mx_c;
+                mx_c = mx_n;
+                x += 1;
+            }
+        }
+    }
     if need_mean {
-        while x < last {
-            h_min[x] = raw_min[x - 1].min(raw_min[x]).min(raw_min[x + 1]);
-            h_max[x] = raw_max[x - 1].max(raw_max[x]).max(raw_max[x + 1]);
-            h_mean[x] = ravg_u8(ravg_u8(raw_mean[x - 1], raw_mean[x + 1]), raw_mean[x]);
-            x += 1;
-        }
         h_mean[last] = ravg_u8(ravg_u8(raw_mean[last - 1], raw_mean[last]), raw_mean[last]);
-    } else {
-        while x < last {
-            h_min[x] = raw_min[x - 1].min(raw_min[x]).min(raw_min[x + 1]);
-            h_max[x] = raw_max[x - 1].max(raw_max[x]).max(raw_max[x + 1]);
-            x += 1;
-        }
     }
     h_min[last] = raw_min[last - 1].min(raw_min[last]);
     h_max[last] = raw_max[last - 1].max(raw_max[last]);
@@ -801,72 +838,116 @@ fn v3_cutoffs(
         }
     }
     let min_c = min_contrast.max(1);
-    while x < tw {
-        let nmin = h_min_a[x].min(h_min_b[x]).min(h_min_c[x]);
-        let nmax = h_max_a[x].max(h_max_b[x]).max(h_max_c[x]);
-        let range = nmax.wrapping_sub(nmin);
-        if range >= min_c {
-            let c = match mode {
-                TileCutoffMode::Extrema { frac_16, bias } => {
-                    let base = prop_cutoff_u8(nmin, nmax, frac_16);
-                    if bias > 0 {
-                        base.saturating_add(bias as u8)
-                    } else if bias < 0 {
-                        base.saturating_sub(bias.unsigned_abs()).max(1)
+    if x < tw {
+        match mode {
+            TileCutoffMode::AdaptiveMean {
+                offset,
+                range_shift,
+            } => {
+                let rs = range_shift.min(7);
+                while x < tw {
+                    let nmin = h_min_a[x].min(h_min_b[x]).min(h_min_c[x]);
+                    let nmax = h_max_a[x].max(h_max_b[x]).max(h_max_c[x]);
+                    if nmax.wrapping_sub(nmin) >= min_c {
+                        let bg = ravg_u8(ravg_u8(h_mean_a[x], h_mean_c[x]), h_mean_b[x]);
+                        let eff_off = offset.min(bg >> rs);
+                        let c = if bg >= eff_off {
+                            bg.saturating_sub(eff_off).saturating_add(1)
+                        } else {
+                            0
+                        };
+                        cut[x] = c;
+                        if c != 0 {
+                            any_active = true;
+                        }
                     } else {
-                        base.max(1)
+                        cut[x] = 0;
                     }
+                    x += 1;
                 }
-                TileCutoffMode::GaussianMean { offset } => {
-                    let bg = ravg_u8(ravg_u8(h_mean_a[x], h_mean_c[x]), h_mean_b[x]);
-                    if bg >= offset {
-                        bg.saturating_sub(offset).saturating_add(1)
-                    } else {
-                        0
-                    }
-                }
-                TileCutoffMode::AdaptiveMean {
-                    offset,
-                    range_shift,
-                } => {
-                    let bg = ravg_u8(ravg_u8(h_mean_a[x], h_mean_c[x]), h_mean_b[x]);
-                    let eff_off = offset.min(bg >> range_shift.min(7));
-                    if bg >= eff_off {
-                        bg.saturating_sub(eff_off).saturating_add(1)
-                    } else {
-                        0
-                    }
-                }
-                TileCutoffMode::HybridMeanMid {
-                    offset,
-                    range_shift,
-                } => {
-                    let mid = ravg_u8(nmin, nmax);
-                    let bg = ravg_u8(ravg_u8(h_mean_a[x], h_mean_c[x]), h_mean_b[x]);
-                    let base = ravg_u8(mid, bg);
-                    let eff_off = offset.min(range >> range_shift.min(7));
-                    if base >= eff_off {
-                        base.saturating_sub(eff_off).saturating_add(1)
-                    } else {
-                        0
-                    }
-                }
-            };
-            cut[x] = c;
-            if c != 0 {
-                any_active = true;
             }
-        } else {
-            cut[x] = 0;
+            TileCutoffMode::GaussianMean { offset } => {
+                while x < tw {
+                    let nmin = h_min_a[x].min(h_min_b[x]).min(h_min_c[x]);
+                    let nmax = h_max_a[x].max(h_max_b[x]).max(h_max_c[x]);
+                    if nmax.wrapping_sub(nmin) >= min_c {
+                        let bg = ravg_u8(ravg_u8(h_mean_a[x], h_mean_c[x]), h_mean_b[x]);
+                        let c = if bg >= offset {
+                            bg.saturating_sub(offset).saturating_add(1)
+                        } else {
+                            0
+                        };
+                        cut[x] = c;
+                        if c != 0 {
+                            any_active = true;
+                        }
+                    } else {
+                        cut[x] = 0;
+                    }
+                    x += 1;
+                }
+            }
+            TileCutoffMode::HybridMeanMid {
+                offset,
+                range_shift,
+            } => {
+                let rs = range_shift.min(7);
+                while x < tw {
+                    let nmin = h_min_a[x].min(h_min_b[x]).min(h_min_c[x]);
+                    let nmax = h_max_a[x].max(h_max_b[x]).max(h_max_c[x]);
+                    let range = nmax.wrapping_sub(nmin);
+                    if range >= min_c {
+                        let mid = ravg_u8(nmin, nmax);
+                        let bg = ravg_u8(ravg_u8(h_mean_a[x], h_mean_c[x]), h_mean_b[x]);
+                        let base = ravg_u8(mid, bg);
+                        let eff_off = offset.min(range >> rs);
+                        let c = if base >= eff_off {
+                            base.saturating_sub(eff_off).saturating_add(1)
+                        } else {
+                            0
+                        };
+                        cut[x] = c;
+                        if c != 0 {
+                            any_active = true;
+                        }
+                    } else {
+                        cut[x] = 0;
+                    }
+                    x += 1;
+                }
+            }
+            TileCutoffMode::Extrema { frac_16, bias } => {
+                while x < tw {
+                    let nmin = h_min_a[x].min(h_min_b[x]).min(h_min_c[x]);
+                    let nmax = h_max_a[x].max(h_max_b[x]).max(h_max_c[x]);
+                    if nmax.wrapping_sub(nmin) >= min_c {
+                        let base = prop_cutoff_u8(nmin, nmax, frac_16);
+                        let c = if bias > 0 {
+                            base.saturating_add(bias as u8)
+                        } else if bias < 0 {
+                            base.saturating_sub(bias.unsigned_abs()).max(1)
+                        } else {
+                            base.max(1)
+                        };
+                        cut[x] = c;
+                        if c != 0 {
+                            any_active = true;
+                        }
+                    } else {
+                        cut[x] = 0;
+                    }
+                    x += 1;
+                }
+            }
         }
-        x += 1;
     }
     let pad_end = tw.div_ceil(8) * 8;
     cut[tw..pad_end].fill(0);
     any_active
 }
 
-/// Computes per-tile `(min, max, mean)` across `rows` (`1..=TILE` rows).
+/// Computes per-tile `(min, max, mean)` across `rows` (`1..=TILE` rows),
+/// returning the tile row's overall `(row_min, row_max)`.
 fn reduce_rows_stats<const TILE: usize>(
     rows: &[&[u8]],
     width: usize,
@@ -874,9 +955,11 @@ fn reduce_rows_stats<const TILE: usize>(
     raw_max: &mut [u8],
     raw_mean: &mut [u8],
     need_mean: bool,
-) {
+) -> (u8, u8) {
     let tw = width.div_ceil(TILE);
     let mut tx = 0usize;
+    let mut row_min = u8::MAX;
+    let mut row_max = 0u8;
     #[cfg(all(feature = "x86", target_arch = "x86_64"))]
     if rows.len() == TILE
         && eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Avx2)
@@ -884,25 +967,34 @@ fn reduce_rows_stats<const TILE: usize>(
     {
         #[allow(unsafe_code)]
         unsafe {
-            tx = reduce_full_tile_rows_stats_avx2::<TILE>(
+            let (done, rmin, rmax) = reduce_full_tile_rows_stats_avx2::<TILE>(
                 rows, width, raw_min, raw_max, raw_mean, need_mean,
             );
+            tx = done;
+            row_min = rmin;
+            row_max = rmax;
         }
     }
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     if rows.len() == TILE && width >= 16 {
         #[allow(unsafe_code)]
         unsafe {
-            tx = reduce_full_tile_rows_stats_neon::<TILE>(
+            let (done, rmin, rmax) = reduce_full_tile_rows_stats_neon::<TILE>(
                 rows, width, raw_min, raw_max, raw_mean, need_mean,
             );
+            tx = done;
+            row_min = rmin;
+            row_max = rmax;
         }
     }
     #[cfg(target_pointer_width = "32")]
     if rows.len() == TILE && width >= 4 {
-        tx = reduce_full_tile_rows_stats_swar32::<TILE>(
+        let (done, rmin, rmax) = reduce_full_tile_rows_stats_swar32::<TILE>(
             rows, width, raw_min, raw_max, raw_mean, need_mean,
         );
+        tx = done;
+        row_min = rmin;
+        row_max = rmax;
     }
     let n_rows = rows.len() as u32;
     while tx < tw {
@@ -920,16 +1012,20 @@ fn reduce_rows_stats<const TILE: usize>(
         }
         raw_min[tx] = mn;
         raw_max[tx] = mx;
+        row_min = row_min.min(mn);
+        row_max = row_max.max(mx);
         if need_mean {
             let count = (x1 - x0) as u32 * n_rows;
             raw_mean[tx] = ((sum + (count >> 1)) / count.max(1)) as u8;
         }
         tx += 1;
     }
+    (row_min, row_max)
 }
 
 /// Fused downscale of `n_rows` (`1..=TILE`) directly into `ring_slot`,
-/// simultaneously reducing per-tile `(min, max, mean)`.
+/// simultaneously reducing per-tile `(min, max, mean)` and returning the
+/// tile row's overall `(row_min, row_max)`.
 #[allow(clippy::too_many_arguments)]
 fn produce_tile_row_downscaled<const TILE: usize>(
     fmt: DirectLumaFormat,
@@ -946,7 +1042,7 @@ fn produce_tile_row_downscaled<const TILE: usize>(
     raw_max: &mut [u8],
     raw_mean: &mut [u8],
     need_mean: bool,
-) {
+) -> (u8, u8) {
     #[cfg(all(feature = "x86", target_arch = "x86_64"))]
     if shift == 1
         && fmt == DirectLumaFormat::Plane1Bpp
@@ -956,7 +1052,7 @@ fn produce_tile_row_downscaled<const TILE: usize>(
     {
         #[allow(unsafe_code)]
         unsafe {
-            box2_tile_row_stats_avx2::<TILE>(
+            return box2_tile_row_stats_avx2::<TILE>(
                 src_data,
                 src_stride,
                 width,
@@ -968,14 +1064,13 @@ fn produce_tile_row_downscaled<const TILE: usize>(
                 raw_mean,
                 need_mean,
             );
-            return;
         }
     }
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     if shift == 1 && fmt == DirectLumaFormat::Plane1Bpp && n_rows == TILE && width >= 16 {
         #[allow(unsafe_code)]
         unsafe {
-            box2_tile_row_stats_neon::<TILE>(
+            return box2_tile_row_stats_neon::<TILE>(
                 src_data,
                 src_stride,
                 width,
@@ -987,8 +1082,29 @@ fn produce_tile_row_downscaled<const TILE: usize>(
                 raw_mean,
                 need_mean,
             );
-            return;
         }
+    }
+    #[cfg(target_pointer_width = "32")]
+    if shift == 1
+        && fmt == DirectLumaFormat::Plane1Bpp
+        && TILE == 2
+        && n_rows == 2
+        && width >= 4
+        && (src_data.as_ptr() as usize & 3) == 0
+        && (src_stride & 3) == 0
+    {
+        return box2_tile_row_stats_swar32(
+            src_data,
+            src_stride,
+            width,
+            y0,
+            ring_slot,
+            ring_stride,
+            raw_min,
+            raw_max,
+            raw_mean,
+            need_mean,
+        );
     }
 
     let src_row_bytes = (width << shift) * fmt.bytes_per_pixel();
@@ -1047,7 +1163,7 @@ fn produce_tile_row_downscaled<const TILE: usize>(
         raw_max,
         raw_mean,
         need_mean,
-    );
+    )
 }
 
 /// Emits foreground runs for one row `row[..width]` using per-tile cutoffs.
@@ -1122,23 +1238,14 @@ fn threshold_row_with_cutoffs<const TILE: usize>(
                                 u32::from_le(core::ptr::read(p.add(1))),
                             )
                         };
-                        let mut bits = 0u32;
-                        if c0 != 0 {
-                            bits |= u32::from(((w0 & 0xFF) as u8) < c0);
-                            bits |= u32::from((((w0 >> 8) & 0xFF) as u8) < c0) << 1;
-                        }
-                        if c1 != 0 {
-                            bits |= u32::from((((w0 >> 16) & 0xFF) as u8) < c1) << 2;
-                            bits |= u32::from(((w0 >> 24) as u8) < c1) << 3;
-                        }
-                        if c2 != 0 {
-                            bits |= u32::from(((w1 & 0xFF) as u8) < c2) << 4;
-                            bits |= u32::from((((w1 >> 8) & 0xFF) as u8) < c2) << 5;
-                        }
-                        if c3 != 0 {
-                            bits |= u32::from((((w1 >> 16) & 0xFF) as u8) < c3) << 6;
-                            bits |= u32::from(((w1 >> 24) as u8) < c3) << 7;
-                        }
+                        let bits = u32::from(((w0 & 0xFF) as u8) < c0)
+                            | (u32::from((((w0 >> 8) & 0xFF) as u8) < c0) << 1)
+                            | (u32::from((((w0 >> 16) & 0xFF) as u8) < c1) << 2)
+                            | (u32::from(((w0 >> 24) as u8) < c1) << 3)
+                            | (u32::from(((w1 & 0xFF) as u8) < c2) << 4)
+                            | (u32::from((((w1 >> 8) & 0xFF) as u8) < c2) << 5)
+                            | (u32::from((((w1 >> 16) & 0xFF) as u8) < c3) << 6)
+                            | (u32::from(((w1 >> 24) as u8) < c3) << 7);
                         local_start = append_bit_runs_reserved(bits, 8, x0, local_start, writer);
                         tx += 4;
                         continue;
@@ -1253,12 +1360,14 @@ fn reduce_full_tile_rows_stats_swar32<const TILE: usize>(
     raw_max: &mut [u8],
     raw_mean: &mut [u8],
     need_mean: bool,
-) -> usize {
+) -> (usize, u8, u8) {
+    let mut row_min = u8::MAX;
+    let mut row_max = 0u8;
     if TILE == 2 {
         let r0 = rows[0];
         let r1 = rows[1];
         if ((r0.as_ptr() as usize) & 3) != 0 || ((r1.as_ptr() as usize) & 3) != 0 {
-            return 0;
+            return (0, row_min, row_max);
         }
         let words = width / 4;
         let mut tx = 0usize;
@@ -1274,8 +1383,10 @@ fn reduce_full_tile_rows_stats_swar32<const TILE: usize>(
             let a1 = ((a >> 8) & 0xFF) as u8;
             let b0 = (b & 0xFF) as u8;
             let b1 = ((b >> 8) & 0xFF) as u8;
-            raw_min[tx] = a0.min(a1).min(b0.min(b1));
-            raw_max[tx] = a0.max(a1).max(b0.max(b1));
+            let mn0 = a0.min(a1).min(b0.min(b1));
+            let mx0 = a0.max(a1).max(b0.max(b1));
+            raw_min[tx] = mn0;
+            raw_max[tx] = mx0;
             if need_mean {
                 let s0 = u32::from(a0) + u32::from(a1) + u32::from(b0) + u32::from(b1);
                 raw_mean[tx] = ((s0 + 2) >> 2) as u8;
@@ -1284,19 +1395,23 @@ fn reduce_full_tile_rows_stats_swar32<const TILE: usize>(
             let a3 = (a >> 24) as u8;
             let b2 = ((b >> 16) & 0xFF) as u8;
             let b3 = (b >> 24) as u8;
-            raw_min[tx + 1] = a2.min(a3).min(b2.min(b3));
-            raw_max[tx + 1] = a2.max(a3).max(b2.max(b3));
+            let mn1 = a2.min(a3).min(b2.min(b3));
+            let mx1 = a2.max(a3).max(b2.max(b3));
+            raw_min[tx + 1] = mn1;
+            raw_max[tx + 1] = mx1;
+            row_min = row_min.min(mn0.min(mn1));
+            row_max = row_max.max(mx0.max(mx1));
             if need_mean {
                 let s1 = u32::from(a2) + u32::from(a3) + u32::from(b2) + u32::from(b3);
                 raw_mean[tx + 1] = ((s1 + 2) >> 2) as u8;
             }
             tx += 2;
         }
-        return tx;
+        return (tx, row_min, row_max);
     }
     if TILE == 4 {
         if rows.iter().any(|r| ((r.as_ptr() as usize) & 3) != 0) {
-            return 0;
+            return (0, row_min, row_max);
         }
         let words = width / 4;
         for tx in 0..words {
@@ -1319,13 +1434,178 @@ fn reduce_full_tile_rows_stats_swar32<const TILE: usize>(
             }
             raw_min[tx] = mn;
             raw_max[tx] = mx;
+            row_min = row_min.min(mn);
+            row_max = row_max.max(mx);
             if need_mean {
                 raw_mean[tx] = ((sum + 8) >> 4) as u8;
             }
         }
-        return words;
+        return (words, row_min, row_max);
     }
-    0
+    (0, row_min, row_max)
+}
+
+/// Fused 32-bit SWAR 2x2 box downscale + `TILE = 2` tile `(min, max, mean)`
+/// reduction for aligned 1-bpp source planes on 32-bit MCUs, eliminating the
+/// second pass over `ring_slot`.
+#[cfg(target_pointer_width = "32")]
+#[allow(clippy::too_many_arguments)]
+fn box2_tile_row_stats_swar32(
+    src_data: &[u8],
+    src_stride: usize,
+    width: usize,
+    y0: usize,
+    ring_slot: &mut [u8],
+    ring_stride: usize,
+    raw_min: &mut [u8],
+    raw_max: &mut [u8],
+    raw_mean: &mut [u8],
+    need_mean: bool,
+) -> (u8, u8) {
+    #[inline(always)]
+    fn box2_pair_swar(top: u32, bot: u32) -> (u8, u8) {
+        let sum = (top & 0x00FF_00FF)
+            + ((top >> 8) & 0x00FF_00FF)
+            + (bot & 0x00FF_00FF)
+            + ((bot >> 8) & 0x00FF_00FF)
+            + 0x0002_0002;
+        (((sum >> 2) & 0xFF) as u8, ((sum >> 18) & 0xFF) as u8)
+    }
+
+    let s0 = (y0 * 2) * src_stride;
+    let s1 = s0 + src_stride;
+    let s2 = s1 + src_stride;
+    let s3 = s2 + src_stride;
+    let mut row_min = u8::MAX;
+    let mut row_max = 0u8;
+    let groups = width / 4;
+    let src_ptr = src_data.as_ptr();
+    let dst0_ptr = ring_slot.as_mut_ptr();
+    let dst1_ptr = ring_slot[ring_stride..].as_mut_ptr();
+
+    let mut tx = 0usize;
+    for g in 0..groups {
+        let w = g * 2;
+        #[allow(unsafe_code)]
+        let (t0a, t0b, b0a, b0b, t1a, t1b, b1a, b1b) = unsafe {
+            let p0 = src_ptr.add(s0).cast::<u32>();
+            let p1 = src_ptr.add(s1).cast::<u32>();
+            let p2 = src_ptr.add(s2).cast::<u32>();
+            let p3 = src_ptr.add(s3).cast::<u32>();
+            (
+                u32::from_le(core::ptr::read(p0.add(w))),
+                u32::from_le(core::ptr::read(p0.add(w + 1))),
+                u32::from_le(core::ptr::read(p1.add(w))),
+                u32::from_le(core::ptr::read(p1.add(w + 1))),
+                u32::from_le(core::ptr::read(p2.add(w))),
+                u32::from_le(core::ptr::read(p2.add(w + 1))),
+                u32::from_le(core::ptr::read(p3.add(w))),
+                u32::from_le(core::ptr::read(p3.add(w + 1))),
+            )
+        };
+        let (a0, a1) = box2_pair_swar(t0a, b0a);
+        let (a2, a3) = box2_pair_swar(t0b, b0b);
+        let (c0, c1) = box2_pair_swar(t1a, b1a);
+        let (c2, c3) = box2_pair_swar(t1b, b1b);
+        let out0 =
+            u32::from(a0) | (u32::from(a1) << 8) | (u32::from(a2) << 16) | (u32::from(a3) << 24);
+        let out1 =
+            u32::from(c0) | (u32::from(c1) << 8) | (u32::from(c2) << 16) | (u32::from(c3) << 24);
+        #[allow(unsafe_code)]
+        unsafe {
+            core::ptr::write(dst0_ptr.cast::<u32>().add(g), out0.to_le());
+            core::ptr::write(dst1_ptr.cast::<u32>().add(g), out1.to_le());
+        }
+        let mn0 = a0.min(a1).min(c0.min(c1));
+        let mx0 = a0.max(a1).max(c0.max(c1));
+        raw_min[tx] = mn0;
+        raw_max[tx] = mx0;
+        if need_mean {
+            let m0 = (u32::from(a0) + u32::from(a1) + u32::from(c0) + u32::from(c1) + 2) >> 2;
+            raw_mean[tx] = m0 as u8;
+        }
+        let mn1 = a2.min(a3).min(c2.min(c3));
+        let mx1 = a2.max(a3).max(c2.max(c3));
+        raw_min[tx + 1] = mn1;
+        raw_max[tx + 1] = mx1;
+        if need_mean {
+            let m1 = (u32::from(a2) + u32::from(a3) + u32::from(c2) + u32::from(c3) + 2) >> 2;
+            raw_mean[tx + 1] = m1 as u8;
+        }
+        row_min = row_min.min(mn0.min(mn1));
+        row_max = row_max.max(mx0.max(mx1));
+        tx += 2;
+    }
+
+    let x = groups * 4;
+    if x < width {
+        for r in 0..2 {
+            let r_top = ((y0 + r) * 2) * src_stride;
+            let r_bot = r_top + src_stride;
+            let dst = &mut ring_slot[r * ring_stride..r * ring_stride + width];
+            for col in x..width {
+                let sx = col * 2;
+                let sum = u16::from(src_data[r_top + sx])
+                    + u16::from(src_data[r_top + sx + 1])
+                    + u16::from(src_data[r_bot + sx])
+                    + u16::from(src_data[r_bot + sx + 1]);
+                dst[col] = ((sum + 2) >> 2) as u8;
+            }
+        }
+        let tw = width.div_ceil(2);
+        while tx < tw {
+            let x0 = tx * 2;
+            let x1 = (x0 + 2).min(width);
+            let mut mn = u8::MAX;
+            let mut mx = 0u8;
+            let mut sum = 0u32;
+            for r in 0..2 {
+                let row = &ring_slot[r * ring_stride..r * ring_stride + width];
+                for &px in &row[x0..x1] {
+                    mn = mn.min(px);
+                    mx = mx.max(px);
+                    sum += u32::from(px);
+                }
+            }
+            raw_min[tx] = mn;
+            raw_max[tx] = mx;
+            row_min = row_min.min(mn);
+            row_max = row_max.max(mx);
+            if need_mean {
+                let count = ((x1 - x0) * 2) as u32;
+                raw_mean[tx] = ((sum + (count >> 1)) / count.max(1)) as u8;
+            }
+            tx += 1;
+        }
+    }
+    (row_min, row_max)
+}
+
+#[inline(always)]
+fn ensure_slot_h3(
+    work: &mut TileWork,
+    slot: usize,
+    tw: usize,
+    tw_pad: usize,
+    need_mean: bool,
+    slot_range: &[(u8, u8); 3],
+    slot_h3_ready: &mut [bool; 3],
+) {
+    if !slot_h3_ready[slot] {
+        let off = slot * tw_pad;
+        h3_filter(
+            &work.raw_min[off..off + tw],
+            &work.raw_max[off..off + tw],
+            &work.raw_mean[off..off + tw],
+            &mut work.h_min[off..off + tw],
+            &mut work.h_max[off..off + tw],
+            &mut work.h_mean[off..off + tw],
+            tw,
+            need_mean,
+            slot_range[slot],
+        );
+        slot_h3_ready[slot] = true;
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1384,7 +1664,7 @@ fn tile_plane_runs_range_const<const TILE: usize>(
     let th = height.div_ceil(TILE);
     let (tw_pad, _) = work.ensure(width, TILE);
 
-    let compute_tile_row_h = |ty: usize, slot: usize, work: &mut TileWork| {
+    let compute_tile_row_raw = |ty: usize, slot: usize, work: &mut TileWork| -> (u8, u8) {
         let y0 = ty * TILE;
         let y1 = (y0 + TILE).min(height);
         let n_rows = y1 - y0;
@@ -1393,70 +1673,94 @@ fn tile_plane_runs_range_const<const TILE: usize>(
             let off = (y0 + r) * stride;
             *rref = &data[off..off + width];
         }
+        let off = slot * tw_pad;
         reduce_rows_stats::<TILE>(
             &row_refs[..n_rows],
             width,
-            &mut work.raw_min,
-            &mut work.raw_max,
-            &mut work.raw_mean,
+            &mut work.raw_min[off..off + tw_pad],
+            &mut work.raw_max[off..off + tw_pad],
+            &mut work.raw_mean[off..off + tw_pad],
             need_mean,
-        );
-        let off = slot * tw_pad;
-        h3_filter(
-            &work.raw_min,
-            &work.raw_max,
-            &work.raw_mean,
-            &mut work.h_min[off..off + tw],
-            &mut work.h_max[off..off + tw],
-            &mut work.h_mean[off..off + tw],
-            tw,
-            need_mean,
-        );
+        )
     };
 
-    compute_tile_row_h(0, 0, work);
-    work.h_min.copy_within(0..tw, tw_pad);
-    work.h_max.copy_within(0..tw, tw_pad);
-    if need_mean {
-        work.h_mean.copy_within(0..tw, tw_pad);
-    }
+    let min_c = config.min_contrast.max(1);
+    let mut slot_range = [(0u8, 0u8); 3];
+    let mut slot_h3_ready = [false; 3];
+    slot_range[1] = compute_tile_row_raw(0, 1, work);
 
     let mut prev_slot = 0usize;
     let mut curr_slot = 1usize;
     let mut next_slot = 2usize;
 
     for ty in 0..th {
+        let p_slot = if ty == 0 { curr_slot } else { prev_slot };
         let next_ty = (ty + 1).min(th - 1);
-        if next_ty == ty {
-            let c_off = curr_slot * tw_pad;
-            let n_off = next_slot * tw_pad;
-            work.h_min.copy_within(c_off..c_off + tw, n_off);
-            work.h_max.copy_within(c_off..c_off + tw, n_off);
-            if need_mean {
-                work.h_mean.copy_within(c_off..c_off + tw, n_off);
-            }
+        let n_slot = if next_ty == ty {
+            curr_slot
         } else {
-            compute_tile_row_h(next_ty, next_slot, work);
-        }
+            slot_range[next_slot] = compute_tile_row_raw(next_ty, next_slot, work);
+            slot_h3_ready[next_slot] = false;
+            next_slot
+        };
 
-        let p_off = prev_slot * tw_pad;
-        let c_off = curr_slot * tw_pad;
-        let n_off = next_slot * tw_pad;
-        let any_active = v3_cutoffs(
-            &work.h_min[p_off..p_off + tw],
-            &work.h_min[c_off..c_off + tw],
-            &work.h_min[n_off..n_off + tw],
-            &work.h_max[p_off..p_off + tw],
-            &work.h_max[c_off..c_off + tw],
-            &work.h_max[n_off..n_off + tw],
-            &work.h_mean[p_off..p_off + tw],
-            &work.h_mean[c_off..c_off + tw],
-            &work.h_mean[n_off..n_off + tw],
-            &mut work.cutoffs,
-            tw,
-            config.min_contrast,
-            config.mode,
-        );
+        let band_min = slot_range[p_slot]
+            .0
+            .min(slot_range[curr_slot].0)
+            .min(slot_range[n_slot].0);
+        let band_max = slot_range[p_slot]
+            .1
+            .max(slot_range[curr_slot].1)
+            .max(slot_range[n_slot].1);
+        let any_active = if band_max.wrapping_sub(band_min) < min_c {
+            false
+        } else {
+            ensure_slot_h3(
+                work,
+                p_slot,
+                tw,
+                tw_pad,
+                need_mean,
+                &slot_range,
+                &mut slot_h3_ready,
+            );
+            ensure_slot_h3(
+                work,
+                curr_slot,
+                tw,
+                tw_pad,
+                need_mean,
+                &slot_range,
+                &mut slot_h3_ready,
+            );
+            ensure_slot_h3(
+                work,
+                n_slot,
+                tw,
+                tw_pad,
+                need_mean,
+                &slot_range,
+                &mut slot_h3_ready,
+            );
+            let p_off = p_slot * tw_pad;
+            let c_off = curr_slot * tw_pad;
+            let n_off = n_slot * tw_pad;
+            v3_cutoffs(
+                &work.h_min[p_off..p_off + tw],
+                &work.h_min[c_off..c_off + tw],
+                &work.h_min[n_off..n_off + tw],
+                &work.h_max[p_off..p_off + tw],
+                &work.h_max[c_off..c_off + tw],
+                &work.h_max[n_off..n_off + tw],
+                &work.h_mean[p_off..p_off + tw],
+                &work.h_mean[c_off..c_off + tw],
+                &work.h_mean[n_off..n_off + tw],
+                &mut work.cutoffs,
+                tw,
+                config.min_contrast,
+                config.mode,
+            )
+        };
 
         let y0 = ty * TILE;
         let y1 = (y0 + TILE).min(height);
@@ -1563,15 +1867,16 @@ fn tile_luma_runs_range_const<const TILE: usize>(
         }
     }
 
-    let compute_tile_row_h = |ty: usize,
-                              slot: usize,
-                              row_scratch: &mut [Vec<u8>; 8],
-                              work: &mut TileWork|
-     -> EidosResult<()> {
+    let compute_tile_row_raw = |ty: usize,
+                                slot: usize,
+                                row_scratch: &mut [Vec<u8>; 8],
+                                work: &mut TileWork|
+     -> EidosResult<(u8, u8)> {
         let y0 = ty * TILE;
         let y1 = (y0 + TILE).min(height);
         let n_rows = y1 - y0;
-        if direct_1bpp {
+        let off = slot * tw_pad;
+        let range = if direct_1bpp {
             let mut row_refs: [&[u8]; 8] = [&[]; 8];
             for (r, rref) in row_refs.iter_mut().enumerate().take(n_rows) {
                 *rref = &rows.row(y0 + r)?.data()[..width];
@@ -1579,11 +1884,11 @@ fn tile_luma_runs_range_const<const TILE: usize>(
             reduce_rows_stats::<TILE>(
                 &row_refs[..n_rows],
                 width,
-                &mut work.raw_min,
-                &mut work.raw_max,
-                &mut work.raw_mean,
+                &mut work.raw_min[off..off + tw_pad],
+                &mut work.raw_max[off..off + tw_pad],
+                &mut work.raw_mean[off..off + tw_pad],
                 need_mean,
-            );
+            )
         } else {
             for (r, buf) in row_scratch.iter_mut().enumerate().take(n_rows) {
                 rows.row(y0 + r)?.copy_luma_to(&mut buf[..width])?;
@@ -1595,24 +1900,13 @@ fn tile_luma_runs_range_const<const TILE: usize>(
             reduce_rows_stats::<TILE>(
                 &row_refs[..n_rows],
                 width,
-                &mut work.raw_min,
-                &mut work.raw_max,
-                &mut work.raw_mean,
+                &mut work.raw_min[off..off + tw_pad],
+                &mut work.raw_max[off..off + tw_pad],
+                &mut work.raw_mean[off..off + tw_pad],
                 need_mean,
-            );
-        }
-        let off = slot * tw_pad;
-        h3_filter(
-            &work.raw_min,
-            &work.raw_max,
-            &work.raw_mean,
-            &mut work.h_min[off..off + tw],
-            &mut work.h_max[off..off + tw],
-            &mut work.h_mean[off..off + tw],
-            tw,
-            need_mean,
-        );
-        Ok(())
+            )
+        };
+        Ok(range)
     };
 
     let mut store_box4 = |ty: usize, raw_mean: &[u8]| {
@@ -1629,57 +1923,90 @@ fn tile_luma_runs_range_const<const TILE: usize>(
         }
     };
 
-    let prev_ty = ty_start.saturating_sub(1);
-    compute_tile_row_h(prev_ty, 0, &mut row_scratch, work)?;
-    if ty_start == prev_ty {
-        store_box4(ty_start, &work.raw_mean);
-        work.h_min.copy_within(0..tw, tw_pad);
-        work.h_max.copy_within(0..tw, tw_pad);
-        if need_mean {
-            work.h_mean.copy_within(0..tw, tw_pad);
-        }
-    } else {
-        compute_tile_row_h(ty_start, 1, &mut row_scratch, work)?;
-        store_box4(ty_start, &work.raw_mean);
+    let min_c = config.min_contrast.max(1);
+    let mut slot_range = [(0u8, 0u8); 3];
+    let mut slot_h3_ready = [false; 3];
+    if ty_start > 0 {
+        slot_range[0] = compute_tile_row_raw(ty_start - 1, 0, &mut row_scratch, work)?;
     }
+    slot_range[1] = compute_tile_row_raw(ty_start, 1, &mut row_scratch, work)?;
+    store_box4(ty_start, &work.raw_mean[tw_pad..tw_pad + tw]);
 
     let mut prev_slot = 0usize;
     let mut curr_slot = 1usize;
     let mut next_slot = 2usize;
 
     for ty in ty_start..ty_end {
+        let p_slot = if ty == 0 { curr_slot } else { prev_slot };
         let next_ty = (ty + 1).min(th - 1);
-        if next_ty == ty {
-            let c_off = curr_slot * tw_pad;
-            let n_off = next_slot * tw_pad;
-            work.h_min.copy_within(c_off..c_off + tw, n_off);
-            work.h_max.copy_within(c_off..c_off + tw, n_off);
-            if need_mean {
-                work.h_mean.copy_within(c_off..c_off + tw, n_off);
-            }
+        let n_slot = if next_ty == ty {
+            curr_slot
         } else {
-            compute_tile_row_h(next_ty, next_slot, &mut row_scratch, work)?;
-            store_box4(next_ty, &work.raw_mean);
-        }
+            slot_range[next_slot] =
+                compute_tile_row_raw(next_ty, next_slot, &mut row_scratch, work)?;
+            slot_h3_ready[next_slot] = false;
+            let n_off = next_slot * tw_pad;
+            store_box4(next_ty, &work.raw_mean[n_off..n_off + tw]);
+            next_slot
+        };
 
-        let p_off = prev_slot * tw_pad;
-        let c_off = curr_slot * tw_pad;
-        let n_off = next_slot * tw_pad;
-        let any_active = v3_cutoffs(
-            &work.h_min[p_off..p_off + tw],
-            &work.h_min[c_off..c_off + tw],
-            &work.h_min[n_off..n_off + tw],
-            &work.h_max[p_off..p_off + tw],
-            &work.h_max[c_off..c_off + tw],
-            &work.h_max[n_off..n_off + tw],
-            &work.h_mean[p_off..p_off + tw],
-            &work.h_mean[c_off..c_off + tw],
-            &work.h_mean[n_off..n_off + tw],
-            &mut work.cutoffs,
-            tw,
-            config.min_contrast,
-            config.mode,
-        );
+        let band_min = slot_range[p_slot]
+            .0
+            .min(slot_range[curr_slot].0)
+            .min(slot_range[n_slot].0);
+        let band_max = slot_range[p_slot]
+            .1
+            .max(slot_range[curr_slot].1)
+            .max(slot_range[n_slot].1);
+        let any_active = if band_max.wrapping_sub(band_min) < min_c {
+            false
+        } else {
+            ensure_slot_h3(
+                work,
+                p_slot,
+                tw,
+                tw_pad,
+                need_mean,
+                &slot_range,
+                &mut slot_h3_ready,
+            );
+            ensure_slot_h3(
+                work,
+                curr_slot,
+                tw,
+                tw_pad,
+                need_mean,
+                &slot_range,
+                &mut slot_h3_ready,
+            );
+            ensure_slot_h3(
+                work,
+                n_slot,
+                tw,
+                tw_pad,
+                need_mean,
+                &slot_range,
+                &mut slot_h3_ready,
+            );
+            let p_off = p_slot * tw_pad;
+            let c_off = curr_slot * tw_pad;
+            let n_off = n_slot * tw_pad;
+            v3_cutoffs(
+                &work.h_min[p_off..p_off + tw],
+                &work.h_min[c_off..c_off + tw],
+                &work.h_min[n_off..n_off + tw],
+                &work.h_max[p_off..p_off + tw],
+                &work.h_max[c_off..c_off + tw],
+                &work.h_max[n_off..n_off + tw],
+                &work.h_mean[p_off..p_off + tw],
+                &work.h_mean[c_off..c_off + tw],
+                &work.h_mean[n_off..n_off + tw],
+                &mut work.cutoffs,
+                tw,
+                config.min_contrast,
+                config.mode,
+            )
+        };
 
         let y0 = (ty * TILE).max(row_start);
         let y1 = ((ty + 1) * TILE).min(row_end);
@@ -1852,11 +2179,14 @@ fn tile_box_downscaled_runs_range_const<const TILE: usize>(
         }
     };
 
+    let min_c = config.min_contrast.max(1);
+    let mut slot_range = [(0u8, 0u8); 3];
+    let mut slot_h3_ready = [false; 3];
     if ty_start > 0 {
         let prev_ty = ty_start - 1;
         let py0 = prev_ty * TILE;
         let pn = (py0 + TILE).min(height) - py0;
-        produce_tile_row_downscaled::<TILE>(
+        slot_range[0] = produce_tile_row_downscaled::<TILE>(
             fmt,
             src_data,
             src_stride,
@@ -1867,26 +2197,16 @@ fn tile_box_downscaled_runs_range_const<const TILE: usize>(
             pn,
             &mut ring[0..slot_bytes],
             ring_stride,
-            &mut work.raw_min,
-            &mut work.raw_max,
-            &mut work.raw_mean,
-            need_mean,
-        );
-        h3_filter(
-            &work.raw_min,
-            &work.raw_max,
-            &work.raw_mean,
-            &mut work.h_min[0..tw],
-            &mut work.h_max[0..tw],
-            &mut work.h_mean[0..tw],
-            tw,
+            &mut work.raw_min[0..tw_pad],
+            &mut work.raw_max[0..tw_pad],
+            &mut work.raw_mean[0..tw_pad],
             need_mean,
         );
     }
 
     let cy0 = ty_start * TILE;
     let cn = (cy0 + TILE).min(height) - cy0;
-    produce_tile_row_downscaled::<TILE>(
+    slot_range[1] = produce_tile_row_downscaled::<TILE>(
         fmt,
         src_data,
         src_stride,
@@ -1897,29 +2217,12 @@ fn tile_box_downscaled_runs_range_const<const TILE: usize>(
         cn,
         &mut ring[0..slot_bytes],
         ring_stride,
-        &mut work.raw_min,
-        &mut work.raw_max,
-        &mut work.raw_mean,
+        &mut work.raw_min[tw_pad..2 * tw_pad],
+        &mut work.raw_max[tw_pad..2 * tw_pad],
+        &mut work.raw_mean[tw_pad..2 * tw_pad],
         need_mean,
     );
-    store_box4(ty_start, &work.raw_mean);
-    h3_filter(
-        &work.raw_min,
-        &work.raw_max,
-        &work.raw_mean,
-        &mut work.h_min[tw_pad..tw_pad + tw],
-        &mut work.h_max[tw_pad..tw_pad + tw],
-        &mut work.h_mean[tw_pad..tw_pad + tw],
-        tw,
-        need_mean,
-    );
-    if ty_start == 0 {
-        work.h_min.copy_within(tw_pad..tw_pad + tw, 0);
-        work.h_max.copy_within(tw_pad..tw_pad + tw, 0);
-        if need_mean {
-            work.h_mean.copy_within(tw_pad..tw_pad + tw, 0);
-        }
-    }
+    store_box4(ty_start, &work.raw_mean[tw_pad..tw_pad + tw]);
 
     let mut curr_ring = 0usize;
     let mut prev_slot = 0usize;
@@ -1928,19 +2231,15 @@ fn tile_box_downscaled_runs_range_const<const TILE: usize>(
 
     for ty in ty_start..ty_end {
         let next_ring = curr_ring ^ 1;
+        let p_slot = if ty == 0 { curr_slot } else { prev_slot };
         let next_ty = (ty + 1).min(th - 1);
-        if next_ty == ty {
-            let c_off = curr_slot * tw_pad;
-            let n_off = next_slot * tw_pad;
-            work.h_min.copy_within(c_off..c_off + tw, n_off);
-            work.h_max.copy_within(c_off..c_off + tw, n_off);
-            if need_mean {
-                work.h_mean.copy_within(c_off..c_off + tw, n_off);
-            }
+        let n_slot = if next_ty == ty {
+            curr_slot
         } else {
             let ny0 = next_ty * TILE;
             let nn = (ny0 + TILE).min(height) - ny0;
-            produce_tile_row_downscaled::<TILE>(
+            let n_off = next_slot * tw_pad;
+            slot_range[next_slot] = produce_tile_row_downscaled::<TILE>(
                 fmt,
                 src_data,
                 src_stride,
@@ -1951,43 +2250,73 @@ fn tile_box_downscaled_runs_range_const<const TILE: usize>(
                 nn,
                 &mut ring[next_ring * slot_bytes..(next_ring + 1) * slot_bytes],
                 ring_stride,
-                &mut work.raw_min,
-                &mut work.raw_max,
-                &mut work.raw_mean,
+                &mut work.raw_min[n_off..n_off + tw_pad],
+                &mut work.raw_max[n_off..n_off + tw_pad],
+                &mut work.raw_mean[n_off..n_off + tw_pad],
                 need_mean,
             );
-            store_box4(next_ty, &work.raw_mean);
-            let n_off = next_slot * tw_pad;
-            h3_filter(
-                &work.raw_min,
-                &work.raw_max,
-                &work.raw_mean,
-                &mut work.h_min[n_off..n_off + tw],
-                &mut work.h_max[n_off..n_off + tw],
-                &mut work.h_mean[n_off..n_off + tw],
-                tw,
-                need_mean,
-            );
-        }
+            slot_h3_ready[next_slot] = false;
+            store_box4(next_ty, &work.raw_mean[n_off..n_off + tw]);
+            next_slot
+        };
 
-        let p_off = prev_slot * tw_pad;
-        let c_off = curr_slot * tw_pad;
-        let n_off = next_slot * tw_pad;
-        let any_active = v3_cutoffs(
-            &work.h_min[p_off..p_off + tw],
-            &work.h_min[c_off..c_off + tw],
-            &work.h_min[n_off..n_off + tw],
-            &work.h_max[p_off..p_off + tw],
-            &work.h_max[c_off..c_off + tw],
-            &work.h_max[n_off..n_off + tw],
-            &work.h_mean[p_off..p_off + tw],
-            &work.h_mean[c_off..c_off + tw],
-            &work.h_mean[n_off..n_off + tw],
-            &mut work.cutoffs,
-            tw,
-            config.min_contrast,
-            config.mode,
-        );
+        let band_min = slot_range[p_slot]
+            .0
+            .min(slot_range[curr_slot].0)
+            .min(slot_range[n_slot].0);
+        let band_max = slot_range[p_slot]
+            .1
+            .max(slot_range[curr_slot].1)
+            .max(slot_range[n_slot].1);
+        let any_active = if band_max.wrapping_sub(band_min) < min_c {
+            false
+        } else {
+            ensure_slot_h3(
+                work,
+                p_slot,
+                tw,
+                tw_pad,
+                need_mean,
+                &slot_range,
+                &mut slot_h3_ready,
+            );
+            ensure_slot_h3(
+                work,
+                curr_slot,
+                tw,
+                tw_pad,
+                need_mean,
+                &slot_range,
+                &mut slot_h3_ready,
+            );
+            ensure_slot_h3(
+                work,
+                n_slot,
+                tw,
+                tw_pad,
+                need_mean,
+                &slot_range,
+                &mut slot_h3_ready,
+            );
+            let p_off = p_slot * tw_pad;
+            let c_off = curr_slot * tw_pad;
+            let n_off = n_slot * tw_pad;
+            v3_cutoffs(
+                &work.h_min[p_off..p_off + tw],
+                &work.h_min[c_off..c_off + tw],
+                &work.h_min[n_off..n_off + tw],
+                &work.h_max[p_off..p_off + tw],
+                &work.h_max[c_off..c_off + tw],
+                &work.h_max[n_off..n_off + tw],
+                &work.h_mean[p_off..p_off + tw],
+                &work.h_mean[c_off..c_off + tw],
+                &work.h_mean[n_off..n_off + tw],
+                &mut work.cutoffs,
+                tw,
+                config.min_contrast,
+                config.mode,
+            )
+        };
 
         let y0_tile = ty * TILE;
         let y0 = y0_tile.max(row_start);
@@ -2129,6 +2458,11 @@ unsafe fn v3_cutoffs_avx2(
                     );
                     let range = _mm256_sub_epi8(nmax, nmin);
                     let active = _mm256_cmpgt_epi8(_mm256_xor_si256(range, sign), min_c_minus1_s);
+                    if _mm256_testz_si256(active, active) != 0 {
+                        _mm256_storeu_si256(cut.as_mut_ptr().add(x).cast(), zero);
+                        x += 32;
+                        continue;
+                    }
 
                     let ma = _mm256_loadu_si256(h_mean_a.as_ptr().add(x).cast());
                     let mb = _mm256_loadu_si256(h_mean_b.as_ptr().add(x).cast());
@@ -2152,9 +2486,8 @@ unsafe fn v3_cutoffs_avx2(
             range_shift,
         } => {
             let off_v = _mm256_set1_epi8(offset as i8);
-            let rs = range_shift.min(7);
-            let mask_r2 = _mm256_set1_epi8(0x3F);
-            let mask_r3 = _mm256_set1_epi8(0x1F);
+            let rs = range_shift.min(5);
+            let mask_r = _mm256_set1_epi8((0xFFu8 >> rs) as i8);
             while x + 32 <= tw {
                 unsafe {
                     let nmin = _mm256_min_epu8(
@@ -2173,6 +2506,11 @@ unsafe fn v3_cutoffs_avx2(
                     );
                     let range = _mm256_sub_epi8(nmax, nmin);
                     let active = _mm256_cmpgt_epi8(_mm256_xor_si256(range, sign), min_c_minus1_s);
+                    if _mm256_testz_si256(active, active) != 0 {
+                        _mm256_storeu_si256(cut.as_mut_ptr().add(x).cast(), zero);
+                        x += 32;
+                        continue;
+                    }
 
                     let ma = _mm256_loadu_si256(h_mean_a.as_ptr().add(x).cast());
                     let mb = _mm256_loadu_si256(h_mean_b.as_ptr().add(x).cast());
@@ -2180,11 +2518,11 @@ unsafe fn v3_cutoffs_avx2(
                     let bg = _mm256_avg_epu8(_mm256_avg_epu8(ma, mc), mb);
                     let r_scaled = match rs {
                         0 => bg,
-                        1 => _mm256_and_si256(_mm256_srli_epi16::<1>(bg), _mm256_set1_epi8(0x7F)),
-                        2 => _mm256_and_si256(_mm256_srli_epi16::<2>(bg), mask_r2),
-                        3 => _mm256_and_si256(_mm256_srli_epi16::<3>(bg), mask_r3),
-                        4 => _mm256_and_si256(_mm256_srli_epi16::<4>(bg), _mm256_set1_epi8(0x0F)),
-                        _ => _mm256_and_si256(_mm256_srli_epi16::<5>(bg), _mm256_set1_epi8(0x07)),
+                        1 => _mm256_and_si256(_mm256_srli_epi16::<1>(bg), mask_r),
+                        2 => _mm256_and_si256(_mm256_srli_epi16::<2>(bg), mask_r),
+                        3 => _mm256_and_si256(_mm256_srli_epi16::<3>(bg), mask_r),
+                        4 => _mm256_and_si256(_mm256_srli_epi16::<4>(bg), mask_r),
+                        _ => _mm256_and_si256(_mm256_srli_epi16::<5>(bg), mask_r),
                     };
                     let eff_off = _mm256_min_epu8(off_v, r_scaled);
                     let ge_off = _mm256_cmpeq_epi8(_mm256_min_epu8(bg, eff_off), eff_off);
@@ -2201,9 +2539,8 @@ unsafe fn v3_cutoffs_avx2(
             range_shift,
         } => {
             let off_v = _mm256_set1_epi8(offset as i8);
-            let rs = range_shift.min(7);
-            let mask_r2 = _mm256_set1_epi8(0x3F);
-            let mask_r3 = _mm256_set1_epi8(0x1F);
+            let rs = range_shift.min(5);
+            let mask_r = _mm256_set1_epi8((0xFFu8 >> rs) as i8);
             while x + 32 <= tw {
                 unsafe {
                     let nmin = _mm256_min_epu8(
@@ -2222,6 +2559,11 @@ unsafe fn v3_cutoffs_avx2(
                     );
                     let range = _mm256_sub_epi8(nmax, nmin);
                     let active = _mm256_cmpgt_epi8(_mm256_xor_si256(range, sign), min_c_minus1_s);
+                    if _mm256_testz_si256(active, active) != 0 {
+                        _mm256_storeu_si256(cut.as_mut_ptr().add(x).cast(), zero);
+                        x += 32;
+                        continue;
+                    }
 
                     let ma = _mm256_loadu_si256(h_mean_a.as_ptr().add(x).cast());
                     let mb = _mm256_loadu_si256(h_mean_b.as_ptr().add(x).cast());
@@ -2231,17 +2573,11 @@ unsafe fn v3_cutoffs_avx2(
                     let base = _mm256_avg_epu8(mid, bg);
                     let r_scaled = match rs {
                         0 => range,
-                        1 => {
-                            _mm256_and_si256(_mm256_srli_epi16::<1>(range), _mm256_set1_epi8(0x7F))
-                        }
-                        2 => _mm256_and_si256(_mm256_srli_epi16::<2>(range), mask_r2),
-                        3 => _mm256_and_si256(_mm256_srli_epi16::<3>(range), mask_r3),
-                        4 => {
-                            _mm256_and_si256(_mm256_srli_epi16::<4>(range), _mm256_set1_epi8(0x0F))
-                        }
-                        _ => {
-                            _mm256_and_si256(_mm256_srli_epi16::<5>(range), _mm256_set1_epi8(0x07))
-                        }
+                        1 => _mm256_and_si256(_mm256_srli_epi16::<1>(range), mask_r),
+                        2 => _mm256_and_si256(_mm256_srli_epi16::<2>(range), mask_r),
+                        3 => _mm256_and_si256(_mm256_srli_epi16::<3>(range), mask_r),
+                        4 => _mm256_and_si256(_mm256_srli_epi16::<4>(range), mask_r),
+                        _ => _mm256_and_si256(_mm256_srli_epi16::<5>(range), mask_r),
                     };
                     let eff_off = _mm256_min_epu8(off_v, r_scaled);
                     // `base >= eff_off` iff `min_epu8(base, eff_off) == eff_off`!
@@ -2275,6 +2611,11 @@ unsafe fn v3_cutoffs_avx2(
                     );
                     let range = _mm256_sub_epi8(nmax, nmin);
                     let active = _mm256_cmpgt_epi8(_mm256_xor_si256(range, sign), min_c_minus1_s);
+                    if _mm256_testz_si256(active, active) != 0 {
+                        _mm256_storeu_si256(cut.as_mut_ptr().add(x).cast(), zero);
+                        x += 32;
+                        continue;
+                    }
                     let p8 = _mm256_avg_epu8(nmin, nmax);
                     let mut c = if frac_16 >= 8 {
                         p8
@@ -2354,6 +2695,36 @@ unsafe fn pack_tile_u8_avx2<const TILE: usize>(v: core::arch::x86_64::__m256i, d
 #[allow(unsafe_code)]
 #[target_feature(enable = "avx2")]
 #[inline]
+unsafe fn hmin_hmax_u8_avx2(
+    vmin: core::arch::x86_64::__m256i,
+    vmax: core::arch::x86_64::__m256i,
+) -> (u8, u8) {
+    use core::arch::x86_64::*;
+    let mn128 = _mm_min_epu8(
+        _mm256_castsi256_si128(vmin),
+        _mm256_extracti128_si256::<1>(vmin),
+    );
+    let mn64 = _mm_min_epu8(mn128, _mm_srli_si128::<8>(mn128));
+    let mn32 = _mm_min_epu8(mn64, _mm_srli_si128::<4>(mn64));
+    let mn16 = _mm_min_epu8(mn32, _mm_srli_si128::<2>(mn32));
+    let mn8 = _mm_min_epu8(mn16, _mm_srli_si128::<1>(mn16));
+
+    let mx128 = _mm_max_epu8(
+        _mm256_castsi256_si128(vmax),
+        _mm256_extracti128_si256::<1>(vmax),
+    );
+    let mx64 = _mm_max_epu8(mx128, _mm_srli_si128::<8>(mx128));
+    let mx32 = _mm_max_epu8(mx64, _mm_srli_si128::<4>(mx64));
+    let mx16 = _mm_max_epu8(mx32, _mm_srli_si128::<2>(mx32));
+    let mx8 = _mm_max_epu8(mx16, _mm_srli_si128::<1>(mx16));
+
+    (_mm_cvtsi128_si32(mn8) as u8, _mm_cvtsi128_si32(mx8) as u8)
+}
+
+#[cfg(all(feature = "x86", target_arch = "x86_64"))]
+#[allow(unsafe_code)]
+#[target_feature(enable = "avx2")]
+#[inline]
 unsafe fn reduce_tile_minmax_avx2<const TILE: usize>(
     vmin: core::arch::x86_64::__m256i,
     vmax: core::arch::x86_64::__m256i,
@@ -2362,11 +2733,13 @@ unsafe fn reduce_tile_minmax_avx2<const TILE: usize>(
 ) {
     use core::arch::x86_64::*;
     if TILE == 2 {
-        let mn1 = _mm256_min_epu8(vmin, _mm256_srli_epi16::<8>(vmin));
-        let mx1 = _mm256_max_epu8(vmax, _mm256_srli_epi16::<8>(vmax));
+        let mask_lo = _mm256_set1_epi16(0x00FF);
+        let mn1 = _mm256_and_si256(_mm256_min_epu8(vmin, _mm256_srli_epi16::<8>(vmin)), mask_lo);
+        let mx1 = _mm256_and_si256(_mm256_max_epu8(vmax, _mm256_srli_epi16::<8>(vmax)), mask_lo);
+        let both = _mm256_permute4x64_epi64::<0xD8>(_mm256_packus_epi16(mn1, mx1));
         unsafe {
-            pack_tile_u8_avx2::<2>(mn1, dst_min);
-            pack_tile_u8_avx2::<2>(mx1, dst_max);
+            _mm_storeu_si128(dst_min.cast(), _mm256_castsi256_si128(both));
+            _mm_storeu_si128(dst_max.cast(), _mm256_extracti128_si256::<1>(both));
         }
     } else if TILE == 4 {
         let mn1 = _mm256_min_epu8(vmin, _mm256_srli_epi32::<8>(vmin));
@@ -2401,13 +2774,16 @@ unsafe fn reduce_full_tile_rows_stats_avx2<const TILE: usize>(
     raw_max: &mut [u8],
     raw_mean: &mut [u8],
     need_mean: bool,
-) -> usize {
+) -> (usize, u8, u8) {
     use core::arch::x86_64::*;
     let ones_u8 = _mm256_set1_epi8(1);
     let ones_i16 = _mm256_set1_epi16(1);
+    let twos = _mm256_set1_epi16(2);
     let zero = _mm256_setzero_si256();
     let r4 = _mm256_set1_epi32(8);
     let r8 = _mm256_set1_epi64x(32);
+    let mut row_min_v = _mm256_set1_epi8(-1);
+    let mut row_max_v = zero;
     let tiles_per_vec = 32 / TILE;
     let mut x = 0usize;
     let mut tx = 0usize;
@@ -2428,10 +2804,7 @@ unsafe fn reduce_full_tile_rows_stats_avx2<const TILE: usize>(
                 vmax = _mm256_max_epu8(vmax, v1);
                 let p0 = _mm256_maddubs_epi16(v0, ones_u8);
                 let p1 = _mm256_maddubs_epi16(v1, ones_u8);
-                let m16 = _mm256_srli_epi16::<2>(_mm256_add_epi16(
-                    _mm256_add_epi16(p0, p1),
-                    _mm256_set1_epi16(2),
-                ));
+                let m16 = _mm256_srli_epi16::<2>(_mm256_add_epi16(_mm256_add_epi16(p0, p1), twos));
                 let m8 = _mm256_permute4x64_epi64::<0xD8>(_mm256_packus_epi16(m16, zero));
                 _mm_storeu_si128(
                     raw_mean.as_mut_ptr().add(tx).cast(),
@@ -2459,6 +2832,8 @@ unsafe fn reduce_full_tile_rows_stats_avx2<const TILE: usize>(
                 let means64 = _mm256_srli_epi64::<6>(_mm256_add_epi64(sums64, r8));
                 pack_tile_u8_avx2::<8>(means64, raw_mean.as_mut_ptr().add(tx));
             }
+            row_min_v = _mm256_min_epu8(row_min_v, vmin);
+            row_max_v = _mm256_max_epu8(row_max_v, vmax);
             reduce_tile_minmax_avx2::<TILE>(
                 vmin,
                 vmax,
@@ -2469,7 +2844,8 @@ unsafe fn reduce_full_tile_rows_stats_avx2<const TILE: usize>(
         x += 32;
         tx += tiles_per_vec;
     }
-    tx
+    let (row_min, row_max) = unsafe { hmin_hmax_u8_avx2(row_min_v, row_max_v) };
+    (tx, row_min, row_max)
 }
 
 #[cfg(all(feature = "x86", target_arch = "x86_64"))]
@@ -2486,7 +2862,7 @@ unsafe fn box2_tile_row_stats_avx2<const TILE: usize>(
     raw_max: &mut [u8],
     raw_mean: &mut [u8],
     need_mean: bool,
-) {
+) -> (u8, u8) {
     use core::arch::x86_64::*;
     let ones_u8 = _mm256_set1_epi8(1);
     let ones_i16 = _mm256_set1_epi16(1);
@@ -2494,6 +2870,8 @@ unsafe fn box2_tile_row_stats_avx2<const TILE: usize>(
     let zero = _mm256_setzero_si256();
     let r4 = _mm256_set1_epi32(8);
     let r8 = _mm256_set1_epi64x(32);
+    let mut row_min_v = _mm256_set1_epi8(-1);
+    let mut row_max_v = zero;
     let tiles_per_vec = 32 / TILE;
 
     #[inline(always)]
@@ -2602,6 +2980,8 @@ unsafe fn box2_tile_row_stats_avx2<const TILE: usize>(
                 let means64 = _mm256_srli_epi64::<6>(_mm256_add_epi64(sums64, r8));
                 pack_tile_u8_avx2::<8>(means64, raw_mean.as_mut_ptr().add(tx));
             }
+            row_min_v = _mm256_min_epu8(row_min_v, vmin);
+            row_max_v = _mm256_max_epu8(row_max_v, vmax);
             reduce_tile_minmax_avx2::<TILE>(
                 vmin,
                 vmax,
@@ -2613,6 +2993,7 @@ unsafe fn box2_tile_row_stats_avx2<const TILE: usize>(
         tx += tiles_per_vec;
     }
 
+    let (mut row_min, mut row_max) = unsafe { hmin_hmax_u8_avx2(row_min_v, row_max_v) };
     if x < width {
         for r in 0..TILE {
             let s0 = ((y0 + r) * 2) * src_stride;
@@ -2646,6 +3027,8 @@ unsafe fn box2_tile_row_stats_avx2<const TILE: usize>(
             }
             raw_min[tx] = mn;
             raw_max[tx] = mx;
+            row_min = row_min.min(mn);
+            row_max = row_max.max(mx);
             if need_mean {
                 let count = ((x1 - x0) * TILE) as u32;
                 raw_mean[tx] = ((sum + (count >> 1)) / count.max(1)) as u8;
@@ -2653,6 +3036,7 @@ unsafe fn box2_tile_row_stats_avx2<const TILE: usize>(
             tx += 1;
         }
     }
+    (row_min, row_max)
 }
 
 #[cfg(all(feature = "x86", target_arch = "x86_64"))]
@@ -3083,9 +3467,11 @@ unsafe fn reduce_full_tile_rows_stats_neon<const TILE: usize>(
     raw_max: &mut [u8],
     raw_mean: &mut [u8],
     need_mean: bool,
-) -> usize {
+) -> (usize, u8, u8) {
     use core::arch::aarch64::*;
     let tiles_per_vec = 16 / TILE;
+    let mut row_min_v = vdupq_n_u8(u8::MAX);
+    let mut row_max_v = vdupq_n_u8(0);
     let mut x = 0usize;
     let mut tx = 0usize;
     while x + 16 <= width {
@@ -3109,6 +3495,8 @@ unsafe fn reduce_full_tile_rows_stats_neon<const TILE: usize>(
                     vmax = vmaxq_u8(vmax, v);
                 }
             }
+            row_min_v = vminq_u8(row_min_v, vmin);
+            row_max_v = vmaxq_u8(row_max_v, vmax);
             reduce_tile_minmax_neon::<TILE>(
                 vmin,
                 vmax,
@@ -3119,7 +3507,7 @@ unsafe fn reduce_full_tile_rows_stats_neon<const TILE: usize>(
         x += 16;
         tx += tiles_per_vec;
     }
-    tx
+    (tx, vminvq_u8(row_min_v), vmaxvq_u8(row_max_v))
 }
 
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
@@ -3135,9 +3523,11 @@ unsafe fn box2_tile_row_stats_neon<const TILE: usize>(
     raw_max: &mut [u8],
     raw_mean: &mut [u8],
     need_mean: bool,
-) {
+) -> (u8, u8) {
     use core::arch::aarch64::*;
     let tiles_per_vec = 16 / TILE;
+    let mut row_min_v = vdupq_n_u8(u8::MAX);
+    let mut row_max_v = vdupq_n_u8(0);
 
     #[inline(always)]
     unsafe fn box2_16_neon(top: *const u8, bot: *const u8) -> uint8x16_t {
@@ -3180,6 +3570,8 @@ unsafe fn box2_tile_row_stats_neon<const TILE: usize>(
                     vmax = vmaxq_u8(vmax, vr);
                 }
             }
+            row_min_v = vminq_u8(row_min_v, vmin);
+            row_max_v = vmaxq_u8(row_max_v, vmax);
             reduce_tile_minmax_neon::<TILE>(
                 vmin,
                 vmax,
@@ -3191,6 +3583,8 @@ unsafe fn box2_tile_row_stats_neon<const TILE: usize>(
         tx += tiles_per_vec;
     }
 
+    let mut row_min = vminvq_u8(row_min_v);
+    let mut row_max = vmaxvq_u8(row_max_v);
     if x < width {
         for r in 0..TILE {
             let s0 = ((y0 + r) * 2) * src_stride;
@@ -3224,6 +3618,8 @@ unsafe fn box2_tile_row_stats_neon<const TILE: usize>(
             }
             raw_min[tx] = mn;
             raw_max[tx] = mx;
+            row_min = row_min.min(mn);
+            row_max = row_max.max(mx);
             if need_mean {
                 let count = ((x1 - x0) * TILE) as u32;
                 raw_mean[tx] = ((sum + (count >> 1)) / count.max(1)) as u8;
@@ -3231,6 +3627,7 @@ unsafe fn box2_tile_row_stats_neon<const TILE: usize>(
             tx += 1;
         }
     }
+    (row_min, row_max)
 }
 
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
@@ -3346,6 +3743,10 @@ mod tests {
                     },
                     TileCutoffMode::GaussianMean { offset: 7 },
                     TileCutoffMode::GaussianMean { offset: 5 },
+                    TileCutoffMode::AdaptiveMean {
+                        offset: 7,
+                        range_shift: 3,
+                    },
                 ] {
                     let cfg = TileExtremaConfig {
                         tile,
@@ -3354,8 +3755,10 @@ mod tests {
                     };
                     let mut a = TileExtremaThreshold::new(cfg);
                     let mut b = TileExtremaThreshold::new(cfg);
+                    let mut c = TileExtremaThreshold::new(cfg);
                     let mut runs_a = CompactRunImage::default();
                     let mut runs_b = CompactRunImage::default();
+                    let mut runs_c = CompactRunImage::default();
                     a.apply_compact_runs(&half, &mut runs_a, ThresholdPolarity::BinaryInv)
                         .unwrap();
                     b.apply_box_downscaled_compact_runs_with_executor(
@@ -3368,6 +3771,69 @@ mod tests {
                     )
                     .unwrap();
                     assert_eq!(runs_a, runs_b, "w={w} h={h} tile={tile} mode={mode:?}");
+
+                    struct SplitBandExec(usize);
+                    impl eidos_core::BandExecutor for SplitBandExec {
+                        fn worker_count(&self) -> usize {
+                            self.0
+                        }
+                        fn run_bands<F>(&self, total: usize, f: F)
+                        where
+                            F: Fn(usize, core::ops::Range<usize>) + Sync,
+                        {
+                            let bands = self.0.min(total).max(1);
+                            for b in 0..bands {
+                                let s = (b * total) / bands;
+                                let e = ((b + 1) * total) / bands;
+                                f(b, s..e);
+                            }
+                        }
+                        fn run_bands_mut<F>(
+                            &self,
+                            total: usize,
+                            dst_stride: usize,
+                            dst: &mut [u8],
+                            f: F,
+                        ) where
+                            F: Fn(usize, core::ops::Range<usize>, &mut [u8]) + Sync,
+                        {
+                            let bands = self.0.min(total).max(1);
+                            let mut rest = dst;
+                            let mut start = 0usize;
+                            for b in 0..bands {
+                                let end = ((b + 1) * total) / bands;
+                                let bytes = (end - start) * dst_stride;
+                                let (chunk, tail) = rest.split_at_mut(bytes);
+                                f(b, start..end, chunk);
+                                rest = tail;
+                                start = end;
+                            }
+                        }
+                    }
+                    c.apply_box_downscaled_compact_runs_with_executor(
+                        &src,
+                        1,
+                        false,
+                        &mut runs_c,
+                        ThresholdPolarity::BinaryInv,
+                        &SplitBandExec(4),
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        (
+                            runs_b.width(),
+                            runs_b.height(),
+                            runs_b.runs(),
+                            runs_b.row_offsets(),
+                        ),
+                        (
+                            runs_c.width(),
+                            runs_c.height(),
+                            runs_c.runs(),
+                            runs_c.row_offsets(),
+                        ),
+                        "4-band parity mismatch w={w} h={h} tile={tile} mode={mode:?}"
+                    );
                 }
             }
         }

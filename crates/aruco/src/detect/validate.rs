@@ -1063,7 +1063,11 @@ pub(crate) fn check_geometry(
         perimeter += side;
     }
     let longest = width.max(height) as f32;
-    if perimeter * 1000.0 < (config.min_perimeter_permille as f32) * longest {
+    // Cap reference side at 1280 px so `min_perimeter_permille = 38` enforces
+    // the intended 48 px perimeter (~12 px side) floor on 1080p/4K frames
+    // instead of discarding valid 16..36 px tags at high resolution.
+    let ref_side = longest.min(1280.0);
+    if perimeter * 1000.0 < (config.min_perimeter_permille as f32) * ref_side {
         return Err(MarkerRejectReason::PerimeterTooSmall);
     }
     let min_distance = perimeter * (config.min_corner_distance_permille as f32) * 0.001;

@@ -663,9 +663,9 @@ impl TrackedTagDetector {
                 c.set_tile_extrema(
                     Some(eidos_mask::TileExtremaConfig {
                         tile: 4,
-                        min_contrast: 26,
+                        min_contrast: 32,
                         mode: eidos_mask::TileCutoffMode::AdaptiveMean {
-                            offset: base_offset.saturating_add(2),
+                            offset: base_offset.saturating_add(4),
                             range_shift: 3,
                         },
                     }),
@@ -1253,6 +1253,7 @@ impl TrackedTagDetector {
             args.frame,
             &mut LevelInput::Given(args.level),
             Some(slices),
+            false,
             out,
             &eidos_core::InlineExecutor,
         )
@@ -1292,6 +1293,7 @@ impl TrackedTagDetector {
             args.frame,
             &mut LevelInput::Given(args.level),
             None,
+            false,
             out,
             exec,
         )
@@ -1338,6 +1340,7 @@ impl TrackedTagDetector {
                     lazy: &mut lazy,
                 },
                 None,
+                false,
                 out,
                 exec,
             ),
@@ -1354,6 +1357,7 @@ impl TrackedTagDetector {
         frame: &FrameLease,
         level: &mut LevelInput<'_>,
         mut slices: Option<&mut TrackedTagSlices>,
+        skip_change_cue: bool,
         out: &mut TrackedTagOutput,
         exec: &impl eidos_core::BandExecutor,
     ) -> EidosResult<TrackedFrameReport> {
@@ -1390,7 +1394,11 @@ impl TrackedTagDetector {
                 self.cue_last_frame = Some(self.tracker.plan().frame.saturating_add(1));
                 c
             }
-            None if !sliced_discovery && tracking.change_threshold > 0.0 && !defer_change_cue => {
+            None if !skip_change_cue
+                && !sliced_discovery
+                && tracking.change_threshold > 0.0
+                && !defer_change_cue =>
+            {
                 let next_frame = self.tracker.plan().frame.saturating_add(1);
                 let stale = self
                     .cue_last_frame
@@ -2017,7 +2025,15 @@ impl TrackedTagDetector {
     ) -> EidosResult<TrackedFrameReport> {
         let TrackedTagArgs { frame, level } = args;
         self.reset();
-        let mut report = self.apply_into(TrackedTagArgs { frame, level }, out)?;
+        self.slice_generation = self.slice_generation.wrapping_add(1);
+        let mut report = self.frame_into(
+            frame,
+            &mut LevelInput::Given(level),
+            None,
+            true,
+            out,
+            &eidos_core::InlineExecutor,
+        )?;
         if self.coarse.is_some() {
             self.coarse_due = false;
             if self
@@ -2025,7 +2041,9 @@ impl TrackedTagDetector {
                 .as_ref()
                 .is_some_and(|c| c.fused_size.0 > 0 && c.fused_size.1 > 0)
             {
-                self.coarse_pass_fused(frame, &mut report, out)?;
+                if self.search.last_run_count() > 0 {
+                    self.coarse_pass_fused(frame, &mut report, out)?;
+                }
             } else {
                 self.coarse_pass(TrackedTagArgs { frame, level }, &mut report, None, out)?;
             }
@@ -2045,10 +2063,30 @@ impl TrackedTagDetector {
     ) -> EidosResult<TrackedFrameReport> {
         if self.search.uses_tile_extrema() && is_box_downscale_luma_source(frame) {
             self.reset();
-            let mut report = self.apply_frame_into(frame, out)?;
+            self.slice_generation = self.slice_generation.wrapping_add(1);
+            let mut lazy = self.lazy_level.take().unwrap_or_default();
+            let shift = self.level_shift;
+            let result = match lazy.begin_with_executor(frame, shift, &eidos_core::InlineExecutor) {
+                Ok(()) => self.frame_into(
+                    frame,
+                    &mut LevelInput::Lazy {
+                        frame,
+                        lazy: &mut lazy,
+                    },
+                    None,
+                    true,
+                    out,
+                    &eidos_core::InlineExecutor,
+                ),
+                Err(error) => Err(error),
+            };
+            self.lazy_level = Some(lazy);
+            let mut report = result?;
             if self.coarse.is_some() {
                 self.coarse_due = false;
-                self.coarse_pass_fused(frame, &mut report, out)?;
+                if self.search.last_run_count() > 0 {
+                    self.coarse_pass_fused(frame, &mut report, out)?;
+                }
             }
             return Ok(report);
         }
@@ -2211,7 +2249,7 @@ impl TrackedTagDetector {
         };
         self.window_subpixel
             .items
-            .retain(|quad| !covers_known(known, &quad.corners));
+            .retain(|quad| !coarse_overlaps_known(known, &quad.corners));
         core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
         let result = self.decode_subpixel(args.frame, out);
         core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
@@ -2246,7 +2284,7 @@ impl TrackedTagDetector {
         )?;
         self.window_subpixel
             .items
-            .retain(|quad| !covers_known(known, &quad.corners));
+            .retain(|quad| !coarse_overlaps_known(known, &quad.corners));
         if self.window_subpixel.items.is_empty() {
             return Ok(());
         }
@@ -2296,7 +2334,7 @@ impl TrackedTagDetector {
         let known = &out.refined.items;
         self.window_subpixel
             .items
-            .retain(|quad| !covers_known(known, &quad.corners));
+            .retain(|quad| !coarse_overlaps_known(known, &quad.corners));
         if self.window_subpixel.items.is_empty() {
             return Ok(());
         }
@@ -5724,6 +5762,12 @@ impl TrackWindowSearch {
         self.tile_extrema.is_some()
     }
 
+    /// Number of foreground runs produced by the most recent full search.
+    #[inline]
+    pub(crate) fn last_run_count(&self) -> usize {
+        self.runs.runs().len()
+    }
+
     /// Whether [`Self::apply_full_box_downscaled_into_with_executor`] can fuse
     /// 2x2 / 4x4 box downscaling with radius-3 adaptive thresholding.
     #[inline]
@@ -6506,6 +6550,40 @@ pub fn repeats_quad(known: &[RefinedQuad], corners: &[PointF; 4]) -> bool {
         let dx = kx - x;
         let dy = ky - y;
         dx * dx + dy * dy < half_side_sq
+    })
+}
+
+/// Returns `true` if a coarse-pass quad repeats or overlaps an already-decoded
+/// `known` quad (either by 4-corner proximity via [`covers_known`], or by its
+/// centroid falling inside a known quad's bounding box at comparable scale).
+/// Concentric/nested markers at different scales (`< 0.45×` or `> 2.2×`) are
+/// still allowed through.
+fn coarse_overlaps_known(known: &[RefinedQuad], corners: &[PointF; 4]) -> bool {
+    if known.is_empty() {
+        return false;
+    }
+    if covers_known(known, corners) {
+        return true;
+    }
+    let cx = 0.25 * (corners[0].x + corners[1].x + corners[2].x + corners[3].x);
+    let cy = 0.25 * (corners[0].y + corners[1].y + corners[2].y + corners[3].y);
+    let side = quad_side(corners);
+    known.iter().any(|k| {
+        let mut x0 = f32::MAX;
+        let mut y0 = f32::MAX;
+        let mut x1 = f32::MIN;
+        let mut y1 = f32::MIN;
+        for p in &k.corners {
+            x0 = x0.min(p.x);
+            y0 = y0.min(p.y);
+            x1 = x1.max(p.x);
+            y1 = y1.max(p.y);
+        }
+        if cx < x0 || cx > x1 || cy < y0 || cy > y1 {
+            return false;
+        }
+        let k_side = quad_side(&k.corners);
+        side >= 0.45 * k_side && side <= 2.2 * k_side
     })
 }
 
