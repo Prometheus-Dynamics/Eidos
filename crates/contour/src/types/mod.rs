@@ -638,7 +638,7 @@ pub enum PolygonShape {
 #[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
 pub struct SimplifyConfig {
     /// Largest distance of a dropped point from the simplified polygon, in pixels.
-    #[param(default = 1.0, range(0.0, 1000.0))]
+    #[param(default = 1.0, range(0.0, 1000.0), unit = "px")]
     pub epsilon: f32,
     /// Treat each contour as a closed polygon.
     #[param(default = true)]

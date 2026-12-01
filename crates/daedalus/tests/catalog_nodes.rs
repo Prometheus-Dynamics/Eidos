@@ -436,6 +436,57 @@ fn patched_parameters_rebuild_the_op() {
     );
 }
 
+/// The constant a parameter's default stands for on its port: the variant's
+/// name for an enum, the value otherwise.
+fn default_lit(spec: &eidos_core::catalog::ParamSpec) -> Lit {
+    match (spec.default, spec.kind) {
+        (ParamValue::Bool(v), _) => Lit::Bool(v),
+        (ParamValue::Int(v), _) => Lit::Int(v),
+        (ParamValue::Float(v), _) => Lit::Float(v),
+        (ParamValue::Enum(index), ParamKind::Enum(variants)) => {
+            Lit::Str(variants[usize::from(index)].name.to_owned())
+        }
+        (ParamValue::Enum(index), _) => Lit::Int(i64::from(index)),
+    }
+}
+
+#[test]
+fn the_planner_gives_every_unset_parameter_its_default() {
+    let _exclusive = exclusive();
+    let registry = common::registry();
+    let config = daedalus::layers::planner::Config::default();
+    let mut checked = 0usize;
+    for descriptor in generated() {
+        let id = format!("eidos:{}", descriptor.name);
+        // Inputs only: solving needs no outputs, and no constants are set.
+        let mut graph = TestGraph::new();
+        for (index, port) in descriptor.inputs.iter().enumerate() {
+            graph.host_input(INPUTS[index], type_key(port.kind), false);
+        }
+        graph.add_node(&id, "op");
+        for (index, port) in descriptor.inputs.iter().enumerate() {
+            graph.from_host(INPUTS[index], "op", port.name);
+        }
+        let solved = daedalus::layers::planner::solve(&graph.build(), &registry, &config)
+            .unwrap_or_else(|errors| panic!("{id}: {errors:?}"));
+        let node = solved
+            .nodes
+            .iter()
+            .find(|node| node.doc.id == id)
+            .unwrap_or_else(|| panic!("{id} is not in the solved graph"));
+        for spec in descriptor.params {
+            assert_eq!(
+                node.consts.get(spec.name),
+                Some(&default_lit(spec)),
+                "{id}.{}",
+                spec.name
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 300, "only {checked} parameters checked");
+}
+
 #[test]
 fn catalog_masks_feed_the_aruco_quad_search() {
     let _exclusive = exclusive();

@@ -52,7 +52,7 @@ const TWO_MASKS_IN: &[OpPort] = &[
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct AdaptiveMeanThresholdParams {
     /// Window radius in pixels; the window is `2 * radius + 1` wide.
-    #[param(default = 3, range(1, 63))]
+    #[param(default = 3, range(1, 63), unit = "px")]
     pub radius: usize,
     /// Subtracted from the local mean.
     #[param(default = 7, range(-255, 255))]
@@ -84,7 +84,7 @@ impl AdaptiveMeanThresholdParams {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct NiblackParams {
     /// Window radius in pixels.
-    #[param(default = 7, range(1, 255))]
+    #[param(default = 7, range(1, 255), unit = "px")]
     pub radius: usize,
     /// `k`, in thousandths: the threshold is `mean + k * stddev`.
     #[param(default = -200, range(-2000, 2000))]

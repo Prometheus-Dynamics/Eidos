@@ -38,6 +38,24 @@ fn param_type_ref(spec: &ParamSpec) -> TypeRef {
     }
 }
 
+/// `spec`'s default as the constant its port declares: an enum by its
+/// variant's name, as a graph writes it. `param_from_lit` gives back exactly
+/// `spec.default`.
+pub(crate) fn param_default_lit(spec: &ParamSpec) -> Lit {
+    match (spec.default, spec.kind) {
+        (ParamValue::Bool(v), _) => Lit::Bool(v),
+        (ParamValue::Int(v), _) => Lit::Int(v),
+        (ParamValue::Float(v), _) => Lit::Float(v),
+        (ParamValue::Enum(index), ParamKind::Enum(variants)) => Lit::Str(
+            variants
+                .get(usize::from(index))
+                .map_or("", |variant| variant.name)
+                .to_owned(),
+        ),
+        (ParamValue::Enum(index), _) => Lit::Int(i64::from(index)),
+    }
+}
+
 /// Converts a Daedalus plan constant [`Lit`] into a coerced [`ParamValue`].
 fn param_from_lit(lit: &Lit, spec: &ParamSpec) -> Option<ParamValue> {
     let raw = match lit {
@@ -319,6 +337,13 @@ pub(crate) fn owned_decl(descriptor: &'static OpDescriptor, id: String) -> Owned
     for spec in descriptor.params {
         let mut owned = OwnedPort::new(spec.name, param_type_ref(spec));
         owned.optional = true;
+        owned.label = spec.label.to_owned();
+        owned.unit = spec.unit.to_owned();
+        owned.description = spec.summary.to_owned();
+        // The planner writes it as the node's constant when the graph sets
+        // none; `CatalogStep::from_setup` reads it back as `spec.default`
+        // (`param_default_lit` round-trips exactly).
+        owned.default = Some(param_default_lit(spec));
         inputs.push(owned);
     }
     let outputs = descriptor
@@ -340,4 +365,70 @@ pub(crate) fn owned_decl(descriptor: &'static OpDescriptor, id: String) -> Owned
         outputs,
         body,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every catalog parameter's declared port default reads back as exactly
+    /// its `spec.default`, so a node the planner gives that constant starts
+    /// where it started with no constant (CATALOG-PARAM-META).
+    #[test]
+    fn every_param_default_round_trips_through_its_port_constant() {
+        let mut count = 0;
+        for descriptor in super::super::descriptors() {
+            for spec in descriptor.params {
+                let lit = param_default_lit(spec);
+                let back = param_from_lit(&lit, spec);
+                let same = match (back, spec.default) {
+                    (Some(ParamValue::Float(a)), ParamValue::Float(b)) => {
+                        a.to_bits() == b.to_bits()
+                    }
+                    (Some(a), b) => a == b,
+                    (None, _) => false,
+                };
+                assert!(
+                    same,
+                    "{}.{}: default {:?} as {lit:?} reads back as {back:?}",
+                    descriptor.name, spec.name, spec.default
+                );
+                count += 1;
+            }
+        }
+        assert!(count > 400, "{count} parameters");
+    }
+
+    /// Each parameter port carries the spec's label, unit, summary and default.
+    #[test]
+    fn param_ports_carry_label_unit_description_and_default() {
+        for descriptor in super::super::descriptors() {
+            let decl = owned_decl(descriptor, format!("test:{}", descriptor.name));
+            for spec in descriptor.params {
+                let port = decl
+                    .inputs
+                    .iter()
+                    .find(|port| port.name == spec.name)
+                    .unwrap_or_else(|| panic!("{}.{}", descriptor.name, spec.name));
+                assert!(!spec.label.is_empty(), "{}.{}", descriptor.name, spec.name);
+                assert_eq!(port.label, spec.label);
+                assert_eq!(port.unit, spec.unit);
+                assert_eq!(port.description, spec.summary);
+                assert_eq!(port.default, Some(param_default_lit(spec)));
+                assert!(port.optional);
+            }
+        }
+        let unit = |op: &str, param: &str| {
+            let descriptor = super::super::descriptor(op).expect(op);
+            let spec = descriptor
+                .params
+                .iter()
+                .find(|spec| spec.name == param)
+                .expect(param);
+            (spec.label, spec.unit)
+        };
+        assert_eq!(unit("filter.gaussian_blur", "radius"), ("Radius", "px"));
+        assert_eq!(unit("color.mask", "min_h"), ("Min h", "deg"));
+        assert_eq!(unit("filter.gaussian_blur", "border"), ("Border", ""));
+    }
 }

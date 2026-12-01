@@ -144,10 +144,10 @@ pub struct ColorMaskParams {
     #[param(default = 255)]
     pub max_b: u8,
     /// Smallest hue, in degrees.
-    #[param(default = 0.0, range(0.0, 360.0))]
+    #[param(default = 0.0, range(0.0, 360.0), unit = "deg")]
     pub min_h: f32,
     /// Largest hue, in degrees.
-    #[param(default = 360.0, range(0.0, 360.0))]
+    #[param(default = 360.0, range(0.0, 360.0), unit = "deg")]
     pub max_h: f32,
     #[param(default = 0.0, range(0.0, 1.0))]
     pub min_s: f32,

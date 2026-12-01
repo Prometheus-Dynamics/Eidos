@@ -108,13 +108,13 @@ pub struct CornerRefinerConfig {
     /// Bounds of the first-pass radius in pixels; the lower bound covers the
     /// error of quads found on a 2x or 4x downscaled plane. `max_radius` is
     /// capped at 15.75.
-    #[param(default = 3.0, range(0.5, 15.75))]
+    #[param(default = 3.0, range(0.5, 15.75), unit = "px")]
     pub min_radius: f32,
     #[param(default = 12.0, range(0.5, 15.75))]
     pub max_radius: f32,
     /// Largest radius of the polishing passes, whose window is a tenth of
     /// the side (at least 1.5 px); `0.0` skips them.
-    #[param(default = 3.0, range(0.0, 15.75))]
+    #[param(default = 3.0, range(0.0, 15.75), unit = "px")]
     pub polish_radius: f32,
     /// Weakest accepted step, as the central luma difference across one
     /// pixel (two profile steps).

@@ -67,14 +67,14 @@ pub enum LocalStatistic {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct LocalFilterParams {
     /// Window radius in pixels.
-    #[param(default = 1, range(1, 15))]
+    #[param(default = 1, range(1, 15), unit = "px")]
     pub radius: u32,
     /// Window statistic.
     #[param(default = LocalStatistic::Median)]
     pub statistic: LocalStatistic,
     /// Percentile of the `rank` statistic: 0 the smallest value of the
     /// window, 100 the largest.
-    #[param(default = 0, range(0, 100))]
+    #[param(default = 0, range(0, 100), unit = "%")]
     pub rank: u8,
     /// Pixels outside the frame.
     #[param(default = BorderMode::Reflect101)]

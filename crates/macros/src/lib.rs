@@ -258,6 +258,8 @@ struct ParamArgs {
     skip: Option<Vec<TokenTree>>,
     range: Option<(Vec<TokenTree>, Vec<TokenTree>)>,
     name: Option<String>,
+    label: Option<String>,
+    unit: Option<String>,
     flatten: bool,
 }
 
@@ -288,9 +290,16 @@ fn param_args(attrs: &[Attr], member: &str) -> Result<ParamArgs, String> {
             match key.as_str() {
                 "default" => args.default = Some(value()?),
                 "skip" => args.skip = Some(value()?),
-                "name" => match value()?.as_slice() {
-                    [TokenTree::Literal(literal)] => args.name = Some(unquote(literal)?),
-                    _ => return Err(format!("`{member}`: `name` takes a string literal")),
+                "name" | "label" | "unit" => match value()?.as_slice() {
+                    [TokenTree::Literal(literal)] => {
+                        let text = Some(unquote(literal)?);
+                        match key.as_str() {
+                            "name" => args.name = text,
+                            "label" => args.label = text,
+                            _ => args.unit = text,
+                        }
+                    }
+                    _ => return Err(format!("`{member}`: `{key}` takes a string literal")),
                 },
                 "range" => {
                     let bounds = match part.get(1) {
@@ -344,6 +353,17 @@ fn tokens_to_string(tokens: &[TokenTree]) -> String {
 
 fn string_literal(text: &str) -> String {
     Literal::string(text).to_string()
+}
+
+/// An editor's name for a parameter: first letter capitalised, `_` as
+/// spaces (`max_points` is "Max points").
+fn label_of(name: &str) -> String {
+    let spaced = name.replace('_', " ");
+    let mut chars = spaced.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => spaced,
+    }
 }
 
 fn snake_case(name: &str) -> String {
@@ -458,10 +478,12 @@ fn expand_params(item: &Item) -> Result<TokenStream, String> {
         };
         let name = args.name.clone().unwrap_or_else(|| member.name.clone());
         pushes.push(format!(
-            "out[at] = {CATALOG}::ParamSpec {{ name: {}, summary: {}, kind: {kind}, default: {default_value} }};
+            "out[at] = {CATALOG}::ParamSpec {{ name: {}, summary: {}, label: {}, unit: {}, kind: {kind}, default: {default_value} }};
             at += 1;",
             string_literal(&name),
             string_literal(&summary(&member.attrs)),
+            string_literal(&args.label.clone().unwrap_or_else(|| label_of(&name))),
+            string_literal(args.unit.as_deref().unwrap_or("")),
         ));
         fields.push(format!(
             "{}: {CATALOG}::params::param_field::<{ty}>(values, {index}, &<Self as {CATALOG}::OpParams>::PARAMS[{index}]),",

@@ -89,7 +89,7 @@ pub struct ValidateParams {
 #[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
 pub struct PoseParams {
     /// Edge length of the marker's black square, in metres.
-    #[param(default = 0.1, range(0.000001, 1000.0))]
+    #[param(default = 0.1, range(0.000001, 1000.0), unit = "m")]
     pub tag_size_m: f64,
     #[param(flatten)]
     pub camera: CameraParams,

@@ -28,10 +28,10 @@ const FRAME_OUT: &[OpPort] = &[OpPort::new("frame", IoKind::Frame)];
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct ResizeParams {
     /// Output width in pixels.
-    #[param(default = 640, range(1, 16384))]
+    #[param(default = 640, range(1, 16384), unit = "px")]
     pub width: u32,
     /// Output height in pixels.
-    #[param(default = 480, range(1, 16384))]
+    #[param(default = 480, range(1, 16384), unit = "px")]
     pub height: u32,
     /// Interpolation.
     #[param(default = Interpolation::Linear)]
@@ -58,16 +58,16 @@ pub struct FlipParams {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct CropParams {
     /// Left edge in pixels.
-    #[param(default = 0, range(-16384, 16384))]
+    #[param(default = 0, range(-16384, 16384), unit = "px")]
     pub x: i32,
     /// Top edge in pixels.
-    #[param(default = 0, range(-16384, 16384))]
+    #[param(default = 0, range(-16384, 16384), unit = "px")]
     pub y: i32,
     /// Width in pixels.
-    #[param(default = 320, range(1, 16384))]
+    #[param(default = 320, range(1, 16384), unit = "px")]
     pub width: u32,
     /// Height in pixels.
-    #[param(default = 240, range(1, 16384))]
+    #[param(default = 240, range(1, 16384), unit = "px")]
     pub height: u32,
 }
 
@@ -86,10 +86,10 @@ pub struct RemapParams {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct WarpParams {
     /// Output width in pixels.
-    #[param(default = 640, range(1, 16384))]
+    #[param(default = 640, range(1, 16384), unit = "px")]
     pub width: u32,
     /// Output height in pixels.
-    #[param(default = 480, range(1, 16384))]
+    #[param(default = 480, range(1, 16384), unit = "px")]
     pub height: u32,
     /// Interpolation of the source samples.
     #[param(default = Interpolation::Linear)]

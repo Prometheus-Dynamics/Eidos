@@ -49,7 +49,7 @@ pub struct ThresholdConfig {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct AdaptiveThresholdConfig {
     /// Window radius in pixels; the window is `2 * radius + 1` wide.
-    #[param(default = 3, range(1, 63))]
+    #[param(default = 3, range(1, 63), unit = "px")]
     pub radius: usize,
     /// Subtracted from the local mean.
     #[param(default = 7, range(-255, 255))]
@@ -84,23 +84,23 @@ pub enum ThresholdPolarity {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct BradleyRothThresholdConfig {
     /// Window radius in pixels.
-    #[param(default = 7, range(1, 255))]
+    #[param(default = 7, range(1, 255), unit = "px")]
     pub radius: usize,
     /// Foreground when brighter than the local mean less this fraction, in thousandths.
-    #[param(default = 150, range(0, 1000))]
+    #[param(default = 150, range(0, 1000), unit = "‰")]
     pub sensitivity_milli: u16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct MeanSauvolaCascadeThresholdConfig {
     /// Window radius in pixels.
-    #[param(default = 7, range(1, 255))]
+    #[param(default = 7, range(1, 255), unit = "px")]
     pub radius: usize,
     /// Added to each pixel before it is compared with the local mean.
     #[param(default = 7, range(-255, 255))]
     pub mean_offset: i16,
     /// Sauvola `k` of the second stage, in thousandths.
-    #[param(default = 340, range(-2000, 2000))]
+    #[param(default = 340, range(-2000, 2000), unit = "‰")]
     pub sauvola_k_milli: i16,
     /// Pixels within this luma margin of the local mean go to the Sauvola stage; the others are decided by the mean.
     #[param(default = 8)]
@@ -153,7 +153,7 @@ pub struct RoiThresholdArgs<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct LocalThresholdConfig {
     /// Window radius in pixels.
-    #[param(default = 7, range(1, 255))]
+    #[param(default = 7, range(1, 255), unit = "px")]
     pub radius: usize,
     /// `k`, in thousandths.
     #[param(default = 340, range(-2000, 2000))]
@@ -428,7 +428,7 @@ pub struct NeighborhoodConfig {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct AreaCleanupConfig {
     /// Largest area affected, in pixels.
-    #[param(default = 16, range(0, 100000000))]
+    #[param(default = 16, range(0, 100000000), unit = "px²")]
     pub max_area: u32,
 }
 

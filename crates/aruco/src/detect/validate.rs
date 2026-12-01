@@ -40,16 +40,16 @@ pub struct MarkerValidationConfig {
     pub require_convex: bool,
     /// Smallest quad perimeter, in per mille of the frame's larger
     /// dimension; 0 turns the gate off.
-    #[param(default = 38, range(0, 4000))]
+    #[param(default = 38, range(0, 4000), unit = "‰")]
     pub min_perimeter_permille: u16,
     /// Smallest distance between neighbouring corners, in per mille of the
     /// perimeter; 0 turns the gate off.
-    #[param(default = 50, range(0, 250))]
+    #[param(default = 50, range(0, 250), unit = "‰")]
     pub min_corner_distance_permille: u16,
     /// A corner this close to the frame edge, in pixels, or beyond it,
     /// makes the quad a border candidate: judged by its grid, with the cells
     /// off the frame unknown rather than rejected.
-    #[param(default = 3, range(0, 1000))]
+    #[param(default = 3, range(0, 1000), unit = "px")]
     pub min_distance_to_border: u16,
     /// Corrected bits allowed, in percent of the dictionary's
     /// `max_correction_bits`, rounded down: 60 % allows no correction on
@@ -57,7 +57,7 @@ pub struct MarkerValidationConfig {
     #[param(default = 60, range(0, 100))]
     pub error_correction_percent: u8,
     /// Largest share of border cells, in percent, that may read bright.
-    #[param(default = 35, range(0, 100))]
+    #[param(default = 35, range(0, 100), unit = "%")]
     pub max_border_error_percent: u8,
     /// Smallest luma difference between the mean of the cells the code
     /// expects bright and the mean of those it expects dark (border

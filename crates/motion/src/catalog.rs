@@ -106,10 +106,10 @@ impl HighlightParams {
 #[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
 pub struct SparseFlowParams {
     /// Pixels between tracked grid points (the first is half a spacing in).
-    #[param(default = 16, range(2, 1024))]
+    #[param(default = 16, range(2, 1024), unit = "px")]
     pub spacing: u32,
     /// The tracking window is `2 * window_radius + 1` pixels square.
-    #[param(default = 7, range(1, 63))]
+    #[param(default = 7, range(1, 63), unit = "px")]
     pub window_radius: u32,
     /// Pyramid levels including the full-size one (OpenCV's `maxLevel + 1`).
     #[param(default = 3, range(1, 8))]
@@ -118,7 +118,7 @@ pub struct SparseFlowParams {
     #[param(default = 10, range(1, 1000))]
     pub max_iterations: u16,
     /// A step at most this long, in pixels, ends a level.
-    #[param(default = 0.01, range(0.000001, 10.0))]
+    #[param(default = 0.01, range(0.000001, 10.0), unit = "px")]
     pub epsilon: f32,
     /// OpenCV's `minEigThreshold`: weaker windows are low texture.
     #[param(default = 0.0001, range(0.0, 1.0))]
@@ -142,13 +142,13 @@ impl SparseFlowParams {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct BlockFlowParams {
     /// Blocks are `2 * block_radius + 1` pixels square.
-    #[param(default = 4, range(1, 32))]
+    #[param(default = 4, range(1, 32), unit = "px")]
     pub block_radius: u32,
     /// Largest displacement searched along each axis, in pixels.
-    #[param(default = 8, range(1, 64))]
+    #[param(default = 8, range(1, 64), unit = "px")]
     pub search_radius: u32,
     /// Pixels between grid points.
-    #[param(default = 8, range(1, 1024))]
+    #[param(default = 8, range(1, 1024), unit = "px")]
     pub stride: u32,
 }
 

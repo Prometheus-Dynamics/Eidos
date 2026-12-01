@@ -31,16 +31,16 @@ pub enum SampleInterpolation {
 #[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
 pub struct GridParams {
     /// First centre's x, in pixels.
-    #[param(default = 0.5)]
+    #[param(default = 0.5, unit = "px")]
     pub origin_x: f32,
     /// First centre's y, in pixels.
-    #[param(default = 0.5)]
+    #[param(default = 0.5, unit = "px")]
     pub origin_y: f32,
     /// Horizontal step, in pixels.
-    #[param(default = 1.0)]
+    #[param(default = 1.0, unit = "px")]
     pub step_x: f32,
     /// Vertical step, in pixels.
-    #[param(default = 1.0)]
+    #[param(default = 1.0, unit = "px")]
     pub step_y: f32,
     /// Columns; the output width.
     #[param(default = 16, range(1, 16384))]
@@ -60,16 +60,16 @@ pub struct GridParams {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
 pub struct PatchParams {
     /// Left edge in pixels.
-    #[param(default = 0, range(-16384, 16384))]
+    #[param(default = 0, range(-16384, 16384), unit = "px")]
     pub x: i32,
     /// Top edge in pixels.
-    #[param(default = 0, range(-16384, 16384))]
+    #[param(default = 0, range(-16384, 16384), unit = "px")]
     pub y: i32,
     /// Width in pixels.
-    #[param(default = 32, range(1, 16384))]
+    #[param(default = 32, range(1, 16384), unit = "px")]
     pub width: usize,
     /// Height in pixels.
-    #[param(default = 32, range(1, 16384))]
+    #[param(default = 32, range(1, 16384), unit = "px")]
     pub height: usize,
     /// Pixels outside the frame.
     #[param(default = BorderMode::Clamp)]

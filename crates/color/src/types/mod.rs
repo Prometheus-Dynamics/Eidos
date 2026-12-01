@@ -73,7 +73,7 @@ pub struct ColorAdjustConfig {
     #[param(default = 1.0, range(0.0, 10.0))]
     pub saturation: f32,
     /// Hue rotation in degrees.
-    #[param(default = 0.0, range(-360.0, 360.0))]
+    #[param(default = 0.0, range(-360.0, 360.0), unit = "deg")]
     pub hue_degrees: f32,
 }
 

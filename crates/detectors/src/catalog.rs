@@ -114,10 +114,10 @@ pub struct TrackedDetectorParams {
     #[param(default = true)]
     pub require_dark_border: bool,
     /// Search the whole frame at least every this many frames.
-    #[param(default = 8, range(1, 100000))]
+    #[param(default = 8, range(1, 100000), unit = "frames")]
     pub full_search_every: u32,
     /// Window margin around a track's predicted corners, full-frame pixels.
-    #[param(default = 16.0, range(0.0, 4096.0))]
+    #[param(default = 16.0, range(0.0, 4096.0), unit = "px")]
     pub roi_margin: f32,
     /// Window margin as a fraction of the tag's mean side.
     #[param(default = 0.5, range(0.0, 16.0))]
@@ -129,7 +129,7 @@ pub struct TrackedDetectorParams {
     #[param(default = 32, range(1, 4096))]
     pub max_tracks: usize,
     /// A track missed on more consecutive frames is dropped.
-    #[param(default = 12, range(0, 1000))]
+    #[param(default = 12, range(0, 1000), unit = "frames")]
     pub max_missed_frames: u32,
     /// Grey change of sampled pixels that makes a frame a full search; 0 turns the cue off.
     #[param(default = 24.0, range(0.0, 255.0))]
