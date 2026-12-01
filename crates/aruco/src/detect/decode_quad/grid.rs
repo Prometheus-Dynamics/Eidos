@@ -106,20 +106,24 @@ pub(crate) fn projective_weights(corners: [PointF; 4]) -> Option<[f32; 3]> {
     if det.is_nan() || det.abs() <= 1.0e-6 {
         return None;
     }
-    let w1 = (cx * by - bx * cy) / det;
-    let w3 = (ax * cy - cx * ay) / det;
+    let inv_det = 1.0 / det;
+    let w1 = (cx * by - bx * cy) * inv_det;
+    let w3 = (ax * cy - cx * ay) * inv_det;
     let w2 = w1 + w3 - 1.0;
     if !(w1 > 0.0 && w2 > 0.0 && w3 > 0.0) {
         return None;
     }
     let sum = 1.0 + w1 + w2 + w3;
-    let dx = (p00.x + w1 * p10.x + w2 * p11.x + w3 * p01.x) / sum
-        - 0.25 * (p00.x + p10.x + p11.x + p01.x);
-    let dy = (p00.y + w1 * p10.y + w2 * p11.y + w3 * p01.y) / sum
-        - 0.25 * (p00.y + p10.y + p11.y + p01.y);
-    let d2 = dx * dx + dy * dy;
-    let s = PERSPECTIVE_SHIFT_PX;
-    let k = d2 / (s * s + d2);
+    // Algebraic simplification: `dx = rx / sum`, `dy = ry / sum`, so
+    // `d^2 / (s^2 + d^2) = (rx^2 + ry^2) / ((s * sum)^2 + rx^2 + ry^2)` —
+    // eliminates both `/ sum` divisions (5 -> 2 divisions total).
+    let mean_x = 0.25 * (p00.x + p10.x + p11.x + p01.x);
+    let mean_y = 0.25 * (p00.y + p10.y + p11.y + p01.y);
+    let rx = (p00.x + w1 * p10.x + w2 * p11.x + w3 * p01.x) - sum * mean_x;
+    let ry = (p00.y + w1 * p10.y + w2 * p11.y + w3 * p01.y) - sum * mean_y;
+    let r2 = rx * rx + ry * ry;
+    let s_sum = PERSPECTIVE_SHIFT_PX * sum;
+    let k = r2 / (s_sum * s_sum + r2);
     Some([
         k * (w1 - 1.0) + 1.0,
         k * (w2 - 1.0) + 1.0,
@@ -142,8 +146,96 @@ fn perspective_cell_centres(
     perspective_cell_centres_scalar(corners, sample_size, weights, xs, ys)
 }
 
-/// [`perspective_cell_centres`] in scalar code, one cell at a time.
-#[cfg_attr(all(feature = "neon", target_arch = "aarch64"), allow(dead_code))]
+#[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+#[cold]
+#[inline(never)]
+fn perspective_row_div_fallback(
+    row_nx: &[f32; 9],
+    row_ny: &[f32; 9],
+    row_w: &[f32; 9],
+    sample_size: usize,
+    xs_row: &mut [f32],
+    ys_row: &mut [f32],
+) {
+    for gx in 0..sample_size {
+        let inv = 1.0 / row_w[gx];
+        xs_row[gx] = row_nx[gx] * inv;
+        ys_row[gx] = row_ny[gx] * inv;
+    }
+}
+
+/// [`perspective_cell_centres`] in scalar code using row-linear interpolation
+/// and row-wise Montgomery batch inversion (1 division per row instead of 1 per
+/// cell, and 3x fewer multiplications per cell).
+#[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+fn perspective_cell_centres_scalar(
+    corners: [PointF; 4],
+    sample_size: usize,
+    [w1, w2, w3]: [f32; 3],
+    xs: &mut [f32; MAX_GRID_CELLS],
+    ys: &mut [f32; MAX_GRID_CELLS],
+) {
+    let (p00, p10, p11, p01) = (corners[0], corners[1], corners[2], corners[3]);
+    let inv_n = 1.0 / sample_size as f32;
+    let mut us = [0.0f32; 9];
+    for (gx, slot) in us.iter_mut().enumerate().take(sample_size) {
+        *slot = (gx as f32 + 0.5) * inv_n;
+    }
+    let mut index = 0usize;
+    let mut row_nx = [0.0f32; 9];
+    let mut row_ny = [0.0f32; 9];
+    let mut row_w = [0.0f32; 9];
+    let mut pref = [0.0f32; 9];
+    for gy in 0..sample_size {
+        let v = us[gy];
+        let v1 = 1.0 - v;
+        let v1_w1 = v1 * w1;
+        let v_w2 = v * w2;
+        let v_w3 = v * w3;
+
+        let lw = v1 + v_w3;
+        let dw = (v1_w1 + v_w2) - lw;
+        let lx = v1 * p00.x + v_w3 * p01.x;
+        let dx = (v1_w1 * p10.x + v_w2 * p11.x) - lx;
+        let ly = v1 * p00.y + v_w3 * p01.y;
+        let dy = (v1_w1 * p10.y + v_w2 * p11.y) - ly;
+
+        let mut prod = 1.0f32;
+        for gx in 0..sample_size {
+            let u = us[gx];
+            let w = lw + u * dw;
+            row_nx[gx] = lx + u * dx;
+            row_ny[gx] = ly + u * dy;
+            row_w[gx] = w;
+            pref[gx] = prod;
+            prod *= w;
+        }
+        if prod.is_finite() && prod > 1e-24 && prod < 1e24 {
+            let mut inv_tail = 1.0 / prod;
+            for gx in (0..sample_size).rev() {
+                let inv = pref[gx] * inv_tail;
+                inv_tail *= row_w[gx];
+                xs[index + gx] = row_nx[gx] * inv;
+                ys[index + gx] = row_ny[gx] * inv;
+            }
+        } else {
+            perspective_row_div_fallback(
+                &row_nx,
+                &row_ny,
+                &row_w,
+                sample_size,
+                &mut xs[index..index + sample_size],
+                &mut ys[index..index + sample_size],
+            );
+        }
+        index += sample_size;
+    }
+}
+
+/// [`perspective_cell_centres`] in scalar code, one cell at a time (retained on
+/// AArch64 NEON builds so the NEON parity test checks bit-exact equality).
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[allow(dead_code)]
 fn perspective_cell_centres_scalar(
     corners: [PointF; 4],
     sample_size: usize,

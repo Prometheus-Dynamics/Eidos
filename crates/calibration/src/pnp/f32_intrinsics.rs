@@ -535,15 +535,22 @@ fn solve_zhang_initial_intrinsics_f32(
             }
             let (b11, b22, b13, b23, b33) = (b[0], b[1], b[2], b[3], b[4]);
             if b11 > 1e-6 && b22 > 1e-6 {
-                let cx_s = -b13 / b11;
-                let cy_s = -b23 / b22;
-                let lambda = b33 - (b13 * b13) / b11 - (b23 * b23) / b22;
+                let prod = b11 * b22;
+                let (inv_b11, inv_b22) = if prod.is_finite() && prod > 1e-24 && prod < 1e24 {
+                    let inv_prod = 1.0 / prod;
+                    (b22 * inv_prod, b11 * inv_prod)
+                } else {
+                    (1.0 / b11, 1.0 / b22)
+                };
+                let cx_s = -b13 * inv_b11;
+                let cy_s = -b23 * inv_b22;
+                let lambda = b33 - (b13 * b13) * inv_b11 - (b23 * b23) * inv_b22;
                 if lambda > 1e-6 {
-                    let fx = s * sqrt_nonneg_f32(lambda / b11);
-                    let fy = s * sqrt_nonneg_f32(lambda / b22);
+                    let fx = s * sqrt_nonneg_f32(lambda * inv_b11);
+                    let fy = s * sqrt_nonneg_f32(lambda * inv_b22);
                     let cx = cx0 + s * cx_s;
                     let cy = cy0 + s * cy_s;
-                    let aspect_ok = fx > 0.0 && fy > 0.0 && (fx / fy).clamp(0.5, 2.0) == fx / fy;
+                    let aspect_ok = fx > 0.0 && fy > 0.0 && 0.5 * fy <= fx && fx <= 2.0 * fy;
                     if fx.is_finite()
                         && fy.is_finite()
                         && cx.is_finite()
@@ -639,6 +646,7 @@ fn solve_6x6_multi_rhs_f32<const M: usize>(
     mut a: [[f32; 6]; 6],
     mut b: [[f32; M]; 6],
 ) -> Option<[[f32; M]; 6]> {
+    let mut inv_diag = [0.0f32; 6];
     for col in 0..6 {
         let mut pivot_row = col;
         let mut pivot_abs = a[col][col].abs();
@@ -657,6 +665,7 @@ fn solve_6x6_multi_rhs_f32<const M: usize>(
             b.swap(col, pivot_row);
         }
         let inv_piv = 1.0 / a[col][col];
+        inv_diag[col] = inv_piv;
         for r in (col + 1)..6 {
             let factor = a[r][col] * inv_piv;
             if factor == 0.0 {
@@ -673,13 +682,13 @@ fn solve_6x6_multi_rhs_f32<const M: usize>(
     }
     let mut x = [[0.0f32; M]; 6];
     for r in (0..6).rev() {
-        let inv_diag = 1.0 / a[r][r];
+        let inv_d = inv_diag[r];
         for k in 0..M {
             let mut sum = b[r][k];
             for c in (r + 1)..6 {
                 sum -= a[r][c] * x[c][k];
             }
-            let val = sum * inv_diag;
+            let val = sum * inv_d;
             if !val.is_finite() {
                 return None;
             }
@@ -696,28 +705,17 @@ struct PointJacobiansF32 {
 }
 
 /// Evaluates projection `(u_pred, v_pred)` and both analytic Jacobians
-/// `(j_intr: [[f32; 6]; 2], j_ext: [[f32; 6]; 2])` for one planar point `(X, Y, 0)`.
+/// `(j_intr, j_ext)` given pre-rotated `p_rot`, camera coordinates `(xc, yc)`,
+/// and precomputed `inv_z = 1 / zc`.
 #[inline]
-fn project_and_jacobians_f32(
+fn project_and_jacobians_with_inv_z_f32(
     pt: &PlanarPointObsF32,
-    pose: &ViewPoseF32,
+    p_rot: [f32; 3],
+    xc: f32,
+    yc: f32,
+    inv_z: f32,
     intr: &IntrinsicsParamsF32,
-) -> Option<PointJacobiansF32> {
-    let r = &pose.rotation;
-    let ox = pt.object_xy[0];
-    let oy = pt.object_xy[1];
-    let p_rot = [
-        r[0][0] * ox + r[0][1] * oy,
-        r[1][0] * ox + r[1][1] * oy,
-        r[2][0] * ox + r[2][1] * oy,
-    ];
-    let xc = p_rot[0] + pose.translation[0];
-    let yc = p_rot[1] + pose.translation[1];
-    let zc = p_rot[2] + pose.translation[2];
-    if !zc.is_finite() || zc <= 1e-4 {
-        return None;
-    }
-    let inv_z = 1.0 / zc;
+) -> PointJacobiansF32 {
     let xn = xc * inv_z;
     let yn = yc * inv_z;
     let r2 = xn * xn + yn * yn;
@@ -761,15 +759,16 @@ fn project_and_jacobians_f32(
         ],
     ];
 
-    Some(PointJacobiansF32 {
+    PointJacobiansF32 {
         res: [ru, rv],
         j_intr,
         j_ext,
-    })
+    }
 }
 
 /// Evaluates total weighted cost, raw L2 squared error, max pixel residual,
-/// and total point count across all views.
+/// and total point count across all views, batching `1 / z` 4 points at a time
+/// via Montgomery inversion (single padded loop — zero remainder bloat).
 fn evaluate_cost_f32(
     views: &[BoardViewF32<'_>],
     poses: &[ViewPoseF32],
@@ -785,36 +784,46 @@ fn evaluate_cost_f32(
 
     for (view, pose) in views.iter().zip(poses.iter()) {
         let r = &pose.rotation;
-        for pt in view.points {
-            let ox = pt.object_xy[0];
-            let oy = pt.object_xy[1];
-            let xc = r[0][0] * ox + r[0][1] * oy + pose.translation[0];
-            let yc = r[1][0] * ox + r[1][1] * oy + pose.translation[1];
-            let zc = r[2][0] * ox + r[2][1] * oy + pose.translation[2];
-            if !zc.is_finite() || zc <= 1e-4 {
-                return None;
+        let t = &pose.translation;
+        for chunk in view.points.chunks(4) {
+            let n = chunk.len();
+            let mut xs = [0.0f32; 4];
+            let mut ys = [0.0f32; 4];
+            let mut zs = [1.0f32; 4];
+            for i in 0..n {
+                let ox = chunk[i].object_xy[0];
+                let oy = chunk[i].object_xy[1];
+                xs[i] = r[0][0] * ox + r[0][1] * oy + t[0];
+                ys[i] = r[1][0] * ox + r[1][1] * oy + t[1];
+                let zc = r[2][0] * ox + r[2][1] * oy + t[2];
+                if !zc.is_finite() || zc <= 1e-4 {
+                    return None;
+                }
+                zs[i] = zc;
             }
-            let inv_z = 1.0 / zc;
-            let xn = xc * inv_z;
-            let yn = yc * inv_z;
-            let r2 = xn * xn + yn * yn;
-            let rad = 1.0 + intr.k1 * r2 + intr.k2 * r2 * r2;
-            let ru = intr.fx * (xn * rad) + intr.cx - pt.image_uv[0];
-            let rv = intr.fy * (yn * rad) + intr.cy - pt.image_uv[1];
-            let err2 = ru * ru + rv * rv;
-            if !err2.is_finite() {
-                return None;
+            let inv_z = super::f32_square::inv_z4_f32(zs)?;
+            for i in 0..n {
+                let xn = xs[i] * inv_z[i];
+                let yn = ys[i] * inv_z[i];
+                let r2 = xn * xn + yn * yn;
+                let rad = 1.0 + intr.k1 * r2 + intr.k2 * r2 * r2;
+                let ru = intr.fx * (xn * rad) + intr.cx - chunk[i].image_uv[0];
+                let rv = intr.fy * (yn * rad) + intr.cy - chunk[i].image_uv[1];
+                let err2 = ru * ru + rv * rv;
+                if !err2.is_finite() {
+                    return None;
+                }
+                l2_sum += err2;
+                if err2 > max_r2 {
+                    max_r2 = err2;
+                }
+                weighted_cost += if use_huber {
+                    super::f32_multitag::huber_loss_f32(err2, huber_delta, delta2, false)
+                } else {
+                    0.5 * err2
+                };
+                total_pts += 1;
             }
-            l2_sum += err2;
-            if err2 > max_r2 {
-                max_r2 = err2;
-            }
-            weighted_cost += if use_huber {
-                super::f32_multitag::huber_loss_f32(err2, huber_delta, delta2, false)
-            } else {
-                0.5 * err2
-            };
-            total_pts += 1;
         }
     }
     Some((weighted_cost, l2_sum, max_r2, total_pts))
@@ -834,18 +843,46 @@ fn polish_view_extrinsic_f32(
     for _ in 0..4 {
         let mut h = [[0.0f32; 6]; 6];
         let mut g = [[0.0f32; 1]; 6];
-        for pt in view.points {
-            let Some(PointJacobiansF32 {
-                res, j_ext: j_e, ..
-            }) = project_and_jacobians_f32(pt, pose, intr)
-            else {
+        let r = &pose.rotation;
+        let t = &pose.translation;
+        for chunk in view.points.chunks(4) {
+            let n = chunk.len();
+            let mut p_rots = [[0.0f32; 3]; 4];
+            let mut xs = [0.0f32; 4];
+            let mut ys = [0.0f32; 4];
+            let mut zs = [1.0f32; 4];
+            for i in 0..n {
+                let ox = chunk[i].object_xy[0];
+                let oy = chunk[i].object_xy[1];
+                let pr = [
+                    r[0][0] * ox + r[0][1] * oy,
+                    r[1][0] * ox + r[1][1] * oy,
+                    r[2][0] * ox + r[2][1] * oy,
+                ];
+                let zc = pr[2] + t[2];
+                if !zc.is_finite() || zc <= 1e-4 {
+                    return;
+                }
+                p_rots[i] = pr;
+                xs[i] = pr[0] + t[0];
+                ys[i] = pr[1] + t[1];
+                zs[i] = zc;
+            }
+            let Some(inv_z) = super::f32_square::inv_z4_f32(zs) else {
                 return;
             };
-            for k in 0..2 {
-                for i in 0..6 {
-                    g[i][0] -= j_e[k][i] * res[k];
-                    for j in i..6 {
-                        h[i][j] += j_e[k][i] * j_e[k][j];
+            for i in 0..n {
+                let PointJacobiansF32 {
+                    res, j_ext: j_e, ..
+                } = project_and_jacobians_with_inv_z_f32(
+                    &chunk[i], p_rots[i], xs[i], ys[i], inv_z[i], intr,
+                );
+                for k in 0..2 {
+                    for row in 0..6 {
+                        g[row][0] -= j_e[k][row] * res[k];
+                        for col in row..6 {
+                            h[row][col] += j_e[k][row] * j_e[k][col];
+                        }
                     }
                 }
             }
@@ -874,10 +911,11 @@ fn polish_view_extrinsic_f32(
             && new_cost < cur_cost
         {
             *pose = cand;
-            let rel = (cur_cost - new_cost) / cur_cost.max(1e-12);
+            let improved = cur_cost - new_cost;
+            let stop = improved < 1e-5 * cur_cost.max(1e-12);
             cur_cost = new_cost;
             lambda = (lambda * 0.3).max(1e-5);
-            if rel < 1e-5 {
+            if stop {
                 break;
             }
         } else {
@@ -950,38 +988,70 @@ fn run_schur_lm_f32(
             let mut ga_v = [0.0f32; 6];
             let mut ge_v = [0.0f32; 6];
 
-            for pt in views[v].points {
-                let Some(PointJacobiansF32 {
-                    res,
-                    j_intr: mut j_a,
-                    j_ext: j_e,
-                }) = project_and_jacobians_f32(pt, &poses[v], intr)
-                else {
+            let r = &poses[v].rotation;
+            let t = &poses[v].translation;
+            for chunk in views[v].points.chunks(4) {
+                let n = chunk.len();
+                let mut p_rots = [[0.0f32; 3]; 4];
+                let mut xs = [0.0f32; 4];
+                let mut ys = [0.0f32; 4];
+                let mut zs = [1.0f32; 4];
+                for i in 0..n {
+                    let ox = chunk[i].object_xy[0];
+                    let oy = chunk[i].object_xy[1];
+                    let pr = [
+                        r[0][0] * ox + r[0][1] * oy,
+                        r[1][0] * ox + r[1][1] * oy,
+                        r[2][0] * ox + r[2][1] * oy,
+                    ];
+                    let zc = pr[2] + t[2];
+                    if !zc.is_finite() || zc <= 1e-4 {
+                        ok_views = false;
+                        break;
+                    }
+                    p_rots[i] = pr;
+                    xs[i] = pr[0] + t[0];
+                    ys[i] = pr[1] + t[1];
+                    zs[i] = zc;
+                }
+                if !ok_views {
+                    break;
+                }
+                let Some(inv_z) = super::f32_square::inv_z4_f32(zs) else {
                     ok_views = false;
                     break;
                 };
-                if config.square_pixels {
-                    j_a[1][0] = j_a[1][1];
-                    j_a[1][1] = 0.0;
-                }
-                let weight = if use_huber {
-                    let err2 = res[0] * res[0] + res[1] * res[1];
-                    huber_irls_weight_f32(err2, huber_delta, delta2, false)
-                } else {
-                    1.0
-                };
-                for k in 0..2 {
-                    let wr = weight * res[k];
-                    for i in 0..6 {
-                        let wja = weight * j_a[k][i];
-                        ga_v[i] -= j_a[k][i] * wr;
-                        ge_v[i] -= j_e[k][i] * wr;
-                        for j in i..6 {
-                            u_v[i][j] += wja * j_a[k][j];
-                            v_v[i][j] += weight * j_e[k][i] * j_e[k][j];
-                        }
-                        for j in 0..6 {
-                            w_v[i][j] += wja * j_e[k][j];
+                for i in 0..n {
+                    let PointJacobiansF32 {
+                        res,
+                        j_intr: mut j_a,
+                        j_ext: j_e,
+                    } = project_and_jacobians_with_inv_z_f32(
+                        &chunk[i], p_rots[i], xs[i], ys[i], inv_z[i], intr,
+                    );
+                    if config.square_pixels {
+                        j_a[1][0] = j_a[1][1];
+                        j_a[1][1] = 0.0;
+                    }
+                    let weight = if use_huber {
+                        let err2 = res[0] * res[0] + res[1] * res[1];
+                        huber_irls_weight_f32(err2, huber_delta, delta2, false)
+                    } else {
+                        1.0
+                    };
+                    for k in 0..2 {
+                        let wr = weight * res[k];
+                        for row in 0..6 {
+                            let wja = weight * j_a[k][row];
+                            ga_v[row] -= j_a[k][row] * wr;
+                            ge_v[row] -= j_e[k][row] * wr;
+                            for col in row..6 {
+                                u_v[row][col] += wja * j_a[k][col];
+                                v_v[row][col] += weight * j_e[k][row] * j_e[k][col];
+                            }
+                            for col in 0..6 {
+                                w_v[row][col] += wja * j_e[k][col];
+                            }
                         }
                     }
                 }

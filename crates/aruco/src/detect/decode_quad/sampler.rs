@@ -85,13 +85,14 @@ impl BitGridSampler {
             ));
         }
         let mut packed = [0u8; 7];
+        let inv_sample_size = 1.0 / sample_size as f32;
         for y in 0..marker_size {
             let sample_y = y + border_bits;
-            let v = (sample_y as f32 + 0.5) / sample_size as f32;
+            let v = (sample_y as f32 + 0.5) * inv_sample_size;
             for x in 0..marker_size {
                 let index = y * marker_size + x;
                 let sample_x = x + border_bits;
-                let u = (sample_x as f32 + 0.5) / sample_size as f32;
+                let u = (sample_x as f32 + 0.5) * inv_sample_size;
                 let sample = sample_quad_point(quad, u, v);
                 let sx = sample.x.round() as i32;
                 let sy = sample.y.round() as i32;
@@ -113,12 +114,13 @@ impl BitGridSampler {
     ) -> EidosResult<[u8; 7]> {
         let mut values = [0u8; 49];
         let mut count = 0usize;
+        let inv_sample_size = 1.0 / sample_size as f32;
         for y in 0..marker_size {
             let sample_y = y + border_bits;
-            let v = (sample_y as f32 + 0.5) / sample_size as f32;
+            let v = (sample_y as f32 + 0.5) * inv_sample_size;
             for x in 0..marker_size {
                 let sample_x = x + border_bits;
-                let u = (sample_x as f32 + 0.5) / sample_size as f32;
+                let u = (sample_x as f32 + 0.5) * inv_sample_size;
                 let sample = sample_quad_point(quad, u, v);
                 values[count] =
                     self.sample_cell(rows, sample.x.round() as i32, sample.y.round() as i32)?;
@@ -215,10 +217,11 @@ impl BitGridSampler {
         let mut payload_count = 0usize;
         let mut border_sum = 0u32;
         let mut border_count = 0u32;
+        let inv_sample_size = 1.0 / sample_size as f32;
         for gy in 0..sample_size {
-            let v = (gy as f32 + 0.5) / sample_size as f32;
+            let v = (gy as f32 + 0.5) * inv_sample_size;
             for gx in 0..sample_size {
-                let u = (gx as f32 + 0.5) / sample_size as f32;
+                let u = (gx as f32 + 0.5) * inv_sample_size;
                 let sample = sample_quad_point(quad, u, v);
                 let value =
                     self.sample_cell(rows, sample.x.round() as i32, sample.y.round() as i32)?;
@@ -306,12 +309,13 @@ impl BitGridSampler {
             None
         };
         let mut count = 0usize;
+        let inv_sample_size = 1.0 / sample_size as f32;
         for y in 0..marker_size {
             let sample_y = y + border_bits;
-            let v = (sample_y as f32 + 0.5) / sample_size as f32;
+            let v = (sample_y as f32 + 0.5) * inv_sample_size;
             for x in 0..marker_size {
                 let sample_x = x + border_bits;
-                let u = (sample_x as f32 + 0.5) / sample_size as f32;
+                let u = (sample_x as f32 + 0.5) * inv_sample_size;
                 let sample = match &map {
                     Some(map) => map.sample(u, v),
                     None => sample_quad_point(quad, u, v),
@@ -353,12 +357,13 @@ impl BitGridSampler {
         let max_x = width as i32 - 1;
         let max_y = height as i32 - 1;
         let mut count = 0usize;
+        let inv_sample_size = 1.0 / sample_size as f32;
         for y in 0..marker_size {
             let sample_y = y + border_bits;
-            let v = (sample_y as f32 + 0.5) / sample_size as f32;
+            let v = (sample_y as f32 + 0.5) * inv_sample_size;
             for x in 0..marker_size {
                 let sample_x = x + border_bits;
-                let u = (sample_x as f32 + 0.5) / sample_size as f32;
+                let u = (sample_x as f32 + 0.5) * inv_sample_size;
                 let sample = map.sample(u, v);
                 values[count] = mean3x3_clamped_contiguous(
                     data,
@@ -459,39 +464,44 @@ fn pack_values_with_threshold(values: &[u8], threshold: u8) -> [u8; 7] {
     packed
 }
 
+/// Exact integer Otsu threshold (`values.len() <= 49`, zero float divisions).
 fn otsu_threshold(values: &[u8]) -> Option<u8> {
     if values.is_empty() {
         return None;
     }
-    let mut hist = [0u32; 256];
-    for value in values {
-        hist[*value as usize] += 1;
+    let mut present = [0u32; 8];
+    let mut hist = [0u8; 256];
+    let mut sum_all = 0u32;
+    for &value in values {
+        present[usize::from(value >> 5)] |= 1u32 << (value & 31);
+        hist[usize::from(value)] = hist[usize::from(value)].saturating_add(1);
+        sum_all += u32::from(value);
     }
-    let total = values.len() as f32;
-    let mut sum_all = 0f32;
-    for (level, count) in hist.iter().enumerate() {
-        sum_all += level as f32 * *count as f32;
-    }
-    let mut weight_bg = 0f32;
-    let mut sum_bg = 0f32;
+    let total = values.len() as u32;
+    let mut weight_bg = 0u32;
+    let mut sum_bg = 0u32;
     let mut best_level = None;
-    let mut best_between = -1f32;
-    for (level, count) in hist.iter().enumerate() {
-        weight_bg += *count as f32;
-        if weight_bg == 0.0 {
-            continue;
-        }
-        let weight_fg = total - weight_bg;
-        if weight_fg == 0.0 {
-            break;
-        }
-        sum_bg += level as f32 * *count as f32;
-        let mean_bg = sum_bg / weight_bg;
-        let mean_fg = (sum_all - sum_bg) / weight_fg;
-        let between = weight_bg * weight_fg * (mean_bg - mean_fg).powi(2);
-        if between > best_between {
-            best_between = between;
-            best_level = Some(level as u8);
+    let mut best_num = 0u64;
+    let mut best_denom = 1u64;
+    for (word_index, mut word) in present.into_iter().enumerate() {
+        while word != 0 {
+            let level = (word_index * 32 + word.trailing_zeros() as usize) as u8;
+            word &= word - 1;
+            let count = u32::from(hist[usize::from(level)]);
+            weight_bg += count;
+            let weight_fg = total - weight_bg;
+            if weight_fg == 0 {
+                break;
+            }
+            sum_bg += u32::from(level) * count;
+            let diff = (sum_bg * total).abs_diff(sum_all * weight_bg);
+            let num = u64::from(diff) * u64::from(diff);
+            let denom = u64::from(weight_bg * weight_fg);
+            if best_level.is_none() || num * best_denom > best_num * denom {
+                best_num = num;
+                best_denom = denom;
+                best_level = Some(level);
+            }
         }
     }
     best_level
@@ -546,8 +556,9 @@ impl PerspectiveQuadMap {
         if denom.abs() <= 1.0e-6 {
             return None;
         }
-        let a31 = (dx3 * dy2 - dx2 * dy3) / denom;
-        let a32 = (dx1 * dy3 - dx3 * dy1) / denom;
+        let inv_denom = 1.0 / denom;
+        let a31 = (dx3 * dy2 - dx2 * dy3) * inv_denom;
+        let a32 = (dx1 * dy3 - dx3 * dy1) * inv_denom;
         Some(Self {
             a11: p10.x - p00.x + a31 * p10.x,
             a12: p01.x - p00.x + a32 * p01.x,

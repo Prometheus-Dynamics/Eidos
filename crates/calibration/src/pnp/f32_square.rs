@@ -136,6 +136,12 @@ pub(super) fn inv_z8_f32(z: [f32; 8]) -> Option<[f32; 8]> {
     ])
 }
 
+#[cold]
+#[inline(never)]
+fn inv_z4_fallback_f32(z: [f32; 4]) -> [f32; 4] {
+    [1.0 / z[0], 1.0 / z[1], 1.0 / z[2], 1.0 / z[3]]
+}
+
 /// 4-way batch reciprocal (`[1/z0, 1/z1, 1/z2, 1/z3]`) using Montgomery's trick
 /// (1 `fdiv.s` + 8 `fmul.s` instead of 4 `fdiv.s`). Returns `None` if any `z`
 /// is non-finite or `<= 1e-6`.
@@ -154,7 +160,7 @@ pub(super) fn inv_z4_f32(z: [f32; 4]) -> Option<[f32; 4]> {
         let inv_23 = inv_all * p01;
         Some([inv_01 * z1, inv_01 * z0, inv_23 * z3, inv_23 * z2])
     } else {
-        Some([1.0 / z0, 1.0 / z1, 1.0 / z2, 1.0 / z3])
+        Some(inv_z4_fallback_f32(z))
     }
 }
 

@@ -62,6 +62,36 @@ pub fn rescale_quads_subpixel(
     }
 }
 
+#[cold]
+#[inline(never)]
+fn inv4_fallback(v: [f32; 4]) -> [f32; 4] {
+    [1.0 / v[0], 1.0 / v[1], 1.0 / v[2], 1.0 / v[3]]
+}
+
+#[cold]
+#[inline(never)]
+fn offset_outline_corners_fallback(
+    corners: [PointF; 4],
+    lines: [(PointF, PointF); 4],
+    crosses: [f32; 4],
+    valid: [bool; 4],
+) -> [PointF; 4] {
+    let mut grown = corners;
+    for i in 0..4 {
+        if !valid[i] {
+            continue;
+        }
+        let (p, d) = lines[(i + 3) & 3];
+        let (q, e) = lines[i];
+        let t = ((q.x - p.x) * e.y - (q.y - p.y) * e.x) / crosses[i];
+        grown[i] = PointF {
+            x: d.x * t + p.x,
+            y: d.y * t + p.y,
+        };
+    }
+    grown
+}
+
 /// `corners` with every side moved `offset` outward (away from the inside
 /// of the quad, whichever its winding).
 pub(crate) fn offset_outline(corners: [PointF; 4], offset: f32) -> [PointF; 4] {
@@ -105,12 +135,7 @@ pub(crate) fn offset_outline(corners: [PointF; 4], offset: f32) -> [PointF; 4] {
                 inv23 * lengths[2],
             ]
         } else {
-            [
-                1.0 / lengths[0],
-                1.0 / lengths[1],
-                1.0 / lengths[2],
-                1.0 / lengths[3],
-            ]
+            inv4_fallback(lengths)
         }
     };
     let mut lines = [(PointF::default(), PointF::default()); 4];
@@ -139,7 +164,6 @@ pub(crate) fn offset_outline(corners: [PointF; 4], offset: f32) -> [PointF; 4] {
         crosses[i] = cross;
         valid[i] = cross.abs() >= 1e-4;
     }
-    let mut grown = corners;
     if valid[0] && valid[1] && valid[2] && valid[3] {
         // Common path: batch all 4 corner intersection reciprocals (1 division instead of 4).
         let p01 = crosses[0] * crosses[1];
@@ -155,6 +179,7 @@ pub(crate) fn offset_outline(corners: [PointF; 4], offset: f32) -> [PointF; 4] {
                 inv23 * crosses[3],
                 inv23 * crosses[2],
             ];
+            let mut grown = corners;
             for i in 0..4 {
                 let (p, d) = lines[(i + 3) & 3];
                 let (q, e) = lines[i];
@@ -167,17 +192,5 @@ pub(crate) fn offset_outline(corners: [PointF; 4], offset: f32) -> [PointF; 4] {
             return grown;
         }
     }
-    for i in 0..4 {
-        if !valid[i] {
-            continue;
-        }
-        let (p, d) = lines[(i + 3) & 3];
-        let (q, e) = lines[i];
-        let t = ((q.x - p.x) * e.y - (q.y - p.y) * e.x) / crosses[i];
-        grown[i] = PointF {
-            x: d.x * t + p.x,
-            y: d.y * t + p.y,
-        };
-    }
-    grown
+    offset_outline_corners_fallback(corners, lines, crosses, valid)
 }

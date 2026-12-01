@@ -143,10 +143,11 @@ fn sample_detection_grid(
     let mut border_count = 0usize;
     let mut payload = [0u8; 16];
     let mut payload_count = 0usize;
+    const INV_6: f32 = 1.0 / 6.0;
     for gy in 0..6 {
-        let v = (gy as f32 + 0.5) / 6.0;
+        let v = (gy as f32 + 0.5) * INV_6;
         for gx in 0..6 {
-            let u = (gx as f32 + 0.5) / 6.0;
+            let u = (gx as f32 + 0.5) * INV_6;
             let point = point_quad_i_sample_bilinear(quad.corners, u, v);
             let value = mean3x3_clamped_u8(
                 data,

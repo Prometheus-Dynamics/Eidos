@@ -235,6 +235,12 @@ fn init_pose_from_homography_f32(
     inv_fy: f32,
     dist: Option<&CameraDistortionF32>,
 ) -> Option<Se3F32> {
+    // Stack cache of undistorted normalized rays (`64` corners = `16` tags = `512 B`)
+    // avoids running iterative Brown-Conrady undistortion 3x per corner.
+    const RAY_CACHE_CAP: usize = 64;
+    let mut ray_cache = [[0.0f32; 2]; RAY_CACHE_CAP];
+    let mut cached_all = true;
+
     let (mut ox_mean, mut oy_mean, mut rx_mean, mut ry_mean) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
     let mut n_pts = 0usize;
     for tag in tags {
@@ -245,6 +251,11 @@ fn init_pose_from_homography_f32(
             let ray = pixel_to_normalized_ray_f32(tag.image_corners[i], intr, inv_fx, inv_fy, dist);
             if !(ray[0] + ray[1]).is_finite() {
                 return None;
+            }
+            if n_pts < RAY_CACHE_CAP {
+                ray_cache[n_pts] = ray;
+            } else {
+                cached_all = false;
             }
             ox_mean += tag.object_corners[i][0];
             oy_mean += tag.object_corners[i][1];
@@ -263,6 +274,7 @@ fn init_pose_from_homography_f32(
     ry_mean *= inv_n;
 
     let (mut obj_dist, mut ray_dist) = (0.0f32, 0.0f32);
+    let mut idx = 0usize;
     for tag in tags {
         if !tag_is_valid(tag) {
             continue;
@@ -271,10 +283,15 @@ fn init_pose_from_homography_f32(
             let dx = tag.object_corners[i][0] - ox_mean;
             let dy = tag.object_corners[i][1] - oy_mean;
             obj_dist += sqrt_nonneg_f32(dx * dx + dy * dy);
-            let ray = pixel_to_normalized_ray_f32(tag.image_corners[i], intr, inv_fx, inv_fy, dist);
+            let ray = if cached_all {
+                ray_cache[idx]
+            } else {
+                pixel_to_normalized_ray_f32(tag.image_corners[i], intr, inv_fx, inv_fy, dist)
+            };
             let ux = ray[0] - rx_mean;
             let uy = ray[1] - ry_mean;
             ray_dist += sqrt_nonneg_f32(ux * ux + uy * uy);
+            idx += 1;
         }
     }
     obj_dist *= inv_n;
@@ -284,10 +301,17 @@ fn init_pose_from_homography_f32(
     }
 
     const SQRT2: f32 = core::f32::consts::SQRT_2;
-    let s_obj = SQRT2 / obj_dist;
-    let s_ray = SQRT2 / ray_dist;
+    const INV_SQRT2: f32 = core::f32::consts::FRAC_1_SQRT_2;
+    let dist_prod = obj_dist * ray_dist;
+    let (s_obj, s_ray) = if dist_prod.is_finite() && dist_prod > 1e-24 && dist_prod < 1e24 {
+        let inv_prod = SQRT2 / dist_prod;
+        (ray_dist * inv_prod, obj_dist * inv_prod)
+    } else {
+        (SQRT2 / obj_dist, SQRT2 / ray_dist)
+    };
 
     let mut ata = [[0.0f32; 9]; 9];
+    let mut idx = 0usize;
     for tag in tags {
         if !tag_is_valid(tag) {
             continue;
@@ -295,7 +319,12 @@ fn init_pose_from_homography_f32(
         for i in 0..4 {
             let x = (tag.object_corners[i][0] - ox_mean) * s_obj;
             let y = (tag.object_corners[i][1] - oy_mean) * s_obj;
-            let ray = pixel_to_normalized_ray_f32(tag.image_corners[i], intr, inv_fx, inv_fy, dist);
+            let ray = if cached_all {
+                ray_cache[idx]
+            } else {
+                pixel_to_normalized_ray_f32(tag.image_corners[i], intr, inv_fx, inv_fy, dist)
+            };
+            idx += 1;
             let u = (ray[0] - rx_mean) * s_ray;
             let v = (ray[1] - ry_mean) * s_ray;
 
@@ -328,7 +357,7 @@ fn init_pose_from_homography_f32(
         [0.0, s_obj, -s_obj * oy_mean],
         [0.0, 0.0, 1.0],
     ];
-    let inv_s_ray = 1.0 / s_ray;
+    let inv_s_ray = ray_dist * INV_SQRT2;
     let t_ray_inv = [
         [inv_s_ray, 0.0, rx_mean],
         [0.0, inv_s_ray, ry_mean],

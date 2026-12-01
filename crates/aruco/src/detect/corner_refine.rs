@@ -1883,6 +1883,7 @@ fn principal_unit_dir(sxx: f32, sxy: f32, syy: f32) -> PointF {
     }
 }
 
+#[cfg(test)]
 fn intersect(first: Line, second: Line) -> Option<PointF> {
     let (p, d) = (first.point, first.dir);
     let (q, e) = (second.point, second.dir);
@@ -2167,6 +2168,7 @@ fn lobe_pass(
     let mut buffers = LobeBuffers::new();
     let (mut width_sum, mut width_n) = (0.0f32, 0usize);
     let (mut noise_sum, mut noise_n) = (0.0f32, 0u32);
+    let inv_spacing = 1.0 / spacing;
     for side in 0..4 {
         let (a, b) = (corners[side & 3], corners[(side + 1) & 3]);
         let length = distance(a, b);
@@ -2194,17 +2196,18 @@ fn lobe_pass(
         }
         // Keep the blurred corner regions out: the side's ends lose a
         // ramp width (at least 5 % of the side).
-        let margin = (blur / length).clamp(0.05, 0.2);
+        let margin = (blur * inv_length).clamp(0.05, 0.2);
         let span = 1.0 - 2.0 * margin;
         let samples =
-            ((length * span / spacing) as usize).clamp(8, max_samples.min(MAX_SIDE_SAMPLES));
+            ((length * span * inv_spacing) as usize).clamp(8, max_samples.min(MAX_SIDE_SAMPLES));
+        let step_t = span / samples as f32;
         let mut count = 0usize;
         let mut k = 0usize;
         while k < samples {
             let group = (samples - k).min(4);
             let mut centres = [PointF::default(); 4];
             for (i, centre) in centres.iter_mut().enumerate().take(group) {
-                let t = margin + span * ((k + i) as f32 + 0.5) / samples as f32;
+                let t = margin + step_t * ((k + i) as f32 + 0.5);
                 *centre = PointF {
                     x: (b.x - a.x) * t + a.x,
                     y: (b.y - a.y) * t + a.y,
@@ -2254,14 +2257,7 @@ fn lobe_pass(
         }
         lines[side] = line;
     }
-    let mut refined = [PointF::default(); 4];
-    for corner in 0..4 {
-        let point = intersect(lines[(corner + 3) % 4], lines[corner])?;
-        if distance(point, corners[corner]) > 2.0 * radius + 1.0 {
-            return None;
-        }
-        refined[corner] = point;
-    }
+    let refined = intersect_four_sides(corners, lines, 2.0 * radius + 1.0)?;
     let width = if width_n > 0 {
         width_sum / width_n as f32
     } else {
@@ -2362,8 +2358,9 @@ fn lobe_edge(
     noise: Option<f32>,
     buffer: &mut [f32; 2 * MAX_PROFILE],
 ) -> Option<LobeEdge> {
-    let cell = min_side / 8.0;
-    let n = ((2.0 * radius / LOBE_STEP) as usize + 1).min(MAX_PROFILE);
+    const INV_LOBE_STEP: f32 = 1.0 / LOBE_STEP;
+    let cell = min_side * 0.125;
+    let n = ((2.0 * radius * INV_LOBE_STEP) as usize + 1).min(MAX_PROFILE);
     if n < 3 {
         return None;
     }
@@ -2477,7 +2474,11 @@ fn unit_square_to_quad(q: [PointF; 4]) -> [f32; 9] {
     let (dx1, dx2, dy1, dy2) = (x1 - x2, x3 - x2, y1 - y2, y3 - y2);
     let den = dx1 * dy2 - dx2 * dy1;
     let (g, h) = if den.abs() > 1e-9 {
-        ((sx * dy2 - dx2 * sy) / den, (dx1 * sy - sx * dy1) / den)
+        let inv_den = 1.0 / den;
+        (
+            (sx * dy2 - dx2 * sy) * inv_den,
+            (dx1 * sy - sx * dy1) * inv_den,
+        )
     } else {
         (0.0, 0.0)
     };
@@ -2637,48 +2638,10 @@ const LOBE_SPACING: f32 = 1.5;
 const FINAL_SAMPLES: usize = 64;
 
 /// Moves every side of the convex quad outward by `d` pixels.
+#[cold]
+#[inline(never)]
 fn grow_quad(q: [PointF; 4], d: f32) -> [PointF; 4] {
-    let centre = PointF {
-        x: (q[0].x + q[1].x + q[2].x + q[3].x) * 0.25,
-        y: (q[0].y + q[1].y + q[2].y + q[3].y) * 0.25,
-    };
-    let mut lines = [Line {
-        point: PointF::default(),
-        dir: PointF::default(),
-    }; 4];
-    for k in 0..4 {
-        let (a, b) = (q[k], q[(k + 1) % 4]);
-        let length = distance(a, b);
-        let inv_length = 1.0 / length;
-        let dir = PointF {
-            x: (b.x - a.x) * inv_length,
-            y: (b.y - a.y) * inv_length,
-        };
-        let mut normal = PointF {
-            x: dir.y,
-            y: -dir.x,
-        };
-        if (a.x - centre.x) * normal.x + (a.y - centre.y) * normal.y < 0.0 {
-            normal = PointF {
-                x: -normal.x,
-                y: -normal.y,
-            };
-        }
-        lines[k] = Line {
-            point: PointF {
-                x: a.x + normal.x * d,
-                y: a.y + normal.y * d,
-            },
-            dir,
-        };
-    }
-    let mut out = q;
-    for k in 0..4 {
-        if let Some(p) = intersect(lines[(k + 3) % 4], lines[k]) {
-            out[k] = p;
-        }
-    }
-    out
+    crate::subpixel_quads::offset_outline(q, d)
 }
 
 #[cfg(test)]
