@@ -522,7 +522,7 @@ pub fn judge_views(session: &mut TargetSession, found: &[TargetView]) -> Calibra
     id = "eidos:calibration.camera",
     summary = "Camera calibration from a planar target (chessboard, ChArUco or tags, with a layout optional): views kept per frame, coverage, a solve with its checks",
     inputs(
-        port(name = frame, type_key = "styx:frame"),
+        "frame",
         "target",
         "prior",
         "solve",

@@ -544,7 +544,7 @@ pub struct DetectPointsState {
 #[node(
     id = "eidos:features.detect_points",
     summary = "Grid-spread corners of the frame (Shi-Tomasi, Harris or FAST) as image points, at least a minimum distance apart",
-    inputs(port(name = frame, type_key = "styx:frame"), "mask"),
+    inputs("frame", "mask"),
     outputs("points"),
     state(DetectPointsState),
     shareable
@@ -758,7 +758,7 @@ pub struct FeatureTracksState {
 #[node(
     id = "eidos:features.track",
     summary = "Feature tracks: LK-tracked corners with stable ids, failed points dropped, empty grid cells replenished",
-    inputs(port(name = frame, type_key = "styx:frame"), "mask", config = FeatureLkConfig),
+    inputs("frame", "mask", config = FeatureLkConfig),
     outputs("tracks"),
     state(FeatureTracksState)
 )]

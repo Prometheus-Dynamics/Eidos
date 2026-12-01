@@ -125,7 +125,7 @@ pub struct DecodeState {
 #[node(
     id = "eidos:aruco.decode",
     summary = "ArUco/AprilTag decode: bit-grid sampling and dictionary lookup",
-    inputs(port(name = frame, type_key = "styx:frame"), "quads", config = DecodeConfig),
+    inputs("frame", "quads", config = DecodeConfig),
     outputs("detections"),
     state(DecodeState),
     shareable
@@ -282,7 +282,7 @@ pub struct ValidateState {
 #[node(
     id = "eidos:aruco.validate",
     summary = "ArUco/AprilTag marker validation gates",
-    inputs(port(name = frame, type_key = "styx:frame"), "detections", config = ValidateConfig),
+    inputs("frame", "detections", config = ValidateConfig),
     outputs("detections", "rejected"),
     state(ValidateState),
     shareable
@@ -439,7 +439,7 @@ pub struct RefineState {
 #[node(
     id = "eidos:aruco.refine",
     summary = "ArUco/AprilTag sub-pixel corner refinement",
-    inputs(port(name = frame, type_key = "styx:frame"), "detections", config = RefineConfig),
+    inputs("frame", "detections", config = RefineConfig),
     outputs("refined_corners"),
     state(RefineState),
     shareable

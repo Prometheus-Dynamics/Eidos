@@ -2279,7 +2279,7 @@ fn bump_epoch(state: &mut DenseState) {
 #[node(
     id = "eidos:dense.map",
     summary = "Dense reconstruction: keyframe plane sweeps from the posed frames, fused into a bounded TSDF with a rate-limited mesh",
-    inputs(port(name = frame, type_key = "styx:frame"), "pose", "calibration", config = DenseConfig),
+    inputs("frame", "pose", "calibration", config = DenseConfig),
     outputs("timing", "depth", "mesh_chunk", "transforms", "status"),
     state(DenseState)
 )]

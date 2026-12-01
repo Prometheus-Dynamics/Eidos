@@ -1642,7 +1642,7 @@ fn log_output(
     id = "eidos:mapping.live_map",
     summary = "Live mapper: camera pose and a growing map from tags and features, with per-tick deltas and rate-limited snapshots",
     inputs(
-        port(name = frame, type_key = "styx:frame"),
+        "frame",
         "calibration",
         "detections",
         "rejected",

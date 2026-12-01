@@ -85,7 +85,7 @@ fn empty_mask() -> Mask {
     }
 }
 
-#[node(id = "eidos:aruco.mask_prep", inputs(port(name = frame, type_key = "styx:frame"), port(name = level, type_key = "styx:frame"), config = MaskPrepConfig), outputs("mask"), state(SlotMask))]
+#[node(id = "eidos:aruco.mask_prep", inputs("frame", "level", config = MaskPrepConfig), outputs("mask"), state(SlotMask))]
 fn shadow_mask_prep(
     _frame: &StyxFrame,
     _level: Option<&StyxFrame>,
@@ -95,7 +95,7 @@ fn shadow_mask_prep(
     Ok(state.get(empty_mask))
 }
 
-#[node(id = "eidos:aruco.mask_prep_runs", inputs(port(name = frame, type_key = "styx:frame"), port(name = level, type_key = "styx:frame"), config = MaskPrepConfig), outputs("runs"), state(SlotRuns))]
+#[node(id = "eidos:aruco.mask_prep_runs", inputs("frame", "level", config = MaskPrepConfig), outputs("runs"), state(SlotRuns))]
 fn shadow_mask_prep_runs(
     _frame: &StyxFrame,
     _level: Option<&StyxFrame>,
@@ -133,7 +133,7 @@ fn shadow_quads_from_runs(
     }))
 }
 
-#[node(id = "eidos:aruco.decode", inputs(port(name = frame, type_key = "styx:frame"), "quads", config = DecodeConfig), outputs("detections"), state(SlotDetections))]
+#[node(id = "eidos:aruco.decode", inputs("frame", "quads", config = DecodeConfig), outputs("detections"), state(SlotDetections))]
 fn shadow_decode(
     _frame: &StyxFrame,
     _quads: &Quads,
@@ -151,7 +151,7 @@ struct ShadowValidateState {
 
 #[node(
     id = "eidos:aruco.validate",
-    inputs(port(name = frame, type_key = "styx:frame"), "detections", config = ValidateConfig),
+    inputs("frame", "detections", config = ValidateConfig),
     outputs("detections", "rejected"),
     state(ShadowValidateState)
 )]
@@ -167,7 +167,7 @@ fn shadow_validate(
     ))
 }
 
-#[node(id = "eidos:aruco.refine", inputs(port(name = frame, type_key = "styx:frame"), "detections", config = RefineConfig), outputs("refined_corners"), state(SlotRefinedCorners))]
+#[node(id = "eidos:aruco.refine", inputs("frame", "detections", config = RefineConfig), outputs("refined_corners"), state(SlotRefinedCorners))]
 fn shadow_refine(
     _frame: &StyxFrame,
     _detections: &Detections,
@@ -262,13 +262,13 @@ struct ShadowTrackPlanState {
 
 #[node(
     id = "eidos:detectors.track_plan",
-    inputs(port(name = frame, type_key = "styx:frame"), config = TrackedGroupConfig),
+    inputs("frame", config = TrackedGroupConfig),
     outputs(
         "track",
-        port(name = full_frame, type_key = "styx:frame"),
+        "full_frame",
         "windows",
         "probation",
-        port(name = search_frame, type_key = "styx:frame"),
+        "search_frame",
         "sliced_quads",
         "coarse_windows",
         "band_windows"
@@ -324,7 +324,7 @@ fn shadow_track_plan(
 #[node(
     id = "eidos:detectors.track_windows",
     inputs(
-        port(name = frame, type_key = "styx:frame"),
+        "frame",
         "windows",
         "full_quads",
         "sliced_quads",
@@ -357,7 +357,7 @@ struct ShadowTrackLossState {
 
 #[node(
     id = "eidos:detectors.track_probation",
-    inputs(port(name = frame, type_key = "styx:frame"), "track", "probation"),
+    inputs("frame", "track", "probation"),
     outputs("detections", "rejected", "refined_corners")
 )]
 #[allow(clippy::type_complexity)]
@@ -379,7 +379,7 @@ fn shadow_track_probation(
 #[node(
     id = "eidos:detectors.track_loss",
     inputs(
-        port(name = frame, type_key = "styx:frame"),
+        "frame",
         "track",
         "windows",
         "detections",
@@ -387,12 +387,7 @@ fn shadow_track_probation(
         "probation_detections",
         "probation_refined_corners"
     ),
-    outputs(
-        port(name = second_frame, type_key = "styx:frame"),
-        "recovery_windows",
-        port(name = full_frame, type_key = "styx:frame"),
-        "second_pass"
-    ),
+    outputs("second_frame", "recovery_windows", "full_frame", "second_pass"),
     state(ShadowTrackLossState)
 )]
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -428,7 +423,7 @@ fn shadow_track_loss(
 #[node(
     id = "eidos:detectors.track_coarse",
     inputs(
-        port(name = frame, type_key = "styx:frame"),
+        "frame",
         "track",
         "windows",
         "second_pass",
@@ -463,10 +458,10 @@ fn shadow_track_coarse(
 #[node(
     id = "eidos:detectors.track_fine_windows",
     inputs(
-        port(name = frame, type_key = "styx:frame"),
+        "frame",
         "track",
         "windows",
-        port(name = full_frame, type_key = "styx:frame"),
+        "full_frame",
         "detections",
         "rejected",
         "refined_corners"
@@ -488,12 +483,7 @@ fn shadow_track_fine_windows(
 
 #[node(
     id = "eidos:detectors.track_fine_band",
-    inputs(
-        port(name = frame, type_key = "styx:frame"),
-        "track",
-        "windows",
-        "second_pass"
-    ),
+    inputs("frame", "track", "windows", "second_pass"),
     outputs("detections", "rejected", "refined_corners")
 )]
 #[allow(clippy::type_complexity)]
@@ -533,7 +523,7 @@ fn shadow_track_fine_band(
         "band_detections",
         "band_rejected",
         "band_refined_corners",
-        port(name = full_frame, type_key = "styx:frame"),
+        "full_frame",
         "full_rejected"
     ),
     outputs("detections", "rejected", "refined_corners"),
@@ -927,12 +917,12 @@ fn tracked_stage_nodes_allocate_nothing_in_eidos_code_per_frame() {
 // Config ports cost nothing per frame: a node reading a derived config
 // (with an enum constant) allocates exactly what one without config does.
 
-#[node(id = "probe:probe.plain", inputs(port(name = frame, type_key = "styx:frame")), outputs(port(name = frame, type_key = "styx:frame")))]
+#[node(id = "probe:probe.plain", inputs("frame"), outputs("frame"))]
 fn probe_plain(frame: &StyxFrame) -> Result<StyxFrame, Fault> {
     Ok(frame.clone())
 }
 
-#[node(id = "probe:probe.configured", inputs(port(name = frame, type_key = "styx:frame"), config = DecodeConfig), outputs(port(name = frame, type_key = "styx:frame")))]
+#[node(id = "probe:probe.configured", inputs("frame", config = DecodeConfig), outputs("frame"))]
 fn probe_configured(frame: &StyxFrame, config: DecodeConfig) -> Result<StyxFrame, Fault> {
     assert_eq!(config.dictionary, Dictionary::AprilTag36h11);
     assert_eq!(config.sampler, Sampler::Point);

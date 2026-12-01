@@ -461,8 +461,8 @@ pub struct MaskPrepState {
     id = "eidos:aruco.mask_prep",
     summary = "ArUco mask prep: adaptive-mean threshold into a byte mask",
     inputs(
-        port(name = frame, type_key = "styx:frame"),
-        port(name = level, type_key = "styx:frame"),
+        "frame",
+        "level",
         config = MaskPrepConfig
     ),
     outputs("mask"),
@@ -528,8 +528,8 @@ pub struct MaskPrepRunsState {
     id = "eidos:aruco.mask_prep_runs",
     summary = "ArUco mask prep: adaptive-mean threshold into foreground runs",
     inputs(
-        port(name = frame, type_key = "styx:frame"),
-        port(name = level, type_key = "styx:frame"),
+        "frame",
+        "level",
         config = MaskPrepConfig
     ),
     outputs("runs"),

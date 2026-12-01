@@ -251,13 +251,13 @@ pub struct TrackPlanState {
 #[node(
     id = "eidos:detectors.track_plan",
     summary = "Tracked tag detection, stage 1: full search or windows around the tracks, from the tracker and the change cue",
-    inputs(port(name = frame, type_key = "styx:frame"), config = TrackedGroupConfig),
+    inputs("frame", config = TrackedGroupConfig),
     outputs(
         "track",
-        port(name = full_frame, type_key = "styx:frame"),
+        "full_frame",
         "windows",
         "probation",
-        port(name = search_frame, type_key = "styx:frame"),
+        "search_frame",
         // inactive on next until Styx row progress (B2); never written
         "sliced_quads",
         "coarse_windows",
@@ -537,7 +537,7 @@ impl TrackWindowsConfig {
     id = "eidos:detectors.track_windows",
     summary = "Tracked tag detection: candidate quads inside the track windows only",
     inputs(
-        port(name = frame, type_key = "styx:frame"),
+        "frame",
         "windows",
         "full_quads",
         // inactive on next until Styx row progress (B2); never written
@@ -663,7 +663,7 @@ pub struct TrackLossState {
     id = "eidos:detectors.track_loss",
     summary = "Tracked tag detection: recovery windows around missed tracks, or a full search of the same frame",
     inputs(
-        port(name = frame, type_key = "styx:frame"),
+        "frame",
         "track",
         "windows",
         "detections",
@@ -671,12 +671,7 @@ pub struct TrackLossState {
         "probation_detections",
         "probation_refined_corners"
     ),
-    outputs(
-        port(name = second_frame, type_key = "styx:frame"),
-        "recovery_windows",
-        port(name = full_frame, type_key = "styx:frame"),
-        "second_pass"
-    ),
+    outputs("second_frame", "recovery_windows", "full_frame", "second_pass"),
     state(TrackLossState)
 )]
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -797,7 +792,7 @@ pub struct TrackProbationState {
 #[node(
     id = "eidos:detectors.track_probation",
     summary = "Tracked tag detection: windows around the quads the last full search turned away",
-    inputs(port(name = frame, type_key = "styx:frame"), "track", "probation"),
+    inputs("frame", "track", "probation"),
     outputs("detections", "rejected", "refined_corners"),
     state(TrackProbationState)
 )]
@@ -885,7 +880,7 @@ pub struct TrackCoarseState {
     id = "eidos:detectors.track_coarse",
     summary = "Tracked tag detection: candidate quads on the coarse level, on the first tracked frame after each full search",
     inputs(
-        port(name = frame, type_key = "styx:frame"),
+        "frame",
         "track",
         "windows",
         "second_pass",
@@ -1115,10 +1110,10 @@ pub struct TrackFineWindowsState {
     id = "eidos:detectors.track_fine_windows",
     summary = "Tracked tag detection: full-resolution windows of the small tracks the level does not read",
     inputs(
-        port(name = frame, type_key = "styx:frame"),
+        "frame",
         "track",
         "windows",
-        port(name = full_frame, type_key = "styx:frame"),
+        "full_frame",
         "detections",
         "rejected",
         "refined_corners"
@@ -1227,12 +1222,7 @@ pub struct TrackFineBandState {
 #[node(
     id = "eidos:detectors.track_fine_band",
     summary = "Tracked tag detection: one full-resolution band of the frame on a light tracked frame",
-    inputs(
-        port(name = frame, type_key = "styx:frame"),
-        "track",
-        "windows",
-        "second_pass"
-    ),
+    inputs("frame", "track", "windows", "second_pass"),
     outputs("detections", "rejected", "refined_corners"),
     state(TrackFineBandState)
 )]
@@ -1321,7 +1311,7 @@ pub fn track_fine_band(
         "band_detections",
         "band_rejected",
         "band_refined_corners",
-        port(name = full_frame, type_key = "styx:frame"),
+        "full_frame",
         "full_rejected"
     ),
     outputs("detections", "rejected", "refined_corners"),
