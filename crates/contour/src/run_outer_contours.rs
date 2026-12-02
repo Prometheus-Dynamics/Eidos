@@ -1384,50 +1384,75 @@ fn gather_kept_runs(
     if span_runs == 0 {
         return 0;
     }
-    // Pre-size once to `span_runs` so the inner scan writes branchlessly with
-    // zero per-run capacity checks and zero mispredicted `root != u32::MAX`
-    // branches.
-    if kept.len() < span_runs {
-        kept.resize(span_runs, (0, 0));
-    }
-    if roots.len() < span_runs {
-        roots.resize(span_runs, 0);
-    }
-    let kept_ptr = kept.as_mut_ptr();
-    let roots_ptr = roots.as_mut_ptr();
-    let ros_ptr = root_of_set.as_ptr();
-    let ros_len = root_of_set.len();
-    let mut out = 0usize;
-    for y in y0..y1 {
-        let row_start = offsets[y];
-        let row_end = offsets[y + 1];
-        if row_start >= row_end {
-            continue;
-        }
-        let row = &label[row_start..row_end];
-        let y_u32 = y as u32;
-        for (offset, &set) in row.iter().enumerate() {
-            let s = set as usize;
-            debug_assert!(s < ros_len);
-            #[allow(unsafe_code)]
-            // SAFETY: Every run label in `label` was created as a valid set
-            // index `< root_count <= root_of_set.len()`, and `out < span_runs`
-            // because at most `span_runs` runs exist across `y0..y1`.
-            unsafe {
-                let root = if s < ros_len {
-                    *ros_ptr.add(s)
-                } else {
-                    u32::MAX
-                };
-                *kept_ptr.add(out) = ((row_start + offset) as u32, y_u32);
-                *roots_ptr.add(out) = root;
-                out += usize::from(root != u32::MAX);
+    #[cfg(not(target_pointer_width = "64"))]
+    {
+        // Keep `kept` and `roots` sized to kept runs only on 32-bit MCUs so
+        // clutter-heavy frames never bloat allocations out of internal SRAM.
+        for y in y0..y1 {
+            let row_start = offsets[y];
+            let row_end = offsets[y + 1];
+            if row_start >= row_end {
+                continue;
+            }
+            let row = &label[row_start..row_end];
+            let y_u32 = y as u32;
+            for (offset, &set) in row.iter().enumerate() {
+                let root = root_of_set[set as usize];
+                if root != u32::MAX {
+                    kept.push(((row_start + offset) as u32, y_u32));
+                    roots.push(root);
+                }
             }
         }
+        return kept.len();
     }
-    kept.truncate(out);
-    roots.truncate(out);
-    out
+    // Pre-size once to `span_runs` on 64-bit targets so the inner scan writes
+    // branchlessly with zero per-run capacity checks and zero mispredicted
+    // `root != u32::MAX` branches.
+    #[cfg(target_pointer_width = "64")]
+    {
+        if kept.len() < span_runs {
+            kept.resize(span_runs, (0, 0));
+        }
+        if roots.len() < span_runs {
+            roots.resize(span_runs, 0);
+        }
+        let kept_ptr = kept.as_mut_ptr();
+        let roots_ptr = roots.as_mut_ptr();
+        let ros_ptr = root_of_set.as_ptr();
+        let ros_len = root_of_set.len();
+        let mut out = 0usize;
+        for y in y0..y1 {
+            let row_start = offsets[y];
+            let row_end = offsets[y + 1];
+            if row_start >= row_end {
+                continue;
+            }
+            let row = &label[row_start..row_end];
+            let y_u32 = y as u32;
+            for (offset, &set) in row.iter().enumerate() {
+                let s = set as usize;
+                debug_assert!(s < ros_len);
+                #[allow(unsafe_code)]
+                // SAFETY: Every run label in `label` was created as a valid set
+                // index `< root_count <= root_of_set.len()`, and `out < span_runs`
+                // because at most `span_runs` runs exist across `y0..y1`.
+                unsafe {
+                    let root = if s < ros_len {
+                        *ros_ptr.add(s)
+                    } else {
+                        u32::MAX
+                    };
+                    *kept_ptr.add(out) = ((row_start + offset) as u32, y_u32);
+                    *roots_ptr.add(out) = root;
+                    out += usize::from(root != u32::MAX);
+                }
+            }
+        }
+        kept.truncate(out);
+        roots.truncate(out);
+        out
+    }
 }
 
 /// `runs` covers every pixel of its image (the whole-frame call's special

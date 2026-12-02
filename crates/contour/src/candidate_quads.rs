@@ -157,11 +157,17 @@ fn propose_quad_supported_int(
         if !prod.is_finite() || prod >= THRESH_CAP {
             return None;
         }
-        let t = prod as i64;
+        let t = prod as u64;
         // Exact `floor(sqrt(t))`: since `t < 4.5e18 < (i32::MAX)^2`, `l` and
         // `-l` both fit in `i32`, turning per-row `i64 * i64 <= t` checks into
         // single `i32` comparisons with zero `f64` or `i64` multiplies per row.
-        let l_i32 = (t as u64).isqrt() as i32;
+        // Fast-path `u32::isqrt` when `t <= u32::MAX` (99.9%+ of quads) so
+        // 32-bit targets avoid 64-bit `__udivdi3` software division.
+        let l_i32 = if t <= u64::from(u32::MAX) {
+            (t as u32).isqrt() as i32
+        } else {
+            isqrt_u64_cold(t) as i32
+        };
         nx_arr[k] = nx;
         ny_arr[k] = ny;
         lim[k] = l_i32;
@@ -238,6 +244,12 @@ fn propose_quad_supported_int(
         row_c[3] += ny_arr[3];
     }
     Some(true)
+}
+
+#[cold]
+#[inline(never)]
+fn isqrt_u64_cold(v: u64) -> u64 {
+    v.isqrt()
 }
 
 #[cold]

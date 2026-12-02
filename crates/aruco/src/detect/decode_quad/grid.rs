@@ -866,11 +866,14 @@ pub(crate) fn otsu_dark_level_scalar(values: &[u8]) -> Option<u8> {
     if count > MAX_GRID_CELLS {
         return None;
     }
-    let mut present = [0u64; 4];
+    const WORD_BITS: usize = usize::BITS as usize;
+    const WORD_SHIFT: u32 = WORD_BITS.trailing_zeros();
+    const WORD_MASK: u8 = (WORD_BITS - 1) as u8;
+    let mut present = [0usize; 256 / WORD_BITS];
     let mut counts = [0u8; 256];
     let mut sum_all = 0u32;
     for &value in values {
-        present[usize::from(value >> 6)] |= 1u64 << (value & 63);
+        present[usize::from(value >> WORD_SHIFT)] |= 1usize << (value & WORD_MASK);
         counts[usize::from(value)] += 1;
         sum_all += u32::from(value);
     }
@@ -883,7 +886,7 @@ pub(crate) fn otsu_dark_level_scalar(values: &[u8]) -> Option<u8> {
     let mut has_prev = false;
     let mut prev_val = 0u8;
     for (word_index, mut word) in present.into_iter().enumerate() {
-        let base = word_index * 64;
+        let base = word_index * WORD_BITS;
         while word != 0 {
             let value = (base + word.trailing_zeros() as usize) as u8;
             word &= word - 1;
