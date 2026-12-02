@@ -212,6 +212,9 @@ impl StereoSgbm {
         self.sums.clear();
         self.sums.resize(row_len * if hh { height } else { 1 }, 0);
 
+        let block_side = 2 * r.half_block + 1;
+        let max_cost = (block_side * block_side) as i32 * (2 * r.ftzero + 63);
+
         // Pass 1: costs, and the forward directions.
         self.rows.begin(width1, labels);
         for y in 0..height {
@@ -231,13 +234,28 @@ impl StereoSgbm {
             };
             let costs = &self.costs[range.clone()];
             let sums = &mut self.sums[range];
-            sums.fill(0);
-            self.rows
-                .row(costs, sums, true, Directions::ALL, r.p1, r.p2);
+            self.rows.row_u16(
+                costs,
+                sums,
+                true,
+                Directions::ALL,
+                r.p1,
+                r.p2,
+                max_cost,
+                true,
+            );
             if !hh {
                 // Right to left along the row: the fifth direction.
-                self.rows
-                    .row(costs, sums, false, Directions::ROW, r.p1, r.p2);
+                self.rows.row_u16(
+                    costs,
+                    sums,
+                    false,
+                    Directions::ROW,
+                    r.p1,
+                    r.p2,
+                    max_cost,
+                    false,
+                );
                 let sums = &self.sums[..row_len];
                 decide_row(
                     sums,
@@ -256,13 +274,15 @@ impl StereoSgbm {
             self.rows.begin(width1, labels);
             for y in (0..height).rev() {
                 let range = y * row_len..(y + 1) * row_len;
-                self.rows.row(
+                self.rows.row_u16(
                     &self.costs[range.clone()],
                     &mut self.sums[range.clone()],
                     false,
                     Directions::ALL,
                     r.p1,
                     r.p2,
+                    max_cost,
+                    false,
                 );
                 decide_row(
                     &self.sums[range],
@@ -356,6 +376,20 @@ impl StereoSgbm {
                     let prev_at = if hh { c_at - row_len } else { 0 };
                     let sub = &self.hsum[sub_at..sub_at + row_len];
                     super::neon::add_sub_u16_at(&mut self.costs, c_at, prev_at, add, sub, row_len);
+                }
+                continue;
+            }
+            #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+            if super::x86::available() {
+                let add = &self.hsum[add_at..add_at + row_len];
+                if y == 0 {
+                    let scale = if k == 0 { sh2 as u16 + 1 } else { 1 };
+                    super::x86::axpy_u16(&mut self.costs[c_at..c_at + row_len], add, scale);
+                } else {
+                    let sub_at = (y.saturating_sub(sh2 + 1) % ring) * row_len;
+                    let prev_at = if hh { c_at - row_len } else { 0 };
+                    let sub = &self.hsum[sub_at..sub_at + row_len];
+                    super::x86::add_sub_u16_at(&mut self.costs, c_at, prev_at, add, sub, row_len);
                 }
                 continue;
             }
@@ -478,6 +512,10 @@ impl StereoSgbm {
                 if super::neon::bt_costs(costs, v, v0, v1, (u, u0, u1), shift) {
                     continue;
                 }
+                #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+                if super::x86::bt_costs(costs, v, v0, v1, (u, u0, u1), shift) {
+                    continue;
+                }
                 for k in 0..labels {
                     let (v, v0, v1) = (i32::from(v[k]), i32::from(v0[k]), i32::from(v1[k]));
                     let c0 = (u - v1).max(v0 - u).max(0);
@@ -498,6 +536,10 @@ fn horizontal_sums(pixel: &[u16], hsum: &mut [u16], width1: usize, labels: usize
     }
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     if super::neon::horizontal_sums(pixel, hsum, width1, labels, half) {
+        return;
+    }
+    #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+    if super::x86::horizontal_sums(pixel, hsum, width1, labels, half) {
         return;
     }
     let first = &pixel[..labels];
@@ -551,13 +593,24 @@ fn decide_row(
         }
         // The test compares the paper's sums: the offset form plus P2 per
         // path (this matches OpenCV 4 bit for bit).
-        let plain_min = min_s + r.offset;
-        let unique = s.iter().enumerate().all(|(d, &v)| {
-            !((i32::from(v) + r.offset) * (100 - r.uniqueness) < plain_min * 100
-                && d.abs_diff(best) > 1)
-        });
-        if !unique {
-            continue;
+        if r.uniqueness > 0 {
+            let plain_min = min_s + r.offset;
+            let unique = if r.uniqueness < 100 {
+                let u = 100 - r.uniqueness;
+                let max_bad = (plain_min * 100 - 1).div_euclid(u) - r.offset;
+                let lo_end = best.saturating_sub(1);
+                let hi_start = (best + 2).min(labels);
+                !s[..lo_end].iter().any(|&v| i32::from(v) <= max_bad)
+                    && !s[hi_start..].iter().any(|&v| i32::from(v) <= max_bad)
+            } else {
+                s.iter().enumerate().all(|(d, &v)| {
+                    !((i32::from(v) + r.offset) * (100 - r.uniqueness) < plain_min * 100
+                        && d.abs_diff(best) > 1)
+                })
+            };
+            if !unique {
+                continue;
+            }
         }
         let x2 = x as i32 + min_x1 as i32 - best as i32 - r.min_d;
         if (0..width as i32).contains(&x2) && i32::from(disp2_cost[x2 as usize]) > min_s {

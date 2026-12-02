@@ -138,7 +138,7 @@ unsafe fn xsobel_loop(rows: [*const u8; 4], top: *mut u8, bottom: *mut u8, n: us
 /// `width - 1 - x + min_d`, added (`sign`) or subtracted. `false` without V.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn column_row(
-    columns: &mut [u32],
+    columns: &mut [u16],
     texture: &mut [u32],
     lrow: &[u8],
     rrow: &[u8],
@@ -179,7 +179,7 @@ pub(super) fn column_row(
 }
 
 #[inline(never)]
-unsafe fn column_loop(column: *mut u32, right: *const u8, n: usize, lv: usize, add: usize) {
+unsafe fn column_loop(column: *mut u16, right: *const u8, n: usize, lv: usize, add: usize) {
     asm!(
         ".option push",
         ".option arch, +v",
@@ -189,18 +189,18 @@ unsafe fn column_loop(column: *mut u32, right: *const u8, n: usize, lv: usize, a
         "vmaxu.vx v3, v2, {lv}",
         "vminu.vx v2, v2, {lv}",
         "vsub.vv v2, v3, v2",
-        "vsetvli zero, {vl}, e32, m4, ta, ma",
-        "vzext.vf4 v8, v2",
-        "vle32.v v12, ({column})",
+        "vsetvli zero, {vl}, e16, m2, ta, ma",
+        "vzext.vf2 v8, v2",
+        "vle16.v v12, ({column})",
         "beqz {add}, 3f",
         "vadd.vv v12, v12, v8",
         "j 4f",
         "3:",
         "vsub.vv v12, v12, v8",
         "4:",
-        "vse32.v v12, ({column})",
+        "vse16.v v12, ({column})",
         "add {right}, {right}, {vl}",
-        "slli {t}, {vl}, 2",
+        "slli {t}, {vl}, 1",
         "add {column}, {column}, {t}",
         "sub {n}, {n}, {vl}",
         "bnez {n}, 2b",
@@ -523,8 +523,8 @@ mod tests {
                     let lrow = bytes(width as u64 + 1, row_w);
                     let rrow = bytes(width as u64 + 2, row_w + ndisp);
                     let (x0, min_d, cap) = (2usize, 1usize, 31i32);
-                    let start_cols: Vec<u32> =
-                        (0..cols * ndisp).map(|i| 1000 + i as u32 * 3).collect();
+                    let start_cols: Vec<u16> =
+                        (0..cols * ndisp).map(|i| (1000 + i * 3) as u16).collect();
                     let start_tex: Vec<u32> = (0..cols).map(|i| 500 + i as u32).collect();
                     for sign in [true, false] {
                         let (mut want_c, mut want_t) = (start_cols.clone(), start_tex.clone());
@@ -534,9 +534,13 @@ mod tests {
                             let t = (lv - cap).unsigned_abs();
                             let start = row_w - 1 - x + min_d;
                             for k in 0..ndisp {
-                                let d = (lv - i32::from(rrow[start + k])).unsigned_abs();
+                                let d = u16::from(lrow[x].abs_diff(rrow[start + k]));
                                 let c = &mut want_c[i * ndisp + k];
-                                *c = if sign { *c + d } else { c.wrapping_sub(d) };
+                                *c = if sign {
+                                    c.wrapping_add(d)
+                                } else {
+                                    c.wrapping_sub(d)
+                                };
                             }
                             want_t[i] = if sign { want_t[i] + t } else { want_t[i] - t };
                         }

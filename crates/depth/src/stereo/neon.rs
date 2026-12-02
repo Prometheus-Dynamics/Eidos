@@ -71,7 +71,7 @@ pub(super) fn prefilter_xsobel(image: BorrowedLuma<'_>, cap: i32, out: &mut Vec<
 /// `width - 1 - x + min_d`, added (`sign`) or subtracted.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn column_row(
-    columns: &mut [u32],
+    columns: &mut [u16],
     texture: &mut [u32],
     lrow: &[u8],
     rrow: &[u8],
@@ -96,6 +96,17 @@ pub(super) fn column_row(
             // SAFETY: NEON is baseline on AArch64; `right` and `column` hold `ndisp` lanes.
             unsafe { column_loop(column.as_mut_ptr(), right.as_ptr(), ndisp, lv as u8, sign) };
         }
+    }
+    true
+}
+
+/// Slides `running[k] = running[k] + u32::from(add[k]) - u32::from(sub[k])`.
+pub(super) fn running_slide(running: &mut [u32], add: &[u16], sub: &[u16]) -> bool {
+    let n = running.len();
+    assert!(add.len() >= n && sub.len() >= n);
+    if n != 0 {
+        // SAFETY: NEON is baseline on AArch64; all three slices hold `n` elements.
+        unsafe { running_slide_loop(running.as_mut_ptr(), add.as_ptr(), sub.as_ptr(), n) };
     }
     true
 }
@@ -221,36 +232,59 @@ unsafe fn xsobel_loop(rows: [*const u8; 4], top: *mut u8, bottom: *mut u8, n: us
 }
 
 #[target_feature(enable = "neon")]
-unsafe fn column_loop(column: *mut u32, right: *const u8, n: usize, lv: u8, add: bool) {
+unsafe fn column_loop(column: *mut u16, right: *const u8, n: usize, lv: u8, add: bool) {
     let left = vdupq_n_u8(lv);
     let mut i = 0usize;
-    let apply = |at: *mut u32, sad: uint32x4_t| {
-        let current = vld1q_u32(at);
-        let next = if add {
-            vaddq_u32(current, sad)
-        } else {
-            vsubq_u32(current, sad)
-        };
-        vst1q_u32(at, next);
-    };
-    while i + 16 <= n {
-        let sad = vabdq_u8(vld1q_u8(right.add(i)), left);
-        let low = vmovl_u8(vget_low_u8(sad));
-        let high = vmovl_u8(vget_high_u8(sad));
-        apply(column.add(i), vmovl_u16(vget_low_u16(low)));
-        apply(column.add(i + 4), vmovl_u16(vget_high_u16(low)));
-        apply(column.add(i + 8), vmovl_u16(vget_low_u16(high)));
-        apply(column.add(i + 12), vmovl_u16(vget_high_u16(high)));
-        i += 16;
+    if add {
+        while i + 16 <= n {
+            let sad = vabdq_u8(vld1q_u8(right.add(i)), left);
+            let at0 = column.add(i);
+            let at1 = column.add(i + 8);
+            vst1q_u16(at0, vaddw_u8(vld1q_u16(at0), vget_low_u8(sad)));
+            vst1q_u16(at1, vaddw_high_u8(vld1q_u16(at1), sad));
+            i += 16;
+        }
+    } else {
+        while i + 16 <= n {
+            let sad = vabdq_u8(vld1q_u8(right.add(i)), left);
+            let at0 = column.add(i);
+            let at1 = column.add(i + 8);
+            vst1q_u16(at0, vsubw_u8(vld1q_u16(at0), vget_low_u8(sad)));
+            vst1q_u16(at1, vsubw_high_u8(vld1q_u16(at1), sad));
+            i += 16;
+        }
     }
     while i < n {
-        let sad = u32::from((*right.add(i)).abs_diff(lv));
+        let sad = u16::from((*right.add(i)).abs_diff(lv));
         let at = column.add(i);
         *at = if add {
             (*at).wrapping_add(sad)
         } else {
             (*at).wrapping_sub(sad)
         };
+        i += 1;
+    }
+}
+
+#[target_feature(enable = "neon")]
+unsafe fn running_slide_loop(running: *mut u32, add: *const u16, sub: *const u16, n: usize) {
+    let mut i = 0usize;
+    while i + 8 <= n {
+        let a = vld1q_u16(add.add(i));
+        let s = vld1q_u16(sub.add(i));
+        let r0 = vld1q_u32(running.add(i));
+        let r1 = vld1q_u32(running.add(i + 4));
+        let n0 = vsubw_u16(vaddw_u16(r0, vget_low_u16(a)), vget_low_u16(s));
+        let n1 = vsubw_high_u16(vaddw_high_u16(r1, a), s);
+        vst1q_u32(running.add(i), n0);
+        vst1q_u32(running.add(i + 4), n1);
+        i += 8;
+    }
+    while i < n {
+        let at = running.add(i);
+        *at = (*at)
+            .wrapping_add(u32::from(*add.add(i)))
+            .wrapping_sub(u32::from(*sub.add(i)));
         i += 1;
     }
 }
@@ -407,8 +441,8 @@ mod tests {
                     let lrow = bytes(width as u64 + 1, row_w);
                     let rrow = bytes(width as u64 + 2, row_w + ndisp);
                     let (x0, min_d, cap) = (2usize, 1usize, 31i32);
-                    let start_cols: Vec<u32> =
-                        (0..cols * ndisp).map(|i| 1000 + i as u32 * 3).collect();
+                    let start_cols: Vec<u16> =
+                        (0..cols * ndisp).map(|i| (1000 + i * 3) as u16).collect();
                     let start_tex: Vec<u32> = (0..cols).map(|i| 500 + i as u32).collect();
                     for sign in [true, false] {
                         let (mut want_c, mut want_t) = (start_cols.clone(), start_tex.clone());
@@ -418,9 +452,13 @@ mod tests {
                             let t = (lv - cap).unsigned_abs();
                             let start = row_w - 1 - x + min_d;
                             for k in 0..ndisp {
-                                let d = (lv - i32::from(rrow[start + k])).unsigned_abs();
+                                let d = u16::from(lrow[x].abs_diff(rrow[start + k]));
                                 let c = &mut want_c[i * ndisp + k];
-                                *c = if sign { *c + d } else { c.wrapping_sub(d) };
+                                *c = if sign {
+                                    c.wrapping_add(d)
+                                } else {
+                                    c.wrapping_sub(d)
+                                };
                             }
                             want_t[i] = if sign { want_t[i] + t } else { want_t[i] - t };
                         }
