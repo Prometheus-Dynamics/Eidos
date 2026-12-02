@@ -65,12 +65,13 @@ unsafe fn cov_row_avx2(rows: [&[u8]; 3], scale: f32, outputs: [&mut [f32]; 3]) -
     let mut x = 1;
     while x + 8 < width {
         let three = |row: &[u8]| (load(row, x - 1), load(row, x), load(row, x + 1));
-        let (r0, r1, r2) = (three(rows[0]), three(rows[1]), three(rows[2]));
+        let (r0, r2) = (three(rows[0]), three(rows[2]));
+        let (r1_l, r1_r) = (load(rows[1], x - 1), load(rows[1], x + 1));
         let outer = _mm256_cvtepi32_ps(_mm256_add_epi32(
             _mm256_sub_epi32(r0.2, r0.0),
             _mm256_sub_epi32(r2.2, r2.0),
         ));
-        let inner = _mm256_cvtepi32_ps(_mm256_sub_epi32(r1.2, r1.0));
+        let inner = _mm256_cvtepi32_ps(_mm256_sub_epi32(r1_r, r1_l));
         let dx = _mm256_add_ps(_mm256_mul_ps(outer, s1), _mm256_mul_ps(inner, s2));
         let scaled = |row: (__m256i, __m256i, __m256i)| {
             _mm256_add_ps(
@@ -108,6 +109,172 @@ pub(crate) fn column_response(
     // SAFETY: SSE2 is available (checked above).
     let done = unsafe { column_response_sse2(sums, added, removed, measure, dst) };
     (done, CvBackendKind::X86Sse2)
+}
+
+/// Direct 3-row vertical sum and response for `block_size == 3` (no column-sum
+/// ring traffic: reads 3 row-sum slices per channel, writes only `dst`).
+pub(crate) fn column_response_bs3(
+    r0: [&[f64]; 3],
+    r1: [&[f64]; 3],
+    r2: [&[f64]; 3],
+    measure: CornerMeasure,
+    dst: &mut [f32],
+) -> (usize, CvBackendKind) {
+    if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Avx2) {
+        // SAFETY: AVX2 is available (checked above).
+        let done = unsafe { column_response_bs3_avx2(r0, r1, r2, measure, dst) };
+        return (done, CvBackendKind::X86Avx2);
+    }
+    if !has_sse2() {
+        return (0, CvBackendKind::Scalar);
+    }
+    // SAFETY: SSE2 is available (checked above).
+    let done = unsafe { column_response_bs3_sse2(r0, r1, r2, measure, dst) };
+    (done, CvBackendKind::X86Sse2)
+}
+
+#[target_feature(enable = "avx2")]
+unsafe fn column_response_bs3_avx2(
+    r0: [&[f64]; 3],
+    r1: [&[f64]; 3],
+    r2: [&[f64]; 3],
+    measure: CornerMeasure,
+    dst: &mut [f32],
+) -> usize {
+    let n = dst.len().min(
+        r0.iter()
+            .chain(&r1)
+            .chain(&r2)
+            .map(|v| v.len())
+            .min()
+            .unwrap_or(0),
+    );
+    let half = _mm256_set1_ps(0.5);
+    #[inline(always)]
+    unsafe fn sum3_8(a: &[f64], b: &[f64], c: &[f64], x: usize) -> __m256 {
+        // SAFETY: `x + 8 <= n`, inside all three slices.
+        unsafe {
+            let lo = _mm256_add_pd(
+                _mm256_add_pd(
+                    _mm256_loadu_pd(a.as_ptr().add(x)),
+                    _mm256_loadu_pd(b.as_ptr().add(x)),
+                ),
+                _mm256_loadu_pd(c.as_ptr().add(x)),
+            );
+            let hi = _mm256_add_pd(
+                _mm256_add_pd(
+                    _mm256_loadu_pd(a.as_ptr().add(x + 4)),
+                    _mm256_loadu_pd(b.as_ptr().add(x + 4)),
+                ),
+                _mm256_loadu_pd(c.as_ptr().add(x + 4)),
+            );
+            _mm256_set_m128(_mm256_cvtpd_ps(hi), _mm256_cvtpd_ps(lo))
+        }
+    }
+    let mut x = 0;
+    while x + 8 <= n {
+        // SAFETY: AVX2 is available (this function's feature).
+        let (a, b, c) = unsafe {
+            (
+                sum3_8(r0[0], r1[0], r2[0], x),
+                sum3_8(r0[1], r1[1], r2[1], x),
+                sum3_8(r0[2], r1[2], r2[2], x),
+            )
+        };
+        let response = match measure {
+            CornerMeasure::MinEigenValue => {
+                let (a, c) = (_mm256_mul_ps(a, half), _mm256_mul_ps(c, half));
+                let t = _mm256_sub_ps(a, c);
+                _mm256_sub_ps(
+                    _mm256_add_ps(a, c),
+                    _mm256_sqrt_ps(_mm256_add_ps(_mm256_mul_ps(t, t), _mm256_mul_ps(b, b))),
+                )
+            }
+            CornerMeasure::Harris { k } => {
+                let ac = _mm256_add_ps(a, c);
+                _mm256_sub_ps(
+                    _mm256_sub_ps(_mm256_mul_ps(a, c), _mm256_mul_ps(b, b)),
+                    _mm256_mul_ps(_mm256_mul_ps(_mm256_set1_ps(k), ac), ac),
+                )
+            }
+        };
+        // SAFETY: `x + 8 <= n <= dst.len()`.
+        unsafe { _mm256_storeu_ps(dst.as_mut_ptr().add(x), response) };
+        x += 8;
+    }
+    x
+}
+
+#[target_feature(enable = "sse2")]
+unsafe fn column_response_bs3_sse2(
+    r0: [&[f64]; 3],
+    r1: [&[f64]; 3],
+    r2: [&[f64]; 3],
+    measure: CornerMeasure,
+    dst: &mut [f32],
+) -> usize {
+    let n = dst.len().min(
+        r0.iter()
+            .chain(&r1)
+            .chain(&r2)
+            .map(|v| v.len())
+            .min()
+            .unwrap_or(0),
+    );
+    let half = _mm_set1_ps(0.5);
+    #[inline(always)]
+    unsafe fn sum3_4(a: &[f64], b: &[f64], c: &[f64], x: usize) -> __m128 {
+        // SAFETY: `x + 4 <= n`, inside all three slices.
+        unsafe {
+            let lo = _mm_add_pd(
+                _mm_add_pd(
+                    _mm_loadu_pd(a.as_ptr().add(x)),
+                    _mm_loadu_pd(b.as_ptr().add(x)),
+                ),
+                _mm_loadu_pd(c.as_ptr().add(x)),
+            );
+            let hi = _mm_add_pd(
+                _mm_add_pd(
+                    _mm_loadu_pd(a.as_ptr().add(x + 2)),
+                    _mm_loadu_pd(b.as_ptr().add(x + 2)),
+                ),
+                _mm_loadu_pd(c.as_ptr().add(x + 2)),
+            );
+            _mm_movelh_ps(_mm_cvtpd_ps(lo), _mm_cvtpd_ps(hi))
+        }
+    }
+    let mut x = 0;
+    while x + 4 <= n {
+        // SAFETY: SSE2 is available (this function's feature).
+        let (a, b, c) = unsafe {
+            (
+                sum3_4(r0[0], r1[0], r2[0], x),
+                sum3_4(r0[1], r1[1], r2[1], x),
+                sum3_4(r0[2], r1[2], r2[2], x),
+            )
+        };
+        let response = match measure {
+            CornerMeasure::MinEigenValue => {
+                let (a, c) = (_mm_mul_ps(a, half), _mm_mul_ps(c, half));
+                let t = _mm_sub_ps(a, c);
+                _mm_sub_ps(
+                    _mm_add_ps(a, c),
+                    _mm_sqrt_ps(_mm_add_ps(_mm_mul_ps(t, t), _mm_mul_ps(b, b))),
+                )
+            }
+            CornerMeasure::Harris { k } => {
+                let ac = _mm_add_ps(a, c);
+                _mm_sub_ps(
+                    _mm_sub_ps(_mm_mul_ps(a, c), _mm_mul_ps(b, b)),
+                    _mm_mul_ps(_mm_mul_ps(_mm_set1_ps(k), ac), ac),
+                )
+            }
+        };
+        // SAFETY: `x + 4 <= n <= dst.len()`.
+        unsafe { _mm_storeu_ps(dst.as_mut_ptr().add(x), response) };
+        x += 4;
+    }
+    x
 }
 
 /// Eight outputs a step: per product, two 4-lane `f64` column sums gain the

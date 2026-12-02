@@ -233,6 +233,50 @@ fn rotated_offsets_neon(
     }
 }
 
+/// Evaluates the 256 descriptor bit tests from precomputed byte offsets
+/// `(first, second)` relative to `(cx, cy)` of `image` (every offset within
+/// `±(reach * stride + reach)`). Returns `false` if the patch could leave
+/// `image`'s buffer (caller falls back to checked indexing).
+pub(crate) fn describe_offsets(
+    image: PaddedView<'_>,
+    cx: isize,
+    cy: isize,
+    reach: usize,
+    first: &[i32],
+    second: &[i32],
+    words: &mut [u64],
+) -> bool {
+    let (data, origin, stride) = image.raw();
+    let (r, s) = (reach as isize, stride as isize);
+    let centre = origin as isize + cy * s + cx;
+    let margin = r * s + r;
+    if centre - margin < 0
+        || centre + margin >= data.len() as isize
+        || first.len() < 256
+        || second.len() < 256
+        || words.len() < 4
+    {
+        return false;
+    }
+    // SAFETY: `centre ± margin` is inside `data` and every offset in `first`
+    // and `second` lies within `±margin`.
+    unsafe {
+        let base = data.as_ptr().offset(centre);
+        for w in 0..4 {
+            let f = &first[w * 64..(w + 1) * 64];
+            let sec = &second[w * 64..(w + 1) * 64];
+            let mut bits = 0u64;
+            for bit in 0..64 {
+                let a = *base.offset(*f.get_unchecked(bit) as isize);
+                let b = *base.offset(*sec.get_unchecked(bit) as isize);
+                bits |= u64::from(a < b) << bit;
+            }
+            words[w] = bits;
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -18,6 +18,41 @@ fn avx2() -> bool {
     eidos_core::x86_feature_detected!("avx2")
 }
 
+/// `out[i] = (f64(ext[i]) + f64(ext[i + 1])) + f64(ext[i + 2])` for every
+/// `i < out.len()`; returns how many values it wrote (0 without AVX2 or with
+/// short inputs).
+pub(super) fn row_sums_bs3(ext: &[f32], out: &mut [f64]) -> usize {
+    let n = out.len();
+    if n == 0 || ext.len() < n + 2 || !avx2() {
+        return 0;
+    }
+    // SAFETY: AVX2 is present (checked above); `ext` holds `n + 2` values.
+    unsafe { row_sums_bs3_avx2(ext, out) }
+}
+
+#[target_feature(enable = "avx2")]
+unsafe fn row_sums_bs3_avx2(ext: &[f32], out: &mut [f64]) -> usize {
+    let n = out.len();
+    let k = n / 4 * 4;
+    let ep = ext.as_ptr();
+    let dp = out.as_mut_ptr();
+    let mut i = 0;
+    while i < k {
+        // SAFETY: `i + 4 <= k <= n`, so `i + 6 <= n + 2 <= ext.len()`.
+        unsafe {
+            let a = _mm256_cvtps_pd(_mm_loadu_ps(ep.add(i)));
+            let b = _mm256_cvtps_pd(_mm_loadu_ps(ep.add(i + 1)));
+            let c = _mm256_cvtps_pd(_mm_loadu_ps(ep.add(i + 2)));
+            _mm256_storeu_pd(dp.add(i), _mm256_add_pd(_mm256_add_pd(a, b), c));
+        }
+        i += 4;
+    }
+    for i in k..n {
+        out[i] = (f64::from(ext[i]) + f64::from(ext[i + 1])) + f64::from(ext[i + 2]);
+    }
+    n
+}
+
 /// `out[i] = f64(entering[i]) - f64(leaving[i])` for every `i < out.len()`;
 /// returns how many values it wrote (0 without AVX2 or with short inputs).
 pub(super) fn widen_differences(leaving: &[f32], entering: &[f32], out: &mut [f64]) -> usize {

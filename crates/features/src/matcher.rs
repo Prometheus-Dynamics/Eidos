@@ -143,6 +143,48 @@ impl BruteForceMatcher {
             || {
                 out.clear();
                 let mut backend = CvBackendKind::Scalar;
+                if query.words_per_row() == 4
+                    && !train.is_empty()
+                    && !query.is_empty()
+                    && let Some((first0, b)) =
+                        crate::distance::top1_words4(route, query.row(0), train.words())
+                {
+                    backend = b;
+                    if cross_check {
+                        reverse.clear();
+                        reverse.resize(train.len(), NO_MATCH);
+                        for t in 0..train.len() {
+                            if let Some(((_, best_q), b2)) =
+                                crate::distance::top1_words4(route, train.row(t), query.words())
+                            {
+                                backend = b2;
+                                reverse[t] = best_q;
+                            }
+                        }
+                    }
+                    if first0.1 != NO_MATCH && (!cross_check || reverse[first0.1 as usize] == 0) {
+                        out.push(DMatch {
+                            query_index: 0,
+                            train_index: first0.1,
+                            distance: first0.0 as f32,
+                        });
+                    }
+                    for q in 1..query.len() {
+                        if let Some(((d, t), b2)) =
+                            crate::distance::top1_words4(route, query.row(q), train.words())
+                        {
+                            backend = b2;
+                            if t != NO_MATCH && (!cross_check || reverse[t as usize] == q as u32) {
+                                out.push(DMatch {
+                                    query_index: q as u32,
+                                    train_index: t,
+                                    distance: d as f32,
+                                });
+                            }
+                        }
+                    }
+                    return Ok(((), run(backend, query.len(), train.len(), out.len())));
+                }
                 if cross_check {
                     nearest_queries(
                         train.len(),

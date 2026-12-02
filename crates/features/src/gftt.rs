@@ -467,6 +467,7 @@ fn good_features(
     flags.clear();
     flags.resize(n.next_multiple_of(8), 0);
     let mut max_value = f32::MIN;
+    let mut floor = threshold_of(max_value);
     let mut prune_at = 4096usize;
     let horizontal = |row: &[f32], out: &mut [f32]| {
         let (l, c, r) = (&row[..n], &row[1..][..n], &row[2..][..n]);
@@ -478,7 +479,11 @@ fn good_features(
     let on_row = |y: usize, ring: &[f32]| {
         let slot = y % 3;
         let row = &ring[slot * width..(slot + 1) * width];
-        max_value = max_value.max(max_of(row));
+        let row_best = max_of(row);
+        if row_best > max_value {
+            max_value = row_best;
+            floor = threshold_of(max_value);
+        }
         if !peaks {
             return;
         }
@@ -488,7 +493,6 @@ fn good_features(
             return;
         }
         let c = y - 1;
-        let floor = threshold_of(max_value);
         let ring_max = |k: usize| &row_max[(k % 3) * width + 1..][..n];
         let (above, centre, below) = (ring_max(c - 1), ring_max(c), ring_max(c + 1));
         let values = &ring[(c % 3) * width + 1..][..n];
@@ -544,6 +548,14 @@ fn good_features(
         let grid_width = width.div_ceil(cell);
         let grid_height = height.div_ceil(cell);
         let min_distance_sq = config.min_distance * config.min_distance;
+        // Corner coordinates are exact integers (pixel indices); for integer
+        // squared distance `d2`, `d2 as f64 < min_distance_sq` iff
+        // `d2 < ceil(min_distance_sq)`.
+        let min_distance_sq_i64 = if min_distance_sq >= i64::MAX as f64 {
+            i64::MAX
+        } else {
+            min_distance_sq.ceil() as i64
+        };
         cell_heads.clear();
         cell_heads.resize(grid_width * grid_height, NO_LINK);
         links.clear();
@@ -555,9 +567,9 @@ fn good_features(
                 let mut link = cell_heads[cy * grid_width + cx];
                 while link != NO_LINK {
                     let corner = out[link as usize];
-                    let dx = x as f32 - corner.x;
-                    let dy = y as f32 - corner.y;
-                    if f64::from(dx * dx + dy * dy) < min_distance_sq {
+                    let dx = x as i64 - corner.x as i64;
+                    let dy = y as i64 - corner.y as i64;
+                    if dx * dx + dy * dy < min_distance_sq_i64 {
                         return true;
                     }
                     link = links[link as usize];

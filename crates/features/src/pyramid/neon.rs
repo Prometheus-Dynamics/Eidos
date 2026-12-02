@@ -4,9 +4,9 @@
 //! and adds, never `vfma`), and the vertical resize pass (integer, exact).
 
 use core::arch::aarch64::{
-    float32x4_t, uint8x8_t, uint8x16_t, uint8x16x2_t, uint16x8_t, uint16x8x2_t, vaddq_f32,
-    vaddq_u16, vaddq_u32, vcombine_u16, vcvtnq_s32_f32, vcvtq_f32_u32, vdupq_n_f32, vdupq_n_u16,
-    vdupq_n_u32, vextq_f32, vget_high_u8, vget_high_u16, vget_low_u8, vget_low_u16, vld1q_f32,
+    float32x4_t, uint8x8_t, uint8x16x2_t, uint16x8_t, uint16x8x2_t, vaddq_f32, vaddq_u16,
+    vaddq_u32, vcombine_u16, vcvtnq_s32_f32, vcvtq_f32_u32, vdupq_n_f32, vdupq_n_u16, vdupq_n_u32,
+    vextq_f32, vget_high_u8, vget_high_u16, vget_low_u8, vget_low_u16, vld1_u8, vld1q_f32,
     vld1q_u8, vld2q_u16, vmlal_u16, vmovl_u8, vmovl_u16, vmull_u16, vmulq_f32, vmulq_u16,
     vqmovn_u16, vqmovn_u32, vqmovun_s32, vqtbl2q_u8, vreinterpretq_u16_u8, vshrq_n_u32, vst1_u8,
     vst1q_f32, vst1q_u16,
@@ -24,58 +24,63 @@ pub(crate) fn blur_column(rows: &[&[f32]; 7], dst: &mut [u8]) -> usize {
     unsafe { blur_column_neon(rows, dst) }
 }
 
-/// 16 bytes widened to four `f32` vectors.
+/// 8 bytes widened to two `f32` vectors.
+#[inline]
 #[target_feature(enable = "neon")]
-fn widen16(v: uint8x16_t) -> [float32x4_t; 4] {
-    let (lo, hi) = (vmovl_u8(vget_low_u8(v)), vmovl_u8(vget_high_u8(v)));
+fn widen8(v: uint8x8_t) -> [float32x4_t; 2] {
+    let w = vmovl_u8(v);
     [
-        vcvtq_f32_u32(vmovl_u16(vget_low_u16(lo))),
-        vcvtq_f32_u32(vmovl_u16(vget_high_u16(lo))),
-        vcvtq_f32_u32(vmovl_u16(vget_low_u16(hi))),
-        vcvtq_f32_u32(vmovl_u16(vget_high_u16(hi))),
+        vcvtq_f32_u32(vmovl_u16(vget_low_u16(w))),
+        vcvtq_f32_u32(vmovl_u16(vget_high_u16(w))),
     ]
 }
 
-/// Eight outputs a step from the 16 source bytes at `x` (outputs `x..x +
-/// 8` read `x..x + 14`): the windows of each tap come from `vext` across
-/// the widened vectors, and each output is `k0 s0`, then `+ k1 s1` and so
-/// on, as the scalar pass.
+/// Eight outputs a step from a sliding 16-byte window (carrying the upper 8
+/// widened floats into the next iteration, so each byte is loaded and widened
+/// once instead of twice). Each output is `k0 s0`, then `+ k1 s1` and so on,
+/// matching the scalar pass bit for bit.
 #[target_feature(enable = "neon")]
 unsafe fn blur_row_neon(src: &[u8], dst: &mut [f32]) -> usize {
     let k = GAUSSIAN_7.map(|v| vdupq_n_f32(v));
     let n = dst.len().min(src.len().saturating_sub(8));
+    if n < 8 {
+        return 0;
+    }
+    let sp = src.as_ptr();
+    let dp = dst.as_mut_ptr();
+    // SAFETY: `n >= 8`, so `src.len() >= 16`.
+    let [mut f0, mut f1] = widen8(unsafe { vld1_u8(sp) });
     let mut x = 0;
     while x + 8 <= n {
-        let bytes = &src[x..x + 16];
-        // SAFETY: `bytes` holds 16 bytes.
-        let f = widen16(unsafe { vld1q_u8(bytes.as_ptr()) });
-        // Each tap's window, sources `x + t ..x + t + 8`, in two vectors.
-        let (mut lo, mut hi) = (vmulq_f32(k[0], f[0]), vmulq_f32(k[0], f[1]));
-        let (a, b) = (vextq_f32::<1>(f[0], f[1]), vextq_f32::<1>(f[1], f[2]));
+        // SAFETY: `x + 16 <= n + 8 <= src.len()`.
+        let [f2, f3] = widen8(unsafe { vld1_u8(sp.add(x + 8)) });
+        // Each tap's window, sources `x + t .. x + t + 8`, in two vectors.
+        let (mut lo, mut hi) = (vmulq_f32(k[0], f0), vmulq_f32(k[0], f1));
+        let (a, b) = (vextq_f32::<1>(f0, f1), vextq_f32::<1>(f1, f2));
         lo = vaddq_f32(lo, vmulq_f32(k[1], a));
         hi = vaddq_f32(hi, vmulq_f32(k[1], b));
-        let (a, b) = (vextq_f32::<2>(f[0], f[1]), vextq_f32::<2>(f[1], f[2]));
+        let (a, b) = (vextq_f32::<2>(f0, f1), vextq_f32::<2>(f1, f2));
         lo = vaddq_f32(lo, vmulq_f32(k[2], a));
         hi = vaddq_f32(hi, vmulq_f32(k[2], b));
-        let (a, b) = (vextq_f32::<3>(f[0], f[1]), vextq_f32::<3>(f[1], f[2]));
+        let (a, b) = (vextq_f32::<3>(f0, f1), vextq_f32::<3>(f1, f2));
         lo = vaddq_f32(lo, vmulq_f32(k[3], a));
         hi = vaddq_f32(hi, vmulq_f32(k[3], b));
         // Taps 4..6 start in the second vector.
-        let (a, b) = (f[1], f[2]);
-        lo = vaddq_f32(lo, vmulq_f32(k[4], a));
-        hi = vaddq_f32(hi, vmulq_f32(k[4], b));
-        let (a, b) = (vextq_f32::<1>(f[1], f[2]), vextq_f32::<1>(f[2], f[3]));
+        lo = vaddq_f32(lo, vmulq_f32(k[4], f1));
+        hi = vaddq_f32(hi, vmulq_f32(k[4], f2));
+        let (a, b) = (vextq_f32::<1>(f1, f2), vextq_f32::<1>(f2, f3));
         lo = vaddq_f32(lo, vmulq_f32(k[5], a));
         hi = vaddq_f32(hi, vmulq_f32(k[5], b));
-        let (a, b) = (vextq_f32::<2>(f[1], f[2]), vextq_f32::<2>(f[2], f[3]));
+        let (a, b) = (vextq_f32::<2>(f1, f2), vextq_f32::<2>(f2, f3));
         lo = vaddq_f32(lo, vmulq_f32(k[6], a));
         hi = vaddq_f32(hi, vmulq_f32(k[6], b));
-        let out = &mut dst[x..x + 8];
-        // SAFETY: `out` holds 8 floats.
+        // SAFETY: `x + 8 <= n <= dst.len()`.
         unsafe {
-            vst1q_f32(out.as_mut_ptr(), lo);
-            vst1q_f32(out.as_mut_ptr().add(4), hi);
+            vst1q_f32(dp.add(x), lo);
+            vst1q_f32(dp.add(x + 4), hi);
         }
+        f0 = f2;
+        f1 = f3;
         x += 8;
     }
     x

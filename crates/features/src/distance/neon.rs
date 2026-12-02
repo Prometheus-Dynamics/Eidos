@@ -15,9 +15,9 @@
 //! as `uadalp` and was removed (docs/accel/core-classes.md).
 
 use core::arch::aarch64::{
-    uint8x16_t, uint32x4_t, vaddlvq_u8, vaddq_f32, vaddq_u8, vaddvq_u32, vcltq_u32, vcntq_u8,
-    vdupq_n_f32, vdupq_n_u8, vdupq_n_u32, veorq_u8, vld1q_f32, vld1q_u8, vmaxvq_u32, vmulq_f32,
-    vorrq_u32, vpadalq_u16, vpaddlq_u8, vpaddlq_u16, vpaddq_u8, vst1q_f32, vst1q_u32, vsubq_f32,
+    uint8x16_t, uint32x4_t, vaddlvq_u8, vaddq_f32, vaddq_u8, vaddvq_u32, vcntq_u8, vdupq_n_f32,
+    vdupq_n_u8, vdupq_n_u32, veorq_u8, vld1q_f32, vld1q_u8, vminq_u32, vminvq_u32, vmulq_f32,
+    vpadalq_u16, vpaddlq_u8, vpaddlq_u16, vpaddq_u8, vst1q_f32, vst1q_u32, vsubq_f32,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
@@ -171,11 +171,28 @@ unsafe fn l2_neon(query: &[f32], train: &[f32], out: &mut [f32]) {
     let padded = |v: &[f32], i: usize| -> [f32; 8] {
         core::array::from_fn(|j| v.get(i + j).copied().unwrap_or(0.0))
     };
+    let qp = query.as_ptr();
     for (row, distance) in out.iter_mut().enumerate() {
         let t = &train[row * dims..(row + 1) * dims];
+        let tp = t.as_ptr();
         let (mut lo, mut hi) = (vdupq_n_f32(0.0), vdupq_n_f32(0.0));
         let mut i = 0;
-        while i < dims {
+        while i + 8 <= dims {
+            // SAFETY: `i + 8 <= dims`, inside both `query` and `t`.
+            let (q0, q1, t0, t1) = unsafe {
+                (
+                    vld1q_f32(qp.add(i)),
+                    vld1q_f32(qp.add(i + 4)),
+                    vld1q_f32(tp.add(i)),
+                    vld1q_f32(tp.add(i + 4)),
+                )
+            };
+            let (d0, d1) = (vsubq_f32(q0, t0), vsubq_f32(q1, t1));
+            lo = vaddq_f32(lo, vmulq_f32(d0, d0));
+            hi = vaddq_f32(hi, vmulq_f32(d1, d1));
+            i += 8;
+        }
+        if i < dims {
             let (q8, t8) = (padded(query, i), padded(t, i));
             // SAFETY: the arrays hold 8 floats.
             let (q0, q1, t0, t1) = unsafe {
@@ -189,7 +206,6 @@ unsafe fn l2_neon(query: &[f32], train: &[f32], out: &mut [f32]) {
             let (d0, d1) = (vsubq_f32(q0, t0), vsubq_f32(q1, t1));
             lo = vaddq_f32(lo, vmulq_f32(d0, d0));
             hi = vaddq_f32(hi, vmulq_f32(d1, d1));
-            i += 8;
         }
         let mut s = [0.0f32; 8];
         // SAFETY: `s` holds 8 floats.
@@ -205,10 +221,17 @@ unsafe fn l2_neon(query: &[f32], train: &[f32], out: &mut [f32]) {
 /// `(distance, row)` pairs, nearest first, ties in row order: the same pairs
 /// as counting every distance and scanning them (see `x86::top2_words4`).
 /// Eight rows a step: their counts folded to two four-lane vectors, compared
-/// with the second nearest at once, one across-lane `maxv` and branch a step.
+/// with the second nearest via `vminq`/`vminvq`, one branch a step.
 pub(crate) fn top2_words4(query: &[u64], train: &[u64]) -> [(u32, u32); 2] {
     // SAFETY: NEON is part of the AArch64 baseline.
     unsafe { top2_words4_neon(query, train) }
+}
+
+/// The single nearest four-word row of `train` to a four-word `query`, as
+/// `(distance, row)`, ties in row order.
+pub(crate) fn top1_words4(query: &[u64], train: &[u64]) -> (u32, u32) {
+    // SAFETY: NEON is part of the AArch64 baseline.
+    unsafe { top1_words4_neon(query, train) }
 }
 
 #[target_feature(enable = "neon")]
@@ -244,9 +267,7 @@ unsafe fn top2_words4_neon(query: &[u64], train: &[u64]) -> [(u32, u32); 2] {
                 fold4([4, 5, 6, 7].map(|i| row_counts(q0, q1, t.add(i * 32)))),
             )
         };
-        let limit = vdupq_n_u32(top[1].0);
-        let below = vorrq_u32(vcltq_u32(lo, limit), vcltq_u32(hi, limit));
-        if vmaxvq_u32(below) != 0 {
+        if vminvq_u32(vminq_u32(lo, hi)) < top[1].0 {
             let mut lanes = [0u32; 8];
             // SAFETY: `lanes` holds eight `u32`.
             unsafe {
@@ -266,6 +287,55 @@ unsafe fn top2_words4_neon(query: &[u64], train: &[u64]) -> [(u32, u32); 2] {
         row += 1;
     }
     top
+}
+
+#[target_feature(enable = "neon")]
+unsafe fn top1_words4_neon(query: &[u64], train: &[u64]) -> (u32, u32) {
+    assert!(query.len() >= 4);
+    // SAFETY: four words are 32 bytes; AArch64 is little-endian.
+    let (q0, q1) = unsafe {
+        (
+            vld1q_u8(query.as_ptr() as *const u8),
+            vld1q_u8(query.as_ptr().add(2) as *const u8),
+        )
+    };
+    let mut best = (u32::MAX, u32::MAX);
+    let mut blocks = train.chunks_exact(32);
+    let mut row = 0;
+    for block in &mut blocks {
+        let t = block.as_ptr() as *const u8;
+        // SAFETY: the block holds eight four-word rows (256 bytes).
+        let (lo, hi) = unsafe {
+            (
+                fold4([0, 1, 2, 3].map(|i| row_counts(q0, q1, t.add(i * 32)))),
+                fold4([4, 5, 6, 7].map(|i| row_counts(q0, q1, t.add(i * 32)))),
+            )
+        };
+        if vminvq_u32(vminq_u32(lo, hi)) < best.0 {
+            let mut lanes = [0u32; 8];
+            // SAFETY: `lanes` holds eight `u32`.
+            unsafe {
+                vst1q_u32(lanes.as_mut_ptr(), lo);
+                vst1q_u32(lanes.as_mut_ptr().add(4), hi);
+            }
+            for (k, &d) in lanes.iter().enumerate() {
+                if d < best.0 {
+                    best = (d, (row + k) as u32);
+                }
+            }
+        }
+        row += 8;
+    }
+    let mut rest = blocks.remainder().chunks_exact(4);
+    for t in &mut rest {
+        let c = row_counts(q0, q1, t.as_ptr() as *const u8);
+        let d = u32::from(vaddlvq_u8(c));
+        if d < best.0 {
+            best = (d, row as u32);
+        }
+        row += 1;
+    }
+    best
 }
 
 #[cfg(test)]

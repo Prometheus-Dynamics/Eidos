@@ -187,6 +187,7 @@ fn reach_row(
         Route::X86 => {
             x86_sums::reach_row(rows, width, x0, y, n, level, REACH_TRACE, lanes, marks).is_ok()
         }
+        #[allow(unreachable_patterns)]
         _ => false,
     }
 }
@@ -490,13 +491,16 @@ fn response_ring(
     let bs = block_size as usize;
     let radius = bs / 2;
     let ext = width + 2 * radius;
+    let direct_bs3 = bs == 3 && has_direct_bs3(route);
     for channel in 0..3 {
         scratch.cov[channel].clear();
         scratch.cov[channel].resize(ext, 0.0);
         scratch.row_sums[channel].clear();
         scratch.row_sums[channel].resize(bs * width, 0.0);
-        scratch.column_sums[channel].clear();
-        scratch.column_sums[channel].resize(width, 0.0);
+        if !direct_bs3 {
+            scratch.column_sums[channel].clear();
+            scratch.column_sums[channel].resize(width, 0.0);
+        }
     }
     // Sequence index `i` is image row `i - radius` (OpenCV's anchor
     // `ksize / 2`): rows -radius .. bs - 1 - radius prime the column sums
@@ -505,13 +509,15 @@ fn response_ring(
     for i in 0..bs - 1 {
         let y = reflect101(i as isize - radius as isize, height);
         sum_cov_row(y, i, width, bs, radius, scratch, &mut products);
-        for channel in 0..3 {
-            let (sums, rows) = (
-                &mut scratch.column_sums[channel],
-                &scratch.row_sums[channel],
-            );
-            for (sum, &value) in sums.iter_mut().zip(&rows[i * width..(i + 1) * width]) {
-                *sum += value;
+        if !direct_bs3 {
+            for channel in 0..3 {
+                let (sums, rows) = (
+                    &mut scratch.column_sums[channel],
+                    &scratch.row_sums[channel],
+                );
+                for (sum, &value) in sums.iter_mut().zip(&rows[i * width..(i + 1) * width]) {
+                    *sum += value;
+                }
             }
         }
     }
@@ -524,25 +530,36 @@ fn response_ring(
         let slot = (y + bs - 1) % bs;
         let cov_y = reflect101((y + bs - 1) as isize - radius as isize, height);
         sum_cov_row(cov_y, slot, width, bs, radius, scratch, &mut products);
-        let oldest = y % bs;
-        let ResponseScratch {
-            row_sums,
-            column_sums,
-            ..
-        } = scratch;
-        let added = [0, 1, 2].map(|c| &row_sums[c][slot * width..(slot + 1) * width]);
-        let removed = [0, 1, 2].map(|c| &row_sums[c][oldest * width..(oldest + 1) * width]);
-        let [s0, s1, s2] = column_sums;
         let ring_y = y % ring_rows;
         let dst = &mut out[ring_y * width..(ring_y + 1) * width];
-        let (done, kind) = column_response(
-            [&mut s0[..], &mut s1[..], &mut s2[..]],
-            added,
-            removed,
-            measure,
-            dst,
-            route,
-        );
+        let (done, kind) = if direct_bs3 {
+            let s0 = y % 3;
+            let s1 = (y + 1) % 3;
+            let s2 = (y + 2) % 3;
+            let row_sums = &scratch.row_sums;
+            let r0 = [0, 1, 2].map(|c| &row_sums[c][s0 * width..(s0 + 1) * width]);
+            let r1 = [0, 1, 2].map(|c| &row_sums[c][s1 * width..(s1 + 1) * width]);
+            let r2 = [0, 1, 2].map(|c| &row_sums[c][s2 * width..(s2 + 1) * width]);
+            column_response_bs3(r0, r1, r2, measure, dst, route)
+        } else {
+            let oldest = y % bs;
+            let ResponseScratch {
+                row_sums,
+                column_sums,
+                ..
+            } = scratch;
+            let added = [0, 1, 2].map(|c| &row_sums[c][slot * width..(slot + 1) * width]);
+            let removed = [0, 1, 2].map(|c| &row_sums[c][oldest * width..(oldest + 1) * width]);
+            let [s0, s1, s2] = column_sums;
+            column_response(
+                [&mut s0[..], &mut s1[..], &mut s2[..]],
+                added,
+                removed,
+                measure,
+                dst,
+                route,
+            )
+        };
         if done > 0 {
             output_vector += done;
             output_backend = kind;
@@ -607,24 +624,51 @@ fn reflect_borders(row: &mut [f32], width: usize, radius: usize) {
     }
 }
 
-/// OpenCV's `RowSum<float, double>` of the three product rows: a running
-/// sum along each row. Each sum is one dependent chain of `f64` adds, kept
-/// in OpenCV's order; the differences it adds (the entering product less
-/// the leaving one, both widened) do not depend on the chain, so they are
-/// written first in one pass the compiler vectorizes, and the chain then
-/// only adds. The three chains run in one loop so they overlap.
-fn row_sums3(ext: [&[f32]; 3], bs: usize, dst: [&mut [f64]; 3]) {
-    // On ARMv7 with NEON detected (`EIDOS_ARMV7_NEON=0` keeps this code),
-    // the VFP kernel runs the same chains with the differences fused in.
-    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
-    let mut dst = dst;
-    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
-    if armv7::row_sums3(ext, bs, dst.each_mut().map(|d| &mut **d)) {
-        return;
+fn has_direct_bs3(route: Route) -> bool {
+    match route {
+        Route::Scalar => true,
+        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        Route::X86 => true,
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        Route::Neon => true,
+        #[allow(unreachable_patterns)]
+        _ => false,
     }
+}
+
+/// OpenCV's `RowSum<float, double>` of the three product rows: a running
+/// sum along each row. For `bs == 3` every 3-tap sum of Sobel products is
+/// exact in `f64` regardless of order, so the row computes `(e[x] + e[x+1]) + e[x+2]`
+/// directly in a single data-parallel pass with no serial dependency chain.
+/// For larger blocks, each sum is kept as one dependent chain of `f64` adds
+/// in OpenCV's order with vectorized entering-minus-leaving differences.
+fn row_sums3(ext: [&[f32]; 3], bs: usize, dst: [&mut [f64]; 3]) {
     let [d0, d1, d2] = dst;
     let n = d0.len().min(d1.len()).min(d2.len());
     let (d0, d1, d2) = (&mut d0[..n], &mut d1[..n], &mut d2[..n]);
+    if bs == 3 {
+        for (e, d) in ext.iter().zip([d0, d1, d2]) {
+            #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+            let done = x86_sums::row_sums_bs3(e, d);
+            #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+            let done = neon::row_sums_bs3(e, d);
+            #[cfg(not(any(
+                all(feature = "x86", target_arch = "x86_64"),
+                all(feature = "neon", target_arch = "aarch64")
+            )))]
+            let done = 0;
+            for i in done..n {
+                d[i] = (f64::from(e[i]) + f64::from(e[i + 1])) + f64::from(e[i + 2]);
+            }
+        }
+        return;
+    }
+    // On ARMv7 with NEON detected (`EIDOS_ARMV7_NEON=0` keeps this code),
+    // the VFP kernel runs the same chains with the differences fused in.
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    if armv7::row_sums3(ext, bs, [&mut *d0, &mut *d1, &mut *d2]) {
+        return;
+    }
     for (e, d) in ext.iter().zip([&mut *d0, &mut *d1, &mut *d2]) {
         let mut s = 0.0f64;
         for &v in &e[..bs] {
@@ -634,7 +678,12 @@ fn row_sums3(ext: [&[f32]; 3], bs: usize, dst: [&mut [f64]; 3]) {
         let (leaving, entering) = (&e[..n - 1], &e[bs..n - 1 + bs]);
         #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
         let done = rvv::widen_differences(leaving, entering, &mut d[1..]);
-        #[cfg(not(all(feature = "rvv", target_arch = "riscv64")))]
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        let done = neon::widen_differences(leaving, entering, &mut d[1..]);
+        #[cfg(not(any(
+            all(feature = "rvv", target_arch = "riscv64"),
+            all(feature = "neon", target_arch = "aarch64")
+        )))]
         let done = 0;
         #[cfg(all(feature = "x86", target_arch = "x86_64"))]
         let done = done + x86_sums::widen_differences(leaving, entering, &mut d[1 + done..]);
@@ -813,6 +862,34 @@ pub(crate) fn column_response_scalar(
         sxy[x] = b - removed[1][x];
         syy[x] = c - removed[2][x];
     }
+}
+
+/// Direct 3-row vertical sum and response for `block_size == 3`.
+fn column_response_bs3(
+    r0: [&[f64]; 3],
+    r1: [&[f64]; 3],
+    r2: [&[f64]; 3],
+    measure: CornerMeasure,
+    dst: &mut [f32],
+    route: Route,
+) -> (usize, CvBackendKind) {
+    let (done, backend) = match route {
+        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        Route::X86 => x86::column_response_bs3(r0, r1, r2, measure, dst),
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        Route::Neon => (
+            neon::column_response_bs3(r0, r1, r2, measure, dst),
+            CvBackendKind::Neon,
+        ),
+        _ => (0, CvBackendKind::Scalar),
+    };
+    for x in done..dst.len() {
+        let a = (r0[0][x] + r1[0][x]) + r2[0][x];
+        let b = (r0[1][x] + r1[1][x]) + r2[1][x];
+        let c = (r0[2][x] + r1[2][x]) + r2[2][x];
+        dst[x] = respond(a as f32, b as f32, c as f32, measure);
+    }
+    (done, backend)
 }
 
 /// [`respond`] on 4 lanes (the vector kernels' tail of `f64` sums).

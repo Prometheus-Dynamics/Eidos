@@ -14,9 +14,10 @@
 use core::arch::aarch64::{
     float32x4_t, float64x2_t, vaddq_f32, vaddq_f64, vcombine_f32, vcvt_f32_f64, vcvt_f64_f32,
     vcvt_high_f64_f32, vcvtq_f32_u32, vdupq_n_f32, vdupq_n_f64, vextq_f32, vget_low_f32,
-    vget_low_u16, vgetq_lane_f32, vgetq_lane_f64, vld1_u8, vld1q_f32, vld1q_f64, vmovl_u8,
-    vmovl_u16, vmulq_f32, vmulq_f64, vsetq_lane_f32, vst1q_f32, vsubq_f32,
+    vget_low_u16, vgetq_lane_f32, vgetq_lane_f64, vld1_f32, vld1_u8, vld1q_f32, vld1q_f64,
+    vmovl_u8, vmovl_u16, vmulq_f32, vmulq_f64, vsetq_lane_f32, vst1q_f32, vsub_f32, vsubq_f32,
 };
+use eidos_frame::BorrowedLuma;
 
 use super::scalar;
 
@@ -24,6 +25,7 @@ use super::scalar;
 ///
 /// # Safety
 /// `at + 8 <= bytes.len()`.
+#[inline]
 #[target_feature(enable = "neon")]
 unsafe fn four(bytes: &[u8], at: usize) -> float32x4_t {
     // SAFETY: the caller keeps the 8-byte load inside `bytes`.
@@ -33,6 +35,7 @@ unsafe fn four(bytes: &[u8], at: usize) -> float32x4_t {
 
 /// One patch row (see `scalar::sub_pix_row_from`): the taps `t` four at a
 /// step, each output the previous tap's carried part plus its own.
+#[cfg(test)]
 pub(super) fn sub_pix_row(
     row: &[u8],
     next: &[u8],
@@ -44,6 +47,52 @@ pub(super) fn sub_pix_row(
     unsafe { sub_pix_row_neon(row, next, weights, first, out) }
 }
 
+/// Whole interior `win_w x win_h` patch of `rect_sub_pix` in one NEON entry,
+/// hoisting vector broadcasts across all rows.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn rect_sub_pix(
+    image: &BorrowedLuma<'_>,
+    ix: usize,
+    iy: usize,
+    win_w: usize,
+    win_h: usize,
+    a: f32,
+    b: f32,
+    dst: &mut [f32],
+) {
+    // SAFETY: NEON is part of the AArch64 baseline.
+    unsafe { rect_sub_pix_neon(image, ix, iy, win_w, win_h, a, b, dst) }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[target_feature(enable = "neon")]
+unsafe fn rect_sub_pix_neon(
+    image: &BorrowedLuma<'_>,
+    ix: usize,
+    iy: usize,
+    win_w: usize,
+    win_h: usize,
+    a: f32,
+    b: f32,
+    dst: &mut [f32],
+) {
+    let a12 = a * (1.0 - b);
+    let a22 = a * b;
+    let b1 = 1.0 - b;
+    let b2 = b;
+    let s = (1.0 - f64::from(a)) / f64::from(a);
+    let (w12, w22, sd) = (vdupq_n_f32(a12), vdupq_n_f32(a22), vdupq_n_f64(s));
+    let one_minus_a = 1.0 - a;
+    for i in 0..win_h {
+        let row = &image.line(iy + i)[ix..];
+        let next = &image.line(iy + i + 1)[ix..];
+        let out = &mut dst[i * win_w..(i + 1) * win_w];
+        let first = one_minus_a * (b1 * f32::from(row[0]) + b2 * f32::from(next[0]));
+        sub_pix_row_neon_inner(row, next, (a12, a22, s), (w12, w22, sd), first, out);
+    }
+}
+
+#[cfg(test)]
 #[target_feature(enable = "neon")]
 fn sub_pix_row_neon(
     row: &[u8],
@@ -52,8 +101,21 @@ fn sub_pix_row_neon(
     first: f32,
     out: &mut [f32],
 ) {
-    let n = out.len();
     let (w12, w22, sd) = (vdupq_n_f32(a12), vdupq_n_f32(a22), vdupq_n_f64(s));
+    sub_pix_row_neon_inner(row, next, (a12, a22, s), (w12, w22, sd), first, out);
+}
+
+#[inline]
+#[target_feature(enable = "neon")]
+fn sub_pix_row_neon_inner(
+    row: &[u8],
+    next: &[u8],
+    (a12, a22, s): (f32, f32, f64),
+    (w12, w22, sd): (float32x4_t, float32x4_t, float64x2_t),
+    first: f32,
+    out: &mut [f32],
+) {
+    let n = out.len();
     let mut carry = vsetq_lane_f32::<3>(first, vdupq_n_f32(0.0));
     let mut j = 0;
     // The byte loads read `j + 1..j + 9`.
@@ -102,12 +164,20 @@ fn gradient_sums_neon(
     let pw = win_w + 2;
     assert!(patch.len() >= pw * (win_h + 2) && weights.len() >= win_w * win_h);
     let mut sums = [0.0f64; 5];
+    let hw_f = hw as f64;
+    let px_arr = [-hw_f, 1.0 - hw_f];
+    // SAFETY: two-element array.
+    let px_init = unsafe { vld1q_f64(px_arr.as_ptr()) };
+    let step2 = vdupq_n_f64(2.0);
+    let step4 = vdupq_n_f64(4.0);
     for i in 0..win_h {
-        let py = vdupq_n_f64(i as f64 - hh as f64);
+        let py_s = i as f64 - hh as f64;
+        let py = vdupq_n_f64(py_s);
         let row = &patch[(i + 1) * pw..(i + 2) * pw];
         let above = &patch[i * pw..(i + 1) * pw];
         let below = &patch[(i + 2) * pw..(i + 3) * pw];
         let weights = &weights[i * win_w..(i + 1) * win_w];
+        let mut px_low = px_init;
         let mut j = 0;
         while j + 4 <= win_w {
             // SAFETY: `j + 4 <= win_w`: the loads read `j..j + 6` of the
@@ -125,10 +195,7 @@ fn gradient_sums_neon(
                     vld1q_f32(weights.as_ptr().add(j)),
                 )
             };
-            let px = [j as f64 - hw as f64, (j + 1) as f64 - hw as f64];
-            // SAFETY: two-element arrays.
-            let px_low = unsafe { vld1q_f64(px.as_ptr()) };
-            let px_high = vaddq_f64(px_low, vdupq_n_f64(2.0));
+            let px_high = vaddq_f64(px_low, step2);
             add(
                 &mut sums,
                 terms(
@@ -149,7 +216,35 @@ fn gradient_sums_neon(
                     py,
                 ),
             );
+            px_low = vaddq_f64(px_low, step4);
             j += 4;
+        }
+        if j + 2 <= win_w {
+            // SAFETY: `j + 2 <= win_w`, so `j + 4 <= win_w + 2`.
+            let (tgx, tgy, m) = unsafe {
+                (
+                    vsub_f32(
+                        vld1_f32(row.as_ptr().add(j + 2)),
+                        vld1_f32(row.as_ptr().add(j)),
+                    ),
+                    vsub_f32(
+                        vld1_f32(below.as_ptr().add(j + 1)),
+                        vld1_f32(above.as_ptr().add(j + 1)),
+                    ),
+                    vld1_f32(weights.as_ptr().add(j)),
+                )
+            };
+            add(
+                &mut sums,
+                terms(
+                    vcvt_f64_f32(tgx),
+                    vcvt_f64_f32(tgy),
+                    vcvt_f64_f32(m),
+                    px_low,
+                    py,
+                ),
+            );
+            j += 2;
         }
         for j in j..win_w {
             // The scalar loop's pixel (`subpix.rs`).
@@ -157,8 +252,8 @@ fn gradient_sums_neon(
             let tgx = f64::from(row[j + 2] - row[j]);
             let tgy = f64::from(below[j + 1] - above[j + 1]);
             let (gxx, gxy, gyy) = (tgx * tgx * m, tgx * tgy * m, tgy * tgy * m);
-            let (px, py) = (j as f64 - hw as f64, i as f64 - hh as f64);
-            let t = [gxx, gxy, gyy, gxx * px + gxy * py, gxy * px + gyy * py];
+            let px = j as f64 - hw_f;
+            let t = [gxx, gxy, gyy, gxx * px + gxy * py_s, gxy * px + gyy * py_s];
             for (sum, term) in sums.iter_mut().zip(t) {
                 *sum += term;
             }
@@ -168,6 +263,7 @@ fn gradient_sums_neon(
 }
 
 /// Adds two pixels' terms to `sums`, the low lane's first.
+#[inline]
 #[target_feature(enable = "neon")]
 fn add(sums: &mut [f64; 5], terms: [float64x2_t; 5]) {
     for (sum, term) in sums.iter_mut().zip(terms) {
@@ -180,6 +276,7 @@ fn add(sums: &mut [f64; 5], terms: [float64x2_t; 5]) {
 
 /// One pixel pair's terms: `gxx`, `gxy`, `gyy`, `gxx px + gxy py` and
 /// `gxy px + gyy py`, each product in the scalar order.
+#[inline]
 #[target_feature(enable = "neon")]
 fn terms(
     tgx: float64x2_t,

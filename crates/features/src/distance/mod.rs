@@ -33,13 +33,47 @@ pub(crate) fn top2_words4(
 ) -> Option<([(u32, u32); 2], CvBackendKind)> {
     match route {
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-        Route::X86 => x86::top2_words4(query, train).map(|t| (t, CvBackendKind::X86Sse41)),
+        Route::X86 => x86::top2_words4(query, train),
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-        // SAFETY: NEON is part of the AArch64 baseline.
         Route::Neon => Some((neon::top2_words4(query, train), CvBackendKind::Neon)),
         // Zbb's scalar `cpop` (eidos labels have no Zbb tier).
         #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
         Route::Rvv => rvv::top2_words4(query, train).map(|t| (t, CvBackendKind::Rvv)),
+        #[allow(unreachable_patterns)]
+        _ => {
+            let _ = (query, train);
+            None
+        }
+    }
+}
+
+/// The single nearest four-word row of `train` to `query`, returning
+/// `((distance, row), backend)`, or `None` when the route has no fused kernel
+/// (falls back to `hamming_to_all` + `first_min`).
+pub(crate) fn top1_words4(
+    route: Route,
+    query: &[u64],
+    train: &[u64],
+) -> Option<((u32, u32), CvBackendKind)> {
+    match route {
+        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        Route::X86 => x86::top1_words4(query, train),
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        Route::Neon => Some((neon::top1_words4(query, train), CvBackendKind::Neon)),
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        Route::Rvv => rvv::top2_words4(query, train).map(|t| (t[0], CvBackendKind::Rvv)),
+        Route::Scalar => {
+            let q: [u64; 4] = query.try_into().ok()?;
+            let mut best = (u32::MAX, u32::MAX);
+            for (row, t) in train.chunks_exact(4).enumerate() {
+                let d = popcount4([q[0] ^ t[0], q[1] ^ t[1], q[2] ^ t[2], q[3] ^ t[3]]);
+                if d < best.0 {
+                    best = (d, row as u32);
+                }
+            }
+            Some((best, CvBackendKind::Scalar))
+        }
+        #[allow(unreachable_patterns)]
         _ => {
             let _ = (query, train);
             None

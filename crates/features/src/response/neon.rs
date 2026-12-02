@@ -4,9 +4,9 @@
 
 use core::arch::aarch64::{
     float32x4_t, int16x8_t, vaddq_f32, vaddq_f64, vaddq_s16, vcombine_f32, vcvt_f32_f64,
-    vcvtq_f32_s32, vdupq_n_f32, vget_high_s16, vget_low_s16, vld1_u8, vld1q_f64, vmovl_s16,
-    vmovl_u8, vmulq_f32, vreinterpretq_s16_u16, vsqrtq_f32, vst1q_f32, vst1q_f64, vsubq_f32,
-    vsubq_f64, vsubq_s16,
+    vcvt_f64_f32, vcvt_high_f64_f32, vcvtq_f32_s32, vdupq_n_f32, vget_high_s16, vget_low_f32,
+    vget_low_s16, vld1_u8, vld1q_f32, vld1q_f64, vmovl_s16, vmovl_u8, vmulq_f32,
+    vreinterpretq_s16_u16, vsqrtq_f32, vst1q_f32, vst1q_f64, vsubq_f32, vsubq_f64, vsubq_s16,
 };
 
 use super::CornerMeasure;
@@ -36,6 +36,160 @@ pub(crate) fn column_response(
     unsafe { column_response_neon(sums, added, removed, measure, dst) }
 }
 
+pub(crate) fn row_sums_bs3(ext: &[f32], out: &mut [f64]) -> usize {
+    let n = out.len();
+    if n == 0 || ext.len() < n + 2 {
+        return 0;
+    }
+    // SAFETY: NEON is part of the AArch64 baseline; `ext` holds `n + 2` values.
+    unsafe { row_sums_bs3_neon(ext, out) }
+}
+
+#[target_feature(enable = "neon")]
+unsafe fn row_sums_bs3_neon(ext: &[f32], out: &mut [f64]) -> usize {
+    let n = out.len();
+    let k = n / 4 * 4;
+    let ep = ext.as_ptr();
+    let dp = out.as_mut_ptr();
+    let mut i = 0;
+    while i < k {
+        // SAFETY: `i + 4 <= k <= n`, so `i + 6 <= n + 2 <= ext.len()`.
+        unsafe {
+            let f0 = vld1q_f32(ep.add(i));
+            let f1 = vld1q_f32(ep.add(i + 1));
+            let f2 = vld1q_f32(ep.add(i + 2));
+            let lo = vaddq_f64(
+                vaddq_f64(
+                    vcvt_f64_f32(vget_low_f32(f0)),
+                    vcvt_f64_f32(vget_low_f32(f1)),
+                ),
+                vcvt_f64_f32(vget_low_f32(f2)),
+            );
+            let hi = vaddq_f64(
+                vaddq_f64(vcvt_high_f64_f32(f0), vcvt_high_f64_f32(f1)),
+                vcvt_high_f64_f32(f2),
+            );
+            vst1q_f64(dp.add(i), lo);
+            vst1q_f64(dp.add(i + 2), hi);
+        }
+        i += 4;
+    }
+    k
+}
+
+pub(crate) fn widen_differences(leaving: &[f32], entering: &[f32], out: &mut [f64]) -> usize {
+    let n = out.len();
+    if n == 0 || leaving.len() < n || entering.len() < n {
+        return 0;
+    }
+    // SAFETY: NEON is part of the AArch64 baseline; all slices hold `n` values.
+    unsafe { widen_differences_neon(leaving, entering, out) }
+}
+
+#[target_feature(enable = "neon")]
+unsafe fn widen_differences_neon(leaving: &[f32], entering: &[f32], out: &mut [f64]) -> usize {
+    let n = out.len();
+    let k = n / 4 * 4;
+    let lp = leaving.as_ptr();
+    let rp = entering.as_ptr();
+    let dp = out.as_mut_ptr();
+    let mut i = 0;
+    while i < k {
+        // SAFETY: `i + 4 <= k <= n`, inside all three slices.
+        unsafe {
+            let l = vld1q_f32(lp.add(i));
+            let r = vld1q_f32(rp.add(i));
+            vst1q_f64(
+                dp.add(i),
+                vsubq_f64(vcvt_f64_f32(vget_low_f32(r)), vcvt_f64_f32(vget_low_f32(l))),
+            );
+            vst1q_f64(
+                dp.add(i + 2),
+                vsubq_f64(vcvt_high_f64_f32(r), vcvt_high_f64_f32(l)),
+            );
+        }
+        i += 4;
+    }
+    k
+}
+
+pub(crate) fn column_response_bs3(
+    r0: [&[f64]; 3],
+    r1: [&[f64]; 3],
+    r2: [&[f64]; 3],
+    measure: CornerMeasure,
+    dst: &mut [f32],
+) -> usize {
+    // SAFETY: NEON is part of the AArch64 baseline.
+    unsafe { column_response_bs3_neon(r0, r1, r2, measure, dst) }
+}
+
+#[target_feature(enable = "neon")]
+unsafe fn column_response_bs3_neon(
+    r0: [&[f64]; 3],
+    r1: [&[f64]; 3],
+    r2: [&[f64]; 3],
+    measure: CornerMeasure,
+    dst: &mut [f32],
+) -> usize {
+    let n = dst.len().min(
+        r0.iter()
+            .chain(&r1)
+            .chain(&r2)
+            .map(|v| v.len())
+            .min()
+            .unwrap_or(0),
+    );
+    let half = vdupq_n_f32(0.5);
+    #[inline(always)]
+    fn sum3_4(a: &[f64], b: &[f64], c: &[f64], x: usize) -> float32x4_t {
+        // SAFETY: `x + 4 <= n`, inside all three slices; NEON is the AArch64 baseline.
+        unsafe {
+            let lo = vaddq_f64(
+                vaddq_f64(vld1q_f64(a.as_ptr().add(x)), vld1q_f64(b.as_ptr().add(x))),
+                vld1q_f64(c.as_ptr().add(x)),
+            );
+            let hi = vaddq_f64(
+                vaddq_f64(
+                    vld1q_f64(a.as_ptr().add(x + 2)),
+                    vld1q_f64(b.as_ptr().add(x + 2)),
+                ),
+                vld1q_f64(c.as_ptr().add(x + 2)),
+            );
+            vcombine_f32(vcvt_f32_f64(lo), vcvt_f32_f64(hi))
+        }
+    }
+    let mut x = 0;
+    while x + 4 <= n {
+        let (a, b, c) = (
+            sum3_4(r0[0], r1[0], r2[0], x),
+            sum3_4(r0[1], r1[1], r2[1], x),
+            sum3_4(r0[2], r1[2], r2[2], x),
+        );
+        let response = match measure {
+            CornerMeasure::MinEigenValue => {
+                let (a, c) = (vmulq_f32(a, half), vmulq_f32(c, half));
+                let t = vsubq_f32(a, c);
+                vsubq_f32(
+                    vaddq_f32(a, c),
+                    vsqrtq_f32(vaddq_f32(vmulq_f32(t, t), vmulq_f32(b, b))),
+                )
+            }
+            CornerMeasure::Harris { k } => {
+                let ac = vaddq_f32(a, c);
+                vsubq_f32(
+                    vsubq_f32(vmulq_f32(a, c), vmulq_f32(b, b)),
+                    vmulq_f32(vmulq_f32(vdupq_n_f32(k), ac), ac),
+                )
+            }
+        };
+        // SAFETY: `x + 4 <= n <= dst.len()`.
+        unsafe { vst1q_f32(dst.as_mut_ptr().add(x), response) };
+        x += 4;
+    }
+    x
+}
+
 /// Eight pixels a step: the bytes widened to `i16` once (the differences
 /// and their sums are exact there), then each lane's `f32` operations in
 /// the scalar order.
@@ -61,9 +215,10 @@ unsafe fn cov_row_neon(rows: [&[u8]; 3], scale: f32, outputs: [&mut [f32]; 3]) -
     while x + 8 < width {
         // (left, centre, right) of a row.
         let three = |row: &[u8]| (load(row, x - 1), load(row, x), load(row, x + 1));
-        let (r0, r1, r2) = (three(rows[0]), three(rows[1]), three(rows[2]));
+        let (r0, r2) = (three(rows[0]), three(rows[2]));
+        let (r1_l, r1_r) = (load(rows[1], x - 1), load(rows[1], x + 1));
         let outer = to_f32(vaddq_s16(vsubq_s16(r0.2, r0.0), vsubq_s16(r2.2, r2.0)));
-        let inner = to_f32(vsubq_s16(r1.2, r1.0));
+        let inner = to_f32(vsubq_s16(r1_r, r1_l));
         let scaled = |row: (int16x8_t, int16x8_t, int16x8_t)| {
             let (l, c, r) = (to_f32(row.0), to_f32(row.1), to_f32(row.2));
             [0, 1].map(|h| {

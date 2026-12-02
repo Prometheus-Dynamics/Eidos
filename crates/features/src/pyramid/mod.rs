@@ -60,6 +60,8 @@ pub(crate) struct Level {
     pub(crate) stride: usize,
     /// `scale_factor^level` as `f32` (OpenCV's `getScale`).
     pub(crate) scale: f32,
+    /// `1.0 / scale`, precomputed once per level.
+    pub(crate) inv_scale: f32,
 }
 
 /// The padded levels, their smoothed copies and the resize and blur buffers.
@@ -88,12 +90,19 @@ fn mask_words(width: usize) -> usize {
 }
 
 /// Sets bits `lo..=hi` of a mask row.
+#[inline(always)]
 fn set_bits(row: &mut [u64], lo: usize, hi: usize) {
-    for (w, word) in row.iter_mut().enumerate().take(hi / 64 + 1).skip(lo / 64) {
-        let first = if w == lo / 64 { lo % 64 } else { 0 };
-        let last = if w == hi / 64 { hi % 64 } else { 63 };
-        *word |= (u64::MAX >> (63 - last)) & (u64::MAX << first);
+    let w0 = lo / 64;
+    let w1 = hi / 64;
+    if w0 == w1 {
+        row[w0] |= (u64::MAX >> (63 - (hi % 64))) & (u64::MAX << (lo % 64));
+        return;
     }
+    row[w0] |= u64::MAX << (lo % 64);
+    for word in &mut row[w0 + 1..w1] {
+        *word = u64::MAX;
+    }
+    row[w1] |= u64::MAX >> (63 - (hi % 64));
 }
 
 /// The first set bit at or after `from` (`None` past the row), or with
@@ -150,7 +159,7 @@ fn mask_runs(row: &[u64], bits: usize, width: usize) -> impl Iterator<Item = Ran
 /// rounding of the scaled coordinates).
 #[inline]
 pub(crate) fn level_centre(keypoint: &KeyPoint, level: Level) -> (isize, isize) {
-    let scale = 1.0 / level.scale;
+    let scale = level.inv_scale;
     (
         (keypoint.x * scale).round_ties_even() as isize,
         (keypoint.y * scale).round_ties_even() as isize,
@@ -169,6 +178,9 @@ struct ResizeScratch {
     /// (the same for every row of a level).
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     row_plan: Vec<neon::RowBlock>,
+    /// The AVX2 horizontal pass's `vpshufb` plans per block of 8 outputs.
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    row_plan: Vec<x86::RowBlock>,
 }
 
 impl Pyramid {
@@ -195,6 +207,7 @@ impl Pyramid {
                 offset,
                 stride,
                 scale,
+                inv_scale: 1.0 / scale,
             });
             offset += stride * (height + 2 * border);
         }
@@ -595,6 +608,7 @@ pub(crate) fn resize_exact(src: &BorrowedLuma<'_>, width: usize, height: usize) 
         offset: 0,
         stride: width,
         scale: 1.0,
+        inv_scale: 1.0,
     };
     resize_linear_exact(
         src,
@@ -637,6 +651,11 @@ fn resize_linear_exact(
     if route == Route::Neon {
         let (first, end) = (x_first.min(dst_w), x_end.max(x_first.min(dst_w)));
         neon::plan_row(&scratch.x_offsets[first..end], &mut scratch.row_plan);
+    }
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    if route == Route::X86 {
+        let (first, end) = (x_first.min(dst_w), x_end.max(x_first.min(dst_w)));
+        x86::plan_row(&scratch.x_offsets[first..end], &mut scratch.row_plan);
     }
     let ResizeScratch {
         x_offsets,
@@ -682,7 +701,17 @@ fn resize_linear_exact(
             } else {
                 resize_row(column, offsets, weights, row_out, route)
             };
-        #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        let done = x_first
+            + if route == Route::X86 {
+                x86::resize_row_planned(column, offsets, weights, &scratch.row_plan, row_out)
+            } else {
+                resize_row(column, offsets, weights, row_out, route)
+            };
+        #[cfg(not(any(
+            all(feature = "neon", target_arch = "aarch64"),
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+        )))]
         let done = x_first + resize_row(column, offsets, weights, row_out, route);
         for x in done..x_end {
             let i = x_offsets[x] as usize;

@@ -714,6 +714,8 @@ pub(crate) struct Sampler {
     sides: [Vec<f32>; 4],
     /// Rotated, rounded offsets of the points from the keypoint's pixel.
     offsets: Vec<i32>,
+    reach_steered: usize,
+    reach_upright: usize,
 }
 
 impl Sampler {
@@ -723,6 +725,20 @@ impl Sampler {
         } else {
             random_pattern(patch_size as i32)
         };
+        let mut max_sq = 0u32;
+        let mut max_coord = 0u32;
+        for &[x0, y0, x1, y1] in &pattern {
+            for (x, y) in [(x0, y0), (x1, y1)] {
+                let ax = x.unsigned_abs() as u32;
+                let ay = y.unsigned_abs() as u32;
+                max_coord = max_coord.max(ax.max(ay));
+                max_sq = max_sq.max(ax * ax + ay * ay);
+            }
+        }
+        let r = max_sq.isqrt();
+        let ceil_r = if r * r < max_sq { r + 1 } else { r };
+        let reach_steered = (ceil_r + 1) as usize;
+        let reach_upright = max_coord as usize;
         let points = pattern
             .iter()
             .flat_map(|&[x0, y0, x1, y1]| [(x0, y0), (x1, y1)]);
@@ -737,6 +753,8 @@ impl Sampler {
             ys,
             sides,
             offsets: alloc::vec![0; TEST_POINTS],
+            reach_steered,
+            reach_upright,
         }
     }
 
@@ -744,16 +762,13 @@ impl Sampler {
     /// the described pixel: the point's distance from the keypoint, rounded
     /// up, plus one for the rotation's rounding (`steered`); otherwise the
     /// largest coordinate.
+    #[inline]
     pub(crate) fn reach(&self, steered: bool) -> usize {
-        let points = self.xs.iter().zip(&self.ys);
-        let reach = points.map(|(&x, &y)| {
-            if steered {
-                (f64::from(x).hypot(f64::from(y))).ceil() + 1.0
-            } else {
-                f64::from(x.abs().max(y.abs()))
-            }
-        });
-        reach.fold(0.0, f64::max) as usize
+        if steered {
+            self.reach_steered
+        } else {
+            self.reach_upright
+        }
     }
 
     /// Descriptors of `keypoints` (full-size coordinates) on the smoothed
@@ -769,25 +784,69 @@ impl Sampler {
         route: Route,
     ) {
         descriptors.reset(ORB_DESCRIPTOR_BYTES);
+        if keypoints.is_empty() {
+            return;
+        }
         let reach = self.reach(steered);
         let Self {
             xs,
             ys,
             sides,
             offsets,
+            ..
         } = self;
         let _ = (&sides, reach);
+        if !steered {
+            // Unrotated BRIEF: every keypoint is on level 0 with (a, b) = (1, 0),
+            // so the 256 (first, second) byte offset pairs are constant across
+            // all keypoints.
+            let info = pyramid.levels[0];
+            let image = pyramid.smoothed_padded(0);
+            let stride = image.stride();
+            let row = stride as i32;
+            let (first, second) = offsets.split_at_mut(TEST_POINTS / 2);
+            for t in 0..TEST_POINTS / 2 {
+                first[t] = sides[1][t] as i32 * row + sides[0][t] as i32;
+                second[t] = sides[3][t] as i32 * row + sides[2][t] as i32;
+            }
+            for keypoint in keypoints {
+                let (cx, cy) = level_centre(keypoint, info);
+                let words = descriptors.push_zeroed();
+                #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+                if route == Route::X86
+                    && x86::describe_offsets(image, cx, cy, reach, first, second, words)
+                {
+                    continue;
+                }
+                #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+                if route == Route::Neon
+                    && neon::describe_offsets(image, cx, cy, reach, first, second, words)
+                {
+                    continue;
+                }
+                let centre = cy * stride + cx;
+                for (word, (f, s)) in words
+                    .iter_mut()
+                    .zip(first.chunks_exact(64).zip(second.chunks_exact(64)))
+                {
+                    let mut bits = 0u64;
+                    for (bit, (&fo, &so)) in f.iter().zip(s).enumerate() {
+                        let less = image.at_offset(centre + fo as isize)
+                            < image.at_offset(centre + so as isize);
+                        bits |= u64::from(less) << bit;
+                    }
+                    *word = bits;
+                }
+            }
+            return;
+        }
         for keypoint in keypoints {
-            let level = if steered { keypoint.octave as usize } else { 0 };
+            let level = keypoint.octave as usize;
             let info = pyramid.levels[level];
             let image = pyramid.smoothed_padded(level);
             let (cx, cy) = level_centre(keypoint, info);
-            let (a, b) = if steered {
-                let angle = keypoint.angle * (core::f64::consts::PI / 180.0) as f32;
-                (f64::from(angle).cos() as f32, f64::from(angle).sin() as f32)
-            } else {
-                (1.0, 0.0)
-            };
+            let angle = keypoint.angle * (core::f64::consts::PI / 180.0) as f32;
+            let (a, b) = (f64::from(angle).cos() as f32, f64::from(angle).sin() as f32);
             let words = descriptors.push_zeroed();
             #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
             if route == Route::X86 && x86::describe(image, cx, cy, a, b, sides, reach, words) {
@@ -800,9 +859,13 @@ impl Sampler {
             let stride = image.stride();
             #[cfg(all(feature = "neon", target_arch = "aarch64"))]
             if route == Route::Neon {
-                // The rotated offsets in vector lanes, the tests as below.
+                // The rotated offsets in vector lanes, the tests with one
+                // bounds check per keypoint (or checked fallback at borders).
                 let (first, second) = offsets.split_at_mut(TEST_POINTS / 2);
                 neon::rotated_offsets(sides, a, b, stride as i32, first, second);
+                if neon::describe_offsets(image, cx, cy, reach, first, second, words) {
+                    continue;
+                }
                 let centre = cy * stride + cx;
                 for (word, (first, second)) in words
                     .iter_mut()

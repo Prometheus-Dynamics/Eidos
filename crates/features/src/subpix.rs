@@ -161,21 +161,24 @@ fn refine_corners(
     let eps = config.epsilon.map_or(0.0, |e| e.max(0.0));
     let eps = eps * eps;
 
-    weights.clear();
-    for i in 0..win_h {
-        let y = (i as f32 - hh as f32) / hh as f32;
-        let vy = (-y * y).exp();
-        for j in 0..win_w {
-            let x = (j as f32 - hw as f32) / hw as f32;
-            weights.push(vy * (-x * x).exp());
+    if weights.len() != win_w * win_h {
+        weights.clear();
+        weights.reserve(win_w * win_h);
+        for i in 0..win_h {
+            let y = (i as f32 - hh as f32) / hh as f32;
+            let vy = (-y * y).exp();
+            for j in 0..win_w {
+                let x = (j as f32 - hw as f32) / hw as f32;
+                weights.push(vy * (-x * x).exp());
+            }
         }
-    }
-    if let Some((zw, zh)) = config.zero_zone {
-        let (zw, zh) = (zw as usize, zh as usize);
-        if 2 * zw + 1 < win_w && 2 * zh + 1 < win_h {
-            for i in hh - zh..=hh + zh {
-                for j in hw - zw..=hw + zw {
-                    weights[i * win_w + j] = 0.0;
+        if let Some((zw, zh)) = config.zero_zone {
+            let (zw, zh) = (zw as usize, zh as usize);
+            if 2 * zw + 1 < win_w && 2 * zh + 1 < win_h {
+                for i in hh - zh..=hh + zh {
+                    for j in hw - zw..=hw + zw {
+                        weights[i * win_w + j] = 0.0;
+                    }
                 }
             }
         }
@@ -241,20 +244,32 @@ pub(crate) fn rect_sub_pix(
     if 0 <= ix && ix + (win_w as i64) < width && 0 <= iy && iy + (win_h as i64) < height {
         let a = (cx - ipx).max(0.0001);
         let b = cy - ipy;
-        let a12 = a * (1.0 - b);
-        let a22 = a * b;
-        let b1 = 1.0 - b;
-        let b2 = b;
-        let s = (1.0 - f64::from(a)) / f64::from(a);
         let (ix, iy) = (ix as usize, iy as usize);
-        for i in 0..win_h {
-            let row = &image.line(iy + i)[ix..];
-            let next = &image.line(iy + i + 1)[ix..];
-            let out = &mut dst[i * win_w..(i + 1) * win_w];
-            let first = (1.0 - a) * (b1 * f32::from(row[0]) + b2 * f32::from(next[0]));
-            sub_pix_row(row, next, (a12, a22, s), first, out);
+        #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+        if x86::rect_sub_pix(image, ix, iy, win_w, win_h, a, b, dst) {
+            return;
         }
-        return;
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        {
+            neon::rect_sub_pix(image, ix, iy, win_w, win_h, a, b, dst);
+            return;
+        }
+        #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+        {
+            let a12 = a * (1.0 - b);
+            let a22 = a * b;
+            let b1 = 1.0 - b;
+            let b2 = b;
+            let s = (1.0 - f64::from(a)) / f64::from(a);
+            for i in 0..win_h {
+                let row = &image.line(iy + i)[ix..];
+                let next = &image.line(iy + i + 1)[ix..];
+                let out = &mut dst[i * win_w..(i + 1) * win_w];
+                let first = (1.0 - a) * (b1 * f32::from(row[0]) + b2 * f32::from(next[0]));
+                sub_pix_row(row, next, (a12, a22, s), first, out);
+            }
+            return;
+        }
     }
     let a = cx - ipx;
     let b = cy - ipy;
@@ -308,22 +323,16 @@ fn gradient_sums(
 /// One interior patch row of [`rect_sub_pix`]: `out[j] = prev + t[j]` with
 /// the tap `t[j] = a12 row[j + 1] + a22 next[j + 1]` and `prev` the last
 /// tap's carried part `t s` (`first` before the first).
+#[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
 fn sub_pix_row(row: &[u8], next: &[u8], weights: (f32, f32, f64), first: f32, out: &mut [f32]) {
-    #[cfg(all(feature = "x86", target_arch = "x86_64"))]
-    if x86::sub_pix_row(row, next, weights, first, out) {
-        return;
-    }
     #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
     if armv7::sub_pix_row(row, next, weights, first, out) {
         return;
     }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    neon::sub_pix_row(row, next, weights, first, out);
     #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
     if rvv::sub_pix_row(row, next, weights, first, out) {
         return;
     }
-    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
     scalar::sub_pix_row_from(row, next, weights, first, 0, out)
 }
 
