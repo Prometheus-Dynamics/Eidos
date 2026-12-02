@@ -285,7 +285,7 @@ fn farthest_from_line(points: &[PointI], dx: f32, dy: f32, line_term: f32) -> (f
                 index = offset + i;
             }
         }
-        return (max, index);
+        (max, index)
     }
     #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
     {

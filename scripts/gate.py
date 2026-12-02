@@ -1340,6 +1340,57 @@ def cmd_release_check(a):
     return 0
 
 
+BACKEND_LANES = ("aarch64", "armv7", "rvv")
+
+
+def cmd_check_only(a):
+    """Cheap pre-gate check: run each chosen backend lane's `clippy --all-targets
+    -D warnings` and test-binary build (`cargo test --no-run`) without qemu and
+    without writing a gate record."""
+    spec_tokens = []
+    if a.check_only:
+        spec_tokens += a.check_only.replace(",", " ").split()
+    if a.lanes:
+        spec_tokens += a.lanes.replace(",", " ").split()
+    base = git("merge-base", UPSTREAM, "HEAD", check=False).strip() or git("rev-parse", "HEAD").strip()
+    bases = variant_bases(base)
+    picks, crates = select_since(bases)
+    if spec_tokens:
+        variants = expand(spec_tokens)
+        lanes = [l for l in BACKEND_LANES if any(v.startswith(f"{l}:") for v in variants)]
+        non_backend = [v for v in variants if v.split(":", 1)[0] not in BACKEND_LANES]
+        if non_backend:
+            print(f"gate --check-only: ignoring non-backend lanes: {' '.join(non_backend)}")
+    else:
+        lanes = [l for l in BACKEND_LANES if any(v.startswith(f"{l}:") for v in picks)]
+        if not lanes:
+            lanes = list(BACKEND_LANES)
+    if not lanes:
+        sys.exit("gate --check-only: no backend lanes selected (choose from: aarch64, armv7, rvv, all)")
+    env = gate_env()
+    env["LANES_CHECK_ONLY"] = "clippy"
+    check_crates = []
+    if env.get("LANES_CRATES"):
+        check_crates = env["LANES_CRATES"].split()
+    elif crates:
+        check_crates = workspace_rdeps(crates)
+        env["LANES_CRATES"] = " ".join(check_crates)
+    print(f"gate --check-only: lanes={' '.join(lanes)} crates={' '.join(check_crates) if check_crates else '(all lane crates)'}")
+    if a.dry_run:
+        return 0
+    failed = []
+    for lane in lanes:
+        print(f"==> check-only: {lane} (clippy --all-targets -D warnings + test build)", flush=True)
+        rc = subprocess.run(["scripts/ci-backend-lanes.sh", lane, "0", "1"], cwd=ROOT, env=env).returncode
+        if rc not in (0, 3):
+            failed.append(lane)
+    if failed:
+        print(f"CHECK-ONLY RED: failed lanes: {' '.join(failed)}")
+        return 1
+    print(f"CHECK-ONLY green: {' '.join(lanes)}")
+    return 0
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -1348,6 +1399,8 @@ def main():
     r.add_argument("--drop", action="append", default=[])
     r.add_argument("--dry-run", action="store_true")
     r.add_argument("--catch-up", action="store_true")
+    r.add_argument("--check-only", nargs="?", const="", default=None, metavar="LANES",
+                   help="Pre-gate check: clippy --all-targets -D warnings + test build (no qemu, no gate record)")
     sub.add_parser("trailer")
     v = sub.add_parser("verify-push")
     v.add_argument("rev", nargs="?", default="HEAD")
@@ -1357,6 +1410,8 @@ def main():
     rc = sub.add_parser("release-check")
     rc.add_argument("commit")
     a = p.parse_args()
+    if a.cmd == "run" and a.check_only is not None:
+        sys.exit(cmd_check_only(a) or 0)
     if a.cmd == "run" and not a.dry_run:
         if not in_checkout():
             sys.exit(run_in_checkout(sys.argv[2:]))

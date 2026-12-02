@@ -43,6 +43,7 @@ impl ContourRanker {
         Self {
             config,
             rankings: ContourRankings::default(),
+            scores: Vec::new(),
         }
     }
 
@@ -50,26 +51,98 @@ impl ContourRanker {
         self.config
     }
 
+    /// Ranks contours by `self.config.metric`, evaluating each contour's metric
+    /// once into reusable scratch before sorting (preserving the exact stable
+    /// `partial_cmp().unwrap_or(Ordering::Equal)` tie and NaN order).
     pub fn apply(&mut self, contours: &Contours) -> &ContourRankings {
         let config = self.config;
-        self.rankings.indices.clear();
-        if self.rankings.indices.capacity() < contours.items.len() {
-            self.rankings.indices.reserve(contours.items.len());
+        self.scores.clear();
+        if self.scores.capacity() < contours.items.len() {
+            self.scores.reserve(contours.items.len());
         }
-        self.rankings.indices.extend(0..contours.items.len());
-        self.rankings.indices.sort_by(|left, right| {
-            let ordering = metric_value(config.metric, &contours.items[*left])
-                .partial_cmp(&metric_value(config.metric, &contours.items[*right]))
-                .unwrap_or(Ordering::Equal);
-            match config.order {
-                ContourSortOrder::Ascending => ordering,
-                ContourSortOrder::Descending => ordering.reverse(),
-            }
-        });
-        if let Some(limit) = config.limit {
-            self.rankings.indices.truncate(limit);
-        }
+        self.scores.extend(
+            contours
+                .items
+                .iter()
+                .map(|contour| metric_value(config.metric, contour)),
+        );
+        sort_indices_by_scores(
+            &mut self.rankings.indices,
+            &self.scores,
+            config.order,
+            config.limit,
+        );
         &self.rankings
+    }
+}
+
+/// Sorts `0..scores.len()` into `indices` using precomputed per-contour keys,
+/// matching the exact stable `partial_cmp().unwrap_or(Ordering::Equal)` order
+/// (with `Descending` reversing the comparison).
+fn sort_indices_by_scores(
+    indices: &mut Vec<usize>,
+    scores: &[f32],
+    order: ContourSortOrder,
+    limit: Option<usize>,
+) {
+    indices.clear();
+    if indices.capacity() < scores.len() {
+        indices.reserve(scores.len());
+    }
+    indices.extend(0..scores.len());
+    match order {
+        ContourSortOrder::Ascending => {
+            indices.sort_by(|&left, &right| {
+                scores[left]
+                    .partial_cmp(&scores[right])
+                    .unwrap_or(Ordering::Equal)
+            });
+        }
+        ContourSortOrder::Descending => {
+            indices.sort_by(|&left, &right| {
+                scores[right]
+                    .partial_cmp(&scores[left])
+                    .unwrap_or(Ordering::Equal)
+            });
+        }
+    }
+    if let Some(limit) = limit {
+        indices.truncate(limit);
+    }
+}
+
+fn rank_descending_into<F>(
+    contours: &Contours,
+    count: usize,
+    mut score: F,
+    rankings: &mut ContourRankings,
+) where
+    F: FnMut(&Contour) -> f32,
+{
+    const INLINE_SCORES: usize = 64;
+    let n = contours.items.len();
+    if n <= INLINE_SCORES {
+        let mut buf = [0.0f32; INLINE_SCORES];
+        for (slot, contour) in buf[..n].iter_mut().zip(&contours.items) {
+            *slot = score(contour);
+        }
+        sort_indices_by_scores(
+            &mut rankings.indices,
+            &buf[..n],
+            ContourSortOrder::Descending,
+            Some(count),
+        );
+    } else {
+        let mut buf = Vec::with_capacity(n);
+        for contour in &contours.items {
+            buf.push(score(contour));
+        }
+        sort_indices_by_scores(
+            &mut rankings.indices,
+            &buf,
+            ContourSortOrder::Descending,
+            Some(count),
+        );
     }
 }
 
@@ -92,17 +165,12 @@ pub fn select_top_n_into(
     count: usize,
     rankings: &mut ContourRankings,
 ) {
-    rankings.indices.clear();
-    if rankings.indices.capacity() < contours.items.len() {
-        rankings.indices.reserve(contours.items.len());
-    }
-    rankings.indices.extend(0..contours.items.len());
-    rankings.indices.sort_by(|left, right| {
-        metric_value(metric, &contours.items[*right])
-            .partial_cmp(&metric_value(metric, &contours.items[*left]))
-            .unwrap_or(Ordering::Equal)
-    });
-    rankings.indices.truncate(count);
+    rank_descending_into(
+        contours,
+        count,
+        |contour| metric_value(metric, contour),
+        rankings,
+    );
 }
 
 pub fn select_top_n_by<F>(contours: &Contours, count: usize, mut score: F) -> ContourRankings
@@ -119,22 +187,12 @@ where
 pub fn select_top_n_by_into<F>(
     contours: &Contours,
     count: usize,
-    mut score: F,
+    score: F,
     rankings: &mut ContourRankings,
 ) where
     F: FnMut(&Contour) -> f32,
 {
-    rankings.indices.clear();
-    if rankings.indices.capacity() < contours.items.len() {
-        rankings.indices.reserve(contours.items.len());
-    }
-    rankings.indices.extend(0..contours.items.len());
-    rankings.indices.sort_by(|left, right| {
-        score(&contours.items[*right])
-            .partial_cmp(&score(&contours.items[*left]))
-            .unwrap_or(Ordering::Equal)
-    });
-    rankings.indices.truncate(count);
+    rank_descending_into(contours, count, score, rankings);
 }
 
 #[cfg(test)]
@@ -232,5 +290,149 @@ mod tests {
         });
         assert_eq!(picked.map(|c| c.points[0].x), Some(20));
         assert_eq!(calls, contours.items.len());
+    }
+
+    fn uncached_sort_reference(
+        values: &[f32],
+        order: ContourSortOrder,
+        limit: Option<usize>,
+    ) -> Vec<usize> {
+        let mut indices: Vec<usize> = (0..values.len()).collect();
+        indices.sort_by(|left, right| {
+            let ordering = values[*left]
+                .partial_cmp(&values[*right])
+                .unwrap_or(Ordering::Equal);
+            match order {
+                ContourSortOrder::Ascending => ordering,
+                ContourSortOrder::Descending => ordering.reverse(),
+            }
+        });
+        if let Some(limit) = limit {
+            indices.truncate(limit);
+        }
+        indices
+    }
+
+    #[test]
+    fn cached_rank_matches_uncached_comparator_with_ties_and_nans() {
+        let nan = f32::NAN;
+        let cases: &[&[f32]] = &[
+            &[],
+            &[1.0],
+            &[2.0, 2.0, 1.0, 2.0],
+            &[5.0, nan, 1.0, nan, 5.0, 0.0, -0.0],
+            &[nan, nan, nan],
+            &[f32::INFINITY, f32::NEG_INFINITY, nan, 3.0, 3.0, -1.0],
+        ];
+        let mut got = Vec::new();
+        for values in cases {
+            for order in [ContourSortOrder::Ascending, ContourSortOrder::Descending] {
+                for limit in [None, Some(0), Some(2), Some(values.len() + 1)] {
+                    sort_indices_by_scores(&mut got, values, order, limit);
+                    assert_eq!(
+                        got,
+                        uncached_sort_reference(values, order, limit),
+                        "values={values:?} order={order:?} limit={limit:?}"
+                    );
+                }
+            }
+        }
+        // Exhaustive 5-element sequences over values with ties and NaN.
+        let alphabet = [nan, -1.0, 0.0, 2.0, 2.0];
+        for code in 0..alphabet.len().pow(5) {
+            let mut c = code;
+            let values: Vec<f32> = (0..5)
+                .map(|_| {
+                    let v = alphabet[c % alphabet.len()];
+                    c /= alphabet.len();
+                    v
+                })
+                .collect();
+            for order in [ContourSortOrder::Ascending, ContourSortOrder::Descending] {
+                sort_indices_by_scores(&mut got, &values, order, None);
+                assert_eq!(
+                    got,
+                    uncached_sort_reference(&values, order, None),
+                    "values={values:?} order={order:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ranker_and_select_top_n_evaluate_each_contour_once_across_sizes() {
+        let make_contours = |n: usize| Contours {
+            items: (0..n)
+                .map(|i| {
+                    let side = ((i * 7) % 13 + 2) as i32;
+                    Contour {
+                        points: vec![
+                            PointI { x: i as i32, y: 0 },
+                            PointI {
+                                x: i as i32 + side,
+                                y: 0,
+                            },
+                            PointI {
+                                x: i as i32 + side,
+                                y: side,
+                            },
+                            PointI {
+                                x: i as i32,
+                                y: side,
+                            },
+                        ],
+                    }
+                })
+                .collect(),
+        };
+        for n in [0usize, 1, 16, 64, 80] {
+            let contours = make_contours(n);
+            let scores: Vec<f32> = contours
+                .items
+                .iter()
+                .map(|c| metric_value(LargestContourMetric::Area, c))
+                .collect();
+
+            // `select_top_n_by_into` must evaluate `score` once per contour on
+            // both the inline (<= 64) and heap (> 64) key-cache paths.
+            let mut calls = 0usize;
+            let mut out = ContourRankings::default();
+            select_top_n_by_into(
+                &contours,
+                10,
+                |c| {
+                    calls += 1;
+                    metric_value(LargestContourMetric::Area, c)
+                },
+                &mut out,
+            );
+            assert_eq!(calls, n, "n={n}");
+            assert_eq!(
+                out.indices,
+                uncached_sort_reference(&scores, ContourSortOrder::Descending, Some(10)),
+                "n={n}"
+            );
+
+            // `select_top_n_into` and `ContourRanker::apply` match the uncached order.
+            let mut top = ContourRankings::default();
+            select_top_n_into(&contours, LargestContourMetric::Area, 10, &mut top);
+            assert_eq!(top.indices, out.indices, "n={n}");
+
+            let mut ranker = ContourRanker::new(ContourRankConfig {
+                metric: LargestContourMetric::Area,
+                order: ContourSortOrder::Ascending,
+                limit: Some(12),
+            });
+            let ranked = ranker.apply(&contours);
+            assert_eq!(
+                ranked.indices,
+                uncached_sort_reference(&scores, ContourSortOrder::Ascending, Some(12)),
+                "n={n}"
+            );
+            // Second call reuses the key-cache buffer without reallocation.
+            let cap_before = ranker.scores.capacity();
+            let _ = ranker.apply(&contours);
+            assert_eq!(ranker.scores.capacity(), cap_before, "n={n}");
+        }
     }
 }

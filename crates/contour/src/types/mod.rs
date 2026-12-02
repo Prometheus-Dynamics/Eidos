@@ -549,6 +549,7 @@ pub struct ContourRankings {
 pub struct ContourRanker {
     pub(crate) config: ContourRankConfig,
     pub(crate) rankings: ContourRankings,
+    pub(crate) scores: Vec<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

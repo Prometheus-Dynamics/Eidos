@@ -56,6 +56,11 @@
 # lane's target, features and flags (what its real build uses), and nothing runs:
 # no clippy, no link, no qemu. scripts/gate.sh runs it for lanes the change does
 # not select, recorded as `compiled`.
+#
+# LANES_CHECK_ONLY=clippy: pre-gate clippy + test-binary build without qemu
+# (`scripts/gate.sh --check-only`). Each crate gets `cargo clippy --all-targets
+# -- -D warnings` and `cargo test --no-run` with the lane's target, features and
+# flags, catching cfg-only lints and link errors without emulation.
 set -uo pipefail
 # Emulated tests are slow unoptimised; opt-level 1 keeps debug and overflow checks.
 export CARGO_PROFILE_DEV_OPT_LEVEL=${CARGO_PROFILE_DEV_OPT_LEVEL:-1}
@@ -130,7 +135,7 @@ reuse=${LANES_REUSE:-1}
 build_json=""
 build_crate=""
 key_static=()
-if [ "$runner" = nextest ]; then
+if [ "$runner" = nextest ] && [ -z "$check_only" ]; then
     # The tree the runs test, once (gate.sh passes its own).
     EIDOS_GATE_TREE=${EIDOS_GATE_TREE:-$(python3 scripts/gate_keys.py tree)}
     export EIDOS_GATE_TREE
@@ -165,7 +170,7 @@ for v in $variants; do
 done
 echo "lane $lane: variants $variants"
 want() { [[ " $variants " == *" $1 "* ]]; }
-if [ "$runner" = nextest ]; then
+if [ "$runner" = nextest ] && [ -z "$check_only" ]; then
     run_dir=$(mktemp -d "${TMPDIR:-/tmp}/eidos-lane-$lane.XXXXXX")
     if [ -z "${EIDOS_QEMU_TOKENS:-}" ]; then
         # The qemu token pool: a FIFO holding LANES_JOBS tokens, kept open here.
@@ -328,6 +333,16 @@ declares() { grep -q "^$2" "$(dir_of "$1")/Cargo.toml" 2>/dev/null; }
 std_of() { grep -q '^std' "$(dir_of "$1")/Cargo.toml" && echo std,; }
 join() { local IFS=,; echo "$*"; }
 
+# check_clippy_build TARGET CARGO ARGS...: clippy --all-targets -D warnings plus
+# test-binary link (`cargo test --no-run`) without running qemu.
+check_clippy_build() {
+    local t=$1
+    shift
+    items=$((items + 1))
+    step cargo clippy --target "$t" --all-targets "$@" -- -D warnings
+    step cargo test -q --no-run --target "$t" "$@"
+}
+
 lane_aarch64() {
     local c
     export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
@@ -340,7 +355,10 @@ lane_aarch64() {
         has std && feats+=(std)
         feats+=(neon)
         has simd && feats+=(simd)
-        if [ -n "$check_only" ]; then
+        if [ "$check_only" = clippy ]; then
+            check_clippy_build aarch64-unknown-linux-musl --no-default-features --features "$(join "${feats[@]}")" -p "$c"
+            continue
+        elif [ -n "$check_only" ]; then
             items=$((items + 1)); step cargo check --tests --target aarch64-unknown-linux-musl --no-default-features --features "$(join "${feats[@]}")" -p "$c"
             continue
         fi
@@ -367,7 +385,10 @@ lane_armv7() {
         if declares "$c" neon; then
             local std
             std=$(std_of "$c")
-            if [ -n "$check_only" ]; then
+            if [ "$check_only" = clippy ]; then
+                check_clippy_build "$t" --no-default-features --features "${std}neon,backend-test-override" -p "$c"
+                continue
+            elif [ -n "$check_only" ]; then
                 items=$((items + 1)); step cargo check --tests --target $t --no-default-features --features "${std}neon,backend-test-override" -p "$c"
                 continue
             fi
@@ -379,7 +400,10 @@ lane_armv7() {
                     --no-default-features --features "${std}neon,backend-test-override" -p "$c"
             done
         else
-            if [ -n "$check_only" ]; then
+            if [ "$check_only" = clippy ]; then
+                check_clippy_build "$t" -p "$c"
+                continue
+            elif [ -n "$check_only" ]; then
                 items=$((items + 1)); step cargo check --tests --target $t -p "$c"
                 continue
             fi
@@ -427,7 +451,10 @@ lane_rvv() {
         if declares "$c" rvv; then
             local std
             std=$(std_of "$c")
-            if [ -n "$check_only" ]; then
+            if [ "$check_only" = clippy ]; then
+                check_clippy_build "$t" --no-default-features --features "${std}rvv" -p "$c"
+                continue
+            elif [ -n "$check_only" ]; then
                 items=$((items + 1)); step cargo check --tests --target $t --no-default-features --features "${std}rvv" -p "$c"
                 continue
             fi
@@ -445,7 +472,10 @@ lane_rvv() {
                     --no-default-features --features "${std}rvv" -p "$c"
             done
         else
-            if [ -n "$check_only" ]; then
+            if [ "$check_only" = clippy ]; then
+                check_clippy_build "$t" -p "$c"
+                continue
+            elif [ -n "$check_only" ]; then
                 items=$((items + 1)); step cargo check --tests --target $t -p "$c"
                 continue
             fi
