@@ -24,6 +24,8 @@ use crate::luma_pair::{luma_pair_path, luma_pair_rows_ref};
 
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 mod rvv;
+#[cfg(all(feature = "x86", target_arch = "x86_64"))]
+mod x86;
 
 /// Block-matches `prev` against `current` on the configured grid.
 pub fn dense_block_matching(
@@ -161,42 +163,63 @@ fn best_match(
         && y - block - search >= 0
         && x + block + search < width
         && y + block + search < height;
-    let mut best = (0isize, 0isize, u32::MAX);
-    for dy in -search..=search {
-        for dx in -search..=search {
-            let mut sad = 0u32;
-            for by in -block..=block {
-                if inside {
-                    let prev = ((y + by) * width + x - block) as usize;
-                    let current = ((y + by + dy) * width + x + dx - block) as usize;
-                    let span = (2 * block + 1) as usize;
-                    let (a, b) = (
-                        &image.prev[prev..prev + span],
-                        &image.current[current..current + span],
-                    );
-                    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-                    {
-                        sad += neon::span_sad(a, b);
-                    }
-                    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
-                    {
-                        sad += a
-                            .iter()
-                            .zip(b)
-                            .map(|(&a, &b)| a.abs_diff(b) as u32)
-                            .sum::<u32>();
-                    }
-                } else {
-                    for bx in -block..=block {
-                        let a = clamped(image.prev, width, height, x + bx, y + by);
-                        let b = clamped(image.current, width, height, x + bx + dx, y + by + dy);
-                        sad += a.abs_diff(b) as u32;
-                    }
+    let span = (2 * block + 1) as usize;
+    let eval = |dx: isize, dy: isize, limit: u32| -> u32 {
+        let mut sad = 0u32;
+        for by in -block..=block {
+            if inside {
+                let prev = ((y + by) * width + x - block) as usize;
+                let current = ((y + by + dy) * width + x + dx - block) as usize;
+                let (a, b) = (
+                    &image.prev[prev..prev + span],
+                    &image.current[current..current + span],
+                );
+                #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+                {
+                    sad += neon::span_sad(a, b);
                 }
-                if sad > best.2 {
-                    break;
+                #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+                {
+                    sad += x86::span_sad(a, b);
+                }
+                #[cfg(not(any(
+                    all(feature = "neon", target_arch = "aarch64"),
+                    all(feature = "x86", target_arch = "x86_64")
+                )))]
+                {
+                    sad += a
+                        .iter()
+                        .zip(b)
+                        .map(|(&a, &b)| a.abs_diff(b) as u32)
+                        .sum::<u32>();
+                }
+            } else {
+                for bx in -block..=block {
+                    let a = clamped(image.prev, width, height, x + bx, y + by);
+                    let b = clamped(image.current, width, height, x + bx + dx, y + by + dy);
+                    sad += a.abs_diff(b) as u32;
                 }
             }
+            if sad > limit {
+                break;
+            }
+        }
+        sad
+    };
+    // Evaluate (0, 0) first: it has the unique shortest city-block distance 0,
+    // so sad == 0 is immediately optimal and any non-zero sad tightens the
+    // early-exit bound for every other candidate.
+    let zero_sad = eval(0, 0, u32::MAX);
+    if zero_sad == 0 {
+        return (0, 0, 0);
+    }
+    let mut best = (0isize, 0isize, zero_sad);
+    for dy in -search..=search {
+        for dx in -search..=search {
+            if dx == 0 && dy == 0 {
+                continue;
+            }
+            let sad = eval(dx, dy, best.2);
             let shorter = dx.abs() + dy.abs() < best.0.abs() + best.1.abs();
             if sad < best.2 || (sad == best.2 && shorter) {
                 best = (dx, dy, sad);

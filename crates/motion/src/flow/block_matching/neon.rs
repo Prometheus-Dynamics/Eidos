@@ -23,6 +23,12 @@ fn span_sad_neon(a: &[u8], b: &[u8]) -> u32 {
         i += 16;
     }
     let mut sum = vaddvq_u32(sums);
+    if i + 8 <= n {
+        // SAFETY: `i + 8 <= n` and both slices hold `n` bytes.
+        let (x, y) = unsafe { (vld1_u8(a.as_ptr().add(i)), vld1_u8(b.as_ptr().add(i))) };
+        sum += vaddlv_u16(vpaddl_u8(vabd_u8(x, y)));
+        i += 8;
+    }
     for (&x, &y) in a[i..].iter().zip(&b[i..]) {
         sum += u32::from(x.abs_diff(y));
     }

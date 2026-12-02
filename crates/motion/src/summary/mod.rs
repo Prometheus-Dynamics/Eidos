@@ -22,23 +22,23 @@ pub fn summarize_motion_energy(mask: &MotionMask) -> EidosResult<MotionEnergySum
     let total_pixels = width.saturating_mul(height);
     let mut active_pixels = 0usize;
     let mut energy_sum = 0u64;
-    let mut weighted_x = 0f64;
-    let mut weighted_y = 0f64;
+    let mut weighted_x = 0u64;
+    let mut weighted_y = 0u64;
     let mut bounds: Option<MotionBounds> = None;
 
     for y in 0..height {
         let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
             reason: "motion energy row is outside mask data",
         })?;
+        let mut row_energy = 0u64;
         for (x, &value) in row.data().iter().enumerate().take(width) {
             if value == 0 {
                 continue;
             }
             let energy = u64::from(value);
             active_pixels += 1;
-            energy_sum += energy;
-            weighted_x += x as f64 * energy as f64;
-            weighted_y += y as f64 * energy as f64;
+            row_energy += energy;
+            weighted_x += x as u64 * energy;
             bounds = Some(match bounds {
                 Some(bounds) => MotionBounds {
                     min_x: bounds.min_x.min(x),
@@ -54,6 +54,8 @@ pub fn summarize_motion_energy(mask: &MotionMask) -> EidosResult<MotionEnergySum
                 },
             });
         }
+        energy_sum += row_energy;
+        weighted_y += y as u64 * row_energy;
     }
 
     let active_fraction = if total_pixels == 0 {
@@ -70,8 +72,8 @@ pub fn summarize_motion_energy(mask: &MotionMask) -> EidosResult<MotionEnergySum
         None
     } else {
         Some((
-            (weighted_x / energy_sum as f64) as f32,
-            (weighted_y / energy_sum as f64) as f32,
+            (weighted_x as f64 / energy_sum as f64) as f32,
+            (weighted_y as f64 / energy_sum as f64) as f32,
         ))
     };
 

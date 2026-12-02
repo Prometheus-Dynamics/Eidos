@@ -22,7 +22,7 @@
 
 use core::arch::aarch64::{
     int16x4_t, int16x8_t, int32x4_t, vabsq_s16, vaddl_u8, vaddq_s16, vaddq_s32, vaddq_u8,
-    vaddq_u16, vaddq_u32, vaddvq_s64, vaddvq_u32, vcombine_s16, vcombine_u8, vdup_n_s16,
+    vaddq_u16, vaddq_u32, vaddvq_s64, vaddvq_u32, vandq_s16, vcombine_s16, vcombine_u8, vdup_n_s16,
     vdupq_n_s16, vdupq_n_s32, vdupq_n_s64, vdupq_n_u8, vdupq_n_u16, vdupq_n_u32, vget_high_s16,
     vget_high_u8, vget_low_s16, vget_low_u8, vld1_u8, vld1q_s16, vld1q_u8, vld1q_u8_x4, vld2q_u8,
     vmlal_s16, vmovl_u8, vmull_s16, vmulq_s16, vpadalq_s32, vpaddlq_u16, vqtbl4q_u8,
@@ -265,6 +265,7 @@ unsafe fn interp_window_planes_neon(
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn difference_window(
     src: &[u8],
     stride: usize,
@@ -314,6 +315,176 @@ unsafe fn difference_window_neon(
         };
         row_pairs!(size, load, store);
     }
+}
+
+/// Lane masks for the overlapping last 8-lane chunk when `rem = size % 8 != 0`:
+/// lanes `0..8 - rem` are 0 (already counted), lanes `8 - rem..8` are `-1`.
+const TAIL_MASK_8: [[i16; 8]; 8] = [
+    [0, 0, 0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 0, -1],
+    [0, 0, 0, 0, 0, 0, -1, -1],
+    [0, 0, 0, 0, 0, -1, -1, -1],
+    [0, 0, 0, 0, -1, -1, -1, -1],
+    [0, 0, 0, -1, -1, -1, -1, -1],
+    [0, 0, -1, -1, -1, -1, -1, -1],
+    [0, -1, -1, -1, -1, -1, -1, -1],
+];
+
+/// Fused residual + `(diff . dx, diff . dy)` without touching a residual buffer.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn difference_dot2(
+    src: &[u8],
+    stride: usize,
+    origin: usize,
+    size: usize,
+    w: Bilinear,
+    values: &[i16],
+    dx: &[i16],
+    dy: &[i16],
+    scratch: &mut [i16],
+) -> (i64, i64) {
+    if !(LANES..=192).contains(&size) {
+        return scalar::difference_dot2(src, stride, origin, size, w, values, dx, dy, scratch);
+    }
+    check_window(src.len(), stride, origin, size);
+    let area = size * size;
+    assert!(values.len() >= area && dx.len() >= area && dy.len() >= area);
+    // SAFETY: NEON is part of the AArch64 baseline; bounds checked above.
+    unsafe { difference_dot2_neon(src, stride, origin, size, w, values, dx, dy) }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+#[target_feature(enable = "neon")]
+unsafe fn difference_dot2_neon(
+    src: &[u8],
+    stride: usize,
+    origin: usize,
+    size: usize,
+    w: Bilinear,
+    values: &[i16],
+    dx: &[i16],
+    dy: &[i16],
+) -> (i64, i64) {
+    let taps = Taps::new(w);
+    let rem = size % LANES;
+    let last = size - LANES;
+    // SAFETY: `rem < 8`, `TAIL_MASK_8[rem]` holds 8 `i16`.
+    let tail_mask = unsafe { vld1q_s16(TAIL_MASK_8[rem].as_ptr()) };
+    let (mut tx, mut ty) = (vdupq_n_s64(0), vdupq_n_s64(0));
+    let src_ptr = src.as_ptr();
+    let vp = values.as_ptr();
+    let xp = dx.as_ptr();
+    let yp = dy.as_ptr();
+    for wy in 0..size {
+        let top = origin + wy * stride;
+        let base = wy * size;
+        // Per-row 32-bit accumulators: `size <= 192` => at most 25 chunks/row,
+        // `25 * 8160 * 8160 < 2^31`, so one flush per row is always exact with
+        // zero inner-loop branches.
+        let (mut ax_lo, mut ax_hi) = (vdupq_n_s32(0), vdupq_n_s32(0));
+        let (mut ay_lo, mut ay_hi) = (vdupq_n_s32(0), vdupq_n_s32(0));
+        let mut x = 0;
+        while x + LANES <= size {
+            // SAFETY: `x + 8 <= size`, all row reads are in bounds.
+            unsafe {
+                let t4 = load_pixels(src_ptr.add(top + x), src_ptr.add(top + stride + x));
+                let val = narrow::<9>(weighted(&t4, &taps));
+                let diff = vsubq_s16(val, vld1q_s16(vp.add(base + x)));
+                let gx = vld1q_s16(xp.add(base + x));
+                let gy = vld1q_s16(yp.add(base + x));
+                let (dl, dh) = (vget_low_s16(diff), vget_high_s16(diff));
+                ax_lo = vmlal_s16(ax_lo, dl, vget_low_s16(gx));
+                ax_hi = vmlal_s16(ax_hi, dh, vget_high_s16(gx));
+                ay_lo = vmlal_s16(ay_lo, dl, vget_low_s16(gy));
+                ay_hi = vmlal_s16(ay_hi, dh, vget_high_s16(gy));
+            }
+            x += LANES;
+        }
+        if rem != 0 {
+            // SAFETY: `last = size - 8 >= 0`, overlap lanes are masked to 0.
+            unsafe {
+                let t4 = load_pixels(src_ptr.add(top + last), src_ptr.add(top + stride + last));
+                let val = narrow::<9>(weighted(&t4, &taps));
+                let diff = vandq_s16(vsubq_s16(val, vld1q_s16(vp.add(base + last))), tail_mask);
+                let gx = vld1q_s16(xp.add(base + last));
+                let gy = vld1q_s16(yp.add(base + last));
+                let (dl, dh) = (vget_low_s16(diff), vget_high_s16(diff));
+                ax_lo = vmlal_s16(ax_lo, dl, vget_low_s16(gx));
+                ax_hi = vmlal_s16(ax_hi, dh, vget_high_s16(gx));
+                ay_lo = vmlal_s16(ay_lo, dl, vget_low_s16(gy));
+                ay_hi = vmlal_s16(ay_hi, dh, vget_high_s16(gy));
+            }
+        }
+        tx = vpadalq_s32(vpadalq_s32(tx, ax_lo), ax_hi);
+        ty = vpadalq_s32(vpadalq_s32(ty, ay_lo), ay_hi);
+    }
+    (vaddvq_s64(tx), vaddvq_s64(ty))
+}
+
+/// Fused residual + sum of absolute values without touching a residual buffer.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn difference_abs_sum(
+    src: &[u8],
+    stride: usize,
+    origin: usize,
+    size: usize,
+    w: Bilinear,
+    values: &[i16],
+    scratch: &mut [i16],
+) -> i64 {
+    if size < LANES {
+        return scalar::difference_abs_sum(src, stride, origin, size, w, values, scratch);
+    }
+    check_window(src.len(), stride, origin, size);
+    assert!(values.len() >= size * size);
+    // SAFETY: NEON is part of the AArch64 baseline; bounds checked above.
+    unsafe { difference_abs_sum_neon(src, stride, origin, size, w, values) }
+}
+
+#[inline(never)]
+#[target_feature(enable = "neon")]
+unsafe fn difference_abs_sum_neon(
+    src: &[u8],
+    stride: usize,
+    origin: usize,
+    size: usize,
+    w: Bilinear,
+    values: &[i16],
+) -> i64 {
+    let taps = Taps::new(w);
+    let rem = size % LANES;
+    let last = size - LANES;
+    // SAFETY: `rem < 8`, `TAIL_MASK_8[rem]` holds 8 `i16`.
+    let tail_mask = unsafe { vld1q_s16(TAIL_MASK_8[rem].as_ptr()) };
+    let mut acc = vdupq_n_u32(0);
+    let src_ptr = src.as_ptr();
+    let vp = values.as_ptr();
+    for wy in 0..size {
+        let top = origin + wy * stride;
+        let base = wy * size;
+        let mut x = 0;
+        while x + LANES <= size {
+            // SAFETY: `x + 8 <= size`, all row reads are in bounds.
+            unsafe {
+                let t4 = load_pixels(src_ptr.add(top + x), src_ptr.add(top + stride + x));
+                let val = narrow::<9>(weighted(&t4, &taps));
+                let diff = vsubq_s16(val, vld1q_s16(vp.add(base + x)));
+                acc = vaddq_u32(acc, vpaddlq_u16(vreinterpretq_u16_s16(vabsq_s16(diff))));
+            }
+            x += LANES;
+        }
+        if rem != 0 {
+            // SAFETY: `last = size - 8 >= 0`, overlap lanes are masked to 0.
+            unsafe {
+                let t4 = load_pixels(src_ptr.add(top + last), src_ptr.add(top + stride + last));
+                let val = narrow::<9>(weighted(&t4, &taps));
+                let diff = vandq_s16(vsubq_s16(val, vld1q_s16(vp.add(base + last))), tail_mask);
+                acc = vaddq_u32(acc, vpaddlq_u16(vreinterpretq_u16_s16(vabsq_s16(diff))));
+            }
+        }
+    }
+    vaddvq_u32(acc) as i64
 }
 
 /// The Gram sums of two windows (see [`scalar::gram`]), one pass.
@@ -377,6 +548,7 @@ unsafe fn gram_neon(a: &[i16], b: &[i16]) -> (i64, i64, i64) {
 
 /// The sums `(a . x, a . y)` of one window against two others (see
 /// [`scalar::dot2`]), one pass over `a`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn dot2(a: &[i16], x: &[i16], y: &[i16]) -> (i64, i64) {
     let n = a.len().min(x.len()).min(y.len());
     let full = n - n % LANES;
@@ -432,6 +604,7 @@ unsafe fn dot2_neon(a: &[i16], x: &[i16], y: &[i16]) -> (i64, i64) {
 }
 
 /// The exact sum of absolute values.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn abs_sum(a: &[i16]) -> i64 {
     let full = a.len() - a.len() % LANES;
     // SAFETY: NEON is part of the AArch64 baseline.

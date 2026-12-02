@@ -251,6 +251,45 @@ pub(super) fn difference_window(
     }
 }
 
+/// Fused residual + `(diff . dx, diff . dy)` (reuses RVV `difference_window` + `dot2`
+/// with the caller's scratch buffer when V is present, else fused scalar).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn difference_dot2(
+    src: &[u8],
+    stride: usize,
+    origin: usize,
+    size: usize,
+    w: Bilinear,
+    values: &[i16],
+    dx: &[i16],
+    dy: &[i16],
+    scratch: &mut [i16],
+) -> (i64, i64) {
+    if !available() || size == 0 {
+        return scalar::difference_dot2(src, stride, origin, size, w, values, dx, dy, scratch);
+    }
+    difference_window(src, stride, origin, size, w, values, scratch);
+    dot2(&scratch[..size * size], dx, dy)
+}
+
+/// Fused residual + sum of absolute values.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn difference_abs_sum(
+    src: &[u8],
+    stride: usize,
+    origin: usize,
+    size: usize,
+    w: Bilinear,
+    values: &[i16],
+    scratch: &mut [i16],
+) -> i64 {
+    if !available() || size == 0 {
+        return scalar::difference_abs_sum(src, stride, origin, size, w, values, scratch);
+    }
+    difference_window(src, stride, origin, size, w, values, scratch);
+    abs_sum(&scratch[..size * size])
+}
+
 /// The Gram sums of two windows, `(a . a, a . b, b . b)`.
 pub(super) fn gram(a: &[i16], b: &[i16]) -> (i64, i64, i64) {
     let n = a.len().min(b.len());

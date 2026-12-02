@@ -72,6 +72,8 @@ use crate::luma_pair::{luma_pair_path, luma_pair_rows_ref};
 /// to give the gradient matrix and the Newton right-hand side.
 const GRADIENT_SCALE: f32 = 1.0 / 1_048_576.0;
 
+#[cfg(all(feature = "x86", target_arch = "x86_64"))]
+mod avx2;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
@@ -1188,8 +1190,6 @@ struct Gather {
     patch_pixels: Vec<u8>,
     tile_smooth: Vec<i16>,
     tile_diff: Vec<i16>,
-    tile_x: Vec<i16>,
-    tile_y: Vec<i16>,
     tile_dx: Vec<i16>,
     tile_dy: Vec<i16>,
 }
@@ -1283,8 +1283,23 @@ fn sample_prev_patch(
     kernel::interp_window_pixels(values, stride, origin, size, weights, &mut patch.values);
     if level.lazy_derivatives {
         window_derivatives(level, x0, y0, taps, gather);
-        kernel::interp_window_planes(&gather.tile_dx, taps, 0, size, weights, &mut patch.dx);
-        kernel::interp_window_planes(&gather.tile_dy, taps, 0, size, weights, &mut patch.dy);
+        let tile_stride = taps + 2;
+        kernel::interp_window_planes(
+            &gather.tile_dx,
+            tile_stride,
+            1,
+            size,
+            weights,
+            &mut patch.dx,
+        );
+        kernel::interp_window_planes(
+            &gather.tile_dy,
+            tile_stride,
+            1,
+            size,
+            weights,
+            &mut patch.dy,
+        );
     } else {
         if inside {
             let origin = y0 as usize * width + x0 as usize;
@@ -1343,8 +1358,6 @@ fn window_derivatives(
         patch_pixels,
         tile_smooth,
         tile_diff,
-        tile_x,
-        tile_y,
         tile_dx,
         tile_dy,
         ..
@@ -1370,19 +1383,16 @@ fn window_derivatives(
     };
     tile_smooth.resize(n, 0);
     tile_diff.resize(n, 0);
-    tile_x.resize(n, 0);
-    tile_y.resize(n, 0);
-    tile_dx.resize(taps * taps, 0);
-    tile_dy.resize(taps * taps, 0);
+    tile_dx.resize(taps * n, 0);
+    tile_dy.resize(taps * n, 0);
     for r in 0..taps {
         let above = &src[origin + r * stride..][..n];
         let row = &src[origin + (r + 1) * stride..][..n];
         let below = &src[origin + (r + 2) * stride..][..n];
         kernel::scharr_vertical(above, row, below, tile_smooth, tile_diff);
-        kernel::scharr_horizontal(tile_smooth, tile_diff, tile_x, tile_y);
-        // Output column `c` of the window is patch column `c + 1`.
-        tile_dx[r * taps..][..taps].copy_from_slice(&tile_x[1..=taps]);
-        tile_dy[r * taps..][..taps].copy_from_slice(&tile_y[1..=taps]);
+        let row_dx = &mut tile_dx[r * n..][..n];
+        let row_dy = &mut tile_dy[r * n..][..n];
+        kernel::scharr_horizontal(tile_smooth, tile_diff, row_dx, row_dy);
     }
     if !inside {
         for r in 0..taps {
@@ -1390,17 +1400,16 @@ fn window_derivatives(
             for c in 0..taps {
                 let x = x0 + c as isize;
                 if x < 0 || y < 0 || x as usize >= width || y as usize >= height {
-                    tile_dx[r * taps + c] = 0;
-                    tile_dy[r * taps + c] = 0;
+                    tile_dx[r * n + c + 1] = 0;
+                    tile_dy[r * n + c + 1] = 0;
                 }
             }
         }
     }
 }
 
-/// Fills `patch.diff` with the residual of the current window with top-left
-/// at `(x0, y0)` against the previous patch, in [`VALUE_ONE`] units.
-fn fill_difference(
+/// Fused residual + `(diff . dx, diff . dy)` for the current window at `(x0, y0)`.
+fn fill_difference_dot2(
     level: &LevelView<'_>,
     window: &Window,
     x0: isize,
@@ -1408,7 +1417,7 @@ fn fill_difference(
     weights: Bilinear,
     gather: &mut Gather,
     patch: &mut Patch,
-) {
+) -> (i64, i64) {
     let (width, height, size) = (level.width, level.height, window.size);
     let taps = size + 1;
     let (image, stride, origin) = if window_inside(x0, y0, size, width, height) {
@@ -1426,7 +1435,47 @@ fn fill_difference(
         );
         (&gather.current_values[..], taps, 0)
     };
-    kernel::difference_window(
+    kernel::difference_dot2(
+        image,
+        stride,
+        origin,
+        size,
+        weights,
+        &patch.values,
+        &patch.dx,
+        &patch.dy,
+        &mut patch.diff,
+    )
+}
+
+/// Fused residual + sum of absolute values for the current window at `(x0, y0)`.
+fn fill_difference_abs_sum(
+    level: &LevelView<'_>,
+    window: &Window,
+    x0: isize,
+    y0: isize,
+    weights: Bilinear,
+    gather: &mut Gather,
+    patch: &mut Patch,
+) -> i64 {
+    let (width, height, size) = (level.width, level.height, window.size);
+    let taps = size + 1;
+    let (image, stride, origin) = if window_inside(x0, y0, size, width, height) {
+        let stride = level.current_stride;
+        (level.current, stride, y0 as usize * stride + x0 as usize)
+    } else {
+        pixel_axis(x0, taps, width, &mut gather.pixel_cols);
+        pixel_axis(y0, taps, height, &mut gather.pixel_rows);
+        gather_pixels(
+            level.current,
+            level.current_stride,
+            &gather.pixel_cols,
+            &gather.pixel_rows,
+            &mut gather.current_values,
+        );
+        (&gather.current_values[..], taps, 0)
+    };
+    kernel::difference_abs_sum(
         image,
         stride,
         origin,
@@ -1434,7 +1483,7 @@ fn fill_difference(
         weights,
         &patch.values,
         &mut patch.diff,
-    );
+    )
 }
 
 /// Starts loading the cache line at `p`. A hint only: it never faults and
@@ -1586,8 +1635,7 @@ fn track_point(
                 }
                 break;
             }
-            fill_difference(level, window, nx, ny, weights, gather, patch);
-            let (d1, d2) = kernel::dot2(&patch.diff, &patch.dx, &patch.dy);
+            let (d1, d2) = fill_difference_dot2(level, window, nx, ny, weights, gather, patch);
             let (b1, b2) = (d1 as f32 * GRADIENT_SCALE, d2 as f32 * GRADIENT_SCALE);
             let step = (
                 (a12 * b2 - a22 * b1) * inverse,
@@ -1623,8 +1671,9 @@ fn track_point(
                 status = SparseFlowStatus::OutOfBounds;
             } else {
                 let mark = clock::mark();
-                fill_difference(level, window, nx, ny, weights, gather, patch);
-                error = kernel::abs_sum(&patch.diff) as f32 / VALUE_ONE / area;
+                let abs_err =
+                    fill_difference_abs_sum(level, window, nx, ny, weights, gather, patch);
+                error = abs_err as f32 / VALUE_ONE / area;
                 stages.error_ns += clock::elapsed_ns(mark);
             }
         }

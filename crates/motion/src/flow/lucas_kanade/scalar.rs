@@ -98,6 +98,7 @@ pub(super) fn interp_window_planes(
 
 /// The residual of a window: its bilinear pixel values minus the previous
 /// patch's `values`, in [`super::VALUE_ONE`] units.
+#[allow(dead_code)]
 #[inline]
 pub(super) fn difference_window(
     src: &[u8],
@@ -121,6 +122,78 @@ pub(super) fn difference_window(
             o[x] = (round_values(acc) - v[x] as i32) as i16;
         }
     }
+}
+
+/// Fused residual + `(diff . dx, diff . dy)` without writing a residual buffer.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub(super) fn difference_dot2(
+    src: &[u8],
+    stride: usize,
+    origin: usize,
+    size: usize,
+    w: Bilinear,
+    values: &[i16],
+    dx: &[i16],
+    dy: &[i16],
+    _scratch: &mut [i16],
+) -> (i64, i64) {
+    let [w00, w01, w10, w11] = weights16(w);
+    let (mut sx, mut sy) = (0i64, 0i64);
+    for wy in 0..size {
+        let (a, b, c, d) = taps(src, stride, origin, wy, size);
+        let row = wy * size..(wy + 1) * size;
+        let (v, gx, gy) = (&values[row.clone()], &dx[row.clone()], &dy[row]);
+        let mut x = 0;
+        while x < size {
+            let end = (x + DOT_BLOCK).min(size);
+            let (mut bx, mut by) = (0i32, 0i32);
+            for k in x..end {
+                let acc = a[k] as i16 as i32 * w00
+                    + b[k] as i16 as i32 * w01
+                    + c[k] as i16 as i32 * w10
+                    + d[k] as i16 as i32 * w11;
+                let diff = (round_values(acc) - v[k] as i32) as i16 as i32;
+                bx += diff * gx[k] as i32;
+                by += diff * gy[k] as i32;
+            }
+            sx += bx as i64;
+            sy += by as i64;
+            x = end;
+        }
+    }
+    (sx, sy)
+}
+
+/// Fused residual + sum of absolute values without writing a residual buffer.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub(super) fn difference_abs_sum(
+    src: &[u8],
+    stride: usize,
+    origin: usize,
+    size: usize,
+    w: Bilinear,
+    values: &[i16],
+    _scratch: &mut [i16],
+) -> i64 {
+    let [w00, w01, w10, w11] = weights16(w);
+    let mut total = 0i64;
+    for wy in 0..size {
+        let (a, b, c, d) = taps(src, stride, origin, wy, size);
+        let v = &values[wy * size..(wy + 1) * size];
+        let mut row_sum = 0i32;
+        for x in 0..size {
+            let acc = a[x] as i16 as i32 * w00
+                + b[x] as i16 as i32 * w01
+                + c[x] as i16 as i32 * w10
+                + d[x] as i16 as i32 * w11;
+            let diff = (round_values(acc) - v[x] as i32) as i16;
+            row_sum += diff.unsigned_abs() as i32;
+        }
+        total += row_sum as i64;
+    }
+    total
 }
 
 /// Products of at most this many pairs of `i16` values are summed in 32
@@ -150,6 +223,7 @@ pub(super) fn gram(a: &[i16], b: &[i16]) -> (i64, i64, i64) {
 
 /// The sums `(a . x, a . y)` of one window against two others, one pass over
 /// `a`, blocked as in [`gram`].
+#[allow(dead_code)]
 #[inline]
 pub(super) fn dot2(a: &[i16], x: &[i16], y: &[i16]) -> (i64, i64) {
     let (mut sx, mut sy) = (0i64, 0i64);
@@ -170,6 +244,7 @@ pub(super) fn dot2(a: &[i16], x: &[i16], y: &[i16]) -> (i64, i64) {
 }
 
 /// The exact sum of absolute values, in blocks of [`DOT_BLOCK`].
+#[allow(dead_code)]
 #[inline]
 pub(super) fn abs_sum(a: &[i16]) -> i64 {
     let blocks = a.chunks_exact(DOT_BLOCK);
