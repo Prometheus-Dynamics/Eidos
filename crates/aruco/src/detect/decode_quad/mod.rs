@@ -458,6 +458,8 @@ mod detection;
 mod dictionary_decode;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod dictionary_neon;
+#[cfg(all(feature = "x86", target_arch = "x86_64"))]
+mod dictionary_x86;
 pub(super) mod grid;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod grid_neon;

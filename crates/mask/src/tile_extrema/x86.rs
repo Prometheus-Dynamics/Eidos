@@ -1,7 +1,7 @@
 #![allow(unsafe_code)]
 
 use super::TileCutoffMode;
-use crate::types::{CompactRunImage, RowRun, append_bit_runs};
+use crate::types::{ReservedRowRuns, RowRun, append_bit_runs_reserved_u64};
 
 #[allow(unsafe_code, clippy::too_many_arguments)]
 #[target_feature(enable = "avx2")]
@@ -16,41 +16,45 @@ pub(super) unsafe fn h3_filter_avx2(
     need_mean: bool,
 ) -> usize {
     use core::arch::x86_64::*;
-    let mut x = 1usize;
     let end = tw - 1;
-    let rmin = raw_min.as_ptr();
-    let rmax = raw_max.as_ptr();
-    let rmean = raw_mean.as_ptr();
-    let dmin = h_min.as_mut_ptr();
-    let dmax = h_max.as_mut_ptr();
-    let dmean = h_mean.as_mut_ptr();
-    while x + 32 <= end {
-        unsafe {
-            let mn_l = _mm256_loadu_si256(rmin.add(x - 1).cast());
-            let mn_c = _mm256_loadu_si256(rmin.add(x).cast());
-            let mn_r = _mm256_loadu_si256(rmin.add(x + 1).cast());
+    let (rmin, rmax, rmean) = (raw_min.as_ptr(), raw_max.as_ptr(), raw_mean.as_ptr());
+    let (dmin, dmax, dmean) = (h_min.as_mut_ptr(), h_max.as_mut_ptr(), h_mean.as_mut_ptr());
+    macro_rules! h3_step {
+        ($at:expr) => {{
+            let at = $at;
+            let mn_l = _mm256_loadu_si256(rmin.add(at - 1).cast());
+            let mn_c = _mm256_loadu_si256(rmin.add(at).cast());
+            let mn_r = _mm256_loadu_si256(rmin.add(at + 1).cast());
             _mm256_storeu_si256(
-                dmin.add(x).cast(),
+                dmin.add(at).cast(),
                 _mm256_min_epu8(_mm256_min_epu8(mn_l, mn_c), mn_r),
             );
-
-            let mx_l = _mm256_loadu_si256(rmax.add(x - 1).cast());
-            let mx_c = _mm256_loadu_si256(rmax.add(x).cast());
-            let mx_r = _mm256_loadu_si256(rmax.add(x + 1).cast());
+            let mx_l = _mm256_loadu_si256(rmax.add(at - 1).cast());
+            let mx_c = _mm256_loadu_si256(rmax.add(at).cast());
+            let mx_r = _mm256_loadu_si256(rmax.add(at + 1).cast());
             _mm256_storeu_si256(
-                dmax.add(x).cast(),
+                dmax.add(at).cast(),
                 _mm256_max_epu8(_mm256_max_epu8(mx_l, mx_c), mx_r),
             );
-
             if need_mean {
-                let m_l = _mm256_loadu_si256(rmean.add(x - 1).cast());
-                let m_c = _mm256_loadu_si256(rmean.add(x).cast());
-                let m_r = _mm256_loadu_si256(rmean.add(x + 1).cast());
-                let hm = _mm256_avg_epu8(_mm256_avg_epu8(m_l, m_r), m_c);
-                _mm256_storeu_si256(dmean.add(x).cast(), hm);
+                let m_l = _mm256_loadu_si256(rmean.add(at - 1).cast());
+                let m_c = _mm256_loadu_si256(rmean.add(at).cast());
+                let m_r = _mm256_loadu_si256(rmean.add(at + 1).cast());
+                _mm256_storeu_si256(
+                    dmean.add(at).cast(),
+                    _mm256_avg_epu8(_mm256_avg_epu8(m_l, m_r), m_c),
+                );
             }
-        }
+        }};
+    }
+    let mut x = 1usize;
+    while x + 32 <= end {
+        unsafe { h3_step!(x) };
         x += 32;
+    }
+    if x < end && end >= 33 {
+        unsafe { h3_step!(end - 32) };
+        return end;
     }
     x
 }
@@ -540,146 +544,127 @@ pub(super) unsafe fn box2_tile_row_stats_avx2<const TILE: usize>(
 
     let mut x = 0usize;
     let mut tx = 0usize;
-    let src_base = src_data.as_ptr();
+    let src_base = unsafe { src_data.as_ptr().add((y0 * 2) * src_stride) };
     let dst_base = ring_slot.as_mut_ptr();
-    while x + 32 <= width {
-        unsafe {
-            let sx = x * 2;
-            let s0 = (y0 * 2) * src_stride + sx;
-            let v0 = box2_32_avx2(
-                src_base.add(s0),
-                src_base.add(s0 + src_stride),
-                ones_u8,
-                twos,
-            );
-            _mm256_storeu_si256(dst_base.add(x).cast(), v0);
-            let mut vmin = v0;
-            let mut vmax = v0;
-            if !need_mean {
-                for r in 1..TILE {
-                    let sr = ((y0 + r) * 2) * src_stride + sx;
-                    let vr = box2_32_avx2(
-                        src_base.add(sr),
-                        src_base.add(sr + src_stride),
-                        ones_u8,
-                        twos,
-                    );
-                    _mm256_storeu_si256(dst_base.add(r * ring_stride + x).cast(), vr);
-                    vmin = _mm256_min_epu8(vmin, vr);
-                    vmax = _mm256_max_epu8(vmax, vr);
-                }
-            } else if TILE == 2 {
-                let sr = ((y0 + 1) * 2) * src_stride + sx;
-                let v1 = box2_32_avx2(
-                    src_base.add(sr),
-                    src_base.add(sr + src_stride),
-                    ones_u8,
-                    twos,
-                );
-                _mm256_storeu_si256(dst_base.add(ring_stride + x).cast(), v1);
-                vmin = _mm256_min_epu8(vmin, v1);
-                vmax = _mm256_max_epu8(vmax, v1);
+    let rmin_ptr = raw_min.as_mut_ptr();
+    let rmax_ptr = raw_max.as_mut_ptr();
+    let rmean_ptr = raw_mean.as_mut_ptr();
+    if TILE == 2 && need_mean {
+        let s0 = src_base;
+        let s1 = unsafe { src_base.add(src_stride) };
+        let s2 = unsafe { src_base.add(src_stride * 2) };
+        let s3 = unsafe { src_base.add(src_stride * 3) };
+        let d0 = dst_base;
+        let d1 = unsafe { dst_base.add(ring_stride) };
+        while x + 32 <= width {
+            unsafe {
+                let sx = x * 2;
+                let v0 = box2_32_avx2(s0.add(sx), s1.add(sx), ones_u8, twos);
+                _mm256_storeu_si256(d0.add(x).cast(), v0);
+                let v1 = box2_32_avx2(s2.add(sx), s3.add(sx), ones_u8, twos);
+                _mm256_storeu_si256(d1.add(x).cast(), v1);
+                let vmin = _mm256_min_epu8(v0, v1);
+                let vmax = _mm256_max_epu8(v0, v1);
                 let p0 = _mm256_maddubs_epi16(v0, ones_u8);
                 let p1 = _mm256_maddubs_epi16(v1, ones_u8);
                 let m16 = _mm256_srli_epi16::<2>(_mm256_add_epi16(_mm256_add_epi16(p0, p1), twos));
                 let m8 = _mm256_permute4x64_epi64::<0xD8>(_mm256_packus_epi16(m16, zero));
-                _mm_storeu_si128(
-                    raw_mean.as_mut_ptr().add(tx).cast(),
-                    _mm256_castsi256_si128(m8),
-                );
-            } else if TILE == 4 {
-                let mut sum_pairs = _mm256_maddubs_epi16(v0, ones_u8);
-                for r in 1..4 {
-                    let sr = ((y0 + r) * 2) * src_stride + sx;
-                    let vr = box2_32_avx2(
-                        src_base.add(sr),
-                        src_base.add(sr + src_stride),
-                        ones_u8,
-                        twos,
-                    );
-                    _mm256_storeu_si256(dst_base.add(r * ring_stride + x).cast(), vr);
-                    vmin = _mm256_min_epu8(vmin, vr);
-                    vmax = _mm256_max_epu8(vmax, vr);
-                    sum_pairs = _mm256_add_epi16(sum_pairs, _mm256_maddubs_epi16(vr, ones_u8));
-                }
-                let sums32 = _mm256_madd_epi16(sum_pairs, ones_i16);
-                let means32 = _mm256_srli_epi32::<4>(_mm256_add_epi32(sums32, r4));
-                pack_tile_u8_avx2::<4>(means32, raw_mean.as_mut_ptr().add(tx));
-            } else {
-                let mut sums64 = _mm256_sad_epu8(v0, zero);
-                for r in 1..8 {
-                    let sr = ((y0 + r) * 2) * src_stride + sx;
-                    let vr = box2_32_avx2(
-                        src_base.add(sr),
-                        src_base.add(sr + src_stride),
-                        ones_u8,
-                        twos,
-                    );
-                    _mm256_storeu_si256(dst_base.add(r * ring_stride + x).cast(), vr);
-                    vmin = _mm256_min_epu8(vmin, vr);
-                    vmax = _mm256_max_epu8(vmax, vr);
-                    sums64 = _mm256_add_epi64(sums64, _mm256_sad_epu8(vr, zero));
-                }
-                let means64 = _mm256_srli_epi64::<6>(_mm256_add_epi64(sums64, r8));
-                pack_tile_u8_avx2::<8>(means64, raw_mean.as_mut_ptr().add(tx));
+                _mm_storeu_si128(rmean_ptr.add(tx).cast(), _mm256_castsi256_si128(m8));
+                row_min_v = _mm256_min_epu8(row_min_v, vmin);
+                row_max_v = _mm256_max_epu8(row_max_v, vmax);
+                reduce_tile_minmax_avx2::<2>(vmin, vmax, rmin_ptr.add(tx), rmax_ptr.add(tx));
             }
-            row_min_v = _mm256_min_epu8(row_min_v, vmin);
-            row_max_v = _mm256_max_epu8(row_max_v, vmax);
-            reduce_tile_minmax_avx2::<TILE>(
-                vmin,
-                vmax,
-                raw_min.as_mut_ptr().add(tx),
-                raw_max.as_mut_ptr().add(tx),
-            );
+            x += 32;
+            tx += 16;
         }
-        x += 32;
-        tx += tiles_per_vec;
+    } else {
+        while x + 32 <= width {
+            unsafe {
+                let sx = x * 2;
+                let v0 = box2_32_avx2(
+                    src_base.add(sx),
+                    src_base.add(src_stride + sx),
+                    ones_u8,
+                    twos,
+                );
+                _mm256_storeu_si256(dst_base.add(x).cast(), v0);
+                let mut vmin = v0;
+                let mut vmax = v0;
+                if !need_mean {
+                    for r in 1..TILE {
+                        let sr = (r * 2) * src_stride + sx;
+                        let vr = box2_32_avx2(
+                            src_base.add(sr),
+                            src_base.add(sr + src_stride),
+                            ones_u8,
+                            twos,
+                        );
+                        _mm256_storeu_si256(dst_base.add(r * ring_stride + x).cast(), vr);
+                        vmin = _mm256_min_epu8(vmin, vr);
+                        vmax = _mm256_max_epu8(vmax, vr);
+                    }
+                } else if TILE == 4 {
+                    let mut sum_pairs = _mm256_maddubs_epi16(v0, ones_u8);
+                    for r in 1..4 {
+                        let sr = (r * 2) * src_stride + sx;
+                        let vr = box2_32_avx2(
+                            src_base.add(sr),
+                            src_base.add(sr + src_stride),
+                            ones_u8,
+                            twos,
+                        );
+                        _mm256_storeu_si256(dst_base.add(r * ring_stride + x).cast(), vr);
+                        vmin = _mm256_min_epu8(vmin, vr);
+                        vmax = _mm256_max_epu8(vmax, vr);
+                        sum_pairs = _mm256_add_epi16(sum_pairs, _mm256_maddubs_epi16(vr, ones_u8));
+                    }
+                    let sums32 = _mm256_madd_epi16(sum_pairs, ones_i16);
+                    let means32 = _mm256_srli_epi32::<4>(_mm256_add_epi32(sums32, r4));
+                    pack_tile_u8_avx2::<4>(means32, rmean_ptr.add(tx));
+                } else {
+                    let mut sums64 = _mm256_sad_epu8(v0, zero);
+                    for r in 1..8 {
+                        let sr = (r * 2) * src_stride + sx;
+                        let vr = box2_32_avx2(
+                            src_base.add(sr),
+                            src_base.add(sr + src_stride),
+                            ones_u8,
+                            twos,
+                        );
+                        _mm256_storeu_si256(dst_base.add(r * ring_stride + x).cast(), vr);
+                        vmin = _mm256_min_epu8(vmin, vr);
+                        vmax = _mm256_max_epu8(vmax, vr);
+                        sums64 = _mm256_add_epi64(sums64, _mm256_sad_epu8(vr, zero));
+                    }
+                    let means64 = _mm256_srli_epi64::<6>(_mm256_add_epi64(sums64, r8));
+                    pack_tile_u8_avx2::<8>(means64, rmean_ptr.add(tx));
+                }
+                row_min_v = _mm256_min_epu8(row_min_v, vmin);
+                row_max_v = _mm256_max_epu8(row_max_v, vmax);
+                reduce_tile_minmax_avx2::<TILE>(vmin, vmax, rmin_ptr.add(tx), rmax_ptr.add(tx));
+            }
+            x += 32;
+            tx += tiles_per_vec;
+        }
     }
 
-    let (mut row_min, mut row_max) = unsafe { hmin_hmax_u8_avx2(row_min_v, row_max_v) };
-    if x < width {
-        for r in 0..TILE {
-            let s0 = ((y0 + r) * 2) * src_stride;
-            let s1 = s0 + src_stride;
-            let top = &src_data[s0..s0 + width * 2];
-            let bot = &src_data[s1..s1 + width * 2];
-            let dst = &mut ring_slot[r * ring_stride..r * ring_stride + width];
-            for col in x..width {
-                let sx = col * 2;
-                let sum = u16::from(top[sx])
-                    + u16::from(top[sx + 1])
-                    + u16::from(bot[sx])
-                    + u16::from(bot[sx + 1]);
-                dst[col] = ((sum + 2) >> 2) as u8;
-            }
-        }
-        let tw = width.div_ceil(TILE);
-        while tx < tw {
-            let x0 = tx * TILE;
-            let x1 = (x0 + TILE).min(width);
-            let mut mn = u8::MAX;
-            let mut mx = 0u8;
-            let mut sum = 0u32;
-            for r in 0..TILE {
-                let row = &ring_slot[r * ring_stride..r * ring_stride + width];
-                for &px in &row[x0..x1] {
-                    mn = mn.min(px);
-                    mx = mx.max(px);
-                    sum += u32::from(px);
-                }
-            }
-            raw_min[tx] = mn;
-            raw_max[tx] = mx;
-            row_min = row_min.min(mn);
-            row_max = row_max.max(mx);
-            if need_mean {
-                let count = ((x1 - x0) * TILE) as u32;
-                raw_mean[tx] = ((sum + (count >> 1)) / count.max(1)) as u8;
-            }
-            tx += 1;
-        }
-    }
-    (row_min, row_max)
+    let (row_min, row_max) = unsafe { hmin_hmax_u8_avx2(row_min_v, row_max_v) };
+    super::box2_tile_row_stats_tail::<TILE>(
+        src_data,
+        src_stride,
+        width,
+        y0,
+        x,
+        tx,
+        ring_slot,
+        ring_stride,
+        raw_min,
+        raw_max,
+        raw_mean,
+        need_mean,
+        row_min,
+        row_max,
+    )
 }
 
 #[allow(unsafe_code)]
@@ -689,11 +674,11 @@ pub(super) unsafe fn threshold_row_inv_avx2<const TILE: usize>(
     cut: &[u8],
     width: usize,
     run_start: &mut usize,
-    runs: &mut CompactRunImage,
+    writer: &mut ReservedRowRuns<'_>,
 ) -> usize {
     use core::arch::x86_64::*;
     const NO_RUN: usize = usize::MAX;
-    let sign = _mm256_set1_epi8(-128i8);
+    let zero = _mm256_setzero_si256();
     let bcast_shuf = if TILE == 4 {
         _mm256_setr_epi8(
             0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 7,
@@ -705,31 +690,73 @@ pub(super) unsafe fn threshold_row_inv_avx2<const TILE: usize>(
             3, 3, 3,
         )
     };
+    macro_rules! cmp_lt_u8_mask {
+        ($px:expr, $cut:expr) => {{
+            let eq = _mm256_cmpeq_epi8(_mm256_subs_epu8($cut, $px), zero);
+            !(_mm256_movemask_epi8(eq) as u32)
+        }};
+    }
     let tiles_per_vec = 32 / TILE;
-    let mut x = 0usize;
-    let mut tx = 0usize;
-    let row_ptr = row.as_ptr();
-    let cut_ptr = cut.as_ptr();
+    let (mut x, mut tx) = (0usize, 0usize);
+    let (row_ptr, cut_ptr) = (row.as_ptr(), cut.as_ptr());
+    if TILE == 2 {
+        while x + 64 <= width {
+            unsafe {
+                let cut256 = _mm256_loadu_si256(cut_ptr.add(tx).cast());
+                if _mm256_testz_si256(cut256, cut256) != 0 {
+                    if *run_start != NO_RUN {
+                        writer.push(RowRun {
+                            start_x: *run_start as u16,
+                            end_x: x as u16,
+                        });
+                        *run_start = NO_RUN;
+                    }
+                } else {
+                    let c0 = _mm256_castsi256_si128(cut256);
+                    let c1 = _mm256_extracti128_si256::<1>(cut256);
+                    let cut_v0 = _mm256_inserti128_si256::<1>(
+                        _mm256_castsi128_si256(_mm_unpacklo_epi8(c0, c0)),
+                        _mm_unpackhi_epi8(c0, c0),
+                    );
+                    let cut_v1 = _mm256_inserti128_si256::<1>(
+                        _mm256_castsi128_si256(_mm_unpacklo_epi8(c1, c1)),
+                        _mm_unpackhi_epi8(c1, c1),
+                    );
+                    let b0 = cmp_lt_u8_mask!(_mm256_loadu_si256(row_ptr.add(x).cast()), cut_v0);
+                    let b1 =
+                        cmp_lt_u8_mask!(_mm256_loadu_si256(row_ptr.add(x + 32).cast()), cut_v1);
+                    append_bit_runs_reserved_u64(
+                        u64::from(b0) | (u64::from(b1) << 32),
+                        64,
+                        x,
+                        run_start,
+                        writer,
+                    );
+                }
+            }
+            x += 64;
+            tx += 32;
+        }
+    }
     while x + 32 <= width {
         if TILE == 2 {
             let cut128 = unsafe { _mm_loadu_si128(cut_ptr.add(tx).cast()) };
             if _mm_testz_si128(cut128, cut128) != 0 {
                 if *run_start != NO_RUN {
-                    runs.push_run_reserved(RowRun {
+                    writer.push(RowRun {
                         start_x: *run_start as u16,
                         end_x: x as u16,
                     });
                     *run_start = NO_RUN;
                 }
             } else {
-                let cut_lo = _mm_unpacklo_epi8(cut128, cut128);
-                let cut_hi = _mm_unpackhi_epi8(cut128, cut128);
-                let cut_v = _mm256_inserti128_si256::<1>(_mm256_castsi128_si256(cut_lo), cut_hi);
-                let px_v = unsafe { _mm256_loadu_si256(row_ptr.add(x).cast()) };
-                let cmp =
-                    _mm256_cmpgt_epi8(_mm256_xor_si256(cut_v, sign), _mm256_xor_si256(px_v, sign));
-                let bits = _mm256_movemask_epi8(cmp) as u32;
-                append_bit_runs(u64::from(bits), 32, x, run_start, runs);
+                let cut_v = _mm256_inserti128_si256::<1>(
+                    _mm256_castsi128_si256(_mm_unpacklo_epi8(cut128, cut128)),
+                    _mm_unpackhi_epi8(cut128, cut128),
+                );
+                let bits =
+                    unsafe { cmp_lt_u8_mask!(_mm256_loadu_si256(row_ptr.add(x).cast()), cut_v) };
+                append_bit_runs_reserved_u64(u64::from(bits), 32, x, run_start, writer);
             }
         } else {
             let cut_word = if TILE == 4 {
@@ -739,7 +766,7 @@ pub(super) unsafe fn threshold_row_inv_avx2<const TILE: usize>(
             };
             if cut_word == 0 {
                 if *run_start != NO_RUN {
-                    runs.push_run_reserved(RowRun {
+                    writer.push(RowRun {
                         start_x: *run_start as u16,
                         end_x: x as u16,
                     });
@@ -748,11 +775,9 @@ pub(super) unsafe fn threshold_row_inv_avx2<const TILE: usize>(
             } else {
                 let cut_raw = _mm256_broadcastq_epi64(_mm_cvtsi64_si128(cut_word as i64));
                 let cut_v = _mm256_shuffle_epi8(cut_raw, bcast_shuf);
-                let px_v = unsafe { _mm256_loadu_si256(row_ptr.add(x).cast()) };
-                let cmp =
-                    _mm256_cmpgt_epi8(_mm256_xor_si256(cut_v, sign), _mm256_xor_si256(px_v, sign));
-                let bits = _mm256_movemask_epi8(cmp) as u32;
-                append_bit_runs(u64::from(bits), 32, x, run_start, runs);
+                let bits =
+                    unsafe { cmp_lt_u8_mask!(_mm256_loadu_si256(row_ptr.add(x).cast()), cut_v) };
+                append_bit_runs_reserved_u64(u64::from(bits), 32, x, run_start, writer);
             }
         }
         x += 32;

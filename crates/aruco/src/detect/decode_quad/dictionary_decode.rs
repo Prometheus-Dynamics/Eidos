@@ -283,6 +283,8 @@ impl QuadDecoder {
 fn min_distance(codes: &[u64], key: u64) -> u32 {
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     return super::dictionary_neon::min_distance(codes, key);
+    #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+    return super::dictionary_x86::min_distance(codes, key);
     #[allow(unreachable_code)]
     codes
         .iter()
@@ -791,7 +793,10 @@ impl Hamming1FirstLookup {
 
 #[inline(always)]
 fn exact_hash_index(key: u64) -> usize {
-    key.wrapping_mul(0x9E37_79B9_7F4A_7C15) as usize
+    // Mix upper bits down before Fibonacci multiply and take upper bits so
+    // `& mask` sees uniform entropy across all 36..64 code bits.
+    let mixed = (key ^ (key >> 18)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    ((mixed ^ (mixed >> 32)) >> 32) as usize
 }
 
 fn build_exact_tables(dictionary: &ArucoDictionary) -> (Vec<u64>, Vec<u32>) {

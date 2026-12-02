@@ -222,7 +222,9 @@ fn farthest_from_line(points: &[PointI], dx: f32, dy: f32, line_term: f32) -> (f
     }
     #[cfg(all(feature = "x86", target_arch = "x86_64"))]
     {
-        if let Some(found) = x86::farthest_from_line(points, dx, dy, line_term) {
+        if points.len() >= 8
+            && let Some(found) = x86::farthest_from_line(points, dx, dy, line_term)
+        {
             return found;
         }
     }

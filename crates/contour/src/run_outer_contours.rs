@@ -1380,6 +1380,24 @@ fn gather_kept_runs(
     if y0 >= y1 {
         return 0;
     }
+    let span_runs = offsets[y1].saturating_sub(offsets[y0]);
+    if span_runs == 0 {
+        return 0;
+    }
+    // Pre-size once to `span_runs` so the inner scan writes branchlessly with
+    // zero per-run capacity checks and zero mispredicted `root != u32::MAX`
+    // branches.
+    if kept.len() < span_runs {
+        kept.resize(span_runs, (0, 0));
+    }
+    if roots.len() < span_runs {
+        roots.resize(span_runs, 0);
+    }
+    let kept_ptr = kept.as_mut_ptr();
+    let roots_ptr = roots.as_mut_ptr();
+    let ros_ptr = root_of_set.as_ptr();
+    let ros_len = root_of_set.len();
+    let mut out = 0usize;
     for y in y0..y1 {
         let row_start = offsets[y];
         let row_end = offsets[y + 1];
@@ -1389,14 +1407,27 @@ fn gather_kept_runs(
         let row = &label[row_start..row_end];
         let y_u32 = y as u32;
         for (offset, &set) in row.iter().enumerate() {
-            let root = root_of_set[set as usize];
-            if root != u32::MAX {
-                kept.push(((row_start + offset) as u32, y_u32));
-                roots.push(root);
+            let s = set as usize;
+            debug_assert!(s < ros_len);
+            #[allow(unsafe_code)]
+            // SAFETY: Every run label in `label` was created as a valid set
+            // index `< root_count <= root_of_set.len()`, and `out < span_runs`
+            // because at most `span_runs` runs exist across `y0..y1`.
+            unsafe {
+                let root = if s < ros_len {
+                    *ros_ptr.add(s)
+                } else {
+                    u32::MAX
+                };
+                *kept_ptr.add(out) = ((row_start + offset) as u32, y_u32);
+                *roots_ptr.add(out) = root;
+                out += usize::from(root != u32::MAX);
             }
         }
     }
-    kept.len()
+    kept.truncate(out);
+    roots.truncate(out);
+    out
 }
 
 /// `runs` covers every pixel of its image (the whole-frame call's special
@@ -1920,32 +1951,46 @@ mod join_tables {
                 bounds: &mut self.bounds,
             };
             let mut first_above = 0usize;
+            let above_runs_ptr = above_runs.as_ptr();
+            let above_labels_ptr = above_labels.as_ptr();
             for (&run, row_label) in row.iter().zip(row_labels.iter_mut()) {
-                while first_above < above_len && above_runs[first_above].end_x < run.start_x {
-                    first_above += 1;
-                }
-                let mut above = first_above;
-                if above < above_len && above_runs[above].start_x <= run.end_x {
-                    let mut root = sets.find_root(above_labels[above]);
-                    above += 1;
-                    while above < above_len && above_runs[above].start_x <= run.end_x {
-                        let other = sets.find_root(above_labels[above]);
-                        if other != root {
-                            let (low, high) = (root.min(other), root.max(other));
-                            sets.set_parent(high, low);
-                            let merged = *sets.bounds_mut(high);
-                            sets.bounds_mut(low).merge(&merged);
-                            root = low;
-                        }
-                        above += 1;
+                #[allow(unsafe_code)]
+                // SAFETY: `first_above` and `above` are strictly `< above_len`,
+                // which is `<= above_runs.len().min(above_labels.len())`.
+                unsafe {
+                    while first_above < above_len
+                        && (*above_runs_ptr.add(first_above)).end_x < run.start_x
+                    {
+                        first_above += 1;
                     }
-                    *row_label = root;
-                    let entry = sets.bounds_mut(root);
-                    *entry = entry.with_run(run, y, above - first_above);
-                } else {
-                    sets.create_unchecked(root_count, run, y);
-                    *row_label = root_count as u32;
-                    root_count += 1;
+                    let mut above = first_above;
+                    if above < above_len && (*above_runs_ptr.add(above)).start_x <= run.end_x {
+                        let mut root = sets.find_root(*above_labels_ptr.add(above));
+                        above += 1;
+                        while above < above_len && (*above_runs_ptr.add(above)).start_x <= run.end_x
+                        {
+                            let other = sets.find_root(*above_labels_ptr.add(above));
+                            if other != root {
+                                let (low, high) = (root.min(other), root.max(other));
+                                sets.set_parent(high, low);
+                                let merged = *sets.bounds_mut(high);
+                                sets.bounds_mut(low).merge(&merged);
+                                root = low;
+                            }
+                            above += 1;
+                        }
+                        *row_label = root;
+                        let entry = sets.bounds_mut(root);
+                        *entry = entry.with_run(run, y, above - first_above);
+                        // Any above-run before `above - 1` ended before
+                        // `run.end_x < next_run.start_x` and can never touch a
+                        // later run on this row.
+                        first_above = above - 1;
+                    } else {
+                        sets.create_unchecked(root_count, run, y);
+                        *row_label = root_count as u32;
+                        root_count += 1;
+                    }
                 }
             }
             root_count
@@ -2040,12 +2085,16 @@ mod join_tables {
         }
 
         /// The root of `node`'s set, `node` a label or parent value. Most
-        /// runs point at their root or one link short of it, so two reads
-        /// without a write settle it; longer paths are halved as they are
-        /// walked (storing parent values only), which keeps them short.
+        /// runs already point directly at their root, so checking `up == node`
+        /// avoids a second dependent load; one-hop children resolve on the
+        /// second read without writing, and longer paths are halved as they
+        /// are walked (storing parent values only).
         #[inline(always)]
         fn find_root(&mut self, node: u32) -> u32 {
             let up = self.parent(node);
+            if up == node {
+                return node;
+            }
             let up2 = self.parent(up);
             if up2 == up {
                 return up;
@@ -2061,22 +2110,24 @@ mod join_tables {
     }
 }
 
-/// Neighbour bits in [`DIRECTIONS`] order for a 3x3 window packed as
-/// `above | middle << 3 | below << 6`, each row's bits being `x - 1 ..= x + 1`.
-const NEIGHBOUR_BITS: [u8; 512] = neighbour_bits_table();
+/// Neighbour bits in [`DIRECTIONS`] order for an 8-neighbour window packed as
+/// `above | ((middle & 1) << 3) | ((middle & 4) << 2) | (below << 5)` (the
+/// centre pixel of a traced border point is always foreground and is omitted).
+const NEIGHBOUR_BITS: [u8; 256] = neighbour_bits_table();
 
-const fn neighbour_bits_table() -> [u8; 512] {
-    let mut table = [0u8; 512];
+const fn neighbour_bits_table() -> [u8; 256] {
+    let mut table = [0u8; 256];
     let mut window = 0usize;
-    while window < 512 {
+    while window < 256 {
         let above = window & 7;
-        let middle = (window >> 3) & 7;
-        let below = (window >> 6) & 7;
-        table[window] = (((middle >> 2) & 1)
+        let mid_left = (window >> 3) & 1;
+        let mid_right = (window >> 4) & 1;
+        let below = (window >> 5) & 7;
+        table[window] = (mid_right
             | (((below >> 2) & 1) << 1)
             | (((below >> 1) & 1) << 2)
             | ((below & 1) << 3)
-            | ((middle & 1) << 4)
+            | (mid_left << 4)
             | ((above & 1) << 5)
             | (((above >> 1) & 1) << 6)
             | (((above >> 2) & 1) << 7)) as u8;
@@ -2305,6 +2356,53 @@ impl BitPlanes {
             }
             return;
         }
+        #[cfg(target_pointer_width = "64")]
+        #[allow(unsafe_code)]
+        if (foreground.as_ptr() as usize) & 7 == 0 {
+            let word_bytes = foreground.len() & !7;
+            // SAFETY: `foreground` is verified 8-byte aligned, `word_bytes` is a
+            // multiple of 8 within `foreground.len()`, and `u64` accepts all bit patterns.
+            let (pre, fg64, _) = unsafe { foreground[..word_bytes].align_to_mut::<u64>() };
+            debug_assert!(pre.is_empty());
+            let fg_ptr = fg64.as_mut_ptr();
+            let fg_len = fg64.len();
+            let runs_ptr = all_runs.as_ptr();
+            let runs_len = all_runs.len();
+            for &(index, y) in kept {
+                let idx = index as usize;
+                if idx >= runs_len {
+                    continue;
+                }
+                // SAFETY: Checked `idx < runs_len`.
+                let run = unsafe { *runs_ptr.add(idx) };
+                let row = (y as usize + 1) * words_per_row;
+                let (start, last) = (usize::from(run.start_x) + 1, usize::from(run.end_x));
+                let (first_word, last_word) = (row + (start >> 6), row + (last >> 6));
+                if first_word > last_word || last_word >= fg_len {
+                    continue;
+                }
+                let low_mask = u64::MAX << (start & 63);
+                let high_mask = u64::MAX >> (63 - (last & 63));
+                // SAFETY: Checked `first_word <= last_word < fg_len`.
+                unsafe {
+                    if first_word == last_word {
+                        let p = fg_ptr.add(first_word);
+                        *p = (u64::from_le(*p) | (low_mask & high_mask)).to_le();
+                    } else {
+                        let p0 = fg_ptr.add(first_word);
+                        *p0 = (u64::from_le(*p0) | low_mask).to_le();
+                        let mut cur = fg_ptr.add(first_word + 1);
+                        let end = fg_ptr.add(last_word);
+                        while cur < end {
+                            *cur = u64::MAX;
+                            cur = cur.add(1);
+                        }
+                        *end = (u64::from_le(*end) | high_mask).to_le();
+                    }
+                }
+            }
+            return;
+        }
         let mut or_word = |word: usize, bits: u64| {
             let bytes: &mut [u8; 8] = (&mut foreground[word * 8..word * 8 + 8])
                 .try_into()
@@ -2352,6 +2450,46 @@ impl BitPlanes {
                 let row = (y as usize + 1) * words32_per_row;
                 let (start, last) = (usize::from(run.start_x) + 1, usize::from(run.end_x));
                 let (first_word, last_word) = (row + (start >> 5), row + (last >> 5));
+                if first_word > last_word || last_word >= fg_len {
+                    continue;
+                }
+                // SAFETY: Checked `first_word <= last_word < fg_len`.
+                unsafe {
+                    let mut cur = fg_ptr.add(first_word);
+                    let end = fg_ptr.add(last_word);
+                    loop {
+                        *cur = 0;
+                        if cur == end {
+                            break;
+                        }
+                        cur = cur.add(1);
+                    }
+                }
+            }
+            return;
+        }
+        #[cfg(target_pointer_width = "64")]
+        #[allow(unsafe_code)]
+        if (foreground.as_ptr() as usize) & 7 == 0 {
+            let word_bytes = foreground.len() & !7;
+            // SAFETY: `foreground` is verified 8-byte aligned, `word_bytes` is a
+            // multiple of 8 within `foreground.len()`, and `u64` accepts all bit patterns.
+            let (pre, fg64, _) = unsafe { foreground[..word_bytes].align_to_mut::<u64>() };
+            debug_assert!(pre.is_empty());
+            let fg_ptr = fg64.as_mut_ptr();
+            let fg_len = fg64.len();
+            let runs_ptr = all_runs.as_ptr();
+            let runs_len = all_runs.len();
+            for &(index, y) in kept {
+                let idx = index as usize;
+                if idx >= runs_len {
+                    continue;
+                }
+                // SAFETY: Checked `idx < runs_len`.
+                let run = unsafe { *runs_ptr.add(idx) };
+                let row = (y as usize + 1) * words_per_row;
+                let (start, last) = (usize::from(run.start_x) + 1, usize::from(run.end_x));
+                let (first_word, last_word) = (row + (start >> 6), row + (last >> 6));
                 if first_word > last_word || last_word >= fg_len {
                     continue;
                 }
@@ -2424,7 +2562,7 @@ impl BitPlanes {
             start_bit.wrapping_add_signed(first_dx as isize + first_dy as isize * pitch as isize);
         if CHAIN_APPROX_SIMPLE {
             if self.codes_ready {
-                self.trace_chain::<true>(
+                self.trace_chain_codes(
                     start_bit,
                     first_bit,
                     first_direction,
@@ -2434,7 +2572,7 @@ impl BitPlanes {
                     points,
                 );
             } else {
-                self.trace_chain::<false>(
+                self.trace_chain_bits(
                     start_bit,
                     first_bit,
                     first_direction,
@@ -2475,22 +2613,12 @@ impl BitPlanes {
         }
     }
 
-    /// The emitting, chain-compressed walk of [`Self::trace`] from its first
-    /// step on, without a branch on the compression: the byte-mask
-    /// tracer's rule (a point reached in the direction of the last emitted
-    /// segment replaces that segment's end) comes down to "point `k >= 2`
-    /// replaces point `k - 1` when it was reached in the direction that
-    /// reached point `k - 1`", so every point is stored at `len - same` and
-    /// `len` moves to one past it. Staircase borders alternate directions at
-    /// random, so this saves a mispredicted branch on about every other step.
-    /// Points go to `self.chain`, which only grows, then to `points` in one
-    /// copy.
-    ///
-    /// With `CODES`, `window` and the per-step reads are neighbour codes
-    /// (see `codes`) and the table is `steps8`.
+    /// Direct-bitplane chain-compressed border walk: keeps `pitch`, `fg_ptr`,
+    /// `table`, `current_bit`, `back`, `(x, y)`, `incoming`, `previous`, and
+    /// `len` in registers with zero neighbour-code state live in the loop.
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
-    fn trace_chain<const CODES: bool>(
+    fn trace_chain_bits(
         &self,
         start_bit: usize,
         first_bit: usize,
@@ -2503,47 +2631,36 @@ impl BitPlanes {
         if chain.len() < 64 {
             chain.resize(64, PointI { x: 0, y: 0 });
         }
-        // The planes and the table as locals, so the walk keeps them in
-        // registers (this runs out of line for the same reason: inlined into
-        // the quad search, its state spilled to the stack).
         let pitch = self.words_per_row * 8;
         let bit_deltas = bit_deltas_for_pitch((self.words_per_row * 64) as isize);
         let foreground = self.foreground.as_slice();
-        let steps = self.steps.as_slice();
-        let codes = self.codes.as_slice();
-        let steps8 = step8_table(&self.steps8, CODES);
+        let fg_ptr = foreground.as_ptr();
+        let fg_len = foreground.len();
+        let table = if COMPACT_FLASH_STEPS {
+            None
+        } else {
+            Some(step_table(&self.steps))
+        };
         let mut current_bit = start_bit;
         let (mut x, mut y) = start;
         let mut back = first_direction;
-        // Directions that reached the current and the previous point; 8 and
-        // 9 are no direction, and differ, so the first two points are
-        // always stored.
         let mut incoming = 8usize;
         let mut previous = 9usize;
         let mut len = 0usize;
-        // The walk stops to grow the buffer when a point would not fit, so
-        // the stepping loop itself makes no call.
         'walk: loop {
             let buffer = chain.as_mut_slice();
             loop {
-                let (direction, next_bit) = if CODES {
-                    let step_code = steps8[((window << 3) | back) & (STEP8_TABLE_LEN - 1)];
-                    (
-                        (step_code & 7) as usize,
-                        current_bit.wrapping_add_signed((step_code >> 3) as isize),
-                    )
-                } else if COMPACT_FLASH_STEPS {
-                    let dir = usize::from(
-                        NEXT_DIRECTION[((window << 3) | back) & (STEP_TABLE_LEN - 1)] & 7,
-                    );
-                    (dir, current_bit.wrapping_add_signed(bit_deltas[dir]))
-                } else {
-                    let table = step_table(steps);
+                let (direction, next_bit) = if let Some(table) = table {
                     let step_code = table[((window << 3) | back) & (STEP_TABLE_LEN - 1)];
                     (
                         (step_code & 7) as usize,
                         current_bit.wrapping_add_signed((step_code >> 3) as isize),
                     )
+                } else {
+                    let dir = usize::from(
+                        NEXT_DIRECTION[((window << 3) | back) & (STEP_TABLE_LEN - 1)] & 7,
+                    );
+                    (dir, current_bit.wrapping_add_signed(bit_deltas[dir]))
                 };
                 let index = len - usize::from(incoming == previous);
                 let Some(slot) = buffer.get_mut(index) else {
@@ -2561,11 +2678,62 @@ impl BitPlanes {
                 let (dx, dy) = DIRECTIONS[direction];
                 x += dx;
                 y += dy;
-                window = if CODES {
-                    usize::from(codes[current_bit])
-                } else {
-                    window_at(foreground, pitch, current_bit)
+                window = window_at_ptr(fg_ptr, fg_len, pitch, current_bit);
+            }
+            let grown = chain.len() * 2;
+            chain.resize(grown, PointI { x: 0, y: 0 });
+        }
+        points.extend_from_slice(&chain[..len]);
+    }
+
+    /// Neighbour-code chain-compressed border walk (used when `refresh_codes`
+    /// ran on dense batches).
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn trace_chain_codes(
+        &self,
+        start_bit: usize,
+        first_bit: usize,
+        first_direction: usize,
+        mut window: usize,
+        start: (i32, i32),
+        chain: &mut Vec<PointI>,
+        points: &mut Vec<PointI>,
+    ) {
+        if chain.len() < 64 {
+            chain.resize(64, PointI { x: 0, y: 0 });
+        }
+        let codes = self.codes.as_slice();
+        let steps8 = step8_table(&self.steps8, true);
+        let mut current_bit = start_bit;
+        let (mut x, mut y) = start;
+        let mut back = first_direction;
+        let mut incoming = 8usize;
+        let mut previous = 9usize;
+        let mut len = 0usize;
+        'walk: loop {
+            let buffer = chain.as_mut_slice();
+            loop {
+                let step_code = steps8[((window << 3) | back) & (STEP8_TABLE_LEN - 1)];
+                let direction = (step_code & 7) as usize;
+                let next_bit = current_bit.wrapping_add_signed((step_code >> 3) as isize);
+                let index = len - usize::from(incoming == previous);
+                let Some(slot) = buffer.get_mut(index) else {
+                    break;
                 };
+                *slot = PointI { x, y };
+                len = index + 1;
+                if next_bit == start_bit && current_bit == first_bit {
+                    break 'walk;
+                }
+                back = (direction + 4) & 7;
+                previous = incoming;
+                incoming = direction;
+                current_bit = next_bit;
+                let (dx, dy) = DIRECTIONS[direction];
+                x += dx;
+                y += dy;
+                window = usize::from(codes[current_bit]);
             }
             let grown = chain.len() * 2;
             chain.resize(grown, PointI { x: 0, y: 0 });
@@ -2579,52 +2747,76 @@ impl BitPlanes {
         (y as usize + 1) * self.words_per_row * 64 + x as usize + 1
     }
 
-    /// The 3x3 foreground window around linear bit `bit`, packed as
-    /// `above | middle << 3 | below << 6` (each row's bits `x - 1 ..= x + 1`).
+    /// The 8-neighbour foreground window around linear bit `bit`, packed as
+    /// `above | ((middle & 1) << 3) | ((middle & 4) << 2) | (below << 5)`.
     #[inline(always)]
     fn window(&self, bit: usize) -> usize {
-        window_at(&self.foreground, self.words_per_row * 8, bit)
+        window_at_ptr(
+            self.foreground.as_ptr(),
+            self.foreground.len(),
+            self.words_per_row * 8,
+            bit,
+        )
     }
 }
 
-/// The 3x3 foreground window around linear bit `bit` of a byte plane with
-/// a pitch of `pitch` bytes, packed as `above | middle << 3 | below << 6`
-/// (each row's bits `x - 1 ..= x + 1`). The pitch is a multiple of 8 bits,
-/// so the three rows share the shift, and bits `shift ..= shift + 2` of two
-/// bytes always hold the three pixels (the plane keeps one spare byte at its
-/// end).
+/// The 8-neighbour foreground window around linear bit `bit` of a byte plane
+/// with a pitch of `pitch` bytes, packed as
+/// `above | ((middle & 1) << 3) | ((middle & 4) << 2) | (below << 5)` (the
+/// centre pixel is always foreground during border tracing and is omitted).
 #[inline(always)]
-fn window_at(foreground: &[u8], pitch: usize, bit: usize) -> usize {
+fn window_at_ptr(ptr: *const u8, fg_len: usize, pitch: usize, bit: usize) -> usize {
     let left = bit - 1;
     let (byte, shift) = (left >> 3, left & 7);
-    if byte < pitch || byte + pitch + 1 >= foreground.len() {
+    if byte < pitch || byte + pitch + 1 >= fg_len {
         return 0;
     }
-    let ptr = foreground.as_ptr();
     #[allow(unsafe_code)]
-    // SAFETY: Verified `byte >= pitch` and `byte + pitch + 1 < foreground.len()`,
+    // SAFETY: Verified `byte >= pitch` and `byte + pitch + 1 < fg_len`,
     // so `byte - pitch`, `byte`, `byte + pitch`, and `+ 1` are all in bounds.
     unsafe {
-        if shift <= 5 {
-            // 75% of horizontal pixels (and 100% of vertical runs at shift <= 5):
-            // all 3 bits fit inside a single byte per row (3 byte loads instead of 6).
-            let r0 = (usize::from(*ptr.add(byte - pitch)) >> shift) & 0b111;
-            let r1 = (usize::from(*ptr.add(byte)) >> shift) & 0b111;
-            let r2 = (usize::from(*ptr.add(byte + pitch)) >> shift) & 0b111;
-            return r0 | (r1 << 3) | (r2 << 6);
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+        {
+            // Branchless unaligned 16-bit loads eliminate the 25% byte-boundary
+            // misprediction (`shift <= 5`) on architectures with fast unaligned
+            // `u16` loads.
+            let r0 = (usize::from(u16::from_le(
+                ptr.add(byte - pitch).cast::<u16>().read_unaligned(),
+            )) >> shift)
+                & 0b111;
+            let r1 = (usize::from(u16::from_le(ptr.add(byte).cast::<u16>().read_unaligned()))
+                >> shift)
+                & 0b111;
+            let r2 = (usize::from(u16::from_le(
+                ptr.add(byte + pitch).cast::<u16>().read_unaligned(),
+            )) >> shift)
+                & 0b111;
+            r0 | ((r1 & 1) << 3) | ((r1 & 4) << 2) | (r2 << 5)
         }
-        let load2 = |at: usize| {
-            let p = ptr.add(at);
-            let pair = [*p, *p.add(1)];
-            (usize::from(u16::from_le_bytes(pair)) >> shift) & 0b111
-        };
-        load2(byte - pitch) | (load2(byte) << 3) | (load2(byte + pitch) << 6)
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+        {
+            if shift <= 5 {
+                let r0 = (usize::from(*ptr.add(byte - pitch)) >> shift) & 0b111;
+                let r1 = (usize::from(*ptr.add(byte)) >> shift) & 0b111;
+                let r2 = (usize::from(*ptr.add(byte + pitch)) >> shift) & 0b111;
+                return r0 | ((r1 & 1) << 3) | ((r1 & 4) << 2) | (r2 << 5);
+            }
+            let load2 = |at: usize| {
+                let p = ptr.add(at);
+                let pair = [*p, *p.add(1)];
+                (usize::from(u16::from_le_bytes(pair)) >> shift) & 0b111
+            };
+            let r0 = load2(byte - pitch);
+            let r1 = load2(byte);
+            let r2 = load2(byte + pitch);
+            r0 | ((r1 & 1) << 3) | ((r1 & 4) << 2) | (r2 << 5)
+        }
     }
 }
 
 /// Whether to read border-trace directions directly from flash `NEXT_DIRECTION`
-/// with an 8-element stack delta array instead of allocating 16 KiB of heap
-/// `steps` on `no_std` / 32-bit MCU targets.
+/// with an 8-element stack delta array instead of allocating heap `steps` on
+/// `no_std` / 32-bit MCU targets.
 const COMPACT_FLASH_STEPS: bool = cfg!(any(not(feature = "std"), target_pointer_width = "32"));
 
 #[inline(always)]
@@ -2642,7 +2834,7 @@ fn bit_deltas_for_pitch(pitch: isize) -> [isize; 8] {
 }
 
 /// Entries of [`NEXT_DIRECTION`] and of the planes' step table.
-const STEP_TABLE_LEN: usize = 512 * 8;
+const STEP_TABLE_LEN: usize = 256 * 8;
 
 /// The planes' step table as a fixed-size array, so masked indices need no
 /// bounds check.
@@ -2670,13 +2862,14 @@ fn step8_table(steps8: &[i32], on: bool) -> &[i32; STEP8_TABLE_LEN] {
     }
 }
 
-/// The 3x3 window (centre set) whose [`NEIGHBOUR_BITS`] are `code`.
+/// The 8-neighbour window whose [`NEIGHBOUR_BITS`] are `code`.
 fn window_of_code(code: u8) -> usize {
     let bit = |d: u32| ((code >> d) & 1) as usize;
     let above = bit(5) | (bit(6) << 1) | (bit(7) << 2);
-    let middle = bit(4) | (1 << 1) | (bit(0) << 2);
+    let mid_left = bit(4);
+    let mid_right = bit(0);
     let below = bit(3) | (bit(2) << 1) | (bit(1) << 2);
-    above | (middle << 3) | (below << 6)
+    above | (mid_left << 3) | (mid_right << 4) | (below << 5)
 }
 
 /// The neighbour-code lanes run here: the feature is on and the CPU has V
@@ -2712,10 +2905,10 @@ fn lanes_available() -> bool {
 /// neighbour are never read.
 const NEXT_DIRECTION: [u8; STEP_TABLE_LEN] = next_direction_table();
 
-const fn next_direction_table() -> [u8; 512 * 8] {
-    let mut table = [0u8; 512 * 8];
+const fn next_direction_table() -> [u8; 256 * 8] {
+    let mut table = [0u8; 256 * 8];
     let mut window = 0usize;
-    while window < 512 {
+    while window < 256 {
         let around = NEIGHBOUR_BITS[window];
         let mut back = 0usize;
         while back < 8 {

@@ -21,6 +21,11 @@ pub(crate) use components::{CompactComponentRun, ComponentRun, ProvisionalCompon
 pub use run_records::{ComponentRowRunRecord, ComponentRunRecord, PackedComponentRun};
 pub(crate) use runs::ReservedRowRuns;
 pub(crate) use runs::append_bit_runs;
+#[cfg(any(
+    all(feature = "x86", target_arch = "x86_64"),
+    all(feature = "neon", any(target_arch = "aarch64", target_arch = "arm")),
+))]
+pub(crate) use runs::append_bit_runs_reserved_u64;
 pub(crate) use runs::append_mask_row_compact_runs;
 pub use runs::{BinaryRun, CompactRunImage, RowRun, RunImage};
 

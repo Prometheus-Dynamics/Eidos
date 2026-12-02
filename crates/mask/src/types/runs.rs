@@ -534,6 +534,62 @@ fn append_bit_runs_words(
     *run_start = if open { start } else { NO_RUN };
 }
 
+/// Emits runs for `lanes` (1..=64) packed mask bits directly into a
+/// pre-reserved row cursor, avoiding per-run `Vec::push` capacity checks.
+#[inline(always)]
+#[allow(dead_code)]
+pub(crate) fn append_bit_runs_reserved_u64(
+    bits: u64,
+    lanes: usize,
+    base_x: usize,
+    run_start: &mut usize,
+    writer: &mut ReservedRowRuns<'_>,
+) {
+    const NO_RUN: usize = usize::MAX;
+    if lanes == 0 {
+        return;
+    }
+    let lane_mask = if lanes >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << lanes) - 1
+    };
+    let bits = bits & lane_mask;
+    let mut start = *run_start;
+    if bits == 0 {
+        if start != NO_RUN {
+            writer.push(RowRun {
+                start_x: start as u16,
+                end_x: base_x as u16,
+            });
+            *run_start = NO_RUN;
+        }
+        return;
+    }
+    if bits == lane_mask {
+        if start == NO_RUN {
+            *run_start = base_x;
+        }
+        return;
+    }
+    let mut open = start != NO_RUN;
+    let mut flips = (bits ^ ((bits << 1) | u64::from(open))) & lane_mask;
+    while flips != 0 {
+        let x = base_x + flips.trailing_zeros() as usize;
+        if open {
+            writer.push(RowRun {
+                start_x: start as u16,
+                end_x: x as u16,
+            });
+        } else {
+            start = x;
+        }
+        open = !open;
+        flips &= flips - 1;
+    }
+    *run_start = if open { start } else { NO_RUN };
+}
+
 impl RunImage {
     pub fn new(width: u32, height: u32) -> Self {
         Self {

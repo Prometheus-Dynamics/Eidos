@@ -100,7 +100,7 @@ pub(crate) fn propose_quad_component(
     let supported = if let Some(ok) = propose_quad_supported_int(&q, component, eps) {
         ok
     } else {
-        propose_quad_supported_f32(&q, component.rows, eps)
+        propose_quad_supported_f32(&q, component.min_y, component.rows, eps)
     };
     if supported {
         Decision::Accept(candidate)
@@ -139,8 +139,12 @@ fn propose_quad_supported_int(
     } else {
         eps_sq as i32
     };
-    let mut lines = [(0i32, 0i32, 0i32, 0i32, 0i64); 4];
+    let mut nx_arr = [0i32; 4];
+    let mut ny_arr = [0i32; 4];
+    let mut thresh = [0i64; 4];
+    let mut row_c = [0i32; 4];
     let mut edges = [(0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32); 4];
+    let min_y = component.min_y;
     for k in 0..4 {
         let (a, b) = (q[k], q[(k + 1) & 3]);
         let dx = b.x - a.x;
@@ -152,28 +156,33 @@ fn propose_quad_supported_int(
         if !prod.is_finite() || prod >= THRESH_CAP {
             return None;
         }
-        lines[k] = (nx, ny, a.x, a.y, prod as i64);
+        nx_arr[k] = nx;
+        ny_arr[k] = ny;
+        thresh[k] = prod as i64;
+        // Pre-fold `ny * (min_y - a.y) - nx * a.x`; each subsequent row just
+        // adds `ny`, so `sc_k = nx * px + row_c[k]`.
+        row_c[k] = ny * (min_y - a.y) - nx * a.x;
         edges[k] = (a.x, a.y, b.x, b.y, dx, dy, l2);
     }
-    let near_row_x = |px: i32, py: i32, row_y: &[i32; 4]| -> bool {
-        let sc0 = lines[0].0 * (px - lines[0].2) + row_y[0];
-        let sc1 = lines[1].0 * (px - lines[1].2) + row_y[1];
-        let sc2 = lines[2].0 * (px - lines[2].2) + row_y[2];
-        let sc3 = lines[3].0 * (px - lines[3].2) + row_y[3];
+    let near_row_x = |px: i32, py: i32, row_c: &[i32; 4]| -> bool {
+        let sc0 = nx_arr[0] * px + row_c[0];
+        let sc1 = nx_arr[1] * px + row_c[1];
+        let sc2 = nx_arr[2] * px + row_c[2];
+        let sc3 = nx_arr[3] * px + row_c[3];
         if sc0 <= 0 && sc1 <= 0 && sc2 <= 0 && sc3 <= 0 {
             let s0 = i64::from(sc0);
             let s1 = i64::from(sc1);
             let s2 = i64::from(sc2);
             let s3 = i64::from(sc3);
-            return s0 * s0 <= lines[0].4
-                || s1 * s1 <= lines[1].4
-                || s2 * s2 <= lines[2].4
-                || s3 * s3 <= lines[3].4;
+            return s0 * s0 <= thresh[0]
+                || s1 * s1 <= thresh[1]
+                || s2 * s2 <= thresh[2]
+                || s3 * s3 <= thresh[3];
         }
         let sc = [sc0, sc1, sc2, sc3];
         for k in 0..4 {
             let s = sc[k];
-            if s > 0 && i64::from(s) * i64::from(s) > lines[k].4 {
+            if s > 0 && i64::from(s) * i64::from(s) > thresh[k] {
                 return false;
             }
         }
@@ -190,7 +199,7 @@ fn propose_quad_supported_int(
                 vx * vx + vy * vy <= eps_sq_i32
             } else {
                 let s = i64::from(sc[k]);
-                s * s <= lines[k].4
+                s * s <= thresh[k]
             };
             if ok {
                 return true;
@@ -198,21 +207,22 @@ fn propose_quad_supported_int(
         }
         false
     };
-    Some(component.rows.iter().all(|row| {
-        let py = row[0];
-        let row_y = [
-            lines[0].1 * (py - lines[0].3),
-            lines[1].1 * (py - lines[1].3),
-            lines[2].1 * (py - lines[2].3),
-            lines[3].1 * (py - lines[3].3),
-        ];
-        near_row_x(row[1], py, &row_y) && near_row_x(row[2], py, &row_y)
-    }))
+    for (py, row) in (min_y..).zip(component.rows.iter()) {
+        if !(near_row_x(i32::from(row[0]), py, &row_c) && near_row_x(i32::from(row[1]), py, &row_c))
+        {
+            return Some(false);
+        }
+        row_c[0] += ny_arr[0];
+        row_c[1] += ny_arr[1];
+        row_c[2] += ny_arr[2];
+        row_c[3] += ny_arr[3];
+    }
+    Some(true)
 }
 
 #[cold]
 #[inline(never)]
-fn propose_quad_supported_f32(q: &[PointI; 4], rows: &[[i32; 3]], eps: f32) -> bool {
+fn propose_quad_supported_f32(q: &[PointI; 4], min_y: i32, rows: &[[u16; 2]], eps: f32) -> bool {
     let mut area2 = 0.0f32;
     for k in 0..4 {
         let (a, b) = (q[k], q[(k + 1) & 3]);
@@ -270,15 +280,15 @@ fn propose_quad_supported_f32(q: &[PointI; 4], rows: &[[i32; 3]], eps: f32) -> b
         }
         false
     };
-    rows.iter().all(|row| {
-        let py = row[0] as f32;
+    rows.iter().enumerate().all(|(idx, row)| {
+        let py = (min_y + idx as i32) as f32;
         let row_c = [
             lines[0].1 * py + lines[0].2,
             lines[1].1 * py + lines[1].2,
             lines[2].1 * py + lines[2].2,
             lines[3].1 * py + lines[3].2,
         ];
-        near_row_x(row[1] as f32, py, &row_c) && near_row_x(row[2] as f32, py, &row_c)
+        near_row_x(f32::from(row[0]), py, &row_c) && near_row_x(f32::from(row[1]), py, &row_c)
     })
 }
 

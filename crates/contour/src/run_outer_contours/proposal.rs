@@ -18,13 +18,14 @@ pub(crate) enum Decision {
     Accept(QuadCandidate),
 }
 
-/// One traced component as its runs give it: its rows as
-/// `[y, first x, last x]` (inclusive pixel columns), top to bottom, every
-/// row of its box, and the convex hull of those extremes, in the traced
-/// contours' winding, starting at the top row's first pixel (where the
+/// One traced component as its runs give it: its rows as `[first x, last x]`
+/// (inclusive pixel columns) starting at `min_y` (`y = min_y + i`), top to
+/// bottom, every row of its box, and the convex hull of those extremes, in the
+/// traced contours' winding, starting at the top row's first pixel (where the
 /// contour starts).
 pub(crate) struct RunComponent<'a> {
-    pub(crate) rows: &'a [[i32; 3]],
+    pub(crate) min_y: i32,
+    pub(crate) rows: &'a [[u16; 2]],
     pub(crate) hull: &'a [PointI],
 }
 
@@ -132,11 +133,11 @@ pub(crate) struct ProposalScratch {
     /// Per traced root: 0 walk, 1 dropped, 2 accepted. Only traced roots'
     /// entries are read.
     decision: Vec<u8>,
-    /// The roots with slots, in order of their first run.
-    pub(crate) proposed: Vec<u32>,
+    /// The roots with slots (`(root, min_y)`), in order of their first run.
+    pub(crate) proposed: Vec<(u32, u16)>,
     /// Slot 0 (the runs of components without slots), then the row slots
-    /// `[y, first x, last x]` of `proposed` in order.
-    slots: Vec<[i32; 3]>,
+    /// `[first x, last x]` of `proposed` in order.
+    slots: Vec<[u16; 2]>,
     /// Accepted candidates keyed by their component's first run, in that
     /// order.
     pub(crate) accepted: Vec<(u32, QuadCandidate)>,
@@ -147,9 +148,9 @@ pub(crate) struct ProposalScratch {
     /// Component roots parallel to `walk`, when some component was dropped or
     /// accepted.
     walk_roots: Vec<u32>,
-    /// Reusable per-proposed `(root, slot_start, rows_len)` ranges for parallel
-    /// classification.
-    ranges: Vec<(u32, usize, usize)>,
+    /// Reusable per-proposed `(root, min_y, slot_start, rows_len)` ranges for
+    /// parallel classification.
+    ranges: Vec<(u32, u16, usize, usize)>,
     /// Persistent per-worker scratch for parallel proposal classification.
     workers: ProposalWorkerPool,
     /// Smallest larger box side with a proposal.
@@ -162,13 +163,13 @@ impl ProposalScratch {
     pub(crate) fn capacity_bytes(&self) -> usize {
         (self.roots.capacity()
             + self.root_of_set.capacity()
-            + self.proposed.capacity()
             + self.offset.capacity()
             + self.walk_roots.capacity())
             * 4
+            + self.proposed.capacity() * size_of::<(u32, u16)>()
             + self.decision.capacity()
             + self.accepted.capacity() * size_of::<(u32, QuadCandidate)>()
-            + self.slots.capacity() * size_of::<[i32; 3]>()
+            + self.slots.capacity() * size_of::<[u16; 2]>()
             + self.hull.capacity() * size_of::<PointI>()
             + self.walk.capacity() * size_of::<(u32, u32)>()
     }
@@ -184,7 +185,7 @@ impl ProposalScratch {
         self.min_side = min_side;
         self.proposed.clear();
         self.slots.clear();
-        self.slots.push([0, i32::MAX, i32::MIN]);
+        self.slots.push([u16::MAX, 0]);
         self.accepted.clear();
         self.all_walk = true;
     }
@@ -200,9 +201,10 @@ impl ProposalScratch {
             return;
         }
         self.offset[r] = self.slots.len() as i32 - min_y as i32;
-        self.proposed.push(root);
-        self.slots
-            .extend((min_y..=max_y).map(|y| [y as i32, i32::MAX, i32::MIN]));
+        self.proposed.push((root, min_y as u16));
+        let rows_len = (max_y - min_y) as usize + 1;
+        let new_len = self.slots.len() + rows_len;
+        self.slots.resize(new_len, [u16::MAX, 0]);
     }
 
     /// Adds every kept run (`kept[k]` of root `self.roots[k]`) to its row
@@ -218,19 +220,34 @@ impl ProposalScratch {
             slots,
             ..
         } = self;
+        let runs_len = all_runs.len();
+        let off_len = offset.len();
+        let slots_len = slots.len();
+        let runs_ptr = all_runs.as_ptr();
+        let off_ptr = offset.as_ptr();
+        let slots_ptr = slots.as_mut_ptr();
         for (&(index, y), &root) in kept.iter().zip(&roots[..kept.len()]) {
-            let Some(&run) = all_runs.get(index as usize) else {
+            let idx = index as usize;
+            let r = root as usize;
+            if idx >= runs_len || r >= off_len {
                 continue;
+            }
+            #[allow(unsafe_code)]
+            // SAFETY: `idx < all_runs.len()` and `r < offset.len()` checked above.
+            let (run, base) = unsafe { (*runs_ptr.add(idx), *off_ptr.add(r)) };
+            let at = if base == NO_SLOTS {
+                0usize
+            } else {
+                (base + y as i32) as usize
             };
-            let Some(&base) = offset.get(root as usize) else {
+            if at >= slots_len {
                 continue;
-            };
-            let at = if base == NO_SLOTS { 0 } else { base + y as i32 };
-            let Some(slot) = slots.get_mut(at as usize) else {
-                continue;
-            };
-            slot[1] = slot[1].min(i32::from(run.start_x));
-            slot[2] = slot[2].max(i32::from(run.end_x) - 1);
+            }
+            #[allow(unsafe_code)]
+            // SAFETY: `at < slots.len()` checked above.
+            let slot = unsafe { &mut *slots_ptr.add(at) };
+            slot[0] = slot[0].min(run.start_x);
+            slot[1] = slot[1].max(run.end_x - 1);
         }
     }
 
@@ -259,21 +276,22 @@ impl ProposalScratch {
             ..
         } = self;
         let mut from = 1usize;
-        for &root in proposed.iter() {
+        for &(root, min_y_u16) in proposed.iter() {
             let rows_len = size_of_root(root).1 as usize;
             let rows = &slots[from..from + rows_len];
             from += rows_len;
-            hull_of_rows(rows, hull);
-            let code = match sink.propose(&RunComponent { rows, hull }) {
+            let min_y = i32::from(min_y_u16);
+            hull_of_rows(min_y, rows, hull);
+            let code = match sink.propose(&RunComponent { min_y, rows, hull }) {
                 Decision::Walk => 0,
                 Decision::Skip => 1,
                 Decision::Accept(candidate) => {
                     // The first run: the top row's run that starts at its
                     // first pixel.
-                    let y = rows[0][0] as usize;
+                    let y = usize::from(min_y_u16);
                     let row = &all_runs[offsets[y]..offsets[y + 1]];
-                    let at = row.partition_point(|run| i32::from(run.start_x) < rows[0][1]);
-                    debug_assert_eq!(i32::from(row[at].start_x), rows[0][1]);
+                    let at = row.partition_point(|run| run.start_x < rows[0][0]);
+                    debug_assert_eq!(row[at].start_x, rows[0][0]);
                     accepted.push(((offsets[y] + at) as u32, candidate));
                     2
                 }
@@ -328,9 +346,9 @@ impl ProposalScratch {
         ranges.clear();
         ranges.reserve(proposed.len());
         let mut from = 1usize;
-        for &root in proposed.iter() {
+        for &(root, min_y_u16) in proposed.iter() {
             let rows_len = size_of_root(root).1 as usize;
-            ranges.push((root, from, rows_len));
+            ranges.push((root, min_y_u16, from, rows_len));
             from += rows_len;
         }
         let needed_workers = exec.worker_count();
@@ -348,19 +366,21 @@ impl ProposalScratch {
             w.out.clear();
         }
         let overflow = eidos_core::sync::Mutex::new(Vec::<(usize, Vec<ProposalDecision>)>::new());
-        let slots_ref: &[[i32; 3]] = slots;
-        let ranges_ref: &[(u32, usize, usize)] = ranges;
+        let slots_ref: &[[u16; 2]] = slots;
+        let ranges_ref: &[(u32, u16, usize, usize)] = ranges;
         let workers_ref = &workers.0;
         let run_range = |worker_ext: &mut crate::ContourQuadExtractor,
                          worker_hull: &mut Vec<PointI>,
                          worker_out: &mut Vec<ProposalDecision>,
-                         sub: &[(u32, usize, usize)]| {
-            for &(root, start, rows_len) in sub {
+                         sub: &[(u32, u16, usize, usize)]| {
+            for &(root, min_y_u16, start, rows_len) in sub {
                 let rows = &slots_ref[start..start + rows_len];
-                hull_of_rows(rows, worker_hull);
+                let min_y = i32::from(min_y_u16);
+                hull_of_rows(min_y, rows, worker_hull);
                 let (code, opt_cand) = match crate::candidate_quads::propose_quad_component(
                     worker_ext,
                     &RunComponent {
+                        min_y,
                         rows,
                         hull: worker_hull,
                     },
@@ -368,10 +388,10 @@ impl ProposalScratch {
                     Decision::Walk => (0u8, None),
                     Decision::Skip => (1u8, None),
                     Decision::Accept(candidate) => {
-                        let y = rows[0][0] as usize;
+                        let y = usize::from(min_y_u16);
                         let row = &all_runs[offsets[y]..offsets[y + 1]];
-                        let at = row.partition_point(|run| i32::from(run.start_x) < rows[0][1]);
-                        debug_assert_eq!(i32::from(row[at].start_x), rows[0][1]);
+                        let at = row.partition_point(|run| run.start_x < rows[0][0]);
+                        debug_assert_eq!(row[at].start_x, rows[0][0]);
                         (2u8, Some(((offsets[y] + at) as u32, candidate)))
                     }
                 };
@@ -505,16 +525,22 @@ pub(crate) type WalkParts<'a> = (
 /// once (the same hull as a monotone chain over all the extremes).
 #[inline(always)]
 fn hull_of_rows_with(
-    rows: &[[i32; 3]],
-    first: &[i32; 3],
-    last: &[i32; 3],
+    min_y: i32,
+    rows: &[[u16; 2]],
+    first: [u16; 2],
+    last: [u16; 2],
     hull: &mut Vec<PointI>,
     cross_nonneg: impl Fn(PointI, PointI, PointI) -> bool,
 ) {
-    for row in rows {
+    let max_pts = rows.len() * 2 + 1;
+    if hull.capacity() < max_pts {
+        hull.reserve(max_pts - hull.len());
+    }
+    let last_y = min_y + rows.len() as i32 - 1;
+    for (idx, row) in rows.iter().enumerate() {
         let p = PointI {
-            x: row[1],
-            y: row[0],
+            x: i32::from(row[0]),
+            y: min_y + idx as i32,
         };
         while hull.len() >= 2 && cross_nonneg(hull[hull.len() - 2], hull[hull.len() - 1], p) {
             hull.pop();
@@ -522,23 +548,23 @@ fn hull_of_rows_with(
         hull.push(p);
     }
     let left = hull.len();
-    if last[2] != last[1] {
+    if last[1] != last[0] {
         hull.push(PointI {
-            x: last[2],
-            y: last[0],
+            x: i32::from(last[1]),
+            y: last_y,
         });
     }
-    for row in rows.iter().rev().skip(1) {
+    for (rev_idx, row) in rows.iter().rev().skip(1).enumerate() {
         let p = PointI {
-            x: row[2],
-            y: row[0],
+            x: i32::from(row[1]),
+            y: last_y - 1 - rev_idx as i32,
         };
         while hull.len() > left && cross_nonneg(hull[hull.len() - 2], hull[hull.len() - 1], p) {
             hull.pop();
         }
         hull.push(p);
     }
-    if first[2] == first[1] {
+    if first[1] == first[0] {
         // The top row's last pixel is its first, already the hull's start.
         hull.pop();
     }
@@ -556,35 +582,34 @@ fn hull_of_rows_with(
     }
 }
 
-pub(crate) fn hull_of_rows(rows: &[[i32; 3]], hull: &mut Vec<PointI>) {
+pub(crate) fn hull_of_rows(min_y: i32, rows: &[[u16; 2]], hull: &mut Vec<PointI>) {
     hull.clear();
-    let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
+    let (Some(&first), Some(&last)) = (rows.first(), rows.last()) else {
         return;
     };
     if rows.len() == 1 {
         hull.push(PointI {
-            x: first[1],
-            y: first[0],
+            x: i32::from(first[0]),
+            y: min_y,
         });
-        if first[2] != first[1] {
+        if first[1] != first[0] {
             hull.push(PointI {
-                x: first[2],
-                y: first[0],
+                x: i32::from(first[1]),
+                y: min_y,
             });
         }
         return;
     }
-    let y_span = last[0].saturating_sub(first[0]);
-    if y_span < 16_384
-        && rows
-            .iter()
-            .all(|r| (0..16_384).contains(&r[1]) && (0..16_384).contains(&r[2]))
-    {
-        hull_of_rows_with(rows, first, last, hull, |o, a, b| {
+    // Every `u16` coordinate has span <= 65535; if `rows.len() <= 16_384`,
+    // `|dy| < 16_384` and `|dx| < 65_536`, so `|dx * dy| < 2^30` and
+    // `|dx1*dy2 - dy1*dx2| < 2^31 = i32::MAX` — exact in `i32` without a
+    // pre-scan over `rows`!
+    if rows.len() <= 16_384 {
+        hull_of_rows_with(min_y, rows, first, last, hull, |o, a, b| {
             (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x) >= 0
         });
     } else {
-        hull_of_rows_with(rows, first, last, hull, |o, a, b| {
+        hull_of_rows_with(min_y, rows, first, last, hull, |o, a, b| {
             i64::from(a.x - o.x) * i64::from(b.y - o.y)
                 - i64::from(a.y - o.y) * i64::from(b.x - o.x)
                 >= 0
@@ -598,17 +623,18 @@ mod tests {
 
     /// Andrew's monotone chain over all the row extremes in (y, x) order,
     /// turned to the traced contours' winding: the reference hull.
-    fn monotone_chain(rows: &[[i32; 3]]) -> Vec<PointI> {
+    fn monotone_chain(min_y: i32, rows: &[[u16; 2]]) -> Vec<PointI> {
         let mut points = Vec::new();
-        for row in rows {
+        for (idx, row) in rows.iter().enumerate() {
+            let y = min_y + idx as i32;
             points.push(PointI {
-                x: row[1],
-                y: row[0],
+                x: i32::from(row[0]),
+                y,
             });
-            if row[2] != row[1] {
+            if row[1] != row[0] {
                 points.push(PointI {
-                    x: row[2],
-                    y: row[0],
+                    x: i32::from(row[1]),
+                    y,
                 });
             }
         }
@@ -658,14 +684,14 @@ mod tests {
         for _ in 0..200_000 {
             let n = 1 + next(12) as usize;
             let w = 1 + next(12);
-            let rows: Vec<[i32; 3]> = (0..n)
-                .map(|y| {
-                    let l = next(w);
-                    [y as i32 + 5, l, l + next(w - l)]
+            let rows: Vec<[u16; 2]> = (0..n)
+                .map(|_| {
+                    let l = next(w) as u16;
+                    [l, l + next(w - i32::from(l)) as u16]
                 })
                 .collect();
-            hull_of_rows(&rows, &mut hull);
-            assert_eq!(hull, monotone_chain(&rows), "rows {rows:?}");
+            hull_of_rows(5, &rows, &mut hull);
+            assert_eq!(hull, monotone_chain(5, &rows), "rows {rows:?}");
         }
     }
 
@@ -693,7 +719,7 @@ mod tests {
         assert_eq!((scratch.offset[0] as u32), u32::MAX);
         scratch.roots.extend([0, 0]);
         scratch.fill(&all_runs, &kept);
-        assert_eq!(&scratch.slots[1..], &[[2, 3, 6], [3, 2, 8]]);
-        assert_eq!(scratch.slots[0], [0, i32::MAX, i32::MIN]);
+        assert_eq!(&scratch.slots[1..], &[[3, 6], [2, 8]]);
+        assert_eq!(scratch.slots[0], [u16::MAX, 0]);
     }
 }

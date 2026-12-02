@@ -635,3 +635,71 @@ impl TileExtremaThreshold {
         )
     }
 }
+
+/// Shared scalar tail for SIMD `box2_tile_row_stats_*` kernels after the
+/// vector loop stops at column `x` / tile `tx`.
+#[cfg(any(
+    all(feature = "x86", target_arch = "x86_64"),
+    all(feature = "neon", any(target_arch = "aarch64", target_arch = "arm")),
+))]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn box2_tile_row_stats_tail<const TILE: usize>(
+    src_data: &[u8],
+    src_stride: usize,
+    width: usize,
+    y0: usize,
+    x: usize,
+    mut tx: usize,
+    ring_slot: &mut [u8],
+    ring_stride: usize,
+    raw_min: &mut [u8],
+    raw_max: &mut [u8],
+    raw_mean: &mut [u8],
+    need_mean: bool,
+    mut row_min: u8,
+    mut row_max: u8,
+) -> (u8, u8) {
+    if x < width {
+        for r in 0..TILE {
+            let s0 = ((y0 + r) * 2) * src_stride;
+            let s1 = s0 + src_stride;
+            let top = &src_data[s0..s0 + width * 2];
+            let bot = &src_data[s1..s1 + width * 2];
+            let dst = &mut ring_slot[r * ring_stride..r * ring_stride + width];
+            for col in x..width {
+                let sx = col * 2;
+                let sum = u16::from(top[sx])
+                    + u16::from(top[sx + 1])
+                    + u16::from(bot[sx])
+                    + u16::from(bot[sx + 1]);
+                dst[col] = ((sum + 2) >> 2) as u8;
+            }
+        }
+        let tw = width.div_ceil(TILE);
+        while tx < tw {
+            let x0 = tx * TILE;
+            let x1 = (x0 + TILE).min(width);
+            let mut mn = u8::MAX;
+            let mut mx = 0u8;
+            let mut sum = 0u32;
+            for r in 0..TILE {
+                let row = &ring_slot[r * ring_stride..r * ring_stride + width];
+                for &px in &row[x0..x1] {
+                    mn = mn.min(px);
+                    mx = mx.max(px);
+                    sum += u32::from(px);
+                }
+            }
+            raw_min[tx] = mn;
+            raw_max[tx] = mx;
+            row_min = row_min.min(mn);
+            row_max = row_max.max(mx);
+            if need_mean {
+                let count = ((x1 - x0) * TILE) as u32;
+                raw_mean[tx] = ((sum + (count >> 1)) / count.max(1)) as u8;
+            }
+            tx += 1;
+        }
+    }
+    (row_min, row_max)
+}

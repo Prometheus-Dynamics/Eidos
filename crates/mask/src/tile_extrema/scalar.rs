@@ -601,25 +601,6 @@ pub(super) fn threshold_row_with_cutoffs<const TILE: usize>(
     #[allow(unused_mut)]
     let mut x = 0usize;
 
-    #[cfg(all(feature = "x86", target_arch = "x86_64"))]
-    if invert
-        && eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Avx2)
-        && width >= 32
-    {
-        #[allow(unsafe_code)]
-        unsafe {
-            x = super::x86::threshold_row_inv_avx2::<TILE>(row, cut, width, &mut run_start, runs);
-        }
-    }
-
-    #[cfg(all(feature = "neon", any(target_arch = "aarch64", target_arch = "arm")))]
-    if invert && super::neon::available() && width >= 16 {
-        #[allow(unsafe_code)]
-        unsafe {
-            x = super::neon::threshold_row_inv_neon::<TILE>(row, cut, width, &mut run_start, runs);
-        }
-    }
-
     #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
     if invert && super::rvv::available() && width >= TILE {
         #[allow(unsafe_code)]
@@ -629,11 +610,43 @@ pub(super) fn threshold_row_with_cutoffs<const TILE: usize>(
     }
 
     let tw = width.div_ceil(TILE);
-    let mut tx = x / TILE;
-    if tx < tw {
-        let row_aligned = (row.as_ptr() as usize) & 3 == 0;
-        let cut_aligned = (cut.as_ptr() as usize) & 3 == 0;
-        runs.with_reserved_row(width / 2 + 2, |writer| {
+    runs.with_reserved_row(width / 2 + 2, |writer| {
+        #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+        if x == 0
+            && invert
+            && eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Avx2)
+            && width >= 32
+        {
+            #[allow(unsafe_code)]
+            unsafe {
+                x = super::x86::threshold_row_inv_avx2::<TILE>(
+                    row,
+                    cut,
+                    width,
+                    &mut run_start,
+                    writer,
+                );
+            }
+        }
+
+        #[cfg(all(feature = "neon", any(target_arch = "aarch64", target_arch = "arm")))]
+        if x == 0 && invert && super::neon::available() && width >= 16 {
+            #[allow(unsafe_code)]
+            unsafe {
+                x = super::neon::threshold_row_inv_neon::<TILE>(
+                    row,
+                    cut,
+                    width,
+                    &mut run_start,
+                    writer,
+                );
+            }
+        }
+
+        let mut tx = x / TILE;
+        if tx < tw {
+            let row_aligned = (row.as_ptr() as usize) & 3 == 0;
+            let cut_aligned = (cut.as_ptr() as usize) & 3 == 0;
             let mut local_start = run_start;
             while tx < tw {
                 // Bulk-skip 4 flat tiles (`4 * TILE` pixels) in a single 32-bit load.
@@ -707,15 +720,14 @@ pub(super) fn threshold_row_with_cutoffs<const TILE: usize>(
                 tx += 1;
             }
             run_start = local_start;
-        });
-    }
-
-    if run_start != NO_RUN {
-        runs.push_run_reserved(RowRun {
-            start_x: run_start as u16,
-            end_x: width as u16,
-        });
-    }
+        }
+        if run_start != NO_RUN {
+            writer.push(RowRun {
+                start_x: run_start as u16,
+                end_x: width as u16,
+            });
+        }
+    });
 }
 
 #[inline(always)]

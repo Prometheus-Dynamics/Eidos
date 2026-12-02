@@ -866,11 +866,11 @@ pub(crate) fn otsu_dark_level_scalar(values: &[u8]) -> Option<u8> {
     if count > MAX_GRID_CELLS {
         return None;
     }
-    let mut present = [0u32; 8];
+    let mut present = [0u64; 4];
     let mut counts = [0u8; 256];
     let mut sum_all = 0u32;
     for &value in values {
-        present[usize::from(value >> 5)] |= 1u32 << (value & 31);
+        present[usize::from(value >> 6)] |= 1u64 << (value & 63);
         counts[usize::from(value)] += 1;
         sum_all += u32::from(value);
     }
@@ -880,26 +880,31 @@ pub(crate) fn otsu_dark_level_scalar(values: &[u8]) -> Option<u8> {
     let mut best_level = None;
     let mut best_num = 0u64;
     let mut best_denom = 1u64;
-    let mut previous: Option<u8> = None;
+    let mut has_prev = false;
+    let mut prev_val = 0u8;
     for (word_index, mut word) in present.into_iter().enumerate() {
+        let base = word_index * 64;
         while word != 0 {
-            let value = (word_index * 32 + word.trailing_zeros() as usize) as u8;
+            let value = (base + word.trailing_zeros() as usize) as u8;
             word &= word - 1;
-            // A split between the previous distinct value and this one.
-            if let Some(level) = previous {
-                let diff = (sum_dark * total).abs_diff(sum_all * split);
+            if has_prev {
+                // Values are visited in strictly ascending order, so the dark
+                // class mean never exceeds the overall mean:
+                // `sum_all * split >= sum_dark * total`.
+                let diff = sum_all * split - sum_dark * total;
                 let num = u64::from(diff) * u64::from(diff);
                 let denom = u64::from(split * (total - split));
                 if num * best_denom > best_num * denom {
                     best_num = num;
                     best_denom = denom;
-                    best_level = Some(level);
+                    best_level = Some(prev_val);
                 }
             }
             let n = u32::from(counts[usize::from(value)]);
             split += n;
             sum_dark += u32::from(value) * n;
-            previous = Some(value);
+            prev_val = value;
+            has_prev = true;
         }
     }
     best_level

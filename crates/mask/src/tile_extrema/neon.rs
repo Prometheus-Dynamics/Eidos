@@ -9,7 +9,7 @@
 //! `eidos_frame::armv7::available()`.
 
 use super::TileCutoffMode;
-use crate::types::{CompactRunImage, RowRun, append_bit_runs};
+use crate::types::{ReservedRowRuns, RowRun, append_bit_runs_reserved_u64};
 
 #[cfg(target_arch = "aarch64")]
 use core::arch::aarch64::*;
@@ -68,6 +68,28 @@ pub(super) unsafe fn h3_filter_neon(
             }
         }
         x += 16;
+    }
+    if x < end && end >= 17 {
+        let at = end - 16;
+        unsafe {
+            let mn_l = vld1q_u8(rmin.add(at - 1));
+            let mn_c = vld1q_u8(rmin.add(at));
+            let mn_r = vld1q_u8(rmin.add(at + 1));
+            vst1q_u8(dmin.add(at), vminq_u8(vminq_u8(mn_l, mn_c), mn_r));
+
+            let mx_l = vld1q_u8(rmax.add(at - 1));
+            let mx_c = vld1q_u8(rmax.add(at));
+            let mx_r = vld1q_u8(rmax.add(at + 1));
+            vst1q_u8(dmax.add(at), vmaxq_u8(vmaxq_u8(mx_l, mx_c), mx_r));
+
+            if need_mean {
+                let m_l = vld1q_u8(rmean.add(at - 1));
+                let m_c = vld1q_u8(rmean.add(at));
+                let m_r = vld1q_u8(rmean.add(at + 1));
+                vst1q_u8(dmean.add(at), vrhaddq_u8(vrhaddq_u8(m_l, m_r), m_c));
+            }
+        }
+        return end;
     }
     x
 }
@@ -493,51 +515,24 @@ pub(super) unsafe fn box2_tile_row_stats_neon<const TILE: usize>(
         tx += tiles_per_vec;
     }
 
-    let mut row_min = unsafe { vminvq_u8(row_min_v) };
-    let mut row_max = unsafe { vmaxvq_u8(row_max_v) };
-    if x < width {
-        for r in 0..TILE {
-            let s0 = ((y0 + r) * 2) * src_stride;
-            let s1 = s0 + src_stride;
-            let top = &src_data[s0..s0 + width * 2];
-            let bot = &src_data[s1..s1 + width * 2];
-            let dst = &mut ring_slot[r * ring_stride..r * ring_stride + width];
-            for col in x..width {
-                let sx = col * 2;
-                let sum = u16::from(top[sx])
-                    + u16::from(top[sx + 1])
-                    + u16::from(bot[sx])
-                    + u16::from(bot[sx + 1]);
-                dst[col] = ((sum + 2) >> 2) as u8;
-            }
-        }
-        let tw = width.div_ceil(TILE);
-        while tx < tw {
-            let x0 = tx * TILE;
-            let x1 = (x0 + TILE).min(width);
-            let mut mn = u8::MAX;
-            let mut mx = 0u8;
-            let mut sum = 0u32;
-            for r in 0..TILE {
-                let row = &ring_slot[r * ring_stride..r * ring_stride + width];
-                for &px in &row[x0..x1] {
-                    mn = mn.min(px);
-                    mx = mx.max(px);
-                    sum += u32::from(px);
-                }
-            }
-            raw_min[tx] = mn;
-            raw_max[tx] = mx;
-            row_min = row_min.min(mn);
-            row_max = row_max.max(mx);
-            if need_mean {
-                let count = ((x1 - x0) * TILE) as u32;
-                raw_mean[tx] = ((sum + (count >> 1)) / count.max(1)) as u8;
-            }
-            tx += 1;
-        }
-    }
-    (row_min, row_max)
+    let row_min = unsafe { vminvq_u8(row_min_v) };
+    let row_max = unsafe { vmaxvq_u8(row_max_v) };
+    super::box2_tile_row_stats_tail::<TILE>(
+        src_data,
+        src_stride,
+        width,
+        y0,
+        x,
+        tx,
+        ring_slot,
+        ring_stride,
+        raw_min,
+        raw_max,
+        raw_mean,
+        need_mean,
+        row_min,
+        row_max,
+    )
 }
 
 pub(super) unsafe fn threshold_row_inv_neon<const TILE: usize>(
@@ -545,7 +540,7 @@ pub(super) unsafe fn threshold_row_inv_neon<const TILE: usize>(
     cut: &[u8],
     width: usize,
     run_start: &mut usize,
-    runs: &mut CompactRunImage,
+    writer: &mut ReservedRowRuns<'_>,
 ) -> usize {
     const NO_RUN: usize = usize::MAX;
     let idx_arr: [u8; 16] = if TILE == 2 {
@@ -563,6 +558,42 @@ pub(super) unsafe fn threshold_row_inv_neon<const TILE: usize>(
     let mut tx = 0usize;
     let row_ptr = row.as_ptr();
     let cut_ptr = cut.as_ptr();
+    #[cfg(target_arch = "aarch64")]
+    if TILE == 2 {
+        while x + 64 <= width {
+            unsafe {
+                let c01 = vld1q_u8(cut_ptr.add(tx));
+                let c23 = vld1q_u8(cut_ptr.add(tx + 16));
+                let any = vorrq_u8(c01, c23);
+                if vmaxvq_u8(any) == 0 {
+                    if *run_start != NO_RUN {
+                        writer.push(RowRun {
+                            start_x: *run_start as u16,
+                            end_x: x as u16,
+                        });
+                        *run_start = NO_RUN;
+                    }
+                } else {
+                    let cut0 = vzip1q_u8(c01, c01);
+                    let cut1 = vzip2q_u8(c01, c01);
+                    let cut2 = vzip1q_u8(c23, c23);
+                    let cut3 = vzip2q_u8(c23, c23);
+                    let w0 = vandq_u8(vcltq_u8(vld1q_u8(row_ptr.add(x)), cut0), bit_weights);
+                    let w1 = vandq_u8(vcltq_u8(vld1q_u8(row_ptr.add(x + 16)), cut1), bit_weights);
+                    let w2 = vandq_u8(vcltq_u8(vld1q_u8(row_ptr.add(x + 32)), cut2), bit_weights);
+                    let w3 = vandq_u8(vcltq_u8(vld1q_u8(row_ptr.add(x + 48)), cut3), bit_weights);
+                    let p01 = vpaddq_u8(w0, w1);
+                    let p23 = vpaddq_u8(w2, w3);
+                    let p0123 = vpaddq_u8(p01, p23);
+                    let packed = vpaddq_u8(p0123, p0123);
+                    let bits = vgetq_lane_u64::<0>(vreinterpretq_u64_u8(packed));
+                    append_bit_runs_reserved_u64(bits, 64, x, run_start, writer);
+                }
+            }
+            x += 64;
+            tx += 32;
+        }
+    }
     while x + 16 <= width {
         let cut_word = if TILE == 2 {
             unsafe { core::ptr::read_unaligned(cut_ptr.add(tx).cast::<u64>()) }
@@ -573,7 +604,7 @@ pub(super) unsafe fn threshold_row_inv_neon<const TILE: usize>(
         };
         if cut_word == 0 {
             if *run_start != NO_RUN {
-                runs.push_run_reserved(RowRun {
+                writer.push(RowRun {
                     start_x: *run_start as u16,
                     end_x: x as u16,
                 });
@@ -589,7 +620,7 @@ pub(super) unsafe fn threshold_row_inv_neon<const TILE: usize>(
                 let lo = u64::from(vaddv_u8(vget_low_u8(weighted)));
                 let hi = u64::from(vaddv_u8(vget_high_u8(weighted)));
                 let bits = lo | (hi << 8);
-                append_bit_runs(bits, 16, x, run_start, runs);
+                append_bit_runs_reserved_u64(bits, 16, x, run_start, writer);
             }
         }
         x += 16;

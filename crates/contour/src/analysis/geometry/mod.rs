@@ -1021,7 +1021,9 @@ fn extreme_indices_scalar(points: &[PointI]) -> [u32; 8] {
     // the same indices); this is the one dispatch point the scalar build
     // keeps unchanged.
     #[cfg(all(feature = "x86", target_arch = "x86_64"))]
-    if let Some(first) = x86::extreme_indices(points) {
+    if points.len() >= 16
+        && let Some(first) = x86::extreme_indices(points)
+    {
         return first;
     }
     let Some(&p0) = points.first() else {
