@@ -14,7 +14,7 @@ use eidos_frame::rvv::available;
 
 use super::{RaycastConfig, RenderedView, march};
 use crate::mesh::normalize;
-use crate::rays::Ray;
+use crate::rays::RaysSoA;
 use crate::volume::{Rigid, TsdfVolume, VoxelLookup};
 
 const BATCH: usize = 16;
@@ -31,7 +31,7 @@ pub(super) struct Walk<'a> {
 /// `render`'s loop; `false`, with nothing done, without V.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_lanes(
-    rays: &[Ray],
+    rays: RaysSoA<'_>,
     pose: &Rigid,
     config: &RaycastConfig,
     bounds: ([f64; 3], [f64; 3]),
@@ -45,14 +45,15 @@ pub(super) fn render_lanes(
     let mut index = [0usize; BATCH];
     let mut input = [0.0f64; 3 * BATCH];
     let mut len = 0;
-    for (pixel, ray) in rays.iter().enumerate() {
-        if !ray.is_valid() {
+    for pixel in 0..rays.x.len() {
+        let rx = rays.x[pixel];
+        if rx.is_nan() {
             continue;
         }
         index[len] = pixel;
-        input[len] = f64::from(ray.x);
-        input[BATCH + len] = f64::from(ray.y);
-        input[2 * BATCH + len] = f64::from(ray.range_per_depth);
+        input[len] = f64::from(rx);
+        input[BATCH + len] = f64::from(rays.y[pixel]);
+        input[2 * BATCH + len] = f64::from(rays.range_per_depth[pixel]);
         len += 1;
         if len == BATCH {
             flush(

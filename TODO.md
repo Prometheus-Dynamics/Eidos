@@ -2,7 +2,7 @@
 
 One list for the `next` line. `next` was cut from dev 66b14d66 on 2026-11-21. The port (A1 to A10, with the follow-up fixes) is committed and goes out with the gate-green push of 2026-11-23; the DO queue below is the order from there.
 
-**Targets.** Eidos builds on Styx `next` 5b2ec966 and Daedalus `next` d706b698, the pair Styx pins, with Lemnos 4142842c as Styx pins it (moved 2026-11-29 from Styx 48186131 / Daedalus 0ceb8b08 / Lemnos 1a89c101 for STYX-FRAME-PORT: styx:frame v2 with generations and reclaim (Styx e5f7a134) and the keyed host feed (Daedalus d706b698); DO-2's follow-ups below stay open). Eidos uses the Daedalus rev that Styx pins, so the graph holds one Daedalus and one type registry; the two pins move together, only as a pair.
+**Targets.** Eidos builds on Styx `next` ed278c84 and Daedalus `next` 71b1e1f5, the pair Styx pins, with Lemnos d90089c7 as Styx pins it (previously moved 2026-11-29 from Styx 48186131 / Daedalus 0ceb8b08 / Lemnos 1a89c101 for STYX-FRAME-PORT: styx:frame v2 with generations and reclaim and the keyed host feed; DO-2's remaining follow-ups below stay open). Eidos uses the Daedalus rev that Styx pins, so the graph holds one Daedalus and one type registry; the two pins move together, only as a pair.
 
 **Detail behind section A.** The scope note it cited was deleted with the scratch area in the 2026-11-23 cleanup; section A is done except the items still open below, and each open item carries its own detail.
 
@@ -27,29 +27,28 @@ Next (coordinator 2026-11-29), in order:
 - DAEDALUS-MUSL-LDL: eidos-daedalus test builds for aarch64-unknown-linux-musl and armv7-unknown-linux-musleabihf with rust-lld fail with `unable to find library -ldl` (wgpu). Pre-existing on f8f05879; eidos-daedalus is not a backend-lane crate, so no gate lane builds it.
 
 0. **SPEED, the only work now (user rule 2026-11-24, the one-minute rule):** every build, check, gate, simulation and emulation finishes in under 60 s wall, also at machine load 100. Cuts K0 to K9 from the time inventory (`/mnt/ssd-samsung/coordinator/time-inventory/eidos.md`), landed in batches, each gated once, measured (median wall and load) against the 2026-11-23 numbers: full gate 8,988 s, TODO re-gate 1,525 s, op-icount 1,275 s, host 712 s.
-   - Batch 1: K0 docs/notes push without a gate; K1 per-lane selection bases; K2 op-icount content keys; C1 GATE-BOUNDS (86ea71b1); the working area and its setup script (`scripts/setup-workarea.sh`, `scripts/nice-run.sh`).
+   - [x] Batch 1 (done: `e63574ba`, `8411e3d8`, `c314c08a`, `a653abac`, `6d4a6dab`): K0 docs/notes push without a gate; K1 per-lane selection bases; K2 op-icount content keys; C1 GATE-BOUNDS; the working area and its setup script (`scripts/setup-workarea.sh`, `scripts/nice-run.sh`).
    - Batch 2: K7 side-by-side tracks, K8 host nextest and split slow host tests.
    - Batch 3: K6 emulated opt-level 2, K3 qemu counting plugin, K9 CARGO_INCREMENTAL=0.
    - Batch 4: K4 pipeline tests per ISA (kernel conformance on all 7 variants with the exact inputs the pipelines produce; a change to a variant's code runs its full pipeline; the all-7 sweep nightly), K5 small fixtures that reach the same code paths (full size kept on the host).
    The items below wait until speed is done.
 1. Push `next`: done 2026-11-23 (37fed761).
-2. The bump to Daedalus `next` 0ceb8b08 plus the Styx `next` head (see Targets), in one change:
-   - hand-built NodeDecl gets `provider: daedalus_registry::provider!()`; hand-built StepUnit `patch: None`; CPU Setup `readers: None`; hand-built ConfigDecl `self_check: daedalus_registry::self_check::nothing`;
+2. Remaining follow-ups from the Daedalus/Styx `next` bump (the pin bump, `provider!()` / `patch` / `readers` / `self_check`, and Daedalus PR B enforcement in `88e8cbc1` are done):
    - `registry.config_faults()` replaces `config_defaults_match_their_port_defaults` (kept only for fields the helper skips, named);
-   - audit templates and goldens for a graph constant on a wired input (now refused by name); `#[derive(WireForm)]` on linked types a plugin or worker reads;
-   - the fanned-edge policy rule (per_tick for "this frame's" input into a stage that may skip ticks, latest_only for inputs read every tick, FIFO only for backlog) on all six points incl. templates, written once in the graph-author docs, with a skipped-then-fired tick test per graph; the untracked group under a host FIFO edge first;
+   - `#[derive(WireForm)]` on linked types a plugin or worker reads;
+   - the fanned-edge policy rule (per_tick for "this frame's" input into a stage that may skip ticks, latest_only for inputs read every tick, FIFO only for backlog) on all six points incl. `templates.rs`, written once in the graph-author docs, with a skipped-then-fired tick test per graph;
    - stage timing back on Daedalus node metrics (B10);
-   - B15: `step` back on the 10 fields via `#[port(min, max, step)]`, the catalog step half restored, and the PR B list (templates, goldens, defaults, test constants and declared defaults that PR B would refuse);
-   - `downscale_missing` description fixed (next frames carry no companion); the graph-overhead benches re-baselined.
+   - B15: `step` back on the 10 fields via `#[port(min, max, step)]` and the catalog step half restored in `tests/catalog.rs`;
+   - stale "companion" wording fixed (`tracked_config.rs`, `docs/daedalus.md`); the graph-overhead benches re-baselined.
 3. PYRAMID-ONCE (under A10).
 4. The following pair (feed_typed type check, codec conversions, the `#[node]` plugin export): fill the plugin node table (A7).
 5. FOLLOWUPS (approved 2026-11-22; the list is this line): fast PR gate vs milestone qemu gate; emulated-lane test runtime; workspace and test-binary consolidation; file-size split of mega-files; drop wgpu from CPU-only eidos-daedalus once B6 lands. (Item 3, one `CpuRead` per op with a `Copy` `RowSlice` in kernels, landed with the op-icount fixes.)
-6. C1 GATE-BOUNDS: land.
+6. [x] C1 GATE-BOUNDS: landed (`a653abac`, `66424647`).
 7. A11 build forms.
 8. A12 API review.
 9. D1 to D10, the alpha rows.
 10. C2 to C11, gate work.
-11. A13 no_std tags for MCUs.
+11. [x] A13 no_std tags for MCUs: landed (`eidos-aruco`, `eidos-detectors`, `eidos-temporal` are `#![no_std]` + `alloc` and exercised in `crates/nostd-smoke` on `thumbv7em`, `aarch64-none`, `riscv32imc`).
 
 The open B asks are tracked in section B. Sections E, F and G are not queued.
 
@@ -194,12 +193,13 @@ Dependency order. The site counts come from the scope note.
   - Blocked by: A7.
 
 - [ ] **A12. API dedup and review before the C surface freezes**
-  - What: one review of the public API and `crates/capi` after the port.
-  - Why: the C surface is hard to change once others link it.
+  - What: one review of the public API after the port.
+  - Why: the external ABI surface is hard to change once others link it.
   - Done when: the review is written, and its changes have landed.
   - Blocked by: A7.
 
-- [ ] **A13. no_std (alloc-only) tag detection for riscv32 and thumb MCUs**
+- [x] **A13. no_std (alloc-only) tag detection for riscv32 and thumb MCUs**
+  - State: Done (`eidos-aruco`, `eidos-detectors`, `eidos-temporal` are `#![no_std]` + `alloc` and exercised on `thumbv7em`, `aarch64-none`, `riscv32imc` via `crates/nostd-smoke`).
   - What: the alloc-only detection path, carried over from the leap follow-ups.
   - Why: MCU targets.
   - Done when: tag detection runs on the bare lanes.
@@ -227,24 +227,17 @@ Eidos doesn't copy dependency features; each gap is asked of its owner. Ask text
 - [x] **B13, Daedalus:** a per-edge policy for group-internal connects. Landed: Daedalus 9fab4fec.
 - [ ] **B14, Daedalus:** fan-out host inputs treated as held, so the domain skips ticking. No Daedalus commit found; recheck at DO-2 (per-reader queues may cover it).
   - Removed on next (2026-11-23): eidos-daedalus `stage-timing` and the NodeTelemetry bridge (was a no-op sink); wire back as its own commit when B10 lands; dev 66b14d66 has the original bridge (crates/daedalus/src/aruco/telemetry.rs).
+- [ ] **B15, Daedalus: a per-port `step`, with `min`/`max`, on PortDecl and `#[port(...)]`.** Both upstream PRs have landed (PR A Daedalus `eebfca79` `PortDecl.rule`; PR B Daedalus `05b18546` plan-time enforcement, integrated in Eidos `88e8cbc1`). Only the Eidos-side follow-up remains: restoring `step` on the 10 config fields (`pose.rs`, `tracked_config.rs`, `dense.rs`, `mapping.rs`, `pnp.rs`) and the step assertions in `crates/daedalus/tests/catalog.rs`.
 
 ## C. Gate work
 
 The gate scripts are shared with dev. Items land on dev, and `next` takes them by merge.
 
-- [ ] **B15, Daedalus: a per-port `step`, with `min`/`max`, on PortDecl and `#[port(...)]`.** PR A landed (Daedalus eebfca79, `PortDecl.rule`); PR B (plan-time enforcement) waits on the Eidos list from DO-2. A downstream app's catalog and pipeline controls read min, max and step. Ask: `asks/B15-daedalus-port-step-range.md` (approved 2026-11-23; PR A `PortDecl.rule: PortRule { min, max, step, odd, policy }`, PR B plan-time enforcement).
-  - Removed on next by the port: the `meta(step = ...)` of 10 config fields (dev 66b14d66: pose.rs 207/227/235/405/413, tracked_config.rs 363, dense.rs 259/271, mapping.rs 151, pnp.rs 109) and the step half of `crates/daedalus/tests/catalog.rs` `metre_and_pixel_ports_step_finely_and_enums_expose_their_options` (now `enums_expose_their_options`).
-  - When it lands: put `step` back on those 10 fields, move `min`/`max` to `#[port(min, max, step)]`, restore the step assertions, and list every constant in templates, goldens, defaults and tests that the plan-time range and `#[validate]` checks would refuse (Daedalus PR B waits on that list).
-- [ ] **C1. GATE-BOUNDS (GS-BOUNDS-1 to 5)**
+- [x] **C1. GATE-BOUNDS (GS-BOUNDS-1 to 5)**
+  - State: Done (`a653abac`, `66424647`).
   - What: each gate case is bounded by its own CPU time (3x its slowest green run, with a floor). A stall detector stops cases that make no CPU progress. A wall backstop classifies slow, stalled or starved, and a starved case reruns once, alone. The docs carry the CPU-weight-1 rule.
   - Why: a wall bound on a shared machine measures the neighbours, and a hung case should be cut in seconds.
   - Done when: it has landed on dev with its gate record, and the planted proof shows each of these cut and named, with the gate red and no orphans: the FIFO hang (as stalled), a busy loop (as slow) and an escaped child.
-  - State: local commit 86ea71b1 on branch `gate-speed`, not pushed. Steps already green in land7, with records kept: ci, nostd, the aarch64 lane, op-icount at 196/196.
-  - Resume:
-    1. Rerun the gate on tree 13f32215, so lane-rvv and lane-armv7 go green.
-    2. Run `proofs/plants/run-plants.sh` on a real gate.
-    3. Add the trailers, run the inventory check and verify-push, then push with `safe_push.sh`.
-  - Blocked by: the user's restart of work.
 - [ ] **C2. GS-PAR: side-by-side gate tracks**
   - What: the gate runs two tracks inside the same 13 slots.
   - Why: wall time drops from about 8,000 s to about 4,700 to 5,000 s, with CPU-s unchanged.

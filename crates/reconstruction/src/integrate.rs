@@ -4,17 +4,17 @@
 use eidos_core::prelude::*;
 
 use eidos_calibration::{
-    CameraCalibration, LensModel, PixelCoordinate, Point3, Se3Transform,
-    project_camera_point_checked,
+    CameraCalibration, LensModel, Point3, Se3Transform, project_camera_point_checked,
 };
 #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
-use eidos_frame::vector::{F32Of, F32x, U8Kernel, U8x, dispatch};
+use eidos_frame::vector::{F32Of, F32x, I32x, U8Kernel, U8x, dispatch};
 
 use crate::depth::{DepthImage, ReconstructionError, ReconstructionResult};
 use crate::rays::RayTable;
 use crate::volume::{
-    BLOCK_SIDE, BLOCK_VOXELS, GREY_SCALE, GREY_WEIGHT_SCALE, Rigid, TsdfVolume, decode_grey,
-    decode_tsdf, encode_tsdf, floor_i32,
+    BLOCK_SIDE, BLOCK_VOXELS, GREY_SCALE, GREY_WEIGHT_SCALE, INV_GREY_WEIGHT_SCALE, Rigid,
+    TsdfVolume, WEIGHT_CODE_MAX, decode_grey_fast, decode_tsdf_fast, encode_tsdf, floor_i32,
+    floor_i32_f32, round_pos_u16,
 };
 
 /// How a depth image is integrated.
@@ -172,10 +172,20 @@ struct Run {
     calibration: Option<CameraCalibration>,
     width: usize,
     height: usize,
-    reference_from_camera: Rigid,
     camera_from_reference: Rigid,
-    /// The camera's centre in block units.
-    origin: [f64; 3],
+    /// Integer block holding the camera origin, and the fractional offset
+    /// within that block in `[0, 1)` for local-`f32` block walking.
+    origin_block: [i32; 3],
+    origin_frac: [f32; 3],
+    /// `reference_from_camera.r / block_size` in `f32`.
+    ref_from_cam_block: [[f32; 3]; 3],
+    /// Recent block coordinates confirmed stamped during this walk pass (4-way
+    /// ring cache avoids thrashing when every ray crosses 2-3 blocks).
+    last_stamped: [[i32; 3]; 4],
+    last_stamped_next: usize,
+    /// Previous pixel's `(cell, end)` when `manhattan <= 1` and both cells
+    /// were confirmed stamped, for O(1) scanline deduplication.
+    prev_pair: ([i32; 3], [i32; 3]),
     /// The next image row of the walk; the next visited block of the update.
     row: usize,
     /// The next image column of the walk's row.
@@ -266,13 +276,27 @@ impl TsdfIntegrator {
         }
         self.visit.clear();
         let block_size = f64::from(volume.block_size());
-        let origin = scale(reference_from_camera.t, 1.0 / block_size);
+        let inv_block = 1.0 / block_size;
+        let origin = scale(reference_from_camera.t, inv_block);
+        let origin_block = origin.map(floor_i32);
+        let origin_frac = [
+            (origin[0] - f64::from(origin_block[0])) as f32,
+            (origin[1] - f64::from(origin_block[1])) as f32,
+            (origin[2] - f64::from(origin_block[2])) as f32,
+        ];
+        let ref_from_cam_block = reference_from_camera
+            .r
+            .map(|row| row.map(|v| (v * inv_block) as f32));
         self.run = Run {
             stage: Stage::Walk,
             calibration: Some(*calibration),
             camera_from_reference: reference_from_camera.inverse(),
-            reference_from_camera,
-            origin,
+            origin_block,
+            origin_frac,
+            ref_from_cam_block,
+            last_stamped: [[i32::MIN; 3]; 4],
+            last_stamped_next: 0,
+            prev_pair: ([i32::MIN; 3], [i32::MIN; 3]),
             width: image.width(),
             height: image.height(),
             new_from: volume.block_count(),
@@ -327,17 +351,17 @@ impl TsdfIntegrator {
                 Stage::Done => return Ok(Some(self.run.report)),
                 _ if units == 0 => return Ok(None),
                 Stage::Walk => {
-                    units -= 1;
                     let width = image.width();
-                    let end = (self.run.col + WALK_COLS).min(width);
-                    self.walk_cols(
-                        volume,
-                        image,
-                        &config,
-                        truncation,
-                        block_size,
-                        self.run.col..end,
-                    );
+                    let remaining_cols = width - self.run.col;
+                    let chunks_left = remaining_cols.div_ceil(WALK_COLS);
+                    let take_chunks = units.min(chunks_left);
+                    units -= take_chunks;
+                    let end = self
+                        .run
+                        .col
+                        .saturating_add(take_chunks.saturating_mul(WALK_COLS))
+                        .min(width);
+                    self.walk_cols(volume, image, &config, truncation, self.run.col..end);
                     self.run.col = end;
                     if end < width {
                         continue;
@@ -442,14 +466,12 @@ impl TsdfIntegrator {
     /// One image row of the block walk: the blocks along each ray within
     /// the truncation band of its depth are allocated (on the allocating
     /// pixels) and listed to visit.
-    #[allow(clippy::too_many_arguments)]
     fn walk_cols(
         &mut self,
         volume: &mut TsdfVolume,
         image: &DepthImage<'_>,
         config: &IntegrationConfig,
         truncation: f32,
-        block_size: f64,
         cols: core::ops::Range<usize>,
     ) {
         let y = self.run.row;
@@ -462,23 +484,163 @@ impl TsdfIntegrator {
             self.rays.prepare_rows(&calibration, width, height, 1);
         }
         let rays = self.rays.table();
-        let inv_block = 1.0 / block_size;
-        let reference_from_camera = self.run.reference_from_camera;
-        let origin = self.run.origin;
+        let row_off = y * width;
+        let row_rx = &rays.x[row_off..row_off + width];
+        let row_ry = &rays.y[row_off..row_off + width];
+        let row_inv_rpd = &rays.inv_range_per_depth[row_off..row_off + width];
+        let origin_block = self.run.origin_block;
+        let origin_frac = self.run.origin_frac;
+        let r = self.run.ref_from_cam_block;
         let stride = config.allocation_stride;
+        let min_depth = config.min_depth;
+        let max_depth = config.max_depth;
+        let half_min_depth = min_depth * 0.5;
         let mut report = self.run.report;
         let mut max_depth_seen = self.run.max_depth_seen;
+        let mut last_stamped = self.run.last_stamped;
+        let mut last_stamped_next = self.run.last_stamped_next;
+        let mut prev_pair = self.run.prev_pair;
         let visit = &mut self.visit;
         let pass = volume.pass;
         let depths = image.depth_row(y);
         let weights = image.weight_row(y);
-        let row_rays = &rays[y * width..(y + 1) * width];
-        let allocating_row = y.is_multiple_of(stride);
+        let allocating_row = stride == 1 || y.is_multiple_of(stride);
+        if !allocating_row {
+            for x in cols {
+                let depth = depths[x];
+                if !(depth >= min_depth && depth <= max_depth) || row_rx[x].is_nan() {
+                    continue;
+                }
+                if let Some(weights) = weights {
+                    let weight = weights[x];
+                    if !(weight > 0.0 && weight.is_finite()) {
+                        continue;
+                    }
+                }
+                report.valid_pixels += 1;
+                max_depth_seen = max_depth_seen.max(depth);
+            }
+            self.run.report = report;
+            self.run.max_depth_seen = max_depth_seen;
+            return;
+        }
+
+        let mut stamp_cell = |coords: [i32; 3]| -> bool {
+            if coords == last_stamped[0]
+                || coords == last_stamped[1]
+                || coords == last_stamped[2]
+                || coords == last_stamped[3]
+            {
+                return true;
+            }
+            match volume.block_index(coords) {
+                Some(index) => {
+                    if volume.stamp[index] != pass {
+                        volume.stamp[index] = pass;
+                        visit.push(index as u32);
+                    }
+                    last_stamped[last_stamped_next] = coords;
+                    last_stamped_next = (last_stamped_next + 1) & 3;
+                    true
+                }
+                None => match volume.allocate(coords) {
+                    Some(index) => {
+                        volume.stamp[index] = pass;
+                        visit.push(index as u32);
+                        report.new_blocks += 1;
+                        last_stamped[last_stamped_next] = coords;
+                        last_stamped_next = (last_stamped_next + 1) & 3;
+                        true
+                    }
+                    None => {
+                        report.dropped_blocks += 1;
+                        false
+                    }
+                },
+            }
+        };
+
+        #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+        {
+            let mut out = WalkBatchOut::default();
+            let mut col = cols.start;
+            while col < cols.end {
+                let n = (cols.end - col).min(WALK_BATCH);
+                let _ = dispatch(WalkBatch {
+                    depths: &depths[col..col + n],
+                    weights: weights.map(|w| &w[col..col + n]),
+                    rx: &row_rx[col..col + n],
+                    ry: &row_ry[col..col + n],
+                    inv_rpd: &row_inv_rpd[col..col + n],
+                    origin_frac,
+                    r,
+                    min_depth,
+                    max_depth,
+                    half_min_depth,
+                    truncation,
+                    out: &mut out,
+                });
+                for i in 0..n {
+                    if out.valid[i] == 0 {
+                        continue;
+                    }
+                    let depth = depths[col + i];
+                    report.valid_pixels += 1;
+                    max_depth_seen = max_depth_seen.max(depth);
+                    if out.walk_ok[i] == 0 || (stride != 1 && !(col + i).is_multiple_of(stride)) {
+                        continue;
+                    }
+                    let c = [out.cx[i], out.cy[i], out.cz[i]];
+                    let e = [out.ex[i], out.ey[i], out.ez[i]];
+                    let manhattan = (e[0] - c[0]).unsigned_abs()
+                        + (e[1] - c[1]).unsigned_abs()
+                        + (e[2] - c[2]).unsigned_abs();
+                    if manhattan <= 1 {
+                        if (c, e) == prev_pair {
+                            continue;
+                        }
+                        let wc = [
+                            origin_block[0].wrapping_add(c[0]),
+                            origin_block[1].wrapping_add(c[1]),
+                            origin_block[2].wrapping_add(c[2]),
+                        ];
+                        let ok = if manhattan == 0 {
+                            stamp_cell(wc)
+                        } else {
+                            let we = [
+                                origin_block[0].wrapping_add(e[0]),
+                                origin_block[1].wrapping_add(e[1]),
+                                origin_block[2].wrapping_add(e[2]),
+                            ];
+                            let ok0 = stamp_cell(wc);
+                            let ok1 = stamp_cell(we);
+                            ok0 && ok1
+                        };
+                        if ok {
+                            prev_pair = (c, e);
+                        }
+                    } else {
+                        walk_blocks_f32_from_cells(
+                            origin_block,
+                            [out.ax[i], out.ay[i], out.az[i]],
+                            [out.bx[i], out.by[i], out.bz[i]],
+                            c,
+                            e,
+                            manhattan,
+                            |coords| {
+                                let _ = stamp_cell(coords);
+                            },
+                        );
+                    }
+                }
+                col += n;
+            }
+        }
+        #[cfg(not(any(feature = "simd", feature = "x86", feature = "neon")))]
         for x in cols {
-            let (depth, ray) = (depths[x], row_rays[x]);
-            // Every `stride`-th column of an allocating row allocates.
-            let allocating = allocating_row && x.is_multiple_of(stride);
-            if !(depth >= config.min_depth && depth <= config.max_depth) || !ray.is_valid() {
+            let depth = depths[x];
+            let rx = row_rx[x];
+            if !(depth >= min_depth && depth <= max_depth) || rx.is_nan() {
                 continue;
             }
             if let Some(weights) = weights {
@@ -489,57 +651,83 @@ impl TsdfIntegrator {
             }
             report.valid_pixels += 1;
             max_depth_seen = max_depth_seen.max(depth);
-            if !allocating {
+            if stride != 1 && !x.is_multiple_of(stride) {
                 continue;
             }
-            let range = depth * ray.range_per_depth;
-            let near = ((range - truncation) / ray.range_per_depth).max(config.min_depth * 0.5);
-            let far = (range + truncation) / ray.range_per_depth;
-            // The ray in the reference frame, in block units.
-            let d = scale(
-                reference_from_camera.rotate([f64::from(ray.x), f64::from(ray.y), 1.0]),
-                inv_block,
-            );
-            let (near, far) = (f64::from(near), f64::from(far));
+            let delta_depth = truncation * row_inv_rpd[x];
+            let near = (depth - delta_depth).max(half_min_depth);
+            let far = depth + delta_depth;
+            let ry = row_ry[x];
+            let dx = r[0][0] * rx + r[0][1] * ry + r[0][2];
+            let dy = r[1][0] * rx + r[1][1] * ry + r[1][2];
+            let dz = r[2][0] * rx + r[2][1] * ry + r[2][2];
             let a = [
-                origin[0] + d[0] * near,
-                origin[1] + d[1] * near,
-                origin[2] + d[2] * near,
+                origin_frac[0] + dx * near,
+                origin_frac[1] + dy * near,
+                origin_frac[2] + dz * near,
             ];
             let b = [
-                origin[0] + d[0] * far,
-                origin[1] + d[1] * far,
-                origin[2] + d[2] * far,
+                origin_frac[0] + dx * far,
+                origin_frac[1] + dy * far,
+                origin_frac[2] + dz * far,
             ];
-            if !a
-                .iter()
-                .chain(b.iter())
-                .all(|v| v.is_finite() && v.abs() < 1e9)
+            if !(a[0].abs() < 1e8
+                && a[1].abs() < 1e8
+                && a[2].abs() < 1e8
+                && b[0].abs() < 1e8
+                && b[1].abs() < 1e8
+                && b[2].abs() < 1e8)
             {
                 continue;
             }
-            let list = |coords: [i32; 3]| match volume.block_index(coords) {
-                Some(index) => {
-                    if volume.stamp[index] != pass {
-                        volume.stamp[index] = pass;
-                        visit.push(index as u32);
-                    }
+            let c = [
+                floor_i32_f32(a[0]),
+                floor_i32_f32(a[1]),
+                floor_i32_f32(a[2]),
+            ];
+            let e = [
+                floor_i32_f32(b[0]),
+                floor_i32_f32(b[1]),
+                floor_i32_f32(b[2]),
+            ];
+            let manhattan = (e[0] - c[0]).unsigned_abs()
+                + (e[1] - c[1]).unsigned_abs()
+                + (e[2] - c[2]).unsigned_abs();
+            if manhattan <= 1 {
+                if (c, e) == prev_pair {
+                    continue;
                 }
-                None => match volume.allocate(coords) {
-                    Some(index) => {
-                        volume.stamp[index] = pass;
-                        visit.push(index as u32);
-                        report.new_blocks += 1;
-                    }
-                    None => report.dropped_blocks += 1,
-                },
-            };
-            // The blocks the segment crosses, exactly: the blocks it only
-            // grazes at a corner are not visited.
-            walk_blocks(a, b, list);
+                let wc = [
+                    origin_block[0].wrapping_add(c[0]),
+                    origin_block[1].wrapping_add(c[1]),
+                    origin_block[2].wrapping_add(c[2]),
+                ];
+                let ok = if manhattan == 0 {
+                    stamp_cell(wc)
+                } else {
+                    let we = [
+                        origin_block[0].wrapping_add(e[0]),
+                        origin_block[1].wrapping_add(e[1]),
+                        origin_block[2].wrapping_add(e[2]),
+                    ];
+                    let ok0 = stamp_cell(wc);
+                    let ok1 = stamp_cell(we);
+                    ok0 && ok1
+                };
+                if ok {
+                    prev_pair = (c, e);
+                }
+            } else {
+                walk_blocks_f32_from_cells(origin_block, a, b, c, e, manhattan, |coords| {
+                    let _ = stamp_cell(coords);
+                });
+            }
         }
         self.run.report = report;
         self.run.max_depth_seen = max_depth_seen;
+        self.run.last_stamped = last_stamped;
+        self.run.last_stamped_next = last_stamped_next;
+        self.run.prev_pair = prev_pair;
     }
 
     /// With carving, every other allocated block in view.
@@ -614,13 +802,15 @@ impl TsdfIntegrator {
     ) {
         let camera_from_reference = self.run.camera_from_reference;
         let mut report = self.run.report;
-        let voxel = f64::from(volume.voxel_size());
+        let voxel_size = volume.voxel_size();
+        let voxel = f64::from(voxel_size);
         let max_weight = volume.config().max_weight;
+        let weight_scale = volume.weight_scale();
+        let inv_weight_scale = volume.inv_weight_scale();
         let store_grey = volume.config().store_grey && image.has_grey();
         let truncation = volume.config().truncation;
         let inv_truncation = 1.0 / truncation;
-        let voxel_size = volume.voxel_size();
-        let dropoff_span = (truncation - voxel_size).max(1e-6);
+        let inv_dropoff_span = 1.0 / (truncation - voxel_size).max(1e-6);
         // Four neighbouring depths further apart than this straddle an
         // occlusion edge, and the nearest one is used alone.
         let depth_tolerance = 0.5 * truncation;
@@ -631,87 +821,133 @@ impl TsdfIntegrator {
             .intrinsics
             .fx
             .abs()
-            .max(calibration.intrinsics.fy.abs());
+            .max(calibration.intrinsics.fy.abs()) as f32;
+        let focal_trunc = focal * truncation;
+        let min_z_gate = (config.min_depth * 0.5).max(1e-9);
+        let min_depth = config.min_depth;
+        let max_depth = config.max_depth;
+        let width_f = image.width() as f32;
+        let height_f = image.height() as f32;
         let r = camera_from_reference.r;
         let step = [
-            [r[0][0] * voxel, r[1][0] * voxel, r[2][0] * voxel],
-            [r[0][1] * voxel, r[1][1] * voxel, r[2][1] * voxel],
-            [r[0][2] * voxel, r[1][2] * voxel, r[2][2] * voxel],
+            [
+                (r[0][0] * voxel) as f32,
+                (r[1][0] * voxel) as f32,
+                (r[2][0] * voxel) as f32,
+            ],
+            [
+                (r[0][1] * voxel) as f32,
+                (r[1][1] * voxel) as f32,
+                (r[2][1] * voxel) as f32,
+            ],
+            [
+                (r[0][2] * voxel) as f32,
+                (r[1][2] * voxel) as f32,
+                (r[2][2] * voxel) as f32,
+            ],
         ];
+        let max_z_offset = 7.0 * (step[0][2].max(0.0) + step[1][2].max(0.0) + step[2][2].max(0.0));
 
         let voxel_projection = VoxelProjection::new(calibration);
-        let mut centres = [[0.0f64; 3]; BLOCK_VOXELS];
-        let mut pixels = [None; BLOCK_VOXELS];
+        let mut points = [[0.0f32; BLOCK_VOXELS]; 3];
+        let mut u_arr = [0.0f32; BLOCK_VOXELS];
+        let mut v_arr = [0.0f32; BLOCK_VOXELS];
+        let mut rpd_arr = [0.0f32; BLOCK_VOXELS];
         for &block in &self.visit[self.run.block..end] {
             let block = block as usize;
             let coords = volume.block_coords()[block];
-            let origin = coords.map(|c| (f64::from(c) * BLOCK_SIDE as f64 + 0.5) * voxel);
-            let origin = camera_from_reference.apply(origin);
-            let base = block * BLOCK_VOXELS;
-            // The voxel centres of the block, then their pixels: the lens
-            // projection runs over the whole block at once.
-            for (local, centre) in centres.iter_mut().enumerate() {
-                let (ix, iy, iz) = (
-                    (local & 7) as f64,
-                    ((local >> 3) & 7) as f64,
-                    (local >> 6) as f64,
-                );
-                *centre = [
-                    origin[0] + ix * step[0][0] + iy * step[1][0] + iz * step[2][0],
-                    origin[1] + ix * step[0][1] + iy * step[1][1] + iz * step[2][1],
-                    origin[2] + ix * step[0][2] + iy * step[1][2] + iz * step[2][2],
-                ];
+            let origin_world = coords.map(|c| (f64::from(c) * BLOCK_SIDE as f64 + 0.5) * voxel);
+            let origin_f64 = camera_from_reference.apply(origin_world);
+            let origin = [
+                origin_f64[0] as f32,
+                origin_f64[1] as f32,
+                origin_f64[2] as f32,
+            ];
+            if origin[2] + max_z_offset <= min_z_gate {
+                continue;
             }
-            voxel_projection.project_block(&centres, &mut pixels);
+            // The voxel centres of the block in SoA layout, then their pixels
+            // and range-per-depth ratios across the whole block at once.
+            let mut idx = 0usize;
+            let (mut ozx, mut ozy, mut ozz) = (origin[0], origin[1], origin[2]);
+            for _ in 0..BLOCK_SIDE {
+                let (mut oyx, mut oyy, mut oyz) = (ozx, ozy, ozz);
+                for _ in 0..BLOCK_SIDE {
+                    let (mut px, mut py, mut pz) = (oyx, oyy, oyz);
+                    for _ in 0..BLOCK_SIDE {
+                        points[0][idx] = px;
+                        points[1][idx] = py;
+                        points[2][idx] = pz;
+                        idx += 1;
+                        px += step[0][0];
+                        py += step[0][1];
+                        pz += step[0][2];
+                    }
+                    oyx += step[1][0];
+                    oyy += step[1][1];
+                    oyz += step[1][2];
+                }
+                ozx += step[2][0];
+                ozy += step[2][1];
+                ozz += step[2][2];
+            }
+            voxel_projection.project_block(&points, &mut u_arr, &mut v_arr, &mut rpd_arr);
+            let tsdf_block = volume.tsdf.block_slice_mut(block);
+            let weight_block = volume.weight.block_slice_mut(block);
+            let (mut grey_block, mut grey_weight_block) = if store_grey {
+                (
+                    Some(volume.grey.block_slice_mut(block)),
+                    Some(volume.grey_weight.block_slice_mut(block)),
+                )
+            } else {
+                (None, None)
+            };
             for local in 0..BLOCK_VOXELS {
-                let p = centres[local];
-                if p[2] <= f64::from(config.min_depth) * 0.5 {
+                let z = points[2][local];
+                if z <= min_z_gate {
                     continue;
                 }
-                let Some(pixel) = pixels[local] else {
-                    continue;
-                };
-                let (u, v) = (floor_i32(pixel.u + 0.5), floor_i32(pixel.v + 0.5));
-                if u < 0 || v < 0 || u as usize >= image.width() || v as usize >= image.height() {
+                let pu = u_arr[local];
+                let pv = v_arr[local];
+                let pu_shift = pu + 0.5;
+                let pv_shift = pv + 0.5;
+                if !(pu_shift >= 0.0
+                    && pu_shift < width_f
+                    && pv_shift >= 0.0
+                    && pv_shift < height_f)
+                {
                     continue;
                 }
-                let (u, v) = (u as usize, v as usize);
+                let (u, v) = (pu_shift as usize, pv_shift as usize);
                 let mut depth = image.depth(u, v);
-                if !(depth >= config.min_depth && depth <= config.max_depth) {
+                if !(depth >= min_depth && depth <= max_depth) {
                     continue;
                 }
                 let mut weight = image.weight(u, v);
                 if !(weight > 0.0 && weight.is_finite()) {
                     continue;
                 }
-                let z = p[2] as f32;
                 // The interpolated depth lies within `depth_tolerance` of
                 // the nearest one, and `range_per_depth` is at least 1, so
                 // a voxel this far behind the surface is always skipped
-                // below: stop before the interpolation and the square root.
+                // below: stop before the interpolation.
                 if depth + depth_tolerance - z < -truncation {
                     continue;
                 }
                 if let Some(smooth) =
-                    bilinear_depth(image, pixel.u, pixel.v, depth_tolerance, config)
+                    bilinear_depth(image, pu, pv, depth_tolerance, min_depth, max_depth)
                 {
                     depth = smooth;
                 }
-                let range_per_depth =
-                    ((p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt() / p[2]) as f32;
-                let sdf = (depth - z) * range_per_depth;
+                let sdf = (depth - z) * rpd_arr[local];
                 if sdf < -truncation {
                     continue;
                 }
                 // Silhouettes: a voxel within a truncation distance (across
                 // the image) of a depth edge may lie beside the surface
                 // rather than in front of or behind it.
-                let radius = focal * f64::from(truncation) / p[2];
                 if sdf > truncation {
-                    // Free space along this ray. It is clear free space
-                    // when every surface around is a truncation distance
-                    // farther too; otherwise the voxel may sit beside a
-                    // silhouette.
+                    let radius = focal_trunc / z;
                     let (nearest, _) = self.bounds.around(u, v, radius);
                     if nearest - z > truncation {
                         if !config.free_space_carving {
@@ -724,11 +960,7 @@ impl TsdfIntegrator {
                         }
                     }
                 } else if sdf < 0.0 {
-                    // Behind the surface along this ray. Where the image
-                    // shows something more than a truncation distance
-                    // farther around (background, or no measurement past
-                    // an edge), the ray may only have grazed an edge with
-                    // the voxel outside it.
+                    let radius = focal_trunc / z;
                     let (_, farthest) = self.bounds.around(u, v, radius);
                     if farthest - z > truncation {
                         weight *= config.silhouette_weight;
@@ -738,30 +970,43 @@ impl TsdfIntegrator {
                     }
                 }
                 if config.weight_dropoff && sdf < -voxel_size {
-                    weight *= (truncation + sdf) / dropoff_span;
+                    weight *= (truncation + sdf) * inv_dropoff_span;
                     if weight <= 0.0 {
                         continue;
                     }
                 }
                 let observed = (sdf * inv_truncation).min(1.0);
-                let index = base + local;
-                let old_weight = volume.weight_of(index);
-                let total = old_weight + weight;
-                let stored = decode_tsdf(volume.tsdf[index]);
-                volume.tsdf[index] = encode_tsdf((stored * old_weight + observed * weight) / total);
-                volume.weight[index] = volume.encode_weight(total.min(max_weight));
-                if store_grey
+                let old_code = weight_block[local];
+                let total = if old_code == 0 {
+                    tsdf_block[local] = encode_tsdf(observed);
+                    weight
+                } else {
+                    let old_weight = f32::from(old_code) * inv_weight_scale;
+                    let total = old_weight + weight;
+                    let stored = decode_tsdf_fast(tsdf_block[local]);
+                    tsdf_block[local] =
+                        encode_tsdf((stored * old_weight + observed * weight) / total);
+                    total
+                };
+                weight_block[local] = round_pos_u16(
+                    (total.min(max_weight) * weight_scale).clamp(1.0, WEIGHT_CODE_MAX),
+                );
+                if let (Some(g_block), Some(gw_block)) =
+                    (grey_block.as_deref_mut(), grey_weight_block.as_deref_mut())
                     && sdf.abs() <= grey_band
                     && let Some(grey) = image.grey(u, v)
                 {
-                    let old = f32::from(volume.grey_weight[index]) / GREY_WEIGHT_SCALE;
+                    let old = f32::from(gw_block[local]) * INV_GREY_WEIGHT_SCALE;
                     let grey_total = old + weight;
-                    let average = (decode_grey(volume.grey[index]) * old
+                    let average = (decode_grey_fast(g_block[local]) * old
                         + f32::from(grey) * weight)
                         / grey_total;
-                    volume.grey[index] = (average * GREY_SCALE).round() as u16;
-                    volume.grey_weight[index] =
-                        (grey_total.min(max_weight) * GREY_WEIGHT_SCALE).round() as u16;
+                    g_block[local] =
+                        round_pos_u16((average * GREY_SCALE).clamp(0.0, WEIGHT_CODE_MAX));
+                    gw_block[local] = round_pos_u16(
+                        (grey_total.min(max_weight) * GREY_WEIGHT_SCALE)
+                            .clamp(0.0, WEIGHT_CODE_MAX),
+                    );
                 }
                 report.updated_voxels += 1;
             }
@@ -777,39 +1022,44 @@ impl TsdfIntegrator {
 #[inline]
 fn bilinear_depth(
     image: &DepthImage<'_>,
-    u: f64,
-    v: f64,
+    u: f32,
+    v: f32,
     tolerance: f32,
-    config: &IntegrationConfig,
+    min_depth: f32,
+    max_depth: f32,
 ) -> Option<f32> {
-    let (x0, y0) = (floor_i32(u), floor_i32(v));
-    if x0 < 0 || y0 < 0 {
+    if !(u >= 0.0 && v >= 0.0) {
         return None;
     }
-    let (x, y) = (x0 as usize, y0 as usize);
+    let (x, y) = (u as usize, v as usize);
     if x + 1 >= image.width() || y + 1 >= image.height() {
         return None;
     }
-    let d = [
-        image.depth(x, y),
-        image.depth(x + 1, y),
-        image.depth(x, y + 1),
-        image.depth(x + 1, y + 1),
-    ];
-    let (mut lo, mut hi) = (d[0], d[0]);
-    for &value in &d {
-        if !(value >= config.min_depth && value <= config.max_depth) {
-            return None;
-        }
-        lo = lo.min(value);
-        hi = hi.max(value);
+    let row0 = image.depth_row(y);
+    let row1 = image.depth_row(y + 1);
+    let d00 = row0[x];
+    let d10 = row0[x + 1];
+    let d01 = row1[x];
+    let d11 = row1[x + 1];
+    if !(d00 >= min_depth
+        && d00 <= max_depth
+        && d10 >= min_depth
+        && d10 <= max_depth
+        && d01 >= min_depth
+        && d01 <= max_depth
+        && d11 >= min_depth
+        && d11 <= max_depth)
+    {
+        return None;
     }
+    let lo = d00.min(d10).min(d01.min(d11));
+    let hi = d00.max(d10).max(d01.max(d11));
     if hi - lo > tolerance {
         return None;
     }
-    let (fx, fy) = ((u - f64::from(x0)) as f32, (v - f64::from(y0)) as f32);
-    let top = d[0] + (d[1] - d[0]) * fx;
-    let bottom = d[2] + (d[3] - d[2]) * fx;
+    let (fx, fy) = (u - x as f32, v - y as f32);
+    let top = d00 + (d10 - d00) * fx;
+    let bottom = d01 + (d11 - d01) * fx;
     Some(top + (bottom - top) * fy)
 }
 
@@ -841,20 +1091,42 @@ fn merge(a: (f32, f32), b: (f32, f32)) -> (f32, f32) {
 impl DepthBounds {
     fn build(&mut self, image: &DepthImage<'_>, config: &IntegrationConfig) {
         let (width, height) = (image.width(), image.height());
+        let min_depth = config.min_depth;
+        let max_depth = config.max_depth;
         let mut across = width.div_ceil(TILE);
         let mut down = height.div_ceil(TILE);
         self.raw.clear();
         self.raw.resize(across * down, NO_BOUNDS);
         for y in 0..height {
             let row = (y / TILE) * across;
-            for x in 0..width {
-                let depth = image.depth(x, y);
-                let tile = &mut self.raw[row + x / TILE];
-                *tile = if depth >= config.min_depth && depth <= config.max_depth {
-                    merge(*tile, (depth, depth))
-                } else {
-                    (tile.0, f32::INFINITY)
-                };
+            let raw_row = &mut self.raw[row..row + across];
+            let depths = image.depth_row(y);
+            let mut chunks = depths.chunks_exact(TILE);
+            for (tile, chunk) in raw_row.iter_mut().zip(&mut chunks) {
+                let (mut lo, mut hi) = *tile;
+                for &depth in chunk {
+                    if depth >= min_depth && depth <= max_depth {
+                        lo = lo.min(depth);
+                        hi = hi.max(depth);
+                    } else {
+                        hi = f32::INFINITY;
+                    }
+                }
+                *tile = (lo, hi);
+            }
+            let rem = chunks.remainder();
+            if !rem.is_empty() {
+                let tile = &mut raw_row[across - 1];
+                let (mut lo, mut hi) = *tile;
+                for &depth in rem {
+                    if depth >= min_depth && depth <= max_depth {
+                        lo = lo.min(depth);
+                        hi = hi.max(depth);
+                    } else {
+                        hi = f32::INFINITY;
+                    }
+                }
+                *tile = (lo, hi);
             }
         }
         let mut level = 0;
@@ -900,13 +1172,16 @@ impl DepthBounds {
     /// The nearest and farthest depths within at least `radius` pixels of
     /// `(x, y)`.
     #[inline]
-    fn around(&self, x: usize, y: usize, radius: f64) -> (f32, f32) {
-        let mut level = 0;
-        let mut tile = TILE as f64;
-        while tile < radius && level + 1 < self.levels.len() {
-            level += 1;
-            tile *= 2.0;
-        }
+    fn around(&self, x: usize, y: usize, radius: f32) -> (f32, f32) {
+        let max_level = self.levels.len() - 1;
+        let level = if radius > TILE as f32 {
+            let bits = radius.to_bits();
+            let exp = ((bits >> 23) & 0xff) as i32 - 127;
+            let ceil_log2 = exp + i32::from((bits & 0x007f_ffff) != 0);
+            ((ceil_log2 - TILE_SHIFT as i32).max(0) as usize).min(max_level)
+        } else {
+            0
+        };
         let (across, dilated) = &self.levels[level];
         let shift = TILE_SHIFT + level;
         dilated[(y >> shift) * across + (x >> shift)]
@@ -918,8 +1193,306 @@ fn scale(v: [f64; 3], s: f64) -> [f64; 3] {
     [v[0] * s, v[1] * s, v[2] * s]
 }
 
+/// Batch size for SIMD ray-endpoint + cell computation in `walk_cols`.
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+const WALK_BATCH: usize = 64;
+
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+struct WalkBatchOut {
+    valid: [i32; WALK_BATCH],
+    walk_ok: [i32; WALK_BATCH],
+    cx: [i32; WALK_BATCH],
+    cy: [i32; WALK_BATCH],
+    cz: [i32; WALK_BATCH],
+    ex: [i32; WALK_BATCH],
+    ey: [i32; WALK_BATCH],
+    ez: [i32; WALK_BATCH],
+    ax: [f32; WALK_BATCH],
+    ay: [f32; WALK_BATCH],
+    az: [f32; WALK_BATCH],
+    bx: [f32; WALK_BATCH],
+    by: [f32; WALK_BATCH],
+    bz: [f32; WALK_BATCH],
+}
+
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+impl Default for WalkBatchOut {
+    fn default() -> Self {
+        Self {
+            valid: [0; WALK_BATCH],
+            walk_ok: [0; WALK_BATCH],
+            cx: [0; WALK_BATCH],
+            cy: [0; WALK_BATCH],
+            cz: [0; WALK_BATCH],
+            ex: [0; WALK_BATCH],
+            ey: [0; WALK_BATCH],
+            ez: [0; WALK_BATCH],
+            ax: [0.0; WALK_BATCH],
+            ay: [0.0; WALK_BATCH],
+            az: [0.0; WALK_BATCH],
+            bx: [0.0; WALK_BATCH],
+            by: [0.0; WALK_BATCH],
+            bz: [0.0; WALK_BATCH],
+        }
+    }
+}
+
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+struct WalkBatch<'a> {
+    depths: &'a [f32],
+    weights: Option<&'a [f32]>,
+    rx: &'a [f32],
+    ry: &'a [f32],
+    inv_rpd: &'a [f32],
+    origin_frac: [f32; 3],
+    r: [[f32; 3]; 3],
+    min_depth: f32,
+    max_depth: f32,
+    half_min_depth: f32,
+    truncation: f32,
+    out: &'a mut WalkBatchOut,
+}
+
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+impl U8Kernel for WalkBatch<'_> {
+    type Output = ();
+    #[inline(always)]
+    fn run<V: U8x>(self) {
+        walk_batch_lanes::<F32Of<V>>(self);
+    }
+}
+
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+#[inline(always)]
+fn floor_lanes<F: F32x>(v: F) -> F::I32 {
+    let t = v.to_i32_trunc();
+    t.wrapping_add(t.to_f32().gt_mask(v))
+}
+
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+#[inline(always)]
+fn walk_batch_lanes<F: F32x>(b: WalkBatch<'_>) {
+    let n = b.depths.len();
+    let lanes = F::LANES;
+    let c = F::splat;
+    let v_zero = c(0.0);
+    let v_min = c(b.min_depth);
+    let v_max = c(b.max_depth);
+    let v_half_min = c(b.half_min_depth);
+    let v_trunc = c(b.truncation);
+    let v_lim = c(1e8);
+    let (ofx, ofy, ofz) = (
+        c(b.origin_frac[0]),
+        c(b.origin_frac[1]),
+        c(b.origin_frac[2]),
+    );
+    let (r00, r01, r02) = (c(b.r[0][0]), c(b.r[0][1]), c(b.r[0][2]));
+    let (r10, r11, r12) = (c(b.r[1][0]), c(b.r[1][1]), c(b.r[1][2]));
+    let (r20, r21, r22) = (c(b.r[2][0]), c(b.r[2][1]), c(b.r[2][2]));
+    let mut i = 0;
+    while i + lanes <= n {
+        let depth = F::load(&b.depths[i..]);
+        let rx = F::load(&b.rx[i..]);
+        let ry = F::load(&b.ry[i..]);
+        let inv_rpd = F::load(&b.inv_rpd[i..]);
+        let mut valid = depth
+            .ge_mask(v_min)
+            .and(v_max.ge_mask(depth))
+            .and(rx.eq_mask(rx));
+        if let Some(weights) = b.weights {
+            let w = F::load(&weights[i..]);
+            let w_ok = w.gt_mask(v_zero).and(w.sub(w).eq_mask(v_zero));
+            valid = valid.and(w_ok);
+        }
+        let delta = v_trunc.mul(inv_rpd);
+        let near = depth.sub(delta).max(v_half_min);
+        let far = depth.add(delta);
+        let dx = r00.mul(rx).add(r01.mul(ry)).add(r02);
+        let dy = r10.mul(rx).add(r11.mul(ry)).add(r12);
+        let dz = r20.mul(rx).add(r21.mul(ry)).add(r22);
+        let ax = ofx.add(dx.mul(near));
+        let ay = ofy.add(dy.mul(near));
+        let az = ofz.add(dz.mul(near));
+        let bx = ofx.add(dx.mul(far));
+        let by = ofy.add(dy.mul(far));
+        let bz = ofz.add(dz.mul(far));
+        let in_range = v_lim
+            .gt_mask(ax.abs())
+            .and(v_lim.gt_mask(ay.abs()))
+            .and(v_lim.gt_mask(az.abs()))
+            .and(v_lim.gt_mask(bx.abs()))
+            .and(v_lim.gt_mask(by.abs()))
+            .and(v_lim.gt_mask(bz.abs()));
+        let walk_ok = valid.and(in_range);
+        valid.store(&mut b.out.valid[i..]);
+        walk_ok.store(&mut b.out.walk_ok[i..]);
+        ax.store(&mut b.out.ax[i..]);
+        ay.store(&mut b.out.ay[i..]);
+        az.store(&mut b.out.az[i..]);
+        bx.store(&mut b.out.bx[i..]);
+        by.store(&mut b.out.by[i..]);
+        bz.store(&mut b.out.bz[i..]);
+        floor_lanes(F::select(walk_ok, ax, v_zero)).store(&mut b.out.cx[i..]);
+        floor_lanes(F::select(walk_ok, ay, v_zero)).store(&mut b.out.cy[i..]);
+        floor_lanes(F::select(walk_ok, az, v_zero)).store(&mut b.out.cz[i..]);
+        floor_lanes(F::select(walk_ok, bx, v_zero)).store(&mut b.out.ex[i..]);
+        floor_lanes(F::select(walk_ok, by, v_zero)).store(&mut b.out.ey[i..]);
+        floor_lanes(F::select(walk_ok, bz, v_zero)).store(&mut b.out.ez[i..]);
+        i += lanes;
+    }
+    while i < n {
+        let depth = b.depths[i];
+        let rx = b.rx[i];
+        let mut valid = depth >= b.min_depth && depth <= b.max_depth && !rx.is_nan();
+        if valid && let Some(weights) = b.weights {
+            let w = weights[i];
+            valid = w > 0.0 && w.is_finite();
+        }
+        b.out.valid[i] = if valid { -1 } else { 0 };
+        if !valid {
+            b.out.walk_ok[i] = 0;
+            i += 1;
+            continue;
+        }
+        let delta = b.truncation * b.inv_rpd[i];
+        let near = (depth - delta).max(b.half_min_depth);
+        let far = depth + delta;
+        let ry = b.ry[i];
+        let dx = b.r[0][0] * rx + b.r[0][1] * ry + b.r[0][2];
+        let dy = b.r[1][0] * rx + b.r[1][1] * ry + b.r[1][2];
+        let dz = b.r[2][0] * rx + b.r[2][1] * ry + b.r[2][2];
+        let ax = b.origin_frac[0] + dx * near;
+        let ay = b.origin_frac[1] + dy * near;
+        let az = b.origin_frac[2] + dz * near;
+        let bx = b.origin_frac[0] + dx * far;
+        let by = b.origin_frac[1] + dy * far;
+        let bz = b.origin_frac[2] + dz * far;
+        let ok = ax.abs() < 1e8
+            && ay.abs() < 1e8
+            && az.abs() < 1e8
+            && bx.abs() < 1e8
+            && by.abs() < 1e8
+            && bz.abs() < 1e8;
+        b.out.walk_ok[i] = if ok { -1 } else { 0 };
+        if ok {
+            b.out.ax[i] = ax;
+            b.out.ay[i] = ay;
+            b.out.az[i] = az;
+            b.out.bx[i] = bx;
+            b.out.by[i] = by;
+            b.out.bz[i] = bz;
+            b.out.cx[i] = floor_i32_f32(ax);
+            b.out.cy[i] = floor_i32_f32(ay);
+            b.out.cz[i] = floor_i32_f32(az);
+            b.out.ex[i] = floor_i32_f32(bx);
+            b.out.ey[i] = floor_i32_f32(by);
+            b.out.ez[i] = floor_i32_f32(bz);
+        }
+        i += 1;
+    }
+}
+
+/// DDA walk for local-`f32` segments with `manhattan >= 2` and precomputed
+/// start/end cells `(cell, end)`.
+#[inline]
+fn walk_blocks_f32_from_cells(
+    origin_block: [i32; 3],
+    a: [f32; 3],
+    b: [f32; 3],
+    mut cell: [i32; 3],
+    end: [i32; 3],
+    manhattan: u32,
+    mut visit: impl FnMut([i32; 3]),
+) {
+    let mut step = [0i32; 3];
+    let mut t_max = [f32::INFINITY; 3];
+    let mut t_delta = [f32::INFINITY; 3];
+    for axis in 0..3 {
+        let d = b[axis] - a[axis];
+        if d > 0.0 {
+            let inv_d = 1.0 / d;
+            step[axis] = 1;
+            t_delta[axis] = inv_d;
+            t_max[axis] = (cell[axis] as f32 + 1.0 - a[axis]) * inv_d;
+        } else if d < 0.0 {
+            let inv_d = -1.0 / d;
+            step[axis] = -1;
+            t_delta[axis] = inv_d;
+            t_max[axis] = (a[axis] - cell[axis] as f32) * inv_d;
+        }
+    }
+    let budget = manhattan + 1;
+    for _ in 0..budget {
+        visit([
+            origin_block[0].wrapping_add(cell[0]),
+            origin_block[1].wrapping_add(cell[1]),
+            origin_block[2].wrapping_add(cell[2]),
+        ]);
+        if cell == end {
+            break;
+        }
+        let axis = if t_max[0] < t_max[1] {
+            if t_max[0] < t_max[2] { 0 } else { 2 }
+        } else if t_max[1] < t_max[2] {
+            1
+        } else {
+            2
+        };
+        if t_max[axis] > 1.0 {
+            break;
+        }
+        cell[axis] += step[axis];
+        t_max[axis] += t_delta[axis];
+    }
+}
+
+/// Visits every grid cell the local-`f32` segment `a`-`b` (in cell units
+/// relative to `origin_block`) passes through, in order. Fast-paths
+/// segments staying within one cell or stepping across a single face (no
+/// divisions or DDA setup).
+#[cfg(test)]
+#[inline]
+fn walk_blocks_f32(
+    origin_block: [i32; 3],
+    a: [f32; 3],
+    b: [f32; 3],
+    mut visit: impl FnMut([i32; 3]),
+) {
+    let cell = [
+        floor_i32_f32(a[0]),
+        floor_i32_f32(a[1]),
+        floor_i32_f32(a[2]),
+    ];
+    let end = [
+        floor_i32_f32(b[0]),
+        floor_i32_f32(b[1]),
+        floor_i32_f32(b[2]),
+    ];
+    let world = |c: [i32; 3]| {
+        [
+            origin_block[0].wrapping_add(c[0]),
+            origin_block[1].wrapping_add(c[1]),
+            origin_block[2].wrapping_add(c[2]),
+        ]
+    };
+    if cell == end {
+        visit(world(cell));
+        return;
+    }
+    let manhattan = (end[0] - cell[0]).unsigned_abs()
+        + (end[1] - cell[1]).unsigned_abs()
+        + (end[2] - cell[2]).unsigned_abs();
+    if manhattan == 1 {
+        visit(world(cell));
+        visit(world(end));
+        return;
+    }
+    walk_blocks_f32_from_cells(origin_block, a, b, cell, end, manhattan, visit);
+}
+
 /// Visits every grid cell the segment `a`-`b` (in cell units) passes
 /// through, in order (Amanatides and Woo's traversal).
+#[cfg(test)]
 #[inline]
 fn walk_blocks(a: [f64; 3], b: [f64; 3], mut visit: impl FnMut([i32; 3])) {
     if !a
@@ -977,45 +1550,229 @@ pub(crate) fn walk_blocks_for_test(a: [f64; 3], b: [f64; 3]) -> Vec<[i32; 3]> {
     cells
 }
 
-/// The projection of the voxel loop. A fisheye calibration runs in `f32`
-/// with a polynomial arctangent ([`FisheyeF32`]); anything else takes the
-/// checked `f64` projection of the calibration.
+/// The projection of the voxel loop. Both pinhole (Brown-Conrady) and
+/// equidistant fisheye (Kannala-Brandt) project an entire 512-voxel block in
+/// `f32` SoA SIMD, also outputting `range_per_depth = sqrt(x^2 + y^2 + 1)`.
 #[derive(Clone, Copy, Debug)]
-enum VoxelProjection<'a> {
-    Exact(&'a CameraCalibration),
+enum VoxelProjection {
+    Pinhole(PinholeF32),
     Fisheye(FisheyeF32),
 }
 
-impl<'a> VoxelProjection<'a> {
-    fn new(calibration: &'a CameraCalibration) -> Self {
+impl VoxelProjection {
+    fn new(calibration: &CameraCalibration) -> Self {
         match calibration.lens_model {
             LensModel::Fisheye => Self::Fisheye(FisheyeF32::new(calibration)),
-            LensModel::Pinhole => Self::Exact(calibration),
+            LensModel::Pinhole => Self::Pinhole(PinholeF32::new(calibration)),
         }
     }
 
-    /// The pixels of the voxel centres `centres` (`None` where the lens
-    /// gives none) into `out`.
+    /// Projects the block's SoA camera-frame points into pixel coordinates
+    /// `(u, v)` and `range_per_depth`. Points with `z <= 1e-9` or non-finite
+    /// results produce `NaN` in `u`.
     fn project_block(
         &self,
-        centres: &[[f64; 3]; BLOCK_VOXELS],
-        out: &mut [Option<PixelCoordinate>; BLOCK_VOXELS],
+        points: &[[f32; BLOCK_VOXELS]; 3],
+        u: &mut [f32; BLOCK_VOXELS],
+        v: &mut [f32; BLOCK_VOXELS],
+        rpd: &mut [f32; BLOCK_VOXELS],
     ) {
         match self {
-            Self::Exact(calibration) => {
-                for (p, pixel) in centres.iter().zip(out.iter_mut()) {
-                    *pixel = project_camera_point_checked(
-                        Point3 {
-                            x: p[0],
-                            y: p[1],
-                            z: p[2],
-                        },
-                        calibration,
-                    );
-                }
-            }
-            Self::Fisheye(fisheye) => fisheye.project_block(centres, out),
+            Self::Pinhole(pinhole) => pinhole.project_block(points, u, v, rpd),
+            Self::Fisheye(fisheye) => fisheye.project_block(points, u, v, rpd),
         }
+    }
+}
+
+/// Pinhole (optional Brown-Conrady radial + tangential + rational distortion)
+/// projection in `f32` SoA SIMD. The vector kernel and scalar path execute
+/// identical operations in identical order.
+#[derive(Clone, Copy, Debug)]
+struct PinholeF32 {
+    fx: f32,
+    fy: f32,
+    cx: f32,
+    cy: f32,
+    skew: f32,
+    k1: f32,
+    k2: f32,
+    k3: f32,
+    k4: f32,
+    k5: f32,
+    k6: f32,
+    p1: f32,
+    p2: f32,
+    has_distortion: bool,
+    has_rational: bool,
+}
+
+impl PinholeF32 {
+    fn new(calibration: &CameraCalibration) -> Self {
+        let (i, d) = (calibration.intrinsics, calibration.distortion);
+        let has_rational = d.k4 != 0.0 || d.k5 != 0.0 || d.k6 != 0.0;
+        let has_distortion =
+            has_rational || d.k1 != 0.0 || d.k2 != 0.0 || d.k3 != 0.0 || d.p1 != 0.0 || d.p2 != 0.0;
+        Self {
+            fx: i.fx as f32,
+            fy: i.fy as f32,
+            cx: i.cx as f32,
+            cy: i.cy as f32,
+            skew: i.skew as f32,
+            k1: d.k1 as f32,
+            k2: d.k2 as f32,
+            k3: d.k3 as f32,
+            k4: d.k4 as f32,
+            k5: d.k5 as f32,
+            k6: d.k6 as f32,
+            p1: d.p1 as f32,
+            p2: d.p2 as f32,
+            has_distortion,
+            has_rational,
+        }
+    }
+
+    fn project_block(
+        &self,
+        point: &[[f32; BLOCK_VOXELS]; 3],
+        u: &mut [f32; BLOCK_VOXELS],
+        v: &mut [f32; BLOCK_VOXELS],
+        rpd: &mut [f32; BLOCK_VOXELS],
+    ) {
+        #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+        {
+            let _ = dispatch(PinholeBlock {
+                pinhole: self,
+                point,
+                u,
+                v,
+                rpd,
+            });
+        }
+        #[cfg(not(any(feature = "simd", feature = "x86", feature = "neon")))]
+        for i in 0..BLOCK_VOXELS {
+            [u[i], v[i], rpd[i]] = self.uv_rpd(point[0][i], point[1][i], point[2][i]);
+        }
+    }
+
+    #[inline(always)]
+    fn uv_rpd(&self, px: f32, py: f32, pz: f32) -> [f32; 3] {
+        let x = px / pz;
+        let y = py / pz;
+        let r2 = x * x + y * y;
+        let (xs, ys) = if !self.has_distortion {
+            (x, y)
+        } else {
+            let r4 = r2 * r2;
+            let r6 = r4 * r2;
+            let num = 1.0 + self.k1 * r2 + self.k2 * r4 + self.k3 * r6;
+            let radial = if self.has_rational {
+                let den = 1.0 + self.k4 * r2 + self.k5 * r4 + self.k6 * r6;
+                if den.abs() > 1e-12 { num / den } else { num }
+            } else {
+                num
+            };
+            let xy2 = 2.0 * x * y;
+            (
+                x * radial + self.p1 * xy2 + self.p2 * (r2 + 2.0 * x * x),
+                y * radial + self.p1 * (r2 + 2.0 * y * y) + self.p2 * xy2,
+            )
+        };
+        [
+            self.fx * xs + self.skew * ys + self.cx,
+            self.fy * ys + self.cy,
+            (r2 + 1.0).sqrt(),
+        ]
+    }
+}
+
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+struct PinholeBlock<'a> {
+    pinhole: &'a PinholeF32,
+    point: &'a [[f32; BLOCK_VOXELS]; 3],
+    u: &'a mut [f32; BLOCK_VOXELS],
+    v: &'a mut [f32; BLOCK_VOXELS],
+    rpd: &'a mut [f32; BLOCK_VOXELS],
+}
+
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+impl U8Kernel for PinholeBlock<'_> {
+    type Output = ();
+    #[inline(always)]
+    fn run<V: U8x>(self) {
+        let PinholeBlock {
+            pinhole,
+            point,
+            u,
+            v,
+            rpd,
+        } = self;
+        pinhole_lanes::<F32Of<V>>(pinhole, point, u, v, rpd);
+    }
+}
+
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+#[inline(always)]
+fn pinhole_lanes<F: F32x>(
+    p: &PinholeF32,
+    point: &[[f32; BLOCK_VOXELS]; 3],
+    u_out: &mut [f32; BLOCK_VOXELS],
+    v_out: &mut [f32; BLOCK_VOXELS],
+    rpd_out: &mut [f32; BLOCK_VOXELS],
+) {
+    let lanes = F::LANES;
+    let c = F::splat;
+    let (fx, fy, cx, cy, skew) = (c(p.fx), c(p.fy), c(p.cx), c(p.cy), c(p.skew));
+    let one = c(1.0);
+    let [px, py, pz] = point;
+    let mut lo = 0;
+    if !p.has_distortion {
+        while lo + lanes <= BLOCK_VOXELS {
+            let z = F::load(&pz[lo..]);
+            let x = F::load(&px[lo..]).div(z);
+            let y = F::load(&py[lo..]).div(z);
+            let r2 = x.mul(x).add(y.mul(y));
+            fx.mul(x).add(skew.mul(y)).add(cx).store(&mut u_out[lo..]);
+            fy.mul(y).add(cy).store(&mut v_out[lo..]);
+            r2.add(one).sqrt().store(&mut rpd_out[lo..]);
+            lo += lanes;
+        }
+    } else {
+        let (k1, k2, k3) = (c(p.k1), c(p.k2), c(p.k3));
+        let (p1, p2, two) = (c(p.p1), c(p.p2), c(2.0));
+        let (k4, k5, k6, eps) = (c(p.k4), c(p.k5), c(p.k6), c(1e-12));
+        while lo + lanes <= BLOCK_VOXELS {
+            let z = F::load(&pz[lo..]);
+            let x = F::load(&px[lo..]).div(z);
+            let y = F::load(&py[lo..]).div(z);
+            let x2 = x.mul(x);
+            let y2 = y.mul(y);
+            let r2 = x2.add(y2);
+            let r4 = r2.mul(r2);
+            let r6 = r4.mul(r2);
+            let num = one.add(k1.mul(r2)).add(k2.mul(r4)).add(k3.mul(r6));
+            let radial = if p.has_rational {
+                let den = one.add(k4.mul(r2)).add(k5.mul(r4)).add(k6.mul(r6));
+                F::select(den.abs().gt_mask(eps), num.div(den), num)
+            } else {
+                num
+            };
+            let xy2 = two.mul(x).mul(y);
+            let xs = x
+                .mul(radial)
+                .add(p1.mul(xy2))
+                .add(p2.mul(r2.add(two.mul(x2))));
+            let ys = y
+                .mul(radial)
+                .add(p1.mul(r2.add(two.mul(y2))))
+                .add(p2.mul(xy2));
+            fx.mul(xs).add(skew.mul(ys)).add(cx).store(&mut u_out[lo..]);
+            fy.mul(ys).add(cy).store(&mut v_out[lo..]);
+            r2.add(one).sqrt().store(&mut rpd_out[lo..]);
+            lo += lanes;
+        }
+    }
+    for i in lo..BLOCK_VOXELS {
+        [u_out[i], v_out[i], rpd_out[i]] = p.uv_rpd(px[i], py[i], pz[i]);
     }
 }
 
@@ -1049,52 +1806,37 @@ impl FisheyeF32 {
         }
     }
 
-    /// The pixels of the block's centres into `out`: a voxel whose depth
-    /// is not positive (or whose pixel is not finite) gives `None`.
+    /// Projects the block's SoA centres into `(u, v, rpd)` in `f32`.
     fn project_block(
         &self,
-        centres: &[[f64; 3]; BLOCK_VOXELS],
-        out: &mut [Option<PixelCoordinate>; BLOCK_VOXELS],
+        point: &[[f32; BLOCK_VOXELS]; 3],
+        u: &mut [f32; BLOCK_VOXELS],
+        v: &mut [f32; BLOCK_VOXELS],
+        rpd: &mut [f32; BLOCK_VOXELS],
     ) {
-        // Structure of arrays: the lanes of a register are consecutive voxels.
-        let mut point = [[0.0f32; BLOCK_VOXELS]; 3];
-        for (i, p) in centres.iter().enumerate() {
-            point[0][i] = p[0] as f32;
-            point[1][i] = p[1] as f32;
-            point[2][i] = p[2] as f32;
-        }
-        let mut uv = [[0.0f32; BLOCK_VOXELS]; 2];
         #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
         {
-            let [u, v] = &mut uv;
             let _ = dispatch(KbBlock {
                 fisheye: self,
-                point: &point,
+                point,
                 u,
                 v,
+                rpd,
             });
         }
         #[cfg(not(any(feature = "simd", feature = "x86", feature = "neon")))]
         for i in 0..BLOCK_VOXELS {
-            [uv[0][i], uv[1][i]] = self.uv(point[0][i], point[1][i], point[2][i]);
-        }
-        for (i, pixel) in out.iter_mut().enumerate() {
-            let (u, v) = (uv[0][i], uv[1][i]);
-            *pixel =
-                (point[2][i] > 1e-9 && u.is_finite() && v.is_finite()).then_some(PixelCoordinate {
-                    u: f64::from(u),
-                    v: f64::from(v),
-                });
+            [u[i], v[i], rpd[i]] = self.uv_rpd(point[0][i], point[1][i], point[2][i]);
         }
     }
 
-    /// The pixel `[u, v]` of the camera point `(x, y, z)` (`f32`, `z` is
-    /// taken as given; see [`FisheyeF32::project_block`]).
+    /// The pixel `[u, v]` and `range_per_depth` of the camera point `(x, y, z)`.
     #[inline(always)]
-    fn uv(&self, px: f32, py: f32, pz: f32) -> [f32; 2] {
+    fn uv_rpd(&self, px: f32, py: f32, pz: f32) -> [f32; 3] {
         let x = px / pz;
         let y = py / pz;
-        let r = (x * x + y * y).sqrt();
+        let r2 = x * x + y * y;
+        let r = r2.sqrt();
         let scale = if r.is_finite() && r > 1e-6 {
             let theta = atan_f32(r);
             let t2 = theta * theta;
@@ -1111,18 +1853,20 @@ impl FisheyeF32 {
         [
             self.fx * xs + self.skew * ys + self.cx,
             self.fy * ys + self.cy,
+            (r2 + 1.0).sqrt(),
         ]
     }
 }
 
 /// The fisheye pixels of a block's centres on the vector lanes: the same
-/// operations as [`FisheyeF32::uv`], lane by lane.
+/// operations as [`FisheyeF32::uv_rpd`], lane by lane.
 #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
 struct KbBlock<'a> {
     fisheye: &'a FisheyeF32,
     point: &'a [[f32; BLOCK_VOXELS]; 3],
     u: &'a mut [f32; BLOCK_VOXELS],
     v: &'a mut [f32; BLOCK_VOXELS],
+    rpd: &'a mut [f32; BLOCK_VOXELS],
 }
 
 #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
@@ -1135,12 +1879,13 @@ impl U8Kernel for KbBlock<'_> {
             point,
             u,
             v,
+            rpd,
         } = self;
-        kb_lanes::<F32Of<V>>(fisheye, point, u, v);
+        kb_lanes::<F32Of<V>>(fisheye, point, u, v, rpd);
     }
 }
 
-/// [`FisheyeF32::uv`] over a block on the lanes of `F`.
+/// [`FisheyeF32::uv_rpd`] over a block on the lanes of `F`.
 #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
 #[inline(always)]
 fn kb_lanes<F: F32x>(
@@ -1148,6 +1893,7 @@ fn kb_lanes<F: F32x>(
     point: &[[f32; BLOCK_VOXELS]; 3],
     u_out: &mut [f32; BLOCK_VOXELS],
     v_out: &mut [f32; BLOCK_VOXELS],
+    rpd_out: &mut [f32; BLOCK_VOXELS],
 ) {
     let lanes = F::LANES;
     let c = F::splat;
@@ -1163,26 +1909,24 @@ fn kb_lanes<F: F32x>(
     let [px, py, pz] = point;
     let mut lo = 0;
     while lo + lanes <= BLOCK_VOXELS {
-        let (x, y) = (
-            F::load(&px[lo..]).div(F::load(&pz[lo..])),
-            F::load(&py[lo..]).div(F::load(&pz[lo..])),
-        );
-        let r = x.mul(x).add(y.mul(y)).sqrt();
-        // `atan_f32`: every reduction evaluated, the right one selected.
+        let z = F::load(&pz[lo..]);
+        let (x, y) = (F::load(&px[lo..]).div(z), F::load(&py[lo..]).div(z));
+        let r2 = x.mul(x).add(y.mul(y));
+        let r = r2.sqrt();
+        // `atan_f32`: select the reduced argument first, then evaluate the
+        // degree-9 polynomial once instead of three times per vector.
         let big = r.gt_mask(t3);
         let mid = r.gt_mask(t1);
         let arg_big = one.div(r.max(t3));
         let rm = r.min(t3);
         let arg_mid = rm.sub(one).div(rm.add(one));
         let arg_small = r.min(t1);
+        let arg = F::select(big, arg_big, F::select(mid, arg_mid, arg_small));
+        let poly = atan_reduced_lanes(arg);
         let theta = F::select(
             big,
-            half_pi.sub(atan_reduced_lanes(arg_big)),
-            F::select(
-                mid,
-                quarter_pi.add(atan_reduced_lanes(arg_mid)),
-                atan_reduced_lanes(arg_small),
-            ),
+            half_pi.sub(poly),
+            F::select(mid, quarter_pi.add(poly), poly),
         );
         let t2 = theta.mul(theta);
         let t4 = t2.mul(t2);
@@ -1198,10 +1942,11 @@ fn kb_lanes<F: F32x>(
         let (xs, ys) = (x.mul(scale), y.mul(scale));
         fx.mul(xs).add(skew.mul(ys)).add(cx).store(&mut u_out[lo..]);
         fy.mul(ys).add(cy).store(&mut v_out[lo..]);
+        r2.add(one).sqrt().store(&mut rpd_out[lo..]);
         lo += lanes;
     }
     for i in lo..BLOCK_VOXELS {
-        [u_out[i], v_out[i]] = f.uv(px[i], py[i], pz[i]);
+        [u_out[i], v_out[i], rpd_out[i]] = f.uv_rpd(px[i], py[i], pz[i]);
     }
 }
 
@@ -1323,7 +2068,8 @@ mod projection_tests {
                 };
                 for round in 0..20 {
                     let mut centres = [[0.0f64; 3]; BLOCK_VOXELS];
-                    for c in centres.iter_mut() {
+                    let mut points = [[0.0f32; BLOCK_VOXELS]; 3];
+                    for (i, c) in centres.iter_mut().enumerate() {
                         // Points in front, some near the optical axis, some far off it
                         // (wide fisheye angles), a few behind or on the plane.
                         let z = if round % 5 == 0 {
@@ -1337,42 +2083,225 @@ mod projection_tests {
                             (next() * 2.0 - 1.0) * spread * z,
                             z,
                         ];
+                        points[0][i] = c[0] as f32;
+                        points[1][i] = c[1] as f32;
+                        points[2][i] = c[2] as f32;
                     }
-                    let mut out = [None; BLOCK_VOXELS];
-                    f.project_block(&centres, &mut out);
-                    for (c, pixel) in centres.iter().zip(&out) {
-                        let [px, py, pz] = [c[0] as f32, c[1] as f32, c[2] as f32];
-                        let expected = (pz > 1e-9).then(|| {
-                            let [u, v] = f.uv(px, py, pz);
-                            (u, v)
-                        });
-                        match (expected, pixel) {
-                            (Some((u, v)), Some(p)) if u.is_finite() && v.is_finite() => {
-                                assert_eq!((f64::from(u), f64::from(v)), (p.u, p.v));
-                                // Within a thousandth of a pixel of the f64 projection.
-                                let exact = eidos_calibration::project_camera_point_checked(
-                                    Point3 {
-                                        x: c[0],
-                                        y: c[1],
-                                        z: c[2],
-                                    },
-                                    &calibration,
-                                )
-                                .expect("in front");
-                                assert!(
-                                    (exact.u - p.u).abs() < 2e-3 && (exact.v - p.v).abs() < 2e-3,
-                                    "pixel {:?} vs exact {:?}",
-                                    p,
-                                    exact
-                                );
-                            }
-                            (_, None) => {}
-                            other => panic!("mismatch {other:?}"),
+                    let mut u_arr = [0.0f32; BLOCK_VOXELS];
+                    let mut v_arr = [0.0f32; BLOCK_VOXELS];
+                    let mut rpd_arr = [0.0f32; BLOCK_VOXELS];
+                    f.project_block(&points, &mut u_arr, &mut v_arr, &mut rpd_arr);
+                    for (i, c) in centres.iter().enumerate() {
+                        let [px, py, pz] = [points[0][i], points[1][i], points[2][i]];
+                        if pz <= 1e-9 {
+                            continue;
+                        }
+                        let [eu, ev, erpd] = f.uv_rpd(px, py, pz);
+                        if eu.is_finite() && ev.is_finite() {
+                            assert_eq!(
+                                (eu.to_bits(), ev.to_bits(), erpd.to_bits()),
+                                (u_arr[i].to_bits(), v_arr[i].to_bits(), rpd_arr[i].to_bits())
+                            );
+                            // Within a thousandth of a pixel of the f64 projection.
+                            let exact = eidos_calibration::project_camera_point_checked(
+                                Point3 {
+                                    x: c[0],
+                                    y: c[1],
+                                    z: c[2],
+                                },
+                                &calibration,
+                            )
+                            .expect("in front");
+                            assert!(
+                                (exact.u - f64::from(u_arr[i])).abs() < 2e-3
+                                    && (exact.v - f64::from(v_arr[i])).abs() < 2e-3,
+                                "pixel ({}, {}) vs exact {:?}",
+                                u_arr[i],
+                                v_arr[i],
+                                exact
+                            );
                         }
                     }
                 }
             },
         );
+    }
+
+    #[test]
+    fn pinhole_block_matches_f64_projection_and_scalar() {
+        let configs = [
+            CameraCalibration {
+                intrinsics: CameraIntrinsics {
+                    fx: 640.0,
+                    fy: 638.5,
+                    cx: 640.25,
+                    cy: 400.5,
+                    skew: 0.0,
+                },
+                distortion: DistortionCoefficients::default(),
+                undistort_iters: 0,
+                lens_model: LensModel::Pinhole,
+            },
+            CameraCalibration {
+                intrinsics: CameraIntrinsics {
+                    fx: 640.0,
+                    fy: 638.5,
+                    cx: 640.25,
+                    cy: 400.5,
+                    skew: 0.15,
+                },
+                distortion: DistortionCoefficients {
+                    k1: -0.18,
+                    k2: 0.045,
+                    p1: 0.0012,
+                    p2: -0.0008,
+                    k3: -0.005,
+                    ..Default::default()
+                },
+                undistort_iters: 0,
+                lens_model: LensModel::Pinhole,
+            },
+            CameraCalibration {
+                intrinsics: CameraIntrinsics {
+                    fx: 640.0,
+                    fy: 638.5,
+                    cx: 640.25,
+                    cy: 400.5,
+                    skew: 0.0,
+                },
+                distortion: DistortionCoefficients {
+                    k1: -0.12,
+                    k2: 0.03,
+                    p1: 0.001,
+                    p2: -0.001,
+                    k3: -0.002,
+                    k4: 0.05,
+                    k5: -0.01,
+                    k6: 0.002,
+                },
+                undistort_iters: 0,
+                lens_model: LensModel::Pinhole,
+            },
+        ];
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.reconstruction.tsdf_integrate",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.reconstruction.tsdf_integrate",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.reconstruction.tsdf_integrate",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.reconstruction.tsdf_integrate",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.reconstruction.tsdf_integrate",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                for calibration in &configs {
+                    let p = PinholeF32::new(calibration);
+                    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+                    let mut next = move || {
+                        seed ^= seed << 13;
+                        seed ^= seed >> 7;
+                        seed ^= seed << 17;
+                        (seed >> 11) as f64 / (1u64 << 53) as f64
+                    };
+                    let mut centres = [[0.0f64; 3]; BLOCK_VOXELS];
+                    let mut points = [[0.0f32; BLOCK_VOXELS]; 3];
+                    for (i, c) in centres.iter_mut().enumerate() {
+                        let z = 0.1 + next() * 6.0;
+                        *c = [
+                            (next() * 2.0 - 1.0) * 0.9 * z,
+                            (next() * 2.0 - 1.0) * 0.9 * z,
+                            z,
+                        ];
+                        points[0][i] = c[0] as f32;
+                        points[1][i] = c[1] as f32;
+                        points[2][i] = c[2] as f32;
+                    }
+                    let mut u_arr = [0.0f32; BLOCK_VOXELS];
+                    let mut v_arr = [0.0f32; BLOCK_VOXELS];
+                    let mut rpd_arr = [0.0f32; BLOCK_VOXELS];
+                    p.project_block(&points, &mut u_arr, &mut v_arr, &mut rpd_arr);
+                    for (i, c) in centres.iter().enumerate() {
+                        let [eu, ev, erpd] = p.uv_rpd(points[0][i], points[1][i], points[2][i]);
+                        assert_eq!(
+                            (eu.to_bits(), ev.to_bits(), erpd.to_bits()),
+                            (u_arr[i].to_bits(), v_arr[i].to_bits(), rpd_arr[i].to_bits())
+                        );
+                        let exact = eidos_calibration::project_camera_point_checked(
+                            Point3 {
+                                x: c[0],
+                                y: c[1],
+                                z: c[2],
+                            },
+                            calibration,
+                        )
+                        .expect("in front");
+                        assert!(
+                            (exact.u - f64::from(u_arr[i])).abs() < 2e-3
+                                && (exact.v - f64::from(v_arr[i])).abs() < 2e-3,
+                            "pixel ({}, {}) vs exact {:?}",
+                            u_arr[i],
+                            v_arr[i],
+                            exact
+                        );
+                    }
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn walk_blocks_f32_matches_f64() {
+        let mut seed = 0x1234_5678_9abc_def0u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for _ in 0..500 {
+            let origin = [
+                (next() * 200.0 - 100.0) as i32,
+                (next() * 200.0 - 100.0) as i32,
+                (next() * 200.0 - 100.0) as i32,
+            ];
+            let a_f32 = [
+                (next() * 4.0 - 2.0) as f32,
+                (next() * 4.0 - 2.0) as f32,
+                (next() * 4.0 - 2.0) as f32,
+            ];
+            let b_f32 = [
+                a_f32[0] + (next() * 2.5 - 1.25) as f32,
+                a_f32[1] + (next() * 2.5 - 1.25) as f32,
+                a_f32[2] + (next() * 2.5 - 1.25) as f32,
+            ];
+            let a_f64 = [
+                f64::from(origin[0]) + f64::from(a_f32[0]),
+                f64::from(origin[1]) + f64::from(a_f32[1]),
+                f64::from(origin[2]) + f64::from(a_f32[2]),
+            ];
+            let b_f64 = [
+                f64::from(origin[0]) + f64::from(b_f32[0]),
+                f64::from(origin[1]) + f64::from(b_f32[1]),
+                f64::from(origin[2]) + f64::from(b_f32[2]),
+            ];
+            let mut got = Vec::new();
+            walk_blocks_f32(origin, a_f32, b_f32, |c| got.push(c));
+            let expected = walk_blocks_for_test(a_f64, b_f64);
+            assert_eq!(got, expected, "origin={origin:?} a={a_f32:?} b={b_f32:?}");
+        }
     }
 }
 

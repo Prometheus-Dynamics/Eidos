@@ -156,6 +156,8 @@ pub struct TsdfVolume {
     pub(crate) weight: Paged<u16>,
     /// Steps per unit of weight: `WEIGHT_CODE_MAX / max_weight`.
     weight_scale: f32,
+    /// Inverse of `weight_scale`: `max_weight / WEIGHT_CODE_MAX`.
+    inv_weight_scale: f32,
     /// Running grey average per voxel, in `1 / GREY_SCALE` steps of 0-255.
     /// A `u8` would stop moving once a new view's share of the average is
     /// under half a level.
@@ -183,6 +185,7 @@ impl Clone for TsdfVolume {
             tsdf: self.tsdf.clone(),
             weight: self.weight.clone(),
             weight_scale: self.weight_scale,
+            inv_weight_scale: self.inv_weight_scale,
             grey: self.grey.clone(),
             grey_weight: self.grey_weight.clone(),
             stamp: self.stamp.clone(),
@@ -199,6 +202,7 @@ impl TsdfVolume {
         Ok(Self {
             uid: next_uid(),
             weight_scale: WEIGHT_CODE_MAX / config.max_weight,
+            inv_weight_scale: config.max_weight / WEIGHT_CODE_MAX,
             config,
             map: KeyMap::default(),
             coords: Vec::new(),
@@ -371,6 +375,12 @@ impl TsdfVolume {
         })
     }
 
+    /// Inclusive `(min, max)` block coordinates of allocated blocks.
+    #[inline]
+    pub(crate) fn block_bounds(&self) -> Option<([i32; 3], [i32; 3])> {
+        self.bounds
+    }
+
     /// The index of the block at block coordinates `coords`.
     #[inline]
     pub(crate) fn block_index(&self, coords: [i32; 3]) -> Option<usize> {
@@ -512,17 +522,42 @@ impl TsdfVolume {
     /// The accumulated weight of voxel `index`.
     #[inline]
     pub(crate) fn weight_of(&self, index: usize) -> f32 {
-        f32::from(self.weight[index]) / self.weight_scale
+        self.weight_of_code(self.weight[index])
+    }
+
+    /// The accumulated weight represented by stored code `code`.
+    #[inline]
+    pub(crate) fn weight_of_code(&self, code: u16) -> f32 {
+        f32::from(code) * self.inv_weight_scale
+    }
+
+    /// Smallest stored `u16` weight code (as `u32`, or `u32::MAX` if no code
+    /// reaches `min_weight`) satisfying `weight > 0.0 && weight >= min_weight`.
+    #[inline]
+    pub(crate) fn min_weight_code(&self, min_weight: f32) -> u32 {
+        if min_weight <= 0.0 {
+            return 1;
+        }
+        if min_weight > self.config.max_weight || min_weight.is_nan() {
+            return u32::MAX;
+        }
+        let mut code = ((min_weight * self.weight_scale) as u32).clamp(1, u16::MAX as u32);
+        while code <= u16::MAX as u32 && (code as f32) * self.inv_weight_scale < min_weight {
+            code += 1;
+        }
+        while code > 1 && ((code - 1) as f32) * self.inv_weight_scale >= min_weight {
+            code -= 1;
+        }
+        code
     }
 
     /// The weight code of accumulated weight `weight` (never 0 for a
     /// weight above 0: a tiny weight still counts as observed).
+    #[cfg(test)]
     #[inline]
     pub(crate) fn encode_weight(&self, weight: f32) -> u16 {
         if weight > 0.0 {
-            (weight * self.weight_scale)
-                .round()
-                .clamp(1.0, WEIGHT_CODE_MAX) as u16
+            round_pos_u16((weight * self.weight_scale).clamp(1.0, WEIGHT_CODE_MAX))
         } else {
             0
         }
@@ -534,6 +569,12 @@ impl TsdfVolume {
         self.weight_scale
     }
 
+    /// Inverse of [`Self::weight_scale`].
+    #[inline]
+    pub(crate) fn inv_weight_scale(&self) -> f32 {
+        self.inv_weight_scale
+    }
+
     #[inline]
     pub(crate) fn voxel_at(&self, index: usize) -> Voxel {
         Voxel {
@@ -542,7 +583,7 @@ impl TsdfVolume {
             grey: self.grey.get(index).map_or(0.0, |&g| decode_grey(g)),
             // The grey average is weighted like the surface (see integrate).
             grey_weight: f32::from(self.grey_weight.get(index).copied().unwrap_or(0))
-                / GREY_WEIGHT_SCALE,
+                * INV_GREY_WEIGHT_SCALE,
         }
     }
 
@@ -577,6 +618,40 @@ pub(crate) fn floor_i32(v: f64) -> i32 {
     }
 }
 
+/// `v.floor()` as an integer for `f32`, avoiding a libm `floorf` call.
+#[inline]
+pub(crate) fn floor_i32_f32(v: f32) -> i32 {
+    let t = v as i32;
+    if (t as f32) > v {
+        t.saturating_sub(1)
+    } else {
+        t
+    }
+}
+
+/// `v.round() as u16` for `0.0 <= v <= 65535.0` (ties away from zero,
+/// exact without calling libm `roundf`).
+#[inline]
+pub(crate) fn round_pos_u16(v: f32) -> u16 {
+    let whole = v as u16;
+    whole + u16::from(v - f32::from(whole) >= 0.5)
+}
+
+/// `v.round() as i16` for `-32767.0 <= v <= 32767.0` (ties away from zero,
+/// exact without calling libm `roundf`).
+#[inline]
+pub(crate) fn round_i16(v: f32) -> i16 {
+    let whole = v as i16;
+    let frac = v - f32::from(whole);
+    if frac >= 0.5 {
+        whole + 1
+    } else if frac <= -0.5 {
+        whole - 1
+    } else {
+        whole
+    }
+}
+
 /// How a [`TsdfVolume`] stores its voxels (two bytes each of signed
 /// distance, weight, grey and grey weight), for a backend that updates them
 /// itself with the same rules ([`TsdfVolume::codec`]).
@@ -604,11 +679,12 @@ const TSDF_UNOBSERVED: i16 = i16::MAX;
 /// Stored signed distances: `[-1, 1]` in steps of `1 / TSDF_SCALE`. Voxels
 /// take two bytes instead of four.
 pub(crate) const TSDF_SCALE: f32 = 32767.0;
+pub(crate) const INV_TSDF_SCALE: f32 = 1.0 / TSDF_SCALE;
 
 /// The stored form of a signed distance in `[-1, 1]`.
 #[inline]
 pub(crate) fn encode_tsdf(value: f32) -> i16 {
-    (value.clamp(-1.0, 1.0) * TSDF_SCALE).round() as i16
+    round_i16(value.clamp(-1.0, 1.0) * TSDF_SCALE)
 }
 
 /// The signed distance a stored value stands for.
@@ -617,11 +693,18 @@ pub(crate) fn decode_tsdf(stored: i16) -> f32 {
     f32::from(stored) / TSDF_SCALE
 }
 
+/// Fast signed-distance decode using reciprocal multiply.
+#[inline]
+pub(crate) fn decode_tsdf_fast(stored: i16) -> f32 {
+    f32::from(stored) * INV_TSDF_SCALE
+}
+
 /// Largest weight code (`u16`): a volume's weights are spread over
 /// `0..=WEIGHT_CODE_MAX` in steps of `max_weight / WEIGHT_CODE_MAX`.
 pub(crate) const WEIGHT_CODE_MAX: f32 = 65535.0;
 /// Steps per grey level of the stored grey average (`u16`, 0-255).
 pub(crate) const GREY_SCALE: f32 = 65535.0 / 255.0;
+pub(crate) const INV_GREY_SCALE: f32 = 255.0 / 65535.0;
 
 /// A stored grey average in grey levels.
 #[inline]
@@ -629,8 +712,15 @@ pub(crate) fn decode_grey(stored: u16) -> f32 {
     f32::from(stored) / GREY_SCALE
 }
 
+/// Fast grey decode using reciprocal multiply.
+#[inline]
+pub(crate) fn decode_grey_fast(stored: u16) -> f32 {
+    f32::from(stored) * INV_GREY_SCALE
+}
+
 /// Scale of the stored grey weight (`u16`): steps of `1 / GREY_WEIGHT_SCALE`.
 pub(crate) const GREY_WEIGHT_SCALE: f32 = 256.0;
+pub(crate) const INV_GREY_WEIGHT_SCALE: f32 = 1.0 / GREY_WEIGHT_SCALE;
 
 /// The block holding global voxel `coords`.
 #[inline]
@@ -646,7 +736,7 @@ pub(crate) fn local_index(coords: [i32; 3]) -> usize {
 
 /// Index offsets within a block of a cube's eight corners, corner `c` at
 /// `(c & 1, c >> 1 & 1, c >> 2)`.
-const CORNER_OFFSETS: [usize; 8] = [0, 1, 8, 9, 64, 65, 72, 73];
+pub(crate) const CORNER_OFFSETS: [usize; 8] = [0, 1, 8, 9, 64, 65, 72, 73];
 
 /// A trilinear sample of the TSDF.
 #[derive(Clone, Copy, Debug)]
@@ -660,6 +750,7 @@ pub(crate) struct Sample {
 /// Voxel reads across block boundaries, remembering the last block.
 pub(crate) struct VoxelLookup<'a> {
     pub volume: &'a TsdfVolume,
+    inv_voxel_size_f64: f64,
     last_block: [i32; 3],
     last_index: Option<usize>,
 }
@@ -668,20 +759,27 @@ impl<'a> VoxelLookup<'a> {
     pub fn new(volume: &'a TsdfVolume) -> Self {
         Self {
             volume,
+            inv_voxel_size_f64: 1.0 / f64::from(volume.config.voxel_size),
             last_block: [i32::MIN; 3],
             last_index: None,
         }
     }
 
-    /// The flat index of global voxel `coords`, when its block exists.
+    /// The block index of block coordinates `block`, using the 1-entry cache.
     #[inline]
-    pub fn index(&mut self, coords: [i32; 3]) -> Option<usize> {
-        let block = block_of(coords);
+    pub fn block_index(&mut self, block: [i32; 3]) -> Option<usize> {
         if block != self.last_block {
             self.last_block = block;
             self.last_index = self.volume.block_index(block);
         }
         self.last_index
+    }
+
+    /// The flat index of global voxel `coords`, when its block exists.
+    #[cfg(test)]
+    #[inline]
+    pub fn index(&mut self, coords: [i32; 3]) -> Option<usize> {
+        self.block_index(block_of(coords))
             .map(|b| b * BLOCK_VOXELS + local_index(coords))
     }
 
@@ -717,128 +815,201 @@ impl<'a> VoxelLookup<'a> {
         gradient
     }
 
-    /// The trilinear interpolation of the stored value alone (what
-    /// [`Self::sample`] returns as `tsdf`), for marching rays.
+    /// Trilinear TSDF value at `origin_voxel + local_voxel` (in voxel units)
+    /// with integer weight threshold `min_weight_code`. Uses the block's
+    /// 27-neighbour table to avoid hash lookups across block boundaries.
     #[inline]
-    pub fn value(&mut self, point: [f64; 3], min_weight: f32) -> Option<f32> {
-        let inv = 1.0 / f64::from(self.volume.config.voxel_size);
-        let mut base = [0i32; 3];
-        let mut frac = [0f32; 3];
-        for axis in 0..3 {
-            let g = point[axis] * inv - 0.5;
-            if !(g >= f64::from(-COORD_LIMIT) && g < f64::from(COORD_LIMIT - 1)) {
-                return None;
-            }
-            let floor = floor_i32(g);
-            base[axis] = floor;
-            frac[axis] = (g - f64::from(floor)) as f32;
-        }
-        let mut values = [0f32; 8];
-        let first = if base.iter().all(|&c| c & 7 != 7) {
-            Some(self.index(base)?)
-        } else {
-            None
-        };
-        for (corner, value) in values.iter_mut().enumerate() {
-            let index = match first {
-                Some(first) => first + CORNER_OFFSETS[corner],
-                None => self.index([
-                    base[0] + (corner & 1) as i32,
-                    base[1] + ((corner >> 1) & 1) as i32,
-                    base[2] + ((corner >> 2) & 1) as i32,
-                ])?,
-            };
-            let weight = self.volume.weight_of(index);
-            if weight <= 0.0 || weight < min_weight {
-                return None;
-            }
-            *value = decode_tsdf(self.volume.tsdf[index]);
-        }
-        let [fx, fy, fz] = frac;
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-        if crate::blocks::neon::available() {
-            return Some(crate::blocks::neon::trilinear(&values, frac));
-        }
-        let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
-        let y0 = lerp(
-            lerp(values[0], values[1], fx),
-            lerp(values[2], values[3], fx),
-            fy,
-        );
-        let y1 = lerp(
-            lerp(values[4], values[5], fx),
-            lerp(values[6], values[7], fx),
-            fy,
-        );
-        Some(lerp(y0, y1, fz))
-    }
-
-    /// The trilinear sample at a reference-frame point; `None` unless all
-    /// eight voxels around it are observed with at least `min_weight`.
-    pub fn sample(&mut self, point: [f64; 3], min_weight: f32) -> Option<Sample> {
-        let inv = 1.0 / f64::from(self.volume.config.voxel_size);
-        let mut base = [0i32; 3];
-        let mut frac = [0f32; 3];
-        for axis in 0..3 {
-            let g = point[axis] * inv - 0.5;
-            if !(g >= f64::from(-COORD_LIMIT) && g < f64::from(COORD_LIMIT - 1)) {
-                return None;
-            }
-            let floor = floor_i32(g);
-            base[axis] = floor;
-            frac[axis] = (g - f64::from(floor)) as f32;
-        }
-        let mut values = [0f32; 8];
-        let mut greys = [0f32; 8];
-        let has_grey = self.volume.config.store_grey;
-        // All eight in one block (343 of 512 positions): one block lookup.
-        let one_block = base.iter().all(|&c| c & 7 != 7);
-        let first = if one_block { self.index(base) } else { None };
-        if one_block && first.is_none() {
+    pub fn value_voxel(
+        &mut self,
+        origin_voxel: [i32; 3],
+        local_voxel: [f32; 3],
+        min_weight_code: u32,
+    ) -> Option<f32> {
+        let gx = local_voxel[0] - 0.5;
+        let gy = local_voxel[1] - 0.5;
+        let gz = local_voxel[2] - 0.5;
+        let rx = floor_i32_f32(gx);
+        let ry = floor_i32_f32(gy);
+        let rz = floor_i32_f32(gz);
+        let base = [
+            origin_voxel[0].wrapping_add(rx),
+            origin_voxel[1].wrapping_add(ry),
+            origin_voxel[2].wrapping_add(rz),
+        ];
+        if base[0] < -COORD_LIMIT
+            || base[0] >= COORD_LIMIT - 1
+            || base[1] < -COORD_LIMIT
+            || base[1] >= COORD_LIMIT - 1
+            || base[2] < -COORD_LIMIT
+            || base[2] >= COORD_LIMIT - 1
+        {
             return None;
         }
-        for (corner, value) in values.iter_mut().enumerate() {
-            let index = match first {
-                Some(first) => first + CORNER_OFFSETS[corner],
-                None => self.index([
-                    base[0] + (corner & 1) as i32,
-                    base[1] + ((corner >> 1) & 1) as i32,
-                    base[2] + ((corner >> 2) & 1) as i32,
-                ])?,
-            };
-            let weight = self.volume.weight_of(index);
-            if weight <= 0.0 || weight < min_weight {
-                return None;
+        let frac = [gx - rx as f32, gy - ry as f32, gz - rz as f32];
+        self.value_at_base(base, frac, min_weight_code)
+    }
+
+    #[inline]
+    fn value_at_base(
+        &mut self,
+        base: [i32; 3],
+        frac: [f32; 3],
+        min_weight_code: u32,
+    ) -> Option<f32> {
+        let b0 = self.block_index(block_of(base))?;
+        let lx = (base[0] & 7) as usize;
+        let ly = (base[1] & 7) as usize;
+        let lz = (base[2] & 7) as usize;
+        let mut raw = [0f32; 8];
+        if lx != 7 && ly != 7 && lz != 7 {
+            let local = lx | (ly << 3) | (lz << 6);
+            let w_slice = self.volume.weight.block_slice(b0);
+            let t_slice = self.volume.tsdf.block_slice(b0);
+            for (corner, value) in raw.iter_mut().enumerate() {
+                let at = local + CORNER_OFFSETS[corner];
+                if u32::from(w_slice[at]) < min_weight_code {
+                    return None;
+                }
+                *value = f32::from(t_slice[at]);
             }
-            *value = decode_tsdf(self.volume.tsdf[index]);
-            if has_grey {
-                greys[corner] = decode_grey(self.volume.grey[index]);
+        } else {
+            let neighbours = &self.volume.neighbours[b0];
+            for (corner, value) in raw.iter_mut().enumerate() {
+                let cx = lx + (corner & 1);
+                let cy = ly + ((corner >> 1) & 1);
+                let cz = lz + ((corner >> 2) & 1);
+                let slot = 13 + (cx >> 3) + 3 * (cy >> 3) + 9 * (cz >> 3);
+                let nb = neighbours[slot];
+                if nb == NO_BLOCK {
+                    return None;
+                }
+                let idx =
+                    (nb as usize) * BLOCK_VOXELS + ((cx & 7) | ((cy & 7) << 3) | ((cz & 7) << 6));
+                if u32::from(self.volume.weight[idx]) < min_weight_code {
+                    return None;
+                }
+                *value = f32::from(self.volume.tsdf[idx]);
+            }
+        }
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        if crate::blocks::neon::available() {
+            return Some(crate::blocks::neon::trilinear(&raw, frac) * INV_TSDF_SCALE);
+        }
+        let [fx, fy, fz] = frac;
+        let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        let y0 = lerp(lerp(raw[0], raw[1], fx), lerp(raw[2], raw[3], fx), fy);
+        let y1 = lerp(lerp(raw[4], raw[5], fx), lerp(raw[6], raw[7], fx), fy);
+        Some(lerp(y0, y1, fz) * INV_TSDF_SCALE)
+    }
+
+    /// Trilinear sample at `origin_voxel + local_voxel` (in voxel units) with
+    /// integer weight threshold `min_weight_code`.
+    #[inline]
+    pub fn sample_voxel(
+        &mut self,
+        origin_voxel: [i32; 3],
+        local_voxel: [f32; 3],
+        min_weight_code: u32,
+    ) -> Option<Sample> {
+        let gx = local_voxel[0] - 0.5;
+        let gy = local_voxel[1] - 0.5;
+        let gz = local_voxel[2] - 0.5;
+        let rx = floor_i32_f32(gx);
+        let ry = floor_i32_f32(gy);
+        let rz = floor_i32_f32(gz);
+        let base = [
+            origin_voxel[0].wrapping_add(rx),
+            origin_voxel[1].wrapping_add(ry),
+            origin_voxel[2].wrapping_add(rz),
+        ];
+        if base[0] < -COORD_LIMIT
+            || base[0] >= COORD_LIMIT - 1
+            || base[1] < -COORD_LIMIT
+            || base[1] >= COORD_LIMIT - 1
+            || base[2] < -COORD_LIMIT
+            || base[2] >= COORD_LIMIT - 1
+        {
+            return None;
+        }
+        let frac = [gx - rx as f32, gy - ry as f32, gz - rz as f32];
+        self.sample_at_base(base, frac, min_weight_code)
+    }
+
+    #[inline]
+    fn sample_at_base(
+        &mut self,
+        base: [i32; 3],
+        frac: [f32; 3],
+        min_weight_code: u32,
+    ) -> Option<Sample> {
+        let b0 = self.block_index(block_of(base))?;
+        let lx = (base[0] & 7) as usize;
+        let ly = (base[1] & 7) as usize;
+        let lz = (base[2] & 7) as usize;
+        let mut raw = [0f32; 8];
+        let mut greys = [0f32; 8];
+        let has_grey = self.volume.config.store_grey;
+        if lx != 7 && ly != 7 && lz != 7 {
+            let local = lx | (ly << 3) | (lz << 6);
+            let w_slice = self.volume.weight.block_slice(b0);
+            let t_slice = self.volume.tsdf.block_slice(b0);
+            let g_slice = has_grey.then(|| self.volume.grey.block_slice(b0));
+            for (corner, value) in raw.iter_mut().enumerate() {
+                let at = local + CORNER_OFFSETS[corner];
+                if u32::from(w_slice[at]) < min_weight_code {
+                    return None;
+                }
+                *value = f32::from(t_slice[at]);
+                if let Some(g) = g_slice {
+                    greys[corner] = f32::from(g[at]);
+                }
+            }
+        } else {
+            let neighbours = &self.volume.neighbours[b0];
+            for (corner, value) in raw.iter_mut().enumerate() {
+                let cx = lx + (corner & 1);
+                let cy = ly + ((corner >> 1) & 1);
+                let cz = lz + ((corner >> 2) & 1);
+                let slot = 13 + (cx >> 3) + 3 * (cy >> 3) + 9 * (cz >> 3);
+                let nb = neighbours[slot];
+                if nb == NO_BLOCK {
+                    return None;
+                }
+                let idx =
+                    (nb as usize) * BLOCK_VOXELS + ((cx & 7) | ((cy & 7) << 3) | ((cz & 7) << 6));
+                if u32::from(self.volume.weight[idx]) < min_weight_code {
+                    return None;
+                }
+                *value = f32::from(self.volume.tsdf[idx]);
+                if has_grey {
+                    greys[corner] = f32::from(self.volume.grey[idx]);
+                }
             }
         }
         let [fx, fy, fz] = frac;
         let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
         // Along x, then y, then z.
-        let x00 = lerp(values[0], values[1], fx);
-        let x10 = lerp(values[2], values[3], fx);
-        let x01 = lerp(values[4], values[5], fx);
-        let x11 = lerp(values[6], values[7], fx);
+        let x00 = lerp(raw[0], raw[1], fx);
+        let x10 = lerp(raw[2], raw[3], fx);
+        let x01 = lerp(raw[4], raw[5], fx);
+        let x11 = lerp(raw[6], raw[7], fx);
         let y0 = lerp(x00, x10, fy);
         let y1 = lerp(x01, x11, fy);
-        let tsdf = lerp(y0, y1, fz);
+        let tsdf = lerp(y0, y1, fz) * INV_TSDF_SCALE;
         // Derivatives of the trilinear interpolant.
         let dx = lerp(
-            lerp(values[1] - values[0], values[3] - values[2], fy),
-            lerp(values[5] - values[4], values[7] - values[6], fy),
+            lerp(raw[1] - raw[0], raw[3] - raw[2], fy),
+            lerp(raw[5] - raw[4], raw[7] - raw[6], fy),
             fz,
-        );
-        let dy = lerp(x10 - x00, x11 - x01, fz);
-        let dz = y1 - y0;
+        ) * INV_TSDF_SCALE;
+        let dy = lerp(x10 - x00, x11 - x01, fz) * INV_TSDF_SCALE;
+        let dz = (y1 - y0) * INV_TSDF_SCALE;
         let grey = if has_grey {
             let g00 = lerp(greys[0], greys[1], fx);
             let g10 = lerp(greys[2], greys[3], fx);
             let g01 = lerp(greys[4], greys[5], fx);
             let g11 = lerp(greys[6], greys[7], fx);
-            lerp(lerp(g00, g10, fy), lerp(g01, g11, fy), fz)
+            lerp(lerp(g00, g10, fy), lerp(g01, g11, fy), fz) * INV_GREY_SCALE
         } else {
             0.0
         };
@@ -847,6 +1018,46 @@ impl<'a> VoxelLookup<'a> {
             gradient: [dx, dy, dz],
             grey,
         })
+    }
+
+    /// The trilinear interpolation of the stored value alone (what
+    /// [`Self::sample`] returns as `tsdf`), for marching rays.
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    #[inline]
+    pub fn value(&mut self, point: [f64; 3], min_weight: f32) -> Option<f32> {
+        let inv = self.inv_voxel_size_f64;
+        let mut base = [0i32; 3];
+        let mut frac = [0f32; 3];
+        for axis in 0..3 {
+            let g = point[axis] * inv - 0.5;
+            if !(g >= f64::from(-COORD_LIMIT) && g < f64::from(COORD_LIMIT - 1)) {
+                return None;
+            }
+            let floor = floor_i32(g);
+            base[axis] = floor;
+            frac[axis] = (g - f64::from(floor)) as f32;
+        }
+        let min_code = self.volume.min_weight_code(min_weight);
+        self.value_at_base(base, frac, min_code)
+    }
+
+    /// The trilinear sample at a reference-frame point; `None` unless all
+    /// eight voxels around it are observed with at least `min_weight`.
+    pub fn sample(&mut self, point: [f64; 3], min_weight: f32) -> Option<Sample> {
+        let inv = self.inv_voxel_size_f64;
+        let mut base = [0i32; 3];
+        let mut frac = [0f32; 3];
+        for axis in 0..3 {
+            let g = point[axis] * inv - 0.5;
+            if !(g >= f64::from(-COORD_LIMIT) && g < f64::from(COORD_LIMIT - 1)) {
+                return None;
+            }
+            let floor = floor_i32(g);
+            base[axis] = floor;
+            frac[axis] = (g - f64::from(floor)) as f32;
+        }
+        let min_code = self.volume.min_weight_code(min_weight);
+        self.sample_at_base(base, frac, min_code)
     }
 }
 
@@ -893,6 +1104,7 @@ impl Rigid {
         ]
     }
 
+    #[cfg(all(test, feature = "rvv", target_arch = "riscv64"))]
     #[inline]
     pub fn rotate(&self, p: [f64; 3]) -> [f64; 3] {
         let r = self.r;

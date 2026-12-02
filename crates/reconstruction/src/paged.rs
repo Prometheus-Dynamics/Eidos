@@ -125,6 +125,27 @@ impl<T: Copy> Paged<T> {
         (index < self.len).then(|| &self[index])
     }
 
+    /// The `BLOCK_VOXELS` values of `block` as a contiguous slice.
+    #[inline]
+    pub(crate) fn block_slice(&self, block: usize) -> &[T] {
+        let base = block * BLOCK_VOXELS;
+        let page = base >> self.shift;
+        let start = base & (self.page_len() - 1);
+        match &self.pages[page] {
+            Some(p) => &p[start..start + BLOCK_VOXELS],
+            None => &self.fill_page[..BLOCK_VOXELS],
+        }
+    }
+
+    /// Mutable contiguous slice of `BLOCK_VOXELS` values of `block`.
+    #[inline]
+    pub(crate) fn block_slice_mut(&mut self, block: usize) -> &mut [T] {
+        let base = block * BLOCK_VOXELS;
+        let page = base >> self.shift;
+        let start = base & (self.page_len() - 1);
+        &mut self.page_mut(page)[start..start + BLOCK_VOXELS]
+    }
+
     /// Page `page`, made when missing (filled to the store's length).
     fn page_mut(&mut self, page: usize) -> &mut Vec<T> {
         let len = (self.len - (page << self.shift)).min(self.page_len());

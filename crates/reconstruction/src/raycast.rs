@@ -8,7 +8,85 @@ use eidos_calibration::{CameraCalibration, Se3Transform};
 use crate::depth::{ReconstructionError, ReconstructionResult};
 use crate::mesh::normalize;
 use crate::rays::RayTable;
-use crate::volume::{BLOCK_SIDE, Rigid, TsdfVolume, VoxelLookup, floor_i32};
+use crate::volume::{
+    BLOCK_SIDE, BLOCK_VOXELS, CORNER_OFFSETS, INV_TSDF_SCALE, NO_BLOCK, Rigid, TsdfVolume,
+    VoxelLookup, floor_i32, floor_i32_f32,
+};
+
+#[cfg(target_pointer_width = "64")]
+const MAX_GRID_CELLS: usize = 262_144;
+#[cfg(not(target_pointer_width = "64"))]
+const MAX_GRID_CELLS: usize = 8_192;
+
+/// Dense 3D block-index grid over the volume's bounding box for O(1)
+/// empty-block skipping without hash lookups during raycasting.
+#[derive(Clone, Debug, Default)]
+struct RayGrid {
+    uid: u32,
+    block_count: usize,
+    lo: [i32; 3],
+    dims: [usize; 3],
+    stride_y: usize,
+    stride_z: usize,
+    cells: Vec<u32>,
+    active: bool,
+}
+
+impl RayGrid {
+    fn prepare(&mut self, volume: &TsdfVolume) {
+        let uid = volume.uid();
+        let count = volume.block_count();
+        if self.active && self.uid == uid && self.block_count == count {
+            return;
+        }
+        let Some((lo, hi)) = volume.block_bounds() else {
+            self.active = false;
+            return;
+        };
+        let nx = (i64::from(hi[0]) - i64::from(lo[0]) + 1) as usize;
+        let ny = (i64::from(hi[1]) - i64::from(lo[1]) + 1) as usize;
+        let nz = (i64::from(hi[2]) - i64::from(lo[2]) + 1) as usize;
+        let Some(total) = nx
+            .checked_mul(ny)
+            .and_then(|v| v.checked_mul(nz))
+            .filter(|&n| n <= MAX_GRID_CELLS)
+        else {
+            self.active = false;
+            return;
+        };
+        self.cells.clear();
+        self.cells.resize(total, NO_BLOCK);
+        let stride_y = nx;
+        let stride_z = nx * ny;
+        for (idx, &c) in volume.block_coords().iter().enumerate() {
+            let dx = (c[0] - lo[0]) as usize;
+            let dy = (c[1] - lo[1]) as usize;
+            let dz = (c[2] - lo[2]) as usize;
+            self.cells[dx + dy * stride_y + dz * stride_z] = idx as u32;
+        }
+        self.uid = uid;
+        self.block_count = count;
+        self.lo = lo;
+        self.dims = [nx, ny, nz];
+        self.stride_y = stride_y;
+        self.stride_z = stride_z;
+        self.active = true;
+    }
+
+    #[inline(always)]
+    fn get(&self, c: [i32; 3]) -> Option<usize> {
+        let dx = c[0].wrapping_sub(self.lo[0]) as u32 as usize;
+        let dy = c[1].wrapping_sub(self.lo[1]) as u32 as usize;
+        let dz = c[2].wrapping_sub(self.lo[2]) as u32 as usize;
+        if dx < self.dims[0] && dy < self.dims[1] && dz < self.dims[2] {
+            let b = self.cells[dx + dy * self.stride_y + dz * self.stride_z];
+            if b != NO_BLOCK {
+                return Some(b as usize);
+            }
+        }
+        None
+    }
+}
 
 /// How rays march through the volume.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -58,6 +136,7 @@ impl RenderedView {
 #[derive(Clone, Debug, Default)]
 pub struct Raycaster {
     rays: RayTable,
+    grid: RayGrid,
 }
 
 impl Raycaster {
@@ -109,16 +188,21 @@ impl Raycaster {
         view.grey.clear();
         view.grey.resize(pixels, 0.0);
 
-        let voxel = f64::from(volume.voxel_size());
+        let voxel_f32 = volume.voxel_size();
+        let voxel = f64::from(voxel_f32);
         let block = voxel * BLOCK_SIDE as f64;
-        let truncation = f64::from(volume.config().truncation);
         let min_weight = config.min_weight.max(f32::MIN_POSITIVE);
-        let min_step = 0.5 * voxel;
+        let min_weight_code = volume.min_weight_code(min_weight);
+        if min_weight_code == u32::MAX {
+            return Ok(());
+        }
         let mut lookup = VoxelLookup::new(volume);
         let origin = pose.t;
         let Some((lo, hi)) = volume.bounds() else {
             return Ok(());
         };
+        self.grid.prepare(volume);
+        let grid = &self.grid;
 
         #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
         if rvv::render_lanes(
@@ -129,8 +213,8 @@ impl Raycaster {
             &rvv::Walk {
                 volume,
                 block,
-                truncation,
-                min_step,
+                truncation: f64::from(volume.config().truncation),
+                min_step: 0.5 * voxel,
                 min_weight,
             },
             &mut lookup,
@@ -138,71 +222,100 @@ impl Raycaster {
         ) {
             return Ok(());
         }
-        for (pixel, ray) in rays.iter().enumerate() {
-            if !ray.is_valid() {
+        // Shift coordinates by the integer block holding the camera origin so
+        // the per-ray march runs in local `f32` voxel units with full precision
+        // anywhere in the volume.
+        let inv_voxel_f64 = 1.0 / voxel;
+        let origin_block = origin.map(|c| floor_i32(c / block));
+        let origin_voxel = origin_block.map(|b| b * BLOCK_SIDE as i32);
+        let local_origin = [
+            ((origin[0] - f64::from(origin_block[0]) * block) * inv_voxel_f64) as f32,
+            ((origin[1] - f64::from(origin_block[1]) * block) * inv_voxel_f64) as f32,
+            ((origin[2] - f64::from(origin_block[2]) * block) * inv_voxel_f64) as f32,
+        ];
+        let lo_rel = [
+            ((lo[0] - origin[0]) * inv_voxel_f64) as f32,
+            ((lo[1] - origin[1]) * inv_voxel_f64) as f32,
+            ((lo[2] - origin[2]) * inv_voxel_f64) as f32,
+        ];
+        let hi_rel = [
+            ((hi[0] - origin[0]) * inv_voxel_f64) as f32,
+            ((hi[1] - origin[1]) * inv_voxel_f64) as f32,
+            ((hi[2] - origin[2]) * inv_voxel_f64) as f32,
+        ];
+        let inv_voxel = 1.0 / voxel_f32;
+        let min_depth_vox = config.min_depth * inv_voxel;
+        let max_depth_vox = config.max_depth * inv_voxel;
+        let step_scale = volume.config().truncation * inv_voxel * 0.8;
+        let r = pose.r.map(|row| row.map(|v| v as f32));
+
+        for pixel in 0..rays.x.len() {
+            let rx = rays.x[pixel];
+            if rx.is_nan() {
                 continue;
             }
-            let per_depth = f64::from(ray.range_per_depth);
-            let local = [
-                f64::from(ray.x) / per_depth,
-                f64::from(ray.y) / per_depth,
-                1.0 / per_depth,
+            let inv_per_depth = rays.inv_range_per_depth[pixel];
+            let lx = rx * inv_per_depth;
+            let ly = rays.y[pixel] * inv_per_depth;
+            let lz = inv_per_depth;
+            let direction = [
+                r[0][0] * lx + r[0][1] * ly + r[0][2] * lz,
+                r[1][0] * lx + r[1][1] * ly + r[1][2] * lz,
+                r[2][0] * lx + r[2][1] * ly + r[2][2] * lz,
             ];
-            let direction = pose.rotate(local);
-            let at = |s: f64| {
-                [
-                    origin[0] + direction[0] * s,
-                    origin[1] + direction[1] * s,
-                    origin[2] + direction[2] * s,
-                ]
-            };
-            let mut s = f64::from(config.min_depth) * per_depth;
-            let mut end = f64::from(config.max_depth) * per_depth;
+            let rpd = rays.range_per_depth[pixel];
+            let mut s = min_depth_vox * rpd;
+            let mut end = max_depth_vox * rpd;
+            let mut inv_dir = [0.0f32; 3];
             // Only the stretch of the ray inside the allocated blocks.
             for axis in 0..3 {
                 let d = direction[axis];
                 if d.abs() < 1e-12 {
-                    if origin[axis] < lo[axis] || origin[axis] > hi[axis] {
-                        end = f64::NEG_INFINITY;
+                    if lo_rel[axis] > 0.0 || hi_rel[axis] < 0.0 {
+                        end = f32::NEG_INFINITY;
                     }
                     continue;
                 }
-                let (t0, t1) = ((lo[axis] - origin[axis]) / d, (hi[axis] - origin[axis]) / d);
+                let inv_d = 1.0 / d;
+                inv_dir[axis] = inv_d;
+                let (t0, t1) = (lo_rel[axis] * inv_d, hi_rel[axis] * inv_d);
                 s = s.max(t0.min(t1));
                 end = end.min(t0.max(t1));
             }
             if s >= end || s.is_nan() || end.is_nan() {
                 continue;
             }
-            let hit = march(
+            let hit = march_vox(
                 &mut lookup,
                 volume,
-                origin,
+                grid,
+                origin_block,
+                origin_voxel,
+                local_origin,
                 direction,
+                inv_dir,
                 s,
                 end,
-                block,
-                truncation,
-                min_step,
-                min_weight,
+                step_scale,
+                min_weight_code,
             );
             let Some(root) = hit else { continue };
-            let p = at(root);
-            let Some(sample) = lookup.sample(p, min_weight) else {
+            let p = [
+                local_origin[0] + direction[0] * root,
+                local_origin[1] + direction[1] * root,
+                local_origin[2] + direction[2] * root,
+            ];
+            let Some(sample) = lookup.sample_voxel(origin_voxel, p, min_weight_code) else {
                 continue;
             };
             // The gradient in the reference frame, rotated into the camera's.
             let g = sample.gradient;
-            let r = pose.r;
             let n = normalize([
-                (r[0][0] * f64::from(g[0]) + r[1][0] * f64::from(g[1]) + r[2][0] * f64::from(g[2]))
-                    as f32,
-                (r[0][1] * f64::from(g[0]) + r[1][1] * f64::from(g[1]) + r[2][1] * f64::from(g[2]))
-                    as f32,
-                (r[0][2] * f64::from(g[0]) + r[1][2] * f64::from(g[1]) + r[2][2] * f64::from(g[2]))
-                    as f32,
+                r[0][0] * g[0] + r[1][0] * g[1] + r[2][0] * g[2],
+                r[0][1] * g[0] + r[1][1] * g[1] + r[2][1] * g[2],
+                r[0][2] * g[0] + r[1][2] * g[1] + r[2][2] * g[2],
             ]);
-            view.depth[pixel] = (root / per_depth) as f32;
+            view.depth[pixel] = root * voxel_f32 * inv_per_depth;
             view.normals[pixel] = n;
             view.grey[pixel] = sample.grey;
         }
@@ -213,10 +326,222 @@ impl Raycaster {
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 mod rvv;
 
+/// Local-`f32` block-skipping ray march in voxel units (`block = 8.0` voxels,
+/// `min_step = 0.5` voxels) relative to `origin_block` / `origin_voxel`.
+#[allow(clippy::too_many_arguments)]
+fn march_vox(
+    lookup: &mut VoxelLookup<'_>,
+    volume: &TsdfVolume,
+    grid: &RayGrid,
+    origin_block: [i32; 3],
+    origin_voxel: [i32; 3],
+    local_origin: [f32; 3],
+    direction: [f32; 3],
+    inv_dir: [f32; 3],
+    start: f32,
+    end: f32,
+    step_scale: f32,
+    min_weight_code: u32,
+) -> Option<f32> {
+    const BLOCK_F32: f32 = BLOCK_SIDE as f32;
+    const INV_BLOCK_F32: f32 = 1.0 / BLOCK_F32;
+    let at = |s: f32| {
+        [
+            local_origin[0] + direction[0] * s,
+            local_origin[1] + direction[1] * s,
+            local_origin[2] + direction[2] * s,
+        ]
+    };
+    let first = at(start);
+    if !first
+        .iter()
+        .all(|&c| c.is_finite() && (c * INV_BLOCK_F32).abs() < 1e8)
+    {
+        return None;
+    }
+    let mut cell = [
+        floor_i32_f32(first[0] * INV_BLOCK_F32),
+        floor_i32_f32(first[1] * INV_BLOCK_F32),
+        floor_i32_f32(first[2] * INV_BLOCK_F32),
+    ];
+    let mut step = [0i32; 3];
+    let mut next = [f32::INFINITY; 3];
+    let mut delta = [f32::INFINITY; 3];
+    for axis in 0..3 {
+        let d = direction[axis];
+        if d > 1e-12 {
+            let inv_d = inv_dir[axis];
+            step[axis] = 1;
+            delta[axis] = BLOCK_F32 * inv_d;
+            next[axis] = start + ((cell[axis] as f32 + 1.0) * BLOCK_F32 - first[axis]) * inv_d;
+        } else if d < -1e-12 {
+            let inv_d = inv_dir[axis];
+            step[axis] = -1;
+            delta[axis] = -BLOCK_F32 * inv_d;
+            next[axis] = start + (cell[axis] as f32 * BLOCK_F32 - first[axis]) * inv_d;
+        }
+    }
+    let mut s = start;
+    let mut previous: Option<(f32, f32)> = None;
+    loop {
+        let exit = next[0].min(next[1]).min(next[2]).min(end);
+        let world_cell = [
+            origin_block[0].wrapping_add(cell[0]),
+            origin_block[1].wrapping_add(cell[1]),
+            origin_block[2].wrapping_add(cell[2]),
+        ];
+        let block_idx = if grid.active {
+            grid.get(world_cell)
+        } else {
+            lookup.block_index(world_cell)
+        };
+        if let Some(b) = block_idx {
+            let w_slice: &[u16; BLOCK_VOXELS] = volume.weight.block_slice(b).try_into().unwrap();
+            let t_slice: &[i16; BLOCK_VOXELS] = volume.tsdf.block_slice(b).try_into().unwrap();
+            let neighbours = &volume.neighbours[b];
+            let bx0 = cell[0] * BLOCK_SIDE as i32;
+            let by0 = cell[1] * BLOCK_SIDE as i32;
+            let bz0 = cell[2] * BLOCK_SIDE as i32;
+            while s < exit {
+                let px = local_origin[0] + direction[0] * s;
+                let py = local_origin[1] + direction[1] * s;
+                let pz = local_origin[2] + direction[2] * s;
+                let gx = px - 0.5;
+                let gy = py - 0.5;
+                let gz = pz - 0.5;
+                let rx = floor_i32_f32(gx);
+                let ry = floor_i32_f32(gy);
+                let rz = floor_i32_f32(gz);
+                let lx = rx - bx0;
+                let ly = ry - by0;
+                let lz = rz - bz0;
+                let sample_val = if (lx as u32) < 7 && (ly as u32) < 7 && (lz as u32) < 7 {
+                    let local = (lx as usize) | ((ly as usize) << 3) | ((lz as usize) << 6);
+                    if u32::from(w_slice[local]) >= min_weight_code
+                        && u32::from(w_slice[local + CORNER_OFFSETS[1]]) >= min_weight_code
+                        && u32::from(w_slice[local + CORNER_OFFSETS[2]]) >= min_weight_code
+                        && u32::from(w_slice[local + CORNER_OFFSETS[3]]) >= min_weight_code
+                        && u32::from(w_slice[local + CORNER_OFFSETS[4]]) >= min_weight_code
+                        && u32::from(w_slice[local + CORNER_OFFSETS[5]]) >= min_weight_code
+                        && u32::from(w_slice[local + CORNER_OFFSETS[6]]) >= min_weight_code
+                        && u32::from(w_slice[local + CORNER_OFFSETS[7]]) >= min_weight_code
+                    {
+                        let fx = gx - rx as f32;
+                        let fy = gy - ry as f32;
+                        let fz = gz - rz as f32;
+                        let v0 = f32::from(t_slice[local]);
+                        let v1 = f32::from(t_slice[local + CORNER_OFFSETS[1]]);
+                        let v2 = f32::from(t_slice[local + CORNER_OFFSETS[2]]);
+                        let v3 = f32::from(t_slice[local + CORNER_OFFSETS[3]]);
+                        let v4 = f32::from(t_slice[local + CORNER_OFFSETS[4]]);
+                        let v5 = f32::from(t_slice[local + CORNER_OFFSETS[5]]);
+                        let v6 = f32::from(t_slice[local + CORNER_OFFSETS[6]]);
+                        let v7 = f32::from(t_slice[local + CORNER_OFFSETS[7]]);
+                        let x00 = v0 + (v1 - v0) * fx;
+                        let x10 = v2 + (v3 - v2) * fx;
+                        let x01 = v4 + (v5 - v4) * fx;
+                        let x11 = v6 + (v7 - v6) * fx;
+                        let y0 = x00 + (x10 - x00) * fy;
+                        let y1 = x01 + (x11 - x01) * fy;
+                        Some((y0 + (y1 - y0) * fz) * INV_TSDF_SCALE)
+                    } else {
+                        None
+                    }
+                } else if ((lx + 1) as u32) <= 8 && ((ly + 1) as u32) <= 8 && ((lz + 1) as u32) <= 8
+                {
+                    let mut raw = [0.0f32; 8];
+                    let mut ok = true;
+                    for (corner, out) in raw.iter_mut().enumerate() {
+                        let cx = lx + (corner & 1) as i32;
+                        let cy = ly + ((corner >> 1) & 1) as i32;
+                        let cz = lz + ((corner >> 2) & 1) as i32;
+                        let slot = ((cx >> 3) + 1) + 3 * ((cy >> 3) + 1) + 9 * ((cz >> 3) + 1);
+                        let nb = neighbours[slot as usize];
+                        if nb == NO_BLOCK {
+                            ok = false;
+                            break;
+                        }
+                        let idx = (nb as usize) * BLOCK_VOXELS
+                            + ((cx & 7) as usize
+                                | (((cy & 7) as usize) << 3)
+                                | (((cz & 7) as usize) << 6));
+                        if u32::from(volume.weight[idx]) < min_weight_code {
+                            ok = false;
+                            break;
+                        }
+                        *out = f32::from(volume.tsdf[idx]);
+                    }
+                    if ok {
+                        let fx = gx - rx as f32;
+                        let fy = gy - ry as f32;
+                        let fz = gz - rz as f32;
+                        let x00 = raw[0] + (raw[1] - raw[0]) * fx;
+                        let x10 = raw[2] + (raw[3] - raw[2]) * fx;
+                        let x01 = raw[4] + (raw[5] - raw[4]) * fx;
+                        let x11 = raw[6] + (raw[7] - raw[6]) * fx;
+                        let y0 = x00 + (x10 - x00) * fy;
+                        let y1 = x01 + (x11 - x01) * fy;
+                        Some((y0 + (y1 - y0) * fz) * INV_TSDF_SCALE)
+                    } else {
+                        None
+                    }
+                } else {
+                    lookup.value_voxel(origin_voxel, [px, py, pz], min_weight_code)
+                };
+                let Some(value) = sample_val else {
+                    previous = None;
+                    s += 1.0;
+                    continue;
+                };
+                if value < 0.0 {
+                    let (s_prev, f_prev) = previous?;
+                    let mut root = s_prev + (s - s_prev) * f_prev / (f_prev - value);
+                    // One secant refinement against the sample at the root.
+                    if let Some(mid) = lookup.value_voxel(origin_voxel, at(root), min_weight_code) {
+                        root = if mid > 0.0 {
+                            root + (s - root) * mid / (mid - value)
+                        } else if mid < 0.0 {
+                            s_prev + (root - s_prev) * f_prev / (f_prev - mid)
+                        } else {
+                            root
+                        };
+                    }
+                    return Some(root);
+                }
+                previous = Some((s, value));
+                s += (value * step_scale).clamp(0.5, BLOCK_F32);
+            }
+        } else {
+            previous = None;
+            s = s.max(exit);
+        }
+        if exit >= end {
+            return None;
+        }
+        // On to the cell holding `s` (a long step may pass several).
+        while next[0].min(next[1]).min(next[2]) <= s {
+            let axis = if next[0] <= next[1] && next[0] <= next[2] {
+                0
+            } else if next[1] <= next[2] {
+                1
+            } else {
+                2
+            };
+            cell[axis] += step[axis];
+            next[axis] += delta[axis];
+            if next[axis] - delta[axis] >= end {
+                return None;
+            }
+        }
+    }
+}
+
 /// The first positive-to-negative crossing along `origin + s direction`
 /// (unit direction) for `s` in `[start, end]`, visiting the block grid
 /// cell by cell (Amanatides and Woo's traversal) and sampling only inside
 /// allocated blocks.
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+#[allow(clippy::too_many_arguments)]
 fn march(
     lookup: &mut VoxelLookup<'_>,
     volume: &TsdfVolume,
