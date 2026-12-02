@@ -141,7 +141,8 @@ fn propose_quad_supported_int(
     };
     let mut nx_arr = [0i32; 4];
     let mut ny_arr = [0i32; 4];
-    let mut thresh = [0i64; 4];
+    let mut lim = [0i32; 4];
+    let mut neg_lim = [0i32; 4];
     let mut row_c = [0i32; 4];
     let mut edges = [(0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32); 4];
     let min_y = component.min_y;
@@ -156,33 +157,34 @@ fn propose_quad_supported_int(
         if !prod.is_finite() || prod >= THRESH_CAP {
             return None;
         }
+        let t = prod as i64;
+        // Exact `floor(sqrt(t))`: since `t < 4.5e18 < (i32::MAX)^2`, `l` and
+        // `-l` both fit in `i32`, turning per-row `i64 * i64 <= t` checks into
+        // single `i32` comparisons with zero `f64` or `i64` multiplies per row.
+        let l_i32 = (t as u64).isqrt() as i32;
         nx_arr[k] = nx;
         ny_arr[k] = ny;
-        thresh[k] = prod as i64;
+        lim[k] = l_i32;
+        neg_lim[k] = -l_i32;
         // Pre-fold `ny * (min_y - a.y) - nx * a.x`; each subsequent row just
         // adds `ny`, so `sc_k = nx * px + row_c[k]`.
         row_c[k] = ny * (min_y - a.y) - nx * a.x;
         edges[k] = (a.x, a.y, b.x, b.y, dx, dy, l2);
     }
-    let near_row_x = |px: i32, py: i32, row_c: &[i32; 4]| -> bool {
-        let sc0 = nx_arr[0] * px + row_c[0];
-        let sc1 = nx_arr[1] * px + row_c[1];
-        let sc2 = nx_arr[2] * px + row_c[2];
-        let sc3 = nx_arr[3] * px + row_c[3];
+    let near_row_x = |px: i32, py: i32, rc: &[i32; 4]| -> bool {
+        let sc0 = nx_arr[0] * px + rc[0];
+        let sc1 = nx_arr[1] * px + rc[1];
+        let sc2 = nx_arr[2] * px + rc[2];
+        let sc3 = nx_arr[3] * px + rc[3];
         if sc0 <= 0 && sc1 <= 0 && sc2 <= 0 && sc3 <= 0 {
-            let s0 = i64::from(sc0);
-            let s1 = i64::from(sc1);
-            let s2 = i64::from(sc2);
-            let s3 = i64::from(sc3);
-            return s0 * s0 <= thresh[0]
-                || s1 * s1 <= thresh[1]
-                || s2 * s2 <= thresh[2]
-                || s3 * s3 <= thresh[3];
+            return sc0 >= neg_lim[0]
+                || sc1 >= neg_lim[1]
+                || sc2 >= neg_lim[2]
+                || sc3 >= neg_lim[3];
         }
         let sc = [sc0, sc1, sc2, sc3];
         for k in 0..4 {
-            let s = sc[k];
-            if s > 0 && i64::from(s) * i64::from(s) > thresh[k] {
+            if sc[k] > lim[k] {
                 return false;
             }
         }
@@ -198,8 +200,7 @@ fn propose_quad_supported_int(
                 let vy = py - by;
                 vx * vx + vy * vy <= eps_sq_i32
             } else {
-                let s = i64::from(sc[k]);
-                s * s <= thresh[k]
+                sc[k] >= neg_lim[k]
             };
             if ok {
                 return true;
@@ -207,6 +208,25 @@ fn propose_quad_supported_int(
         }
         false
     };
+    // Probe interior quarter/half rows first so concave non-quad components
+    // fail in O(1) instead of scanning from the top hull edge downward.
+    let n_rows = component.rows.len();
+    if n_rows >= 8 {
+        for idx in [n_rows >> 1, n_rows >> 2, (n_rows * 3) >> 2] {
+            let row = component.rows[idx];
+            let py = min_y + idx as i32;
+            let d = idx as i32;
+            let rc = [
+                row_c[0] + ny_arr[0] * d,
+                row_c[1] + ny_arr[1] * d,
+                row_c[2] + ny_arr[2] * d,
+                row_c[3] + ny_arr[3] * d,
+            ];
+            if !(near_row_x(i32::from(row[0]), py, &rc) && near_row_x(i32::from(row[1]), py, &rc)) {
+                return Some(false);
+            }
+        }
+    }
     for (py, row) in (min_y..).zip(component.rows.iter()) {
         if !(near_row_x(i32::from(row[0]), py, &row_c) && near_row_x(i32::from(row[1]), py, &row_c))
         {

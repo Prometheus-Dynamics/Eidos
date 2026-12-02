@@ -907,7 +907,7 @@ fn farthest_point_pair(points: &[PointI]) -> (usize, usize) {
     let span_x = i64::from(points[extrema[1]].x) - i64::from(points[extrema[0]].x);
     let span_y = i64::from(points[extrema[3]].y) - i64::from(points[extrema[2]].y);
     // Spans of at most `i16::MAX` (every image below 32768 pixels a side):
-    // the 28 distances fit 32-bit lanes, all at once on AArch64 NEON.
+    // the 28 distances fit 32-bit lanes, all at once on AArch64 NEON or x86 AVX2.
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     if span_x <= i64::from(i16::MAX) && span_y <= i64::from(i16::MAX) {
         let corner = extrema.map(|index| points[index]);
@@ -920,6 +920,17 @@ fn farthest_point_pair(points: &[PointI]) -> (usize, usize) {
             return (extrema[i].min(extrema[j]), extrema[i].max(extrema[j]));
         }
         return (0, 1);
+    }
+    #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+    if span_x <= i64::from(i16::MAX) && span_y <= i64::from(i16::MAX) {
+        let corner = extrema.map(|index| points[index]);
+        if let Some((max, pair)) = x86::extreme_pair_distances(&corner, &first) {
+            if i64::from(max) > squared_distance_i64(points[0], points[1]) {
+                let (i, j) = EXTREME_PAIRS[pair];
+                return (extrema[i].min(extrema[j]), extrema[i].max(extrema[j]));
+            }
+            return (0, 1);
+        }
     }
     if span_x <= i64::from(i16::MAX) && span_y <= i64::from(i16::MAX) {
         return farthest_extreme_pair(points, extrema, squared_distance_i32);

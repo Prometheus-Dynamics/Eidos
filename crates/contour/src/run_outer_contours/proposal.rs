@@ -82,7 +82,7 @@ where
 /// The offset of a component without row slots: its runs go to slot 0.
 /// Real offsets (`slot - first row`) stay well above `i32::MIN`, so they
 /// never meet it.
-const NO_SLOTS: i32 = i32::MIN;
+pub(crate) const NO_SLOTS: i32 = i32::MIN;
 
 type ProposalDecision = (u32, u8, Option<(u32, QuadCandidate)>);
 
@@ -208,7 +208,8 @@ impl ProposalScratch {
     }
 
     /// Adds every kept run (`kept[k]` of root `self.roots[k]`) to its row
-    /// slot: its start lowers the first x, its end raises the last x.
+    /// slot: its start lowers the first x, its end sets the last x (scan order
+    /// is strictly increasing in `x` along every row).
     #[inline]
     pub(crate) fn fill(&mut self, all_runs: &[RowRun], kept: &[(u32, u32)]) {
         if self.proposed.is_empty() {
@@ -235,19 +236,20 @@ impl ProposalScratch {
             #[allow(unsafe_code)]
             // SAFETY: `idx < all_runs.len()` and `r < offset.len()` checked above.
             let (run, base) = unsafe { (*runs_ptr.add(idx), *off_ptr.add(r)) };
-            let at = if base == NO_SLOTS {
-                0usize
+            let raw_at = base.wrapping_add(y as i32) as usize;
+            let at = if (base != NO_SLOTS) & (raw_at < slots_len) {
+                raw_at
             } else {
-                (base + y as i32) as usize
+                0usize
             };
-            if at >= slots_len {
-                continue;
-            }
             #[allow(unsafe_code)]
-            // SAFETY: `at < slots.len()` checked above.
+            // SAFETY: `at < slots.len()` (`slots.len() >= 1`).
             let slot = unsafe { &mut *slots_ptr.add(at) };
-            slot[0] = slot[0].min(run.start_x);
-            slot[1] = slot[1].max(run.end_x - 1);
+            // Widen to `u32` so LLVM emits branchless `cmovb`; kept runs on a
+            // row are strictly ordered left-to-right, so `slot[1]` is always
+            // the latest `end_x - 1`.
+            slot[0] = u32::from(slot[0]).min(u32::from(run.start_x)) as u16;
+            slot[1] = run.end_x - 1;
         }
     }
 
@@ -305,16 +307,7 @@ impl ProposalScratch {
             return;
         }
         // Every run is written, the count moves for walked ones.
-        walk.resize(kept.len(), (0, 0));
-        walk_roots.resize(kept.len(), 0);
-        let mut walked = 0usize;
-        for (&entry, &root) in kept.iter().zip(&roots[..kept.len()]) {
-            walk[walked] = entry;
-            walk_roots[walked] = root;
-            walked += usize::from(decision[root as usize] == 0);
-        }
-        walk.truncate(walked);
-        walk_roots.truncate(walked);
+        filter_walk_runs(kept, &roots[..kept.len()], decision, walk, walk_roots);
     }
 
     /// Parallel [`Self::classify`] dispatching proposal classification across
@@ -472,16 +465,7 @@ impl ProposalScratch {
         if *all_walk {
             return;
         }
-        walk.resize(kept.len(), (0, 0));
-        walk_roots.resize(kept.len(), 0);
-        let mut walked = 0usize;
-        for (&entry, &root) in kept.iter().zip(&roots[..kept.len()]) {
-            walk[walked] = entry;
-            walk_roots[walked] = root;
-            walked += usize::from(decision[root as usize] == 0);
-        }
-        walk.truncate(walked);
-        walk_roots.truncate(walked);
+        filter_walk_runs(kept, &roots[..kept.len()], decision, walk, walk_roots);
     }
 
     /// The accepted proposals and the runs to walk (in scan order) with their
@@ -517,6 +501,44 @@ pub(crate) type WalkParts<'a> = (
     &'a mut [u8],
 );
 
+/// Branchless compaction of `kept` / `roots` to only entries with
+/// `decision[root] == 0`, eliminating per-run bounds checks.
+#[inline]
+fn filter_walk_runs(
+    kept: &[(u32, u32)],
+    roots: &[u32],
+    decision: &[u8],
+    walk: &mut Vec<(u32, u32)>,
+    walk_roots: &mut Vec<u32>,
+) {
+    let n = kept.len().min(roots.len());
+    if walk.len() < n {
+        walk.resize(n, (0, 0));
+    }
+    if walk_roots.len() < n {
+        walk_roots.resize(n, 0);
+    }
+    let walk_ptr = walk.as_mut_ptr();
+    let wroots_ptr = walk_roots.as_mut_ptr();
+    let dec_ptr = decision.as_ptr();
+    let dec_len = decision.len();
+    let mut walked = 0usize;
+    for (&entry, &root) in kept[..n].iter().zip(&roots[..n]) {
+        let r = root as usize;
+        #[allow(unsafe_code)]
+        // SAFETY: `walked < n <= walk.len(), walk_roots.len()`, and `r < dec_len`
+        // is guarded before reading `dec_ptr`.
+        unsafe {
+            *walk_ptr.add(walked) = entry;
+            *wroots_ptr.add(walked) = root;
+            let keep = r < dec_len && *dec_ptr.add(r) == 0;
+            walked += usize::from(keep);
+        }
+    }
+    walk.truncate(walked);
+    walk_roots.truncate(walked);
+}
+
 /// The convex hull of the rows' extreme pixels, in the traced contours'
 /// winding, starting at the first row's first pixel; collinear points are
 /// dropped. The rows are y-monotone with first x <= last x, so the hull is
@@ -532,52 +554,67 @@ fn hull_of_rows_with(
     hull: &mut Vec<PointI>,
     cross_nonneg: impl Fn(PointI, PointI, PointI) -> bool,
 ) {
+    debug_assert!(hull.is_empty() && rows.len() >= 2);
     let max_pts = rows.len() * 2 + 1;
     if hull.capacity() < max_pts {
-        hull.reserve(max_pts - hull.len());
+        hull.reserve(max_pts);
     }
+    let ptr = hull.as_mut_ptr();
+    let mut len = 0usize;
     let last_y = min_y + rows.len() as i32 - 1;
-    for (idx, row) in rows.iter().enumerate() {
-        let p = PointI {
-            x: i32::from(row[0]),
-            y: min_y + idx as i32,
-        };
-        while hull.len() >= 2 && cross_nonneg(hull[hull.len() - 2], hull[hull.len() - 1], p) {
-            hull.pop();
+    #[allow(unsafe_code)]
+    // SAFETY: `hull` was cleared and reserved for at least `rows.len() * 2 + 1`
+    // elements. The left chain writes at most `rows.len()` points, `last[1]` at
+    // most 1, and the right chain at most `rows.len() - 1` points, so `len`
+    // never exceeds `2 * rows.len() < max_pts` and every `len - 1`/`len - 2`
+    // read is guarded by `len >= 2` / `len > left >= 2` / `len >= 3`.
+    unsafe {
+        for (idx, row) in rows.iter().enumerate() {
+            let p = PointI {
+                x: i32::from(row[0]),
+                y: min_y + idx as i32,
+            };
+            while len >= 2 && cross_nonneg(*ptr.add(len - 2), *ptr.add(len - 1), p) {
+                len -= 1;
+            }
+            *ptr.add(len) = p;
+            len += 1;
         }
-        hull.push(p);
-    }
-    let left = hull.len();
-    if last[1] != last[0] {
-        hull.push(PointI {
-            x: i32::from(last[1]),
-            y: last_y,
-        });
-    }
-    for (rev_idx, row) in rows.iter().rev().skip(1).enumerate() {
-        let p = PointI {
-            x: i32::from(row[1]),
-            y: last_y - 1 - rev_idx as i32,
-        };
-        while hull.len() > left && cross_nonneg(hull[hull.len() - 2], hull[hull.len() - 1], p) {
-            hull.pop();
+        let left = len;
+        if last[1] != last[0] {
+            *ptr.add(len) = PointI {
+                x: i32::from(last[1]),
+                y: last_y,
+            };
+            len += 1;
         }
-        hull.push(p);
-    }
-    if first[1] == first[0] {
-        // The top row's last pixel is its first, already the hull's start.
-        hull.pop();
-    }
-    // A closing vertex collinear with its neighbours (the wrap at the
-    // start) goes, as in a monotone chain.
-    while hull.len() >= 3 && cross_nonneg(hull[hull.len() - 2], hull[hull.len() - 1], hull[0]) {
-        hull.pop();
+        for (rev_idx, row) in rows.iter().rev().skip(1).enumerate() {
+            let p = PointI {
+                x: i32::from(row[1]),
+                y: last_y - 1 - rev_idx as i32,
+            };
+            while len > left && cross_nonneg(*ptr.add(len - 2), *ptr.add(len - 1), p) {
+                len -= 1;
+            }
+            *ptr.add(len) = p;
+            len += 1;
+        }
+        if first[1] == first[0] {
+            // The top row's last pixel is its first, already the hull's start.
+            len -= 1;
+        }
+        // A closing vertex collinear with its neighbours (the wrap at the
+        // start) goes, as in a monotone chain.
+        while len >= 3 && cross_nonneg(*ptr.add(len - 2), *ptr.add(len - 1), *ptr) {
+            len -= 1;
+        }
+        hull.set_len(len);
     }
     // Down the first pixels and up the last ones has negative doubled area
     // (sum of x_i y_(i+1) - x_(i+1) y_i, y down) whenever there are three
     // vertices or more; the traced contours wind the other way from the
     // same first point.
-    if hull.len() >= 3 {
+    if len >= 3 {
         hull[1..].reverse();
     }
 }

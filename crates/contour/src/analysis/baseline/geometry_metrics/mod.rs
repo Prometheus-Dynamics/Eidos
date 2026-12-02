@@ -244,7 +244,9 @@ fn farthest_from_line(points: &[PointI], dx: f32, dy: f32, line_term: f32) -> (f
         not(all(feature = "neon", target_arch = "aarch64")),
         not(target_pointer_width = "32")
     ))]
-    let (mut max, mut index, offset) = {
+    let (mut max, mut index, offset) = if points.len() < LINE_LANES {
+        (0.0f32, 0usize, 0usize)
+    } else {
         let chunks = points.chunks_exact(LINE_LANES);
         let offset = points.len() - chunks.remainder().len();
         let mut lane_max = [0.0f32; LINE_LANES];
@@ -367,7 +369,9 @@ pub(crate) fn open_path_length(points: &[PointI]) -> f32 {
     }
     #[cfg(all(feature = "x86", target_arch = "x86_64"))]
     {
-        if let Some(sum) = x86::open_path_length(points) {
+        if points.len() >= 16
+            && let Some(sum) = x86::open_path_length(points)
+        {
             return sum;
         }
     }
@@ -376,20 +380,29 @@ pub(crate) fn open_path_length(points: &[PointI]) -> f32 {
     #[allow(unreachable_code)]
     let mut sum = 0.0f32;
     for pair in points.windows(2) {
-        let dx = ((pair[0].x as f32) - (pair[1].x as f32)).abs();
-        let dy = ((pair[0].y as f32) - (pair[1].y as f32)).abs();
-        // 8-connected contour chains are strictly axis-aligned or 45-degree
-        // diagonal; handle them without calling `sqrt`.
-        let seg = if dx == 0.0 {
-            dy
-        } else if dy == 0.0 {
-            dx
-        } else if dx == dy {
-            dx * core::f32::consts::SQRT_2
-        } else {
-            (dx * dx + dy * dy).sqrt()
-        };
-        sum += seg;
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+        {
+            let dx = (pair[0].x as f32) - (pair[1].x as f32);
+            let dy = (pair[0].y as f32) - (pair[1].y as f32);
+            sum += (dx * dx + dy * dy).sqrt();
+        }
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+        {
+            let dx = ((pair[0].x as f32) - (pair[1].x as f32)).abs();
+            let dy = ((pair[0].y as f32) - (pair[1].y as f32)).abs();
+            // 8-connected contour chains are strictly axis-aligned or 45-degree
+            // diagonal; handle them without calling `sqrt`.
+            let seg = if dx == 0.0 {
+                dy
+            } else if dy == 0.0 {
+                dx
+            } else if dx == dy {
+                dx * core::f32::consts::SQRT_2
+            } else {
+                (dx * dx + dy * dy).sqrt()
+            };
+            sum += seg;
+        }
     }
     sum
 }

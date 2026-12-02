@@ -832,8 +832,8 @@ pub(crate) fn trace_run_outer_contours_filtered_with<S: ComponentSink>(
         return report;
     }
 
-    // Gather only kept components' runs in scan order without allocating
-    // `run_count` capacity for rejected clutter runs.
+    // Gather only kept components' runs in scan order without touching
+    // `all_runs` or `slots` for rejected clutter runs.
     let kept_runs = gather_kept_runs(
         offsets,
         height,
@@ -2312,6 +2312,8 @@ impl BitPlanes {
     /// reload them.
     fn paint_runs(&mut self, all_runs: &[RowRun], kept: &[(u32, u32)]) {
         let words_per_row = self.words_per_row;
+        let height = self.last_size.1;
+        let max_col = words_per_row * 64 - 1;
         let foreground = self.foreground.as_mut_slice();
         #[cfg(target_pointer_width = "32")]
         #[allow(unsafe_code)]
@@ -2328,10 +2330,14 @@ impl BitPlanes {
                 let Some(&run) = all_runs.get(index as usize) else {
                     continue;
                 };
-                let row = (y as usize + 1) * words32_per_row;
+                let y_usize = y as usize;
                 let (start, last) = (usize::from(run.start_x) + 1, usize::from(run.end_x));
+                if y_usize >= height || start > last || last >= max_col {
+                    continue;
+                }
+                let row = (y_usize + 1) * words32_per_row;
                 let (first_word, last_word) = (row + (start >> 5), row + (last >> 5));
-                if first_word > last_word || last_word >= fg_len {
+                if last_word >= fg_len {
                     continue;
                 }
                 let low_mask = u32::MAX << (start & 31);
@@ -2370,15 +2376,19 @@ impl BitPlanes {
             let runs_len = all_runs.len();
             for &(index, y) in kept {
                 let idx = index as usize;
-                if idx >= runs_len {
+                let y_usize = y as usize;
+                if idx >= runs_len || y_usize >= height {
                     continue;
                 }
                 // SAFETY: Checked `idx < runs_len`.
                 let run = unsafe { *runs_ptr.add(idx) };
-                let row = (y as usize + 1) * words_per_row;
                 let (start, last) = (usize::from(run.start_x) + 1, usize::from(run.end_x));
+                if start > last || last >= max_col {
+                    continue;
+                }
+                let row = (y_usize + 1) * words_per_row;
                 let (first_word, last_word) = (row + (start >> 6), row + (last >> 6));
-                if first_word > last_word || last_word >= fg_len {
+                if last_word >= fg_len {
                     continue;
                 }
                 let low_mask = u64::MAX << (start & 63);
@@ -2410,9 +2420,13 @@ impl BitPlanes {
             *bytes = (u64::from_le_bytes(*bytes) | bits).to_le_bytes();
         };
         for &(index, y) in kept {
+            let y_usize = y as usize;
             let run = all_runs[index as usize];
-            let row = (y as usize + 1) * words_per_row;
             let (start, last) = (usize::from(run.start_x) + 1, usize::from(run.end_x));
+            if y_usize >= height || start > last || last >= max_col {
+                continue;
+            }
+            let row = (y_usize + 1) * words_per_row;
             let (first_word, last_word) = (row + start / 64, row + last / 64);
             let low_mask = u64::MAX << (start % 64);
             let high_mask = u64::MAX >> (63 - last % 64);
@@ -2636,6 +2650,10 @@ impl BitPlanes {
         let foreground = self.foreground.as_slice();
         let fg_ptr = foreground.as_ptr();
         let fg_len = foreground.len();
+        let start_byte = start_bit.saturating_sub(1) >> 3;
+        if start_bit == 0 || start_byte < pitch || start_byte + pitch + 1 >= fg_len {
+            return;
+        }
         let table = if COMPACT_FLASH_STEPS {
             None
         } else {
@@ -2644,9 +2662,42 @@ impl BitPlanes {
         let mut current_bit = start_bit;
         let (mut x, mut y) = start;
         let mut back = first_direction;
-        let mut incoming = 8usize;
-        let mut previous = 9usize;
-        let mut len = 0usize;
+        // Peel iteration 0 so the hot loop tracks only `back` and `prev_back`
+        // (eliminating a live `incoming` register): for step k >= 2,
+        // `dir_{k-1} == dir_{k-2}` iff `back_k == back_{k-1}`.
+        let (dir0, next_bit0) = if let Some(table) = table {
+            let step_code = table[((window << 3) | back) & (STEP_TABLE_LEN - 1)];
+            (
+                (step_code & 7) as usize,
+                current_bit.wrapping_add_signed((step_code >> 3) as isize),
+            )
+        } else {
+            let dir =
+                usize::from(NEXT_DIRECTION[((window << 3) | back) & (STEP_TABLE_LEN - 1)] & 7);
+            (dir, current_bit.wrapping_add_signed(bit_deltas[dir]))
+        };
+        chain[0] = PointI { x, y };
+        if next_bit0 == start_bit && current_bit == first_bit {
+            points.push(PointI { x, y });
+            return;
+        }
+        back = (dir0 + 4) & 7;
+        let mut prev_back = 8usize;
+        current_bit = next_bit0;
+        let (dx0, dy0) = DIRECTIONS[dir0];
+        x += dx0;
+        y += dy0;
+        debug_assert!(
+            current_bit > 0
+                && ((current_bit - 1) >> 3) >= pitch
+                && ((current_bit - 1) >> 3) + pitch + 1 < fg_len
+        );
+        #[allow(unsafe_code)]
+        // SAFETY: Same border-padding invariant as the loop body below.
+        {
+            window = unsafe { window_at_ptr_unchecked(fg_ptr, pitch, current_bit) };
+        }
+        let mut len = 1usize;
         'walk: loop {
             let buffer = chain.as_mut_slice();
             loop {
@@ -2662,7 +2713,7 @@ impl BitPlanes {
                     );
                     (dir, current_bit.wrapping_add_signed(bit_deltas[dir]))
                 };
-                let index = len - usize::from(incoming == previous);
+                let index = len - usize::from(back == prev_back);
                 let Some(slot) = buffer.get_mut(index) else {
                     break;
                 };
@@ -2671,14 +2722,28 @@ impl BitPlanes {
                 if next_bit == start_bit && current_bit == first_bit {
                     break 'walk;
                 }
+                prev_back = back;
                 back = (direction + 4) & 7;
-                previous = incoming;
-                incoming = direction;
                 current_bit = next_bit;
                 let (dx, dy) = DIRECTIONS[direction];
                 x += dx;
                 y += dy;
-                window = window_at_ptr(fg_ptr, fg_len, pitch, current_bit);
+                debug_assert!(
+                    current_bit > 0
+                        && ((current_bit - 1) >> 3) >= pitch
+                        && ((current_bit - 1) >> 3) + pitch + 1 < fg_len
+                );
+                #[allow(unsafe_code)]
+                // SAFETY: `paint_runs` only sets bits on interior rows
+                // `1..=height` and interior columns `1..=pitch*8 - 2`, leaving
+                // a 1-pixel zero border on all four sides and a spare trailing
+                // byte in `foreground`. `start_bit` was validated above and
+                // every step advances strictly to a set foreground bit, so
+                // `byte >= pitch` and `byte + pitch + 1 < fg_len` hold at
+                // every step.
+                {
+                    window = unsafe { window_at_ptr_unchecked(fg_ptr, pitch, current_bit) };
+                }
             }
             let grown = chain.len() * 2;
             chain.resize(grown, PointI { x: 0, y: 0 });
@@ -2767,29 +2832,39 @@ impl BitPlanes {
 #[inline(always)]
 fn window_at_ptr(ptr: *const u8, fg_len: usize, pitch: usize, bit: usize) -> usize {
     let left = bit - 1;
-    let (byte, shift) = (left >> 3, left & 7);
+    let byte = left >> 3;
     if byte < pitch || byte + pitch + 1 >= fg_len {
         return 0;
     }
     #[allow(unsafe_code)]
-    // SAFETY: Verified `byte >= pitch` and `byte + pitch + 1 < fg_len`,
-    // so `byte - pitch`, `byte`, `byte + pitch`, and `+ 1` are all in bounds.
+    // SAFETY: Verified `byte >= pitch` and `byte + pitch + 1 < fg_len`.
+    unsafe {
+        window_at_ptr_unchecked(ptr, pitch, bit)
+    }
+}
+
+/// Unchecked 8-neighbour foreground window read.
+///
+/// # Safety
+/// `bit >= 1`, `byte = (bit - 1) >> 3` must satisfy `byte >= pitch` and
+/// `byte + pitch + 1 < foreground.len()`.
+#[inline(always)]
+#[allow(unsafe_code)]
+unsafe fn window_at_ptr_unchecked(ptr: *const u8, pitch: usize, bit: usize) -> usize {
+    let left = bit - 1;
+    let (byte, shift) = (left >> 3, left & 7);
     unsafe {
         #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         {
-            // Branchless unaligned 16-bit loads eliminate the 25% byte-boundary
-            // misprediction (`shift <= 5`) on architectures with fast unaligned
-            // `u16` loads.
-            let r0 = (usize::from(u16::from_le(
-                ptr.add(byte - pitch).cast::<u16>().read_unaligned(),
-            )) >> shift)
-                & 0b111;
-            let r1 = (usize::from(u16::from_le(ptr.add(byte).cast::<u16>().read_unaligned()))
+            // Branchless unaligned 16-bit loads from a single base pointer `p`
+            // keep register pressure low and eliminate byte-boundary branches.
+            let p = ptr.add(byte);
+            let r0 = (usize::from(u16::from_le(p.sub(pitch).cast::<u16>().read_unaligned()))
                 >> shift)
                 & 0b111;
-            let r2 = (usize::from(u16::from_le(
-                ptr.add(byte + pitch).cast::<u16>().read_unaligned(),
-            )) >> shift)
+            let r1 = (usize::from(u16::from_le(p.cast::<u16>().read_unaligned())) >> shift) & 0b111;
+            let r2 = (usize::from(u16::from_le(p.add(pitch).cast::<u16>().read_unaligned()))
+                >> shift)
                 & 0b111;
             r0 | ((r1 & 1) << 3) | ((r1 & 4) << 2) | (r2 << 5)
         }

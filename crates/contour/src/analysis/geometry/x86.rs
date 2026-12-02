@@ -67,23 +67,145 @@ fn saturating_sub(a: __m256i, b: __m256i) -> __m256i {
 #[inline]
 #[target_feature(enable = "avx2")]
 fn reduce(v: __m256i, min: bool) -> i32 {
-    let mut lanes = [0i32; 8];
-    // SAFETY: a plain store of eight lanes into an eight-lane array.
-    unsafe { _mm256_storeu_si256(lanes.as_mut_ptr().cast(), v) };
+    let lo = _mm256_castsi256_si128(v);
+    let hi = _mm256_extracti128_si256::<1>(v);
     if min {
-        lanes.into_iter().min().unwrap_or(i32::MAX)
+        let m = _mm_min_epi32(lo, hi);
+        let m = _mm_min_epi32(m, _mm_shuffle_epi32::<0x4E>(m));
+        let m = _mm_min_epi32(m, _mm_shuffle_epi32::<0xB1>(m));
+        _mm_cvtsi128_si32(m)
     } else {
-        lanes.into_iter().max().unwrap_or(i32::MIN)
+        let m = _mm_max_epi32(lo, hi);
+        let m = _mm_max_epi32(m, _mm_shuffle_epi32::<0x4E>(m));
+        let m = _mm_max_epi32(m, _mm_shuffle_epi32::<0xB1>(m));
+        _mm_cvtsi128_si32(m)
     }
 }
 
 #[inline]
 #[target_feature(enable = "avx2")]
 fn reduce_index(v: __m256i) -> u32 {
-    let mut lanes = [0u32; 8];
-    // SAFETY: a plain store of eight lanes into an eight-lane array.
-    unsafe { _mm256_storeu_si256(lanes.as_mut_ptr().cast(), v) };
-    lanes.into_iter().min().unwrap_or(u32::MAX)
+    let lo = _mm256_castsi256_si128(v);
+    let hi = _mm256_extracti128_si256::<1>(v);
+    let m = _mm_min_epu32(lo, hi);
+    let m = _mm_min_epu32(m, _mm_shuffle_epi32::<0x4E>(m));
+    let m = _mm_min_epu32(m, _mm_shuffle_epi32::<0xB1>(m));
+    _mm_cvtsi128_si32(m) as u32
+}
+
+/// Involution mapping logical corner index `0..8` to the lane order produced
+/// by `_mm256_shuffle_ps::<0x88>` / `0xdd` on two 4-point loads.
+const CORNER_ORDER: [i32; 8] = [0, 1, 4, 5, 2, 3, 6, 7];
+
+/// The 28 pairs `(i, j)`, `i < j < 8`, in `farthest_extreme_pair` order,
+/// padded to 32 lanes (4 AVX2 vectors) with `(0, 0)` dummy lanes (whose
+/// identical indices force their distance to 0), with each index remapped
+/// through [`CORNER_ORDER`] so a single `vpermd` gathers from `xs`/`ys`/`ids`.
+const PAIR_TABLES: ([[i32; 8]; 4], [[i32; 8]; 4]) = {
+    let mut a = [0i32; 32];
+    let mut b = [0i32; 32];
+    let (mut i, mut k) = (0usize, 0usize);
+    while i < 8 {
+        let mut j = i + 1;
+        while j < 8 {
+            a[k] = CORNER_ORDER[i];
+            b[k] = CORNER_ORDER[j];
+            k += 1;
+            j += 1;
+        }
+        i += 1;
+    }
+    let mut first = [[0i32; 8]; 4];
+    let mut second = [[0i32; 8]; 4];
+    let mut group = 0;
+    while group < 4 {
+        let mut lane = 0;
+        while lane < 8 {
+            first[group][lane] = a[group * 8 + lane];
+            second[group][lane] = b[group * 8 + lane];
+            lane += 1;
+        }
+        group += 1;
+    }
+    (first, second)
+};
+
+/// For `farthest_extreme_pair` when the extremes' box has both sides at most
+/// `i16::MAX`: every squared distance is at most `2 * 32767^2 < 2^31` and
+/// exact in 32-bit lanes. Evaluates all 28 pairs of the eight `corner` points
+/// in four branchless AVX2 vectors (a pair of one index twice counting 0);
+/// returns the largest squared distance and the first pair position reaching
+/// it, or `None` without AVX2.
+pub(super) fn extreme_pair_distances(
+    corner: &[PointI; 8],
+    extrema: &[u32; 8],
+) -> Option<(u32, usize)> {
+    if !avx2() {
+        return None;
+    }
+    // SAFETY: AVX2 is present (checked above); `corner` and `extrema` have 8 elements.
+    Some(unsafe { pair_scan(corner, extrema) })
+}
+
+#[target_feature(enable = "avx2")]
+unsafe fn pair_scan(corner: &[PointI; 8], extrema: &[u32; 8]) -> (u32, usize) {
+    unsafe {
+        let base = corner.as_ptr().cast::<i32>();
+        let low = _mm256_castsi256_ps(_mm256_loadu_si256(base.cast()));
+        let high = _mm256_castsi256_ps(_mm256_loadu_si256(base.add(8).cast()));
+        let xs = _mm256_castps_si256(_mm256_shuffle_ps::<0x88>(low, high));
+        let ys = _mm256_castps_si256(_mm256_shuffle_ps::<0xdd>(low, high));
+        let order = _mm256_loadu_si256(CORNER_ORDER.as_ptr().cast());
+        let ids = _mm256_permutevar8x32_epi32(_mm256_loadu_si256(extrema.as_ptr().cast()), order);
+
+        let mut distances = [_mm256_setzero_si256(); 4];
+        for group in 0..4 {
+            let idx_a = _mm256_loadu_si256(PAIR_TABLES.0[group].as_ptr().cast());
+            let idx_b = _mm256_loadu_si256(PAIR_TABLES.1[group].as_ptr().cast());
+            let dx = _mm256_sub_epi32(
+                _mm256_permutevar8x32_epi32(xs, idx_a),
+                _mm256_permutevar8x32_epi32(xs, idx_b),
+            );
+            let dy = _mm256_sub_epi32(
+                _mm256_permutevar8x32_epi32(ys, idx_a),
+                _mm256_permutevar8x32_epi32(ys, idx_b),
+            );
+            let sq = _mm256_add_epi32(_mm256_mullo_epi32(dx, dx), _mm256_mullo_epi32(dy, dy));
+            let same = _mm256_cmpeq_epi32(
+                _mm256_permutevar8x32_epi32(ids, idx_a),
+                _mm256_permutevar8x32_epi32(ids, idx_b),
+            );
+            distances[group] = _mm256_andnot_si256(same, sq);
+        }
+
+        let m01 = _mm256_max_epu32(distances[0], distances[1]);
+        let m23 = _mm256_max_epu32(distances[2], distances[3]);
+        let m = _mm256_max_epu32(m01, m23);
+        let m128 = _mm_max_epu32(_mm256_castsi256_si128(m), _mm256_extracti128_si256::<1>(m));
+        let m128 = _mm_max_epu32(m128, _mm_shuffle_epi32::<0x4E>(m128));
+        let m128 = _mm_max_epu32(m128, _mm_shuffle_epi32::<0xB1>(m128));
+        let max = _mm_cvtsi128_si32(m128) as u32;
+        let target = _mm256_set1_epi32(max as i32);
+
+        let m0 = _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpeq_epi32(
+            distances[0],
+            target,
+        ))) as u32;
+        let m1 = _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpeq_epi32(
+            distances[1],
+            target,
+        ))) as u32;
+        let m2 = _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpeq_epi32(
+            distances[2],
+            target,
+        ))) as u32;
+        let m3 = _mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpeq_epi32(
+            distances[3],
+            target,
+        ))) as u32;
+        let mask = (m0 | (m1 << 8) | (m2 << 16) | (m3 << 24)) & 0x0FFF_FFFF;
+        (max, mask.trailing_zeros() as usize)
+    }
 }
 
 /// Group `group`'s x, y, x + y and x - y lanes (points in `ORDER`).
@@ -282,5 +404,60 @@ mod tests {
                 }
             },
         );
+    }
+
+    #[test]
+    fn x86_extreme_pair_distances_match_scalar() {
+        assert!(super::avx2(), "the x86 lane runs on AVX2 hosts");
+        let mut state = 0xd1b5_4a32_d192_ed03u64;
+        let mut next = |bound: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % bound
+        };
+        for case in 0..4000 {
+            let mut corner = [PointI { x: 0, y: 0 }; 8];
+            let mut extrema = [0u32; 8];
+            let spread = match case % 4 {
+                0 => 4,
+                1 => 300,
+                2 => 32_000,
+                _ => 1,
+            };
+            let base_x = next(2000) as i32 - 1000;
+            let base_y = next(2000) as i32 - 1000;
+            for k in 0..8 {
+                corner[k] = PointI {
+                    x: base_x + next(spread) as i32,
+                    y: base_y + next(spread) as i32,
+                };
+                extrema[k] = next(if case % 5 == 0 { 4 } else { 16 }) as u32;
+            }
+            let mut best_dist = 0u32;
+            let mut best_pair = 0usize;
+            let mut p = 0usize;
+            for i in 0..8 {
+                for j in (i + 1)..8 {
+                    let dist = if extrema[i] == extrema[j] {
+                        0
+                    } else {
+                        let dx = corner[i].x - corner[j].x;
+                        let dy = corner[i].y - corner[j].y;
+                        (dx * dx + dy * dy) as u32
+                    };
+                    if dist > best_dist {
+                        best_dist = dist;
+                        best_pair = p;
+                    }
+                    p += 1;
+                }
+            }
+            assert_eq!(
+                super::extreme_pair_distances(&corner, &extrema),
+                Some((best_dist, best_pair)),
+                "case {case}"
+            );
+        }
     }
 }
