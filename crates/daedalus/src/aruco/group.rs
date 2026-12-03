@@ -260,11 +260,14 @@ fn build_untracked_group(
         (sp("quads", "min_side"), Literal::Int(0)),
     ]);
 
+    let edge_policies: &'static [(StagePort, EdgePolicy)] =
+        leak_slice(vec![(sp("mask_prep", "frame"), EdgePolicy::LatestOnly)]);
+
     let group_def: &'static GroupDef = Box::leak(Box::new(GroupDef {
         id,
         stages: group_stages,
         connects,
-        edge_policies: &[],
+        edge_policies,
         inputs: leak_slice(inputs),
         outputs,
         consts,
@@ -578,7 +581,10 @@ fn build_tracked_group(
         sp("second_refine", "detections"),
         sp("second_fine_windows", "detections"),
     ];
-    let optional_frame_stages = [
+    let latest_only_frame_stages = [
+        "plan",
+        "windows",
+        "fine_windows",
         "second_decode",
         "second_validate",
         "second_refine",
@@ -600,7 +606,7 @@ fn build_tracked_group(
                 (to, policy)
             })
             .chain(
-                optional_frame_stages
+                latest_only_frame_stages
                     .into_iter()
                     .map(|stage| (sp(stage, "frame"), EdgePolicy::LatestOnly)),
             )

@@ -60,9 +60,10 @@ fn tick(
     Option<Arc<CalibrationReport>>,
 ) {
     let ctx = Ctx::new();
+    let pyramid = eidos_daedalus::pyramid::FramePyramid::from_frame(common::styx_frame(&frame));
     let (view, _coverage, views, _tilt, calibration, report) = calibration_camera(
         &ctx,
-        &common::styx_frame(&frame),
+        &pyramid,
         target,
         None,
         solve,

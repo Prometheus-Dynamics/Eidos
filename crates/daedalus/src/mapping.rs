@@ -83,6 +83,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::aruco::Dictionary;
 use crate::frames::{StyxFrame, foreign_entry, read_frame};
+use crate::pyramid::FramePyramid;
 use crate::retry::Retry;
 use crate::support::{OutputPool, frame_size, node_error};
 use crate::types::{
@@ -1667,7 +1668,7 @@ fn log_output(
 )]
 #[allow(clippy::type_complexity)]
 pub fn mapping_live_map(
-    frame: &StyxFrame,
+    frame: &FramePyramid,
     calibration: Option<&CameraCalibration>,
     detections: Option<Arc<Detections>>,
     rejected: Option<Arc<RejectedMarkers>>,
@@ -1690,6 +1691,8 @@ pub fn mapping_live_map(
     ),
     Fault,
 > {
+    let pyramid = frame;
+    let frame = pyramid.frame();
     let calibration = calibration.copied();
     let extrinsics = extrinsics.copied();
     let layout = layout.cloned();
@@ -1903,22 +1906,13 @@ pub fn mapping_live_map(
         state.inject -= 1;
         Err(mapping::MapError::Internal("injected mapper fault".into()))
     } else {
-        // Without a companion, the half-size level a tag stage of this graph
-        // built for the frame (the same box reduction the mapper would build)
-        // is taken instead of building it again.
-        // Only a frame of this build with `()` metadata shares levels (see
-        // `FrameRead::levels_not_shared`); the mapper builds the others' own.
-        let shared_half = read
-            .level_key()
-            .ok()
-            .and_then(|lease| crate::aruco::shared_level(lease, 1));
-        // The frame is read in place and held by the mapper, which reads it
-        // as the previous frame on the next tick: nothing is copied.
+        // The half-size 2x2 box level built once per frame by
+        // `eidos:pyramid.build` (`PYRAMID-ONCE`) is shared directly on the
+        // `FramePyramid` value for every frame kind (including non-`()`
+        // metadata and foreign frames), with no process-global mutex.
         let held = map_frame(frame, &mut state.foreign).map_err(node_error)?;
         let input = mapping::FrameInput::held(t_ns, held);
-        // The half-size level the mapper reads as a box reduction: the shared
-        // level is a box built here.
-        let input = match shared_half.as_deref() {
+        let input = match pyramid.trusted_box_level1() {
             Some(level) => input.with_trusted_half(level),
             None => input,
         };

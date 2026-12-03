@@ -334,45 +334,6 @@ pub fn lease_of(frame: &StyxFrame) -> Result<FrameLease, EidosError> {
         })
 }
 
-/// The identity of one frame in this build: its pool, the buffer in that
-/// pool and the buffer's generation. Two leases of one frame give equal
-/// identities; a buffer refilled with another frame (a new acquire or a
-/// renew) gives a new generation, so the id, the timestamp and the buffer's
-/// address may all repeat without two frames meeting.
-pub(crate) struct FrameIdentity {
-    /// Holds the pool's allocation (not a buffer: every buffer goes back to
-    /// the pool as usual), so a later pool cannot take its address and be
-    /// taken for it.
-    pool: styx_frame::FramePool<()>,
-    buffer: usize,
-    generation: u64,
-}
-
-impl FrameIdentity {
-    pub(crate) fn of(frame: &FrameLease) -> Self {
-        Self {
-            pool: frame.pool(),
-            buffer: frame.buffer_index(),
-            generation: frame.generation(),
-        }
-    }
-
-    /// Whether `frame` is a later frame of the buffer this identity names:
-    /// the buffer was refilled since, so the named frame is gone.
-    pub(crate) fn is_older_frame_of(&self, frame: &FrameLease) -> bool {
-        frame.buffer_index() == self.buffer
-            && frame.generation() != self.generation
-            && frame.is_of(&self.pool)
-    }
-
-    /// Whether `frame` is the frame this identity names.
-    pub(crate) fn is(&self, frame: &FrameLease) -> bool {
-        frame.buffer_index() == self.buffer
-            && frame.generation() == self.generation
-            && frame.is_of(&self.pool)
-    }
-}
-
 /// `frame`'s size in pixels, through the frame interface (any build).
 pub fn styx_frame_size(frame: &StyxFrame) -> (u32, u32) {
     let entry = frame.entry();

@@ -2,7 +2,7 @@
 
 One list for the `next` line. `next` was cut from dev 66b14d66 on 2026-11-21. The port (A1 to A10, with the follow-up fixes) is committed and goes out with the gate-green push of 2026-11-23; the DO queue below is the order from there.
 
-**Targets.** Eidos builds on Styx `next` 6d749278 and Daedalus `next` 5693f67d, the pair Styx pins, with Lemnos e37e50c2 as Styx/Daedalus pin them (moved 2026-12-03 from Styx 4e90ca47 / Daedalus a98ae944 / Lemnos c2950b2a). Eidos uses the Daedalus rev that Styx pins, so the graph holds one Daedalus and one type registry; the two pins move together, only as a pair.
+**Targets.** Eidos builds on Styx `next` 8a4155a2 and Daedalus `next` 56aec232, the pair Styx pins, with Lemnos e37e50c2 as Styx/Daedalus pin them (moved 2026-12-03 from Styx 6d749278 / Daedalus 5693f67d). Eidos uses the Daedalus rev that Styx pins, so the graph holds one Daedalus and one type registry; the two pins move together, only as a pair.
 
 **Detail behind section A.** The scope note it cited was deleted with the scratch area in the 2026-11-23 cleanup; section A is done except the items still open below, and each open item carries its own detail.
 
@@ -40,7 +40,7 @@ Next (coordinator 2026-11-29), in order:
    - stage timing back on Daedalus node metrics (B10);
    - [x] B15: `step` back on the 10 fields via `#[port(min, max, step)]` and the catalog step half restored in `tests/catalog.rs`;
    - stale "companion" wording fixed (`tracked_config.rs`, `docs/daedalus.md`); the graph-overhead benches re-baselined.
-3. PYRAMID-ONCE (under A10).
+3. [x] PYRAMID-ONCE (under A10, done 2026-12-03).
 4. The following pair (feed_typed type check, codec conversions, the `#[node]` plugin export): fill the plugin node table (A7).
 5. FOLLOWUPS (approved 2026-11-22; the list is this line): fast PR gate vs milestone qemu gate; emulated-lane test runtime; workspace and test-binary consolidation; file-size split of mega-files; drop wgpu from CPU-only eidos-daedalus once B6 lands. (Item 3, one `CpuRead` per op with a `Copy` `RowSlice` in kernels, landed with the op-icount fixes.)
 6. [x] C1 GATE-BOUNDS: landed (`a653abac`, `66424647`).
@@ -173,18 +173,15 @@ Dependency order. The site counts come from the scope note.
   - Blocked by: A1.
   - Done 2026-11-21: moved `daedalus-accel` (`5a1404c`) in-repo at `crates/accel`, dropped external git pin, updated `scripts/ci-accel.sh`, `docs/accel/eidos-ops.toml`, and `crates/accel-registry/src/tables.rs`.
 
-- [ ] **A10. Pyramids (decision 1)**
-  - State: `eidos_frame::pyramid` (box levels) landed 2026-11-23; PYRAMID-ONCE below is what is left (DO-3).
+- [x] **A10. Pyramids (decision 1)**
+  - State: Done 2026-12-03 (`eidos_frame::pyramid` + `eidos_daedalus::pyramid::FramePyramid`, `eidos:pyramid.build`, `eidos:pyramid.from_hardware`, all 11 pyramid readers switched, `SHARED_LEVELS` deleted).
   - What: Eidos's own pyramid and level op, and the value that carries levels with a frame through graphs (see A5.4). It may build on `styx_simd::box2_row` for the downscale row.
   - Why: Styx `next` leaves pyramids to graph work, and the detectors, motion and mapping use levels.
   - Done when: every former companion or pyramid user reads Eidos levels, and detector and tracking outputs are byte-identical to dev.
   - Blocked by: A5.4.
-  - Removed on next (2026-11-23): the always-off `host_pyramid` stub in crates/daedalus/src/mapping.rs (returned an empty Vec, so the mapper's calibrator was never handed levels; it builds its own half level). Comes back as PYRAMID-ONCE below.
-  - [ ] **PYRAMID-ONCE.** One Eidos pyramid value per frame, built once, pool-backed, planner-placed conversion from styx:frame, read by level k by detectors/mapper/LK/dense; replaces SHARED_LEVELS and the four separate downscales; bit-identical 2x2 box.
-    - How: `#[node(.., conversion(cost = ..), state(..))]` from the frame type the nodes read (`styx:frame`) to the pyramid type; every reader borrows `&Pyramid` so Daedalus's CONVERT-ONCE (0ceb8b08) shares one conversion and one state per source output; each reader's edge is latest_only or per_tick (a FIFO would hold pool levels).
-    - Done when: outputs bit-identical (goldens do not move); level buffers from a fixed pool, an empty pool is a counted skip, never an allocation or a block; plain styx:frame readers unchanged; the cost shows as the conversion's own node-metrics time; Explain `added` shows the one shared node with its readers.
-    - After it, separate and off by default: the hardware isp_second standing in for level 1, labelled and measured against the box result.
-    - Blocked by: DO-2.
+  - Removed on next (2026-11-23): the always-off `host_pyramid` stub in crates/daedalus/src/mapping.rs (returned an empty Vec, so the mapper's calibrator was never handed levels; it builds its own half level). Replaced by PYRAMID-ONCE below.
+  - [x] **PYRAMID-ONCE.** One Eidos pyramid value per frame, built once, pool-backed, planner-placed conversion from styx:frame, read by level k by detectors/mapper/LK/dense; replaces SHARED_LEVELS and the four separate downscales; bit-identical 2x2 box.
+    - Done 2026-12-03 (`4d0e8ea4` + reader switch): `FramePyramid` (`eidos:frame_pyramid`, `CopyRule::Refused`), fixed-pool `eidos:pyramid.build` (`conversion(cost = 10)`, `metrics(build_ns, pool_misses)`, counted skip on empty pool with 0 alloc/0 block), off-by-default hardware `eidos:pyramid.from_hardware` (`Level1Source::HardwareIsp`, ready for Styx `P3` `isp_second`); all 11 pyramid readers (`mask_prep`, `mask_prep_runs`, 7 `tracked_*` stages, `calibration.camera`, `mapping.live_map`) borrow `&FramePyramid`; `SHARED_LEVELS` + `FrameIdentity` deleted; plain `styx:frame` readers untouched; `tests/pyramid_once.rs` pins `Explain.added` showing 1 inserted `eidos:pyramid.build` fanning out to multiple readers.
 
 - [ ] **A11. Static and shared build forms**
   - What: the build forms carried over from the architecture leap, redone for the loader plugin and the in-process crates.

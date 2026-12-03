@@ -40,8 +40,9 @@ use eidos_detectors::calibration_target::{
 use serde::{Deserialize, Serialize};
 
 use crate::aruco::{Dictionary, LevelSource};
-use crate::frames::{StyxFrame, read_frame};
+use crate::frames::read_frame;
 use crate::mapping::LensSetting;
+use crate::pyramid::FramePyramid;
 use crate::support::{frame_size, node_error};
 use crate::types::{
     BOOL_TYPE, CAMERA_PRIOR_TYPE, CameraCalibration, CameraPrior, CameraUncertainty,
@@ -536,7 +537,7 @@ pub fn judge_views(session: &mut TargetSession, found: &[TargetView]) -> Calibra
 #[allow(clippy::type_complexity)]
 pub fn calibration_camera(
     _ctx: &Ctx,
-    frame: &StyxFrame,
+    frame: &FramePyramid,
     target: Option<CalibrationTarget>,
     prior: Option<CameraPrior>,
     solve: Option<bool>,
@@ -555,7 +556,9 @@ pub fn calibration_camera(
     ),
     Fault,
 > {
-    let frame = read_frame(frame).map_err(node_error)?;
+    let pyramid = frame;
+    let frame = read_frame(pyramid.frame()).map_err(node_error)?;
+    let level1 = pyramid.read_level1().map_err(node_error)?;
     let (width, height) = frame_size(&frame.frame_ref());
     let solve_now = rising(solve, &mut state.solve_high);
     let reset_now = rising(reset, &mut state.reset_high);
@@ -598,7 +601,14 @@ pub fn calibration_camera(
         None => view.reason = Some("no_target".to_owned()),
         Some(detector) => {
             let (level, _) = source
-                .select_read(&frame, None, 1, true)
+                .select_pyramid(
+                    &frame,
+                    level1.as_ref(),
+                    pyramid.level1_source(),
+                    None,
+                    1,
+                    true,
+                )
                 .map_err(node_error)?;
             let found = detector
                 .detect_ref(frame.frame_ref(), level)

@@ -156,7 +156,10 @@ fn stage_nodes_carry_typed_ports_and_config_ranges() {
         assert_eq!(port_key(e, e.decl.outputs, output), output_key, "{id}");
     }
     let mask = entry(&registry, ids::MASK_PREP);
-    assert_eq!(port_key(mask, mask.decl.inputs, "frame"), "styx:frame");
+    assert_eq!(
+        port_key(mask, mask.decl.inputs, "frame"),
+        eidos_daedalus::pyramid::FRAME_PYRAMID_TYPE_KEY
+    );
     let radius = find_input(mask, "radius");
     assert_eq!(radius.default, Some(Literal::Int(3)));
     let radius_rule = find_rule(mask, "radius").expect("radius rule");

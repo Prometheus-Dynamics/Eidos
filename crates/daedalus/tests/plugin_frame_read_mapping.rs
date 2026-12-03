@@ -17,6 +17,7 @@ use common::alloc::{CountingAllocator, allocations_during, exclusive};
 use eidos_daedalus::mapping::{
     MapDelta, MapPose, MapTrajectory, MappingState, mapping_live_map as mapping_live_map_impl,
 };
+use eidos_daedalus::pyramid::FramePyramid;
 use plugin_frame::{KINDS, kinds};
 
 #[global_allocator]
@@ -46,9 +47,10 @@ fn run(kind: usize) -> (Vec<Tick>, Vec<u64>) {
             .into_iter()
             .nth(kind)
             .expect("one of the kinds");
+        let pyramid = FramePyramid::from_frame(frame);
         let (count, result) = allocations_during(|| {
             mapping_live_map_impl(
-                &frame,
+                &pyramid,
                 calibration.as_ref(),
                 None,
                 None,

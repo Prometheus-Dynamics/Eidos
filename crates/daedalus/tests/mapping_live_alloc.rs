@@ -45,9 +45,10 @@ fn tags_and_the_live_map_allocate_nothing_once_warm() {
     let mut counts = Vec::new();
     for tick in 0..(WARM_SWEEPS + MEASURED_SWEEPS) * 2 * SWEEP {
         let image = mapping_scene::frame_at(position(tick), tick);
+        let pyramid = eidos_daedalus::pyramid::FramePyramid::from_frame(common::styx_frame(&image));
         let (count, result) = allocations_during(|| {
             mapping_live_map(
-                &common::styx_frame(&image),
+                &pyramid,
                 calibration.as_ref(),
                 None,
                 None,

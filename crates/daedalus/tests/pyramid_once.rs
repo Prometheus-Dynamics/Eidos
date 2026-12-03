@@ -5,11 +5,12 @@ mod common;
 use common::alloc::{CountingAllocator, allocations_during, exclusive};
 use common::{marker_scene, visible_bytes};
 use daedalus::layers::graph::GraphBody;
+use daedalus::layers::planner::explain::explain_plan;
 use daedalus::prelude::{Config, LoadOptions, LoadedHost, node, plan};
 use daedalus_cpu::CpuBackend;
 use eidos_aruco::ArucoDictionaryKind;
 use eidos_core::FrameLease;
-use eidos_daedalus::frames::styx_frame;
+use eidos_daedalus::frames::{StyxFrame, read_frame, styx_frame};
 use eidos_daedalus::ids;
 use eidos_daedalus::pyramid::{
     FramePyramid, LEVEL_STRIDE_ALIGNMENT, Level1Source, PyramidBuilderState,
@@ -49,6 +50,17 @@ fn read_l1_sum(pyramid: &FramePyramid) -> u64 {
         }
     }
     sum
+}
+
+#[node(
+    id = "test:pyramid.read_frame_width",
+    inputs("frame"),
+    outputs("width"),
+    shareable
+)]
+fn read_frame_width(frame: &StyxFrame) -> u32 {
+    let read = read_frame(frame).expect("frame read");
+    read.frame_ref().luma_rows().expect("luma").row_bytes() as u32
 }
 
 #[test]
@@ -200,4 +212,60 @@ fn pyramid_from_hardware_pairs_isp_second_level1_and_validates_size() {
     // Wrong dimensions are refused with WRONG_HARDWARE_LEVEL_SIZE.
     let err = pyramid_from_hardware(&styx_full, &styx_full).unwrap_err();
     assert_eq!(err.reason, WRONG_HARDWARE_LEVEL_SIZE);
+}
+
+#[test]
+fn planner_inserts_one_pyramid_build_for_multiple_readers_leaving_frame_readers_direct() {
+    let _exclusive = exclusive();
+    let mut registry = common::registry();
+    registry.register(&READ_FRAME_WIDTH_NODE).expect("register");
+
+    let mut b = common::TestGraph::new();
+    b.host_frame_input("frame", false);
+    b.host_input("width", "u32", false);
+    // Three distinct Eidos pyramid readers wired directly to `styx:frame`,
+    // plus one plain `styx:frame` reader.
+    b.add_node(ids::MASK_PREP, "mask");
+    b.add_node(ids::CALIBRATION_CAMERA, "calib");
+    b.add_node(ids::LIVE_MAP, "map");
+    b.add_node("test:pyramid.read_frame_width", "plain");
+    b.from_host("frame", "mask", "frame");
+    b.from_host("frame", "calib", "frame");
+    b.from_host("frame", "map", "frame");
+    b.from_host("frame", "plain", "frame");
+    b.to_host("plain", "width", "width");
+
+    let body: GraphBody = b.build();
+    let planned =
+        plan(&body, &registry, &[&CpuBackend], &Config::default()).expect("plan multi-reader");
+    let explain = explain_plan(&planned);
+
+    let pyramid_adds: Vec<_> = explain
+        .added
+        .iter()
+        .filter(|a| a.id == ids::PYRAMID_BUILD)
+        .collect();
+    assert_eq!(
+        pyramid_adds.len(),
+        1,
+        "planner must insert exactly one eidos:pyramid.build conversion node; got: {:?}",
+        explain.added
+    );
+    let added = pyramid_adds[0];
+    assert_eq!(
+        added.readers.len(),
+        3,
+        "inserted pyramid conversion must fan out to all 3 pyramid readers (and not plain frame readers); got: {:?}",
+        added.readers
+    );
+
+    // Load and execute one tick to verify runtime execution with the planner-inserted conversion.
+    let mut loaded = LoadedHost::load(planned, LoadOptions::default()).expect("load");
+    let frame = scene(0);
+    let styx = styx_frame(frame).expect("styx");
+    let host = loaded.host();
+    host.feed_foreign("frame", styx.handle()).expect("feed");
+    host.step().expect("step");
+    let width = host.take_copy::<u32>("width").expect("take").expect("w");
+    assert_eq!(width, 320);
 }

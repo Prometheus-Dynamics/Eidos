@@ -61,6 +61,7 @@ use daedalus_types::{TypeExpr, TypeKey, Typed};
 use eidos_core::EidosError;
 
 use crate::frames::{StyxFrame, read_frame, styx_frame_size};
+use crate::pyramid::FramePyramid;
 use eidos_detectors::aruco::{
     FINE_FULL_SEARCH_MAX_AREA, FINE_RELEASE_SIDE, FullSearchReason,
     LossSearch as TrackerLossSearch, TagTracker, TrackRoi, TrackWindowSearch, TrackedDetections,
@@ -267,7 +268,7 @@ pub struct TrackPlanState {
 )]
 #[allow(clippy::type_complexity)]
 pub fn track_plan(
-    frame: &StyxFrame,
+    frame: &FramePyramid,
     config: TrackedGroupConfig,
     state: &mut TrackPlanState,
 ) -> Result<
@@ -276,7 +277,7 @@ pub fn track_plan(
         Option<StyxFrame>,
         Option<Arc<TrackWindows>>,
         Option<Arc<TrackWindows>>,
-        Option<StyxFrame>,
+        Option<FramePyramid>,
         Option<Arc<Quads>>,
         Option<Arc<TrackWindows>>,
         Option<Arc<TrackWindows>>,
@@ -334,7 +335,8 @@ pub fn track_plan(
             reason: "track plan state missing",
         });
     };
-    let read = read_frame(frame).map_err(node_error)?;
+    let read = read_frame(frame.frame()).map_err(node_error)?;
+    let level1_read = frame.read_level1().map_err(node_error)?;
     let (frame_width, frame_height) = frame_size(&read.frame_ref());
     track.lock_fine_seen()?.clear();
     let mut tracker = track.lock()?;
@@ -343,7 +345,14 @@ pub fn track_plan(
     }
     let change = if tracker.config().change_threshold > 0.0 {
         let (level, _) = source
-            .select_read(&read, None, config.pyramid_level, config.downscale_missing)
+            .select_pyramid(
+                &read,
+                level1_read.as_ref(),
+                frame.level1_source(),
+                None,
+                config.pyramid_level,
+                config.downscale_missing,
+            )
             .map_err(node_error)?;
         track
             .lock_detector()?
@@ -353,8 +362,8 @@ pub fn track_plan(
         None
     };
     let plan = tracker.plan_frame(frame_width, frame_height, change);
-    let (full_frame, planned, probation) = if plan.full_search.is_some() {
-        (Some(frame.clone()), None, None)
+    let (full_frame, search_frame, planned, probation) = if plan.full_search.is_some() {
+        (Some(frame.frame().clone()), Some(frame.clone()), None, None)
     } else {
         let max_windows = tracker.config().max_tracks;
         let planned = windows.fill::<Fault>(
@@ -399,9 +408,8 @@ pub fn track_plan(
                 Ok(())
             },
         )?);
-        (None, Some(planned), probation)
+        (None, None, Some(planned), probation)
     };
-    let search_frame = full_frame.clone();
     // The coarse pass and the band run only on the frames that can have
     // them. Without the level at hand its size is not known here, and the
     // stages decide.
@@ -551,7 +559,7 @@ impl TrackWindowsConfig {
 )]
 #[allow(clippy::too_many_arguments)]
 pub fn track_windows(
-    frame: &StyxFrame,
+    frame: &FramePyramid,
     windows: Option<&TrackWindows>,
     full_quads: Option<Arc<Quads>>,
     _sliced_quads: Option<Arc<Quads>>,
@@ -561,8 +569,8 @@ pub fn track_windows(
 ) -> Result<Option<Arc<Quads>>, Fault> {
     let mask = config.mask();
     let quads = config.quads();
-    // The shared frame, for its level shared across the stages.
-    let shared_frame = read_frame(frame).map_err(node_error)?;
+    let shared_frame = read_frame(frame.frame()).map_err(node_error)?;
+    let level1_read = frame.read_level1().map_err(node_error)?;
     let Some(windows) = windows else {
         return Ok(full_quads);
     };
@@ -605,8 +613,10 @@ pub fn track_windows(
         )
     });
     let (level, placement) = source
-        .select_read(
+        .select_pyramid(
             &shared_frame,
+            level1_read.as_ref(),
+            frame.level1_source(),
             None,
             mask.pyramid_level,
             mask.downscale_missing,
@@ -676,7 +686,7 @@ pub struct TrackLossState {
 )]
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn track_loss(
-    frame: &StyxFrame,
+    frame: &FramePyramid,
     track: &TrackState,
     windows: &TrackWindows,
     detections: &Detections,
@@ -686,9 +696,9 @@ pub fn track_loss(
     state: &mut TrackLossState,
 ) -> Result<
     (
-        Option<StyxFrame>,
+        Option<FramePyramid>,
         Option<Arc<TrackWindows>>,
-        Option<StyxFrame>,
+        Option<FramePyramid>,
         bool,
     ),
     Fault,
@@ -798,13 +808,14 @@ pub struct TrackProbationState {
 )]
 #[allow(clippy::type_complexity)]
 pub fn track_probation(
-    frame: &StyxFrame,
+    frame: &FramePyramid,
     track: &TrackState,
     probation: &TrackWindows,
     state: &mut TrackProbationState,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), Fault> {
-    // The shared frame, for its level shared across the stages.
-    let shared_frame = read_frame(frame).map_err(node_error)?;
+    let shared_frame = read_frame(frame.frame()).map_err(node_error)?;
+    let level1_read = frame.read_level1().map_err(node_error)?;
+    let level1_source = frame.level1_source();
     let frame = shared_frame.frame_ref();
     let TrackProbationState {
         source,
@@ -819,8 +830,10 @@ pub fn track_probation(
         return outputs.fill(out, frame_size(&frame));
     }
     let (level, _) = source
-        .select_read(
+        .select_pyramid(
             &shared_frame,
+            level1_read.as_ref(),
+            level1_source,
             None,
             probation.pyramid_level,
             probation.downscale_missing,
@@ -894,7 +907,7 @@ pub struct TrackCoarseState {
 )]
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn track_coarse(
-    frame: &StyxFrame,
+    frame: &FramePyramid,
     track: &TrackState,
     windows: &TrackWindows,
     second_pass: Option<bool>,
@@ -911,8 +924,9 @@ pub fn track_coarse(
     ),
     Fault,
 > {
-    // The shared frame, for its level shared across the stages.
-    let shared_frame = read_frame(frame).map_err(node_error)?;
+    let shared_frame = read_frame(frame.frame()).map_err(node_error)?;
+    let level1_read = frame.read_level1().map_err(node_error)?;
+    let level1_source = frame.level1_source();
     let frame = shared_frame.frame_ref();
     // Not due, or the frame runs a second pass (`detectors.track_loss`).
     if track.lock()?.plan().full_search.is_some()
@@ -933,8 +947,10 @@ pub fn track_coarse(
         refined,
     } = state;
     let (level, _) = source
-        .select_read(
+        .select_pyramid(
             &shared_frame,
+            level1_read.as_ref(),
+            level1_source,
             None,
             windows.pyramid_level,
             windows.downscale_missing,
@@ -1123,7 +1139,7 @@ pub struct TrackFineWindowsState {
 )]
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn track_fine_windows(
-    frame: &StyxFrame,
+    frame: &FramePyramid,
     track: &TrackState,
     windows: Option<&TrackWindows>,
     full_frame: Option<&StyxFrame>,
@@ -1132,8 +1148,9 @@ pub fn track_fine_windows(
     refined_corners: Arc<RefinedCorners>,
     state: &mut TrackFineWindowsState,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), Fault> {
-    // The shared frame, for its level shared across the stages.
-    let shared_frame = read_frame(frame).map_err(node_error)?;
+    let shared_frame = read_frame(frame.frame()).map_err(node_error)?;
+    let level1_read = frame.read_level1().map_err(node_error)?;
+    let level1_source = frame.level1_source();
     let frame = shared_frame.frame_ref();
     let mut tracker = track.lock()?;
     if !tracker.tracks().iter().any(|track| track.full_res) {
@@ -1161,8 +1178,10 @@ pub fn track_fine_windows(
         // the ones that read nothing on the level.
         Some(windows) => {
             let (level, _) = source
-                .select_read(
+                .select_pyramid(
                     &shared_frame,
+                    level1_read.as_ref(),
+                    level1_source,
                     None,
                     windows.pyramid_level,
                     windows.downscale_missing,
@@ -1228,7 +1247,7 @@ pub struct TrackFineBandState {
 )]
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn track_fine_band(
-    frame: &StyxFrame,
+    frame: &FramePyramid,
     track: &TrackState,
     windows: &TrackWindows,
     second_pass: Option<bool>,
@@ -1241,8 +1260,9 @@ pub fn track_fine_band(
     ),
     Fault,
 > {
-    // The shared frame, for its level shared across the stages.
-    let shared_frame = read_frame(frame).map_err(node_error)?;
+    let shared_frame = read_frame(frame.frame()).map_err(node_error)?;
+    let level1_read = frame.read_level1().map_err(node_error)?;
+    let level1_source = frame.level1_source();
     let frame = shared_frame.frame_ref();
     if track.lock()?.plan().full_search.is_some() || second_pass.unwrap_or(false) {
         return Ok((None, None, None));
@@ -1253,8 +1273,10 @@ pub fn track_fine_band(
         outputs,
     } = state;
     let (level, _) = source
-        .select_read(
+        .select_pyramid(
             &shared_frame,
+            level1_read.as_ref(),
+            level1_source,
             None,
             windows.pyramid_level,
             windows.downscale_missing,

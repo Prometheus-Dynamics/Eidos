@@ -258,6 +258,8 @@ const ENTRIES: &[Entry] = &[
         "filter",
     ),
     node("filter.pyramid", "Gaussian pyramid", "filter"),
+    node("pyramid.build", "Frame pyramid", "filter"),
+    node("pyramid.from_hardware", "Hardware pyramid", "filter"),
     node("filter.recursive_gaussian", "Recursive Gaussian", "filter"),
     node(
         "filter.row_ring_mean_stddev_normalize",

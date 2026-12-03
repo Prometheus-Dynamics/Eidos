@@ -23,6 +23,7 @@ use eidos_daedalus::frames::{
     LEVELS_NOT_SHARED_FOREIGN_FD, LEVELS_NOT_SHARED_FOREIGN_HOST, LEVELS_NOT_SHARED_METADATA,
     StyxFrame, read_frame,
 };
+use eidos_daedalus::pyramid::FramePyramid;
 use eidos_detectors::calibration_target::{CharucoBoard, TargetDetector};
 use plugin_frame::{
     HostMeta, host_meta, host_meta_lease, kinds, mask_has_structure, relay, relay_with, unit,
@@ -78,7 +79,8 @@ fn mask_of_half_level(frame: &FrameLease) -> Vec<u8> {
 /// a stage of its own, as another graph's stage would be.
 fn node_mask(frame: &StyxFrame) -> Vec<u8> {
     let mut state = MaskPrepState::default();
-    let mask = mask_prep(frame, None, MaskPrepConfig::default(), &mut state).expect("mask prep");
+    let pyramid = FramePyramid::from_frame(frame.clone());
+    let mask = mask_prep(&pyramid, None, MaskPrepConfig::default(), &mut state).expect("mask prep");
     assert_eq!(mask.placement.level, 1);
     let mask = visible_bytes(mask.mask.as_frame());
     assert!(
@@ -150,7 +152,10 @@ fn steady_ticks_on_unshared_frames_allocate_nothing() {
         ("lease<HostMeta>", host_meta as fn(&FrameLease) -> StyxFrame),
         ("other build", |frame: &FrameLease| relay(unit(frame))),
     ] {
-        let values: Vec<StyxFrame> = frames.iter().map(make).collect();
+        let values: Vec<FramePyramid> = frames
+            .iter()
+            .map(|f| FramePyramid::from_frame(make(f)))
+            .collect();
         let mut state = MaskPrepState::default();
         let config = MaskPrepConfig::default();
         for value in &values {

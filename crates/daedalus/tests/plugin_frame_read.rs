@@ -37,6 +37,7 @@ use eidos_daedalus::feature_tracks::{
 };
 use eidos_daedalus::frames::StyxFrame;
 use eidos_daedalus::mapping::MapPose;
+use eidos_daedalus::pyramid::FramePyramid;
 use eidos_daedalus::templates::{DetectorTemplate, detector_graph, ports};
 use eidos_daedalus::types::{CameraCalibration, Detections, RefinedCorners, RejectedMarkers};
 use eidos_detectors::calibration_target::CharucoBoard;
@@ -152,9 +153,10 @@ fn mask_prep_reads_every_kind_of_frame() {
             values
                 .iter()
                 .map(|frame| {
-                    let mask = mask_prep(frame, None, config, &mut state)
+                    let pyramid = FramePyramid::from_frame(frame.clone());
+                    let mask = mask_prep(&pyramid, None, config, &mut state)
                         .unwrap_or_else(|fault| panic!("{name}: mask_prep: {fault:?}"));
-                    let runs = mask_prep_runs(frame, None, config, &mut runs_state)
+                    let runs = mask_prep_runs(&pyramid, None, config, &mut runs_state)
                         .unwrap_or_else(|fault| panic!("{name}: mask_prep_runs: {fault:?}"));
                     (
                         visible_bytes(mask.mask.as_frame()),
@@ -187,7 +189,7 @@ fn mask_prep_reads_a_level_of_every_kind() {
         |name, levels| {
             let mut state = MaskPrepState::default();
             let mut runs_state = MaskPrepRunsState::default();
-            let frame = plugin_frame::unit(frame);
+            let frame = FramePyramid::from_frame(plugin_frame::unit(frame));
             let level = &levels[0];
             let mask = mask_prep(&frame, Some(level), config, &mut state)
                 .unwrap_or_else(|fault| panic!("{name}: mask_prep: {fault:?}"));
@@ -282,9 +284,10 @@ fn calibration_on_every_kind(frames: &[FrameLease], target: CalibrationTarget) {
             values
                 .iter()
                 .map(|frame| {
+                    let pyramid = FramePyramid::from_frame(frame.clone());
                     let (view, coverage, views, _tilt, calibration, _report) = calibration_camera(
                         &ctx,
-                        frame,
+                        &pyramid,
                         Some(target.clone()),
                         None,
                         None,
