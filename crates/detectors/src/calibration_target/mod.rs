@@ -13,6 +13,7 @@
 
 mod board;
 mod charuco;
+mod charuco_geometry;
 mod chessboard;
 mod image;
 pub mod targets;

@@ -257,6 +257,230 @@ pub(crate) fn refine_corner(
     })
 }
 
+/// Reusable small-patch buffers for [`refine_corner_luma`], avoiding any
+/// full-frame float copy or full-frame Gaussian blur.
+#[derive(Default)]
+pub(crate) struct LocalBlurScratch {
+    kernel: Vec<f32>,
+    kernel_sigma: f64,
+    radius: i64,
+    horiz: Vec<f32>,
+    patch: Vec<f32>,
+    w1d: Vec<f64>,
+}
+
+impl LocalBlurScratch {
+    /// Ensures the 1D separable Gaussian kernel matches `sigma`.
+    pub(crate) fn prepare_kernel(&mut self, sigma: f64) {
+        if self.kernel.is_empty() || self.kernel_sigma.to_bits() != sigma.to_bits() {
+            self.kernel.clear();
+            self.kernel_sigma = sigma;
+            if !sigma.is_finite() || sigma <= 0.0 {
+                self.radius = 0;
+                self.kernel.push(1.0);
+                return;
+            }
+            let radius = (3.0 * sigma).ceil().max(1.0) as i64;
+            self.radius = radius;
+            let inv_2s2 = -0.5 / (sigma * sigma);
+            let mut sum = 0.0f64;
+            let mut raw = Vec::with_capacity((2 * radius + 1) as usize);
+            for i in -radius..=radius {
+                let v = ((i * i) as f64 * inv_2s2).exp();
+                raw.push(v);
+                sum += v;
+            }
+            let inv_sum = 1.0 / sum;
+            for v in raw {
+                self.kernel.push((v * inv_sum) as f32);
+            }
+        }
+    }
+
+    /// Fills `self.patch` with the blurred `pw x pw` window (`pw = 2 * half + 3`)
+    /// covering `[cx - half - 1 ..= cx + half + 1] x [cy - half - 1 ..= cy + half + 1]`,
+    /// bit-equivalent to `Gray::from_luma(luma).blur(sigma)` with edge clamping.
+    fn fill_patch(&mut self, luma: &BorrowedLuma<'_>, cx: i64, cy: i64, half: i64) -> usize {
+        let pw_i = 2 * half + 3;
+        let pw = pw_i as usize;
+        let w = luma.width() as i64;
+        let h = luma.height() as i64;
+        let x0 = cx - half - 1;
+        let y0 = cy - half - 1;
+        let r = self.radius;
+
+        self.patch.resize(pw * pw, 0.0);
+        if r == 0 {
+            for py in 0..pw {
+                let sy = (y0 + py as i64).clamp(0, h - 1) as usize;
+                let row = luma.line(sy);
+                let dst = &mut self.patch[py * pw..(py + 1) * pw];
+                if x0 >= 0 && x0 + pw_i <= w {
+                    let x0u = x0 as usize;
+                    for px in 0..pw {
+                        dst[px] = f32::from(row[x0u + px]);
+                    }
+                } else {
+                    for px in 0..pw {
+                        let sx = (x0 + px as i64).clamp(0, w - 1) as usize;
+                        dst[px] = f32::from(row[sx]);
+                    }
+                }
+            }
+            return pw;
+        }
+
+        let ru = r as usize;
+        let klen = self.kernel.len();
+        let ph = pw + 2 * ru;
+        self.horiz.resize(ph * pw, 0.0);
+        let kernel = &self.kernel;
+        let interior_x = x0 - r >= 0 && x0 + pw_i - 1 + r < w;
+
+        for hy in 0..ph {
+            let sy = (y0 - r + hy as i64).clamp(0, h - 1) as usize;
+            let row = luma.line(sy);
+            let hrow = &mut self.horiz[hy * pw..(hy + 1) * pw];
+            if interior_x {
+                let base_x = (x0 - r) as usize;
+                for px in 0..pw {
+                    let mut acc = 0.0f32;
+                    let src = &row[base_x + px..base_x + px + klen];
+                    for k in 0..klen {
+                        acc += kernel[k] * f32::from(src[k]);
+                    }
+                    hrow[px] = acc;
+                }
+            } else {
+                for px in 0..pw {
+                    let mut acc = 0.0f32;
+                    let x_start = x0 + px as i64 - r;
+                    for k in 0..klen {
+                        let sx = (x_start + k as i64).clamp(0, w - 1) as usize;
+                        acc += kernel[k] * f32::from(row[sx]);
+                    }
+                    hrow[px] = acc;
+                }
+            }
+        }
+
+        for py in 0..pw {
+            let dst = &mut self.patch[py * pw..(py + 1) * pw];
+            for px in 0..pw {
+                let mut acc = 0.0f32;
+                for k in 0..klen {
+                    acc += kernel[k] * self.horiz[(py + k) * pw + px];
+                }
+                dst[px] = acc;
+            }
+        }
+        pw
+    }
+}
+
+/// [`refine_corner`] directly on a [`BorrowedLuma`] plane by Gaussian-blurring
+/// only the `(2 * half + 3)`-pixel patch around each candidate corner into
+/// `scratch`, avoiding any full-frame allocation or full-frame blur.
+pub(crate) fn refine_corner_luma(
+    luma: &BorrowedLuma<'_>,
+    sigma: f64,
+    scratch: &mut LocalBlurScratch,
+    start_x: f64,
+    start_y: f64,
+    half: i64,
+    max_shift: f64,
+    allowed: &dyn Fn(i64, i64) -> bool,
+) -> Option<RefinedCorner> {
+    if luma.width() < 3 || luma.height() < 3 {
+        return None;
+    }
+    scratch.prepare_kernel(sigma);
+
+    let win_sigma = (half as f64 * 0.5).max(1.0);
+    let inv_2s2 = -0.5 / (win_sigma * win_sigma);
+    let side = (2 * half + 1) as usize;
+    scratch.w1d.clear();
+    scratch.w1d.reserve(side);
+    for d in -half..=half {
+        scratch.w1d.push(((d * d) as f64 * inv_2s2).exp());
+    }
+
+    let w = luma.width() as i64;
+    let h = luma.height() as i64;
+    let mut qx = start_x;
+    let mut qy = start_y;
+    let mut eigen_ratio = 0.0;
+    let mut cached_center: Option<(i64, i64)> = None;
+    let mut pw = 0usize;
+
+    for _ in 0..12 {
+        let cx = qx.round() as i64;
+        let cy = qy.round() as i64;
+        if cached_center != Some((cx, cy)) {
+            pw = scratch.fill_patch(luma, cx, cy, half);
+            cached_center = Some((cx, cy));
+        }
+        let patch = &scratch.patch;
+        let w1d = &scratch.w1d;
+        let (mut a11, mut a12, mut a22) = (0.0f64, 0.0f64, 0.0f64);
+        let (mut b1, mut b2) = (0.0f64, 0.0f64);
+        for dy in -half..=half {
+            let py = cy + dy;
+            if py < 1 || py >= h - 1 {
+                continue;
+            }
+            let wy_val = w1d[(dy + half) as usize];
+            let r = (dy + half + 1) as usize;
+            let row_cur = r * pw;
+            let row_prev = (r - 1) * pw;
+            let row_next = (r + 1) * pw;
+            for dx in -half..=half {
+                let px = cx + dx;
+                if px < 1 || px >= w - 1 || !allowed(px, py) {
+                    continue;
+                }
+                let c = (dx + half + 1) as usize;
+                let gx = f64::from(patch[row_cur + c + 1] - patch[row_cur + c - 1]) * 0.5;
+                let gy = f64::from(patch[row_next + c] - patch[row_prev + c]) * 0.5;
+                let weight = wy_val * w1d[(dx + half) as usize];
+                let (wx, wy) = (weight * gx, weight * gy);
+                a11 += wx * gx;
+                a12 += wx * gy;
+                a22 += wy * gy;
+                let along = gx * px as f64 + gy * py as f64;
+                b1 += wx * along;
+                b2 += wy * along;
+            }
+        }
+        let det = a11 * a22 - a12 * a12;
+        let trace = a11 + a22;
+        if !(det.is_finite() && trace > 1e-9) || det <= 1e-9 * trace * trace {
+            return None;
+        }
+        let nx = (a22 * b1 - a12 * b2) / det;
+        let ny = (a11 * b2 - a12 * b1) / det;
+        let disc = (trace * trace * 0.25 - det).max(0.0).sqrt();
+        let lmax = trace * 0.5 + disc;
+        let lmin = trace * 0.5 - disc;
+        eigen_ratio = if lmax > 0.0 { lmin / lmax } else { 0.0 };
+        let moved = ((nx - qx).powi(2) + (ny - qy).powi(2)).sqrt();
+        qx = nx;
+        qy = ny;
+        if moved < 1e-3 {
+            break;
+        }
+    }
+    let shift = ((qx - start_x).powi(2) + (qy - start_y).powi(2)).sqrt();
+    if !(qx.is_finite() && qy.is_finite()) || shift > max_shift {
+        return None;
+    }
+    Some(RefinedCorner {
+        x: qx,
+        y: qy,
+        eigen_ratio,
+    })
+}
+
 /// Dominant grid-edge direction (radians, the edge family mod 90 degrees) of
 /// the corner at `(x, y)`, from the gradients inside a disc of `radius`.
 /// Doubled-angle averaging over `4 * theta` gives the mod-90 direction.

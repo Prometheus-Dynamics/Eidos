@@ -1,5 +1,6 @@
 //! Calibration target tests on synthetic renders (see `tests/render.rs`).
 
+mod fisheye;
 mod render;
 
 use super::view::{charuco_view, chessboard_view};
