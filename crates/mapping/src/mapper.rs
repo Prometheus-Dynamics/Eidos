@@ -1909,9 +1909,35 @@ fn prune_tracks(
     // behind). The rest keep their order.
     for t in tracks.iter_mut() {
         if t.obs.len() >= PRUNE_SIGHTINGS_FROM {
+            // Keep all sightings inside `horizon`, plus the earliest posed
+            // sighting (for triangulation / `wide_view`) and the most recent
+            // `FEATURE_WINDOW_KEYFRAMES` older posed sightings so a track
+            // sweeping a small room never grows its sighting list past
+            // `LONG_LIST_SIGHTINGS`.
+            let mut old_posed = 0usize;
+            let mut first_posed = None;
+            for o in &t.obs {
+                let f = o.frame as usize;
+                if f + horizon <= frame && poses.contains_key(&f) {
+                    if first_posed.is_none() {
+                        first_posed = Some(f);
+                    }
+                    old_posed += 1;
+                }
+            }
+            let drop_before = old_posed.saturating_sub(FEATURE_WINDOW_KEYFRAMES);
+            let mut seen_old = 0usize;
             t.obs.retain(|o| {
                 let f = o.frame as usize;
-                f + horizon > frame || poses.contains_key(&f)
+                if f + horizon > frame {
+                    return true;
+                }
+                if !poses.contains_key(&f) {
+                    return false;
+                }
+                let idx = seen_old;
+                seen_old += 1;
+                Some(f) == first_posed || idx >= drop_before
             });
         }
     }
@@ -2408,7 +2434,8 @@ fn refine_tag_pose(
 
 /// Refines `start` the way the mapper always has: refine on everything, keep
 /// what lies within 12 px, refine, keep what lies within 4 px, refine. Tag
-/// corners are always kept.
+/// corners are always kept. When a pass already converged and the next gate
+/// keeps the exact same correspondence set, the redundant re-solve is skipped.
 fn refine_start(
     problem: &PoseProblem,
     start: Se3Transform,
@@ -2420,42 +2447,63 @@ fn refine_start(
     let mut camera_from_reference = se3_inverse(start);
     gate.keep.clear();
     gate.keep.resize(object.len(), true);
+    let mut need_solve = true;
+    let mut last_result = None;
     for radius in [12.0, INLIER_PX] {
+        if need_solve {
+            gate.subset(problem);
+            if !enough(gate.object.len()) {
+                return None;
+            }
+            let result = refine_pose_lm_weighted(
+                &gate.object,
+                &gate.image,
+                problem.calibration,
+                camera_from_reference,
+                problem.refine,
+                &gate.weight,
+            )?;
+            camera_from_reference = result.camera_from_object;
+            last_result = Some(result);
+        }
+        let converged = last_result
+            .as_ref()
+            .is_some_and(|r| r.iterations < problem.refine.max_iterations);
+        let mut changed = false;
+        let radius_sq = radius * radius;
+        for n in 0..object.len() {
+            let next = n < tag_points
+                || problem
+                    .camera
+                    .project(apply(&camera_from_reference, object[n]))
+                    .is_some_and(|px| {
+                        let du = px.u - image[n].u;
+                        let dv = px.v - image[n].v;
+                        du * du + dv * dv < radius_sq
+                    });
+            if gate.keep[n] != next {
+                gate.keep[n] = next;
+                changed = true;
+            }
+        }
+        need_solve = changed || !converged;
+    }
+    let result = if need_solve {
         gate.subset(problem);
         if !enough(gate.object.len()) {
             return None;
         }
-        let result = refine_pose_lm_weighted(
+        refine_pose_lm_weighted(
             &gate.object,
             &gate.image,
             problem.calibration,
             camera_from_reference,
             problem.refine,
             &gate.weight,
-        )?;
-        camera_from_reference = result.camera_from_object;
-        for n in 0..object.len() {
-            gate.keep[n] = n < tag_points
-                || problem
-                    .camera
-                    .project(apply(&camera_from_reference, object[n]))
-                    .is_some_and(|px| {
-                        ((px.u - image[n].u).powi(2) + (px.v - image[n].v).powi(2)).sqrt() < radius
-                    });
-        }
-    }
-    gate.subset(problem);
-    if !enough(gate.object.len()) {
-        return None;
-    }
-    let result = refine_pose_lm_weighted(
-        &gate.object,
-        &gate.image,
-        problem.calibration,
-        camera_from_reference,
-        problem.refine,
-        &gate.weight,
-    )?;
+        )?
+    } else {
+        last_result?
+    };
     keep.clone_from(&gate.keep);
     Some((se3_inverse(result.camera_from_object), result.rms_px))
 }
@@ -3378,9 +3426,9 @@ impl LiveMapper {
                 unsettled: Vec::new(),
                 dead: 0,
                 free_due: false,
-                free: Vec::new(),
-                dying: Vec::new(),
-                dying_spare: Vec::new(),
+                free: Vec::with_capacity(2048),
+                dying: Vec::with_capacity(2048),
+                dying_spare: Vec::with_capacity(256),
                 gone: Vec::new(),
                 regions: HashMap::new(),
                 in_use: Vec::new(),
@@ -8152,8 +8200,11 @@ fn free_dead_points(map: &mut MapState) {
     }
     waiting.sort_unstable();
     waiting.dedup();
-    // `dying` is drained: its storage is the next call's spare.
-    *dying_spare = std::mem::replace(dying, waiting);
+    // Keep `dying`'s high-water capacity rather than swapping it out for the
+    // smaller `waiting` buffer.
+    dying.clear();
+    dying.extend_from_slice(&waiting);
+    *dying_spare = waiting;
     // The rows of the slots freed now, looked up in a flag per slot (the
     // table itself is too large to touch row by row).
     let freed_now = &free[freed_before..];

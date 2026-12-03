@@ -22,10 +22,10 @@
 //! refinement streams its normal equations over the caller's slices.
 
 use crate::lie::transpose3;
-use crate::types::{intrinsic_step, mat3_mul, shift_intrinsic_parameter};
+use crate::types::mat3_mul;
 use crate::{
-    CameraCalibration, INTRINSIC_PARAMETERS, IntrinsicsSigma, PixelCoordinate, Point2, Point3,
-    RobustLoss, RodriguesVector, RotationMatrix3, Se3Transform, Translation3,
+    CameraCalibration, INTRINSIC_PARAMETERS, IntrinsicsSigma, LensModel, PixelCoordinate, Point2,
+    Point3, RobustLoss, RodriguesVector, RotationMatrix3, Se3Transform, Translation3,
     homography::solve_linear_8x8, project_camera_point_checked, project_camera_point_with_jacobian,
     robust_loss_weight, rodrigues_to_matrix, unproject_pixel,
 };
@@ -669,14 +669,159 @@ pub fn refine_pose_covariance_with(
 /// computes covariances repeatedly so that they allocate nothing.
 #[derive(Clone, Debug, Default)]
 pub struct PoseCovarianceScratch {
-    /// Per point: its robust weight, its camera-frame point, the pixel
-    /// Jacobian with respect to the pose increments (2 x 6, as
-    /// `normal_equations`) and with respect to the object point (2 x 3).
-    terms: Vec<CovarianceTerm>,
+    _unused: (),
 }
 
-/// One point's term of [`PoseCovarianceScratch`].
-type CovarianceTerm = (f64, Point3, [[f64; 6]; 2], [[f64; 3]; 2]);
+/// Projects `camera` through `calibration`, returning the pixel, its 2x3
+/// Jacobian with respect to `camera`, and (when `need_intrinsics` is true)
+/// its analytical 2x12 Jacobian with respect to the 12 intrinsic parameters
+/// (`fx, fy, cx, cy, k1..k6, p1, p2`).
+#[inline]
+fn project_for_covariance(
+    camera: Point3,
+    calibration: &CameraCalibration,
+    need_intrinsics: bool,
+) -> Option<(PixelCoordinate, [[f64; 3]; 2], [[f64; 2]; INTRINSIC_PARAMETERS])> {
+    if camera.z.is_nan() || camera.z <= 1e-9 || !camera.x.is_finite() || !camera.y.is_finite() {
+        return None;
+    }
+    let inv_z = 1.0 / camera.z;
+    let x = camera.x * inv_z;
+    let y = camera.y * inv_z;
+    let r2 = x * x + y * y;
+    let dist = calibration.distortion;
+    let k = calibration.intrinsics;
+    let mut g = [[0.0f64; 2]; INTRINSIC_PARAMETERS];
+    let (distorted, d) = match calibration.lens_model {
+        LensModel::Pinhole => {
+            let r4 = r2 * r2;
+            let r6 = r4 * r2;
+            let num = 1.0 + dist.k1 * r2 + dist.k2 * r4 + dist.k3 * r6;
+            let d_num = dist.k1 + 2.0 * dist.k2 * r2 + 3.0 * dist.k3 * r4;
+            let den = 1.0 + dist.k4 * r2 + dist.k5 * r4 + dist.k6 * r6;
+            let d_den = dist.k4 + 2.0 * dist.k5 * r2 + 3.0 * dist.k6 * r4;
+            let (radial, d_radial, inv_den, neg_rad_inv_den) = if den.abs() <= 1e-12 {
+                (num, d_num, 1.0, 0.0)
+            } else {
+                let id = 1.0 / den;
+                let r = num * id;
+                (r, (d_num * den - num * d_den) * (id * id), id, -r * id)
+            };
+            let xy2 = 2.0 * x * y;
+            let distorted = Point2 {
+                x: x * radial + dist.p1 * xy2 + dist.p2 * (r2 + 2.0 * x * x),
+                y: y * radial + dist.p1 * (r2 + 2.0 * y * y) + dist.p2 * xy2,
+            };
+            let cross = 2.0 * x * y * d_radial + 2.0 * dist.p1 * x + 2.0 * dist.p2 * y;
+            let d = [
+                [
+                    radial + 2.0 * x * x * d_radial + 2.0 * dist.p1 * y + 6.0 * dist.p2 * x,
+                    cross,
+                ],
+                [
+                    cross,
+                    radial + 2.0 * y * y * d_radial + 6.0 * dist.p1 * y + 2.0 * dist.p2 * x,
+                ],
+            ];
+            if need_intrinsics {
+                let push_d = |g_slot: &mut [f64; 2], dxd: f64, dyd: f64| {
+                    g_slot[0] = k.fx * dxd + k.skew * dyd;
+                    g_slot[1] = k.fy * dyd;
+                };
+                let (ux, uy) = (k.fx * x + k.skew * y, k.fy * y);
+                let c1 = r2 * inv_den;
+                let c2 = r4 * inv_den;
+                let c3 = r6 * inv_den;
+                g[4] = [ux * c1, uy * c1];
+                g[5] = [ux * c2, uy * c2];
+                g[6] = [ux * c3, uy * c3];
+                let c4 = r2 * neg_rad_inv_den;
+                let c5 = r4 * neg_rad_inv_den;
+                let c6 = r6 * neg_rad_inv_den;
+                g[7] = [ux * c4, uy * c4];
+                g[8] = [ux * c5, uy * c5];
+                g[9] = [ux * c6, uy * c6];
+                push_d(&mut g[10], xy2, r2 + 2.0 * y * y);
+                push_d(&mut g[11], r2 + 2.0 * x * x, xy2);
+            }
+            (distorted, d)
+        }
+        LensModel::Fisheye => {
+            let r = r2.sqrt();
+            if !r.is_finite() || r <= 1e-8 {
+                let s = 2.0 * (dist.k1 - 1.0 / 3.0);
+                (
+                    Point2 { x, y },
+                    [[1.0 + s * x * x, s * x * y], [s * x * y, 1.0 + s * y * y]],
+                )
+            } else {
+                let theta = r.atan();
+                let t2 = theta * theta;
+                let t4 = t2 * t2;
+                let t6 = t4 * t2;
+                let t8 = t4 * t4;
+                let theta_d =
+                    theta * (1.0 + dist.k1 * t2 + dist.k2 * t4 + dist.k3 * t6 + dist.k4 * t8);
+                let d_theta_d = 1.0
+                    + 3.0 * dist.k1 * t2
+                    + 5.0 * dist.k2 * t4
+                    + 7.0 * dist.k3 * t6
+                    + 9.0 * dist.k4 * t8;
+                let inv_r = 1.0 / r;
+                let scale = theta_d * inv_r;
+                let d_scale = (d_theta_d / (1.0 + r2) * r - theta_d) / r2;
+                let s = d_scale * inv_r;
+                let distorted = Point2 {
+                    x: x * scale,
+                    y: y * scale,
+                };
+                let d = [
+                    [scale + s * x * x, s * x * y],
+                    [s * x * y, scale + s * y * y],
+                ];
+                if need_intrinsics {
+                    let tr = theta * inv_r;
+                    let (ux, uy) = ((k.fx * x + k.skew * y) * tr, k.fy * y * tr);
+                    g[4] = [ux * t2, uy * t2];
+                    g[5] = [ux * t4, uy * t4];
+                    g[6] = [ux * t6, uy * t6];
+                    g[7] = [ux * t8, uy * t8];
+                }
+                (distorted, d)
+            }
+        }
+    };
+    let pixel = k.project_normalized(distorted);
+    if !(pixel.u.is_finite() && pixel.v.is_finite()) {
+        return None;
+    }
+    if need_intrinsics {
+        g[0] = [distorted.x, 0.0];
+        g[1] = [0.0, distorted.y];
+        g[2] = [1.0, 0.0];
+        g[3] = [0.0, 1.0];
+    }
+    let kd = [
+        [
+            k.fx * d[0][0] + k.skew * d[1][0],
+            k.fx * d[0][1] + k.skew * d[1][1],
+        ],
+        [k.fy * d[1][0], k.fy * d[1][1]],
+    ];
+    let jp = [
+        [
+            kd[0][0] * inv_z,
+            kd[0][1] * inv_z,
+            -(kd[0][0] * x + kd[0][1] * y) * inv_z,
+        ],
+        [
+            kd[1][0] * inv_z,
+            kd[1][1] * inv_z,
+            -(kd[1][0] * x + kd[1][1] * y) * inv_z,
+        ],
+    ];
+    Some((pixel, jp, g))
+}
 
 /// [`refine_pose_covariance_with`] in `scratch`'s storage.
 pub fn refine_pose_covariance_into(
@@ -686,99 +831,130 @@ pub fn refine_pose_covariance_into(
     pose: Se3Transform,
     loss: RobustLoss,
     options: &PoseCovarianceOptions,
-    scratch: &mut PoseCovarianceScratch,
+    _scratch: &mut PoseCovarianceScratch,
 ) -> Option<PoseCovariance> {
     let n = object.len();
     if n < 4 || n != image.len() {
         return None;
     }
-    let (normal, _) = normal_equations(object, image, calibration, &pose, loss, None)?;
-    let terms = &mut scratch.terms;
-    terms.clear();
-    let mut weighted_sq = 0.0;
-    for (o, i) in object.iter().zip(image) {
-        let rotated = mat_vec(pose.rotation.m, [o.x, o.y, o.z]);
-        let camera = Point3 {
-            x: rotated[0] + pose.translation.x,
-            y: rotated[1] + pose.translation.y,
-            z: rotated[2] + pose.translation.z,
-        };
-        let (pixel, jp) = project_camera_point_with_jacobian(camera, calibration)?;
-        let r = [i.u - pixel.u, i.v - pixel.v];
-        let squared = r[0] * r[0] + r[1] * r[1];
-        let weight = robust_loss_weight(squared.sqrt(), loss);
-        weighted_sq += weight * squared;
-        let q = rotated;
-        let d_rot = [[0.0, q[2], -q[1]], [-q[2], 0.0, q[0]], [q[1], -q[0], 0.0]];
-        let mut jac = [[0.0f64; 6]; 2];
-        for row in 0..2 {
-            for k in 0..3 {
-                jac[row][k] =
-                    jp[row][0] * d_rot[0][k] + jp[row][1] * d_rot[1][k] + jp[row][2] * d_rot[2][k];
-                jac[row][3 + k] = jp[row][k];
-            }
-        }
-        let mut point = [[0.0f64; 3]; 2];
-        for row in 0..2 {
-            for c in 0..3 {
-                point[row][c] = (0..3).map(|k| jp[row][k] * pose.rotation.m[k][c]).sum();
-            }
-        }
-        terms.push((weight, camera, jac, point));
-    }
-    let residual_variance_px2 = weighted_sq / (2 * n - 6).max(1) as f64;
-
-    // The meat: the residuals' covariance, weighted, through the Jacobians.
-    let corner_variance = residual_variance_px2 + options.corner_floor_px * options.corner_floor_px;
     let point_variance = options.point_sigma_m * options.point_sigma_m;
-    let mut meat = [[0.0f64; 6]; 6];
-    for (weight, _, jac, point) in terms.iter() {
-        let mut r2 = [[0.0f64; 2]; 2];
-        for a in 0..2 {
-            for b in 0..2 {
-                let identity = if a == b { corner_variance } else { 0.0 };
-                r2[a][b] = identity
-                    + point_variance * (0..3).map(|k| point[a][k] * point[b][k]).sum::<f64>();
-            }
-        }
-        for a in 0..6 {
-            for b in 0..6 {
-                let acc: f64 = (0..2)
-                    .flat_map(|p| (0..2).map(move |q| (p, q)))
-                    .map(|(p, q)| jac[p][a] * r2[p][q] * jac[q][b])
-                    .sum();
-                meat[a][b] += weight * weight * acc;
-            }
-        }
-    }
-    // The calibration's error, shared by all points: each parameter's
-    // sensitivity a_p = sum_i w_i J_i^T g_ip, and meat += sum_pq S_pq a_p a_q^T.
     let intrinsics = options
         .intrinsics
         .unwrap_or_else(|| IntrinsicsSigma::estimated(calibration));
     let sigma = intrinsics.covariance_matrix();
+    let mut active_params = [0usize; INTRINSIC_PARAMETERS];
+    let mut active_count = 0usize;
+    for p in 0..INTRINSIC_PARAMETERS {
+        if sigma[p].iter().any(|&v| v != 0.0) || sigma.iter().any(|row| row[p] != 0.0) {
+            active_params[active_count] = p;
+            active_count += 1;
+        }
+    }
+    let active = &active_params[..active_count];
+    let need_intrinsics = !active.is_empty();
+
+    let mut normal = [[0.0f64; 6]; 6];
+    let mut meat_pixel = [[0.0f64; 6]; 6];
+    let mut meat_point = [[0.0f64; 6]; 6];
     let mut sensitivities = [[0.0f64; 6]; INTRINSIC_PARAMETERS];
-    for (param, a) in sensitivities.iter_mut().enumerate() {
-        let step = intrinsic_step(param);
-        let hi_cal = shift_intrinsic_parameter(calibration, param, step);
-        let lo_cal = shift_intrinsic_parameter(calibration, param, -step);
-        for (weight, camera, jac, _) in terms.iter() {
-            let hi = project_camera_point_checked(*camera, &hi_cal)?;
-            let lo = project_camera_point_checked(*camera, &lo_cal)?;
-            let g = [(hi.u - lo.u) / (2.0 * step), (hi.v - lo.v) / (2.0 * step)];
+    let mut weighted_sq = 0.0;
+    let rm = pose.rotation.m;
+    let tr = pose.translation;
+    for (o, i) in object.iter().zip(image) {
+        let q = [
+            rm[0][0] * o.x + rm[0][1] * o.y + rm[0][2] * o.z,
+            rm[1][0] * o.x + rm[1][1] * o.y + rm[1][2] * o.z,
+            rm[2][0] * o.x + rm[2][1] * o.y + rm[2][2] * o.z,
+        ];
+        let camera = Point3 {
+            x: q[0] + tr.x,
+            y: q[1] + tr.y,
+            z: q[2] + tr.z,
+        };
+        let (pixel, jp, g) = project_for_covariance(camera, calibration, need_intrinsics)?;
+        let r0 = i.u - pixel.u;
+        let r1 = i.v - pixel.v;
+        let squared = r0 * r0 + r1 * r1;
+        let weight = robust_loss_weight(squared.sqrt(), loss);
+        weighted_sq += weight * squared;
+        let w2 = weight * weight;
+
+        // d(camera)/d(rot) = -[q]_x = [[0, qz, -qy], [-qz, 0, qx], [qy, -qx, 0]].
+        let j0 = [
+            -jp[0][1] * q[2] + jp[0][2] * q[1],
+            jp[0][0] * q[2] - jp[0][2] * q[0],
+            -jp[0][0] * q[1] + jp[0][1] * q[0],
+            jp[0][0],
+            jp[0][1],
+            jp[0][2],
+        ];
+        let j1 = [
+            -jp[1][1] * q[2] + jp[1][2] * q[1],
+            jp[1][0] * q[2] - jp[1][2] * q[0],
+            -jp[1][0] * q[1] + jp[1][1] * q[0],
+            jp[1][0],
+            jp[1][1],
+            jp[1][2],
+        ];
+
+        for a in 0..6 {
+            let (j0a, j1a) = (j0[a], j1[a]);
+            for b in a..6 {
+                let jj = j0a * j0[b] + j1a * j1[b];
+                normal[a][b] += weight * jj;
+                meat_pixel[a][b] += w2 * jj;
+            }
+        }
+        if point_variance > 0.0 {
+            // (jp * R) * (jp * R)^T = jp * jp^T because R is orthogonal.
+            let p00 = jp[0][0] * jp[0][0] + jp[0][1] * jp[0][1] + jp[0][2] * jp[0][2];
+            let p01 = jp[0][0] * jp[1][0] + jp[0][1] * jp[1][1] + jp[0][2] * jp[1][2];
+            let p11 = jp[1][0] * jp[1][0] + jp[1][1] * jp[1][1] + jp[1][2] * jp[1][2];
+            for a in 0..6 {
+                let t0 = j0[a] * p00 + j1[a] * p01;
+                let t1 = j0[a] * p01 + j1[a] * p11;
+                for b in a..6 {
+                    meat_point[a][b] += w2 * (t0 * j0[b] + t1 * j1[b]);
+                }
+            }
+        }
+        for &p in active {
+            let (gu, gv) = (g[p][0], g[p][1]);
+            if gu == 0.0 && gv == 0.0 {
+                continue;
+            }
+            let wgu = weight * gu;
+            let wgv = weight * gv;
+            let a = &mut sensitivities[p];
             for c in 0..6 {
-                a[c] += weight * (jac[0][c] * g[0] + jac[1][c] * g[1]);
+                a[c] += wgu * j0[c] + wgv * j1[c];
             }
         }
     }
-    for p in 0..INTRINSIC_PARAMETERS {
-        for q in 0..INTRINSIC_PARAMETERS {
-            if sigma[p][q] == 0.0 {
+    let residual_variance_px2 = weighted_sq / (2 * n - 6).max(1) as f64;
+    let corner_variance = residual_variance_px2 + options.corner_floor_px * options.corner_floor_px;
+
+    let mut meat = [[0.0f64; 6]; 6];
+    for a in 0..6 {
+        for b in a..6 {
+            let v = corner_variance * meat_pixel[a][b] + point_variance * meat_point[a][b];
+            meat[a][b] = v;
+            meat[b][a] = v;
+            normal[b][a] = normal[a][b];
+        }
+    }
+    for &p in active {
+        for &q in active {
+            let spq = sigma[p][q];
+            if spq == 0.0 {
                 continue;
             }
+            let ap = &sensitivities[p];
+            let aq = &sensitivities[q];
             for a in 0..6 {
+                let s_apa = spq * ap[a];
                 for b in 0..6 {
-                    meat[a][b] += sigma[p][q] * sensitivities[p][a] * sensitivities[q][b];
+                    meat[a][b] += s_apa * aq[b];
                 }
             }
         }
@@ -1262,4 +1438,109 @@ fn gauss_solve<const N: usize, const M: usize>(m: &mut [[f64; M]; N]) -> Option<
         }
     }
     Some(x)
+}
+
+#[cfg(test)]
+mod covariance_tests {
+    use super::*;
+    use crate::types::{
+        CameraIntrinsics, DistortionCoefficients, intrinsic_step, shift_intrinsic_parameter,
+    };
+
+    #[test]
+    fn analytical_intrinsic_jacobian_matches_finite_differences() {
+        let pinhole = CameraCalibration {
+            intrinsics: CameraIntrinsics {
+                fx: 620.0,
+                fy: 615.0,
+                cx: 642.0,
+                cy: 398.0,
+                skew: 1.5,
+            },
+            distortion: DistortionCoefficients {
+                k1: -0.12,
+                k2: 0.04,
+                k3: -0.008,
+                k4: 0.02,
+                k5: -0.01,
+                k6: 0.003,
+                p1: 0.0015,
+                p2: -0.002,
+            },
+            undistort_iters: 5,
+            lens_model: LensModel::Pinhole,
+        };
+        let fisheye = CameraCalibration {
+            intrinsics: pinhole.intrinsics,
+            distortion: DistortionCoefficients {
+                k1: -0.03,
+                k2: 0.012,
+                k3: -0.004,
+                k4: 0.001,
+                ..DistortionCoefficients::default()
+            },
+            undistort_iters: 5,
+            lens_model: LensModel::Fisheye,
+        };
+        let points = [
+            Point3 {
+                x: 0.35,
+                y: -0.22,
+                z: 1.4,
+            },
+            Point3 {
+                x: -0.9,
+                y: 0.7,
+                z: 1.1,
+            },
+            Point3 {
+                x: 0.0,
+                y: 0.0,
+                z: 2.0,
+            },
+        ];
+        for cal in [pinhole, fisheye] {
+            for pt in points {
+                let (px, jp, g) = project_for_covariance(pt, &cal, true).expect("project");
+                let (px_ref, jp_ref) =
+                    project_camera_point_with_jacobian(pt, &cal).expect("ref project");
+                assert!((px.u - px_ref.u).abs() < 1e-12);
+                assert!((px.v - px_ref.v).abs() < 1e-12);
+                for r in 0..2 {
+                    for c in 0..3 {
+                        assert!((jp[r][c] - jp_ref[r][c]).abs() < 1e-10);
+                    }
+                }
+                for (p, &gp) in g.iter().enumerate() {
+                    let step = intrinsic_step(p);
+                    let hi = project_camera_point_checked(
+                        pt,
+                        &shift_intrinsic_parameter(&cal, p, step),
+                    )
+                    .expect("hi");
+                    let lo = project_camera_point_checked(
+                        pt,
+                        &shift_intrinsic_parameter(&cal, p, -step),
+                    )
+                    .expect("lo");
+                    let fd_u = (hi.u - lo.u) / (2.0 * step);
+                    let fd_v = (hi.v - lo.v) / (2.0 * step);
+                    assert!(
+                        (gp[0] - fd_u).abs() < 1e-5 * (1.0 + fd_u.abs()),
+                        "lens {:?} param {p} u: ana={} fd={}",
+                        cal.lens_model,
+                        gp[0],
+                        fd_u
+                    );
+                    assert!(
+                        (gp[1] - fd_v).abs() < 1e-5 * (1.0 + fd_v.abs()),
+                        "lens {:?} param {p} v: ana={} fd={}",
+                        cal.lens_model,
+                        gp[1],
+                        fd_v
+                    );
+                }
+            }
+        }
+    }
 }
