@@ -161,9 +161,9 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.contour.link_runs_ccomp_boundaries", "boundary tracing (Suzuki-Abe, run linking) and the raster boundary scan", "crates/contour/src/find_contours/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/find_contours/api/apply/mod.rs", "self.trace_link_runs_external_boundaries(")]),
     Op::new("eidos.contour.connected_component_boundaries", "boundary tracing (Suzuki-Abe, run linking) and the raster boundary scan", "crates/contour/src/find_contours/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/find_contours/api/apply/mod.rs", "self.trace_connected_component_boundaries_u8(")]),
     Op::new("eidos.contour.connected_component_external_boundaries", "boundary tracing (Suzuki-Abe, run linking) and the raster boundary scan", "crates/contour/src/find_contours/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/find_contours/api/apply/mod.rs", "self.trace_external_component_boundaries(")]),
-    Op::new("eidos.contour.approximate_douglas_peucker", "contour geometry: Douglas-Peucker farthest point, path length, area, hull", "crates/contour/src/analysis/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::farthest_from_line"), CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::open_path_length")]),
-    Op::new("eidos.contour.contour_perimeter", "contour geometry: Douglas-Peucker farthest point, path length, area, hull", "crates/contour/src/analysis/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::farthest_from_line"), CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::open_path_length")]),
-    Op::new("eidos.contour.contour_area_and_hull", "contour geometry: Douglas-Peucker farthest point, path length, area, hull", "crates/contour/src/analysis/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::farthest_from_line"), CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::open_path_length")]),
+    Op::new("eidos.contour.approximate_douglas_peucker", "contour geometry: Douglas-Peucker farthest point, path length, area, hull", "crates/contour/src/analysis/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/analysis/geometry/mod.rs", "armv7::extreme_indices"), CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::open_path_length"), CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::farthest_from_line")]),
+    Op::new("eidos.contour.contour_perimeter", "contour geometry: Douglas-Peucker farthest point, path length, area, hull", "crates/contour/src/analysis/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/analysis/geometry/mod.rs", "armv7::extreme_indices"), CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::open_path_length"), CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::farthest_from_line")]),
+    Op::new("eidos.contour.contour_area_and_hull", "contour geometry: Douglas-Peucker farthest point, path length, area, hull", "crates/contour/src/analysis/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/analysis/geometry/mod.rs", "armv7::extreme_indices"), CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::open_path_length"), CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::farthest_from_line")]),
     Op::new("eidos.draw.overlay_frame", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "pixels::packed_vector_route"), CallSite::new("crates/draw/src/primitives/luma/mod.rs", "neon::line")]),
     Op::new("eidos.draw.overlay_frame_additive", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "pixels::packed_vector_route"), CallSite::new("crates/draw/src/primitives/luma/mod.rs", "neon::line")]),
     Op::new("eidos.draw.overlay_frame_replace", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "write_frame_overlay_row(")]),
@@ -190,7 +190,7 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.motion.heat_map_fade", "frame difference, background models, scene change, motion highlight and trails", "crates/motion/src/background/mod.rs").wired_at(&[CallSite::new("crates/motion/src/difference/baseline/pair_rows/mod.rs", "lanes::packed_lanes"), CallSite::new("crates/motion/src/difference/heatmap/mod.rs", "eidos_frame::saturating_sub_constant_u8_row")]),
     Op::new("eidos.motion.trail_motion", "frame difference, background models, scene change, motion highlight and trails", "crates/motion/src/background/mod.rs").wired_at(&[CallSite::new("crates/motion/src/difference/baseline/pair_rows/mod.rs", "lanes::packed_lanes"), CallSite::new("crates/motion/src/difference/trail/mod.rs", "eidos_frame::masked_saturating_add_else_sub_u8_row")]),
     Op::new("eidos.motion.extract_regions", "frame difference, background models, scene change, motion highlight and trails", "crates/motion/src/background/mod.rs").wired_at(&[CallSite::new("crates/motion/src/summary/mod.rs", "motion_regions_into(mask")]),
-    Op::new("eidos.motion.sparse_lucas_kanade", "sparse Lucas-Kanade (patch interpolation, gradient sums, residuals) and dense block matching", "crates/motion/src/flow/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/motion/src/flow/lucas_kanade/mod.rs", "kernel::abs_sum")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
+    Op::new("eidos.motion.sparse_lucas_kanade", "sparse Lucas-Kanade (patch interpolation, gradient sums, residuals) and dense block matching", "crates/motion/src/flow/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/motion/src/flow/lucas_kanade/mod.rs", "kernel::difference_abs_sum")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
     Op::new("eidos.motion.dense_block_matching", "sparse Lucas-Kanade (patch interpolation, gradient sums, residuals) and dense block matching", "crates/motion/src/flow/mod.rs").wired_at(&[CallSite::new("crates/motion/src/flow/block_matching/mod.rs", "apply_into(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
     Op::new("eidos.motion.lucas_kanade_driver", "sparse Lucas-Kanade (patch interpolation, gradient sums, residuals) and dense block matching", "crates/motion/src/flow/mod.rs").wired_at(&[CallSite::new("crates/motion/src/flow/lucas_kanade/mod.rs", "fill_difference("), CallSite::new("crates/motion/src/flow/lucas_kanade/mod.rs", "kernel::gather_row_u8(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
     Op::new("eidos.sampling.sample_grid", "grid, homography-grid, cell-mean and remap sampling", "crates/sampling/src/lib.rs").wired_at(&[CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "vector::sample_bilinear_clamp_points"), CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "neon::plane")]),
@@ -2943,7 +2943,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.sobel_edges",
         Backend::PortableSimd,
         "crates/filter/src/edges/canny/mod.rs",
-        "eidos_filter::edges::baseline::packed_gradient::four_lane_scalar_kernel_matches_independent_pixel_oracle",
+        "eidos_filter::edges::sobel::sobel_luma_band_and_ncore_executor_match_full_frame_byte_for_byte",
     ),
     Kernel::implemented(
         "eidos.filter.sobel_edges",
@@ -5701,7 +5701,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.threshold_otsu",
         Backend::PortableSimd,
         "crates/mask/src/threshold/baseline/window_vector.rs",
-        "eidos_mask::threshold::adaptive::vector_tests::cascade_window_matches_the_scalar_rows",
+        "eidos_mask::threshold::baseline::global_levels::integer_otsu_matches_f64_reference",
     ),
     Kernel::implemented(
         "eidos.mask.threshold_otsu",
@@ -5809,7 +5809,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.threshold_adaptive_mean",
         Backend::PortableSimd,
         "crates/mask/src/threshold/adaptive/mean_sauvola.rs",
-        "eidos_mask::threshold::adaptive::vector_tests::cascade_window_matches_the_scalar_rows",
+        "eidos_mask::threshold::baseline::adaptive_mean::impl_parts::radius3_radius5_row_runs::column_rows_u16_swar32_matches_scalar_at_max_u16_range",
     ),
     Kernel::implemented(
         "eidos.mask.threshold_adaptive_mean",
@@ -8628,7 +8628,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.contour.approximate_douglas_peucker",
         Backend::Scalar,
-        "crates/contour/src/analysis/fitting/mod.rs",
+        "crates/contour/src/analysis/rank/mod.rs",
         "eidos_contour::tests::analysis::douglas_peucker_perimeter_fraction_matches_opencv_approx_poly_dp_cases",
     ),
     Kernel::missing(
@@ -8641,13 +8641,14 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.contour.approximate_douglas_peucker",
         Backend::X86Avx2,
-        "crates/contour/src/analysis/baseline/geometry_metrics/x86.rs",
+        "crates/contour/src/analysis/geometry/x86.rs",
         "eidos_contour::analysis::baseline::geometry_metrics::x86::x86_farthest_matches_the_scalar_scan",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.approximate_douglas_peucker",
         Backend::X86Sse2,
-        Status::Gap("no X86Sse2 form of the x86 kernel"),
+        "crates/contour/src/analysis/geometry/x86.rs",
+        "eidos_contour::analysis::baseline::geometry_metrics::x86::x86_farthest_matches_the_scalar_scan",
     ),
     Kernel::missing(
         "eidos.contour.approximate_douglas_peucker",
@@ -8680,7 +8681,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.contour.contour_perimeter",
         Backend::Scalar,
-        "crates/contour/src/analysis/fitting/mod.rs",
+        "crates/contour/src/analysis/rank/mod.rs",
         "eidos_contour::tests::analysis::analysis_matches_independent_concave_polygon_oracle",
     ),
     Kernel::missing(
@@ -8693,13 +8694,14 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.contour.contour_perimeter",
         Backend::X86Avx2,
-        "crates/contour/src/analysis/baseline/geometry_metrics/x86.rs",
+        "crates/contour/src/analysis/geometry/x86.rs",
         "eidos_contour::analysis::baseline::geometry_metrics::x86::x86_path_length_matches_the_ordered_scalar_sum",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.contour_perimeter",
         Backend::X86Sse2,
-        Status::Gap("no X86Sse2 form of the x86 kernel"),
+        "crates/contour/src/analysis/geometry/x86.rs",
+        "eidos_contour::analysis::baseline::geometry_metrics::x86::x86_path_length_matches_the_ordered_scalar_sum",
     ),
     Kernel::missing(
         "eidos.contour.contour_perimeter",
@@ -8732,7 +8734,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.contour.contour_area_and_hull",
         Backend::Scalar,
-        "crates/contour/src/analysis/fitting/mod.rs",
+        "crates/contour/src/analysis/rank/mod.rs",
         "eidos_contour::tests::analysis::analysis_matches_independent_concave_polygon_oracle",
     ),
     Kernel::missing(
@@ -8745,13 +8747,14 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.contour.contour_area_and_hull",
         Backend::X86Avx2,
-        "crates/contour/src/analysis/baseline/geometry_metrics/x86.rs",
+        "crates/contour/src/analysis/geometry/x86.rs",
         "eidos_contour::analysis::geometry::x86::x86_extreme_indices_match_the_scalar_passes",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.contour_area_and_hull",
         Backend::X86Sse2,
-        Status::Gap("no X86Sse2 form of the x86 kernel"),
+        "crates/contour/src/analysis/geometry/x86.rs",
+        "eidos_contour::analysis::geometry::x86::x86_extreme_indices_match_the_scalar_passes",
     ),
     Kernel::missing(
         "eidos.contour.contour_area_and_hull",
@@ -10180,10 +10183,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.sparse_lucas_kanade",
         Backend::X86Avx2,
-        Status::Gap("no X86Avx2 form of the x86 kernel"),
+        "crates/motion/src/flow/lucas_kanade/x86.rs",
+        "eidos_motion::flow::lucas_kanade::x86::window_kernels_match_scalar_exactly",
     ),
     Kernel::implemented(
         "eidos.motion.sparse_lucas_kanade",
@@ -11130,10 +11134,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.match",
         Backend::X86Avx2,
-        Status::Gap("no X86Avx2 form of the x86 kernel"),
+        "crates/features/src/distance/x86.rs",
+        "eidos_features::matcher::fused_two_nearest_matches_scalar",
     ),
     Kernel::implemented(
         "eidos.features.match",
@@ -11395,12 +11400,16 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.depth.depth_consistency",
         Backend::X86Avx2,
-        Status::Gap("no kernel on this backend yet"),
+        Status::Gap(
+            "kernel exists (crates/depth/src/stereo/x86.rs) but no test checks it against scalar",
+        ),
     ),
     Kernel::missing(
         "eidos.depth.depth_consistency",
         Backend::X86Sse2,
-        Status::Gap("no kernel on this backend yet"),
+        Status::Gap(
+            "kernel exists (crates/depth/src/stereo/x86.rs) but no test checks it against scalar",
+        ),
     ),
     Kernel::missing(
         "eidos.depth.depth_consistency",
@@ -11445,12 +11454,16 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.depth.depth_temporal_filter",
         Backend::X86Avx2,
-        Status::Gap("no kernel on this backend yet"),
+        Status::Gap(
+            "kernel exists (crates/depth/src/stereo/x86.rs) but no test checks it against scalar",
+        ),
     ),
     Kernel::missing(
         "eidos.depth.depth_temporal_filter",
         Backend::X86Sse2,
-        Status::Gap("no kernel on this backend yet"),
+        Status::Gap(
+            "kernel exists (crates/depth/src/stereo/x86.rs) but no test checks it against scalar",
+        ),
     ),
     Kernel::missing(
         "eidos.depth.depth_temporal_filter",
@@ -11495,12 +11508,16 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.depth.semidense_depth",
         Backend::X86Avx2,
-        Status::Gap("no kernel on this backend yet"),
+        Status::Gap(
+            "kernel exists (crates/depth/src/stereo/x86.rs) but no test checks it against scalar",
+        ),
     ),
     Kernel::missing(
         "eidos.depth.semidense_depth",
         Backend::X86Sse2,
-        Status::Gap("no kernel on this backend yet"),
+        Status::Gap(
+            "kernel exists (crates/depth/src/stereo/x86.rs) but no test checks it against scalar",
+        ),
     ),
     Kernel::missing(
         "eidos.depth.semidense_depth",
@@ -11545,12 +11562,16 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.depth.stereo_block_matching",
         Backend::X86Avx2,
-        Status::Gap("no kernel on this backend yet"),
+        Status::Gap(
+            "kernel exists (crates/depth/src/stereo/x86.rs) but no test checks it against scalar",
+        ),
     ),
     Kernel::missing(
         "eidos.depth.stereo_block_matching",
         Backend::X86Sse2,
-        Status::Gap("no kernel on this backend yet"),
+        Status::Gap(
+            "kernel exists (crates/depth/src/stereo/x86.rs) but no test checks it against scalar",
+        ),
     ),
     Kernel::missing(
         "eidos.depth.stereo_block_matching",
@@ -11595,12 +11616,16 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.depth.stereo_sgbm",
         Backend::X86Avx2,
-        Status::Gap("no kernel on this backend yet"),
+        Status::Gap(
+            "kernel exists (crates/depth/src/stereo/x86.rs) but no test checks it against scalar",
+        ),
     ),
     Kernel::missing(
         "eidos.depth.stereo_sgbm",
         Backend::X86Sse2,
-        Status::Gap("no kernel on this backend yet"),
+        Status::Gap(
+            "kernel exists (crates/depth/src/stereo/x86.rs) but no test checks it against scalar",
+        ),
     ),
     Kernel::missing(
         "eidos.depth.stereo_sgbm",
@@ -11645,12 +11670,16 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.depth.depth_downsample_remap",
         Backend::X86Avx2,
-        Status::Gap("no kernel on this backend yet"),
+        Status::Gap(
+            "kernel exists (crates/depth/src/stereo/x86.rs) but no test checks it against scalar",
+        ),
     ),
     Kernel::missing(
         "eidos.depth.depth_downsample_remap",
         Backend::X86Sse2,
-        Status::Gap("no kernel on this backend yet"),
+        Status::Gap(
+            "kernel exists (crates/depth/src/stereo/x86.rs) but no test checks it against scalar",
+        ),
     ),
     Kernel::missing(
         "eidos.depth.depth_downsample_remap",
@@ -13889,6 +13918,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
         reason: "dispatch or helper code of aruco.decode; its kernels are registered under the family's ops",
     },
     Exempt {
+        path: "crates/aruco/src/detect/decode_quad/dictionary_x86.rs",
+        reason: "dispatch or helper code of aruco.decode; its kernels are registered under the family's ops",
+    },
+    Exempt {
         path: "crates/aruco/src/detect/decode_quad/grid_neon.rs",
         reason: "dispatch or helper code of aruco.decode; its kernels are registered under the family's ops",
     },
@@ -13899,6 +13932,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     Exempt {
         path: "crates/color/src/rows/packed_rows/spaces_rvv.rs",
         reason: "dispatch or helper code of color.conversions; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/contour/src/analysis/baseline/geometry_metrics/x86.rs",
+        reason: "dispatch or helper code of contour.analysis; its kernels are registered under the family's ops",
     },
     Exempt {
         path: "crates/contour/src/analysis/geometry/armv7.rs",
@@ -13913,8 +13950,8 @@ pub(crate) static EXEMPT: &[Exempt] = &[
         reason: "dispatch or helper code of contour.analysis; its kernels are registered under the family's ops",
     },
     Exempt {
-        path: "crates/contour/src/analysis/geometry/x86.rs",
-        reason: "dispatch or helper code of contour.analysis; its kernels are registered under the family's ops",
+        path: "crates/core/src/math.rs",
+        reason: "unclaimed: add it to a family in docs/accel/eidos-ops.toml",
     },
     Exempt {
         path: "crates/depth/src/image/neon.rs",
@@ -13930,6 +13967,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     },
     Exempt {
         path: "crates/depth/src/rigid_neon.rs",
+        reason: "dispatch or helper code of depth.filters; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/depth/src/stereo/x86.rs",
         reason: "dispatch or helper code of depth.filters; its kernels are registered under the family's ops",
     },
     Exempt {
@@ -14029,8 +14070,28 @@ pub(crate) static EXEMPT: &[Exempt] = &[
         reason: "dispatch or helper code of mask.threshold; its kernels are registered under the family's ops",
     },
     Exempt {
+        path: "crates/mask/src/tile_extrema/neon.rs",
+        reason: "dispatch or helper code of mask.threshold; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/mask/src/tile_extrema/rvv.rs",
+        reason: "dispatch or helper code of mask.threshold; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/mask/src/tile_extrema/x86.rs",
+        reason: "dispatch or helper code of mask.threshold; its kernels are registered under the family's ops",
+    },
+    Exempt {
         path: "crates/mask/src/tile_mean/tile_mean_neon.rs",
         reason: "dispatch or helper code of mask.threshold; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/motion/src/flow/block_matching/x86.rs",
+        reason: "dispatch or helper code of motion.flow; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/motion/src/flow/lucas_kanade/avx2.rs",
+        reason: "dispatch or helper code of motion.flow; its kernels are registered under the family's ops",
     },
     Exempt {
         path: "crates/motion/src/flow/lucas_kanade/mod.rs",

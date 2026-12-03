@@ -436,8 +436,8 @@ crate = "mask"
 summary = "fixed, global (Otsu, triangle), adaptive mean/Gaussian, Sauvola/Niblack/Bradley, hysteresis thresholds"
 claims = [
   "mask/src/threshold/**", "mask/src/row_threshold_runs.rs", "mask/src/tile_mean.rs",
-  "mask/src/tile_mean/**", "mask/src/luma_vector.rs", "mask/src/derived_luma_vector.rs",
-  "mask/src/types/runs.rs",
+  "mask/src/tile_mean/**", "mask/src/tile_extrema/**", "mask/src/luma_vector.rs",
+  "mask/src/derived_luma_vector.rs", "mask/src/types/mod.rs", "mask/src/types/runs.rs",
 ]
 ops = [
   "threshold", "threshold_otsu", "threshold_triangle", "threshold_adaptive_mean",
