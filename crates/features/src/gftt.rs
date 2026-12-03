@@ -26,6 +26,8 @@ use crate::response::{
     CornerMeasure, ReachScratch, ResponseScratch, min_eigen_peaks, response_map, response_map_rows,
     validate_block_size,
 };
+#[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
+use crate::response::min_eigen_good_features;
 use crate::route::Route;
 use crate::{EidosResult, KeyPoint};
 #[allow(unused_imports)]
@@ -447,7 +449,7 @@ fn good_features(
         response,
         map,
         region_map: _,
-        reach: _,
+        reach,
         candidates,
         row_max,
         flags,
@@ -455,105 +457,131 @@ fn good_features(
         links,
     } = scratch;
     let (width, height) = (image.width(), image.height());
-    #[cfg(all(target_pointer_width = "32", not(target_os = "linux")))]
-    let quality_f32 = config.quality_level as f32;
-    #[cfg(all(target_pointer_width = "32", not(target_os = "linux")))]
-    let threshold_of = |max: f32| max * quality_f32;
-    #[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
-    let quality = config.quality_level;
-    #[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
-    let threshold_of = |max: f32| (f64::from(max) * quality) as f32;
-
-    // The response map streams through a ring of three rows. The threshold
-    // is the whole map's maximum times the quality level, known only after
-    // the last row, so the 3x3 peaks are kept above the threshold of the
-    // maximum so far (never above the final one: the threshold only rises
-    // with the maximum) and the candidates are cut to the final threshold at
-    // the end. A value above the final threshold is a local maximum of the
-    // thresholded map exactly when it is one of the raw map (every neighbour
-    // it could lose to is above the threshold too), so the test runs on the
-    // raw values.
-    //
-    // Local maxima: pixels equal to the maximum of their 3x3 neighbourhood
-    // (exact whatever the order of the `max`es), from each row's horizontal
-    // 3-maxima, three rows kept in a ring. The test runs over a row into one
-    // flag byte per pixel (a loop the compiler vectorizes), and the flags are
-    // read eight at a time.
     candidates.clear();
-    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
-    let zbb = zbb_flags();
     let peaks = width >= 3 && height >= 3;
-    let n = width.saturating_sub(2);
-    map.clear();
-    map.resize(3 * width, 0.0);
-    row_max.clear();
-    row_max.resize(3 * width, 0.0);
-    flags.clear();
-    flags.resize(n.next_multiple_of(8), 0);
-    let mut max_value = f32::MIN;
-    let mut floor = threshold_of(max_value);
-    let mut prune_at = 4096usize;
-    let horizontal = |row: &[f32], out: &mut [f32]| {
-        let (l, c, r) = (&row[..n], &row[1..][..n], &row[2..][..n]);
-        let out = &mut out[1..][..n];
-        for x in 0..n {
-            out[x] = l[x].max(c[x]).max(r[x]);
-        }
+    #[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
+    let fast_result = if peaks
+        && config.block_size == 3
+        && measure == CornerMeasure::MinEigenValue
+        && config.quality_level < 1.0
+    {
+        min_eigen_good_features(
+            image,
+            config.quality_level,
+            reach,
+            route,
+            candidates,
+            sort_key,
+            key_value,
+        )
+    } else {
+        None
     };
-    let on_row = |y: usize, ring: &[f32]| {
-        let slot = y % 3;
-        let row = &ring[slot * width..(slot + 1) * width];
-        let row_best = max_of(row);
-        if row_best > max_value {
-            max_value = row_best;
-            floor = threshold_of(max_value);
-        }
-        if !peaks {
-            return;
-        }
-        horizontal(row, &mut row_max[slot * width..(slot + 1) * width]);
-        // Row y - 1 has both neighbours now.
-        if y < 2 {
-            return;
-        }
-        let c = y - 1;
-        let ring_max = |k: usize| &row_max[(k % 3) * width + 1..][..n];
-        let (above, centre, below) = (ring_max(c - 1), ring_max(c), ring_max(c + 1));
-        let values = &ring[(c % 3) * width + 1..][..n];
-        let marks = &mut flags[..n];
-        for x in 0..n {
-            let value = values[x];
-            let peak = (value > floor) & (value == above[x].max(centre[x]).max(below[x]));
-            marks[x] = u8::from(peak);
-        }
+    #[cfg(all(target_pointer_width = "32", not(target_os = "linux")))]
+    let fast_result: Option<(f32, eidos_core::CvBackendKind)> = None;
+
+    let (threshold, backend) = if let Some(done) = fast_result {
+        done
+    } else {
+        let _ = reach;
+        #[cfg(all(target_pointer_width = "32", not(target_os = "linux")))]
+        let quality_f32 = config.quality_level as f32;
+        #[cfg(all(target_pointer_width = "32", not(target_os = "linux")))]
+        let threshold_of = |max: f32| max * quality_f32;
+        #[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
+        let quality = config.quality_level;
+        #[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
+        let threshold_of = |max: f32| (f64::from(max) * quality) as f32;
+
+        // The response map streams through a ring of three rows. The threshold
+        // is the whole map's maximum times the quality level, known only after
+        // the last row, so the 3x3 peaks are kept above the threshold of the
+        // maximum so far (never above the final one: the threshold only rises
+        // with the maximum) and the candidates are cut to the final threshold at
+        // the end. A value above the final threshold is a local maximum of the
+        // thresholded map exactly when it is one of the raw map (every neighbour
+        // it could lose to is above the threshold too), so the test runs on the
+        // raw values.
+        //
+        // Local maxima: pixels equal to the maximum of their 3x3 neighbourhood
+        // (exact whatever the order of the `max`es), from each row's horizontal
+        // 3-maxima, three rows kept in a ring. The test runs over a row into one
+        // flag byte per pixel (a loop the compiler vectorizes), and the flags are
+        // read eight at a time.
         #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
-        if zbb {
-            // SAFETY: `zbb` is set only where the core has Zbb.
-            #[allow(unsafe_code)]
-            unsafe {
-                push_flagged_zbb(flags, values, c * width, candidates)
-            };
-        } else {
+        let zbb = zbb_flags();
+        let n = width.saturating_sub(2);
+        map.clear();
+        map.resize(3 * width, 0.0);
+        row_max.clear();
+        row_max.resize(3 * width, 0.0);
+        flags.clear();
+        flags.resize(n.next_multiple_of(8), 0);
+        let mut max_value = f32::MIN;
+        let mut floor = threshold_of(max_value);
+        let mut prune_at = 4096usize;
+        let horizontal = |row: &[f32], out: &mut [f32]| {
+            let (l, c, r) = (&row[..n], &row[1..][..n], &row[2..][..n]);
+            let out = &mut out[1..][..n];
+            for x in 0..n {
+                out[x] = l[x].max(c[x]).max(r[x]);
+            }
+        };
+        let on_row = |y: usize, ring: &[f32]| {
+            let slot = y % 3;
+            let row = &ring[slot * width..(slot + 1) * width];
+            let row_best = max_of(row);
+            if row_best > max_value {
+                max_value = row_best;
+                floor = threshold_of(max_value);
+            }
+            if !peaks {
+                return;
+            }
+            horizontal(row, &mut row_max[slot * width..(slot + 1) * width]);
+            // Row y - 1 has both neighbours now.
+            if y < 2 {
+                return;
+            }
+            let c = y - 1;
+            let ring_max = |k: usize| &row_max[(k % 3) * width + 1..][..n];
+            let (above, centre, below) = (ring_max(c - 1), ring_max(c), ring_max(c + 1));
+            let values = &ring[(c % 3) * width + 1..][..n];
+            let marks = &mut flags[..n];
+            for x in 0..n {
+                let value = values[x];
+                let peak = (value > floor) & (value == above[x].max(centre[x]).max(below[x]));
+                marks[x] = u8::from(peak);
+            }
+            #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+            if zbb {
+                // SAFETY: `zbb` is set only where the core has Zbb.
+                #[allow(unsafe_code)]
+                unsafe {
+                    push_flagged_zbb(flags, values, c * width, candidates)
+                };
+            } else {
+                push_flagged(flags, values, c * width, candidates);
+            }
+            #[cfg(not(all(feature = "rvv", target_arch = "riscv64")))]
             push_flagged(flags, values, c * width, candidates);
-        }
-        #[cfg(not(all(feature = "rvv", target_arch = "riscv64")))]
-        push_flagged(flags, values, c * width, candidates);
-        // Keep the list near the peaks that can still pass.
-        if candidates.len() >= prune_at {
-            candidates.retain(|&key| key_value(key) > floor);
-            prune_at = (2 * candidates.len()).max(4096);
-        }
+            // Keep the list near the peaks that can still pass.
+            if candidates.len() >= prune_at {
+                candidates.retain(|&key| key_value(key) > floor);
+                prune_at = (2 * candidates.len()).max(4096);
+            }
+        };
+        let backend = response_map_rows(
+            image,
+            config.block_size,
+            measure,
+            response,
+            route,
+            (map, 3),
+            on_row,
+        )?;
+        (threshold_of(max_value), backend)
     };
-    let backend = response_map_rows(
-        image,
-        config.block_size,
-        measure,
-        response,
-        route,
-        (map, 3),
-        on_row,
-    )?;
-    let threshold = threshold_of(max_value);
     candidates.retain(|&key| key_value(key) > threshold);
     // Strongest first, then the higher index first (`total_cmp` descending
     // on the value, descending on the index): the keys sorted descending.

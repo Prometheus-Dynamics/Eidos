@@ -619,3 +619,104 @@ fn f32_response_path_matches_opencv_and_exact_path() {
         }
     }
 }
+
+/// Full-frame Shi-Tomasi (`block_size == 3`, `MinEigenValue`) via the
+/// streaming reach-bounded path matches the exact `response_map` + 3x3 peak
+/// selection bit-for-bit across adversarial images, tiny sizes, and routes.
+#[test]
+fn bounded_full_good_features_match_exact_map_on_adversarial_images() {
+    let mut seed = 0x517c_c1b7_2722_0a95u64;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let mut cases: Vec<(usize, usize, Vec<u8>)> = Vec::new();
+    for (w, h) in [(3, 3), (4, 4), (9, 9), (10, 10), (17, 13), (97, 73)] {
+        cases.push((w, h, (0..w * h).map(|_| next() as u8).collect()));
+    }
+    let (w, h) = (97, 73);
+    cases.push((w, h, alloc::vec![0; w * h]));
+    cases.push((w, h, alloc::vec![255; w * h]));
+    cases.push((
+        w,
+        h,
+        (0..w * h)
+            .map(|i| if (i % w) % 2 == 0 { 0 } else { 255 })
+            .collect(),
+    ));
+    // Dark top half, bright corner at the bottom (dynamic floor jump mid-image).
+    let mut late = alloc::vec![10u8; w * h];
+    for y in h - 12..h {
+        for x in w - 12..w {
+            late[y * w + x] = 240;
+        }
+    }
+    cases.push((w, h, late));
+    // Strongest corner on the top border (y == 0), weaker corners inside.
+    let mut border_peak = scene(w, h, 7);
+    for x in 10..20 {
+        border_peak[x] = if x % 2 == 0 { 0 } else { 255 };
+    }
+    cases.push((w, h, border_peak));
+
+    for (w, h, img) in &cases {
+        let image = BorrowedLuma::tight_grey(img, *w, *h).unwrap();
+        let mut map = Vec::new();
+        response_map(
+            &image,
+            3,
+            CornerMeasure::MinEigenValue,
+            &mut ResponseScratch::default(),
+            Route::Scalar,
+            &mut map,
+        )
+        .unwrap();
+        let max_val = map.iter().copied().fold(f32::MIN, f32::max);
+        for quality_level in [1e-6, 0.01, 0.25, 0.99] {
+            let threshold = (f64::from(max_val) * quality_level) as f32;
+            let mut want: Vec<(u32, u32, u32)> = Vec::new();
+            for y in 1..h.saturating_sub(1) {
+                for x in 1..w.saturating_sub(1) {
+                    let v = map[y * w + x];
+                    if v <= threshold {
+                        continue;
+                    }
+                    let is_max = (y - 1..=y + 1).all(|yy| {
+                        map[yy * w + x - 1..=yy * w + x + 1]
+                            .iter()
+                            .all(|&n| n <= v)
+                    });
+                    if is_max {
+                        want.push((x as u32, y as u32, v.to_bits()));
+                    }
+                }
+            }
+            want.sort_unstable_by(|a, b| {
+                f32::from_bits(b.2)
+                    .total_cmp(&f32::from_bits(a.2))
+                    .then((b.1 * *w as u32 + b.0).cmp(&(a.1 * *w as u32 + a.0)))
+            });
+            let config = GoodFeaturesConfig {
+                max_corners: 0,
+                quality_level,
+                min_distance: 0.0,
+                block_size: 3,
+                use_harris: false,
+                harris_k: 0.04,
+            };
+            for route in Route::all() {
+                let mut gftt = GoodFeatures::new(config);
+                let mut out = Vec::new();
+                gftt.detect_routed(image.as_borrowed(), eidos_core::FourCc::R8, &mut out, route)
+                    .unwrap();
+                let got: Vec<(u32, u32, u32)> = out
+                    .iter()
+                    .map(|k| (k.x as u32, k.y as u32, k.response.to_bits()))
+                    .collect();
+                assert_eq!(got, want, "{w}x{h} q={quality_level} route={route:?}");
+            }
+        }
+    }
+}

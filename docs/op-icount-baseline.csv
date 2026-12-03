@@ -83,7 +83,7 @@ aarch64-a76,features.brief,1280x800,37637543
 aarch64-a76,features.corner_subpix,1280x800,29510559
 aarch64-a76,features.fast,1280x800,8128257
 aarch64-a76,features.feature_pyramid,1280x800,70302956
-aarch64-a76,features.good_features,1280x800,60544515
+aarch64-a76,features.good_features,1280x800,39328434
 aarch64-a76,features.match,1280x800,3952760
 aarch64-a76,features.orb,1280x800,83122325
 aarch64-a76,filter.apply_lut,1280x800,1282160

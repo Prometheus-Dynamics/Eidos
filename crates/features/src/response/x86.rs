@@ -4,23 +4,25 @@
 
 #[cfg(target_arch = "x86")]
 use core::arch::x86::{
-    __m128, __m128d, __m128i, __m256, __m256i, _mm_add_pd, _mm_add_ps, _mm_cvtepi32_ps,
-    _mm_cvtpd_ps, _mm_loadl_epi64, _mm_loadu_pd, _mm_movelh_ps, _mm_mul_ps, _mm_set_epi32,
-    _mm_set1_ps, _mm_sqrt_ps, _mm_storeu_pd, _mm_storeu_ps, _mm_sub_pd, _mm_sub_ps,
-    _mm256_add_epi32, _mm256_add_pd, _mm256_add_ps, _mm256_cvtepi32_ps, _mm256_cvtepu8_epi32,
-    _mm256_cvtpd_ps, _mm256_loadu_pd, _mm256_mul_ps, _mm256_set_m128, _mm256_set1_ps,
-    _mm256_sqrt_ps, _mm256_storeu_pd, _mm256_storeu_ps, _mm256_sub_epi32, _mm256_sub_pd,
-    _mm256_sub_ps,
+    __m128, __m128d, __m128i, __m256, _mm_add_pd, _mm_add_ps, _mm_cvtepi32_ps, _mm_cvtpd_ps,
+    _mm_loadl_epi64, _mm_loadu_pd, _mm_movelh_ps, _mm_mul_ps, _mm_set_epi32, _mm_set1_ps,
+    _mm_sqrt_ps, _mm_storeu_pd, _mm_storeu_ps, _mm_sub_pd, _mm_sub_ps, _mm256_add_epi32,
+    _mm256_add_pd, _mm256_add_ps, _mm256_alignr_epi8, _mm256_castps_si256, _mm256_castsi256_ps,
+    _mm256_cvtepi32_ps, _mm256_cvtepu8_epi32, _mm256_cvtpd_ps, _mm256_loadu_pd, _mm256_mul_ps,
+    _mm256_permute2f128_ps, _mm256_permute2x128_si256, _mm256_set_m128, _mm256_set1_ps,
+    _mm256_setr_epi32, _mm256_setr_ps, _mm256_sqrt_ps, _mm256_storeu_pd, _mm256_storeu_ps,
+    _mm256_sub_epi32, _mm256_sub_pd, _mm256_sub_ps,
 };
 #[cfg(target_arch = "x86_64")]
 use core::arch::x86_64::{
-    __m128, __m128d, __m128i, __m256, __m256i, _mm_add_pd, _mm_add_ps, _mm_cvtepi32_ps,
-    _mm_cvtpd_ps, _mm_loadl_epi64, _mm_loadu_pd, _mm_movelh_ps, _mm_mul_ps, _mm_set_epi32,
-    _mm_set1_ps, _mm_sqrt_ps, _mm_storeu_pd, _mm_storeu_ps, _mm_sub_pd, _mm_sub_ps,
-    _mm256_add_epi32, _mm256_add_pd, _mm256_add_ps, _mm256_cvtepi32_ps, _mm256_cvtepu8_epi32,
-    _mm256_cvtpd_ps, _mm256_loadu_pd, _mm256_mul_ps, _mm256_set_m128, _mm256_set1_ps,
-    _mm256_sqrt_ps, _mm256_storeu_pd, _mm256_storeu_ps, _mm256_sub_epi32, _mm256_sub_pd,
-    _mm256_sub_ps,
+    __m128, __m128d, __m128i, __m256, _mm_add_pd, _mm_add_ps, _mm_cvtepi32_ps, _mm_cvtpd_ps,
+    _mm_loadl_epi64, _mm_loadu_pd, _mm_movelh_ps, _mm_mul_ps, _mm_set_epi32, _mm_set1_ps,
+    _mm_sqrt_ps, _mm_storeu_pd, _mm_storeu_ps, _mm_sub_pd, _mm_sub_ps, _mm256_add_epi32,
+    _mm256_add_pd, _mm256_add_ps, _mm256_alignr_epi8, _mm256_castps_si256, _mm256_castsi256_ps,
+    _mm256_cvtepi32_ps, _mm256_cvtepu8_epi32, _mm256_cvtpd_ps, _mm256_loadu_pd, _mm256_mul_ps,
+    _mm256_permute2f128_ps, _mm256_permute2x128_si256, _mm256_set_m128, _mm256_set1_ps,
+    _mm256_setr_epi32, _mm256_setr_ps, _mm256_sqrt_ps, _mm256_storeu_pd, _mm256_storeu_ps,
+    _mm256_sub_epi32, _mm256_sub_pd, _mm256_sub_ps,
 };
 
 use super::CornerMeasure;
@@ -44,48 +46,87 @@ pub(crate) fn cov_row(rows: [&[u8]; 3], scale: f32, outputs: [&mut [f32]; 3]) ->
     unsafe { cov_row_sse2(rows, scale, [cxx, cxy, cyy], x) }
 }
 
-/// Eight pixels a step, the bytes widened to `i32` lanes once (the
-/// differences and their sums are exact there), then each lane's `f32`
-/// operations in the scalar order; returns the first column left.
+/// Eight pixels a step with a sliding window: each row is loaded and widened
+/// once per pixel (3 loads instead of 8), and the `s1`-scaled values of rows 0
+/// and 2 are reused across the 3-tap horizontal filter via lane align.
 #[target_feature(enable = "avx2")]
 unsafe fn cov_row_avx2(rows: [&[u8]; 3], scale: f32, outputs: [&mut [f32]; 3]) -> usize {
     let width = rows[1].len();
+    if width < 10 || !(scale.abs() >= 1e-30 && scale.abs() <= 1e30) {
+        return 1;
+    }
     let [cxx, cxy, cyy] = outputs;
     let (s1, s2) = (_mm256_set1_ps(scale), _mm256_set1_ps(scale * 2.0));
-    let load = |row: &[u8], at: usize| -> __m256i {
-        let bytes = &row[at..at + 8];
-        // SAFETY: `bytes` holds 8 bytes.
-        _mm256_cvtepu8_epi32(unsafe { _mm_loadl_epi64(bytes.as_ptr() as *const __m128i) })
-    };
-    let store = |out: &mut [f32], x: usize, v: __m256| {
-        let lanes = &mut out[x..x + 8];
-        // SAFETY: `lanes` holds 8 floats.
-        unsafe { _mm256_storeu_ps(lanes.as_mut_ptr(), v) }
-    };
+    let mut p0_i = _mm256_setr_epi32(0, 0, 0, 0, 0, 0, i32::from(rows[0][0]), i32::from(rows[0][1]));
+    let mut p1_i = _mm256_setr_epi32(0, 0, 0, 0, 0, 0, i32::from(rows[1][0]), i32::from(rows[1][1]));
+    let mut p2_i = _mm256_setr_epi32(0, 0, 0, 0, 0, 0, i32::from(rows[2][0]), i32::from(rows[2][1]));
+    let mut p0_s1 = _mm256_setr_ps(
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        f32::from(rows[0][0]) * scale,
+        f32::from(rows[0][1]) * scale,
+    );
+    let mut p2_s1 = _mm256_setr_ps(
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        f32::from(rows[2][0]) * scale,
+        f32::from(rows[2][1]) * scale,
+    );
+    let r0p = rows[0].as_ptr();
+    let r1p = rows[1].as_ptr();
+    let r2p = rows[2].as_ptr();
     let mut x = 1;
     while x + 8 < width {
-        let three = |row: &[u8]| (load(row, x - 1), load(row, x), load(row, x + 1));
-        let (r0, r2) = (three(rows[0]), three(rows[2]));
-        let (r1_l, r1_r) = (load(rows[1], x - 1), load(rows[1], x + 1));
-        let outer = _mm256_cvtepi32_ps(_mm256_add_epi32(
-            _mm256_sub_epi32(r0.2, r0.0),
-            _mm256_sub_epi32(r2.2, r2.0),
-        ));
-        let inner = _mm256_cvtepi32_ps(_mm256_sub_epi32(r1_r, r1_l));
-        let dx = _mm256_add_ps(_mm256_mul_ps(outer, s1), _mm256_mul_ps(inner, s2));
-        let scaled = |row: (__m256i, __m256i, __m256i)| {
-            _mm256_add_ps(
-                _mm256_add_ps(
-                    _mm256_mul_ps(_mm256_cvtepi32_ps(row.0), s1),
-                    _mm256_mul_ps(_mm256_cvtepi32_ps(row.1), s2),
-                ),
-                _mm256_mul_ps(_mm256_cvtepi32_ps(row.2), s1),
-            )
-        };
-        let dy = _mm256_sub_ps(scaled(r2), scaled(r0));
-        store(cxx, x, _mm256_mul_ps(dx, dx));
-        store(cxy, x, _mm256_mul_ps(dx, dy));
-        store(cyy, x, _mm256_mul_ps(dy, dy));
+        // SAFETY: `x + 9 <= width`, so `[x + 1 .. x + 9]` holds 8 bytes and `[x .. x + 8]` holds 8 floats.
+        unsafe {
+            let n0 = _mm256_cvtepu8_epi32(_mm_loadl_epi64(r0p.add(x + 1) as *const __m128i));
+            let n1 = _mm256_cvtepu8_epi32(_mm_loadl_epi64(r1p.add(x + 1) as *const __m128i));
+            let n2 = _mm256_cvtepu8_epi32(_mm_loadl_epi64(r2p.add(x + 1) as *const __m128i));
+
+            let l0 = _mm256_alignr_epi8::<8>(n0, _mm256_permute2x128_si256::<0x21>(p0_i, n0));
+            let l1 = _mm256_alignr_epi8::<8>(n1, _mm256_permute2x128_si256::<0x21>(p1_i, n1));
+            let l2 = _mm256_alignr_epi8::<8>(n2, _mm256_permute2x128_si256::<0x21>(p2_i, n2));
+            p0_i = n0;
+            p1_i = n1;
+            p2_i = n2;
+
+            let outer = _mm256_cvtepi32_ps(_mm256_add_epi32(
+                _mm256_sub_epi32(n0, l0),
+                _mm256_sub_epi32(n2, l2),
+            ));
+            let inner = _mm256_cvtepi32_ps(_mm256_sub_epi32(n1, l1));
+            let dx = _mm256_add_ps(_mm256_mul_ps(outer, s1), _mm256_mul_ps(inner, s2));
+
+            let n0_s1 = _mm256_mul_ps(_mm256_cvtepi32_ps(n0), s1);
+            let n2_s1 = _mm256_mul_ps(_mm256_cvtepi32_ps(n2), s1);
+
+            let b0 = _mm256_castps_si256(_mm256_permute2f128_ps::<0x21>(p0_s1, n0_s1));
+            let n0_si = _mm256_castps_si256(n0_s1);
+            let a_l = _mm256_castsi256_ps(_mm256_alignr_epi8::<8>(n0_si, b0));
+            let a_c = _mm256_castsi256_ps(_mm256_alignr_epi8::<12>(n0_si, b0));
+            let above = _mm256_add_ps(_mm256_add_ps(a_l, _mm256_add_ps(a_c, a_c)), n0_s1);
+            p0_s1 = n0_s1;
+
+            let b2 = _mm256_castps_si256(_mm256_permute2f128_ps::<0x21>(p2_s1, n2_s1));
+            let n2_si = _mm256_castps_si256(n2_s1);
+            let b_l = _mm256_castsi256_ps(_mm256_alignr_epi8::<8>(n2_si, b2));
+            let b_c = _mm256_castsi256_ps(_mm256_alignr_epi8::<12>(n2_si, b2));
+            let below = _mm256_add_ps(_mm256_add_ps(b_l, _mm256_add_ps(b_c, b_c)), n2_s1);
+            p2_s1 = n2_s1;
+
+            let dy = _mm256_sub_ps(below, above);
+            _mm256_storeu_ps(cxx.as_mut_ptr().add(x), _mm256_mul_ps(dx, dx));
+            _mm256_storeu_ps(cxy.as_mut_ptr().add(x), _mm256_mul_ps(dx, dy));
+            _mm256_storeu_ps(cyy.as_mut_ptr().add(x), _mm256_mul_ps(dy, dy));
+        }
         x += 8;
     }
     x

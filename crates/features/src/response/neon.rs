@@ -4,9 +4,10 @@
 
 use core::arch::aarch64::{
     float32x4_t, int16x8_t, vaddq_f32, vaddq_f64, vaddq_s16, vcombine_f32, vcvt_f32_f64,
-    vcvt_f64_f32, vcvt_high_f64_f32, vcvtq_f32_s32, vdupq_n_f32, vget_high_s16, vget_low_f32,
-    vget_low_s16, vld1_u8, vld1q_f32, vld1q_f64, vmovl_s16, vmovl_u8, vmulq_f32,
-    vreinterpretq_s16_u16, vsqrtq_f32, vst1q_f32, vst1q_f64, vsubq_f32, vsubq_f64, vsubq_s16,
+    vcvt_f64_f32, vcvt_high_f64_f32, vcvtq_f32_s32, vdupq_n_f32, vextq_f32, vextq_f64, vextq_s16,
+    vget_high_s16, vget_low_f32, vget_low_s16, vld1_f32, vld1_u8, vld1q_f32, vld1q_f64, vld1q_s16,
+    vmovl_s16, vmovl_u8, vmulq_f32, vreinterpretq_s16_u16, vsqrtq_f32, vst1q_f32, vst1q_f64,
+    vsubq_f32, vsubq_f64, vsubq_s16,
 };
 
 use super::CornerMeasure;
@@ -49,30 +50,38 @@ pub(crate) fn row_sums_bs3(ext: &[f32], out: &mut [f64]) -> usize {
 unsafe fn row_sums_bs3_neon(ext: &[f32], out: &mut [f64]) -> usize {
     let n = out.len();
     let k = n / 4 * 4;
+    if k == 0 {
+        return 0;
+    }
     let ep = ext.as_ptr();
     let dp = out.as_mut_ptr();
-    let mut i = 0;
-    while i < k {
-        // SAFETY: `i + 4 <= k <= n`, so `i + 6 <= n + 2 <= ext.len()`.
-        unsafe {
-            let f0 = vld1q_f32(ep.add(i));
-            let f1 = vld1q_f32(ep.add(i + 1));
-            let f2 = vld1q_f32(ep.add(i + 2));
-            let lo = vaddq_f64(
-                vaddq_f64(
-                    vcvt_f64_f32(vget_low_f32(f0)),
-                    vcvt_f64_f32(vget_low_f32(f1)),
-                ),
-                vcvt_f64_f32(vget_low_f32(f2)),
-            );
-            let hi = vaddq_f64(
-                vaddq_f64(vcvt_high_f64_f32(f0), vcvt_high_f64_f32(f1)),
-                vcvt_high_f64_f32(f2),
-            );
+    // SAFETY: `k >= 4` and `ext.len() >= n + 2 >= k + 2 >= 6`.
+    unsafe {
+        let f_init = vld1q_f32(ep);
+        let mut p_lo = vcvt_f64_f32(vget_low_f32(f_init));
+        let mut p_hi = vcvt_high_f64_f32(f_init);
+        let mut i = 0;
+        while i + 4 < k {
+            let f_next = vld1q_f32(ep.add(i + 4));
+            let n_lo = vcvt_f64_f32(vget_low_f32(f_next));
+            let n_hi = vcvt_high_f64_f32(f_next);
+            let a1 = vextq_f64::<1>(p_lo, p_hi);
+            let lo = vaddq_f64(vaddq_f64(p_lo, a1), p_hi);
+            let b1 = vextq_f64::<1>(p_hi, n_lo);
+            let hi = vaddq_f64(vaddq_f64(p_hi, b1), n_lo);
             vst1q_f64(dp.add(i), lo);
             vst1q_f64(dp.add(i + 2), hi);
+            p_lo = n_lo;
+            p_hi = n_hi;
+            i += 4;
         }
-        i += 4;
+        let n_lo = vcvt_f64_f32(vld1_f32(ep.add(k)));
+        let a1 = vextq_f64::<1>(p_lo, p_hi);
+        let lo = vaddq_f64(vaddq_f64(p_lo, a1), p_hi);
+        let b1 = vextq_f64::<1>(p_hi, n_lo);
+        let hi = vaddq_f64(vaddq_f64(p_hi, b1), n_lo);
+        vst1q_f64(dp.add(i), lo);
+        vst1q_f64(dp.add(i + 2), hi);
     }
     k
 }
@@ -190,18 +199,36 @@ unsafe fn column_response_bs3_neon(
     x
 }
 
-/// Eight pixels a step: the bytes widened to `i16` once (the differences
-/// and their sums are exact there), then each lane's `f32` operations in
-/// the scalar order.
+/// Eight pixels a step with a sliding window: each row is loaded and widened
+/// once per pixel (3 loads instead of 8), and the `s1`-scaled values of rows 0
+/// and 2 are reused across the 3-tap horizontal filter via `vextq_f32`.
 #[target_feature(enable = "neon")]
 unsafe fn cov_row_neon(rows: [&[u8]; 3], scale: f32, outputs: [&mut [f32]; 3]) -> usize {
     let width = rows[1].len();
+    if width < 10 || !(scale.abs() >= 1e-30 && scale.abs() <= 1e30) {
+        return 1;
+    }
     let [cxx, cxy, cyy] = outputs;
     let (s1, s2) = (vdupq_n_f32(scale), vdupq_n_f32(scale * 2.0));
     let load = |row: &[u8], at: usize| -> int16x8_t {
         let bytes = &row[at..at + 8];
         // SAFETY: `bytes` holds 8 bytes.
         vreinterpretq_s16_u16(vmovl_u8(unsafe { vld1_u8(bytes.as_ptr()) }))
+    };
+    let init_i16 = |row: &[u8]| -> int16x8_t {
+        let arr = [0i16, 0, 0, 0, 0, 0, i16::from(row[0]), i16::from(row[1])];
+        // SAFETY: `arr` holds 8 lanes.
+        unsafe { vld1q_s16(arr.as_ptr()) }
+    };
+    let init_s1 = |row: &[u8]| -> float32x4_t {
+        let arr = [
+            0.0f32,
+            0.0,
+            f32::from(row[0]) * scale,
+            f32::from(row[1]) * scale,
+        ];
+        // SAFETY: `arr` holds 4 lanes.
+        unsafe { vld1q_f32(arr.as_ptr()) }
     };
     let store = |out: &mut [f32], x: usize, v: [float32x4_t; 2]| {
         let lanes = &mut out[x..x + 8];
@@ -211,29 +238,61 @@ unsafe fn cov_row_neon(rows: [&[u8]; 3], scale: f32, outputs: [&mut [f32]; 3]) -
             vst1q_f32(lanes.as_mut_ptr().add(4), v[1]);
         }
     };
+    let mut p0_i16 = init_i16(rows[0]);
+    let mut p1_i16 = init_i16(rows[1]);
+    let mut p2_i16 = init_i16(rows[2]);
+    let mut p0_s1_hi = init_s1(rows[0]);
+    let mut p2_s1_hi = init_s1(rows[2]);
     let mut x = 1;
     while x + 8 < width {
-        // (left, centre, right) of a row.
-        let three = |row: &[u8]| (load(row, x - 1), load(row, x), load(row, x + 1));
-        let (r0, r2) = (three(rows[0]), three(rows[2]));
-        let (r1_l, r1_r) = (load(rows[1], x - 1), load(rows[1], x + 1));
-        let outer = to_f32(vaddq_s16(vsubq_s16(r0.2, r0.0), vsubq_s16(r2.2, r2.0)));
-        let inner = to_f32(vsubq_s16(r1_r, r1_l));
-        let scaled = |row: (int16x8_t, int16x8_t, int16x8_t)| {
-            let (l, c, r) = (to_f32(row.0), to_f32(row.1), to_f32(row.2));
-            [0, 1].map(|h| {
-                vaddq_f32(
-                    vaddq_f32(vmulq_f32(l[h], s1), vmulq_f32(c[h], s2)),
-                    vmulq_f32(r[h], s1),
-                )
-            })
-        };
-        let (below, above) = (scaled(r2), scaled(r0));
-        let dx = [0, 1].map(|h| vaddq_f32(vmulq_f32(outer[h], s1), vmulq_f32(inner[h], s2)));
-        let dy = [0, 1].map(|h| vsubq_f32(below[h], above[h]));
-        store(cxx, x, [0, 1].map(|h| vmulq_f32(dx[h], dx[h])));
-        store(cxy, x, [0, 1].map(|h| vmulq_f32(dx[h], dy[h])));
-        store(cyy, x, [0, 1].map(|h| vmulq_f32(dy[h], dy[h])));
+        let n0 = load(rows[0], x + 1);
+        let n1 = load(rows[1], x + 1);
+        let n2 = load(rows[2], x + 1);
+        let l0 = vextq_s16::<6>(p0_i16, n0);
+        let l1 = vextq_s16::<6>(p1_i16, n1);
+        let l2 = vextq_s16::<6>(p2_i16, n2);
+        let outer = to_f32(vaddq_s16(vsubq_s16(n0, l0), vsubq_s16(n2, l2)));
+        let inner = to_f32(vsubq_s16(n1, l1));
+        p0_i16 = n0;
+        p1_i16 = n1;
+        p2_i16 = n2;
+
+        let r0_f = to_f32(n0);
+        let r0_s1 = [vmulq_f32(r0_f[0], s1), vmulq_f32(r0_f[1], s1)];
+        let r2_f = to_f32(n2);
+        let r2_s1 = [vmulq_f32(r2_f[0], s1), vmulq_f32(r2_f[1], s1)];
+
+        let a_l0 = vextq_f32::<2>(p0_s1_hi, r0_s1[0]);
+        let a_l1 = vextq_f32::<2>(r0_s1[0], r0_s1[1]);
+        let a_c0 = vextq_f32::<3>(p0_s1_hi, r0_s1[0]);
+        let a_c1 = vextq_f32::<3>(r0_s1[0], r0_s1[1]);
+        let above = [
+            vaddq_f32(vaddq_f32(a_l0, vaddq_f32(a_c0, a_c0)), r0_s1[0]),
+            vaddq_f32(vaddq_f32(a_l1, vaddq_f32(a_c1, a_c1)), r0_s1[1]),
+        ];
+        p0_s1_hi = r0_s1[1];
+
+        let b_l0 = vextq_f32::<2>(p2_s1_hi, r2_s1[0]);
+        let b_l1 = vextq_f32::<2>(r2_s1[0], r2_s1[1]);
+        let b_c0 = vextq_f32::<3>(p2_s1_hi, r2_s1[0]);
+        let b_c1 = vextq_f32::<3>(r2_s1[0], r2_s1[1]);
+        let below = [
+            vaddq_f32(vaddq_f32(b_l0, vaddq_f32(b_c0, b_c0)), r2_s1[0]),
+            vaddq_f32(vaddq_f32(b_l1, vaddq_f32(b_c1, b_c1)), r2_s1[1]),
+        ];
+        p2_s1_hi = r2_s1[1];
+
+        let dx = [
+            vaddq_f32(vmulq_f32(outer[0], s1), vmulq_f32(inner[0], s2)),
+            vaddq_f32(vmulq_f32(outer[1], s1), vmulq_f32(inner[1], s2)),
+        ];
+        let dy = [
+            vsubq_f32(below[0], above[0]),
+            vsubq_f32(below[1], above[1]),
+        ];
+        store(cxx, x, [vmulq_f32(dx[0], dx[0]), vmulq_f32(dx[1], dx[1])]);
+        store(cxy, x, [vmulq_f32(dx[0], dy[0]), vmulq_f32(dx[1], dy[1])]);
+        store(cyy, x, [vmulq_f32(dy[0], dy[0]), vmulq_f32(dy[1], dy[1])]);
         x += 8;
     }
     x

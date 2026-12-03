@@ -85,12 +85,30 @@ unsafe fn widen(leaving: &[f32], entering: &[f32], out: &mut [f64]) -> usize {
 /// the column sums of the products in `cov` (rows `y - 1 ..= y + 1`,
 /// columns `x0 - 1 ..= x0 + n`) into `column`, then the bound of each of
 /// the `n` pixels from `x0` into `marks[..n]` (1 passes, 0 fails).
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, dead_code)]
 pub(super) fn reach_row(
     cov: [&[f32]; 3],
     width: usize,
     x0: usize,
     y: usize,
+    n: usize,
+    level: f32,
+    trace: f32,
+    column: [&mut [f32]; 3],
+    marks: &mut [f32],
+) -> Result<(), ()> {
+    let rows = core::array::from_fn(|c| {
+        let at = |r: usize| &cov[c][r * width + x0 - 1..][..n + 2];
+        [at(y - 1), at(y), at(y + 1)]
+    });
+    reach_row_slices(rows, n, level, trace, column, marks)
+}
+
+/// [`reach_row`] over three already-sliced rows `[above, centre, below]` per
+/// channel, each holding `n + 2` elements starting at column `x0 - 1`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn reach_row_slices(
+    rows: [[&[f32]; 3]; 3],
     n: usize,
     level: f32,
     trace: f32,
@@ -102,10 +120,10 @@ pub(super) fn reach_row(
     }
     for (c, out) in column.iter_mut().enumerate() {
         let out = &mut out[..n + 2];
-        let at = |r: usize| &cov[c][r * width + x0 - 1..][..n + 2];
+        let [a, m, b] = rows[c];
         // SAFETY: AVX2 is present (checked above); the rows hold `n + 2`
         // values, as `out`.
-        unsafe { column_sums(at(y - 1), at(y), at(y + 1), out) };
+        unsafe { column_sums(&a[..n + 2], &m[..n + 2], &b[..n + 2], out) };
     }
     let [xx, xy, yy] = column.map(|c| &c[..n + 2]);
     // SAFETY: AVX2 is present; every column row holds `n + 2` values.

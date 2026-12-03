@@ -36,8 +36,13 @@ mod armv7;
 pub(crate) mod f32_path;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
+mod reach;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 mod rvv;
+
+#[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
+pub(crate) use reach::min_eigen_good_features;
+pub(crate) use reach::{ReachScratch, min_eigen_peaks};
 #[cfg(feature = "simd")]
 mod simd;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
@@ -77,52 +82,6 @@ pub(crate) struct ResponseScratch {
     f32: f32_path::F32ResponseScratch,
 }
 
-/// Buffers of [`min_eigen_peaks`]: the derivative products of the image's
-/// rows it computed, which [`min_eigen_map`] then reuses.
-#[derive(Debug, Default)]
-pub(crate) struct ReachScratch {
-    /// The products of every row, row-major per product; a row is valid
-    /// once `done` says so.
-    cov: [Vec<f32>; 3],
-    done: Vec<bool>,
-    /// One row's vertical 3-sums per product.
-    column: [Vec<f32>; 3],
-    /// One row's bounds.
-    bound: Vec<f32>,
-    /// [`min_eigen_peaks`]' responses around its window, row-major
-    /// (`-inf` where the bound rules a pixel out).
-    values: Vec<f32>,
-}
-
-impl ReachScratch {
-    /// Products of row `y` of `image` (the image the buffers were last
-    /// sized for), computed once.
-    fn products(&mut self, image: &BorrowedLuma<'_>, y: usize, route: Route) {
-        if self.done[y] {
-            return;
-        }
-        let (width, height) = (image.width(), image.height());
-        let rows = [
-            image.line(reflect101(y as isize - 1, height)),
-            image.line(y),
-            image.line(reflect101(y as isize + 1, height)),
-        ];
-        let [cxx, cxy, cyy] = &mut self.cov;
-        let span = y * width..(y + 1) * width;
-        cov_row(
-            rows,
-            derivative_scale(3),
-            [
-                &mut cxx[span.clone()],
-                &mut cxy[span.clone()],
-                &mut cyy[span],
-            ],
-            route,
-        );
-        self.done[y] = true;
-    }
-}
-
 /// The margin the reach bound ([`reach_pass`]) adds to its `f32` responses, as a
 /// fraction of the trace and as an absolute term. The `f32` box sums and
 /// eigenvalue differ from the exact path's (`f64` running sums rounded to
@@ -131,8 +90,8 @@ impl ReachScratch {
 /// eigenvalue moves by at most their sum), and the running sums' own
 /// rounding is below `1e-12` absolute (products are at most 1/9, rows and
 /// columns a few thousand long): `2^-16` and `2^-30` cover both many times.
-const REACH_TRACE: f32 = 1.0 / 65536.0;
-const REACH_ABSOLUTE: f32 = 1.0 / 1_073_741_824.0;
+pub(super) const REACH_TRACE: f32 = 1.0 / 65536.0;
+pub(super) const REACH_ABSOLUTE: f32 = 1.0 / 1_073_741_824.0;
 
 /// Whether the response of a pixel with `f32` box sums `a`, `b`, `c` can
 /// exceed `level + REACH_ABSOLUTE`, `level` being the threshold less
@@ -167,198 +126,62 @@ fn reach_marks(column: [&[f32]; 3], level: f32, marks: &mut [f32]) {
     }
 }
 
-/// The route's reach-row kernel: the vertical 3-sums of `cov` at row `y`,
-/// columns `x0 - 1 ..= x0 + n`, into `column`, and the [`reach_marks`] of
-/// the `n` pixels from `x0` into `marks`. False when the route has none or
-/// declines the row (the scalar loops run).
+/// The route's reach-row kernel over three already-sliced product rows
+/// `[above, centre, below]` per channel (each `n + 2` long): writes the
+/// vertical 3-sums into `column` and the [`reach_marks`] of the `n` pixels
+/// into `marks`. False when the route has none or declines the row (the
+/// scalar loops run).
 #[allow(clippy::too_many_arguments, unused_variables)]
 fn reach_row(
     route: Route,
-    cov: &[Vec<f32>; 3],
-    width: usize,
-    x0: usize,
-    y: usize,
+    cov: [[&[f32]; 3]; 3],
     n: usize,
     level: f32,
     column: &mut [Vec<f32>; 3],
     marks: &mut [f32],
 ) -> bool {
-    let rows = [&cov[0][..], &cov[1][..], &cov[2][..]];
     let [c0, c1, c2] = column;
     let lanes = [&mut c0[..], &mut c1[..], &mut c2[..]];
     match route {
         #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
-        Route::Rvv => {
-            rvv::reach_row(rows, width, x0, y, n, level, REACH_TRACE, lanes, marks).is_ok()
-        }
+        Route::Rvv => rvv::reach_row_slices(cov, n, level, REACH_TRACE, lanes, marks).is_ok(),
         #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
-        Route::Armv7 => {
-            armv7::reach_row(rows, width, x0, y, n, level, REACH_TRACE, lanes, marks).is_ok()
-        }
+        Route::Armv7 => armv7::reach_row_slices(cov, n, level, REACH_TRACE, lanes, marks).is_ok(),
         #[cfg(all(feature = "x86", target_arch = "x86_64"))]
-        Route::X86 => {
-            x86_sums::reach_row(rows, width, x0, y, n, level, REACH_TRACE, lanes, marks).is_ok()
-        }
+        Route::X86 => x86_sums::reach_row_slices(cov, n, level, REACH_TRACE, lanes, marks).is_ok(),
         #[allow(unreachable_patterns)]
         _ => false,
     }
 }
 
-/// The 3x3 local maxima of the minimum-eigenvalue map (block size 3) of
-/// `image` inside `window` (`(x0, y0, x1, y1)`, ends exclusive, one pixel in
-/// from every border) whose response exceeds `threshold`, in row-major
-/// order, as `emit(x, y, response)`: the pixels [`response_map`] and a 3x3
-/// peak test find, with its values.
-///
-/// Only the pixels the bound ([`reach_pass`]) lets through get their
-/// exact response, the rest being at most `threshold` there: a pixel above
-/// the threshold is a peak exactly when no such pixel around it is larger,
-/// since every pixel the bound rules out is below it. The exact response
-/// is the box sum of the nine products in `f64`, as `response_map`'s
-/// running sums: every product is an `f32` of magnitude at most 1/9 and
-/// (when not zero) at least the squared derivative scale, so all are
-/// multiples of `2^-47` below 1 and every sum of them is exact in `f64`,
-/// whatever its order. Pixels on the image border (whose bound would read
-/// reflected sums) always get the exact response.
-pub(crate) fn min_eigen_peaks(
-    image: &BorrowedLuma<'_>,
-    window: (usize, usize, usize, usize),
-    threshold: f32,
-    scratch: &mut ReachScratch,
+/// Runs [`reach_row`] for `route`, falling back to the scalar vertical sum +
+/// [`reach_marks`] (which LLVM vectorizes on AArch64 NEON).
+pub(super) fn scan_reach_row(
     route: Route,
-    mut emit: impl FnMut(usize, usize, f32),
+    cov: [[&[f32]; 3]; 3],
+    n: usize,
+    level: f32,
+    column: &mut [Vec<f32>; 3],
+    marks: &mut [f32],
 ) {
-    let (width, height) = (image.width(), image.height());
-    let (x0, y0, x1, y1) = window;
-    debug_assert!(x0 >= 1 && y0 >= 1 && x1 < width && y1 < height);
-    if x0 >= x1 || y0 >= y1 {
-        return;
-    }
-    for row in scratch.cov.iter_mut() {
-        row.resize(width * height, 0.0);
-    }
-    scratch.done.clear();
-    scratch.done.resize(height, false);
-    // The window and the ring of pixels around it the peak test reads.
-    let (rx0, ry0, rx1, ry1) = (x0 - 1, y0 - 1, x1 + 1, y1 + 1);
-    let rw = rx1 - rx0;
-    // Products of every row a ring pixel's box reads.
-    for y in ry0 as isize - 1..=ry1 as isize {
-        scratch.products(image, reflect101(y, height), route);
-    }
-    for row in scratch.column.iter_mut() {
-        row.resize(width, 0.0);
-    }
-    scratch.bound.resize(width, 0.0);
-    scratch.values.clear();
-    scratch.values.resize(rw * (ry1 - ry0), f32::NEG_INFINITY);
-    let level = threshold - REACH_ABSOLUTE;
-    let ReachScratch {
-        cov,
-        column,
-        bound,
-        values,
-        ..
-    } = &mut *scratch;
-    let exact = |x: usize, y: usize| {
-        #[cfg(all(target_pointer_width = "32", not(target_os = "linux")))]
-        {
-            let mut sums = [0.0f32; 3];
-            for dy in -1..=1isize {
-                let r = reflect101(y as isize + dy, height) * width;
-                for dx in -1..=1isize {
-                    let k = r + reflect101(x as isize + dx, width);
-                    for (sum, c) in sums.iter_mut().zip(cov.iter()) {
-                        *sum += c[k];
-                    }
-                }
-            }
-            respond(sums[0], sums[1], sums[2], CornerMeasure::MinEigenValue)
-        }
-        #[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
-        {
-            let mut sums = [0.0f64; 3];
-            for dy in -1..=1isize {
-                let r = reflect101(y as isize + dy, height) * width;
-                for dx in -1..=1isize {
-                    let k = r + reflect101(x as isize + dx, width);
-                    for (sum, c) in sums.iter_mut().zip(cov.iter()) {
-                        *sum += f64::from(c[k]);
-                    }
-                }
-            }
-            respond(
-                sums[0] as f32,
-                sums[1] as f32,
-                sums[2] as f32,
-                CornerMeasure::MinEigenValue,
-            )
-        }
-    };
-    // The interior columns of the ring, where the bound reads no reflected
-    // sum.
-    let (bx0, bx1) = (rx0.max(1), rx1.min(width - 1));
-    for y in ry0..ry1 {
-        let out = &mut values[(y - ry0) * rw..][..rw];
-        if y == 0 || y + 1 == height {
-            for (i, value) in out.iter_mut().enumerate() {
-                *value = exact(rx0 + i, y);
-            }
-            continue;
-        }
-        let n = bx1 - bx0;
-        let marks = &mut bound[..n];
-        if !reach_row(route, cov, width, bx0, y, n, level, column, marks) {
-            // Vertical sums of the columns `bx0 - 1 ..= bx1`, at 0 ..= n + 1.
-            for c in 0..3 {
-                let col = &mut column[c][..n + 2];
-                let at = |r: usize| &cov[c][r * width + bx0 - 1..][..n + 2];
-                let (a, m, b) = (at(y - 1), at(y), at(y + 1));
-                for i in 0..n + 2 {
-                    col[i] = (a[i] + m[i]) + b[i];
-                }
-            }
-            reach_marks(
-                [&column[0][..], &column[1][..], &column[2][..]],
-                level,
-                marks,
-            );
-        }
-        for (i, &mark) in marks.iter().enumerate() {
-            if mark != 0.0 {
-                out[bx0 + i - rx0] = exact(bx0 + i, y);
+    if !reach_row(route, cov, n, level, column, marks) {
+        for c in 0..3 {
+            let col = &mut column[c][..n + 2];
+            let [a, m, b] = cov[c];
+            for i in 0..n + 2 {
+                col[i] = (a[i] + m[i]) + b[i];
             }
         }
-        // Ring pixels on the left or right image border.
-        if rx0 == 0 {
-            out[0] = exact(0, y);
-        }
-        if rx1 == width {
-            out[rw - 1] = exact(width - 1, y);
-        }
-    }
-    for y in y0..y1 {
-        let r = y - ry0;
-        for x in x0..x1 {
-            let c = x - rx0;
-            let value = values[r * rw + c];
-            if value <= threshold {
-                continue;
-            }
-            let is_max = (r - 1..=r + 1).all(|rr| {
-                values[rr * rw + c - 1..=rr * rw + c + 1]
-                    .iter()
-                    .all(|&v| v <= value)
-            });
-            if is_max {
-                emit(x, y, value);
-            }
-        }
+        reach_marks(
+            [&column[0][..], &column[1][..], &column[2][..]],
+            level,
+            marks,
+        );
     }
 }
 
 /// The derivative scale of [`response_map`] for `block_size`.
-fn derivative_scale(block_size: u32) -> f32 {
+pub(super) fn derivative_scale(block_size: u32) -> f32 {
     1.0f32 / (4.0 * (block_size * 255) as f32)
 }
 
@@ -423,13 +246,13 @@ pub(crate) fn response_map(
     validate_block_size(block_size)?;
     #[cfg(all(target_pointer_width = "32", not(target_os = "linux")))]
     {
-        return Ok(f32_path::response_map_f32(
+        Ok(f32_path::response_map_f32(
             image,
             block_size,
             measure,
             &mut scratch.f32,
             out,
-        ));
+        ))
     }
     #[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
     {
@@ -473,14 +296,14 @@ pub(crate) fn response_map_rows(
     validate_block_size(block_size)?;
     #[cfg(all(target_pointer_width = "32", not(target_os = "linux")))]
     {
-        return Ok(f32_path::response_ring_f32(
+        Ok(f32_path::response_ring_f32(
             image,
             block_size,
             measure,
             &mut scratch.f32,
             (ring, ring_rows),
             on_row,
-        ));
+        ))
     }
     #[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
     {
@@ -770,7 +593,7 @@ fn row_sums3(ext: [&[f32]; 3], bs: usize, dst: [&mut [f64]; 3]) {
 /// Derivative products of the centre row of `rows` (above, centre, below;
 /// already reflected) through `route`'s kernel: the vector kernels write
 /// the interior columns `1..end`, the scalar kernel the rest.
-fn cov_row(rows: [&[u8]; 3], scale: f32, outputs: [&mut [f32]; 3], route: Route) {
+pub(super) fn cov_row(rows: [&[u8]; 3], scale: f32, outputs: [&mut [f32]; 3], route: Route) {
     let [cxx, cxy, cyy] = outputs;
     let end = match route {
         Route::Scalar => 1,

@@ -148,12 +148,30 @@ fn reach_lane(column: [&[f32]; 3], i: usize, level: f32, trace: f32) -> bool {
 /// out subnormal) is tested again on the VFP. `level` itself must be zero
 /// or at least `2^-63`, and `trace` zero or in `2^-37..=1`. So every flag
 /// is the scalar flag.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, dead_code)]
 pub(super) fn reach_row(
     cov: [&[f32]; 3],
     width: usize,
     x0: usize,
     y: usize,
+    n: usize,
+    level: f32,
+    trace: f32,
+    column: [&mut [f32]; 3],
+    bound: &mut [f32],
+) -> Result<(), ()> {
+    let rows = core::array::from_fn(|c| {
+        let at = |r: usize| &cov[c][r * width + x0 - 1..][..n + 2];
+        [at(y - 1), at(y), at(y + 1)]
+    });
+    reach_row_slices(rows, n, level, trace, column, bound)
+}
+
+/// [`reach_row`] over three already-sliced rows `[above, centre, below]` per
+/// channel, each holding `n + 2` elements starting at column `x0 - 1`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn reach_row_slices(
+    rows: [[&[f32]; 3]; 3],
     n: usize,
     level: f32,
     trace: f32,
@@ -169,8 +187,8 @@ pub(super) fn reach_row(
     let blocks = (n + 2) / 4;
     let mut bad = 0u32;
     for (c, out) in [&mut *c0, &mut *c1, &mut *c2].into_iter().enumerate() {
-        let at = |r: usize| &cov[c][r * width + x0 - 1..][..n + 2];
-        let (a, m, b) = (at(y - 1), at(y), at(y + 1));
+        let [a, m, b] = rows[c];
+        let (a, m, b) = (&a[..n + 2], &m[..n + 2], &b[..n + 2]);
         if blocks > 0 {
             let flag: u32;
             // SAFETY: NEON is present; `a`, `m`, `b` and `out` hold `n + 2`

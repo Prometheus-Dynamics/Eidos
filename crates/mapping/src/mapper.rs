@@ -5694,19 +5694,62 @@ impl LiveMapper {
             }
             corners_buf.clear();
             let image = BorrowedLuma::from_frame_ref(current)?;
-            for cy in 0..rows {
+            let mut cy = 0;
+            while cy < rows {
+                let single_span = |r: usize, occupied: &[u8], quiet: &[u32]| -> Option<(usize, usize)> {
+                    let mut c = 0;
+                    while c < cols && !(occupied[r * cols + c] < CELL_FULL && quiet[r * cols + c] as usize <= frame) {
+                        c += 1;
+                    }
+                    if c == cols {
+                        return None;
+                    }
+                    let start = c;
+                    while c < cols && occupied[r * cols + c] < CELL_FULL && quiet[r * cols + c] as usize <= frame {
+                        c += 1;
+                    }
+                    let end = c;
+                    while c < cols {
+                        if occupied[r * cols + c] < CELL_FULL && quiet[r * cols + c] as usize <= frame {
+                            return None;
+                        }
+                        c += 1;
+                    }
+                    Some((start, end))
+                };
+                if let Some((run, end)) = single_span(cy, occupied, quiet) {
+                    let y_start = cy;
+                    cy += 1;
+                    while cy < rows && single_span(cy, occupied, quiet) == Some((run, end)) {
+                        cy += 1;
+                    }
+                    good.detect_region(
+                        image.as_borrowed(),
+                        (
+                            run * REPLENISH_CELL,
+                            y_start * REPLENISH_CELL,
+                            end * REPLENISH_CELL,
+                            cy * REPLENISH_CELL,
+                        ),
+                        *corner_floor,
+                        &mut *corners_buf,
+                    )?;
+                    for r in y_start..cy {
+                        for c in run..end {
+                            let cell = r * cols + c;
+                            quiet[cell] = (frame + QUIET_FRAMES + cell % QUIET_FRAMES) as u32;
+                        }
+                    }
+                    continue;
+                }
                 let mut cx = 0;
                 while cx < cols {
-                    let open = |c: usize| {
-                        occupied[cy * cols + c] < CELL_FULL
-                            && quiet[cy * cols + c] as usize <= frame
-                    };
-                    if !open(cx) {
+                    if !(occupied[cy * cols + cx] < CELL_FULL && quiet[cy * cols + cx] as usize <= frame) {
                         cx += 1;
                         continue;
                     }
                     let run = cx;
-                    while cx < cols && open(cx) {
+                    while cx < cols && occupied[cy * cols + cx] < CELL_FULL && quiet[cy * cols + cx] as usize <= frame {
                         cx += 1;
                     }
                     good.detect_region(
@@ -5728,6 +5771,7 @@ impl LiveMapper {
                         quiet[cell] = (frame + QUIET_FRAMES + cell % QUIET_FRAMES) as u32;
                     }
                 }
+                cy += 1;
             }
             // Strongest first, ties in detection order (a stable sort,
             // through an index list so that it needs no buffer of its own).

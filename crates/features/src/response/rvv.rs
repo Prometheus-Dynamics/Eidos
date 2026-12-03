@@ -308,12 +308,30 @@ pub(crate) fn widen_differences(leaving: &[f32], entering: &[f32], out: &mut [f6
 /// code's test, `f32` in its order) into `marks[..n]` (1 passes, 0 fails).
 /// `Err(())` without V (the scalar code runs). RVV keeps subnormals and
 /// rounds to nearest (set here), so every lane is the scalar value.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, dead_code)]
 pub(crate) fn reach_row(
     cov: [&[f32]; 3],
     width: usize,
     x0: usize,
     y: usize,
+    n: usize,
+    level: f32,
+    trace: f32,
+    column: [&mut [f32]; 3],
+    marks: &mut [f32],
+) -> Result<(), ()> {
+    let rows = core::array::from_fn(|c| {
+        let at = |r: usize| &cov[c][r * width + x0 - 1..][..n + 2];
+        [at(y - 1), at(y), at(y + 1)]
+    });
+    reach_row_slices(rows, n, level, trace, column, marks)
+}
+
+/// [`reach_row`] over three already-sliced rows `[above, centre, below]` per
+/// channel, each holding `n + 2` elements starting at column `x0 - 1`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn reach_row_slices(
+    rows: [[&[f32]; 3]; 3],
     n: usize,
     level: f32,
     trace: f32,
@@ -326,8 +344,8 @@ pub(crate) fn reach_row(
     let mut sums: [*mut f32; 3] = [core::ptr::null_mut(); 3];
     for (c, out) in column.into_iter().enumerate() {
         let out = &mut out[..n + 2];
-        let at = |r: usize| &cov[c][r * width + x0 - 1..][..n + 2];
-        let (a, m, b) = (at(y - 1), at(y), at(y + 1));
+        let [a, m, b] = rows[c];
+        let (a, m, b) = (&a[..n + 2], &m[..n + 2], &b[..n + 2]);
         // SAFETY: V is present; `a`, `m`, `b` and `out` hold `n + 2` values.
         unsafe {
             asm!(
