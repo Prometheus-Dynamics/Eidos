@@ -121,6 +121,8 @@ pub const HAND_WRITTEN: &[&str] = &[
 /// hand-off types (`eidos:pnp_pose`, `eidos:sim3_graph`, ...) are no catalog
 /// port kind (see `crate::pnp`, `crate::feature_tracks` and `crate::sim3`).
 pub const HAND_WRITTEN_ONLY: &[&str] = &[
+    "pyramid.build",
+    "pyramid.from_hardware",
     "aruco.multi_tag_pose",
     "calibration.camera",
     "calibration.pnp_square",

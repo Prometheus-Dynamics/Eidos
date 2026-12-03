@@ -46,6 +46,7 @@ pub mod ids;
 pub mod mapping;
 pub mod palette;
 pub mod pnp;
+pub mod pyramid;
 mod retry;
 pub mod sim3;
 mod support;
@@ -62,6 +63,8 @@ pub const PLUGIN_ID: &str = "eidos";
 
 /// All hand-written static [`NodeRecord`]s defined in this crate.
 pub const STATIC_NODES: &[&NodeRecord] = &[
+    &pyramid::PYRAMID_BUILD_NODE,
+    &pyramid::PYRAMID_FROM_HARDWARE_NODE,
     &aruco::MASK_PREP_NODE,
     &aruco::MASK_PREP_RUNS_NODE,
     &aruco::QUADS_NODE,

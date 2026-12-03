@@ -5,6 +5,8 @@
 //! The generated catalog nodes are named by their catalog operation
 //! (`eidos:` plus the operation's name).
 
+pub const PYRAMID_BUILD: &str = "eidos:pyramid.build";
+pub const PYRAMID_FROM_HARDWARE: &str = "eidos:pyramid.from_hardware";
 pub const MASK_PREP: &str = "eidos:aruco.mask_prep";
 pub const MASK_PREP_RUNS: &str = "eidos:aruco.mask_prep_runs";
 pub const QUADS: &str = "eidos:aruco.quads";
@@ -35,6 +37,8 @@ pub const DENSE_MAP: &str = "eidos:dense.map";
 
 /// Every id above.
 pub const ALL: &[&str] = &[
+    PYRAMID_BUILD,
+    PYRAMID_FROM_HARDWARE,
     MASK_PREP,
     MASK_PREP_RUNS,
     QUADS,
