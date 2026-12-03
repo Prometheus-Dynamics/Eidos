@@ -7,13 +7,17 @@ use crate::sweep::spans::RowSpans;
 /// Largest census radius: a 7x7 window, 48 bits.
 pub const MAX_CENSUS_RADIUS: usize = 3;
 
+/// Extra trailing bytes after a padded image so vector kernels can load two
+/// adjacent full registers per window row without leaving the buffer.
+pub(crate) const PAD_GUARD: usize = 32;
+
 /// `src` (tight, `width x height`) copied into `out` with `radius` replicated
 /// rows and columns on every side: `(width + 2 radius)` pixels per row, so
 /// window reads need no clamping. `radius` is 1 to [`MAX_CENSUS_RADIUS`].
 pub(crate) fn pad_into(src: &[u8], width: usize, height: usize, radius: usize, out: &mut Vec<u8>) {
     let stride = width + 2 * radius;
     out.clear();
-    out.resize(stride * (height + 2 * radius), 0);
+    out.resize(stride * (height + 2 * radius) + PAD_GUARD, 0);
     for (py, dst) in out
         .chunks_exact_mut(stride)
         .skip(radius)
@@ -52,13 +56,12 @@ fn window_offsets(radius: usize) -> impl Iterator<Item = (isize, isize)> {
         .filter(|&(dy, dx)| dy != 0 || dx != 0)
 }
 
-/// The census of a padded image (see [`pad_into`]) as nibble planes: one
-/// plane of `width * height` bytes per four window offsets, in window order
-/// ([`census_nibbles`] planes). Bit `3 - j` of plane `q`'s byte is 1 where
-/// the window's neighbour `4 q + j` is darker than the centre (the first of
-/// the four in the plane's top bit). A window has 8, 24 or 48 neighbours, so
-/// the planes are always full; four bits a byte keep a plane's Hamming
-/// distance one 16-entry lookup, and the planes a quarter of a byte a bit.
+/// The census of a padded image (see [`pad_into`]) as byte planes: one plane
+/// of `width * height` bytes per eight window offsets, in window order
+/// ([`census_bytes`] planes). Bit `7 - j` of plane `b`'s byte is 1 where the
+/// window's neighbour `8 b + j` is darker than the centre (the first of the
+/// eight in the plane's top bit). A window has 8, 24 or 48 neighbours, so the
+/// planes are always full (1, 3 or 6 byte planes).
 pub(crate) fn census_planes(
     padded: &[u8],
     width: usize,
@@ -67,7 +70,7 @@ pub(crate) fn census_planes(
     out: &mut Vec<u8>,
 ) {
     out.clear();
-    out.resize(census_nibbles(radius) * width * height, 0);
+    out.resize(census_bytes(radius) * width * height, 0);
     census_planes_rows(padded, width, height, radius, 0..height, out);
 }
 
@@ -83,13 +86,13 @@ pub(crate) fn census_planes_rows(
 ) {
     let stride = width + 2 * radius;
     for (bit, (dy, dx)) in window_offsets(radius).enumerate() {
-        // The nibble's first bit starts its byte; the rest shift it up.
-        let first = bit % 4 == 0;
+        // The byte's first bit starts it; the rest shift it up.
+        let first = bit % 8 == 0;
         for y in rows.clone() {
             let centre = &padded[(y + radius) * stride + radius..][..width];
             let at = (y as isize + radius as isize + dy) as usize * stride;
             let neighbour = &padded[(at as isize + radius as isize + dx) as usize..][..width];
-            let dst = &mut out[((bit / 4) * height + y) * width..][..width];
+            let dst = &mut out[((bit / 8) * height + y) * width..][..width];
             for ((d, &n), &c) in dst.iter_mut().zip(neighbour).zip(centre) {
                 let low = u8::from(n < c);
                 *d = if first { low } else { (*d << 1) | low };
@@ -135,8 +138,8 @@ pub(crate) fn census_words(
 const CHUNK: usize = 16;
 
 /// The census Hamming distance per pixel of a padded warped image against
-/// the reference's census nibble planes ([`census_planes`]), into `out`: the number
-/// of differing bits, `bits` where `seen` is false. Only the pixels of
+/// the reference's census byte planes ([`census_planes`]), into `out`: the number
+/// of differing bits, `bits` where `seen` is zero. Only the pixels of
 /// `spans` are computed; the rest of `out` is left as it was.
 #[cfg_attr(
     any(feature = "simd", feature = "x86", feature = "neon"),
@@ -148,7 +151,7 @@ pub(crate) fn census_distances_scalar(
     width: usize,
     height: usize,
     radius: usize,
-    seen: &[bool],
+    seen: &[u8],
     bits: u16,
     spans: &RowSpans,
     rows: core::ops::Range<usize>,
@@ -231,20 +234,20 @@ fn census_sums<const N: usize>(
     let centre_at = centre_row + x;
     let centre: &[u8; N] = padded[centre_at..][..N].try_into().unwrap();
     let mut sum = [0u8; N];
-    let mut nibble = [0u8; N];
+    let mut byte = [0u8; N];
     for (bit, &shift) in shifts.iter().enumerate() {
         let neighbour: &[u8; N] = padded[(centre_at as isize + shift) as usize..][..N]
             .try_into()
             .unwrap();
         for i in 0..N {
-            nibble[i] = (nibble[i] << 1) | u8::from(neighbour[i] < centre[i]);
+            byte[i] = (byte[i] << 1) | u8::from(neighbour[i] < centre[i]);
         }
-        if bit % 4 == 3 {
-            let refs: &[u8; N] = reference[(bit / 4) * plane_len + row + x..][..N]
+        if bit % 8 == 7 {
+            let refs: &[u8; N] = reference[(bit / 8) * plane_len + row + x..][..N]
                 .try_into()
                 .unwrap();
             for i in 0..N {
-                sum[i] += ((refs[i] ^ nibble[i]) & 15).count_ones() as u8;
+                sum[i] += (refs[i] ^ byte[i]).count_ones() as u8;
             }
         }
     }
@@ -263,7 +266,7 @@ fn census_chunk<const R: usize>(
     let centre: &[u8; CHUNK] = padded[centre_at..][..CHUNK].try_into().unwrap();
     let refs = &reference[row + x..];
     let mut sum = [0u8; CHUNK];
-    let mut nibble = [0u8; CHUNK];
+    let mut byte = [0u8; CHUNK];
     let mut bit = 0;
     for dy in 0..=2 * R {
         let line = &padded[centre_at + dy * stride - R * stride - R..][..CHUNK + 2 * R];
@@ -273,12 +276,12 @@ fn census_chunk<const R: usize>(
             }
             let neighbour: &[u8; CHUNK] = line[dx..dx + CHUNK].try_into().unwrap();
             for i in 0..CHUNK {
-                nibble[i] = (nibble[i] << 1) | u8::from(neighbour[i] < centre[i]);
+                byte[i] = (byte[i] << 1) | u8::from(neighbour[i] < centre[i]);
             }
-            if bit % 4 == 3 {
-                let refs: &[u8; CHUNK] = refs[(bit / 4) * plane_len..][..CHUNK].try_into().unwrap();
+            if bit % 8 == 7 {
+                let refs: &[u8; CHUNK] = refs[(bit / 8) * plane_len..][..CHUNK].try_into().unwrap();
                 for i in 0..CHUNK {
-                    sum[i] += ((refs[i] ^ nibble[i]) & 15).count_ones() as u8;
+                    sum[i] += (refs[i] ^ byte[i]).count_ones() as u8;
                 }
             }
             bit += 1;
@@ -289,9 +292,9 @@ fn census_chunk<const R: usize>(
 
 /// The census sums `sums` into `out`, `bits` where unseen.
 #[inline(always)]
-fn write_distances(out: &mut [u16], seen: &[bool], bits: u16, sums: &[u8]) {
+fn write_distances(out: &mut [u16], seen: &[u8], bits: u16, sums: &[u8]) {
     for ((d, &a), &s) in out.iter_mut().zip(sums).zip(seen) {
-        *d = if s { u16::from(a) } else { bits };
+        *d = if s != 0 { u16::from(a) } else { bits };
     }
 }
 
@@ -309,10 +312,116 @@ pub(crate) fn census_bits(radius: usize) -> u32 {
     side * side - 1
 }
 
-/// The nibble planes of a census window of `radius` (see [`census_planes`]):
-/// a quarter of its bits, which are always a multiple of 8.
-pub(crate) fn census_nibbles(radius: usize) -> usize {
-    census_bits(radius) as usize / 4
+/// The byte planes of a census window of `radius` (see [`census_planes`]):
+/// one eighth of its bits, which are always a multiple of 8 (1, 3 or 6).
+pub(crate) fn census_bytes(radius: usize) -> usize {
+    census_bits(radius) as usize / 8
+}
+
+/// Column sums over the `(2 radius + 1)` clamped rows around `y` for the
+/// columns `x0 - radius .. x1 + radius` (clamped at `0` and `width - 1`).
+/// Splits into clamped left/right borders and a fused interior slice so even
+/// full-width spans (`0..width`) vectorize cleanly.
+#[inline(always)]
+fn box_column_sums(
+    src: &[u16],
+    width: usize,
+    height: usize,
+    radius: usize,
+    y: usize,
+    x0: usize,
+    x1: usize,
+    cols: &mut Vec<u16>,
+) {
+    let len = (x1 - x0) + 2 * radius;
+    cols.clear();
+    cols.resize(len, 0);
+    let h = height as isize;
+    let pad_l = radius.saturating_sub(x0);
+    let pad_r = (x1 + radius).saturating_sub(width);
+    let src_x0 = x0.saturating_sub(radius);
+    let mid_len = len - pad_l - pad_r;
+    let row_base = |dy: isize| (y as isize + dy).clamp(0, h - 1) as usize * width;
+    match radius {
+        1 => {
+            let (b0, b1, b2) = (row_base(-1), row_base(0), row_base(1));
+            if pad_l > 0 {
+                let lv = src[b0] + src[b1] + src[b2];
+                cols[..pad_l].fill(lv);
+            }
+            let (s0, s1, s2) = (
+                &src[b0 + src_x0..][..mid_len],
+                &src[b1 + src_x0..][..mid_len],
+                &src[b2 + src_x0..][..mid_len],
+            );
+            let mid = &mut cols[pad_l..pad_l + mid_len];
+            for j in 0..mid_len {
+                mid[j] = s0[j] + s1[j] + s2[j];
+            }
+            if pad_r > 0 {
+                let last = width - 1;
+                let rv = src[b0 + last] + src[b1 + last] + src[b2 + last];
+                cols[pad_l + mid_len..].fill(rv);
+            }
+        }
+        2 => {
+            let (b0, b1, b2, b3, b4) = (
+                row_base(-2),
+                row_base(-1),
+                row_base(0),
+                row_base(1),
+                row_base(2),
+            );
+            if pad_l > 0 {
+                let lv = src[b0] + src[b1] + src[b2] + src[b3] + src[b4];
+                cols[..pad_l].fill(lv);
+            }
+            let (s0, s1, s2, s3, s4) = (
+                &src[b0 + src_x0..][..mid_len],
+                &src[b1 + src_x0..][..mid_len],
+                &src[b2 + src_x0..][..mid_len],
+                &src[b3 + src_x0..][..mid_len],
+                &src[b4 + src_x0..][..mid_len],
+            );
+            let mid = &mut cols[pad_l..pad_l + mid_len];
+            for j in 0..mid_len {
+                mid[j] = s0[j] + s1[j] + s2[j] + s3[j] + s4[j];
+            }
+            if pad_r > 0 {
+                let last = width - 1;
+                let rv = src[b0 + last]
+                    + src[b1 + last]
+                    + src[b2 + last]
+                    + src[b3 + last]
+                    + src[b4 + last];
+                cols[pad_l + mid_len..].fill(rv);
+            }
+        }
+        _ => {
+            let r = radius as isize;
+            for dy in -r..=r {
+                let row = row_base(dy);
+                if pad_l > 0 {
+                    let lv = src[row];
+                    for c in &mut cols[..pad_l] {
+                        *c += lv;
+                    }
+                }
+                for (c, &v) in cols[pad_l..pad_l + mid_len]
+                    .iter_mut()
+                    .zip(&src[row + src_x0..][..mid_len])
+                {
+                    *c += v;
+                }
+                if pad_r > 0 {
+                    let rv = src[row + width - 1];
+                    for c in &mut cols[pad_l + mid_len..] {
+                        *c += rv;
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// The `(2 radius + 1)^2` box sums of `src` (a `width x height` map, rows and
@@ -328,42 +437,41 @@ pub(crate) fn box_span_sums(
     out: &mut Vec<u16>,
 ) {
     out.resize(width * height, 0);
-    let (w, h) = (width as isize, height as isize);
-    let r = radius as isize;
     for y in 0..height {
         for &(x0, x1) in spans.row(y) {
+            let len_out = x1 - x0;
+            let dst = &mut out[y * width + x0..][..len_out];
             if radius == 0 {
-                out[y * width + x0..y * width + x1]
-                    .copy_from_slice(&src[y * width + x0..y * width + x1]);
+                dst.copy_from_slice(&src[y * width + x0..y * width + x1]);
                 continue;
             }
-            // Column sums over the window's rows, for the columns the window
-            // of the span reads (`x0 - r` to `x1 + r`, clamped).
-            let len = (x1 - x0) + 2 * radius;
-            cols.clear();
-            cols.resize(len, 0);
-            let inside = x0 >= radius && x1 + radius <= width;
-            for dy in -r..=r {
-                let row = (y as isize + dy).clamp(0, h - 1) as usize * width;
-                if inside {
-                    let window = &src[row + x0 - radius..row + x1 + radius];
-                    for (c, &v) in cols.iter_mut().zip(window) {
-                        *c += v;
-                    }
-                } else {
-                    for (j, c) in cols.iter_mut().enumerate() {
-                        let x = (x0 as isize - r + j as isize).clamp(0, w - 1) as usize;
-                        *c += src[row + x];
+            box_column_sums(src, width, height, radius, y, x0, x1, cols);
+            match radius {
+                1 => {
+                    let (c0, c1, c2) = (&cols[..len_out], &cols[1..][..len_out], &cols[2..][..len_out]);
+                    for j in 0..len_out {
+                        dst[j] = c0[j] + c1[j] + c2[j];
                     }
                 }
-            }
-            // The window's sum: each of its columns added in turn, as lanes
-            // along the span (no chain through a sliding sum).
-            let dst = &mut out[y * width + x0..][..x1 - x0];
-            dst.fill(0);
-            for k in 0..=2 * radius {
-                for (d, &c) in dst.iter_mut().zip(&cols[k..]) {
-                    *d += c;
+                2 => {
+                    let (c0, c1, c2, c3, c4) = (
+                        &cols[..len_out],
+                        &cols[1..][..len_out],
+                        &cols[2..][..len_out],
+                        &cols[3..][..len_out],
+                        &cols[4..][..len_out],
+                    );
+                    for j in 0..len_out {
+                        dst[j] = c0[j] + c1[j] + c2[j] + c3[j] + c4[j];
+                    }
+                }
+                _ => {
+                    dst.fill(0);
+                    for k in 0..=2 * radius {
+                        for (d, &c) in dst.iter_mut().zip(&cols[k..]) {
+                            *d += c;
+                        }
+                    }
                 }
             }
         }
@@ -372,9 +480,9 @@ pub(crate) fn box_span_sums(
 
 /// The keep-all merge of the box sums (see [`box_span_sums`]) into the
 /// per-pixel mean: over the `spans`, each pixel's box sum `s` is looked up in
-/// `scale`, and where `seen` the sum joins `mean` and the count goes up by
-/// one. The same values as [`box_span_sums`] followed by that merge, without
-/// the sums array. `cols` and `acc` are scratch.
+/// `scale`, and where `seen` is non-zero the sum joins `mean` and the count
+/// goes up by one. The same values as [`box_span_sums`] followed by that
+/// merge, without the sums array. `cols` is scratch.
 pub(crate) fn box_merge_seen(
     src: &[u16],
     width: usize,
@@ -382,58 +490,77 @@ pub(crate) fn box_merge_seen(
     radius: usize,
     spans: &RowSpans,
     cols: &mut Vec<u16>,
-    acc: &mut Vec<u16>,
-    seen: &[bool],
+    seen: &[u8],
     scale: &[u16],
     counts: &mut [u8],
     mean: &mut [u32],
 ) {
-    let (w, h) = (width as isize, height as isize);
-    let r = radius as isize;
     for y in 0..height {
+        let base = y * width;
         for &(x0, x1) in spans.row(y) {
-            let base = y * width;
             let len_out = x1 - x0;
-            acc.clear();
-            acc.resize(len_out, 0);
-            if radius == 0 {
-                for (a, &v) in acc.iter_mut().zip(&src[base + x0..base + x1]) {
-                    *a = v;
-                }
-            } else {
-                let len = len_out + 2 * radius;
-                cols.clear();
-                cols.resize(len, 0);
-                let inside = x0 >= radius && x1 + radius <= width;
-                for dy in -r..=r {
-                    let row = (y as isize + dy).clamp(0, h - 1) as usize * width;
-                    if inside {
-                        let window = &src[row + x0 - radius..row + x1 + radius];
-                        for (c, &v) in cols.iter_mut().zip(window) {
-                            *c += v;
-                        }
-                    } else {
-                        for (j, c) in cols.iter_mut().enumerate() {
-                            let x = (x0 as isize - r + j as isize).clamp(0, w - 1) as usize;
-                            *c += src[row + x];
-                        }
-                    }
-                }
-                for k in 0..=2 * radius {
-                    for (a, &c) in acc.iter_mut().zip(&cols[k..]) {
-                        *a += c;
-                    }
-                }
-            }
             let range = base + x0..base + x1;
-            for ((&sum, &is_seen), (count, total)) in acc
-                .iter()
-                .zip(&seen[range.clone()])
-                .zip(counts[range.clone()].iter_mut().zip(&mut mean[range]))
-            {
-                *count += u8::from(is_seen);
-                if is_seen {
-                    *total += u32::from(scale[sum as usize]);
+            let seen_row = &seen[range.clone()];
+            let counts_row = &mut counts[range.clone()];
+            let mean_row = &mut mean[range.clone()];
+            match radius {
+                0 => {
+                    let src_row = &src[range];
+                    for j in 0..len_out {
+                        let is_seen = seen_row[j];
+                        counts_row[j] += is_seen;
+                        if is_seen != 0 {
+                            mean_row[j] += u32::from(scale[usize::from(src_row[j])]);
+                        }
+                    }
+                }
+                1 => {
+                    box_column_sums(src, width, height, 1, y, x0, x1, cols);
+                    let (c0, c1, c2) = (
+                        &cols[..len_out],
+                        &cols[1..][..len_out],
+                        &cols[2..][..len_out],
+                    );
+                    for j in 0..len_out {
+                        let is_seen = seen_row[j];
+                        counts_row[j] += is_seen;
+                        if is_seen != 0 {
+                            let sum = c0[j] + c1[j] + c2[j];
+                            mean_row[j] += u32::from(scale[usize::from(sum)]);
+                        }
+                    }
+                }
+                2 => {
+                    box_column_sums(src, width, height, 2, y, x0, x1, cols);
+                    let (c0, c1, c2, c3, c4) = (
+                        &cols[..len_out],
+                        &cols[1..][..len_out],
+                        &cols[2..][..len_out],
+                        &cols[3..][..len_out],
+                        &cols[4..][..len_out],
+                    );
+                    for j in 0..len_out {
+                        let is_seen = seen_row[j];
+                        counts_row[j] += is_seen;
+                        if is_seen != 0 {
+                            let sum = c0[j] + c1[j] + c2[j] + c3[j] + c4[j];
+                            mean_row[j] += u32::from(scale[usize::from(sum)]);
+                        }
+                    }
+                }
+                _ => {
+                    box_column_sums(src, width, height, radius, y, x0, x1, cols);
+                    for j in 0..len_out {
+                        let is_seen = seen_row[j];
+                        counts_row[j] += is_seen;
+                        if is_seen != 0 {
+                            let mut sum = 0u16;
+                            for k in 0..=2 * radius {
+                                sum += cols[j + k];
+                            }
+                            mean_row[j] += u32::from(scale[usize::from(sum)]);
+                        }
+                    }
                 }
             }
         }

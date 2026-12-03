@@ -281,6 +281,31 @@ impl U8x for Sse2U8 {
             )
         })
     }
+    #[inline(always)]
+    fn popcount(self) -> Self {
+        unsafe {
+            let m55 = _mm_set1_epi8(0x55);
+            let m33 = _mm_set1_epi8(0x33);
+            let m0f = _mm_set1_epi8(0x0F);
+            let x = _mm_sub_epi8(self.0, _mm_and_si128(_mm_srli_epi16::<1>(self.0), m55));
+            let x = _mm_add_epi8(
+                _mm_and_si128(x, m33),
+                _mm_and_si128(_mm_srli_epi16::<2>(x), m33),
+            );
+            Self(_mm_and_si128(_mm_add_epi8(x, _mm_srli_epi16::<4>(x)), m0f))
+        }
+    }
+    #[inline(always)]
+    fn store_u16(self, dst: &mut [u16]) {
+        assert!(dst.len() >= 16);
+        unsafe {
+            let zero = _mm_setzero_si128();
+            let lo = _mm_unpacklo_epi8(self.0, zero);
+            let hi = _mm_unpackhi_epi8(self.0, zero);
+            _mm_storeu_si128(dst.as_mut_ptr().cast(), lo);
+            _mm_storeu_si128(dst.as_mut_ptr().add(8).cast(), hi);
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -751,6 +776,32 @@ impl U8x for Avx2U8 {
     #[inline(always)]
     fn select(mask: Self, if_set: Self, if_clear: Self) -> Self {
         Self(unsafe { _mm256_blendv_epi8(if_clear.0, if_set.0, mask.0) })
+    }
+    #[inline(always)]
+    fn popcount(self) -> Self {
+        unsafe {
+            let lut = _mm256_setr_epi8(
+                0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4, 0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3,
+                2, 3, 3, 4,
+            );
+            let low_mask = _mm256_set1_epi8(0x0F);
+            let lo = _mm256_shuffle_epi8(lut, _mm256_and_si256(self.0, low_mask));
+            let hi = _mm256_shuffle_epi8(
+                lut,
+                _mm256_and_si256(_mm256_srli_epi16::<4>(self.0), low_mask),
+            );
+            Self(_mm256_add_epi8(lo, hi))
+        }
+    }
+    #[inline(always)]
+    fn store_u16(self, dst: &mut [u16]) {
+        assert!(dst.len() >= 32);
+        unsafe {
+            let lo = _mm256_cvtepu8_epi16(_mm256_castsi256_si128(self.0));
+            let hi = _mm256_cvtepu8_epi16(_mm256_extracti128_si256::<1>(self.0));
+            _mm256_storeu_si256(dst.as_mut_ptr().cast(), lo);
+            _mm256_storeu_si256(dst.as_mut_ptr().add(16).cast(), hi);
+        }
     }
 }
 

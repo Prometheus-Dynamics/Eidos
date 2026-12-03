@@ -266,6 +266,34 @@ impl U8x for NeonU8 {
     fn select(mask: Self, if_set: Self, if_clear: Self) -> Self {
         Self(unsafe { vbslq_u8(mask.0, if_set.0, if_clear.0) })
     }
+    #[inline(always)]
+    fn popcount(self) -> Self {
+        Self(unsafe { vcntq_u8(self.0) })
+    }
+    /// Tree of seven `sri` (depth 3, zero constants): each lane of `masks[k]`
+    /// is `0x00` or `0xFF`, so top bits shift right into place cleanly.
+    #[inline(always)]
+    fn pack_mask_bits(masks: [Self; 8]) -> Self {
+        unsafe {
+            let p0 = vsriq_n_u8::<1>(masks[0].0, masks[1].0);
+            let p1 = vsriq_n_u8::<1>(masks[2].0, masks[3].0);
+            let p2 = vsriq_n_u8::<1>(masks[4].0, masks[5].0);
+            let p3 = vsriq_n_u8::<1>(masks[6].0, masks[7].0);
+            let q0 = vsriq_n_u8::<2>(p0, p1);
+            let q1 = vsriq_n_u8::<2>(p2, p3);
+            Self(vsriq_n_u8::<4>(q0, q1))
+        }
+    }
+    #[inline(always)]
+    fn store_u16(self, dst: &mut [u16]) {
+        assert!(dst.len() >= 16);
+        unsafe {
+            let lo = vmovl_u8(vget_low_u8(self.0));
+            let hi = vmovl_high_u8(self.0);
+            vst1q_u16(dst.as_mut_ptr(), lo);
+            vst1q_u16(dst.as_mut_ptr().add(8), hi);
+        }
+    }
 }
 
 /// [`U8x::concat_shift`] by `k` bytes: `ext`. `k` is a constant after

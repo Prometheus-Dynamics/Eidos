@@ -534,6 +534,42 @@ pub trait U8x: Copy + sealed::Sealed {
             .map(|&lane| u32::from(lane))
             .sum()
     }
+    /// Number of set bits (`0..=8`) in each byte lane.
+    #[inline(always)]
+    fn popcount(self) -> Self {
+        let mut lanes = [0u8; MAX_LANES];
+        self.store(&mut lanes);
+        for lane in &mut lanes[..Self::LANES] {
+            *lane = lane.count_ones() as u8;
+        }
+        Self::load(&lanes)
+    }
+    /// Packs eight lane masks (`0x00` or `0xFF`, as returned by `eq_mask` /
+    /// `gt_mask`) into one byte per lane: `masks[0]` becomes bit 7 down to
+    /// `masks[7]` in bit 0.
+    #[inline(always)]
+    fn pack_mask_bits(masks: [Self; 8]) -> Self {
+        let b0 = masks[0].and(Self::splat(0x80));
+        let b1 = masks[1].and(Self::splat(0x40));
+        let b2 = masks[2].and(Self::splat(0x20));
+        let b3 = masks[3].and(Self::splat(0x10));
+        let b4 = masks[4].and(Self::splat(0x08));
+        let b5 = masks[5].and(Self::splat(0x04));
+        let b6 = masks[6].and(Self::splat(0x02));
+        let b7 = masks[7].and(Self::splat(0x01));
+        b0.or(b1).or(b2.or(b3)).or(b4.or(b5).or(b6.or(b7)))
+    }
+    /// Zero-extends the lanes and stores them as `LANES` unsigned 16-bit
+    /// values in load order.
+    #[inline(always)]
+    fn store_u16(self, dst: &mut [u16]) {
+        assert!(dst.len() >= Self::LANES);
+        let mut lanes = [0u8; MAX_LANES];
+        self.store(&mut lanes);
+        for (d, &v) in dst[..Self::LANES].iter_mut().zip(&lanes[..Self::LANES]) {
+            *d = u16::from(v);
+        }
+    }
 }
 
 /// Portable [`U8x::reverse_triples`]: splits the channels, reverses each

@@ -8,14 +8,10 @@
 
 use alloc::vec::Vec;
 
-use eidos_frame::vector::{I16x, Lane1, U8Kernel, U8x, dispatch};
+use eidos_frame::vector::{I16x, Lane1, MAX_LANES, U8Kernel, U8x, dispatch};
 
-use crate::census::{MAX_CENSUS_RADIUS, census_bits};
 use crate::sgm::{BandRows, Bands, Directions, SgmPaths};
 use crate::sweep::spans::RowSpans;
-
-/// The census window's neighbours at the largest radius.
-const MAX_OFFSETS: usize = (2 * MAX_CENSUS_RADIUS + 1) * (2 * MAX_CENSUS_RADIUS + 1) - 1;
 
 /// The census distances of the pixels of `spans`, the scalar
 /// `census::census_distances_scalar` result bit for bit.
@@ -25,7 +21,7 @@ pub(crate) fn census_distances(
     width: usize,
     height: usize,
     radius: usize,
-    seen: &[bool],
+    seen: &[u8],
     bits: u16,
     spans: &RowSpans,
     rows: core::ops::Range<usize>,
@@ -33,136 +29,248 @@ pub(crate) fn census_distances(
 ) {
     let stride = width + 2 * radius;
     out.resize(width * height, 0);
-    // The census window as offsets from the centre pixel of the padded image.
-    let mut offsets = [0isize; MAX_OFFSETS];
-    let r = radius as isize;
-    let mut count = 0;
-    for dy in -r..=r {
-        for dx in -r..=r {
-            if dy != 0 || dx != 0 {
-                offsets[count] = dy * stride as isize + dx;
-                count += 1;
+    struct Run<'a> {
+        reference: &'a [u8],
+        padded: &'a [u8],
+        width: usize,
+        height: usize,
+        plane_len: usize,
+        radius: usize,
+        stride: usize,
+        seen: &'a [u8],
+        bits: u16,
+        spans: &'a RowSpans,
+        rows: core::ops::Range<usize>,
+        out: &'a mut [u16],
+    }
+    impl U8Kernel for Run<'_> {
+        type Output = ();
+        #[inline(always)]
+        fn run<V: U8x>(self) {
+            match self.radius {
+                1 => census_rows::<V, 1>(
+                    self.reference,
+                    self.padded,
+                    self.width,
+                    self.height,
+                    self.plane_len,
+                    self.stride,
+                    self.seen,
+                    self.bits,
+                    self.spans,
+                    self.rows,
+                    self.out,
+                ),
+                2 => census_rows::<V, 2>(
+                    self.reference,
+                    self.padded,
+                    self.width,
+                    self.height,
+                    self.plane_len,
+                    self.stride,
+                    self.seen,
+                    self.bits,
+                    self.spans,
+                    self.rows,
+                    self.out,
+                ),
+                _ => census_rows::<V, 3>(
+                    self.reference,
+                    self.padded,
+                    self.width,
+                    self.height,
+                    self.plane_len,
+                    self.stride,
+                    self.seen,
+                    self.bits,
+                    self.spans,
+                    self.rows,
+                    self.out,
+                ),
             }
         }
     }
-    debug_assert_eq!(count, census_bits(radius) as usize);
-    let mut job = CensusJob {
+    let _ = dispatch(Run {
         reference,
         padded,
         width,
+        height,
         plane_len: width * height,
         radius,
         stride,
-        offsets,
-        planes: count,
         seen,
         bits,
-        out,
-        row: 0,
-        span: (0, 0),
-    };
-    for y in rows {
-        job.row = y;
-        for &span in spans.row(y) {
-            job.span = span;
-            dispatch_job(&mut job);
-        }
-    }
+        spans,
+        rows,
+        out: out.as_mut_slice(),
+    });
 }
 
-/// The set bits of each nibble.
-const NIBBLE_ONES: [u8; 16] = [0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4];
-
-/// One call's inputs and output; the row and the span of pixels are set per
-/// run.
-struct CensusJob<'a> {
-    reference: &'a [u8],
-    padded: &'a [u8],
+/// Evaluates `census_distances` for a compile-time census radius `R` over all
+/// rows and spans inside a single SIMD dispatch.
+#[inline(always)]
+fn census_rows<V: U8x, const R: usize>(
+    reference: &[u8],
+    padded: &[u8],
     width: usize,
+    height: usize,
     plane_len: usize,
-    radius: usize,
     stride: usize,
-    offsets: [isize; MAX_OFFSETS],
-    planes: usize,
-    seen: &'a [bool],
+    seen: &[u8],
     bits: u16,
-    out: &'a mut Vec<u16>,
-    row: usize,
-    span: (usize, usize),
-}
-
-/// Runs the job's span of its row on the best backend: whole registers, then
-/// the scalar lane for the rest.
-fn dispatch_job(job: &mut CensusJob<'_>) {
-    struct Run<'a, 'b>(&'a mut CensusJob<'b>);
-    impl U8Kernel for Run<'_, '_> {
-        type Output = ();
-        fn run<V: U8x>(self) {
-            let job = self.0;
-            let (x0, x1) = job.span;
-            if V::LANES > job.width {
+    spans: &RowSpans,
+    rows: core::ops::Range<usize>,
+    out: &mut [u16],
+) {
+    let narrow = V::LANES > width;
+    let guarded = padded.len() >= stride * (height + 2 * R) + V::LANES;
+    for y in rows {
+        let centre_row = (y + R) * stride + R;
+        let row_base = y * width;
+        for &(x0, x1) in spans.row(y) {
+            if narrow {
                 for x in x0..x1 {
-                    job.chunk::<Lane1>(x, x, x + 1);
+                    let acc = census_chunk_vec::<Lane1, R>(
+                        reference,
+                        padded,
+                        stride,
+                        plane_len,
+                        centre_row + x,
+                        row_base + x,
+                        false,
+                    );
+                    let index = row_base + x;
+                    let mut lane = [0u8; 1];
+                    acc.store(&mut lane);
+                    out[index] = if seen[index] != 0 {
+                        u16::from(lane[0])
+                    } else {
+                        bits
+                    };
                 }
-                return;
+                continue;
             }
-            // Whole registers inside the span, then one register that ends at
-            // the span's end: it may start before the span (inside the row),
-            // and only the span's own lanes are written.
+            let zero = V::splat(0);
+            let unseen = V::splat(bits as u8);
             let mut x = x0;
             while x + V::LANES <= x1 {
-                job.chunk::<V>(x, x, x + V::LANES);
+                let ref_at = row_base + x;
+                let acc = census_chunk_vec::<V, R>(
+                    reference,
+                    padded,
+                    stride,
+                    plane_len,
+                    centre_row + x,
+                    ref_at,
+                    guarded,
+                );
+                let is_seen = V::load(&seen[ref_at..]).gt_mask(zero);
+                V::select(is_seen, acc, unseen).store_u16(&mut out[ref_at..]);
                 x += V::LANES;
             }
             if x < x1 {
-                job.chunk::<V>(x1.max(V::LANES) - V::LANES, x, x1);
+                let start = x1.max(V::LANES) - V::LANES;
+                let acc = census_chunk_vec::<V, R>(
+                    reference,
+                    padded,
+                    stride,
+                    plane_len,
+                    centre_row + start,
+                    row_base + start,
+                    guarded,
+                );
+                let mut lanes = [0u8; MAX_LANES];
+                acc.store(&mut lanes);
+                for at in x..x1 {
+                    let index = row_base + at;
+                    out[index] = if seen[index] != 0 {
+                        u16::from(lanes[at - start])
+                    } else {
+                        bits
+                    };
+                }
             }
         }
     }
-    let _ = dispatch(Run(job));
 }
 
-impl CensusJob<'_> {
-    /// The distances of the `V::LANES` pixels from `start` in the job's row,
-    /// written for those in `from..to` only.
-    #[inline(always)]
-    fn chunk<V: U8x>(&mut self, start: usize, from: usize, to: usize) {
-        let centre = (self.row + self.radius) * self.stride + self.radius + start;
-        let ref_at = self.row * self.width + start;
-        let centre_lanes = V::load(&self.padded[centre..]);
-        let ones = V::splat(1);
-        let mut acc = V::splat(0);
-        // Four neighbours make a nibble (the first in its top bit, as the
-        // reference's nibble planes), whose distance to the reference's is
-        // one lookup.
-        for (quad, offsets) in self.offsets[..self.planes].chunks_exact(4).enumerate() {
-            let mut nibble = V::splat(0);
-            for &offset in offsets {
-                let n = V::load(&self.padded[(centre as isize + offset) as usize..]);
-                // 1 where the neighbour is darker than the centre (`n < c`).
-                let bit = centre_lanes.saturating_sub(n).min(ones);
-                // Below 16 before the shift, so the doubling never saturates.
-                nibble = nibble.saturating_add(nibble).or(bit);
-            }
-            let r = V::load(&self.reference[quad * self.plane_len + ref_at..]);
-            acc = acc.saturating_add(r.xor(nibble).lookup16(&NIBBLE_ONES));
+/// Computes the census Hamming distance of `V::LANES` pixels starting at
+/// `centre_at` (padded) / `ref_at` (reference) for radius `R` (1, 2 or 3).
+/// Each window row loads two adjacent vectors and extracts the `2 * R + 1`
+/// column shifts with `concat_shift`, packs 8 comparison masks into a byte via
+/// `pack_mask_bits`, XORs against the reference byte plane, and accumulates
+/// `popcount`.
+#[inline(always)]
+fn census_chunk_vec<V: U8x, const R: usize>(
+    reference: &[u8],
+    padded: &[u8],
+    stride: usize,
+    plane_len: usize,
+    centre_at: usize,
+    ref_at: usize,
+    guarded: bool,
+) -> V {
+    let centre = V::load(&padded[centre_at..]);
+    let mut acc = V::splat(0);
+    let mut masks = [centre; 8];
+    let mut m_idx = 0usize;
+    let mut plane = 0usize;
+    let mut push = |m: V| {
+        masks[m_idx] = m;
+        m_idx += 1;
+        if m_idx == 8 {
+            let byte = V::pack_mask_bits(masks);
+            let r = V::load(&reference[plane * plane_len + ref_at..]);
+            acc = acc.saturating_add(r.xor(byte).popcount());
+            plane += 1;
+            m_idx = 0;
         }
-        // At most 48 bits per census, so the byte sums are exact.
-        let mut lanes = [0u8; 32];
-        acc.store(&mut lanes);
-        for lane in 0..V::LANES {
-            let at = start + lane;
-            if at < from || at >= to {
-                continue;
+    };
+    let use_shift = V::LANES >= 2 * R && guarded;
+    for dy in 0..=2 * R {
+        let row_at = centre_at + dy * stride - R * stride - R;
+        if use_shift {
+            let w0 = V::load(&padded[row_at..]);
+            let w1 = V::load(&padded[row_at + V::LANES..]);
+            match R {
+                1 => {
+                    push(centre.gt_mask(w0));
+                    if dy != 1 {
+                        push(centre.gt_mask(V::concat_shift::<1>(w0, w1)));
+                    }
+                    push(centre.gt_mask(V::concat_shift::<2>(w0, w1)));
+                }
+                2 => {
+                    push(centre.gt_mask(w0));
+                    push(centre.gt_mask(V::concat_shift::<1>(w0, w1)));
+                    if dy != 2 {
+                        push(centre.gt_mask(V::concat_shift::<2>(w0, w1)));
+                    }
+                    push(centre.gt_mask(V::concat_shift::<3>(w0, w1)));
+                    push(centre.gt_mask(V::concat_shift::<4>(w0, w1)));
+                }
+                _ => {
+                    push(centre.gt_mask(w0));
+                    push(centre.gt_mask(V::concat_shift::<1>(w0, w1)));
+                    push(centre.gt_mask(V::concat_shift::<2>(w0, w1)));
+                    if dy != 3 {
+                        push(centre.gt_mask(V::concat_shift::<3>(w0, w1)));
+                    }
+                    push(centre.gt_mask(V::concat_shift::<4>(w0, w1)));
+                    push(centre.gt_mask(V::concat_shift::<5>(w0, w1)));
+                    push(centre.gt_mask(V::concat_shift::<6>(w0, w1)));
+                }
             }
-            let index = self.row * self.width + at;
-            self.out[index] = if self.seen[index] {
-                u16::from(lanes[lane])
-            } else {
-                self.bits
-            };
+        } else {
+            for dx in 0..=2 * R {
+                if dy == R && dx == R {
+                    continue;
+                }
+                push(centre.gt_mask(V::load(&padded[row_at + dx..])));
+            }
         }
     }
+    acc
 }
 
 /// [`crate::sgm::aggregate_band_rows_scalar`] on the vector lanes (see
@@ -290,7 +398,7 @@ pub(crate) fn merge_slot(carry: &mut [i16], best: &mut [i16]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::census::{census_bits, census_distances_scalar, pad_into};
+    use crate::census::{MAX_CENSUS_RADIUS, census_bits, census_distances_scalar, pad_into};
 
     /// A pseudo-random byte stream (xorshift).
     fn noise(seed: &mut u64) -> u8 {
@@ -381,9 +489,9 @@ mod tests {
                         let mut padded = Vec::new();
                         pad_into(&image, width, height, radius, &mut padded);
                         let planes = census_bits(radius) as usize;
-                        // The nibble planes built bit by bit from the image (the
-                        // window's neighbour 4 q + j at bit 3 - j of plane q).
-                        let mut reference = vec![0u8; planes / 4 * width * height];
+                        // The byte planes built bit by bit from the image (the
+                        // window's neighbour 8 b + j at bit 7 - j of plane b).
+                        let mut reference = vec![0u8; planes / 8 * width * height];
                         for (plane, (dy, dx)) in (-(radius as isize)..=radius as isize)
                             .flat_map(|dy| {
                                 (-(radius as isize)..=radius as isize).map(move |dx| (dy, dx))
@@ -398,8 +506,8 @@ mod tests {
                                         as usize
                                         * width
                                         + (x as isize + dx).clamp(0, width as isize - 1) as usize];
-                                    reference[((plane / 4) * height + y) * width + x] |=
-                                        u8::from(n < c) << (3 - plane % 4);
+                                    reference[((plane / 8) * height + y) * width + x] |=
+                                        u8::from(n < c) << (7 - plane % 8);
                                 }
                             }
                         }
@@ -407,7 +515,7 @@ mod tests {
                         crate::census::census_planes(&padded, width, height, radius, &mut planar);
                         assert_eq!(
                             planar, reference,
-                            "nibble planes {width}x{height} r{radius}"
+                            "byte planes {width}x{height} r{radius}"
                         );
                         let tiles_x = width.div_ceil(tile);
                         let tiles_y = height.div_ceil(tile);
@@ -416,8 +524,8 @@ mod tests {
                             .collect();
                         let mut spans = RowSpans::default();
                         spans.set_tiles(&tile_on, tiles_x, tile, width, height);
-                        let seen: Vec<bool> = (0..width * height)
-                            .map(|_| noise(&mut seed) & 3 != 0)
+                        let seen: Vec<u8> = (0..width * height)
+                            .map(|_| u8::from(noise(&mut seed) & 3 != 0))
                             .collect();
                         let bits = planes as u16;
                         let mut scalar_out = vec![7u16; width * height];

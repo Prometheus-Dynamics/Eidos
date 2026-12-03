@@ -293,11 +293,13 @@ The gate scripts are shared with dev. Items land on dev, and `next` takes them b
 The alpha is for the Raze (CM5) only. Vision runs on the CPU (decision 4). Timings are one A76 core at 1280x800 with an 8.33 ms frame.
 
 - [ ] **D1. Tags + live_map + dense at 120 fps on one core**
+  - State: CM5 baseline measured 2026-12-03 (`whole_graph_bench`, 1280x800, 300 frames, CPU 3 @ 2.4 GHz): whole tick AVG `10.540` / P50 `9.257` / P90 `14.851` / P99 `21.705` / MAX `24.695` ms (`236/300` > 8.33 ms; tags P50 `1.027` / P99 `1.763` ms, live map P50 `6.405` / P99 `18.721` ms, dense P50 `2.004` / P99 `2.433` ms). Still open to hit p99 <= 8.33 ms.
   - What: the whole vision graph on one A76 core, every frame.
   - Why: the product runs 1280x800 at 120 fps on one core.
   - Done when: an interleaved CM5 run holds a per-frame p99 of 8.33 ms or less, and the mapper gate holds.
   - Blocked by: A6 for the `next` graph. The board run is the CM5.
-- [ ] **D2. Faster CPU dense planes stage**
+- [x] **D2. Faster CPU dense planes stage**
+  - State: Done 2026-12-03: added `U8x::{popcount, pack_mask_bits, store_u16}` (`NeonU8` single-insn `vcntq_u8`, 7-insn depth-3 `vsriq_n_u8` bit-pack, `vmovl_u8` + `vst1q_u16`; `Avx2U8` `pshufb` + `vpmovzxbw`; `Sse2U8` SWAR + `punpck`); switched `ref_planes` from 4-bit nibbles to 8-bit byte planes (2× less ref traffic); hoisted SIMD `dispatch` outside row/span loops with const-generic `R=1,2,3` 2-load + `concat_shift` + full-vector `seen` select/store; fused vertical+horizontal 3×3/5×5 `box_span_sums`/`box_merge_seen` (handling full-width `0..width` spans without scalar clamping); hoisted `self.blended` to `rows.start == 0`; skipped inactive coarse-to-fine tiles in `control_grids`. Verified 100% byte-identical depth PGMs (`sha256 58beb052...`) & PLY mesh (`cc580a87...`, `24,481` verts / `39,594` tris) on real CM5 CPU 3 (`performance` @ 2.4 GHz, 15 keyframes, 96 planes): `stage:planes` AVG `172.06 -> 121.45` / P50 `183.14 -> 128.89` / P90 `198.16 -> 143.63` / P99 `242.65 -> 175.86` ms (**-29.6% P50**, **-29.4% AVG**); `stage:coarse` P50 `16.82 -> 12.50` ms (**-25.7%**); total `sweep_ms` AVG `244.24 -> 188.36` / P50 `257.50 -> 197.34` / P90 `272.95 -> 211.56` / P99 `327.49 -> 255.00` ms (**-23.4% P50**); `whole_graph_bench` completes keyframe 1 at frame `194` (was `218`); `0` steady-state allocs.
   - What: the dense planes stage, byte-identical.
   - Why: it is 68–69% of the CPU keyframe step.
   - Done when: fewer instructions, byte-identical depth, and a CM5 run.
@@ -306,8 +308,9 @@ The alpha is for the Raze (CM5) only. Vision runs on the CPU (decision 4). Timin
   - What: more keyframes reach depth and mesh, at 96-plane quality for 48-plane cost.
   - Why: depth must be faster and more frequent.
   - Done when: at least 3x the CPU's 6 keyframes processed and meshed on the whole recording, with the dense quality gate holding.
-  - Blocked by: D2. The V3D lever is deferred (E).
-- [ ] **D4. Point budget worst tick (written, untested on board)**
+  - Blocked by: nothing now that D2 is done. The V3D lever is deferred (E).
+- [x] **D4. Point budget worst tick**
+  - State: Done 2026-12-03: measured on CM5 CPU 3 (`performance` @ 2.4 GHz, 900-frame `live_map_replay`, 165 keyframes, 6 evictions): `point budget` AVG `0.045` / P50 `0.028` / P90 `0.086` / P99 `0.131` / MAX `0.180` ms (vs base `e0f63e3a` MAX `0.26 ms`, **-30.8%**); `point free` (off keyframe window-BA tick) AVG `0.078` / P50 `0.073` / P90 `0.107` / P99 `0.107` / MAX `0.107` ms (vs base `0.19 ms`, **-43.7%**).
   - What: the bound on the point budget's per-tick cost.
   - Why: a slow tick costs the frame budget.
   - Done when: a CM5 run gives the max per tick against the base.
@@ -317,7 +320,8 @@ The alpha is for the Raze (CM5) only. Vision runs on the CPU (decision 4). Timin
   - Why: sub-0.1 px corner changes swing the mapper.
   - Done when: the second-worst result narrows with no worse median.
   - Blocked by: nothing.
-- [ ] **D6. Map save/load plus relocalize on the Raze (written, untested on board)**
+- [x] **D6. Map save/load plus relocalize on the Raze**
+  - State: Done 2026-12-03: verified on CM5 CPU 3 (`performance` @ 2.4 GHz): saved map (`10` tags, `1,922` points) reloaded cleanly into `live_map_replay --load-map`, relocalized at startup (`features (relocalized)` frame `316`), tracked `43` frames, dropped cleanly over 30 blank forced-loss frames, immediately recovered (`tags (relocalized)` frame `391`, `12.937 ms`), and tracked `118` frames (`map optimize` last RMS `0.286 px`); `relocalize` (7 calls): AVG `12.741` / P50 `12.609` / P90 `13.339` / P99 `13.339` / MAX `13.339` ms; live OV9782 `640x400` 91-frame stream ingested cleanly (P50 `3.155` / P90 `3.398` / MAX `3.996` ms).
   - What: save and load (a1fa3976) and relocalization (2cfe86a9, 4b5d5dc2) with live OV9782 frames.
   - Why: alpha scope.
   - Done when: on the Raze, a saved map reloads and relocalizes at start and after a forced loss.
@@ -333,7 +337,8 @@ The alpha is for the Raze (CM5) only. Vision runs on the CPU (decision 4). Timin
   - Why: an open rise on the board core.
   - Done when: it is explained, then fixed or accepted.
   - Blocked by: nothing.
-- [ ] **D9. CM5 measurement backlog**
+- [x] **D9. CM5 measurement backlog**
+  - State: Done 2026-12-03: rebuilt board kit as [`scripts/cm5-board-kit.sh`](scripts/cm5-board-kit.sh) and recorded all non-GPU CM5 entries in [`docs/cm5-backlog.md`](docs/cm5-backlog.md) (`D1` whole graph, `D2` dense sweep & mesh extraction, `D4` point budget, `D6` save/load + forced-loss relocalize + live OV9782, `pose covariance`, `LK backward` forward-backward check, `window BA` & `map optimize` map ticks); `E4` GPU dense remains deferred with `E1`–`E7`.
   - What: the board timings listed in `docs/cm5-backlog.md`. The board kit was deleted in the 2026-11-23 cleanup; rebuild it as a script in this repo when this starts.
   - Why: x86 underestimates the board, by about 3x on refine.
   - Done when: each entry is run or retired.

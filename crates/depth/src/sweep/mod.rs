@@ -32,8 +32,8 @@ use eidos_core::prelude::*;
 
 use crate::EidosResult;
 use crate::census::{
-    MAX_CENSUS_RADIUS, box_merge_seen, box_span_sums, census_bits, census_distances,
-    census_nibbles, census_planes, census_planes_rows, census_words, pad_into, replicate_border,
+    MAX_CENSUS_RADIUS, PAD_GUARD, box_merge_seen, box_span_sums, census_bits, census_bytes,
+    census_distances, census_planes, census_planes_rows, census_words, pad_into, replicate_border,
 };
 use crate::depth_map::{DepthMap, Rays};
 use crate::image::downsample_halvings;
@@ -419,10 +419,10 @@ pub struct PlaneSweep {
     blended: Vec<[f32; 2]>,
     row_nodes: Vec<[f32; 2]>,
     warped: Vec<u8>,
-    seen: Vec<bool>,
+    seen: Vec<u8>,
     /// The warped image with its border replicated (see `pad_into`).
     padded: Vec<u8>,
-    /// The reference's census nibble planes (see `census_planes`).
+    /// The reference's census byte planes (see `census_planes`).
     ref_planes: Vec<u8>,
     /// Census words (see `CensusCost`): the reference's, and each view's
     /// concatenated, on the view's grid (twice as fine per axis for
@@ -477,7 +477,6 @@ pub struct PlaneSweep {
     warp: RowSpans,
     scratch_spans: Vec<(usize, usize)>,
     box_cols: Vec<u16>,
-    box_acc: Vec<u16>,
     /// Cost evaluations so far in this call (see [`SweepReport::plane_pairs`]).
     evaluated: usize,
     coarse_tmp: Vec<u8>,
@@ -974,7 +973,7 @@ impl PlaneSweep {
                     if rows.start == 0 {
                         self.ref_planes.clear();
                         self.ref_planes
-                            .resize(census_nibbles(config.census_radius) * pixels, 0);
+                            .resize(census_bytes(config.census_radius) * pixels, 0);
                     }
                     census_planes_rows(
                         &self.padded,
@@ -1447,29 +1446,85 @@ impl PlaneSweep {
     ) {
         let inverse_offset = config.inverse_depth(plane as f64);
         let (gw, gh) = (self.xs.nodes.len(), self.ys.nodes.len());
-        let width = self.xs.cell.len();
+        let (width, height) = (self.xs.cell.len(), self.ys.cell.len());
+        let (tiles_x, tiles_y) = (width.div_ceil(TILE), height.div_ceil(TILE));
+        let step = config.plane_step;
+        let p_lo = if lower {
+            plane
+        } else {
+            plane.saturating_sub(step)
+        };
+        let p_hi = (plane + step).min(config.planes - 1);
+        self.tile_on.clear();
+        let mut any_tile = false;
+        for t in 0..tiles_x * tiles_y {
+            let on = self.tile_lo[t] <= p_hi && self.tile_hi[t] >= p_lo;
+            any_tile |= on;
+            self.tile_on.push(on);
+        }
+        if !any_tile {
+            return;
+        }
+        let halo = config.cost_radius + config.census_radius;
         let grids = if lower {
             &mut self.lower
         } else {
             &mut self.upper
         };
-        for (pose, grid) in relative.iter().zip(grids.chunks_exact_mut(gw * gh)) {
-            for (j, &ny) in self.ys.nodes.iter().enumerate() {
-                for (i, &nx) in self.xs.nodes.iter().enumerate() {
-                    let ray = self.rays.rays[ny * width + nx];
-                    let dot = self.dots[ny * width + nx];
-                    grid[j * gw + i] = if ray[0].is_finite() && dot > 0.0 {
-                        let z = 1.0 / (inverse_offset * dot);
-                        let point = Point3 {
-                            x: ray[0] * z,
-                            y: ray[1] * z,
-                            z,
-                        };
-                        project_camera_point_checked(transform(pose, point), calibration)
-                            .map_or([f32::NAN; 2], |p| [p.u as f32, p.v as f32])
-                    } else {
-                        [f32::NAN; 2]
+        let grid_len = gw * gh;
+        for (j, &ny) in self.ys.nodes.iter().enumerate() {
+            let y_min = if j > 0 { self.ys.nodes[j - 1] } else { 0 };
+            let y_max = if j + 1 < gh {
+                self.ys.nodes[j + 1]
+            } else {
+                height - 1
+            };
+            let ty_lo = y_min.saturating_sub(halo) / TILE;
+            let ty_hi = (y_max + halo).min(height - 1) / TILE;
+            for (i, &nx) in self.xs.nodes.iter().enumerate() {
+                let x_min = if i > 0 { self.xs.nodes[i - 1] } else { 0 };
+                let x_max = if i + 1 < gw {
+                    self.xs.nodes[i + 1]
+                } else {
+                    width - 1
+                };
+                let tx_lo = x_min.saturating_sub(halo) / TILE;
+                let tx_hi = (x_max + halo).min(width - 1) / TILE;
+                let mut needed = false;
+                'tile_check: for ty in ty_lo..=ty_hi {
+                    let row = ty * tiles_x;
+                    for tx in tx_lo..=tx_hi {
+                        if self.tile_on[row + tx] {
+                            needed = true;
+                            break 'tile_check;
+                        }
+                    }
+                }
+                let node_idx = j * gw + i;
+                if !needed {
+                    for v in 0..relative.len() {
+                        grids[v * grid_len + node_idx] = [0.0, 0.0];
+                    }
+                    continue;
+                }
+                let ray = self.rays.rays[ny * width + nx];
+                let dot = self.dots[ny * width + nx];
+                if ray[0].is_finite() && dot > 0.0 {
+                    let z = 1.0 / (inverse_offset * dot);
+                    let point = Point3 {
+                        x: ray[0] * z,
+                        y: ray[1] * z,
+                        z,
                     };
+                    for (v, pose) in relative.iter().enumerate() {
+                        grids[v * grid_len + node_idx] =
+                            project_camera_point_checked(transform(pose, point), calibration)
+                                .map_or([f32::NAN; 2], |p| [p.u as f32, p.v as f32]);
+                    }
+                } else {
+                    for v in 0..relative.len() {
+                        grids[v * grid_len + node_idx] = [f32::NAN; 2];
+                    }
                 }
             }
         }
@@ -1672,23 +1727,26 @@ impl PlaneSweep {
         let (width, height) = (image.width(), image.height());
         let pixels = width * height;
         let gw = self.xs.nodes.len();
-        self.blended.clear();
-        let lower = &self.lower[v * grid_len..(v + 1) * grid_len];
-        let upper = &self.upper[v * grid_len..(v + 1) * grid_len];
-        self.blended.extend(
-            lower
-                .iter()
-                .zip(upper)
-                .map(|(a, b)| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]),
-        );
         let radius = config.census_radius;
         let stride = width + 2 * radius;
-        self.seen.resize(pixels, false);
+        if rows.start == 0 {
+            self.blended.clear();
+            let lower = &self.lower[v * grid_len..(v + 1) * grid_len];
+            let upper = &self.upper[v * grid_len..(v + 1) * grid_len];
+            self.blended.extend(
+                lower
+                    .iter()
+                    .zip(upper)
+                    .map(|(a, b)| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]),
+            );
+            self.seen.resize(pixels, 0);
+            // The warp lands in the padded image the census reads. Only the warp
+            // pixels are written: the census reads nothing else.
+            self.padded
+                .resize(stride * (height + 2 * radius) + PAD_GUARD, 0);
+        }
         let (max_x, max_y) = ((width - 1) as f32, (height - 1) as f32);
         let (data, image_stride) = (image.data(), image.stride());
-        // The warp lands in the padded image the census reads. Only the warp
-        // pixels are written: the census reads nothing else.
-        self.padded.resize(stride * (height + 2 * radius), 0);
         let warp = core::mem::take(&mut self.warp);
         for y in rows {
             let spans = warp.row(y);
@@ -1735,7 +1793,7 @@ impl PlaneSweep {
                             *d = sample_interior(data, image_stride, ax + sx * t, ay + sy * t);
                             t += 1.0;
                         }
-                        self.seen[y * width + xa..y * width + xb].fill(true);
+                        self.seen[y * width + xa..y * width + xb].fill(1);
                         continue;
                     }
                     for x in xa..xb {
@@ -1748,7 +1806,7 @@ impl PlaneSweep {
                         } else {
                             0
                         };
-                        self.seen[y * width + x] = inside;
+                        self.seen[y * width + x] = u8::from(inside);
                     }
                 }
             }
@@ -1890,7 +1948,7 @@ impl PlaneSweep {
                 .zip(upper)
                 .map(|(a, b)| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]),
         );
-        self.seen.resize(pixels, false);
+        self.seen.resize(pixels, 0);
         self.distances.resize(pixels, 0);
         let (max_x, max_y) = ((width - 1) as f32, (height - 1) as f32);
         // The view's words grid: the image, or twice it per axis.
@@ -1934,7 +1992,7 @@ impl PlaneSweep {
                         // NaN fails every comparison.
                         let inside = px >= 0.0 && py >= 0.0 && px <= max_x && py <= max_y;
                         let at = y * width + x;
-                        self.seen[at] = inside;
+                        self.seen[at] = u8::from(inside);
                         self.distances[at] = if inside {
                             word_cost(
                                 self.ref_words[at],
@@ -1969,7 +2027,6 @@ impl PlaneSweep {
                 cost_radius,
                 &self.active,
                 &mut self.box_cols,
-                &mut self.box_acc,
                 &self.seen,
                 &self.scale,
                 &mut self.counts,
@@ -1996,8 +2053,8 @@ impl PlaneSweep {
                 let range = y * width + x0..y * width + x1;
                 for i in range.clone() {
                     let seen = self.seen[i];
-                    self.counts[i] += u8::from(seen);
-                    self.carry[i] = if seen {
+                    self.counts[i] += seen;
+                    self.carry[i] = if seen != 0 {
                         self.scale[usize::from(self.boxed[i])] as i16
                     } else {
                         UNSEEN_LIST

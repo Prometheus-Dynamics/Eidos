@@ -2069,10 +2069,62 @@ fn concat_shift_rejects_shifts_past_the_register() {
     let _ = Lane1::concat_shift::<2>(Lane1(1), Lane1(2));
 }
 
+#[test]
+fn every_backend_popcounts_packs_masks_and_stores_u16() {
+    struct PackPopJob {
+        bytes: Vec<u8>,
+        masks: [Vec<u8>; 8],
+    }
+    impl U8Kernel for PackPopJob {
+        type Output = (Vec<u8>, Vec<u8>, Vec<u16>);
+        #[inline(always)]
+        fn run<V: U8x>(self) -> Self::Output {
+            let lanes = V::LANES;
+            let len = self.bytes.len();
+            let mut pop = vec![0u8; len];
+            let mut packed = vec![0u8; len];
+            let mut wide = vec![0u16; len];
+            let mut i = 0;
+            while i + lanes <= len {
+                let v = V::load(&self.bytes[i..]);
+                v.popcount().store(&mut pop[i..]);
+                let m = core::array::from_fn(|k| V::load(&self.masks[k][i..]));
+                let p = V::pack_mask_bits(m);
+                p.store(&mut packed[i..]);
+                v.store_u16(&mut wide[i..]);
+                i += lanes;
+            }
+            (pop, packed, wide)
+        }
+    }
+    let bytes: Vec<u8> = (0..256).map(|i| i as u8).collect();
+    let masks: [Vec<u8>; 8] = core::array::from_fn(|k| {
+        (0..256)
+            .map(|i| {
+                if ((i >> (7 - k)) & 1) != 0 {
+                    0xFF
+                } else {
+                    0x00
+                }
+            })
+            .collect()
+    });
+    let expected_pop: Vec<u8> = bytes.iter().map(|&b| b.count_ones() as u8).collect();
+    let expected_wide: Vec<u16> = bytes.iter().map(|&b| u16::from(b)).collect();
+    for (backend, (pop, packed, wide)) in for_each_backend(|| PackPopJob {
+        bytes: bytes.clone(),
+        masks: masks.clone(),
+    }) {
+        assert_eq!(pop, expected_pop, "popcount on {backend:?}");
+        assert_eq!(packed, bytes, "pack_mask_bits on {backend:?}");
+        assert_eq!(wide, expected_wide, "store_u16 on {backend:?}");
+    }
+}
+
 /// Every comparison above: the vector layer's check on the backend the
 /// test's process runs. Builds without a native backend have no conform test.
 #[allow(dead_code, reason = "only the native backends' conform tests call it")]
-fn vector_layer_checks() -> [fn(); 26] {
+fn vector_layer_checks() -> [fn(); 27] {
     [
         every_backend_matches_the_scalar_reference_for_every_operation,
         dispatch_reports_the_backend_that_ran,
@@ -2100,6 +2152,7 @@ fn vector_layer_checks() -> [fn(); 26] {
         every_backend_transposes_tiles_between_buffers,
         every_backend_casts_words_to_and_from_bytes,
         every_backend_shifts_register_pairs_by_whole_lanes,
+        every_backend_popcounts_packs_masks_and_stores_u16,
     ]
 }
 
