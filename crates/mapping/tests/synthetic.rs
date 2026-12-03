@@ -495,7 +495,9 @@ fn a_saved_map_reloads_to_the_same_bytes_and_poses_on_its_tag() {
         let tags = two_tags(path_x(k));
         let view = BorrowedLuma::grey(&pixels, W, H, W).expect("grey view");
         let out = mapper
-            .process(FrameInput::copied(k as i64 * 33_333_333, view).with_tags(&tags))
+            .process(
+                FrameInput::copied(k as i64 * 33_333_333, view.as_borrowed()).with_tags(&tags),
+            )
             .expect("a valid frame");
         if k + 1 == POSED {
             offset = out.pose.expect("posed").reference_from_camera.translation.x - path_x(k);
@@ -762,4 +764,33 @@ fn a_borrowed_frame_maps_as_a_copied_one() {
             borrowing.snapshot().points.len()
         );
     }
+}
+
+/// A map with only one mapped tag holds only the fixed reference tag (zero
+/// static targets to optimize): periodic `map optimize` at frame 150 must not
+/// run and overwrite feature-backed keyframe poses with lone-tag 4-corner PnP.
+#[test]
+fn lone_tag_skips_tag_only_map_optimize() {
+    let mut mapper = LiveMapper::new(
+        MapperConfig::new(TAG_SIDE, W, H),
+        CameraSetup::Known(camera()),
+    );
+    let pixels = blank();
+    let view = BorrowedLuma::grey(&pixels, W, H, W).expect("grey view");
+    for k in 0..160usize {
+        let d = 1.0 + 0.005 * k as f64;
+        let tags = detections_at(0.1 * (k as f64 * 0.04).sin(), d, &[(7, 0.0)]);
+        let _ = mapper
+            .process(
+                FrameInput::copied(k as i64 * 33_333_333, view.as_borrowed()).with_tags(&tags),
+            )
+            .expect("valid frame");
+    }
+    let run = mapper.finish();
+    assert!(
+        run.map_runs.is_empty(),
+        "single-tag map should not run tag-only map optimize: {:?}",
+        run.map_runs
+    );
+    assert_eq!(run.tags.len(), 1);
 }

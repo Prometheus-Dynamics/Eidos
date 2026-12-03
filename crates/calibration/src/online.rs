@@ -428,6 +428,7 @@ fn solve_online(
         max_iterations: config.max_iterations,
         min_points_per_view: 4,
         outlier_threshold_px: config.outlier_threshold_px,
+        ..RigCalibrationConfig::default()
     };
     let fit = match previous {
         Some(previous) => {

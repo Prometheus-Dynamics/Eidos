@@ -13978,6 +13978,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
         reason: "dispatch or helper code of depth.filters; its kernels are registered under the family's ops",
     },
     Exempt {
+        path: "crates/depth/src/vector.rs",
+        reason: "dispatch or helper code of depth.sweep; its kernels are registered under the family's ops",
+    },
+    Exempt {
         path: "crates/features/src/response/x86_sums.rs",
         reason: "dispatch or helper code of features.detect; its kernels are registered under the family's ops",
     },

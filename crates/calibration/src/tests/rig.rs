@@ -1186,3 +1186,31 @@ fn a_warm_start_reaches_the_cold_solution() {
         again.iterations
     );
 }
+
+#[test]
+fn tolerance_1e9_matches_1e12_without_extra_iterations() {
+    const FRAMES: usize = 12;
+    let truth = ring_rig(4);
+    let map = room_map(0.2);
+    let views = ring_views(&truth, &map, FRAMES);
+    let cameras: Vec<_> = truth.cameras.iter().map(|c| c.calibration).collect();
+    let targets = [RigTarget::Known(se3_identity())];
+    let tight_cfg = RigCalibrationConfig {
+        reference_camera_from_rig: truth.cameras[0].camera_from_rig,
+        ..RigCalibrationConfig::default()
+    };
+    let loose_cfg = RigCalibrationConfig {
+        tolerance: 1e-9,
+        ..tight_cfg
+    };
+    let tight = calibrate_rig(&cameras, &targets, &views, tight_cfg).expect("1e-12");
+    let loose = calibrate_rig(&cameras, &targets, &views, loose_cfg).expect("1e-9");
+    assert!(tight.converged && loose.converged);
+    assert!(loose.iterations <= tight.iterations);
+    assert!(
+        (loose.rms - tight.rms).abs() < 1e-4,
+        "rms {} vs {}",
+        loose.rms,
+        tight.rms
+    );
+}

@@ -167,6 +167,8 @@ pub struct RigCalibrationConfig {
     /// dropped and the problem solved again (until none is dropped, at most
     /// three times); 0 keeps every point.
     pub outlier_threshold_px: f64,
+    /// Relative cost-improvement and step-norm stopping tolerance for LM.
+    pub tolerance: f64,
 }
 
 impl Default for RigCalibrationConfig {
@@ -179,6 +181,7 @@ impl Default for RigCalibrationConfig {
             max_iterations: 100,
             min_points_per_view: 4,
             outlier_threshold_px: 5.0,
+            tolerance: 1e-12,
         }
     }
 }
@@ -837,7 +840,8 @@ fn solve_rig_into(
             columns,
             loss: config.loss,
         };
-        let (steps, done) = problem.solve(state, config.max_iterations, solve_work);
+        let (steps, done) =
+            problem.solve(state, config.max_iterations, config.tolerance, solve_work);
         iterations += steps;
         converged = done;
         if config.outlier_threshold_px.is_nan() || config.outlier_threshold_px <= 0.0 {
@@ -1517,11 +1521,17 @@ impl RigProblem<'_> {
         &self,
         state: &mut RigState,
         max_iterations: u32,
+        tolerance: f64,
         work: &mut SolveWork,
     ) -> (u32, bool) {
+        let tol = if tolerance.is_finite() && tolerance > 0.0 {
+            tolerance
+        } else {
+            1e-12
+        };
         #[cfg(test)]
         if DENSE_REFERENCE.with(|dense| dense.get()) {
-            return self.solve_dense(state, max_iterations);
+            return self.solve_dense(state, max_iterations, tol);
         }
         let n = self.columns;
         if n == 0 {
@@ -1556,7 +1566,7 @@ impl RigProblem<'_> {
                     iterations += 1;
                     lambda = (lambda * 0.2).max(1e-12);
                     let step_norm = step.iter().map(|value| value * value).sum::<f64>().sqrt();
-                    if improvement <= 1e-12 * cost || step_norm <= 1e-12 || cost <= 1e-20 {
+                    if improvement <= tol * cost || step_norm <= tol || cost <= 1e-20 {
                         return (iterations, true);
                     }
                     break;
@@ -1574,7 +1584,7 @@ impl RigProblem<'_> {
     /// [`Self::solve`] on the dense normal equations: the reference the
     /// eliminating solve is tested against.
     #[cfg(test)]
-    fn solve_dense(&self, state: &mut RigState, max_iterations: u32) -> (u32, bool) {
+    fn solve_dense(&self, state: &mut RigState, max_iterations: u32, tol: f64) -> (u32, bool) {
         let n = self.columns;
         if n == 0 {
             return (0, true);
@@ -1610,7 +1620,7 @@ impl RigProblem<'_> {
                     iterations += 1;
                     lambda = (lambda * 0.2).max(1e-12);
                     let step_norm = step.iter().map(|value| value * value).sum::<f64>().sqrt();
-                    if improvement <= 1e-12 * cost || step_norm <= 1e-12 || cost <= 1e-20 {
+                    if improvement <= tol * cost || step_norm <= tol || cost <= 1e-20 {
                         return (iterations, true);
                     }
                     break;

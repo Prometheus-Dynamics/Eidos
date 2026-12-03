@@ -2486,7 +2486,7 @@ fn refine_start(
                 changed = true;
             }
         }
-        need_solve = changed || !converged;
+        need_solve = changed || !converged || object.len() == tag_points;
     }
     let result = if need_solve {
         gate.subset(problem);
@@ -2815,6 +2815,13 @@ struct FrontEnd {
     revised: Vec<(usize, Se3Transform)>,
     brief: Brief,
     pending_desc: Vec<KeyPoint>,
+    /// Per newly born track in `pending_desc`: `(best_hamming, second_hamming,
+    /// map_point_slot)` for zero-alloc descriptor linking at track birth.
+    birth_best: Vec<(u32, u32, usize)>,
+    /// Stamp table marking map-point slots already owned by an alive track so
+    /// descriptor linking at track birth never duplicates an active point.
+    point_active: Vec<u32>,
+    point_active_stamp: u32,
     reloc_corners: Vec<KeyPoint>,
     reloc_desc: BinaryDescriptors,
     described: BinaryDescriptors,
@@ -3377,7 +3384,10 @@ impl LiveMapper {
                 stages: StageLog::new(),
                 revised: Vec::new(),
                 brief: Brief::new(BriefConfig::default()),
-                pending_desc: Vec::new(),
+                pending_desc: Vec::with_capacity(config.tracker.target_tracks + 100),
+                birth_best: Vec::with_capacity(config.tracker.target_tracks + 100),
+                point_active: Vec::with_capacity(8192),
+                point_active_stamp: 0,
                 reloc_corners: Vec::new(),
                 reloc_desc: BinaryDescriptors::new(32),
                 described: BinaryDescriptors::new(32),
@@ -5643,12 +5653,20 @@ impl LiveMapper {
             ref mut floor_stale,
             ref mut quiet,
             ref mut occupied,
+            ref mut brief,
+            ref mut pending_desc,
+            ref mut described,
+            ref mut birth_best,
+            ref mut point_active,
+            ref mut point_active_stamp,
             ..
         } = *front;
         let MapState {
             ref mut tags,
             ref mut tag_cov,
             ref mut points,
+            ref map_desc,
+            ref desc_point,
             ref mut poses,
             ref mut keyframes,
             ref keyframe_temp,
@@ -5850,6 +5868,7 @@ impl LiveMapper {
         }
         stages.trace(frame, "corners detect", t_detect.ms());
         let t_select = TraceClock::start();
+        let first_new = tracks.len();
         if taken.len() < target_tracks {
             let spacing = f64::from(MIN_TRACK_SPACING);
             spacing_grid.reset(width, height, taken);
@@ -5869,6 +5888,118 @@ impl LiveMapper {
                     }
                     tracks.push(spares.track(frame, p, None));
                 }
+            }
+        }
+        // Descriptor linking at track birth: link newly detected corners to
+        // existing un-tracked confident map points that project within 8 px
+        // and pass a tight Hamming + ratio test.
+        if tracks.len() > first_new
+            && !map_desc.is_empty()
+            && let Some(record) = live.back().filter(|l| l.frame == frame)
+        {
+            pending_desc.clear();
+            for (idx, t) in tracks.iter().enumerate().skip(first_new) {
+                let p = t.obs[0].px();
+                pending_desc.push(KeyPoint {
+                    x: p.u as f32,
+                    y: p.v as f32,
+                    size: 31.0,
+                    angle: -1.0,
+                    response: 0.0,
+                    octave: 0,
+                    class_id: idx as i32,
+                });
+            }
+            brief.compute(
+                BorrowedLuma::from_frame_ref(current)?,
+                &mut *pending_desc,
+                &mut *described,
+            )?;
+            if !pending_desc.is_empty() {
+                const BIRTH_LINK_RADIUS_PX: f64 = 8.0;
+                const BIRTH_LINK_RADIUS_SQ: f64 = BIRTH_LINK_RADIUS_PX * BIRTH_LINK_RADIUS_PX;
+                const BIRTH_LINK_MAX_HAMMING: u32 = 48;
+                let (mut min_u, mut max_u) = (f64::INFINITY, f64::NEG_INFINITY);
+                let (mut min_v, mut max_v) = (f64::INFINITY, f64::NEG_INFINITY);
+                for kp in &*pending_desc {
+                    let (u, v) = (f64::from(kp.x), f64::from(kp.y));
+                    min_u = min_u.min(u);
+                    max_u = max_u.max(u);
+                    min_v = min_v.min(v);
+                    max_v = max_v.max(v);
+                }
+                min_u -= BIRTH_LINK_RADIUS_PX;
+                max_u += BIRTH_LINK_RADIUS_PX;
+                min_v -= BIRTH_LINK_RADIUS_PX;
+                max_v += BIRTH_LINK_RADIUS_PX;
+
+                if point_active.len() < points.len() {
+                    point_active.resize(points.len(), 0);
+                }
+                *point_active_stamp = point_active_stamp.wrapping_add(1);
+                if *point_active_stamp == 0 {
+                    point_active.fill(0);
+                    *point_active_stamp = 1;
+                }
+                let stamp = *point_active_stamp;
+                for t in &tracks[..first_new] {
+                    if t.alive
+                        && let Some(pt) = t.point
+                    {
+                        point_active[pt] = stamp;
+                    }
+                }
+                birth_best.clear();
+                birth_best.resize(pending_desc.len(), (u32::MAX, u32::MAX, usize::MAX));
+
+                let inv = se3_inverse(record.pose);
+                for (j, &pt) in desc_point.iter().enumerate().take(map_desc.len()) {
+                    if point_active[pt] == stamp {
+                        continue;
+                    }
+                    let mp = &points[pt];
+                    if !mp.valid || !mp.confident {
+                        continue;
+                    }
+                    let q = apply(&inv, mp.p);
+                    if q.z <= 0.15 || q.z > 10.0 {
+                        continue;
+                    }
+                    let Some(px) = project_camera_point(q, calibration) else {
+                        continue;
+                    };
+                    if px.u < min_u || px.u > max_u || px.v < min_v || px.v > max_v {
+                        continue;
+                    }
+                    let map_row = map_desc.row(j);
+                    for (k, kp) in pending_desc.iter().enumerate() {
+                        let (du, dv) = (f64::from(kp.x) - px.u, f64::from(kp.y) - px.v);
+                        if du * du + dv * dv > BIRTH_LINK_RADIUS_SQ {
+                            continue;
+                        }
+                        let h = hamming_row(map_row, described.row(k));
+                        let slot = &mut birth_best[k];
+                        if h < slot.0 {
+                            slot.1 = slot.0;
+                            slot.0 = h;
+                            slot.2 = pt;
+                        } else if h < slot.1 {
+                            slot.1 = h;
+                        }
+                    }
+                }
+                for (k, kp) in pending_desc.iter().enumerate() {
+                    let (best_h, second_h, best_pt) = birth_best[k];
+                    if best_h <= BIRTH_LINK_MAX_HAMMING
+                        && best_pt != usize::MAX
+                        && (second_h == u32::MAX || best_h * 10 <= second_h * 8)
+                        && point_active[best_pt] != stamp
+                    {
+                        tracks[kp.class_id as usize].point = Some(best_pt);
+                        point_active[best_pt] = stamp;
+                    }
+                }
+                pending_desc.clear();
             }
         }
         // A cell search that leaves the tracks well short of the target has a
@@ -7109,7 +7240,21 @@ fn commit_job(
         }
         let point = tri.point;
         let (in_a, in_b) = (apply(&se3_inverse(a), point), apply(&se3_inverse(b), point));
-        if in_a.z < 0.15 || in_b.z < 0.15 || in_a.z > 10.0 || in_b.z > 10.0 {
+        let range_ok = |p: Point3| {
+            p.z >= 0.15 && p.z <= 10.0 && (p.x * p.x + p.y * p.y + p.z * p.z) <= 100.0
+        };
+        if !range_ok(in_a) || !range_ok(in_b) {
+            continue;
+        }
+        // Verify distorted-pixel reprojection on both triangulation endpoints
+        // (normalized-ray `1.5 / fx` is ~4x looser near fisheye corners).
+        let ep_ok = |in_cam: Point3, obs: PixelCoordinate| {
+            project_camera_point(in_cam, calibration).is_some_and(|proj| {
+                let (du, dv) = (proj.u - obs.u, proj.v - obs.v);
+                du * du + dv * dv <= 2.25
+            })
+        };
+        if !ep_ok(in_a, p0) || !ep_ok(in_b, p1) {
             continue;
         }
         if cos_parallax(point, &a, &b) > (3.0f64).to_radians().cos() {
@@ -7575,7 +7720,13 @@ fn window_apply(
                 .map(|(k, o)| {
                     let px = o.px();
                     let in_camera = apply(&inverses[k], point);
-                    if in_camera.z <= 0.15 {
+                    if in_camera.z <= 0.15
+                        || in_camera.z > 10.0
+                        || (in_camera.x * in_camera.x
+                            + in_camera.y * in_camera.y
+                            + in_camera.z * in_camera.z)
+                            > 100.0
+                    {
                         return f64::INFINITY;
                     }
                     camera.project(in_camera).map_or(f64::INFINITY, |q| {
@@ -8411,8 +8562,12 @@ fn tag_map(
         ..
     } = *ctx;
     let placed_now = tags.values().any(|&(_, placed)| placed == frame);
+    // A single-tag map holds only the fixed reference tag (zero static targets
+    // to optimize); running tag-only `calibrate_rig` on it solves each keyframe
+    // from four corners alone and overwrites feature-backed poses with lone-tag
+    // planar tilt flips.
     let map_due =
-        !tags.is_empty() && keyframes.len() >= 10 && (placed_now || frame.is_multiple_of(150));
+        tags.len() >= 2 && keyframes.len() >= 10 && (placed_now || frame.is_multiple_of(150));
     if map_due {
         // "map optimize" holds "map views".
         eidos_core::stage_probe::enter("map optimize");
@@ -8461,6 +8616,7 @@ fn tag_map(
             loss: RobustLoss::Huber { delta: 1.5 },
             max_iterations: tag_iterations,
             outlier_threshold_px: 3.0,
+            tolerance: 1e-9,
             ..RigCalibrationConfig::default()
         };
         // Warm starts only with a budget: by default each solve starts cold, as
@@ -8517,6 +8673,13 @@ fn tag_map(
             }
             if consistent {
                 for frame_pose in &fit.frame_poses {
+                    // Keyframes seeing only one mapped tag have no tag-to-tag
+                    // constraint in the rig solve; keep their feature-backed pose
+                    // rather than overwriting it with a planar-ambiguous 4-corner
+                    // solve.
+                    if views.iter().filter(|v| v.frame == frame_pose.frame).count() < 2 {
+                        continue;
+                    }
                     let Some(old) = poses.get(&frame_pose.frame) else {
                         continue;
                     };
