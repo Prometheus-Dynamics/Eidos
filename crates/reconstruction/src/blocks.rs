@@ -7,8 +7,8 @@
 use eidos_core::prelude::*;
 
 use crate::volume::{
-    BLOCK_SIDE, BLOCK_VOXELS, NO_BLOCK, TsdfVolume, VoxelData, decode_grey, decode_tsdf,
-    decode_tsdf8, neighbour_slot,
+    BLOCK_SIDE, BLOCK_VOXELS, NO_BLOCK, TsdfVolume, VoxelData, decode_tsdf, decode_tsdf8,
+    neighbour_slot,
 };
 
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
@@ -50,7 +50,9 @@ fn split(p: usize) -> (i32, usize) {
 #[derive(Clone, Debug)]
 pub(crate) struct Pad {
     pub tsdf: [f32; PAD_VOXELS],
-    pub grey: [f32; PAD_VOXELS],
+    /// Raw encoded grey codes (`decode_grey` is applied lazily only at
+    /// surface vertices/points).
+    pub grey_raw: [u16; PAD_VOXELS],
     /// Per padded row `py + PAD pz`, bit `px` set where the voxel is observed
     /// (`tsdf` is not NaN) and where it is negative. Filled by `gather`.
     pub obs: [u16; PAD_AREA],
@@ -61,9 +63,165 @@ impl Default for Pad {
     fn default() -> Self {
         Self {
             tsdf: [f32::NAN; PAD_VOXELS],
-            grey: [0.0; PAD_VOXELS],
+            grey_raw: [0; PAD_VOXELS],
             obs: [0; PAD_AREA],
             neg: [0; PAD_AREA],
+        }
+    }
+}
+
+/// Exact smallest raw weight code `c >= 1` (`1..=max_code`) whose decoded
+/// weight `f32::from(c) / weight_scale >= min_weight`, or `max_code + 1` when
+/// no code qualifies. Matches `w > 0 && f32::from(w) / weight_scale >= min_weight`
+/// bit-for-bit for every `w` in `0..=max_code`.
+#[inline]
+pub(crate) fn min_weight_code(weight_scale: f32, min_weight: f32, max_code: u32) -> u32 {
+    if !(weight_scale > 0.0 && weight_scale.is_finite()) || min_weight.is_nan() {
+        return max_code + 1;
+    }
+    if !((max_code as f32) / weight_scale >= min_weight) {
+        return max_code + 1;
+    }
+    let mut lo = 1u32;
+    let mut hi = max_code;
+    while lo < hi {
+        let mid = lo + ((hi - lo) >> 1);
+        if (mid as f32) / weight_scale >= min_weight {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    lo
+}
+
+/// Fast integer pre-check: returns whether `block`'s `0..=8`³ cube region
+/// contains both an observed non-negative voxel and an observed negative
+/// voxel. If `false`, the block is guaranteed to own zero mesh vertices and
+/// zero triangles.
+pub(crate) fn block_has_crossing(volume: &TsdfVolume, block: usize, min_weight: f32) -> bool {
+    let neighbours = volume.neighbours[block];
+    let weight_scale = volume.weight_scale();
+    match &volume.data {
+        VoxelData::Standard { tsdf, weight, .. } => {
+            let min_code = min_weight_code(weight_scale, min_weight, u32::from(u16::MAX));
+            if min_code > u32::from(u16::MAX) {
+                return false;
+            }
+            let min_code = min_code as u16;
+            let mut has_pos = false;
+            let mut has_neg = false;
+            // Scan the block's own 512 contiguous voxels first.
+            let base = block * BLOCK_VOXELS;
+            for (&w, &v) in weight[base..base + BLOCK_VOXELS]
+                .iter()
+                .zip(&tsdf[base..base + BLOCK_VOXELS])
+            {
+                if w >= min_code {
+                    if v < 0 {
+                        has_neg = true;
+                    } else {
+                        has_pos = true;
+                    }
+                    if has_pos && has_neg {
+                        return true;
+                    }
+                }
+            }
+            // Check the +x/+y/+z 1-voxel boundary layers (local coordinate 8).
+            const FACES: [(i32, i32, i32, usize, usize, usize); 7] = [
+                (1, 0, 0, 1, BLOCK_SIDE, BLOCK_SIDE),
+                (0, 1, 0, BLOCK_SIDE, 1, BLOCK_SIDE),
+                (0, 0, 1, BLOCK_SIDE, BLOCK_SIDE, 1),
+                (1, 1, 0, 1, 1, BLOCK_SIDE),
+                (1, 0, 1, 1, BLOCK_SIDE, 1),
+                (0, 1, 1, BLOCK_SIDE, 1, 1),
+                (1, 1, 1, 1, 1, 1),
+            ];
+            for &(dx, dy, dz, nx, ny, nz) in &FACES {
+                let n = neighbours[neighbour_slot([dx, dy, dz])];
+                if n == NO_BLOCK {
+                    continue;
+                }
+                let nbase = n as usize * BLOCK_VOXELS;
+                for z in 0..nz {
+                    for y in 0..ny {
+                        let off = nbase + BLOCK_SIDE * y + 64 * z;
+                        for (&w, &v) in weight[off..off + nx].iter().zip(&tsdf[off..off + nx]) {
+                            if w >= min_code {
+                                if v < 0 {
+                                    has_neg = true;
+                                } else {
+                                    has_pos = true;
+                                }
+                                if has_pos && has_neg {
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            false
+        }
+        VoxelData::Compact8 { tsdf, weight } => {
+            let min_code = min_weight_code(weight_scale, min_weight, u32::from(u8::MAX));
+            if min_code > u32::from(u8::MAX) {
+                return false;
+            }
+            let min_code = min_code as u8;
+            let mut has_pos = false;
+            let mut has_neg = false;
+            let base = block * BLOCK_VOXELS;
+            for (&w, &v) in weight[base..base + BLOCK_VOXELS]
+                .iter()
+                .zip(&tsdf[base..base + BLOCK_VOXELS])
+            {
+                if w >= min_code {
+                    if v < 0 {
+                        has_neg = true;
+                    } else {
+                        has_pos = true;
+                    }
+                    if has_pos && has_neg {
+                        return true;
+                    }
+                }
+            }
+            const FACES: [(i32, i32, i32, usize, usize, usize); 7] = [
+                (1, 0, 0, 1, BLOCK_SIDE, BLOCK_SIDE),
+                (0, 1, 0, BLOCK_SIDE, 1, BLOCK_SIDE),
+                (0, 0, 1, BLOCK_SIDE, BLOCK_SIDE, 1),
+                (1, 1, 0, 1, 1, BLOCK_SIDE),
+                (1, 0, 1, 1, BLOCK_SIDE, 1),
+                (0, 1, 1, BLOCK_SIDE, 1, 1),
+                (1, 1, 1, 1, 1, 1),
+            ];
+            for &(dx, dy, dz, nx, ny, nz) in &FACES {
+                let n = neighbours[neighbour_slot([dx, dy, dz])];
+                if n == NO_BLOCK {
+                    continue;
+                }
+                let nbase = n as usize * BLOCK_VOXELS;
+                for z in 0..nz {
+                    for y in 0..ny {
+                        let off = nbase + BLOCK_SIDE * y + 64 * z;
+                        for (&w, &v) in weight[off..off + nx].iter().zip(&tsdf[off..off + nx]) {
+                            if w >= min_code {
+                                if v < 0 {
+                                    has_neg = true;
+                                } else {
+                                    has_pos = true;
+                                }
+                                if has_pos && has_neg {
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            false
         }
     }
 }
@@ -93,6 +251,7 @@ impl Pad {
             VoxelData::Standard {
                 tsdf, weight, grey, ..
             } => {
+                let min_code = min_weight_code(weight_scale, min_weight, u32::from(u16::MAX));
                 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
                 let lanes = rvv::available();
                 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
@@ -109,13 +268,17 @@ impl Pad {
                             if n == NO_BLOCK {
                                 self.tsdf[dst..dst + len].fill(f32::NAN);
                                 if has_grey {
-                                    self.grey[dst..dst + len].fill(0.0);
+                                    self.grey_raw[dst..dst + len].fill(0);
                                 }
                                 continue;
                             }
                             let src = n as usize * BLOCK_VOXELS + sx + BLOCK_SIDE * sy + 64 * sz;
                             let weights = &weight[src..src + len];
                             let values = &tsdf[src..src + len];
+                            if has_grey {
+                                self.grey_raw[dst..dst + len]
+                                    .copy_from_slice(&grey[src..src + len]);
+                            }
                             #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
                             if lanes {
                                 let (obs, neg) = rvv::decode_run(
@@ -127,31 +290,18 @@ impl Pad {
                                 );
                                 obs_row |= obs << px;
                                 neg_row |= neg << px;
-                                if has_grey {
-                                    rvv::decode_grey_run(
-                                        &grey[src..src + len],
-                                        &mut self.grey[dst..dst + len],
-                                    );
-                                }
                                 continue;
                             }
                             #[cfg(all(feature = "neon", target_arch = "aarch64"))]
                             if lanes {
-                                let (obs, neg) = neon::decode_run(
+                                let (obs, neg) = neon::decode_run_code(
                                     weights,
                                     values,
-                                    weight_scale,
-                                    min_weight,
+                                    min_code,
                                     &mut self.tsdf[dst..dst + len],
                                 );
                                 obs_row |= obs << px;
                                 neg_row |= neg << px;
-                                if has_grey {
-                                    neon::decode_grey_run(
-                                        &grey[src..src + len],
-                                        &mut self.grey[dst..dst + len],
-                                    );
-                                }
                                 continue;
                             }
                             for (i, ((out, &w), &value)) in self.tsdf[dst..dst + len]
@@ -160,21 +310,13 @@ impl Pad {
                                 .zip(values)
                                 .enumerate()
                             {
-                                let v = if w > 0 && f32::from(w) / weight_scale >= min_weight {
-                                    decode_tsdf(value)
+                                if u32::from(w) >= min_code {
+                                    let v = decode_tsdf(value);
+                                    *out = v;
+                                    obs_row |= 1u16 << (px + i);
+                                    neg_row |= u16::from(value < 0) << (px + i);
                                 } else {
-                                    f32::NAN
-                                };
-                                *out = v;
-                                obs_row |= u16::from(!v.is_nan()) << (px + i);
-                                neg_row |= u16::from(v < 0.0) << (px + i);
-                            }
-                            if has_grey {
-                                for (out, &g) in self.grey[dst..dst + len]
-                                    .iter_mut()
-                                    .zip(&grey[src..src + len])
-                                {
-                                    *out = decode_grey(g);
+                                    *out = f32::NAN;
                                 }
                             }
                         }
@@ -184,8 +326,9 @@ impl Pad {
                 }
             }
             VoxelData::Compact8 { tsdf, weight } => {
+                let min_code = min_weight_code(weight_scale, min_weight, u32::from(u8::MAX));
                 if has_grey {
-                    self.grey.fill(0.0);
+                    self.grey_raw.fill(0);
                 }
                 for pz in 0..PAD {
                     let (dz, sz) = split(pz);
@@ -209,14 +352,14 @@ impl Pad {
                                 .zip(values)
                                 .enumerate()
                             {
-                                let v = if w > 0 && f32::from(w) / weight_scale >= min_weight {
-                                    decode_tsdf8(value)
+                                if u32::from(w) >= min_code {
+                                    let v = decode_tsdf8(value);
+                                    *out = v;
+                                    obs_row |= 1u16 << (px + i);
+                                    neg_row |= u16::from(value < 0) << (px + i);
                                 } else {
-                                    f32::NAN
-                                };
-                                *out = v;
-                                obs_row |= u16::from(!v.is_nan()) << (px + i);
-                                neg_row |= u16::from(v < 0.0) << (px + i);
+                                    *out = f32::NAN;
+                                }
                             }
                         }
                         self.obs[py + PAD * pz] = obs_row;

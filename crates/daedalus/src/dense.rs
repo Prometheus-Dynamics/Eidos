@@ -1703,58 +1703,93 @@ impl DenseMapper {
         deadline: Option<Deadline>,
         report: &mut PushReport,
     ) -> Result<bool, String> {
-        let units = if deadline.is_some() { 1 } else { usize::MAX };
+        enum NeighbourViews<'a> {
+            Empty,
+            One([SweepView<'a>; 1]),
+            Two([SweepView<'a>; 2]),
+            Many(Vec<SweepView<'a>>),
+        }
+        impl<'a> NeighbourViews<'a> {
+            fn as_slice(&self) -> &[SweepView<'a>] {
+                match self {
+                    Self::Empty => &[],
+                    Self::One(v) => v,
+                    Self::Two(v) => v,
+                    Self::Many(v) => v,
+                }
+            }
+        }
         let (hw, hh) = (self.width >> HALVINGS, self.height >> HALVINGS);
+        let neighbours = match job.neighbours.as_slice() {
+            [] => NeighbourViews::Empty,
+            [(p0, g0)] => NeighbourViews::One([view_of(g0, *p0, hw, hh)?]),
+            [(p0, g0), (p1, g1)] => {
+                NeighbourViews::Two([view_of(g0, *p0, hw, hh)?, view_of(g1, *p1, hw, hh)?])
+            }
+            many => NeighbourViews::Many(
+                many.iter()
+                    .map(|(pose, grey)| view_of(grey, *pose, hw, hh))
+                    .collect::<Result<Vec<_>, String>>()?,
+            ),
+        };
+        let neighbours = neighbours.as_slice();
         let coarse = self.coarse_to_fine();
         let fill_planes = FILL_PLANES;
         let (min_depth, max_depth) = (self.config.min_depth_m, self.config.max_depth_m);
         let weight_m = DEPTH_WEIGHT_M;
+        let traced_on = step_trace_on();
         let mut first = true;
-        // The step before this one: its stage and start, timed at the top of
-        // the next (a step that ends the call is not timed).
-        let mut last: Option<(JobStage, std::time::Instant)> = None;
+        let mut now = std::time::Instant::now();
         loop {
-            if let Some((stage, at)) = last.take() {
-                self.job_step_time[stage as usize] = at.elapsed();
-            }
             if !first
                 && let Some(deadline) = deadline
-                && deadline.admits_not(self.steps, self.job_step_time[job.stage as usize])
+                && deadline.passed_after(
+                    self.steps,
+                    now + self.job_step_time[job.stage as usize].saturating_sub(OVERRUN),
+                )
             {
                 return Ok(false);
             }
             first = false;
+            let units = match deadline {
+                None => usize::MAX,
+                Some(Deadline::Steps(_)) => 1,
+                Some(Deadline::Wall(_)) if traced_on => 1,
+                Some(Deadline::Wall(end)) => {
+                    let per_unit = self.job_step_time[job.stage as usize];
+                    if per_unit.is_zero() {
+                        1
+                    } else {
+                        let rem = end.saturating_duration_since(now);
+                        let target = (rem / 2).max(std::time::Duration::from_micros(200));
+                        ((target.as_nanos() / per_unit.as_nanos().max(1)) as usize).clamp(1, 16)
+                    }
+                }
+            };
             self.steps += 1;
-            let tick = std::time::Instant::now();
-            last = Some((job.stage, tick));
-            let traced = step_trace_on().then(|| {
-                let unit = match job.stage {
+            let stage = job.stage;
+            let traced = traced_on.then(|| {
+                let unit = match stage {
                     JobStage::Sweep => self.sweep.unit_name(),
                     JobStage::Fill => self.filler.unit_name(),
                     _ => self.integrator.unit_name(),
                 };
-                (job.stage, unit, thread_cpu_ns())
+                (stage, unit, thread_cpu_ns())
             });
-            match job.stage {
+            match stage {
                 JobStage::Sweep => {
-                    let neighbours = job
-                        .neighbours
-                        .iter()
-                        .map(|(pose, grey)| view_of(grey, *pose, hw, hh))
-                        .collect::<Result<Vec<_>, String>>()?;
                     if !job.swept {
                         let reference = view_of(&job.key_grey, job.key_pose, hw, hh)?;
                         self.sweep
-                            .begin(&self.half, reference, &neighbours, coarse)
+                            .begin(&self.half, reference, neighbours, coarse)
                             .map_err(|e| format!("{e:?}"))?;
                         job.swept = true;
                     }
                     let done = self
                         .sweep
-                        .advance(&self.half, &neighbours, &mut job.map, units)
+                        .advance(&self.half, neighbours, &mut job.map, units)
                         .map_err(|e| format!("{e:?}"))?
                         .is_some();
-                    report.sweep_ms += tick.elapsed().as_secs_f64() * 1e3;
                     if done {
                         job.stage = JobStage::Fill;
                     }
@@ -1774,18 +1809,13 @@ impl DenseMapper {
                         }
                         job.stage = JobStage::Integrate;
                     } else {
-                        let neighbours = job
-                            .neighbours
-                            .iter()
-                            .map(|(pose, grey)| view_of(grey, *pose, hw, hh))
-                            .collect::<Result<Vec<_>, String>>()?;
                         let reference = view_of(&job.key_grey, job.key_pose, hw, hh)?;
                         let done = self
                             .filler
                             .advance(
                                 &self.half,
                                 reference,
-                                &neighbours,
+                                neighbours,
                                 (min_depth, max_depth),
                                 &mut job.map,
                                 units,
@@ -1799,7 +1829,6 @@ impl DenseMapper {
                             job.stage = JobStage::Integrate;
                         }
                     }
-                    report.fill_ms += tick.elapsed().as_secs_f64() * 1e3;
                 }
                 // A mesh job's load in flight (see `push`): the volume
                 // must not change until it is read.
@@ -1827,7 +1856,6 @@ impl DenseMapper {
                         .integrator
                         .advance(&mut self.volume, &depth, units)
                         .map_err(|e| format!("{e:?}"))?;
-                    report.integrate_ms += tick.elapsed().as_secs_f64() * 1e3;
                     if let Some(integrated) = integrated {
                         report.dropped_blocks += integrated.dropped_blocks as u64;
                         job.stage = JobStage::Done;
@@ -1835,6 +1863,22 @@ impl DenseMapper {
                 }
                 JobStage::Done => return Ok(true),
             }
+            let after = std::time::Instant::now();
+            let elapsed = after.duration_since(now);
+            now = after;
+            let elapsed_ms = elapsed.as_secs_f64() * 1e3;
+            match stage {
+                JobStage::Sweep => report.sweep_ms += elapsed_ms,
+                JobStage::Fill => report.fill_ms += elapsed_ms,
+                JobStage::Integrate => report.integrate_ms += elapsed_ms,
+                JobStage::Done => {}
+            }
+            let per_unit = if units > 1 && units != usize::MAX {
+                elapsed / (units as u32)
+            } else {
+                elapsed
+            };
+            self.job_step_time[stage as usize] = per_unit;
             if let Some((stage, unit, cpu0)) = traced {
                 record_step(StepRecord {
                     frame: job.key,
@@ -1845,7 +1889,7 @@ impl DenseMapper {
                     },
                     unit,
                     realtime: deadline.is_some(),
-                    wall_ms: tick.elapsed().as_secs_f64() * 1e3,
+                    wall_ms: elapsed_ms,
                     cpu_ms: thread_cpu_ns().saturating_sub(cpu0) as f64 / 1e6,
                 });
             }

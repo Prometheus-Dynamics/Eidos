@@ -96,6 +96,7 @@ pub(super) fn decode_run(
 }
 
 /// A run of grey values: `out[i] = src[i] / GREY_SCALE`.
+#[allow(dead_code)]
 pub(super) fn decode_grey_run(src: &[u16], out: &mut [f32]) {
     let n = out.len();
     assert!(n <= MAX_RUN && src.len() >= n);

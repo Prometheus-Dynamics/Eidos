@@ -400,8 +400,15 @@ impl TsdfIntegrator {
                     }
                 }
                 Stage::Update => {
-                    units -= 1;
-                    let end = (self.run.block + UPDATE_BLOCKS).min(self.visit.len());
+                    let remaining = self.visit.len() - self.run.block;
+                    let chunks_left = remaining.div_ceil(UPDATE_BLOCKS);
+                    let take_chunks = units.min(chunks_left);
+                    units -= take_chunks;
+                    let end = self
+                        .run
+                        .block
+                        .saturating_add(take_chunks.saturating_mul(UPDATE_BLOCKS))
+                        .min(self.visit.len());
                     self.update_blocks(volume, image, &config, &calibration, end);
                     if end == self.visit.len() {
                         self.run.stage = Stage::Done;
@@ -964,15 +971,24 @@ impl TsdfIntegrator {
                 if depth + depth_tolerance - z < -truncation {
                     continue;
                 }
-                if let Some(smooth) =
-                    bilinear_depth(image, pu, pv, depth_tolerance, min_depth, max_depth)
-                {
-                    depth = smooth;
-                }
-                let sdf = (depth - z) * rpd_arr[local];
-                if sdf < -truncation {
-                    continue;
-                }
+                // Similarly, a voxel this far in front of the surface always
+                // has `sdf > truncation` (`observed = 1.0`, outside `grey_band`
+                // and `weight_dropoff`), so `bilinear_depth` cannot change the
+                // result.
+                let sdf = if depth - depth_tolerance - z > truncation {
+                    (depth - z) * rpd_arr[local]
+                } else {
+                    if let Some(smooth) =
+                        bilinear_depth(image, pu, pv, depth_tolerance, min_depth, max_depth)
+                    {
+                        depth = smooth;
+                    }
+                    let sdf = (depth - z) * rpd_arr[local];
+                    if sdf < -truncation {
+                        continue;
+                    }
+                    sdf
+                };
                 // Silhouettes: a voxel within a truncation distance (across
                 // the image) of a depth edge may lie beside the surface
                 // rather than in front of or behind it.
@@ -989,7 +1005,7 @@ impl TsdfIntegrator {
                             continue;
                         }
                     }
-                } else if sdf < 0.0 {
+                } else if sdf < 0.0 && config.silhouette_weight != 1.0 {
                     let radius = focal_trunc / z;
                     let (_, farthest) = self.bounds.around(u, v, radius);
                     if farthest - z > truncation {

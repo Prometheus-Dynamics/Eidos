@@ -65,7 +65,10 @@ use eidos_core::{
     ColorRange, ColorSpace, FourCc, FrameLease, MediaFormat, Resolution, allocate_host_frame,
 };
 use eidos_daedalus::aruco::Lens;
-use eidos_daedalus::dense::{DenseMeshChunks, DenseTiming};
+use eidos_daedalus::dense::{
+    DENSE_DEPTH_TYPE_KEY, DENSE_MESH_CHUNKS_TYPE_KEY, DENSE_TIMING_TYPE_KEY, DenseMeshChunks,
+    DenseTiming,
+};
 use eidos_daedalus::mapping::{MAP_POSE_TYPE_KEY, MapPose};
 use eidos_daedalus::templates::ports;
 use eidos_daedalus::types::{CAMERA_CALIBRATION_TYPE_KEY, CameraCalibration, FRAME_TYPE_KEY};
@@ -367,6 +370,15 @@ fn main() -> Result<(), BoxError> {
         "calibration".to_owned(),
         CAMERA_CALIBRATION_TYPE_KEY.to_owned(),
     );
+    bridge
+        .port_types
+        .insert("mesh_chunk".to_owned(), DENSE_MESH_CHUNKS_TYPE_KEY.to_owned());
+    bridge
+        .port_types
+        .insert("timing".to_owned(), DENSE_TIMING_TYPE_KEY.to_owned());
+    bridge
+        .port_types
+        .insert("depth".to_owned(), DENSE_DEPTH_TYPE_KEY.to_owned());
     let mut dense_node = NodeDoc::new(ids::DENSE_MAP);
     dense_node.label = Some("node".to_owned());
     if let Some(ms) = args.budget_ms {

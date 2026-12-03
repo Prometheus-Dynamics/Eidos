@@ -11,9 +11,11 @@
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
-use crate::blocks::{PAD, PAD_AREA, Pad, STEPS, Synced, gradient, owner_slot, pad_index, plan};
+use crate::blocks::{
+    PAD, PAD_AREA, Pad, STEPS, Synced, block_has_crossing, gradient, owner_slot, pad_index, plan,
+};
 use crate::mc_table::{EDGE_AXIS, EDGE_CORNERS, TABLE};
-use crate::volume::{BLOCK_SIDE, BLOCK_VOXELS, NO_BLOCK, TsdfVolume};
+use crate::volume::{BLOCK_SIDE, BLOCK_VOXELS, NO_BLOCK, TsdfVolume, decode_grey};
 
 /// An indexed triangle mesh in the volume's reference frame. Triangles
 /// wind counter-clockwise seen from outside (the side the camera saw),
@@ -328,6 +330,16 @@ impl MeshExtractor {
         let end = self.cursor.saturating_add(units).min(self.list.len());
         for &block in &self.list[self.cursor..end] {
             let block = block as usize;
+            if !block_has_crossing(volume, block, now.min_weight) {
+                let b = &mut self.blocks[block];
+                b.mask = [0; SLOT_WORDS];
+                b.rank = [0; SLOT_WORDS];
+                b.positions.clear();
+                b.normals.clear();
+                b.grey.clear();
+                b.triangles.clear();
+                continue;
+            }
             self.pad.gather(volume, block, now.min_weight, now.has_grey);
             let origin = coords[block].map(|c| c * BLOCK_SIDE as i32);
             build_mesh_block(
@@ -479,7 +491,7 @@ fn build_mesh_block(
             block.positions.push(position);
             block.normals.push(normal);
             if has_grey {
-                let (ia, ib) = (pad.grey[p0], pad.grey[p1]);
+                let (ia, ib) = (decode_grey(pad.grey_raw[p0]), decode_grey(pad.grey_raw[p1]));
                 let g = ia + (ib - ia) * t;
                 block.grey.push(g.round().clamp(0.0, 255.0) as u8);
             }
@@ -729,7 +741,8 @@ fn cloud_point(
     ]);
     out.normals.push(normal);
     if has_grey {
-        out.grey.push(pad.grey[p].round().clamp(0.0, 255.0) as u8);
+        out.grey
+            .push(decode_grey(pad.grey_raw[p]).round().clamp(0.0, 255.0) as u8);
     }
 }
 

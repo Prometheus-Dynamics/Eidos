@@ -956,8 +956,13 @@ impl PlaneSweep {
                     return Ok(None);
                 }
                 Stage::Coarse => {
-                    units -= 1;
-                    self.coarse_unit()?;
+                    let take = units;
+                    let done = self.coarse_unit(take)?;
+                    if done {
+                        units = if take == usize::MAX { usize::MAX } else { 0 };
+                    } else {
+                        units = 0;
+                    }
                 }
                 Stage::Rays => {
                     units -= 1;
@@ -1062,11 +1067,11 @@ impl PlaneSweep {
                     }
                 }
                 Stage::Planes => {
-                    units -= 1;
                     let plane = self.run.plane;
                     let step = config.plane_step;
                     let nviews = neighbours.len();
                     if self.run.plane_sub == 0 {
+                        units -= 1;
                         // The plane's first unit: its control grids, spans and
                         // the reset of its active pixels.
                         if self.run.upper_plane == usize::MAX || plane > self.run.upper_plane {
@@ -1125,33 +1130,49 @@ impl PlaneSweep {
                         let v = self.run.plane_sub - 1;
                         if mode == CensusCost::Warp {
                             // The warp in bands of rows, then the census and
-                            // the merge: one unit each.
+                            // the merge: one unit each (coalesced when units > 1).
                             let image = neighbours[v].image.as_borrowed();
                             let height = image.height();
                             if self.run.plane_row < height {
-                                let rows = self.run.plane_row
-                                    ..(self.run.plane_row + WARP_ROWS).min(height);
+                                let bands = (height - self.run.plane_row).div_ceil(WARP_ROWS);
+                                let take = units.min(bands);
+                                units -= take;
+                                let end = self
+                                    .run
+                                    .plane_row
+                                    .saturating_add(take.saturating_mul(WARP_ROWS))
+                                    .min(height);
+                                let rows = self.run.plane_row..end;
                                 self.view_warp_rows(
                                     image.as_borrowed(),
                                     v,
                                     grid_len,
                                     t,
                                     &config,
-                                    rows.clone(),
+                                    rows,
                                 );
-                                self.run.plane_row = rows.end;
+                                self.run.plane_row = end;
                             } else if self.run.census_row < height {
-                                let rows = self.run.census_row
-                                    ..(self.run.census_row + WARP_ROWS).min(height);
-                                self.view_census_rows(image.width(), height, &config, rows.clone());
-                                self.run.census_row = rows.end;
+                                let bands = (height - self.run.census_row).div_ceil(WARP_ROWS);
+                                let take = units.min(bands);
+                                units -= take;
+                                let end = self
+                                    .run
+                                    .census_row
+                                    .saturating_add(take.saturating_mul(WARP_ROWS))
+                                    .min(height);
+                                let rows = self.run.census_row..end;
+                                self.view_census_rows(image.width(), height, &config, rows);
+                                self.run.census_row = end;
                             } else {
+                                units -= 1;
                                 self.view_merge(image.width(), height, &config, k);
                                 self.run.plane_row = 0;
                                 self.run.census_row = 0;
                                 self.run.plane_sub += 1;
                             }
                         } else {
+                            units -= 1;
                             self.view_cost(
                                 neighbours[v].image.as_borrowed(),
                                 v,
@@ -1166,12 +1187,19 @@ impl PlaneSweep {
                     } else {
                         // A band of rows of the mean of each searched pixel's best
                         // views (the kept ones are first), then its cost on the plane.
+                        let bands = (height - self.run.plane_row).div_ceil(PLANE_ROWS);
+                        let take = units.min(bands);
+                        units -= take;
                         let keep_all = k >= self.run.views;
                         let min_views = config.min_views.max(1);
                         let out_row = &mut self.planar;
                         let pix_base = &self.pix_base;
                         let pix_off = &self.pix_off;
-                        let y_end = (self.run.plane_row + PLANE_ROWS).min(height);
+                        let y_end = self
+                            .run
+                            .plane_row
+                            .saturating_add(take.saturating_mul(PLANE_ROWS))
+                            .min(height);
                         for y in self.run.plane_row..y_end {
                             for &(x0, x1) in self.active.row(y) {
                                 let range = y * width + x0..y * width + x1;
@@ -1232,7 +1260,9 @@ impl PlaneSweep {
                     }
                 }
                 Stage::Aggregate => {
-                    units -= 1;
+                    let remaining = 2 * height - self.run.aggregated;
+                    let take = units.min(remaining);
+                    units -= take;
                     if let Some(paths) = config.paths {
                         let row = self.run.aggregated;
                         let bands = Bands {
@@ -1253,10 +1283,10 @@ impl PlaneSweep {
                             &mut self.rows,
                             &mut self.sums,
                             row,
-                            row + 1,
+                            row + take,
                         );
                     }
-                    self.run.aggregated += 1;
+                    self.run.aggregated += take;
                     if self.run.aggregated == 2 * height {
                         self.run.row = 0;
                         self.run.stage = self.pick_stage();
@@ -1389,9 +1419,10 @@ impl PlaneSweep {
         }
     }
 
-    /// One unit of the coarse sweep of a coarse-to-fine sweep, and the start
-    /// of the fine sweep once it is done.
-    fn coarse_unit(&mut self) -> EidosResult<()> {
+    /// Up to `units` units of the coarse sweep of a coarse-to-fine sweep, and
+    /// the start of the fine sweep once it is done. Returns whether the coarse
+    /// sweep finished.
+    fn coarse_unit(&mut self, units: usize) -> EidosResult<bool> {
         let PlaneSweep {
             coarse,
             coarse_out,
@@ -1425,12 +1456,13 @@ impl PlaneSweep {
             run.coarse_begun = true;
         }
         if coarse
-            .advance(&coarse_calibration, &neighbours, coarse_out, 1)?
+            .advance(&coarse_calibration, &neighbours, coarse_out, units)?
             .is_some()
         {
             run.stage = Stage::Prologue;
+            return Ok(true);
         }
-        Ok(())
+        Ok(false)
     }
 
     /// The warp grids of every view at control plane `plane` (its inverse

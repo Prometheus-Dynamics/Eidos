@@ -29,11 +29,23 @@ pub(crate) fn available() -> bool {
 /// where its weight is positive and at least `min_weight` after scaling,
 /// NaN elsewhere. Returns the observed and the negative bits (bit `i` for
 /// voxel `i`).
+#[allow(dead_code)]
 pub(super) fn decode_run(
     weights: &[u16],
     values: &[i16],
     weight_scale: f32,
     min_weight: f32,
+    out: &mut [f32],
+) -> (u16, u16) {
+    let min_code = super::min_weight_code(weight_scale, min_weight, u32::from(u16::MAX));
+    decode_run_code(weights, values, min_code, out)
+}
+
+/// [`decode_run`] with a precomputed exact integer threshold `min_code`.
+pub(super) fn decode_run_code(
+    weights: &[u16],
+    values: &[i16],
+    min_code: u32,
     out: &mut [f32],
 ) -> (u16, u16) {
     let n = out.len();
@@ -47,7 +59,7 @@ pub(super) fn decode_run(
         w[..take].copy_from_slice(&weights[i..i + take]);
         v[..take].copy_from_slice(&values[i..i + take]);
         // SAFETY: NEON is baseline on AArch64; the lanes read the local arrays.
-        let (decoded, obs, neg) = unsafe { decode_four(w, v, weight_scale, min_weight) };
+        let (decoded, obs, neg) = unsafe { decode_four(w, v, min_code) };
         out[i..i + take].copy_from_slice(&decoded[..take]);
         let keep = (1u16 << take) - 1;
         observed |= (obs & keep) << i;
@@ -58,19 +70,10 @@ pub(super) fn decode_run(
 }
 
 #[target_feature(enable = "neon")]
-unsafe fn decode_four(
-    weights: [u16; 4],
-    values: [i16; 4],
-    weight_scale: f32,
-    min_weight: f32,
-) -> ([f32; 4], u16, u16) {
+unsafe fn decode_four(weights: [u16; 4], values: [i16; 4], min_code: u32) -> ([f32; 4], u16, u16) {
     const BITS: [u32; 4] = [1, 2, 4, 8];
     let weight = vmovl_u16(vld1_u16(weights.as_ptr()));
-    let scaled = vdivq_f32(vcvtq_f32_u32(weight), vdupq_n_f32(weight_scale));
-    let observed = vandq_u32(
-        vtstq_u32(weight, weight),
-        vcgeq_f32(scaled, vdupq_n_f32(min_weight)),
-    );
+    let observed = vcgeq_u32(weight, vdupq_n_u32(min_code));
     let value = vmovl_s16(vld1_s16(values.as_ptr()));
     let negative = vandq_u32(vcltzq_s32(value), observed);
     let decoded = vdivq_f32(vcvtq_f32_s32(value), vdupq_n_f32(TSDF_SCALE));
@@ -90,6 +93,7 @@ unsafe fn decode_four(
 }
 
 /// A run of grey values: `out[i] = src[i] / GREY_SCALE`.
+#[allow(dead_code)]
 pub(super) fn decode_grey_run(src: &[u16], out: &mut [f32]) {
     let n = out.len();
     assert!(n <= MAX_RUN && src.len() >= n);
