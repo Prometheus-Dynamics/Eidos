@@ -481,7 +481,10 @@ fn sum_and_store_packed<W: I32x, const TAPS: usize, const BPP: usize>(
         }
         offsets = offsets.wrapping_add(row_step);
     }
-    let rounded = sums.map(|sum| sum.round_half_away().max(W::splat(0)).min(W::splat(255)));
+    let mut rounded = [W::splat(0); 4];
+    for c in 0..BPP {
+        rounded[c] = sums[c].round_half_away().max(W::splat(0)).min(W::splat(255));
+    }
     store_pixels::<W, BPP>(rounded, dst);
 }
 
@@ -736,17 +739,7 @@ mod tests {
         }
         crate::accel::conform_all(&pairs, || {
             let near = [
-                0.0f32,
-                1e-30,
-                1e-12,
-                1e-10,
-                1e-9,
-                5e-9,
-                1e-8,
-                2e-8,
-                0.999_999_9,
-                0.999_999_94,
-                1.0,
+                0.0f32, 1e-30, 1e-12, 1e-10, 1e-9, 5e-9, 1e-8, 2e-8, 0.999_999_9, 0.999_999_94, 1.0,
             ];
             let fractions = (0..1u32 << 16)
                 .map(|k| k as f32 / 65536.0)
