@@ -153,3 +153,70 @@ fn integration_rendering_and_extraction_do_not_allocate_once_warm() {
     assert_eq!(volume.block_count(), blocks);
     assert!(mesh.triangle_count() > 1000 && cloud.len() > 1000 && view.hits() > 1000);
 }
+
+#[test]
+fn compact8_integration_rendering_and_extraction_do_not_allocate_once_warm() {
+    let (w, h) = (320, 240);
+    let calibration = fisheye(w, h);
+    let scene = Scene {
+        shapes: vec![
+            Shape::Room {
+                min: [-2.0, -1.5, -0.2],
+                max: [2.0, 1.5, 2.4],
+            },
+            Shape::Sphere {
+                centre: [0.4, 0.3, 0.6],
+                radius: 0.35,
+            },
+        ],
+    };
+    let poses: Vec<_> = (0..3)
+        .map(|k| {
+            look_at(
+                [0.8, -0.5 + 0.02 * k as f64, 1.2],
+                [0.2, 0.2, 0.5],
+                [0.0, 0.0, 1.0],
+            )
+        })
+        .collect();
+    let frames: Vec<Vec<f32>> = poses
+        .iter()
+        .map(|pose| render(&scene, &calibration, pose, w, h, |_| 0).0)
+        .collect();
+    let mut volume = TsdfVolume::new_compact(TsdfConfig::with_voxel_size(0.04)).unwrap();
+    let mut integrator = TsdfIntegrator::new(IntegrationConfig::default()).unwrap();
+    let mut raycaster = Raycaster::new();
+    let mut extractor = MeshExtractor::new();
+    let (mut view, mut mesh, mut cloud) = (
+        RenderedView::default(),
+        TriangleMesh::default(),
+        PointCloud::default(),
+    );
+    let mut run = |volume: &mut TsdfVolume| {
+        for (depth, pose) in frames.iter().zip(&poses) {
+            let image = DepthImage::tight(depth, w, h).unwrap();
+            integrator
+                .integrate(volume, &image, &calibration, pose)
+                .unwrap();
+            raycaster
+                .render(
+                    volume,
+                    &calibration,
+                    pose,
+                    w,
+                    h,
+                    &RaycastConfig::default(),
+                    &mut view,
+                )
+                .unwrap();
+        }
+        extractor.extract(volume, &ExtractionConfig::default(), &mut mesh);
+        extract_surface_points(volume, &CloudConfig::default(), &mut cloud);
+    };
+    run(&mut volume);
+    run(&mut volume);
+    let blocks = volume.block_count();
+    assert_eq!(allocations_during(|| run(&mut volume)), 0);
+    assert_eq!(volume.block_count(), blocks);
+    assert!(mesh.triangle_count() > 1000 && cloud.len() > 1000 && view.hits() > 1000);
+}

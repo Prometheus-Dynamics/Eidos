@@ -156,7 +156,7 @@ impl MeshExtractor {
                         observed = false;
                         break;
                     }
-                    values[corner] = crate::volume::decode_tsdf(volume.tsdf[index]);
+                    values[corner] = volume.tsdf_of(index);
                     indices[corner] = index;
                 }
                 if !observed {
@@ -212,10 +212,7 @@ impl MeshExtractor {
                         mesh.normals.push(normal);
                         if has_grey {
                             let (ia, ib) = (indices[a], indices[b]);
-                            let (ga, gb) = (
-                                crate::volume::decode_grey(volume.grey[ia]),
-                                crate::volume::decode_grey(volume.grey[ib]),
-                            );
+                            let (ga, gb) = (volume.grey_of(ia), volume.grey_of(ib));
                             let g = ga + (gb - ga) * t;
                             mesh.grey.push(g.round().clamp(0.0, 255.0) as u8);
                         }
@@ -262,7 +259,7 @@ pub fn extract_surface_points(volume: &TsdfVolume, config: &CloudConfig, cloud: 
             if weight <= 0.0 || weight < min_weight {
                 continue;
             }
-            let value = crate::volume::decode_tsdf(volume.tsdf[index]);
+            let value = volume.tsdf_of(index);
             let global = [
                 coords[0] * 8 + (local & 7) as i32,
                 coords[1] * 8 + ((local >> 3) & 7) as i32,
@@ -310,11 +307,9 @@ pub fn extract_surface_points(volume: &TsdfVolume, config: &CloudConfig, cloud: 
             ]);
             cloud.normals.push(normal);
             if has_grey {
-                cloud.grey.push(
-                    crate::volume::decode_grey(volume.grey[index])
-                        .round()
-                        .clamp(0.0, 255.0) as u8,
-                );
+                cloud
+                    .grey
+                    .push(volume.grey_of(index).round().clamp(0.0, 255.0) as u8);
             }
         }
     }

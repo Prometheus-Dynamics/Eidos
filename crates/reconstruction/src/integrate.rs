@@ -13,8 +13,9 @@ use crate::depth::{DepthImage, ReconstructionError, ReconstructionResult};
 use crate::rays::RayTable;
 use crate::volume::{
     BLOCK_SIDE, BLOCK_VOXELS, GREY_SCALE, GREY_WEIGHT_SCALE, INV_GREY_WEIGHT_SCALE, Rigid,
-    TsdfVolume, WEIGHT_CODE_MAX, decode_grey_fast, decode_tsdf_fast, encode_tsdf, floor_i32,
-    floor_i32_f32, round_pos_u16,
+    TsdfVolume, VoxelData, WEIGHT_CODE_MAX, WEIGHT8_CODE_MAX, decode_grey_fast, decode_tsdf_fast,
+    decode_tsdf8_fast, encode_tsdf, encode_tsdf8, floor_i32, floor_i32_f32, round_pos_u8,
+    round_pos_u16,
 };
 
 /// How a depth image is integrated.
@@ -892,15 +893,44 @@ impl TsdfIntegrator {
                 ozz += step[2][2];
             }
             voxel_projection.project_block(&points, &mut u_arr, &mut v_arr, &mut rpd_arr);
-            let tsdf_block = volume.tsdf.block_slice_mut(block);
-            let weight_block = volume.weight.block_slice_mut(block);
-            let (mut grey_block, mut grey_weight_block) = if store_grey {
-                (
-                    Some(volume.grey.block_slice_mut(block)),
-                    Some(volume.grey_weight.block_slice_mut(block)),
-                )
-            } else {
-                (None, None)
+            enum BlockMut<'a> {
+                Standard {
+                    tsdf: &'a mut [i16],
+                    weight: &'a mut [u16],
+                    grey: Option<&'a mut [u16]>,
+                    grey_weight: Option<&'a mut [u16]>,
+                },
+                Compact8 {
+                    tsdf: &'a mut [i8],
+                    weight: &'a mut [u8],
+                },
+            }
+            let mut block_data = match &mut volume.data {
+                VoxelData::Standard {
+                    tsdf,
+                    weight,
+                    grey,
+                    grey_weight,
+                } => {
+                    let (grey, grey_weight) = if store_grey {
+                        (
+                            Some(grey.block_slice_mut(block)),
+                            Some(grey_weight.block_slice_mut(block)),
+                        )
+                    } else {
+                        (None, None)
+                    };
+                    BlockMut::Standard {
+                        tsdf: tsdf.block_slice_mut(block),
+                        weight: weight.block_slice_mut(block),
+                        grey,
+                        grey_weight,
+                    }
+                }
+                VoxelData::Compact8 { tsdf, weight } => BlockMut::Compact8 {
+                    tsdf: tsdf.block_slice_mut(block),
+                    weight: weight.block_slice_mut(block),
+                },
             };
             for local in 0..BLOCK_VOXELS {
                 let z = points[2][local];
@@ -976,37 +1006,66 @@ impl TsdfIntegrator {
                     }
                 }
                 let observed = (sdf * inv_truncation).min(1.0);
-                let old_code = weight_block[local];
-                let total = if old_code == 0 {
-                    tsdf_block[local] = encode_tsdf(observed);
-                    weight
-                } else {
-                    let old_weight = f32::from(old_code) * inv_weight_scale;
-                    let total = old_weight + weight;
-                    let stored = decode_tsdf_fast(tsdf_block[local]);
-                    tsdf_block[local] =
-                        encode_tsdf((stored * old_weight + observed * weight) / total);
-                    total
-                };
-                weight_block[local] = round_pos_u16(
-                    (total.min(max_weight) * weight_scale).clamp(1.0, WEIGHT_CODE_MAX),
-                );
-                if let (Some(g_block), Some(gw_block)) =
-                    (grey_block.as_deref_mut(), grey_weight_block.as_deref_mut())
-                    && sdf.abs() <= grey_band
-                    && let Some(grey) = image.grey(u, v)
-                {
-                    let old = f32::from(gw_block[local]) * INV_GREY_WEIGHT_SCALE;
-                    let grey_total = old + weight;
-                    let average = (decode_grey_fast(g_block[local]) * old
-                        + f32::from(grey) * weight)
-                        / grey_total;
-                    g_block[local] =
-                        round_pos_u16((average * GREY_SCALE).clamp(0.0, WEIGHT_CODE_MAX));
-                    gw_block[local] = round_pos_u16(
-                        (grey_total.min(max_weight) * GREY_WEIGHT_SCALE)
-                            .clamp(0.0, WEIGHT_CODE_MAX),
-                    );
+                match &mut block_data {
+                    BlockMut::Standard {
+                        tsdf: tsdf_block,
+                        weight: weight_block,
+                        grey: grey_block,
+                        grey_weight: grey_weight_block,
+                    } => {
+                        let old_code = weight_block[local];
+                        let total = if old_code == 0 {
+                            tsdf_block[local] = encode_tsdf(observed);
+                            weight
+                        } else {
+                            let old_weight = f32::from(old_code) * inv_weight_scale;
+                            let total = old_weight + weight;
+                            let stored = decode_tsdf_fast(tsdf_block[local]);
+                            tsdf_block[local] =
+                                encode_tsdf((stored * old_weight + observed * weight) / total);
+                            total
+                        };
+                        weight_block[local] = round_pos_u16(
+                            (total.min(max_weight) * weight_scale).clamp(1.0, WEIGHT_CODE_MAX),
+                        );
+                        if let (Some(g_block), Some(gw_block)) =
+                            (grey_block.as_deref_mut(), grey_weight_block.as_deref_mut())
+                            && sdf.abs() <= grey_band
+                            && let Some(grey) = image.grey(u, v)
+                        {
+                            let old = f32::from(gw_block[local]) * INV_GREY_WEIGHT_SCALE;
+                            let grey_total = old + weight;
+                            let average = (decode_grey_fast(g_block[local]) * old
+                                + f32::from(grey) * weight)
+                                / grey_total;
+                            g_block[local] =
+                                round_pos_u16((average * GREY_SCALE).clamp(0.0, WEIGHT_CODE_MAX));
+                            gw_block[local] = round_pos_u16(
+                                (grey_total.min(max_weight) * GREY_WEIGHT_SCALE)
+                                    .clamp(0.0, WEIGHT_CODE_MAX),
+                            );
+                        }
+                    }
+                    BlockMut::Compact8 {
+                        tsdf: tsdf_block,
+                        weight: weight_block,
+                    } => {
+                        let old_code = weight_block[local];
+                        let total = if old_code == 0 {
+                            tsdf_block[local] = encode_tsdf8(observed);
+                            weight
+                        } else {
+                            let old_weight = f32::from(old_code) * inv_weight_scale;
+                            let total = old_weight + weight;
+                            let stored = decode_tsdf8_fast(tsdf_block[local]);
+                            tsdf_block[local] =
+                                encode_tsdf8((stored * old_weight + observed * weight) / total);
+                            total
+                        };
+                        weight_block[local] = round_pos_u8(
+                            (total.min(max_weight) * weight_scale).clamp(1.0, WEIGHT8_CODE_MAX),
+                        );
+                    }
                 }
                 report.updated_voxels += 1;
             }

@@ -79,6 +79,7 @@ pub use post::{
 pub use raycast::{RaycastConfig, Raycaster, RenderedView};
 pub use volume::{
     BLOCK_COORD_LIMIT, BLOCK_SIDE, BLOCK_VOXELS, TsdfConfig, TsdfVolume, Voxel, VoxelCodec,
+    VoxelStorage,
 };
 
 #[cfg(test)]

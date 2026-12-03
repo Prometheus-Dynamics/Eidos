@@ -251,8 +251,7 @@ fn random_grids_give_closed_consistently_wound_meshes() {
                     rng.next() as f32 + 0.01
                 };
                 let index = block * 512 + local;
-                volume.tsdf[index] = crate::volume::encode_tsdf(value);
-                volume.weight[index] = volume.encode_weight(1.0);
+                volume.set_voxel_test(index, value, 1.0, None);
             }
         }
         extractor.extract(&volume, &ExtractionConfig::default(), &mut mesh);

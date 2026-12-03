@@ -7,7 +7,8 @@
 use eidos_core::prelude::*;
 
 use crate::volume::{
-    BLOCK_SIDE, BLOCK_VOXELS, NO_BLOCK, TsdfVolume, decode_grey, decode_tsdf, neighbour_slot,
+    BLOCK_SIDE, BLOCK_VOXELS, NO_BLOCK, TsdfVolume, VoxelData, decode_grey, decode_tsdf,
+    decode_tsdf8, neighbour_slot,
 };
 
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
@@ -88,93 +89,140 @@ impl Pad {
     ) {
         let neighbours = volume.neighbours[block];
         let weight_scale = volume.weight_scale();
-        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
-        let lanes = rvv::available();
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-        let lanes = neon::available();
-        for pz in 0..PAD {
-            let (dz, sz) = split(pz);
-            for py in 0..PAD {
-                let (dy, sy) = split(py);
-                let row = PAD * py + PAD_AREA * pz;
-                let (mut obs_row, mut neg_row) = (0u16, 0u16);
-                for &(px, len, dx, sx) in &RUNS {
-                    let dst = row + px;
-                    let n = neighbours[neighbour_slot([dx, dy, dz])];
-                    if n == NO_BLOCK {
-                        self.tsdf[dst..dst + len].fill(f32::NAN);
-                        if has_grey {
-                            self.grey[dst..dst + len].fill(0.0);
+        match &volume.data {
+            VoxelData::Standard {
+                tsdf, weight, grey, ..
+            } => {
+                #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+                let lanes = rvv::available();
+                #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+                let lanes = neon::available();
+                for pz in 0..PAD {
+                    let (dz, sz) = split(pz);
+                    for py in 0..PAD {
+                        let (dy, sy) = split(py);
+                        let row = PAD * py + PAD_AREA * pz;
+                        let (mut obs_row, mut neg_row) = (0u16, 0u16);
+                        for &(px, len, dx, sx) in &RUNS {
+                            let dst = row + px;
+                            let n = neighbours[neighbour_slot([dx, dy, dz])];
+                            if n == NO_BLOCK {
+                                self.tsdf[dst..dst + len].fill(f32::NAN);
+                                if has_grey {
+                                    self.grey[dst..dst + len].fill(0.0);
+                                }
+                                continue;
+                            }
+                            let src = n as usize * BLOCK_VOXELS + sx + BLOCK_SIDE * sy + 64 * sz;
+                            let weights = &weight[src..src + len];
+                            let values = &tsdf[src..src + len];
+                            #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+                            if lanes {
+                                let (obs, neg) = rvv::decode_run(
+                                    weights,
+                                    values,
+                                    weight_scale,
+                                    min_weight,
+                                    &mut self.tsdf[dst..dst + len],
+                                );
+                                obs_row |= obs << px;
+                                neg_row |= neg << px;
+                                if has_grey {
+                                    rvv::decode_grey_run(
+                                        &grey[src..src + len],
+                                        &mut self.grey[dst..dst + len],
+                                    );
+                                }
+                                continue;
+                            }
+                            #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+                            if lanes {
+                                let (obs, neg) = neon::decode_run(
+                                    weights,
+                                    values,
+                                    weight_scale,
+                                    min_weight,
+                                    &mut self.tsdf[dst..dst + len],
+                                );
+                                obs_row |= obs << px;
+                                neg_row |= neg << px;
+                                if has_grey {
+                                    neon::decode_grey_run(
+                                        &grey[src..src + len],
+                                        &mut self.grey[dst..dst + len],
+                                    );
+                                }
+                                continue;
+                            }
+                            for (i, ((out, &w), &value)) in self.tsdf[dst..dst + len]
+                                .iter_mut()
+                                .zip(weights)
+                                .zip(values)
+                                .enumerate()
+                            {
+                                let v = if w > 0 && f32::from(w) / weight_scale >= min_weight {
+                                    decode_tsdf(value)
+                                } else {
+                                    f32::NAN
+                                };
+                                *out = v;
+                                obs_row |= u16::from(!v.is_nan()) << (px + i);
+                                neg_row |= u16::from(v < 0.0) << (px + i);
+                            }
+                            if has_grey {
+                                for (out, &g) in self.grey[dst..dst + len]
+                                    .iter_mut()
+                                    .zip(&grey[src..src + len])
+                                {
+                                    *out = decode_grey(g);
+                                }
+                            }
                         }
-                        continue;
-                    }
-                    let src = n as usize * BLOCK_VOXELS + sx + BLOCK_SIDE * sy + 64 * sz;
-                    let weights = &volume.weight[src..src + len];
-                    let values = &volume.tsdf[src..src + len];
-                    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
-                    if lanes {
-                        let (obs, neg) = rvv::decode_run(
-                            weights,
-                            values,
-                            weight_scale,
-                            min_weight,
-                            &mut self.tsdf[dst..dst + len],
-                        );
-                        obs_row |= obs << px;
-                        neg_row |= neg << px;
-                        if has_grey {
-                            rvv::decode_grey_run(
-                                &volume.grey[src..src + len],
-                                &mut self.grey[dst..dst + len],
-                            );
-                        }
-                        continue;
-                    }
-                    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-                    if lanes {
-                        let (obs, neg) = neon::decode_run(
-                            weights,
-                            values,
-                            weight_scale,
-                            min_weight,
-                            &mut self.tsdf[dst..dst + len],
-                        );
-                        obs_row |= obs << px;
-                        neg_row |= neg << px;
-                        if has_grey {
-                            neon::decode_grey_run(
-                                &volume.grey[src..src + len],
-                                &mut self.grey[dst..dst + len],
-                            );
-                        }
-                        continue;
-                    }
-                    for (i, ((out, &weight), &value)) in self.tsdf[dst..dst + len]
-                        .iter_mut()
-                        .zip(weights)
-                        .zip(values)
-                        .enumerate()
-                    {
-                        let v = if weight > 0 && f32::from(weight) / weight_scale >= min_weight {
-                            decode_tsdf(value)
-                        } else {
-                            f32::NAN
-                        };
-                        *out = v;
-                        obs_row |= u16::from(!v.is_nan()) << (px + i);
-                        neg_row |= u16::from(v < 0.0) << (px + i);
-                    }
-                    if has_grey {
-                        for (out, &g) in self.grey[dst..dst + len]
-                            .iter_mut()
-                            .zip(&volume.grey[src..src + len])
-                        {
-                            *out = decode_grey(g);
-                        }
+                        self.obs[py + PAD * pz] = obs_row;
+                        self.neg[py + PAD * pz] = neg_row;
                     }
                 }
-                self.obs[py + PAD * pz] = obs_row;
-                self.neg[py + PAD * pz] = neg_row;
+            }
+            VoxelData::Compact8 { tsdf, weight } => {
+                if has_grey {
+                    self.grey.fill(0.0);
+                }
+                for pz in 0..PAD {
+                    let (dz, sz) = split(pz);
+                    for py in 0..PAD {
+                        let (dy, sy) = split(py);
+                        let row = PAD * py + PAD_AREA * pz;
+                        let (mut obs_row, mut neg_row) = (0u16, 0u16);
+                        for &(px, len, dx, sx) in &RUNS {
+                            let dst = row + px;
+                            let n = neighbours[neighbour_slot([dx, dy, dz])];
+                            if n == NO_BLOCK {
+                                self.tsdf[dst..dst + len].fill(f32::NAN);
+                                continue;
+                            }
+                            let src = n as usize * BLOCK_VOXELS + sx + BLOCK_SIDE * sy + 64 * sz;
+                            let weights = &weight[src..src + len];
+                            let values = &tsdf[src..src + len];
+                            for (i, ((out, &w), &value)) in self.tsdf[dst..dst + len]
+                                .iter_mut()
+                                .zip(weights)
+                                .zip(values)
+                                .enumerate()
+                            {
+                                let v = if w > 0 && f32::from(w) / weight_scale >= min_weight {
+                                    decode_tsdf8(value)
+                                } else {
+                                    f32::NAN
+                                };
+                                *out = v;
+                                obs_row |= u16::from(!v.is_nan()) << (px + i);
+                                neg_row |= u16::from(v < 0.0) << (px + i);
+                            }
+                        }
+                        self.obs[py + PAD * pz] = obs_row;
+                        self.neg[py + PAD * pz] = neg_row;
+                    }
+                }
             }
         }
     }

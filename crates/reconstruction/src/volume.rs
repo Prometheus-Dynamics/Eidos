@@ -127,6 +127,214 @@ pub struct Voxel {
     pub grey_weight: f32,
 }
 
+/// Per-voxel storage layout of a [`TsdfVolume`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VoxelStorage {
+    /// 16-bit signed distance (`i16`) + 16-bit weight (`u16`) = 4 B/voxel
+    /// geometry, plus 4 B/voxel grey when `store_grey` is enabled (8 B/voxel
+    /// total).
+    #[default]
+    Standard,
+    /// Quantized 8-bit signed distance (`i8`, scale 127) + 8-bit weight (`u8`,
+    /// scale `255 / max_weight`) = 2 B/voxel geometry-only (`store_grey` is
+    /// disabled). Cuts voxel memory 4x vs `Standard` with grey (8x vs unpacked
+    /// 16 B/voxel `Voxel`) so RAM-constrained MCUs can hold 4-8x larger maps.
+    Compact8,
+}
+
+/// Backing per-voxel paged arrays for either [`VoxelStorage::Standard`] or
+/// [`VoxelStorage::Compact8`].
+#[derive(Clone, Debug)]
+pub(crate) enum VoxelData {
+    Standard {
+        /// Signed distance per voxel, `TSDF_SCALE` times the stored value in
+        /// `[-1, 1]` (see [`encode_tsdf`]).
+        tsdf: Paged<i16>,
+        /// Accumulated weight in `weight_scale` steps per unit: `0..=max_weight`
+        /// spans the whole `u16`.
+        weight: Paged<u16>,
+        /// Running grey average per voxel, in `1 / GREY_SCALE` steps of 0-255.
+        grey: Paged<u16>,
+        /// Accumulated weight of the grey average, in `1 / GREY_WEIGHT_SCALE`.
+        grey_weight: Paged<u16>,
+    },
+    Compact8 {
+        /// Quantized signed distance per voxel, `TSDF8_SCALE` (`127`) times the
+        /// stored value in `[-1, 1]` (see [`encode_tsdf8`]).
+        tsdf: Paged<i8>,
+        /// Quantized accumulated weight in `weight_scale` steps per unit:
+        /// `0..=max_weight` spans `0..=255`.
+        weight: Paged<u8>,
+    },
+}
+
+impl VoxelData {
+    fn new(storage: VoxelStorage) -> Self {
+        match storage {
+            VoxelStorage::Standard => Self::Standard {
+                tsdf: Paged::new(TSDF_UNOBSERVED),
+                weight: Paged::new(0),
+                grey: Paged::new(0),
+                grey_weight: Paged::new(0),
+            },
+            VoxelStorage::Compact8 => Self::Compact8 {
+                tsdf: Paged::new(TSDF8_UNOBSERVED),
+                weight: Paged::new(0),
+            },
+        }
+    }
+
+    fn storage(&self) -> VoxelStorage {
+        match self {
+            Self::Standard { .. } => VoxelStorage::Standard,
+            Self::Compact8 { .. } => VoxelStorage::Compact8,
+        }
+    }
+
+    fn capacity_bytes(&self) -> usize {
+        match self {
+            Self::Standard {
+                tsdf,
+                weight,
+                grey,
+                grey_weight,
+            } => {
+                tsdf.capacity_bytes()
+                    + weight.capacity_bytes()
+                    + grey.capacity_bytes()
+                    + grey_weight.capacity_bytes()
+            }
+            Self::Compact8 { tsdf, weight } => tsdf.capacity_bytes() + weight.capacity_bytes(),
+        }
+    }
+
+    fn clear(&mut self) {
+        match self {
+            Self::Standard {
+                tsdf,
+                weight,
+                grey,
+                grey_weight,
+            } => {
+                tsdf.clear();
+                weight.clear();
+                grey.clear();
+                grey_weight.clear();
+            }
+            Self::Compact8 { tsdf, weight } => {
+                tsdf.clear();
+                weight.clear();
+            }
+        }
+    }
+
+    fn reserve_blocks(&mut self, blocks: usize) {
+        match self {
+            Self::Standard {
+                tsdf,
+                weight,
+                grey,
+                grey_weight,
+            } => {
+                tsdf.reserve_blocks(blocks);
+                weight.reserve_blocks(blocks);
+                grey.reserve_blocks(blocks);
+                grey_weight.reserve_blocks(blocks);
+            }
+            Self::Compact8 { tsdf, weight } => {
+                tsdf.reserve_blocks(blocks);
+                weight.reserve_blocks(blocks);
+            }
+        }
+    }
+
+    fn set_lazy(&mut self, on: bool) {
+        match self {
+            Self::Standard {
+                tsdf,
+                weight,
+                grey,
+                grey_weight,
+            } => {
+                tsdf.set_lazy(on);
+                weight.set_lazy(on);
+                grey.set_lazy(on);
+                grey_weight.set_lazy(on);
+            }
+            Self::Compact8 { tsdf, weight } => {
+                tsdf.set_lazy(on);
+                weight.set_lazy(on);
+            }
+        }
+    }
+
+    fn drop_pages(&mut self) {
+        match self {
+            Self::Standard {
+                tsdf,
+                weight,
+                grey,
+                grey_weight,
+            } => {
+                tsdf.drop_pages();
+                weight.drop_pages();
+                grey.drop_pages();
+                grey_weight.drop_pages();
+            }
+            Self::Compact8 { tsdf, weight } => {
+                tsdf.drop_pages();
+                weight.drop_pages();
+            }
+        }
+    }
+
+    fn drop_pages_step(&mut self, max: usize) -> bool {
+        match self {
+            Self::Standard {
+                tsdf,
+                weight,
+                grey,
+                grey_weight,
+            } => {
+                let done = [
+                    tsdf.drop_pages_step(max),
+                    weight.drop_pages_step(max),
+                    grey.drop_pages_step(max),
+                    grey_weight.drop_pages_step(max),
+                ];
+                done.iter().all(|&d| d)
+            }
+            Self::Compact8 { tsdf, weight } => {
+                let a = tsdf.drop_pages_step(max);
+                let b = weight.drop_pages_step(max);
+                a && b
+            }
+        }
+    }
+
+    fn push_block(&mut self, store_grey: bool) {
+        match self {
+            Self::Standard {
+                tsdf,
+                weight,
+                grey,
+                grey_weight,
+            } => {
+                tsdf.push_block(TSDF_UNOBSERVED);
+                weight.push_block(0);
+                if store_grey {
+                    grey.push_block(0);
+                    grey_weight.push_block(0);
+                }
+            }
+            Self::Compact8 { tsdf, weight } => {
+                tsdf.push_block(TSDF8_UNOBSERVED);
+                weight.push_block(0);
+            }
+        }
+    }
+}
+
 /// A truncated signed distance function over sparse voxel blocks, owned by
 /// the caller.
 ///
@@ -148,22 +356,11 @@ pub struct TsdfVolume {
     /// [`NO_BLOCK`]. Kept as blocks are allocated, so extraction reads
     /// neighbours without a hash lookup.
     pub(crate) neighbours: Vec<[u32; 27]>,
-    /// Signed distance per voxel, `TSDF_SCALE` times the stored value in
-    /// `[-1, 1]` (see [`encode_tsdf`]).
-    pub(crate) tsdf: Paged<i16>,
-    /// Accumulated weight in `weight_scale` steps per unit (see
-    /// [`TsdfVolume::weight_of`]): `0..=max_weight` spans the whole `u16`.
-    pub(crate) weight: Paged<u16>,
-    /// Steps per unit of weight: `WEIGHT_CODE_MAX / max_weight`.
+    pub(crate) data: VoxelData,
+    /// Steps per unit of weight: `weight_code_max / max_weight`.
     weight_scale: f32,
-    /// Inverse of `weight_scale`: `max_weight / WEIGHT_CODE_MAX`.
+    /// Inverse of `weight_scale`: `max_weight / weight_code_max`.
     inv_weight_scale: f32,
-    /// Running grey average per voxel, in `1 / GREY_SCALE` steps of 0-255.
-    /// A `u8` would stop moving once a new view's share of the average is
-    /// under half a level.
-    pub(crate) grey: Paged<u16>,
-    /// Accumulated weight of the grey average, in `1 / GREY_WEIGHT_SCALE`.
-    pub(crate) grey_weight: Paged<u16>,
     /// The integration pass that last listed each block: a block whose
     /// stamp is above an extraction's pass has changed since it.
     pub(crate) stamp: Vec<u32>,
@@ -182,12 +379,9 @@ impl Clone for TsdfVolume {
             map: self.map.clone(),
             coords: self.coords.clone(),
             neighbours: self.neighbours.clone(),
-            tsdf: self.tsdf.clone(),
-            weight: self.weight.clone(),
+            data: self.data.clone(),
             weight_scale: self.weight_scale,
             inv_weight_scale: self.inv_weight_scale,
-            grey: self.grey.clone(),
-            grey_weight: self.grey_weight.clone(),
             stamp: self.stamp.clone(),
             pass: self.pass,
             bounds: self.bounds,
@@ -198,24 +392,48 @@ impl Clone for TsdfVolume {
 
 impl TsdfVolume {
     pub fn new(config: TsdfConfig) -> ReconstructionResult<Self> {
+        Self::new_with_storage(config, VoxelStorage::Standard)
+    }
+
+    /// Creates a compact geometry-only 2 B/voxel (`i8` TSDF + `u8` weight)
+    /// volume (`store_grey` is forced off).
+    pub fn new_compact(config: TsdfConfig) -> ReconstructionResult<Self> {
+        Self::new_with_storage(config, VoxelStorage::Compact8)
+    }
+
+    /// Creates a volume with an explicit [`VoxelStorage`] layout.
+    ///
+    /// [`VoxelStorage::Compact8`] is geometry-only and sets `store_grey = false`.
+    pub fn new_with_storage(
+        mut config: TsdfConfig,
+        storage: VoxelStorage,
+    ) -> ReconstructionResult<Self> {
         config.validate()?;
+        if storage == VoxelStorage::Compact8 {
+            config.store_grey = false;
+        }
+        let weight_code_max = match storage {
+            VoxelStorage::Standard => WEIGHT_CODE_MAX,
+            VoxelStorage::Compact8 => WEIGHT8_CODE_MAX,
+        };
         Ok(Self {
             uid: next_uid(),
-            weight_scale: WEIGHT_CODE_MAX / config.max_weight,
-            inv_weight_scale: config.max_weight / WEIGHT_CODE_MAX,
+            weight_scale: weight_code_max / config.max_weight,
+            inv_weight_scale: config.max_weight / weight_code_max,
             config,
             map: KeyMap::default(),
             coords: Vec::new(),
             neighbours: Vec::new(),
-            tsdf: Paged::new(TSDF_UNOBSERVED),
-            weight: Paged::new(0),
-            grey: Paged::new(0),
-            grey_weight: Paged::new(0),
+            data: VoxelData::new(storage),
             stamp: Vec::new(),
             pass: 0,
             bounds: None,
             voxels_elsewhere: false,
         })
+    }
+
+    pub fn storage(&self) -> VoxelStorage {
+        self.data.storage()
     }
 
     pub fn config(&self) -> &TsdfConfig {
@@ -245,10 +463,7 @@ impl TsdfVolume {
         self.map.capacity_bytes()
             + self.coords.capacity() * 12
             + self.neighbours.capacity() * 108
-            + self.tsdf.capacity_bytes()
-            + self.weight.capacity_bytes()
-            + self.grey.capacity_bytes()
-            + self.grey_weight.capacity_bytes()
+            + self.data.capacity_bytes()
             + self.stamp.capacity() * 4
     }
 
@@ -258,10 +473,7 @@ impl TsdfVolume {
         self.map.clear();
         self.coords.clear();
         self.neighbours.clear();
-        self.tsdf.clear();
-        self.weight.clear();
-        self.grey.clear();
-        self.grey_weight.clear();
+        self.data.clear();
         self.stamp.clear();
         self.bounds = None;
     }
@@ -274,10 +486,8 @@ impl TsdfVolume {
         self.coords = Vec::new();
         self.neighbours = Vec::new();
         let lazy = self.voxels_elsewhere;
-        self.tsdf = Paged::new(TSDF_UNOBSERVED);
-        self.weight = Paged::new(0);
-        self.grey = Paged::new(0);
-        self.grey_weight = Paged::new(0);
+        let storage = self.data.storage();
+        self.data = VoxelData::new(storage);
         self.stamp = Vec::new();
         self.set_voxels_elsewhere(lazy);
     }
@@ -292,10 +502,7 @@ impl TsdfVolume {
         self.coords.reserve(more);
         self.neighbours.reserve(more);
         self.stamp.reserve(more);
-        self.tsdf.reserve_blocks(blocks);
-        self.weight.reserve_blocks(blocks);
-        self.grey.reserve_blocks(blocks);
-        self.grey_weight.reserve_blocks(blocks);
+        self.data.reserve_blocks(blocks);
     }
 
     /// Keeps the voxels elsewhere (a backend that updates them itself, the
@@ -308,32 +515,20 @@ impl TsdfVolume {
     /// [`drop_voxels`]: Self::drop_voxels
     pub fn set_voxels_elsewhere(&mut self, on: bool) {
         self.voxels_elsewhere = on;
-        self.tsdf.set_lazy(on);
-        self.weight.set_lazy(on);
-        self.grey.set_lazy(on);
-        self.grey_weight.set_lazy(on);
+        self.data.set_lazy(on);
     }
 
     /// Drops the voxels written here (with the voxels kept elsewhere: once
     /// the mesher has read them).
     pub fn drop_voxels(&mut self) {
-        self.tsdf.drop_pages();
-        self.weight.drop_pages();
-        self.grey.drop_pages();
-        self.grey_weight.drop_pages();
+        self.data.drop_pages();
     }
 
     /// [`drop_voxels`](Self::drop_voxels) a step at a time: up to `max`
     /// written blocks' voxels per call; true once all are dropped. Nothing
     /// may write voxels until it is done.
     pub fn drop_voxels_step(&mut self, max: usize) -> bool {
-        let done = [
-            self.tsdf.drop_pages_step(max),
-            self.weight.drop_pages_step(max),
-            self.grey.drop_pages_step(max),
-            self.grey_weight.drop_pages_step(max),
-        ];
-        done.iter().all(|&d| d)
+        self.data.drop_pages_step(max)
     }
 
     /// The blocks within `rings` blocks of `blocks` (each block's 26
@@ -428,12 +623,7 @@ impl TsdfVolume {
         }
         self.neighbours.push(table);
         self.coords.push(coords);
-        self.tsdf.push_block(TSDF_UNOBSERVED);
-        self.weight.push_block(0);
-        if self.config.store_grey {
-            self.grey.push_block(0);
-            self.grey_weight.push_block(0);
-        }
+        self.data.push_block(self.config.store_grey);
         self.stamp.push(0);
         self.bounds = Some(match self.bounds {
             None => (coords, coords),
@@ -448,15 +638,27 @@ impl TsdfVolume {
     /// The stored encoding of the voxels, for a backend that keeps them
     /// itself (the GPU's): see [`VoxelCodec`].
     pub fn codec(&self) -> VoxelCodec {
-        VoxelCodec {
-            tsdf_scale: TSDF_SCALE,
-            unobserved: TSDF_UNOBSERVED,
-            weight_scale: self.weight_scale,
-            weight_code_max: WEIGHT_CODE_MAX,
-            grey_scale: GREY_SCALE,
-            grey_weight_scale: GREY_WEIGHT_SCALE,
-            max_weight: self.config.max_weight,
-            store_grey: self.config.store_grey,
+        match self.data {
+            VoxelData::Standard { .. } => VoxelCodec {
+                tsdf_scale: TSDF_SCALE,
+                unobserved: TSDF_UNOBSERVED,
+                weight_scale: self.weight_scale,
+                weight_code_max: WEIGHT_CODE_MAX,
+                grey_scale: GREY_SCALE,
+                grey_weight_scale: GREY_WEIGHT_SCALE,
+                max_weight: self.config.max_weight,
+                store_grey: self.config.store_grey,
+            },
+            VoxelData::Compact8 { .. } => VoxelCodec {
+                tsdf_scale: TSDF8_SCALE,
+                unobserved: i16::from(TSDF8_UNOBSERVED),
+                weight_scale: self.weight_scale,
+                weight_code_max: WEIGHT8_CODE_MAX,
+                grey_scale: GREY_SCALE,
+                grey_weight_scale: GREY_WEIGHT_SCALE,
+                max_weight: self.config.max_weight,
+                store_grey: false,
+            },
         }
     }
 
@@ -466,14 +668,30 @@ impl TsdfVolume {
     /// without grey).
     pub fn block_words(&self, block: usize, out: &mut [u32]) {
         let base = block * BLOCK_VOXELS;
-        for (i, w) in out.chunks_exact_mut(2).take(BLOCK_VOXELS).enumerate() {
-            let at = base + i;
-            w[0] = u32::from(self.tsdf[at] as u16) | u32::from(self.weight[at]) << 16;
-            w[1] = if self.config.store_grey {
-                u32::from(self.grey[at]) | u32::from(self.grey_weight[at]) << 16
-            } else {
-                0
-            };
+        match &self.data {
+            VoxelData::Standard {
+                tsdf,
+                weight,
+                grey,
+                grey_weight,
+            } => {
+                for (i, w) in out.chunks_exact_mut(2).take(BLOCK_VOXELS).enumerate() {
+                    let at = base + i;
+                    w[0] = u32::from(tsdf[at] as u16) | u32::from(weight[at]) << 16;
+                    w[1] = if self.config.store_grey {
+                        u32::from(grey[at]) | u32::from(grey_weight[at]) << 16
+                    } else {
+                        0
+                    };
+                }
+            }
+            VoxelData::Compact8 { tsdf, weight } => {
+                for (i, w) in out.chunks_exact_mut(2).take(BLOCK_VOXELS).enumerate() {
+                    let at = base + i;
+                    w[0] = u32::from(i16::from(tsdf[at]) as u16) | u32::from(weight[at]) << 16;
+                    w[1] = 0;
+                }
+            }
         }
     }
 
@@ -482,18 +700,36 @@ impl TsdfVolume {
     pub fn set_block_words(&mut self, block: usize, words: &[u32]) {
         let range = block * BLOCK_VOXELS..(block + 1) * BLOCK_VOXELS;
         let words = words.chunks_exact(2).take(BLOCK_VOXELS);
-        for (out, w) in self.tsdf[range.clone()].iter_mut().zip(words.clone()) {
-            *out = (w[0] & 0xffff) as u16 as i16;
-        }
-        for (out, w) in self.weight[range.clone()].iter_mut().zip(words.clone()) {
-            *out = (w[0] >> 16) as u16;
-        }
-        if self.config.store_grey {
-            for (out, w) in self.grey[range.clone()].iter_mut().zip(words.clone()) {
-                *out = (w[1] & 0xffff) as u16;
+        match &mut self.data {
+            VoxelData::Standard {
+                tsdf,
+                weight,
+                grey,
+                grey_weight,
+            } => {
+                for (out, w) in tsdf[range.clone()].iter_mut().zip(words.clone()) {
+                    *out = (w[0] & 0xffff) as u16 as i16;
+                }
+                for (out, w) in weight[range.clone()].iter_mut().zip(words.clone()) {
+                    *out = (w[0] >> 16) as u16;
+                }
+                if self.config.store_grey {
+                    for (out, w) in grey[range.clone()].iter_mut().zip(words.clone()) {
+                        *out = (w[1] & 0xffff) as u16;
+                    }
+                    for (out, w) in grey_weight[range].iter_mut().zip(words) {
+                        *out = (w[1] >> 16) as u16;
+                    }
+                }
             }
-            for (out, w) in self.grey_weight[range].iter_mut().zip(words) {
-                *out = (w[1] >> 16) as u16;
+            VoxelData::Compact8 { tsdf, weight } => {
+                for (out, w) in tsdf[range.clone()].iter_mut().zip(words.clone()) {
+                    let code = (w[0] & 0xffff) as u16 as i16;
+                    *out = code.clamp(-127, 127) as i8;
+                }
+                for (out, w) in weight[range].iter_mut().zip(words) {
+                    *out = ((w[0] >> 16) as u16).min(u16::from(u8::MAX)) as u8;
+                }
             }
         }
     }
@@ -502,13 +738,30 @@ impl TsdfVolume {
     /// voxel`) from `words[2 i ..]` (the layout of
     /// [`block_words`](Self::block_words)).
     pub fn set_voxel_words(&mut self, voxels: &[u32], words: &[u32]) {
-        for (&v, w) in voxels.iter().zip(words.chunks_exact(2)) {
-            let at = (v >> 9) as usize * BLOCK_VOXELS + (v & 511) as usize;
-            self.tsdf[at] = (w[0] & 0xffff) as u16 as i16;
-            self.weight[at] = (w[0] >> 16) as u16;
-            if self.config.store_grey {
-                self.grey[at] = (w[1] & 0xffff) as u16;
-                self.grey_weight[at] = (w[1] >> 16) as u16;
+        match &mut self.data {
+            VoxelData::Standard {
+                tsdf,
+                weight,
+                grey,
+                grey_weight,
+            } => {
+                for (&v, w) in voxels.iter().zip(words.chunks_exact(2)) {
+                    let at = (v >> 9) as usize * BLOCK_VOXELS + (v & 511) as usize;
+                    tsdf[at] = (w[0] & 0xffff) as u16 as i16;
+                    weight[at] = (w[0] >> 16) as u16;
+                    if self.config.store_grey {
+                        grey[at] = (w[1] & 0xffff) as u16;
+                        grey_weight[at] = (w[1] >> 16) as u16;
+                    }
+                }
+            }
+            VoxelData::Compact8 { tsdf, weight } => {
+                for (&v, w) in voxels.iter().zip(words.chunks_exact(2)) {
+                    let at = (v >> 9) as usize * BLOCK_VOXELS + (v & 511) as usize;
+                    let code = (w[0] & 0xffff) as u16 as i16;
+                    tsdf[at] = code.clamp(-127, 127) as i8;
+                    weight[at] = ((w[0] >> 16) as u16).min(u16::from(u8::MAX)) as u8;
+                }
             }
         }
     }
@@ -520,9 +773,13 @@ impl TsdfVolume {
     }
 
     /// The accumulated weight of voxel `index`.
+    #[cfg(test)]
     #[inline]
     pub(crate) fn weight_of(&self, index: usize) -> f32 {
-        self.weight_of_code(self.weight[index])
+        match &self.data {
+            VoxelData::Standard { weight, .. } => self.weight_of_code(weight[index]),
+            VoxelData::Compact8 { weight, .. } => f32::from(weight[index]) * self.inv_weight_scale,
+        }
     }
 
     /// The accumulated weight represented by stored code `code`.
@@ -531,7 +788,7 @@ impl TsdfVolume {
         f32::from(code) * self.inv_weight_scale
     }
 
-    /// Smallest stored `u16` weight code (as `u32`, or `u32::MAX` if no code
+    /// Smallest stored weight code (as `u32`, or `u32::MAX` if no code
     /// reaches `min_weight`) satisfying `weight > 0.0 && weight >= min_weight`.
     #[inline]
     pub(crate) fn min_weight_code(&self, min_weight: f32) -> u32 {
@@ -541,8 +798,12 @@ impl TsdfVolume {
         if min_weight > self.config.max_weight || min_weight.is_nan() {
             return u32::MAX;
         }
-        let mut code = ((min_weight * self.weight_scale) as u32).clamp(1, u16::MAX as u32);
-        while code <= u16::MAX as u32 && (code as f32) * self.inv_weight_scale < min_weight {
+        let max_code = match self.data {
+            VoxelData::Standard { .. } => u16::MAX as u32,
+            VoxelData::Compact8 { .. } => u8::MAX as u32,
+        };
+        let mut code = ((min_weight * self.weight_scale) as u32).clamp(1, max_code);
+        while code <= max_code && (code as f32) * self.inv_weight_scale < min_weight {
             code += 1;
         }
         while code > 1 && ((code - 1) as f32) * self.inv_weight_scale >= min_weight {
@@ -551,19 +812,65 @@ impl TsdfVolume {
         code
     }
 
-    /// The weight code of accumulated weight `weight` (never 0 for a
-    /// weight above 0: a tiny weight still counts as observed).
+    /// The decoded signed distance of voxel `index` (test helper).
     #[cfg(test)]
     #[inline]
-    pub(crate) fn encode_weight(&self, weight: f32) -> u16 {
-        if weight > 0.0 {
-            round_pos_u16((weight * self.weight_scale).clamp(1.0, WEIGHT_CODE_MAX))
-        } else {
-            0
+    pub(crate) fn tsdf_of(&self, index: usize) -> f32 {
+        match &self.data {
+            VoxelData::Standard { tsdf, .. } => decode_tsdf(tsdf[index]),
+            VoxelData::Compact8 { tsdf, .. } => decode_tsdf8(tsdf[index]),
         }
     }
 
-    /// Steps per unit of the weight codes (see [`Self::encode_weight`]).
+    /// The decoded grey value of voxel `index` (test helper).
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn grey_of(&self, index: usize) -> f32 {
+        match &self.data {
+            VoxelData::Standard { grey, .. } => grey.get(index).map_or(0.0, |&g| decode_grey(g)),
+            VoxelData::Compact8 { .. } => 0.0,
+        }
+    }
+
+    /// Sets voxel `index` directly in tests (handles both storage modes).
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn set_voxel_test(
+        &mut self,
+        index: usize,
+        tsdf_val: f32,
+        weight_val: f32,
+        grey_val: Option<f32>,
+    ) {
+        let ws = self.weight_scale;
+        match &mut self.data {
+            VoxelData::Standard {
+                tsdf, weight, grey, ..
+            } => {
+                tsdf[index] = encode_tsdf(tsdf_val);
+                weight[index] = if weight_val > 0.0 {
+                    round_pos_u16((weight_val * ws).clamp(1.0, WEIGHT_CODE_MAX))
+                } else {
+                    0
+                };
+                if let Some(g) = grey_val
+                    && self.config.store_grey
+                {
+                    grey[index] = round_pos_u16((g * GREY_SCALE).clamp(0.0, WEIGHT_CODE_MAX));
+                }
+            }
+            VoxelData::Compact8 { tsdf, weight } => {
+                tsdf[index] = encode_tsdf8(tsdf_val);
+                weight[index] = if weight_val > 0.0 {
+                    round_pos_u8((weight_val * ws).clamp(1.0, WEIGHT8_CODE_MAX))
+                } else {
+                    0
+                };
+            }
+        }
+    }
+
+    /// Steps per unit of the weight codes.
     #[inline]
     pub(crate) fn weight_scale(&self) -> f32 {
         self.weight_scale
@@ -577,13 +884,26 @@ impl TsdfVolume {
 
     #[inline]
     pub(crate) fn voxel_at(&self, index: usize) -> Voxel {
-        Voxel {
-            tsdf: decode_tsdf(self.tsdf[index]),
-            weight: self.weight_of(index),
-            grey: self.grey.get(index).map_or(0.0, |&g| decode_grey(g)),
-            // The grey average is weighted like the surface (see integrate).
-            grey_weight: f32::from(self.grey_weight.get(index).copied().unwrap_or(0))
-                * INV_GREY_WEIGHT_SCALE,
+        match &self.data {
+            VoxelData::Standard {
+                tsdf,
+                weight,
+                grey,
+                grey_weight,
+            } => Voxel {
+                tsdf: decode_tsdf(tsdf[index]),
+                weight: self.weight_of_code(weight[index]),
+                grey: grey.get(index).map_or(0.0, |&g| decode_grey(g)),
+                // The grey average is weighted like the surface (see integrate).
+                grey_weight: f32::from(grey_weight.get(index).copied().unwrap_or(0))
+                    * INV_GREY_WEIGHT_SCALE,
+            },
+            VoxelData::Compact8 { tsdf, weight } => Voxel {
+                tsdf: decode_tsdf8(tsdf[index]),
+                weight: f32::from(weight[index]) * self.inv_weight_scale,
+                grey: 0.0,
+                grey_weight: 0.0,
+            },
         }
     }
 
@@ -637,11 +957,34 @@ pub(crate) fn round_pos_u16(v: f32) -> u16 {
     whole + u16::from(v - f32::from(whole) >= 0.5)
 }
 
+/// `v.round() as u8` for `0.0 <= v <= 255.0` (ties away from zero,
+/// exact without calling libm `roundf`).
+#[inline]
+pub(crate) fn round_pos_u8(v: f32) -> u8 {
+    let whole = v as u8;
+    whole + u8::from(v - f32::from(whole) >= 0.5)
+}
+
 /// `v.round() as i16` for `-32767.0 <= v <= 32767.0` (ties away from zero,
 /// exact without calling libm `roundf`).
 #[inline]
 pub(crate) fn round_i16(v: f32) -> i16 {
     let whole = v as i16;
+    let frac = v - f32::from(whole);
+    if frac >= 0.5 {
+        whole + 1
+    } else if frac <= -0.5 {
+        whole - 1
+    } else {
+        whole
+    }
+}
+
+/// `v.round() as i8` for `-127.0 <= v <= 127.0` (ties away from zero,
+/// exact without calling libm `roundf`).
+#[inline]
+pub(crate) fn round_i8(v: f32) -> i8 {
+    let whole = v as i8;
     let frac = v - f32::from(whole);
     if frac >= 0.5 {
         whole + 1
@@ -702,6 +1045,28 @@ pub(crate) fn decode_tsdf_fast(stored: i16) -> f32 {
 /// Largest weight code (`u16`): a volume's weights are spread over
 /// `0..=WEIGHT_CODE_MAX` in steps of `max_weight / WEIGHT_CODE_MAX`.
 pub(crate) const WEIGHT_CODE_MAX: f32 = 65535.0;
+
+/// Quantized 8-bit TSDF (`i8`) and weight (`u8`) codec for
+/// [`VoxelStorage::Compact8`] (2 B/voxel).
+const TSDF8_UNOBSERVED: i8 = i8::MAX;
+pub(crate) const TSDF8_SCALE: f32 = 127.0;
+pub(crate) const INV_TSDF8_SCALE: f32 = 1.0 / TSDF8_SCALE;
+pub(crate) const WEIGHT8_CODE_MAX: f32 = 255.0;
+
+#[inline]
+pub(crate) fn encode_tsdf8(value: f32) -> i8 {
+    round_i8(value.clamp(-1.0, 1.0) * TSDF8_SCALE)
+}
+
+#[inline]
+pub(crate) fn decode_tsdf8(stored: i8) -> f32 {
+    f32::from(stored) / TSDF8_SCALE
+}
+
+#[inline]
+pub(crate) fn decode_tsdf8_fast(stored: i8) -> f32 {
+    f32::from(stored) * INV_TSDF8_SCALE
+}
 /// Steps per grey level of the stored grey average (`u16`, 0-255).
 pub(crate) const GREY_SCALE: f32 = 65535.0 / 255.0;
 pub(crate) const INV_GREY_SCALE: f32 = 255.0 / 65535.0;
@@ -790,7 +1155,7 @@ impl<'a> VoxelLookup<'a> {
     pub fn tsdf(&mut self, coords: [i32; 3], min_weight: f32) -> Option<f32> {
         let index = self.index(coords)?;
         let weight = self.volume.weight_of(index);
-        (weight > 0.0 && weight >= min_weight).then(|| decode_tsdf(self.volume.tsdf[index]))
+        (weight > 0.0 && weight >= min_weight).then(|| self.volume.tsdf_of(index))
     }
 
     /// The TSDF's gradient at a voxel centre by central differences (one
@@ -861,45 +1226,83 @@ impl<'a> VoxelLookup<'a> {
         let ly = (base[1] & 7) as usize;
         let lz = (base[2] & 7) as usize;
         let mut raw = [0f32; 8];
-        if lx != 7 && ly != 7 && lz != 7 {
-            let local = lx | (ly << 3) | (lz << 6);
-            let w_slice = self.volume.weight.block_slice(b0);
-            let t_slice = self.volume.tsdf.block_slice(b0);
-            for (corner, value) in raw.iter_mut().enumerate() {
-                let at = local + CORNER_OFFSETS[corner];
-                if u32::from(w_slice[at]) < min_weight_code {
-                    return None;
+        let inv_scale = match &self.volume.data {
+            VoxelData::Standard { tsdf, weight, .. } => {
+                if lx != 7 && ly != 7 && lz != 7 {
+                    let local = lx | (ly << 3) | (lz << 6);
+                    let w_slice = weight.block_slice(b0);
+                    let t_slice = tsdf.block_slice(b0);
+                    for (corner, value) in raw.iter_mut().enumerate() {
+                        let at = local + CORNER_OFFSETS[corner];
+                        if u32::from(w_slice[at]) < min_weight_code {
+                            return None;
+                        }
+                        *value = f32::from(t_slice[at]);
+                    }
+                } else {
+                    let neighbours = &self.volume.neighbours[b0];
+                    for (corner, value) in raw.iter_mut().enumerate() {
+                        let cx = lx + (corner & 1);
+                        let cy = ly + ((corner >> 1) & 1);
+                        let cz = lz + ((corner >> 2) & 1);
+                        let slot = 13 + (cx >> 3) + 3 * (cy >> 3) + 9 * (cz >> 3);
+                        let nb = neighbours[slot];
+                        if nb == NO_BLOCK {
+                            return None;
+                        }
+                        let idx = (nb as usize) * BLOCK_VOXELS
+                            + ((cx & 7) | ((cy & 7) << 3) | ((cz & 7) << 6));
+                        if u32::from(weight[idx]) < min_weight_code {
+                            return None;
+                        }
+                        *value = f32::from(tsdf[idx]);
+                    }
                 }
-                *value = f32::from(t_slice[at]);
+                INV_TSDF_SCALE
             }
-        } else {
-            let neighbours = &self.volume.neighbours[b0];
-            for (corner, value) in raw.iter_mut().enumerate() {
-                let cx = lx + (corner & 1);
-                let cy = ly + ((corner >> 1) & 1);
-                let cz = lz + ((corner >> 2) & 1);
-                let slot = 13 + (cx >> 3) + 3 * (cy >> 3) + 9 * (cz >> 3);
-                let nb = neighbours[slot];
-                if nb == NO_BLOCK {
-                    return None;
+            VoxelData::Compact8 { tsdf, weight } => {
+                if lx != 7 && ly != 7 && lz != 7 {
+                    let local = lx | (ly << 3) | (lz << 6);
+                    let w_slice = weight.block_slice(b0);
+                    let t_slice = tsdf.block_slice(b0);
+                    for (corner, value) in raw.iter_mut().enumerate() {
+                        let at = local + CORNER_OFFSETS[corner];
+                        if u32::from(w_slice[at]) < min_weight_code {
+                            return None;
+                        }
+                        *value = f32::from(t_slice[at]);
+                    }
+                } else {
+                    let neighbours = &self.volume.neighbours[b0];
+                    for (corner, value) in raw.iter_mut().enumerate() {
+                        let cx = lx + (corner & 1);
+                        let cy = ly + ((corner >> 1) & 1);
+                        let cz = lz + ((corner >> 2) & 1);
+                        let slot = 13 + (cx >> 3) + 3 * (cy >> 3) + 9 * (cz >> 3);
+                        let nb = neighbours[slot];
+                        if nb == NO_BLOCK {
+                            return None;
+                        }
+                        let idx = (nb as usize) * BLOCK_VOXELS
+                            + ((cx & 7) | ((cy & 7) << 3) | ((cz & 7) << 6));
+                        if u32::from(weight[idx]) < min_weight_code {
+                            return None;
+                        }
+                        *value = f32::from(tsdf[idx]);
+                    }
                 }
-                let idx =
-                    (nb as usize) * BLOCK_VOXELS + ((cx & 7) | ((cy & 7) << 3) | ((cz & 7) << 6));
-                if u32::from(self.volume.weight[idx]) < min_weight_code {
-                    return None;
-                }
-                *value = f32::from(self.volume.tsdf[idx]);
+                INV_TSDF8_SCALE
             }
-        }
+        };
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         if crate::blocks::neon::available() {
-            return Some(crate::blocks::neon::trilinear(&raw, frac) * INV_TSDF_SCALE);
+            return Some(crate::blocks::neon::trilinear(&raw, frac) * inv_scale);
         }
         let [fx, fy, fz] = frac;
         let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
         let y0 = lerp(lerp(raw[0], raw[1], fx), lerp(raw[2], raw[3], fx), fy);
         let y1 = lerp(lerp(raw[4], raw[5], fx), lerp(raw[6], raw[7], fx), fy);
-        Some(lerp(y0, y1, fz) * INV_TSDF_SCALE)
+        Some(lerp(y0, y1, fz) * inv_scale)
     }
 
     /// Trilinear sample at `origin_voxel + local_voxel` (in voxel units) with
@@ -948,44 +1351,85 @@ impl<'a> VoxelLookup<'a> {
         let lz = (base[2] & 7) as usize;
         let mut raw = [0f32; 8];
         let mut greys = [0f32; 8];
-        let has_grey = self.volume.config.store_grey;
-        if lx != 7 && ly != 7 && lz != 7 {
-            let local = lx | (ly << 3) | (lz << 6);
-            let w_slice = self.volume.weight.block_slice(b0);
-            let t_slice = self.volume.tsdf.block_slice(b0);
-            let g_slice = has_grey.then(|| self.volume.grey.block_slice(b0));
-            for (corner, value) in raw.iter_mut().enumerate() {
-                let at = local + CORNER_OFFSETS[corner];
-                if u32::from(w_slice[at]) < min_weight_code {
-                    return None;
+        let mut has_grey = self.volume.config.store_grey;
+        let inv_scale = match &self.volume.data {
+            VoxelData::Standard {
+                tsdf, weight, grey, ..
+            } => {
+                if lx != 7 && ly != 7 && lz != 7 {
+                    let local = lx | (ly << 3) | (lz << 6);
+                    let w_slice = weight.block_slice(b0);
+                    let t_slice = tsdf.block_slice(b0);
+                    let g_slice = has_grey.then(|| grey.block_slice(b0));
+                    for (corner, value) in raw.iter_mut().enumerate() {
+                        let at = local + CORNER_OFFSETS[corner];
+                        if u32::from(w_slice[at]) < min_weight_code {
+                            return None;
+                        }
+                        *value = f32::from(t_slice[at]);
+                        if let Some(g) = g_slice {
+                            greys[corner] = f32::from(g[at]);
+                        }
+                    }
+                } else {
+                    let neighbours = &self.volume.neighbours[b0];
+                    for (corner, value) in raw.iter_mut().enumerate() {
+                        let cx = lx + (corner & 1);
+                        let cy = ly + ((corner >> 1) & 1);
+                        let cz = lz + ((corner >> 2) & 1);
+                        let slot = 13 + (cx >> 3) + 3 * (cy >> 3) + 9 * (cz >> 3);
+                        let nb = neighbours[slot];
+                        if nb == NO_BLOCK {
+                            return None;
+                        }
+                        let idx = (nb as usize) * BLOCK_VOXELS
+                            + ((cx & 7) | ((cy & 7) << 3) | ((cz & 7) << 6));
+                        if u32::from(weight[idx]) < min_weight_code {
+                            return None;
+                        }
+                        *value = f32::from(tsdf[idx]);
+                        if has_grey {
+                            greys[corner] = f32::from(grey[idx]);
+                        }
+                    }
                 }
-                *value = f32::from(t_slice[at]);
-                if let Some(g) = g_slice {
-                    greys[corner] = f32::from(g[at]);
-                }
+                INV_TSDF_SCALE
             }
-        } else {
-            let neighbours = &self.volume.neighbours[b0];
-            for (corner, value) in raw.iter_mut().enumerate() {
-                let cx = lx + (corner & 1);
-                let cy = ly + ((corner >> 1) & 1);
-                let cz = lz + ((corner >> 2) & 1);
-                let slot = 13 + (cx >> 3) + 3 * (cy >> 3) + 9 * (cz >> 3);
-                let nb = neighbours[slot];
-                if nb == NO_BLOCK {
-                    return None;
+            VoxelData::Compact8 { tsdf, weight } => {
+                has_grey = false;
+                if lx != 7 && ly != 7 && lz != 7 {
+                    let local = lx | (ly << 3) | (lz << 6);
+                    let w_slice = weight.block_slice(b0);
+                    let t_slice = tsdf.block_slice(b0);
+                    for (corner, value) in raw.iter_mut().enumerate() {
+                        let at = local + CORNER_OFFSETS[corner];
+                        if u32::from(w_slice[at]) < min_weight_code {
+                            return None;
+                        }
+                        *value = f32::from(t_slice[at]);
+                    }
+                } else {
+                    let neighbours = &self.volume.neighbours[b0];
+                    for (corner, value) in raw.iter_mut().enumerate() {
+                        let cx = lx + (corner & 1);
+                        let cy = ly + ((corner >> 1) & 1);
+                        let cz = lz + ((corner >> 2) & 1);
+                        let slot = 13 + (cx >> 3) + 3 * (cy >> 3) + 9 * (cz >> 3);
+                        let nb = neighbours[slot];
+                        if nb == NO_BLOCK {
+                            return None;
+                        }
+                        let idx = (nb as usize) * BLOCK_VOXELS
+                            + ((cx & 7) | ((cy & 7) << 3) | ((cz & 7) << 6));
+                        if u32::from(weight[idx]) < min_weight_code {
+                            return None;
+                        }
+                        *value = f32::from(tsdf[idx]);
+                    }
                 }
-                let idx =
-                    (nb as usize) * BLOCK_VOXELS + ((cx & 7) | ((cy & 7) << 3) | ((cz & 7) << 6));
-                if u32::from(self.volume.weight[idx]) < min_weight_code {
-                    return None;
-                }
-                *value = f32::from(self.volume.tsdf[idx]);
-                if has_grey {
-                    greys[corner] = f32::from(self.volume.grey[idx]);
-                }
+                INV_TSDF8_SCALE
             }
-        }
+        };
         let [fx, fy, fz] = frac;
         let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
         // Along x, then y, then z.
@@ -995,15 +1439,15 @@ impl<'a> VoxelLookup<'a> {
         let x11 = lerp(raw[6], raw[7], fx);
         let y0 = lerp(x00, x10, fy);
         let y1 = lerp(x01, x11, fy);
-        let tsdf = lerp(y0, y1, fz) * INV_TSDF_SCALE;
+        let tsdf = lerp(y0, y1, fz) * inv_scale;
         // Derivatives of the trilinear interpolant.
         let dx = lerp(
             lerp(raw[1] - raw[0], raw[3] - raw[2], fy),
             lerp(raw[5] - raw[4], raw[7] - raw[6], fy),
             fz,
-        ) * INV_TSDF_SCALE;
-        let dy = lerp(x10 - x00, x11 - x01, fz) * INV_TSDF_SCALE;
-        let dz = (y1 - y0) * INV_TSDF_SCALE;
+        ) * inv_scale;
+        let dy = lerp(x10 - x00, x11 - x01, fz) * inv_scale;
+        let dz = (y1 - y0) * inv_scale;
         let grey = if has_grey {
             let g00 = lerp(greys[0], greys[1], fx);
             let g10 = lerp(greys[2], greys[3], fx);

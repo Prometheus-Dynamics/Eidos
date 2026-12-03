@@ -84,17 +84,13 @@ fn random_volume(rng: &mut Rng, config: TsdfConfig) -> TsdfVolume {
             let noise = 0.6 * (rng.next() - 0.5);
             let value = ((d / f64::from(config.truncation)) + noise).clamp(-1.0, 1.0) as f32;
             let index = block * 512 + local;
-            volume.tsdf[index] = crate::volume::encode_tsdf(value);
             let weight = match rng.next() {
                 r if r < 0.08 => 0.0,
                 r if r < 0.2 => 0.5,
                 _ => 1.0 + (rng.next() * 3.0) as f32,
             };
-            volume.weight[index] = volume.encode_weight(weight);
-            if config.store_grey {
-                volume.grey[index] =
-                    (rng.next() * 255.0 * crate::volume::GREY_SCALE as f64 / 255.0).round() as u16;
-            }
+            let grey = config.store_grey.then(|| (rng.next() * 255.0) as f32);
+            volume.set_voxel_test(index, value, weight, grey);
         }
     }
     volume
@@ -160,6 +156,89 @@ fn block_kernels_match_the_previous_revision_on_random_volumes() {
 }
 
 #[test]
+fn compact8_block_kernels_match_reference_on_random_volumes() {
+    let mut rng = Rng(47);
+    let mut mesher = MeshExtractor::new();
+    let mut clouder = CloudExtractor::new();
+    let mut mesh = TriangleMesh::default();
+    let mut cloud = PointCloud::default();
+    for round in 0..6 {
+        let config = TsdfConfig::with_voxel_size(0.05);
+        let mut volume = TsdfVolume::new_compact(config).expect("compact volume");
+        let voxel = f64::from(config.voxel_size);
+        let centre = [0.22, -0.11, 0.14];
+        let radius = 0.34;
+        for bz in -2..3 {
+            for by in -2..3 {
+                for bx in -2..3 {
+                    if rng.next() < 0.85 {
+                        volume.allocate([bx, by, bz]).expect("block");
+                    }
+                }
+            }
+        }
+        for (block, &coords) in volume.block_coords().to_vec().iter().enumerate() {
+            for local in 0..512 {
+                let at = [local & 7, (local >> 3) & 7, local >> 6];
+                let g = [0, 1, 2].map(|i| (f64::from(coords[i] * 8 + at[i] as i32) + 0.5) * voxel);
+                let d = ((g[0] - centre[0]).powi(2)
+                    + (g[1] - centre[1]).powi(2)
+                    + (g[2] - centre[2]).powi(2))
+                .sqrt()
+                    - radius;
+                let noise = 0.6 * (rng.next() - 0.5);
+                let value = ((d / f64::from(config.truncation)) + noise).clamp(-1.0, 1.0) as f32;
+                let weight = match rng.next() {
+                    r if r < 0.08 => 0.0,
+                    r if r < 0.2 => 0.5,
+                    _ => 1.0 + (rng.next() * 3.0) as f32,
+                };
+                volume.set_voxel_test(block * 512 + local, value, weight, None);
+            }
+        }
+        let min_weight = [0.0, 0.5, 2.0][round % 3];
+        mesher.extract(&volume, &ExtractionConfig { min_weight }, &mut mesh);
+        let mut reference = old::TriangleMesh::default();
+        old::MeshExtractor::new().extract(
+            &volume,
+            &old::ExtractionConfig { min_weight },
+            &mut reference,
+        );
+        assert_eq!(
+            mesh.vertex_count(),
+            reference.vertex_count(),
+            "round {round}"
+        );
+        assert_eq!(
+            mesh.triangle_count(),
+            reference.triangle_count(),
+            "round {round}"
+        );
+        assert_eq!(
+            canonical(&mesh.positions, &mesh.normals, &mesh.grey, &mesh.triangles),
+            canonical(
+                &reference.positions,
+                &reference.normals,
+                &reference.grey,
+                &reference.triangles
+            ),
+            "round {round}"
+        );
+
+        clouder.extract(&volume, &CloudConfig { min_weight }, &mut cloud);
+        let mut reference_cloud = old::PointCloud::default();
+        old::extract_surface_points(
+            &volume,
+            &old::CloudConfig { min_weight },
+            &mut reference_cloud,
+        );
+        assert_eq!(cloud.positions, reference_cloud.positions, "round {round}");
+        assert_eq!(cloud.normals, reference_cloud.normals, "round {round}");
+        assert!(cloud.grey.is_empty(), "round {round}");
+    }
+}
+
+#[test]
 fn an_extraction_reads_only_the_voxels_reads_lists() {
     let mut rng = Rng(23);
     for round in 0..6 {
@@ -187,8 +266,7 @@ fn an_extraction_reads_only_the_voxels_reads_lists() {
             volume.stamp[block] = volume.pass;
             for local in 0..512 {
                 let index = block * 512 + local;
-                volume.tsdf[index] = crate::volume::encode_tsdf((2.0 * rng.next() - 1.0) as f32);
-                volume.weight[index] = volume.encode_weight(1.0);
+                volume.set_voxel_test(index, (2.0 * rng.next() - 1.0) as f32, 1.0, None);
             }
         }
         let mut reference = TriangleMesh::default();
@@ -213,8 +291,12 @@ fn an_extraction_reads_only_the_voxels_reads_lists() {
         // Every voxel not listed is scrambled: the extraction must not see it.
         for (index, &r) in read.iter().enumerate() {
             if !r {
-                volume.tsdf[index] = crate::volume::encode_tsdf((2.0 * rng.next() - 1.0) as f32);
-                volume.weight[index] = volume.encode_weight(1.0 + rng.next() as f32);
+                volume.set_voxel_test(
+                    index,
+                    (2.0 * rng.next() - 1.0) as f32,
+                    1.0 + rng.next() as f32,
+                    None,
+                );
             }
         }
         mesher.extract(&volume, &extraction, &mut mesh);

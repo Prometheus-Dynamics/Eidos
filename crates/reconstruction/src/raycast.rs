@@ -7,10 +7,11 @@ use eidos_calibration::{CameraCalibration, Se3Transform};
 
 use crate::depth::{ReconstructionError, ReconstructionResult};
 use crate::mesh::normalize;
+use crate::paged::Paged;
 use crate::rays::RayTable;
 use crate::volume::{
-    BLOCK_SIDE, BLOCK_VOXELS, CORNER_OFFSETS, INV_TSDF_SCALE, NO_BLOCK, Rigid, TsdfVolume,
-    VoxelLookup, floor_i32, floor_i32_f32,
+    BLOCK_SIDE, BLOCK_VOXELS, CORNER_OFFSETS, INV_TSDF_SCALE, INV_TSDF8_SCALE, NO_BLOCK, Rigid,
+    TsdfVolume, VoxelData, VoxelLookup, floor_i32, floor_i32_f32,
 };
 
 #[cfg(target_pointer_width = "64")]
@@ -396,8 +397,34 @@ fn march_vox(
             lookup.block_index(world_cell)
         };
         if let Some(b) = block_idx {
-            let w_slice: &[u16; BLOCK_VOXELS] = volume.weight.block_slice(b).try_into().unwrap();
-            let t_slice: &[i16; BLOCK_VOXELS] = volume.tsdf.block_slice(b).try_into().unwrap();
+            enum BlockView<'a> {
+                Standard {
+                    tsdf: &'a [i16; BLOCK_VOXELS],
+                    weight: &'a [u16; BLOCK_VOXELS],
+                    all_tsdf: &'a Paged<i16>,
+                    all_weight: &'a Paged<u16>,
+                },
+                Compact8 {
+                    tsdf: &'a [i8; BLOCK_VOXELS],
+                    weight: &'a [u8; BLOCK_VOXELS],
+                    all_tsdf: &'a Paged<i8>,
+                    all_weight: &'a Paged<u8>,
+                },
+            }
+            let view = match &volume.data {
+                VoxelData::Standard { tsdf, weight, .. } => BlockView::Standard {
+                    tsdf: tsdf.block_slice(b).try_into().unwrap(),
+                    weight: weight.block_slice(b).try_into().unwrap(),
+                    all_tsdf: tsdf,
+                    all_weight: weight,
+                },
+                VoxelData::Compact8 { tsdf, weight } => BlockView::Compact8 {
+                    tsdf: tsdf.block_slice(b).try_into().unwrap(),
+                    weight: weight.block_slice(b).try_into().unwrap(),
+                    all_tsdf: tsdf,
+                    all_weight: weight,
+                },
+            };
             let neighbours = &volume.neighbours[b];
             let bx0 = cell[0] * BLOCK_SIDE as i32;
             let by0 = cell[1] * BLOCK_SIDE as i32;
@@ -417,60 +444,142 @@ fn march_vox(
                 let lz = rz - bz0;
                 let sample_val = if (lx as u32) < 7 && (ly as u32) < 7 && (lz as u32) < 7 {
                     let local = (lx as usize) | ((ly as usize) << 3) | ((lz as usize) << 6);
-                    if u32::from(w_slice[local]) >= min_weight_code
-                        && u32::from(w_slice[local + CORNER_OFFSETS[1]]) >= min_weight_code
-                        && u32::from(w_slice[local + CORNER_OFFSETS[2]]) >= min_weight_code
-                        && u32::from(w_slice[local + CORNER_OFFSETS[3]]) >= min_weight_code
-                        && u32::from(w_slice[local + CORNER_OFFSETS[4]]) >= min_weight_code
-                        && u32::from(w_slice[local + CORNER_OFFSETS[5]]) >= min_weight_code
-                        && u32::from(w_slice[local + CORNER_OFFSETS[6]]) >= min_weight_code
-                        && u32::from(w_slice[local + CORNER_OFFSETS[7]]) >= min_weight_code
-                    {
-                        let fx = gx - rx as f32;
-                        let fy = gy - ry as f32;
-                        let fz = gz - rz as f32;
-                        let v0 = f32::from(t_slice[local]);
-                        let v1 = f32::from(t_slice[local + CORNER_OFFSETS[1]]);
-                        let v2 = f32::from(t_slice[local + CORNER_OFFSETS[2]]);
-                        let v3 = f32::from(t_slice[local + CORNER_OFFSETS[3]]);
-                        let v4 = f32::from(t_slice[local + CORNER_OFFSETS[4]]);
-                        let v5 = f32::from(t_slice[local + CORNER_OFFSETS[5]]);
-                        let v6 = f32::from(t_slice[local + CORNER_OFFSETS[6]]);
-                        let v7 = f32::from(t_slice[local + CORNER_OFFSETS[7]]);
-                        let x00 = v0 + (v1 - v0) * fx;
-                        let x10 = v2 + (v3 - v2) * fx;
-                        let x01 = v4 + (v5 - v4) * fx;
-                        let x11 = v6 + (v7 - v6) * fx;
-                        let y0 = x00 + (x10 - x00) * fy;
-                        let y1 = x01 + (x11 - x01) * fy;
-                        Some((y0 + (y1 - y0) * fz) * INV_TSDF_SCALE)
-                    } else {
-                        None
+                    match view {
+                        BlockView::Standard {
+                            tsdf: t_slice,
+                            weight: w_slice,
+                            ..
+                        } => {
+                            if u32::from(w_slice[local]) >= min_weight_code
+                                && u32::from(w_slice[local + CORNER_OFFSETS[1]]) >= min_weight_code
+                                && u32::from(w_slice[local + CORNER_OFFSETS[2]]) >= min_weight_code
+                                && u32::from(w_slice[local + CORNER_OFFSETS[3]]) >= min_weight_code
+                                && u32::from(w_slice[local + CORNER_OFFSETS[4]]) >= min_weight_code
+                                && u32::from(w_slice[local + CORNER_OFFSETS[5]]) >= min_weight_code
+                                && u32::from(w_slice[local + CORNER_OFFSETS[6]]) >= min_weight_code
+                                && u32::from(w_slice[local + CORNER_OFFSETS[7]]) >= min_weight_code
+                            {
+                                let fx = gx - rx as f32;
+                                let fy = gy - ry as f32;
+                                let fz = gz - rz as f32;
+                                let v0 = f32::from(t_slice[local]);
+                                let v1 = f32::from(t_slice[local + CORNER_OFFSETS[1]]);
+                                let v2 = f32::from(t_slice[local + CORNER_OFFSETS[2]]);
+                                let v3 = f32::from(t_slice[local + CORNER_OFFSETS[3]]);
+                                let v4 = f32::from(t_slice[local + CORNER_OFFSETS[4]]);
+                                let v5 = f32::from(t_slice[local + CORNER_OFFSETS[5]]);
+                                let v6 = f32::from(t_slice[local + CORNER_OFFSETS[6]]);
+                                let v7 = f32::from(t_slice[local + CORNER_OFFSETS[7]]);
+                                let x00 = v0 + (v1 - v0) * fx;
+                                let x10 = v2 + (v3 - v2) * fx;
+                                let x01 = v4 + (v5 - v4) * fx;
+                                let x11 = v6 + (v7 - v6) * fx;
+                                let y0 = x00 + (x10 - x00) * fy;
+                                let y1 = x01 + (x11 - x01) * fy;
+                                Some((y0 + (y1 - y0) * fz) * INV_TSDF_SCALE)
+                            } else {
+                                None
+                            }
+                        }
+                        BlockView::Compact8 {
+                            tsdf: t_slice,
+                            weight: w_slice,
+                            ..
+                        } => {
+                            if u32::from(w_slice[local]) >= min_weight_code
+                                && u32::from(w_slice[local + CORNER_OFFSETS[1]]) >= min_weight_code
+                                && u32::from(w_slice[local + CORNER_OFFSETS[2]]) >= min_weight_code
+                                && u32::from(w_slice[local + CORNER_OFFSETS[3]]) >= min_weight_code
+                                && u32::from(w_slice[local + CORNER_OFFSETS[4]]) >= min_weight_code
+                                && u32::from(w_slice[local + CORNER_OFFSETS[5]]) >= min_weight_code
+                                && u32::from(w_slice[local + CORNER_OFFSETS[6]]) >= min_weight_code
+                                && u32::from(w_slice[local + CORNER_OFFSETS[7]]) >= min_weight_code
+                            {
+                                let fx = gx - rx as f32;
+                                let fy = gy - ry as f32;
+                                let fz = gz - rz as f32;
+                                let v0 = f32::from(t_slice[local]);
+                                let v1 = f32::from(t_slice[local + CORNER_OFFSETS[1]]);
+                                let v2 = f32::from(t_slice[local + CORNER_OFFSETS[2]]);
+                                let v3 = f32::from(t_slice[local + CORNER_OFFSETS[3]]);
+                                let v4 = f32::from(t_slice[local + CORNER_OFFSETS[4]]);
+                                let v5 = f32::from(t_slice[local + CORNER_OFFSETS[5]]);
+                                let v6 = f32::from(t_slice[local + CORNER_OFFSETS[6]]);
+                                let v7 = f32::from(t_slice[local + CORNER_OFFSETS[7]]);
+                                let x00 = v0 + (v1 - v0) * fx;
+                                let x10 = v2 + (v3 - v2) * fx;
+                                let x01 = v4 + (v5 - v4) * fx;
+                                let x11 = v6 + (v7 - v6) * fx;
+                                let y0 = x00 + (x10 - x00) * fy;
+                                let y1 = x01 + (x11 - x01) * fy;
+                                Some((y0 + (y1 - y0) * fz) * INV_TSDF8_SCALE)
+                            } else {
+                                None
+                            }
+                        }
                     }
                 } else if ((lx + 1) as u32) <= 8 && ((ly + 1) as u32) <= 8 && ((lz + 1) as u32) <= 8
                 {
                     let mut raw = [0.0f32; 8];
                     let mut ok = true;
-                    for (corner, out) in raw.iter_mut().enumerate() {
-                        let cx = lx + (corner & 1) as i32;
-                        let cy = ly + ((corner >> 1) & 1) as i32;
-                        let cz = lz + ((corner >> 2) & 1) as i32;
-                        let slot = ((cx >> 3) + 1) + 3 * ((cy >> 3) + 1) + 9 * ((cz >> 3) + 1);
-                        let nb = neighbours[slot as usize];
-                        if nb == NO_BLOCK {
-                            ok = false;
-                            break;
+                    let inv_scale = match view {
+                        BlockView::Standard {
+                            all_tsdf,
+                            all_weight,
+                            ..
+                        } => {
+                            for (corner, out) in raw.iter_mut().enumerate() {
+                                let cx = lx + (corner & 1) as i32;
+                                let cy = ly + ((corner >> 1) & 1) as i32;
+                                let cz = lz + ((corner >> 2) & 1) as i32;
+                                let slot =
+                                    ((cx >> 3) + 1) + 3 * ((cy >> 3) + 1) + 9 * ((cz >> 3) + 1);
+                                let nb = neighbours[slot as usize];
+                                if nb == NO_BLOCK {
+                                    ok = false;
+                                    break;
+                                }
+                                let idx = (nb as usize) * BLOCK_VOXELS
+                                    + ((cx & 7) as usize
+                                        | (((cy & 7) as usize) << 3)
+                                        | (((cz & 7) as usize) << 6));
+                                if u32::from(all_weight[idx]) < min_weight_code {
+                                    ok = false;
+                                    break;
+                                }
+                                *out = f32::from(all_tsdf[idx]);
+                            }
+                            INV_TSDF_SCALE
                         }
-                        let idx = (nb as usize) * BLOCK_VOXELS
-                            + ((cx & 7) as usize
-                                | (((cy & 7) as usize) << 3)
-                                | (((cz & 7) as usize) << 6));
-                        if u32::from(volume.weight[idx]) < min_weight_code {
-                            ok = false;
-                            break;
+                        BlockView::Compact8 {
+                            all_tsdf,
+                            all_weight,
+                            ..
+                        } => {
+                            for (corner, out) in raw.iter_mut().enumerate() {
+                                let cx = lx + (corner & 1) as i32;
+                                let cy = ly + ((corner >> 1) & 1) as i32;
+                                let cz = lz + ((corner >> 2) & 1) as i32;
+                                let slot =
+                                    ((cx >> 3) + 1) + 3 * ((cy >> 3) + 1) + 9 * ((cz >> 3) + 1);
+                                let nb = neighbours[slot as usize];
+                                if nb == NO_BLOCK {
+                                    ok = false;
+                                    break;
+                                }
+                                let idx = (nb as usize) * BLOCK_VOXELS
+                                    + ((cx & 7) as usize
+                                        | (((cy & 7) as usize) << 3)
+                                        | (((cz & 7) as usize) << 6));
+                                if u32::from(all_weight[idx]) < min_weight_code {
+                                    ok = false;
+                                    break;
+                                }
+                                *out = f32::from(all_tsdf[idx]);
+                            }
+                            INV_TSDF8_SCALE
                         }
-                        *out = f32::from(volume.tsdf[idx]);
-                    }
+                    };
                     if ok {
                         let fx = gx - rx as f32;
                         let fy = gy - ry as f32;
@@ -481,7 +590,7 @@ fn march_vox(
                         let x11 = raw[6] + (raw[7] - raw[6]) * fx;
                         let y0 = x00 + (x10 - x00) * fy;
                         let y1 = x01 + (x11 - x01) * fy;
-                        Some((y0 + (y1 - y0) * fz) * INV_TSDF_SCALE)
+                        Some((y0 + (y1 - y0) * fz) * inv_scale)
                     } else {
                         None
                     }
