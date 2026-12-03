@@ -74,22 +74,31 @@ const GRADIENT_SCALE: f32 = 1.0 / 1_048_576.0;
 
 #[cfg(all(feature = "x86", target_arch = "x86_64"))]
 mod avx2;
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 mod neon;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 mod rvv;
 mod scalar;
 #[cfg(all(feature = "x86", target_arch = "x86_64"))]
 mod x86;
-/// The window kernels: NEON when built for it, SSE2 on x86-64 with the
-/// `x86` feature, RVV on riscv64 with the `rvv` feature (scalar per call
-/// without V), else scalar.
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+/// The window kernels: NEON when built for it (AArch64 and ARMv7 Linux with
+/// runtime NEON detection), SSE2/AVX2 on x86-64 with the `x86` feature, RVV
+/// on riscv64 with the `rvv` feature (scalar per call without V), else scalar.
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 use self::neon as kernel;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 use self::rvv as kernel;
 #[cfg(not(any(
-    all(feature = "neon", target_arch = "aarch64"),
+    all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ),
     all(feature = "x86", target_arch = "x86_64"),
     all(feature = "rvv", target_arch = "riscv64")
 )))]
@@ -97,7 +106,10 @@ use self::scalar as kernel;
 #[cfg(all(
     feature = "x86",
     target_arch = "x86_64",
-    not(all(feature = "neon", target_arch = "aarch64"))
+    not(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))
 ))]
 use self::x86 as kernel;
 
@@ -1219,9 +1231,15 @@ fn derivative_axis(start: isize, count: usize, len: usize, out: &mut Vec<usize>)
 fn gather_pixels(src: &[u8], stride: usize, cols: &[usize], rows: &[usize], dst: &mut Vec<u8>) {
     let n = cols.len();
     dst.resize(n * rows.len(), 0);
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     neon::gather_rows_u8(src, stride, cols, rows, dst);
-    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+    #[cfg(not(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    )))]
     for (r, &y) in rows.iter().enumerate() {
         kernel::gather_row_u8(&src[y * stride..], cols, &mut dst[r * n..][..n]);
     }
@@ -1237,9 +1255,15 @@ fn gather_derivatives(
 ) {
     let n = cols.len();
     dst.resize(n * rows.len(), 0);
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     neon::gather_rows_i16(src, width, cols, rows, dst);
-    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+    #[cfg(not(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    )))]
     for (r, &y) in rows.iter().enumerate() {
         let out = &mut dst[r * n..][..n];
         if y == OUTSIDE {

@@ -384,7 +384,7 @@ The code is written or not needed. Timing or conformance waits on the board.
 
 - [ ] **F1. Uncached frames on Rockchip: copy-once path.** Written; [board: Rockchip]; needs B3 on `next`.
 - [ ] **F2. RVV kernels: what's left.** Written. Also Lab, median r2, HSV, luv_to_rgb RVV and the heat map. Timing needs [board: K230D].
-- [ ] **F3. armv7 NEON for LK and features.** Timing needs [board: Flame].
+- [ ] **F3. armv7 NEON for LK and features.** All kernels written and verified bit-exact under `qemu-arm -cpu cortex-a7` with NEON ON and `EIDOS_ARMV7_NEON=0` OFF (2026-12-03: `eidos-motion` `sparse_lucas_kanade` + `lucas_kanade_driver` ported via `eidos_frame::armv7::neon` shims including `vqtbl4q_u8`, `vpadalq_s32`, `vmlal_s16`, `vrshrn_n_s32`; `eidos-features` already covered). Timing needs [board: Flame].
 - [ ] **F4. In-order A53 and A55 NEON variants.** Written; [board: Rockchip].
 - [ ] **F5. Rockchip tiers (RK3576, RK3588S, RK3562, RK3566).** A measurement only; [board: Rockchip].
 - [ ] **F6. K230D RAM fit curve.** [board: K230D].

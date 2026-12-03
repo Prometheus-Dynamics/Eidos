@@ -42,8 +42,8 @@ macro_rules! dtypes {
         pub struct $t(f64);
     )*};
 }
-qtypes!(uint8x16_t uint16x8_t int16x8_t uint32x4_t uint64x2_t);
-dtypes!(uint8x8_t uint16x4_t uint64x1_t);
+qtypes!(uint8x16_t uint16x8_t int16x8_t uint32x4_t int32x4_t uint64x2_t int64x2_t);
+dtypes!(uint8x8_t uint16x4_t int16x4_t uint64x1_t);
 
 /// Four single-precision lanes, computed on VFP.
 #[derive(Clone, Copy)]
@@ -128,10 +128,13 @@ macro_rules! bin_d {
 
 bin_q! {
     vabdq_u8: uint8x16_t => "vabd.u8";
+    vaddq_u8: uint8x16_t => "vadd.i8";
     vaddq_s16: int16x8_t => "vadd.i16";
     vaddq_u16: uint16x8_t => "vadd.i16";
+    vaddq_s32: int32x4_t => "vadd.i32";
     vaddq_u32: uint32x4_t => "vadd.i32";
     vandq_u8: uint8x16_t => "vand";
+    vandq_s16: int16x8_t => "vand";
     vandq_u16: uint16x8_t => "vand";
     vbicq_u8: uint8x16_t => "vbic";
     vbicq_u16: uint16x8_t => "vbic";
@@ -146,6 +149,7 @@ bin_q! {
     vsubq_s16: int16x8_t => "vsub.i16";
     vsubq_u16: uint16x8_t => "vsub.i16";
     vsubq_u32: uint32x4_t => "vsub.i32";
+    vmulq_s16: int16x8_t => "vmul.i16";
     vmulq_u16: uint16x8_t => "vmul.i16";
     vmulq_u32: uint32x4_t => "vmul.i32";
 }
@@ -189,14 +193,49 @@ pub unsafe fn vqtbl1q_u8(t: uint8x16_t, idx: uint8x16_t) -> uint8x16_t {
     unsafe {
         asm!(
             ".fpu neon",
-            "vtbl.8 {o0}, {{d16, d17}}, {i0}",
-            "vtbl.8 {o1}, {{d16, d17}}, {i1}",
+            "vtbl.8 d18, {{d16, d17}}, {i0}",
+            "vtbl.8 d19, {{d16, d17}}, {i1}",
             in("d16") t.0,
             in("d17") t.1,
             i0 = in(dreg) idx.0,
             i1 = in(dreg) idx.1,
-            o0 = lateout(dreg) o0,
-            o1 = lateout(dreg) o1,
+            out("d18") o0,
+            out("d19") o1,
+            options(pure, nomem, nostack, preserves_flags),
+        );
+    }
+    uint8x16_t(o0, o1)
+}
+
+/// 64-byte table lookup: `vtbl.8` over the low 32 bytes (`d16..d19`), then
+/// `vtbx.8` over the high 32 bytes (`d20..d23`) with indices shifted by `-32`.
+/// Matches AArch64 `vqtbl4q_u8` for all 256 byte indices (lanes `>= 64` zero).
+#[inline(always)]
+pub unsafe fn vqtbl4q_u8(t: uint8x16x4_t, idx: uint8x16_t) -> uint8x16_t {
+    let shift = unsafe { vdupq_n_u8(32) };
+    let hi_idx = unsafe { vsubq_u8(idx, shift) };
+    let (o0, o1): (f64, f64);
+    unsafe {
+        asm!(
+            ".fpu neon",
+            "vtbl.8 d24, {{d16, d17, d18, d19}}, {i0}",
+            "vtbl.8 d25, {{d16, d17, d18, d19}}, {i1}",
+            "vtbx.8 d24, {{d20, d21, d22, d23}}, {hi0}",
+            "vtbx.8 d25, {{d20, d21, d22, d23}}, {hi1}",
+            in("d16") t.0.0,
+            in("d17") t.0.1,
+            in("d18") t.1.0,
+            in("d19") t.1.1,
+            in("d20") t.2.0,
+            in("d21") t.2.1,
+            in("d22") t.3.0,
+            in("d23") t.3.1,
+            i0 = in(dreg) idx.0,
+            i1 = in(dreg) idx.1,
+            hi0 = in(dreg) hi_idx.0,
+            hi1 = in(dreg) hi_idx.1,
+            out("d24") o0,
+            out("d25") o1,
             options(pure, nomem, nostack, preserves_flags),
         );
     }
@@ -274,12 +313,12 @@ pub unsafe fn vmvnq_u8(a: uint8x16_t) -> uint8x16_t {
 
 /// `vpadal` into an accumulator half (in place).
 macro_rules! padal {
-    ($acc:expr, $a:expr) => {{
+    ($ins:literal, $acc:expr, $a:expr) => {{
         let o: f64;
         unsafe {
             asm!(
                 ".fpu neon",
-                "vpadal.u8 {acc}, {a}",
+                concat!($ins, " {acc}, {a}"),
                 acc = inout(dreg) $acc => o, a = in(dreg) $a,
                 options(pure, nomem, nostack, preserves_flags),
             );
@@ -290,12 +329,17 @@ macro_rules! padal {
 
 #[inline(always)]
 pub unsafe fn vpadalq_u8(acc: uint16x8_t, a: uint8x16_t) -> uint16x8_t {
-    uint16x8_t(padal!(acc.0, a.0), padal!(acc.1, a.1))
+    uint16x8_t(padal!("vpadal.u8", acc.0, a.0), padal!("vpadal.u8", acc.1, a.1))
 }
 
 #[inline(always)]
 pub unsafe fn vpadal_u8(acc: uint16x4_t, a: uint8x8_t) -> uint16x4_t {
-    uint16x4_t(padal!(acc.0, a.0))
+    uint16x4_t(padal!("vpadal.u8", acc.0, a.0))
+}
+
+#[inline(always)]
+pub unsafe fn vpadalq_s32(acc: int64x2_t, a: int32x4_t) -> int64x2_t {
+    int64x2_t(padal!("vpadal.s32", acc.0, a.0), padal!("vpadal.s32", acc.1, a.1))
 }
 
 // ---------------------------------------------------------------------------
@@ -432,6 +476,17 @@ pub unsafe fn vaddvq_u16(a: uint16x8_t) -> u16 {
         "vmov.u16 {r}, d16[0]"
     ) as u16
 }
+/// Wrapping sum of the four `u32` lanes.
+#[inline(always)]
+pub unsafe fn vaddvq_u32(a: uint32x4_t) -> u32 {
+    let s = d3!("vadd.i32", a.0, a.1);
+    reduce_d!(s, "vpadd.i32 d16, d16, d16", "vmov.32 {r}, d16[0]")
+}
+/// Wrapping sum of the two `i64` lanes.
+#[inline(always)]
+pub unsafe fn vaddvq_s64(a: int64x2_t) -> i64 {
+    (a.0.to_bits() as i64).wrapping_add(a.1.to_bits() as i64)
+}
 /// Sum of the sixteen `u8` lanes as `u16`.
 #[inline(always)]
 pub unsafe fn vaddlvq_u8(a: uint8x16_t) -> u16 {
@@ -483,6 +538,7 @@ macro_rules! halves {
 halves! {
     uint8x16_t: uint8x8_t, vget_low_u8, vget_high_u8, vcombine_u8;
     uint16x8_t: uint16x4_t, vget_low_u16, vget_high_u16, vcombine_u16;
+    int16x8_t: int16x4_t, vget_low_s16, vget_high_s16, vcombine_s16;
 }
 
 macro_rules! reinterpret_q {
@@ -494,6 +550,7 @@ macro_rules! reinterpret_q {
     )*};
 }
 reinterpret_q! {
+    vreinterpretq_s16_u8: uint8x16_t -> int16x8_t;
     vreinterpretq_s16_u16: uint16x8_t -> int16x8_t;
     vreinterpretq_u16_s16: int16x8_t -> uint16x8_t;
     vreinterpretq_u16_u8: uint8x16_t -> uint16x8_t;
@@ -565,6 +622,10 @@ pub unsafe fn vdup_n_u16(value: u16) -> uint16x4_t {
     uint16x4_t(dup!("vdup.16", u32::from(value)))
 }
 #[inline(always)]
+pub unsafe fn vdup_n_s16(value: i16) -> int16x4_t {
+    int16x4_t(dup!("vdup.16", u32::from(value as u16)))
+}
+#[inline(always)]
 pub unsafe fn vdupq_n_u8(value: u8) -> uint8x16_t {
     let d = dup!("vdup.8", u32::from(value));
     uint8x16_t(d, d)
@@ -585,9 +646,19 @@ pub unsafe fn vdupq_n_u32(value: u32) -> uint32x4_t {
     uint32x4_t(d, d)
 }
 #[inline(always)]
+pub unsafe fn vdupq_n_s32(value: i32) -> int32x4_t {
+    let d = dup!("vdup.32", value as u32);
+    int32x4_t(d, d)
+}
+#[inline(always)]
 pub unsafe fn vdupq_n_u64(value: u64) -> uint64x2_t {
     let d = f64::from_bits(value);
     uint64x2_t(d, d)
+}
+#[inline(always)]
+pub unsafe fn vdupq_n_s64(value: i64) -> int64x2_t {
+    let d = f64::from_bits(value as u64);
+    int64x2_t(d, d)
 }
 #[inline(always)]
 pub unsafe fn vdupq_n_f32(value: f32) -> float32x4_t {
@@ -666,7 +737,19 @@ macro_rules! load_store_q {
 load_store_q! {
     uint8x16_t, u8, vld1q_u8, vst1q_u8;
     uint16x8_t, u16, vld1q_u16, vst1q_u16;
+    int16x8_t, i16, vld1q_s16, vst1q_s16;
     uint32x4_t, u32, vld1q_u32, vst1q_u32;
+}
+#[inline(always)]
+pub unsafe fn vld1q_u8_x4(p: *const u8) -> uint8x16x4_t {
+    unsafe {
+        uint8x16x4_t(
+            vld1q_u8(p),
+            vld1q_u8(p.add(16)),
+            vld1q_u8(p.add(32)),
+            vld1q_u8(p.add(48)),
+        )
+    }
 }
 #[inline(always)]
 pub unsafe fn vld1_u8(p: *const u8) -> uint8x8_t {
@@ -840,9 +923,19 @@ pub unsafe fn vmovl_u16(a: uint16x4_t) -> uint32x4_t {
     uint32x4_t(o0, o1)
 }
 #[inline(always)]
+pub unsafe fn vaddl_u8(a: uint8x8_t, b: uint8x8_t) -> uint16x8_t {
+    let (o0, o1) = widen!("vaddl.u8", a.0, b.0);
+    uint16x8_t(o0, o1)
+}
+#[inline(always)]
 pub unsafe fn vmull_u8(a: uint8x8_t, b: uint8x8_t) -> uint16x8_t {
     let (o0, o1) = widen!("vmull.u8", a.0, b.0);
     uint16x8_t(o0, o1)
+}
+#[inline(always)]
+pub unsafe fn vmull_s16(a: int16x4_t, b: int16x4_t) -> int32x4_t {
+    let (o0, o1) = widen!("vmull.s16", a.0, b.0);
+    int32x4_t(o0, o1)
 }
 #[inline(always)]
 pub unsafe fn vmull_u16(a: uint16x4_t, b: uint16x4_t) -> uint32x4_t {
@@ -885,6 +978,11 @@ macro_rules! mlal {
 pub unsafe fn vmlal_u8(acc: uint16x8_t, a: uint8x8_t, b: uint8x8_t) -> uint16x8_t {
     let (o0, o1) = mlal!("vmlal.u8", acc, a.0, b.0);
     uint16x8_t(o0, o1)
+}
+#[inline(always)]
+pub unsafe fn vmlal_s16(acc: int32x4_t, a: int16x4_t, b: int16x4_t) -> int32x4_t {
+    let (o0, o1) = mlal!("vmlal.s16", acc, a.0, b.0);
+    int32x4_t(o0, o1)
 }
 #[inline(always)]
 pub unsafe fn vmlal_n_u16(acc: uint32x4_t, a: uint16x4_t, b: u16) -> uint32x4_t {
@@ -971,6 +1069,10 @@ pub unsafe fn vshrn_n_u32<const N: i32>(a: uint32x4_t) -> uint16x4_t {
 #[inline(always)]
 pub unsafe fn vrshrn_n_u32<const N: i32>(a: uint32x4_t) -> uint16x4_t {
     uint16x4_t(shrn!("vrshrn.i32", a, N, [1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16]))
+}
+#[inline(always)]
+pub unsafe fn vrshrn_n_s32<const N: i32>(a: int32x4_t) -> int16x4_t {
+    int16x4_t(shrn!("vrshrn.i32", a, N, [1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16]))
 }
 
 /// An immediate shift of both halves, one arm per legal count.

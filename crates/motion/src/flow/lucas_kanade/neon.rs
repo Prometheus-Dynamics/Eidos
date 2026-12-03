@@ -1,4 +1,5 @@
 #![allow(unsafe_code)]
+#![cfg_attr(target_arch = "arm", allow(unsafe_op_in_unsafe_fn))]
 //! NEON window kernels of the sparse Lucas-Kanade tracker. The arithmetic is
 //! the scalar kernels' (`scalar.rs`) lane for lane: 14-bit weights in 16-bit
 //! lanes, widening multiply-accumulates, and rounding narrowing shifts, so
@@ -20,6 +21,7 @@
 //! 1.68 -> 1.51; absolute sum A55 10.0 -> 6.5, A76 5.03 -> 2.03 (A53 tracks
 //! the A55; docs/accel/core-classes.md).
 
+#[cfg(target_arch = "aarch64")]
 use core::arch::aarch64::{
     int16x4_t, int16x8_t, int32x4_t, vabsq_s16, vaddl_u8, vaddq_s16, vaddq_s32, vaddq_u8,
     vaddq_u16, vaddq_u32, vaddvq_s64, vaddvq_u32, vandq_s16, vcombine_s16, vcombine_u8, vdup_n_s16,
@@ -29,6 +31,30 @@ use core::arch::aarch64::{
     vreinterpretq_s16_u8, vreinterpretq_s16_u16, vreinterpretq_u16_s16, vrshrn_n_s32, vshrn_n_u16,
     vst1q_s16, vst1q_u8, vsubq_s16,
 };
+#[cfg(target_arch = "arm")]
+use eidos_frame::armv7::neon::{
+    int16x4_t, int16x8_t, int32x4_t, vabsq_s16, vaddl_u8, vaddq_s16, vaddq_s32, vaddq_u8,
+    vaddq_u16, vaddq_u32, vaddvq_s64, vaddvq_u32, vandq_s16, vcombine_s16, vcombine_u8, vdup_n_s16,
+    vdupq_n_s16, vdupq_n_s32, vdupq_n_s64, vdupq_n_u8, vdupq_n_u16, vdupq_n_u32, vget_high_s16,
+    vget_high_u8, vget_low_s16, vget_low_u8, vld1_u8, vld1q_s16, vld1q_u8, vld1q_u8_x4, vld2q_u8,
+    vmlal_s16, vmovl_u8, vmull_s16, vmulq_s16, vpadalq_s32, vpaddlq_u16, vqtbl4q_u8,
+    vreinterpretq_s16_u8, vreinterpretq_s16_u16, vreinterpretq_u16_s16, vrshrn_n_s32, vshrn_n_u16,
+    vst1q_s16, vst1q_u8, vsubq_s16,
+};
+
+/// Whether NEON is usable on the running core (architectural on AArch64;
+/// runtime `AT_HWCAP` probe on 32-bit ARM Linux).
+#[inline(always)]
+fn available() -> bool {
+    #[cfg(target_arch = "aarch64")]
+    {
+        true
+    }
+    #[cfg(target_arch = "arm")]
+    {
+        eidos_frame::armv7::available()
+    }
+}
 
 use super::{Bilinear, OUTSIDE, VALUE_SHIFT, WEIGHT_BITS, scalar};
 
@@ -53,9 +79,9 @@ pub(super) struct Taps {
 }
 
 impl Taps {
-    #[target_feature(enable = "neon")]
+    #[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
     #[inline]
-    pub(super) fn new(w: Bilinear) -> Self {
+    pub(super) unsafe fn new(w: Bilinear) -> Self {
         Self {
             w00: vdup_n_s16(w.w00 as i16),
             w01: vdup_n_s16(w.w01 as i16),
@@ -89,9 +115,9 @@ type Tap4 = [int16x8_t; 4];
 
 /// The chunk's weighted sums as two halves of four 32-bit lanes: taps `a, b`
 /// and `c, d` accumulate in separate chains, added at the end.
-#[target_feature(enable = "neon")]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 #[inline]
-fn weighted(t4: &Tap4, t: &Taps) -> (int32x4_t, int32x4_t) {
+unsafe fn weighted(t4: &Tap4, t: &Taps) -> (int32x4_t, int32x4_t) {
     let [a, b, c, d] = *t4;
     let lo = vaddq_s32(
         vmlal_s16(vmull_s16(vget_low_s16(a), t.w00), vget_low_s16(b), t.w01),
@@ -109,7 +135,7 @@ fn weighted(t4: &Tap4, t: &Taps) -> (int32x4_t, int32x4_t) {
 /// # Safety
 ///
 /// `p0` and `p1` must each be readable for nine bytes.
-#[target_feature(enable = "neon")]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 #[inline]
 unsafe fn load_pixels(p0: *const u8, p1: *const u8) -> Tap4 {
     // SAFETY: the caller guarantees nine readable bytes from each.
@@ -128,7 +154,7 @@ unsafe fn load_pixels(p0: *const u8, p1: *const u8) -> Tap4 {
 /// # Safety
 ///
 /// `p0` and `p1` must each be readable for nine elements.
-#[target_feature(enable = "neon")]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 #[inline]
 unsafe fn load_planes(p0: *const i16, p1: *const i16) -> Tap4 {
     // SAFETY: the caller guarantees nine readable elements from each.
@@ -142,9 +168,9 @@ unsafe fn load_planes(p0: *const i16, p1: *const i16) -> Tap4 {
     }
 }
 
-#[target_feature(enable = "neon")]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 #[inline]
-fn narrow<const SHIFT: i32>(sums: (int32x4_t, int32x4_t)) -> int16x8_t {
+unsafe fn narrow<const SHIFT: i32>(sums: (int32x4_t, int32x4_t)) -> int16x8_t {
     vcombine_s16(vrshrn_n_s32::<SHIFT>(sums.0), vrshrn_n_s32::<SHIFT>(sums.1))
 }
 
@@ -178,7 +204,7 @@ pub(super) fn interp_window_pixels(
     w: Bilinear,
     out: &mut [i16],
 ) {
-    if size < LANES {
+    if !available() || size < LANES {
         return scalar::interp_window_pixels(src, stride, origin, size, w, out);
     }
     check_window(src.len(), stride, origin, size);
@@ -188,7 +214,7 @@ pub(super) fn interp_window_pixels(
     unsafe { interp_window_pixels_neon(src, stride, origin, size, w, out) }
 }
 
-#[target_feature(enable = "neon")]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 unsafe fn interp_window_pixels_neon(
     src: &[u8],
     stride: usize,
@@ -197,7 +223,8 @@ unsafe fn interp_window_pixels_neon(
     w: Bilinear,
     out: &mut [i16],
 ) {
-    let taps = Taps::new(w);
+    // SAFETY: NEON was checked via `available()`.
+    let taps = unsafe { Taps::new(w) };
     for wy in 0..size {
         let top = origin + wy * stride;
         let row = &mut out[wy * size..][..size];
@@ -226,7 +253,7 @@ pub(super) fn interp_window_planes(
     w: Bilinear,
     out: &mut [i16],
 ) {
-    if size < LANES {
+    if !available() || size < LANES {
         return scalar::interp_window_planes(src, stride, origin, size, w, out);
     }
     check_window(src.len(), stride, origin, size);
@@ -235,7 +262,7 @@ pub(super) fn interp_window_planes(
     unsafe { interp_window_planes_neon(src, stride, origin, size, w, out) }
 }
 
-#[target_feature(enable = "neon")]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 unsafe fn interp_window_planes_neon(
     src: &[i16],
     stride: usize,
@@ -244,7 +271,8 @@ unsafe fn interp_window_planes_neon(
     w: Bilinear,
     out: &mut [i16],
 ) {
-    let taps = Taps::new(w);
+    // SAFETY: NEON was checked via `available()`.
+    let taps = unsafe { Taps::new(w) };
     for wy in 0..size {
         let top = origin + wy * stride;
         let row = &mut out[wy * size..][..size];
@@ -275,7 +303,7 @@ pub(super) fn difference_window(
     values: &[i16],
     out: &mut [i16],
 ) {
-    if size < LANES {
+    if !available() || size < LANES {
         return scalar::difference_window(src, stride, origin, size, w, values, out);
     }
     check_window(src.len(), stride, origin, size);
@@ -285,7 +313,7 @@ pub(super) fn difference_window(
     unsafe { difference_window_neon(src, stride, origin, size, w, values, out) }
 }
 
-#[target_feature(enable = "neon")]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 unsafe fn difference_window_neon(
     src: &[u8],
     stride: usize,
@@ -295,7 +323,8 @@ unsafe fn difference_window_neon(
     values: &[i16],
     out: &mut [i16],
 ) {
-    let taps = Taps::new(w);
+    // SAFETY: NEON was checked via `available()`.
+    let taps = unsafe { Taps::new(w) };
     for wy in 0..size {
         let top = origin + wy * stride;
         let base = wy * size;
@@ -343,7 +372,7 @@ pub(super) fn difference_dot2(
     dy: &[i16],
     scratch: &mut [i16],
 ) -> (i64, i64) {
-    if !(LANES..=192).contains(&size) {
+    if !available() || !(LANES..=192).contains(&size) {
         return scalar::difference_dot2(src, stride, origin, size, w, values, dx, dy, scratch);
     }
     check_window(src.len(), stride, origin, size);
@@ -355,7 +384,7 @@ pub(super) fn difference_dot2(
 
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-#[target_feature(enable = "neon")]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 unsafe fn difference_dot2_neon(
     src: &[u8],
     stride: usize,
@@ -366,7 +395,8 @@ unsafe fn difference_dot2_neon(
     dx: &[i16],
     dy: &[i16],
 ) -> (i64, i64) {
-    let taps = Taps::new(w);
+    // SAFETY: NEON was checked via `available()`.
+    let taps = unsafe { Taps::new(w) };
     let rem = size % LANES;
     let last = size - LANES;
     // SAFETY: `rem < 8`, `TAIL_MASK_8[rem]` holds 8 `i16`.
@@ -433,7 +463,7 @@ pub(super) fn difference_abs_sum(
     values: &[i16],
     scratch: &mut [i16],
 ) -> i64 {
-    if size < LANES {
+    if !available() || size < LANES {
         return scalar::difference_abs_sum(src, stride, origin, size, w, values, scratch);
     }
     check_window(src.len(), stride, origin, size);
@@ -443,7 +473,7 @@ pub(super) fn difference_abs_sum(
 }
 
 #[inline(never)]
-#[target_feature(enable = "neon")]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 unsafe fn difference_abs_sum_neon(
     src: &[u8],
     stride: usize,
@@ -452,7 +482,8 @@ unsafe fn difference_abs_sum_neon(
     w: Bilinear,
     values: &[i16],
 ) -> i64 {
-    let taps = Taps::new(w);
+    // SAFETY: NEON was checked via `available()`.
+    let taps = unsafe { Taps::new(w) };
     let rem = size % LANES;
     let last = size - LANES;
     // SAFETY: `rem < 8`, `TAIL_MASK_8[rem]` holds 8 `i16`.
@@ -489,6 +520,9 @@ unsafe fn difference_abs_sum_neon(
 
 /// The Gram sums of two windows (see [`scalar::gram`]), one pass.
 pub(super) fn gram(a: &[i16], b: &[i16]) -> (i64, i64, i64) {
+    if !available() {
+        return scalar::gram(a, b);
+    }
     let n = a.len().min(b.len());
     let full = n - n % LANES;
     // SAFETY: NEON is part of the AArch64 baseline; `full` elements of both
@@ -505,7 +539,7 @@ pub(super) fn gram(a: &[i16], b: &[i16]) -> (i64, i64, i64) {
 /// [`gram`] over whole chunks: two chunks a step into two accumulator sets
 /// (halving each accumulate chain), merged and flushed to 64 bits every
 /// [`DOT_FLUSH_CHUNKS`] chunks in all, so the 32-bit sums stay exact.
-#[target_feature(enable = "neon")]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 unsafe fn gram_neon(a: &[i16], b: &[i16]) -> (i64, i64, i64) {
     let chunks = a.len() / LANES;
     let (mut txx, mut txy, mut tyy) = (vdupq_n_s64(0), vdupq_n_s64(0), vdupq_n_s64(0));
@@ -550,6 +584,9 @@ unsafe fn gram_neon(a: &[i16], b: &[i16]) -> (i64, i64, i64) {
 /// [`scalar::dot2`]), one pass over `a`.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn dot2(a: &[i16], x: &[i16], y: &[i16]) -> (i64, i64) {
+    if !available() {
+        return scalar::dot2(a, x, y);
+    }
     let n = a.len().min(x.len()).min(y.len());
     let full = n - n % LANES;
     // SAFETY: NEON is part of the AArch64 baseline; `full` elements of each
@@ -563,7 +600,7 @@ pub(super) fn dot2(a: &[i16], x: &[i16], y: &[i16]) -> (i64, i64) {
 }
 
 /// [`dot2`] over whole chunks, in two accumulator sets as [`gram_neon`].
-#[target_feature(enable = "neon")]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 unsafe fn dot2_neon(a: &[i16], x: &[i16], y: &[i16]) -> (i64, i64) {
     let chunks = a.len() / LANES;
     let (mut tx, mut ty) = (vdupq_n_s64(0), vdupq_n_s64(0));
@@ -606,6 +643,9 @@ unsafe fn dot2_neon(a: &[i16], x: &[i16], y: &[i16]) -> (i64, i64) {
 /// The exact sum of absolute values.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn abs_sum(a: &[i16]) -> i64 {
+    if !available() {
+        return scalar::abs_sum(a);
+    }
     let full = a.len() - a.len() % LANES;
     // SAFETY: NEON is part of the AArch64 baseline.
     let head = unsafe { abs_sum_neon(&a[..full]) };
@@ -614,7 +654,7 @@ pub(super) fn abs_sum(a: &[i16]) -> i64 {
 
 /// Absolute values (at most 2^13) paired into 32-bit lanes and summed in two
 /// accumulators, two chunks a step; a window's sum stays far below 2^32.
-#[target_feature(enable = "neon")]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 unsafe fn abs_sum_neon(a: &[i16]) -> u64 {
     let (mut acc0, mut acc1) = (vdupq_n_u32(0), vdupq_n_u32(0));
     let mut i = 0;
@@ -641,7 +681,7 @@ unsafe fn abs_sum_neon(a: &[i16]) -> u64 {
 /// One output row of the 2x2 area reduction, 16 outputs a step.
 pub(super) fn reduce_row(top: &[u8], bottom: &[u8], out: &mut [u8]) {
     let width = out.len();
-    if width < 16 {
+    if !available() || width < 16 {
         return scalar::reduce_row(top, bottom, out);
     }
     assert!(top.len() >= 2 * width && bottom.len() >= 2 * width);
@@ -649,7 +689,7 @@ pub(super) fn reduce_row(top: &[u8], bottom: &[u8], out: &mut [u8]) {
     unsafe { reduce_row_neon(top, bottom, out) }
 }
 
-#[target_feature(enable = "neon")]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 unsafe fn reduce_row_neon(top: &[u8], bottom: &[u8], out: &mut [u8]) {
     let width = out.len();
     let mut start = 0;
@@ -692,7 +732,7 @@ pub(super) fn scharr_vertical(
     diff: &mut [i16],
 ) {
     let width = smooth.len();
-    if width < LANES {
+    if !available() || width < LANES {
         return scalar::scharr_vertical(above, row, below, smooth, diff);
     }
     assert!(above.len() >= width && row.len() >= width && below.len() >= width);
@@ -701,7 +741,7 @@ pub(super) fn scharr_vertical(
     unsafe { scharr_vertical_neon(above, row, below, smooth, diff) }
 }
 
-#[target_feature(enable = "neon")]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 unsafe fn scharr_vertical_neon(
     above: &[u8],
     row: &[u8],
@@ -734,7 +774,7 @@ pub(super) fn scharr_horizontal(
     out_y: &mut [i16],
 ) {
     let width = smooth.len();
-    if width < LANES + 2 {
+    if !available() || width < LANES + 2 {
         return scalar::scharr_horizontal(smooth, diff, out_x, out_y);
     }
     assert!(diff.len() >= width && out_x.len() >= width && out_y.len() >= width);
@@ -742,7 +782,7 @@ pub(super) fn scharr_horizontal(
     unsafe { scharr_horizontal_neon(smooth, diff, out_x, out_y) }
 }
 
-#[target_feature(enable = "neon")]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 unsafe fn scharr_horizontal_neon(
     smooth: &[i16],
     diff: &[i16],
@@ -794,9 +834,13 @@ pub(super) fn gather_rows_u8(
     dst: &mut [u8],
 ) {
     let n = cols.len();
-    let fits = match span(cols, usize::MAX) {
-        Some((lo, hi)) if hi - lo < 64 && n <= 64 => Some(lo),
-        _ => None,
+    let fits = if available() {
+        match span(cols, usize::MAX) {
+            Some((lo, hi)) if hi - lo < 64 && n <= 64 => Some(lo),
+            _ => None,
+        }
+    } else {
+        None
     };
     let Some(lo) = fits else {
         for (r, &y) in rows.iter().enumerate() {
@@ -808,12 +852,12 @@ pub(super) fn gather_rows_u8(
     for (o, &c) in offsets.iter_mut().zip(cols) {
         *o = (c - lo) as u8;
     }
-    // SAFETY: NEON is part of the AArch64 baseline.
+    // SAFETY: NEON was checked via `available()`.
     unsafe { gather_rows_u8_neon(src, stride, lo, &offsets, cols, rows, dst) }
 }
 
-#[target_feature(enable = "neon")]
-fn gather_rows_u8_neon(
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
+unsafe fn gather_rows_u8_neon(
     src: &[u8],
     stride: usize,
     lo: usize,
@@ -886,9 +930,13 @@ pub(super) fn gather_rows_i16(
     dst: &mut [i16],
 ) {
     let n = cols.len();
-    let fits = match span(cols, OUTSIDE) {
-        Some((lo, hi)) if hi - lo < 32 && n <= 64 && width >= 32 => Some(lo),
-        _ => None,
+    let fits = if available() {
+        match span(cols, OUTSIDE) {
+            Some((lo, hi)) if hi - lo < 32 && n <= 64 && width >= 32 => Some(lo),
+            _ => None,
+        }
+    } else {
+        None
     };
     let Some(lo) = fits else {
         for (r, &y) in rows.iter().enumerate() {
@@ -909,12 +957,12 @@ pub(super) fn gather_rows_i16(
             offsets[2 * k + 1] = byte + 1;
         }
     }
-    // SAFETY: NEON is part of the AArch64 baseline.
+    // SAFETY: NEON was checked via `available()`.
     unsafe { gather_rows_i16_neon(src, width, lo, &offsets, n, rows, dst) }
 }
 
-#[target_feature(enable = "neon")]
-fn gather_rows_i16_neon(
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
+unsafe fn gather_rows_i16_neon(
     src: &[i16],
     width: usize,
     lo: usize,
@@ -1021,7 +1069,7 @@ mod tests {
     fn window_kernels_match_scalar_exactly() {
         crate::accel::conform(
             "eidos.motion.sparse_lucas_kanade",
-            daedalus_accel::Backend::Neon64,
+            crate::accel::neon_backend(),
             || {
                 let mut rng = Lcg(7);
                 for size in (1..=30).chain([41, 64]) {
@@ -1075,7 +1123,7 @@ mod tests {
     fn gram_stays_exact_at_the_flush_bound() {
         crate::accel::conform(
             "eidos.motion.sparse_lucas_kanade",
-            daedalus_accel::Backend::Neon64,
+            crate::accel::neon_backend(),
             || {
                 // Every product at the extreme 8160 * 8160, over several flush
                 // blocks and odd chunk counts.
@@ -1129,7 +1177,7 @@ mod tests {
     fn border_gathers_match_scalar_exactly() {
         crate::accel::conform(
             "eidos.motion.lucas_kanade_driver",
-            daedalus_accel::Backend::Neon64,
+            crate::accel::neon_backend(),
             || {
                 let mut rng = Lcg(23);
                 for width in [1usize, 2, 7, 16, 31, 32, 33, 64, 65, 80, 200] {
