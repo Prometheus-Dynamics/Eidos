@@ -23,13 +23,17 @@ use eidos_frame::BorrowedLuma;
 
 use crate::EidosResult;
 use crate::image::reflect101;
-use crate::route::{self, Route};
+#[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
+use crate::route;
+use crate::route::Route;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 use eidos_core::{CvBackendKind, EidosError};
 
 #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
 mod armv7;
+#[cfg(any(test, all(target_pointer_width = "32", not(target_os = "linux"))))]
+pub(crate) mod f32_path;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
@@ -41,7 +45,7 @@ mod x86;
 #[cfg(all(feature = "x86", target_arch = "x86_64"))]
 mod x86_sums;
 
-/// Largest block size: keeps the `f64` box sums exact.
+/// Largest block size: keeps both the `f64` and `i32` box sums exact.
 pub const MAX_BLOCK_SIZE: u32 = 31;
 
 /// The response a corner map holds.
@@ -54,6 +58,7 @@ pub enum CornerMeasure {
 }
 
 /// Row buffers of one response map.
+#[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
 #[derive(Debug, Default)]
 pub(crate) struct ResponseScratch {
     /// Gradient products of one row, `width + 2 * radius` each (borders
@@ -63,6 +68,13 @@ pub(crate) struct ResponseScratch {
     row_sums: [Vec<f64>; 3],
     /// The column running sums per product.
     column_sums: [Vec<f64>; 3],
+}
+
+/// Row buffers of one response map on 32-bit targets without hardware `f64`.
+#[cfg(all(target_pointer_width = "32", not(target_os = "linux")))]
+#[derive(Debug, Default)]
+pub(crate) struct ResponseScratch {
+    f32: f32_path::F32ResponseScratch,
 }
 
 /// Buffers of [`min_eigen_peaks`]: the derivative products of the image's
@@ -249,22 +261,39 @@ pub(crate) fn min_eigen_peaks(
         ..
     } = &mut *scratch;
     let exact = |x: usize, y: usize| {
-        let mut sums = [0.0f64; 3];
-        for dy in -1..=1isize {
-            let r = reflect101(y as isize + dy, height) * width;
-            for dx in -1..=1isize {
-                let k = r + reflect101(x as isize + dx, width);
-                for (sum, c) in sums.iter_mut().zip(cov.iter()) {
-                    *sum += f64::from(c[k]);
+        #[cfg(all(target_pointer_width = "32", not(target_os = "linux")))]
+        {
+            let mut sums = [0.0f32; 3];
+            for dy in -1..=1isize {
+                let r = reflect101(y as isize + dy, height) * width;
+                for dx in -1..=1isize {
+                    let k = r + reflect101(x as isize + dx, width);
+                    for (sum, c) in sums.iter_mut().zip(cov.iter()) {
+                        *sum += c[k];
+                    }
                 }
             }
+            respond(sums[0], sums[1], sums[2], CornerMeasure::MinEigenValue)
         }
-        respond(
-            sums[0] as f32,
-            sums[1] as f32,
-            sums[2] as f32,
-            CornerMeasure::MinEigenValue,
-        )
+        #[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
+        {
+            let mut sums = [0.0f64; 3];
+            for dy in -1..=1isize {
+                let r = reflect101(y as isize + dy, height) * width;
+                for dx in -1..=1isize {
+                    let k = r + reflect101(x as isize + dx, width);
+                    for (sum, c) in sums.iter_mut().zip(cov.iter()) {
+                        *sum += f64::from(c[k]);
+                    }
+                }
+            }
+            respond(
+                sums[0] as f32,
+                sums[1] as f32,
+                sums[2] as f32,
+                CornerMeasure::MinEigenValue,
+            )
+        }
     };
     // The interior columns of the ring, where the bound reads no reflected
     // sum.
@@ -330,7 +359,7 @@ pub(crate) fn min_eigen_peaks(
 
 /// The derivative scale of [`response_map`] for `block_size`.
 fn derivative_scale(block_size: u32) -> f32 {
-    (1.0 / (4.0 * f64::from(block_size) * 255.0)) as f32
+    1.0f32 / (4.0 * (block_size * 255) as f32)
 }
 
 /// `cornerMinEigenVal(image, block_size, 3)` into `out` (row-major,
@@ -382,6 +411,7 @@ pub(crate) fn validate_block_size(block_size: u32) -> EidosResult<()> {
 
 /// The response map of `image` into `out`; returns the backend that wrote
 /// most of it.
+#[allow(unused_variables)]
 pub(crate) fn response_map(
     image: &BorrowedLuma<'_>,
     block_size: u32,
@@ -391,25 +421,38 @@ pub(crate) fn response_map(
     out: &mut Vec<f32>,
 ) -> EidosResult<CvBackendKind> {
     validate_block_size(block_size)?;
-    let scale = derivative_scale(block_size);
-    let height = image.height();
-    let products = |y: usize, out: [&mut [f32]; 3]| {
-        let rows = [
-            image.line(reflect101(y as isize - 1, height)),
-            image.line(y),
-            image.line(reflect101(y as isize + 1, height)),
-        ];
-        cov_row(rows, scale, out, route);
-    };
-    Ok(response_rows(
-        (image.width(), height),
-        block_size,
-        measure,
-        scratch,
-        route,
-        out,
-        products,
-    ))
+    #[cfg(all(target_pointer_width = "32", not(target_os = "linux")))]
+    {
+        return Ok(f32_path::response_map_f32(
+            image,
+            block_size,
+            measure,
+            &mut scratch.f32,
+            out,
+        ));
+    }
+    #[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
+    {
+        let scale = derivative_scale(block_size);
+        let height = image.height();
+        let products = |y: usize, out: [&mut [f32]; 3]| {
+            let rows = [
+                image.line(reflect101(y as isize - 1, height)),
+                image.line(y),
+                image.line(reflect101(y as isize + 1, height)),
+            ];
+            cov_row(rows, scale, out, route);
+        };
+        Ok(response_rows(
+            (image.width(), height),
+            block_size,
+            measure,
+            scratch,
+            route,
+            out,
+            products,
+        ))
+    }
 }
 
 /// The response map of `image` streamed a row at a time: row `y` goes into
@@ -417,6 +460,7 @@ pub(crate) fn response_map(
 /// and `on_row(y, ring)` runs after it is written. The values are
 /// [`response_map`]'s, bit for bit; a caller that needs only a few rows at a
 /// time holds those instead of the whole map.
+#[allow(unused_variables)]
 pub(crate) fn response_map_rows(
     image: &BorrowedLuma<'_>,
     block_size: u32,
@@ -427,31 +471,46 @@ pub(crate) fn response_map_rows(
     on_row: impl FnMut(usize, &[f32]),
 ) -> EidosResult<CvBackendKind> {
     validate_block_size(block_size)?;
-    let scale = derivative_scale(block_size);
-    let height = image.height();
-    let products = |y: usize, out: [&mut [f32]; 3]| {
-        let rows = [
-            image.line(reflect101(y as isize - 1, height)),
-            image.line(y),
-            image.line(reflect101(y as isize + 1, height)),
-        ];
-        cov_row(rows, scale, out, route);
-    };
-    Ok(response_ring(
-        (image.width(), height),
-        block_size,
-        measure,
-        scratch,
-        route,
-        (ring, ring_rows),
-        products,
-        on_row,
-    ))
+    #[cfg(all(target_pointer_width = "32", not(target_os = "linux")))]
+    {
+        return Ok(f32_path::response_ring_f32(
+            image,
+            block_size,
+            measure,
+            &mut scratch.f32,
+            (ring, ring_rows),
+            on_row,
+        ));
+    }
+    #[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
+    {
+        let scale = derivative_scale(block_size);
+        let height = image.height();
+        let products = |y: usize, out: [&mut [f32]; 3]| {
+            let rows = [
+                image.line(reflect101(y as isize - 1, height)),
+                image.line(y),
+                image.line(reflect101(y as isize + 1, height)),
+            ];
+            cov_row(rows, scale, out, route);
+        };
+        Ok(response_ring(
+            (image.width(), height),
+            block_size,
+            measure,
+            scratch,
+            route,
+            (ring, ring_rows),
+            products,
+            on_row,
+        ))
+    }
 }
 
 /// The response map of the image whose derivative products are
 /// `products(y, out)` (row `y` into `out`'s three slices of the image's
 /// width), into `out`.
+#[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
 fn response_rows(
     (width, height): (usize, usize),
     block_size: u32,
@@ -477,6 +536,7 @@ fn response_rows(
 
 /// [`response_rows`] into a ring of `ring_rows` rows (row `y` in slot
 /// `y % ring_rows`), calling `on_row(y, ring)` after each row.
+#[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
 #[allow(clippy::too_many_arguments)]
 fn response_ring(
     (width, height): (usize, usize),
@@ -578,6 +638,7 @@ fn response_ring(
 
 /// The products of image row `y` summed along the row into ring slot
 /// `slot`: columns `x - radius ..= x - radius + bs - 1`, as the rows.
+#[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
 fn sum_cov_row(
     y: usize,
     slot: usize,
@@ -617,6 +678,7 @@ fn sum_cov_row(
 
 /// Fills the `radius` reflected columns on both sides of a cov row whose
 /// interior `radius..radius + width` is written.
+#[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
 fn reflect_borders(row: &mut [f32], width: usize, radius: usize) {
     for i in 1..=radius {
         row[radius - i] = row[radius + reflect101(-(i as isize), width)];
@@ -624,6 +686,7 @@ fn reflect_borders(row: &mut [f32], width: usize, radius: usize) {
     }
 }
 
+#[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
 fn has_direct_bs3(route: Route) -> bool {
     match route {
         Route::Scalar => true,
@@ -642,6 +705,7 @@ fn has_direct_bs3(route: Route) -> bool {
 /// directly in a single data-parallel pass with no serial dependency chain.
 /// For larger blocks, each sum is kept as one dependent chain of `f64` adds
 /// in OpenCV's order with vectorized entering-minus-leaving differences.
+#[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
 fn row_sums3(ext: [&[f32]; 3], bs: usize, dst: [&mut [f64]; 3]) {
     let [d0, d1, d2] = dst;
     let n = d0.len().min(d1.len()).min(d2.len());
@@ -793,6 +857,7 @@ pub(crate) fn cov_row_scalar(
 
 /// One output row: the column sums gain the newest row sums, give the
 /// response, then lose the oldest (OpenCV's `ColumnSum` order).
+#[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
 fn column_response(
     sums: [&mut [f64]; 3],
     added: [&[f64]; 3],
@@ -844,6 +909,7 @@ fn column_response(
     (done, backend)
 }
 
+#[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
 pub(crate) fn column_response_scalar(
     sums: [&mut [f64]; 3],
     added: [&[f64]; 3],
@@ -865,6 +931,7 @@ pub(crate) fn column_response_scalar(
 }
 
 /// Direct 3-row vertical sum and response for `block_size == 3`.
+#[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
 fn column_response_bs3(
     r0: [&[f64]; 3],
     r1: [&[f64]; 3],

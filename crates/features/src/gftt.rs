@@ -393,15 +393,33 @@ fn max_of(values: &[f32]) -> f32 {
 
 fn validate(config: GoodFeaturesConfig) -> EidosResult<()> {
     validate_block_size(config.block_size)?;
-    if config.quality_level.is_nan() || config.quality_level <= 0.0 {
-        return Err(EidosError::InvalidFrameDescriptor {
-            reason: "good features quality level must be positive",
-        });
+    #[cfg(all(target_pointer_width = "32", not(target_os = "linux")))]
+    {
+        let q = config.quality_level as f32;
+        if q.is_nan() || q <= 0.0 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "good features quality level must be positive",
+            });
+        }
+        let d = config.min_distance as f32;
+        if d.is_nan() || d < 0.0 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "good features minimum distance must not be negative",
+            });
+        }
     }
-    if config.min_distance.is_nan() || config.min_distance < 0.0 {
-        return Err(EidosError::InvalidFrameDescriptor {
-            reason: "good features minimum distance must not be negative",
-        });
+    #[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
+    {
+        if config.quality_level.is_nan() || config.quality_level <= 0.0 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "good features quality level must be positive",
+            });
+        }
+        if config.min_distance.is_nan() || config.min_distance < 0.0 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "good features minimum distance must not be negative",
+            });
+        }
     }
     if !config.harris_k.is_finite() {
         return Err(EidosError::InvalidFrameDescriptor {
@@ -437,7 +455,13 @@ fn good_features(
         links,
     } = scratch;
     let (width, height) = (image.width(), image.height());
+    #[cfg(all(target_pointer_width = "32", not(target_os = "linux")))]
+    let quality_f32 = config.quality_level as f32;
+    #[cfg(all(target_pointer_width = "32", not(target_os = "linux")))]
+    let threshold_of = |max: f32| max * quality_f32;
+    #[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
     let quality = config.quality_level;
+    #[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
     let threshold_of = |max: f32| (f64::from(max) * quality) as f32;
 
     // The response map streams through a ring of three rows. The threshold
@@ -543,10 +567,25 @@ fn good_features(
         keypoint.response = key_value(key);
         out.push(keypoint);
     };
-    if config.min_distance >= 1.0 {
+    #[cfg(all(target_pointer_width = "32", not(target_os = "linux")))]
+    let min_dist_spec: Option<(usize, i64)> = {
+        let md = config.min_distance as f32;
+        if md >= 1.0 {
+            let cell = md.round_ties_even() as usize;
+            let md_sq = md * md;
+            let md_sq_i64 = if md_sq >= i64::MAX as f32 {
+                i64::MAX
+            } else {
+                md_sq.ceil() as i64
+            };
+            Some((cell, md_sq_i64))
+        } else {
+            None
+        }
+    };
+    #[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
+    let min_dist_spec: Option<(usize, i64)> = if config.min_distance >= 1.0 {
         let cell = config.min_distance.round_ties_even() as usize;
-        let grid_width = width.div_ceil(cell);
-        let grid_height = height.div_ceil(cell);
         let min_distance_sq = config.min_distance * config.min_distance;
         // Corner coordinates are exact integers (pixel indices); for integer
         // squared distance `d2`, `d2 as f64 < min_distance_sq` iff
@@ -556,6 +595,13 @@ fn good_features(
         } else {
             min_distance_sq.ceil() as i64
         };
+        Some((cell, min_distance_sq_i64))
+    } else {
+        None
+    };
+    if let Some((cell, min_distance_sq_i64)) = min_dist_spec {
+        let grid_width = width.div_ceil(cell);
+        let grid_height = height.div_ceil(cell);
         cell_heads.clear();
         cell_heads.resize(grid_width * grid_height, NO_LINK);
         links.clear();

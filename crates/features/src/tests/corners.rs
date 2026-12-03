@@ -532,3 +532,90 @@ fn corner_subpix_finds_the_centre_of_an_x_junction() {
         assert!((points[0].y - cy).abs() < 1e-3, "{}", points[0].y);
     }
 }
+
+/// The pure `i32`/`f32` response path used on 32-bit targets without hardware
+/// `f64` matches both OpenCV (`data/corner_maps.txt`) and the `f64` path across
+/// all block sizes up to `MAX_BLOCK_SIZE = 31` with zero overflow or drift.
+#[test]
+fn f32_response_path_matches_opencv_and_exact_path() {
+    use crate::response::f32_path::{F32ResponseScratch, response_map_f32};
+
+    let (w, h) = (129, 97);
+    let img = scene(w, h, 5);
+    let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
+    let mut f32_scratch = F32ResponseScratch::default();
+    let mut exact_scratch = ResponseScratch::default();
+    let mut got_map = Vec::new();
+    let mut ref_map = Vec::new();
+
+    for line in include_str!("data/corner_maps.txt").lines() {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        let bs: u32 = f[1].parse().unwrap();
+        let measure = if f[0] == "eig" {
+            CornerMeasure::MinEigenValue
+        } else {
+            CornerMeasure::Harris { k: 0.04 }
+        };
+        let (max, min) = (hex_f32(f[2]), hex_f32(f[3]));
+        let scale = max.abs().max(min.abs());
+
+        response_map_f32(&image, bs, measure, &mut f32_scratch, &mut got_map);
+        response_map(
+            &image,
+            bs,
+            measure,
+            &mut exact_scratch,
+            Route::Scalar,
+            &mut ref_map,
+        )
+        .unwrap();
+
+        let got_max = got_map.iter().copied().fold(f32::MIN, f32::max);
+        assert!((got_max - max).abs() <= scale * 2e-6, "{} {bs} max", f[0]);
+        for (i, (&a, &b)) in got_map.iter().zip(&ref_map).enumerate() {
+            assert!(
+                (a - b).abs() <= scale * 2e-6,
+                "{} {bs} pixel {i}: f32={a} exact={b}",
+                f[0]
+            );
+        }
+    }
+
+    // Exercise MAX_BLOCK_SIZE = 31 on a maximal-contrast checkerboard (worst-case i32 sum).
+    let extreme: Vec<u8> = (0..64 * 64)
+        .map(|i| {
+            if ((i % 64) + (i / 64)) % 2 == 0 {
+                0
+            } else {
+                255
+            }
+        })
+        .collect();
+    let ext_img = BorrowedLuma::tight_grey(&extreme, 64, 64).unwrap();
+    for measure in [
+        CornerMeasure::MinEigenValue,
+        CornerMeasure::Harris { k: 0.04 },
+    ] {
+        response_map_f32(&ext_img, 31, measure, &mut f32_scratch, &mut got_map);
+        response_map(
+            &ext_img,
+            31,
+            measure,
+            &mut exact_scratch,
+            Route::Scalar,
+            &mut ref_map,
+        )
+        .unwrap();
+        let scale = ref_map
+            .iter()
+            .copied()
+            .fold(0.0f32, |acc, v| acc.max(v.abs()))
+            .max(1e-6);
+        for (i, (&a, &b)) in got_map.iter().zip(&ref_map).enumerate() {
+            assert!(
+                (a - b).abs() <= scale * 2e-6,
+                "bs=31 {measure:?} pixel {i}: f32={a} exact={b}"
+            );
+        }
+    }
+}
