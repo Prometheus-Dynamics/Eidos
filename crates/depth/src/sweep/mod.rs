@@ -2318,19 +2318,28 @@ pub(crate) fn pick_labels(costs: &[i16], offset: i32) -> Option<Labels> {
         return None;
     }
     let mut best = 0;
-    for (d, &c) in costs.iter().enumerate() {
-        if c < costs[best] {
+    let mut best_cost = costs[0];
+    for (d, &c) in costs.iter().enumerate().skip(1) {
+        if c < best_cost {
+            best_cost = c;
             best = d;
         }
     }
-    let s1 = i32::from(costs[best]) + offset;
-    let s2 = costs
-        .iter()
-        .enumerate()
-        .filter(|&(d, _)| d.abs_diff(best) > 1)
-        .map(|(_, &c)| i32::from(c) + offset)
-        .min()
-        .unwrap_or(s1);
+    let s1 = i32::from(best_cost) + offset;
+    let left_end = best.saturating_sub(1);
+    let right_start = (best + 2).min(costs.len());
+    let mut s2_raw = i16::MAX;
+    for &c in &costs[..left_end] {
+        s2_raw = s2_raw.min(c);
+    }
+    for &c in &costs[right_start..] {
+        s2_raw = s2_raw.min(c);
+    }
+    let s2 = if left_end > 0 || right_start < costs.len() {
+        i32::from(s2_raw) + offset
+    } else {
+        s1
+    };
     let margin = if s2 > 0 {
         ((s2 - s1).max(0) as f32 / s2 as f32).min(1.0)
     } else {

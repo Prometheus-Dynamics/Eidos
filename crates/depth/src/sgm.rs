@@ -846,12 +846,9 @@ pub(crate) struct BandRows {
     /// The framed predecessor values of the window being computed (see
     /// [`frame_predecessor`]).
     ext: Vec<i16>,
-    /// The lane kernels' scratch: a window's costs, the kernel's output
-    /// (framed), and the direction sums.
+    /// The lane kernels' scratch: a window's costs and the direction sums.
     #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
     costs: Vec<i16>,
-    #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
-    outbuf: Vec<i16>,
     #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
     lane_sums: Vec<i16>,
 }
@@ -859,8 +856,12 @@ pub(crate) struct BandRows {
 impl BandRows {
     pub(crate) fn begin(&mut self, width: usize, stride: usize) {
         self.width = width;
-        self.stride = stride;
-        let len = (width + 2) * 4 * stride;
+        // Two extra slots per window store the `MAX_COST` sentinels at `[0]`
+        // and `[n + 1]`, so matching-band neighbours read directly without
+        // copying through `ext` or `outbuf`.
+        let framed = stride + 2;
+        self.stride = framed;
+        let len = (width + 2) * 4 * framed;
         for (row, minima) in self.rows.iter_mut().zip(&mut self.minima) {
             row.clear();
             row.resize(len, 0);
@@ -932,38 +933,72 @@ impl BandRows {
                     continue;
                 }
                 let out_start = (at * 4 + k) * stride;
-                // Each direction: the predecessor's window framed on this
-                // window's labels, then the step.
+                // Each direction: matching-band predecessors already carry their
+                // `MAX_COST` sentinels at `[0]` and `[n + 1]`, so they run in
+                // place; mismatched bands frame through `self.ext`.
                 let minimum = if k == 0 {
                     // Along the row: the previous column of this row.
                     let from = (at as isize - step) as usize;
                     let delta = i32::from(minima[from * 4]) + p2;
-                    if from == 0 || from == width + 1 {
-                        frame_predecessor(&mut self.ext, &self.zeros[..n], b0, b0, n);
+                    let from_start = from * 4 * stride;
+                    let same_band = from != 0
+                        && from != width + 1
+                        && {
+                            let from_pix = y * width + (from - 1);
+                            bands.base[from_pix] == b0 && usize::from(bands.len[from_pix]) == n
+                        };
+                    if same_band {
+                        let (prev_slice, out_slice) = if from_start < out_start {
+                            let (left, right) = current.split_at_mut(out_start);
+                            (&left[from_start..from_start + n + 2], &mut right[..n + 2])
+                        } else {
+                            let (left, right) = current.split_at_mut(from_start);
+                            (&right[..n + 2], &mut left[out_start..out_start + n + 2])
+                        };
+                        out_slice[0] = MAX_COST;
+                        out_slice[n + 1] = MAX_COST;
+                        path_band_step(
+                            costs,
+                            prev_slice,
+                            &mut out_slice[1..n + 1],
+                            &mut self.acc[..n],
+                            delta,
+                            p1,
+                        )
                     } else {
-                        let from_pix = y * width + (from - 1);
-                        let pn = usize::from(bands.len[from_pix]);
-                        let pb = bands.base[from_pix];
-                        let src = &current[from * 4 * stride..from * 4 * stride + pn];
-                        frame_predecessor(&mut self.ext, src, pb, b0, n);
+                        if from == 0 || from == width + 1 {
+                            frame_predecessor(&mut self.ext, &self.zeros[..n], b0, b0, n);
+                        } else {
+                            let from_pix = y * width + (from - 1);
+                            let pn = usize::from(bands.len[from_pix]);
+                            let pb = bands.base[from_pix];
+                            let src = &current[from_start + 1..from_start + 1 + pn];
+                            frame_predecessor(&mut self.ext, src, pb, b0, n);
+                        }
+                        let out_slice = &mut current[out_start..out_start + n + 2];
+                        out_slice[0] = MAX_COST;
+                        out_slice[n + 1] = MAX_COST;
+                        path_band_step(
+                            costs,
+                            &self.ext,
+                            &mut out_slice[1..n + 1],
+                            &mut self.acc[..n],
+                            delta,
+                            p1,
+                        )
                     }
-                    path_band_step(
-                        costs,
-                        &self.ext,
-                        &mut current[out_start..out_start + n],
-                        &mut self.acc[..n],
-                        delta,
-                        p1,
-                    )
                 } else {
                     // From the previous row, columns x - 1, x and x + 1.
                     let from = at + k - 2;
+                    let out_slice = &mut current[out_start..out_start + n + 2];
+                    out_slice[0] = MAX_COST;
+                    out_slice[n + 1] = MAX_COST;
                     if from == 0 || from == width + 1 || prev_y.is_none() {
                         frame_predecessor(&mut self.ext, &self.zeros[..n], b0, b0, n);
                         path_band_step(
                             costs,
                             &self.ext,
-                            &mut current[out_start..out_start + n],
+                            &mut out_slice[1..n + 1],
                             &mut self.acc[..n],
                             p2,
                             p1,
@@ -974,21 +1009,32 @@ impl BandRows {
                         let pb = bands.base[from_pix];
                         let delta = i32::from(previous_minima[from * 4 + k]) + p2;
                         let prev_start = (from * 4 + k) * stride;
-                        frame_predecessor(
-                            &mut self.ext,
-                            &previous[prev_start..prev_start + pn],
-                            pb,
-                            b0,
-                            n,
-                        );
-                        path_band_step(
-                            costs,
-                            &self.ext,
-                            &mut current[out_start..out_start + n],
-                            &mut self.acc[..n],
-                            delta,
-                            p1,
-                        )
+                        if pb == b0 && pn == n {
+                            path_band_step(
+                                costs,
+                                &previous[prev_start..prev_start + n + 2],
+                                &mut out_slice[1..n + 1],
+                                &mut self.acc[..n],
+                                delta,
+                                p1,
+                            )
+                        } else {
+                            frame_predecessor(
+                                &mut self.ext,
+                                &previous[prev_start + 1..prev_start + 1 + pn],
+                                pb,
+                                b0,
+                                n,
+                            );
+                            path_band_step(
+                                costs,
+                                &self.ext,
+                                &mut out_slice[1..n + 1],
+                                &mut self.acc[..n],
+                                delta,
+                                p1,
+                            )
+                        }
                     }
                 };
                 minima[at * 4 + k] = minimum;
@@ -1073,44 +1119,75 @@ impl BandRows {
             }
             self.lane_sums.clear();
             self.lane_sums.resize(n, 0);
-            self.outbuf.resize(n + 2, 0);
             for (k, enabled) in directions.0.into_iter().enumerate() {
                 if !enabled {
                     continue;
                 }
                 let out_start = (at * 4 + k) * stride;
-                // The predecessor's window (`src` holds labels `pb ..`), its
-                // delta, and where it sits in `current` or `previous`.
+                // Matching-band predecessors already carry `MAX_COST` sentinels
+                // at `[0]` and `[n + 1]`, avoiding both `frame_predecessor` and
+                // `outbuf` copies on interior tile pixels.
                 let minimum = if k == 0 {
-                    // Along the row: the previous column of this row.
                     let from = (at as isize - step) as usize;
                     let delta = i32::from(minima[from * 4]) + p2;
-                    if from == 0 || from == width + 1 {
-                        frame_predecessor(&mut self.ext, &self.zeros[..n], b0, b0, n);
+                    let from_start = from * 4 * stride;
+                    let same_band = from != 0
+                        && from != width + 1
+                        && {
+                            let from_pix = y * width + (from - 1);
+                            bands.base[from_pix] == b0 && usize::from(bands.len[from_pix]) == n
+                        };
+                    if same_band {
+                        let (prev_slice, out_slice) = if from_start < out_start {
+                            let (left, right) = current.split_at_mut(out_start);
+                            (&left[from_start..from_start + n + 2], &mut right[..n + 2])
+                        } else {
+                            let (left, right) = current.split_at_mut(from_start);
+                            (&right[..n + 2], &mut left[out_start..out_start + n + 2])
+                        };
+                        out_slice[0] = MAX_COST;
+                        out_slice[n + 1] = MAX_COST;
+                        path_step_lanes::<V>(
+                            &self.costs,
+                            prev_slice,
+                            out_slice,
+                            &mut self.lane_sums,
+                            delta as i16,
+                            p1_lane,
+                        )
                     } else {
-                        let from_pix = y * width + (from - 1);
-                        let pn = usize::from(bands.len[from_pix]);
-                        let pb = bands.base[from_pix];
-                        let src = &current[from * 4 * stride..from * 4 * stride + pn];
-                        frame_predecessor(&mut self.ext, src, pb, b0, n);
+                        if from == 0 || from == width + 1 {
+                            frame_predecessor(&mut self.ext, &self.zeros[..n], b0, b0, n);
+                        } else {
+                            let from_pix = y * width + (from - 1);
+                            let pn = usize::from(bands.len[from_pix]);
+                            let pb = bands.base[from_pix];
+                            let src = &current[from_start + 1..from_start + 1 + pn];
+                            frame_predecessor(&mut self.ext, src, pb, b0, n);
+                        }
+                        let out_slice = &mut current[out_start..out_start + n + 2];
+                        out_slice[0] = MAX_COST;
+                        out_slice[n + 1] = MAX_COST;
+                        path_step_lanes::<V>(
+                            &self.costs,
+                            &self.ext,
+                            out_slice,
+                            &mut self.lane_sums,
+                            delta as i16,
+                            p1_lane,
+                        )
                     }
-                    path_step_lanes::<V>(
-                        &self.costs,
-                        &self.ext,
-                        &mut self.outbuf,
-                        &mut self.lane_sums,
-                        delta as i16,
-                        p1_lane,
-                    )
                 } else {
-                    // From the previous row, columns x - 1, x and x + 1.
                     let from = at + k - 2;
+                    let out_slice = &mut current[out_start..out_start + n + 2];
+                    out_slice[0] = MAX_COST;
+                    out_slice[n + 1] = MAX_COST;
                     if from == 0 || from == width + 1 || prev_y.is_none() {
                         frame_predecessor(&mut self.ext, &self.zeros[..n], b0, b0, n);
                         path_step_lanes::<V>(
                             &self.costs,
                             &self.ext,
-                            &mut self.outbuf,
+                            out_slice,
                             &mut self.lane_sums,
                             p2 as i16,
                             p1_lane,
@@ -1121,30 +1198,38 @@ impl BandRows {
                         let pb = bands.base[from_pix];
                         let delta = i32::from(previous_minima[from * 4 + k]) + p2;
                         let prev_start = (from * 4 + k) * stride;
-                        frame_predecessor(
-                            &mut self.ext,
-                            &previous[prev_start..prev_start + pn],
-                            pb,
-                            b0,
-                            n,
-                        );
-                        path_step_lanes::<V>(
-                            &self.costs,
-                            &self.ext,
-                            &mut self.outbuf,
-                            &mut self.lane_sums,
-                            delta as i16,
-                            p1_lane,
-                        )
+                        if pb == b0 && pn == n {
+                            path_step_lanes::<V>(
+                                &self.costs,
+                                &previous[prev_start..prev_start + n + 2],
+                                out_slice,
+                                &mut self.lane_sums,
+                                delta as i16,
+                                p1_lane,
+                            )
+                        } else {
+                            frame_predecessor(
+                                &mut self.ext,
+                                &previous[prev_start + 1..prev_start + 1 + pn],
+                                pb,
+                                b0,
+                                n,
+                            );
+                            path_step_lanes::<V>(
+                                &self.costs,
+                                &self.ext,
+                                out_slice,
+                                &mut self.lane_sums,
+                                delta as i16,
+                                p1_lane,
+                            )
+                        }
                     }
                 };
-                current[out_start..out_start + n].copy_from_slice(&self.outbuf[1..n + 1]);
                 minima[at * 4 + k] = minimum;
             }
             for (value, &add) in sums[o..o + n].iter_mut().zip(&self.lane_sums) {
-                *value = (i32::from(*value) + i32::from(add))
-                    .clamp(i32::from(i16::MIN), i32::from(i16::MAX))
-                    as i16;
+                *value = value.saturating_add(add);
             }
         }
     }
