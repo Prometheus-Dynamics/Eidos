@@ -317,7 +317,8 @@ The alpha is for the Raze (CM5) only. Vision runs on the CPU (decision 4). Timin
   - Why: a slow tick costs the frame budget.
   - Done when: a CM5 run gives the max per tick against the base.
   - Blocked by: a CM5 run.
-- [ ] **D5. Mapper robustness to tag-placement timing**
+- [x] **D5. Mapper robustness to tag-placement timing**
+  - State: Done 2026-12-03: tracked globally refined tags (`tag_refined`, initialized with the reference/loaded tags and updated when `tag_map` converges with `>= 5` co-visible keyframes), kept unrefined newly-placed tags gently weighted (`WEAK_POINT_WEIGHT` in `pose solve`, `1.5 px` sigma in `window BA`) while weighting refined multi-tag views by inverse `tag_corner_sigma` variance (lone tags kept at `1.0` to prevent planar flips), triggered co-visible `tag_map` refit every `2 * KEYFRAME_EVERY` frames while an unrefined tag is co-visible with another mapped tag, and replaced `seen.remove(0)` with baseline-preserving `thin_pending_sightings`. Verified across 10 rendered `room` noise seeds (`room_s1..s10`, 1280x800, 300f): `pos_P50` med `0.51 -> 0.38 cm` (**-25.5%**), 2nd-worst `0.64 -> 0.56 cm` (**-12.5%**), worst `1.05 -> 0.85 cm` (**-19.0%**); `pos_P90` 2nd-worst `1.81 -> 1.22 cm` (**-32.6%**), worst `2.09 -> 1.23 cm` (**-41.1%**), spread `1.31 -> 0.38 cm` (**3.4x narrower**); `pos_MAX` med `2.24 -> 2.23 cm`, 2nd-worst `2.78 -> 2.74 cm`, worst `3.05 -> 2.80 cm`; `rot_P90` 2nd-worst `0.77 -> 0.39 deg` (**-49.4%**), worst `1.12 -> 0.44 deg` (**-60.7%**); 10 `--noise-seed` `room` `pos_P50` med `0.40 -> 0.36 cm`, 2nd-worst `0.43 -> 0.38 cm`; `backoff` & `turnaway` 10-seed sweeps zero regression; `mapping_live_alloc` 0/240 warm allocs.
   - What: a narrower spread across noise seeds.
   - Why: sub-0.1 px corner changes swing the mapper.
   - Done when: the second-worst result narrows with no worse median.

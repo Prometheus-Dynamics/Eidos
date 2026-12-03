@@ -20,7 +20,7 @@ use eidos_frame::BorrowedLuma;
 use eidos_frame::pyramid::{
     FrameLevels, box_downscale_luma_into, box_downscale_luma_into_ref, box_downscale_luma_ref,
 };
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::ops::{Index, RangeInclusive};
 use std::sync::OnceLock;
@@ -3218,6 +3218,9 @@ struct MapState {
     /// running mean of its corners' residual variance beyond the corner
     /// noise, measured against the adjusted poses (see `update_tag_excess`).
     tag_excess: BTreeMap<u32, f64>,
+    /// Tags jointly locked into the map by `tag_map` (the reference tag, loaded
+    /// tags, and placed tags once co-visible with another mapped tag and refined).
+    tag_refined: BTreeSet<u32>,
     /// The chain's random walk, in the map frame (a left perturbation): the
     /// sum of each committed frame's step, moved to the map frame by that
     /// frame's pose (see [`MapperConfig::placement_step_m`]). A tag placed now
@@ -3491,6 +3494,7 @@ impl LiveMapper {
                 cov_of: CovStore::default(),
                 tag_cov: BTreeMap::new(),
                 tag_excess: BTreeMap::new(),
+                tag_refined: BTreeSet::new(),
                 walk: [[0.0; 6]; 6],
                 step_cov: placement_step_covariance(step_rad, step_m),
                 ba_ms: Vec::new(),
@@ -3877,6 +3881,8 @@ impl LiveMapper {
             rig_views: ref mut map_rig_views,
             ref mut tags,
             ref mut tag_cov,
+            ref tag_excess,
+            ref mut tag_refined,
             ref mut reference_tag,
             ref mut points,
             ref mut poses,
@@ -4286,6 +4292,7 @@ impl LiveMapper {
             {
                 tags.insert(s.id, (se3_identity(), frame));
                 tag_cov.insert(s.id, [[0.0; 6]; 6]);
+                tag_refined.insert(s.id);
                 dirty_tags.push(s.id);
                 *reference_tag = s.id;
                 initial = Some(se3_inverse(sol.best.camera_from_object));
@@ -4412,6 +4419,7 @@ impl LiveMapper {
                     let (id, camera_from_ref) = (last.id, last.camera_from_ref);
                     tags.insert(id, (se3_identity(), frame));
                     tag_cov.insert(id, [[0.0; 6]; 6]);
+                    tag_refined.insert(id);
                     dirty_tags.push(id);
                     *reference_tag = id;
                     initial = Some(se3_inverse(camera_from_ref));
@@ -4824,13 +4832,32 @@ impl LiveMapper {
             image.clear();
             owners.clear();
             weight.clear();
+            let mapped_in_view = sightings
+                .iter()
+                .filter(|s| tags.contains_key(&s.id))
+                .count();
+            let has_feature_points = tracks.iter().any(|t| {
+                t.alive
+                    && t.point.is_some()
+                    && t.obs.last().map(|o| o.frame as usize) == Some(frame)
+            });
             for s in &sightings {
                 if let Some((reference_from_tag, _)) = tags.get(&s.id) {
+                    let w = if !tag_refined.contains(&s.id) {
+                        WEAK_POINT_WEIGHT
+                    } else if mapped_in_view >= 2 && has_feature_points {
+                        let sigma = tag_corner_sigma(tag_excess, s.id);
+                        (1.0 / (sigma * sigma)).clamp(WEAK_POINT_WEIGHT, 4.0)
+                    } else {
+                        // A lone tag has planar tilt ambiguity (never upweight above
+                        // features), and tag-only frames keep unit LM conditioning.
+                        1.0
+                    };
                     for (corner, pixel) in square_object_corners(side).iter().zip(&s.corners) {
                         object.push(apply(reference_from_tag, *corner));
                         image.push(*pixel);
                         owners.push(None);
-                        weight.push(1.0);
+                        weight.push(w);
                     }
                 }
             }
@@ -6472,6 +6499,7 @@ impl LiveMapper {
         for t in file.tags {
             map.tags.insert(t.id, (t.pose, t.placed as usize));
             map.tag_cov.insert(t.id, t.covariance);
+            map.tag_refined.insert(t.id);
         }
         for k in file.keyframes {
             let frame = k.frame as usize;
@@ -7084,9 +7112,13 @@ fn map_work(
             .iter()
             .any(|j| matches!(j, MapJob::TagMap { .. } | MapJob::TagMapStep { .. }));
     let tag_due = !tag_queued
-        && map.tags.len() >= 2
-        && map.keyframes.len() >= 10
-        && (map.tags.values().any(|&(_, placed)| placed == frame) || frame.is_multiple_of(150));
+        && tag_map_due(
+            &map.tags,
+            &map.tag_refined,
+            &map.keyframes,
+            &front.keyframe_sightings,
+            frame,
+        );
     if committed_now && frame.is_multiple_of(KEYFRAME_EVERY) {
         // Finish any previous window adjustment still in flight before building
         // the next window's graph (preserving any queued `TagMap` / `TagMapStep`).
@@ -7124,10 +7156,10 @@ fn map_work(
             if let Some(c) = cal {
                 map.pending_calibration = Some(c);
             }
-            if !done {
-                if let MapJob::TagMap { frame: tf } | MapJob::TagMapStep { frame: tf } = job {
-                    map.jobs.push_front(MapJob::TagMapStep { frame: tf });
-                }
+            if !done
+                && let MapJob::TagMap { frame: tf } | MapJob::TagMapStep { frame: tf } = job
+            {
+                map.jobs.push_front(MapJob::TagMapStep { frame: tf });
             }
         } else {
             window_build(map, front, &ctx, frame)?;
@@ -7313,6 +7345,7 @@ fn commit_job(
     let MapState {
         ref mut tags,
         ref mut tag_cov,
+        ref mut tag_refined,
         ref mut pending,
         ref mut points,
         ref mut next_point_id,
@@ -7447,10 +7480,16 @@ fn commit_job(
         {
             tags.insert(s.id, (se3_inverse(fit.pose.reference_from_rig), frame));
             tag_cov.insert(s.id, add_covariance(&fit.pose.covariance, walk));
+            let pos_var = fit.pose.covariance[3][3]
+                .max(fit.pose.covariance[4][4])
+                .max(fit.pose.covariance[5][5]);
+            if pos_var <= TAG_REFINED_POS_STD_M * TAG_REFINED_POS_STD_M {
+                tag_refined.insert(s.id);
+            }
             dirty_tags.push(s.id);
             pending.remove(&s.id);
         } else if seen.len() > 12 {
-            seen.remove(0);
+            thin_pending_sightings(seen);
         }
     }
 
@@ -7641,6 +7680,7 @@ fn window_build(
         ref mut ba_built,
         ref mut ba_ms_run,
         ref tag_excess,
+        ref tag_refined,
         ref mut window_scratch,
         ..
     } = *map;
@@ -7787,6 +7827,11 @@ fn window_build(
             };
             for s in seen {
                 if let Some(ids) = tag_corner_ids.get(&s.id) {
+                    let sigma = if tag_refined.contains(&s.id) {
+                        tag_corner_sigma(tag_excess, s.id)
+                    } else {
+                        UNREFINED_TAG_SIGMA_PX
+                    };
                     for (px, &l) in s.corners.iter().zip(ids) {
                         graph.add_reprojection(
                             ba_pose(f).expect("window pose"),
@@ -7795,7 +7840,7 @@ fn window_build(
                             PixelObservation::isotropic(
                                 Timestamp::from_nanos(f as i64),
                                 *px,
-                                tag_corner_sigma(tag_excess, s.id),
+                                sigma,
                             ),
                             RobustLoss::Huber { delta: 2.0 },
                         )?;
@@ -8493,6 +8538,59 @@ fn announced_chain<'a>(nodes: &'a [usize], temp: &'a [usize]) -> impl Iterator<I
 
 /// The smallest side, px, of a sighting that places a new tag.
 const TAG_PLACE_MIN_SIDE_PX: f64 = 20.0;
+/// Corner sigma (px) in window BA for a newly placed tag before global `tag_map`
+/// jointly locks it against at least one co-visible mapped tag.
+const UNREFINED_TAG_SIGMA_PX: f64 = 1.5;
+/// A newly placed tag whose 1-sigma placement uncertainty is already at or below
+/// this threshold (metres) is immediately trusted without waiting for `tag_map`.
+const TAG_REFINED_POS_STD_M: f64 = 0.005;
+
+/// Drops one redundant interior sighting from `seen`, keeping the oldest and
+/// newest views so the camera parallax baseline grows monotonically.
+fn thin_pending_sightings(seen: &mut Vec<(Se3Transform, [PixelCoordinate; 4])>) {
+    if seen.len() <= 2 {
+        return;
+    }
+    let mut best = 1usize;
+    let mut best_gap = f64::INFINITY;
+    for i in 1..seen.len() - 1 {
+        let gap = distance(seen[i - 1].0.translation, seen[i].0.translation)
+            .min(distance(seen[i].0.translation, seen[i + 1].0.translation));
+        if gap < best_gap {
+            best_gap = gap;
+            best = i;
+        }
+    }
+    seen.remove(best);
+}
+
+/// Whether global tag-map optimization should start on `frame`: every 150 frames,
+/// on a new tag placement, or on a keyframe where an unrefined mapped tag is seen
+/// together with another mapped tag so it can lock cleanly into the global frame.
+fn tag_map_due(
+    tags: &BTreeMap<u32, (Se3Transform, usize)>,
+    tag_refined: &BTreeSet<u32>,
+    keyframes: &[usize],
+    keyframe_sightings: &SortedFrames<Vec<Sighting>>,
+    frame: usize,
+) -> bool {
+    if tags.len() < 2 || keyframes.len() < 10 {
+        return false;
+    }
+    if frame.is_multiple_of(150) || tags.values().any(|&(_, placed)| placed == frame) {
+        return true;
+    }
+    if frame.is_multiple_of(2 * KEYFRAME_EVERY)
+        && let Some(seen) = keyframe_sightings.get(&frame)
+    {
+        let mapped = seen.iter().filter(|s| tags.contains_key(&s.id)).count();
+        let has_unrefined = seen
+            .iter()
+            .any(|s| tags.contains_key(&s.id) && !tag_refined.contains(&s.id));
+        return mapped >= 2 && has_unrefined;
+    }
+    false
+}
 /// The size of a keyframe bin of place, m (see `keyframe_bin`).
 const KEYFRAME_BIN_M: f64 = 0.5;
 /// A keyframe in a covered bin is kept when its position sigma is below this
@@ -8866,6 +8964,8 @@ fn tag_map_slice(
     } = *front;
     let MapState {
         ref mut tags,
+        ref mut tag_excess,
+        ref mut tag_refined,
         ref mut reference_tag,
         ref mut poses,
         ref mut keyframes,
@@ -8896,16 +8996,12 @@ fn tag_map_slice(
         warm,
         ..
     } = *ctx;
-    let placed_now = tags.values().any(|&(_, placed)| placed == frame);
     // A single-tag map holds only the fixed reference tag (zero static targets
     // to optimize); running tag-only `calibrate_rig` on it solves each keyframe
     // from four corners alone and overwrites feature-backed poses with lone-tag
     // planar tilt flips.
     let resuming = rig_views.solve_active();
-    let map_due = resuming
-        || (tags.len() >= 2
-            && keyframes.len() >= 10
-            && (placed_now || frame.is_multiple_of(150)));
+    let map_due = resuming || tag_map_due(tags, tag_refined, keyframes, keyframe_sightings, frame);
     if map_due {
         // "map optimize" holds "map views".
         eidos_core::stage_probe::enter("map optimize");
@@ -9027,14 +9123,28 @@ fn tag_map_slice(
                 *spare = Some(held);
             }
             for target in &fit.static_targets {
-                if let Some(entry) = tags.get_mut(&ids[target.target])
+                let tag_id = ids[target.target];
+                if let Some(entry) = tags.get_mut(&tag_id)
                     && distance(
                         entry.0.translation,
                         target.reference_from_target.translation,
                     ) < 0.15
                 {
                     entry.0 = target.reference_from_target;
-                    dirty_tags.push(ids[target.target]);
+                    dirty_tags.push(tag_id);
+                    let co_visible_frames = views
+                        .iter()
+                        .filter(|v| {
+                            v.target == target.target
+                                && views
+                                    .iter()
+                                    .any(|o| o.frame == v.frame && o.target != target.target)
+                        })
+                        .count();
+                    if consistent && co_visible_frames >= 5 {
+                        tag_refined.insert(tag_id);
+                        tag_excess.remove(&tag_id);
+                    }
                 }
             }
             if consistent {
@@ -10354,5 +10464,59 @@ mod lone_hold_tests {
             held.after_worst_cm,
             open.after_worst_cm
         );
+    }
+}
+
+#[cfg(test)]
+mod tag_refinement_tests {
+    use super::*;
+
+    fn at_x(x: f64) -> (Se3Transform, [PixelCoordinate; 4]) {
+        let mut p = se3_identity();
+        p.translation = Translation3 { x, y: 0.0, z: 0.0 };
+        (p, [PixelCoordinate { u: 0.0, v: 0.0 }; 4])
+    }
+
+    #[test]
+    fn thinning_pending_sightings_preserves_baseline_endpoints() {
+        let mut seen = vec![
+            at_x(0.00),
+            at_x(0.10),
+            at_x(0.12),
+            at_x(0.13),
+            at_x(0.30),
+            at_x(0.50),
+        ];
+        thin_pending_sightings(&mut seen);
+        assert_eq!(seen.len(), 5);
+        assert_eq!(seen.first().unwrap().0.translation.x, 0.00);
+        assert_eq!(seen.last().unwrap().0.translation.x, 0.50);
+        // The tightest interior sample (0.12 or 0.13, 0.01 m apart) was dropped.
+        let xs: Vec<f64> = seen.iter().map(|(p, _)| p.translation.x).collect();
+        assert!(xs.contains(&0.10) && xs.contains(&0.30), "{xs:?}");
+    }
+
+    #[test]
+    fn tag_map_due_triggers_on_covisible_unrefined_tag_until_refined() {
+        let mut tags = BTreeMap::new();
+        tags.insert(10, (se3_identity(), 0));
+        tags.insert(8, (se3_identity(), 245));
+        let mut refined = BTreeSet::new();
+        refined.insert(10);
+        let keyframes: Vec<usize> = (0..12).map(|k| k * KEYFRAME_EVERY).collect();
+        let mut kf_sightings: SortedFrames<Vec<Sighting>> = SortedFrames::default();
+        let sighting = |id| Sighting {
+            id,
+            corners: [PixelCoordinate { u: 0.0, v: 0.0 }; 4],
+        };
+        kf_sightings.insert(260, vec![sighting(10), sighting(8)]);
+        kf_sightings.insert(265, vec![sighting(8)]);
+        // Frame 260 is a 2*KEYFRAME_EVERY tick seeing both mapped tags (8 unrefined).
+        assert!(tag_map_due(&tags, &refined, &keyframes, &kf_sightings, 260));
+        // A keyframe seeing only the lone unrefined tag does not trigger co-visible refit.
+        assert!(!tag_map_due(&tags, &refined, &keyframes, &kf_sightings, 265));
+        // Once tag 8 is refined, frame 260 no longer triggers an extra tag_map solve.
+        refined.insert(8);
+        assert!(!tag_map_due(&tags, &refined, &keyframes, &kf_sightings, 260));
     }
 }
