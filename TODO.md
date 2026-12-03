@@ -190,7 +190,8 @@ Dependency order. The site counts come from the scope note.
   - Done when: both forms build and pass the node tests.
   - Blocked by: A7.
 
-- [ ] **A12. API dedup and review before the C surface freezes**
+- [x] **A12. API dedup and review before the C surface freezes**
+  - State: Done 2026-12-03: written post-port audit in [`docs/api-review.md`](docs/api-review.md) covering all workspace crates, the 18 `WireForm` / `StyxFrame` crossing types, and `N1`–`N12`; landed non-breaking dedups (`eidos-daedalus-plugin` exports `eidos_daedalus::STATIC_NODES` directly instead of duplicating the 29-node table; `eidos-accel-conform` owns `neon_backend` + `conform_scalar_or_neon` shared by `frame` & `filter`; `eidos-scratch` unifies `getauxval(AT_HWCAP)` in `src/auxv.rs` while staying zero-dependency).
   - What: one review of the public API after the port.
   - Why: the external ABI surface is hard to change once others link it.
   - Done when: the review is written, and its changes have landed.

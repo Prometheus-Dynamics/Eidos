@@ -49,12 +49,7 @@ pub(crate) fn zbb() -> bool {
 #[cfg(target_os = "linux")]
 #[cold]
 fn probe() -> u8 {
-    const AT_HWCAP: core::ffi::c_ulong = 16;
-    unsafe extern "C" {
-        fn getauxval(kind: core::ffi::c_ulong) -> core::ffi::c_ulong;
-    }
-    // SAFETY: `getauxval` reads the process's auxiliary vector.
-    let hwcap = unsafe { getauxval(AT_HWCAP) };
+    let hwcap = crate::auxv::at_hwcap();
     let mut bits = 0;
     if hwcap & (1 << (b'V' - b'A')) != 0 {
         bits |= HAS_V;

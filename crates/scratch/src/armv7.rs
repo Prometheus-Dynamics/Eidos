@@ -25,13 +25,8 @@ pub(crate) fn available() -> bool {
 
 #[cold]
 fn detect() -> bool {
-    const AT_HWCAP: core::ffi::c_ulong = 16;
-    const HWCAP_NEON: core::ffi::c_ulong = 1 << 12;
-    unsafe extern "C" {
-        fn getauxval(kind: core::ffi::c_ulong) -> core::ffi::c_ulong;
-    }
-    // SAFETY: `getauxval` reads the process's auxiliary vector.
-    let hwcap = unsafe { getauxval(AT_HWCAP) };
+    const HWCAP_NEON: u64 = 1 << 12;
+    let hwcap = crate::auxv::at_hwcap();
     #[cfg(feature = "backend-test-override")]
     let off = std::env::var_os("EIDOS_ARMV7_NEON").is_some_and(|value| {
         let value = value.to_string_lossy();

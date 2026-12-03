@@ -75,6 +75,32 @@ pub fn conform_neon(ops: &[&str], check: impl Fn()) {
     conform_pairs(&pairs, &check);
 }
 
+/// This target's NEON backend (`Neon64` on aarch64, `Neon32` on 32-bit arm).
+pub fn neon_backend() -> Backend {
+    if cfg!(target_arch = "aarch64") {
+        Backend::Neon64
+    } else {
+        Backend::Neon32
+    }
+}
+
+/// [`conform_scalar`] when `neon_enabled` is false (or outside NEON targets /
+/// in the scalar lane), otherwise records each of `ops` on [`neon_backend`].
+pub fn conform_scalar_or_neon(ops: &[&str], neon_enabled: bool, check: impl Fn()) {
+    if neon_enabled
+        && cfg!(any(
+            target_arch = "aarch64",
+            all(target_arch = "arm", target_os = "linux")
+        ))
+        && !scalar_lane()
+    {
+        let backend = neon_backend();
+        let pairs: Vec<(&str, Backend)> = ops.iter().map(|&op| (op, backend)).collect();
+        return conform_pairs(&pairs, &check);
+    }
+    conform_scalar(ops, check);
+}
+
 /// Runs `check` (an x86 AVX2 kernel against the scalar code) as the AVX2
 /// evidence of each of `ops` (scalar in the scalar lane).
 pub fn conform_x86(ops: &[&str], check: impl Fn()) {
