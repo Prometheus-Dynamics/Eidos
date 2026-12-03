@@ -10,7 +10,7 @@ use daedalus::prelude::{Config, LoadOptions, LoadedHost, node, plan};
 use daedalus_cpu::CpuBackend;
 use eidos_aruco::ArucoDictionaryKind;
 use eidos_core::FrameLease;
-use eidos_daedalus::frames::{StyxFrame, read_frame, styx_frame};
+use eidos_daedalus::frames::{StyxFrame, read_frame, styx_frame, styx_frame_with_second};
 use eidos_daedalus::ids;
 use eidos_daedalus::pyramid::{
     FramePyramid, LEVEL_STRIDE_ALIGNMENT, Level1Source, PyramidBuilderState,
@@ -199,7 +199,7 @@ fn pyramid_from_hardware_pairs_isp_second_level1_and_validates_size() {
     let styx_full = styx_frame(full.share()).expect("full");
     let styx_half = styx_frame(half.share()).expect("half");
 
-    let pyramid = pyramid_from_hardware(&styx_full, &styx_half).expect("hardware pyramid");
+    let pyramid = pyramid_from_hardware(&styx_full, Some(&styx_half)).expect("hardware pyramid");
     assert_eq!(pyramid.level1_source(), Level1Source::HardwareIsp);
     assert!(
         pyramid.trusted_box_level1().is_none(),
@@ -209,9 +209,86 @@ fn pyramid_from_hardware_pairs_isp_second_level1_and_validates_size() {
     let rows = read.frame_ref().luma_rows().expect("luma");
     assert_eq!((rows.row_bytes(), rows.len()), (160, 100));
 
-    // Wrong dimensions are refused with WRONG_HARDWARE_LEVEL_SIZE.
-    let err = pyramid_from_hardware(&styx_full, &styx_full).unwrap_err();
+    // Also adopts Styx P3 `StyxFrame::second()` when `level1` port is omitted.
+    let paired =
+        styx_frame_with_second(full.share(), Some(styx_half.clone())).expect("paired p3 frame");
+    let from_second = pyramid_from_hardware(&paired, None).expect("hardware pyramid from second");
+    assert_eq!(from_second.level1_source(), Level1Source::HardwareIsp);
+
+    // Wrong dimensions or absent companion are refused with WRONG_HARDWARE_LEVEL_SIZE.
+    let err = pyramid_from_hardware(&styx_full, Some(&styx_full)).unwrap_err();
     assert_eq!(err.reason, WRONG_HARDWARE_LEVEL_SIZE);
+    let missing = pyramid_from_hardware(&styx_full, None).unwrap_err();
+    assert_eq!(missing.reason, WRONG_HARDWARE_LEVEL_SIZE);
+}
+
+#[test]
+fn pyramid_build_adopts_styx_p3_second_hardware_companion_without_box2() {
+    let _exclusive = exclusive();
+    let full = scene(0);
+    let half = common::half_level(&full);
+    let styx_half = styx_frame(half.share()).expect("half");
+    let paired =
+        styx_frame_with_second(full.share(), Some(styx_half.clone())).expect("paired p3 frame");
+
+    // 1. Direct builder adopts `second()` with 0 box2 builds, 0 pool misses, and 0 allocs.
+    let mut builder = PyramidBuilderState::default();
+    let (allocs, pyramid) = allocations_during(|| builder.build(&paired).expect("adopt p3"));
+    assert_eq!(
+        allocs, 0,
+        "adopting P3 hardware companion must not allocate"
+    );
+    assert_eq!(pyramid.level1_source(), Level1Source::HardwareIsp);
+    assert_eq!(builder.hardware_adopted(), 1);
+    assert_eq!(builder.frames_built(), 0);
+    assert_eq!(builder.pool_misses(), 0);
+    let read = pyramid.read_level1().expect("read").expect("level1");
+    let rows = read.frame_ref().luma_rows().expect("luma");
+    assert_eq!((rows.row_bytes(), rows.len()), (160, 100));
+
+    // 2. Wrong-size `second()` falls back cleanly to pool-backed Box2.
+    let wrong_second = styx_frame(full.share()).expect("wrong second");
+    let mismatched = styx_frame_with_second(full.share(), Some(wrong_second)).expect("mismatched");
+    let fallback = builder.build(&mismatched).expect("fallback box2");
+    assert_eq!(fallback.level1_source(), Level1Source::Box2);
+    assert_eq!(builder.frames_built(), 1);
+    assert_eq!(builder.hardware_adopted(), 1);
+
+    // 3. Planner-inserted `eidos:pyramid.build` in a graph adopts `second()` and
+    //    records the `hardware_adopted` metric.
+    let mut registry = common::registry();
+    registry.register(&READ_L1_SUM_NODE).expect("register");
+    let mut b = common::TestGraph::new();
+    b.host_frame_input("frame", false);
+    b.host_input("sum", "u64", false);
+    b.add_node("test:pyramid.read_l1_sum", "r1");
+    b.from_host("frame", "r1", "pyramid");
+    b.to_host("r1", "sum", "sum");
+
+    let planned =
+        plan(&b.build(), &registry, &[&CpuBackend], &Config::default()).expect("plan p3 graph");
+    let mut loaded = LoadedHost::load(
+        planned,
+        LoadOptions {
+            node_metrics: true,
+            ..LoadOptions::default()
+        },
+    )
+    .expect("load");
+    let expected_sum: u64 = visible_bytes(&half).into_iter().map(u64::from).sum();
+    let host = loaded.host();
+    host.feed_foreign("frame", paired.handle()).expect("feed");
+    host.step().expect("step");
+    let got_sum = host.take_copy::<u64>("sum").expect("sum").expect("val");
+    assert_eq!(got_sum, expected_sum);
+    assert!(
+        loaded
+            .metrics()
+            .iter()
+            .any(|m| m.name == "hardware_adopted"),
+        "expected hardware_adopted metric: {:?}",
+        loaded.metrics()
+    );
 }
 
 #[test]

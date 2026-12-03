@@ -184,6 +184,7 @@ pub struct PyramidBuilderState {
     geometry: Option<PoolGeometry>,
     pool_misses: u64,
     frames_built: u64,
+    hardware_adopted: u64,
 }
 
 impl Default for PyramidBuilderState {
@@ -202,6 +203,7 @@ impl PyramidBuilderState {
             geometry: None,
             pool_misses: 0,
             frames_built: 0,
+            hardware_adopted: 0,
         }
     }
 
@@ -217,11 +219,30 @@ impl PyramidBuilderState {
         self.frames_built
     }
 
-    /// Builds a [`FramePyramid`] for `frame` using the fixed level-1 pool.
+    /// Number of frames whose level 1 was adopted zero-copy from a paired
+    /// hardware companion (`StyxFrame::second()`, Styx `P3`).
+    #[inline]
+    pub fn hardware_adopted(&self) -> u64 {
+        self.hardware_adopted
+    }
+
+    /// Builds a [`FramePyramid`] for `frame` using the fixed level-1 pool, or
+    /// adopts a valid half-resolution hardware companion attached via
+    /// [`StyxFrame::second`] (`Level1Source::HardwareIsp`, zero box2 work).
     pub fn build(&mut self, frame: &StyxFrame) -> Result<FramePyramid, EidosError> {
         let read = read_frame(frame)?;
         let src = read.frame_ref();
         let (width, height) = frame_size(&src);
+        if let Some(second) = frame.second() {
+            let valid_half = read_frame(&second).ok().is_some_and(|second_read| {
+                let (hw, hh) = frame_size(&second_read.frame_ref());
+                is_half_size(width, height, hw, hh)
+            });
+            if valid_half {
+                self.hardware_adopted = self.hardware_adopted.saturating_add(1);
+                return Ok(FramePyramid::with_hardware_level1(frame.clone(), second));
+            }
+        }
         let (half_w, half_h) = (width / 2, height / 2);
         let Some(res) = Resolution::new(half_w, half_h) else {
             return Ok(FramePyramid::from_frame(frame.clone()));
@@ -290,7 +311,7 @@ impl PyramidBuilderState {
     outputs("pyramid"),
     conversion(cost = 10),
     state(PyramidBuilderState),
-    metrics(build_ns = "ns", pool_misses = "count")
+    metrics(build_ns = "ns", pool_misses = "count", hardware_adopted = "count")
 )]
 pub fn pyramid_build(
     frame: &StyxFrame,
@@ -298,16 +319,20 @@ pub fn pyramid_build(
     ctx: &Ctx,
 ) -> Result<FramePyramid, Fault> {
     let before_misses = state.pool_misses();
+    let before_hw = state.hardware_adopted();
     let result = ctx
         .timed(PyramidBuildMetric::BuildNs, || state.build(frame))
         .map_err(node_error)?;
     let miss_delta = state.pool_misses().saturating_sub(before_misses);
+    let hw_delta = state.hardware_adopted().saturating_sub(before_hw);
     ctx.metric(PyramidBuildMetric::PoolMisses, miss_delta);
+    ctx.metric(PyramidBuildMetric::HardwareAdopted, hw_delta);
     Ok(result)
 }
 
-/// Pairs a full-resolution `frame` with an explicitly supplied hardware
-/// half-resolution `level1` (e.g. Styx `isp_second`, off by default).
+/// Pairs a full-resolution `frame` with a hardware half-resolution `level1`
+/// (either wired explicitly on `level1`, or attached to `frame` via Styx `P3`
+/// [`StyxFrame::second`], off by default).
 #[node(
     id = "eidos:pyramid.from_hardware",
     summary = "Pairs a full-resolution frame with a hardware-scaled half-resolution level (off by default)",
@@ -315,21 +340,36 @@ pub fn pyramid_build(
     outputs("pyramid"),
     shareable
 )]
-pub fn pyramid_from_hardware(frame: &StyxFrame, level1: &StyxFrame) -> Result<FramePyramid, Fault> {
-    let full = read_frame(frame).map_err(node_error)?;
-    let half = read_frame(level1).map_err(node_error)?;
-    let (fw, fh) = frame_size(&full.frame_ref());
-    let (hw, hh) = frame_size(&half.frame_ref());
-    let halves = |full: u32, got: u32| got == full / 2 || got == full.div_ceil(2);
-    if !halves(fw, hw) || !halves(fh, hh) {
+pub fn pyramid_from_hardware(
+    frame: &StyxFrame,
+    level1: Option<&StyxFrame>,
+) -> Result<FramePyramid, Fault> {
+    let companion = level1.cloned().or_else(|| frame.second()).ok_or_else(|| {
+        node_error(EidosError::InvalidFrameDescriptor {
+            reason: WRONG_HARDWARE_LEVEL_SIZE,
+        })
+    })?;
+    let (fw, fh) = {
+        let full = read_frame(frame).map_err(node_error)?;
+        frame_size(&full.frame_ref())
+    };
+    let (hw, hh) = {
+        let half = read_frame(&companion).map_err(node_error)?;
+        frame_size(&half.frame_ref())
+    };
+    if !is_half_size(fw, fh, hw, hh) {
         return Err(node_error(EidosError::InvalidFrameDescriptor {
             reason: WRONG_HARDWARE_LEVEL_SIZE,
         }));
     }
-    Ok(FramePyramid::with_hardware_level1(
-        frame.clone(),
-        level1.clone(),
-    ))
+    Ok(FramePyramid::with_hardware_level1(frame.clone(), companion))
+}
+
+#[inline]
+const fn is_half_size(full_w: u32, full_h: u32, half_w: u32, half_h: u32) -> bool {
+    let ok_w = half_w == full_w / 2 || half_w == full_w.div_ceil(2);
+    let ok_h = half_h == full_h / 2 || half_h == full_h.div_ceil(2);
+    ok_w && ok_h
 }
 
 #[inline]

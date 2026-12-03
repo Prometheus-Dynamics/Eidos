@@ -319,6 +319,17 @@ pub fn styx_frame<M: Send + Sync + 'static>(lease: StyxLease<M>) -> Option<StyxF
     StyxFrame::from_lease(lease, size)
 }
 
+/// Like [`styx_frame`], attaching an optional companion `second` frame (Styx
+/// `P3`, e.g. hardware `isp_second` half-resolution level) held for the outer
+/// frame's lifetime and read via [`StyxFrame::second`].
+pub fn styx_frame_with_second<M: Send + Sync + 'static>(
+    lease: StyxLease<M>,
+    second: Option<StyxFrame>,
+) -> Option<StyxFrame> {
+    let size = lease.pool().buffer_size();
+    StyxFrame::from_lease_with_second(lease, size, second)
+}
+
 /// Another share of `frame`'s lease, as the Eidos [`FrameLease`]: one atomic
 /// increment, no allocation, no copy. Refused, by name, for a frame made by
 /// another build and for one whose metadata is not `()`.

@@ -13,16 +13,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
-use daedalus::layers::graph::{
-    EdgeDoc, EdgePolicyDoc, GraphBody, Lit, LitField, NodeDoc, NodeKindDoc, PortRefDoc,
-};
+use daedalus::layers::graph::{GraphBody, Lit, LitField, NodeKindDoc};
+use daedalus::layers::planner::explain::explain_plan;
 use daedalus::prelude::{Config, LoadOptions, LoadedHost, Registry, plan};
 use daedalus_loader::{Loader, Plugin, PluginBackend};
 use daedalus_types::WireForm;
 use eidos_aruco::ArucoDictionaryKind;
 use eidos_core::FrameLease;
 use eidos_daedalus::aruco::{Lens, PoseConfig};
-use eidos_daedalus::frames::styx_frame;
+use eidos_daedalus::frames::{styx_frame, styx_frame_with_second};
 use eidos_daedalus::templates::{CameraInput, DetectorTemplate, detector_graph, ports};
 use eidos_daedalus::types::{
     CameraCalibration, Detections, RefinedCorners, RejectedMarkers, TagPoseSolutions, TagPoses,
@@ -78,61 +77,14 @@ fn build_plugin() -> PathBuf {
 
 /// Packs flat config-field consts into `consts["config"]` matching
 /// `common::compile`, then plans `graph` exclusively against the loaded
-/// `plugin`'s nodes and `with_plugin_frames(PluginBackend)`.
-///
-/// Until `daedalus-loader`'s `decl.rs` carries `NodeDecl::conversion` across
-/// `PluginEntry` for `MadeNode`s, any edge from `host.frame` (`styx:frame`) to
-/// a `FramePyramid` input is routed through one explicit `eidos:pyramid.build`
-/// node in the graph, while plain `styx:frame` readers stay wired directly.
+/// `plugin`'s nodes and `with_plugin_frames(PluginBackend)`, asserting that
+/// Daedalus automatically inserts the plugin's `eidos:pyramid.build` conversion
+/// node from `Plugin::join` (Daedalus `4499db76`).
 fn compile_plugin(plugin: &Arc<Plugin>, mut graph: GraphBody) -> LoadedHost {
     let mut registry = Registry::new();
     plugin
         .join(&mut registry)
         .expect("join plugin declarations into empty registry");
-
-    let pyramid_edges: Vec<usize> = graph
-        .edges
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, edge)| {
-            let from_node = graph.nodes.get(edge.from.node as usize)?;
-            let to_node = graph.nodes.get(edge.to.node as usize)?;
-            if from_node.kind != NodeKindDoc::HostBridge || edge.from.port != ports::FRAME {
-                return None;
-            }
-            let entry = registry.entry(&to_node.id)?;
-            let port = entry.decl.inputs.iter().find(|p| p.name == edge.to.port)?;
-            matches!(
-                entry.port_type(port),
-                daedalus_registry::TypeRef::Key(k)
-                    if k.as_str() == eidos_daedalus::pyramid::FRAME_PYRAMID_TYPE_KEY
-            )
-            .then_some(idx)
-        })
-        .collect();
-    if !pyramid_edges.is_empty() {
-        let pyr_idx = graph.nodes.len() as u32;
-        graph
-            .nodes
-            .push(NodeDoc::new(eidos_daedalus::ids::PYRAMID_BUILD));
-        for idx in pyramid_edges {
-            graph.edges[idx].from = PortRefDoc {
-                node: pyr_idx,
-                port: "pyramid".to_owned(),
-            };
-        }
-        graph.edges.push(EdgeDoc {
-            from: PortRefDoc {
-                node: 0,
-                port: ports::FRAME.to_owned(),
-            },
-            to: PortRefDoc {
-                node: pyr_idx,
-                port: "frame".to_owned(),
-            },
-            policy: EdgePolicyDoc::default(),
-        });
-    }
 
     for node in &mut graph.nodes {
         if node.kind == NodeKindDoc::HostBridge {
@@ -167,6 +119,18 @@ fn compile_plugin(plugin: &Arc<Plugin>, mut graph: GraphBody) -> LoadedHost {
     let backend = with_plugin_frames(PluginBackend::new(Arc::clone(plugin), 0));
     let planned =
         plan(&graph, &registry, &[&backend], &Config::default()).expect("plan graph on plugin");
+    let explain = explain_plan(&planned);
+    let pyramid_adds: Vec<_> = explain
+        .added
+        .iter()
+        .filter(|a| a.id == eidos_daedalus::ids::PYRAMID_BUILD)
+        .collect();
+    assert_eq!(
+        pyramid_adds.len(),
+        1,
+        "planner must auto-insert eidos:pyramid.build from loaded cdylib plugin; got: {:?}",
+        explain.added
+    );
     LoadedHost::load(planned, LoadOptions::default()).expect("load plugin host")
 }
 
@@ -313,4 +277,22 @@ fn cdylib_plugin_runs_tag_and_pose_graphs_identically_to_in_process() {
     assert_eq!(plugin_poses.poses.items.len(), 3);
     assert_eq!(&plugin_poses, expected_poses);
     assert_eq!(&plugin_solutions, expected_solutions);
+
+    // 3. Styx P3 paired hardware level 1 (`StyxFrame::from_lease_with_second`)
+    //    crosses the cdylib plugin boundary via `SecondFrameInterface`, gets
+    //    adopted by the plugin's planner-inserted `eidos:pyramid.build`, and
+    //    produces bit-identical detections.
+    let half = common::half_level(&frame);
+    let styx_half = styx_frame(half).expect("half styx");
+    let paired =
+        styx_frame_with_second(frame.share(), Some(styx_half)).expect("paired p3 styx frame");
+    loaded
+        .host()
+        .feed_foreign(ports::FRAME, paired.into_handle())
+        .expect("feed paired P3 frame");
+    loaded.step().expect("step paired P3 plugin tick");
+    let p3_det: Detections = take_wire(&mut loaded, ports::DETECTIONS);
+    let p3_refined: RefinedCorners = take_wire(&mut loaded, ports::REFINED_CORNERS);
+    assert_eq!(p3_det.detections, expected.detections);
+    assert_eq!(p3_refined.corners, expected.refined);
 }
