@@ -360,6 +360,63 @@ pub struct RigViewCache {
     work: RigWork,
 }
 
+impl RigViewCache {
+    /// Initialises a rig calibration solve on `views` (using cached per-view
+    /// starting poses) so its Levenberg-Marquardt iterations can be stepped
+    /// across ticks with [`Self::step_solve`] and finalised with
+    /// [`Self::finish_solve`]. Stepping to completion yields the exact same
+    /// [`RigCalibrationFit`] as [`calibrate_rig_cached_into`].
+    pub fn begin_solve(
+        &mut self,
+        cameras: &[CameraCalibration],
+        targets: &[RigTarget],
+        views: &[RigTargetView],
+        config: RigCalibrationConfig,
+    ) -> Result<(), CalibrationSolveError> {
+        let Self {
+            cameras: cached_cameras,
+            poses,
+            previous,
+            work,
+        } = self;
+        begin_rig_into(
+            cameras,
+            targets,
+            views,
+            config,
+            None,
+            Some((cached_cameras, poses, previous)),
+            work,
+        )
+    }
+
+    /// Runs up to `max_iterations` Levenberg-Marquardt steps of an active solve
+    /// begun by [`Self::begin_solve`]. Returns `true` once the solve has
+    /// finished (converged or exhausted all outer rounds) and is ready for
+    /// [`Self::finish_solve`].
+    pub fn step_solve(&mut self, views: &[RigTargetView], max_iterations: u32) -> bool {
+        step_rig_into(views, &mut self.work, max_iterations)
+    }
+
+    /// Writes the completed solve's result into `fit` and marks the session
+    /// idle.
+    pub fn finish_solve(&mut self, views: &[RigTargetView], fit: &mut RigCalibrationFit) {
+        finish_rig_into(views, &mut self.work, fit);
+    }
+
+    /// Whether a stepped solve begun by [`Self::begin_solve`] is still in
+    /// progress.
+    pub fn solve_active(&self) -> bool {
+        self.work.progress.active
+    }
+
+    /// Discards any in-progress stepped solve while retaining cached view
+    /// starting poses.
+    pub fn abort_solve(&mut self) {
+        self.work.progress.active = false;
+    }
+}
+
 /// Starting poses by view key, the keys in one list: `entries` holds each
 /// key's range of `keys` and its pose, sorted by key once complete.
 #[derive(Clone, Debug, Default)]
@@ -404,6 +461,22 @@ fn view_key(object: &[Point3], image: &[PixelCoordinate], key: &mut Vec<u64>) {
     }
 }
 
+/// Incremental LM state for [`RigViewCache::begin_solve`] / `step_solve`.
+#[derive(Clone, Debug, Default)]
+struct RigSolveProgress {
+    active: bool,
+    camera_count: usize,
+    columns: usize,
+    config: RigCalibrationConfig,
+    outer_round: u32,
+    round_initialized: bool,
+    round_iterations: u32,
+    total_iterations: u32,
+    converged: bool,
+    cost: f64,
+    lambda: f64,
+}
+
 /// A solve's working storage (see [`calibrate_rig_cached_into`]).
 #[derive(Clone, Debug, Default)]
 struct RigWork {
@@ -428,6 +501,7 @@ struct RigWork {
     /// `initial_view_poses`).
     normalized: Vec<[f64; 2]>,
     plane_pairs: Vec<PlanePair>,
+    progress: RigSolveProgress,
 }
 
 /// [`calibrate_rig`] started from an earlier solution `start` instead of
@@ -492,10 +566,27 @@ fn solve_rig_into(
     views: &[RigTargetView],
     config: RigCalibrationConfig,
     start: Option<&RigCalibrationFit>,
-    mut cache: Option<CacheParts<'_>>,
+    cache: Option<CacheParts<'_>>,
     work: &mut RigWork,
     out: &mut RigCalibrationFit,
 ) -> Result<(), CalibrationSolveError> {
+    begin_rig_into(cameras, targets, views, config, start, cache, work)?;
+    while !step_rig_into(views, work, u32::MAX) {}
+    finish_rig_into(views, work, out);
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn begin_rig_into(
+    cameras: &[CameraCalibration],
+    targets: &[RigTarget],
+    views: &[RigTargetView],
+    config: RigCalibrationConfig,
+    start: Option<&RigCalibrationFit>,
+    mut cache: Option<CacheParts<'_>>,
+    work: &mut RigWork,
+) -> Result<(), CalibrationSolveError> {
+    work.progress.active = false;
     let RigWork {
         key,
         used,
@@ -509,11 +600,10 @@ fn solve_rig_into(
         eliminate,
         rejected,
         state,
-        solve: solve_work,
-        camera_sums,
-        column,
         normalized,
         plane_pairs,
+        progress,
+        ..
     } = work;
     let camera_count = cameras.len();
     if config.reference_camera >= camera_count {
@@ -825,11 +915,48 @@ fn solve_rig_into(
             .map(|variable| matches!(variable, Variable::Frame(_) | Variable::Moving(..))),
     );
     refill(rejected, first_point, false);
-    let mut iterations = 0;
-    let mut converged = false;
-    // Solve, drop the points left beyond the outlier threshold, and solve
-    // again until none is dropped.
-    for _ in 0..4 {
+    *progress = RigSolveProgress {
+        active: true,
+        camera_count,
+        columns,
+        config,
+        outer_round: 0,
+        round_initialized: false,
+        round_iterations: 0,
+        total_iterations: 0,
+        converged: false,
+        cost: 0.0,
+        lambda: 1e-4,
+    };
+    Ok(())
+}
+
+/// Runs up to `max_steps` LM iterations of the solve started by
+/// [`begin_rig_into`], advancing through outer outlier-rejection rounds as each
+/// inner solve finishes. Returns `true` when done.
+fn step_rig_into(views: &[RigTargetView], work: &mut RigWork, max_steps: u32) -> bool {
+    let RigWork {
+        used,
+        slots,
+        intrinsic_columns,
+        eliminate,
+        rejected,
+        state,
+        solve: solve_work,
+        progress,
+        ..
+    } = work;
+    if !progress.active {
+        return true;
+    }
+    let config = progress.config;
+    let tol = if config.tolerance.is_finite() && config.tolerance > 0.0 {
+        config.tolerance
+    } else {
+        1e-12
+    };
+    let mut budget = max_steps;
+    while progress.outer_round < 4 {
         let problem = RigProblem {
             views,
             used,
@@ -837,13 +964,15 @@ fn solve_rig_into(
             slots,
             eliminate,
             intrinsic_columns,
-            columns,
+            columns: progress.columns,
             loss: config.loss,
         };
-        let (steps, done) =
-            problem.solve(state, config.max_iterations, config.tolerance, solve_work);
-        iterations += steps;
-        converged = done;
+        let round_finished = problem.step_round(state, solve_work, progress, tol, &mut budget);
+        if !round_finished {
+            return false;
+        }
+        progress.round_initialized = false;
+        progress.round_iterations = 0;
         if config.outlier_threshold_px.is_nan() || config.outlier_threshold_px <= 0.0 {
             break;
         }
@@ -873,10 +1002,37 @@ fn solve_rig_into(
                 }
             }
         }
+        progress.outer_round += 1;
         if !dropped {
             break;
         }
     }
+    true
+}
+
+fn finish_rig_into(views: &[RigTargetView], work: &mut RigWork, out: &mut RigCalibrationFit) {
+    let RigWork {
+        used,
+        variables,
+        poses,
+        slots,
+        intrinsic_columns,
+        eliminate,
+        rejected,
+        state,
+        solve: solve_work,
+        camera_sums,
+        column,
+        progress,
+        ..
+    } = work;
+    progress.active = false;
+    let camera_count = progress.camera_count;
+    let columns = progress.columns;
+    let config = progress.config;
+    let iterations = progress.total_iterations;
+    let converged = progress.converged;
+    let find = |variable: Variable| variables.binary_search(&variable).unwrap_or(0);
 
     // The solution.
     let rig_cameras = &mut out.rig.cameras;
@@ -1007,7 +1163,6 @@ fn solve_rig_into(
     out.rejected_points = rejected.iter().filter(|rejected| **rejected).count();
     out.iterations = iterations;
     out.converged = converged;
-    Ok(())
 }
 
 /// The cameras' covariance from the dense normal matrix: the reference of
@@ -1515,70 +1670,86 @@ impl RigProblem<'_> {
         }
     }
 
-    /// Levenberg-Marquardt from `state`; returns the accepted steps and
-    /// whether it converged.
-    fn solve(
+    /// Runs up to `*budget` Levenberg-Marquardt iterations of one outer round
+    /// from `state`, storing progress in `progress`. Returns `true` when this
+    /// round has converged or hit `progress.config.max_iterations`.
+    fn step_round(
         &self,
         state: &mut RigState,
-        max_iterations: u32,
-        tolerance: f64,
         work: &mut SolveWork,
-    ) -> (u32, bool) {
-        let tol = if tolerance.is_finite() && tolerance > 0.0 {
-            tolerance
-        } else {
-            1e-12
-        };
+        progress: &mut RigSolveProgress,
+        tol: f64,
+        budget: &mut u32,
+    ) -> bool {
         #[cfg(test)]
         if DENSE_REFERENCE.with(|dense| dense.get()) {
-            return self.solve_dense(state, max_iterations, tol);
+            let (steps, done) = self.solve_dense(state, progress.config.max_iterations, tol);
+            progress.total_iterations += steps;
+            progress.converged = done;
+            return true;
         }
         let n = self.columns;
         if n == 0 {
-            return (0, true);
+            progress.converged = true;
+            return true;
         }
         let SolveWork {
             normal,
             step,
             next: candidate,
         } = work;
-        normal.rebuild(self, state);
-        refill(step, n, 0.0);
-        let mut cost = self.cost(state);
-        let mut lambda = 1e-4;
-        let mut iterations = 0;
-        while iterations < max_iterations {
+        if !progress.round_initialized {
+            normal.rebuild(self, state);
+            refill(step, n, 0.0);
+            progress.cost = self.cost(state);
+            progress.lambda = 1e-4;
+            progress.round_iterations = 0;
+            progress.round_initialized = true;
+        }
+        while progress.round_iterations < progress.config.max_iterations {
+            if *budget == 0 {
+                return false;
+            }
             normal.accumulate(self, state);
             loop {
-                if !normal.solve(lambda, step) {
-                    lambda *= 10.0;
-                    if lambda > MAX_LAMBDA {
-                        return (iterations, true);
+                if !normal.solve(progress.lambda, step) {
+                    progress.lambda *= 10.0;
+                    if progress.lambda > MAX_LAMBDA {
+                        progress.converged = true;
+                        return true;
                     }
                     continue;
                 }
                 self.apply_into(state, step, candidate);
                 let candidate_cost = self.cost(candidate);
-                if candidate_cost < cost {
-                    let improvement = cost - candidate_cost;
+                if candidate_cost < progress.cost {
+                    let improvement = progress.cost - candidate_cost;
                     core::mem::swap(state, candidate);
-                    cost = candidate_cost;
-                    iterations += 1;
-                    lambda = (lambda * 0.2).max(1e-12);
+                    progress.cost = candidate_cost;
+                    progress.round_iterations += 1;
+                    progress.total_iterations += 1;
+                    *budget -= 1;
+                    progress.lambda = (progress.lambda * 0.2).max(1e-12);
                     let step_norm = step.iter().map(|value| value * value).sum::<f64>().sqrt();
-                    if improvement <= tol * cost || step_norm <= tol || cost <= 1e-20 {
-                        return (iterations, true);
+                    if improvement <= tol * progress.cost
+                        || step_norm <= tol
+                        || progress.cost <= 1e-20
+                    {
+                        progress.converged = true;
+                        return true;
                     }
                     break;
                 }
-                lambda *= 10.0;
+                progress.lambda *= 10.0;
                 // No step lowers the cost: a minimum to working precision.
-                if lambda > MAX_LAMBDA {
-                    return (iterations, true);
+                if progress.lambda > MAX_LAMBDA {
+                    progress.converged = true;
+                    return true;
                 }
             }
         }
-        (iterations, false)
+        progress.converged = false;
+        true
     }
 
     /// [`Self::solve`] on the dense normal equations: the reference the

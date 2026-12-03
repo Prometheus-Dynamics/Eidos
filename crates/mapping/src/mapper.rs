@@ -32,8 +32,7 @@ use eidos_calibration::{
     PnpRansacConfig, PnpRefineConfig, Point2, Point3, PoseCovarianceOptions, PoseCovarianceScratch,
     ProjectionMatrix3x4, Rig, RigCalibrationConfig, RigCalibrationFit, RigCamera, RigPoseConfig,
     RigPoseEstimate, RigPoseSolver, RigTagObservation, RigTarget, RigTargetView, RigViewCache,
-    RobustLoss, RotationMatrix3, Se3Transform, TagCorners, Translation3, calibrate_rig_cached_into,
-    calibrate_rig_warm, project_camera_point, project_camera_point_checked, refine_online,
+    RobustLoss, RotationMatrix3, Se3Transform, TagCorners, Translation3, calibrate_rig_warm, project_camera_point, project_camera_point_checked, refine_online,
     refine_online_from, refine_pose_covariance_into, refine_pose_covariance_with, refine_pose_lm,
     refine_pose_lm_weighted, reprojection_rms, se3_adjoint_covariance, se3_compose, se3_identity,
     se3_inverse, so3_orthonormalize, solve_pnp_ransac, solve_square_pnp, square_object_corners,
@@ -1274,6 +1273,20 @@ fn trace_lk(
 /// that gave no corner is skipped.
 const REPLENISH_CELL: usize = 32;
 const QUIET_FRAMES: usize = 8;
+/// Interleaved strip geometry for paced cell replenishment: 2-row (`64 px`)
+/// horizontal strips spaced every 8 grid rows cover top, middle, and bottom of
+/// the image on every tick (~1/4 of the grid per tick, 4 phases per full sweep).
+const REPLENISH_STRIP_ROWS: usize = 2;
+const REPLENISH_PHASES: usize = 4;
+/// BA iterations per frame when slicing a keyframe's window adjustment
+/// deterministically across the `KEYFRAME_EVERY` frames between keyframes.
+const BA_SLICE_ITERS: u32 = 2;
+/// Minimum window keyframes before slicing BA across frames (smaller bootstrap
+/// windows solve in < 0.2 ms and need immediate pose correction).
+const BA_SLICE_MIN_KEYFRAMES: usize = 6;
+/// LM iterations per frame when stepping `tag_map` (`map optimize`) across
+/// ticks via `RigViewCache::{begin_solve, step_solve, finish_solve}`.
+const TAG_MAP_SLICE_ITERS: u32 = 3;
 /// Tracks that fill a replenish cell (a 32 px cell holds about four at the
 /// 14 px spacing): a cell with fewer is searched.
 const CELL_FULL: u8 = 3;
@@ -1779,7 +1792,7 @@ const SPARE_LIST_SIGHTINGS: usize = 64;
 /// lives long holds its sightings of the pruning horizon (`prune_tracks`,
 /// 80 frames) and of the posed keyframes in the pose reach (about 32 more),
 /// and moves into one of these when its list fills.
-const LONG_LIST_TRACKS: usize = 4;
+const LONG_LIST_TRACKS: usize = 2;
 const LONG_LIST_SIGHTINGS: usize = 160;
 
 impl TrackSpares {
@@ -2864,6 +2877,10 @@ struct FrontEnd {
     /// corner); and this frame's tracks in it.
     quiet: Vec<u32>,
     occupied: Vec<u8>,
+    /// Next cell-grid row to start paced cell replenishment from, and how many
+    /// rows have been visited since the last full sweep / full detection.
+    replenish_row: usize,
+    replenish_sweep_rows: usize,
     last_reason: &'static str,
     /// The coast limit of the last frame (`COAST`, or `COAST_FEATURES`
     /// while no mapped tag is in view): how long its state reads coasting.
@@ -3417,6 +3434,8 @@ impl LiveMapper {
                 floor_stale: false,
                 quiet: Vec::new(),
                 occupied: Vec::new(),
+                replenish_row: 0,
+                replenish_sweep_rows: 0,
                 last_reason: "no starting pose",
                 coast_limit: COAST,
                 prior_used_until: i64::MIN,
@@ -3720,7 +3739,7 @@ impl LiveMapper {
             ba_slice: if self.map_budget.is_some() {
                 1
             } else {
-                BA_ITERATIONS
+                BA_SLICE_ITERS
             },
             tag_iterations: if self.map_budget.is_some() {
                 TAG_MAP_BUDGET_ITERATIONS
@@ -3842,6 +3861,7 @@ impl LiveMapper {
             ref mut ba_left,
             ref mut ba_built,
             ref mut ba_ms_run,
+            rig_views: ref mut map_rig_views,
             ref mut tags,
             ref mut tag_cov,
             ref mut reference_tag,
@@ -4649,8 +4669,10 @@ impl LiveMapper {
                             MapJob::WindowBuild { .. }
                                 | MapJob::WindowSolve { .. }
                                 | MapJob::WindowApply { .. }
+                                | MapJob::TagMapStep { .. }
                         )
                     });
+                    map_rig_views.abort_solve();
                     *ba_left = 0;
                     *ba_built = false;
                     *ba_ms_run = 0.0;
@@ -4871,6 +4893,21 @@ impl LiveMapper {
                     // pose, which the earlier one already offers.
                     if tried.contains(&start) {
                         continue;
+                    }
+                    // When an earlier start already converged cleanly on a strong
+                    // correspondence set inside the same local LM basin, re-refining
+                    // another nearby seed (`last` / `prediction`) reaches the same
+                    // minimum.
+                    if let Some(bi) = best_index {
+                        let best = &cands[bi];
+                        let best_kept = best.keep.iter().filter(|&&k| k).count();
+                        if best.rms_px < 2.0
+                            && best_kept >= 20
+                            && best_kept * 4 >= object.len() * 3
+                            && pose_distance(&start, &best.pose) < 0.05
+                        {
+                            continue;
+                        }
                     }
                     tried.push(start);
                     let mut keep = keeps.pop().unwrap_or_default();
@@ -5653,6 +5690,8 @@ impl LiveMapper {
             ref mut floor_stale,
             ref mut quiet,
             ref mut occupied,
+            ref mut replenish_row,
+            ref mut replenish_sweep_rows,
             ref mut brief,
             ref mut pending_desc,
             ref mut described,
@@ -5760,84 +5799,118 @@ impl LiveMapper {
             }
             corners_buf.clear();
             let image = BorrowedLuma::from_frame_ref(current)?;
-            let mut cy = 0;
-            while cy < rows {
-                let single_span = |r: usize, occupied: &[u8], quiet: &[u32]| -> Option<(usize, usize)> {
+            let single_span =
+                |r: usize, occupied: &[u8], quiet: &[u32]| -> Option<(usize, usize)> {
                     let mut c = 0;
-                    while c < cols && !(occupied[r * cols + c] < CELL_FULL && quiet[r * cols + c] as usize <= frame) {
+                    while c < cols
+                        && !(occupied[r * cols + c] < CELL_FULL
+                            && quiet[r * cols + c] as usize <= frame)
+                    {
                         c += 1;
                     }
                     if c == cols {
                         return None;
                     }
                     let start = c;
-                    while c < cols && occupied[r * cols + c] < CELL_FULL && quiet[r * cols + c] as usize <= frame {
+                    while c < cols
+                        && occupied[r * cols + c] < CELL_FULL
+                        && quiet[r * cols + c] as usize <= frame
+                    {
                         c += 1;
                     }
                     let end = c;
                     while c < cols {
-                        if occupied[r * cols + c] < CELL_FULL && quiet[r * cols + c] as usize <= frame {
+                        if occupied[r * cols + c] < CELL_FULL
+                            && quiet[r * cols + c] as usize <= frame
+                        {
                             return None;
                         }
                         c += 1;
                     }
                     Some((start, end))
                 };
-                if let Some((run, end)) = single_span(cy, occupied, quiet) {
-                    let y_start = cy;
-                    cy += 1;
-                    while cy < rows && single_span(cy, occupied, quiet) == Some((run, end)) {
+            // Scan 2-row strips interleaved across the full frame height (4
+            // phases per full sweep) so every replenish tick covers top, middle,
+            // and bottom evenly at ~1/4 the peak cost. Under rapid track loss
+            // (< 85% of target), scan 2 phases so fast turns never starve.
+            let phases_this_tick = if taken.len() * 100 < target_tracks * 85 {
+                2
+            } else {
+                1
+            };
+            let stride_rows = REPLENISH_STRIP_ROWS * REPLENISH_PHASES;
+            for _ in 0..phases_this_tick {
+                let phase = *replenish_row % REPLENISH_PHASES;
+                let mut strip_start = phase * REPLENISH_STRIP_ROWS;
+                while strip_start < rows {
+                    let strip_end = (strip_start + REPLENISH_STRIP_ROWS).min(rows);
+                    let mut cy = strip_start;
+                    while cy < strip_end {
+                        if let Some((run, end)) = single_span(cy, occupied, quiet) {
+                            let y_start = cy;
+                            cy += 1;
+                            while cy < strip_end
+                                && single_span(cy, occupied, quiet) == Some((run, end))
+                            {
+                                cy += 1;
+                            }
+                            good.detect_region(
+                                image.as_borrowed(),
+                                (
+                                    run * REPLENISH_CELL,
+                                    y_start * REPLENISH_CELL,
+                                    end * REPLENISH_CELL,
+                                    cy * REPLENISH_CELL,
+                                ),
+                                *corner_floor,
+                                &mut *corners_buf,
+                            )?;
+                            for r in y_start..cy {
+                                for c in run..end {
+                                    let cell = r * cols + c;
+                                    quiet[cell] =
+                                        (frame + QUIET_FRAMES + cell % QUIET_FRAMES) as u32;
+                                }
+                            }
+                            continue;
+                        }
+                        let mut cx = 0;
+                        while cx < cols {
+                            if !(occupied[cy * cols + cx] < CELL_FULL
+                                && quiet[cy * cols + cx] as usize <= frame)
+                            {
+                                cx += 1;
+                                continue;
+                            }
+                            let run = cx;
+                            while cx < cols
+                                && occupied[cy * cols + cx] < CELL_FULL
+                                && quiet[cy * cols + cx] as usize <= frame
+                            {
+                                cx += 1;
+                            }
+                            good.detect_region(
+                                image.as_borrowed(),
+                                (
+                                    run * REPLENISH_CELL,
+                                    cy * REPLENISH_CELL,
+                                    cx * REPLENISH_CELL,
+                                    (cy + 1) * REPLENISH_CELL,
+                                ),
+                                *corner_floor,
+                                &mut *corners_buf,
+                            )?;
+                            for c in run..cx {
+                                let cell = cy * cols + c;
+                                quiet[cell] = (frame + QUIET_FRAMES + cell % QUIET_FRAMES) as u32;
+                            }
+                        }
                         cy += 1;
                     }
-                    good.detect_region(
-                        image.as_borrowed(),
-                        (
-                            run * REPLENISH_CELL,
-                            y_start * REPLENISH_CELL,
-                            end * REPLENISH_CELL,
-                            cy * REPLENISH_CELL,
-                        ),
-                        *corner_floor,
-                        &mut *corners_buf,
-                    )?;
-                    for r in y_start..cy {
-                        for c in run..end {
-                            let cell = r * cols + c;
-                            quiet[cell] = (frame + QUIET_FRAMES + cell % QUIET_FRAMES) as u32;
-                        }
-                    }
-                    continue;
+                    strip_start += stride_rows;
                 }
-                let mut cx = 0;
-                while cx < cols {
-                    if !(occupied[cy * cols + cx] < CELL_FULL && quiet[cy * cols + cx] as usize <= frame) {
-                        cx += 1;
-                        continue;
-                    }
-                    let run = cx;
-                    while cx < cols && occupied[cy * cols + cx] < CELL_FULL && quiet[cy * cols + cx] as usize <= frame {
-                        cx += 1;
-                    }
-                    good.detect_region(
-                        image.as_borrowed(),
-                        (
-                            run * REPLENISH_CELL,
-                            cy * REPLENISH_CELL,
-                            cx * REPLENISH_CELL,
-                            (cy + 1) * REPLENISH_CELL,
-                        ),
-                        *corner_floor,
-                        &mut *corners_buf,
-                    )?;
-                    for c in run..cx {
-                        // Quiet until a corner of it is taken below; the
-                        // cells' waits are staggered so they do not all
-                        // come back on one frame.
-                        let cell = cy * cols + c;
-                        quiet[cell] = (frame + QUIET_FRAMES + cell % QUIET_FRAMES) as u32;
-                    }
-                }
-                cy += 1;
+                *replenish_row = (*replenish_row + 1) % REPLENISH_PHASES;
+                *replenish_sweep_rows = replenish_sweep_rows.saturating_add(1);
             }
             // Strongest first, ties in detection order (a stable sort,
             // through an index list so that it needs no buffer of its own).
@@ -5865,6 +5938,8 @@ impl LiveMapper {
                 _ => 0.0,
             };
             quiet.clear();
+            *replenish_row = 0;
+            *replenish_sweep_rows = 0;
         }
         stages.trace(frame, "corners detect", t_detect.ms());
         let t_select = TraceClock::start();
@@ -5872,8 +5947,21 @@ impl LiveMapper {
         if taken.len() < target_tracks {
             let spacing = f64::from(MIN_TRACK_SPACING);
             spacing_grid.reset(width, height, taken);
+            // A paced partial-grid replenish only sees 1/4 (or 1/2) of the
+            // frame: cap its additions so one phase does not fill the entire
+            // +100 headroom with weaker corners and leave the other phases
+            // unsearched for `QUIET_FRAMES` ticks.
+            let cap_tracks = if cell_replenish {
+                if taken.len() * 100 < target_tracks * 85 {
+                    (taken.len() + 70).min(target_tracks + 50)
+                } else {
+                    (taken.len() + 35).min(target_tracks + 25)
+                }
+            } else {
+                target_tracks + 100
+            };
             for kp in &*corners_buf {
-                if taken.len() >= target_tracks + 100 {
+                if taken.len() >= cap_tracks {
                     break;
                 }
                 let p = PixelCoordinate {
@@ -6002,10 +6090,18 @@ impl LiveMapper {
                 pending_desc.clear();
             }
         }
-        // A cell search that leaves the tracks well short of the target has a
-        // floor the frame no longer reaches (blur, a darker scene): the next
-        // top-up detects the whole frame and takes a new floor.
-        *floor_stale = cell_replenish && taken.len() < target_tracks * CELL_PERCENT / 100;
+        // A full cell-grid sweep that leaves the tracks well short of the
+        // target has a floor the frame no longer reaches (blur, a darker
+        // scene): the next top-up detects the whole frame and takes a new floor.
+        if taken.len() >= target_tracks {
+            *replenish_sweep_rows = 0;
+            *floor_stale = false;
+        } else if cell_replenish && *replenish_sweep_rows >= REPLENISH_PHASES {
+            *floor_stale = taken.len() < target_tracks * CELL_PERCENT / 100;
+            *replenish_sweep_rows = 0;
+        } else if !cell_replenish {
+            *floor_stale = false;
+        }
         stages.trace(frame, "corners select", t_select.ms());
         stages.add(frame, "new corners", t_new);
         *frame_ms = tick.elapsed().as_secs_f64() * 1e3;
@@ -6855,6 +6951,8 @@ enum MapJob {
     WindowApply { frame: usize },
     /// The tag map's optimization, when due.
     TagMap { frame: usize },
+    /// One incremental LM slice of an active tag-map optimization.
+    TagMapStep { frame: usize },
 }
 
 /// The map work of one frame: queues its steps, then runs the queue within the
@@ -6882,46 +6980,180 @@ fn map_work(
         free_dead_points(map);
         front.stages.add(frame, "point free", t_free);
     }
-    if let Some(committed) = committed {
-        let committed = match map.spare_committed.pop() {
-            Some(mut spare) => {
-                *spare = committed;
-                spare
+    if budget.is_some() {
+        if let Some(committed) = committed {
+            let committed = match map.spare_committed.pop() {
+                Some(mut spare) => {
+                    *spare = committed;
+                    spare
+                }
+                None => Box::new(committed),
+            };
+            map.jobs.push_back(MapJob::Commit {
+                frame,
+                committed,
+                sightings,
+                deferred: None,
+            });
+            if frame.is_multiple_of(KEYFRAME_EVERY) {
+                map.jobs.push_back(MapJob::WindowBuild { frame });
+                for _ in 0..BA_ITERATIONS {
+                    map.jobs.push_back(MapJob::WindowSolve { frame });
+                }
+                map.jobs.push_back(MapJob::WindowApply { frame });
             }
-            None => Box::new(committed),
-        };
-        map.jobs.push_back(MapJob::Commit {
-            frame,
-            committed,
-            sightings,
-            deferred: None,
-        });
-        if frame.is_multiple_of(KEYFRAME_EVERY) {
-            map.jobs.push_back(MapJob::WindowBuild { frame });
-            for _ in 0..BA_ITERATIONS {
-                map.jobs.push_back(MapJob::WindowSolve { frame });
-            }
-            map.jobs.push_back(MapJob::WindowApply { frame });
+        } else {
+            front.spare_sightings.push(sightings);
         }
+        map.jobs.push_back(MapJob::TagMap { frame });
+        run_map_jobs(map, front, &ctx, budget, Some(current))?;
+        // A commit the budget left queued reads this frame on a later tick: it
+        // holds another share of a held frame, and only a borrowed frame is
+        // copied (its luma, the only level a commit reads).
+        for job in &mut map.jobs {
+            if let MapJob::Commit { deferred, .. } = job
+                && deferred.is_none()
+            {
+                *deferred = Some(match held {
+                    Some(held) => held.share(),
+                    None => {
+                        let view = BorrowedLuma::from_frame_ref(current)?;
+                        MapFrame::Lease(copy_grey(view, front.pools.level(0)?, frame)?)
+                    }
+                });
+            }
+        }
+        return Ok(map.pending_calibration.take());
+    }
+
+    // Unbudgeted live path: run `Commit` on its own frame (zero deferred frame
+    // holds/copies) and deterministically spread steady-state `window BA`
+    // across the `KEYFRAME_EVERY` ticks between keyframes, keeping `TagMap`
+    // off `WindowBuild` ticks.
+    let committed_now = committed.is_some();
+    if let Some(committed) = committed {
+        commit_job(map, front, &ctx, frame, committed, sightings, current)?;
     } else {
         front.spare_sightings.push(sightings);
     }
-    map.jobs.push_back(MapJob::TagMap { frame });
-    run_map_jobs(map, front, &ctx, budget, Some(current))?;
-    // A commit the budget left queued reads this frame on a later tick: it
-    // holds another share of a held frame, and only a borrowed frame is
-    // copied (its luma, the only level a commit reads).
-    for job in &mut map.jobs {
-        if let MapJob::Commit { deferred, .. } = job
-            && deferred.is_none()
-        {
-            *deferred = Some(match held {
-                Some(held) => held.share(),
-                None => {
-                    let view = BorrowedLuma::from_frame_ref(current)?;
-                    MapFrame::Lease(copy_grey(view, front.pools.level(0)?, frame)?)
+    let tag_queued = map.rig_views.solve_active()
+        || map
+            .jobs
+            .iter()
+            .any(|j| matches!(j, MapJob::TagMap { .. } | MapJob::TagMapStep { .. }));
+    let tag_due = !tag_queued
+        && map.tags.len() >= 2
+        && map.keyframes.len() >= 10
+        && (map.tags.values().any(|&(_, placed)| placed == frame) || frame.is_multiple_of(150));
+    if committed_now && frame.is_multiple_of(KEYFRAME_EVERY) {
+        // Finish any previous window adjustment still in flight before building
+        // the next window's graph (preserving any queued `TagMap` / `TagMapStep`).
+        let mut deferred_tag: Option<MapJob> = None;
+        while let Some(job) = map.jobs.pop_front() {
+            match job {
+                MapJob::WindowSolve { frame: ba_frame } => {
+                    window_solve(map, front, &ctx, ba_frame)?;
                 }
-            });
+                MapJob::WindowApply { frame: ba_frame } => {
+                    window_apply(map, front, &ctx, ba_frame)?;
+                    budget_points(map, front, ba_frame)?;
+                    drop_temporary_keyframes(map, front, ba_frame);
+                    bound_history(map, front, ba_frame);
+                }
+                job @ (MapJob::TagMap { .. } | MapJob::TagMapStep { .. }) => {
+                    deferred_tag = Some(job);
+                }
+                other => {
+                    map.jobs.push_front(other);
+                    break;
+                }
+            }
+        }
+        if let Some(job) = deferred_tag {
+            // An active/pending `TagMap` gets priority over starting a fresh
+            // window BA on this keyframe so it finishes in 3-4 ticks without
+            // queuing a BA backlog onto the next keyframe.
+            let (done, cal) = match job {
+                MapJob::TagMap { frame: tf } | MapJob::TagMapStep { frame: tf } => {
+                    tag_map_slice(map, front, &ctx, tf, TAG_MAP_SLICE_ITERS)?
+                }
+                _ => (true, None),
+            };
+            if let Some(c) = cal {
+                map.pending_calibration = Some(c);
+            }
+            if !done {
+                if let MapJob::TagMap { frame: tf } | MapJob::TagMapStep { frame: tf } = job {
+                    map.jobs.push_front(MapJob::TagMapStep { frame: tf });
+                }
+            }
+        } else {
+            window_build(map, front, &ctx, frame)?;
+            if map.ba_left > 0 && map.ba_poses.len() >= BA_SLICE_MIN_KEYFRAMES {
+                let slices = BA_ITERATIONS.div_ceil(BA_SLICE_ITERS);
+                for _ in 0..slices {
+                    map.jobs.push_back(MapJob::WindowSolve { frame });
+                }
+                map.jobs.push_back(MapJob::WindowApply { frame });
+            } else {
+                while map.ba_left > 0 {
+                    window_solve(map, front, &ctx, frame)?;
+                }
+                window_apply(map, front, &ctx, frame)?;
+                budget_points(map, front, frame)?;
+                drop_temporary_keyframes(map, front, frame);
+                bound_history(map, front, frame);
+            }
+            if tag_due {
+                map.jobs.push_back(MapJob::TagMap { frame });
+            }
+        }
+    } else {
+        if tag_due {
+            map.jobs.push_back(MapJob::TagMap { frame });
+        }
+        if let Some(job) = map.jobs.pop_front() {
+            match job {
+                MapJob::WindowSolve { frame: ba_frame } => {
+                    window_solve(map, front, &ctx, ba_frame)?;
+                    if map.ba_left == 0 {
+                        while matches!(
+                            map.jobs.front(),
+                            Some(MapJob::WindowSolve { frame: f }) if *f == ba_frame
+                        ) {
+                            map.jobs.pop_front();
+                        }
+                        if matches!(
+                            map.jobs.front(),
+                            Some(MapJob::WindowApply { frame: f }) if *f == ba_frame
+                        ) {
+                            map.jobs.pop_front();
+                            window_apply(map, front, &ctx, ba_frame)?;
+                            budget_points(map, front, ba_frame)?;
+                            drop_temporary_keyframes(map, front, ba_frame);
+                            bound_history(map, front, ba_frame);
+                        }
+                    }
+                }
+                MapJob::WindowApply { frame: ba_frame } => {
+                    window_apply(map, front, &ctx, ba_frame)?;
+                    budget_points(map, front, ba_frame)?;
+                    drop_temporary_keyframes(map, front, ba_frame);
+                    bound_history(map, front, ba_frame);
+                }
+                MapJob::TagMap { frame: tf } | MapJob::TagMapStep { frame: tf } => {
+                    let (done, cal) = tag_map_slice(map, front, &ctx, tf, TAG_MAP_SLICE_ITERS)?;
+                    if let Some(c) = cal {
+                        map.pending_calibration = Some(c);
+                    }
+                    if !done {
+                        map.jobs.push_front(MapJob::TagMapStep { frame: tf });
+                    }
+                }
+                other => {
+                    map.jobs.push_front(other);
+                }
+            }
         }
     }
     Ok(map.pending_calibration.take())
@@ -6979,8 +7211,9 @@ fn run_map_jobs(
                 drop_temporary_keyframes(map, front, frame);
                 bound_history(map, front, frame);
             }
-            MapJob::TagMap { frame } => {
-                if let Some(c) = tag_map(map, front, ctx, frame)? {
+            MapJob::TagMap { frame } | MapJob::TagMapStep { frame } => {
+                let (_, cal) = tag_map_slice(map, front, ctx, frame, u32::MAX)?;
+                if let Some(c) = cal {
                     map.pending_calibration = Some(c);
                 }
             }
@@ -7574,7 +7807,21 @@ fn window_solve(
     if *ba_left == 0 {
         return Ok(());
     }
-    let n = (*ba_left).min(ctx.ba_slice);
+    // The first slice of a window solve pays for the solver's initial build;
+    // running 1 iteration on that tick (then 2, 2, 3 across the remaining 3
+    // ticks) balances peak per-tick cost across all four inter-keyframe ticks.
+    let slice = if ctx.ba_slice == BA_SLICE_ITERS {
+        if *ba_left == BA_ITERATIONS {
+            1
+        } else if *ba_left <= 3 {
+            *ba_left
+        } else {
+            2
+        }
+    } else {
+        ctx.ba_slice
+    };
+    let n = (*ba_left).min(slice);
     let solve_tick = StageLog::start("BA solve");
     solver.resume(&mut *ba_graph, &window_config(), n);
     *ba_left = if solver.finished() { 0 } else { *ba_left - n };
@@ -7676,6 +7923,7 @@ fn window_apply(
     } = window_scratch;
     let apply_tick = Instant::now();
     if *ba_built {
+        let before_kf = poses.get(&frame).copied();
         let graph = &*ba_graph;
         for &(f, id) in &*ba_poses {
             if let Some(p) = graph.pose(id) {
@@ -7684,6 +7932,46 @@ fn window_apply(
                 }
                 poses.insert(f, p);
                 dirty_poses.push(f);
+            }
+        }
+        // When BA finished across ticks after `frame`, propagate the rigid
+        // keyframe correction to any subsequent frames and newly triangulated
+        // points already committed so velocity prediction and 3D points stay
+        // consistent in the adjusted frame.
+        if let (Some(before), Some(after)) = (before_kf, poses.get(&frame).copied())
+            && before != after
+        {
+            let corr = se3_compose(after, se3_inverse(before));
+            let mut post_range: Option<(usize, usize)> = None;
+            for l in live.iter_mut().rev() {
+                if l.frame <= frame {
+                    break;
+                }
+                let updated = se3_compose(corr, l.pose);
+                if poses.contains_key(&l.frame) {
+                    poses.insert(l.frame, updated);
+                    dirty_poses.push(l.frame);
+                    post_range = Some(match post_range {
+                        Some((lo, hi)) => (lo.min(l.frame), hi.max(l.frame)),
+                        None => (l.frame, l.frame),
+                    });
+                }
+                l.pose = updated;
+            }
+            if let Some(range) = post_range {
+                stream_correction(
+                    stream,
+                    revision,
+                    reference_from_map,
+                    range,
+                    eidos_calibration::sim3_from_se3(corr),
+                );
+                for (i, pt) in points.iter_mut().enumerate() {
+                    if pt.valid && pt.created > frame {
+                        pt.p = apply(&corr, pt.p);
+                        dirty_points.push(i);
+                    }
+                }
             }
         }
         for (p, id) in ba_points.iter().enumerate() {
@@ -7709,7 +7997,7 @@ fn window_apply(
         inverses.extend(slots.frames.iter().map(|f| se3_inverse(poses[f])));
         for t in tracks.iter_mut() {
             let Some(p) = t.point else { continue };
-            if ba_points[p].is_none() {
+            if ba_points.get(p).copied().flatten().is_none() {
                 continue;
             }
             let point = points[p].p;
@@ -8486,6 +8774,10 @@ struct TagMapWork {
     /// The views in use are `views[..view_count]`; the rest keep their
     /// storage for the next solve.
     views: Vec<RigTargetView>,
+    /// Number of active views in `views` for an in-flight stepped solve.
+    view_count: usize,
+    /// Accumulated wall time (ms) across slices of an in-flight stepped solve.
+    elapsed_ms: f64,
     fit: RigCalibrationFit,
     /// The last accepted fit's storage while none is held.
     spare: Option<(Vec<u32>, RigCalibrationFit)>,
@@ -8516,12 +8808,13 @@ impl TagMapWork {
     }
 }
 
-fn tag_map(
+fn tag_map_slice(
     map: &mut MapState,
     front: &mut FrontEnd,
     ctx: &MapCtx,
     frame: usize,
-) -> Result<Option<CameraCalibration>, BoxError> {
+    max_iters: u32,
+) -> Result<(bool, Option<CameraCalibration>), BoxError> {
     let FrontEnd {
         ref mut tracks,
         ref mut keyframe_sightings,
@@ -8566,52 +8859,23 @@ fn tag_map(
     // to optimize); running tag-only `calibrate_rig` on it solves each keyframe
     // from four corners alone and overwrites feature-backed poses with lone-tag
     // planar tilt flips.
-    let map_due =
-        tags.len() >= 2 && keyframes.len() >= 10 && (placed_now || frame.is_multiple_of(150));
+    let resuming = rig_views.solve_active();
+    let map_due = resuming
+        || (tags.len() >= 2
+            && keyframes.len() >= 10
+            && (placed_now || frame.is_multiple_of(150)));
     if map_due {
         // "map optimize" holds "map views".
         eidos_core::stage_probe::enter("map optimize");
-        let map_tick = StageLog::start("map views");
         let TagMapWork {
             ids,
             targets,
             views,
+            view_count,
+            elapsed_ms,
             fit: solved_fit,
             spare,
         } = rig_work;
-        ids.clear();
-        ids.extend(tags.keys().copied());
-        targets.clear();
-        targets.extend(ids.iter().map(|&id| {
-            if id == *reference_tag {
-                RigTarget::Known(se3_identity())
-            } else {
-                RigTarget::Static
-            }
-        }));
-        let object = square_object_corners(side);
-        let mut view_count = 0;
-        let mut view = |f: usize, s: &Sighting| {
-            if let Ok(target) = ids.binary_search(&s.id) {
-                if view_count == views.len() {
-                    views.push(RigTargetView::default());
-                }
-                let v = &mut views[view_count];
-                v.frame = f;
-                v.camera = 0;
-                v.target = target;
-                v.object.clear();
-                v.object.extend_from_slice(&object);
-                v.image.clear();
-                v.image.extend_from_slice(&s.corners);
-                view_count += 1;
-            }
-        };
-        tag_views.sample(REFIT_KEYFRAMES, &mut view);
-        let views = &views[..view_count];
-        stages.add(frame, "map views", map_tick);
-        // The last solution starts this one; the tags and frames it lacks
-        // are initialised as a cold solve would.
         let config = RigCalibrationConfig {
             loss: RobustLoss::Huber { delta: 1.5 },
             max_iterations: tag_iterations,
@@ -8619,25 +8883,85 @@ fn tag_map(
             tolerance: 1e-9,
             ..RigCalibrationConfig::default()
         };
-        // Warm starts only with a budget: by default each solve starts cold, as
-        // before (a warm start moves the tracked trajectory; see the notes).
-        let start = rig_fit
-            .as_ref()
-            .filter(|_| warm)
-            .map(|(old, fit)| remap_fit(fit, old, ids));
-        let solved = match &start {
-            Some(start) => calibrate_rig_warm(&[calibration], targets, views, config, start)
-                .map(|fit| *solved_fit = fit),
-            None => calibrate_rig_cached_into(
-                &[calibration],
-                targets,
-                views,
-                config,
-                rig_views,
-                solved_fit,
-            ),
-        };
-        if solved.is_ok() {
+        let mut solved_ok = false;
+        if !resuming {
+            let map_tick = StageLog::start("map views");
+            ids.clear();
+            ids.extend(tags.keys().copied());
+            targets.clear();
+            targets.extend(ids.iter().map(|&id| {
+                if id == *reference_tag {
+                    RigTarget::Known(se3_identity())
+                } else {
+                    RigTarget::Static
+                }
+            }));
+            let object = square_object_corners(side);
+            let mut count = 0;
+            let mut view = |f: usize, s: &Sighting| {
+                if let Ok(target) = ids.binary_search(&s.id) {
+                    if count == views.len() {
+                        views.push(RigTargetView::default());
+                    }
+                    let v = &mut views[count];
+                    v.frame = f;
+                    v.camera = 0;
+                    v.target = target;
+                    v.object.clear();
+                    v.object.extend_from_slice(&object);
+                    v.image.clear();
+                    v.image.extend_from_slice(&s.corners);
+                    count += 1;
+                }
+            };
+            tag_views.sample(REFIT_KEYFRAMES, &mut view);
+            *view_count = count;
+            *elapsed_ms = 0.0;
+            stages.add(frame, "map views", map_tick);
+            let active_views = &views[..*view_count];
+            // Warm starts only with a budget: by default each solve starts cold, as
+            // before (a warm start moves the tracked trajectory; see the notes).
+            let start = rig_fit
+                .as_ref()
+                .filter(|_| warm)
+                .map(|(old, fit)| remap_fit(fit, old, ids));
+            if let Some(start) = start {
+                let tick = Instant::now();
+                solved_ok = calibrate_rig_warm(&[calibration], targets, active_views, config, &start)
+                    .map(|fit| *solved_fit = fit)
+                    .is_ok();
+                *elapsed_ms = tick.elapsed().as_secs_f64() * 1e3;
+            } else {
+                let tick = Instant::now();
+                if rig_views
+                    .begin_solve(&[calibration], targets, active_views, config)
+                    .is_ok()
+                {
+                    *elapsed_ms += tick.elapsed().as_secs_f64() * 1e3;
+                    if max_iters < u32::MAX {
+                        return Ok((false, None));
+                    }
+                    let step_tick = Instant::now();
+                    while !rig_views.step_solve(active_views, u32::MAX) {}
+                    rig_views.finish_solve(active_views, solved_fit);
+                    *elapsed_ms += step_tick.elapsed().as_secs_f64() * 1e3;
+                    solved_ok = true;
+                }
+            }
+        } else {
+            let active_views = &views[..*view_count];
+            let step_tick = Instant::now();
+            let done = rig_views.step_solve(active_views, max_iters);
+            if !done {
+                *elapsed_ms += step_tick.elapsed().as_secs_f64() * 1e3;
+                return Ok((false, None));
+            }
+            rig_views.finish_solve(active_views, solved_fit);
+            *elapsed_ms += step_tick.elapsed().as_secs_f64() * 1e3;
+            solved_ok = true;
+        }
+        let views = &views[..*view_count];
+        if solved_ok {
             let fit = &*solved_fit;
             // A tag the optimization moves far from its current pose had
             // too few sightings to pin it: it keeps its pose, and the
@@ -8695,8 +9019,8 @@ fn tag_map(
                     dirty_poses.push(frame_pose.frame);
                 }
             }
-            map_runs.push((frame, map_tick.elapsed().as_secs_f64() * 1e3, fit.rms));
-            stages.add(frame, "map optimize", map_tick);
+            map_runs.push((frame, *elapsed_ms, fit.rms));
+            stages.add_ms(frame, "map optimize", *elapsed_ms);
         }
     }
 
@@ -8791,7 +9115,7 @@ fn tag_map(
         );
         stages.add(frame, "reanchor", t_re);
     }
-    Ok(new_calibration)
+    Ok((true, new_calibration))
 }
 
 /// The whole run as a replay writes it (see [`LiveMapper::finish`]).

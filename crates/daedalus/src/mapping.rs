@@ -1361,11 +1361,16 @@ fn trajectory_output(
     seq: u64,
     delta: &mapping::TrajectoryDelta,
 ) -> Result<Arc<MapTrajectory>, Fault> {
-    // The oldest tick's buffers are reused for this one.
+    // The oldest tick's buffers are reused for this one; each fresh slot in the
+    // ring is pre-sized for a typical window-BA correction burst so sliced BA
+    // landing on any phase of the 240-tick ring never reallocates once warm.
     let mut tick = if ticks.len() >= TRAJECTORY_LOG_TICKS {
         ticks.pop_front().map(|(_, d)| d).unwrap_or_default()
     } else {
-        mapping::TrajectoryDelta::default()
+        let mut fresh = mapping::TrajectoryDelta::default();
+        fresh.poses.reserve(2);
+        fresh.corrections.reserve(16);
+        fresh
     };
     tick.clone_from(delta);
     ticks.push_back((seq, tick));
@@ -1966,7 +1971,15 @@ pub fn mapping_live_map(
     )?;
     let delta_in = out.delta;
     let delta = state.deltas.fill(
-        || Ok::<_, Fault>(MapDelta::default()),
+        || {
+            let mut d = MapDelta::default();
+            let pb = &mut d.points.points;
+            pb.ids.reserve(256);
+            pb.xyz.reserve(256 * 3);
+            pb.observations.reserve(256);
+            pb.grey.reserve(256);
+            Ok::<_, Fault>(d)
+        },
         |delta| {
             fill_delta(delta, delta_in);
             Ok::<(), Fault>(())

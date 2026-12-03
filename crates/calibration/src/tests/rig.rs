@@ -1214,3 +1214,45 @@ fn tolerance_1e9_matches_1e12_without_extra_iterations() {
         tight.rms
     );
 }
+
+#[test]
+fn resumable_rig_solve_matches_oneshot_bit_for_bit() {
+    const FRAMES: usize = 12;
+    let truth = ring_rig(4);
+    let map = room_map(0.2);
+    let views = ring_views(&truth, &map, FRAMES);
+    let cameras: Vec<_> = truth.cameras.iter().map(|c| c.calibration).collect();
+    let targets = [RigTarget::Known(se3_identity())];
+    let config = RigCalibrationConfig {
+        reference_camera_from_rig: truth.cameras[0].camera_from_rig,
+        tolerance: 1e-9,
+        ..RigCalibrationConfig::default()
+    };
+    let mut oneshot_cache = RigViewCache::default();
+    let mut oneshot = RigCalibrationFit::default();
+    calibrate_rig_cached_into(
+        &cameras,
+        &targets,
+        &views,
+        config,
+        &mut oneshot_cache,
+        &mut oneshot,
+    )
+    .expect("oneshot");
+
+    let mut stepped_cache = RigViewCache::default();
+    let mut stepped = RigCalibrationFit::default();
+    stepped_cache
+        .begin_solve(&cameras, &targets, &views, config)
+        .expect("begin_solve");
+    assert!(stepped_cache.solve_active());
+    let mut calls = 0;
+    while !stepped_cache.step_solve(&views, 2) {
+        calls += 1;
+        assert!(calls < 100, "resumable solve did not terminate");
+    }
+    stepped_cache.finish_solve(&views, &mut stepped);
+    assert!(!stepped_cache.solve_active());
+    assert!(calls >= 1, "expected multi-step execution");
+    assert_eq!(stepped, oneshot);
+}
