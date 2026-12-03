@@ -358,31 +358,7 @@ pub fn yuv420_y_plane_as_luma_in_memory<M: BufferMemory + 'static>(
     Ok(pool.acquire(FrameEntry::new(0, 0, format, layouts))?)
 }
 
-/// Read-only [`BufferMemory`] over `'static` bytes (e.g. a frame in flash; see B4/G5).
-pub struct StaticMemory(&'static [u8]);
-
-impl StaticMemory {
-    pub const fn new(bytes: &'static [u8]) -> Self {
-        Self(bytes)
-    }
-}
-
-// SAFETY: `self.0` is `'static`, stays valid and immutable at its address for the lifetime of
-// the program, and `cpu_writable()` is `false`.
-#[allow(unsafe_code)]
-unsafe impl BufferMemory for StaticMemory {
-    fn kind(&self) -> eidos_core::MemoryKind {
-        eidos_core::MemoryKind::Host
-    }
-
-    fn len(&self) -> usize {
-        self.0.len()
-    }
-
-    fn cpu_ptr(&self) -> Option<core::ptr::NonNull<u8>> {
-        core::ptr::NonNull::new(self.0.as_ptr().cast_mut())
-    }
-}
+// Read-only `StaticMemory` over `'static` bytes is re-exported at the crate root from `styx-frame` (B4).
 
 /// Writable [`BufferMemory`] over an exclusively owned `'static mut [u8]` buffer (see B4/G5).
 pub struct StaticMutMemory(&'static mut [u8]);

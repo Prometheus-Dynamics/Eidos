@@ -2235,22 +2235,6 @@ mod executor_tests {
 
     #[test]
     fn strided_yuv420_nv12_nv21_i420_yv12_box_downscale_matches_r8_bit_for_bit() {
-        struct OwnedRoBuf(Vec<u8>);
-        // SAFETY: `Vec<u8>` heap buffer stays pinned for the lifetime of `OwnedRoBuf`,
-        // `cpu_writable()` is false so no mutation occurs through this pointer.
-        #[allow(unsafe_code)]
-        unsafe impl eidos_core::BufferMemory for OwnedRoBuf {
-            fn kind(&self) -> eidos_core::MemoryKind {
-                eidos_core::MemoryKind::Host
-            }
-            fn len(&self) -> usize {
-                self.0.len()
-            }
-            fn cpu_ptr(&self) -> Option<core::ptr::NonNull<u8>> {
-                core::ptr::NonNull::new(self.0.as_ptr().cast_mut())
-            }
-        }
-
         let (w, h) = (64usize, 48usize);
         let y_stride = w + 32; // Hardware ISP 32-byte padded stride.
         let mut r8 = vec![0u8; w * h];
@@ -2280,9 +2264,14 @@ mod executor_tests {
             for y in 0..h {
                 buf[y * y_stride..y * y_stride + w].copy_from_slice(&r8[y * w..(y + 1) * w]);
             }
-            let src =
-                crate::yuv420_in_memory(fourcc, w as u32, h as u32, y_stride, OwnedRoBuf(buf))
-                    .expect("yuv420");
+            let src = crate::yuv420_in_memory(
+                fourcc,
+                w as u32,
+                h as u32,
+                y_stride,
+                eidos_core::HostMemory::from_vec(buf).read_only(),
+            )
+            .expect("yuv420");
             let g2 = box_downscale_luma_with_executor(&src, 4, &TestScopedExecutor(&[1, 1]))
                 .expect("2x")
                 .to_visible_vec()

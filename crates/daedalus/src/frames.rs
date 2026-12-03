@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use eidos_core::{
     CpuRead, EidosError, FourCc, FrameEntry, FrameLease, FrameRef, Layouts, MAX_PLANES,
-    MediaFormat, MemoryKind, PlaneLayout, Resolution,
+    MediaFormat, MemoryKind, PlaneLayout, ProgressWait, Resolution,
 };
 use styx_daedalus::{MEMORY_DMABUF, MEMORY_GPU, MEMORY_MEMFD};
 use styx_frame::{ErasedLease, FrameLease as StyxLease};
@@ -122,6 +122,39 @@ impl<'a> FrameRead<'a> {
             Read::Lease(lease) => Some(lease),
             Read::Borrowed(lease) => Some(lease),
             Read::Erased { .. } | Read::Foreign { .. } => None,
+        }
+    }
+
+    /// Whether CPU reads of this frame's mapping are uncached or
+    /// write-combined (Styx B3 hint).
+    pub fn is_cpu_uncached(&self) -> bool {
+        match &self.inner {
+            Read::Lease(lease) => lease.is_cpu_uncached(),
+            Read::Borrowed(lease) => lease.is_cpu_uncached(),
+            Read::Erased { lease, .. } => lease.is_cpu_uncached(),
+            Read::Foreign { kind, .. } => *kind == MemoryKind::Dmabuf,
+        }
+    }
+
+    /// Rows ready to read from the top of the frame (Styx B2 row progress).
+    /// Returns the full height for complete frames and cross-build foreign frames.
+    pub fn rows_ready(&self) -> u32 {
+        match &self.inner {
+            Read::Lease(lease) => lease.rows_ready(),
+            Read::Borrowed(lease) => lease.rows_ready(),
+            Read::Erased { lease, .. } => lease.rows_ready(),
+            Read::Foreign { entry, .. } => entry.format.resolution.height.get(),
+        }
+    }
+
+    /// Waits up to `timeout` until at least `at_least` rows are ready (Styx B2).
+    /// Returns [`ProgressWait::Complete`] immediately for complete frames.
+    pub fn wait_rows(&self, at_least: u32, timeout: std::time::Duration) -> ProgressWait {
+        match &self.inner {
+            Read::Lease(lease) => lease.wait_rows(at_least, timeout),
+            Read::Borrowed(lease) => lease.wait_rows(at_least, timeout),
+            Read::Erased { lease, .. } => lease.wait_rows(at_least, timeout),
+            Read::Foreign { .. } => ProgressWait::Complete,
         }
     }
 

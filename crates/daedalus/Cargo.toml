@@ -53,7 +53,7 @@ eidos-test-fixtures = { workspace = true, features = ["std"] }
 [features]
 default = []
 # Load-test support for the `cdylib` export (`eidos-daedalus-plugin`): Daedalus `next` loader.
-dylib = ["dep:daedalus-loader"]
+dylib = ["dep:daedalus-loader", "styx-daedalus/plugin"]
 rayon = [
     "eidos-aruco/rayon",
     "eidos-color/rayon",

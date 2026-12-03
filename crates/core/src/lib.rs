@@ -21,10 +21,13 @@ pub use styx_format::{
     LayoutError, MAX_PLANES, MediaFormat, PackedChannelOrder, PackedPixel, PlaneGeometry,
     PlaneSize, Planes, Resolution, Storage, plane_geometry, plane_sizes,
 };
+#[cfg(target_has_atomic = "ptr")]
+pub use styx_frame::SharedMemory;
 pub use styx_frame::{
-    AcquireError, BufferMemory, BufferSize, COPY_INTO, CopyError, CpuAccess, CpuRead, FrameEntry,
-    FrameLease, FramePool, HostMemory, Layouts, MemoryKind, Plane, PlaneLayout, PlaneMut,
-    PlanesMut, PoolError, SetError, packed_layouts,
+    AcquireError, BufferMemory, BufferSize, COPY_INTO, CopyError, CpuAccess, CpuRead,
+    CropCopyError, CropError, CropRect, FrameEntry, FrameLease, FramePool, FrameProgressRef,
+    HostMemory, Layouts, MemoryKind, Plane, PlaneLayout, PlaneMut, PlanesMut, PoolError,
+    ProgressState, ProgressWait, SetError, SliceTiming, StaticMemory, packed_layouts,
 };
 // One row of `box_downscale_luma_in`: lets a level arriving by rows be
 // downscaled row by row into the same pixels (SIMD on host, safe 32-bit SWAR

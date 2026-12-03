@@ -27,12 +27,16 @@
 
 extern crate alloc;
 
+#[cfg(target_has_atomic = "ptr")]
+pub use eidos_core::SharedMemory;
 pub use eidos_core::{
-    BitDepth, BufferMemory, BufferSize, ChromaSubsampling, ColorRange, ColorSpace, EidosError,
-    FOURCC_RGB565, FOURCC_RGB565_BE, FormatInfo, FourCc, FrameEntry, FrameLease, FrameLeaseCompat,
-    FrameLeaseDescriptor, FrameMutability, FramePlaneShape, FramePool, FrameRef, FrameResidency,
-    HostMemory, Layouts, MaskFrame, MediaFormat, MemoryKind, OperationContext, PackedChannelOrder,
-    Plane, PlaneLayout, PlaneMut, PlaneMutView, PlaneView, RasterRole, Resolution, Storage,
+    BitDepth, BufferMemory, BufferSize, ChromaSubsampling, ColorRange, ColorSpace, CropCopyError,
+    CropError, CropRect, EidosError, FOURCC_RGB565, FOURCC_RGB565_BE, FormatInfo, FourCc,
+    FrameEntry, FrameLease, FrameLeaseCompat, FrameLeaseDescriptor, FrameMutability,
+    FramePlaneShape, FramePool, FrameProgressRef, FrameRef, FrameResidency, HostMemory, Layouts,
+    MaskFrame, MediaFormat, MemoryKind, OperationContext, PackedChannelOrder, Plane, PlaneLayout,
+    PlaneMut, PlaneMutView, PlaneView, ProgressState, ProgressWait, RasterRole, Resolution,
+    SliceTiming, StaticMemory, Storage,
 };
 
 pub type EidosResult<T> = Result<T, EidosError>;

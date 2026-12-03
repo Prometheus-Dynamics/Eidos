@@ -7,10 +7,9 @@
 //! from an earlier frame of the same size the copy of a new one, in place,
 //! so a stream of frames of one size allocates nothing after the first.
 //!
-//! On Styx `next` frames carry no cached/uncached CPU-access hint (upstream
-//! ask B3), so no Eidos consumer copies a frame before reading it: frames
-//! are read in place. The copy-once policy for uncached frames (per-consumer
-//! slots, row-by-row copies) is on dev 66b14d66 and comes back with B3.
+//! Styx `next` exposes [`FrameLease::is_cpu_uncached`] (`B3`) so multi-pass
+//! CPU consumers can copy sequentially once into cached host memory via
+//! [`ResidentLuma::ensure_cached`] and read cached frames directly in place.
 //!
 //! Measured on a Cortex-A76 (CM5), one 640x400 level (256 KB) per frame:
 //! the copy runs at the memory's speed, about 1.6 GB/s from an uncached
@@ -29,6 +28,34 @@ use crate::{EidosError, EidosResult, FrameLease, FrameMutability};
 pub struct ResidentLuma;
 
 impl ResidentLuma {
+    /// Whether `frame`'s CPU mapping is uncached or write-combined (Styx B3
+    /// hint), meaning multi-pass CPU consumers should copy sequentially once.
+    #[inline]
+    pub fn is_uncached(frame: &FrameLease) -> bool {
+        frame.is_cpu_uncached()
+    }
+
+    /// Returns `frame` directly when its CPU mapping is cached, or copies its
+    /// luma plane once into `slot` (reusing `slot`'s buffer via [`Self::refill`]
+    /// with zero steady-state heap allocations) when [`Self::is_uncached`] is
+    /// `true`.
+    pub fn ensure_cached<'a>(
+        slot: &'a mut Option<FrameLease>,
+        frame: &'a FrameLease,
+    ) -> EidosResult<&'a FrameLease> {
+        if !Self::is_uncached(frame) {
+            return Ok(frame);
+        }
+        let reused = match slot.as_mut() {
+            Some(existing) => Self::refill(existing, frame)?,
+            None => false,
+        };
+        if !reused {
+            *slot = Some(Self::host_copy(frame)?);
+        }
+        Ok(slot.as_ref().expect("slot filled above"))
+    }
+
     /// A host copy of `frame`'s luma plane (all rows), bit for bit the
     /// source's. Prefer [`ResidentLuma::refill`] on a copy from an earlier
     /// frame of the same size: it allocates nothing.

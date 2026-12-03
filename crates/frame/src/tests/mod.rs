@@ -26,6 +26,7 @@ mod row_blend_border;
 mod row_core;
 mod row_execution;
 mod row_misc;
+mod styx_batch1;
 mod sum_morph;
 mod vector;
 mod vector_bench;

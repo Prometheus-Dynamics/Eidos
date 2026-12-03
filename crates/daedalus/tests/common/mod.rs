@@ -532,13 +532,48 @@ pub fn visible_bytes(frame: &FrameLease) -> Vec<u8> {
     bytes
 }
 
-/// Copies `frame`'s visible bytes into a new host-backed [`FrameLease`].
-///
-/// Styx `next` does not expose a synthetic `ExternalBacking` trait for
-/// mocking uncached dma-buf mappings in unit tests.
+/// Copies `frame`'s visible bytes into a [`MemoryKind::Dmabuf`] (`cpu_uncached() == true`)
+/// test [`FrameLease`] to exercise Styx's B3 uncached-memory hint.
 pub fn uncached(frame: &FrameLease) -> FrameLease {
+    struct UncachedTestMemory(Box<[u8]>);
+
+    // SAFETY: `self.0` stays pinned at its heap address for the lifetime of the value
+    // and is read-only (`cpu_writable() == false`).
+    #[allow(unsafe_code)]
+    unsafe impl eidos_core::BufferMemory for UncachedTestMemory {
+        fn kind(&self) -> eidos_core::MemoryKind {
+            eidos_core::MemoryKind::Dmabuf
+        }
+
+        fn len(&self) -> usize {
+            self.0.len()
+        }
+
+        fn cpu_ptr(&self) -> Option<std::ptr::NonNull<u8>> {
+            std::ptr::NonNull::new(self.0.as_ptr().cast_mut())
+        }
+    }
+
     let bytes = visible_bytes(frame);
-    frame_from_visible_bytes(*frame.format(), frame.timestamp_ns(), &bytes).expect("copy frame")
+    let format = *frame.format();
+    let layouts = eidos_core::packed_layouts(
+        format.code,
+        format.resolution.width.get(),
+        format.resolution.height.get(),
+        None,
+        None,
+    )
+    .expect("packed layouts");
+    let pool: eidos_core::FramePool<()> = eidos_core::FramePool::new(
+        eidos_core::BufferSize::new(bytes.len().max(1), 0),
+        vec![Box::new(UncachedTestMemory(bytes.into_boxed_slice()))
+            as Box<dyn eidos_core::BufferMemory>],
+    )
+    .expect("uncached pool");
+    let entry = eidos_core::FrameEntry::new(frame.id(), frame.timestamp_ns(), format, layouts);
+    let lease = pool.acquire(entry).expect("acquire uncached");
+    assert!(lease.is_cpu_uncached());
+    lease
 }
 
 /// Frame `index` of a 640x400 stream with one distant, dim, oblique 16h5
