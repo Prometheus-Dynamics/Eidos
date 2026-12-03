@@ -126,6 +126,7 @@ pub struct SquarePnpConfig {
         default = 0.1,
         min = 0.000001,
         max = 1000.0,
+        step = 0.0001,
         description = "Edge length of the square, in the unit the translation comes out in (metres by convention)."
     )]
     pub side: f64,

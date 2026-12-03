@@ -355,6 +355,7 @@ pub struct TrackedGroupConfig {
         default = 16.0,
         min = 0.0,
         max = 4096.0,
+        step = 1.0,
         description = "Window margin around a track's predicted corners, in full-frame pixels, times one plus the frames it has been missed.",
         label = "Search window margin",
         unit = "px",

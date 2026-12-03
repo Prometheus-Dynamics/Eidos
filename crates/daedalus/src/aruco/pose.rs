@@ -230,6 +230,7 @@ pub struct PoseConfig {
         default = 0.1,
         min = 0.000001,
         max = 1000.0,
+        step = 0.0001,
         description = "Edge length of the marker's black square, in the unit the translations come out in (metres by convention)."
     )]
     pub tag_size_m: f64,
@@ -249,6 +250,7 @@ pub struct PoseConfig {
         default = 0.0,
         min = 0.0,
         max = 1000.0,
+        step = 0.1,
         description = "With calibration_uncertainty = custom: the focal lengths' 1-sigma, pixels."
     )]
     pub focal_sigma_px: f64,
@@ -256,6 +258,7 @@ pub struct PoseConfig {
         default = 0.0,
         min = 0.0,
         max = 1000.0,
+        step = 0.1,
         description = "With calibration_uncertainty = custom: the principal point's 1-sigma, pixels."
     )]
     pub principal_sigma_px: f64,
@@ -429,6 +432,7 @@ pub struct MultiTagPoseConfig {
         default = 0.0,
         min = 0.0,
         max = 1000.0,
+        step = 0.1,
         description = "With calibration_uncertainty = custom: the focal lengths' 1-sigma, pixels."
     )]
     pub focal_sigma_px: f64,
@@ -436,6 +440,7 @@ pub struct MultiTagPoseConfig {
         default = 0.0,
         min = 0.0,
         max = 1000.0,
+        step = 0.1,
         description = "With calibration_uncertainty = custom: the principal point's 1-sigma, pixels."
     )]
     pub principal_sigma_px: f64,

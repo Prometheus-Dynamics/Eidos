@@ -548,9 +548,29 @@ fn main_nodes_declare_their_display_metadata() {
     check(ids::CALIBRATION_CAMERA);
 }
 
-/// Every enum type exposes its variants via `Typed::EXPR`.
+/// Metre and pixel ports step finely enough to set their values (a tag's
+/// 0.1651 m is not reachable in steps of 1.0), and every enum type exposes its
+/// variants via `Typed::EXPR`.
 #[test]
-fn enums_expose_their_options() {
+fn metre_and_pixel_ports_step_finely_and_enums_expose_their_options() {
+    let registry = common::registry();
+    let step = |id: &str, name: &str| match find_rule(entry(&registry, id), name)
+        .and_then(|rule| rule.step)
+    {
+        Some(Literal::Float(step)) => step,
+        other => panic!("{id}.{name} step: {other:?}"),
+    };
+    assert_eq!(step(ids::POSE, "tag_size_m"), 0.0001);
+    assert_eq!(step(ids::POSE, "focal_sigma_px"), 0.1);
+    assert_eq!(step(ids::POSE, "principal_sigma_px"), 0.1);
+    assert_eq!(step(ids::MULTI_TAG_POSE, "focal_sigma_px"), 0.1);
+    assert_eq!(step(ids::MULTI_TAG_POSE, "principal_sigma_px"), 0.1);
+    assert_eq!(step(ids::LIVE_MAP, "tag_size_m"), 0.0001);
+    assert_eq!(step(ids::PNP_SQUARE, "side"), 0.0001);
+    assert_eq!(step(ids::DENSE_MAP, "min_depth_m"), 0.01);
+    assert_eq!(step(ids::DENSE_MAP, "max_depth_m"), 0.1);
+    assert_eq!(step(ids::TRACK_PLAN, "roi_margin"), 1.0);
+
     for (name, expr) in [
         ("eidos:aruco_dictionary", Dictionary::EXPR),
         ("eidos:lens_model", eidos_daedalus::aruco::Lens::EXPR),

@@ -38,7 +38,7 @@ Next (coordinator 2026-11-29), in order:
    - `#[derive(WireForm)]` on linked types a plugin or worker reads;
    - the fanned-edge policy rule (per_tick for "this frame's" input into a stage that may skip ticks, latest_only for inputs read every tick, FIFO only for backlog) on all six points incl. `templates.rs`, written once in the graph-author docs, with a skipped-then-fired tick test per graph;
    - stage timing back on Daedalus node metrics (B10);
-   - B15: `step` back on the 10 fields via `#[port(min, max, step)]` and the catalog step half restored in `tests/catalog.rs`;
+   - [x] B15: `step` back on the 10 fields via `#[port(min, max, step)]` and the catalog step half restored in `tests/catalog.rs`;
    - stale "companion" wording fixed (`tracked_config.rs`, `docs/daedalus.md`); the graph-overhead benches re-baselined.
 3. PYRAMID-ONCE (under A10).
 4. The following pair (feed_typed type check, codec conversions, the `#[node]` plugin export): fill the plugin node table (A7).
@@ -227,7 +227,7 @@ Eidos doesn't copy dependency features; each gap is asked of its owner. Ask text
 - [x] **B13, Daedalus:** a per-edge policy for group-internal connects. Landed: Daedalus 9fab4fec.
 - [ ] **B14, Daedalus:** fan-out host inputs treated as held, so the domain skips ticking. No Daedalus commit found; recheck at DO-2 (per-reader queues may cover it).
   - Removed on next (2026-11-23): eidos-daedalus `stage-timing` and the NodeTelemetry bridge (was a no-op sink); wire back as its own commit when B10 lands; dev 66b14d66 has the original bridge (crates/daedalus/src/aruco/telemetry.rs).
-- [ ] **B15, Daedalus: a per-port `step`, with `min`/`max`, on PortDecl and `#[port(...)]`.** Both upstream PRs have landed (PR A Daedalus `eebfca79` `PortDecl.rule`; PR B Daedalus `05b18546` plan-time enforcement, integrated in Eidos `88e8cbc1`). Only the Eidos-side follow-up remains: restoring `step` on the 10 config fields (`pose.rs`, `tracked_config.rs`, `dense.rs`, `mapping.rs`, `pnp.rs`) and the step assertions in `crates/daedalus/tests/catalog.rs`.
+- [x] **B15, Daedalus: a per-port `step`, with `min`/`max`, on PortDecl and `#[port(...)]`.** Both upstream PRs landed (Daedalus `eebfca79` `PortDecl.rule`, `05b18546` plan-time enforcement, integrated in Eidos `88e8cbc1`), and Eidos restored `step` on all 10 config fields (`pose.rs`, `tracked_config.rs`, `dense.rs`, `mapping.rs`, `pnp.rs`) plus the step assertions in `crates/daedalus/tests/catalog.rs`.
 
 ## C. Gate work
 

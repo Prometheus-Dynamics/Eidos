@@ -154,6 +154,7 @@ pub struct MappingConfig {
         default = 0.1651,
         min = 0.001,
         max = 10.0,
+        step = 0.0001,
         description = "Side of the tags, in metres (the outer black border).",
         label = "Tag size",
         unit = "m",
