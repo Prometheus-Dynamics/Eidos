@@ -139,6 +139,14 @@ pub struct PlaneSweepConfig {
     /// `census_cost`. A slanted family's census is distorted by the plane's
     /// homography, so its warp can differ from the word costs.
     pub slanted_cost: Option<CensusCost>,
+    /// Maximum 4-connected region size (pixels) cleared as a depth speckle
+    /// after picking (`0` disables speckle filtering). Regions whose adjacent
+    /// depths agree within [`Self::speckle_rel_diff`] and contain at most this
+    /// many pixels are cleared before plane filling / fusion.
+    pub speckle_max_size: usize,
+    /// Relative depth difference threshold (`|d1 - d0| <= rel * min(d0, d1)`)
+    /// linking two adjacent pixels into the same speckle component.
+    pub speckle_rel_diff: f32,
 }
 
 /// How a plane's census cost of a neighbour is computed.
@@ -193,6 +201,8 @@ impl Default for PlaneSweepConfig {
             combine: FamilyCombine::Cost,
             census_cost: CensusCost::Warp,
             slanted_cost: None,
+            speckle_max_size: 0,
+            speckle_rel_diff: 0.05,
         }
     }
 }
@@ -482,6 +492,10 @@ pub struct PlaneSweep {
     /// Cost evaluations so far in this call (see [`SweepReport::plane_pairs`]).
     evaluated: usize,
     coarse_tmp: Vec<u8>,
+    /// Zero-alloc scratch for optional 4-connected depth speckle filtering.
+    speckle_visited: Vec<u32>,
+    speckle_stamp: u32,
+    speckle_queue: Vec<u32>,
     /// The progress of the sweep begun by `begin`.
     run: Run,
     /// The CPU time of each stage of the sweep begun last (see
@@ -859,6 +873,7 @@ impl PlaneSweep {
                 } else {
                     c.planes
                 },
+                speckle_max_size: 0,
                 ..config
             };
             let coarse = self
@@ -1406,6 +1421,14 @@ impl PlaneSweep {
                     }
                     self.run.row += 1;
                     if self.run.row == height {
+                        if config.speckle_max_size > 0 && config.speckle_rel_diff > 0.0 {
+                            let removed = self.filter_speckles(
+                                out,
+                                config.speckle_max_size,
+                                config.speckle_rel_diff,
+                            );
+                            self.run.valid = self.run.valid.saturating_sub(removed);
+                        }
                         self.run.report = SweepReport {
                             pixels,
                             valid: self.run.valid,
@@ -1419,6 +1442,78 @@ impl PlaneSweep {
                 }
             }
         }
+    }
+
+    /// Clears 4-connected depth islands of at most `max_size` pixels whose
+    /// adjacent depths stay within `rel_diff * min(d0, d1)`, returning the
+    /// number of cleared pixels. Reuses scratch storage (zero allocations
+    /// once grown to `width * height`).
+    fn filter_speckles(&mut self, out: &mut DepthMap, max_size: usize, rel_diff: f32) -> usize {
+        let (width, height) = (out.width(), out.height());
+        let pixels = width * height;
+        if pixels == 0 || max_size == 0 || !(rel_diff.is_finite() && rel_diff > 0.0) {
+            return 0;
+        }
+        if self.speckle_visited.len() < pixels {
+            self.speckle_visited.resize(pixels, 0);
+        }
+        if self.speckle_queue.capacity() < pixels {
+            self.speckle_queue
+                .reserve(pixels - self.speckle_queue.capacity());
+        }
+        self.speckle_stamp = self.speckle_stamp.wrapping_add(1);
+        if self.speckle_stamp == 0 {
+            self.speckle_visited[..pixels].fill(0);
+            self.speckle_stamp = 1;
+        }
+        let stamp = self.speckle_stamp;
+        let visited = &mut self.speckle_visited[..pixels];
+        let queue = &mut self.speckle_queue;
+        let mut removed = 0usize;
+        for start in 0..pixels {
+            if visited[start] == stamp || out.depth[start] <= 0.0 {
+                continue;
+            }
+            visited[start] = stamp;
+            queue.clear();
+            queue.push(start as u32);
+            let mut head = 0usize;
+            while head < queue.len() {
+                let idx = queue[head] as usize;
+                head += 1;
+                let d0 = out.depth[idx];
+                let y = idx / width;
+                let x = idx - y * width;
+                let mut try_push = |nidx: usize| {
+                    if visited[nidx] != stamp {
+                        let d1 = out.depth[nidx];
+                        if d1 > 0.0 && (d1 - d0).abs() <= rel_diff * d0.min(d1) {
+                            visited[nidx] = stamp;
+                            queue.push(nidx as u32);
+                        }
+                    }
+                };
+                if x > 0 {
+                    try_push(idx - 1);
+                }
+                if x + 1 < width {
+                    try_push(idx + 1);
+                }
+                if y > 0 {
+                    try_push(idx - width);
+                }
+                if y + 1 < height {
+                    try_push(idx + width);
+                }
+            }
+            if queue.len() <= max_size {
+                for &idx in queue.iter() {
+                    out.clear_pixel(idx as usize);
+                }
+                removed += queue.len();
+            }
+        }
+        removed
     }
 
     /// Up to `units` units of the coarse sweep of a coarse-to-fine sweep, and
@@ -2513,7 +2608,48 @@ fn refine_raw(raw: &[u8], best: usize) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{sample_interior, sample_raw};
+    use super::{PlaneSweep, PlaneSweepConfig, sample_interior, sample_raw};
+    use crate::depth_map::DepthMap;
+
+    #[test]
+    fn speckle_filter_removes_isolated_outlier_islands_and_keeps_surfaces() {
+        let mut sweep = PlaneSweep::new(PlaneSweepConfig::default());
+        let mut map = DepthMap::new();
+        let (w, h) = (16, 16);
+        map.reset(w, h);
+        // Large 10x10 valid wall at 2.0 m (100 pixels -> kept).
+        for y in 0..10 {
+            for x in 0..10 {
+                let idx = y * w + x;
+                map.depth[idx] = 2.0 + 0.01 * x as f32;
+                map.confidence[idx] = 0.5;
+                map.views[idx] = 2;
+            }
+        }
+        // Small 2x2 outlier speckle at 0.7 m embedded in the wall (4 pixels -> cleared).
+        for y in 3..5 {
+            for x in 3..5 {
+                let idx = y * w + x;
+                map.depth[idx] = 0.7;
+                map.confidence[idx] = 0.4;
+                map.views[idx] = 2;
+            }
+        }
+        // Isolated 3-pixel island in the corner at 3.5 m (cleared).
+        for x in 12..15 {
+            let idx = 14 * w + x;
+            map.depth[idx] = 3.5;
+            map.confidence[idx] = 0.6;
+            map.views[idx] = 2;
+        }
+        let removed = sweep.filter_speckles(&mut map, 10, 0.05);
+        assert_eq!(removed, 7);
+        assert_eq!(map.depth[3 * w + 3], 0.0);
+        assert_eq!(map.views[3 * w + 3], 0);
+        assert_eq!(map.depth[14 * w + 13], 0.0);
+        assert!(map.depth[0] > 1.9);
+        assert_eq!(map.valid_count(), 96);
+    }
 
     #[test]
     fn interior_sampling_matches_the_clamped_one() {
@@ -2581,6 +2717,7 @@ pub mod plan {
             } else {
                 coarse.planes
             },
+            speckle_max_size: 0,
             ..*config
         }
     }

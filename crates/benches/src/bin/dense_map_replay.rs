@@ -117,6 +117,7 @@ struct Args {
     cost_radius: usize,
     p2: u16,
     min_margin: f32,
+    speckle_max_size: usize,
     silhouette_weight: f32,
     carving: bool,
     start: usize,
@@ -219,6 +220,7 @@ fn parse_args() -> Result<Args, BoxError> {
         cost_radius: 2,
         p2: 240,
         min_margin: 0.25,
+        speckle_max_size: 0,
         silhouette_weight: 1.0,
         // Off by default: in submaps of 20 keyframes the weight cap revises
         // as much as carving does (31.7k surface voxels either way on the
@@ -366,6 +368,7 @@ fn parse_args() -> Result<Args, BoxError> {
             "--cost-radius" => args.cost_radius = value.parse()?,
             "--p2" => args.p2 = value.parse()?,
             "--min-margin" => args.min_margin = value.parse()?,
+            "--speckle-max-size" => args.speckle_max_size = value.parse()?,
             "--silhouette-weight" => args.silhouette_weight = value.parse()?,
             "--start" => args.start = value.parse()?,
             "--max-weight" => args.max_weight = value.parse()?,
@@ -807,6 +810,7 @@ fn main() -> Result<(), BoxError> {
         cost_radius: args.cost_radius,
         p2: args.p2,
         min_margin: args.min_margin,
+        speckle_max_size: args.speckle_max_size,
         directions,
         opposite: args.opposite,
         combine: args.sweep_combine,

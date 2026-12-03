@@ -345,7 +345,13 @@ The alpha is for the Raze (CM5) only. Vision runs on the CPU (decision 4). Timin
   - Why: x86 underestimates the board, by about 3x on refine.
   - Done when: each entry is run or retired.
   - Blocked by: a CM5 slot.
-- [ ] **D10. Mapper defects**
+- [x] **D10. Mapper defects**
+  - State: Done 2026-12-03 (`6cc321f1` + zero-alloc depth speckle filter):
+    - **lone-tag backing-away tilt/loss**: `tag_map` requires `tags.len() >= 2` and only updates keyframe poses with `>= 2` mapped tag sightings (`lone_tag_skips_tag_only_map_optimize`); `backoff` (3 seeds, 300f): posed `156/300 -> 300/300` on all 3 seeds (0 failures), `pos_P50` med `0.87 cm`, `pos_P90` med `1.12 cm`; `room_s1` `pos_cm` AVG `1.01 -> 0.42` / P50 `0.68 -> 0.42` / P90 `1.89 -> 0.84` / MAX `4.75 -> 1.77`, `rot_deg` P90 `0.90 -> 0.36` / MAX `1.31 -> 0.46`.
+    - **triangulation/BA tail**: distorted-pixel endpoint check (`<= 1.5 px`) + Euclidean 10 m range cap in triangulation and `window_apply`; `room_s1` depth err P90 `98 -> 37 mm`, `>5px` `8.3% -> 4.3%`; `backoff` max out-of-room `36.27 -> 2.45–5.13 m`; `turnaway_s1` out-of-room `28 (20.02 m) -> 11 (2.71 m)`.
+    - **dense depth outliers**: zero-alloc 4-connected speckle filter (`PlaneSweepConfig::{speckle_max_size, speckle_rel_diff}`, `40 px` / `5%` in `DenseMapper`, `speckle_filter_removes_isolated_outlier_islands_and_keeps_surfaces`); combined with improved live poses on `room_s1` (16 kf): `med` `79.7 -> 34.4 mm` (`-56.8%`), `p90` `327.9 -> 281.3 mm` (`-14.2%`), `p95` `518.7 -> 415.4 mm` (`-19.9%`), `<5%` `60.2% -> 79.4%`, `<10%` `86.4% -> 91.6%`, `integrate_median` `17.9 -> 14.8 ms`, `DenseMapper` `max_blocks_seen` `3,972 -> 1,702` (`-57%`).
+    - **descriptor linking at track birth**: zero-alloc BRIEF linking of new corners to un-tracked confident map points (`<= 8 px`, Hamming `<= 48`, ratio `<= 0.8`), `0/240` warm allocs in release `mapping_live_alloc`; `turnaway_s1` `pos_P90` `5.12 -> 3.90 cm`, MAX `12.36 -> 8.40 cm`.
+    - **map optimize tolerance `1e-9`**: `RigCalibrationConfig::tolerance` (default `1e-12`, `1e-9` in `tag_map`, `tolerance_1e9_matches_1e12_without_extra_iterations`); `map optimize` P50 `2.97 -> 2.13 ms` at identical `0.283 px` RMS.
   - What, one each:
     - map tilt bias when backing away from a lone tag;
     - the triangulation tail (about 10% of points 11–22 px off later);

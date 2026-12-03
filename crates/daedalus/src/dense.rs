@@ -133,6 +133,8 @@ const COARSE_BAND: u32 = 3;
 const COARSE_HALVINGS: u32 = 2;
 const COARSE_PLANES: u32 = 24;
 const CENSUS_RADIUS: u32 = 3;
+const SPECKLE_MAX_SIZE: usize = 40;
+const SPECKLE_REL_DIFF: f32 = 0.05;
 const FILL_PLANES: bool = true;
 const DEPTH_WEIGHT_M: f64 = 3.0;
 const SILHOUETTE_WEIGHT: f64 = 1.0;
@@ -1165,6 +1167,8 @@ impl DenseMapper {
             opposite: config.sweep_opposite,
             combine: FamilyCombine::Cost,
             paths: Some(SgmPaths::Four),
+            speckle_max_size: SPECKLE_MAX_SIZE,
+            speckle_rel_diff: SPECKLE_REL_DIFF,
             ..PlaneSweepConfig::default()
         });
         let volume = TsdfVolume::new(TsdfConfig {
