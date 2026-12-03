@@ -502,7 +502,8 @@ pub(crate) type WalkParts<'a> = (
 );
 
 /// Branchless compaction of `kept` / `roots` to only entries with
-/// `decision[root] == 0`, eliminating per-run bounds checks.
+/// `decision[root] == 0`, eliminating per-run bounds checks and `memset`
+/// zeroing before overwrite.
 #[inline]
 fn filter_walk_runs(
     kept: &[(u32, u32)],
@@ -512,11 +513,13 @@ fn filter_walk_runs(
     walk_roots: &mut Vec<u32>,
 ) {
     let n = kept.len().min(roots.len());
-    if walk.len() < n {
-        walk.resize(n, (0, 0));
+    walk.clear();
+    if walk.capacity() < n {
+        walk.reserve(n);
     }
-    if walk_roots.len() < n {
-        walk_roots.resize(n, 0);
+    walk_roots.clear();
+    if walk_roots.capacity() < n {
+        walk_roots.reserve(n);
     }
     let walk_ptr = walk.as_mut_ptr();
     let wroots_ptr = walk_roots.as_mut_ptr();
@@ -526,17 +529,22 @@ fn filter_walk_runs(
     for (&entry, &root) in kept[..n].iter().zip(&roots[..n]) {
         let r = root as usize;
         #[allow(unsafe_code)]
-        // SAFETY: `walked < n <= walk.len(), walk_roots.len()`, and `r < dec_len`
-        // is guarded before reading `dec_ptr`.
+        // SAFETY: `walk` and `walk_roots` were cleared and reserved for at
+        // least `n` elements, `walked < n` holds at every iteration, and
+        // `r < dec_len` is guarded before reading `dec_ptr`.
         unsafe {
-            *walk_ptr.add(walked) = entry;
-            *wroots_ptr.add(walked) = root;
+            walk_ptr.add(walked).write(entry);
+            wroots_ptr.add(walked).write(root);
             let keep = r < dec_len && *dec_ptr.add(r) == 0;
             walked += usize::from(keep);
         }
     }
-    walk.truncate(walked);
-    walk_roots.truncate(walked);
+    #[allow(unsafe_code)]
+    // SAFETY: Slots `0..walked` were written above (`walked <= n <= capacity`).
+    unsafe {
+        walk.set_len(walked);
+        walk_roots.set_len(walked);
+    }
 }
 
 /// The convex hull of the rows' extreme pixels, in the traced contours'
