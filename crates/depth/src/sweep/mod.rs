@@ -466,6 +466,8 @@ pub struct PlaneSweep {
     /// those whose warps the census needs: one tile around them).
     tile_lo: Vec<usize>,
     tile_hi: Vec<usize>,
+    tile_next_lo: Vec<usize>,
+    tile_next_hi: Vec<usize>,
     tile_on: Vec<bool>,
     /// Per tile, whether any of its pixels has a ray (see `plane_ranges`).
     tile_rays: Vec<bool>,
@@ -1018,7 +1020,7 @@ impl PlaneSweep {
                             }
                         }
                         1 => self.plane_tiles(width, height, planes, &config, rows.clone()),
-                        2 => self.plane_tiles_finish(planes),
+                        2 => self.plane_tiles_finish(width, height, planes),
                         3 => self.plane_windows(width, height, rows.clone()),
                         4 => {
                             if rows.start == 0 {
@@ -1644,13 +1646,85 @@ impl PlaneSweep {
     }
 
     /// The tile ranges of the current family, phase 2: a tile with rays but
-    /// no coarse depth at all searches every plane.
-    fn plane_tiles_finish(&mut self, planes: usize) {
-        if self.band.is_none() {
+    /// no coarse depth inherits the union of its non-empty 8-neighbours'
+    /// ranges (widened by `band` on the first hop), propagating outward across
+    /// textureless patches so blank walls do not trigger a full 96-plane
+    /// fallback. Only if the whole frame has no coarse depth does it fall back
+    /// to every plane.
+    fn plane_tiles_finish(&mut self, width: usize, height: usize, planes: usize) {
+        let Some(band) = self.band else {
+            return;
+        };
+        let last = planes - 1;
+        let (tiles_x, tiles_y) = (width.div_ceil(TILE), height.div_ceil(TILE));
+        let n = self.tile_lo.len();
+        let mut any_empty = false;
+        let mut any_valid = false;
+        for t in 0..n {
+            if self.tile_lo[t] <= self.tile_hi[t] {
+                any_valid = true;
+            } else if self.tile_rays[t] {
+                any_empty = true;
+            }
+        }
+        if !any_empty {
             return;
         }
-        let last = planes - 1;
-        for t in 0..self.tile_lo.len() {
+        if !any_valid {
+            for t in 0..n {
+                if self.tile_rays[t] {
+                    self.tile_lo[t] = 0;
+                    self.tile_hi[t] = last;
+                }
+            }
+            return;
+        }
+        // Propagate ranges from valid tiles to empty ray-bearing tiles.
+        self.tile_next_lo.clear();
+        self.tile_next_lo.extend_from_slice(&self.tile_lo);
+        self.tile_next_hi.clear();
+        self.tile_next_hi.extend_from_slice(&self.tile_hi);
+        let mut first_hop = true;
+        loop {
+            let mut changed = false;
+            let pad = if first_hop { band } else { 0 };
+            for ty in 0..tiles_y {
+                let y0 = ty.saturating_sub(1);
+                let y1 = (ty + 1).min(tiles_y - 1);
+                for tx in 0..tiles_x {
+                    let t = ty * tiles_x + tx;
+                    if !self.tile_rays[t] || self.tile_lo[t] <= self.tile_hi[t] {
+                        continue;
+                    }
+                    let x0 = tx.saturating_sub(1);
+                    let x1 = (tx + 1).min(tiles_x - 1);
+                    let mut lo = planes;
+                    let mut hi = 0usize;
+                    for ny in y0..=y1 {
+                        let row = ny * tiles_x;
+                        for nx in x0..=x1 {
+                            let nt = row + nx;
+                            if self.tile_lo[nt] <= self.tile_hi[nt] {
+                                lo = lo.min(self.tile_lo[nt]);
+                                hi = hi.max(self.tile_hi[nt]);
+                            }
+                        }
+                    }
+                    if lo <= hi {
+                        self.tile_next_lo[t] = lo.saturating_sub(pad);
+                        self.tile_next_hi[t] = (hi + pad).min(last);
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+            self.tile_lo.copy_from_slice(&self.tile_next_lo);
+            self.tile_hi.copy_from_slice(&self.tile_next_hi);
+            first_hop = false;
+        }
+        for t in 0..n {
             if self.tile_rays[t] && self.tile_lo[t] > self.tile_hi[t] {
                 self.tile_lo[t] = 0;
                 self.tile_hi[t] = last;
@@ -1758,7 +1832,6 @@ impl PlaneSweep {
     ) {
         let (width, height) = (image.width(), image.height());
         let pixels = width * height;
-        let gw = self.xs.nodes.len();
         let radius = config.census_radius;
         let stride = width + 2 * radius;
         if rows.start == 0 {
@@ -1777,68 +1850,89 @@ impl PlaneSweep {
             self.padded
                 .resize(stride * (height + 2 * radius) + PAD_GUARD, 0);
         }
-        let (max_x, max_y) = ((width - 1) as f32, (height - 1) as f32);
         let (data, image_stride) = (image.data(), image.stride());
         let warp = core::mem::take(&mut self.warp);
-        for y in rows {
-            let spans = warp.row(y);
-            if spans.is_empty() {
-                continue;
-            }
-            // The grid nodes interpolated to this row; along the row the
-            // position is then linear within each cell.
-            let (j, ty) = self.ys.cell[y];
-            self.row_nodes.clear();
-            self.row_nodes.extend(
-                self.blended[j * gw..(j + 1) * gw]
-                    .iter()
-                    .zip(&self.blended[(j + 1) * gw..(j + 2) * gw])
-                    .map(|(a, b)| [a[0] + (b[0] - a[0]) * ty, a[1] + (b[1] - a[1]) * ty]),
-            );
-            let warped_row = (y + radius) * stride + radius;
-            for &(x0, x1) in spans {
-                // The grid cells the span crosses, each cut to the span (the
-                // last cell takes its far node too).
-                for i in self.xs.cell[x0].0..=self.xs.cell[x1 - 1].0 {
-                    let (cell_x0, cell_x1) = (self.xs.nodes[i], self.xs.nodes[i + 1]);
-                    let last = if i + 2 == gw { cell_x1 + 1 } else { cell_x1 };
-                    let (xa, xb) = (x0.max(cell_x0), x1.min(last));
-                    let (a, b) = (self.row_nodes[i], self.row_nodes[i + 1]);
-                    let span = (cell_x1 - cell_x0).max(1) as f32;
-                    let step = [(b[0] - a[0]) / span, (b[1] - a[1]) / span];
-                    // The position is monotonic along the cell, so where both
-                    // ends sample inside the image away from its last row and
-                    // column, every pixel between does: no checks, no clamps.
-                    let interior = |x: usize| {
-                        let t = (x - cell_x0) as f32;
-                        let (px, py) = (a[0] + step[0] * t, a[1] + step[1] * t);
-                        px >= 0.0 && py >= 0.0 && px < max_x && py < max_y
-                    };
-                    if xa < xb && interior(xa) && interior(xb - 1) {
-                        // In 1/256 pixel: scaling by 256 is exact, so these
-                        // are the positions above times 256, bit for bit.
-                        let (ax, ay) = (a[0] * 256.0, a[1] * 256.0);
-                        let (sx, sy) = (step[0] * 256.0, step[1] * 256.0);
-                        let mut t = (xa - cell_x0) as f32;
-                        let dst = &mut self.padded[warped_row + xa..warped_row + xb];
-                        for d in dst {
-                            *d = sample_interior(data, image_stride, ax + sx * t, ay + sy * t);
-                            t += 1.0;
-                        }
-                        self.seen[y * width + xa..y * width + xb].fill(1);
-                        continue;
-                    }
-                    for x in xa..xb {
-                        let t = (x - cell_x0) as f32;
-                        let (px, py) = (a[0] + step[0] * t, a[1] + step[1] * t);
-                        // NaN fails every comparison.
-                        let inside = px >= 0.0 && py >= 0.0 && px <= max_x && py <= max_y;
-                        self.padded[warped_row + x] = if inside {
-                            sample_raw(data, image_stride, (width, height), px, py)
-                        } else {
-                            0
+        #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+        crate::warp::warp_rows(
+            data,
+            image_stride,
+            width,
+            height,
+            radius,
+            &self.blended,
+            &self.xs.nodes,
+            &self.xs.cell,
+            &self.ys.cell,
+            &warp,
+            rows,
+            &mut self.row_nodes,
+            &mut self.padded,
+            &mut self.seen,
+        );
+        #[cfg(not(any(feature = "simd", feature = "x86", feature = "neon")))]
+        {
+            let gw = self.xs.nodes.len();
+            let (max_x, max_y) = ((width - 1) as f32, (height - 1) as f32);
+            for y in rows {
+                let spans = warp.row(y);
+                if spans.is_empty() {
+                    continue;
+                }
+                // The grid nodes interpolated to this row; along the row the
+                // position is then linear within each cell.
+                let (j, ty) = self.ys.cell[y];
+                self.row_nodes.clear();
+                self.row_nodes.extend(
+                    self.blended[j * gw..(j + 1) * gw]
+                        .iter()
+                        .zip(&self.blended[(j + 1) * gw..(j + 2) * gw])
+                        .map(|(a, b)| [a[0] + (b[0] - a[0]) * ty, a[1] + (b[1] - a[1]) * ty]),
+                );
+                let warped_row = (y + radius) * stride + radius;
+                for &(x0, x1) in spans {
+                    // The grid cells the span crosses, each cut to the span (the
+                    // last cell takes its far node too).
+                    for i in self.xs.cell[x0].0..=self.xs.cell[x1 - 1].0 {
+                        let (cell_x0, cell_x1) = (self.xs.nodes[i], self.xs.nodes[i + 1]);
+                        let last = if i + 2 == gw { cell_x1 + 1 } else { cell_x1 };
+                        let (xa, xb) = (x0.max(cell_x0), x1.min(last));
+                        let (a, b) = (self.row_nodes[i], self.row_nodes[i + 1]);
+                        let span = (cell_x1 - cell_x0).max(1) as f32;
+                        let step = [(b[0] - a[0]) / span, (b[1] - a[1]) / span];
+                        // The position is monotonic along the cell, so where both
+                        // ends sample inside the image away from its last row and
+                        // column, every pixel between does: no checks, no clamps.
+                        let interior = |x: usize| {
+                            let t = (x - cell_x0) as f32;
+                            let (px, py) = (a[0] + step[0] * t, a[1] + step[1] * t);
+                            px >= 0.0 && py >= 0.0 && px < max_x && py < max_y
                         };
-                        self.seen[y * width + x] = u8::from(inside);
+                        if xa < xb && interior(xa) && interior(xb - 1) {
+                            // In 1/256 pixel: scaling by 256 is exact, so these
+                            // are the positions above times 256, bit for bit.
+                            let (ax, ay) = (a[0] * 256.0, a[1] * 256.0);
+                            let (sx, sy) = (step[0] * 256.0, step[1] * 256.0);
+                            let mut t = (xa - cell_x0) as f32;
+                            let dst = &mut self.padded[warped_row + xa..warped_row + xb];
+                            for d in dst {
+                                *d = sample_interior(data, image_stride, ax + sx * t, ay + sy * t);
+                                t += 1.0;
+                            }
+                            self.seen[y * width + xa..y * width + xb].fill(1);
+                            continue;
+                        }
+                        for x in xa..xb {
+                            let t = (x - cell_x0) as f32;
+                            let (px, py) = (a[0] + step[0] * t, a[1] + step[1] * t);
+                            // NaN fails every comparison.
+                            let inside = px >= 0.0 && py >= 0.0 && px <= max_x && py <= max_y;
+                            self.padded[warped_row + x] = if inside {
+                                sample_raw(data, image_stride, (width, height), px, py)
+                            } else {
+                                0
+                            };
+                            self.seen[y * width + x] = u8::from(inside);
+                        }
                     }
                 }
             }
@@ -2246,7 +2340,13 @@ pub(super) fn sample_fixed(image: BorrowedLuma<'_>, x: f32, y: f32) -> u8 {
 /// [`sample_fixed`] on the image's raw rows: `data` with `stride` bytes per
 /// row, `size` = `(width, height)`.
 #[inline(always)]
-fn sample_raw(data: &[u8], stride: usize, (width, height): (usize, usize), x: f32, y: f32) -> u8 {
+pub(crate) fn sample_raw(
+    data: &[u8],
+    stride: usize,
+    (width, height): (usize, usize),
+    x: f32,
+    y: f32,
+) -> u8 {
     let (xi, yi) = ((x * 256.0) as u32, (y * 256.0) as u32);
     let (mut x0, mut fx) = ((xi >> 8) as usize, xi & 255);
     let (mut y0, mut fy) = ((yi >> 8) as usize, yi & 255);
@@ -2265,7 +2365,7 @@ fn sample_raw(data: &[u8], stride: usize, (width, height): (usize, usize), x: f3
 /// [`sample_raw`] at a position in 1/256 pixel (`x256`, `y256`) at least a
 /// pixel inside the last column and row, with no clamp.
 #[inline(always)]
-fn sample_interior(data: &[u8], stride: usize, x256: f32, y256: f32) -> u8 {
+pub(crate) fn sample_interior(data: &[u8], stride: usize, x256: f32, y256: f32) -> u8 {
     // Below 2^31, so the signed conversion truncates as the unsigned one.
     let (xi, yi) = (x256 as i32 as u32, y256 as i32 as u32);
     let at = (yi >> 8) as usize * stride + (xi >> 8) as usize;

@@ -215,17 +215,21 @@ fn census_chunk_vec<V: U8x, const R: usize>(
     let mut masks = [centre; 8];
     let mut m_idx = 0usize;
     let mut plane = 0usize;
-    let mut push = |m: V| {
-        masks[m_idx] = m;
-        m_idx += 1;
-        if m_idx == 8 {
-            let byte = V::pack_mask_bits(masks);
-            let r = V::load(&reference[plane * plane_len + ref_at..]);
-            acc = acc.saturating_add(r.xor(byte).popcount());
-            plane += 1;
-            m_idx = 0;
-        }
-    };
+    // Macro (not closure) so AVX2/NEON intrinsics inline inside `dispatch`'s
+    // `#[target_feature]` entry instead of emitting out-of-line calls.
+    macro_rules! push {
+        ($m:expr) => {{
+            masks[m_idx] = $m;
+            m_idx += 1;
+            if m_idx == 8 {
+                let byte = V::pack_mask_bits(masks);
+                let r = V::load(&reference[plane * plane_len + ref_at..]);
+                acc = acc.saturating_add(r.xor(byte).popcount());
+                plane += 1;
+                m_idx = 0;
+            }
+        }};
+    }
     let use_shift = V::LANES >= 2 * R && guarded;
     for dy in 0..=2 * R {
         let row_at = centre_at + dy * stride - R * stride - R;
@@ -234,31 +238,31 @@ fn census_chunk_vec<V: U8x, const R: usize>(
             let w1 = V::load(&padded[row_at + V::LANES..]);
             match R {
                 1 => {
-                    push(centre.gt_mask(w0));
+                    push!(centre.gt_mask(w0));
                     if dy != 1 {
-                        push(centre.gt_mask(V::concat_shift::<1>(w0, w1)));
+                        push!(centre.gt_mask(V::concat_shift::<1>(w0, w1)));
                     }
-                    push(centre.gt_mask(V::concat_shift::<2>(w0, w1)));
+                    push!(centre.gt_mask(V::concat_shift::<2>(w0, w1)));
                 }
                 2 => {
-                    push(centre.gt_mask(w0));
-                    push(centre.gt_mask(V::concat_shift::<1>(w0, w1)));
+                    push!(centre.gt_mask(w0));
+                    push!(centre.gt_mask(V::concat_shift::<1>(w0, w1)));
                     if dy != 2 {
-                        push(centre.gt_mask(V::concat_shift::<2>(w0, w1)));
+                        push!(centre.gt_mask(V::concat_shift::<2>(w0, w1)));
                     }
-                    push(centre.gt_mask(V::concat_shift::<3>(w0, w1)));
-                    push(centre.gt_mask(V::concat_shift::<4>(w0, w1)));
+                    push!(centre.gt_mask(V::concat_shift::<3>(w0, w1)));
+                    push!(centre.gt_mask(V::concat_shift::<4>(w0, w1)));
                 }
                 _ => {
-                    push(centre.gt_mask(w0));
-                    push(centre.gt_mask(V::concat_shift::<1>(w0, w1)));
-                    push(centre.gt_mask(V::concat_shift::<2>(w0, w1)));
+                    push!(centre.gt_mask(w0));
+                    push!(centre.gt_mask(V::concat_shift::<1>(w0, w1)));
+                    push!(centre.gt_mask(V::concat_shift::<2>(w0, w1)));
                     if dy != 3 {
-                        push(centre.gt_mask(V::concat_shift::<3>(w0, w1)));
+                        push!(centre.gt_mask(V::concat_shift::<3>(w0, w1)));
                     }
-                    push(centre.gt_mask(V::concat_shift::<4>(w0, w1)));
-                    push(centre.gt_mask(V::concat_shift::<5>(w0, w1)));
-                    push(centre.gt_mask(V::concat_shift::<6>(w0, w1)));
+                    push!(centre.gt_mask(V::concat_shift::<4>(w0, w1)));
+                    push!(centre.gt_mask(V::concat_shift::<5>(w0, w1)));
+                    push!(centre.gt_mask(V::concat_shift::<6>(w0, w1)));
                 }
             }
         } else {
@@ -266,7 +270,7 @@ fn census_chunk_vec<V: U8x, const R: usize>(
                 if dy == R && dx == R {
                     continue;
                 }
-                push(centre.gt_mask(V::load(&padded[row_at + dx..])));
+                push!(centre.gt_mask(V::load(&padded[row_at + dx..])));
             }
         }
     }

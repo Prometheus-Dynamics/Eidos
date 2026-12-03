@@ -1328,6 +1328,38 @@ impl I32x for Avx2I32 {
         }
     }
     #[inline(always)]
+    fn gather_le32(data: &[u8], offsets: Self) -> Self {
+        let last = super::word_last(data.len());
+        unsafe {
+            let start = _mm256_min_epu32(offsets.0, _mm256_set1_epi32(last as i32));
+            let mut starts = [0u32; 8];
+            _mm256_storeu_si256(starts.as_mut_ptr().cast(), start);
+            let base = data.as_ptr();
+            // SAFETY: `last = data.len() - 4`, so every 4-byte unaligned load
+            // stays inside `data`.
+            let l0 = core::ptr::read_unaligned(base.add(starts[0] as usize).cast::<i32>());
+            let l1 = core::ptr::read_unaligned(base.add(starts[1] as usize).cast::<i32>());
+            let l2 = core::ptr::read_unaligned(base.add(starts[2] as usize).cast::<i32>());
+            let l3 = core::ptr::read_unaligned(base.add(starts[3] as usize).cast::<i32>());
+            let l4 = core::ptr::read_unaligned(base.add(starts[4] as usize).cast::<i32>());
+            let l5 = core::ptr::read_unaligned(base.add(starts[5] as usize).cast::<i32>());
+            let l6 = core::ptr::read_unaligned(base.add(starts[6] as usize).cast::<i32>());
+            let l7 = core::ptr::read_unaligned(base.add(starts[7] as usize).cast::<i32>());
+            Self(_mm256_setr_epi32(l0, l1, l2, l3, l4, l5, l6, l7))
+        }
+    }
+    #[inline(always)]
+    fn store_u8_clamped(self, dst: &mut [u8]) {
+        assert!(dst.len() >= 8);
+        unsafe {
+            let p16 = _mm256_packs_epi32(self.0, self.0);
+            let ordered = _mm256_permute4x64_epi64::<0b11_01_10_00>(p16);
+            let lo = _mm256_castsi256_si128(ordered);
+            let p8 = _mm_packus_epi16(lo, lo);
+            _mm_storel_epi64(dst.as_mut_ptr().cast(), p8);
+        }
+    }
+    #[inline(always)]
     fn gather_u32(table: &[u32], idx: Self) -> Self {
         check_indices(idx.0, table.len());
         // SAFETY: every index is inside the table.

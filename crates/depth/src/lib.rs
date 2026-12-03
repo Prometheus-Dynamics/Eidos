@@ -46,6 +46,8 @@ mod sweep;
 mod temporal;
 #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
 mod vector;
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+mod warp;
 
 pub use census::MAX_CENSUS_RADIUS;
 pub use consistency::{ConsistencyConfig, ConsistencyFilter, PosedDepth};

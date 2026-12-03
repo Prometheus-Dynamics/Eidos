@@ -936,7 +936,7 @@ crate = "depth"
 summary = "multi-view plane sweep: census, warped costs over planes, coarse band, SGM, pick"
 claims = [
   "depth/src/census.rs", "depth/src/sgm.rs", "depth/src/sweep/mod.rs", "depth/src/sweep/spans.rs",
-  "depth/src/vector.rs", "depth/src/lib.rs",
+  "depth/src/vector.rs", "depth/src/warp.rs", "depth/src/lib.rs",
 ]
 tests = ["depth/src/tests/**"]
 ops = ["census_transform", "plane_sweep", "sgm_aggregate"]
@@ -1414,10 +1414,10 @@ rvv = ["depth/src/sweep/fill/rvv.rs::rvv_fill_rows_match_scalar_exactly"]
 scalar = ["depth/src/tests/sweep_directions.rs::fill_recovers_a_textureless_plane"]
 
 [op_tests."eidos.depth.plane_sweep"]
-armv7 = ["depth/src/vector.rs::merge_matches_scalar", "depth/src/sgm.rs::vector_bands_match_the_scalar_bands"]
-neon = ["depth/src/vector.rs::merge_matches_scalar", "depth/src/sgm.rs::vector_bands_match_the_scalar_bands"]
-rvv = ["depth/src/vector.rs::merge_matches_scalar", "depth/src/sgm.rs::vector_bands_match_the_scalar_bands"]
-x86 = ["depth/src/vector.rs::merge_matches_scalar", "depth/src/sgm.rs::vector_bands_match_the_scalar_bands"]
+armv7 = ["depth/src/vector.rs::merge_matches_scalar", "depth/src/warp.rs::warp_rows_matches_scalar", "depth/src/sgm.rs::vector_bands_match_the_scalar_bands"]
+neon = ["depth/src/vector.rs::merge_matches_scalar", "depth/src/warp.rs::warp_rows_matches_scalar", "depth/src/sgm.rs::vector_bands_match_the_scalar_bands"]
+rvv = ["depth/src/vector.rs::merge_matches_scalar", "depth/src/warp.rs::warp_rows_matches_scalar", "depth/src/sgm.rs::vector_bands_match_the_scalar_bands"]
+x86 = ["depth/src/vector.rs::merge_matches_scalar", "depth/src/warp.rs::warp_rows_matches_scalar", "depth/src/sgm.rs::vector_bands_match_the_scalar_bands"]
 
 [op_tests."eidos.depth.semidense_depth"]
 neon = ["depth/src/rigid_neon.rs::neon_zncc_sums_match_scalar_exactly"]
