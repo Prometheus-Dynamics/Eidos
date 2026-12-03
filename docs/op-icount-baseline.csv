@@ -126,7 +126,7 @@ aarch64-a76,filter.unsharp_mask,1280x800,4539974
 aarch64-a76,geometry.crop,1280x800,163500
 aarch64-a76,geometry.flip,1280x800,409414
 aarch64-a76,geometry.remap,1280x800,11469200
-aarch64-a76,geometry.remap_cubic,1280x800,133690586
+aarch64-a76,geometry.remap_cubic,1280x800,101990239
 aarch64-a76,geometry.remap_general_nearest,1280x800,16080543
 aarch64-a76,geometry.remap_linear,1280x800,26101316
 aarch64-a76,geometry.remap_prepared_compact_fixed_point_linear,1280x800,30196981
@@ -138,11 +138,11 @@ aarch64-a76,geometry.resize_lanczos3,1280x800,29679530
 aarch64-a76,geometry.resize_linear,1280x800,286603
 aarch64-a76,geometry.resize_nearest,1280x800,132230
 aarch64-a76,geometry.rotate,1280x800,515808
-aarch64-a76,geometry.warp_affine_cubic,1280x800,138852917
+aarch64-a76,geometry.warp_affine_cubic,1280x800,106121977
 aarch64-a76,geometry.warp_affine_identity_copy,1280x800,196373
 aarch64-a76,geometry.warp_affine_linear,1280x800,2524297
 aarch64-a76,geometry.warp_affine_translation_nearest,1280x800,822903
-aarch64-a76,geometry.warp_perspective_cubic,1280x800,140447728
+aarch64-a76,geometry.warp_perspective_cubic,1280x800,105942868
 aarch64-a76,geometry.warp_perspective_linear,1280x800,58355938
 aarch64-a76,mask.apply_luma_arithmetic,1280x800,1157457
 aarch64-a76,mask.apply_sparse,1280x800,1171896

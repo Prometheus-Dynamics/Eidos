@@ -1564,6 +1564,108 @@ fn gather_pairs_rejects_data_without_a_window() {
     assert!(dispatched.is_err());
 }
 
+struct Le32Job {
+    data: Vec<u8>,
+    offsets: Vec<i32>,
+}
+
+impl U8Kernel for Le32Job {
+    type Output = Vec<i32>;
+    #[inline(always)]
+    fn run<V: U8x>(self) -> Self::Output {
+        let lanes = <I32Of<V> as I32x>::LANES;
+        let mut out = vec![0i32; self.offsets.len()];
+        let mut i = 0;
+        while i + lanes <= self.offsets.len() {
+            let off = I32Of::<V>::load(&self.offsets[i..]);
+            I32Of::<V>::gather_le32(&self.data, off).store(&mut out[i..]);
+            i += lanes;
+        }
+        out
+    }
+}
+
+#[test]
+fn every_backend_matches_scalar_for_gather_le32() {
+    for len in [4usize, 5, 7, 8, 17, 64] {
+        let data: Vec<u8> = (0..len).map(|i| (i * 37 + 13) as u8).collect();
+        let last = (len - 4) as u32;
+        let offsets = vec![
+            0,
+            1,
+            2,
+            last as i32,
+            len as i32,
+            len as i32 + 100,
+            -1,
+            i32::MIN,
+        ];
+        let want: Vec<i32> = offsets
+            .iter()
+            .map(|&off| {
+                let start = (off as u32).min(last) as usize;
+                i32::from_le_bytes(data[start..start + 4].try_into().unwrap())
+            })
+            .collect();
+        for (backend, got) in each_backend_and_lane1(|| Le32Job {
+            data: data.clone(),
+            offsets: offsets.clone(),
+        }) {
+            assert_eq!(got, want, "gather_le32 backend {backend:?}, len {len}");
+        }
+    }
+    let panicked = std::panic::catch_unwind(|| {
+        dispatch(Le32Job {
+            data: vec![1; 3],
+            offsets: vec![0; 8],
+        })
+    });
+    assert!(panicked.is_err());
+}
+
+struct StoreU8ClampedJob(Vec<i32>);
+
+impl U8Kernel for StoreU8ClampedJob {
+    type Output = Vec<u8>;
+    #[inline(always)]
+    fn run<V: U8x>(self) -> Self::Output {
+        let lanes = <I32Of<V> as I32x>::LANES;
+        let mut out = vec![0u8; self.0.len()];
+        let mut i = 0;
+        while i + lanes <= self.0.len() {
+            I32Of::<V>::load(&self.0[i..]).store_u8_clamped(&mut out[i..i + lanes]);
+            i += lanes;
+        }
+        out
+    }
+}
+
+#[test]
+fn every_backend_matches_scalar_for_store_u8_clamped() {
+    let inputs = vec![
+        i32::MIN,
+        -65_536,
+        -1,
+        0,
+        1,
+        127,
+        128,
+        255,
+        256,
+        65_535,
+        65_536,
+        i32::MAX,
+        42,
+        -42,
+        254,
+        300,
+    ];
+    let want: Vec<u8> = inputs.iter().map(|&v| v.clamp(0, 255) as u8).collect();
+    for (backend, got) in each_backend_and_lane1(|| StoreU8ClampedJob(inputs.clone())) {
+        assert_eq!(got, want, "store_u8_clamped backend {backend:?}");
+    }
+}
+
 #[test]
 fn gathers_reject_indices_outside_the_table() {
     for bad in [-1, 300, i32::MIN] {

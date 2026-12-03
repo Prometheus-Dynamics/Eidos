@@ -327,7 +327,8 @@ The alpha is for the Raze (CM5) only. Vision runs on the CPU (decision 4). Timin
   - Why: detector speed under recall-before-speed.
   - Done when: the cost is at or below dev, with no tag lost on any gate.
   - Blocked by: nothing for code. The paused work is commit b99b765f, archived, unbranched.
-- [ ] **D8. A76 remap_cubic regression**
+- [x] **D8. A76 remap_cubic regression**
+  - State: Done 2026-12-03: diagnosed (`f71afb54` added 4 KB `sines` to per-row `Batch`, `floor_i32` + `as f32` added 2× `scvtf`/px, `kernel == Lanczos3` + `batch.len` spilled to stack, and 1-channel cubic used 8-byte `gather_pairs` + `smax/smin` stack store). Fixed via compact 768 B `CubicBatch`, float interior range check + `positive_floor_with_frac`, register-kept `first`/`len`, out-of-line batch flush, and `I32x::{gather_le32, store_u8_clamped}` (`NeonI32` 4-byte loads + `sqxtun`/`uqxtn`). Bit-exact on x86 and aarch64 NEON; `1280x800` GREY `aarch64-a76`: `geometry.remap_cubic` `134.02M -> 101.99M` insns (`-23.9%`), A76 llvm-mca `76.9M -> 60.39M` cycles (`-21.5%`, `-17.0%` below pre-`f71afb54` `72.8M`), `warp_affine_cubic` `139.18M -> 106.12M` (`-23.8%`), `warp_perspective_cubic` `140.78M -> 105.94M` (`-24.7%`); real Raze CM5 CPU 3 (`performance`) PMU: `remap_cubic` `101.99M` insns / `41.74M` cycles (IPC `2.44`, AVG `17.10 ms` / P50 `16.91 ms` / P90 `17.60 ms` / P99 `17.64 ms` / MAX `17.64 ms`, `0` allocs).
   - What: 72.8M to 76.9M instructions after f71afb54.
   - Why: an open rise on the board core.
   - Done when: it is explained, then fixed or accepted.

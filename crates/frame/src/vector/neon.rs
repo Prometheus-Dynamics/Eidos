@@ -477,6 +477,44 @@ impl I32x for NeonI32 {
         }
     }
 
+    /// Four clamped 4-byte unaligned loads assembled directly into one
+    /// register (no 8-byte window shift or `uzp`).
+    #[inline(always)]
+    fn gather_le32(data: &[u8], offsets: Self) -> Self {
+        let last = super::word_last(data.len());
+        unsafe {
+            let starts = vminq_u32(vreinterpretq_u32_s32(offsets.0), vdupq_n_u32(last));
+            let base = data.as_ptr();
+            // SAFETY: every lane of `starts` is at most `data.len() - 4`, so
+            // a four-byte unaligned load stays inside `data`.
+            let l0 = core::ptr::read_unaligned(
+                base.add(vgetq_lane_u32::<0>(starts) as usize).cast::<u32>(),
+            );
+            let l1 = core::ptr::read_unaligned(
+                base.add(vgetq_lane_u32::<1>(starts) as usize).cast::<u32>(),
+            );
+            let l2 = core::ptr::read_unaligned(
+                base.add(vgetq_lane_u32::<2>(starts) as usize).cast::<u32>(),
+            );
+            let l3 = core::ptr::read_unaligned(
+                base.add(vgetq_lane_u32::<3>(starts) as usize).cast::<u32>(),
+            );
+            let words = [l0, l1, l2, l3];
+            Self(vreinterpretq_s32_u32(vld1q_u32(words.as_ptr())))
+        }
+    }
+
+    #[inline(always)]
+    fn store_u8_clamped(self, dst: &mut [u8]) {
+        assert!(dst.len() >= 4);
+        let packed = unsafe {
+            let u16s = vqmovun_s32(self.0);
+            let u8s = vqmovn_u16(vcombine_u16(u16s, u16s));
+            vget_lane_u32::<0>(vreinterpret_u32_u8(u8s))
+        };
+        dst[..4].copy_from_slice(&packed.to_ne_bytes());
+    }
+
     #[inline(always)]
     fn load(src: &[i32]) -> Self {
         assert!(src.len() >= 4);

@@ -827,6 +827,19 @@ pub trait I32x: Copy + sealed::Sealed {
             bytes.copy_from_slice(&lane.to_le_bytes());
         }
     }
+    /// Clamps each lane to `0..=255` and stores `LANES` bytes to `dst`.
+    ///
+    /// # Panics
+    /// If `dst.len() < LANES`.
+    #[inline(always)]
+    fn store_u8_clamped(self, dst: &mut [u8]) {
+        assert!(dst.len() >= Self::LANES);
+        let mut lanes = [0i32; 8];
+        self.store(&mut lanes);
+        for (out, &lane) in dst[..Self::LANES].iter_mut().zip(&lanes[..Self::LANES]) {
+            *out = lane.clamp(0, 255) as u8;
+        }
+    }
     /// Converts each lane to the nearest `f32`, exactly like `as f32`.
     fn to_f32(self) -> Self::F32;
     fn splat(value: i32) -> Self;
@@ -882,6 +895,27 @@ pub trait I32x: Copy + sealed::Sealed {
         [Self::load(&left), Self::load(&right)]
     }
 
+    /// One little-endian 4-byte word per lane from `data`: lane `i` reads
+    /// the 4 bytes at `start = min(offsets[i] as u32, data.len() - 4)` and
+    /// returns them as an `i32` bit pattern. Every read stays inside `data`,
+    /// whatever the offsets, so callers whose taps lie inside the buffer
+    /// need no per-lane bounds proof.
+    ///
+    /// # Panics
+    /// If `data` holds fewer than 4 or more than `2^32 + 3` bytes.
+    #[inline(always)]
+    fn gather_le32(data: &[u8], offsets: Self) -> Self {
+        let last = word_last(data.len());
+        let mut lanes = [0i32; 8];
+        offsets.store(&mut lanes);
+        for lane in &mut lanes[..Self::LANES] {
+            let start = (*lane as u32).min(last) as usize;
+            let bytes: [u8; 4] = data[start..start + 4].try_into().expect("four-byte window");
+            *lane = i32::from_le_bytes(bytes);
+        }
+        Self::load(&lanes)
+    }
+
     /// `table[idx[i]]` in every lane `i`, as its bit pattern.
     ///
     /// # Panics
@@ -921,6 +955,14 @@ pub trait I32x: Copy + sealed::Sealed {
         }
         Self::load(&lanes)
     }
+}
+
+/// The last start of a 4-byte word in `len` bytes, as [`I32x::gather_le32`]
+/// checks it.
+#[inline(always)]
+pub(crate) fn word_last(len: usize) -> u32 {
+    assert!(len >= 4, "gather_le32 needs at least four bytes");
+    u32::try_from(len - 4).expect("gather_le32 data past 2^32 + 3 bytes")
 }
 
 /// The last start of an 8-byte window in `len` bytes, as [`I32x::gather_pairs`]
