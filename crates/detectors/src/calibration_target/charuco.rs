@@ -31,12 +31,16 @@ use super::charuco_geometry::{
 use super::image::{LocalBlurScratch, median, refine_corner_luma};
 use crate::EidosResult;
 use crate::aruco::{ArucoDetector, ArucoDetectorConfig};
-use eidos_aruco::{ArucoDetections, dictionary};
+use eidos_aruco::{ArucoDetections, ArucoMaskPrepConfig, dictionary};
 use eidos_calibration::{CalibrationPointPair, PixelCoordinate, Point2};
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
-use eidos_core::{EidosError, FrameLease, FrameRef};
+use eidos_core::{
+    ColorRange, ColorSpace, EidosError, FourCc, FrameEntry, FrameLease, FrameRef, MediaFormat,
+    MemoryKind, Resolution, layouts_from_slice, plane_layout_with_stride,
+};
 use eidos_frame::BorrowedLuma;
+use eidos_mask::AdaptiveThresholdConfig;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CharucoDetectorConfig {
@@ -110,12 +114,21 @@ struct CharucoScratch {
     order: Vec<(f64, usize)>,
     pairs: Vec<CalibrationPointPair>,
     local_quads: Vec<PreparedQuad>,
+    half_luma: Vec<u8>,
 }
 
 pub struct CharucoDetector {
     board: CharucoBoard,
     config: CharucoDetectorConfig,
+    /// Primary detector (`radius = 5`, SIMD fast path): used directly on
+    /// frames `< 960` px wide, and on a 2x-downsampled plane for high-res
+    /// frames (`>= 960` px wide) so thick close-up marker borders decode cleanly
+    /// at ~1/4 the pixel cost.
     aruco: ArucoDetector,
+    /// Fallback full-resolution detector (`radius = 3`, SIMD fast path) used
+    /// only on high-res frames when the 2x-downsampled pass finds fewer than 4
+    /// board markers (e.g. a very distant small board).
+    aruco_fine: Option<ArucoDetector>,
     scratch: CharucoScratch,
 }
 
@@ -125,18 +138,30 @@ impl CharucoDetector {
     }
 
     pub fn with_config(board: CharucoBoard, config: CharucoDetectorConfig) -> Self {
-        let kind = board.dictionary();
-        let aruco = ArucoDetector::new(ArucoDetectorConfig {
-            dictionary: kind,
-            max_correction_bits: dictionary(kind).max_correction_bits,
-            ..ArucoDetectorConfig::default()
-        });
+        let aruco = Self::build_aruco(&board, 3);
         Self {
             board,
             config,
             aruco,
+            aruco_fine: None,
             scratch: CharucoScratch::default(),
         }
+    }
+
+    fn build_aruco(board: &CharucoBoard, adaptive_radius: usize) -> ArucoDetector {
+        let kind = board.dictionary();
+        ArucoDetector::new(ArucoDetectorConfig {
+            dictionary: kind,
+            max_correction_bits: dictionary(kind).max_correction_bits,
+            mask: ArucoMaskPrepConfig {
+                adaptive: AdaptiveThresholdConfig {
+                    radius: adaptive_radius,
+                    offset: 7,
+                },
+                invert: true,
+            },
+            ..ArucoDetectorConfig::default()
+        })
     }
 
     pub fn board(&self) -> &CharucoBoard {
@@ -164,14 +189,54 @@ impl CharucoDetector {
     /// [`CharucoDetector::detect`] over a [`FrameRef`].
     pub fn detect_ref(&mut self, frame: &FrameRef<'_>) -> EidosResult<Option<CharucoDetection>> {
         let luma = BorrowedLuma::from_frame_ref(*frame)?;
+        let w = luma.width();
+        let h = luma.height();
+        if w >= 960
+            && h >= 540
+            && let Some(res) = Resolution::new((w / 2) as u32, (h / 2) as u32)
+        {
+            let hw = w / 2;
+            let hh = h / 2;
+            downsample_2x(&luma, hw, hh, &mut self.scratch.half_luma);
+            let format = MediaFormat::new(FourCc::GREY, res, ColorSpace::Unknown, ColorRange::Full);
+            let plane = plane_layout_with_stride(res.width, res.height, hw);
+            let layouts = layouts_from_slice(&[plane])?;
+            let entry = FrameEntry::new(0, 0, format, layouts);
+            let half_ref = FrameRef::new(&entry, &self.scratch.half_luma, MemoryKind::Host);
+            let decoded_half = self.aruco.apply_ref(&half_ref)?;
+            let board_hits = decoded_half
+                .items
+                .iter()
+                .filter(|it| self.board.marker_index(it.id).is_some())
+                .count();
+            if board_hits >= 4 {
+                return Ok(self.detect_markers(&luma, &decoded_half, 2.0, 0.5));
+            }
+            // Fall back to full-res fine threshold for distant small boards.
+            let fine = self
+                .aruco_fine
+                .get_or_insert_with(|| Self::build_aruco(&self.board, 3));
+            let decoded_full = fine.apply_ref(frame)?;
+            let full_hits = decoded_full
+                .items
+                .iter()
+                .filter(|it| self.board.marker_index(it.id).is_some())
+                .count();
+            if full_hits > board_hits {
+                return Ok(self.detect_markers(&luma, &decoded_full, 1.0, 0.0));
+            }
+            return Ok(self.detect_markers(&luma, &decoded_half, 2.0, 0.5));
+        }
         let decoded = self.aruco.apply_ref(frame)?;
-        Ok(self.detect_markers(&luma, &decoded))
+        Ok(self.detect_markers(&luma, &decoded, 1.0, 0.0))
     }
 
     fn detect_markers(
         &mut self,
         luma: &BorrowedLuma<'_>,
         decoded: &ArucoDetections,
+        coord_scale: f64,
+        coord_offset: f64,
     ) -> Option<CharucoDetection> {
         let board = &self.board;
         let sigma = self.config.pre_blur_sigma;
@@ -188,8 +253,8 @@ impl CharucoDetector {
                 continue;
             };
             let corners = item.quad.corners.map(|p| PixelCoordinate {
-                u: f64::from(p.x),
-                v: f64::from(p.y),
+                u: f64::from(p.x) * coord_scale + coord_offset,
+                v: f64::from(p.y) * coord_scale + coord_offset,
             });
             raw_candidates.push((index, item.id, corners));
         }
@@ -205,6 +270,7 @@ impl CharucoDetector {
             };
             let side = mean_side(&integer);
             let window = ((0.12 * side).round() as i64).clamp(2, 6);
+            let marker_max_shift = (0.15 * side).clamp(3.0, 10.0);
             let corners = integer.map(|c| {
                 refine_corner_luma(
                     luma,
@@ -213,7 +279,7 @@ impl CharucoDetector {
                     c.u,
                     c.v,
                     window,
-                    0.25 * side,
+                    marker_max_shift,
                     &|_, _| true,
                 )
                 .filter(|r| r.eigen_ratio >= min_eigen_ratio)
@@ -253,17 +319,28 @@ impl CharucoDetector {
         }
 
         let total = board.corner_count();
+        let cols = (board.squares_x() - 1) as usize;
+        let rows = (board.squares_y() - 1) as usize;
         let mut resolved: Vec<Option<PixelCoordinate>> = vec![None; total];
         let local_neighbours = self.config.local_neighbours;
 
-        // Marker edges are masked from the windows: the consensus markers, plus
-        // predicted quads of undetected markers (occluded or clipped by edge).
+        // Track board-space centers of consensus markers so we only predict
+        // corners directly adjacent to a decoded marker (or strictly bracketed
+        // by resolved corners) and never extrapolate across undecoded regions.
+        let mut decoded_centers: Vec<Point2> = Vec::with_capacity(decoded_markers.len());
         let mut marker_quads: Vec<PreparedQuad> = Vec::with_capacity(board.marker_count());
         let mut has_marker = vec![false; board.marker_count()];
         for (index, m) in &decoded_markers {
             has_marker[*index] = true;
             marker_quads.push(PreparedQuad::new(&m.corners, 2.5));
+            if let Some(obj) = board.marker_corners(*index) {
+                decoded_centers.push(Point2 {
+                    x: 0.25 * (obj[0].x + obj[1].x + obj[2].x + obj[3].x),
+                    y: 0.25 * (obj[0].y + obj[1].y + obj[2].y + obj[3].y),
+                });
+            }
         }
+        let max_mask_dist_sq = (2.1 * square_size).powi(2);
         for index in 0..board.marker_count() {
             if has_marker[index] {
                 continue;
@@ -271,6 +348,16 @@ impl CharucoDetector {
             let Some(object) = board.marker_corners(index) else {
                 continue;
             };
+            let mc = Point2 {
+                x: 0.25 * (object[0].x + object[1].x + object[2].x + object[3].x),
+                y: 0.25 * (object[0].y + object[1].y + object[2].y + object[3].y),
+            };
+            let near_decoded = decoded_centers
+                .iter()
+                .any(|c| (c.x - mc.x).powi(2) + (c.y - mc.y).powi(2) <= max_mask_dist_sq);
+            if !near_decoded {
+                continue;
+            }
             let mut quad = [PixelCoordinate { u: 0.0, v: 0.0 }; 4];
             let mut ok = true;
             for (slot, &o) in quad.iter_mut().zip(object.iter()) {
@@ -294,6 +381,19 @@ impl CharucoDetector {
             }
         }
 
+        // A corner is directly marker-supported when one of its two adjacent
+        // marker squares (center distance = sqrt(0.5) * square_size) decoded.
+        let adj_marker_dist_sq = (0.85 * square_size).powi(2);
+        let marker_supported: Vec<bool> = (0..total)
+            .map(|id| {
+                board.object_point(id as u32).is_some_and(|o| {
+                    decoded_centers
+                        .iter()
+                        .any(|c| (c.x - o.x).powi(2) + (c.y - o.y).powi(2) <= adj_marker_dist_sq)
+                })
+            })
+            .collect();
+
         let img_w = luma.width() as f64;
         let img_h = luma.height() as f64;
 
@@ -302,6 +402,24 @@ impl CharucoDetector {
             for id in 0..total {
                 if resolved[id].is_some() {
                     continue;
+                }
+                if !marker_supported[id] {
+                    // Without an adjacent decoded marker, only allow strict
+                    // 1-square interpolation between opposite resolved grid
+                    // neighbours (never unbounded extrapolation).
+                    let r = id / cols;
+                    let c = id % cols;
+                    let horiz_bracket = c > 0
+                        && c + 1 < cols
+                        && resolved[id - 1].is_some()
+                        && resolved[id + 1].is_some();
+                    let vert_bracket = r > 0
+                        && r + 1 < rows
+                        && resolved[id - cols].is_some()
+                        && resolved[id + cols].is_some();
+                    if !horiz_bracket && !vert_bracket {
+                        continue;
+                    }
                 }
                 let Some(object) = board.object_point(id as u32) else {
                     continue;
@@ -320,7 +438,7 @@ impl CharucoDetector {
                 let corner_sq = local_sq
                     .map(|s| s.clamp(0.4 * square_px, 2.0 * square_px))
                     .unwrap_or(square_px);
-                let corner_half = ((0.3 * corner_sq).round() as i64).clamp(3, 12);
+                let corner_half = ((0.25 * corner_sq).round() as i64).clamp(3, 14);
                 let corner_max_shift = self.config.agreement * corner_sq;
                 let corner_margin = f64::from(corner_half as i32 + 1);
                 // The whole refinement window must see image pixels.
@@ -421,6 +539,23 @@ impl CharucoDetector {
             markers: decoded_markers.into_iter().map(|(_, m)| m).collect(),
             square_px,
         })
+    }
+}
+
+fn downsample_2x(luma: &BorrowedLuma<'_>, hw: usize, hh: usize, out: &mut Vec<u8>) {
+    out.resize(hw * hh, 0);
+    for y in 0..hh {
+        let r0 = luma.line(2 * y);
+        let r1 = luma.line(2 * y + 1);
+        let dst = &mut out[y * hw..(y + 1) * hw];
+        for x in 0..hw {
+            let x2 = 2 * x;
+            let sum = u32::from(r0[x2])
+                + u32::from(r0[x2 + 1])
+                + u32::from(r1[x2])
+                + u32::from(r1[x2 + 1]);
+            dst[x] = ((sum + 2) >> 2) as u8;
+        }
     }
 }
 

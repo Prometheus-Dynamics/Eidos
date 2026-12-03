@@ -436,6 +436,112 @@ fn charuco_duplicate_id_stray_marker_keeps_board_marker() {
 }
 
 #[test]
+fn charuco_closeup_highres_4x4_1000_decodes_thick_borders() {
+    // Matches the real Raze #1 8x8 Aruco4x4_1000 close-up board at 1280x800
+    // (square ~95-120 px, marker borders ~14-18 px thick) where a narrow
+    // full-res radius=3 adaptive threshold hollows out marker borders.
+    let width = 1280usize;
+    let height = 800usize;
+    let cal = wide_fisheye_camera(width, height);
+    let board = CharucoBoard::new(8, 8, 0.025, 0.018, Kind::Aruco4x4_1000).expect("board");
+    let shade = charuco_shade(&board);
+    let mut detector = CharucoDetector::new(board.clone());
+
+    let p = pose([0.32, -0.22, 0.06], [-0.075, -0.075, 0.16]);
+    let luma = render_fisheye(&cal, width, height, &p, &shade, 2.5, 1101);
+    let frame = frame_of_size(&luma, width, height);
+    let det = detector
+        .detect(&frame)
+        .expect("detect")
+        .expect("close-up 1280x800 4x4_1000 board detected");
+
+    assert!(
+        det.markers.len() >= 20,
+        "expected thick-border markers to decode, got {}",
+        det.markers.len()
+    );
+    assert!(
+        det.corners.len() >= 30,
+        "expected high corner recall, got {}",
+        det.corners.len()
+    );
+    for c in &det.corners {
+        let (u, v) = project_fisheye(&cal, &p, c.object.x, c.object.y).expect("in front");
+        let err = ((c.position.u - u).powi(2) + (c.position.v - v).powi(2)).sqrt();
+        assert!(err < 1.0, "corner {} error {err:.3} px", c.id);
+    }
+}
+
+#[test]
+fn charuco_half_occluded_fisheye_board_never_extrapolates_outliers() {
+    // Simulates a tilted close-up wide-angle fisheye 8x8 board where only the
+    // top ~3 rows of markers decode while the lower half remains high-contrast
+    // checkerboard clutter (the exact failure mode that previously caused
+    // 100-230 px extrapolated outlier corners on 1280x800 / 1280x720).
+    let width = 1280usize;
+    let height = 800usize;
+    let cal = wide_fisheye_camera(width, height);
+    let board = CharucoBoard::new(8, 8, 0.025, 0.018, Kind::Aruco4x4_1000).expect("board");
+    let shade = charuco_shade(&board);
+    let mut detector = CharucoDetector::new(board.clone());
+
+    let p = pose([0.45, -0.25, 0.05], [-0.075, -0.075, 0.18]);
+    let mut luma = render_fisheye(&cal, width, height, &p, &shade, 2.5, 1102);
+
+    // Erase only the interior payloads of markers in rows >= 3 so those markers
+    // cannot decode while keeping all chessboard edges and surrounding clutter.
+    for index in 0..board.marker_count() {
+        let Some((row, _)) = board.marker_square(index) else {
+            continue;
+        };
+        if row < 3 {
+            continue;
+        }
+        let obj = board.marker_corners(index).expect("marker corners");
+        let cx = 0.25 * (obj[0].x + obj[1].x + obj[2].x + obj[3].x);
+        let cy = 0.25 * (obj[0].y + obj[1].y + obj[2].y + obj[3].y);
+        if let Some((u, v)) = project_fisheye(&cal, &p, cx, cy) {
+            let cu = u.round() as i64;
+            let cv = v.round() as i64;
+            for dy in -14..=14 {
+                let py = cv + dy;
+                if py < 0 || py >= height as i64 {
+                    continue;
+                }
+                for dx in -14..=14 {
+                    let px = cu + dx;
+                    if px >= 0 && px < width as i64 {
+                        luma[py as usize * width + px as usize] = 180;
+                    }
+                }
+            }
+        }
+    }
+
+    let frame = frame_of_size(&luma, width, height);
+    let det = detector
+        .detect(&frame)
+        .expect("detect")
+        .expect("top-half board detected");
+
+    assert!(
+        det.corners.len() >= 12,
+        "expected supported top-half corners, got {}",
+        det.corners.len()
+    );
+    for c in &det.corners {
+        let (u, v) = project_fisheye(&cal, &p, c.object.x, c.object.y).expect("in front");
+        let err = ((c.position.u - u).powi(2) + (c.position.v - v).powi(2)).sqrt();
+        assert!(
+            err < 1.5,
+            "corner {} extrapolated outlier error {err:.3} px (markers={})",
+            c.id,
+            det.markers.len()
+        );
+    }
+}
+
+#[test]
 #[ignore = "latency benchmark helper; run with --release -- --ignored --nocapture"]
 fn charuco_bench_latency() {
     use std::time::Instant;

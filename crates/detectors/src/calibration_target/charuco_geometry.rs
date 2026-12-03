@@ -448,7 +448,7 @@ fn predict_quadratic(
         y[i] = sum / l[i][i];
     }
     let leverage = y.iter().map(|v| v * v).sum::<f64>() * total_w;
-    if !leverage.is_finite() || leverage > 12.0 {
+    if !leverage.is_finite() || leverage > 8.0 {
         return None;
     }
 
