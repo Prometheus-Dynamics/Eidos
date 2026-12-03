@@ -1,0 +1,470 @@
+//! Packed little-endian [`daedalus_types::WireForm`] implementations for Eidos
+//! boundary types crossing the `daedalus-loader` plugin boundary (`A7`).
+//!
+//! Every decoder is total: malformed, truncated, or out-of-range tags return
+//! `None` without panicking or over-allocating.
+
+mod pose;
+
+use daedalus_types::WireForm;
+use eidos_aruco::{
+    ArucoDetection2d, ArucoDetections, ArucoQuad, ArucoQuads, MarkerRejectReason, PointF, PointI,
+    RefinedCorners as InnerRefinedCorners, RefinedQuad, RejectedMarker,
+};
+
+use crate::types::{Bytes, Detections, Quads, RefinedCorners, RejectedMarkers};
+
+pub(super) struct Writer<'a> {
+    out: &'a mut [u8],
+    at: usize,
+}
+
+impl<'a> Writer<'a> {
+    pub(super) fn new(out: &'a mut [u8]) -> Self {
+        Self { out, at: 0 }
+    }
+
+    pub(super) fn write<T: WireForm>(&mut self, value: &T) {
+        self.at += value.write_wire(&mut self.out[self.at..]);
+    }
+
+    pub(super) fn write_u8(&mut self, v: u8) {
+        self.write(&v);
+    }
+
+    pub(super) fn write_u32(&mut self, v: u32) {
+        self.write(&v);
+    }
+
+    pub(super) fn write_len(&mut self, len: usize) {
+        self.write_u32(len as u32);
+    }
+
+    pub(super) fn write_f32(&mut self, v: f32) {
+        self.write(&v);
+    }
+
+    pub(super) fn write_f64(&mut self, v: f64) {
+        self.write(&v);
+    }
+
+    pub(super) fn write_i32(&mut self, v: i32) {
+        self.write(&v);
+    }
+
+    pub(super) fn write_bool(&mut self, v: bool) {
+        self.write(&v);
+    }
+
+    pub(super) fn finish(self) -> usize {
+        self.at
+    }
+}
+
+pub(super) struct Reader<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Reader<'a> {
+    pub(super) fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, at: 0 }
+    }
+
+    pub(super) fn read<T: WireForm>(&mut self) -> Option<T> {
+        let (value, used) = T::read_wire(&self.bytes[self.at..])?;
+        self.at += used;
+        Some(value)
+    }
+
+    pub(super) fn read_u8(&mut self) -> Option<u8> {
+        self.read()
+    }
+
+    pub(super) fn read_u32(&mut self) -> Option<u32> {
+        self.read()
+    }
+
+    pub(super) fn read_len(&mut self) -> Option<usize> {
+        Some(self.read_u32()? as usize)
+    }
+
+    pub(super) fn read_f32(&mut self) -> Option<f32> {
+        self.read()
+    }
+
+    pub(super) fn read_f64(&mut self) -> Option<f64> {
+        self.read()
+    }
+
+    pub(super) fn read_i32(&mut self) -> Option<i32> {
+        self.read()
+    }
+
+    pub(super) fn read_bool(&mut self) -> Option<bool> {
+        self.read()
+    }
+
+    pub(super) fn remaining(&self) -> usize {
+        self.bytes.len().saturating_sub(self.at)
+    }
+
+    pub(super) fn consumed(&self) -> usize {
+        self.at
+    }
+}
+
+pub(super) fn read_vec_capped<T>(
+    r: &mut Reader<'_>,
+    min_item_bytes: usize,
+    mut read_one: impl FnMut(&mut Reader<'_>) -> Option<T>,
+) -> Option<Vec<T>> {
+    let len = r.read_len()?;
+    let cap = if min_item_bytes > 0 {
+        len.min(r.remaining() / min_item_bytes)
+    } else {
+        len.min(r.remaining())
+    };
+    let mut out = Vec::with_capacity(cap);
+    for _ in 0..len {
+        out.push(read_one(r)?);
+    }
+    Some(out)
+}
+
+const QUAD_BYTES: usize = 4 * 8;
+const DETECTION_BYTES: usize = 4 + 1 + 1 + QUAD_BYTES;
+const REFINED_QUAD_BYTES: usize = 4 * 8 + 1;
+
+fn write_quad(w: &mut Writer<'_>, q: &ArucoQuad) {
+    for c in q.corners {
+        w.write_i32(c.x);
+        w.write_i32(c.y);
+    }
+}
+
+fn read_quad(r: &mut Reader<'_>) -> Option<ArucoQuad> {
+    let mut corners = [PointI { x: 0, y: 0 }; 4];
+    for c in &mut corners {
+        c.x = r.read_i32()?;
+        c.y = r.read_i32()?;
+    }
+    Some(ArucoQuad { corners })
+}
+
+fn write_refined_quad(w: &mut Writer<'_>, q: &RefinedQuad) {
+    for c in q.corners {
+        w.write_f32(c.x);
+        w.write_f32(c.y);
+    }
+    w.write_bool(q.refined);
+}
+
+fn read_refined_quad(r: &mut Reader<'_>) -> Option<RefinedQuad> {
+    let mut corners = [PointF { x: 0.0, y: 0.0 }; 4];
+    for c in &mut corners {
+        c.x = r.read_f32()?;
+        c.y = r.read_f32()?;
+    }
+    let refined = r.read_bool()?;
+    Some(RefinedQuad { corners, refined })
+}
+
+fn write_detection(w: &mut Writer<'_>, d: &ArucoDetection2d) {
+    w.write_u32(d.id);
+    w.write_u8(d.rotation);
+    w.write_u8(d.hamming_distance);
+    write_quad(w, &d.quad);
+}
+
+fn read_detection(r: &mut Reader<'_>) -> Option<ArucoDetection2d> {
+    let id = r.read_u32()?;
+    let rotation = r.read_u8()?;
+    let hamming_distance = r.read_u8()?;
+    let quad = read_quad(r)?;
+    Some(ArucoDetection2d {
+        id,
+        rotation,
+        hamming_distance,
+        quad,
+    })
+}
+
+fn reason_to_u8(reason: MarkerRejectReason) -> u8 {
+    match reason {
+        MarkerRejectReason::NotConvex => 0,
+        MarkerRejectReason::PerimeterTooSmall => 1,
+        MarkerRejectReason::CornersTooClose => 2,
+        MarkerRejectReason::TooManyOffFrameCells => 3,
+        MarkerRejectReason::TooManyCorrections => 4,
+        MarkerRejectReason::UnknownMarker => 5,
+        MarkerRejectReason::LowContrast => 6,
+        MarkerRejectReason::BorderNotDark => 7,
+        MarkerRejectReason::PayloadMismatch => 8,
+    }
+}
+
+fn reason_from_u8(tag: u8) -> Option<MarkerRejectReason> {
+    match tag {
+        0 => Some(MarkerRejectReason::NotConvex),
+        1 => Some(MarkerRejectReason::PerimeterTooSmall),
+        2 => Some(MarkerRejectReason::CornersTooClose),
+        3 => Some(MarkerRejectReason::TooManyOffFrameCells),
+        4 => Some(MarkerRejectReason::TooManyCorrections),
+        5 => Some(MarkerRejectReason::UnknownMarker),
+        6 => Some(MarkerRejectReason::LowContrast),
+        7 => Some(MarkerRejectReason::BorderNotDark),
+        8 => Some(MarkerRejectReason::PayloadMismatch),
+        _ => None,
+    }
+}
+
+impl WireForm for Bytes {
+    fn wire_len(&self) -> usize {
+        self.bytes.wire_len()
+    }
+    fn write_wire(&self, out: &mut [u8]) -> usize {
+        self.bytes.write_wire(out)
+    }
+    fn read_wire(bytes: &[u8]) -> Option<(Self, usize)> {
+        let (bytes, used) = Vec::<u8>::read_wire(bytes)?;
+        Some((Self { bytes }, used))
+    }
+    fn cell_len(&self) -> usize {
+        self.bytes.cell_len()
+    }
+    fn write_cell(&self, out: &mut [u8]) -> usize {
+        self.bytes.write_cell(out)
+    }
+    fn read_cell(bytes: &[u8]) -> Option<Self> {
+        Vec::<u8>::read_cell(bytes).map(|bytes| Self { bytes })
+    }
+}
+
+impl WireForm for Quads {
+    fn wire_len(&self) -> usize {
+        4 + 4
+            + 4
+            + self.quads.items.len() * QUAD_BYTES
+            + 4
+            + self.subpixel.items.len() * REFINED_QUAD_BYTES
+    }
+
+    fn write_wire(&self, out: &mut [u8]) -> usize {
+        let mut w = Writer::new(out);
+        w.write_u32(self.frame_width);
+        w.write_u32(self.frame_height);
+        w.write_len(self.quads.items.len());
+        for q in &self.quads.items {
+            write_quad(&mut w, q);
+        }
+        w.write_len(self.subpixel.items.len());
+        for q in &self.subpixel.items {
+            write_refined_quad(&mut w, q);
+        }
+        w.finish()
+    }
+
+    fn read_wire(bytes: &[u8]) -> Option<(Self, usize)> {
+        let mut r = Reader::new(bytes);
+        let frame_width = r.read_u32()?;
+        let frame_height = r.read_u32()?;
+        let quads = read_vec_capped(&mut r, QUAD_BYTES, read_quad)?;
+        let subpixel = read_vec_capped(&mut r, REFINED_QUAD_BYTES, read_refined_quad)?;
+        Some((
+            Self {
+                quads: ArucoQuads { items: quads },
+                subpixel: InnerRefinedCorners { items: subpixel },
+                frame_width,
+                frame_height,
+            },
+            r.consumed(),
+        ))
+    }
+}
+
+impl WireForm for Detections {
+    fn wire_len(&self) -> usize {
+        4 + 4
+            + 1
+            + 4
+            + self.detections.items.len() * DETECTION_BYTES
+            + 4
+            + self.subpixel.items.len() * REFINED_QUAD_BYTES
+    }
+
+    fn write_wire(&self, out: &mut [u8]) -> usize {
+        let mut w = Writer::new(out);
+        w.write_u32(self.frame_width);
+        w.write_u32(self.frame_height);
+        w.write_u8(self.marker_cells);
+        w.write_len(self.detections.items.len());
+        for d in &self.detections.items {
+            write_detection(&mut w, d);
+        }
+        w.write_len(self.subpixel.items.len());
+        for q in &self.subpixel.items {
+            write_refined_quad(&mut w, q);
+        }
+        w.finish()
+    }
+
+    fn read_wire(bytes: &[u8]) -> Option<(Self, usize)> {
+        let mut r = Reader::new(bytes);
+        let frame_width = r.read_u32()?;
+        let frame_height = r.read_u32()?;
+        let marker_cells = r.read_u8()?;
+        let detections = read_vec_capped(&mut r, DETECTION_BYTES, read_detection)?;
+        let subpixel = read_vec_capped(&mut r, REFINED_QUAD_BYTES, read_refined_quad)?;
+        Some((
+            Self {
+                detections: ArucoDetections { items: detections },
+                subpixel: InnerRefinedCorners { items: subpixel },
+                frame_width,
+                frame_height,
+                marker_cells,
+            },
+            r.consumed(),
+        ))
+    }
+}
+
+impl WireForm for RejectedMarkers {
+    fn wire_len(&self) -> usize {
+        4 + self.items.len() * (8 + 1 + DETECTION_BYTES)
+    }
+
+    fn write_wire(&self, out: &mut [u8]) -> usize {
+        let mut w = Writer::new(out);
+        w.write_len(self.items.len());
+        for item in &self.items {
+            w.write(&item.index);
+            w.write_u8(reason_to_u8(item.reason));
+            write_detection(&mut w, &item.detection);
+        }
+        w.finish()
+    }
+
+    fn read_wire(bytes: &[u8]) -> Option<(Self, usize)> {
+        let mut r = Reader::new(bytes);
+        let items = read_vec_capped(&mut r, 8 + 1 + DETECTION_BYTES, |r| {
+            let index: usize = r.read()?;
+            let reason = reason_from_u8(r.read_u8()?)?;
+            let detection = read_detection(r)?;
+            Some(RejectedMarker {
+                index,
+                detection,
+                reason,
+            })
+        })?;
+        Some((Self { items }, r.consumed()))
+    }
+}
+
+impl WireForm for RefinedCorners {
+    fn wire_len(&self) -> usize {
+        4 + self.corners.items.len() * REFINED_QUAD_BYTES
+    }
+
+    fn write_wire(&self, out: &mut [u8]) -> usize {
+        let mut w = Writer::new(out);
+        w.write_len(self.corners.items.len());
+        for q in &self.corners.items {
+            write_refined_quad(&mut w, q);
+        }
+        w.finish()
+    }
+
+    fn read_wire(bytes: &[u8]) -> Option<(Self, usize)> {
+        let mut r = Reader::new(bytes);
+        let items = read_vec_capped(&mut r, REFINED_QUAD_BYTES, read_refined_quad)?;
+        Some((
+            Self {
+                corners: InnerRefinedCorners { items },
+            },
+            r.consumed(),
+        ))
+    }
+}
+
+#[cfg(test)]
+pub(super) fn assert_round_trip<T: WireForm + PartialEq + std::fmt::Debug>(value: &T) {
+    let mut buf = vec![0u8; value.cell_len()];
+    let written = value.write_cell(&mut buf);
+    assert_eq!(written, buf.len());
+    let decoded = T::read_cell(&buf).expect("decode cell");
+    assert_eq!(&decoded, value);
+    if !buf.is_empty() {
+        assert!(
+            T::read_cell(&buf[..buf.len() - 1]).is_none(),
+            "truncated cell must be refused"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detections_rejected_and_refined_round_trip() {
+        let quad = ArucoQuad {
+            corners: [
+                PointI { x: 10, y: 20 },
+                PointI { x: 50, y: 20 },
+                PointI { x: 50, y: 60 },
+                PointI { x: 10, y: 60 },
+            ],
+        };
+        let refined = RefinedQuad {
+            corners: [
+                PointF { x: 10.25, y: 20.5 },
+                PointF { x: 49.75, y: 20.5 },
+                PointF { x: 49.75, y: 59.5 },
+                PointF { x: 10.25, y: 59.5 },
+            ],
+            refined: true,
+        };
+        let det = ArucoDetection2d {
+            id: 17,
+            rotation: 0,
+            hamming_distance: 1,
+            quad,
+        };
+        assert_round_trip(&Quads {
+            quads: ArucoQuads { items: vec![quad] },
+            subpixel: InnerRefinedCorners {
+                items: vec![refined],
+            },
+            frame_width: 640,
+            frame_height: 400,
+        });
+        assert_round_trip(&Detections {
+            detections: ArucoDetections { items: vec![det] },
+            subpixel: InnerRefinedCorners {
+                items: vec![refined],
+            },
+            frame_width: 640,
+            frame_height: 400,
+            marker_cells: 6,
+        });
+        assert_round_trip(&RejectedMarkers {
+            items: vec![RejectedMarker {
+                index: 2,
+                detection: det,
+                reason: MarkerRejectReason::LowContrast,
+            }],
+        });
+        assert_round_trip(&RefinedCorners {
+            corners: InnerRefinedCorners {
+                items: vec![refined],
+            },
+        });
+        let raw = Bytes {
+            bytes: vec![1, 2, 3, 4],
+        };
+        let mut buf = vec![0u8; raw.cell_len()];
+        assert_eq!(raw.write_cell(&mut buf), 4);
+        assert_eq!(Bytes::read_cell(&buf), Some(raw));
+    }
+}

@@ -41,7 +41,7 @@ Next (coordinator 2026-11-29), in order:
    - [x] B15: `step` back on the 10 fields via `#[port(min, max, step)]` and the catalog step half restored in `tests/catalog.rs`;
    - stale "companion" wording fixed (`tracked_config.rs`, `docs/daedalus.md`); the graph-overhead benches re-baselined.
 3. [x] PYRAMID-ONCE (under A10, done 2026-12-03).
-4. The following pair (feed_typed type check, codec conversions, the `#[node]` plugin export): fill the plugin node table (A7).
+4. [x] The following pair (feed_typed type check, codec conversions, the `#[node]` plugin export): fill the plugin node table (A7, done 2026-12-03).
 5. FOLLOWUPS (approved 2026-11-22; the list is this line): fast PR gate vs milestone qemu gate; emulated-lane test runtime; workspace and test-binary consolidation; file-size split of mega-files; drop wgpu from CPU-only eidos-daedalus once B6 lands. (Item 3, one `CpuRead` per op with a `Copy` `RowSlice` in kernels, landed with the op-icount fixes.)
 6. [x] C1 GATE-BOUNDS: landed (`a653abac`, `66424647`).
 7. A11 build forms.
@@ -151,8 +151,8 @@ Dependency order. The site counts come from the scope note.
   - Done when: every node builds and runs on `next`, the frame arrives as `styx:frame`, and the node tests pass.
   - Blocked by: A5, and B1 for frame plane access.
 
-- [ ] **A7. MV-D10: the plugin on the loader (decision 3)**
-  - State: On the loader 2026-11-23 with an empty NodeDef table; filled by Daedalus's `#[node]` plugin export (DO-4).
+- [x] **A7. MV-D10: the plugin on the loader (decision 3)**
+  - State: Done 2026-12-03: `crates/daedalus-plugin` exports all 29 hand-written Eidos `#[node]` records via `daedalus_cpu_plugin::export_nodes!`, `crates/daedalus/src/wire_forms/` implements packed little-endian `WireForm` for Eidos boundary types (`Bytes`, `Quads`, `Detections`, `RejectedMarkers`, `RefinedCorners`, `TagPoses`, `TagPoseSolutions`, `MultiTagPose`, `CameraCalibration`, `CameraExtrinsics`, `KnownTagPoses`), and `crates/daedalus/tests/dylib_load.rs` opens the `cdylib` with `daedalus_loader::Loader::open`, configures `styx_daedalus::with_plugin_frames`, runs both tag-detection and tag-pose graphs strictly through the loaded plugin, and verifies bit-identical outputs against in-process `CpuBackend`. (Upstream Daedalus follow-up: serialize `NodeDecl::conversion` in `daedalus-loader/src/decl.rs` so planner-inserted `eidos:pyramid.build` and `COPY_NODES` conversions survive `Plugin::join` without explicit `pyramid.build` edges.)
   - What: rebuild `crates/daedalus-plugin` with `daedalus_loader::export_plugin!`, `PluginDef` and `NodeDef`, with only fixed-layout data across the boundary. Every value type that crosses gets a structural form. Rewrite `crates/daedalus/tests/dylib_load.rs`.
   - Why: `next` has no Rust-ABI dylibs and no plugin registry.
   - Done when: a host loads the plugin, runs a tag graph, and gets the same output as in-process.

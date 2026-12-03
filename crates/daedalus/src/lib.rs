@@ -52,6 +52,7 @@ pub mod sim3;
 mod support;
 pub mod templates;
 pub mod types;
+mod wire_forms;
 
 use daedalus::host::{HostValue, ValueSerializers};
 use daedalus::layers::value::Value;

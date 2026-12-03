@@ -15,7 +15,9 @@ doctest = false
 
 [dependencies]
 daedalus = { workspace = true, features = ["std"] }
+daedalus-cpu-plugin.workspace = true
 daedalus-loader.workspace = true
+daedalus-registry.workspace = true
 eidos-daedalus = { workspace = true, features = ["dylib"] }
 
 [features]

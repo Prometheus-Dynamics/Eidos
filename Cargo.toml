@@ -80,6 +80,7 @@ daedalus = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = 
 daedalus-abi = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "56aec23202864e07e8ead73aff730314897d3910", default-features = false }
 daedalus-cpu = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "56aec23202864e07e8ead73aff730314897d3910", default-features = false }
 daedalus-cpu-author = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "56aec23202864e07e8ead73aff730314897d3910", default-features = false }
+daedalus-cpu-plugin = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "56aec23202864e07e8ead73aff730314897d3910", default-features = false }
 daedalus-dmabuf = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "56aec23202864e07e8ead73aff730314897d3910", default-features = false }
 daedalus-loader = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "56aec23202864e07e8ead73aff730314897d3910", default-features = false }
 daedalus-registry = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "56aec23202864e07e8ead73aff730314897d3910", default-features = false }

@@ -229,6 +229,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "daedalus-cpu-plugin"
+version = "3.0.1-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=56aec23202864e07e8ead73aff730314897d3910#56aec23202864e07e8ead73aff730314897d3910"
+dependencies = [
+ "daedalus-abi",
+ "daedalus-cpu",
+ "daedalus-loader",
+ "daedalus-made",
+ "daedalus-registry",
+]
+
+[[package]]
 name = "daedalus-derive"
 version = "3.0.1-dev"
 source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=56aec23202864e07e8ead73aff730314897d3910#56aec23202864e07e8ead73aff730314897d3910"
@@ -645,7 +657,9 @@ name = "eidos-daedalus-plugin"
 version = "1.0.1-dev"
 dependencies = [
  "daedalus",
+ "daedalus-cpu-plugin",
  "daedalus-loader",
+ "daedalus-registry",
  "eidos-daedalus",
 ]
 
