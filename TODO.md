@@ -328,7 +328,8 @@ The alpha is for the Raze (CM5) only. Vision runs on the CPU (decision 4). Timin
   - Why: alpha scope.
   - Done when: on the Raze, a saved map reloads and relocalizes at start and after a forced loss.
   - Blocked by: a board run.
-- [ ] **D7. Detector cost recovery and 2b/2c**
+- [x] **D7. Detector cost recovery and 2b/2c**
+  - State: Done 2026-12-03: run-proposal slots compacted to `[u16; 2]` with `i32` offsets, branchless `cmovb` fill, zero-bounds `trace_chain_bits`, AVX2 extreme-pair distances, and cached contour ranking keys (`e2331b41`, `ee8da889`, `b9e595dd`, superseding archived `b99b765f`); streaming `tile_extrema` flat-tile skip (`4`-tile bulk skip + zero-block NEON skip) and fused coarse/box-downscale passes landed across scalar/x86/NEON/ARMv7/RVV (`ad57500b`, `559b76ff`, `620dce64`, `d838b743`); restored exact 64-bit IEEE-754 `bilinear_steps_scalar` conformance across `x86`/`neon`/`rvv` (keeping `bilinear_steps_scalar_i32` on 32-bit MCUs), added `tile_extrema` `u16` width validation in `begin_full_slices`, and aligned `aruco_graph` direct baseline with `staged_mask_detector`. CM5 `tag detect` (900 frames, 1280x800, single A76 core @ 2.4 GHz): AVG `0.449` / P50 `0.383` / P90 `0.779` / P99 `0.974` / MAX `1.698` ms vs dev `e0f63e3a` AVG `0.53` / P50 `0.50` / P99 `1.00` ms (**-23.4% P50**, **-15.3% AVG**); full `eidos-mask`, `eidos-contour`, `eidos-aruco` (106/106 + NEON/RVV QEMU profile parity), `eidos-detectors` (74/74 + `tracked_slices` + `aruco_stage_allocations`), and `eidos-daedalus` (`aruco_graph` 24/24, `tracked_stages` 12/12, `zero_alloc` 4/4) pass with 0 recall loss and 0 steady-state allocs.
   - What: recover the run-proposal cost, then the flat-tile skip (2b) and 2c. Recall never drops.
   - Why: detector speed under recall-before-speed.
   - Done when: the cost is at or below dev, with no tag lost on any gate.

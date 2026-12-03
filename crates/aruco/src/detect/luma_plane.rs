@@ -1427,46 +1427,39 @@ impl<'a> StridedLuma<'a> {
     /// [`Self::bilinear_interior_steps`]' walk from the 16.16 position
     /// `(x, y)` in 16.16 steps `(dx, dy)`.
     ///
-    /// Uses fixed-point integer bilinear interpolation with a single slice
-    /// borrow per sample, eliminating 4 per-tap `u8 -> f32` conversions and
-    /// floating-point interpolation ops (on 32-bit MCUs, stays in native `i32`
-    /// with 11-bit fractional weights so soft-float calls drop from 11 to 2 per
-    /// sample with zero overflow).
+    /// Uses a single slice borrow per sample and the exact IEEE-754 operation
+    /// order matched bit-for-bit by the `x86`, `neon`, and `rvv` SIMD backends.
+    /// On 32-bit MCUs without SIMD, [`Self::bilinear_interior_steps`] uses
+    /// [`Self::bilinear_steps_scalar_i32`] instead so soft-float calls drop
+    /// from 11 to 2 per sample with zero overflow.
     #[cfg(not(target_pointer_width = "32"))]
     #[inline(always)]
-    fn bilinear_steps_scalar(&self, (x, y): (i64, i64), (dx, dy): (i64, i64), out: &mut [f32]) {
-        self.bilinear_steps_scalar_i64((x, y), (dx, dy), out);
-    }
-
-    #[cfg(not(target_pointer_width = "32"))]
-    #[inline(always)]
-    fn bilinear_steps_scalar_i64(
+    fn bilinear_steps_scalar(
         &self,
         (mut x, mut y): (i64, i64),
         (dx, dy): (i64, i64),
         out: &mut [f32],
     ) {
-        const INV_ONE_SQ: f32 = 1.0 / 4_294_967_296.0;
+        const INV_ONE: f32 = 1.0 / 65536.0;
         let data = self.data;
         let stride = self.stride;
         for value in out {
             let x0 = (x >> 16) as usize;
             let y0 = (y >> 16) as usize;
-            let fx = x & 0xffff;
-            let fy = y & 0xffff;
+            let fx = (x & 0xffff) as f32 * INV_ONE;
+            let fy = (y & 0xffff) as f32 * INV_ONE;
             let base = y0 * stride + x0;
             let rows = &data[base..base + stride + 2];
             eidos_core::dataflow::add(eidos_core::dataflow::SAMPLES, 1);
             eidos_core::dataflow::touch(rows.as_ptr(), 2);
             eidos_core::dataflow::touch(rows[stride..].as_ptr(), 2);
-            let p00 = i64::from(rows[0]);
-            let p10 = i64::from(rows[1]);
-            let p01 = i64::from(rows[stride]);
-            let p11 = i64::from(rows[stride + 1]);
-            let top = (p00 << 16) + (p10 - p00) * fx;
-            let bot = (p01 << 16) + (p11 - p01) * fx;
-            let val = (top << 16) + (bot - top) * fy;
-            *value = (val as f32) * INV_ONE_SQ;
+            let p00 = f32::from(rows[0]);
+            let p10 = f32::from(rows[1]);
+            let p01 = f32::from(rows[stride]);
+            let p11 = f32::from(rows[stride + 1]);
+            let top = (p10 - p00) * fx + p00;
+            let bottom = (p11 - p01) * fx + p01;
+            *value = (bottom - top) * fy + top;
             x += dx;
             y += dy;
         }
@@ -2010,16 +2003,18 @@ mod bilinear_scalar_tests {
 
         let mut got64 = [0.0f32; 48];
         let mut got32 = [0.0f32; 48];
-        plane.bilinear_steps_scalar_i64((x, y), (dx, dy), &mut got64);
+        #[cfg(not(target_pointer_width = "32"))]
+        plane.bilinear_steps_scalar((x, y), (dx, dy), &mut got64);
         plane.bilinear_steps_scalar_i32((x as i32, y as i32), (dx as i32, dy as i32), &mut got32);
 
         for j in 0..48 {
             let px = (x + dx * j as i64) as f32 / 65536.0;
             let py = (y + dy * j as i64) as f32 / 65536.0;
             let want = plane.bilinear(px, py);
+            #[cfg(not(target_pointer_width = "32"))]
             assert!(
                 (got64[j] - want).abs() <= 1e-4,
-                "i64 j={j}: got={} want={want}",
+                "f32 j={j}: got={} want={want}",
                 got64[j]
             );
             assert!(

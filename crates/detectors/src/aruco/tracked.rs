@@ -6046,6 +6046,14 @@ impl TrackWindowSearch {
         slices: &mut LevelSlices,
     ) -> EidosResult<()> {
         if self.tile_extrema.is_some() {
+            let source =
+                eidos_frame::luma_source_ref(level, eidos_frame::LumaPolicy::PreferNative)?;
+            let rows = source.rows()?;
+            if rows.width() > usize::from(u16::MAX) {
+                return Err(EidosError::InvalidFrameDescriptor {
+                    reason: "compact run image width exceeds u16 coordinates",
+                });
+            }
             slices.quads_at_end = true;
             return Ok(());
         }
