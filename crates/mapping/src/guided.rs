@@ -252,29 +252,7 @@ impl Template {
         let mut value = [0.0f32; SIDE * SIDE];
         let mut gx = [0.0f32; SIDE * SIDE];
         let mut gy = [0.0f32; SIDE * SIDE];
-        let mut sum = 0.0f32;
-        let (mut hxx, mut hxy, mut hyy) = (0.0f32, 0.0f32, 0.0f32);
-        for j in 0..SIDE {
-            for i in 0..SIDE {
-                let k = (j + 1) * TSIDE + i + 1;
-                let o = j * SIDE + i;
-                let x = 0.5 * (t[k + 1] - t[k - 1]);
-                let y = 0.5 * (t[k + TSIDE] - t[k - TSIDE]);
-                value[o] = t[k];
-                sum += t[k];
-                gx[o] = x;
-                gy[o] = y;
-                hxx += x * x;
-                hxy += x * y;
-                hyy += y * y;
-            }
-        }
-        let mean = sum / (SIDE * SIDE) as f32;
-        let mut norm = 0.0f32;
-        for v in &mut value {
-            *v -= mean;
-            norm += *v * *v;
-        }
+        let (hxx, hxy, hyy, norm) = from_samples_kernels(t, &mut value, &mut gx, &mut gy);
         let det = hxx * hyy - hxy * hxy;
         // A window without two strong gradient directions cannot fix a
         // translation (the smaller eigenvalue's floor, per pixel).
@@ -291,6 +269,69 @@ impl Template {
             norm,
         })
     }
+}
+
+/// Computes `value` (zero-mean), `gx`, `gy`, and `(hxx, hxy, hyy, norm)` from
+/// the `TSIDE x TSIDE` warped template samples, accumulating down columns so
+/// scalar and SIMD backends match bit for bit.
+#[inline]
+fn from_samples_kernels(
+    t: &[f32; TSIDE * TSIDE],
+    value: &mut [f32; SIDE * SIDE],
+    gx: &mut [f32; SIDE * SIDE],
+    gy: &mut [f32; SIDE * SIDE],
+) -> (f32, f32, f32, f32) {
+    #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+    if x86::available() {
+        return x86::from_samples(t, value, gx, gy);
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    return neon::from_samples(t, value, gx, gy);
+    #[allow(unreachable_code)]
+    from_samples_scalar(t, value, gx, gy)
+}
+
+/// [`from_samples_kernels`] sample by sample (column lane sums).
+fn from_samples_scalar(
+    t: &[f32; TSIDE * TSIDE],
+    value: &mut [f32; SIDE * SIDE],
+    gx: &mut [f32; SIDE * SIDE],
+    gy: &mut [f32; SIDE * SIDE],
+) -> (f32, f32, f32, f32) {
+    let mut sum = [0.0f32; SIDE];
+    let (mut hxx, mut hxy, mut hyy) = ([0.0f32; SIDE], [0.0f32; SIDE], [0.0f32; SIDE]);
+    for j in 0..SIDE {
+        for i in 0..SIDE {
+            let k = (j + 1) * TSIDE + i + 1;
+            let o = j * SIDE + i;
+            let x = 0.5 * (t[k + 1] - t[k - 1]);
+            let y = 0.5 * (t[k + TSIDE] - t[k - TSIDE]);
+            let v = t[k];
+            value[o] = v;
+            sum[i] += v;
+            gx[o] = x;
+            gy[o] = y;
+            hxx[i] += x * x;
+            hxy[i] += x * y;
+            hyy[i] += y * y;
+        }
+    }
+    let mean = sum.iter().sum::<f32>() / (SIDE * SIDE) as f32;
+    let mut norm = [0.0f32; SIDE];
+    for j in 0..SIDE {
+        for i in 0..SIDE {
+            let o = j * SIDE + i;
+            let v = value[o] - mean;
+            value[o] = v;
+            norm[i] += v * v;
+        }
+    }
+    (
+        hxx.iter().sum(),
+        hxy.iter().sum(),
+        hyy.iter().sum(),
+        norm.iter().sum(),
+    )
 }
 
 /// The reference level's samples at the template's positions, warped by
@@ -350,52 +391,34 @@ fn sample_rows_rvv(
     Some(())
 }
 
-/// [`sample_rows`] a row at a time in NEON lanes (see `neon::template_row`).
+/// [`sample_rows`] a row at a time in NEON lanes (see `neon::sample_rows`).
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 fn sample_rows_neon(
     level: &RefLevel,
     inverse: [f32; 4],
     t: &mut [f32; TSIDE * TSIDE],
 ) -> Option<()> {
-    let dx: [f32; TSIDE] = core::array::from_fn(|i| i as f32 + LO - 1.0);
-    for (j, row) in t.as_chunks_mut::<TSIDE>().0.iter_mut().enumerate() {
-        let dy = j as f32 + LO - 1.0;
-        let (b, d) = (inverse[1] * dy, inverse[3] * dy);
-        let (u, v) = ((level.x, inverse[0], b), (level.y, inverse[2], d));
-        if !neon::template_row(&level.px, &dx, u, v, row) {
-            return None;
-        }
-    }
-    Some(())
+    neon::sample_rows(&level.px, level.x, level.y, inverse, t).then_some(())
 }
 
-/// [`sample_rows`] a row at a time in AVX2 lanes (see `x86::template_row`).
+/// [`sample_rows`] in AVX2 lanes (see `x86::sample_rows`).
 #[cfg(all(feature = "x86", target_arch = "x86_64"))]
 fn sample_rows_x86(
     level: &RefLevel,
     inverse: [f32; 4],
     t: &mut [f32; TSIDE * TSIDE],
 ) -> Option<()> {
-    let dx: [f32; TSIDE] = core::array::from_fn(|i| i as f32 + LO - 1.0);
-    for (j, row) in t.as_chunks_mut::<TSIDE>().0.iter_mut().enumerate() {
-        let dy = j as f32 + LO - 1.0;
-        let (b, d) = (inverse[1] * dy, inverse[3] * dy);
-        let (u, v) = ((level.x, inverse[0], b), (level.y, inverse[2], d));
-        if !x86::template_row(&level.px, &dx, u, v, row) {
-            return None;
-        }
-    }
-    Some(())
+    x86::sample_rows(&level.px, level.x, level.y, inverse, t).then_some(())
 }
 
 /// The smallest gradient eigenvalue per window pixel (grey levels squared)
 /// a template needs.
 const MIN_EIG: f32 = 4.0;
 
-/// Samples the window of `img` centred at (`x`, `y`) into `out`, zero mean;
-/// `None` when a tap leaves the image.
+/// Top-left byte offset and bilinear weights of the `SIDE x SIDE` window of
+/// `img` centred at (`x`, `y`); `None` when a tap leaves the image.
 #[inline]
-fn window(img: BorrowedLuma<'_>, x: f32, y: f32, out: &mut [f32; SIDE * SIDE]) -> Option<()> {
+fn window_origin(img: &BorrowedLuma<'_>, x: f32, y: f32) -> Option<(usize, [f32; 4])> {
     let (left, top) = (x + LO, y + LO);
     if !(left >= 0.0 && top >= 0.0)
         || left + SIDE as f32 >= img.width() as f32
@@ -405,31 +428,24 @@ fn window(img: BorrowedLuma<'_>, x: f32, y: f32, out: &mut [f32; SIDE * SIDE]) -
     }
     let (x0, y0) = (left as usize, top as usize);
     let (fx, fy) = (left - x0 as f32, top - y0 as f32);
-    let (w00, w01, w10, w11) = (
+    let w = [
         (1.0 - fx) * (1.0 - fy),
         fx * (1.0 - fy),
         (1.0 - fx) * fy,
         fx * fy,
-    );
-    let (data, stride) = (img.data(), img.stride());
-    let mut sums = [0.0f32; SIDE];
-    window_rows(
-        data,
-        y0 * stride + x0,
-        stride,
-        [w00, w01, w10, w11],
-        out,
-        &mut sums,
-    );
-    let mean = sums.iter().sum::<f32>() / (SIDE * SIDE) as f32;
-    for v in out.iter_mut() {
-        *v -= mean;
-    }
-    Some(())
+    ];
+    Some((y0 * img.stride() + x0, w))
 }
 
 /// The window's bilinear rows from `top` (rows `stride` apart) with weights
 /// `w` (`w00, w01, w10, w11`) into `out`, and each column's sum into `sums`.
+#[cfg_attr(
+    any(
+        all(feature = "x86", target_arch = "x86_64"),
+        all(feature = "neon", target_arch = "aarch64")
+    ),
+    allow(dead_code)
+)]
 #[inline]
 fn window_rows(
     data: &[u8],
@@ -479,6 +495,13 @@ fn window_rows_scalar(
 
 /// An alignment step's lane sums of `gx e` and `gy e` (`e = w - value`),
 /// one lane per window column, into `bx` and `by`.
+#[cfg_attr(
+    any(
+        all(feature = "x86", target_arch = "x86_64"),
+        all(feature = "neon", target_arch = "aarch64")
+    ),
+    allow(dead_code)
+)]
 #[inline]
 fn step_sums(w: &[f32; SIDE * SIDE], t: &Template, bx: &mut [f32; SIDE], by: &mut [f32; SIDE]) {
     #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
@@ -511,6 +534,81 @@ fn step_sums_scalar(
     }
 }
 
+/// Fused window sample, zero-mean subtraction, and alignment step lane sums
+/// (`bx`, `by`), bit-identical to [`window`] followed by [`step_sums`].
+#[inline]
+fn align_step(
+    data: &[u8],
+    top: usize,
+    stride: usize,
+    w: [f32; 4],
+    t: &Template,
+) -> (f32, f32) {
+    #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+    if x86::available() {
+        return x86::align_step(data, top, stride, w, &t.value, &t.gx, &t.gy);
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    return neon::align_step(data, top, stride, w, &t.value, &t.gx, &t.gy);
+    #[allow(unreachable_code)]
+    {
+        let mut buf = [0.0f32; SIDE * SIDE];
+        let mut sums = [0.0f32; SIDE];
+        window_rows(data, top, stride, w, &mut buf, &mut sums);
+        let mean = sums.iter().sum::<f32>() / (SIDE * SIDE) as f32;
+        for v in &mut buf {
+            *v -= mean;
+        }
+        let (mut bx, mut by) = ([0.0f32; SIDE], [0.0f32; SIDE]);
+        step_sums(&buf, t, &mut bx, &mut by);
+        (bx.iter().sum(), by.iter().sum())
+    }
+}
+
+/// Fused zero-mean window sample and correlation sums `(sum(w * value), sum(w * w))`,
+/// accumulated down columns so scalar and SIMD backends match bit for bit.
+#[inline]
+fn window_zncc(
+    data: &[u8],
+    top: usize,
+    stride: usize,
+    w: [f32; 4],
+    value: &[f32; SIDE * SIDE],
+) -> (f32, f32) {
+    #[cfg(all(feature = "x86", target_arch = "x86_64"))]
+    if x86::available() {
+        return x86::window_zncc(data, top, stride, w, value);
+    }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    return neon::window_zncc(data, top, stride, w, value);
+    #[allow(unreachable_code)]
+    window_zncc_scalar(data, top, stride, w, value)
+}
+
+/// [`window_zncc`] sample by sample (column lane sums).
+fn window_zncc_scalar(
+    data: &[u8],
+    top: usize,
+    stride: usize,
+    w: [f32; 4],
+    value: &[f32; SIDE * SIDE],
+) -> (f32, f32) {
+    let mut buf = [0.0f32; SIDE * SIDE];
+    let mut sums = [0.0f32; SIDE];
+    window_rows_scalar(data, top, stride, w, &mut buf, &mut sums);
+    let mean = sums.iter().sum::<f32>() / (SIDE * SIDE) as f32;
+    let (mut num, mut nw) = ([0.0f32; SIDE], [0.0f32; SIDE]);
+    for j in 0..SIDE {
+        for i in 0..SIDE {
+            let k = j * SIDE + i;
+            let v = buf[k] - mean;
+            num[i] += v * value[k];
+            nw[i] += v * v;
+        }
+    }
+    (num.iter().sum(), nw.iter().sum())
+}
+
 /// Inverse-compositional translation steps of `t` in `img` from (`x`, `y`)
 /// (level coordinates), at most `iters`; the end position.
 fn align_level(
@@ -520,12 +618,10 @@ fn align_level(
     mut y: f32,
     iters: usize,
 ) -> Option<(f32, f32)> {
-    let mut w = [0.0f32; SIDE * SIDE];
+    let (data, stride) = (img.data(), img.stride());
     for _ in 0..iters {
-        window(img.as_borrowed(), x, y, &mut w)?;
-        let (mut bx, mut by) = ([0.0f32; SIDE], [0.0f32; SIDE]);
-        step_sums(&w, t, &mut bx, &mut by);
-        let (bx, by) = (bx.iter().sum::<f32>(), by.iter().sum::<f32>());
+        let (top, w) = window_origin(&img, x, y)?;
+        let (bx, by) = align_step(data, top, stride, w, t);
         let dx = t.hinv[0] * bx + t.hinv[1] * by;
         let dy = t.hinv[2] * bx + t.hinv[3] * by;
         if !(dx.is_finite() && dy.is_finite()) {
@@ -588,13 +684,8 @@ pub(crate) fn align(
         from_level1(y1),
         ITERS[1],
     )?;
-    let mut w = [0.0f32; SIDE * SIDE];
-    window(l0.as_borrowed(), x, y, &mut w)?;
-    let (mut num, mut nw) = (0.0f32, 0.0f32);
-    for k in 0..SIDE * SIDE {
-        num += w[k] * fine.value[k];
-        nw += w[k] * w[k];
-    }
+    let (top, w) = window_origin(&l0, x, y)?;
+    let (num, nw) = window_zncc(l0.data(), top, l0.stride(), w, &fine.value);
     let zncc = if nw > 1e-6 && fine.norm > 1e-6 {
         num / (nw * fine.norm).sqrt()
     } else {

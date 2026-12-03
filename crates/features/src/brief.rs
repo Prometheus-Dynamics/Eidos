@@ -136,9 +136,20 @@ impl Brief {
         } = self;
         metrics.measure(format, FourCc::R8, grey_dimensions(&image), || {
             run_by_image_border(keypoints, image.width(), image.height(), border);
-            pyramid.build(&image, 1, 2.0, 3, route);
-            let backend = pyramid.smooth_around(route, keypoints, false, sampler.reach(false));
-            sampler.describe(pyramid, keypoints, descriptors, false, route);
+            let backend = if keypoints.is_empty() {
+                descriptors.reset(crate::ORB_DESCRIPTOR_BYTES);
+                eidos_core::CvBackendKind::Scalar
+            } else {
+                let backend = pyramid.smooth_level0_around(
+                    &image,
+                    3,
+                    keypoints,
+                    sampler.reach(false),
+                    route,
+                );
+                sampler.describe(pyramid, keypoints, descriptors, false, route);
+                backend
+            };
             let mut run = CvRun::new(CvPathKind::Native, backend);
             run.input_pixels = (image.width() * image.height()) as u64;
             run.output_pixels = keypoints.len() as u64;

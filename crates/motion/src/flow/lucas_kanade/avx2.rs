@@ -255,11 +255,22 @@ pub(super) unsafe fn difference_dot2(
     let vp = values.as_ptr();
     let xp = dx.as_ptr();
     let yp = dy.as_ptr();
+    // Row-major with batched 32-bit flush: at most 16 chunks before flushing
+    // (`16 * 2 * 8160^2 < 2^31`, exact without overflow), keeping all four
+    // arrays sequential in L1 and cutting `flush256` from 21x to 3x for size 21.
+    let chunks_per_row = size.div_ceil(16);
+    let (mut acc_x, mut acc_y) = (_mm256_setzero_si256(), _mm256_setzero_si256());
+    let mut pending = 0usize;
     for wy in 0..size {
+        if pending + chunks_per_row > 16 {
+            flush256(acc_x, &mut sx);
+            flush256(acc_y, &mut sy);
+            acc_x = _mm256_setzero_si256();
+            acc_y = _mm256_setzero_si256();
+            pending = 0;
+        }
         let top = origin + wy * stride;
         let base = wy * size;
-        // `size <= 128` => at most 9 chunks/row; `9 * 2 * 8160^2 < 2^31`.
-        let (mut acc_x, mut acc_y) = (_mm256_setzero_si256(), _mm256_setzero_si256());
         let mut x = 0;
         while x + 16 <= size {
             // SAFETY: `x + 16 <= size`, bounds asserted above.
@@ -299,6 +310,9 @@ pub(super) unsafe fn difference_dot2(
                 );
             }
         }
+        pending += chunks_per_row;
+    }
+    if pending != 0 {
         flush256(acc_x, &mut sx);
         flush256(acc_y, &mut sy);
     }
@@ -506,6 +520,23 @@ pub(super) unsafe fn scharr_vertical(
         }
         x += 16;
     }
+    if x < n && n >= 16 {
+        let last = n - 16;
+        // SAFETY: `last + 16 == n`, inside all five slices.
+        unsafe {
+            let a = load16_u8(ap.add(last));
+            let r = load16_u8(rp.add(last));
+            let b = load16_u8(bp.add(last));
+            let s = _mm256_add_epi16(
+                _mm256_mullo_epi16(_mm256_add_epi16(a, b), three),
+                _mm256_mullo_epi16(r, ten),
+            );
+            let d = _mm256_sub_epi16(b, a);
+            _mm256_storeu_si256(sp.add(last).cast(), s);
+            _mm256_storeu_si256(dp.add(last).cast(), d);
+        }
+        return;
+    }
     for i in x..n {
         let (a, r, b) = (above[i] as i16, row[i] as i16, below[i] as i16);
         smooth[i] = 3 * (a + b) + 10 * r;
@@ -547,6 +578,25 @@ pub(super) unsafe fn scharr_horizontal(
             _mm256_storeu_si256(yp.add(x).cast(), dy);
         }
         x += 16;
+    }
+    if x < n.saturating_sub(1) && n >= 18 {
+        let last = n - 17;
+        // SAFETY: `last >= 1` and `last + 16 == n - 1 < n`.
+        unsafe {
+            let sl = load16_i16(sp.add(last - 1));
+            let sr = load16_i16(sp.add(last + 1));
+            let dl = load16_i16(dp.add(last - 1));
+            let dc = load16_i16(dp.add(last));
+            let dr = load16_i16(dp.add(last + 1));
+            let dx = _mm256_sub_epi16(sr, sl);
+            let dy = _mm256_add_epi16(
+                _mm256_mullo_epi16(_mm256_add_epi16(dl, dr), three),
+                _mm256_mullo_epi16(dc, ten),
+            );
+            _mm256_storeu_si256(xp.add(last).cast(), dx);
+            _mm256_storeu_si256(yp.add(last).cast(), dy);
+        }
+        return;
     }
     for i in x..n.saturating_sub(1) {
         out_x[i] = smooth[i + 1] - smooth[i - 1];

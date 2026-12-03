@@ -1,9 +1,10 @@
 #![allow(unsafe_code)]
 //! NEON forms of the guided template's loops (`guided.rs`): the warped
-//! template rows, the alignment window's bilinear rows with their column
-//! sums, and each step's `gx e`, `gy e` lane sums. Every lane takes the
-//! scalar code's `f32` operations in their order (no fused multiply-add), so
-//! the results are the scalar ones bit for bit.
+//! template rows, template gradient/Hessian build, the alignment window's
+//! bilinear rows with their column sums, fused alignment step, and ZNCC
+//! correlation. Every lane takes the scalar code's `f32` operations in their
+//! order (no fused multiply-add), so the results are the scalar ones bit for
+//! bit.
 
 use core::arch::aarch64::{
     float32x4_t, vaddq_f32, vandq_u32, vcgeq_f32, vcltq_f32, vcvtq_f32_s32, vcvtq_f32_u32,
@@ -12,94 +13,208 @@ use core::arch::aarch64::{
     vshrq_n_u32, vst1q_f32, vst1q_u32, vsubq_f32,
 };
 
-use super::{REF_SIDE, SIDE, TSIDE};
+use super::{LO, REF_SIDE, SIDE, TSIDE};
 
-/// One template row (see `sample_rows_scalar`): the samples at
-/// `(x + a dx + b, y + c dx + d)` for the row's `dx`, four at a step (the
-/// last step overlaps the one before); false where one leaves the grid.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn template_row(
+/// Sums 8 `f32` lanes (two NEON registers) in `0..8` order, matching
+/// `[f32; 8].iter().sum()`.
+#[inline]
+#[target_feature(enable = "neon")]
+fn sum8(v: [float32x4_t; 2]) -> f32 {
+    let mut a = [0.0f32; SIDE];
+    // SAFETY: an eight-element array.
+    unsafe {
+        vst1q_f32(a.as_mut_ptr(), v[0]);
+        vst1q_f32(a.as_mut_ptr().add(4), v[1]);
+    }
+    a.iter().sum()
+}
+
+/// All `TSIDE` warped template rows (see `sample_rows_scalar`): two 4-lane
+/// NEON chunks (`0..4`, `4..8`) plus two scalar tail lanes (`8..10`), avoiding
+/// overlap gathers; false where any sample leaves the grid.
+pub(super) fn sample_rows(
     px: &[u8; REF_SIDE * REF_SIDE],
-    dx: &[f32; TSIDE],
-    (x, a, b): (f32, f32, f32),
-    (y, c, d): (f32, f32, f32),
-    out: &mut [f32; TSIDE],
+    x: f32,
+    y: f32,
+    inverse: [f32; 4],
+    out: &mut [f32; TSIDE * TSIDE],
 ) -> bool {
     // SAFETY: NEON is part of the AArch64 baseline.
-    unsafe { template_row_neon(px, dx, (x, a, b), (y, c, d), out) }
+    unsafe { sample_rows_neon(px, x, y, inverse, out) }
 }
 
 #[target_feature(enable = "neon")]
-fn template_row_neon(
+fn sample_rows_neon(
     px: &[u8; REF_SIDE * REF_SIDE],
-    dx: &[f32; TSIDE],
-    (x, a, b): (f32, f32, f32),
-    (y, c, d): (f32, f32, f32),
-    out: &mut [f32; TSIDE],
+    x: f32,
+    y: f32,
+    inverse: [f32; 4],
+    out: &mut [f32; TSIDE * TSIDE],
 ) -> bool {
-    let (xs, as_, bs) = (vdupq_n_f32(x), vdupq_n_f32(a), vdupq_n_f32(b));
-    let (ys, cs, ds) = (vdupq_n_f32(y), vdupq_n_f32(c), vdupq_n_f32(d));
+    let dx8: [f32; 8] = core::array::from_fn(|i| i as f32 + LO - 1.0);
+    // SAFETY: an eight-element array.
+    let dxv = unsafe { [vld1q_f32(dx8.as_ptr()), vld1q_f32(dx8.as_ptr().add(4))] };
+    let (xs, as_) = (vdupq_n_f32(x), vdupq_n_f32(inverse[0]));
+    let (ys, cs) = (vdupq_n_f32(y), vdupq_n_f32(inverse[2]));
+    let base_sx = [
+        vaddq_f32(xs, vmulq_f32(as_, dxv[0])),
+        vaddq_f32(xs, vmulq_f32(as_, dxv[1])),
+    ];
+    let base_sy = [
+        vaddq_f32(ys, vmulq_f32(cs, dxv[0])),
+        vaddq_f32(ys, vmulq_f32(cs, dxv[1])),
+    ];
     let (zero, one, last) = (
         vdupq_n_f32(0.0),
         vdupq_n_f32(1.0),
         vdupq_n_f32((REF_SIDE - 1) as f32),
     );
-    for start in [0, 4, TSIDE - 4] {
-        // SAFETY: `start + 4 <= TSIDE`.
-        let dxv = unsafe { vld1q_f32(dx.as_ptr().add(start)) };
-        let sx = vaddq_f32(vaddq_f32(xs, vmulq_f32(as_, dxv)), bs);
-        let sy = vaddq_f32(vaddq_f32(ys, vmulq_f32(cs, dxv)), ds);
-        // `RefLevel::at`'s test; NaN fails every comparison.
-        let inside = vandq_u32(
-            vandq_u32(vcgeq_f32(sx, zero), vcgeq_f32(sy, zero)),
-            vandq_u32(vcltq_f32(sx, last), vcltq_f32(sy, last)),
-        );
-        if vminvq_u32(inside) == 0 {
-            return false;
-        }
-        let (x0, y0) = (vcvtq_u32_f32(sx), vcvtq_u32_f32(sy));
-        let fx = vsubq_f32(sx, vcvtq_f32_u32(x0));
-        let fy = vsubq_f32(sy, vcvtq_f32_u32(y0));
-        // Each lane's taps: the pair above in the low 16 bits, below in
-        // the high 16, as two unaligned 16-bit loads from the grid.
-        let mut at = [0u32; 4];
-        // SAFETY: a four-element array.
-        unsafe { vst1q_u32(at.as_mut_ptr(), vmlaq_n_u32(x0, y0, REF_SIDE as u32)) };
-        let base = px.as_ptr();
-        let taps: [u32; 4] = core::array::from_fn(|l| {
-            let i = at[l] as usize;
-            // SAFETY: every lane passed the grid test, so `x0 <= REF_SIDE - 2`
-            // and `y0 <= REF_SIDE - 2`: bytes `i..=i + REF_SIDE + 1` are in
-            // `px`.
-            unsafe {
-                let above = base.add(i).cast::<u16>().read_unaligned();
-                let below = base.add(i + REF_SIDE).cast::<u16>().read_unaligned();
-                u32::from(u16::from_le(above)) | u32::from(u16::from_le(below)) << 16
+    let byte = vdupq_n_u32(0xff);
+    let lim = (REF_SIDE - 1) as f32;
+    let base = px.as_ptr();
+    let dx_tail = [8.0f32 + LO - 1.0, 9.0f32 + LO - 1.0];
+    let tail_sx0 = x + inverse[0] * dx_tail[0];
+    let tail_sx1 = x + inverse[0] * dx_tail[1];
+    let tail_sy0 = y + inverse[2] * dx_tail[0];
+    let tail_sy1 = y + inverse[2] * dx_tail[1];
+
+    for j in 0..TSIDE {
+        let dy = j as f32 + LO - 1.0;
+        let b = inverse[1] * dy;
+        let d = inverse[3] * dy;
+        let (bs, ds) = (vdupq_n_f32(b), vdupq_n_f32(d));
+        let row_off = j * TSIDE;
+        for h in 0..2 {
+            let sx = vaddq_f32(base_sx[h], bs);
+            let sy = vaddq_f32(base_sy[h], ds);
+            let inside = vandq_u32(
+                vandq_u32(vcgeq_f32(sx, zero), vcgeq_f32(sy, zero)),
+                vandq_u32(vcltq_f32(sx, last), vcltq_f32(sy, last)),
+            );
+            if vminvq_u32(inside) == 0 {
+                return false;
             }
-        });
-        // SAFETY: a four-element array.
-        let taps = unsafe { vld1q_u32(taps.as_ptr()) };
-        let byte = vdupq_n_u32(0xff);
-        let tap = |shift: u32| match shift {
-            0 => vcvtq_f32_u32(vandq_u32(taps, byte)),
-            8 => vcvtq_f32_u32(vandq_u32(vshrq_n_u32::<8>(taps), byte)),
-            16 => vcvtq_f32_u32(vandq_u32(vshrq_n_u32::<16>(taps), byte)),
-            _ => vcvtq_f32_u32(vshrq_n_u32::<24>(taps)),
-        };
-        let (pa, pb, pc, pd) = (tap(0), tap(8), tap(16), tap(24));
-        let top = vaddq_f32(pa, vmulq_f32(vsubq_f32(pb, pa), fx));
-        let bottom = vaddq_f32(pc, vmulq_f32(vsubq_f32(pd, pc), fx));
-        let v = vaddq_f32(vmulq_f32(top, vsubq_f32(one, fy)), vmulq_f32(bottom, fy));
-        // SAFETY: `start + 4 <= TSIDE`.
-        unsafe { vst1q_f32(out.as_mut_ptr().add(start), v) };
+            let (x0, y0) = (vcvtq_u32_f32(sx), vcvtq_u32_f32(sy));
+            let fx = vsubq_f32(sx, vcvtq_f32_u32(x0));
+            let fy = vsubq_f32(sy, vcvtq_f32_u32(y0));
+            let mut at = [0u32; 4];
+            // SAFETY: a four-element array.
+            unsafe { vst1q_u32(at.as_mut_ptr(), vmlaq_n_u32(x0, y0, REF_SIDE as u32)) };
+            let taps: [u32; 4] = core::array::from_fn(|l| {
+                let i = at[l] as usize;
+                // SAFETY: every lane passed the grid test, so `x0, y0 <= REF_SIDE - 2`.
+                unsafe {
+                    let above = base.add(i).cast::<u16>().read_unaligned();
+                    let below = base.add(i + REF_SIDE).cast::<u16>().read_unaligned();
+                    u32::from(u16::from_le(above)) | (u32::from(u16::from_le(below)) << 16)
+                }
+            });
+            // SAFETY: a four-element array.
+            let taps = unsafe { vld1q_u32(taps.as_ptr()) };
+            let pa = vcvtq_f32_u32(vandq_u32(taps, byte));
+            let pb = vcvtq_f32_u32(vandq_u32(vshrq_n_u32::<8>(taps), byte));
+            let pc = vcvtq_f32_u32(vandq_u32(vshrq_n_u32::<16>(taps), byte));
+            let pd = vcvtq_f32_u32(vshrq_n_u32::<24>(taps));
+            let top = vaddq_f32(pa, vmulq_f32(vsubq_f32(pb, pa), fx));
+            let bottom = vaddq_f32(pc, vmulq_f32(vsubq_f32(pd, pc), fx));
+            let v = vaddq_f32(vmulq_f32(top, vsubq_f32(one, fy)), vmulq_f32(bottom, fy));
+            // SAFETY: `row_off + 4 * h + 4 <= TSIDE * TSIDE`.
+            unsafe { vst1q_f32(out.as_mut_ptr().add(row_off + 4 * h), v) };
+        }
+        for (col, (tsx, tsy)) in [(8usize, (tail_sx0 + b, tail_sy0 + d)), (9, (tail_sx1 + b, tail_sy1 + d))] {
+            if !(tsx >= 0.0 && tsy >= 0.0 && tsx < lim && tsy < lim) {
+                return false;
+            }
+            let (tx0, ty0) = (tsx as usize, tsy as usize);
+            let (tfx, tfy) = (tsx - tx0 as f32, tsy - ty0 as f32);
+            let i = ty0 * REF_SIDE + tx0;
+            // SAFETY: `tx0, ty0 <= REF_SIDE - 2` checked above.
+            let (a, b_px, c, d_px) = unsafe {
+                (
+                    f32::from(*base.add(i)),
+                    f32::from(*base.add(i + 1)),
+                    f32::from(*base.add(i + REF_SIDE)),
+                    f32::from(*base.add(i + REF_SIDE + 1)),
+                )
+            };
+            out[row_off + col] =
+                (a + (b_px - a) * tfx) * (1.0 - tfy) + (c + (d_px - c) * tfx) * tfy;
+        }
     }
     true
+}
+
+/// Template gradients, zero-mean values, Hessian sums, and norm (see
+/// `from_samples_scalar`), one row of eight samples in two registers.
+pub(super) fn from_samples(
+    t: &[f32; TSIDE * TSIDE],
+    value: &mut [f32; SIDE * SIDE],
+    gx: &mut [f32; SIDE * SIDE],
+    gy: &mut [f32; SIDE * SIDE],
+) -> (f32, f32, f32, f32) {
+    // SAFETY: NEON is part of the AArch64 baseline.
+    unsafe { from_samples_neon(t, value, gx, gy) }
+}
+
+#[target_feature(enable = "neon")]
+fn from_samples_neon(
+    t: &[f32; TSIDE * TSIDE],
+    value: &mut [f32; SIDE * SIDE],
+    gx: &mut [f32; SIDE * SIDE],
+    gy: &mut [f32; SIDE * SIDE],
+) -> (f32, f32, f32, f32) {
+    let half = vdupq_n_f32(0.5);
+    let z = vdupq_n_f32(0.0);
+    let mut sum = [z, z];
+    let mut hxx = [z, z];
+    let mut hxy = [z, z];
+    let mut hyy = [z, z];
+    let mut rows = [[z, z]; SIDE];
+    let tp = t.as_ptr();
+    let gxp = gx.as_mut_ptr();
+    let gyp = gy.as_mut_ptr();
+    // SAFETY: for `j in 0..8`, `h in 0..2`, `k = (j + 1) * 10 + 1 + 4 * h`
+    // satisfies `k - 10 >= 1` and `k + 10 + 4 <= 100 = TSIDE * TSIDE`.
+    unsafe {
+        for (j, row_slot) in rows.iter_mut().enumerate() {
+            for h in 0..2 {
+                let k = (j + 1) * TSIDE + 1 + 4 * h;
+                let o = j * SIDE + 4 * h;
+                let center = vld1q_f32(tp.add(k));
+                let left = vld1q_f32(tp.add(k - 1));
+                let right = vld1q_f32(tp.add(k + 1));
+                let above = vld1q_f32(tp.add(k - TSIDE));
+                let below = vld1q_f32(tp.add(k + TSIDE));
+                let x = vmulq_f32(half, vsubq_f32(right, left));
+                let y = vmulq_f32(half, vsubq_f32(below, above));
+                row_slot[h] = center;
+                sum[h] = vaddq_f32(sum[h], center);
+                vst1q_f32(gxp.add(o), x);
+                vst1q_f32(gyp.add(o), y);
+                hxx[h] = vaddq_f32(hxx[h], vmulq_f32(x, x));
+                hxy[h] = vaddq_f32(hxy[h], vmulq_f32(x, y));
+                hyy[h] = vaddq_f32(hyy[h], vmulq_f32(y, y));
+            }
+        }
+        let vmean = vdupq_n_f32(sum8(sum) / (SIDE * SIDE) as f32);
+        let mut norm = [z, z];
+        let vp = value.as_mut_ptr();
+        for (j, row) in rows.iter().enumerate() {
+            for h in 0..2 {
+                let v = vsubq_f32(row[h], vmean);
+                vst1q_f32(vp.add(j * SIDE + 4 * h), v);
+                norm[h] = vaddq_f32(norm[h], vmulq_f32(v, v));
+            }
+        }
+        (sum8(hxx), sum8(hxy), sum8(hyy), sum8(norm))
+    }
 }
 
 /// Eight bytes from `p` as two `f32` registers.
 ///
 /// # Safety
 /// `p` points at 8 readable bytes.
+#[inline]
 #[target_feature(enable = "neon")]
 unsafe fn eight(p: *const u8) -> [float32x4_t; 2] {
     // SAFETY: the caller's 8 bytes.
@@ -110,8 +225,53 @@ unsafe fn eight(p: *const u8) -> [float32x4_t; 2] {
     ]
 }
 
+/// Loads all 8 bilinear window rows into 16 NEON registers (reusing each bottom
+/// row as the next top row: 18 `eight()` calls instead of 32).
+///
+/// # Safety
+/// `top + SIDE * stride + SIDE < data.len()`.
+#[inline]
+#[target_feature(enable = "neon")]
+unsafe fn load_window_rows_neon(
+    data: &[u8],
+    top: usize,
+    stride: usize,
+    w: [f32; 4],
+) -> ([[float32x4_t; 2]; SIDE], [float32x4_t; 2]) {
+    let [w00, w01, w10, w11] = w.map(|v| vdupq_n_f32(v));
+    let z = vdupq_n_f32(0.0);
+    let mut sum = [z, z];
+    let mut rows = [[z, z]; SIDE];
+    // SAFETY: caller asserted `top + SIDE * stride + SIDE < data.len()`.
+    unsafe {
+        let mut p = data.as_ptr().add(top);
+        let mut a = eight(p);
+        let mut b = eight(p.add(1));
+        for row_slot in &mut rows {
+            p = p.add(stride);
+            let c = eight(p);
+            let d = eight(p.add(1));
+            for h in 0..2 {
+                let v = vaddq_f32(
+                    vaddq_f32(
+                        vaddq_f32(vmulq_f32(w00, a[h]), vmulq_f32(w01, b[h])),
+                        vmulq_f32(w10, c[h]),
+                    ),
+                    vmulq_f32(w11, d[h]),
+                );
+                row_slot[h] = v;
+                sum[h] = vaddq_f32(sum[h], v);
+            }
+            a = c;
+            b = d;
+        }
+    }
+    (rows, sum)
+}
+
 /// The window's bilinear rows and column sums (see `window_rows_scalar`),
 /// a row of eight samples in two registers.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn window_rows(
     data: &[u8],
     top: usize,
@@ -120,10 +280,12 @@ pub(super) fn window_rows(
     out: &mut [f32; SIDE * SIDE],
     sums: &mut [f32; SIDE],
 ) {
+    assert!(top + SIDE * stride + SIDE < data.len());
     // SAFETY: NEON is part of the AArch64 baseline.
     unsafe { window_rows_neon(data, top, stride, w, out, sums) }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 #[target_feature(enable = "neon")]
 fn window_rows_neon(
     data: &[u8],
@@ -133,36 +295,17 @@ fn window_rows_neon(
     out: &mut [f32; SIDE * SIDE],
     sums: &mut [f32; SIDE],
 ) {
-    let [w00, w01, w10, w11] = w.map(|v| vdupq_n_f32(v));
-    // SAFETY: eight-element arrays.
-    let mut sum = unsafe { [vld1q_f32(sums.as_ptr()), vld1q_f32(sums.as_ptr().add(4))] };
-    for j in 0..SIDE {
-        let r0 = &data[top + j * stride..][..SIDE + 1];
-        let r1 = &data[top + (j + 1) * stride..][..SIDE + 1];
-        // SAFETY: each row slice holds `SIDE + 1` bytes: 8 from 0 and 1.
-        let (a, b, c, d) = unsafe {
-            (
-                eight(r0.as_ptr()),
-                eight(r0.as_ptr().add(1)),
-                eight(r1.as_ptr()),
-                eight(r1.as_ptr().add(1)),
-            )
-        };
-        for h in 0..2 {
-            let v = vaddq_f32(
-                vaddq_f32(
-                    vaddq_f32(vmulq_f32(w00, a[h]), vmulq_f32(w01, b[h])),
-                    vmulq_f32(w10, c[h]),
-                ),
-                vmulq_f32(w11, d[h]),
-            );
-            // SAFETY: row `j`, half `h`: four of the 64 samples.
-            unsafe { vst1q_f32(out.as_mut_ptr().add(j * SIDE + 4 * h), v) };
-            sum[h] = vaddq_f32(sum[h], v);
-        }
-    }
-    // SAFETY: eight-element array.
+    // SAFETY: bounds asserted above; `out` holds 64 floats, `sums` 8.
     unsafe {
+        let (rows, sum_add) = load_window_rows_neon(data, top, stride, w);
+        let sum = [
+            vaddq_f32(vld1q_f32(sums.as_ptr()), sum_add[0]),
+            vaddq_f32(vld1q_f32(sums.as_ptr().add(4)), sum_add[1]),
+        ];
+        for (j, row) in rows.iter().enumerate() {
+            vst1q_f32(out.as_mut_ptr().add(j * SIDE), row[0]);
+            vst1q_f32(out.as_mut_ptr().add(j * SIDE + 4), row[1]);
+        }
         vst1q_f32(sums.as_mut_ptr(), sum[0]);
         vst1q_f32(sums.as_mut_ptr().add(4), sum[1]);
     }
@@ -170,6 +313,7 @@ fn window_rows_neon(
 
 /// An alignment step's lane sums (see `step_sums_scalar`): `bx += gx e`,
 /// `by += gy e` with `e = w - value`, a window row in two registers.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn step_sums(
     w: &[f32; SIDE * SIDE],
     value: &[f32; SIDE * SIDE],
@@ -182,6 +326,7 @@ pub(super) fn step_sums(
     unsafe { step_sums_neon(w, value, gx, gy, bx, by) }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 #[target_feature(enable = "neon")]
 fn step_sums_neon(
     w: &[f32; SIDE * SIDE],
@@ -212,11 +357,97 @@ fn step_sums_neon(
     }
 }
 
+/// Fused window sample, zero-mean subtraction, and alignment step sums
+/// `(bx, by)`, keeping all 8 window rows in NEON registers.
+pub(super) fn align_step(
+    data: &[u8],
+    top: usize,
+    stride: usize,
+    w: [f32; 4],
+    value: &[f32; SIDE * SIDE],
+    gx: &[f32; SIDE * SIDE],
+    gy: &[f32; SIDE * SIDE],
+) -> (f32, f32) {
+    assert!(top + SIDE * stride + SIDE < data.len());
+    // SAFETY: NEON is part of the AArch64 baseline.
+    unsafe { align_step_neon(data, top, stride, w, value, gx, gy) }
+}
+
+#[target_feature(enable = "neon")]
+fn align_step_neon(
+    data: &[u8],
+    top: usize,
+    stride: usize,
+    w: [f32; 4],
+    value: &[f32; SIDE * SIDE],
+    gx: &[f32; SIDE * SIDE],
+    gy: &[f32; SIDE * SIDE],
+) -> (f32, f32) {
+    // SAFETY: bounds asserted above; `value`, `gx`, `gy` hold 64 floats.
+    unsafe {
+        let (rows, sum) = load_window_rows_neon(data, top, stride, w);
+        let vmean = vdupq_n_f32(sum8(sum) / (SIDE * SIDE) as f32);
+        let z = vdupq_n_f32(0.0);
+        let mut bx = [z, z];
+        let mut by = [z, z];
+        for (j, row) in rows.iter().enumerate() {
+            for h in 0..2 {
+                let k = j * SIDE + 4 * h;
+                let e = vsubq_f32(vsubq_f32(row[h], vmean), vld1q_f32(value.as_ptr().add(k)));
+                bx[h] = vaddq_f32(bx[h], vmulq_f32(vld1q_f32(gx.as_ptr().add(k)), e));
+                by[h] = vaddq_f32(by[h], vmulq_f32(vld1q_f32(gy.as_ptr().add(k)), e));
+            }
+        }
+        (sum8(bx), sum8(by))
+    }
+}
+
+/// Fused zero-mean window sample and correlation sums `(num, nw)` in NEON
+/// registers (bit-identical to `window_zncc_scalar`).
+pub(super) fn window_zncc(
+    data: &[u8],
+    top: usize,
+    stride: usize,
+    w: [f32; 4],
+    value: &[f32; SIDE * SIDE],
+) -> (f32, f32) {
+    assert!(top + SIDE * stride + SIDE < data.len());
+    // SAFETY: NEON is part of the AArch64 baseline.
+    unsafe { window_zncc_neon(data, top, stride, w, value) }
+}
+
+#[target_feature(enable = "neon")]
+fn window_zncc_neon(
+    data: &[u8],
+    top: usize,
+    stride: usize,
+    w: [f32; 4],
+    value: &[f32; SIDE * SIDE],
+) -> (f32, f32) {
+    // SAFETY: bounds asserted above; `value` holds 64 floats.
+    unsafe {
+        let (rows, sum) = load_window_rows_neon(data, top, stride, w);
+        let vmean = vdupq_n_f32(sum8(sum) / (SIDE * SIDE) as f32);
+        let z = vdupq_n_f32(0.0);
+        let mut num = [z, z];
+        let mut nw = [z, z];
+        for (j, row) in rows.iter().enumerate() {
+            for h in 0..2 {
+                let k = j * SIDE + 4 * h;
+                let v = vsubq_f32(row[h], vmean);
+                num[h] = vaddq_f32(num[h], vmulq_f32(v, vld1q_f32(value.as_ptr().add(k))));
+                nw[h] = vaddq_f32(nw[h], vmulq_f32(v, v));
+            }
+        }
+        (sum8(num), sum8(nw))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{
-        RefLevel, sample_rows, sample_rows_neon, sample_rows_scalar, step_sums_scalar,
-        window_rows_scalar,
+        RefLevel, from_samples_scalar, sample_rows, sample_rows_neon, sample_rows_scalar,
+        step_sums_scalar, window_rows_scalar, window_zncc_scalar,
     };
     use super::*;
 
@@ -278,6 +509,21 @@ mod tests {
                 if w.is_some() {
                     inside += 1;
                     assert_eq!(bits(&got), bits(&want), "case {case}");
+
+                    let (mut wv, mut wgx, mut wgy) =
+                        ([0.0f32; SIDE * SIDE], [0.0f32; SIDE * SIDE], [0.0f32; SIDE * SIDE]);
+                    let (mut gv, mut ggx, mut ggy) =
+                        ([0.0f32; SIDE * SIDE], [0.0f32; SIDE * SIDE], [0.0f32; SIDE * SIDE]);
+                    let ws = from_samples_scalar(&want, &mut wv, &mut wgx, &mut wgy);
+                    let gs = from_samples(&got, &mut gv, &mut ggx, &mut ggy);
+                    assert_eq!(bits(&gv), bits(&wv), "from_samples value case {case}");
+                    assert_eq!(bits(&ggx), bits(&wgx), "from_samples gx case {case}");
+                    assert_eq!(bits(&ggy), bits(&wgy), "from_samples gy case {case}");
+                    assert_eq!(
+                        [gs.0.to_bits(), gs.1.to_bits(), gs.2.to_bits(), gs.3.to_bits()],
+                        [ws.0.to_bits(), ws.1.to_bits(), ws.2.to_bits(), ws.3.to_bits()],
+                        "from_samples sums case {case}"
+                    );
                 }
             }
             assert!(inside > 1000, "{inside} templates inside the grid");
@@ -317,6 +563,22 @@ mod tests {
                 step_sums(&want, &value, &gx, &gy, &mut got_x, &mut got_y);
                 assert_eq!(bits(&got_x), bits(&want_x), "bx case {case}");
                 assert_eq!(bits(&got_y), bits(&want_y), "by case {case}");
+
+                let mean = want_sums.iter().sum::<f32>() / (SIDE * SIDE) as f32;
+                let mut zero_mean = want;
+                for v in &mut zero_mean {
+                    *v -= mean;
+                }
+                let (mut sx, mut sy) = ([0.0f32; SIDE], [0.0f32; SIDE]);
+                step_sums_scalar(&zero_mean, &value, &gx, &gy, &mut sx, &mut sy);
+                let (gbx, gby) = align_step(&data, top, stride, w, &value, &gx, &gy);
+                assert_eq!(gbx.to_bits(), sx.iter().sum::<f32>().to_bits(), "align_step bx case {case}");
+                assert_eq!(gby.to_bits(), sy.iter().sum::<f32>().to_bits(), "align_step by case {case}");
+
+                let (wnum, wnw) = window_zncc_scalar(&data, top, stride, w, &value);
+                let (gnum, gnw) = window_zncc(&data, top, stride, w, &value);
+                assert_eq!(gnum.to_bits(), wnum.to_bits(), "zncc num case {case}");
+                assert_eq!(gnw.to_bits(), wnw.to_bits(), "zncc nw case {case}");
             }
         });
     }

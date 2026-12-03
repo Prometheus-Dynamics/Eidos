@@ -78,11 +78,17 @@ pub struct BinaryDescriptors {
 impl BinaryDescriptors {
     /// An empty set of `bytes_per_row`-byte descriptors (32 for ORB).
     pub fn new(bytes_per_row: usize) -> Self {
+        Self::with_capacity(bytes_per_row, 0)
+    }
+
+    /// An empty set pre-allocated for `rows` descriptors of `bytes_per_row` bytes.
+    pub fn with_capacity(bytes_per_row: usize, rows: usize) -> Self {
+        let words_per_row = bytes_per_row.div_ceil(8);
         Self {
             bytes_per_row,
-            words_per_row: bytes_per_row.div_ceil(8),
+            words_per_row,
             rows: 0,
-            words: Vec::new(),
+            words: Vec::with_capacity(rows.saturating_mul(words_per_row)),
         }
     }
 

@@ -1,59 +1,80 @@
 #![allow(unsafe_code)]
 //! x86_64 AVX2 forms of the guided template's loops (`guided.rs`): the
-//! warped template rows, the alignment window's bilinear rows with their
-//! column sums, and each step's `gx e`, `gy e` lane sums. Every lane takes
-//! the scalar code's `f32` operations in their order (separate multiplies
-//! and adds), so the results are the scalar ones bit for bit. A window row
-//! is eight samples, one register; a template row of ten takes two
-//! overlapping steps. Each kernel returns false without AVX2, where the
-//! caller runs the scalar code.
+//! warped template rows, template gradient/Hessian build, the alignment
+//! window's bilinear rows with their column sums, fused alignment step, and
+//! ZNCC correlation. Every lane takes the scalar code's `f32` operations in
+//! their order (separate multiplies and adds), so the results are the scalar
+//! ones bit for bit.
 
 use core::arch::x86_64::*;
 
-use super::{REF_SIDE, SIDE, TSIDE};
+use super::{LO, REF_SIDE, SIDE, TSIDE};
 
 #[inline]
 pub(super) fn available() -> bool {
     eidos_core::x86_feature_detected!("avx2")
 }
 
-/// One template row (see `sample_rows_scalar`): the samples at
-/// `(x + a dx + b, y + c dx + d)` for the row's `dx`, eight at a step (the
-/// second step overlaps the first); false where one leaves the grid.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn template_row(
+/// Sums the 8 `f32` lanes in `0..8` order, matching `[f32; 8].iter().sum()`.
+#[inline]
+#[target_feature(enable = "avx2")]
+fn sum8(v: __m256) -> f32 {
+    let mut a = [0.0f32; SIDE];
+    // SAFETY: an eight-element array.
+    unsafe { _mm256_storeu_ps(a.as_mut_ptr(), v) };
+    a.iter().sum()
+}
+
+/// All `TSIDE` warped template rows (see `sample_rows_scalar`): eight lanes
+/// in AVX2 (`0..8`) plus two scalar tail lanes (`8..10`), avoiding overlap
+/// gathers; false where any sample leaves the grid.
+pub(super) fn sample_rows(
     px: &[u8; REF_SIDE * REF_SIDE],
-    dx: &[f32; TSIDE],
-    (x, a, b): (f32, f32, f32),
-    (y, c, d): (f32, f32, f32),
-    out: &mut [f32; TSIDE],
+    x: f32,
+    y: f32,
+    inverse: [f32; 4],
+    out: &mut [f32; TSIDE * TSIDE],
 ) -> bool {
     // SAFETY: AVX2 is present (the caller checked `available`).
-    unsafe { template_row_avx2(px, dx, (x, a, b), (y, c, d), out) }
+    unsafe { sample_rows_avx2(px, x, y, inverse, out) }
 }
 
 #[target_feature(enable = "avx2")]
-fn template_row_avx2(
+fn sample_rows_avx2(
     px: &[u8; REF_SIDE * REF_SIDE],
-    dx: &[f32; TSIDE],
-    (x, a, b): (f32, f32, f32),
-    (y, c, d): (f32, f32, f32),
-    out: &mut [f32; TSIDE],
+    x: f32,
+    y: f32,
+    inverse: [f32; 4],
+    out: &mut [f32; TSIDE * TSIDE],
 ) -> bool {
-    let (xs, as_, bs) = (_mm256_set1_ps(x), _mm256_set1_ps(a), _mm256_set1_ps(b));
-    let (ys, cs, ds) = (_mm256_set1_ps(y), _mm256_set1_ps(c), _mm256_set1_ps(d));
+    let dx8: [f32; 8] = core::array::from_fn(|i| i as f32 + LO - 1.0);
+    // SAFETY: an eight-element array.
+    let dxv = unsafe { _mm256_loadu_ps(dx8.as_ptr()) };
+    let (xs, as_) = (_mm256_set1_ps(x), _mm256_set1_ps(inverse[0]));
+    let (ys, cs) = (_mm256_set1_ps(y), _mm256_set1_ps(inverse[2]));
+    let base_sx = _mm256_add_ps(xs, _mm256_mul_ps(as_, dxv));
+    let base_sy = _mm256_add_ps(ys, _mm256_mul_ps(cs, dxv));
     let (zero, one, last) = (
         _mm256_setzero_ps(),
         _mm256_set1_ps(1.0),
         _mm256_set1_ps((REF_SIDE - 1) as f32),
     );
     let byte = _mm256_set1_epi32(0xff);
-    for start in [0, TSIDE - 8] {
-        // SAFETY: `start + 8 <= TSIDE`.
-        let dxv = unsafe { _mm256_loadu_ps(dx.as_ptr().add(start)) };
-        let sx = _mm256_add_ps(_mm256_add_ps(xs, _mm256_mul_ps(as_, dxv)), bs);
-        let sy = _mm256_add_ps(_mm256_add_ps(ys, _mm256_mul_ps(cs, dxv)), ds);
-        // `RefLevel::at`'s test; NaN fails every (ordered) comparison.
+    let side_i32 = _mm256_set1_epi32(REF_SIDE as i32);
+    let lim = (REF_SIDE - 1) as f32;
+    let base_ptr = px.as_ptr();
+    let dx_tail = [8.0f32 + LO - 1.0, 9.0f32 + LO - 1.0];
+    let tail_sx0 = x + inverse[0] * dx_tail[0];
+    let tail_sx1 = x + inverse[0] * dx_tail[1];
+    let tail_sy0 = y + inverse[2] * dx_tail[0];
+    let tail_sy1 = y + inverse[2] * dx_tail[1];
+
+    for j in 0..TSIDE {
+        let dy = j as f32 + LO - 1.0;
+        let b = inverse[1] * dy;
+        let d = inverse[3] * dy;
+        let sx = _mm256_add_ps(base_sx, _mm256_set1_ps(b));
+        let sy = _mm256_add_ps(base_sy, _mm256_set1_ps(d));
         let inside = _mm256_and_ps(
             _mm256_and_ps(
                 _mm256_cmp_ps::<_CMP_GE_OQ>(sx, zero),
@@ -67,26 +88,22 @@ fn template_row_avx2(
         if _mm256_movemask_ps(inside) != 0xff {
             return false;
         }
-        // In the grid: the truncating conversions are `as usize`.
         let (x0, y0) = (_mm256_cvttps_epi32(sx), _mm256_cvttps_epi32(sy));
         let fx = _mm256_sub_ps(sx, _mm256_cvtepi32_ps(x0));
         let fy = _mm256_sub_ps(sy, _mm256_cvtepi32_ps(y0));
         let mut at = [0u32; 8];
-        let index = _mm256_add_epi32(
-            x0,
-            _mm256_mullo_epi32(y0, _mm256_set1_epi32(REF_SIDE as i32)),
-        );
+        let index = _mm256_add_epi32(x0, _mm256_mullo_epi32(y0, side_i32));
         // SAFETY: an eight-element array.
         unsafe { _mm256_storeu_si256(at.as_mut_ptr().cast(), index) };
-        // Each lane's taps: the pair above in the low 16 bits, below in the
-        // high 16. Every lane passed the grid test, so `x0, y0 <= REF_SIDE
-        // - 2`: bytes `i..=i + REF_SIDE + 1` are in `px`.
         let taps: [u32; 8] = core::array::from_fn(|l| {
             let i = at[l] as usize;
-            u32::from(px[i])
-                | u32::from(px[i + 1]) << 8
-                | u32::from(px[i + REF_SIDE]) << 16
-                | u32::from(px[i + REF_SIDE + 1]) << 24
+            // SAFETY: every lane passed the grid test, so `x0, y0 <= REF_SIDE - 2`:
+            // bytes `i..=i + REF_SIDE + 1` lie inside `px`.
+            unsafe {
+                let above = base_ptr.add(i).cast::<u16>().read_unaligned();
+                let below = base_ptr.add(i + REF_SIDE).cast::<u16>().read_unaligned();
+                u32::from(u16::from_le(above)) | (u32::from(u16::from_le(below)) << 16)
+            }
         });
         // SAFETY: an eight-element array.
         let taps = unsafe { _mm256_loadu_si256(taps.as_ptr().cast()) };
@@ -100,10 +117,93 @@ fn template_row_avx2(
             _mm256_mul_ps(top, _mm256_sub_ps(one, fy)),
             _mm256_mul_ps(bottom, fy),
         );
-        // SAFETY: `start + 8 <= TSIDE`.
-        unsafe { _mm256_storeu_ps(out.as_mut_ptr().add(start), v) };
+        let row_off = j * TSIDE;
+        // SAFETY: `row_off + 8 <= TSIDE * TSIDE`.
+        unsafe { _mm256_storeu_ps(out.as_mut_ptr().add(row_off), v) };
+
+        for (col, (tsx, tsy)) in [(8usize, (tail_sx0 + b, tail_sy0 + d)), (9, (tail_sx1 + b, tail_sy1 + d))] {
+            if !(tsx >= 0.0 && tsy >= 0.0 && tsx < lim && tsy < lim) {
+                return false;
+            }
+            let (tx0, ty0) = (tsx as usize, tsy as usize);
+            let (tfx, tfy) = (tsx - tx0 as f32, tsy - ty0 as f32);
+            let i = ty0 * REF_SIDE + tx0;
+            // SAFETY: `tx0, ty0 <= REF_SIDE - 2` checked above.
+            let (a, b_px, c, d_px) = unsafe {
+                (
+                    f32::from(*base_ptr.add(i)),
+                    f32::from(*base_ptr.add(i + 1)),
+                    f32::from(*base_ptr.add(i + REF_SIDE)),
+                    f32::from(*base_ptr.add(i + REF_SIDE + 1)),
+                )
+            };
+            out[row_off + col] =
+                (a + (b_px - a) * tfx) * (1.0 - tfy) + (c + (d_px - c) * tfx) * tfy;
+        }
     }
     true
+}
+
+/// Template gradients, zero-mean values, Hessian sums, and norm (see
+/// `from_samples_scalar`), one row of eight samples per register.
+pub(super) fn from_samples(
+    t: &[f32; TSIDE * TSIDE],
+    value: &mut [f32; SIDE * SIDE],
+    gx: &mut [f32; SIDE * SIDE],
+    gy: &mut [f32; SIDE * SIDE],
+) -> (f32, f32, f32, f32) {
+    // SAFETY: AVX2 is present (the caller checked `available`).
+    unsafe { from_samples_avx2(t, value, gx, gy) }
+}
+
+#[target_feature(enable = "avx2")]
+fn from_samples_avx2(
+    t: &[f32; TSIDE * TSIDE],
+    value: &mut [f32; SIDE * SIDE],
+    gx: &mut [f32; SIDE * SIDE],
+    gy: &mut [f32; SIDE * SIDE],
+) -> (f32, f32, f32, f32) {
+    let half = _mm256_set1_ps(0.5);
+    let mut sum = _mm256_setzero_ps();
+    let mut hxx = _mm256_setzero_ps();
+    let mut hxy = _mm256_setzero_ps();
+    let mut hyy = _mm256_setzero_ps();
+    let mut rows = [_mm256_setzero_ps(); SIDE];
+    let tp = t.as_ptr();
+    let gxp = gx.as_mut_ptr();
+    let gyp = gy.as_mut_ptr();
+    // SAFETY: for `j in 0..8`, `k = (j + 1) * 10 + 1` satisfies `k - 10 >= 1`
+    // and `k + 10 + 8 <= 100 = TSIDE * TSIDE`; `j * 8 + 8 <= 64 = SIDE * SIDE`.
+    unsafe {
+        for (j, row_slot) in rows.iter_mut().enumerate() {
+            let k = (j + 1) * TSIDE + 1;
+            let o = j * SIDE;
+            let center = _mm256_loadu_ps(tp.add(k));
+            let left = _mm256_loadu_ps(tp.add(k - 1));
+            let right = _mm256_loadu_ps(tp.add(k + 1));
+            let above = _mm256_loadu_ps(tp.add(k - TSIDE));
+            let below = _mm256_loadu_ps(tp.add(k + TSIDE));
+            let x = _mm256_mul_ps(half, _mm256_sub_ps(right, left));
+            let y = _mm256_mul_ps(half, _mm256_sub_ps(below, above));
+            *row_slot = center;
+            sum = _mm256_add_ps(sum, center);
+            _mm256_storeu_ps(gxp.add(o), x);
+            _mm256_storeu_ps(gyp.add(o), y);
+            hxx = _mm256_add_ps(hxx, _mm256_mul_ps(x, x));
+            hxy = _mm256_add_ps(hxy, _mm256_mul_ps(x, y));
+            hyy = _mm256_add_ps(hyy, _mm256_mul_ps(y, y));
+        }
+        let mean = sum8(sum) / (SIDE * SIDE) as f32;
+        let vmean = _mm256_set1_ps(mean);
+        let mut norm = _mm256_setzero_ps();
+        let vp = value.as_mut_ptr();
+        for (j, &row) in rows.iter().enumerate() {
+            let v = _mm256_sub_ps(row, vmean);
+            _mm256_storeu_ps(vp.add(j * SIDE), v);
+            norm = _mm256_add_ps(norm, _mm256_mul_ps(v, v));
+        }
+        (sum8(hxx), sum8(hxy), sum8(hyy), sum8(norm))
+    }
 }
 
 /// Eight bytes from `p` as one `f32` register.
@@ -118,8 +218,55 @@ unsafe fn eight(p: *const u8) -> __m256 {
     _mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(bytes))
 }
 
+/// Loads all 8 bilinear window rows into registers (reusing each bottom row as
+/// the next top row: 18 `eight()` calls instead of 32) and returns `(rows, sum)`.
+///
+/// # Safety
+/// `top + SIDE * stride + SIDE < data.len()`.
+#[inline]
+#[target_feature(enable = "avx2")]
+unsafe fn load_window_rows_avx2(
+    data: &[u8],
+    top: usize,
+    stride: usize,
+    w: [f32; 4],
+) -> ([__m256; SIDE], __m256) {
+    let (w00, w01, w10, w11) = (
+        _mm256_set1_ps(w[0]),
+        _mm256_set1_ps(w[1]),
+        _mm256_set1_ps(w[2]),
+        _mm256_set1_ps(w[3]),
+    );
+    let mut sum = _mm256_setzero_ps();
+    let mut rows = [_mm256_setzero_ps(); SIDE];
+    // SAFETY: caller verified `top + SIDE * stride + SIDE < data.len()`.
+    unsafe {
+        let mut p = data.as_ptr().add(top);
+        let mut a = eight(p);
+        let mut b = eight(p.add(1));
+        for row_slot in &mut rows {
+            p = p.add(stride);
+            let c = eight(p);
+            let d = eight(p.add(1));
+            let v = _mm256_add_ps(
+                _mm256_add_ps(
+                    _mm256_add_ps(_mm256_mul_ps(w00, a), _mm256_mul_ps(w01, b)),
+                    _mm256_mul_ps(w10, c),
+                ),
+                _mm256_mul_ps(w11, d),
+            );
+            *row_slot = v;
+            sum = _mm256_add_ps(sum, v);
+            a = c;
+            b = d;
+        }
+    }
+    (rows, sum)
+}
+
 /// The window's bilinear rows and column sums (see `window_rows_scalar`),
 /// a row of eight samples a register.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn window_rows(
     data: &[u8],
     top: usize,
@@ -128,10 +275,12 @@ pub(super) fn window_rows(
     out: &mut [f32; SIDE * SIDE],
     sums: &mut [f32; SIDE],
 ) {
+    assert!(top + SIDE * stride + SIDE < data.len());
     // SAFETY: AVX2 is present (the caller checked `available`).
     unsafe { window_rows_avx2(data, top, stride, w, out, sums) }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 #[target_feature(enable = "avx2")]
 fn window_rows_avx2(
     data: &[u8],
@@ -141,43 +290,20 @@ fn window_rows_avx2(
     out: &mut [f32; SIDE * SIDE],
     sums: &mut [f32; SIDE],
 ) {
-    let (w00, w01, w10, w11) = (
-        _mm256_set1_ps(w[0]),
-        _mm256_set1_ps(w[1]),
-        _mm256_set1_ps(w[2]),
-        _mm256_set1_ps(w[3]),
-    );
-    // SAFETY: an eight-element array.
-    let mut sum = unsafe { _mm256_loadu_ps(sums.as_ptr()) };
-    for j in 0..SIDE {
-        let r0 = &data[top + j * stride..][..SIDE + 1];
-        let r1 = &data[top + (j + 1) * stride..][..SIDE + 1];
-        // SAFETY: each row slice holds `SIDE + 1` bytes: 8 from 0 and 1.
-        let (a, b, c, d) = unsafe {
-            (
-                eight(r0.as_ptr()),
-                eight(r0.as_ptr().add(1)),
-                eight(r1.as_ptr()),
-                eight(r1.as_ptr().add(1)),
-            )
-        };
-        let v = _mm256_add_ps(
-            _mm256_add_ps(
-                _mm256_add_ps(_mm256_mul_ps(w00, a), _mm256_mul_ps(w01, b)),
-                _mm256_mul_ps(w10, c),
-            ),
-            _mm256_mul_ps(w11, d),
-        );
-        // SAFETY: row `j`: eight of the 64 samples.
-        unsafe { _mm256_storeu_ps(out.as_mut_ptr().add(j * SIDE), v) };
-        sum = _mm256_add_ps(sum, v);
+    // SAFETY: bounds asserted in caller; `out` holds 64 floats, `sums` 8.
+    unsafe {
+        let (rows, sum_add) = load_window_rows_avx2(data, top, stride, w);
+        let sum = _mm256_add_ps(_mm256_loadu_ps(sums.as_ptr()), sum_add);
+        for (j, &v) in rows.iter().enumerate() {
+            _mm256_storeu_ps(out.as_mut_ptr().add(j * SIDE), v);
+        }
+        _mm256_storeu_ps(sums.as_mut_ptr(), sum);
     }
-    // SAFETY: an eight-element array.
-    unsafe { _mm256_storeu_ps(sums.as_mut_ptr(), sum) };
 }
 
 /// An alignment step's lane sums (see `step_sums_scalar`): `bx += gx e`,
 /// `by += gy e` with `e = w - value`, a window row a register.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn step_sums(
     w: &[f32; SIDE * SIDE],
     value: &[f32; SIDE * SIDE],
@@ -190,6 +316,7 @@ pub(super) fn step_sums(
     unsafe { step_sums_avx2(w, value, gx, gy, bx, by) }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 #[target_feature(enable = "avx2")]
 fn step_sums_avx2(
     w: &[f32; SIDE * SIDE],
@@ -217,11 +344,94 @@ fn step_sums_avx2(
     }
 }
 
+/// Fused window sample, zero-mean subtraction, and alignment step sums
+/// `(bx, by)`, keeping all 8 window rows in YMM registers.
+pub(super) fn align_step(
+    data: &[u8],
+    top: usize,
+    stride: usize,
+    w: [f32; 4],
+    value: &[f32; SIDE * SIDE],
+    gx: &[f32; SIDE * SIDE],
+    gy: &[f32; SIDE * SIDE],
+) -> (f32, f32) {
+    assert!(top + SIDE * stride + SIDE < data.len());
+    // SAFETY: AVX2 is present (the caller checked `available`).
+    unsafe { align_step_avx2(data, top, stride, w, value, gx, gy) }
+}
+
+#[target_feature(enable = "avx2")]
+fn align_step_avx2(
+    data: &[u8],
+    top: usize,
+    stride: usize,
+    w: [f32; 4],
+    value: &[f32; SIDE * SIDE],
+    gx: &[f32; SIDE * SIDE],
+    gy: &[f32; SIDE * SIDE],
+) -> (f32, f32) {
+    // SAFETY: bounds asserted above; `value`, `gx`, `gy` hold 64 floats.
+    unsafe {
+        let (rows, sum) = load_window_rows_avx2(data, top, stride, w);
+        let vmean = _mm256_set1_ps(sum8(sum) / (SIDE * SIDE) as f32);
+        let mut bx = _mm256_setzero_ps();
+        let mut by = _mm256_setzero_ps();
+        for (j, &row) in rows.iter().enumerate() {
+            let k = j * SIDE;
+            let e = _mm256_sub_ps(
+                _mm256_sub_ps(row, vmean),
+                _mm256_loadu_ps(value.as_ptr().add(k)),
+            );
+            bx = _mm256_add_ps(bx, _mm256_mul_ps(_mm256_loadu_ps(gx.as_ptr().add(k)), e));
+            by = _mm256_add_ps(by, _mm256_mul_ps(_mm256_loadu_ps(gy.as_ptr().add(k)), e));
+        }
+        (sum8(bx), sum8(by))
+    }
+}
+
+/// Fused zero-mean window sample and correlation sums `(num, nw)` in YMM
+/// registers (bit-identical to `window_zncc_scalar`).
+pub(super) fn window_zncc(
+    data: &[u8],
+    top: usize,
+    stride: usize,
+    w: [f32; 4],
+    value: &[f32; SIDE * SIDE],
+) -> (f32, f32) {
+    assert!(top + SIDE * stride + SIDE < data.len());
+    // SAFETY: AVX2 is present (the caller checked `available`).
+    unsafe { window_zncc_avx2(data, top, stride, w, value) }
+}
+
+#[target_feature(enable = "avx2")]
+fn window_zncc_avx2(
+    data: &[u8],
+    top: usize,
+    stride: usize,
+    w: [f32; 4],
+    value: &[f32; SIDE * SIDE],
+) -> (f32, f32) {
+    // SAFETY: bounds asserted above; `value` holds 64 floats.
+    unsafe {
+        let (rows, sum) = load_window_rows_avx2(data, top, stride, w);
+        let vmean = _mm256_set1_ps(sum8(sum) / (SIDE * SIDE) as f32);
+        let mut num = _mm256_setzero_ps();
+        let mut nw = _mm256_setzero_ps();
+        for (j, &row) in rows.iter().enumerate() {
+            let k = j * SIDE;
+            let v = _mm256_sub_ps(row, vmean);
+            num = _mm256_add_ps(num, _mm256_mul_ps(v, _mm256_loadu_ps(value.as_ptr().add(k))));
+            nw = _mm256_add_ps(nw, _mm256_mul_ps(v, v));
+        }
+        (sum8(num), sum8(nw))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{
-        RefLevel, sample_rows, sample_rows_scalar, sample_rows_x86, step_sums_scalar,
-        window_rows_scalar,
+        RefLevel, from_samples_scalar, sample_rows, sample_rows_scalar, sample_rows_x86,
+        step_sums_scalar, window_rows_scalar, window_zncc_scalar,
     };
     use super::*;
 
@@ -284,6 +494,21 @@ mod tests {
                 if w.is_some() {
                     inside += 1;
                     assert_eq!(bits(&got), bits(&want), "case {case}");
+
+                    let (mut wv, mut wgx, mut wgy) =
+                        ([0.0f32; SIDE * SIDE], [0.0f32; SIDE * SIDE], [0.0f32; SIDE * SIDE]);
+                    let (mut gv, mut ggx, mut ggy) =
+                        ([0.0f32; SIDE * SIDE], [0.0f32; SIDE * SIDE], [0.0f32; SIDE * SIDE]);
+                    let ws = from_samples_scalar(&want, &mut wv, &mut wgx, &mut wgy);
+                    let gs = from_samples(&got, &mut gv, &mut ggx, &mut ggy);
+                    assert_eq!(bits(&gv), bits(&wv), "from_samples value case {case}");
+                    assert_eq!(bits(&ggx), bits(&wgx), "from_samples gx case {case}");
+                    assert_eq!(bits(&ggy), bits(&wgy), "from_samples gy case {case}");
+                    assert_eq!(
+                        [gs.0.to_bits(), gs.1.to_bits(), gs.2.to_bits(), gs.3.to_bits()],
+                        [ws.0.to_bits(), ws.1.to_bits(), ws.2.to_bits(), ws.3.to_bits()],
+                        "from_samples sums case {case}"
+                    );
                 }
             }
             assert!(inside > 1000, "{inside} templates inside the grid");
@@ -324,6 +549,22 @@ mod tests {
                 step_sums(&want, &value, &gx, &gy, &mut got_x, &mut got_y);
                 assert_eq!(bits(&got_x), bits(&want_x), "bx case {case}");
                 assert_eq!(bits(&got_y), bits(&want_y), "by case {case}");
+
+                let mean = want_sums.iter().sum::<f32>() / (SIDE * SIDE) as f32;
+                let mut zero_mean = want;
+                for v in &mut zero_mean {
+                    *v -= mean;
+                }
+                let (mut sx, mut sy) = ([0.0f32; SIDE], [0.0f32; SIDE]);
+                step_sums_scalar(&zero_mean, &value, &gx, &gy, &mut sx, &mut sy);
+                let (gbx, gby) = align_step(&data, top, stride, w, &value, &gx, &gy);
+                assert_eq!(gbx.to_bits(), sx.iter().sum::<f32>().to_bits(), "align_step bx case {case}");
+                assert_eq!(gby.to_bits(), sy.iter().sum::<f32>().to_bits(), "align_step by case {case}");
+
+                let (wnum, wnw) = window_zncc_scalar(&data, top, stride, w, &value);
+                let (gnum, gnw) = window_zncc(&data, top, stride, w, &value);
+                assert_eq!(gnum.to_bits(), wnum.to_bits(), "zncc num case {case}");
+                assert_eq!(gnw.to_bits(), wnw.to_bits(), "zncc nw case {case}");
             }
         });
     }

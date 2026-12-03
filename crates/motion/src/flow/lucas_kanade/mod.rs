@@ -205,6 +205,7 @@ impl SparseLucasKanade {
             None,
             Chain::Untracked,
             (None, None),
+            None,
             false,
             out,
         )
@@ -234,6 +235,7 @@ impl SparseLucasKanade {
                 current: current_generation,
             },
             (None, None),
+            None,
             false,
             out,
         )
@@ -261,6 +263,7 @@ impl SparseLucasKanade {
                 prev: prev_generation,
             },
             (None, None),
+            None,
             false,
             out,
         )
@@ -312,6 +315,7 @@ impl SparseLucasKanade {
                 current: current_generation,
             },
             (prev_levels, current_levels),
+            None,
             true,
             out,
         )
@@ -332,6 +336,7 @@ impl SparseLucasKanade {
             Some(guesses),
             Chain::Untracked,
             (None, None),
+            None,
             false,
             out,
         )
@@ -360,6 +365,60 @@ impl SparseLucasKanade {
                 current: current_generation,
             },
             (prev_levels, current_levels),
+            None,
+            true,
+            out,
+        )
+    }
+
+    /// [`track_chained_into`](Self::track_chained_into) with an optional
+    /// pre-built half-size (`level 1`, 2×2 box-reduced) luma plane for the
+    /// current frame, copied into the workspace instead of reducing level 0
+    /// again. Holds no extra reference to `current_level1` after the call.
+    pub fn track_chained_with_level1_into(
+        &mut self,
+        args: SparseLucasKanadeArgs<'_>,
+        current_level1: Option<FrameRef<'_>>,
+        prev_generation: FrameGeneration,
+        current_generation: FrameGeneration,
+        out: &mut Vec<SparseFlowObservation>,
+    ) -> EidosResult<()> {
+        self.track_impl(
+            args.into(),
+            None,
+            Chain::Chained {
+                prev: prev_generation,
+                current: current_generation,
+            },
+            (None, None),
+            current_level1,
+            true,
+            out,
+        )
+    }
+
+    /// [`track_chained_with_level1_into`](Self::track_chained_with_level1_into)
+    /// starting each point from `guesses`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn track_chained_with_level1_from_guesses_into(
+        &mut self,
+        args: SparseLucasKanadeArgs<'_>,
+        current_level1: Option<FrameRef<'_>>,
+        prev_generation: FrameGeneration,
+        current_generation: FrameGeneration,
+        guesses: &[MotionPoint],
+        out: &mut Vec<SparseFlowObservation>,
+    ) -> EidosResult<()> {
+        check_guesses(args.points.len(), guesses)?;
+        self.track_impl(
+            args.into(),
+            Some(guesses),
+            Chain::Chained {
+                prev: prev_generation,
+                current: current_generation,
+            },
+            (None, None),
+            current_level1,
             true,
             out,
         )
@@ -382,17 +441,20 @@ impl SparseLucasKanade {
                 prev: prev_generation,
             },
             (None, None),
+            None,
             false,
             out,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn track_impl(
         &mut self,
         args: SparseLucasKanadeFrames<'_>,
         guesses: Option<&[MotionPoint]>,
         chain: Chain,
         companion_levels: (Option<&FrameLevels>, Option<&FrameLevels>),
+        current_level1: Option<FrameRef<'_>>,
         companions: bool,
         out: &mut Vec<SparseFlowObservation>,
     ) -> EidosResult<()> {
@@ -455,6 +517,7 @@ impl SparseLucasKanade {
                         args.current,
                         companion_levels.0,
                         companion_levels.1,
+                        current_level1,
                         levels,
                         companions,
                         chained,
@@ -734,6 +797,7 @@ impl LucasKanadeWorkspace {
         current: FrameRef<'_>,
         prev_levels: Option<&FrameLevels>,
         current_levels: Option<&FrameLevels>,
+        current_level1: Option<FrameRef<'_>>,
         levels: usize,
         companions: bool,
         chained: bool,
@@ -782,6 +846,7 @@ impl LucasKanadeWorkspace {
             level.current_in_place = fill_level(
                 current,
                 current_companions,
+                if index == 1 { current_level1 } else { None },
                 index,
                 companions,
                 size,
@@ -792,6 +857,7 @@ impl LucasKanadeWorkspace {
                 level.prev_in_place = fill_level(
                     prev,
                     prev_companions,
+                    None,
                     index,
                     companions,
                     size,
@@ -913,9 +979,11 @@ fn level_source<'a>(
 /// (with `companions` on, when it can be; returns whether it is): packed from
 /// the frame or its companion, else reduced from `parent` (its buffer,
 /// whether it is read in place, its size).
+#[allow(clippy::too_many_arguments)]
 fn fill_level(
     frame: FrameRef<'_>,
     companion_levels: &[FrameLease],
+    provided_level1: Option<FrameRef<'_>>,
     index: usize,
     companions: bool,
     (width, height): (usize, usize),
@@ -928,6 +996,22 @@ fn fill_level(
         && level_source(frame, companion_levels, index, companions, width, height).is_some()
     {
         return Ok(true);
+    }
+    if index == 1
+        && let Some(half) = provided_level1
+        && let Ok(luma) = BorrowedLuma::from_frame_ref(half)
+        && luma.width() == width
+        && luma.height() == height
+    {
+        dst.resize(width * height, 0);
+        if luma.stride() == width {
+            dst.copy_from_slice(&luma.data()[..width * height]);
+        } else {
+            for (y, chunk) in dst.chunks_exact_mut(width.max(1)).enumerate().take(height) {
+                chunk.copy_from_slice(luma.line(y));
+            }
+        }
+        return Ok(false);
     }
     match (
         companion_level(companion_levels, index, companions, width, height),

@@ -1037,6 +1037,7 @@ fn lk_pass(
     flow: &mut SparseLucasKanade,
     prev: FrameRef<'_>,
     current: FrameRef<'_>,
+    current_level1: Option<FrameRef<'_>>,
     frame: usize,
     rotation: Option<RotationMatrix3>,
     levels: u8,
@@ -1094,30 +1095,34 @@ fn lk_pass(
                     .iter()
                     .map(|&s| rotated_guess(calibration, &rotation, s)),
             );
-            flow.track_chained_pyramid_from_guesses_into(
+            flow.track_chained_with_level1_from_guesses_into(
                 args,
-                None,
-                None,
+                current_level1,
                 g0,
                 g1,
                 guesses,
                 &mut *flow_out,
             )?;
         }
-        None => flow.track_chained_pyramid_into(args, None, None, g0, g1, &mut *flow_out)?,
+        None => flow.track_chained_with_level1_into(
+            args,
+            current_level1,
+            g0,
+            g1,
+            &mut *flow_out,
+        )?,
     }
     // Most tracks failing from the predicted start (a turn the prediction
     // missed) retries from zero motion; the start that tracks more is kept.
     if guessed && 2 * tracked_count(flow_out) < starts.len() {
         std::mem::swap(flow_out, back_out);
-        flow.track_chained_pyramid_into(
+        flow.track_chained_with_level1_into(
             SparseLucasKanadeArgs {
                 prev,
                 current,
                 points: &*starts,
             },
-            None,
-            None,
+            current_level1,
             g0,
             g1,
             &mut *flow_out,
@@ -2831,6 +2836,12 @@ struct FrontEnd {
     /// Per newly born track in `pending_desc`: `(best_hamming, second_hamming,
     /// map_point_slot)` for zero-alloc descriptor linking at track birth.
     birth_best: Vec<(u32, u32, usize)>,
+    /// Projected un-tracked confident map points falling inside the new corners'
+    /// bounding box: `(desc_row, map_point_slot, u, v)`.
+    birth_cand: Vec<(usize, usize, f64, f64)>,
+    /// Whether each newly born track has at least one candidate map point within
+    /// the birth-link radius (so `brief.compute` skips corners with no candidate).
+    birth_near: Vec<bool>,
     /// Stamp table marking map-point slots already owned by an alive track so
     /// descriptor linking at track birth never duplicates an active point.
     point_active: Vec<u32>,
@@ -3403,6 +3414,8 @@ impl LiveMapper {
                 brief: Brief::new(BriefConfig::default()),
                 pending_desc: Vec::with_capacity(config.tracker.target_tracks + 100),
                 birth_best: Vec::with_capacity(config.tracker.target_tracks + 100),
+                birth_cand: Vec::with_capacity(4096),
+                birth_near: Vec::with_capacity(config.tracker.target_tracks + 100),
                 point_active: Vec::with_capacity(8192),
                 point_active_stamp: 0,
                 reloc_corners: Vec::new(),
@@ -3445,35 +3458,35 @@ impl LiveMapper {
                 tags: BTreeMap::new(),
                 reference_tag: u32::MAX,
                 pending: HashMap::new(),
-                points: Vec::new(),
+                points: Vec::with_capacity(2048),
                 next_point_id: 0,
                 cells: HashMap::with_capacity(cell_pool(config.tracker.target_tracks)),
                 cell_members: (0..cell_pool(config.tracker.target_tracks))
                     .map(|_| Vec::with_capacity(CELL_MAX + 1))
                     .collect(),
                 cells_beyond_pool: 0,
-                unsettled: Vec::new(),
+                unsettled: Vec::with_capacity(2048),
                 dead: 0,
                 free_due: false,
                 free: Vec::with_capacity(2048),
                 dying: Vec::with_capacity(2048),
                 dying_spare: Vec::with_capacity(256),
-                gone: Vec::new(),
+                gone: Vec::with_capacity(2048),
                 regions: HashMap::new(),
-                in_use: Vec::new(),
+                in_use: Vec::with_capacity(2048),
                 poses: FrameVec::default(),
                 keyframes: Vec::new(),
                 keyframe_temp: Vec::new(),
                 keyframe_bins: HashMap::new(),
-                map_desc: BinaryDescriptors::new(32),
-                desc_point: Vec::new(),
+                map_desc: BinaryDescriptors::with_capacity(32, 2048),
+                desc_point: Vec::with_capacity(2048),
                 ba_graph: FactorGraph::new(),
                 ba_poses: Vec::new(),
-                ba_points: Vec::new(),
+                ba_points: Vec::with_capacity(2048),
                 window_scratch: WindowScratch::default(),
                 spare_committed: Vec::new(),
-                first_seen: Vec::new(),
-                snapshot_order: Vec::new(),
+                first_seen: Vec::with_capacity(2048),
+                snapshot_order: Vec::with_capacity(2048),
                 solver: Solver::new(),
                 cov_of: CovStore::default(),
                 tag_cov: BTreeMap::new(),
@@ -3494,9 +3507,9 @@ impl LiveMapper {
                 stream: TrajectoryDelta::default(),
                 revision: 0,
                 dirty_poses: Vec::new(),
-                dirty_points: Vec::new(),
+                dirty_points: Vec::with_capacity(2048),
                 dirty_tags: Vec::new(),
-                reported: Vec::new(),
+                reported: Vec::with_capacity(2048),
                 reference: config.reference.clone(),
                 reference_from_map: se3_identity(),
                 alignment: AlignmentState {
@@ -3961,6 +3974,7 @@ impl LiveMapper {
                     flow,
                     prev,
                     current,
+                    Some(level),
                     frame,
                     rotation,
                     0,
@@ -4089,6 +4103,7 @@ impl LiveMapper {
                 flow,
                 prev,
                 current,
+                Some(level),
                 frame,
                 candidate_rotation,
                 levels,
@@ -5696,6 +5711,8 @@ impl LiveMapper {
             ref mut pending_desc,
             ref mut described,
             ref mut birth_best,
+            ref mut birth_cand,
+            ref mut birth_near,
             ref mut point_active,
             ref mut point_active_stamp,
             ..
@@ -5980,114 +5997,139 @@ impl LiveMapper {
         }
         // Descriptor linking at track birth: link newly detected corners to
         // existing un-tracked confident map points that project within 8 px
-        // and pass a tight Hamming + ratio test.
+        // and pass a tight Hamming + ratio test. Pre-filter corners against
+        // projected map points before calling BRIEF so frames with no nearby
+        // candidates skip descriptor extraction entirely.
         if tracks.len() > first_new
             && !map_desc.is_empty()
             && let Some(record) = live.back().filter(|l| l.frame == frame)
         {
-            pending_desc.clear();
-            for (idx, t) in tracks.iter().enumerate().skip(first_new) {
+            const BIRTH_LINK_RADIUS_PX: f64 = 8.0;
+            const BIRTH_LINK_RADIUS_SQ: f64 = BIRTH_LINK_RADIUS_PX * BIRTH_LINK_RADIUS_PX;
+            const BIRTH_LINK_MAX_HAMMING: u32 = 48;
+            let new_count = tracks.len() - first_new;
+            let (mut min_u, mut max_u) = (f64::INFINITY, f64::NEG_INFINITY);
+            let (mut min_v, mut max_v) = (f64::INFINITY, f64::NEG_INFINITY);
+            for t in &tracks[first_new..] {
                 let p = t.obs[0].px();
-                pending_desc.push(KeyPoint {
-                    x: p.u as f32,
-                    y: p.v as f32,
-                    size: 31.0,
-                    angle: -1.0,
-                    response: 0.0,
-                    octave: 0,
-                    class_id: idx as i32,
-                });
+                min_u = min_u.min(p.u);
+                max_u = max_u.max(p.u);
+                min_v = min_v.min(p.v);
+                max_v = max_v.max(p.v);
             }
-            brief.compute(
-                BorrowedLuma::from_frame_ref(current)?,
-                &mut *pending_desc,
-                &mut *described,
-            )?;
-            if !pending_desc.is_empty() {
-                const BIRTH_LINK_RADIUS_PX: f64 = 8.0;
-                const BIRTH_LINK_RADIUS_SQ: f64 = BIRTH_LINK_RADIUS_PX * BIRTH_LINK_RADIUS_PX;
-                const BIRTH_LINK_MAX_HAMMING: u32 = 48;
-                let (mut min_u, mut max_u) = (f64::INFINITY, f64::NEG_INFINITY);
-                let (mut min_v, mut max_v) = (f64::INFINITY, f64::NEG_INFINITY);
-                for kp in &*pending_desc {
-                    let (u, v) = (f64::from(kp.x), f64::from(kp.y));
-                    min_u = min_u.min(u);
-                    max_u = max_u.max(u);
-                    min_v = min_v.min(v);
-                    max_v = max_v.max(v);
-                }
-                min_u -= BIRTH_LINK_RADIUS_PX;
-                max_u += BIRTH_LINK_RADIUS_PX;
-                min_v -= BIRTH_LINK_RADIUS_PX;
-                max_v += BIRTH_LINK_RADIUS_PX;
+            min_u -= BIRTH_LINK_RADIUS_PX;
+            max_u += BIRTH_LINK_RADIUS_PX;
+            min_v -= BIRTH_LINK_RADIUS_PX;
+            max_v += BIRTH_LINK_RADIUS_PX;
 
-                if point_active.len() < points.len() {
-                    point_active.resize(points.len(), 0);
+            if point_active.len() < points.len() {
+                point_active.resize(points.len(), 0);
+            }
+            *point_active_stamp = point_active_stamp.wrapping_add(1);
+            if *point_active_stamp == 0 {
+                point_active.fill(0);
+                *point_active_stamp = 1;
+            }
+            let stamp = *point_active_stamp;
+            for t in &tracks[..first_new] {
+                if t.alive
+                    && let Some(pt) = t.point
+                {
+                    point_active[pt] = stamp;
                 }
-                *point_active_stamp = point_active_stamp.wrapping_add(1);
-                if *point_active_stamp == 0 {
-                    point_active.fill(0);
-                    *point_active_stamp = 1;
-                }
-                let stamp = *point_active_stamp;
-                for t in &tracks[..first_new] {
-                    if t.alive
-                        && let Some(pt) = t.point
-                    {
-                        point_active[pt] = stamp;
-                    }
-                }
-                birth_best.clear();
-                birth_best.resize(pending_desc.len(), (u32::MAX, u32::MAX, usize::MAX));
+            }
 
-                let inv = se3_inverse(record.pose);
-                for (j, &pt) in desc_point.iter().enumerate().take(map_desc.len()) {
-                    if point_active[pt] == stamp {
-                        continue;
-                    }
-                    let mp = &points[pt];
-                    if !mp.valid || !mp.confident {
-                        continue;
-                    }
-                    let q = apply(&inv, mp.p);
-                    if q.z <= 0.15 || q.z > 10.0 {
-                        continue;
-                    }
-                    let Some(px) = project_camera_point(q, calibration) else {
-                        continue;
-                    };
-                    if px.u < min_u || px.u > max_u || px.v < min_v || px.v > max_v {
-                        continue;
-                    }
-                    let map_row = map_desc.row(j);
-                    for (k, kp) in pending_desc.iter().enumerate() {
-                        let (du, dv) = (f64::from(kp.x) - px.u, f64::from(kp.y) - px.v);
-                        if du * du + dv * dv > BIRTH_LINK_RADIUS_SQ {
-                            continue;
-                        }
-                        let h = hamming_row(map_row, described.row(k));
-                        let slot = &mut birth_best[k];
-                        if h < slot.0 {
-                            slot.1 = slot.0;
-                            slot.0 = h;
-                            slot.2 = pt;
-                        } else if h < slot.1 {
-                            slot.1 = h;
-                        }
+            birth_near.clear();
+            birth_near.resize(new_count, false);
+            birth_cand.clear();
+            let inv = se3_inverse(record.pose);
+            for (j, &pt) in desc_point.iter().enumerate().take(map_desc.len()) {
+                if point_active[pt] == stamp {
+                    continue;
+                }
+                let mp = &points[pt];
+                if !mp.valid || !mp.confident {
+                    continue;
+                }
+                let q = apply(&inv, mp.p);
+                if q.z <= 0.15 || q.z > 10.0 {
+                    continue;
+                }
+                let Some(px) = project_camera_point(q, calibration) else {
+                    continue;
+                };
+                if px.u < min_u || px.u > max_u || px.v < min_v || px.v > max_v {
+                    continue;
+                }
+                let mut hit = false;
+                for (local, t) in tracks[first_new..].iter().enumerate() {
+                    let p = t.obs[0].px();
+                    let (du, dv) = (p.u - px.u, p.v - px.v);
+                    if du * du + dv * dv <= BIRTH_LINK_RADIUS_SQ {
+                        birth_near[local] = true;
+                        hit = true;
                     }
                 }
-                for (k, kp) in pending_desc.iter().enumerate() {
-                    let (best_h, second_h, best_pt) = birth_best[k];
-                    if best_h <= BIRTH_LINK_MAX_HAMMING
-                        && best_pt != usize::MAX
-                        && (second_h == u32::MAX || best_h * 10 <= second_h * 8)
-                        && point_active[best_pt] != stamp
-                    {
-                        tracks[kp.class_id as usize].point = Some(best_pt);
-                        point_active[best_pt] = stamp;
-                    }
+                if hit {
+                    birth_cand.push((j, pt, px.u, px.v));
                 }
+            }
+            if !birth_cand.is_empty() {
                 pending_desc.clear();
+                for (local, t) in tracks[first_new..].iter().enumerate() {
+                    if !birth_near[local] {
+                        continue;
+                    }
+                    let p = t.obs[0].px();
+                    pending_desc.push(KeyPoint {
+                        x: p.u as f32,
+                        y: p.v as f32,
+                        size: 31.0,
+                        angle: -1.0,
+                        response: 0.0,
+                        octave: 0,
+                        class_id: (first_new + local) as i32,
+                    });
+                }
+                brief.compute(
+                    BorrowedLuma::from_frame_ref(current)?,
+                    &mut *pending_desc,
+                    &mut *described,
+                )?;
+                if !pending_desc.is_empty() {
+                    birth_best.clear();
+                    birth_best.resize(pending_desc.len(), (u32::MAX, u32::MAX, usize::MAX));
+                    for &(j, pt, px_u, px_v) in &*birth_cand {
+                        let map_row = map_desc.row(j);
+                        for (k, kp) in pending_desc.iter().enumerate() {
+                            let (du, dv) = (f64::from(kp.x) - px_u, f64::from(kp.y) - px_v);
+                            if du * du + dv * dv > BIRTH_LINK_RADIUS_SQ {
+                                continue;
+                            }
+                            let h = hamming_row(map_row, described.row(k));
+                            let slot = &mut birth_best[k];
+                            if h < slot.0 {
+                                slot.1 = slot.0;
+                                slot.0 = h;
+                                slot.2 = pt;
+                            } else if h < slot.1 {
+                                slot.1 = h;
+                            }
+                        }
+                    }
+                    for (k, kp) in pending_desc.iter().enumerate() {
+                        let (best_h, second_h, best_pt) = birth_best[k];
+                        if best_h <= BIRTH_LINK_MAX_HAMMING
+                            && best_pt != usize::MAX
+                            && (second_h == u32::MAX || best_h * 10 <= second_h * 8)
+                            && point_active[best_pt] != stamp
+                        {
+                            tracks[kp.class_id as usize].point = Some(best_pt);
+                            point_active[best_pt] = stamp;
+                        }
+                    }
+                    pending_desc.clear();
+                }
             }
         }
         // A full cell-grid sweep that leaves the tracks well short of the

@@ -73,6 +73,8 @@ pub(crate) struct Pyramid {
     smoothed: Vec<u8>,
     resize: ResizeScratch,
     blur_rows: Vec<f32>,
+    /// Temporary padded row slice for border-touching spans in [`smooth_level0_around`].
+    edge_row: Vec<u8>,
     /// The interior columns each left and right padding column copies.
     pad_columns: Vec<u32>,
     /// Which 8-column runs of each row to smooth (`output`) and to filter
@@ -329,6 +331,145 @@ impl Pyramid {
             }
         }
         self.smooth_masked(route)
+    }
+
+    /// Direct level-0 smoothing around `keypoints` from `image` without copying
+    /// or border-padding untouched pixels of the full frame (`Brief` path).
+    /// Produces the exact same smoothed interior pixels as [`build`] followed
+    /// by [`smooth_around`].
+    pub(crate) fn smooth_level0_around(
+        &mut self,
+        image: &BorrowedLuma<'_>,
+        border: usize,
+        keypoints: &[KeyPoint],
+        reach: usize,
+        route: Route,
+    ) -> CvBackendKind {
+        let (width, height) = (image.width(), image.height());
+        let stride = width + 2 * border;
+        self.border = border;
+        self.levels.clear();
+        let level = Level {
+            width,
+            height,
+            offset: 0,
+            stride,
+            scale: 1.0,
+            inv_scale: 1.0,
+        };
+        self.levels.push(level);
+        if width == 0 || height == 0 || keypoints.is_empty() {
+            return CvBackendKind::Scalar;
+        }
+        let smoothed_len = stride * (height + 2 * border);
+        if self.smoothed.len() < smoothed_len {
+            self.smoothed.resize(smoothed_len, 0);
+        }
+        if self.edge_row.capacity() < stride {
+            self.edge_row.reserve(stride - self.edge_row.len());
+        }
+        self.clear_masks();
+        let (words, bits) = (mask_words(width), width.div_ceil(RUN));
+        let r = reach as isize;
+        let (w_i, h_i) = (width as isize, height as isize);
+        let mut y_min = height as isize + 3;
+        let mut y_max = -4isize;
+        for keypoint in keypoints {
+            let (cx, cy) = level_centre(keypoint, level);
+            let (x0, x1) = ((cx - r).max(0), (cx + r).min(w_i - 1));
+            if x0 > x1 {
+                continue;
+            }
+            let (lo, hi) = (x0 as usize / RUN, x1 as usize / RUN);
+            let oy0 = (cy - r).max(0);
+            let oy1 = (cy + r).min(h_i - 1);
+            for y in oy0..=oy1 {
+                let row = y as usize * words;
+                set_bits(&mut self.output_mask[row..row + words], lo, hi);
+            }
+            let fy0 = (cy - r - 3).max(-3);
+            let fy1 = (cy + r + 3).min(h_i + 2);
+            y_min = y_min.min(fy0);
+            y_max = y_max.max(fy1);
+            for y in fy0..=fy1 {
+                let row = (y + 3) as usize * words;
+                set_bits(&mut self.filter_mask[row..row + words], lo, hi);
+            }
+        }
+        if y_min > y_max {
+            return CvBackendKind::Scalar;
+        }
+        let needed_rows = 7 * width;
+        if self.blur_rows.len() < needed_rows {
+            self.blur_rows.resize(needed_rows, 0.0);
+        }
+        let (output, filter) = (&self.output_mask[..], &self.filter_mask[..]);
+        let dst = &mut self.smoothed[..smoothed_len];
+        let rows = &mut self.blur_rows[..needed_rows];
+        let edge_row = &mut self.edge_row;
+        let runs = |row| mask_runs(row, bits, width);
+        let mut vector = 0usize;
+        let mut written = 0usize;
+        let mut backend = CvBackendKind::Scalar;
+        let y_end = (y_max + 3).min(height as isize + 2);
+        for y in y_min..=y_end {
+            if y <= y_max {
+                let slot = (y + 3).rem_euclid(7) as usize;
+                let mask = (y + 3) as usize * words;
+                let mask_slice = &filter[mask..mask + words];
+                if mask_slice.iter().any(|&w| w != 0) {
+                    let line = image.line(reflect101(y, height));
+                    for span in runs(mask_slice) {
+                        let out = &mut rows[slot * width + span.start..slot * width + span.end];
+                        let src: &[u8] = if span.start >= 3 && span.end + 3 <= width {
+                            &line[span.start - 3..span.end + 3]
+                        } else {
+                            let len = span.len() + 6;
+                            edge_row.clear();
+                            edge_row.reserve(len);
+                            for col in span.start as isize - 3..span.end as isize + 3 {
+                                edge_row.push(line[reflect101(col, width)]);
+                            }
+                            edge_row.as_slice()
+                        };
+                        let done = blur_row(src, out, route);
+                        blur_row_scalar(src, out, done);
+                    }
+                }
+            }
+            let Ok(oy) = usize::try_from(y - 3) else {
+                continue;
+            };
+            if oy >= height {
+                continue;
+            }
+            let mask = oy * words;
+            let mask_slice = &output[mask..mask + words];
+            if mask_slice.iter().any(|&w| w != 0) {
+                for span in runs(mask_slice) {
+                    let ring: [&[f32]; 7] = core::array::from_fn(|k| {
+                        let slot = (oy + k).rem_euclid(7);
+                        &rows[slot * width + span.start..slot * width + span.end]
+                    });
+                    let start = (oy + border) * stride + border;
+                    let out = &mut dst[start + span.start..start + span.end];
+                    let (done, kind) = blur_column(&ring, out, route);
+                    blur_column_scalar(&ring, out, done);
+                    written += out.len();
+                    if done > 0 {
+                        vector += done;
+                        backend = kind;
+                    }
+                }
+            }
+        }
+        route::note(backend, vector);
+        route::note(CvBackendKind::Scalar, written - vector);
+        if vector * 2 > written {
+            backend
+        } else {
+            CvBackendKind::Scalar
+        }
     }
 
     /// Clears (and sizes) both masks for the current levels.
