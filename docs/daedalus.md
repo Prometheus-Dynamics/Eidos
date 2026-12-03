@@ -63,7 +63,7 @@ node's frame output is refilled in place once the graph lets it go
 | --- | --- |
 | `register(&mut registry)` | Registers every hand-written `#[node]` record, the detector node groups, the copy nodes and every op-catalog node into a `daedalus_registry::Registry`. Node ids are `eidos:<name>`; `PLUGIN_ID` is `"eidos"`. |
 | `register_serializers(&mut serializers)` | Host inspection serializers for every Eidos hand-off type and catalog kind, into a `daedalus::host::ValueSerializers`. |
-| `eidos-daedalus-plugin` | A `cdylib` for `daedalus_loader` (see [The loader plugin](#the-loader-plugin)). Its node table is empty today. |
+| `eidos-daedalus-plugin` | A `cdylib` (`libeidos_daedalus_plugin.so`) for `daedalus_loader` exporting all 29 hand-written Eidos `#[node]` records (see [The loader plugin](#the-loader-plugin)). |
 
 ```rust
 use daedalus::prelude::{Config, LoadOptions, LoadedHost, Registry, plan};
@@ -84,33 +84,43 @@ let detections = host.host().take::<Detections>(ports::DETECTIONS)?;
 
 (`crates/daedalus/tests/common/mod.rs` runs the same calls.)
 
+### Static and shared build forms
+
+Eidos ships in two Daedalus build forms (`A11`), both verified against the same
+node tests (`crates/daedalus/tests/dylib_load.rs`, `scripts/check-dylib-load.sh`):
+
+- **Static (in-process) form:** link `eidos` (`features = ["daedalus"]`) or
+  `eidos-daedalus` directly and call `register(&mut registry)` with
+  `daedalus_cpu::CpuBackend`. Every declaration (labels, config, rules, fire
+  rule, metrics, node groups, and catalog ops) stays in process with zero
+  boundary crossings.
+- **Shared (loader plugin `cdylib`) form:** build `eidos-daedalus-plugin`
+  (`cargo build -p eidos-daedalus-plugin --release [--features simd,x86|neon]`)
+  to produce `libeidos_daedalus_plugin.so` (`.dylib`, `.dll`), exporting
+  `daedalus_plugin_shapes` and `daedalus_plugin_describe` for all 29
+  hand-written `#[node]` records via `daedalus_cpu_plugin::export_nodes!`.
+
 ### The loader plugin
 
 Daedalus `next` has no Rust-ABI plugin path, no plugin fingerprints and no
 versioned plugin handshake; a plugin describes its layout and the host
 checks it at load (Daedalus `docs/migration-from-dev.md`, "What has no
-successor"; `docs/plugins.md`). A Rust host that wants Eidos's `#[node]`
-bodies links `eidos-daedalus` and calls `register`: everything a declaration
-carries (labels, config, limits, fire rule, metrics) then arrives, because
-nothing crosses a boundary.
+successor"; `docs/plugins.md`).
 
-`cargo build -p eidos-daedalus-plugin --release` builds
-`libeidos_daedalus_plugin.so`, exporting `daedalus_plugin_shapes` and
-`daedalus_plugin_describe` through `daedalus_loader::export_plugin!`
-(`PluginDef`, backend `eidos.cpu`). A host opens it with
-`daedalus_loader::Loader` and joins it into a `Registry` with
-`Plugin::join`. Its `NodeDef` table is empty today (TODO A7). A plugin node
-declares only its id, source, port names, type keys and optionality, its
-backend and a `run` function; it cannot declare labels, limits, config,
-state or a fire rule (Daedalus `docs/migration-from-dev.md`). A port on an
-edge that crosses the boundary is read and written in its type's crossing
-form (16 bytes or less of plain data in place, bytes by handle, anything
-else as its wire form; `#[derive(WireForm)]`) or carried as a foreign value
+A host opens `libeidos_daedalus_plugin.so` with `daedalus_loader::Loader::open`,
+joins its 29 exported node declarations and conversions (including
+`eidos:pyramid.build`) into a `Registry` via `Plugin::join`, and wraps its
+`PluginBackend` with `styx_daedalus::with_plugin_frames`. A port on an edge
+that crosses the boundary is read and written in its type's crossing form
+(16 bytes or less of plain data in place, bytes by handle, anything else as
+its `#[derive(WireForm)]` packed representation) or carried as a foreign value
 (Daedalus `docs/plugins.md`, `docs/foreign-values.md`). A frame crosses as
 Styx's `styx:frame` foreign value (`StyxFrame`), which the frame-reading
-nodes read on either side through its entry and bytes (see above).
-`crates/daedalus/tests/dylib_load.rs` builds, opens and joins the library
-(`cargo test -p eidos-daedalus --features dylib --test dylib_load -- --ignored`).
+nodes read on either side through its entry and bytes with zero pixel copies.
+`crates/daedalus/tests/dylib_load.rs` builds, opens, plans, and runs tag and
+pose graphs through the loaded `cdylib`, asserting bit-identical outputs
+against in-process `CpuBackend` execution
+(`scripts/check-dylib-load.sh`).
 
 ### Node declarations for palettes
 

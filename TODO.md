@@ -183,7 +183,8 @@ Dependency order. The site counts come from the scope note.
   - [x] **PYRAMID-ONCE.** One Eidos pyramid value per frame, built once, pool-backed, planner-placed conversion from styx:frame, read by level k by detectors/mapper/LK/dense; replaces SHARED_LEVELS and the four separate downscales; bit-identical 2x2 box.
     - Done 2026-12-03 (`4d0e8ea4` + reader switch): `FramePyramid` (`eidos:frame_pyramid`, `CopyRule::Refused`), fixed-pool `eidos:pyramid.build` (`conversion(cost = 10)`, `metrics(build_ns, pool_misses)`, counted skip on empty pool with 0 alloc/0 block), off-by-default hardware `eidos:pyramid.from_hardware` (`Level1Source::HardwareIsp`, ready for Styx `P3` `isp_second`); all 11 pyramid readers (`mask_prep`, `mask_prep_runs`, 7 `tracked_*` stages, `calibration.camera`, `mapping.live_map`) borrow `&FramePyramid`; `SHARED_LEVELS` + `FrameIdentity` deleted; plain `styx:frame` readers untouched; `tests/pyramid_once.rs` pins `Explain.added` showing 1 inserted `eidos:pyramid.build` fanning out to multiple readers.
 
-- [ ] **A11. Static and shared build forms**
+- [x] **A11. Static and shared build forms**
+  - State: Done 2026-12-03: both build forms verified and documented in `docs/daedalus.md` — static in-process (`eidos --features daedalus,simd,x86` / `eidos-daedalus`, passing `catalog` + `pyramid_once` + `dense_map` node tests) and shared `cdylib` (`eidos-daedalus-plugin` exporting all 29 hand-written `#[node]` records, release `5.1 MB` `libeidos_daedalus_plugin.so`, passing `scripts/check-dylib-load.sh` / `cdylib_plugin_runs_tag_and_pose_graphs_identically_to_in_process` bit-identically to in-process `CpuBackend`).
   - What: the build forms carried over from the architecture leap, redone for the loader plugin and the in-process crates.
   - Why: the consumer app needs a form to link.
   - Done when: both forms build and pass the node tests.
