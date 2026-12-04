@@ -81,8 +81,15 @@ fn build_plugin() -> PathBuf {
 
 /// Packs flat config-field consts into `consts["config"]` matching
 /// `common::compile`, then plans `graph` exclusively against the loaded
-/// `plugin`'s nodes and `with_plugin_frames(PluginBackend)`.
-fn compile_plugin_raw(plugin: &Arc<Plugin>, mut graph: GraphBody, expect_pyramid: bool) -> LoadedHost {
+/// `plugin`'s nodes. When `wrap_frames` is false, plans against a bare
+/// [`PluginBackend`] without `styx_daedalus::with_plugin_frames` to prove
+/// Option A auto-declared `ForeignTyped` (`DDCL` tag 12) discovery.
+fn compile_plugin_with_options(
+    plugin: &Arc<Plugin>,
+    mut graph: GraphBody,
+    expect_pyramid: bool,
+    wrap_frames: bool,
+) -> LoadedHost {
     let mut registry = Registry::new();
     plugin
         .join(&mut registry)
@@ -137,9 +144,14 @@ fn compile_plugin_raw(plugin: &Arc<Plugin>, mut graph: GraphBody, expect_pyramid
             }
         }
     }
-    let backend = with_plugin_frames(PluginBackend::new(Arc::clone(plugin), 0));
-    let planned =
-        plan(&graph, &registry, &[&backend], &Config::default()).expect("plan graph on plugin");
+    let planned = if wrap_frames {
+        let backend = with_plugin_frames(PluginBackend::new(Arc::clone(plugin), 0));
+        plan(&graph, &registry, &[&backend], &Config::default()).expect("plan graph on plugin")
+    } else {
+        let backend = PluginBackend::new(Arc::clone(plugin), 0);
+        plan(&graph, &registry, &[&backend], &Config::default())
+            .expect("plan graph on bare PluginBackend")
+    };
     if expect_pyramid {
         let explain = explain_plan(&planned);
         let pyramid_adds: Vec<_> = explain
@@ -155,6 +167,11 @@ fn compile_plugin_raw(plugin: &Arc<Plugin>, mut graph: GraphBody, expect_pyramid
         );
     }
     LoadedHost::load(planned, LoadOptions::default()).expect("load plugin host")
+}
+
+/// Plans `graph` exclusively against `plugin` with `with_plugin_frames`.
+fn compile_plugin_raw(plugin: &Arc<Plugin>, graph: GraphBody, expect_pyramid: bool) -> LoadedHost {
+    compile_plugin_with_options(plugin, graph, expect_pyramid, true)
 }
 
 /// Plans `graph` exclusively against `plugin` and asserts that Daedalus
@@ -622,5 +639,53 @@ fn cdylib_plugin_runs_tag_and_pose_graphs_identically_to_in_process() {
         assert_eq!(plugin_overlay, expected_overlay, "overlay frame mismatch");
         assert_eq!(plugin_poses.poses.items.len(), 3);
         assert_eq!(&plugin_poses, expected_poses, "interop poses mismatch");
+    }
+
+    // 8. Option A auto-declared ForeignTyped (`DDCL` tag 12) + unwired multi-output
+    //    ports (`Daedalus 842656fe`):
+    //    - `plugin.foreign_types()` must advertise `styx:frame` automatically so stock
+    //      `daedalusd` / `PluginSet` routes `styx:frame` handles without `with_plugin_frames`.
+    //    - Multi-output nodes (`eidos:detectors.aruco` and `eidos:aruco.pose`) with unwired
+    //      trailing outputs (`rejected`, `refined_corners`, `solutions`) must plan and execute
+    //      cleanly on a bare `PluginBackend::new` (no `with_plugin_frames`).
+    {
+        let frame_key = daedalus_types::TypeKey::new(eidos_daedalus::types::FRAME_TYPE_KEY);
+        assert!(
+            plugin.foreign_types().contains(&frame_key),
+            "plugin must auto-declare `{}` in DDCL tag 12 foreign_types; got: {:?}",
+            eidos_daedalus::types::FRAME_TYPE_KEY,
+            plugin.foreign_types()
+        );
+
+        let mut b = common::TestGraph::new();
+        b.host_input("frame", eidos_daedalus::types::FRAME_TYPE_KEY, false);
+        b.add_node(ARUCO_DETECTOR_GROUP_ID, "det");
+        b.add_node(eidos_daedalus::ids::POSE, "pose");
+        b.set_const("pose", "tag_size_m", Lit::Float(0.1651));
+        b.set_const(
+            "pose",
+            "camera",
+            common::host_value_to_lit(calibration.to_host_value()),
+        );
+        b.from_host("frame", "det", "frame");
+        // Intentionally leave `det.rejected`, `det.refined_corners`, and `pose.solutions` unwired.
+        b.connect("det", "detections", "pose", "detections");
+        b.to_host("pose", "poses", "poses");
+        let sparse_graph = b.build();
+
+        // Bare `PluginBackend::new` without `with_plugin_frames`: relies on Option A
+        // auto-declared `styx:frame` foreign type discovery.
+        let mut bare_host = compile_plugin_with_options(&plugin, sparse_graph, false, false);
+
+        let s = styx_frame(frame.share()).expect("styx frame");
+        bare_host
+            .host()
+            .feed_foreign("frame", s.into_handle())
+            .expect("feed styx:frame into bare PluginBackend");
+        bare_host
+            .step()
+            .expect("step sparse multi-output graph without panic");
+        let sparse_poses: TagPoses = take_wire(&mut bare_host, "poses");
+        assert_eq!(sparse_poses.poses.items.len(), 3);
     }
 }

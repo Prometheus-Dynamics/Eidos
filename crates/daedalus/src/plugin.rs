@@ -489,6 +489,19 @@ fn build_definition() -> Result<&'static PluginDef, String> {
         made.push(build_catalog_made_node(descriptor)?);
     }
 
+    let mut foreign_types: Vec<&'static str> = Vec::new();
+    for key in static_def
+        .foreign_types
+        .iter()
+        .chain(copy_def.foreign_types.iter())
+        .copied()
+        .chain(std::iter::once(FRAME_TYPE_KEY))
+    {
+        if !foreign_types.contains(&key) {
+            foreign_types.push(key);
+        }
+    }
+
     let backends: &'static [&'static str] = kept([crate::PLUGIN_ID]);
     Ok(kept(PluginDef {
         name: crate::PLUGIN_ID,
@@ -497,6 +510,7 @@ fn build_definition() -> Result<&'static PluginDef, String> {
         made: leak_slice(made),
         codecs: &[],
         produce: None,
+        foreign_types: leak_slice(foreign_types),
     }))
 }
 
