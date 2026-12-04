@@ -77,6 +77,7 @@ simd = [
     "eidos-filter/simd",
     "eidos-frame/simd",
     "eidos-geometry/simd",
+    "eidos-mapping/simd",
     "eidos-mask/simd",
     "eidos-depth/simd",
     "eidos-motion/simd",
@@ -85,6 +86,7 @@ simd = [
 ]
 neon = [
     "eidos-aruco/neon",
+    "eidos-calibration/neon",
     "eidos-color/neon",
     "eidos-contour/neon",
     "eidos-detectors/neon",
@@ -93,6 +95,7 @@ neon = [
     "eidos-filter/neon",
     "eidos-frame/neon",
     "eidos-geometry/neon",
+    "eidos-mapping/neon",
     "eidos-mask/neon",
     "eidos-depth/neon",
     "eidos-motion/neon",
@@ -104,6 +107,7 @@ rvv = [
     "eidos-estimation/rvv",
     "simd",
     "eidos-aruco/rvv",
+    "eidos-calibration/rvv",
     "eidos-color/rvv",
     "eidos-contour/rvv",
     "eidos-detectors/rvv",
@@ -112,6 +116,7 @@ rvv = [
     "eidos-filter/rvv",
     "eidos-frame/rvv",
     "eidos-geometry/rvv",
+    "eidos-mapping/rvv",
     "eidos-mask/rvv",
     "eidos-depth/rvv",
     "eidos-motion/rvv",
@@ -120,6 +125,7 @@ rvv = [
 ]
 x86 = [
     "eidos-aruco/x86",
+    "eidos-calibration/x86",
     "eidos-color/x86",
     "eidos-contour/x86",
     "eidos-detectors/x86",
@@ -128,6 +134,7 @@ x86 = [
     "eidos-filter/x86",
     "eidos-frame/x86",
     "eidos-geometry/x86",
+    "eidos-mapping/x86",
     "eidos-mask/x86",
     "eidos-depth/x86",
     "eidos-motion/x86",

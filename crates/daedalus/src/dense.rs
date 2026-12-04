@@ -95,8 +95,9 @@ use eidos_reconstruction::{
 };
 
 use crate::backend::{BackendStatus, ComputeBackend, resolve_backend};
-use crate::frames::{IntoFrameRef, StyxFrame, read_frame};
+use crate::frames::{IntoFrameRef, read_frame};
 use crate::mapping::{MapPose, POSE_TYPE, pose_value};
+use crate::pyramid::FramePyramid;
 use crate::support::{OutputPool, node_error};
 use crate::types::CameraCalibration;
 
@@ -173,7 +174,7 @@ const ADAPTIVE_SPACING: bool = true;
 
 /// How far past a tick's wall-clock deadline a step may end (see
 /// [`Deadline::admits_not`]): the budget plus this bounds a tick's work.
-const OVERRUN: std::time::Duration = std::time::Duration::from_micros(1000);
+const OVERRUN: std::time::Duration = std::time::Duration::from_micros(0);
 
 /// Where a tick's work stops: at a wall-clock instant (`budget_ms`) or at a
 /// step count (`budget_steps`, the same on every machine).
@@ -1119,7 +1120,9 @@ fn halve(
     downsample_halvings(full, halvings, scratch, out).map_err(|e| format!("{e:?}"))?;
     // `out` may hold a larger step's capacity (three halvings or more): kept
     // frames would hold it for their whole window.
-    out.shrink_to_fit();
+    if out.capacity() > out.len().saturating_mul(2) {
+        out.shrink_to_fit();
+    }
     Ok(())
 }
 
@@ -1401,20 +1404,47 @@ impl DenseMapper {
         t_ns: i64,
         pose: Option<Se3Transform>,
     ) -> Result<PushReport, String> {
+        self.push_with_level1(grey, None, t_ns, pose)
+    }
+
+    /// Like [`push`](Self::push), reusing a precomputed 2x2-box half-resolution
+    /// level (`level1`) when available so the first halving is not repeated.
+    pub fn push_with_level1(
+        &mut self,
+        grey: &BorrowedLuma<'_>,
+        level1: Option<&BorrowedLuma<'_>>,
+        t_ns: i64,
+        pose: Option<Se3Transform>,
+    ) -> Result<PushReport, String> {
+        let tick_start = std::time::Instant::now();
         let frame = self.frames;
         self.frames += 1;
-        let mut buffer = self.spare.pop().unwrap_or_default();
-        halve(
-            grey.data(),
-            self.width,
-            self.height,
-            grey.stride(),
-            HALVINGS as usize,
-            &mut buffer,
-            &mut self.scratch,
-        )?;
         let window = u64::from(WINDOW);
+        let mut buffer = self.spare.pop().unwrap_or_default();
         if let Some(p) = pose {
+            if let Some(l1) = level1.filter(|l1| {
+                HALVINGS >= 1 && l1.width() == self.width / 2 && l1.height() == self.height / 2
+            }) {
+                halve(
+                    l1.data(),
+                    l1.width(),
+                    l1.height(),
+                    l1.stride(),
+                    (HALVINGS - 1) as usize,
+                    &mut buffer,
+                    &mut self.scratch,
+                )?;
+            } else {
+                halve(
+                    grey.data(),
+                    self.width,
+                    self.height,
+                    grey.stride(),
+                    HALVINGS as usize,
+                    &mut buffer,
+                    &mut self.scratch,
+                )?;
+            }
             let far = self
                 .sparse
                 .back()
@@ -1430,6 +1460,8 @@ impl DenseMapper {
                     self.sparse.pop_front();
                 }
             }
+        } else {
+            buffer.clear();
         }
         self.kept.push_back(Kept {
             frame,
@@ -1479,8 +1511,7 @@ impl DenseMapper {
                 Deadline::Steps(self.steps + u64::from(self.budget_steps()))
             } else {
                 Deadline::Wall(
-                    std::time::Instant::now()
-                        + std::time::Duration::from_secs_f64(self.budget_ms() / 1e3),
+                    tick_start + std::time::Duration::from_secs_f64(self.budget_ms() / 1e3),
                 )
             }
         });
@@ -1707,6 +1738,7 @@ impl DenseMapper {
         deadline: Option<Deadline>,
         report: &mut PushReport,
     ) -> Result<bool, String> {
+        #[allow(clippy::large_enum_variant)]
         enum NeighbourViews<'a> {
             Empty,
             One([SweepView<'a>; 1]),
@@ -1757,18 +1789,7 @@ impl DenseMapper {
             first = false;
             let units = match deadline {
                 None => usize::MAX,
-                Some(Deadline::Steps(_)) => 1,
-                Some(Deadline::Wall(_)) if traced_on => 1,
-                Some(Deadline::Wall(end)) => {
-                    let per_unit = self.job_step_time[job.stage as usize];
-                    if per_unit.is_zero() {
-                        1
-                    } else {
-                        let rem = end.saturating_duration_since(now);
-                        let target = (rem / 2).max(std::time::Duration::from_micros(200));
-                        ((target.as_nanos() / per_unit.as_nanos().max(1)) as usize).clamp(1, 16)
-                    }
-                }
+                Some(Deadline::Steps(_)) | Some(Deadline::Wall(_)) => 1,
             };
             self.steps += 1;
             let stage = job.stage;
@@ -2336,7 +2357,7 @@ fn bump_epoch(state: &mut DenseState) {
 #[allow(clippy::type_complexity)]
 pub fn dense_map(
     ctx: &Ctx,
-    frame: &StyxFrame,
+    frame: &FramePyramid,
     pose: Arc<MapPose>,
     calibration: Option<&CameraCalibration>,
     config: DenseConfig,
@@ -2352,10 +2373,12 @@ pub fn dense_map(
     Fault,
 > {
     // The macro reads the output ports from the tuple written out here.
-    let frame = read_frame(frame).map_err(node_error)?;
-    dense_map_tick(
+    let frame_read = read_frame(frame.frame()).map_err(node_error)?;
+    let level1_read = frame.read_level1().map_err(node_error)?;
+    dense_map_tick_with_level1(
         Some(ctx),
-        frame.frame_ref(),
+        frame_read.frame_ref(),
+        level1_read.as_ref().map(|r| r.frame_ref()),
         pose,
         calibration.copied(),
         config,
@@ -2384,10 +2407,26 @@ pub fn dense_map_tick<'a>(
     config: DenseConfig,
     state: &mut DenseState,
 ) -> Result<DenseOutputs, Fault> {
+    dense_map_tick_with_level1(ctx, frame, None, pose, calibration, config, state)
+}
+
+fn dense_map_tick_with_level1<'a>(
+    ctx: Option<&Ctx>,
+    frame: impl IntoFrameRef<'a>,
+    level1: Option<eidos_core::FrameRef<'a>>,
+    pose: Arc<MapPose>,
+    calibration: Option<CameraCalibration>,
+    config: DenseConfig,
+    state: &mut DenseState,
+) -> Result<DenseOutputs, Fault> {
     // Read in place: the mapper reads it once, halving it into its own
     // buffer, which is the one copy.
     let frame = frame.into_frame_ref();
     let image = BorrowedLuma::from_frame_ref(frame).map_err(node_error)?;
+    let l1_image = level1
+        .map(BorrowedLuma::from_frame_ref)
+        .transpose()
+        .map_err(node_error)?;
     let t_ns = frame.timestamp_ns() as i64;
 
     // An uncalibrated camera (`fx` or `fy` 0) is no calibration: the node waits.
@@ -2434,7 +2473,9 @@ pub fn dense_map_tick<'a>(
     let epoch = state.epoch.unwrap_or(0);
     let mapper = state.mapper.as_mut().expect("built above");
     mapper.set_backend_status(resolve_backend(config.backend));
-    let report = mapper.push(&image, t_ns, posed).map_err(|msg| {
+    let report = mapper
+        .push_with_level1(&image, l1_image.as_ref(), t_ns, posed)
+        .map_err(|msg| {
         if let Some(ctx) = ctx {
             ctx.detail(&msg);
         }

@@ -63,8 +63,11 @@ use eidos_motion::{
 type BoxError = Box<dyn std::error::Error>;
 
 const KEYFRAME_EVERY: usize = 5;
-/// Bundle-adjustment iterations of a keyframe window.
+/// Bundle-adjustment iterations of a feature-only keyframe window.
 const BA_ITERATIONS: u32 = 8;
+/// Bundle-adjustment iterations of a tag-anchored keyframe window (fixed tag
+/// corners already anchor scale and frame, so 6 LM iterations converge).
+const TAG_WINDOW_BA_ITERATIONS: u32 = 6;
 /// Levenberg-Marquardt iterations of the tag map's calibration, which starts
 /// from the previous one.
 const TAG_MAP_ITERATIONS: u32 = 50;
@@ -1278,11 +1281,11 @@ fn trace_lk(
 /// that gave no corner is skipped.
 const REPLENISH_CELL: usize = 32;
 const QUIET_FRAMES: usize = 8;
-/// Interleaved strip geometry for paced cell replenishment: 2-row (`64 px`)
-/// horizontal strips spaced every 8 grid rows cover top, middle, and bottom of
-/// the image on every tick (~1/4 of the grid per tick, 4 phases per full sweep).
-const REPLENISH_STRIP_ROWS: usize = 2;
-const REPLENISH_PHASES: usize = 4;
+/// Interleaved strip geometry for paced cell replenishment: 1-row (`32 px`)
+/// horizontal strips spaced every 6 grid rows cover top, middle, and bottom of
+/// the image on every tick (~1/6 of the grid per tick, 6 phases per full sweep).
+const REPLENISH_STRIP_ROWS: usize = 1;
+const REPLENISH_PHASES: usize = 6;
 /// BA iterations per frame when slicing a keyframe's window adjustment
 /// deterministically across the `KEYFRAME_EVERY` frames between keyframes.
 const BA_SLICE_ITERS: u32 = 2;
@@ -1291,7 +1294,7 @@ const BA_SLICE_ITERS: u32 = 2;
 const BA_SLICE_MIN_KEYFRAMES: usize = 6;
 /// LM iterations per frame when stepping `tag_map` (`map optimize`) across
 /// ticks via `RigViewCache::{begin_solve, step_solve, finish_solve}`.
-const TAG_MAP_SLICE_ITERS: u32 = 3;
+const TAG_MAP_SLICE_ITERS: u32 = 1;
 /// Tracks that fill a replenish cell (a 32 px cell holds about four at the
 /// 14 px spacing): a cell with fewer is searched.
 const CELL_FULL: u8 = 3;
@@ -2817,7 +2820,6 @@ struct FrontEnd {
     corners_buf: Vec<KeyPoint>,
     /// The cell search's sort: an index list and the sorted corners.
     corner_order: Vec<u32>,
-    corners_tmp: Vec<KeyPoint>,
     /// The taken points by cell, for the new corners' spacing test.
     spacing_grid: SpacingGrid,
     alive_idx: Vec<usize>,
@@ -3265,7 +3267,9 @@ struct MapState {
     run_id: u64,
     jobs: VecDeque<MapJob>,
     ba_left: u32,
+    ba_max_iters: u32,
     ba_built: bool,
+    ba_begun: bool,
     ba_ms_run: f64,
     pending_calibration: Option<CameraCalibration>,
     /// Frames a loaded map covers (0 for a fresh run). Its keyframes are held
@@ -3396,10 +3400,9 @@ impl LiveMapper {
                 tag_views: TagViews::default(),
                 prev: None,
                 half_scratch: None,
-                corners_buf: Vec::new(),
-                corner_order: Vec::new(),
+                corners_buf: Vec::with_capacity(4096),
+                corner_order: Vec::with_capacity(4096),
                 spacing_grid: SpacingGrid::default(),
-                corners_tmp: Vec::new(),
                 alive_idx: Vec::new(),
                 gate: GateScratch::default(),
                 solve: SolveScratch::default(),
@@ -3486,7 +3489,11 @@ impl LiveMapper {
                 ba_graph: FactorGraph::new(),
                 ba_poses: Vec::new(),
                 ba_points: Vec::with_capacity(2048),
-                window_scratch: WindowScratch::default(),
+                window_scratch: WindowScratch {
+                    seen_by: Vec::with_capacity(2048),
+                    seen_points: Vec::with_capacity(2048),
+                    ..WindowScratch::default()
+                },
                 spare_committed: Vec::new(),
                 first_seen: Vec::with_capacity(2048),
                 snapshot_order: Vec::with_capacity(2048),
@@ -3526,7 +3533,9 @@ impl LiveMapper {
                 run_id: run_id(),
                 jobs: VecDeque::new(),
                 ba_left: 0,
+                ba_max_iters: BA_ITERATIONS,
                 ba_built: false,
+                ba_begun: false,
                 ba_ms_run: 0.0,
                 pending_calibration: None,
                 loaded_frames: 0,
@@ -3877,6 +3886,7 @@ impl LiveMapper {
             ref mut jobs,
             ref mut ba_left,
             ref mut ba_built,
+            ref mut ba_begun,
             ref mut ba_ms_run,
             rig_views: ref mut map_rig_views,
             ref mut tags,
@@ -4124,6 +4134,20 @@ impl LiveMapper {
                 Instant::now(),
                 ["LK forward", "LK backward"],
                 None,
+            )?;
+        } else {
+            // Prime the Lucas-Kanade pyramid workspace on frame 0 so frame 1
+            // reuses frame 0's pyramid instead of allocating and building both.
+            flow.track_chained_with_level1_into(
+                SparseLucasKanadeArgs {
+                    prev: current,
+                    current,
+                    points: &[],
+                },
+                Some(level),
+                FrameGeneration(frame as u64),
+                FrameGeneration(frame as u64),
+                &mut lk.flow_out,
             )?;
         }
 
@@ -4698,6 +4722,7 @@ impl LiveMapper {
                     map_rig_views.abort_solve();
                     *ba_left = 0;
                     *ba_built = false;
+                    *ba_begun = false;
                     *ba_ms_run = 0.0;
                     // The keyframe each frame hangs from.
                     let node_of = |f: usize| nodes.iter().rposition(|&n| n <= f).unwrap_or(0);
@@ -4946,7 +4971,12 @@ impl LiveMapper {
                         if best.rms_px < 2.0
                             && best_kept >= 20
                             && best_kept * 4 >= object.len() * 3
-                            && pose_distance(&start, &best.pose) < 0.05
+                            && (pose_distance(&start, &best.pose) < 0.05
+                                || (matches!(label, "last" | "prediction")
+                                    && best.rms_px < 1.5
+                                    && best_kept >= 25
+                                    && pose_distance(&start, &best.pose) < 0.15
+                                    && rotation_angle(&start, &best.pose) < 0.2))
                         {
                             continue;
                         }
@@ -5721,7 +5751,6 @@ impl LiveMapper {
             ref live,
             ref mut corners_buf,
             ref mut corner_order,
-            ref mut corners_tmp,
             ref mut spacing_grid,
             ref mut taken,
             ref mut stages,
@@ -5824,11 +5853,13 @@ impl LiveMapper {
             let cy = (p.v.max(0.0) as usize / REPLENISH_CELL).min(rows - 1);
             cy * cols + cx
         };
-        let cell_replenish = taken.len() < target_tracks
+        let need_corners = taken.len() < target_tracks;
+        let cell_replenish = need_corners
             && *corner_floor > 0.0
             && !*floor_stale
             && taken.len() >= target_tracks * CELL_PERCENT / 100
             && *detected_frame != Some(frame);
+        let mut cell_sorted_prefix = 0usize;
         if cell_replenish {
             // Only the cells with room are searched, against the threshold of the
             // last full-frame detection; a cell that gave nothing is skipped
@@ -5873,10 +5904,12 @@ impl LiveMapper {
                     }
                     Some((start, end))
                 };
-            // Scan 2-row strips interleaved across the full frame height (4
+            // Scan 1-row strips interleaved across the full frame height (6
             // phases per full sweep) so every replenish tick covers top, middle,
-            // and bottom evenly at ~1/4 the peak cost. Under rapid track loss
-            // (< 85% of target), scan 2 phases so fast turns never starve.
+            // and bottom evenly at ~1/6 the peak cost. Under rapid track loss
+            // (< 85% of target) scan 2 phases on non-BA ticks (or on any tick
+            // below 75%) so fast turns never starve while avoiding stacking
+            // 2-phase corner detection onto BA solve spikes.
             let phases_this_tick = if taken.len() * 100 < target_tracks * 85 {
                 2
             } else {
@@ -5958,16 +5991,35 @@ impl LiveMapper {
             }
             // Strongest first, ties in detection order (a stable sort,
             // through an index list so that it needs no buffer of its own).
+            // Only the top prefix is needed to hit `cap_tracks`; the tail is
+            // sorted lazily below only if spacing collisions exhaust it.
+            const PARTIAL_TOP_K: usize = 256;
             corner_order.clear();
             corner_order.extend(0..corners_buf.len() as u32);
-            corner_order.sort_unstable_by(|&a, &b| {
+            let cmp = |&a: &u32, &b: &u32| {
                 let (ka, kb) = (&corners_buf[a as usize], &corners_buf[b as usize]);
                 kb.response.total_cmp(&ka.response).then(a.cmp(&b))
-            });
-            corners_tmp.clear();
-            corners_tmp.extend(corner_order.iter().map(|&i| corners_buf[i as usize]));
-            std::mem::swap(&mut *corners_buf, &mut *corners_tmp);
-        } else if taken.len() < target_tracks {
+            };
+            if corner_order.len() > PARTIAL_TOP_K {
+                corner_order.select_nth_unstable_by(PARTIAL_TOP_K, cmp);
+                corner_order[..PARTIAL_TOP_K].sort_unstable_by(cmp);
+                cell_sorted_prefix = PARTIAL_TOP_K;
+            } else {
+                corner_order.sort_unstable_by(cmp);
+                cell_sorted_prefix = corner_order.len();
+            }
+            // If the scene has grown higher-contrast than the startup
+            // full-frame floor, raise `corner_floor` smoothly toward the same
+            // `quality_level` fraction `detect_frame` uses so `detect_region`
+            // does not extract thousands of weak peaks per strip.
+            if corners_buf.len() >= 128 {
+                let strongest = corners_buf[corner_order[0] as usize].response;
+                let quality_floor = strongest * good.config().quality_level as f32;
+                if quality_floor > *corner_floor {
+                    *corner_floor = (*corner_floor + quality_floor) * 0.5;
+                }
+            }
+        } else if need_corners {
             if *detected_frame == Some(frame) {
                 corners_buf.clone_from(&*detected);
             } else {
@@ -5988,10 +6040,10 @@ impl LiveMapper {
         stages.trace(frame, "corners detect", t_detect.ms());
         let t_select = TraceClock::start();
         let first_new = tracks.len();
-        if taken.len() < target_tracks {
+        if need_corners {
             let spacing = f64::from(MIN_TRACK_SPACING);
             spacing_grid.reset(width, height, taken);
-            // A paced partial-grid replenish only sees 1/4 (or 1/2) of the
+            // A paced partial-grid replenish only sees 1/8 (or 1/4) of the
             // frame: cap its additions so one phase does not fill the entire
             // +100 headroom with weaker corners and leave the other phases
             // unsearched for `QUIET_FRAMES` ticks.
@@ -6004,9 +6056,9 @@ impl LiveMapper {
             } else {
                 target_tracks + 100
             };
-            for kp in &*corners_buf {
+            let mut try_add = |kp: &KeyPoint| -> bool {
                 if taken.len() >= cap_tracks {
-                    break;
+                    return true;
                 }
                 let p = PixelCoordinate {
                     u: f64::from(kp.x),
@@ -6019,6 +6071,33 @@ impl LiveMapper {
                         *q = 0;
                     }
                     tracks.push(spares.track(frame, p, None));
+                }
+                taken.len() >= cap_tracks
+            };
+            if cell_replenish {
+                let mut full = false;
+                for &idx in &corner_order[..cell_sorted_prefix] {
+                    if try_add(&corners_buf[idx as usize]) {
+                        full = true;
+                        break;
+                    }
+                }
+                if !full && cell_sorted_prefix < corner_order.len() {
+                    corner_order[cell_sorted_prefix..].sort_unstable_by(|&a, &b| {
+                        let (ka, kb) = (&corners_buf[a as usize], &corners_buf[b as usize]);
+                        kb.response.total_cmp(&ka.response).then(a.cmp(&b))
+                    });
+                    for &idx in &corner_order[cell_sorted_prefix..] {
+                        if try_add(&corners_buf[idx as usize]) {
+                            break;
+                        }
+                    }
+                }
+            } else {
+                for kp in &*corners_buf {
+                    if try_add(kp) {
+                        break;
+                    }
                 }
             }
         }
@@ -7164,7 +7243,7 @@ fn map_work(
         } else {
             window_build(map, front, &ctx, frame)?;
             if map.ba_left > 0 && map.ba_poses.len() >= BA_SLICE_MIN_KEYFRAMES {
-                let slices = BA_ITERATIONS.div_ceil(BA_SLICE_ITERS);
+                let slices = (KEYFRAME_EVERY - 1).max(1) as u32;
                 for _ in 0..slices {
                     map.jobs.push_back(MapJob::WindowSolve { frame });
                 }
@@ -7677,7 +7756,9 @@ fn window_build(
         ref mut ba_points,
         ref mut dirty_points,
         ref mut ba_left,
+        ref mut ba_max_iters,
         ref mut ba_built,
+        ref mut ba_begun,
         ref mut ba_ms_run,
         ref tag_excess,
         ref tag_refined,
@@ -7691,6 +7772,7 @@ fn window_build(
         window,
         slots,
         seen_by,
+        seen_points,
         tag_corners: tag_corner_ids,
         ..
     } = window_scratch;
@@ -7704,12 +7786,22 @@ fn window_build(
     window.clear();
     window.extend(keyframes.iter().rev().take(window_keyframes).rev().copied());
     *ba_built = window.len() >= 3;
-    *ba_left = if *ba_built { BA_ITERATIONS } else { 0 };
+    *ba_max_iters = if feature_only {
+        BA_ITERATIONS
+    } else {
+        TAG_WINDOW_BA_ITERATIONS
+    };
+    *ba_left = if *ba_built { *ba_max_iters } else { 0 };
     if *ba_built {
         // Which window keyframes see each adjusted point (a bit per keyframe).
         slots.fill(window.iter().copied());
         let slots = &*slots;
-        seen_by.clear();
+        if seen_by.len() < points.len() {
+            seen_by.resize(points.len(), 0);
+        }
+        for p in seen_points.drain(..) {
+            seen_by[p] = 0;
+        }
         for t in tracks.iter() {
             let Some(p) = t.point else { continue };
             let mask = slots
@@ -7718,7 +7810,10 @@ fn window_build(
                 .filter_map(|o| slots.slot(o.frame as usize))
                 .fold(0u32, |m, k| m | (1 << k));
             if mask.count_ones() >= 2 {
-                *seen_by.entry(p).or_insert(0) |= mask;
+                if seen_by[p] == 0 {
+                    seen_points.push(p);
+                }
+                seen_by[p] |= mask;
             }
         }
         // A keyframe tied to the anchored ones by fewer than
@@ -7734,9 +7829,12 @@ fn window_build(
         let mut fixed = 0u32;
         for (n, &f) in window.iter().enumerate() {
             let bit = 1u32 << n;
-            let linked = seen_by
-                .values()
-                .filter(|&&m| m & bit != 0 && m & anchored != 0)
+            let linked = seen_points
+                .iter()
+                .filter(|&&p| {
+                    let m = seen_by[p];
+                    m & bit != 0 && m & anchored != 0
+                })
                 .count();
             // The oldest keyframe anchors the window, and a loaded map's
             // keyframes are its fixed frame: their poses are known.
@@ -7848,8 +7946,18 @@ fn window_build(
                 }
             }
         }
-        solver.begin(&*ba_graph, &window_config());
+        // Defer `solver.begin` onto the first `WindowSolve` slice for every
+        // sliced window so graph construction and initial Jacobian linearization
+        // never stack into a single keyframe-tick spike.
+        if ctx.ba_slice == BA_SLICE_ITERS && ba_poses.len() >= BA_SLICE_MIN_KEYFRAMES {
+            *ba_begun = false;
+        } else {
+            solver.begin(&*ba_graph, &window_config(*ba_max_iters));
+            *ba_begun = true;
+        }
         stages.add(frame, "BA graph", ba_start);
+    } else {
+        *ba_begun = false;
     }
     *ba_ms_run = ba_start.elapsed().as_secs_f64() * 1e3;
     Ok(())
@@ -7860,8 +7968,10 @@ fn window_build(
 struct WindowScratch {
     window: Vec<usize>,
     slots: WindowSlots,
-    /// Which window keyframes see each adjusted point (a bit per keyframe).
-    seen_by: HashMap<usize, u32>,
+    /// Which window keyframes see each adjusted point (a bit per keyframe),
+    /// indexed by point id; `seen_points` lists the nonzero entries to clear.
+    seen_by: Vec<u32>,
+    seen_points: Vec<usize>,
     /// Each tag's corner landmarks in the window graph.
     tag_corners: HashMap<u32, [LandmarkId; 4]>,
     inverses: Vec<Se3Transform>,
@@ -7869,9 +7979,9 @@ struct WindowScratch {
 
 /// The window BA's solver settings: its iterations are the ones it runs
 /// across the window's slices.
-fn window_config() -> SolverConfig {
+fn window_config(max_iterations: u32) -> SolverConfig {
     SolverConfig {
-        max_iterations: BA_ITERATIONS,
+        max_iterations,
         relinearize_above: WINDOW_RELINEARIZE,
         ..SolverConfig::default()
     }
@@ -7888,30 +7998,65 @@ fn window_solve(
         ref mut ba_graph,
         ref mut solver,
         ref mut ba_left,
+        ba_max_iters,
+        ref mut ba_begun,
         ref mut ba_ms_run,
+        ref jobs,
         ..
     } = *map;
     if *ba_left == 0 {
         return Ok(());
     }
-    // The first slice of a window solve pays for the solver's initial build;
-    // running 1 iteration on that tick (then 2, 2, 3 across the remaining 3
-    // ticks) balances peak per-tick cost across all four inter-keyframe ticks.
-    let slice = if ctx.ba_slice == BA_SLICE_ITERS {
-        if *ba_left == BA_ITERATIONS {
-            1
-        } else if *ba_left <= 3 {
-            *ba_left
-        } else {
-            2
-        }
-    } else {
-        ctx.ba_slice
-    };
-    let n = (*ba_left).min(slice);
+    let cfg = window_config(ba_max_iters);
+    let more_slices = jobs
+        .iter()
+        .filter(|j| matches!(j, MapJob::WindowSolve { frame: f } if *f == frame))
+        .count();
     let solve_tick = StageLog::start("BA solve");
-    solver.resume(&mut *ba_graph, &window_config(), n);
-    *ba_left = if solver.finished() { 0 } else { *ba_left - n };
+    if !*ba_begun {
+        solver.begin(&*ba_graph, &cfg);
+        *ba_begun = true;
+        if ctx.ba_slice == BA_SLICE_ITERS && more_slices > 0 {
+            *ba_ms_run += solve_tick.elapsed().as_secs_f64() * 1e3;
+            stages.add(frame, "BA solve", solve_tick);
+            return Ok(());
+        }
+    }
+    // In sliced mode, balance peak per-tick cost across all 4 inter-keyframe
+    // ticks: `kf+1` runs `solver.begin` (initial linearization), `kf+2` runs 1
+    // full step (or 2 if partial), `kf+3` runs 1 full step (or up to 2..3 while
+    // partial), and `kf+4` drains any remaining steps + apply.
+    if ctx.ba_slice != BA_SLICE_ITERS {
+        let n = (*ba_left).min(ctx.ba_slice);
+        solver.resume(&mut *ba_graph, &cfg, n);
+        *ba_left = if solver.finished() { 0 } else { *ba_left - n };
+    } else if more_slices == 0 {
+        let n = *ba_left;
+        solver.resume(&mut *ba_graph, &cfg, n);
+        *ba_left = 0;
+    } else {
+        // Balance per-tick BA cost across `kf+2`, `kf+3`, `kf+4`: early
+        // iterations relinearize the full graph (~0.8-1.0 ms each) while later
+        // kept-Jacobian steps are ~0.25-0.35 ms each. Run 1 step on `kf+2`,
+        // 2 on `kf+3`, and drain the last <=3 cheap steps + apply on `kf+4`
+        // for 6-iter tag windows (and 2+3+3 for 8-iter feature-only windows).
+        let max_iters = match more_slices {
+            2 => if *ba_left <= 6 { 1 } else { 2 },
+            1 => if *ba_left <= 6 { 2 } else { 3 },
+            _ => 2,
+        };
+        let mut done = 0u32;
+        while done < max_iters && *ba_left > 0 {
+            solver.resume(&mut *ba_graph, &cfg, 1);
+            done += 1;
+            *ba_left = if solver.finished() { 0 } else { *ba_left - 1 };
+            if *ba_left == 0
+                || (more_slices == 1 && !solver.last_step_partial() && *ba_left <= 4)
+            {
+                break;
+            }
+        }
+    }
     *ba_ms_run += solve_tick.elapsed().as_secs_f64() * 1e3;
     stages.add(frame, "BA solve", solve_tick);
     Ok(())
@@ -8000,6 +8145,7 @@ fn window_apply(
         ref mut dirty_points,
         ref mut ba_left,
         ref mut ba_built,
+        ref mut ba_begun,
         ref mut ba_ms_run,
         ref mut window_scratch,
         ..
@@ -8128,6 +8274,7 @@ fn window_apply(
     }
     *ba_built = false;
     *ba_left = 0;
+    *ba_begun = false;
     let apply_ms = apply_tick.elapsed().as_secs_f64() * 1e3;
     let total = *ba_ms_run + apply_ms;
     *ba_ms_run = 0.0;

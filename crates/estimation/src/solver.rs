@@ -350,6 +350,10 @@ pub struct Solver {
     refresh: Vec<usize>,
     touched: Vec<usize>,
     touched_mark: Vec<bool>,
+    /// Whether the most recent iteration in [`Self::resume`] took the cheap
+    /// partial-linearization path and was accepted (no full relinearization or
+    /// Schur rebuild).
+    last_step_partial: bool,
 }
 
 /// An enabled reprojection as the kept steps walk it: its factor, its
@@ -392,6 +396,12 @@ impl Solver {
         self.run.as_ref().is_none_or(|run| run.done)
     }
 
+    /// Whether the most recent iteration took the cheap partial-linearization
+    /// path and was accepted (no full relinearization or Schur rebuild).
+    pub fn last_step_partial(&self) -> bool {
+        self.last_step_partial
+    }
+
     /// Optimises the graph's free variables in place.
     pub fn solve(&mut self, graph: &mut FactorGraph, config: &SolverConfig) -> SolveReport {
         self.begin(graph, config);
@@ -403,6 +413,7 @@ impl Solver {
     /// the config its method, damping and tolerances.
     pub fn begin(&mut self, graph: &FactorGraph, config: &SolverConfig) {
         self.history.clear();
+        self.last_step_partial = false;
         let reused = self.prepare(graph, config);
         let unknowns = self.system.scalar_dim() + 3 * self.landmarks;
         let (initial_cost, initial_invalid) = linearize_into(
@@ -460,6 +471,10 @@ impl Solver {
         } else if unknowns == 0 {
             run.report.termination = Termination::NoVariables;
             run.done = true;
+        } else {
+            self.linearize_all(graph);
+            run.linearized = true;
+            run.max_gradient = self.max_gradient();
         }
         self.run = Some(run);
     }
@@ -511,6 +526,9 @@ impl Solver {
                     report.termination = Termination::GradientTolerance;
                     break;
                 }
+            } else if report.iterations == 0 && max_gradient <= config.gradient_tolerance {
+                report.termination = Termination::GradientTolerance;
+                break;
             }
             report.iterations += 1;
             let mut record = IterationRecord {
@@ -526,6 +544,7 @@ impl Solver {
                 self.solve_step(lambda)
             };
             if !solved {
+                self.last_step_partial = false;
                 // The sums are redone at the next damping.
                 self.schur_current = false;
                 self.history.push(record);
@@ -579,6 +598,7 @@ impl Solver {
                 && decrease > 0.0
                 && (!lm || ratio > 0.0);
             record.accepted = accepted;
+            self.last_step_partial = partial && accepted;
             self.history.push(record);
             if !accepted {
                 // At a minimum the step changes the cost only by rounding
@@ -988,8 +1008,8 @@ impl Solver {
         }
         self.lin = lins;
         if self.keep {
-            for i in 0..self.kept_reps.len() {
-                self.kept_depth[i] = self.camera_depth(graph, i);
+            for (i, rep) in self.kept_reps.iter().enumerate() {
+                self.kept_depth[i] = self.lin.reprojections[rep.index as usize].depth;
             }
         }
         // Marquardt's scaling from the undamped diagonal.
@@ -1299,33 +1319,6 @@ impl Solver {
         (refresh, cost)
     }
 
-    /// Kept reprojection `i`'s point depth in its camera at the graph's values.
-    fn camera_depth(&self, graph: &FactorGraph, i: usize) -> f64 {
-        let f = self.kept_reps[i].factor as usize;
-        let FactorKind::Reprojection {
-            pose,
-            camera,
-            landmark,
-            ..
-        } = graph.factors[f].kind
-        else {
-            return 1.0;
-        };
-        let (pose, point) = (&graph.poses[pose], graph.landmarks[landmark]);
-        let (r_wb, t_wb) = (pose.rotation.m, pose.translation);
-        let d = [point[0] - t_wb.x, point[1] - t_wb.y, point[2] - t_wb.z];
-        let mut p_b = [0.0; 3];
-        for (k, value) in p_b.iter_mut().enumerate() {
-            *value = r_wb[0][k] * d[0] + r_wb[1][k] * d[1] + r_wb[2][k] * d[2];
-        }
-        let body = &graph.cameras[camera].body_from_camera;
-        let (r_bc, t_bc) = (body.rotation.m, body.translation);
-        let e = [p_b[0] - t_bc.x, p_b[1] - t_bc.y, p_b[2] - t_bc.z];
-        let z = r_bc[0][2] * e[0] + r_bc[1][2] * e[1] + r_bc[2][2] * e[2];
-        // Behind or at the camera: refreshed at any move.
-        z.max(1e-6)
-    }
-
     /// The cost and invalid count at the trial values of a kept step: the
     /// predicted terms plus the listed reprojections' (evaluated, no
     /// Jacobians) and the general factors' (linearized in full).
@@ -1491,7 +1484,6 @@ impl Solver {
             }
             self.kept_weight[f] = 0.0;
             self.kept_motion[i] = 0.0;
-            self.kept_depth[i] = self.camera_depth(graph, i);
             let valid = linearize_reprojection(
                 factor,
                 &graph.poses,
@@ -1500,6 +1492,7 @@ impl Solver {
                 true,
                 &mut lins.reprojections[k],
             );
+            self.kept_depth[i] = lins.reprojections[k].depth;
             lins.valid[f] = valid;
             if !valid {
                 continue;

@@ -865,7 +865,7 @@ impl LucasKanadeWorkspace {
                     &mut level.prev,
                 )?;
             }
-            level.lazy_derivatives = index <= 1;
+            level.lazy_derivatives = true;
             if !level.lazy_derivatives {
                 let Level {
                     width,
@@ -1371,6 +1371,30 @@ fn sample_prev_patch(
     patch: &mut Patch,
 ) -> (f32, f32, f32) {
     let (width, height, size) = (level.width, level.height, window.size);
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if size == 11
+        && level.lazy_derivatives
+        && x0 >= 1
+        && y0 >= 1
+        && (x0 as usize + 12) < width
+        && (y0 as usize + 12) < height
+    {
+        let origin = (y0 as usize - 1) * level.prev_stride + (x0 as usize - 1);
+        let (xx, xy, yy) = neon::prepare_window_11(
+            level.prev,
+            level.prev_stride,
+            origin,
+            weights,
+            &mut patch.values,
+            &mut patch.dx,
+            &mut patch.dy,
+        );
+        return (
+            xx as f32 * GRADIENT_SCALE,
+            xy as f32 * GRADIENT_SCALE,
+            yy as f32 * GRADIENT_SCALE,
+        );
+    }
     let taps = size + 1;
     let inside = window_inside(x0, y0, size, width, height);
     let (values, stride, origin) = if inside {

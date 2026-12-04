@@ -1103,6 +1103,7 @@ fn map_tails(
         ports::MAP_TRAJECTORY,
         MAP_TRAJECTORY_TYPE_KEY,
     );
+    let mut live_config = live.config;
     if live.delta_outputs {
         b.to_host("live_map", "delta", ports::MAP_DELTA, MAP_DELTA_TYPE_KEY);
         b.to_host(
@@ -1111,8 +1112,13 @@ fn map_tails(
             ports::MAP_DELTA_LOG,
             MAP_DELTA_LOG_TYPE_KEY,
         );
+    } else {
+        // Neither `delta` nor `delta_log` is wired out: cap the log to its
+        // minimum (1) so `live_map` does not accumulate and re-copy up to 60
+        // ticks of points per frame for an unconnected output port.
+        live_config.delta_log_max_count = 1;
     }
-    set_mapping_config(b, "live_map", &live.config);
+    set_mapping_config(b, "live_map", &live_config);
     host_input(b, "live_map", "calibration", ports::CAMERA, camera);
     host_input(b, "live_map", ports::LAYOUT, ports::LAYOUT, &live.layout);
     host_input(

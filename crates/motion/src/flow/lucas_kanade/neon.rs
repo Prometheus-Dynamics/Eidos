@@ -23,13 +23,14 @@
 
 #[cfg(target_arch = "aarch64")]
 use core::arch::aarch64::{
-    int16x4_t, int16x8_t, int32x4_t, vabsq_s16, vaddl_u8, vaddq_s16, vaddq_s32, vaddq_u8,
-    vaddq_u16, vaddq_u32, vaddvq_s64, vaddvq_u32, vandq_s16, vcombine_s16, vcombine_u8, vdup_n_s16,
-    vdupq_n_s16, vdupq_n_s32, vdupq_n_s64, vdupq_n_u8, vdupq_n_u16, vdupq_n_u32, vget_high_s16,
-    vget_high_u8, vget_low_s16, vget_low_u8, vld1_u8, vld1q_s16, vld1q_u8, vld1q_u8_x4, vld2q_u8,
-    vmlal_s16, vmovl_u8, vmull_s16, vmulq_s16, vpadalq_s32, vpaddlq_u16, vqtbl4q_u8,
-    vreinterpretq_s16_u8, vreinterpretq_s16_u16, vreinterpretq_u16_s16, vrshrn_n_s32, vshrn_n_u16,
-    vst1q_s16, vst1q_u8, vsubq_s16,
+    int16x4_t, int16x8_t, int32x4_t, vabsq_s16, vadd_s16, vaddl_u8, vaddq_s16, vaddq_s32, vaddq_u8,
+    vaddq_u16, vaddq_u32, vaddvq_s64, vaddvq_u32, vand_s16, vandq_s16, vcombine_s16, vcombine_u8,
+    vdup_n_s16, vdupq_n_s16, vdupq_n_s32, vdupq_n_s64, vdupq_n_u8, vdupq_n_u16, vdupq_n_u32,
+    vext_s16, vextq_s16, vget_high_s16, vget_high_u8, vget_low_s16, vget_low_u8, vld1_s16,
+    vld1_u8, vld1q_s16, vld1q_u8, vld1q_u8_x4, vld2q_u8, vmlal_s16, vmovl_u8, vmul_s16,
+    vmull_s16, vmulq_s16, vpadalq_s32, vpaddlq_u16, vqtbl4q_u8, vreinterpretq_s16_u8,
+    vreinterpretq_s16_u16, vreinterpretq_u16_s16, vrshrn_n_s32, vshrn_n_u16, vst1_s16, vst1q_s16,
+    vst1q_u8, vsub_s16, vsubq_s16,
 };
 #[cfg(target_arch = "arm")]
 use eidos_frame::armv7::neon::{
@@ -196,6 +197,286 @@ macro_rules! row_pairs {
     }};
 }
 
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+#[inline]
+unsafe fn load_row_u8_12(p: *const u8) -> (int16x8_t, int16x4_t) {
+    // SAFETY: caller guarantees 12 readable bytes at `p`.
+    unsafe {
+        let lo = vreinterpretq_s16_u16(vmovl_u8(vld1_u8(p)));
+        let hi = vget_high_s16(vreinterpretq_s16_u16(vmovl_u8(vld1_u8(p.add(4)))));
+        (lo, hi)
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+#[inline]
+unsafe fn weighted4(
+    a: int16x4_t,
+    b: int16x4_t,
+    c: int16x4_t,
+    d: int16x4_t,
+    t: &Taps,
+) -> int32x4_t {
+    vaddq_s32(
+        vmlal_s16(vmull_s16(a, t.w00), b, t.w01),
+        vmlal_s16(vmull_s16(c, t.w10), d, t.w11),
+    )
+}
+
+/// Fused single-pass 11x11 window preparation for interior lazy-derivative
+/// windows: loads each of the 14 source rows once, computes Scharr derivatives,
+/// bilinearly interpolates `values`, `dx`, and `dy` into `out_*` (121 elements),
+/// and accumulates exact `(xx, xy, yy)` Gram sums in registers without touching
+/// intermediate tile buffers.
+#[cfg(target_arch = "aarch64")]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prepare_window_11(
+    src: &[u8],
+    stride: usize,
+    origin: usize,
+    w: Bilinear,
+    out_values: &mut [i16],
+    out_dx: &mut [i16],
+    out_dy: &mut [i16],
+) -> (i64, i64, i64) {
+    assert!(origin + 13 * stride + 14 <= src.len());
+    assert!(out_values.len() >= 121 && out_dx.len() >= 121 && out_dy.len() >= 121);
+    // SAFETY: NEON is AArch64 baseline; bounds verified above.
+    unsafe { prepare_window_11_neon(src, stride, origin, w, out_values, out_dx, out_dy) }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[allow(clippy::too_many_arguments)]
+#[target_feature(enable = "neon")]
+unsafe fn prepare_window_11_neon(
+    src: &[u8],
+    stride: usize,
+    origin: usize,
+    w: Bilinear,
+    out_values: &mut [i16],
+    out_dx: &mut [i16],
+    out_dy: &mut [i16],
+) -> (i64, i64, i64) {
+    let taps = unsafe { Taps::new(w) };
+    let sp = src.as_ptr();
+    let vp = out_values.as_mut_ptr();
+    let xp = out_dx.as_mut_ptr();
+    let yp = out_dy.as_mut_ptr();
+    let (three, ten) = (vdupq_n_s16(3), vdupq_n_s16(10));
+    let (three4, ten4) = (vdup_n_s16(3), vdup_n_s16(10));
+    let mask_hi3: [i16; 4] = [0, -1, -1, -1];
+    let mask3 = unsafe { vld1_s16(mask_hi3.as_ptr()) };
+
+    let load14 = |row_idx: usize| -> (int16x8_t, int16x8_t) {
+        // SAFETY: `row_idx <= 13`, `origin + 13 * stride + 14 <= src.len()`.
+        unsafe {
+            let p = sp.add(origin + row_idx * stride);
+            let lo = vreinterpretq_s16_u16(vmovl_u8(vld1_u8(p)));
+            let hi = vreinterpretq_s16_u16(vmovl_u8(vld1_u8(p.add(6))));
+            (lo, hi)
+        }
+    };
+
+    let (mut a_lo, mut a_hi) = load14(0);
+    let (mut m_lo, mut m_hi) = load14(1);
+
+    let (mut prev_p_lo, mut prev_p_hi) = (vdupq_n_s16(0), vdup_n_s16(0));
+    let (mut prev_dx_lo, mut prev_dx_hi) = (vdupq_n_s16(0), vdup_n_s16(0));
+    let (mut prev_dy_lo, mut prev_dy_hi) = (vdupq_n_s16(0), vdup_n_s16(0));
+
+    let (mut gxx_lo, mut gxx_hi, mut gxx_t) = (vdupq_n_s32(0), vdupq_n_s32(0), vdupq_n_s32(0));
+    let (mut gxy_lo, mut gxy_hi, mut gxy_t) = (vdupq_n_s32(0), vdupq_n_s32(0), vdupq_n_s32(0));
+    let (mut gyy_lo, mut gyy_hi, mut gyy_t) = (vdupq_n_s32(0), vdupq_n_s32(0), vdupq_n_s32(0));
+
+    for r in 0..12usize {
+        let (b_lo, b_hi) = load14(r + 2);
+        // Vertical Scharr on cols 0..8 and 6..14.
+        let s_lo = vaddq_s16(vmulq_s16(vaddq_s16(a_lo, b_lo), three), vmulq_s16(m_lo, ten));
+        let s_hi = vaddq_s16(vmulq_s16(vaddq_s16(a_hi, b_hi), three), vmulq_s16(m_hi, ten));
+        let d_lo = vsubq_s16(b_lo, a_lo);
+        let d_hi = vsubq_s16(b_hi, a_hi);
+
+        // Horizontal Scharr for cols 1..13 -> (lo8 = 1..9, hi4 = 9..13).
+        let s_8_13 = vextq_s16::<2>(s_hi, s_hi);
+        let d_8_13 = vextq_s16::<2>(d_hi, d_hi);
+        let dx_lo = vsubq_s16(vextq_s16::<2>(s_lo, s_8_13), s_lo);
+        let dy_lo = vaddq_s16(
+            vmulq_s16(vaddq_s16(d_lo, vextq_s16::<2>(d_lo, d_8_13)), three),
+            vmulq_s16(vextq_s16::<1>(d_lo, d_8_13), ten),
+        );
+        let dx_hi = vsub_s16(vget_high_s16(s_hi), vget_low_s16(s_8_13));
+        let d_8_11 = vget_low_s16(d_8_13);
+        let d_10_13 = vget_high_s16(d_hi);
+        let d_9_12 = vext_s16::<3>(vget_low_s16(d_hi), d_10_13);
+        let dy_hi = vadd_s16(
+            vmul_s16(vadd_s16(d_8_11, d_10_13), three4),
+            vmul_s16(d_9_12, ten4),
+        );
+
+        // Pixel taps for row `r` (cols 1..13 of `m`).
+        let m_8_13 = vextq_s16::<2>(m_hi, m_hi);
+        let p_lo = vextq_s16::<1>(m_lo, m_8_13);
+        let p_hi = vext_s16::<3>(vget_low_s16(m_hi), vget_high_s16(m_hi));
+
+        if r > 0 {
+            let base = (r - 1) * 11;
+            // Interpolate `values` (shift 9).
+            let p0_1 = vextq_s16::<1>(prev_p_lo, vcombine_s16(prev_p_hi, prev_p_hi));
+            let p1_1 = vextq_s16::<1>(p_lo, vcombine_s16(p_hi, p_hi));
+            let pv0_7 = unsafe { narrow::<9>(weighted(&[prev_p_lo, p0_1, p_lo, p1_1], &taps)) };
+            let pv8_11 = vrshrn_n_s32::<9>(unsafe {
+                weighted4(
+                    prev_p_hi,
+                    vext_s16::<1>(prev_p_hi, prev_p_hi),
+                    p_hi,
+                    vext_s16::<1>(p_hi, p_hi),
+                    &taps,
+                )
+            });
+            // Interpolate `dx` (shift 14).
+            let x0_1 = vextq_s16::<1>(prev_dx_lo, vcombine_s16(prev_dx_hi, prev_dx_hi));
+            let x1_1 = vextq_s16::<1>(dx_lo, vcombine_s16(dx_hi, dx_hi));
+            let xv0_7 = unsafe { narrow::<14>(weighted(&[prev_dx_lo, x0_1, dx_lo, x1_1], &taps)) };
+            let xv8_11 = vrshrn_n_s32::<14>(unsafe {
+                weighted4(
+                    prev_dx_hi,
+                    vext_s16::<1>(prev_dx_hi, prev_dx_hi),
+                    dx_hi,
+                    vext_s16::<1>(dx_hi, dx_hi),
+                    &taps,
+                )
+            });
+            let xv7_10 = vext_s16::<3>(vget_high_s16(xv0_7), xv8_11);
+            // Interpolate `dy` (shift 14).
+            let y0_1 = vextq_s16::<1>(prev_dy_lo, vcombine_s16(prev_dy_hi, prev_dy_hi));
+            let y1_1 = vextq_s16::<1>(dy_lo, vcombine_s16(dy_hi, dy_hi));
+            let yv0_7 = unsafe { narrow::<14>(weighted(&[prev_dy_lo, y0_1, dy_lo, y1_1], &taps)) };
+            let yv8_11 = vrshrn_n_s32::<14>(unsafe {
+                weighted4(
+                    prev_dy_hi,
+                    vext_s16::<1>(prev_dy_hi, prev_dy_hi),
+                    dy_hi,
+                    vext_s16::<1>(dy_hi, dy_hi),
+                    &taps,
+                )
+            });
+            let yv7_10 = vext_s16::<3>(vget_high_s16(yv0_7), yv8_11);
+
+            // SAFETY: `base + 11 <= 121` in all three output slices.
+            unsafe {
+                vst1q_s16(vp.add(base), pv0_7);
+                vst1_s16(vp.add(base + 7), vext_s16::<3>(vget_high_s16(pv0_7), pv8_11));
+                vst1q_s16(xp.add(base), xv0_7);
+                vst1_s16(xp.add(base + 7), xv7_10);
+                vst1q_s16(yp.add(base), yv0_7);
+                vst1_s16(yp.add(base + 7), yv7_10);
+            }
+
+            // Accumulate Gram sums in registers (exact: 11 * 8160^2 < 2^31).
+            let (xl, xh) = (vget_low_s16(xv0_7), vget_high_s16(xv0_7));
+            let (yl, yh) = (vget_low_s16(yv0_7), vget_high_s16(yv0_7));
+            gxx_lo = vmlal_s16(gxx_lo, xl, xl);
+            gxx_hi = vmlal_s16(gxx_hi, xh, xh);
+            gxy_lo = vmlal_s16(gxy_lo, xl, yl);
+            gxy_hi = vmlal_s16(gxy_hi, xh, yh);
+            gyy_lo = vmlal_s16(gyy_lo, yl, yl);
+            gyy_hi = vmlal_s16(gyy_hi, yh, yh);
+
+            let xt = vand_s16(xv7_10, mask3);
+            let yt = vand_s16(yv7_10, mask3);
+            gxx_t = vmlal_s16(gxx_t, xt, xt);
+            gxy_t = vmlal_s16(gxy_t, xt, yt);
+            gyy_t = vmlal_s16(gyy_t, yt, yt);
+        }
+
+        prev_p_lo = p_lo;
+        prev_p_hi = p_hi;
+        prev_dx_lo = dx_lo;
+        prev_dx_hi = dx_hi;
+        prev_dy_lo = dy_lo;
+        prev_dy_hi = dy_hi;
+        a_lo = m_lo;
+        a_hi = m_hi;
+        m_lo = b_lo;
+        m_hi = b_hi;
+    }
+
+    let txx = vpadalq_s32(vpadalq_s32(vpadalq_s32(vdupq_n_s64(0), gxx_lo), gxx_hi), gxx_t);
+    let txy = vpadalq_s32(vpadalq_s32(vpadalq_s32(vdupq_n_s64(0), gxy_lo), gxy_hi), gxy_t);
+    let tyy = vpadalq_s32(vpadalq_s32(vpadalq_s32(vdupq_n_s64(0), gyy_lo), gyy_hi), gyy_t);
+    (vaddvq_s64(txx), vaddvq_s64(txy), vaddvq_s64(tyy))
+}
+
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+unsafe fn interp_window_pixels_11_neon(
+    src: &[u8],
+    stride: usize,
+    origin: usize,
+    w: Bilinear,
+    out: &mut [i16],
+) {
+    // SAFETY: NEON is AArch64 baseline; caller verified `check_window` for size 11 and `out.len() >= 121`.
+    let taps = unsafe { Taps::new(w) };
+    let sp = src.as_ptr();
+    let op = out.as_mut_ptr();
+    let (mut r0_lo, mut r0_hi) = unsafe { load_row_u8_12(sp.add(origin)) };
+    for wy in 0..11usize {
+        let (r1_lo, r1_hi) = unsafe { load_row_u8_12(sp.add(origin + (wy + 1) * stride)) };
+        let r0_1 = vextq_s16::<1>(r0_lo, vcombine_s16(r0_hi, r0_hi));
+        let r1_1 = vextq_s16::<1>(r1_lo, vcombine_s16(r1_hi, r1_hi));
+        let v0_7 = unsafe { narrow::<9>(weighted(&[r0_lo, r0_1, r1_lo, r1_1], &taps)) };
+        let q01 = vext_s16::<1>(r0_hi, r0_hi);
+        let q11 = vext_s16::<1>(r1_hi, r1_hi);
+        let v8_11 = vrshrn_n_s32::<9>(unsafe { weighted4(r0_hi, q01, r1_hi, q11, &taps) });
+        let base = wy * 11;
+        // SAFETY: `base + 11 <= 121 <= out.len()`.
+        unsafe {
+            vst1q_s16(op.add(base), v0_7);
+            vst1_s16(op.add(base + 7), vext_s16::<3>(vget_high_s16(v0_7), v8_11));
+        }
+        r0_lo = r1_lo;
+        r0_hi = r1_hi;
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+unsafe fn interp_window_planes_11_neon(
+    src: &[i16],
+    stride: usize,
+    origin: usize,
+    w: Bilinear,
+    out: &mut [i16],
+) {
+    // SAFETY: NEON is AArch64 baseline; caller verified `check_window` for size 11 and `out.len() >= 121`.
+    let taps = unsafe { Taps::new(w) };
+    let sp = src.as_ptr();
+    let op = out.as_mut_ptr();
+    let (mut r0_lo, mut r0_hi) =
+        unsafe { (vld1q_s16(sp.add(origin)), vld1_s16(sp.add(origin + 8))) };
+    for wy in 0..11usize {
+        let p1 = unsafe { sp.add(origin + (wy + 1) * stride) };
+        let (r1_lo, r1_hi) = unsafe { (vld1q_s16(p1), vld1_s16(p1.add(8))) };
+        let r0_1 = vextq_s16::<1>(r0_lo, vcombine_s16(r0_hi, r0_hi));
+        let r1_1 = vextq_s16::<1>(r1_lo, vcombine_s16(r1_hi, r1_hi));
+        let v0_7 = unsafe { narrow::<14>(weighted(&[r0_lo, r0_1, r1_lo, r1_1], &taps)) };
+        let q01 = vext_s16::<1>(r0_hi, r0_hi);
+        let q11 = vext_s16::<1>(r1_hi, r1_hi);
+        let v8_11 = vrshrn_n_s32::<14>(unsafe { weighted4(r0_hi, q01, r1_hi, q11, &taps) });
+        let base = wy * 11;
+        // SAFETY: `base + 11 <= 121 <= out.len()`.
+        unsafe {
+            vst1q_s16(op.add(base), v0_7);
+            vst1_s16(op.add(base + 7), vext_s16::<3>(vget_high_s16(v0_7), v8_11));
+        }
+        r0_lo = r1_lo;
+        r0_hi = r1_hi;
+    }
+}
+
 pub(super) fn interp_window_pixels(
     src: &[u8],
     stride: usize,
@@ -209,6 +490,12 @@ pub(super) fn interp_window_pixels(
     }
     check_window(src.len(), stride, origin, size);
     assert!(out.len() >= size * size, "one value per window pixel");
+    #[cfg(target_arch = "aarch64")]
+    if size == 11 {
+        // SAFETY: NEON is AArch64 baseline; bounds verified above.
+        unsafe { interp_window_pixels_11_neon(src, stride, origin, w, out) };
+        return;
+    }
     // SAFETY: NEON is part of the AArch64 baseline; `check_window` covers
     // every chunk's reads and `out` holds the `size * size` values.
     unsafe { interp_window_pixels_neon(src, stride, origin, size, w, out) }
@@ -258,6 +545,12 @@ pub(super) fn interp_window_planes(
     }
     check_window(src.len(), stride, origin, size);
     assert!(out.len() >= size * size, "one derivative per window pixel");
+    #[cfg(target_arch = "aarch64")]
+    if size == 11 {
+        // SAFETY: NEON is AArch64 baseline; bounds verified above.
+        unsafe { interp_window_planes_11_neon(src, stride, origin, w, out) };
+        return;
+    }
     // SAFETY: as for `interp_window_pixels`.
     unsafe { interp_window_planes_neon(src, stride, origin, size, w, out) }
 }
@@ -359,6 +652,65 @@ const TAIL_MASK_8: [[i16; 8]; 8] = [
     [0, -1, -1, -1, -1, -1, -1, -1],
 ];
 
+#[cfg(target_arch = "aarch64")]
+#[allow(clippy::too_many_arguments)]
+#[target_feature(enable = "neon")]
+unsafe fn difference_dot2_11_neon(
+    src: &[u8],
+    stride: usize,
+    origin: usize,
+    w: Bilinear,
+    values: &[i16],
+    dx: &[i16],
+    dy: &[i16],
+) -> (i64, i64) {
+    // SAFETY: NEON is AArch64 baseline; caller verified `check_window` for size 11
+    // and `values`/`dx`/`dy` lengths >= 121.
+    let taps = unsafe { Taps::new(w) };
+    let sp = src.as_ptr();
+    let vp = values.as_ptr();
+    let xp = dx.as_ptr();
+    let yp = dy.as_ptr();
+    let mask_hi3: [i16; 4] = [0, -1, -1, -1];
+    let mask3 = unsafe { vld1_s16(mask_hi3.as_ptr()) };
+    // Across all 11 rows, each i32 lane sums 11 products <= 11 * 8160^2 < 2^31,
+    // so a single flush after the loop is exact with zero inner-loop flushes.
+    let (mut ax_lo, mut ax_hi, mut ax_t) = (vdupq_n_s32(0), vdupq_n_s32(0), vdupq_n_s32(0));
+    let (mut ay_lo, mut ay_hi, mut ay_t) = (vdupq_n_s32(0), vdupq_n_s32(0), vdupq_n_s32(0));
+    let (mut r0_lo, mut r0_hi) = unsafe { load_row_u8_12(sp.add(origin)) };
+    for wy in 0..11usize {
+        let (r1_lo, r1_hi) = unsafe { load_row_u8_12(sp.add(origin + (wy + 1) * stride)) };
+        let r0_1 = vextq_s16::<1>(r0_lo, vcombine_s16(r0_hi, r0_hi));
+        let r1_1 = vextq_s16::<1>(r1_lo, vcombine_s16(r1_hi, r1_hi));
+        let v0_7 = unsafe { narrow::<9>(weighted(&[r0_lo, r0_1, r1_lo, r1_1], &taps)) };
+        let q01 = vext_s16::<1>(r0_hi, r0_hi);
+        let q11 = vext_s16::<1>(r1_hi, r1_hi);
+        let v8_11 = vrshrn_n_s32::<9>(unsafe { weighted4(r0_hi, q01, r1_hi, q11, &taps) });
+        let v7_10 = vext_s16::<3>(vget_high_s16(v0_7), v8_11);
+        let base = wy * 11;
+        // SAFETY: `base + 11 <= 121` in `values`, `dx`, `dy`.
+        unsafe {
+            let diff = vsubq_s16(v0_7, vld1q_s16(vp.add(base)));
+            let gx = vld1q_s16(xp.add(base));
+            let gy = vld1q_s16(yp.add(base));
+            let (dl, dh) = (vget_low_s16(diff), vget_high_s16(diff));
+            ax_lo = vmlal_s16(ax_lo, dl, vget_low_s16(gx));
+            ax_hi = vmlal_s16(ax_hi, dh, vget_high_s16(gx));
+            ay_lo = vmlal_s16(ay_lo, dl, vget_low_s16(gy));
+            ay_hi = vmlal_s16(ay_hi, dh, vget_high_s16(gy));
+
+            let dt = vand_s16(vsub_s16(v7_10, vld1_s16(vp.add(base + 7))), mask3);
+            ax_t = vmlal_s16(ax_t, dt, vld1_s16(xp.add(base + 7)));
+            ay_t = vmlal_s16(ay_t, dt, vld1_s16(yp.add(base + 7)));
+        }
+        r0_lo = r1_lo;
+        r0_hi = r1_hi;
+    }
+    let tx = vpadalq_s32(vpadalq_s32(vpadalq_s32(vdupq_n_s64(0), ax_lo), ax_hi), ax_t);
+    let ty = vpadalq_s32(vpadalq_s32(vpadalq_s32(vdupq_n_s64(0), ay_lo), ay_hi), ay_t);
+    (vaddvq_s64(tx), vaddvq_s64(ty))
+}
+
 /// Fused residual + `(diff . dx, diff . dy)` without touching a residual buffer.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn difference_dot2(
@@ -378,6 +730,11 @@ pub(super) fn difference_dot2(
     check_window(src.len(), stride, origin, size);
     let area = size * size;
     assert!(values.len() >= area && dx.len() >= area && dy.len() >= area);
+    #[cfg(target_arch = "aarch64")]
+    if size == 11 {
+        // SAFETY: NEON is AArch64 baseline; bounds verified above.
+        return unsafe { difference_dot2_11_neon(src, stride, origin, w, values, dx, dy) };
+    }
     // SAFETY: NEON is part of the AArch64 baseline; bounds checked above.
     unsafe { difference_dot2_neon(src, stride, origin, size, w, values, dx, dy) }
 }
@@ -1117,6 +1474,55 @@ mod tests {
                 }
             },
         );
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn prepare_window_11_matches_multipass_exactly() {
+        let mut rng = Lcg(99);
+        for _ in 0..80 {
+            let w = Bilinear::new(rng.fraction(), rng.fraction());
+            let stride = 14 + (rng.next() % 11) as usize;
+            let origin = (rng.next() % 7) as usize;
+            let len = origin + 14 * stride + 14;
+            let pixels: Vec<u8> = (0..len).map(|_| rng.pixel()).collect();
+
+            // Multi-pass scalar reference matching `sample_prev_patch` (size=11, taps=12, n=14).
+            let mut want_v = vec![0i16; 121];
+            let mut want_dx = vec![0i16; 121];
+            let mut want_dy = vec![0i16; 121];
+            scalar::interp_window_pixels(&pixels, stride, origin + stride + 1, 11, w, &mut want_v);
+            let mut smooth = vec![0i16; 14];
+            let mut diff = vec![0i16; 14];
+            let mut tile_dx = vec![0i16; 12 * 14];
+            let mut tile_dy = vec![0i16; 12 * 14];
+            for r in 0..12 {
+                let above = &pixels[origin + r * stride..][..14];
+                let mid = &pixels[origin + (r + 1) * stride..][..14];
+                let below = &pixels[origin + (r + 2) * stride..][..14];
+                scalar::scharr_vertical(above, mid, below, &mut smooth, &mut diff);
+                scalar::scharr_horizontal(
+                    &smooth,
+                    &diff,
+                    &mut tile_dx[r * 14..][..14],
+                    &mut tile_dy[r * 14..][..14],
+                );
+            }
+            scalar::interp_window_planes(&tile_dx, 14, 1, 11, w, &mut want_dx);
+            scalar::interp_window_planes(&tile_dy, 14, 1, 11, w, &mut want_dy);
+            let want_gram = scalar::gram(&want_dx, &want_dy);
+
+            let mut got_v = vec![0i16; 121];
+            let mut got_dx = vec![0i16; 121];
+            let mut got_dy = vec![0i16; 121];
+            let got_gram =
+                prepare_window_11(&pixels, stride, origin, w, &mut got_v, &mut got_dx, &mut got_dy);
+
+            assert_eq!(got_v, want_v, "prepare_window_11 values mismatch");
+            assert_eq!(got_dx, want_dx, "prepare_window_11 dx mismatch");
+            assert_eq!(got_dy, want_dy, "prepare_window_11 dy mismatch");
+            assert_eq!(got_gram, want_gram, "prepare_window_11 gram mismatch");
+        }
     }
 
     #[test]

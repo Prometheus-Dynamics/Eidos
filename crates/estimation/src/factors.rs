@@ -13,8 +13,8 @@
 
 use crate::graph::{Factor, FactorKind, RigCamera, Variable};
 use eidos_calibration::{
-    Matrix6, Point3, Se3Transform, project_camera_point_with_jacobian, se3_adjoint, se3_compose,
-    se3_inverse, se3_log, se3_right_jacobian_inverse, so3_hat,
+    Matrix6, Point2, Point3, Se3Transform, distort_norm, project_camera_point_with_jacobian,
+    se3_adjoint, se3_compose, se3_inverse, se3_log, se3_right_jacobian_inverse, so3_hat,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
@@ -49,6 +49,8 @@ impl Linearization {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Reprojected {
     pub residual: [f64; 2],
+    /// Camera-frame depth clamped at `1e-6`, matching `Solver::camera_depth`.
+    pub depth: f64,
     /// The residual's derivative with respect to the pose and the point.
     pub pose: [[f64; 6]; 2],
     pub point: [[f64; 3]; 2],
@@ -237,33 +239,35 @@ fn whiten_any(
 /// `whiten_fixed` of a reprojection's two rows: the same operations in
 /// the same order, on its compact blocks.
 fn whiten_reprojected(out: &mut Reprojected, w: &[[f64; 6]; 6], jacobians: bool) {
-    for i in 0..2 {
-        let mut s = 0.0;
-        for k in i..2 {
-            s += w[i][k] * out.residual[k];
+    let (w00, w01, w11) = (w[0][0], w[0][1], w[1][1]);
+    if w01 == 0.0 {
+        out.residual[0] *= w00;
+        out.residual[1] *= w11;
+        if !jacobians {
+            return;
         }
-        out.residual[i] = s;
+        for c in 0..6 {
+            out.pose[0][c] *= w00;
+            out.pose[1][c] *= w11;
+        }
+        for c in 0..3 {
+            out.point[0][c] *= w00;
+            out.point[1][c] *= w11;
+        }
+        return;
     }
+    out.residual[0] = w00 * out.residual[0] + w01 * out.residual[1];
+    out.residual[1] *= w11;
     if !jacobians {
         return;
     }
     for c in 0..6 {
-        for i in 0..2 {
-            let mut s = 0.0;
-            for k in i..2 {
-                s += w[i][k] * out.pose[k][c];
-            }
-            out.pose[i][c] = s;
-        }
+        out.pose[0][c] = w00 * out.pose[0][c] + w01 * out.pose[1][c];
+        out.pose[1][c] *= w11;
     }
     for c in 0..3 {
-        for i in 0..2 {
-            let mut s = 0.0;
-            for k in i..2 {
-                s += w[i][k] * out.point[k][c];
-            }
-            out.point[i][c] = s;
-        }
+        out.point[0][c] = w00 * out.point[0][c] + w01 * out.point[1][c];
+        out.point[1][c] *= w11;
     }
 }
 
@@ -308,10 +312,39 @@ fn reprojection_into(
     }
     let r_bc = camera.body_from_camera.rotation.m;
     let t_bc = camera.body_from_camera.translation;
-    let e = [p_b[0] - t_bc.x, p_b[1] - t_bc.y, p_b[2] - t_bc.z];
-    let mut p_c = [0.0; 3];
-    for (k, value) in p_c.iter_mut().enumerate() {
-        *value = r_bc[0][k] * e[0] + r_bc[1][k] * e[1] + r_bc[2][k] * e[2];
+    let identity_ext = t_bc.x == 0.0
+        && t_bc.y == 0.0
+        && t_bc.z == 0.0
+        && r_bc == [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let p_c = if identity_ext {
+        p_b
+    } else {
+        let e = [p_b[0] - t_bc.x, p_b[1] - t_bc.y, p_b[2] - t_bc.z];
+        [
+            r_bc[0][0] * e[0] + r_bc[1][0] * e[1] + r_bc[2][0] * e[2],
+            r_bc[0][1] * e[0] + r_bc[1][1] * e[1] + r_bc[2][1] * e[2],
+            r_bc[0][2] * e[0] + r_bc[1][2] * e[1] + r_bc[2][2] * e[2],
+        ]
+    };
+    out.depth = p_c[2].max(1e-6);
+    if !jacobians {
+        if p_c[2].is_nan() || p_c[2] <= 1e-9 || !p_c[0].is_finite() || !p_c[1].is_finite() {
+            return false;
+        }
+        let inv_z = 1.0 / p_c[2];
+        let normalized = Point2 {
+            x: p_c[0] * inv_z,
+            y: p_c[1] * inv_z,
+        };
+        let distorted = distort_norm(
+            normalized,
+            camera.calibration.distortion,
+            camera.calibration.lens_model,
+        );
+        let projected = camera.calibration.intrinsics.project_normalized(distorted);
+        out.residual[0] = projected.u - pixel[0];
+        out.residual[1] = projected.v - pixel[1];
+        return true;
     }
     let Some((projected, jp)) = project_camera_point_with_jacobian(
         Point3 {
@@ -325,16 +358,18 @@ fn reprojection_into(
     };
     out.residual[0] = projected.u - pixel[0];
     out.residual[1] = projected.v - pixel[1];
-    if !jacobians {
-        return true;
-    }
     // A = J_pi R_bc^T: the pixel's derivative with respect to p_b.
-    let mut a = [[0.0; 3]; 2];
-    for i in 0..2 {
-        for k in 0..3 {
-            a[i][k] = jp[i][0] * r_bc[k][0] + jp[i][1] * r_bc[k][1] + jp[i][2] * r_bc[k][2];
+    let a = if identity_ext {
+        jp
+    } else {
+        let mut a = [[0.0; 3]; 2];
+        for i in 0..2 {
+            for k in 0..3 {
+                a[i][k] = jp[i][0] * r_bc[k][0] + jp[i][1] * r_bc[k][1] + jp[i][2] * r_bc[k][2];
+            }
         }
-    }
+        a
+    };
     // Under T_wb exp(d), p_b moves by -rho + hat(p_b) phi.
     let hat = so3_hat(p_b);
     for i in 0..2 {
