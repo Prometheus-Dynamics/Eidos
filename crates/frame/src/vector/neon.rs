@@ -421,6 +421,10 @@ impl I16x for NeonI16 {
         Self(unsafe { vaddq_s16(self.0, other.0) })
     }
     #[inline(always)]
+    fn saturating_add(self, other: Self) -> Self {
+        Self(unsafe { vqaddq_s16(self.0, other.0) })
+    }
+    #[inline(always)]
     fn wrapping_sub(self, other: Self) -> Self {
         Self(unsafe { vsubq_s16(self.0, other.0) })
     }
@@ -435,6 +439,15 @@ impl I16x for NeonI16 {
     #[inline(always)]
     fn max(self, other: Self) -> Self {
         Self(unsafe { vmaxq_s16(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn min_lane(self) -> i16 {
+        unsafe { vminvq_s16(self.0) }
+    }
+    #[inline(always)]
+    fn load_u8(src: &[u8]) -> Self {
+        assert!(src.len() >= 8);
+        Self(unsafe { vreinterpretq_s16_u16(vmovl_u8(vld1_u8(src.as_ptr()))) })
     }
     #[inline(always)]
     fn shr<const N: i32>(self) -> Self {

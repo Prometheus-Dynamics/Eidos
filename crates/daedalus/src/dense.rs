@@ -130,10 +130,11 @@ const WINDOW: u32 = 45;
 const CAUSAL: bool = false;
 const VIEWS: u32 = 2;
 const HALVINGS: u32 = 2;
-const COARSE_BAND: u32 = 3;
+const COARSE_BAND: u32 = 2;
 const COARSE_HALVINGS: u32 = 2;
 const COARSE_PLANES: u32 = 24;
 const CENSUS_RADIUS: u32 = 3;
+const GRID_STEP: usize = 8;
 const SPECKLE_MAX_SIZE: usize = 40;
 const SPECKLE_REL_DIFF: f32 = 0.05;
 const FILL_PLANES: bool = true;
@@ -1164,6 +1165,7 @@ impl DenseMapper {
             planes: config.planes as usize,
             census_radius: CENSUS_RADIUS as usize,
             cost_radius: 2,
+            grid_step: GRID_STEP,
             p2: 240,
             min_margin: 0.25,
             directions,

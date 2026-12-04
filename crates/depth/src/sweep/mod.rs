@@ -23,8 +23,8 @@
 use alloc::vec::Vec;
 
 use eidos_calibration::{
-    CalibrationStatus, CameraCalibration, Point3, Se3Transform, project_camera_point_checked,
-    se3_compose, se3_inverse,
+    CalibrationStatus, CameraCalibration, LensModel, Point3, Se3Transform,
+    project_camera_point_checked, se3_compose, se3_inverse,
 };
 use eidos_core::EidosError;
 #[allow(unused_imports)]
@@ -32,8 +32,8 @@ use eidos_core::prelude::*;
 
 use crate::EidosResult;
 use crate::census::{
-    MAX_CENSUS_RADIUS, PAD_GUARD, box_merge_seen, box_span_sums, census_bits, census_bytes,
-    census_distances, census_planes, census_planes_rows, census_words, pad_into, replicate_border,
+    FastScale, MAX_CENSUS_RADIUS, PAD_GUARD, box_merge_seen, box_span_sums, census_bits,
+    census_bytes, census_distances, census_planes, census_planes_rows, census_words, pad_into,
 };
 use crate::depth_map::{DepthMap, Rays};
 use crate::image::downsample_halvings;
@@ -444,11 +444,12 @@ pub struct PlaneSweep {
     distances: Vec<u16>,
     /// Per box sum, its cost on the 0..255 scale.
     scale: Vec<u16>,
+    fast_scale: Option<FastScale>,
     carry: Vec<i16>,
     boxed: Vec<u16>,
     best: Vec<i16>,
     counts: Vec<u8>,
-    mean: Vec<u32>,
+    mean: Vec<i16>,
     /// The cost volume in label windows: pixel `i`'s costs at
     /// `pix_off[i] ..`, its window `pix_base[i] .. + pix_len[i]`.
     planar: Vec<u8>,
@@ -472,12 +473,15 @@ pub struct PlaneSweep {
     coarse_out: DepthMap,
     coarse_grey: Vec<Vec<u8>>,
     /// Per tile, the first and the last plane of the current family that
-    /// its pixels search, and the tiles searched at the current plane (and
-    /// those whose warps the census needs: one tile around them).
+    /// its pixels search, a bitmask of exact active planes (for `planes <= 128`
+    /// so depth-edge tiles skip mid-air planes), and the tiles searched at the
+    /// current plane.
     tile_lo: Vec<usize>,
     tile_hi: Vec<usize>,
     tile_next_lo: Vec<usize>,
     tile_next_hi: Vec<usize>,
+    tile_mask: Vec<u128>,
+    tile_next_mask: Vec<u128>,
     tile_on: Vec<bool>,
     /// Per tile, whether any of its pixels has a ray (see `plane_ranges`).
     tile_rays: Vec<bool>,
@@ -489,6 +493,7 @@ pub struct PlaneSweep {
     warp: RowSpans,
     scratch_spans: Vec<(usize, usize)>,
     box_cols: Vec<u16>,
+    box_cols_i16: Vec<i16>,
     /// Cost evaluations so far in this call (see [`SweepReport::plane_pairs`]).
     evaluated: usize,
     coarse_tmp: Vec<u8>,
@@ -847,6 +852,7 @@ impl PlaneSweep {
                 sum as u16
             }
         }));
+        self.fast_scale = FastScale::for_max_sum(max_sum);
 
         // Every plane family (the fronto-parallel one first) is swept and
         // aggregated on its own; each pixel keeps its best plane over them.
@@ -873,7 +879,10 @@ impl PlaneSweep {
                 } else {
                     c.planes
                 },
-                speckle_max_size: 0,
+                census_radius: config.census_radius.min(2),
+                cost_radius: config.cost_radius.min(1),
+                grid_step: config.grid_step.min(4),
+                speckle_max_size: 4,
                 ..config
             };
             let coarse = self
@@ -1029,14 +1038,18 @@ impl PlaneSweep {
                                 self.dots.clear();
                                 self.dots.resize(pixels, 0.0);
                             }
-                            for i in rows.start * width..rows.end * width {
-                                let r = self.rays.rays[i];
-                                self.dots[i] = normal[0] * r[0] + normal[1] * r[1] + normal[2];
+                            if self.run.family == 0 {
+                                self.dots[rows.start * width..rows.end * width].fill(1.0);
+                            } else {
+                                for i in rows.start * width..rows.end * width {
+                                    let r = self.rays.rays[i];
+                                    self.dots[i] = normal[0] * r[0] + normal[1] * r[1] + normal[2];
+                                }
                             }
                         }
                         1 => self.plane_tiles(width, height, planes, &config, rows.clone()),
                         2 => self.plane_tiles_finish(width, height, planes),
-                        3 => self.plane_windows(width, height, rows.clone()),
+                        3 => self.plane_windows(width, height, planes, &config, rows.clone()),
                         4 => {
                             if rows.start == 0 {
                                 self.run.pro_total = 0;
@@ -1231,7 +1244,7 @@ impl PlaneSweep {
                                             .zip(&self.counts[range.clone()])
                                         {
                                             if j < usize::from(count) {
-                                                *sum += b as u32;
+                                                *sum += b;
                                             }
                                         }
                                     }
@@ -1241,17 +1254,20 @@ impl PlaneSweep {
                                     if usize::from(count) < min_views {
                                         continue;
                                     }
+                                    let offset = plane as i32 - pix_base[i];
+                                    if offset < 0 || offset as usize >= usize::from(self.pix_len[i]) {
+                                        continue;
+                                    }
                                     let kept = usize::from(count).min(k);
                                     // Rounded to nearest; one or two kept views (the
                                     // usual case) without a division.
-                                    let sum = self.mean[i] + kept as u32 / 2;
+                                    let sum = self.mean[i] as u32 + kept as u32 / 2;
                                     let mean = match kept {
                                         1 => sum,
                                         2 => sum >> 1,
                                         _ => sum / kept as u32,
                                     };
-                                    let offset = (plane as i32 - pix_base[i]) as usize;
-                                    out_row[pix_off[i] + offset] =
+                                    out_row[pix_off[i] + offset as usize] =
                                         mean.min(u32::from(UNSEEN_COST)) as u8;
                                 }
                             }
@@ -1319,11 +1335,19 @@ impl PlaneSweep {
                     }
                 }
                 Stage::Pick => {
-                    units -= 1;
+                    const PICK_ROWS: usize = 8;
+                    let remaining = height - self.run.row;
+                    let bands = remaining.div_ceil(PICK_ROWS);
+                    let take = units.min(bands);
+                    units -= take;
                     let path_count = config.paths.map_or(0, SgmPaths::count);
                     let offset = path_count * i32::from(config.p2);
-                    let y = self.run.row;
-                    for i in y * width..(y + 1) * width {
+                    let y_end = self
+                        .run
+                        .row
+                        .saturating_add(take.saturating_mul(PICK_ROWS))
+                        .min(height);
+                    for i in self.run.row * width..y_end * width {
                         let dot = self.dots[i];
                         if !(dot > 0.0 && self.rays.rays[i][0].is_finite()) {
                             continue;
@@ -1369,7 +1393,7 @@ impl PlaneSweep {
                             };
                         }
                     }
-                    self.run.row += 1;
+                    self.run.row = y_end;
                     if self.run.row == height {
                         self.run.family += 1;
                         if self.run.family < self.run.family_count {
@@ -1381,37 +1405,78 @@ impl PlaneSweep {
                     }
                 }
                 Stage::Output => {
-                    units -= 1;
+                    const OUTPUT_ROWS: usize = 8;
+                    let remaining = height - self.run.row;
+                    let bands = remaining.div_ceil(OUTPUT_ROWS);
+                    let take = units.min(bands);
+                    units -= take;
                     if self.run.row == 0 {
                         out.reset(width, height);
                         self.run.valid = 0;
                     }
-                    let y = self.run.row;
-                    for i in y * width..(y + 1) * width {
+                    let y_end = self
+                        .run
+                        .row
+                        .saturating_add(take.saturating_mul(OUTPUT_ROWS))
+                        .min(height);
+                    let proj = FastProject::new(calibration);
+                    let mut rel_f32 = [PoseF32::IDENTITY; MAX_SWEEP_VIEWS];
+                    for (dst, pose) in rel_f32.iter_mut().zip(relative.iter()) {
+                        *dst = PoseF32::from_se3(pose);
+                    }
+                    let nviews = relative.len();
+                    let max_x = (width - 1) as f32;
+                    let max_y = (height - 1) as f32;
+                    let min_views = config.min_views.max(1);
+                    const BORDER_EPS: f32 = 0.05;
+                    for i in self.run.row * width..y_end * width {
                         let cand = self.candidates[i];
                         if cand.score == f64::INFINITY {
                             continue;
                         }
                         let ray = self.rays.rays[i];
                         let z = cand.z;
-                        let point = Point3 {
-                            x: ray[0] * z,
-                            y: ray[1] * z,
-                            z,
-                        };
-                        let seen = relative
-                            .iter()
-                            .filter(|pose| {
-                                let p = transform(pose, point);
-                                project_camera_point_checked(p, calibration).is_some_and(|px| {
-                                    px.u >= 0.0
-                                        && px.v >= 0.0
-                                        && px.u <= (width - 1) as f64
-                                        && px.v <= (height - 1) as f64
-                                })
-                            })
-                            .count();
-                        if seen < config.min_views.max(1) {
+                        let (px32, py32, pz32) = ((ray[0] * z) as f32, (ray[1] * z) as f32, z as f32);
+                        let mut seen = 0usize;
+                        for v in 0..nviews {
+                            let [cx, cy, cz] = rel_f32[v].apply(px32, py32, pz32);
+                            if cz > 1e-4 {
+                                let [u, vv] = proj.project(cx, cy, cz);
+                                if u >= BORDER_EPS
+                                    && vv >= BORDER_EPS
+                                    && u <= max_x - BORDER_EPS
+                                    && vv <= max_y - BORDER_EPS
+                                {
+                                    seen += 1;
+                                    continue;
+                                }
+                                if u < -BORDER_EPS
+                                    || vv < -BORDER_EPS
+                                    || u > max_x + BORDER_EPS
+                                    || vv > max_y + BORDER_EPS
+                                {
+                                    continue;
+                                }
+                            } else if cz < -1e-4 {
+                                continue;
+                            }
+                            // Near the image border or z ~= 0: use exact f64 check.
+                            let point = Point3 {
+                                x: ray[0] * z,
+                                y: ray[1] * z,
+                                z,
+                            };
+                            let p = transform(&relative[v], point);
+                            if project_camera_point_checked(p, calibration).is_some_and(|px| {
+                                px.u >= 0.0
+                                    && px.v >= 0.0
+                                    && px.u <= (width - 1) as f64
+                                    && px.v <= (height - 1) as f64
+                            }) {
+                                seen += 1;
+                            }
+                        }
+                        if seen < min_views {
                             continue;
                         }
                         out.depth[i] = z as f32;
@@ -1419,7 +1484,7 @@ impl PlaneSweep {
                         out.views[i] = seen as u8;
                         self.run.valid += 1;
                     }
-                    self.run.row += 1;
+                    self.run.row = y_end;
                     if self.run.row == height {
                         if config.speckle_max_size > 0 && config.speckle_rel_diff > 0.0 {
                             let removed = self.filter_speckles(
@@ -1584,10 +1649,20 @@ impl PlaneSweep {
             plane.saturating_sub(step)
         };
         let p_hi = (plane + step).min(config.planes - 1);
+        let use_mask = config.planes <= 128 && self.tile_mask.len() == tiles_x * tiles_y;
+        let range_mask = if use_mask {
+            plane_range_mask(p_lo, p_hi)
+        } else {
+            0
+        };
         self.tile_on.clear();
         let mut any_tile = false;
         for t in 0..tiles_x * tiles_y {
-            let on = self.tile_lo[t] <= p_hi && self.tile_hi[t] >= p_lo;
+            let on = if use_mask {
+                (self.tile_mask[t] & range_mask) != 0
+            } else {
+                self.tile_lo[t] <= p_hi && self.tile_hi[t] >= p_lo
+            };
             any_tile |= on;
             self.tile_on.push(on);
         }
@@ -1601,6 +1676,12 @@ impl PlaneSweep {
             &mut self.upper
         };
         let grid_len = gw * gh;
+        let proj = FastProject::new(calibration);
+        let mut rel_f32 = [PoseF32::IDENTITY; MAX_SWEEP_VIEWS];
+        for (dst, pose) in rel_f32.iter_mut().zip(relative.iter()) {
+            *dst = PoseF32::from_se3(pose);
+        }
+        let nviews = relative.len();
         for (j, &ny) in self.ys.nodes.iter().enumerate() {
             let y_min = if j > 0 { self.ys.nodes[j - 1] } else { 0 };
             let y_max = if j + 1 < gh {
@@ -1631,7 +1712,7 @@ impl PlaneSweep {
                 }
                 let node_idx = j * gw + i;
                 if !needed {
-                    for v in 0..relative.len() {
+                    for v in 0..nviews {
                         grids[v * grid_len + node_idx] = [0.0, 0.0];
                     }
                     continue;
@@ -1640,18 +1721,28 @@ impl PlaneSweep {
                 let dot = self.dots[ny * width + nx];
                 if ray[0].is_finite() && dot > 0.0 {
                     let z = 1.0 / (inverse_offset * dot);
-                    let point = Point3 {
-                        x: ray[0] * z,
-                        y: ray[1] * z,
-                        z,
-                    };
-                    for (v, pose) in relative.iter().enumerate() {
-                        grids[v * grid_len + node_idx] =
-                            project_camera_point_checked(transform(pose, point), calibration)
-                                .map_or([f32::NAN; 2], |p| [p.u as f32, p.v as f32]);
+                    let (px32, py32, pz32) = ((ray[0] * z) as f32, (ray[1] * z) as f32, z as f32);
+                    for v in 0..nviews {
+                        let [cx, cy, cz] = rel_f32[v].apply(px32, py32, pz32);
+                        grids[v * grid_len + node_idx] = if cz > 1e-6 {
+                            let uv = proj.project(cx, cy, cz);
+                            if uv[0].is_finite() && uv[1].is_finite() {
+                                uv
+                            } else {
+                                [f32::NAN; 2]
+                            }
+                        } else {
+                            let point = Point3 {
+                                x: ray[0] * z,
+                                y: ray[1] * z,
+                                z,
+                            };
+                            project_camera_point_checked(transform(&relative[v], point), calibration)
+                                .map_or([f32::NAN; 2], |p| [p.u as f32, p.v as f32])
+                        };
                     }
                 } else {
-                    for v in 0..relative.len() {
+                    for v in 0..nviews {
                         grids[v * grid_len + node_idx] = [f32::NAN; 2];
                     }
                 }
@@ -1697,14 +1788,22 @@ impl PlaneSweep {
     ) {
         let tiles_x = width.div_ceil(TILE);
         let tiles = tiles_x * height.div_ceil(TILE);
+        let use_mask = planes <= 128;
         if rows.start == 0 {
             self.tile_lo.clear();
             self.tile_lo.resize(tiles, 0);
             self.tile_hi.clear();
             self.tile_hi.resize(tiles, planes - 1);
+            self.tile_mask.clear();
+            if use_mask {
+                self.tile_mask.resize(tiles, plane_range_mask(0, planes - 1));
+            }
             if self.band.is_some() {
                 self.tile_lo.fill(planes);
                 self.tile_hi.fill(0);
+                if use_mask {
+                    self.tile_mask.fill(0);
+                }
                 self.tile_rays.clear();
                 self.tile_rays.resize(tiles, false);
             }
@@ -1715,26 +1814,32 @@ impl PlaneSweep {
             let scale = (planes - 1) as f64 / (near - far);
             let last = planes - 1;
             for y in rows {
+                let cy = (y * ch / height) * cw;
+                let ty = (y / TILE) * tiles_x;
                 for x in 0..width {
                     let i = y * width + x;
                     let dot = self.dots[i];
                     if !(dot > 0.0 && self.rays.rays[i][0].is_finite()) {
                         continue;
                     }
-                    let t = (y / TILE) * tiles_x + x / TILE;
+                    let t = ty + x / TILE;
                     self.tile_rays[t] = true;
-                    let z =
-                        f64::from(self.coarse_out.depth[(y * ch / height) * cw + x * cw / width]);
-                    let pos = (1.0 / (z * dot) - far) * scale;
-                    let (lo, hi) = if z > 0.0 && pos.is_finite() {
-                        let below = (pos.floor() - band as f64).max(0.0) as usize;
-                        let above = (pos.ceil() + band as f64).max(0.0) as usize;
-                        (below.min(last), above.min(last))
-                    } else {
+                    let z = f64::from(self.coarse_out.depth[cy + x * cw / width]);
+                    if z.is_nan() || z <= 0.0 {
                         continue;
-                    };
+                    }
+                    let pos = (1.0 / (z * dot) - far) * scale;
+                    if !pos.is_finite() {
+                        continue;
+                    }
+                    let center = pos.round().clamp(0.0, last as f64) as usize;
+                    let lo = center.saturating_sub(band);
+                    let hi = (center + band).min(last);
                     self.tile_lo[t] = self.tile_lo[t].min(lo);
                     self.tile_hi[t] = self.tile_hi[t].max(hi);
+                    if use_mask {
+                        self.tile_mask[t] |= plane_range_mask(lo, hi);
+                    }
                 }
             }
         }
@@ -1753,6 +1858,12 @@ impl PlaneSweep {
         let last = planes - 1;
         let (tiles_x, tiles_y) = (width.div_ceil(TILE), height.div_ceil(TILE));
         let n = self.tile_lo.len();
+        let use_mask = planes <= 128 && self.tile_mask.len() == n;
+        let full_mask = if use_mask {
+            plane_range_mask(0, last)
+        } else {
+            0
+        };
         let mut any_empty = false;
         let mut any_valid = false;
         for t in 0..n {
@@ -1770,15 +1881,22 @@ impl PlaneSweep {
                 if self.tile_rays[t] {
                     self.tile_lo[t] = 0;
                     self.tile_hi[t] = last;
+                    if use_mask {
+                        self.tile_mask[t] = full_mask;
+                    }
                 }
             }
             return;
         }
-        // Propagate ranges from valid tiles to empty ray-bearing tiles.
+        // Propagate ranges (and exact plane masks) from valid tiles to empty ray-bearing tiles.
         self.tile_next_lo.clear();
         self.tile_next_lo.extend_from_slice(&self.tile_lo);
         self.tile_next_hi.clear();
         self.tile_next_hi.extend_from_slice(&self.tile_hi);
+        if use_mask {
+            self.tile_next_mask.clear();
+            self.tile_next_mask.extend_from_slice(&self.tile_mask);
+        }
         let mut first_hop = true;
         loop {
             let mut changed = false;
@@ -1795,6 +1913,7 @@ impl PlaneSweep {
                     let x1 = (tx + 1).min(tiles_x - 1);
                     let mut lo = planes;
                     let mut hi = 0usize;
+                    let mut mask = 0u128;
                     for ny in y0..=y1 {
                         let row = ny * tiles_x;
                         for nx in x0..=x1 {
@@ -1802,12 +1921,22 @@ impl PlaneSweep {
                             if self.tile_lo[nt] <= self.tile_hi[nt] {
                                 lo = lo.min(self.tile_lo[nt]);
                                 hi = hi.max(self.tile_hi[nt]);
+                                if use_mask {
+                                    mask |= self.tile_mask[nt];
+                                }
                             }
                         }
                     }
                     if lo <= hi {
                         self.tile_next_lo[t] = lo.saturating_sub(pad);
                         self.tile_next_hi[t] = (hi + pad).min(last);
+                        if use_mask {
+                            let mut widened = mask;
+                            for k in 1..=pad {
+                                widened |= (mask << k) | (mask >> k);
+                            }
+                            self.tile_next_mask[t] = widened & full_mask;
+                        }
                         changed = true;
                     }
                 }
@@ -1817,18 +1946,33 @@ impl PlaneSweep {
             }
             self.tile_lo.copy_from_slice(&self.tile_next_lo);
             self.tile_hi.copy_from_slice(&self.tile_next_hi);
+            if use_mask {
+                self.tile_mask.copy_from_slice(&self.tile_next_mask);
+            }
             first_hop = false;
         }
         for t in 0..n {
             if self.tile_rays[t] && self.tile_lo[t] > self.tile_hi[t] {
                 self.tile_lo[t] = 0;
                 self.tile_hi[t] = last;
+                if use_mask {
+                    self.tile_mask[t] = full_mask;
+                }
             }
         }
     }
 
-    /// Each pixel's window of the rows `rows` (phase 3): its tile's range.
-    fn plane_windows(&mut self, width: usize, height: usize, rows: core::ops::Range<usize>) {
+    /// Each pixel's window of the rows `rows` (phase 3): its tile's range, or
+    /// on depth-edge tiles whose `tile_mask` has mid-air gaps, the contiguous
+    /// active run containing that pixel's coarse plane.
+    fn plane_windows(
+        &mut self,
+        width: usize,
+        height: usize,
+        planes: usize,
+        config: &PlaneSweepConfig,
+        rows: core::ops::Range<usize>,
+    ) {
         let tiles_x = width.div_ceil(TILE);
         if rows.start == 0 {
             self.pix_base.clear();
@@ -1836,17 +1980,53 @@ impl PlaneSweep {
             self.pix_len.clear();
             self.pix_len.resize(width * height, 0);
         }
+        let use_mask =
+            self.band.is_some() && planes <= 128 && self.tile_mask.len() == tiles_x * height.div_ceil(TILE);
+        let (cw, ch) = (self.coarse_out.width(), self.coarse_out.height());
+        let (far, near) = (1.0 / config.max_depth, 1.0 / config.min_depth);
+        let scale = (planes - 1) as f64 / (near - far);
+        let last = planes - 1;
         for y in rows {
+            let cy = if use_mask { (y * ch / height) * cw } else { 0 };
+            let ty = (y / TILE) * tiles_x;
             for x in 0..width {
-                let t = (y / TILE) * tiles_x + x / TILE;
-                let (lo, hi) = (self.tile_lo[t], self.tile_hi[t]);
+                let i = y * width + x;
+                let t = ty + x / TILE;
+                let (mut lo, mut hi) = (self.tile_lo[t], self.tile_hi[t]);
+                if use_mask && lo <= hi {
+                    let m = self.tile_mask[t];
+                    // If the tile has mid-air gaps (e.g. foreground + background),
+                    // narrow pixels with a valid coarse depth to their own island.
+                    if m != plane_range_mask(lo, hi) {
+                        let z = f64::from(self.coarse_out.depth[cy + x * cw / width]);
+                        let dot = self.dots[i];
+                        if z > 0.0 && dot > 0.0 {
+                            let pos = (1.0 / (z * dot) - far) * scale;
+                            if pos.is_finite() {
+                                let c = pos.round().clamp(0.0, last as f64) as usize;
+                                if (m >> c) & 1 != 0 {
+                                    let mut r_lo = c;
+                                    while r_lo > 0 && (m >> (r_lo - 1)) & 1 != 0 {
+                                        r_lo -= 1;
+                                    }
+                                    let mut r_hi = c;
+                                    while r_hi < last && (m >> (r_hi + 1)) & 1 != 0 {
+                                        r_hi += 1;
+                                    }
+                                    lo = r_lo;
+                                    hi = r_hi;
+                                }
+                            }
+                        }
+                    }
+                }
                 let (base, len) = if lo <= hi {
                     (lo as i32, (hi - lo + 1) as u16)
                 } else {
                     (0, 0)
                 };
-                self.pix_base[y * width + x] = base;
-                self.pix_len[y * width + x] = len;
+                self.pix_base[i] = base;
+                self.pix_len[i] = len;
             }
         }
     }
@@ -1863,10 +2043,18 @@ impl PlaneSweep {
         config: &PlaneSweepConfig,
     ) {
         let (tiles_x, tiles_y) = (width.div_ceil(TILE), height.div_ceil(TILE));
+        let n = tiles_x * tiles_y;
+        let use_mask = plane < 128 && self.tile_mask.len() == n;
         self.tile_on.clear();
-        self.tile_on.extend(
-            (0..tiles_x * tiles_y).map(|t| self.tile_lo[t] <= plane && plane <= self.tile_hi[t]),
-        );
+        if use_mask {
+            let bit = 1u128 << plane;
+            self.tile_on
+                .extend((0..n).map(|t| (self.tile_mask[t] & bit) != 0));
+        } else {
+            self.tile_on.extend(
+                (0..n).map(|t| self.tile_lo[t] <= plane && plane <= self.tile_hi[t]),
+            );
+        }
         self.active
             .set_tiles(&self.tile_on, tiles_x, TILE, width, height);
         let (cost, census) = (config.cost_radius, config.census_radius);
@@ -2046,7 +2234,58 @@ impl PlaneSweep {
     ) {
         let bits = census_bits(config.census_radius) as u16;
         if rows.start == 0 {
-            replicate_border(&mut self.padded, width, height, config.census_radius);
+            let r = config.census_radius;
+            let stride = width + 2 * r;
+            let mut touch_top = false;
+            let mut touch_bot = false;
+            for y in 0..r.min(height) {
+                if !self.needed.row(y).is_empty() {
+                    touch_top = true;
+                    break;
+                }
+            }
+            for y in height.saturating_sub(r)..height {
+                if !self.needed.row(y).is_empty() {
+                    touch_bot = true;
+                    break;
+                }
+            }
+            for y in 0..height {
+                let spans = self.needed.row(y);
+                if spans.is_empty() {
+                    continue;
+                }
+                let need_l = spans[0].0 < r;
+                let need_r = spans[spans.len() - 1].1 > width.saturating_sub(r);
+                if need_l || need_r {
+                    let y0 = y.saturating_sub(r);
+                    let y1 = (y + r + 1).min(height);
+                    for py in y0..y1 {
+                        let row = &mut self.padded[(py + r) * stride..(py + r + 1) * stride];
+                        if need_l {
+                            let left = row[r];
+                            row[..r].fill(left);
+                        }
+                        if need_r {
+                            let right = row[r + width - 1];
+                            row[r + width..].fill(right);
+                        }
+                    }
+                }
+            }
+            if touch_top {
+                let first = r * stride;
+                for py in 0..r {
+                    self.padded.copy_within(first..first + stride, py * stride);
+                }
+            }
+            if touch_bot {
+                let last = (r + height - 1) * stride;
+                for py in 0..r {
+                    self.padded
+                        .copy_within(last..last + stride, (r + height + py) * stride);
+                }
+            }
         }
         census_distances(
             &self.ref_planes,
@@ -2248,8 +2487,10 @@ impl PlaneSweep {
                 cost_radius,
                 &self.active,
                 &mut self.box_cols,
+                &mut self.box_cols_i16,
                 &self.seen,
                 &self.scale,
+                self.fast_scale,
                 &mut self.counts,
                 &mut self.mean,
             );
@@ -2513,6 +2754,166 @@ pub(crate) fn transform_lanes(pose: &Se3Transform, point: Point3) -> Point3 {
     {
         transform(pose, point)
     }
+}
+
+/// Bitmask of plane indices `lo..=hi` (`lo <= hi < 128`).
+#[inline(always)]
+fn plane_range_mask(lo: usize, hi: usize) -> u128 {
+    let count = hi - lo + 1;
+    if count >= 128 {
+        !0u128
+    } else {
+        ((1u128 << count) - 1) << lo
+    }
+}
+
+/// Fast `f32` rigid transform matching [`transform`] to `f32` precision.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PoseF32 {
+    r: [[f32; 3]; 3],
+    t: [f32; 3],
+}
+
+impl PoseF32 {
+    pub(super) const IDENTITY: Self = Self {
+        r: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        t: [0.0; 3],
+    };
+
+    #[inline]
+    pub(super) fn from_se3(pose: &Se3Transform) -> Self {
+        let m = &pose.rotation.m;
+        let t = &pose.translation;
+        Self {
+            r: [
+                [m[0][0] as f32, m[0][1] as f32, m[0][2] as f32],
+                [m[1][0] as f32, m[1][1] as f32, m[1][2] as f32],
+                [m[2][0] as f32, m[2][1] as f32, m[2][2] as f32],
+            ],
+            t: [t.x as f32, t.y as f32, t.z as f32],
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn apply(&self, x: f32, y: f32, z: f32) -> [f32; 3] {
+        [
+            self.r[0][0] * x + self.r[0][1] * y + self.r[0][2] * z + self.t[0],
+            self.r[1][0] * x + self.r[1][1] * y + self.r[1][2] * z + self.t[1],
+            self.r[2][0] * x + self.r[2][1] * y + self.r[2][2] * z + self.t[2],
+        ]
+    }
+}
+
+/// Fast `f32` pinhole (Brown-Conrady) / equidistant fisheye (Kannala-Brandt)
+/// projection, within `< 0.001 px` of `project_camera_point_checked`.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct FastProject {
+    fisheye: bool,
+    has_distortion: bool,
+    has_rational: bool,
+    fx: f32,
+    fy: f32,
+    cx: f32,
+    cy: f32,
+    skew: f32,
+    k1: f32,
+    k2: f32,
+    k3: f32,
+    k4: f32,
+    k5: f32,
+    k6: f32,
+    p1: f32,
+    p2: f32,
+}
+
+impl FastProject {
+    #[inline]
+    pub(super) fn new(cal: &CameraCalibration) -> Self {
+        let (i, d) = (cal.intrinsics, cal.distortion);
+        let has_rational = d.k4 != 0.0 || d.k5 != 0.0 || d.k6 != 0.0;
+        let has_distortion =
+            has_rational || d.k1 != 0.0 || d.k2 != 0.0 || d.k3 != 0.0 || d.p1 != 0.0 || d.p2 != 0.0;
+        Self {
+            fisheye: matches!(cal.lens_model, LensModel::Fisheye),
+            has_distortion,
+            has_rational,
+            fx: i.fx as f32,
+            fy: i.fy as f32,
+            cx: i.cx as f32,
+            cy: i.cy as f32,
+            skew: i.skew as f32,
+            k1: d.k1 as f32,
+            k2: d.k2 as f32,
+            k3: d.k3 as f32,
+            k4: d.k4 as f32,
+            k5: d.k5 as f32,
+            k6: d.k6 as f32,
+            p1: d.p1 as f32,
+            p2: d.p2 as f32,
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn project(&self, px: f32, py: f32, pz: f32) -> [f32; 2] {
+        let inv_z = 1.0 / pz;
+        let x = px * inv_z;
+        let y = py * inv_z;
+        let (xs, ys) = if self.fisheye {
+            let r2 = x * x + y * y;
+            let r = r2.sqrt();
+            let scale = if r.is_finite() && r > 1e-6 {
+                let theta = atan_f32(r);
+                let t2 = theta * theta;
+                let t4 = t2 * t2;
+                let t6 = t4 * t2;
+                let t8 = t4 * t4;
+                let theta_d = theta * (1.0 + self.k1 * t2 + self.k2 * t4 + self.k3 * t6 + self.k4 * t8);
+                theta_d / r
+            } else {
+                1.0
+            };
+            (x * scale, y * scale)
+        } else if !self.has_distortion {
+            (x, y)
+        } else {
+            let r2 = x * x + y * y;
+            let r4 = r2 * r2;
+            let r6 = r4 * r2;
+            let num = 1.0 + self.k1 * r2 + self.k2 * r4 + self.k3 * r6;
+            let radial = if self.has_rational {
+                let den = 1.0 + self.k4 * r2 + self.k5 * r4 + self.k6 * r6;
+                if den.abs() > 1e-12 { num / den } else { num }
+            } else {
+                num
+            };
+            let xy2 = 2.0 * x * y;
+            (
+                x * radial + self.p1 * xy2 + self.p2 * (r2 + 2.0 * x * x),
+                y * radial + self.p1 * (r2 + 2.0 * y * y) + self.p2 * xy2,
+            )
+        };
+        [self.fx * xs + self.skew * ys + self.cx, self.fy * ys + self.cy]
+    }
+}
+
+#[inline(always)]
+fn atan_f32(x: f32) -> f32 {
+    const TAN_PI_8: f32 = 0.414_213_56;
+    const TAN_3PI_8: f32 = 2.414_213_6;
+    if x > TAN_3PI_8 {
+        core::f32::consts::FRAC_PI_2 - atan_reduced(1.0 / x)
+    } else if x > TAN_PI_8 {
+        core::f32::consts::FRAC_PI_4 + atan_reduced((x - 1.0) / (x + 1.0))
+    } else {
+        atan_reduced(x)
+    }
+}
+
+#[inline(always)]
+fn atan_reduced(x: f32) -> f32 {
+    let z = x * x;
+    let poly = ((8.053_744_5e-2 * z - 1.387_768_6e-1) * z + 1.997_771_1e-1) * z - 3.333_295e-1;
+    x + x * z * poly
 }
 
 /// `R p + t` for one point.

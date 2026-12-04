@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 
 use eidos_frame::vector::{I16x, Lane1, MAX_LANES, U8Kernel, U8x, dispatch};
 
+use crate::census::FastScale;
 use crate::sgm::{BandRows, Bands, Directions, SgmPaths};
 use crate::sweep::spans::RowSpans;
 
@@ -342,7 +343,7 @@ pub(crate) fn aggregate_band_rows(
                     (_, false) => Some(y + 1),
                 };
                 rows.row_lanes::<V::I16>(
-                    cost, bands, width, y, prev_y, sums, forward, directions, p1, p2,
+                    cost, bands, width, y, prev_y, sums, forward, directions, p1, p2, forward,
                 );
                 rows.finish_row();
             }
@@ -397,6 +398,208 @@ pub(crate) fn merge_slot(carry: &mut [i16], best: &mut [i16]) {
         }
     }
     let _ = dispatch(Job { carry, best });
+}
+
+/// Vectorised [`crate::census::box_merge_seen`] for `radius` 1 or 2 with exact
+/// fixed-point scaling (`FastScale`): bit-identical to the scalar LUT merge.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn box_merge_seen(
+    src: &[u16],
+    width: usize,
+    height: usize,
+    radius: usize,
+    spans: &RowSpans,
+    cols: &mut Vec<i16>,
+    seen: &[u8],
+    fast_scale: FastScale,
+    counts: &mut [u8],
+    mean: &mut [i16],
+) {
+    struct Job<'a> {
+        src: &'a [u16],
+        width: usize,
+        height: usize,
+        radius: usize,
+        spans: &'a RowSpans,
+        cols: &'a mut Vec<i16>,
+        seen: &'a [u8],
+        fast_scale: FastScale,
+        counts: &'a mut [u8],
+        mean: &'a mut [i16],
+    }
+    impl U8Kernel for Job<'_> {
+        type Output = ();
+        #[inline(always)]
+        fn run<V: U8x>(self) {
+            box_merge_seen_lanes::<V::I16>(
+                self.src,
+                self.width,
+                self.height,
+                self.radius,
+                self.spans,
+                self.cols,
+                self.seen,
+                self.fast_scale,
+                self.counts,
+                self.mean,
+            );
+        }
+    }
+    let _ = dispatch(Job {
+        src,
+        width,
+        height,
+        radius,
+        spans,
+        cols,
+        seen,
+        fast_scale,
+        counts,
+        mean,
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn box_merge_seen_lanes<V: I16x>(
+    src: &[u16],
+    width: usize,
+    height: usize,
+    radius: usize,
+    spans: &RowSpans,
+    cols: &mut Vec<i16>,
+    seen: &[u8],
+    fs: FastScale,
+    counts: &mut [u8],
+    mean: &mut [i16],
+) {
+    let lanes = V::LANES;
+    let h = height as isize;
+    let va = V::splat(fs.mul_a as i16);
+    let vb = V::splat(fs.bias_b as i16);
+    let vm = V::splat(fs.mul_m as i16);
+    let zero = V::splat(0);
+    for y in 0..height {
+        let base = y * width;
+        let row_spans = spans.row(y);
+        if row_spans.is_empty() {
+            continue;
+        }
+        for &(x0, x1) in row_spans {
+            let len_out = x1 - x0;
+            let len = len_out + 2 * radius;
+            cols.clear();
+            cols.resize(len, 0);
+            let pad_l = radius.saturating_sub(x0);
+            let pad_r = (x1 + radius).saturating_sub(width);
+            let src_x0 = x0.saturating_sub(radius);
+            let mid_len = len - pad_l - pad_r;
+            let row_base = |dy: isize| (y as isize + dy).clamp(0, h - 1) as usize * width;
+            if radius == 2 {
+                let (b0, b1, b2, b3, b4) = (
+                    row_base(-2),
+                    row_base(-1),
+                    row_base(0),
+                    row_base(1),
+                    row_base(2),
+                );
+                if pad_l > 0 {
+                    let lv = (src[b0] + src[b1] + src[b2] + src[b3] + src[b4]) as i16;
+                    cols[..pad_l].fill(lv);
+                }
+                let (s0, s1, s2, s3, s4) = (
+                    &src[b0 + src_x0..][..mid_len],
+                    &src[b1 + src_x0..][..mid_len],
+                    &src[b2 + src_x0..][..mid_len],
+                    &src[b3 + src_x0..][..mid_len],
+                    &src[b4 + src_x0..][..mid_len],
+                );
+                let mid = &mut cols[pad_l..pad_l + mid_len];
+                for j in 0..mid_len {
+                    mid[j] = (s0[j] + s1[j] + s2[j] + s3[j] + s4[j]) as i16;
+                }
+                if pad_r > 0 {
+                    let last = width - 1;
+                    let rv = (src[b0 + last]
+                        + src[b1 + last]
+                        + src[b2 + last]
+                        + src[b3 + last]
+                        + src[b4 + last]) as i16;
+                    cols[pad_l + mid_len..].fill(rv);
+                }
+            } else {
+                let (b0, b1, b2) = (row_base(-1), row_base(0), row_base(1));
+                if pad_l > 0 {
+                    let lv = (src[b0] + src[b1] + src[b2]) as i16;
+                    cols[..pad_l].fill(lv);
+                }
+                let (s0, s1, s2) = (
+                    &src[b0 + src_x0..][..mid_len],
+                    &src[b1 + src_x0..][..mid_len],
+                    &src[b2 + src_x0..][..mid_len],
+                );
+                let mid = &mut cols[pad_l..pad_l + mid_len];
+                for j in 0..mid_len {
+                    mid[j] = (s0[j] + s1[j] + s2[j]) as i16;
+                }
+                if pad_r > 0 {
+                    let last = width - 1;
+                    let rv = (src[b0 + last] + src[b1 + last] + src[b2 + last]) as i16;
+                    cols[pad_l + mid_len..].fill(rv);
+                }
+            }
+            let range = base + x0..base + x1;
+            let seen_row = &seen[range.clone()];
+            let counts_row = &mut counts[range.clone()];
+            let mean_row = &mut mean[range];
+            let mut j = 0usize;
+            while j + lanes <= len_out {
+                let sum_v = if radius == 2 {
+                    V::load(&cols[j..])
+                        .wrapping_add(V::load(&cols[j + 1..]))
+                        .wrapping_add(V::load(&cols[j + 2..]))
+                        .wrapping_add(V::load(&cols[j + 3..]))
+                        .wrapping_add(V::load(&cols[j + 4..]))
+                } else {
+                    V::load(&cols[j..])
+                        .wrapping_add(V::load(&cols[j + 1..]))
+                        .wrapping_add(V::load(&cols[j + 2..]))
+                };
+                let num = sum_v.wrapping_mul(va).wrapping_add(vb);
+                let hi = num.mul_high_unsigned(vm);
+                let scaled = match fs.shift {
+                    0 => hi,
+                    1 => hi.shr_logical::<1>(),
+                    3 => hi.shr_logical::<3>(),
+                    _ => hi.shr_logical::<5>(),
+                };
+                let seen_v = V::load_u8(&seen_row[j..]);
+                let mask = seen_v.gt_mask(zero);
+                let masked = scaled.and(mask);
+                V::load(&mean_row[j..])
+                    .wrapping_add(masked)
+                    .store(&mut mean_row[j..]);
+                for k in 0..lanes {
+                    counts_row[j + k] += seen_row[j + k];
+                }
+                j += lanes;
+            }
+            for k in j..len_out {
+                let is_seen = seen_row[k];
+                counts_row[k] += is_seen;
+                if is_seen != 0 {
+                    let sum = if radius == 2 {
+                        cols[k] + cols[k + 1] + cols[k + 2] + cols[k + 3] + cols[k + 4]
+                    } else {
+                        cols[k] + cols[k + 1] + cols[k + 2]
+                    };
+                    let num = u32::from(sum as u16) * u32::from(fs.mul_a) + u32::from(fs.bias_b);
+                    let scaled = ((num * u32::from(fs.mul_m)) >> 16) >> fs.shift;
+                    mean_row[k] += scaled as i16;
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -559,6 +762,83 @@ mod tests {
                             &mut vector_out,
                         );
                         assert_eq!(scalar_out, vector_out, "{width}x{height} radius {radius}");
+                    }
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn box_merge_seen_matches_scalar() {
+        crate::accel::conform_all(
+            &[
+                ("eidos.depth.plane_sweep", daedalus_accel::Backend::Neon32),
+                ("eidos.depth.plane_sweep", daedalus_accel::Backend::Rvv),
+                ("eidos.depth.plane_sweep", daedalus_accel::Backend::Neon64),
+                ("eidos.depth.plane_sweep", daedalus_accel::Backend::X86Avx2),
+                ("eidos.depth.plane_sweep", daedalus_accel::Backend::X86Sse2),
+            ],
+            || {
+                let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+                for &(radius, max_sum) in &[
+                    (2usize, 1200u32),
+                    (2, 600),
+                    (1, 432),
+                    (1, 300),
+                ] {
+                    let fs = FastScale::for_max_sum(max_sum).expect("fast scale");
+                    let scale: Vec<u16> = (0..=max_sum)
+                        .map(|s| ((s * 255 + max_sum / 2) / max_sum) as u16)
+                        .collect();
+                    let max_val = max_sum / ((2 * radius as u32 + 1).pow(2));
+                    for &(width, height) in &[(64usize, 40usize), (37, 19), (15, 7)] {
+                        let src: Vec<u16> = (0..width * height)
+                            .map(|_| u16::from(noise(&mut seed)) % (max_val as u16 + 1))
+                            .collect();
+                        let seen: Vec<u8> = (0..width * height)
+                            .map(|_| u8::from(noise(&mut seed) & 3 != 0))
+                            .collect();
+                        let tiles_x = width.div_ceil(16);
+                        let tiles_y = height.div_ceil(16);
+                        let tile_on: Vec<bool> = (0..tiles_x * tiles_y)
+                            .map(|_| noise(&mut seed) & 1 == 1)
+                            .collect();
+                        let mut spans = RowSpans::default();
+                        spans.set_tiles(&tile_on, tiles_x, 16, width, height);
+                        let mut counts_s = vec![1u8; width * height];
+                        let mut counts_v = counts_s.clone();
+                        let mut mean_s: Vec<i16> = (0..width * height)
+                            .map(|_| i16::from(noise(&mut seed)))
+                            .collect();
+                        let mut mean_v = mean_s.clone();
+                        let mut cols_u16 = Vec::new();
+                        let mut cols_i16 = Vec::new();
+                        crate::census::box_merge_seen_scalar(
+                            &src,
+                            width,
+                            height,
+                            radius,
+                            &spans,
+                            &mut cols_u16,
+                            &seen,
+                            &scale,
+                            &mut counts_s,
+                            &mut mean_s,
+                        );
+                        box_merge_seen(
+                            &src,
+                            width,
+                            height,
+                            radius,
+                            &spans,
+                            &mut cols_i16,
+                            &seen,
+                            fs,
+                            &mut counts_v,
+                            &mut mean_v,
+                        );
+                        assert_eq!(counts_s, counts_v, "counts {width}x{height} r{radius} max{max_sum}");
+                        assert_eq!(mean_s, mean_v, "mean {width}x{height} r{radius} max{max_sum}");
                     }
                 }
             },

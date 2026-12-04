@@ -891,6 +891,10 @@ impl I16x for Sse2I16 {
         Self(unsafe { _mm_add_epi16(self.0, other.0) })
     }
     #[inline(always)]
+    fn saturating_add(self, other: Self) -> Self {
+        Self(unsafe { _mm_adds_epi16(self.0, other.0) })
+    }
+    #[inline(always)]
     fn wrapping_sub(self, other: Self) -> Self {
         Self(unsafe { _mm_sub_epi16(self.0, other.0) })
     }
@@ -905,6 +909,22 @@ impl I16x for Sse2I16 {
     #[inline(always)]
     fn max(self, other: Self) -> Self {
         Self(unsafe { _mm_max_epi16(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn min_lane(self) -> i16 {
+        unsafe {
+            let a = _mm_min_epi16(self.0, _mm_srli_si128::<8>(self.0));
+            let b = _mm_min_epi16(a, _mm_srli_si128::<4>(a));
+            let c = _mm_min_epi16(b, _mm_srli_si128::<2>(b));
+            _mm_cvtsi128_si32(c) as i16
+        }
+    }
+    #[inline(always)]
+    fn load_u8(src: &[u8]) -> Self {
+        assert!(src.len() >= 8);
+        Self(unsafe {
+            _mm_unpacklo_epi8(_mm_loadl_epi64(src.as_ptr().cast()), _mm_setzero_si128())
+        })
     }
     #[inline(always)]
     fn shr<const N: i32>(self) -> Self {
@@ -1151,6 +1171,10 @@ impl I16x for Avx2I16 {
         Self(unsafe { _mm256_add_epi16(self.0, other.0) })
     }
     #[inline(always)]
+    fn saturating_add(self, other: Self) -> Self {
+        Self(unsafe { _mm256_adds_epi16(self.0, other.0) })
+    }
+    #[inline(always)]
     fn wrapping_sub(self, other: Self) -> Self {
         Self(unsafe { _mm256_sub_epi16(self.0, other.0) })
     }
@@ -1165,6 +1189,21 @@ impl I16x for Avx2I16 {
     #[inline(always)]
     fn max(self, other: Self) -> Self {
         Self(unsafe { _mm256_max_epi16(self.0, other.0) })
+    }
+    #[inline(always)]
+    fn min_lane(self) -> i16 {
+        unsafe {
+            let half = _mm_min_epi16(
+                _mm256_castsi256_si128(self.0),
+                _mm256_extracti128_si256::<1>(self.0),
+            );
+            Sse2I16(half).min_lane()
+        }
+    }
+    #[inline(always)]
+    fn load_u8(src: &[u8]) -> Self {
+        assert!(src.len() >= 16);
+        Self(unsafe { _mm256_cvtepu8_epi16(_mm_loadu_si128(src.as_ptr().cast())) })
     }
     #[inline(always)]
     fn shr<const N: i32>(self) -> Self {

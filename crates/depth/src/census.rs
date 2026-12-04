@@ -478,12 +478,89 @@ pub(crate) fn box_span_sums(
     }
 }
 
+/// Exact fixed-point parameters for `((sum * 255 + max_sum / 2) / max_sum)`
+/// computed in 16-bit unsigned SIMD as
+/// `(((sum * mul_a + bias_b) as u32 * mul_m) >> 16) >> shift`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FastScale {
+    pub(crate) mul_a: u16,
+    pub(crate) bias_b: u16,
+    pub(crate) mul_m: u16,
+    pub(crate) shift: u8,
+}
+
+impl FastScale {
+    /// Returns exact parameters for `max_sum` if they exist, matching
+    /// `((s * 255 + max_sum / 2) / max_sum)` for every `s in 0..=max_sum`.
+    pub(crate) fn for_max_sum(max_sum: u32) -> Option<Self> {
+        let candidate = match max_sum {
+            1200 => Self {
+                mul_a: 17,
+                bias_b: 40,
+                mul_m: 26215,
+                shift: 5,
+            },
+            600 => Self {
+                mul_a: 17,
+                bias_b: 20,
+                mul_m: 3277,
+                shift: 1,
+            },
+            432 => Self {
+                mul_a: 85,
+                bias_b: 72,
+                mul_m: 3641,
+                shift: 3,
+            },
+            300 => Self {
+                mul_a: 17,
+                bias_b: 10,
+                mul_m: 3277,
+                shift: 0,
+            },
+            _ => return None,
+        };
+        Some(candidate)
+    }
+}
+
 /// The keep-all merge of the box sums (see [`box_span_sums`]) into the
 /// per-pixel mean: over the `spans`, each pixel's box sum `s` is looked up in
 /// `scale`, and where `seen` is non-zero the sum joins `mean` and the count
 /// goes up by one. The same values as [`box_span_sums`] followed by that
 /// merge, without the sums array. `cols` is scratch.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn box_merge_seen(
+    src: &[u16],
+    width: usize,
+    height: usize,
+    radius: usize,
+    spans: &RowSpans,
+    cols: &mut Vec<u16>,
+    cols_i16: &mut Vec<i16>,
+    seen: &[u8],
+    scale: &[u16],
+    fast_scale: Option<FastScale>,
+    counts: &mut [u8],
+    mean: &mut [i16],
+) {
+    #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+    if (radius == 1 || radius == 2)
+        && let Some(fs) = fast_scale
+    {
+        crate::vector::box_merge_seen(
+            src, width, height, radius, spans, cols_i16, seen, fs, counts, mean,
+        );
+        return;
+    }
+    let _ = (fast_scale, cols_i16);
+    box_merge_seen_scalar(
+        src, width, height, radius, spans, cols, seen, scale, counts, mean,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn box_merge_seen_scalar(
     src: &[u16],
     width: usize,
     height: usize,
@@ -493,7 +570,7 @@ pub(crate) fn box_merge_seen(
     seen: &[u8],
     scale: &[u16],
     counts: &mut [u8],
-    mean: &mut [u32],
+    mean: &mut [i16],
 ) {
     for y in 0..height {
         let base = y * width;
@@ -510,7 +587,7 @@ pub(crate) fn box_merge_seen(
                         let is_seen = seen_row[j];
                         counts_row[j] += is_seen;
                         if is_seen != 0 {
-                            mean_row[j] += u32::from(scale[usize::from(src_row[j])]);
+                            mean_row[j] += scale[usize::from(src_row[j])] as i16;
                         }
                     }
                 }
@@ -526,7 +603,7 @@ pub(crate) fn box_merge_seen(
                         counts_row[j] += is_seen;
                         if is_seen != 0 {
                             let sum = c0[j] + c1[j] + c2[j];
-                            mean_row[j] += u32::from(scale[usize::from(sum)]);
+                            mean_row[j] += scale[usize::from(sum)] as i16;
                         }
                     }
                 }
@@ -544,7 +621,7 @@ pub(crate) fn box_merge_seen(
                         counts_row[j] += is_seen;
                         if is_seen != 0 {
                             let sum = c0[j] + c1[j] + c2[j] + c3[j] + c4[j];
-                            mean_row[j] += u32::from(scale[usize::from(sum)]);
+                            mean_row[j] += scale[usize::from(sum)] as i16;
                         }
                     }
                 }
@@ -558,7 +635,7 @@ pub(crate) fn box_merge_seen(
                             for k in 0..=2 * radius {
                                 sum += cols[j + k];
                             }
-                            mean_row[j] += u32::from(scale[usize::from(sum)]);
+                            mean_row[j] += scale[usize::from(sum)] as i16;
                         }
                     }
                 }

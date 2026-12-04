@@ -900,26 +900,16 @@ impl TsdfIntegrator {
                 ozz += step[2][2];
             }
             voxel_projection.project_block(&points, &mut u_arr, &mut v_arr, &mut rpd_arr);
-            enum BlockMut<'a> {
-                Standard {
-                    tsdf: &'a mut [i16],
-                    weight: &'a mut [u16],
-                    grey: Option<&'a mut [u16]>,
-                    grey_weight: Option<&'a mut [u16]>,
-                },
-                Compact8 {
-                    tsdf: &'a mut [i8],
-                    weight: &'a mut [u8],
-                },
-            }
-            let mut block_data = match &mut volume.data {
+            match &mut volume.data {
                 VoxelData::Standard {
                     tsdf,
                     weight,
                     grey,
                     grey_weight,
                 } => {
-                    let (grey, grey_weight) = if store_grey {
+                    let tsdf_block = tsdf.block_slice_mut(block);
+                    let weight_block = weight.block_slice_mut(block);
+                    let (mut grey_block, mut grey_weight_block) = if store_grey {
                         (
                             Some(grey.block_slice_mut(block)),
                             Some(grey_weight.block_slice_mut(block)),
@@ -927,118 +917,88 @@ impl TsdfIntegrator {
                     } else {
                         (None, None)
                     };
-                    BlockMut::Standard {
-                        tsdf: tsdf.block_slice_mut(block),
-                        weight: weight.block_slice_mut(block),
-                        grey,
-                        grey_weight,
-                    }
-                }
-                VoxelData::Compact8 { tsdf, weight } => BlockMut::Compact8 {
-                    tsdf: tsdf.block_slice_mut(block),
-                    weight: weight.block_slice_mut(block),
-                },
-            };
-            for local in 0..BLOCK_VOXELS {
-                let z = points[2][local];
-                if z <= min_z_gate {
-                    continue;
-                }
-                let pu = u_arr[local];
-                let pv = v_arr[local];
-                let pu_shift = pu + 0.5;
-                let pv_shift = pv + 0.5;
-                if !(pu_shift >= 0.0
-                    && pu_shift < width_f
-                    && pv_shift >= 0.0
-                    && pv_shift < height_f)
-                {
-                    continue;
-                }
-                let (u, v) = (pu_shift as usize, pv_shift as usize);
-                let mut depth = image.depth(u, v);
-                if !(depth >= min_depth && depth <= max_depth) {
-                    continue;
-                }
-                let mut weight = image.weight(u, v);
-                if !(weight > 0.0 && weight.is_finite()) {
-                    continue;
-                }
-                // The interpolated depth lies within `depth_tolerance` of
-                // the nearest one, and `range_per_depth` is at least 1, so
-                // a voxel this far behind the surface is always skipped
-                // below: stop before the interpolation.
-                if depth + depth_tolerance - z < -truncation {
-                    continue;
-                }
-                // Similarly, a voxel this far in front of the surface always
-                // has `sdf > truncation` (`observed = 1.0`, outside `grey_band`
-                // and `weight_dropoff`), so `bilinear_depth` cannot change the
-                // result.
-                let sdf = if depth - depth_tolerance - z > truncation {
-                    (depth - z) * rpd_arr[local]
-                } else {
-                    if let Some(smooth) =
-                        bilinear_depth(image, pu, pv, depth_tolerance, min_depth, max_depth)
-                    {
-                        depth = smooth;
-                    }
-                    let sdf = (depth - z) * rpd_arr[local];
-                    if sdf < -truncation {
-                        continue;
-                    }
-                    sdf
-                };
-                // Silhouettes: a voxel within a truncation distance (across
-                // the image) of a depth edge may lie beside the surface
-                // rather than in front of or behind it.
-                if sdf > truncation {
-                    let radius = focal_trunc / z;
-                    let (nearest, _) = self.bounds.around(u, v, radius);
-                    if nearest - z > truncation {
-                        if !config.free_space_carving {
+                    for local in 0..BLOCK_VOXELS {
+                        let z = points[2][local];
+                        if z <= min_z_gate {
                             continue;
                         }
-                    } else {
-                        weight *= config.silhouette_weight;
-                        if weight <= 0.0 {
+                        let pu = u_arr[local];
+                        let pv = v_arr[local];
+                        let pu_shift = pu + 0.5;
+                        let pv_shift = pv + 0.5;
+                        if !(pu_shift >= 0.0
+                            && pu_shift < width_f
+                            && pv_shift >= 0.0
+                            && pv_shift < height_f)
+                        {
                             continue;
                         }
-                    }
-                } else if sdf < 0.0 && config.silhouette_weight != 1.0 {
-                    let radius = focal_trunc / z;
-                    let (_, farthest) = self.bounds.around(u, v, radius);
-                    if farthest - z > truncation {
-                        weight *= config.silhouette_weight;
-                        if weight <= 0.0 {
+                        let (u, v) = (pu_shift as usize, pv_shift as usize);
+                        let mut depth = image.depth(u, v);
+                        if !(depth >= min_depth && depth <= max_depth) {
                             continue;
                         }
-                    }
-                }
-                if config.weight_dropoff && sdf < -voxel_size {
-                    weight *= (truncation + sdf) * inv_dropoff_span;
-                    if weight <= 0.0 {
-                        continue;
-                    }
-                }
-                let observed = (sdf * inv_truncation).min(1.0);
-                match &mut block_data {
-                    BlockMut::Standard {
-                        tsdf: tsdf_block,
-                        weight: weight_block,
-                        grey: grey_block,
-                        grey_weight: grey_weight_block,
-                    } => {
+                        let mut w = image.weight(u, v);
+                        if !(w > 0.0 && w.is_finite()) {
+                            continue;
+                        }
+                        if depth + depth_tolerance - z < -truncation {
+                            continue;
+                        }
+                        let sdf = if depth - depth_tolerance - z > truncation {
+                            (depth - z) * rpd_arr[local]
+                        } else {
+                            if let Some(smooth) =
+                                bilinear_depth(image, pu, pv, depth_tolerance, min_depth, max_depth)
+                            {
+                                depth = smooth;
+                            }
+                            let sdf = (depth - z) * rpd_arr[local];
+                            if sdf < -truncation {
+                                continue;
+                            }
+                            sdf
+                        };
+                        if sdf > truncation {
+                            let radius = focal_trunc / z;
+                            let (nearest, _) = self.bounds.around(u, v, radius);
+                            if nearest - z > truncation {
+                                if !config.free_space_carving {
+                                    continue;
+                                }
+                            } else {
+                                w *= config.silhouette_weight;
+                                if w <= 0.0 {
+                                    continue;
+                                }
+                            }
+                        } else if sdf < 0.0 && config.silhouette_weight != 1.0 {
+                            let radius = focal_trunc / z;
+                            let (_, farthest) = self.bounds.around(u, v, radius);
+                            if farthest - z > truncation {
+                                w *= config.silhouette_weight;
+                                if w <= 0.0 {
+                                    continue;
+                                }
+                            }
+                        }
+                        if config.weight_dropoff && sdf < -voxel_size {
+                            w *= (truncation + sdf) * inv_dropoff_span;
+                            if w <= 0.0 {
+                                continue;
+                            }
+                        }
+                        let observed = (sdf * inv_truncation).min(1.0);
                         let old_code = weight_block[local];
                         let total = if old_code == 0 {
                             tsdf_block[local] = encode_tsdf(observed);
-                            weight
+                            w
                         } else {
                             let old_weight = f32::from(old_code) * inv_weight_scale;
-                            let total = old_weight + weight;
+                            let total = old_weight + w;
                             let stored = decode_tsdf_fast(tsdf_block[local]);
                             tsdf_block[local] =
-                                encode_tsdf((stored * old_weight + observed * weight) / total);
+                                encode_tsdf((stored * old_weight + observed * w) / total);
                             total
                         };
                         weight_block[local] = round_pos_u16(
@@ -1047,13 +1007,13 @@ impl TsdfIntegrator {
                         if let (Some(g_block), Some(gw_block)) =
                             (grey_block.as_deref_mut(), grey_weight_block.as_deref_mut())
                             && sdf.abs() <= grey_band
-                            && let Some(grey) = image.grey(u, v)
+                            && let Some(g) = image.grey(u, v)
                         {
                             let old = f32::from(gw_block[local]) * INV_GREY_WEIGHT_SCALE;
-                            let grey_total = old + weight;
-                            let average = (decode_grey_fast(g_block[local]) * old
-                                + f32::from(grey) * weight)
-                                / grey_total;
+                            let grey_total = old + w;
+                            let average =
+                                (decode_grey_fast(g_block[local]) * old + f32::from(g) * w)
+                                    / grey_total;
                             g_block[local] =
                                 round_pos_u16((average * GREY_SCALE).clamp(0.0, WEIGHT_CODE_MAX));
                             gw_block[local] = round_pos_u16(
@@ -1061,29 +1021,102 @@ impl TsdfIntegrator {
                                     .clamp(0.0, WEIGHT_CODE_MAX),
                             );
                         }
+                        report.updated_voxels += 1;
                     }
-                    BlockMut::Compact8 {
-                        tsdf: tsdf_block,
-                        weight: weight_block,
-                    } => {
+                }
+                VoxelData::Compact8 { tsdf, weight } => {
+                    let tsdf_block = tsdf.block_slice_mut(block);
+                    let weight_block = weight.block_slice_mut(block);
+                    for local in 0..BLOCK_VOXELS {
+                        let z = points[2][local];
+                        if z <= min_z_gate {
+                            continue;
+                        }
+                        let pu = u_arr[local];
+                        let pv = v_arr[local];
+                        let pu_shift = pu + 0.5;
+                        let pv_shift = pv + 0.5;
+                        if !(pu_shift >= 0.0
+                            && pu_shift < width_f
+                            && pv_shift >= 0.0
+                            && pv_shift < height_f)
+                        {
+                            continue;
+                        }
+                        let (u, v) = (pu_shift as usize, pv_shift as usize);
+                        let mut depth = image.depth(u, v);
+                        if !(depth >= min_depth && depth <= max_depth) {
+                            continue;
+                        }
+                        let mut w = image.weight(u, v);
+                        if !(w > 0.0 && w.is_finite()) {
+                            continue;
+                        }
+                        if depth + depth_tolerance - z < -truncation {
+                            continue;
+                        }
+                        let sdf = if depth - depth_tolerance - z > truncation {
+                            (depth - z) * rpd_arr[local]
+                        } else {
+                            if let Some(smooth) =
+                                bilinear_depth(image, pu, pv, depth_tolerance, min_depth, max_depth)
+                            {
+                                depth = smooth;
+                            }
+                            let sdf = (depth - z) * rpd_arr[local];
+                            if sdf < -truncation {
+                                continue;
+                            }
+                            sdf
+                        };
+                        if sdf > truncation {
+                            let radius = focal_trunc / z;
+                            let (nearest, _) = self.bounds.around(u, v, radius);
+                            if nearest - z > truncation {
+                                if !config.free_space_carving {
+                                    continue;
+                                }
+                            } else {
+                                w *= config.silhouette_weight;
+                                if w <= 0.0 {
+                                    continue;
+                                }
+                            }
+                        } else if sdf < 0.0 && config.silhouette_weight != 1.0 {
+                            let radius = focal_trunc / z;
+                            let (_, farthest) = self.bounds.around(u, v, radius);
+                            if farthest - z > truncation {
+                                w *= config.silhouette_weight;
+                                if w <= 0.0 {
+                                    continue;
+                                }
+                            }
+                        }
+                        if config.weight_dropoff && sdf < -voxel_size {
+                            w *= (truncation + sdf) * inv_dropoff_span;
+                            if w <= 0.0 {
+                                continue;
+                            }
+                        }
+                        let observed = (sdf * inv_truncation).min(1.0);
                         let old_code = weight_block[local];
                         let total = if old_code == 0 {
                             tsdf_block[local] = encode_tsdf8(observed);
-                            weight
+                            w
                         } else {
                             let old_weight = f32::from(old_code) * inv_weight_scale;
-                            let total = old_weight + weight;
+                            let total = old_weight + w;
                             let stored = decode_tsdf8_fast(tsdf_block[local]);
                             tsdf_block[local] =
-                                encode_tsdf8((stored * old_weight + observed * weight) / total);
+                                encode_tsdf8((stored * old_weight + observed * w) / total);
                             total
                         };
                         weight_block[local] = round_pos_u8(
                             (total.min(max_weight) * weight_scale).clamp(1.0, WEIGHT8_CODE_MAX),
                         );
+                        report.updated_voxels += 1;
                     }
                 }
-                report.updated_voxels += 1;
             }
         }
         self.run.block = end;

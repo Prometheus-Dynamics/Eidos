@@ -18,7 +18,7 @@ use eidos_core::EidosError;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
-use super::{SweepView, sample_fixed, transform};
+use super::{FastProject, PoseF32, SweepView, sample_fixed, transform};
 use crate::DepthMap;
 use crate::EidosResult;
 use crate::depth_map::Rays;
@@ -712,24 +712,46 @@ impl PlaneFill {
         sum: &mut f32,
     ) {
         let (width, height) = (view.image.width(), view.image.height());
-        let (max_x, max_y) = ((width - 1) as f64, (height - 1) as f64);
+        let (max_x, max_y) = ((width - 1) as f32, (height - 1) as f32);
         let ref_width = reference.image.width();
+        let proj = FastProject::new(calibration);
+        let rel = PoseF32::from_se3(relative);
+        let view_img = view.image.as_borrowed();
+        let ref_img = reference.image.as_borrowed();
         for &(p, z) in entries {
             let r = self.rays.rays[p];
-            let point = Point3 {
-                x: r[0] * z,
-                y: r[1] * z,
-                z,
-            };
-            let Some(px) = project_camera_point_checked(transform(relative, point), calibration)
-            else {
+            let (px32, py32, pz32) = ((r[0] * z) as f32, (r[1] * z) as f32, z as f32);
+            let [cx, cy, cz] = rel.apply(px32, py32, pz32);
+            let (u, v) = if cz > 1e-4 {
+                let [u, v] = proj.project(cx, cy, cz);
+                if !(u >= 0.0 && v >= 0.0 && u <= max_x && v <= max_y) {
+                    continue;
+                }
+                (u, v)
+            } else if cz < -1e-4 {
                 continue;
+            } else {
+                let point = Point3 {
+                    x: r[0] * z,
+                    y: r[1] * z,
+                    z,
+                };
+                let Some(px) =
+                    project_camera_point_checked(transform(relative, point), calibration)
+                else {
+                    continue;
+                };
+                if px.u < 0.0
+                    || px.v < 0.0
+                    || px.u > (width - 1) as f64
+                    || px.v > (height - 1) as f64
+                {
+                    continue;
+                }
+                (px.u as f32, px.v as f32)
             };
-            if px.u < 0.0 || px.v < 0.0 || px.u > max_x || px.v > max_y {
-                continue;
-            }
-            let grey = sample_fixed(view.image.as_borrowed(), px.u as f32, px.v as f32);
-            let here = reference.image.at(p % ref_width, p / ref_width);
+            let grey = sample_fixed(view_img.as_borrowed(), u, v);
+            let here = ref_img.at(p % ref_width, p / ref_width);
             *inside += 1;
             *sum += f32::from(grey.abs_diff(here));
         }

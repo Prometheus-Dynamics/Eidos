@@ -170,6 +170,8 @@ struct Args {
     temporal_low: f32,
     /// `--temporal-fixed`: seeds use the fixed relative noise, not the plane spacing.
     temporal_fixed: bool,
+    grid_step: usize,
+    plane_step: usize,
 }
 
 /// A scene direction of the map frame by its name.
@@ -257,6 +259,8 @@ fn parse_args() -> Result<Args, BoxError> {
         raw_mesh: String::new(),
         plane_prior: false,
         plane_tol: 12.0,
+        grid_step: 4,
+        plane_step: 4,
     };
     while let Some(flag) = it.next() {
         if flag == "--causal" {
@@ -359,6 +363,8 @@ fn parse_args() -> Result<Args, BoxError> {
             "--min-depth" => args.min_depth = value.parse()?,
             "--max-depth" => args.max_depth = value.parse()?,
             "--planes" => args.planes = value.parse()?,
+            "--grid-step" => args.grid_step = value.parse()?,
+            "--plane-step" => args.plane_step = value.parse()?,
             "--snap-every" => args.snap_every = value.parse()?,
             "--mem-report" => args.mem_every = value.parse()?,
             "--min-weight" => args.min_weight = value.parse()?,
@@ -821,6 +827,8 @@ fn main() -> Result<(), BoxError> {
         } else {
             SgmPaths::Four
         }),
+        grid_step: args.grid_step,
+        plane_step: args.plane_step,
         ..PlaneSweepConfig::default()
     });
     let mut filler = PlaneFill::new(PlaneFillConfig::default());

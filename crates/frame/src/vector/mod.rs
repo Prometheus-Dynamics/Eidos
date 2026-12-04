@@ -768,11 +768,33 @@ pub trait I16x: Copy + sealed::Sealed {
 
     fn splat(value: i16) -> Self;
     fn wrapping_add(self, other: Self) -> Self;
+    /// Saturating signed 16-bit addition per lane.
+    #[inline(always)]
+    fn saturating_add(self, other: Self) -> Self {
+        i16_lanewise(self, other, i16::saturating_add)
+    }
     fn wrapping_sub(self, other: Self) -> Self;
     /// Low 16 bits of each lane product.
     fn wrapping_mul(self, other: Self) -> Self;
     fn min(self, other: Self) -> Self;
     fn max(self, other: Self) -> Self;
+    /// Smallest lane of `self`.
+    #[inline(always)]
+    fn min_lane(self) -> i16 {
+        let mut lanes = [i16::MAX; 32];
+        self.store(&mut lanes);
+        lanes[..Self::LANES].iter().fold(i16::MAX, |m, &x| m.min(x))
+    }
+    /// Zero-extends the first `LANES` bytes of `src` into signed 16-bit lanes.
+    #[inline(always)]
+    fn load_u8(src: &[u8]) -> Self {
+        assert!(src.len() >= Self::LANES);
+        let mut lanes = [0i16; 32];
+        for (dst, &b) in lanes[..Self::LANES].iter_mut().zip(&src[..Self::LANES]) {
+            *dst = i16::from(b);
+        }
+        Self::load(&lanes)
+    }
     /// Arithmetic right shift by `N` (`1..=15`).
     fn shr<const N: i32>(self) -> Self;
     /// Logical right shift by `N` (`1..=15`): the lanes read as `u16`, and

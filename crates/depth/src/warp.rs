@@ -133,13 +133,17 @@ fn warp_rows_lanes<F: F32x>(
             continue;
         }
         let (j, ty) = ys_cell[y];
-        row_nodes.clear();
-        row_nodes.extend(
-            blended[j * gw..(j + 1) * gw]
-                .iter()
-                .zip(&blended[(j + 1) * gw..(j + 2) * gw])
-                .map(|(a, b)| [a[0] + (b[0] - a[0]) * ty, a[1] + (b[1] - a[1]) * ty]),
-        );
+        let first_cell = xs_cell[spans[0].0].0;
+        let last_cell = xs_cell[spans[spans.len() - 1].1 - 1].0 + 1;
+        if row_nodes.len() < gw {
+            row_nodes.resize(gw, [0.0; 2]);
+        }
+        let b0 = &blended[j * gw..];
+        let b1 = &blended[(j + 1) * gw..];
+        for idx in first_cell..=last_cell {
+            let (a, b) = (b0[idx], b1[idx]);
+            row_nodes[idx] = [a[0] + (b[0] - a[0]) * ty, a[1] + (b[1] - a[1]) * ty];
+        }
         let warped_row = (y + radius) * pad_stride + radius;
         for &(x0, x1) in spans {
             for i in xs_cell[x0].0..=xs_cell[x1 - 1].0 {
