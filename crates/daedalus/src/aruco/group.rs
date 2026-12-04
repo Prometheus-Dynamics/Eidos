@@ -209,6 +209,8 @@ fn build_untracked_group(
             .clone();
         if port.name == "dictionary" {
             port.default = Some(Literal::Str(dict));
+            port.label = "Tag family";
+            port.rule.policy = Dictionary::CHOICES_POLICY;
         }
         // Each field carries its own limits and step (`PortDecl::rule`).
         config_fields.push(port);
@@ -336,6 +338,8 @@ fn build_tracked_group(
     for field in &mut config_fields {
         if field.name == "dictionary" {
             field.default = Some(Literal::Str(dict));
+            field.label = "Tag family";
+            field.rule.policy = Dictionary::CHOICES_POLICY;
         }
     }
     let config_decl: &'static [ConfigDecl] = leak_slice(vec![ConfigDecl {

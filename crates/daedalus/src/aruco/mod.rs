@@ -41,7 +41,10 @@ mod pose;
 mod quads;
 mod tracked_config;
 mod tracked_stages;
+mod unified;
 
+#[cfg(feature = "dylib")]
+pub(crate) use decode::compute_decision_margins;
 pub use decode::{
     DECODE_NODE, DecodeConfig, DecodeState, REFINE_NODE, RefineConfig, RefineState, VALIDATE_NODE,
     ValidateConfig, ValidateState, decode, refine, validate,
@@ -75,6 +78,10 @@ pub use tracked_stages::{
     TrackUpdateState, TrackWindows, TrackWindowsConfig, TrackWindowsState, track_coarse,
     track_fine_band, track_fine_windows, track_loss, track_plan, track_probation, track_update,
     track_windows,
+};
+pub use unified::{
+    APRILTAG_POSE_NODE, AprilTagPoseConfig, AprilTagPoseState, TAG_OVERLAY_NODE, TagOverlayConfig,
+    TagOverlayState, apriltag_pose, tag_overlay,
 };
 
 /// Full node ids of the ArUco stage nodes (and every other hand-written

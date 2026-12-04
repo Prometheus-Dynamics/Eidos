@@ -6,15 +6,18 @@ use crate::{
     Rgba8, TextAnchor,
 };
 #[cfg(feature = "aruco")]
-use crate::{DetectionDrawArgs, DetectionDrawer};
+use crate::{
+    DetectionDrawArgs, DetectionDrawer, TagOverlayArgs, TagOverlayDrawer, TagOverlayStyle,
+};
 use crate::{
     primitive::{RasterTarget, draw_arrow, draw_luma_line},
-    raster::{draw_line, draw_rect},
+    raster::{draw_line, draw_rect, draw_text_luma, draw_text_packed, format_id_stack},
 };
 #[cfg(feature = "aruco")]
-use eidos_aruco::ArucoDetection2d;
+use eidos_aruco::{ArucoDetection2d, TagPose};
 use eidos_calibration::{
-    CameraCalibration, DevicePose, Point3, Rotation3, Translation3, project_camera_point,
+    CameraCalibration, DevicePose, Point3, Quaternion, Rotation3, Translation3,
+    project_camera_point, rotation_matrix_from_quaternion,
 };
 use eidos_core::FrameLeaseCompat as _;
 #[allow(unused_imports)]
@@ -69,6 +72,26 @@ impl DetectionDrawer {
     pub fn new(color: Rgba8, config: DrawConfig) -> Self {
         Self {
             color,
+            draw_corner_indices: false,
+            draw_tag_ids: false,
+            label_scale: 1,
+            config,
+            metrics: CvMetricsState::new(CvOperationId::DrawDetections),
+        }
+    }
+
+    pub fn with_annotations(
+        color: Rgba8,
+        draw_corner_indices: bool,
+        draw_tag_ids: bool,
+        label_scale: u32,
+        config: DrawConfig,
+    ) -> Self {
+        Self {
+            color,
+            draw_corner_indices,
+            draw_tag_ids,
+            label_scale: label_scale.max(1),
             config,
             metrics: CvMetricsState::new(CvOperationId::DrawDetections),
         }
@@ -76,6 +99,9 @@ impl DetectionDrawer {
 
     pub fn apply(&mut self, args: DetectionDrawArgs<'_>) -> EidosResult<()> {
         let (color, config) = (self.color, self.config);
+        let draw_corners = self.draw_corner_indices;
+        let draw_ids = self.draw_tag_ids;
+        let label_scale = self.label_scale;
         measure_draw(&mut self.metrics, args.frame, |target| {
             match target {
                 DrawTarget::Packed(rows, channels, width, height) => {
@@ -83,11 +109,237 @@ impl DetectionDrawer {
                         draw_detection_edges(
                             rows, channels, width, height, detection, color, config,
                         )?;
+                        if draw_corners || draw_ids {
+                            draw_detection_labels_packed(
+                                rows,
+                                channels,
+                                width,
+                                height,
+                                detection.id,
+                                detection.quad.corners,
+                                draw_corners,
+                                draw_ids,
+                                label_scale,
+                                Rgba8 {
+                                    r: 255,
+                                    g: 165,
+                                    b: 0,
+                                    a: 255,
+                                },
+                                Rgba8 {
+                                    r: 255,
+                                    g: 255,
+                                    b: 0,
+                                    a: 255,
+                                },
+                                Rgba8 {
+                                    r: 255,
+                                    g: 255,
+                                    b: 255,
+                                    a: 255,
+                                },
+                                Some(Rgba8 {
+                                    r: 0,
+                                    g: 0,
+                                    b: 0,
+                                    a: 255,
+                                }),
+                                config,
+                            )?;
+                        }
                     }
                 }
                 DrawTarget::Luma(rows, width, height) => {
                     for detection in &args.detections.items {
                         draw_luma_detection_edges(rows, width, height, detection, color, config)?;
+                        if draw_corners || draw_ids {
+                            draw_detection_labels_luma(
+                                rows,
+                                width,
+                                height,
+                                detection.id,
+                                detection.quad.corners,
+                                draw_corners,
+                                draw_ids,
+                                label_scale,
+                                Rgba8 {
+                                    r: 255,
+                                    g: 255,
+                                    b: 255,
+                                    a: 255,
+                                },
+                                Some(Rgba8 {
+                                    r: 0,
+                                    g: 0,
+                                    b: 0,
+                                    a: 255,
+                                }),
+                                config,
+                            )?;
+                        }
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
+}
+
+#[cfg(feature = "aruco")]
+impl TagOverlayDrawer {
+    pub fn new(style: TagOverlayStyle, config: DrawConfig) -> Self {
+        Self {
+            style,
+            config,
+            metrics: CvMetricsState::new(CvOperationId::DrawDetections),
+        }
+    }
+
+    pub fn style(&self) -> TagOverlayStyle {
+        self.style
+    }
+
+    pub fn apply(&mut self, args: TagOverlayArgs<'_>) -> EidosResult<()> {
+        let style = self.style;
+        let config = self.config;
+        let refined = args.refined_corners.filter(|r| r.items.len() == args.detections.items.len());
+        let poses = args.poses;
+        let calibration = args.calibration.filter(|c| {
+            c.status() == eidos_calibration::CalibrationStatus::Calibrated
+        });
+        measure_draw(&mut self.metrics, args.frame, |target| {
+            match target {
+                DrawTarget::Packed(rows, channels, width, height) => {
+                    for (idx, detection) in args.detections.items.iter().enumerate() {
+                        let corners = match refined {
+                            Some(r) => r.items[idx].corners.map(|c| PointI {
+                                x: c.x.round() as i32,
+                                y: c.y.round() as i32,
+                            }),
+                            None => detection.quad.corners,
+                        };
+                        for edge_idx in 0..4 {
+                            let edge_color = if edge_idx == 0 {
+                                style.origin_color
+                            } else {
+                                style.quad_color
+                            };
+                            draw_line(
+                                rows,
+                                channels,
+                                width,
+                                height,
+                                corners[edge_idx],
+                                corners[(edge_idx + 1) & 3],
+                                edge_color,
+                                config,
+                            )?;
+                        }
+                        if style.draw_corner_indices || style.draw_tag_ids {
+                            draw_detection_labels_packed(
+                                rows,
+                                channels,
+                                width,
+                                height,
+                                detection.id,
+                                corners,
+                                style.draw_corner_indices,
+                                style.draw_tag_ids,
+                                style.label_scale,
+                                style.origin_color,
+                                style.corner_color,
+                                style.label_color,
+                                style.label_bg,
+                                config,
+                            )?;
+                        }
+                    }
+                    if style.draw_axes
+                        && let (Some(poses), Some(cal)) = (poses, calibration)
+                    {
+                        let mut target = RasterTarget {
+                            rows,
+                            channels,
+                            width,
+                            height,
+                            config,
+                        };
+                        for pose in &poses.items {
+                            if let Some((origin, axes)) =
+                                tag_pose_axes_segments(*pose, cal, style.axes)
+                            {
+                                for (end, color) in axes {
+                                    if let Some(end) = end {
+                                        draw_arrow(
+                                            &mut target,
+                                            origin,
+                                            end,
+                                            color,
+                                            style.axes.head_len,
+                                        )?;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                DrawTarget::Luma(rows, width, height) => {
+                    for (idx, detection) in args.detections.items.iter().enumerate() {
+                        let corners = match refined {
+                            Some(r) => r.items[idx].corners.map(|c| PointI {
+                                x: c.x.round() as i32,
+                                y: c.y.round() as i32,
+                            }),
+                            None => detection.quad.corners,
+                        };
+                        for edge_idx in 0..4 {
+                            let edge_color = if edge_idx == 0 {
+                                style.origin_color
+                            } else {
+                                style.quad_color
+                            };
+                            draw_luma_line(
+                                rows,
+                                width,
+                                height,
+                                corners[edge_idx],
+                                corners[(edge_idx + 1) & 3],
+                                edge_color,
+                                config,
+                            )?;
+                        }
+                        if style.draw_corner_indices || style.draw_tag_ids {
+                            draw_detection_labels_luma(
+                                rows,
+                                width,
+                                height,
+                                detection.id,
+                                corners,
+                                style.draw_corner_indices,
+                                style.draw_tag_ids,
+                                style.label_scale,
+                                style.label_color,
+                                style.label_bg,
+                                config,
+                            )?;
+                        }
+                    }
+                    if style.draw_axes
+                        && let (Some(poses), Some(cal)) = (poses, calibration)
+                    {
+                        for pose in &poses.items {
+                            if let Some((origin, axes)) =
+                                tag_pose_axes_segments(*pose, cal, style.axes)
+                            {
+                                for (end, color) in axes {
+                                    if let Some(end) = end {
+                                        draw_luma_line(
+                                            rows, width, height, origin, end, color, config,
+                                        )?;
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -718,4 +970,202 @@ fn flow_vector_arrow(
         y: (flow.start.y + flow.dy * scale).round() as i32,
     };
     Some((start, end, color, head_len))
+}
+
+#[cfg(feature = "aruco")]
+#[allow(clippy::too_many_arguments)]
+fn draw_detection_labels_packed(
+    rows: &mut DrawRows<'_>,
+    channels: eidos_frame::PackedChannels,
+    width: i32,
+    height: i32,
+    id: u32,
+    corners: [PointI; 4],
+    draw_corner_indices: bool,
+    draw_tag_ids: bool,
+    label_scale: u32,
+    origin_color: Rgba8,
+    corner_color: Rgba8,
+    label_color: Rgba8,
+    label_bg: Option<Rgba8>,
+    config: DrawConfig,
+) -> EidosResult<()> {
+    if draw_corner_indices {
+        const DIGITS: [&str; 4] = ["0", "1", "2", "3"];
+        for (idx, c) in corners.iter().copied().enumerate() {
+            let color = if idx == 0 { origin_color } else { corner_color };
+            let r = RectI {
+                x: c.x.saturating_sub(2),
+                y: c.y.saturating_sub(2),
+                width: 5,
+                height: 5,
+            };
+            draw_rect(rows, channels, width, height, r, color, true, config)?;
+            draw_text_packed(
+                rows,
+                channels,
+                width,
+                height,
+                PointI {
+                    x: c.x.saturating_add(4),
+                    y: c.y.saturating_sub(3),
+                },
+                DIGITS[idx],
+                1,
+                color,
+                label_bg,
+                config,
+            )?;
+        }
+    }
+    if draw_tag_ids {
+        let cx = (corners[0].x + corners[1].x + corners[2].x + corners[3].x) / 4;
+        let cy = (corners[0].y + corners[1].y + corners[2].y + corners[3].y) / 4;
+        let mut buf = [0u8; 16];
+        let text = format_id_stack(id, true, &mut buf);
+        let scale = label_scale.max(1) as i32;
+        let tw = (text.len() as i32) * 6 * scale - scale;
+        let th = 7 * scale;
+        draw_text_packed(
+            rows,
+            channels,
+            width,
+            height,
+            PointI {
+                x: cx.saturating_sub(tw / 2),
+                y: cy.saturating_sub(th / 2),
+            },
+            text,
+            label_scale,
+            label_color,
+            label_bg,
+            config,
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "aruco")]
+#[allow(clippy::too_many_arguments)]
+fn draw_detection_labels_luma(
+    rows: &mut DrawRows<'_>,
+    width: i32,
+    height: i32,
+    id: u32,
+    corners: [PointI; 4],
+    draw_corner_indices: bool,
+    draw_tag_ids: bool,
+    label_scale: u32,
+    label_color: Rgba8,
+    label_bg: Option<Rgba8>,
+    config: DrawConfig,
+) -> EidosResult<()> {
+    if draw_corner_indices {
+        const DIGITS: [&str; 4] = ["0", "1", "2", "3"];
+        for (idx, c) in corners.iter().copied().enumerate() {
+            let r = RectI {
+                x: c.x.saturating_sub(2),
+                y: c.y.saturating_sub(2),
+                width: 5,
+                height: 5,
+            };
+            draw_luma_rect_outline(rows, width, height, r, label_color, config)?;
+            draw_text_luma(
+                rows,
+                width,
+                height,
+                PointI {
+                    x: c.x.saturating_add(4),
+                    y: c.y.saturating_sub(3),
+                },
+                DIGITS[idx],
+                1,
+                label_color,
+                label_bg,
+                config,
+            )?;
+        }
+    }
+    if draw_tag_ids {
+        let cx = (corners[0].x + corners[1].x + corners[2].x + corners[3].x) / 4;
+        let cy = (corners[0].y + corners[1].y + corners[2].y + corners[3].y) / 4;
+        let mut buf = [0u8; 16];
+        let text = format_id_stack(id, true, &mut buf);
+        let scale = label_scale.max(1) as i32;
+        let tw = (text.len() as i32) * 6 * scale - scale;
+        let th = 7 * scale;
+        draw_text_luma(
+            rows,
+            width,
+            height,
+            PointI {
+                x: cx.saturating_sub(tw / 2),
+                y: cy.saturating_sub(th / 2),
+            },
+            text,
+            label_scale,
+            label_color,
+            label_bg,
+            config,
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "aruco")]
+fn tag_pose_axes_segments(
+    pose: TagPose,
+    calibration: CameraCalibration,
+    style: PoseAxesStyle,
+) -> Option<PoseAxesSegments> {
+    let [qx, qy, qz, qw] = pose.rotation.map(f64::from);
+    let [tx, ty, tz] = pose.translation.map(f64::from);
+    let rot = rotation_matrix_from_quaternion(Quaternion {
+        w: qw,
+        x: qx,
+        y: qy,
+        z: qz,
+    });
+    let proj = |p: Point3| -> Option<PointI> {
+        let cam = Point3 {
+            x: rot.m[0][0] * p.x + rot.m[0][1] * p.y + rot.m[0][2] * p.z + tx,
+            y: rot.m[1][0] * p.x + rot.m[1][1] * p.y + rot.m[1][2] * p.z + ty,
+            z: rot.m[2][0] * p.x + rot.m[2][1] * p.y + rot.m[2][2] * p.z + tz,
+        };
+        project_camera_point(cam, calibration).map(|pixel| PointI {
+            x: pixel.u.round() as i32,
+            y: pixel.v.round() as i32,
+        })
+    };
+    let origin = proj(Point3::default())?;
+    let len = style.axis_length;
+    Some((
+        origin,
+        [
+            (
+                proj(Point3 {
+                    x: len,
+                    y: 0.0,
+                    z: 0.0,
+                }),
+                style.x_color,
+            ),
+            (
+                proj(Point3 {
+                    x: 0.0,
+                    y: len,
+                    z: 0.0,
+                }),
+                style.y_color,
+            ),
+            (
+                proj(Point3 {
+                    x: 0.0,
+                    y: 0.0,
+                    z: len,
+                }),
+                style.z_color,
+            ),
+        ],
+    ))
 }

@@ -479,6 +479,8 @@ fn frame_inputs(
             frame_width: camera.width,
             frame_height: camera.height,
             marker_cells: 0,
+            family: String::new(),
+            decision_margins: Vec::new(),
         },
         RefinedCorners {
             corners: ArucoRefinedCorners { items: refined },

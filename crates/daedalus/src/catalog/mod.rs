@@ -124,6 +124,8 @@ pub const HAND_WRITTEN_ONLY: &[&str] = &[
     "pyramid.build",
     "pyramid.from_hardware",
     "aruco.multi_tag_pose",
+    "detectors.apriltag_pose",
+    "draw.tag_overlay",
     "calibration.camera",
     "calibration.pnp_square",
     "calibration.pnp",

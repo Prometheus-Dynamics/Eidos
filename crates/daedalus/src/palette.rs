@@ -70,6 +70,11 @@ const ENTRIES: &[Entry] = &[
         "AprilTag detector (tracked)",
         "fiducials",
     ),
+    node(
+        "detectors.apriltag_pose",
+        "AprilTag 6-DOF pose & overlay",
+        "fiducials",
+    ),
     node("aruco.mask_prep", "Mask prep", "fiducials"),
     node("aruco.mask_prep_runs", "Mask prep (runs)", "fiducials"),
     node("aruco.quads", "Candidate quads", "fiducials"),
@@ -165,6 +170,7 @@ const ENTRIES: &[Entry] = &[
     node("draw.component_bounds", "Draw component bounds", "draw"),
     node("draw.contours", "Draw contours", "draw"),
     node("draw.detections", "Draw detections", "draw"),
+    node("draw.tag_overlay", "Draw tag overlay (quads, IDs, 3D axes)", "draw"),
     node("draw.flow_vectors", "Draw flow vectors", "draw"),
     node(
         "draw.frame_overlay.additive",

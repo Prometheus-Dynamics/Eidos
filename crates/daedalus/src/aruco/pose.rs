@@ -412,6 +412,26 @@ pub fn pose(
                 out.covariances.clear();
                 out.covariances
                     .extend(solutions.covariances.iter().cloned());
+                out.family.clear();
+                out.family.push_str(&detections.family);
+                out.corners.clear();
+                out.reprojection_errors.clear();
+                out.ambiguities.clear();
+                out.decision_margins.clear();
+                for s in &solutions.solutions.items {
+                    out.corners.push(s.corners.map(|c| [c.u as f32, c.v as f32]));
+                    out.reprojection_errors
+                        .push(s.reprojection_error_px() as f32);
+                    out.ambiguities.push(s.ambiguity() as f32);
+                    let margin = detections
+                        .detections
+                        .items
+                        .iter()
+                        .position(|d| d.id == s.id)
+                        .and_then(|idx| detections.decision_margins.get(idx).copied())
+                        .unwrap_or(0.0);
+                    out.decision_margins.push(margin);
+                }
                 Ok::<(), EidosError>(())
             },
         )

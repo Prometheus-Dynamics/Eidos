@@ -469,6 +469,16 @@ impl<'a> VisibleRowsMut<'a> {
     }
 
     #[inline]
+    pub fn row_mut(&mut self, y: usize) -> Option<&mut [u8]> {
+        if y >= self.rows {
+            return None;
+        }
+        let plane = &mut self.write.bytes()[self.offset..self.offset + self.plane_len];
+        let start = y * self.stride;
+        plane.get_mut(start..start + self.row_bytes)
+    }
+
+    #[inline]
     pub fn for_each_row_mut<F>(&mut self, mut f: F)
     where
         F: FnMut(usize, VisibleRowMut<'_>),

@@ -1533,16 +1533,26 @@ pub fn track_update(
             }
             let (frame_width, frame_height) = (detections.frame_width, detections.frame_height);
             let marker_cells = detections.marker_cells;
+            let family_str = detections.family.as_str();
             let merged = detections_pool.fill::<Fault>(
                 || Ok(Detections::default()),
                 |out| {
                     out.frame_width = frame_width;
                     out.frame_height = frame_height;
                     out.marker_cells = marker_cells;
+                    out.family.clear();
+                    out.family.push_str(family_str);
                     out.detections.items.clear();
                     out.detections.items.extend_from_slice(kept);
                     out.subpixel.items.clear();
                     out.subpixel.items.extend_from_slice(corners);
+                    out.decision_margins.clear();
+                    if detections.decision_margins.len() == detections.detections.items.len()
+                        && kept.len() == detections.detections.items.len()
+                    {
+                        out.decision_margins
+                            .extend_from_slice(&detections.decision_margins);
+                    }
                     Ok(())
                 },
             )?;

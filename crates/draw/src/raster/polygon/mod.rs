@@ -241,21 +241,17 @@ fn draw_horizontal_line_span(
         return Ok(());
     };
     let end_byte = span.end_byte(channels)?;
-    let mut result = Ok(());
-    rows.for_each_row_mut(|y, mut row| {
-        if y != span.y || result.is_err() {
-            return;
-        }
-        if row.data().len() < end_byte {
-            result = Err(EidosError::InvalidFrameDescriptor {
-                reason: "horizontal line span is outside row data",
-            });
-            return;
-        }
-        let backend = write_span(row.data(), channels, span, color, config.blend);
-        eidos_frame::backend_tally::note(backend, span.width);
-    });
-    result
+    let Some(row) = rows.row_mut(span.y) else {
+        return Ok(());
+    };
+    if row.len() < end_byte {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "horizontal line span is outside row data",
+        });
+    }
+    let backend = write_span(row, channels, span, color, config.blend);
+    eidos_frame::backend_tally::note(backend, span.width);
+    Ok(())
 }
 
 pub(crate) fn draw_point(
@@ -278,21 +274,15 @@ pub(crate) fn draw_point(
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "draw pixel byte offset overflowed",
         })?;
-    let mut result = Ok(());
-    rows.for_each_row_mut(|y, mut row| {
-        if y != row_index || result.is_err() {
-            return;
-        }
-        let Some(pixel) = row.data().get_mut(start..start + bpp) else {
-            result = Err(EidosError::InvalidFrameDescriptor {
-                reason: "draw pixel is outside row data",
-            });
-            return;
-        };
-        write_pixel(pixel, channels, color, config.blend);
-    });
-    if result.is_ok() {
-        rows.record(eidos_core::CvBackendKind::ScalarSpecialized, 1);
-    }
-    result
+    let Some(row) = rows.row_mut(row_index) else {
+        return Ok(());
+    };
+    let Some(pixel) = row.get_mut(start..start + bpp) else {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "draw pixel is outside row data",
+        });
+    };
+    write_pixel(pixel, channels, color, config.blend);
+    rows.record(eidos_core::CvBackendKind::ScalarSpecialized, 1);
+    Ok(())
 }

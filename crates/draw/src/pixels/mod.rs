@@ -42,6 +42,11 @@ impl<'a> DrawRows<'a> {
         Self { rows }
     }
 
+    #[inline]
+    pub(crate) fn row_mut(&mut self, y: usize) -> Option<&mut [u8]> {
+        self.rows.row_mut(y)
+    }
+
     pub(crate) fn for_each_row_mut<F>(&mut self, f: F)
     where
         F: FnMut(usize, VisibleRowMut<'_>),

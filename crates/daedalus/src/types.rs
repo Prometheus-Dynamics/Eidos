@@ -155,6 +155,12 @@ pub struct Detections {
     /// its clipping correction from it. In-process only: not part of the
     /// value's inspected shape.
     pub marker_cells: u8,
+    /// Tag family / dictionary name (e.g. `"apriltag_36h11"`, `"aruco_4x4_50"`),
+    /// empty when unknown.
+    pub family: String,
+    /// Per-detection decision margin in luma units (`[0.0, 128.0]`), parallel to
+    /// `detections.items` (empty when not computed).
+    pub decision_margins: Vec<f32>,
 }
 
 impl Detections {
@@ -199,6 +205,18 @@ pub struct RefinedCorners {
 pub struct TagPoses {
     pub poses: eidos_aruco::TagPoses,
     pub covariances: Vec<Option<eidos_aruco::PoseCovarianceMatrix>>,
+    /// Tag family / dictionary name (e.g. `"apriltag_36h11"`), propagated from
+    /// [`Detections::family`].
+    pub family: String,
+    /// Corner pixel coordinates (`[x, y]` for corners 0..3) used to solve each
+    /// pose, parallel to `poses.items`.
+    pub corners: Vec<[[f32; 2]; 4]>,
+    /// RMS reprojection error (pixels) of each pose, parallel to `poses.items`.
+    pub reprojection_errors: Vec<f32>,
+    /// IPPE pose ambiguity ratio (`[0.0, 1.0]`), parallel to `poses.items`.
+    pub ambiguities: Vec<f32>,
+    /// Per-tag detection decision margin in luma units, parallel to `poses.items`.
+    pub decision_margins: Vec<f32>,
 }
 
 /// An encoded file's bytes (`eidos:bytes`), for the decoders.
@@ -269,8 +287,10 @@ const FLOAT_CORNERS_TYPE: TypeExpr = TypeExpr::List(&FLOAT_POINT_TYPE);
 
 const DETECTION_TYPE: TypeExpr = TypeExpr::Struct(&[
     field_def!("id", INT_TYPE),
+    field_def!("family", STRING_TYPE),
     field_def!("rotation", INT_TYPE),
     field_def!("hamming_distance", INT_TYPE),
+    field_def!("decision_margin", FLOAT_TYPE),
     field_def!("corners", INT_CORNERS_TYPE),
 ]);
 
@@ -313,13 +333,23 @@ fn float_corner_list(corners: &eidos_aruco::RefinedCorners) -> HostValue {
 }
 
 fn detection_value(detection: &ArucoDetection2d) -> HostValue {
+    detection_value_with(detection, "", 0.0)
+}
+
+fn detection_value_with(
+    detection: &ArucoDetection2d,
+    family: &str,
+    decision_margin: f32,
+) -> HostValue {
     HostValue::Struct(vec![
         field("id", HostValue::Int(i64::from(detection.id))),
+        field("family", HostValue::Text(family.to_owned())),
         field("rotation", HostValue::Int(i64::from(detection.rotation))),
         field(
             "hamming_distance",
             HostValue::Int(i64::from(detection.hamming_distance)),
         ),
+        field("decision_margin", HostValue::Float(f64::from(decision_margin))),
         field("corners", int_corners(&detection.quad)),
     ])
 }
@@ -353,6 +383,7 @@ impl Typed for Detections {
     const EXPR: TypeExpr = TypeExpr::Struct(&[
         field_def!("frame_width", INT_TYPE),
         field_def!("frame_height", INT_TYPE),
+        field_def!("family", STRING_TYPE),
         field_def!("detections", TypeExpr::List(&DETECTION_TYPE)),
         field_def!("subpixel", TypeExpr::List(&FLOAT_CORNERS_TYPE)),
     ]);
@@ -363,9 +394,20 @@ impl Detections {
         HostValue::Struct(vec![
             field("frame_width", HostValue::Int(i64::from(self.frame_width))),
             field("frame_height", HostValue::Int(i64::from(self.frame_height))),
+            field("family", HostValue::Text(self.family.clone())),
             field(
                 "detections",
-                HostValue::List(self.detections.items.iter().map(detection_value).collect()),
+                HostValue::List(
+                    self.detections
+                        .items
+                        .iter()
+                        .enumerate()
+                        .map(|(i, det)| {
+                            let margin = self.decision_margins.get(i).copied().unwrap_or(0.0);
+                            detection_value_with(det, &self.family, margin)
+                        })
+                        .collect(),
+                ),
             ),
             field("subpixel", float_corner_list(&self.subpixel)),
         ])
@@ -440,13 +482,47 @@ impl RefinedCorners {
     }
 }
 
+const EULER_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("roll", FLOAT_TYPE),
+    field_def!("pitch", FLOAT_TYPE),
+    field_def!("yaw", FLOAT_TYPE),
+]);
+
+const POSE_3D_TYPE: TypeExpr = TypeExpr::Struct(&[
+    field_def!("translation", VEC3_TYPE),
+    field_def!("quaternion", QUAT_TYPE),
+    field_def!("euler_rad", EULER_TYPE),
+    field_def!("euler_deg", EULER_TYPE),
+]);
+
 const TAG_POSE_ITEM_TYPE: TypeExpr = TypeExpr::Struct(&[
     field_def!("id", INT_TYPE),
+    field_def!("family", STRING_TYPE),
+    field_def!("corners", FLOAT_CORNERS_TYPE),
     field_def!("translation", FLOAT_LIST_TYPE),
     field_def!("rotation", FLOAT_LIST_TYPE),
+    field_def!("pose_3d", POSE_3D_TYPE),
+    field_def!("reprojection_error", FLOAT_TYPE),
+    field_def!("ambiguity", FLOAT_TYPE),
+    field_def!("decision_margin", FLOAT_TYPE),
     // Optional for older producers: empty when not given.
     field_def!("covariance", FLOAT_LIST_TYPE),
 ]);
+
+/// Intrinsic ZYX (roll-X, pitch-Y, yaw-Z) Euler angles in radians from a unit
+/// quaternion stored as `[x, y, z, w]`.
+pub fn euler_from_quat_xyzw(q: [f32; 4]) -> [f64; 3] {
+    let [x, y, z, w] = q.map(f64::from);
+    let sinr_cosp = 2.0 * (w * x + y * z);
+    let cosr_cosp = 1.0 - 2.0 * (x * x + y * y);
+    let roll = sinr_cosp.atan2(cosr_cosp);
+    let sinp = (2.0 * (w * y - z * x)).clamp(-1.0, 1.0);
+    let pitch = sinp.asin();
+    let siny_cosp = 2.0 * (w * z + x * y);
+    let cosy_cosp = 1.0 - 2.0 * (y * y + z * z);
+    let yaw = siny_cosp.atan2(cosy_cosp);
+    [roll, pitch, yaw]
+}
 
 impl Typed for TagPoses {
     const KEY: TypeKey = TypeKey::new(TAG_POSES_TYPE_KEY);
@@ -469,10 +545,68 @@ impl TagPoses {
                 .iter()
                 .enumerate()
                 .map(|(index, pose)| {
+                    let [roll, pitch, yaw] = euler_from_quat_xyzw(pose.rotation);
+                    let corners_val = match self.corners.get(index) {
+                        Some(cs) => HostValue::List(
+                            cs.iter()
+                                .map(|c| {
+                                    HostValue::Struct(vec![
+                                        field("x", HostValue::Float(f64::from(c[0]))),
+                                        field("y", HostValue::Float(f64::from(c[1]))),
+                                    ])
+                                })
+                                .collect(),
+                        ),
+                        None => HostValue::List(Vec::new()),
+                    };
+                    let pose_3d = HostValue::Struct(vec![
+                        field(
+                            "translation",
+                            HostValue::Struct(vec![
+                                field("x", HostValue::Float(f64::from(pose.translation[0]))),
+                                field("y", HostValue::Float(f64::from(pose.translation[1]))),
+                                field("z", HostValue::Float(f64::from(pose.translation[2]))),
+                            ]),
+                        ),
+                        field(
+                            "quaternion",
+                            HostValue::Struct(vec![
+                                field("w", HostValue::Float(f64::from(pose.rotation[3]))),
+                                field("x", HostValue::Float(f64::from(pose.rotation[0]))),
+                                field("y", HostValue::Float(f64::from(pose.rotation[1]))),
+                                field("z", HostValue::Float(f64::from(pose.rotation[2]))),
+                            ]),
+                        ),
+                        field(
+                            "euler_rad",
+                            HostValue::Struct(vec![
+                                field("roll", HostValue::Float(roll)),
+                                field("pitch", HostValue::Float(pitch)),
+                                field("yaw", HostValue::Float(yaw)),
+                            ]),
+                        ),
+                        field(
+                            "euler_deg",
+                            HostValue::Struct(vec![
+                                field("roll", HostValue::Float(roll.to_degrees())),
+                                field("pitch", HostValue::Float(pitch.to_degrees())),
+                                field("yaw", HostValue::Float(yaw.to_degrees())),
+                            ]),
+                        ),
+                    ]);
+                    let reproj = self.reprojection_errors.get(index).copied().unwrap_or(0.0);
+                    let ambig = self.ambiguities.get(index).copied().unwrap_or(0.0);
+                    let margin = self.decision_margins.get(index).copied().unwrap_or(0.0);
                     HostValue::Struct(vec![
                         field("id", HostValue::Int(i64::from(pose.id))),
+                        field("family", HostValue::Text(self.family.clone())),
+                        field("corners", corners_val),
                         field("translation", floats(&pose.translation)),
                         field("rotation", floats(&pose.rotation)),
+                        field("pose_3d", pose_3d),
+                        field("reprojection_error", HostValue::Float(f64::from(reproj))),
+                        field("ambiguity", HostValue::Float(f64::from(ambig))),
+                        field("decision_margin", HostValue::Float(f64::from(margin))),
                         field(
                             "covariance",
                             covariance_value(self.covariances.get(index).and_then(Option::as_ref)),

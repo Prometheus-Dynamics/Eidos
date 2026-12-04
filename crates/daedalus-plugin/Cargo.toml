@@ -24,7 +24,7 @@ eidos-daedalus = { workspace = true, features = ["dylib"] }
 default = []
 rayon = ["eidos-daedalus/rayon"]
 simd = ["eidos-daedalus/simd"]
-neon = ["eidos-daedalus/neon"]
+neon = ["simd", "eidos-daedalus/neon"]
 rvv = ["simd", "eidos-daedalus/rvv"]
 x86 = ["eidos-daedalus/x86"]
 

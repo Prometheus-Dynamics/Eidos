@@ -164,6 +164,36 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        ids::APRILTAG_POSE,
+        &[
+            "family",
+            "tracked",
+            "pyramid_level",
+            "full_search_every",
+            "threads",
+            "tag_size_m",
+            "refine_iterations",
+            "compute_covariance",
+            "draw_overlay",
+            "draw_corner_indices",
+            "draw_tag_ids",
+            "draw_axes",
+            "axis_length_m",
+            "label_scale",
+        ],
+    ),
+    (
+        ids::TAG_OVERLAY,
+        &[
+            "draw_corner_indices",
+            "draw_tag_ids",
+            "draw_axes",
+            "axis_length_m",
+            "label_scale",
+            "thickness",
+        ],
+    ),
+    (
         ids::TRACK_PLAN,
         &[
             "radius",

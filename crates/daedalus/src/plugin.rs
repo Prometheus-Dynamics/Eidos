@@ -18,31 +18,40 @@
 //!    `patch_const` support across the `cdylib` boundary.
 
 use std::any::Any;
-use std::collections::BTreeMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-use daedalus::layers::graph::{
-    EdgeDoc, GraphBody, Lit, NodeDoc, NodeKindDoc, PortRefDoc,
-};
-use daedalus::layers::value::Owner;
-use daedalus::prelude::{Config, LoadOptions, LoadedHost, Registry, plan};
+use daedalus::layers::graph::Lit;
 use daedalus_abi::{OwnedStep, Slot, SlotState, Slots, Step, StepCx, StepEnd, retain_foreign};
-use daedalus_cpu::CpuBackend;
 use daedalus_loader::export::{Ask, MadeNode, PluginDef, PortDef};
 use daedalus_registry::{Fire, NodeDecl, PortDecl, SourceAt, TypeRef};
 use daedalus_runner::{InsideShelf, hand_inside};
-use daedalus_types::TypeKey;
+use daedalus_types::{NodeIndex, TypeKey};
+use eidos_aruco::{
+    ArucoDetections, ArucoMaskPrep, ArucoQuads, CandidateQuadFinder, CompactRunImage,
+    CornerRefineCornersArgs, CornerRefiner, DecodeSubpixelQuadsArgs, MarkerValidateSubpixelArgs,
+    MarkerValidator, QuadDetectionDecoder, RefinedCorners as InnerRefinedCorners,
+    ValidatedDetections,
+};
 use eidos_core::catalog::OpDescriptor;
+use eidos_core::{EidosError, FrameLease, FrameRef};
+use eidos_detectors::aruco::{TrackedTagDetector, TrackedTagOutput};
+use eidos_frame::pyramid::{box_downscale_luma_into_ref, box_downscale_luma_ref};
 
+use crate::aruco::{
+    APRILTAG_DETECTOR_GROUP_ID, APRILTAG_TRACKED_DETECTOR_GROUP_ID,
+    ARUCO_TRACKED_DETECTOR_GROUP_ID, Dictionary, LossSearch, Sampler, TrackedGroupConfig,
+    compute_decision_margins, subpixel_quads_to_frame,
+};
 use crate::catalog::kinds::{kind_spec, write_wire_to_cell};
 use crate::catalog::node::{
     make_plugin_step, param_default_literal, param_port_rule, param_type_key,
 };
 use crate::catalog::{HAND_WRITTEN, MAX_PORTS, descriptors};
-use crate::frames::StyxFrame;
+use crate::frames::{StyxFrame, read_frame};
+use crate::support::{OutputPool, frame_size};
 use crate::types::{
-    DETECTIONS_TYPE_KEY, Detections, FRAME_TYPE_KEY, REFINED_CORNERS_TYPE_KEY,
-    REJECTED_MARKERS_TYPE_KEY, RefinedCorners, RejectedMarkers,
+    Detections, FRAME_TYPE_KEY, PyramidPlacement, RefinedCorners, RejectedMarkers,
 };
 
 fn kept<T>(value: T) -> &'static T {
@@ -70,50 +79,558 @@ fn copy_made(node: &MadeNode) -> MadeNode {
     }
 }
 
-/// Internal registry holding the static nodes, detector groups, and copy nodes,
-/// used inside the plugin to execute composed detector groups identically to
-/// in-process group expansion.
-fn internal_group_registry() -> &'static Registry {
-    static REG: OnceLock<Registry> = OnceLock::new();
-    REG.get_or_init(|| {
-        let mut registry = Registry::new();
-        for record in crate::STATIC_NODES {
-            registry
-                .register(record)
-                .expect("register static node in plugin group registry");
-        }
-        crate::aruco::register_detector_groups(&mut registry)
-            .expect("register detector groups in plugin group registry");
-        crate::register_copy_nodes(&mut registry)
-            .expect("register copy nodes in plugin group registry");
-        registry
-    })
+fn lit_as_str(lit: &Lit) -> Option<&str> {
+    match lit {
+        Lit::Str(s) => Some(s.as_str()),
+        Lit::Enum { name, payload: None } => Some(name.as_str()),
+        _ => None,
+    }
 }
 
-/// Runtime step for a composed detector group (`eidos:detectors.{aruco,apriltag,
-/// aruco_tracked,apriltag_tracked}`) inside the plugin.
+fn lit_as_i64(lit: &Lit) -> Option<i64> {
+    match lit {
+        Lit::Int(v) => Some(*v),
+        Lit::Float(v) if v.is_finite() => Some(*v as i64),
+        _ => None,
+    }
+}
+
+fn lit_as_f64(lit: &Lit) -> Option<f64> {
+    match lit {
+        Lit::Float(v) => Some(*v),
+        Lit::Int(v) => Some(*v as f64),
+        _ => None,
+    }
+}
+
+fn apply_detector_group_field(
+    cfg: &mut TrackedGroupConfig,
+    name: &str,
+    value: &Lit,
+) -> Result<(), String> {
+    match name {
+        "dictionary" | "family" => {
+            let s = lit_as_str(value)
+                .ok_or_else(|| format!("expected string for `{name}`"))?;
+            cfg.dictionary = Dictionary::parse(s)
+                .ok_or_else(|| format!("unknown tag family `{s}`"))?;
+        }
+        "sampler" => {
+            let s = lit_as_str(value).ok_or_else(|| "expected string for `sampler`".to_owned())?;
+            cfg.sampler = match s.to_ascii_lowercase().as_str() {
+                "point" => Sampler::Point,
+                "cross5_mean" => Sampler::Cross5Mean,
+                "mean3x3" => Sampler::Mean3x3,
+                "mean3x3_otsu" => Sampler::Mean3x3Otsu,
+                "mean3x3_border_adaptive" => Sampler::Mean3x3BorderAdaptive,
+                "mean3x3_border_sweep3" => Sampler::Mean3x3BorderSweep3,
+                "mean3x3_minmax" => Sampler::Mean3x3MinMax,
+                "mean3x3_threshold_sweep5" => Sampler::Mean3x3ThresholdSweep5,
+                "mean3x3_threshold_sweep7" => Sampler::Mean3x3ThresholdSweep7,
+                "mean3x3_best_hamming" => Sampler::Mean3x3BestHamming,
+                _ => return Err(format!("unknown sampler `{s}`")),
+            };
+        }
+        "loss_search" => {
+            let s = lit_as_str(value)
+                .ok_or_else(|| "expected string for `loss_search`".to_owned())?;
+            cfg.loss_search = match s.to_ascii_lowercase().as_str() {
+                "recover" => LossSearch::Recover,
+                "same_frame" => LossSearch::SameFrame,
+                "next_frame" => LossSearch::NextFrame,
+                _ => return Err(format!("unknown loss_search `{s}`")),
+            };
+        }
+        "radius" => {
+            cfg.radius = usize::try_from(
+                lit_as_i64(value).ok_or_else(|| "expected int for `radius`".to_owned())?,
+            )
+            .map_err(|_| "negative `radius`".to_owned())?;
+        }
+        "offset" => {
+            cfg.offset = i16::try_from(
+                lit_as_i64(value).ok_or_else(|| "expected int for `offset`".to_owned())?,
+            )
+            .map_err(|_| "`offset` out of range".to_owned())?;
+        }
+        "invert" => {
+            let Lit::Bool(v) = value else {
+                return Err("expected bool for `invert`".to_owned());
+            };
+            cfg.invert = *v;
+        }
+        "pyramid_level" => {
+            cfg.pyramid_level = u8::try_from(
+                lit_as_i64(value).ok_or_else(|| "expected int for `pyramid_level`".to_owned())?,
+            )
+            .map_err(|_| "`pyramid_level` out of range".to_owned())?;
+        }
+        "downscale_missing" => {
+            let Lit::Bool(v) = value else {
+                return Err("expected bool for `downscale_missing`".to_owned());
+            };
+            cfg.downscale_missing = *v;
+        }
+        "min_width" => {
+            cfg.min_width = u32::try_from(
+                lit_as_i64(value).ok_or_else(|| "expected int for `min_width`".to_owned())?,
+            )
+            .map_err(|_| "`min_width` out of range".to_owned())?;
+        }
+        "min_height" => {
+            cfg.min_height = u32::try_from(
+                lit_as_i64(value).ok_or_else(|| "expected int for `min_height`".to_owned())?,
+            )
+            .map_err(|_| "`min_height` out of range".to_owned())?;
+        }
+        "min_points" => {
+            cfg.min_points = usize::try_from(
+                lit_as_i64(value).ok_or_else(|| "expected int for `min_points`".to_owned())?,
+            )
+            .map_err(|_| "`min_points` out of range".to_owned())?;
+        }
+        "dp_fraction_x1000" => {
+            cfg.dp_fraction_x1000 = u32::try_from(
+                lit_as_i64(value)
+                    .ok_or_else(|| "expected int for `dp_fraction_x1000`".to_owned())?,
+            )
+            .map_err(|_| "`dp_fraction_x1000` out of range".to_owned())?;
+        }
+        "dp_min_x100" => {
+            cfg.dp_min_x100 = u32::try_from(
+                lit_as_i64(value).ok_or_else(|| "expected int for `dp_min_x100`".to_owned())?,
+            )
+            .map_err(|_| "`dp_min_x100` out of range".to_owned())?;
+        }
+        "solid_max_side" => {
+            cfg.solid_max_side = u32::try_from(
+                lit_as_i64(value)
+                    .ok_or_else(|| "expected int for `solid_max_side`".to_owned())?,
+            )
+            .map_err(|_| "`solid_max_side` out of range".to_owned())?;
+        }
+        "hull_fallback_min_side" => {
+            cfg.hull_fallback_min_side = u32::try_from(
+                lit_as_i64(value)
+                    .ok_or_else(|| "expected int for `hull_fallback_min_side`".to_owned())?,
+            )
+            .map_err(|_| "`hull_fallback_min_side` out of range".to_owned())?;
+        }
+        "threshold" => {
+            cfg.threshold = u8::try_from(
+                lit_as_i64(value).ok_or_else(|| "expected int for `threshold`".to_owned())?,
+            )
+            .map_err(|_| "`threshold` out of range".to_owned())?;
+        }
+        "max_correction_bits" => {
+            cfg.max_correction_bits = i16::try_from(
+                lit_as_i64(value)
+                    .ok_or_else(|| "expected int for `max_correction_bits`".to_owned())?,
+            )
+            .map_err(|_| "`max_correction_bits` out of range".to_owned())?;
+        }
+        "refine_weak" => {
+            let Lit::Bool(v) = value else {
+                return Err("expected bool for `refine_weak`".to_owned());
+            };
+            cfg.refine_weak = *v;
+        }
+        "require_dark_border" => {
+            let Lit::Bool(v) = value else {
+                return Err("expected bool for `require_dark_border`".to_owned());
+            };
+            cfg.require_dark_border = *v;
+        }
+        "require_convex" => {
+            let Lit::Bool(v) = value else {
+                return Err("expected bool for `require_convex`".to_owned());
+            };
+            cfg.require_convex = *v;
+        }
+        "min_perimeter_permille" => {
+            cfg.min_perimeter_permille = u16::try_from(
+                lit_as_i64(value)
+                    .ok_or_else(|| "expected int for `min_perimeter_permille`".to_owned())?,
+            )
+            .map_err(|_| "`min_perimeter_permille` out of range".to_owned())?;
+        }
+        "min_corner_distance_permille" => {
+            cfg.min_corner_distance_permille = u16::try_from(
+                lit_as_i64(value)
+                    .ok_or_else(|| "expected int for `min_corner_distance_permille`".to_owned())?,
+            )
+            .map_err(|_| "`min_corner_distance_permille` out of range".to_owned())?;
+        }
+        "min_distance_to_border" => {
+            cfg.min_distance_to_border = u16::try_from(
+                lit_as_i64(value)
+                    .ok_or_else(|| "expected int for `min_distance_to_border`".to_owned())?,
+            )
+            .map_err(|_| "`min_distance_to_border` out of range".to_owned())?;
+        }
+        "error_correction_percent" => {
+            cfg.error_correction_percent = u8::try_from(
+                lit_as_i64(value)
+                    .ok_or_else(|| "expected int for `error_correction_percent`".to_owned())?,
+            )
+            .map_err(|_| "`error_correction_percent` out of range".to_owned())?;
+        }
+        "max_border_error_percent" => {
+            cfg.max_border_error_percent = u8::try_from(
+                lit_as_i64(value)
+                    .ok_or_else(|| "expected int for `max_border_error_percent`".to_owned())?,
+            )
+            .map_err(|_| "`max_border_error_percent` out of range".to_owned())?;
+        }
+        "min_contrast" => {
+            cfg.min_contrast = u8::try_from(
+                lit_as_i64(value).ok_or_else(|| "expected int for `min_contrast`".to_owned())?,
+            )
+            .map_err(|_| "`min_contrast` out of range".to_owned())?;
+        }
+        "search_rate" => {
+            cfg.search_rate =
+                lit_as_f64(value).ok_or_else(|| "expected float for `search_rate`".to_owned())?
+                    as f32;
+        }
+        "min_radius" => {
+            cfg.min_radius =
+                lit_as_f64(value).ok_or_else(|| "expected float for `min_radius`".to_owned())?
+                    as f32;
+        }
+        "max_radius" => {
+            cfg.max_radius =
+                lit_as_f64(value).ok_or_else(|| "expected float for `max_radius`".to_owned())?
+                    as f32;
+        }
+        "polish_radius" => {
+            cfg.polish_radius =
+                lit_as_f64(value).ok_or_else(|| "expected float for `polish_radius`".to_owned())?
+                    as f32;
+        }
+        "min_step" => {
+            cfg.min_step =
+                lit_as_f64(value).ok_or_else(|| "expected float for `min_step`".to_owned())? as f32;
+        }
+        "max_side_samples" => {
+            cfg.max_side_samples = usize::try_from(
+                lit_as_i64(value)
+                    .ok_or_else(|| "expected int for `max_side_samples`".to_owned())?,
+            )
+            .map_err(|_| "`max_side_samples` out of range".to_owned())?;
+        }
+        "full_search_every" => {
+            cfg.full_search_every = u32::try_from(
+                lit_as_i64(value)
+                    .ok_or_else(|| "expected int for `full_search_every`".to_owned())?,
+            )
+            .map_err(|_| "`full_search_every` out of range".to_owned())?;
+        }
+        "max_tracks" => {
+            cfg.max_tracks = usize::try_from(
+                lit_as_i64(value).ok_or_else(|| "expected int for `max_tracks`".to_owned())?,
+            )
+            .map_err(|_| "`max_tracks` out of range".to_owned())?;
+        }
+        "full_search" => {
+            let Lit::Bool(v) = value else {
+                return Err("expected bool for `full_search`".to_owned());
+            };
+            cfg.full_search = *v;
+        }
+        "constant_velocity" => {
+            let Lit::Bool(v) = value else {
+                return Err("expected bool for `constant_velocity`".to_owned());
+            };
+            cfg.constant_velocity = *v;
+        }
+        "change_threshold" => {
+            cfg.change_threshold = lit_as_f64(value)
+                .ok_or_else(|| "expected float for `change_threshold`".to_owned())?
+                as f32;
+        }
+        "config" => {
+            if let Lit::Struct(fields) = value {
+                for field in fields {
+                    apply_detector_group_field(cfg, &field.name, &field.value)?;
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+struct LiveGroupConfig {
+    node: NodeIndex,
+    generation: AtomicU64,
+    config: Mutex<TrackedGroupConfig>,
+}
+
+struct DetectorGroupRepatch {
+    live: Weak<LiveGroupConfig>,
+}
+
+impl std::fmt::Debug for DetectorGroupRepatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DetectorGroupRepatch").finish_non_exhaustive()
+    }
+}
+
+impl daedalus_backend::Repatch for DetectorGroupRepatch {
+    fn offer(
+        &self,
+        node: NodeIndex,
+        port: &str,
+        value: &Lit,
+    ) -> Result<(), daedalus_backend::NotTaken> {
+        let Some(live) = self.live.upgrade() else {
+            return Err(daedalus_backend::NotTaken::NoReader);
+        };
+        if live.node != node {
+            return Err(daedalus_backend::NotTaken::NoReader);
+        }
+        let mut guard = live.config.lock().unwrap_or_else(|e| e.into_inner());
+        let mut updated = *guard;
+        apply_detector_group_field(&mut updated, port, value)
+            .map_err(daedalus_backend::NotTaken::Refused)?;
+        *guard = updated;
+        live.generation.fetch_add(1, Ordering::Release);
+        Ok(())
+    }
+
+    fn reads(&self) -> bool {
+        self.live.strong_count() > 0
+    }
+}
+
+struct DirectUntrackedEngine {
+    mask: ArucoMaskPrep,
+    quads: CandidateQuadFinder,
+    decoder: QuadDetectionDecoder,
+    validator: MarkerValidator,
+    refiner: CornerRefiner,
+    runs: CompactRunImage,
+    quad_out: ArucoQuads,
+    subpixel_quads: InnerRefinedCorners,
+    decoded: ArucoDetections,
+    decoded_subpixel: InnerRefinedCorners,
+    validated: ValidatedDetections,
+    kept_subpixel: InnerRefinedCorners,
+    refined: InnerRefinedCorners,
+    level_buf: Option<FrameLease>,
+}
+
+type GroupDetOutputs = (Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>);
+
+impl DirectUntrackedEngine {
+    fn new(cfg: &TrackedGroupConfig) -> Self {
+        Self {
+            mask: ArucoMaskPrep::new(cfg.mask().stage_config()),
+            quads: CandidateQuadFinder::new(cfg.quads().stage_config()),
+            decoder: cfg.decode().decoder(),
+            validator: cfg.validate().validator(),
+            refiner: CornerRefiner::new(cfg.refine().stage_config()),
+            runs: CompactRunImage::default(),
+            quad_out: ArucoQuads::default(),
+            subpixel_quads: InnerRefinedCorners::default(),
+            decoded: ArucoDetections::default(),
+            decoded_subpixel: InnerRefinedCorners::default(),
+            validated: ValidatedDetections::default(),
+            kept_subpixel: InnerRefinedCorners::default(),
+            refined: InnerRefinedCorners::default(),
+            level_buf: None,
+        }
+    }
+
+    fn run(
+        &mut self,
+        frame: FrameRef<'_>,
+        cfg: &TrackedGroupConfig,
+        det_pool: &mut OutputPool<Detections>,
+        rej_pool: &mut OutputPool<RejectedMarkers>,
+        ref_pool: &mut OutputPool<RefinedCorners>,
+    ) -> Result<GroupDetOutputs, EidosError> {
+        let (fw, fh) = frame_size(&frame);
+        let shift = cfg.pyramid_level;
+        if shift >= 1 && cfg.downscale_missing && fw >= (1 << shift) && fh >= (1 << shift) {
+            let can_fuse = (shift == 1 || shift == 2) && self.mask.radius() == 3;
+            let (lw, lh) = if can_fuse
+                && self
+                    .mask
+                    .apply_box_downscaled_runs_with_executor(
+                        frame,
+                        u32::from(shift),
+                        &mut self.runs,
+                        &eidos_core::InlineExecutor,
+                    )
+                    .is_ok()
+            {
+                (self.runs.width(), self.runs.height())
+            } else {
+                let need_alloc = self.level_buf.as_ref().is_none_or(|b| {
+                    let (bw, bh) = frame_size(b);
+                    bw != (fw >> shift) || bh != (fh >> shift)
+                });
+                if need_alloc {
+                    self.level_buf = Some(box_downscale_luma_ref(frame, usize::from(shift))?);
+                } else if let Some(buf) = self.level_buf.as_mut() {
+                    box_downscale_luma_into_ref(frame, buf)?;
+                }
+                let level = self.level_buf.as_ref().expect("level_buf");
+                let level_ref = FrameRef::from(level);
+                self.mask.apply_runs_into(level_ref, &mut self.runs)?;
+                frame_size(level)
+            };
+            self.quads.apply_runs_into(&self.runs, &mut self.quad_out)?;
+            let placement = PyramidPlacement {
+                level: shift,
+                width: lw,
+                height: lh,
+                frame_width: fw,
+                frame_height: fh,
+            };
+            subpixel_quads_to_frame(&self.quad_out, &placement, true, &mut self.subpixel_quads);
+        } else {
+            self.mask.apply_runs_into(frame, &mut self.runs)?;
+            self.quads.apply_runs_into(&self.runs, &mut self.quad_out)?;
+            let placement = PyramidPlacement {
+                level: 0,
+                width: fw,
+                height: fh,
+                frame_width: fw,
+                frame_height: fh,
+            };
+            subpixel_quads_to_frame(&self.quad_out, &placement, true, &mut self.subpixel_quads);
+        }
+        self.decoder.apply_subpixel_into(
+            DecodeSubpixelQuadsArgs {
+                frame,
+                quads: &self.subpixel_quads,
+            },
+            &mut self.decoded,
+            &mut self.decoded_subpixel,
+        )?;
+        self.validator.apply_subpixel_into(
+            MarkerValidateSubpixelArgs {
+                frame,
+                detections: &self.decoded,
+                corners: &self.decoded_subpixel,
+            },
+            &mut self.validated,
+            &mut self.kept_subpixel,
+        )?;
+        let marker_cells = self.decoder.marker_cells();
+        self.refiner.apply_corners_into(
+            CornerRefineCornersArgs {
+                frame,
+                corners: &self.kept_subpixel,
+            },
+            &mut self.refined,
+        )?;
+
+        let det = det_pool.fill(
+            || Ok(Detections::default()),
+            |out| {
+                out.frame_width = fw;
+                out.frame_height = fh;
+                out.marker_cells = marker_cells;
+                out.family.clear();
+                out.family.push_str(cfg.dictionary.as_str());
+                out.detections.items.clear();
+                out.detections
+                    .items
+                    .extend_from_slice(&self.validated.kept.items);
+                out.subpixel.items.clear();
+                out.subpixel
+                    .items
+                    .extend_from_slice(&self.kept_subpixel.items);
+                compute_decision_margins(
+                    frame,
+                    &out.detections,
+                    marker_cells,
+                    &mut out.decision_margins,
+                );
+                Ok::<(), EidosError>(())
+            },
+        )?;
+        let rej = rej_pool.fill(
+            || Ok(RejectedMarkers::default()),
+            |out| {
+                out.items.clear();
+                out.items.extend_from_slice(&self.validated.rejected);
+                Ok::<(), EidosError>(())
+            },
+        )?;
+        let refined = ref_pool.fill(
+            || Ok(RefinedCorners::default()),
+            |out| {
+                out.corners.items.clear();
+                out.corners.items.extend_from_slice(&self.refined.items);
+                Ok::<(), EidosError>(())
+            },
+        )?;
+        Ok((det, rej, refined))
+    }
+}
+
+enum DirectGroupEngine {
+    Untracked(Box<DirectUntrackedEngine>),
+    Tracked {
+        detector: Box<TrackedTagDetector>,
+        out: Box<TrackedTagOutput>,
+        marker_cells: u8,
+    },
+}
+
+/// Direct native runtime step for composed detector groups
+/// (`eidos:detectors.{aruco,apriltag,aruco_tracked,apriltag_tracked}`) inside
+/// the plugin: executes directly without a nested `LoadedHost` and supports
+/// live `patch_const` on `family` / `dictionary` and all config parameters.
 struct DetectorGroupStep {
-    host: LoadedHost,
+    tracked: bool,
+    config: TrackedGroupConfig,
+    engine: DirectGroupEngine,
+    live: Arc<LiveGroupConfig>,
+    live_seen: u64,
     node: u32,
     inner_outputs: Vec<u16>,
+    det_pool: OutputPool<Detections>,
+    rej_pool: OutputPool<RejectedMarkers>,
+    ref_pool: OutputPool<RefinedCorners>,
     det_shelf: InsideShelf<Arc<Detections>>,
     rej_shelf: InsideShelf<Arc<RejectedMarkers>>,
     ref_shelf: InsideShelf<Arc<RefinedCorners>>,
     wire_pools: [Vec<Arc<Vec<u8>>>; 3],
 }
 
-fn take_arc_output<T: Send + Sync + Default + 'static>(
-    host: &mut LoadedHost,
-    port: &str,
-) -> Arc<T> {
-    match host.host().take_value(port) {
-        Ok(Some(value)) => match value.owner {
-            Owner::Typed(payload) => payload
-                .downcast::<T>()
-                .unwrap_or_else(|_| Arc::new(T::default())),
-            _ => Arc::new(T::default()),
-        },
-        _ => Arc::new(T::default()),
+impl DetectorGroupStep {
+    fn build_engine(tracked: bool, cfg: &TrackedGroupConfig) -> DirectGroupEngine {
+        if tracked {
+            let detector = cfg
+                .staged_mask_detector()
+                .with_level_shift(cfg.pyramid_level);
+            let marker_cells = cfg.decode().decoder().marker_cells();
+            DirectGroupEngine::Tracked {
+                detector: Box::new(detector),
+                out: Box::new(TrackedTagOutput::default()),
+                marker_cells,
+            }
+        } else {
+            DirectGroupEngine::Untracked(Box::new(DirectUntrackedEngine::new(cfg)))
+        }
+    }
+
+    fn sync_live_config(&mut self) {
+        let generation = self.live.generation.load(Ordering::Acquire);
+        if generation != self.live_seen {
+            let new_cfg = *self.live.config.lock().unwrap_or_else(|e| e.into_inner());
+            self.live_seen = generation;
+            if new_cfg.shape() != self.config.shape() {
+                self.engine = Self::build_engine(self.tracked, &new_cfg);
+            }
+            self.config = new_cfg;
+        }
     }
 }
 
@@ -142,25 +659,113 @@ impl OwnedStep for DetectorGroupStep {
                 return StepEnd::Fault;
             }
         };
-        if let Err(err) = self.host.host().feed_foreign("frame", frame.handle()) {
-            cx.detail_fmt(format_args!("feed_foreign: {err:?}"));
-            cx.fault(Some(self.node), "detector group failed to feed frame");
-            return StepEnd::Fault;
-        }
-        if let Err(err) = self.host.step() {
-            cx.detail_fmt(format_args!("step: {err:?}"));
-            cx.fault(Some(self.node), "detector group step failed");
-            return StepEnd::Fault;
-        }
+        let read = match read_frame(&frame) {
+            Ok(read) => read,
+            Err(err) => {
+                cx.detail_fmt(format_args!("read_frame: {err}"));
+                cx.fault(Some(self.node), "detector group failed to read frame");
+                return StepEnd::Fault;
+            }
+        };
+        let frame_ref = read.frame_ref();
+        self.sync_live_config();
 
-        let detections = take_arc_output::<Detections>(&mut self.host, "detections");
-        let rejected = take_arc_output::<RejectedMarkers>(&mut self.host, "rejected");
-        let refined = take_arc_output::<RefinedCorners>(&mut self.host, "refined_corners");
+        let (detections, rejected, refined) = match &mut self.engine {
+            DirectGroupEngine::Untracked(untracked) => match untracked.run(
+                frame_ref,
+                &self.config,
+                &mut self.det_pool,
+                &mut self.rej_pool,
+                &mut self.ref_pool,
+            ) {
+                Ok(out) => out,
+                Err(err) => {
+                    cx.detail_fmt(format_args!("untracked detect: {err}"));
+                    cx.fault(Some(self.node), "detector group failed");
+                    return StepEnd::Fault;
+                }
+            },
+            DirectGroupEngine::Tracked {
+                detector,
+                out,
+                marker_cells,
+            } => {
+                if self.config.full_search {
+                    detector.request_full_search();
+                }
+                if let Err(err) = detector.apply_frame_into_ref(frame_ref, out) {
+                    cx.detail_fmt(format_args!("tracked detect: {err}"));
+                    cx.fault(Some(self.node), "tracked detector group failed");
+                    return StepEnd::Fault;
+                }
+                let (fw, fh) = frame_size(&frame_ref);
+                let mc = *marker_cells;
+                let det = match self.det_pool.fill(
+                    || Ok(Detections::default()),
+                    |dst| {
+                        dst.frame_width = fw;
+                        dst.frame_height = fh;
+                        dst.marker_cells = mc;
+                        dst.family.clear();
+                        dst.family.push_str(self.config.dictionary.as_str());
+                        dst.detections.items.clear();
+                        dst.detections
+                            .items
+                            .extend_from_slice(&out.validated.kept.items);
+                        dst.subpixel.items.clear();
+                        dst.subpixel.items.extend_from_slice(&out.corners.items);
+                        compute_decision_margins(
+                            frame_ref,
+                            &dst.detections,
+                            mc,
+                            &mut dst.decision_margins,
+                        );
+                        Ok::<(), EidosError>(())
+                    },
+                ) {
+                    Ok(v) => v,
+                    Err(err) => {
+                        cx.detail_fmt(format_args!("detections pool: {err}"));
+                        cx.fault(Some(self.node), "detector group output failed");
+                        return StepEnd::Fault;
+                    }
+                };
+                let rej = match self.rej_pool.fill(
+                    || Ok(RejectedMarkers::default()),
+                    |dst| {
+                        dst.items.clear();
+                        dst.items.extend_from_slice(&out.validated.rejected);
+                        Ok::<(), EidosError>(())
+                    },
+                ) {
+                    Ok(v) => v,
+                    Err(err) => {
+                        cx.detail_fmt(format_args!("rejected pool: {err}"));
+                        cx.fault(Some(self.node), "detector group output failed");
+                        return StepEnd::Fault;
+                    }
+                };
+                let refined = match self.ref_pool.fill(
+                    || Ok(RefinedCorners::default()),
+                    |dst| {
+                        dst.corners.items.clear();
+                        dst.corners.items.extend_from_slice(&out.refined.items);
+                        Ok::<(), EidosError>(())
+                    },
+                ) {
+                    Ok(v) => v,
+                    Err(err) => {
+                        cx.detail_fmt(format_args!("refined pool: {err}"));
+                        cx.fault(Some(self.node), "detector group output failed");
+                        return StepEnd::Fault;
+                    }
+                };
+                (det, rej, refined)
+            }
+        };
 
-        // `daedalus-loader`'s `PluginBackend` compacts `writes` to wired outputs
-        // in ascending port order. When all wired outputs are internal edges
-        // (so `out_cells.len() == inner_outputs.len()`), `inner_outputs[slot]`
-        // gives the exact declared output port for `out_cells[slot]`.
+        // `daedalus-loader`'s `PluginBackend` exposes declared outputs at their
+        // declared indices; retain inner-output fallback for compacted regions.
         let out_count = out_cells.len();
         let mapped_by_inner = out_count < 3 && out_count == self.inner_outputs.len();
         for (slot_idx, cell) in out_cells.iter_mut().enumerate() {
@@ -256,79 +861,48 @@ fn make_detector_group(
         .downcast_ref::<&'static str>()
         .ok_or("expected detector group id")?;
 
-    let mut consts = BTreeMap::new();
+    let tracked = group_id == ARUCO_TRACKED_DETECTOR_GROUP_ID
+        || group_id == APRILTAG_TRACKED_DETECTOR_GROUP_ID;
+    let default_dict = if group_id == APRILTAG_DETECTOR_GROUP_ID
+        || group_id == APRILTAG_TRACKED_DETECTOR_GROUP_ID
+    {
+        Dictionary::AprilTag36h11
+    } else {
+        Dictionary::Aruco4x4_50
+    };
+
+    let mut config = TrackedGroupConfig {
+        dictionary: default_dict,
+        ..TrackedGroupConfig::default()
+    };
     for (port, bytes) in ask.consts {
         let value = daedalus_made::lit_from_bytes(bytes).map_err(|error| {
             format!("the constant for port `{port}` of {group_id} can't be read: {error}")
         })?;
-        if *port == "config"
-            && let Lit::Struct(fields) = value
-        {
-            for field in fields {
-                consts.insert(field.name, field.value);
-            }
-        } else {
-            consts.insert((*port).to_owned(), value);
-        }
+        apply_detector_group_field(&mut config, port, &value)?;
     }
 
-    let mut host_in = NodeDoc::new("host.in");
-    host_in.kind = NodeKindDoc::HostBridge;
-    host_in.label = Some("host_in".to_owned());
-    host_in
-        .port_types
-        .insert("frame".to_owned(), FRAME_TYPE_KEY.to_owned());
-
-    let mut group_node = NodeDoc::new(group_id);
-    group_node.label = Some("detector".to_owned());
-    group_node.consts = consts;
-
-    let mut host_out = NodeDoc::new("host.out");
-    host_out.kind = NodeKindDoc::HostBridge;
-    host_out.label = Some("host_out".to_owned());
-    host_out
-        .port_types
-        .insert("detections".to_owned(), DETECTIONS_TYPE_KEY.to_owned());
-    host_out
-        .port_types
-        .insert("rejected".to_owned(), REJECTED_MARKERS_TYPE_KEY.to_owned());
-    host_out.port_types.insert(
-        "refined_corners".to_owned(),
-        REFINED_CORNERS_TYPE_KEY.to_owned(),
-    );
-
-    let edge = |from_node, from_port: &str, to_node, to_port: &str| EdgeDoc {
-        from: PortRefDoc {
-            node: from_node,
-            port: from_port.to_owned(),
-        },
-        to: PortRefDoc {
-            node: to_node,
-            port: to_port.to_owned(),
-        },
-        policy: Default::default(),
-    };
-
-    let graph = GraphBody {
-        nodes: vec![host_in, group_node, host_out],
-        edges: vec![
-            edge(0, "frame", 1, "frame"),
-            edge(1, "detections", 2, "detections"),
-            edge(1, "rejected", 2, "rejected"),
-            edge(1, "refined_corners", 2, "refined_corners"),
-        ],
-        groups: Vec::new(),
-    };
-
-    let planned = plan(&graph, internal_group_registry(), &[&CpuBackend], &Config::default())
-        .map_err(|err| format!("{group_id}: failed to plan detector group: {err}"))?;
-    let host = LoadedHost::load(planned, LoadOptions::default())
-        .map_err(|err| format!("{group_id}: failed to load detector group: {err}"))?;
+    let engine = DetectorGroupStep::build_engine(tracked, &config);
+    let live = Arc::new(LiveGroupConfig {
+        node: NodeIndex(ask.position),
+        generation: AtomicU64::new(0),
+        config: Mutex::new(config),
+    });
+    ask.patch(Arc::new(DetectorGroupRepatch {
+        live: Arc::downgrade(&live),
+    }));
 
     Ok(Step::boxed(DetectorGroupStep {
-        host,
+        tracked,
+        config,
+        engine,
+        live,
+        live_seen: 0,
         node: ask.position,
         inner_outputs: ask.inner_outputs.to_vec(),
+        det_pool: OutputPool::default(),
+        rej_pool: OutputPool::default(),
+        ref_pool: OutputPool::default(),
         det_shelf: InsideShelf::default(),
         rej_shelf: InsideShelf::default(),
         ref_shelf: InsideShelf::default(),

@@ -22,13 +22,14 @@ use daedalus_types::WireForm;
 use eidos_aruco::ArucoDictionaryKind;
 use eidos_core::{FrameLease, FrameLeaseCompat};
 use eidos_daedalus::aruco::{
-    APRILTAG_TRACKED_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID, Lens, PoseConfig,
+    APRILTAG_DETECTOR_GROUP_ID, APRILTAG_TRACKED_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID, Lens,
+    PoseConfig,
 };
 use eidos_daedalus::frames::{StyxFrame, read_frame, styx_frame, styx_frame_with_second};
 use eidos_daedalus::templates::{CameraInput, DetectorTemplate, detector_graph, ports};
 use eidos_daedalus::types::{
-    CameraCalibration, Detections, Mask, RefinedCorners, RejectedMarkers, TagPoseSolutions,
-    TagPoses,
+    CameraCalibration, Detections, KnownTagPoses, KnownTagValue, Mask, MultiTagPose, Pose3,
+    RefinedCorners, RejectedMarkers, TagPoseSolutions, TagPoses, Vector3,
 };
 use styx_daedalus::with_plugin_frames;
 
@@ -687,5 +688,367 @@ fn cdylib_plugin_runs_tag_and_pose_graphs_identically_to_in_process() {
             .expect("step sparse multi-output graph without panic");
         let sparse_poses: TagPoses = take_wire(&mut bare_host, "poses");
         assert_eq!(sparse_poses.poses.items.len(), 3);
+    }
+
+    // 9. Dropdown `family` enum policy export + live `patch_const` family
+    //    switching across AprilTag 36h11 -> AprilTag 16h5 -> ArUco 4x4_50 on
+    //    BOTH `eidos:detectors.apriltag_tracked` and `eidos:detectors.apriltag_pose`.
+    {
+        for (node_id, port_name) in [
+            (APRILTAG_DETECTOR_GROUP_ID, "dictionary"),
+            (APRILTAG_TRACKED_DETECTOR_GROUP_ID, "dictionary"),
+            (eidos_daedalus::ids::APRILTAG_POSE, "family"),
+        ] {
+            let entry = joined_registry
+                .entry(node_id)
+                .unwrap_or_else(|| panic!("{node_id} missing from plugin"));
+            let policy = entry
+                .decl
+                .inputs
+                .iter()
+                .find(|p| p.name == port_name)
+                .map(|p| p.rule.policy)
+                .or_else(|| {
+                    entry
+                        .decl
+                        .config
+                        .iter()
+                        .flat_map(|c| c.fields.iter())
+                        .find(|f| f.name == port_name)
+                        .map(|f| f.rule.policy)
+                })
+                .unwrap_or("");
+            for required in [
+                "apriltag_36h11",
+                "apriltag_16h5",
+                "apriltag_25h9",
+                "apriltag_36h10",
+                "aruco_4x4_50",
+                "aruco_5x5_50",
+                "aruco_6x6_50",
+            ] {
+                assert!(
+                    policy.contains(required),
+                    "{node_id}.{port_name} policy missing `{required}`: `{policy}`"
+                );
+            }
+        }
+
+        let scene_36h11 = Arc::new(common::marker_scene(
+            ArucoDictionaryKind::AprilTag36h11,
+            &[1, 4, 9],
+            640,
+            400,
+            0,
+            10,
+        ));
+        let scene_16h5 = Arc::new(common::marker_scene(
+            ArucoDictionaryKind::AprilTag16h5,
+            &[2, 5, 8],
+            640,
+            400,
+            0,
+            11,
+        ));
+        let scene_aruco = Arc::new(common::marker_scene(
+            ArucoDictionaryKind::Aruco4x4_50,
+            &[3, 10, 17],
+            640,
+            400,
+            0,
+            12,
+        ));
+
+        // 9a. Live family switching on `eidos:detectors.apriltag_tracked` via `patch_const`.
+        let mut b = common::TestGraph::new();
+        b.host_input("frame", eidos_daedalus::types::FRAME_TYPE_KEY, false);
+        b.add_node(APRILTAG_TRACKED_DETECTOR_GROUP_ID, "det");
+        b.set_const("det", "dictionary", Lit::Str("apriltag_36h11".to_owned()));
+        b.from_host("frame", "det", "frame");
+        b.to_host("det", "detections", "detections");
+        let mut live_det = compile_plugin_with_options(&plugin, b.build(), false, false);
+
+        let step_det = |host: &mut LoadedHost, f: &Arc<FrameLease>| -> Detections {
+            let s = styx_frame(f.share()).expect("styx");
+            host.host()
+                .feed_foreign("frame", s.into_handle())
+                .expect("feed");
+            host.step().expect("step");
+            take_wire_required(host, "detections")
+        };
+
+        let d1 = step_det(&mut live_det, &scene_36h11);
+        assert_eq!(d1.family, "apriltag_36h11");
+        assert_eq!(d1.detections.items.len(), 3);
+        assert_eq!(d1.decision_margins.len(), 3);
+        assert!(d1.decision_margins.iter().all(|&m| m > 0.0));
+
+        // Switch live using the short dropdown alias `"16h5"` via `config.dictionary`.
+        live_det
+            .patch_const(
+                "det",
+                "config",
+                Lit::Struct(vec![LitField {
+                    name: "dictionary".to_owned(),
+                    value: Lit::Str("16h5".to_owned()),
+                }]),
+            )
+            .expect("live patch_const config.dictionary=16h5");
+        let d2 = step_det(&mut live_det, &scene_16h5);
+        assert_eq!(d2.family, "apriltag_16h5");
+        assert_eq!(d2.detections.items.len(), 3);
+
+        // Switch live to ArUco 4x4_50 via `config.dictionary`.
+        live_det
+            .patch_const(
+                "det",
+                "config",
+                Lit::Struct(vec![LitField {
+                    name: "dictionary".to_owned(),
+                    value: Lit::Str("aruco_4x4_50".to_owned()),
+                }]),
+            )
+            .expect("live patch_const config.dictionary=aruco_4x4_50");
+        let d3 = step_det(&mut live_det, &scene_aruco);
+        assert_eq!(d3.family, "aruco_4x4_50");
+        assert_eq!(d3.detections.items.len(), 3);
+    }
+
+    // 10. Unified `eidos:detectors.apriltag_pose` + `eidos:draw.tag_overlay`:
+    //     verifies single-pass annotated preview overlay (quads, corner indices
+    //     0..3, `#id` badges, 3D axes), structured 6-DOF `TagPoses` (including
+    //     `pose_3d`, `reprojection_error`, `decision_margin`, `family`, `corners`),
+    //     multi-tag Field/Robot `camera_pose`, live family switching, and
+    //     `threads = 2` (`BandExecutor`) parity.
+    {
+        let scene_36h11 = Arc::new(common::marker_scene(
+            ArucoDictionaryKind::AprilTag36h11,
+            &[1, 4, 9],
+            640,
+            400,
+            0,
+            20,
+        ));
+        let scene_16h5 = Arc::new(common::marker_scene(
+            ArucoDictionaryKind::AprilTag16h5,
+            &[2, 5, 8],
+            640,
+            400,
+            0,
+            21,
+        ));
+        let raw_bytes = scene_36h11.as_ref().to_visible_vec().expect("raw bytes");
+
+        let known_tags = KnownTagPoses {
+            tags: vec![
+                KnownTagValue {
+                    id: 1,
+                    side: 0.1651,
+                    reference_from_tag: Pose3 {
+                        translation: Vector3 {
+                            x: 0.0,
+                            y: 0.0,
+                            z: 0.0,
+                        },
+                        ..Pose3::default()
+                    },
+                    ..KnownTagValue::default()
+                },
+                KnownTagValue {
+                    id: 4,
+                    side: 0.1651,
+                    reference_from_tag: Pose3 {
+                        translation: Vector3 {
+                            x: 0.5,
+                            y: 0.0,
+                            z: 0.0,
+                        },
+                        ..Pose3::default()
+                    },
+                    ..KnownTagValue::default()
+                },
+                KnownTagValue {
+                    id: 9,
+                    side: 0.1651,
+                    reference_from_tag: Pose3 {
+                        translation: Vector3 {
+                            x: 1.0,
+                            y: 0.0,
+                            z: 0.0,
+                        },
+                        ..Pose3::default()
+                    },
+                    ..KnownTagValue::default()
+                },
+            ],
+        };
+
+        let build_unified = |threads: i64| {
+            let mut b = common::TestGraph::new();
+            b.host_input("frame", eidos_daedalus::types::FRAME_TYPE_KEY, false);
+            b.add_node(eidos_daedalus::ids::APRILTAG_POSE, "ap");
+            b.set_const("ap", "family", Lit::Str("apriltag_36h11".to_owned()));
+            b.set_const("ap", "tracked", Lit::Bool(true));
+            b.set_const("ap", "threads", Lit::Int(threads));
+            b.set_const("ap", "tag_size_m", Lit::Float(0.1651));
+            b.set_const("ap", "draw_overlay", Lit::Bool(true));
+            b.set_const(
+                "ap",
+                "camera",
+                common::host_value_to_lit(calibration.to_host_value()),
+            );
+            b.set_const(
+                "ap",
+                "known_tags",
+                common::host_value_to_lit(known_tags.to_host_value()),
+            );
+            b.from_host("frame", "ap", "frame");
+            b.to_host("ap", "annotated_frame", "overlay");
+            b.to_host("ap", "detections", "detections");
+            b.to_host("ap", "poses", "poses");
+            b.to_host("ap", "camera_pose", "camera_pose");
+            b.build()
+        };
+
+        let mut host_1t = compile_plugin_with_options(&plugin, build_unified(1), false, false);
+        let mut host_2t = compile_plugin_with_options(&plugin, build_unified(2), false, false);
+
+        for _ in 0..3 {
+            let s1 = styx_frame(scene_36h11.share()).expect("styx");
+            host_1t
+                .host()
+                .feed_foreign("frame", s1.into_handle())
+                .expect("feed 1t");
+            host_1t.step().expect("step 1t");
+            let overlay_1t = take_frame_bytes(&mut host_1t, "overlay");
+            let det_1t: Detections = take_wire_required(&mut host_1t, "detections");
+            let poses_1t: TagPoses = take_wire_required(&mut host_1t, "poses");
+            let cam_1t: MultiTagPose = take_wire_required(&mut host_1t, "camera_pose");
+
+            assert_eq!(overlay_1t.len(), raw_bytes.len());
+            assert_ne!(
+                overlay_1t, raw_bytes,
+                "annotated_frame must contain drawn tag overlay pixels"
+            );
+            assert_eq!(det_1t.family, "apriltag_36h11");
+            assert_eq!(det_1t.detections.items.len(), 3);
+            assert_eq!(poses_1t.family, "apriltag_36h11");
+            assert_eq!(poses_1t.poses.items.len(), 3);
+            assert_eq!(poses_1t.corners.len(), 3);
+            assert_eq!(poses_1t.reprojection_errors.len(), 3);
+            assert_eq!(poses_1t.ambiguities.len(), 3);
+            assert_eq!(poses_1t.decision_margins.len(), 3);
+            assert!(poses_1t.decision_margins.iter().all(|&m| m > 0.0));
+            assert!(cam_1t.pose.valid, "multi-tag camera_pose must solve");
+
+            // Check structured HostValue representation for 3D localization & UI overlay consumers.
+            let hv = poses_1t.to_host_value();
+            let daedalus::host::HostValue::List(items) = hv else {
+                panic!("TagPoses::to_host_value must return HostValue::List");
+            };
+            assert_eq!(items.len(), 3);
+            let daedalus::host::HostValue::Struct(fields) = &items[0] else {
+                panic!("TagPoses item must be HostValue::Struct");
+            };
+            for field in [
+                "id",
+                "family",
+                "corners",
+                "pose_3d",
+                "translation",
+                "rotation",
+                "reprojection_error",
+                "ambiguity",
+                "decision_margin",
+            ] {
+                assert!(
+                    fields.iter().any(|(k, _)| k == field),
+                    "TagPoses HostValue missing `{field}`"
+                );
+            }
+
+            // Verify 2-thread BandExecutor matches 1-thread output.
+            let s2 = styx_frame(scene_36h11.share()).expect("styx");
+            host_2t
+                .host()
+                .feed_foreign("frame", s2.into_handle())
+                .expect("feed 2t");
+            host_2t.step().expect("step 2t");
+            let overlay_2t = take_frame_bytes(&mut host_2t, "overlay");
+            let poses_2t: TagPoses = take_wire_required(&mut host_2t, "poses");
+            assert_eq!(poses_2t.poses.items.len(), poses_1t.poses.items.len());
+            assert_eq!(overlay_2t, overlay_1t);
+        }
+
+        // Live switch `family` on `eidos:detectors.apriltag_pose` via `patch_const` on `config`.
+        host_1t
+            .patch_const(
+                "ap",
+                "config",
+                Lit::Struct(vec![
+                    LitField {
+                        name: "family".to_owned(),
+                        value: Lit::Str("16h5".to_owned()),
+                    },
+                    LitField {
+                        name: "tracked".to_owned(),
+                        value: Lit::Bool(true),
+                    },
+                    LitField {
+                        name: "tag_size_m".to_owned(),
+                        value: Lit::Float(0.1651),
+                    },
+                    LitField {
+                        name: "draw_overlay".to_owned(),
+                        value: Lit::Bool(true),
+                    },
+                ]),
+            )
+            .expect("live patch_const config.family=16h5 on apriltag_pose");
+        let s16 = styx_frame(scene_16h5.share()).expect("styx");
+        host_1t
+            .host()
+            .feed_foreign("frame", s16.into_handle())
+            .expect("feed 16h5");
+        host_1t.step().expect("step 16h5");
+        let poses_16: TagPoses = take_wire_required(&mut host_1t, "poses");
+        assert_eq!(poses_16.family, "apriltag_16h5");
+        assert_eq!(poses_16.poses.items.len(), 3);
+
+        // Standalone `eidos:draw.tag_overlay` node test through cdylib plugin.
+        let mut ov_b = common::TestGraph::new();
+        ov_b.host_input("frame", eidos_daedalus::types::FRAME_TYPE_KEY, false);
+        ov_b.add_node(APRILTAG_TRACKED_DETECTOR_GROUP_ID, "det");
+        ov_b.add_node(eidos_daedalus::ids::POSE, "pose");
+        ov_b.set_const("pose", "tag_size_m", Lit::Float(0.1651));
+        ov_b.set_const(
+            "pose",
+            "camera",
+            common::host_value_to_lit(calibration.to_host_value()),
+        );
+        ov_b.add_node(eidos_daedalus::ids::TAG_OVERLAY, "ov");
+        ov_b.set_const(
+            "ov",
+            "camera",
+            common::host_value_to_lit(calibration.to_host_value()),
+        );
+        ov_b.from_host("frame", "det", "frame");
+        ov_b.connect("det", "detections", "pose", "detections");
+        ov_b.connect("det", "refined_corners", "pose", "refined_corners");
+        ov_b.from_host("frame", "ov", "frame");
+        ov_b.connect("det", "detections", "ov", "detections");
+        ov_b.connect("det", "refined_corners", "ov", "refined_corners");
+        ov_b.connect("pose", "poses", "ov", "poses");
+        ov_b.to_host("ov", "frame", "overlay");
+        let mut ov_host = compile_plugin_with_options(&plugin, ov_b.build(), false, false);
+        let s_ov = styx_frame(scene_36h11.share()).expect("styx");
+        ov_host
+            .host()
+            .feed_foreign("frame", s_ov.into_handle())
+            .expect("feed ov");
+        ov_host.step().expect("step ov");
+        let ov_bytes = take_frame_bytes(&mut ov_host, "overlay");
+        assert_eq!(ov_bytes.len(), raw_bytes.len());
+        assert_ne!(ov_bytes, raw_bytes, "tag_overlay must draw onto frame");
     }
 }

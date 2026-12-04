@@ -11,7 +11,7 @@ use eidos_aruco::{
     MarkerValidationConfig, MarkerValidator, QuadDecodePolicy, QuadDetectionDecoder,
     ValidatedDetections, dictionary,
 };
-use eidos_core::FrameRef;
+use eidos_core::{FourCc, FrameRef};
 
 use super::params::{Dictionary, Sampler};
 use crate::frames::{StyxFrame, read_frame};
@@ -34,12 +34,126 @@ fn check_frame(ctx: &Ctx, frame: FrameRef<'_>, width: u32, height: u32) -> Resul
     }
 }
 
+/// Computes per-detection bit-cell decision margin in luma units (`[0.0, 128.0]`)
+/// directly from `frame`'s luma plane (or packed RGB/BGR luma approximation)
+/// with zero heap allocations once `out` has capacity.
+pub(crate) fn compute_decision_margins(
+    frame: FrameRef<'_>,
+    detections: &eidos_aruco::ArucoDetections,
+    marker_cells: u8,
+    out: &mut Vec<f32>,
+) {
+    out.clear();
+    if detections.items.is_empty() {
+        return;
+    }
+    let Ok(rows) = frame.visible_rows(0) else {
+        out.resize(detections.items.len(), 0.0);
+        return;
+    };
+    let h = rows.len() as i32;
+    let w = rows.row(0).map_or(0, |r| r.data().len()) as i32;
+    if w <= 0 || h <= 0 {
+        out.resize(detections.items.len(), 0.0);
+        return;
+    }
+    let fourcc = frame.descriptor().fourcc;
+    let (step, is_bgr) = match fourcc {
+        FourCc::R8 | FourCc::GREY | FourCc::NV12 | FourCc::NV21 | FourCc::I420 => (1usize, false),
+        FourCc::RG24 | FourCc::RGB3 => (3usize, false),
+        FourCc::BG24 | FourCc::BGR3 => (3usize, true),
+        FourCc::RGBA => (4usize, false),
+        FourCc::BGRA => (4usize, true),
+        _ => (1usize, false),
+    };
+    let px_w = w / step as i32;
+    if px_w <= 0 {
+        out.resize(detections.items.len(), 0.0);
+        return;
+    }
+    let cells = marker_cells.clamp(4, 10) as usize;
+    let inv_cells = 1.0f32 / cells as f32;
+    let mut samples = [0u8; 64];
+
+    for det in &detections.items {
+        let c = det.quad.corners;
+        let (x0, y0) = (c[0].x as f32, c[0].y as f32);
+        let (x1, y1) = (c[1].x as f32, c[1].y as f32);
+        let (x2, y2) = (c[2].x as f32, c[2].y as f32);
+        let (x3, y3) = (c[3].x as f32, c[3].y as f32);
+        let mut count = 0usize;
+        let mut sum = 0u32;
+        for gy in 1..cells.saturating_sub(1) {
+            let v = (gy as f32 + 0.5) * inv_cells;
+            let omv = 1.0 - v;
+            for gx in 1..cells.saturating_sub(1) {
+                if count >= samples.len() {
+                    break;
+                }
+                let u = (gx as f32 + 0.5) * inv_cells;
+                let omu = 1.0 - u;
+                let fx = omu * omv * x0 + u * omv * x1 + u * v * x2 + omu * v * x3;
+                let fy = omu * omv * y0 + u * omv * y1 + u * v * y2 + omu * v * y3;
+                let ix = (fx.round() as i32).clamp(0, px_w - 1) as usize;
+                let iy = (fy.round() as i32).clamp(0, h - 1) as usize;
+                let luma = if let Some(row) = rows.row(iy) {
+                    let data = row.data();
+                    if step == 1 {
+                        data[ix]
+                    } else {
+                        let base = ix * step;
+                        let (r, g, b) = if is_bgr {
+                            (data[base + 2], data[base + 1], data[base])
+                        } else {
+                            (data[base], data[base + 1], data[base + 2])
+                        };
+                        ((u32::from(r) * 77 + u32::from(g) * 150 + u32::from(b) * 29) >> 8) as u8
+                    }
+                } else {
+                    0
+                };
+                samples[count] = luma;
+                sum += u32::from(luma);
+                count += 1;
+            }
+        }
+        if count == 0 {
+            out.push(0.0);
+            continue;
+        }
+        let thresh = (sum / count as u32) as u8;
+        let mut dark_sum = 0u32;
+        let mut dark_n = 0u32;
+        let mut light_sum = 0u32;
+        let mut light_n = 0u32;
+        for &val in &samples[..count] {
+            if val <= thresh {
+                dark_sum += u32::from(val);
+                dark_n += 1;
+            } else {
+                light_sum += u32::from(val);
+                light_n += 1;
+            }
+        }
+        let margin = if dark_n > 0 && light_n > 0 {
+            let light_mean = light_sum as f32 / light_n as f32;
+            let dark_mean = dark_sum as f32 / dark_n as f32;
+            ((light_mean - dark_mean) * 0.5).max(0.0)
+        } else {
+            0.0
+        };
+        out.push(margin);
+    }
+}
+
 /// Bit sampling and dictionary decode (`QuadDetectionDecoder` with a
 /// `QuadDecodePolicy`).
 #[derive(Clone, Copy, Debug, PartialEq, NodeConfig)]
 pub struct DecodeConfig {
     #[port(
         default = "aruco_4x4_50",
+        label = "Tag family",
+        policy = "one_of:apriltag_36h11,apriltag_16h5,apriltag_25h9,apriltag_36h10,aruco_4x4_50,aruco_4x4_100,aruco_4x4_250,aruco_4x4_1000,aruco_5x5_50,aruco_5x5_100,aruco_5x5_250,aruco_5x5_1000,aruco_6x6_50,aruco_6x6_100,aruco_6x6_250,aruco_6x6_1000,aruco_7x7_50,aruco_7x7_100,aruco_7x7_250,aruco_7x7_1000,aruco_original,aruco_mip_36h12",
         description = "Marker dictionary, ArUco or AprilTag."
     )]
     pub dictionary: Dictionary,
@@ -149,7 +263,9 @@ pub fn decode(
                 out.frame_width = quads.frame_width;
                 out.frame_height = quads.frame_height;
                 out.marker_cells = decoder.marker_cells();
-                match quads.subpixel_corners() {
+                out.family.clear();
+                out.family.push_str(config.dictionary.as_str());
+                let res = match quads.subpixel_corners() {
                     Some(subpixel) => decoder.apply_subpixel_into(
                         DecodeSubpixelQuadsArgs {
                             frame,
@@ -168,7 +284,16 @@ pub fn decode(
                             &mut out.detections,
                         )
                     }
+                };
+                if res.is_ok() {
+                    compute_decision_margins(
+                        frame,
+                        &out.detections,
+                        out.marker_cells,
+                        &mut out.decision_margins,
+                    );
                 }
+                res
             },
         )
         .map_err(node_error)?;
@@ -331,6 +456,12 @@ pub fn validate(
             out.frame_width = detections.frame_width;
             out.frame_height = detections.frame_height;
             out.marker_cells = detections.marker_cells;
+            out.family.clear();
+            if detections.family.is_empty() {
+                out.family.push_str(config.dictionary.as_str());
+            } else {
+                out.family.push_str(&detections.family);
+            }
             out.detections.items.clear();
             out.detections
                 .items
@@ -339,6 +470,12 @@ pub fn validate(
             if subpixel.is_some() {
                 out.subpixel.items.extend_from_slice(&kept_subpixel.items);
             }
+            compute_decision_margins(
+                frame,
+                &out.detections,
+                out.marker_cells,
+                &mut out.decision_margins,
+            );
             Ok(())
         },
     )?;

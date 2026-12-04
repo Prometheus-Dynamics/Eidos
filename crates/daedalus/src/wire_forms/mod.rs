@@ -307,6 +307,10 @@ impl WireForm for Detections {
             + self.detections.items.len() * DETECTION_BYTES
             + 4
             + self.subpixel.items.len() * REFINED_QUAD_BYTES
+            + 4
+            + self.family.len()
+            + 4
+            + self.decision_margins.len() * 4
     }
 
     fn write_wire(&self, out: &mut [u8]) -> usize {
@@ -322,6 +326,12 @@ impl WireForm for Detections {
         for q in &self.subpixel.items {
             write_refined_quad(&mut w, q);
         }
+        w.write_len(self.family.len());
+        w.write_bytes(self.family.as_bytes());
+        w.write_len(self.decision_margins.len());
+        for &m in &self.decision_margins {
+            w.write_f32(m);
+        }
         w.finish()
     }
 
@@ -332,6 +342,10 @@ impl WireForm for Detections {
         let marker_cells = r.read_u8()?;
         let detections = read_vec_capped(&mut r, DETECTION_BYTES, read_detection)?;
         let subpixel = read_vec_capped(&mut r, REFINED_QUAD_BYTES, read_refined_quad)?;
+        let family_len = r.read_len()?;
+        let family_bytes = r.read_bytes(family_len)?;
+        let family = std::str::from_utf8(family_bytes).ok()?.to_owned();
+        let decision_margins = read_vec_capped(&mut r, 4, |r| r.read_f32())?;
         Some((
             Self {
                 detections: ArucoDetections { items: detections },
@@ -339,6 +353,8 @@ impl WireForm for Detections {
                 frame_width,
                 frame_height,
                 marker_cells,
+                family,
+                decision_margins,
             },
             r.consumed(),
         ))
@@ -559,6 +575,8 @@ mod tests {
             frame_width: 640,
             frame_height: 400,
             marker_cells: 6,
+            family: "apriltag_36h11".to_owned(),
+            decision_margins: vec![42.5],
         });
         assert_round_trip(&RejectedMarkers {
             items: vec![RejectedMarker {

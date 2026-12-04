@@ -188,6 +188,16 @@ impl WireForm for TagPoses {
         4 + self.poses.items.len() * 32
             + 4
             + self.covariances.iter().map(opt_cov_len).sum::<usize>()
+            + 4
+            + self.family.len()
+            + 4
+            + self.corners.len() * 32
+            + 4
+            + self.reprojection_errors.len() * 4
+            + 4
+            + self.ambiguities.len() * 4
+            + 4
+            + self.decision_margins.len() * 4
     }
 
     fn write_wire(&self, out: &mut [u8]) -> usize {
@@ -206,6 +216,27 @@ impl WireForm for TagPoses {
         for cov in &self.covariances {
             write_opt_cov(&mut w, cov);
         }
+        w.write_len(self.family.len());
+        w.write_bytes(self.family.as_bytes());
+        w.write_len(self.corners.len());
+        for cs in &self.corners {
+            for c in cs {
+                w.write_f32(c[0]);
+                w.write_f32(c[1]);
+            }
+        }
+        w.write_len(self.reprojection_errors.len());
+        for &v in &self.reprojection_errors {
+            w.write_f32(v);
+        }
+        w.write_len(self.ambiguities.len());
+        for &v in &self.ambiguities {
+            w.write_f32(v);
+        }
+        w.write_len(self.decision_margins.len());
+        for &v in &self.decision_margins {
+            w.write_f32(v);
+        }
         w.finish()
     }
 
@@ -222,10 +253,29 @@ impl WireForm for TagPoses {
             })
         })?;
         let covariances = read_vec_capped(&mut r, 1, read_opt_cov)?;
+        let family_len = r.read_len()?;
+        let family_bytes = r.read_bytes(family_len)?;
+        let family = std::str::from_utf8(family_bytes).ok()?.to_owned();
+        let corners = read_vec_capped(&mut r, 32, |r| {
+            Some([
+                [r.read_f32()?, r.read_f32()?],
+                [r.read_f32()?, r.read_f32()?],
+                [r.read_f32()?, r.read_f32()?],
+                [r.read_f32()?, r.read_f32()?],
+            ])
+        })?;
+        let reprojection_errors = read_vec_capped(&mut r, 4, |r| r.read_f32())?;
+        let ambiguities = read_vec_capped(&mut r, 4, |r| r.read_f32())?;
+        let decision_margins = read_vec_capped(&mut r, 4, |r| r.read_f32())?;
         Some((
             Self {
                 poses: InnerTagPoses { items },
                 covariances,
+                family,
+                corners,
+                reprojection_errors,
+                ambiguities,
+                decision_margins,
             },
             r.consumed(),
         ))
@@ -706,6 +756,11 @@ mod tests {
                 }],
             },
             covariances: vec![Some([[1.0; 6]; 6])],
+            family: "apriltag_36h11".to_owned(),
+            corners: vec![[[10.0, 20.0], [50.0, 20.0], [50.0, 60.0], [10.0, 60.0]]],
+            reprojection_errors: vec![0.12],
+            ambiguities: vec![0.04],
+            decision_margins: vec![55.0],
         });
         assert_round_trip(&MultiTagPose::default());
     }

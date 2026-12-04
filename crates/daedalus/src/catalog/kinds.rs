@@ -423,10 +423,10 @@ impl Carrier for TagPoses {
     }
 
     fn wrap(inner: eidos_aruco::TagPoses) -> Self {
-        // Without covariances (the node sets them).
+        // Without covariances or metadata (the pose node sets them).
         Self {
             poses: inner,
-            covariances: Vec::new(),
+            ..Self::default()
         }
     }
 

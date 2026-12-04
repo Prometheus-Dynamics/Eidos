@@ -1,6 +1,6 @@
 use crate::{OverlayFrame, PointF, PointI, Quad, RectI, RotatedRect};
 #[cfg(feature = "aruco")]
-use eidos_aruco::ArucoDetections;
+use eidos_aruco::{ArucoDetections, RefinedCorners, TagPoses};
 use eidos_calibration::{CameraCalibration, DevicePose};
 use eidos_contour::Contours;
 use eidos_core::FrameLeaseCompat as _;
@@ -512,8 +512,94 @@ pub struct ContourDrawer {
 }
 
 #[cfg(feature = "aruco")]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TagOverlayStyle {
+    /// Quad border colour.
+    pub quad_color: Rgba8,
+    /// Highlight colour for corner 0 and edge 0 -> 1.
+    pub origin_color: Rgba8,
+    /// Corner marker and index text colour.
+    pub corner_color: Rgba8,
+    /// Tag ID text foreground colour.
+    pub label_color: Rgba8,
+    /// Optional pill background behind tag ID text.
+    pub label_bg: Option<Rgba8>,
+    /// Draw corner index labels (`0`..`3`) and corner markers.
+    pub draw_corner_indices: bool,
+    /// Draw `#<id>` label badges on each tag.
+    pub draw_tag_ids: bool,
+    /// Draw projected 3D X/Y/Z axes when poses and calibration are supplied.
+    pub draw_axes: bool,
+    /// Bitmap text scale multiplier (1 = 5x7 px, 2 = 10x14 px).
+    pub label_scale: u32,
+    /// Style of the optional 3D pose axes.
+    pub axes: PoseAxesStyle,
+}
+
+#[cfg(feature = "aruco")]
+impl Default for TagOverlayStyle {
+    fn default() -> Self {
+        Self {
+            quad_color: Rgba8::GREEN,
+            origin_color: Rgba8 {
+                r: 255,
+                g: 165,
+                b: 0,
+                a: 255,
+            },
+            corner_color: Rgba8 {
+                r: 255,
+                g: 255,
+                b: 0,
+                a: 255,
+            },
+            label_color: Rgba8 {
+                r: 255,
+                g: 255,
+                b: 255,
+                a: 255,
+            },
+            label_bg: Some(Rgba8 {
+                r: 0,
+                g: 0,
+                b: 0,
+                a: 255,
+            }),
+            draw_corner_indices: true,
+            draw_tag_ids: true,
+            draw_axes: true,
+            label_scale: 2,
+            axes: PoseAxesStyle {
+                axis_length: 0.08,
+                head_len: 5,
+                ..PoseAxesStyle::default()
+            },
+        }
+    }
+}
+
+#[cfg(feature = "aruco")]
+pub struct TagOverlayArgs<'a> {
+    pub frame: &'a mut FrameLease,
+    pub detections: &'a ArucoDetections,
+    pub refined_corners: Option<&'a RefinedCorners>,
+    pub poses: Option<&'a TagPoses>,
+    pub calibration: Option<CameraCalibration>,
+}
+
+#[cfg(feature = "aruco")]
 pub struct DetectionDrawer {
     pub(crate) color: Rgba8,
+    pub(crate) draw_corner_indices: bool,
+    pub(crate) draw_tag_ids: bool,
+    pub(crate) label_scale: u32,
+    pub(crate) config: DrawConfig,
+    pub(crate) metrics: eidos_core::CvMetricsState,
+}
+
+#[cfg(feature = "aruco")]
+pub struct TagOverlayDrawer {
+    pub(crate) style: TagOverlayStyle,
     pub(crate) config: DrawConfig,
     pub(crate) metrics: eidos_core::CvMetricsState,
 }

@@ -159,6 +159,11 @@ impl Typed for Dictionary {
 }
 
 impl Dictionary {
+    /// Ordered list of all supported tag family names (`one_of:...`) exported
+    /// in Daedalus `PortRule::policy` so hosts and UIs can populate a family
+    /// dropdown directly from plugin declarations.
+    pub const CHOICES_POLICY: &'static str = "one_of:apriltag_36h11,apriltag_16h5,apriltag_25h9,apriltag_36h10,aruco_4x4_50,aruco_4x4_100,aruco_4x4_250,aruco_4x4_1000,aruco_5x5_50,aruco_5x5_100,aruco_5x5_250,aruco_5x5_1000,aruco_6x6_50,aruco_6x6_100,aruco_6x6_250,aruco_6x6_1000,aruco_7x7_50,aruco_7x7_100,aruco_7x7_250,aruco_7x7_1000,aruco_original,aruco_mip_36h12";
+
     /// The Eidos dictionary.
     pub fn kind(self) -> ArucoDictionaryKind {
         match self {
@@ -187,8 +192,8 @@ impl Dictionary {
         }
     }
 
-    /// The variant's stable name (`aruco_4x4_50`).
-    pub fn name(self) -> String {
+    /// The variant's stable `&'static str` name (`"apriltag_36h11"`, `"aruco_4x4_50"`).
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Aruco4x4_50 => "aruco_4x4_50",
             Self::Aruco4x4_100 => "aruco_4x4_100",
@@ -213,7 +218,44 @@ impl Dictionary {
             Self::AprilTag36h10 => "apriltag_36h10",
             Self::AprilTag36h11 => "apriltag_36h11",
         }
-        .to_owned()
+    }
+
+    /// The variant's stable name (`aruco_4x4_50`).
+    pub fn name(self) -> String {
+        self.as_str().to_owned()
+    }
+
+    /// Parses canonical names (`apriltag_36h11`, `aruco_4x4_50`) and short
+    /// dropdown aliases (`36h11`, `16h5`, `25h9`, `36h10`, `tag36h11`,
+    /// `4x4_50`, `5x5_50`, `6x6_50`, `7x7_50`, etc.), case-insensitively.
+    pub fn parse(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "aruco_4x4_50" | "aruco4x4_50" | "4x4_50" => Some(Self::Aruco4x4_50),
+            "aruco_4x4_100" | "aruco4x4_100" | "4x4_100" => Some(Self::Aruco4x4_100),
+            "aruco_4x4_250" | "aruco4x4_250" | "4x4_250" => Some(Self::Aruco4x4_250),
+            "aruco_4x4_1000" | "aruco4x4_1000" | "4x4_1000" => Some(Self::Aruco4x4_1000),
+            "aruco_5x5_50" | "aruco5x5_50" | "5x5_50" => Some(Self::Aruco5x5_50),
+            "aruco_5x5_100" | "aruco5x5_100" | "5x5_100" => Some(Self::Aruco5x5_100),
+            "aruco_5x5_250" | "aruco5x5_250" | "5x5_250" => Some(Self::Aruco5x5_250),
+            "aruco_5x5_1000" | "aruco5x5_1000" | "5x5_1000" => Some(Self::Aruco5x5_1000),
+            "aruco_6x6_50" | "aruco6x6_50" | "6x6_50" => Some(Self::Aruco6x6_50),
+            "aruco_6x6_100" | "aruco6x6_100" | "6x6_100" => Some(Self::Aruco6x6_100),
+            "aruco_6x6_250" | "aruco6x6_250" | "6x6_250" => Some(Self::Aruco6x6_250),
+            "aruco_6x6_1000" | "aruco6x6_1000" | "6x6_1000" => Some(Self::Aruco6x6_1000),
+            "aruco_7x7_50" | "aruco7x7_50" | "7x7_50" => Some(Self::Aruco7x7_50),
+            "aruco_7x7_100" | "aruco7x7_100" | "7x7_100" => Some(Self::Aruco7x7_100),
+            "aruco_7x7_250" | "aruco7x7_250" | "7x7_250" => Some(Self::Aruco7x7_250),
+            "aruco_7x7_1000" | "aruco7x7_1000" | "7x7_1000" => Some(Self::Aruco7x7_1000),
+            "aruco_original" | "arucooriginal" | "original" => Some(Self::ArucoOriginal),
+            "aruco_mip_36h12" | "arucomip36h12" | "mip_36h12" | "36h12" => {
+                Some(Self::ArucoMip36h12)
+            }
+            "apriltag_16h5" | "apriltag16h5" | "tag16h5" | "16h5" => Some(Self::AprilTag16h5),
+            "apriltag_25h9" | "apriltag25h9" | "tag25h9" | "25h9" => Some(Self::AprilTag25h9),
+            "apriltag_36h10" | "apriltag36h10" | "tag36h10" | "36h10" => Some(Self::AprilTag36h10),
+            "apriltag_36h11" | "apriltag36h11" | "tag36h11" | "36h11" => Some(Self::AprilTag36h11),
+            _ => None,
+        }
     }
 
     /// Whether this is one of the AprilTag families.
@@ -236,34 +278,9 @@ impl FromLiteral for Dictionary {
                 ));
             }
         };
-        match name.to_ascii_lowercase().as_str() {
-            "aruco_4x4_50" | "aruco4x4_50" => Ok(Self::Aruco4x4_50),
-            "aruco_4x4_100" | "aruco4x4_100" => Ok(Self::Aruco4x4_100),
-            "aruco_4x4_250" | "aruco4x4_250" => Ok(Self::Aruco4x4_250),
-            "aruco_4x4_1000" | "aruco4x4_1000" => Ok(Self::Aruco4x4_1000),
-            "aruco_5x5_50" | "aruco5x5_50" => Ok(Self::Aruco5x5_50),
-            "aruco_5x5_100" | "aruco5x5_100" => Ok(Self::Aruco5x5_100),
-            "aruco_5x5_250" | "aruco5x5_250" => Ok(Self::Aruco5x5_250),
-            "aruco_5x5_1000" | "aruco5x5_1000" => Ok(Self::Aruco5x5_1000),
-            "aruco_6x6_50" | "aruco6x6_50" => Ok(Self::Aruco6x6_50),
-            "aruco_6x6_100" | "aruco6x6_100" => Ok(Self::Aruco6x6_100),
-            "aruco_6x6_250" | "aruco6x6_250" => Ok(Self::Aruco6x6_250),
-            "aruco_6x6_1000" | "aruco6x6_1000" => Ok(Self::Aruco6x6_1000),
-            "aruco_7x7_50" | "aruco7x7_50" => Ok(Self::Aruco7x7_50),
-            "aruco_7x7_100" | "aruco7x7_100" => Ok(Self::Aruco7x7_100),
-            "aruco_7x7_250" | "aruco7x7_250" => Ok(Self::Aruco7x7_250),
-            "aruco_7x7_1000" | "aruco7x7_1000" => Ok(Self::Aruco7x7_1000),
-            "aruco_original" | "arucooriginal" => Ok(Self::ArucoOriginal),
-            "aruco_mip_36h12" | "arucomip36h12" => Ok(Self::ArucoMip36h12),
-            "apriltag_16h5" | "apriltag16h5" => Ok(Self::AprilTag16h5),
-            "apriltag_25h9" | "apriltag25h9" => Ok(Self::AprilTag25h9),
-            "apriltag_36h10" | "apriltag36h10" => Ok(Self::AprilTag36h10),
-            "apriltag_36h11" | "apriltag36h11" => Ok(Self::AprilTag36h11),
-            _ => Err(TypeError::new(
-                Code::InvalidLiteral,
-                "unknown Dictionary variant",
-            )),
-        }
+        Self::parse(name).ok_or_else(|| {
+            TypeError::new(Code::InvalidLiteral, "unknown Dictionary variant")
+        })
     }
 }
 

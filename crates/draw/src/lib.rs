@@ -70,7 +70,9 @@ pub use types::{
 };
 
 #[cfg(feature = "aruco")]
-pub use types::{DetectionDrawArgs, DetectionDrawer};
+pub use types::{
+    DetectionDrawArgs, DetectionDrawer, TagOverlayArgs, TagOverlayDrawer, TagOverlayStyle,
+};
 
 #[cfg(test)]
 mod tests;

@@ -81,6 +81,11 @@ path = "src/bin/aruco_graph_overhead.rs"
 required-features = ["graph"]
 
 [[bin]]
+name = "apriltag_pose_bench"
+path = "src/bin/apriltag_pose_bench.rs"
+required-features = ["dylib"]
+
+[[bin]]
 name = "dense_map_node_bench"
 path = "src/bin/dense_map_node_bench.rs"
 required-features = ["graph"]
@@ -171,7 +176,9 @@ styx-frame = { workspace = true, features = ["std", "linux"] }
 # `graph` only: the Daedalus host graph of `aruco_graph_overhead`.
 daedalus = { workspace = true, features = ["std", "runner"], optional = true }
 daedalus-cpu = { workspace = true, features = ["std"], optional = true }
+daedalus-loader = { workspace = true, optional = true }
 daedalus-registry = { workspace = true, optional = true }
+daedalus-types = { workspace = true, optional = true }
 # `alloc-probe` only: Daedalus's counting global allocator.
 daedalus-abi = { workspace = true, optional = true }
 eidos-daedalus = { workspace = true, optional = true }
@@ -194,6 +201,12 @@ graph = [
     "dep:eidos-daedalus",
     "dep:styx-daedalus",
     "dep:libc",
+]
+dylib = [
+    "graph",
+    "dep:daedalus-loader",
+    "dep:daedalus-types",
+    "eidos-daedalus?/dylib",
 ]
 # The live path's finer stages (see eidos-mapping's `stage-trace`).
 stage-trace = ["eidos-mapping/stage-trace"]

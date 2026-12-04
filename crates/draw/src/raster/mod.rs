@@ -10,3 +10,5 @@ pub(crate) mod neon;
 pub(crate) mod rvv;
 mod stroke;
 pub(crate) use stroke::*;
+mod text;
+pub(crate) use text::*;
