@@ -16,10 +16,13 @@ use std::sync::Arc;
 
 use daedalus::host::{HostValue, ValueSerializers};
 use daedalus::layers::value::{Owner, Value};
-use daedalus_abi::{SharedForeign, Slot as AbiSlot, SlotState, retain_foreign};
+use daedalus_abi::{SharedForeign, Slot as AbiSlot, SlotState, StepCx, retain_foreign};
 use daedalus_registry::TypeRef;
-use daedalus_runner::{UNSTAMPED, put_foreign, put_typed, typed_view};
-use daedalus_types::TypeKey;
+use daedalus_runner::{
+    InsideShelf, UNSTAMPED, hand_bytes, hand_inside, inside_view, is_inside, put_foreign,
+    put_inline, put_shared, put_typed, typed_view,
+};
+use daedalus_types::{TypeKey, WireForm};
 use eidos_aruco::catalog::PackedBitGrids;
 use eidos_calibration::ReprojectionResiduals;
 use eidos_calibration::catalog::PointCorrespondences;
@@ -67,9 +70,11 @@ impl Context {
 pub type AnyValue = Box<dyn Any + Send + Sync>;
 
 /// The Eidos value a cell or [`Value`] carries, read in place: borrowed from
-/// the carrier, or a frame (a `styx:frame` handle, [`FrameValue`]).
+/// the carrier, owned (decoded from a plugin-boundary wire form), or a frame
+/// (a `styx:frame` handle, [`FrameValue`]).
 pub enum ValueRef<'a> {
     Borrowed(&'a dyn Any),
+    Owned(AnyValue),
     Frame(FrameValue),
 }
 
@@ -79,6 +84,7 @@ impl ValueRef<'_> {
     pub fn get(&self) -> &dyn Any {
         match self {
             Self::Borrowed(value) => *value,
+            Self::Owned(value) => &**value,
             Self::Frame(FrameValue::Lease(lease)) => lease,
             Self::Frame(FrameValue::Other(frame)) => frame,
         }
@@ -88,7 +94,7 @@ impl ValueRef<'_> {
     /// for a value of another kind.
     pub fn frame(&self) -> Option<Result<FrameRead<'_>, eidos_core::EidosError>> {
         match self {
-            Self::Borrowed(_) => None,
+            Self::Borrowed(_) | Self::Owned(_) => None,
             Self::Frame(frame) => Some(frame.read()),
         }
     }
@@ -123,6 +129,7 @@ pub(crate) trait Carrier: Send + Sync + Sized + 'static {
     /// `inner` on its own: a mask covering its whole frame, quads and
     /// detections of an unknown frame size.
     fn wrap(inner: Self::Inner) -> Self;
+    fn into_inner(self) -> Self::Inner;
     fn inner(&self) -> &Self::Inner;
     fn inner_mut(&mut self) -> &mut Self::Inner;
     /// What an input of this kind tells the outputs.
@@ -151,6 +158,10 @@ macro_rules! bare_carrier {
 
             fn wrap(inner: Self) -> Self {
                 inner
+            }
+
+            fn into_inner(self) -> Self {
+                self
             }
 
             fn inner(&self) -> &Self {
@@ -262,6 +273,10 @@ impl Carrier for Mask {
         }
     }
 
+    fn into_inner(self) -> Self::Inner {
+        self.mask
+    }
+
     fn inner(&self) -> &Self::Inner {
         &self.mask
     }
@@ -295,6 +310,10 @@ impl Carrier for Runs {
     fn wrap(runs: CompactRunImage) -> Self {
         let placement = full_frame(runs.width(), runs.height());
         Self { runs, placement }
+    }
+
+    fn into_inner(self) -> Self::Inner {
+        self.runs
     }
 
     fn inner(&self) -> &Self::Inner {
@@ -333,6 +352,10 @@ macro_rules! framed_carrier {
                     $field: inner,
                     ..Self::default()
                 }
+            }
+
+            fn into_inner(self) -> Self::Inner {
+                self.$field
             }
 
             fn inner(&self) -> &Self::Inner {
@@ -377,6 +400,10 @@ macro_rules! wrapper_carrier {
                 Self { $field: inner }
             }
 
+            fn into_inner(self) -> Self::Inner {
+                self.$field
+            }
+
             fn inner(&self) -> &Self::Inner {
                 &self.$field
             }
@@ -403,6 +430,10 @@ impl Carrier for TagPoses {
         }
     }
 
+    fn into_inner(self) -> Self::Inner {
+        self.poses
+    }
+
     fn inner(&self) -> &Self::Inner {
         &self.poses
     }
@@ -424,19 +455,110 @@ wrapper_carrier! {
 /// oldest is replaced instead of kept.
 const MAX_POOLED: usize = 4;
 
+/// How a catalog step's output port writes its cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(feature = "dylib"), allow(dead_code))]
+pub(crate) enum OutputMode {
+    /// In-process `CpuBackend`: writes `Owner::Typed(Arc<C>)`.
+    InProcess,
+    /// Inside a `cdylib` plugin on an internal plugin-to-plugin edge: hands
+    /// `Arc<C>` over via `daedalus_runner::hand_inside` with zero copy.
+    PluginInside,
+    /// Inside a `cdylib` plugin crossing the host boundary: encodes `WireForm`
+    /// inline (<= 16 bytes) or via `daedalus_runner::hand_bytes`.
+    PluginWire,
+}
+
+/// Packed wire encoder for carriers implementing [`WireForm`].
+struct WireOps<C> {
+    len: fn(&C) -> usize,
+    write: fn(&C, &mut [u8]) -> usize,
+}
+
+impl<C> Clone for WireOps<C> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<C> Copy for WireOps<C> {}
+
+/// Encodes `value` into `cell` across the plugin boundary using its [`WireForm`]:
+/// inline when `<= 16` bytes, else handed over through `wire_pool` (zero alloc
+/// once warm, matching `daedalus-cpu`'s `write_wire` + `hand_wire`).
+#[cfg(feature = "dylib")]
+pub(crate) fn write_wire_to_cell<T: WireForm>(
+    value: &T,
+    wire_pool: &mut Vec<Arc<Vec<u8>>>,
+    cx: &mut StepCx,
+    output_index: usize,
+    cell: &mut AbiSlot,
+) {
+    let ops = WireOps {
+        len: T::cell_len,
+        write: T::write_cell,
+    };
+    write_wire_ops(value, ops, wire_pool, cx, output_index, cell);
+}
+
+fn write_wire_ops<C>(
+    value: &C,
+    wire: WireOps<C>,
+    wire_pool: &mut Vec<Arc<Vec<u8>>>,
+    cx: &mut StepCx,
+    output_index: usize,
+    cell: &mut AbiSlot,
+) {
+    let len = (wire.len)(value);
+    let mut inline = [0u8; 16];
+    if let Some(room) = inline.get_mut(..len) {
+        let written = (wire.write)(value, room);
+        let _ = put_inline(cell, UNSTAMPED.0, UNSTAMPED.1, &inline[..written]);
+        return;
+    }
+    let free = wire_pool
+        .iter()
+        .position(|held| held.len() == len && Arc::strong_count(held) == 1)
+        .map(|at| wire_pool.swap_remove(at));
+    let mut bytes = free.unwrap_or_else(|| Arc::new(vec![0u8; len]));
+    let Some(room) = Arc::get_mut(&mut bytes) else {
+        return;
+    };
+    room.resize(len, 0);
+    let written = (wire.write)(value, room);
+    room.truncate(written);
+    wire_pool.push(Arc::clone(&bytes));
+    if wire_pool.len() > MAX_POOLED {
+        wire_pool.swap_remove(0);
+    }
+    if let Err(bytes) = hand_bytes(bytes, cx, output_index, cell) {
+        put_shared(cell, UNSTAMPED.0, UNSTAMPED.1, Arc::from(bytes.as_slice()));
+    }
+}
+
 /// One output port of a node: pooled carriers, rewritten in place once the
 /// graph has dropped them.
 pub(crate) trait OutputSlot: Send {
     /// A free carrier's Eidos value, for the op to write.
     fn prepare(&mut self) -> Result<&mut dyn Any, &'static str>;
     /// Completes the prepared carrier and writes it into `cell`.
-    fn push(&mut self, cell: &mut AbiSlot, context: &Context) -> Result<(), &'static str>;
+    fn push(
+        &mut self,
+        cell: &mut AbiSlot,
+        cx: &mut StepCx,
+        output_index: usize,
+        context: &Context,
+    ) -> Result<(), &'static str>;
 }
 
 struct PooledSlot<C> {
     pooled: Vec<Arc<C>>,
     current: usize,
     next_replace: usize,
+    mode: OutputMode,
+    inside_shelf: InsideShelf<Arc<C>>,
+    wire_pool: Vec<Arc<Vec<u8>>>,
+    wire: Option<WireOps<C>>,
 }
 
 impl<C: Carrier> OutputSlot for PooledSlot<C> {
@@ -467,14 +589,40 @@ impl<C: Carrier> OutputSlot for PooledSlot<C> {
         }
     }
 
-    fn push(&mut self, cell: &mut AbiSlot, context: &Context) -> Result<(), &'static str> {
+    fn push(
+        &mut self,
+        cell: &mut AbiSlot,
+        cx: &mut StepCx,
+        output_index: usize,
+        context: &Context,
+    ) -> Result<(), &'static str> {
         let Some(carrier) = self.pooled.get_mut(self.current) else {
             return Err("eidos output was not prepared");
         };
         if let Some(value) = Arc::get_mut(carrier) {
             value.finish(context);
         }
-        put_typed(cell, UNSTAMPED.0, UNSTAMPED.1, Arc::clone(carrier));
+        match self.mode {
+            OutputMode::InProcess => {
+                put_typed(cell, UNSTAMPED.0, UNSTAMPED.1, Arc::clone(carrier));
+            }
+            OutputMode::PluginInside => {
+                hand_inside(
+                    Arc::clone(carrier),
+                    Some(&self.inside_shelf),
+                    cx,
+                    output_index,
+                    cell,
+                )
+                .map_err(|_| "host lent no hand-over room for plugin output")?;
+            }
+            OutputMode::PluginWire => {
+                let Some(wire) = self.wire else {
+                    return Err("eidos catalog output has no wire form to cross the plugin boundary");
+                };
+                write_wire_ops(&**carrier, wire, &mut self.wire_pool, cx, output_index, cell);
+            }
+        }
         Ok(())
     }
 }
@@ -551,7 +699,13 @@ impl OutputSlot for FrameSlot {
         }
     }
 
-    fn push(&mut self, cell: &mut AbiSlot, _context: &Context) -> Result<(), &'static str> {
+    fn push(
+        &mut self,
+        cell: &mut AbiSlot,
+        cx: &mut StepCx,
+        output_index: usize,
+        _context: &Context,
+    ) -> Result<(), &'static str> {
         let Some(out) = self.pooled.get_mut(self.current) else {
             return Err("eidos output was not prepared");
         };
@@ -559,7 +713,16 @@ impl OutputSlot for FrameSlot {
             return Err("eidos output frame was already pushed");
         };
         let frame = styx_frame(lease).ok_or("eidos output frame size overflowed")?;
-        put_foreign(cell, UNSTAMPED.0, UNSTAMPED.1, frame.shared().clone());
+        if daedalus_abi::foreign_made_here(frame.shared()) && cx.foreign_room(output_index).is_some()
+        {
+            let handle = frame.handle();
+            daedalus_runner::put(cell, AbiSlot::EMPTY);
+            if daedalus_abi::output_foreign(cx, cell, output_index, handle).is_err() {
+                return Err("host lent no foreign room for output frame");
+            }
+        } else {
+            put_foreign(cell, UNSTAMPED.0, UNSTAMPED.1, frame.shared().clone());
+        }
         *out = FrameOut::Out(frame);
         Ok(())
     }
@@ -571,11 +734,12 @@ impl OutputSlot for FrameSlot {
 pub(crate) struct KindSpec {
     pub key: &'static str,
     read_slot: for<'a> fn(&'a AbiSlot, &mut Context) -> Option<ValueRef<'a>>,
+    read_wire_slot: for<'a> fn(&'a AbiSlot, &mut Context) -> Option<ValueRef<'a>>,
     read_value: for<'a> fn(&'a Value, &mut Context) -> Option<ValueRef<'a>>,
     wrap: fn(AnyValue) -> Result<Value, AnyValue>,
     share: fn(&Value) -> Option<Value>,
     feed_host: fn(&mut daedalus::host::Host<'_>, &str, &'static str, &Value) -> Result<(), String>,
-    slot: fn() -> Box<dyn OutputSlot>,
+    slot: fn(OutputMode) -> Box<dyn OutputSlot>,
     register_serializer: fn(&mut ValueSerializers, &'static str),
 }
 
@@ -585,10 +749,20 @@ impl KindSpec {
         TypeRef::Key(TypeKey::new(self.key))
     }
 
-    /// The Eidos value `cell` carries, noting what it tells the outputs;
-    /// `None` when it is empty or carries another type.
+    /// The Eidos value `cell` carries (in-process typed or plugin-internal),
+    /// noting what it tells the outputs; `None` when empty or wrong type.
     pub fn read_slot<'a>(&self, cell: &'a AbiSlot, context: &mut Context) -> Option<ValueRef<'a>> {
         (self.read_slot)(cell, context)
+    }
+
+    /// The Eidos value `cell` carries across a plugin boundary (foreign handle,
+    /// plugin-internal hand-over, or packed `WireForm` bytes).
+    pub fn read_wire_slot<'a>(
+        &self,
+        cell: &'a AbiSlot,
+        context: &mut Context,
+    ) -> Option<ValueRef<'a>> {
+        (self.read_wire_slot)(cell, context)
     }
 
     /// The Eidos value `value` carries, noting what it tells the outputs;
@@ -632,8 +806,8 @@ impl KindSpec {
         (self.feed_host)(host, port, self.key, value)
     }
 
-    pub fn slot(&self) -> Box<dyn OutputSlot> {
-        (self.slot)()
+    pub fn slot(&self, mode: OutputMode) -> Box<dyn OutputSlot> {
+        (self.slot)(mode)
     }
 
     pub fn register_serializer(&self, serializers: &mut ValueSerializers) {
@@ -645,9 +819,34 @@ fn read_slot<'a, C: Carrier>(cell: &'a AbiSlot, context: &mut Context) -> Option
     if cell.state != SlotState::Full as u32 {
         return None;
     }
-    let carrier = typed_view::<C>(cell)?;
+    let carrier = if is_inside(cell) {
+        inside_view::<C>(cell)?
+    } else {
+        typed_view::<C>(cell)?
+    };
     carrier.note(context);
     Some(ValueRef::Borrowed(carrier.inner()))
+}
+
+fn read_wire_slot<'a, C: Carrier + WireForm>(
+    cell: &'a AbiSlot,
+    context: &mut Context,
+) -> Option<ValueRef<'a>>
+where
+    C::Inner: Send + Sync + 'static,
+{
+    if cell.state != SlotState::Full as u32 {
+        return None;
+    }
+    if is_inside(cell) {
+        let carrier = inside_view::<C>(cell)?;
+        carrier.note(context);
+        return Some(ValueRef::Borrowed(carrier.inner()));
+    }
+    let bytes = cell.bytes()?;
+    let carrier = C::read_cell(bytes)?;
+    carrier.note(context);
+    Some(ValueRef::Owned(Box::new(carrier.into_inner())))
 }
 
 fn read_value<'a, C: Carrier>(value: &'a Value, context: &mut Context) -> Option<ValueRef<'a>> {
@@ -759,7 +958,7 @@ fn feed_frame(
     Ok(())
 }
 
-fn frame_slot() -> Box<dyn OutputSlot> {
+fn frame_slot(_mode: OutputMode) -> Box<dyn OutputSlot> {
     Box::new(FrameSlot {
         pooled: Vec::new(),
         current: 0,
@@ -767,11 +966,30 @@ fn frame_slot() -> Box<dyn OutputSlot> {
     })
 }
 
-fn slot<C: Carrier>() -> Box<dyn OutputSlot> {
+fn slot<C: Carrier>(mode: OutputMode) -> Box<dyn OutputSlot> {
     Box::new(PooledSlot::<C> {
         pooled: Vec::new(),
         current: 0,
         next_replace: 0,
+        mode,
+        inside_shelf: InsideShelf::default(),
+        wire_pool: Vec::new(),
+        wire: None,
+    })
+}
+
+fn slot_wire<C: Carrier + WireForm>(mode: OutputMode) -> Box<dyn OutputSlot> {
+    Box::new(PooledSlot::<C> {
+        pooled: Vec::new(),
+        current: 0,
+        next_replace: 0,
+        mode,
+        inside_shelf: InsideShelf::default(),
+        wire_pool: Vec::new(),
+        wire: Some(WireOps {
+            len: C::cell_len,
+            write: C::write_cell,
+        }),
     })
 }
 
@@ -794,11 +1012,32 @@ fn spec<C: Carrier>(
     KindSpec {
         key,
         read_slot: read_slot::<C>,
+        read_wire_slot: read_slot::<C>,
         read_value: read_value::<C>,
         wrap: wrap::<C>,
         share: share::<C>,
         feed_host: feed_host::<C>,
         slot: slot::<C>,
+        register_serializer,
+    }
+}
+
+fn spec_wire<C: Carrier + WireForm>(
+    key: &'static str,
+    register_serializer: fn(&mut ValueSerializers, &'static str),
+) -> KindSpec
+where
+    C::Inner: Send + Sync + 'static,
+{
+    KindSpec {
+        key,
+        read_slot: read_slot::<C>,
+        read_wire_slot: read_wire_slot::<C>,
+        read_value: read_value::<C>,
+        wrap: wrap::<C>,
+        share: share::<C>,
+        feed_host: feed_host::<C>,
+        slot: slot_wire::<C>,
         register_serializer,
     }
 }
@@ -813,6 +1052,7 @@ pub(crate) fn kind_spec(kind: IoKind) -> KindSpec {
         IoKind::Frame => KindSpec {
             key: FRAME_TYPE_KEY,
             read_slot: read_frame_slot,
+            read_wire_slot: read_frame_slot,
             read_value: read_frame_value,
             wrap: wrap_frame,
             share: share_frame,
@@ -820,19 +1060,19 @@ pub(crate) fn kind_spec(kind: IoKind) -> KindSpec {
             slot: frame_slot,
             register_serializer: registered_elsewhere,
         },
-        IoKind::Mask => spec::<Mask>("eidos:mask", registered_elsewhere),
+        IoKind::Mask => spec_wire::<Mask>("eidos:mask", registered_elsewhere),
         IoKind::Runs => spec::<Runs>("eidos:runs", registered_elsewhere),
-        IoKind::Quads => spec::<Quads>("eidos:quads", registered_elsewhere),
-        IoKind::Detections => spec::<Detections>("eidos:detections", registered_elsewhere),
+        IoKind::Quads => spec_wire::<Quads>("eidos:quads", registered_elsewhere),
+        IoKind::Detections => spec_wire::<Detections>("eidos:detections", registered_elsewhere),
         IoKind::RejectedMarkers => {
-            spec::<RejectedMarkers>("eidos:rejected_markers", registered_elsewhere)
+            spec_wire::<RejectedMarkers>("eidos:rejected_markers", registered_elsewhere)
         }
         IoKind::RefinedCorners => {
-            spec::<RefinedCorners>("eidos:refined_corners", registered_elsewhere)
+            spec_wire::<RefinedCorners>("eidos:refined_corners", registered_elsewhere)
         }
-        IoKind::TagPoses => spec::<TagPoses>("eidos:tag_poses", registered_elsewhere),
-        IoKind::Bytes => spec::<Bytes>("eidos:bytes", registered_elsewhere),
-        IoKind::Lut => spec::<LookupTable>("eidos:lut", registered_elsewhere),
+        IoKind::TagPoses => spec_wire::<TagPoses>("eidos:tag_poses", registered_elsewhere),
+        IoKind::Bytes => spec_wire::<Bytes>("eidos:bytes", registered_elsewhere),
+        IoKind::Lut => spec_wire::<LookupTable>("eidos:lut", registered_elsewhere),
         IoKind::DrawPrimitives => {
             spec::<DrawPrimitives>("eidos:draw_primitives", registered_elsewhere)
         }

@@ -10,10 +10,13 @@ description = "Every Eidos operation as a Daedalus graph node, from the op catal
 [dependencies]
 daedalus = { workspace = true, features = ["std"] }
 daedalus-abi.workspace = true
+daedalus-backend = { workspace = true, optional = true }
 daedalus-cpu = { workspace = true, features = ["std"] }
 daedalus-cpu-author = { workspace = true, features = ["std"] }
+daedalus-cpu-plugin = { workspace = true, optional = true }
 daedalus-dmabuf.workspace = true
 daedalus-loader = { workspace = true, optional = true }
+daedalus-made = { workspace = true, optional = true }
 daedalus-registry.workspace = true
 daedalus-runner.workspace = true
 daedalus-types.workspace = true
@@ -53,7 +56,13 @@ eidos-test-fixtures = { workspace = true, features = ["std"] }
 [features]
 default = []
 # Load-test support for the `cdylib` export (`eidos-daedalus-plugin`): Daedalus `next` loader.
-dylib = ["dep:daedalus-loader", "styx-daedalus/plugin"]
+dylib = [
+    "dep:daedalus-backend",
+    "dep:daedalus-cpu-plugin",
+    "dep:daedalus-loader",
+    "dep:daedalus-made",
+    "styx-daedalus/plugin",
+]
 rayon = [
     "eidos-aruco/rayon",
     "eidos-color/rayon",

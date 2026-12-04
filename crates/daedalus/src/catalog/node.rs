@@ -20,13 +20,65 @@ use eidos_core::catalog::{
     CatalogOp, OpDescriptor, OpInputs, OpOutputs, ParamKind, ParamSpec, ParamValue,
 };
 
-use super::kinds::{Context, OutputSlot, ValueRef, kind_spec};
+use super::kinds::{Context, OutputMode, OutputSlot, ValueRef, kind_spec};
 use crate::frames::FrameRead;
 use eidos_core::FrameRef;
 
 /// Most inputs or outputs a catalog op may have; registration refuses a
 /// descriptor with more.
 pub const MAX_PORTS: usize = 8;
+
+/// The type key of a parameter's config port (used across the plugin boundary).
+#[cfg(feature = "dylib")]
+pub(crate) fn param_type_key(spec: &ParamSpec) -> daedalus_types::TypeKey {
+    match spec.kind {
+        ParamKind::Bool => Scalar::Bool.key(),
+        ParamKind::Int { .. } => Scalar::Int.key(),
+        ParamKind::Float { .. } => Scalar::Float.key(),
+        ParamKind::Enum(_) => Scalar::String.key(),
+    }
+}
+
+/// `spec`'s default as a static [`daedalus_types::Literal`] for `NodeDecl`.
+#[cfg(feature = "dylib")]
+pub(crate) fn param_default_literal(spec: &ParamSpec) -> daedalus_types::Literal<'static> {
+    match (spec.default, spec.kind) {
+        (ParamValue::Bool(v), _) => daedalus_types::Literal::Bool(v),
+        (ParamValue::Int(v), _) => daedalus_types::Literal::Int(v),
+        (ParamValue::Float(v), _) => daedalus_types::Literal::Float(v),
+        (ParamValue::Enum(index), ParamKind::Enum(variants)) => daedalus_types::Literal::Str(
+            variants
+                .get(usize::from(index))
+                .map_or("", |variant| variant.name),
+        ),
+        (ParamValue::Enum(index), _) => daedalus_types::Literal::Int(i64::from(index)),
+    }
+}
+
+/// `spec`'s numeric bounds and step as a static [`daedalus_registry::PortRule`].
+#[cfg(feature = "dylib")]
+pub(crate) fn param_port_rule(spec: &ParamSpec) -> daedalus_registry::PortRule {
+    match spec.kind {
+        ParamKind::Int { min, max } => daedalus_registry::PortRule {
+            min: Some(daedalus_types::Literal::Int(min)),
+            max: Some(daedalus_types::Literal::Int(max)),
+            step: Some(daedalus_types::Literal::Int(1)),
+            odd: false,
+            policy: "",
+        },
+        ParamKind::Float { min, max } => {
+            let step = crate::palette::float_step(min, max);
+            daedalus_registry::PortRule {
+                min: Some(daedalus_types::Literal::Float(min)),
+                max: Some(daedalus_types::Literal::Float(max)),
+                step: Some(daedalus_types::Literal::Float(step)),
+                odd: false,
+                policy: "",
+            }
+        }
+        ParamKind::Bool | ParamKind::Enum(_) => daedalus_registry::PortRule::NONE,
+    }
+}
 
 /// The type reference of a parameter's config port.
 fn param_type_ref(spec: &ParamSpec) -> TypeRef {
@@ -112,11 +164,76 @@ fn read_param_slot(cell: &AbiSlot, spec: &ParamSpec) -> Option<ParamValue> {
     spec.coerce(raw)
 }
 
+#[cfg(feature = "dylib")]
+struct LiveParams {
+    node: daedalus_types::NodeIndex,
+    descriptor: &'static OpDescriptor,
+    generation: std::sync::atomic::AtomicU64,
+    values: std::sync::Mutex<Vec<ParamValue>>,
+}
+
+#[cfg(feature = "dylib")]
+struct CatalogRepatch {
+    live: std::sync::Weak<LiveParams>,
+}
+
+#[cfg(feature = "dylib")]
+impl std::fmt::Debug for CatalogRepatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CatalogRepatch").finish_non_exhaustive()
+    }
+}
+
+#[cfg(feature = "dylib")]
+impl daedalus_backend::Repatch for CatalogRepatch {
+    fn offer(
+        &self,
+        node: daedalus_types::NodeIndex,
+        port: &str,
+        value: &Lit,
+    ) -> Result<(), daedalus_backend::NotTaken> {
+        let Some(live) = self.live.upgrade() else {
+            return Err(daedalus_backend::NotTaken::NoReader);
+        };
+        if live.node != node {
+            return Err(daedalus_backend::NotTaken::NoReader);
+        }
+        let Some((idx, spec)) = live
+            .descriptor
+            .params
+            .iter()
+            .enumerate()
+            .find(|(_, spec)| spec.name == port)
+        else {
+            return Err(daedalus_backend::NotTaken::NoReader);
+        };
+        let coerced = param_from_lit(value, spec).ok_or_else(|| {
+            daedalus_backend::NotTaken::Refused(format!(
+                "{}: invalid constant for parameter `{}`",
+                live.descriptor.name, spec.name
+            ))
+        })?;
+        let mut values = live.values.lock().unwrap_or_else(|e| e.into_inner());
+        values[idx] = coerced;
+        live.generation
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
+        Ok(())
+    }
+
+    fn reads(&self) -> bool {
+        self.live.strong_count() > 0
+    }
+}
+
 /// A catalog node's runtime step state.
 struct CatalogStep {
     descriptor: &'static OpDescriptor,
     /// The graph node this step runs: an op failure is reported at it.
     node: u32,
+    /// Whether this step is running across the `cdylib` plugin boundary.
+    plugin_mode: bool,
+    /// Declared output port indices that stay internal to the plugin region.
+    inner_outputs: Vec<u16>,
     op: Option<Box<dyn CatalogOp>>,
     /// Baseline values from plan constants (or `spec.default`).
     defaults: Vec<ParamValue>,
@@ -125,6 +242,10 @@ struct CatalogStep {
     /// Last observed `cell.version` for wired parameter inputs.
     param_versions: Vec<Option<u32>>,
     outputs: Vec<Box<dyn OutputSlot>>,
+    #[cfg(feature = "dylib")]
+    live: Option<Arc<LiveParams>>,
+    #[cfg(feature = "dylib")]
+    live_seen: u64,
 }
 
 impl CatalogStep {
@@ -160,21 +281,143 @@ impl CatalogStep {
         let outputs = descriptor
             .outputs
             .iter()
-            .map(|port| kind_spec(port.kind).slot())
+            .map(|port| kind_spec(port.kind).slot(OutputMode::InProcess))
             .collect();
         Ok(Self {
             descriptor,
             node: setup.node.0,
+            plugin_mode: false,
+            inner_outputs: Vec::new(),
             op: Some(op),
             values: defaults.clone(),
             defaults,
             param_versions: vec![None; descriptor.params.len()],
             outputs,
+            #[cfg(feature = "dylib")]
+            live: None,
+            #[cfg(feature = "dylib")]
+            live_seen: 0,
         })
+    }
+
+    #[cfg(feature = "dylib")]
+    pub(crate) fn from_plugin_ask(
+        descriptor: &'static OpDescriptor,
+        ask: &daedalus_loader::export::Ask<'_>,
+    ) -> Result<Step, String> {
+        let mut decoded_consts = Vec::with_capacity(ask.consts.len());
+        for (port, bytes) in ask.consts {
+            let value = daedalus_made::lit_from_bytes(bytes).map_err(|error| {
+                format!(
+                    "eidos:{}: constant for port `{port}` can't be read: {error}",
+                    descriptor.name
+                )
+            })?;
+            decoded_consts.push((*port, value));
+        }
+        let config_fields = decoded_consts.iter().find_map(|(port, lit)| {
+            if *port == "config"
+                && let Lit::Struct(fields) = lit
+            {
+                Some(fields.as_slice())
+            } else {
+                None
+            }
+        });
+
+        let mut defaults = Vec::with_capacity(descriptor.params.len());
+        for spec in descriptor.params {
+            let direct = decoded_consts
+                .iter()
+                .find(|(port, _)| *port == spec.name)
+                .map(|(_, lit)| lit);
+            let value = if let Some(lit) = direct {
+                param_from_lit(lit, spec).ok_or_else(|| {
+                    format!(
+                        "eidos:{}: invalid constant for parameter `{}`",
+                        descriptor.name, spec.name
+                    )
+                })?
+            } else if let Some(field) =
+                config_fields.and_then(|fields| fields.iter().find(|f| f.name == spec.name))
+            {
+                param_from_lit(&field.value, spec).ok_or_else(|| {
+                    format!(
+                        "eidos:{}: invalid constant for parameter `{}`",
+                        descriptor.name, spec.name
+                    )
+                })?
+            } else {
+                spec.default
+            };
+            defaults.push(value);
+        }
+
+        let op = (descriptor.instantiate)(&defaults)
+            .map_err(|e| format!("eidos:{}: instantiate failed: {e}", descriptor.name))?;
+        let outputs = descriptor
+            .outputs
+            .iter()
+            .enumerate()
+            .map(|(idx, port)| {
+                let mode = if ask.inner_outputs.contains(&(idx as u16)) {
+                    OutputMode::PluginInside
+                } else {
+                    OutputMode::PluginWire
+                };
+                kind_spec(port.kind).slot(mode)
+            })
+            .collect();
+
+        let live = if descriptor.params.is_empty() {
+            None
+        } else {
+            let live = Arc::new(LiveParams {
+                node: daedalus_types::NodeIndex(ask.position),
+                descriptor,
+                generation: std::sync::atomic::AtomicU64::new(0),
+                values: std::sync::Mutex::new(defaults.clone()),
+            });
+            ask.patch(Arc::new(CatalogRepatch {
+                live: Arc::downgrade(&live),
+            }));
+            Some(live)
+        };
+
+        Ok(Step::boxed(Self {
+            descriptor,
+            node: ask.position,
+            plugin_mode: true,
+            inner_outputs: ask.inner_outputs.to_vec(),
+            op: Some(op),
+            values: defaults.clone(),
+            defaults,
+            param_versions: vec![None; descriptor.params.len()],
+            outputs,
+            live,
+            live_seen: 0,
+        }))
     }
 
     fn refresh(&mut self, param_cells: &[AbiSlot], cx: &mut StepCx) -> Result<(), &'static str> {
         let mut changed = self.op.is_none();
+        #[cfg(feature = "dylib")]
+        if let Some(live) = &self.live {
+            let generation = live.generation.load(std::sync::atomic::Ordering::Acquire);
+            if generation != self.live_seen {
+                self.live_seen = generation;
+                let latest = live.values.lock().unwrap_or_else(|e| e.into_inner());
+                for (idx, value) in latest.iter().enumerate() {
+                    if self.defaults[idx] != *value {
+                        self.defaults[idx] = *value;
+                        if self.param_versions[idx].is_none() {
+                            self.values[idx] = *value;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
         for (idx, spec) in self.descriptor.params.iter().enumerate() {
             let cell = param_cells.get(idx);
             let version = cell
@@ -200,6 +443,14 @@ impl CatalogStep {
     }
 }
 
+#[cfg(feature = "dylib")]
+pub(crate) fn make_plugin_step(
+    descriptor: &'static OpDescriptor,
+    ask: &daedalus_loader::export::Ask<'_>,
+) -> Result<Step, String> {
+    CatalogStep::from_plugin_ask(descriptor, ask)
+}
+
 impl OwnedStep for CatalogStep {
     fn run(&mut self, slots: &mut Slots, cx: &mut StepCx) -> StepEnd {
         let data_in_len = self.descriptor.inputs.len();
@@ -207,7 +458,8 @@ impl OwnedStep for CatalogStep {
         let total_in = data_in_len + param_len;
         let out_len = self.descriptor.outputs.len();
         let all_cells = slots.as_mut_slice();
-        if all_cells.len() < total_in + out_len {
+        if all_cells.len() < total_in || (!self.plugin_mode && all_cells.len() < total_in + out_len)
+        {
             cx.fault(None, "eidos catalog op slot count mismatch");
             return StepEnd::Fault;
         }
@@ -220,7 +472,7 @@ impl OwnedStep for CatalogStep {
         }
 
         let mut context = Context::default();
-        // What each input cell carries: borrowed, or a frame's lease share.
+        // What each input cell carries: borrowed, owned wire decode, or a frame's lease share.
         let mut read: [Option<ValueRef<'_>>; MAX_PORTS] = [const { None }; MAX_PORTS];
         for ((port, cell), slot) in self
             .descriptor
@@ -240,7 +492,13 @@ impl OwnedStep for CatalogStep {
                 cx.fault(None, "missing required input");
                 return StepEnd::Fault;
             }
-            match kind_spec(port.kind).read_slot(cell, &mut context) {
+            let spec = kind_spec(port.kind);
+            let decoded = if self.plugin_mode {
+                spec.read_wire_slot(cell, &mut context)
+            } else {
+                spec.read_slot(cell, &mut context)
+            };
+            match decoded {
                 Some(value) => *slot = Some(value),
                 None => {
                     cx.detail_fmt(format_args!(
@@ -314,8 +572,18 @@ impl OwnedStep for CatalogStep {
             return StepEnd::Fault;
         }
 
-        for (slot, out_cell) in self.outputs.iter_mut().zip(out_cells.iter_mut()) {
-            if let Err(reason) = slot.push(out_cell, &context) {
+        let out_count = out_cells.len();
+        let mapped_by_inner =
+            self.plugin_mode && out_count < out_len && out_count == self.inner_outputs.len();
+        for (slot_idx, out_cell) in out_cells.iter_mut().enumerate() {
+            let port_idx = if mapped_by_inner {
+                usize::from(self.inner_outputs[slot_idx])
+            } else {
+                slot_idx
+            };
+            if let Some(slot) = self.outputs.get_mut(port_idx)
+                && let Err(reason) = slot.push(out_cell, cx, slot_idx, &context)
+            {
                 cx.fault(None, reason);
                 return StepEnd::Fault;
             }

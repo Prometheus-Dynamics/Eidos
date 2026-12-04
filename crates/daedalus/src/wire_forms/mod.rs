@@ -7,12 +7,16 @@
 mod pose;
 
 use daedalus_types::WireForm;
+use eidos_core::FrameLeaseCompat;
 use eidos_aruco::{
     ArucoDetection2d, ArucoDetections, ArucoQuad, ArucoQuads, MarkerRejectReason, PointF, PointI,
     RefinedCorners as InnerRefinedCorners, RefinedQuad, RejectedMarker,
 };
 
-use crate::types::{Bytes, Detections, Quads, RefinedCorners, RejectedMarkers};
+use crate::support::frame_size;
+use crate::types::{
+    Bytes, Detections, LookupTable, Mask, PyramidPlacement, Quads, RefinedCorners, RejectedMarkers,
+};
 
 pub(super) struct Writer<'a> {
     out: &'a mut [u8],
@@ -54,6 +58,11 @@ impl<'a> Writer<'a> {
 
     pub(super) fn write_bool(&mut self, v: bool) {
         self.write(&v);
+    }
+
+    pub(super) fn write_bytes(&mut self, bytes: &[u8]) {
+        self.out[self.at..self.at + bytes.len()].copy_from_slice(bytes);
+        self.at += bytes.len();
     }
 
     pub(super) fn finish(self) -> usize {
@@ -103,6 +112,13 @@ impl<'a> Reader<'a> {
 
     pub(super) fn read_bool(&mut self) -> Option<bool> {
         self.read()
+    }
+
+    pub(super) fn read_bytes(&mut self, len: usize) -> Option<&'a [u8]> {
+        let end = self.at.checked_add(len)?;
+        let slice = self.bytes.get(self.at..end)?;
+        self.at = end;
+        Some(slice)
     }
 
     pub(super) fn remaining(&self) -> usize {
@@ -387,6 +403,102 @@ impl WireForm for RefinedCorners {
     }
 }
 
+impl WireForm for LookupTable {
+    fn wire_len(&self) -> usize {
+        256
+    }
+
+    fn write_wire(&self, out: &mut [u8]) -> usize {
+        let mut w = Writer::new(out);
+        w.write_bytes(&self.table);
+        w.finish()
+    }
+
+    fn read_wire(bytes: &[u8]) -> Option<(Self, usize)> {
+        let mut r = Reader::new(bytes);
+        let slice = r.read_bytes(256)?;
+        let mut table = [0u8; 256];
+        table.copy_from_slice(slice);
+        Some((Self { table }, r.consumed()))
+    }
+}
+
+const MASK_HEADER_BYTES: usize = 1 + 4 * 4 + 2 * 4;
+
+impl WireForm for Mask {
+    fn wire_len(&self) -> usize {
+        let (width, height) = frame_size(self.mask.as_frame());
+        MASK_HEADER_BYTES + (width as usize).saturating_mul(height as usize)
+    }
+
+    fn write_wire(&self, out: &mut [u8]) -> usize {
+        let (width, height) = frame_size(self.mask.as_frame());
+        let mut w = Writer::new(out);
+        w.write_u8(self.placement.level);
+        w.write_u32(self.placement.width);
+        w.write_u32(self.placement.height);
+        w.write_u32(self.placement.frame_width);
+        w.write_u32(self.placement.frame_height);
+        w.write_u32(width);
+        w.write_u32(height);
+        let row_len = width as usize;
+        if let Ok(rows) = self.mask.as_frame().visible_rows(0) {
+            for y in 0..height as usize {
+                if let Some(row) = rows.row(y) {
+                    let bytes = row.data();
+                    if bytes.len() >= row_len {
+                        w.write_bytes(&bytes[..row_len]);
+                    }
+                }
+            }
+        }
+        w.finish()
+    }
+
+    fn read_wire(bytes: &[u8]) -> Option<(Self, usize)> {
+        let mut r = Reader::new(bytes);
+        let level = r.read_u8()?;
+        let placement_width = r.read_u32()?;
+        let placement_height = r.read_u32()?;
+        let frame_width = r.read_u32()?;
+        let frame_height = r.read_u32()?;
+        let width = r.read_u32()?;
+        let height = r.read_u32()?;
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let row_len = usize::try_from(width).ok()?;
+        let height_usize = usize::try_from(height).ok()?;
+        let pixel_len = row_len.checked_mul(height_usize)?;
+        let pixels = r.read_bytes(pixel_len)?;
+        let mut mask = eidos_frame::allocate_mask(width, height).ok()?;
+        {
+            let mut rows = mask.as_frame_mut().visible_rows_mut(0).ok()?;
+            for (y, mut row) in rows.iter_mut().enumerate() {
+                let dst = row.data();
+                if dst.len() < row_len {
+                    return None;
+                }
+                let src = &pixels[y * row_len..(y + 1) * row_len];
+                dst[..row_len].copy_from_slice(src);
+            }
+        }
+        Some((
+            Self {
+                mask,
+                placement: PyramidPlacement {
+                    level,
+                    width: placement_width,
+                    height: placement_height,
+                    frame_width,
+                    frame_height,
+                },
+            },
+            r.consumed(),
+        ))
+    }
+}
+
 #[cfg(test)]
 pub(super) fn assert_round_trip<T: WireForm + PartialEq + std::fmt::Debug>(value: &T) {
     let mut buf = vec![0u8; value.cell_len()];
@@ -466,5 +578,39 @@ mod tests {
         let mut buf = vec![0u8; raw.cell_len()];
         assert_eq!(raw.write_cell(&mut buf), 4);
         assert_eq!(Bytes::read_cell(&buf), Some(raw));
+
+        assert_round_trip(&LookupTable::default());
+
+        let mut mask_frame = eidos_frame::allocate_mask(4, 3).expect("allocate mask");
+        {
+            let mut rows = mask_frame
+                .as_frame_mut()
+                .visible_rows_mut(0)
+                .expect("rows");
+            for (y, mut row) in rows.iter_mut().enumerate() {
+                for (x, px) in row.data().iter_mut().take(4).enumerate() {
+                    *px = if (x + y) % 2 == 0 { 255 } else { 0 };
+                }
+            }
+        }
+        let mask = Mask {
+            mask: mask_frame,
+            placement: PyramidPlacement {
+                level: 1,
+                width: 4,
+                height: 3,
+                frame_width: 8,
+                frame_height: 6,
+            },
+        };
+        let mut mbuf = vec![0u8; mask.cell_len()];
+        assert_eq!(mask.write_cell(&mut mbuf), mbuf.len());
+        let decoded = Mask::read_cell(&mbuf).expect("decode mask");
+        assert_eq!(decoded.placement, mask.placement);
+        assert_eq!(
+            decoded.mask.as_frame().to_visible_vec().expect("decoded"),
+            mask.mask.as_frame().to_visible_vec().expect("orig")
+        );
+        assert!(Mask::read_cell(&mbuf[..mbuf.len() - 1]).is_none());
     }
 }

@@ -657,7 +657,7 @@ fn build_tracked_group(
     }))
 }
 
-fn detector_group_records() -> &'static [&'static NodeRecord; 4] {
+pub(crate) fn detector_group_records() -> &'static [&'static NodeRecord; 4] {
     static RECORDS: OnceLock<[&'static NodeRecord; 4]> = OnceLock::new();
     RECORDS.get_or_init(|| {
         [

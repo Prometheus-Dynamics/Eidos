@@ -18,7 +18,7 @@
 //! top of the same stages.
 
 pub(crate) mod kinds;
-mod node;
+pub(crate) mod node;
 
 use daedalus::host::ValueSerializers;
 use daedalus::layers::value::Value;

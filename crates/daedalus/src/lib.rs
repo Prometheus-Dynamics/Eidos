@@ -45,6 +45,8 @@ pub mod frames;
 pub mod ids;
 pub mod mapping;
 pub mod palette;
+#[cfg(feature = "dylib")]
+pub mod plugin;
 pub mod pnp;
 pub mod pyramid;
 mod retry;
@@ -274,7 +276,7 @@ mod copy_nodes {
     );
 }
 
-const COPY_NODES: &[&NodeRecord] = &[
+pub(crate) const COPY_NODES: &[&NodeRecord] = &[
     &copy_nodes::COPY_MASK_NODE,
     &copy_nodes::COPY_RUNS_NODE,
     &copy_nodes::COPY_QUADS_NODE,

@@ -46,6 +46,8 @@ pub use decode::{
     DECODE_NODE, DecodeConfig, DecodeState, REFINE_NODE, RefineConfig, RefineState, VALIDATE_NODE,
     ValidateConfig, ValidateState, decode, refine, validate,
 };
+#[cfg(feature = "dylib")]
+pub(crate) use group::detector_group_records;
 pub use group::{
     APRILTAG_DETECTOR_GROUP_ID, APRILTAG_TRACKED_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID,
     ARUCO_TRACKED_DETECTOR_GROUP_ID, DetectorGroupPorts, detector_group_ports,

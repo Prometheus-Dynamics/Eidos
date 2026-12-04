@@ -78,11 +78,13 @@ daedalus-accel = { path = "crates/accel", version = "1.0.1-dev", default-feature
 # so the workspace resolves one `daedalus` and one type registry.
 daedalus = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "4499db7664ceb8f7cdc5dd6157c2c5806d4f0688", default-features = false }
 daedalus-abi = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "4499db7664ceb8f7cdc5dd6157c2c5806d4f0688", default-features = false }
+daedalus-backend = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "4499db7664ceb8f7cdc5dd6157c2c5806d4f0688", default-features = false }
 daedalus-cpu = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "4499db7664ceb8f7cdc5dd6157c2c5806d4f0688", default-features = false }
 daedalus-cpu-author = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "4499db7664ceb8f7cdc5dd6157c2c5806d4f0688", default-features = false }
 daedalus-cpu-plugin = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "4499db7664ceb8f7cdc5dd6157c2c5806d4f0688", default-features = false }
 daedalus-dmabuf = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "4499db7664ceb8f7cdc5dd6157c2c5806d4f0688", default-features = false }
 daedalus-loader = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "4499db7664ceb8f7cdc5dd6157c2c5806d4f0688", default-features = false }
+daedalus-made = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "4499db7664ceb8f7cdc5dd6157c2c5806d4f0688", default-features = false }
 daedalus-registry = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "4499db7664ceb8f7cdc5dd6157c2c5806d4f0688", default-features = false }
 daedalus-runner = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "4499db7664ceb8f7cdc5dd6157c2c5806d4f0688", default-features = false }
 daedalus-types = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "4499db7664ceb8f7cdc5dd6157c2c5806d4f0688", default-features = false }
