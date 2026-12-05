@@ -966,7 +966,6 @@ fn tracked_template_matches_the_default_detector_on_a_real_frame() {
     let mut direct = params.detector();
     // Match the staged Daedalus graph's adaptive-mean `aruco.mask_prep_runs` nodes.
     direct.set_full_tile_extrema(None);
-    direct.set_coarse_tile_extrema(None, None);
     let mut out = TrackedTagOutput::default();
     for pass in 0..4u64 {
         let frame = Arc::new(with_half_level(testing_pgm(

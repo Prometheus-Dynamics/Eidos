@@ -716,7 +716,6 @@ impl TrackedGroupConfig {
     pub fn staged_mask_detector(&self) -> TrackedTagDetector {
         let mut detector = self.detector();
         detector.set_full_tile_extrema(None);
-        detector.set_coarse_tile_extrema(None, None);
         detector
     }
 

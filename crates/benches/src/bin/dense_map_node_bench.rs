@@ -249,7 +249,9 @@ fn grey_frame(
     height: u32,
     t_ns: u64,
 ) -> Arc<FrameLease> {
-    let reuse = pool.iter().position(|f| Arc::strong_count(f) == 1);
+    let reuse = pool.iter_mut().position(|f| {
+        Arc::get_mut(f).is_some_and(|lease| lease.write().is_some())
+    });
     let mut arc = match reuse {
         Some(at) => pool.swap_remove(at),
         None => {
