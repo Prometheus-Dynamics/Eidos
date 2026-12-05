@@ -672,6 +672,14 @@ pub struct PoseCovarianceScratch {
     _unused: (),
 }
 
+/// A projected pixel, its 2x3 Jacobian with respect to the camera point and
+/// its 2x12 Jacobian with respect to the intrinsic parameters.
+type CovarianceProjection = (
+    PixelCoordinate,
+    [[f64; 3]; 2],
+    [[f64; 2]; INTRINSIC_PARAMETERS],
+);
+
 /// Projects `camera` through `calibration`, returning the pixel, its 2x3
 /// Jacobian with respect to `camera`, and (when `need_intrinsics` is true)
 /// its analytical 2x12 Jacobian with respect to the 12 intrinsic parameters
@@ -681,11 +689,7 @@ fn project_for_covariance(
     camera: Point3,
     calibration: &CameraCalibration,
     need_intrinsics: bool,
-) -> Option<(
-    PixelCoordinate,
-    [[f64; 3]; 2],
-    [[f64; 2]; INTRINSIC_PARAMETERS],
-)> {
+) -> Option<CovarianceProjection> {
     if camera.z.is_nan() || camera.z <= 1e-9 || !camera.x.is_finite() || !camera.y.is_finite() {
         return None;
     }
