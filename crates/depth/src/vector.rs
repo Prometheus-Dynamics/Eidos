@@ -720,10 +720,7 @@ mod tests {
                         }
                         let mut planar = Vec::new();
                         crate::census::census_planes(&padded, width, height, radius, &mut planar);
-                        assert_eq!(
-                            planar, reference,
-                            "byte planes {width}x{height} r{radius}"
-                        );
+                        assert_eq!(planar, reference, "byte planes {width}x{height} r{radius}");
                         let tiles_x = width.div_ceil(tile);
                         let tiles_y = height.div_ceil(tile);
                         let tile_on: Vec<bool> = (0..tiles_x * tiles_y)
@@ -780,12 +777,7 @@ mod tests {
             ],
             || {
                 let mut seed = 0x9e37_79b9_7f4a_7c15u64;
-                for &(radius, max_sum) in &[
-                    (2usize, 1200u32),
-                    (2, 600),
-                    (1, 432),
-                    (1, 300),
-                ] {
+                for &(radius, max_sum) in &[(2usize, 1200u32), (2, 600), (1, 432), (1, 300)] {
                     let fs = FastScale::for_max_sum(max_sum).expect("fast scale");
                     let scale: Vec<u16> = (0..=max_sum)
                         .map(|s| ((s * 255 + max_sum / 2) / max_sum) as u16)
@@ -837,8 +829,14 @@ mod tests {
                             &mut counts_v,
                             &mut mean_v,
                         );
-                        assert_eq!(counts_s, counts_v, "counts {width}x{height} r{radius} max{max_sum}");
-                        assert_eq!(mean_s, mean_v, "mean {width}x{height} r{radius} max{max_sum}");
+                        assert_eq!(
+                            counts_s, counts_v,
+                            "counts {width}x{height} r{radius} max{max_sum}"
+                        );
+                        assert_eq!(
+                            mean_s, mean_v,
+                            "mean {width}x{height} r{radius} max{max_sum}"
+                        );
                     }
                 }
             },

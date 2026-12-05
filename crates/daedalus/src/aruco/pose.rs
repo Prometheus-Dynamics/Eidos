@@ -419,7 +419,8 @@ pub fn pose(
                 out.ambiguities.clear();
                 out.decision_margins.clear();
                 for s in &solutions.solutions.items {
-                    out.corners.push(s.corners.map(|c| [c.u as f32, c.v as f32]));
+                    out.corners
+                        .push(s.corners.map(|c| [c.u as f32, c.v as f32]));
                     out.reprojection_errors
                         .push(s.reprojection_error_px() as f32);
                     out.ambiguities.push(s.ambiguity() as f32);

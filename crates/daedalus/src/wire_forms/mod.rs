@@ -7,11 +7,11 @@
 mod pose;
 
 use daedalus_types::WireForm;
-use eidos_core::FrameLeaseCompat;
 use eidos_aruco::{
     ArucoDetection2d, ArucoDetections, ArucoQuad, ArucoQuads, MarkerRejectReason, PointF, PointI,
     RefinedCorners as InnerRefinedCorners, RefinedQuad, RejectedMarker,
 };
+use eidos_core::FrameLeaseCompat;
 
 use crate::support::frame_size;
 use crate::types::{
@@ -601,10 +601,7 @@ mod tests {
 
         let mut mask_frame = eidos_frame::allocate_mask(4, 3).expect("allocate mask");
         {
-            let mut rows = mask_frame
-                .as_frame_mut()
-                .visible_rows_mut(0)
-                .expect("rows");
+            let mut rows = mask_frame.as_frame_mut().visible_rows_mut(0).expect("rows");
             for (y, mut row) in rows.iter_mut().enumerate() {
                 for (x, px) in row.data().iter_mut().take(4).enumerate() {
                     *px = if (x + y) % 2 == 0 { 255 } else { 0 };

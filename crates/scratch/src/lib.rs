@@ -14,13 +14,13 @@ extern crate alloc;
 
 #[cfg(test)]
 mod accel;
+#[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+mod armv7;
 #[cfg(any(
     all(feature = "neon", target_arch = "arm", target_os = "linux"),
     all(feature = "rvv", target_arch = "riscv64", target_os = "linux"),
 ))]
 mod auxv;
-#[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
-mod armv7;
 #[cfg(all(
     feature = "neon",
     any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))

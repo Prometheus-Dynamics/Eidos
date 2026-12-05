@@ -349,7 +349,10 @@ fn detection_value_with(
             "hamming_distance",
             HostValue::Int(i64::from(detection.hamming_distance)),
         ),
-        field("decision_margin", HostValue::Float(f64::from(decision_margin))),
+        field(
+            "decision_margin",
+            HostValue::Float(f64::from(decision_margin)),
+        ),
         field("corners", int_corners(&detection.quad)),
     ])
 }

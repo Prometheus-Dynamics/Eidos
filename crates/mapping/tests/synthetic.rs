@@ -495,9 +495,7 @@ fn a_saved_map_reloads_to_the_same_bytes_and_poses_on_its_tag() {
         let tags = two_tags(path_x(k));
         let view = BorrowedLuma::grey(&pixels, W, H, W).expect("grey view");
         let out = mapper
-            .process(
-                FrameInput::copied(k as i64 * 33_333_333, view.as_borrowed()).with_tags(&tags),
-            )
+            .process(FrameInput::copied(k as i64 * 33_333_333, view.as_borrowed()).with_tags(&tags))
             .expect("a valid frame");
         if k + 1 == POSED {
             offset = out.pose.expect("posed").reference_from_camera.translation.x - path_x(k);
@@ -781,9 +779,7 @@ fn lone_tag_skips_tag_only_map_optimize() {
         let d = 1.0 + 0.005 * k as f64;
         let tags = detections_at(0.1 * (k as f64 * 0.04).sin(), d, &[(7, 0.0)]);
         let _ = mapper
-            .process(
-                FrameInput::copied(k as i64 * 33_333_333, view.as_borrowed()).with_tags(&tags),
-            )
+            .process(FrameInput::copied(k as i64 * 33_333_333, view.as_borrowed()).with_tags(&tags))
             .expect("valid frame");
     }
     let run = mapper.finish();

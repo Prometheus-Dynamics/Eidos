@@ -278,9 +278,8 @@ impl FromLiteral for Dictionary {
                 ));
             }
         };
-        Self::parse(name).ok_or_else(|| {
-            TypeError::new(Code::InvalidLiteral, "unknown Dictionary variant")
-        })
+        Self::parse(name)
+            .ok_or_else(|| TypeError::new(Code::InvalidLiteral, "unknown Dictionary variant"))
     }
 }
 

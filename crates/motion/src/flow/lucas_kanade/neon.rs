@@ -26,11 +26,11 @@ use core::arch::aarch64::{
     int16x4_t, int16x8_t, int32x4_t, vabsq_s16, vadd_s16, vaddl_u8, vaddq_s16, vaddq_s32, vaddq_u8,
     vaddq_u16, vaddq_u32, vaddvq_s64, vaddvq_u32, vand_s16, vandq_s16, vcombine_s16, vcombine_u8,
     vdup_n_s16, vdupq_n_s16, vdupq_n_s32, vdupq_n_s64, vdupq_n_u8, vdupq_n_u16, vdupq_n_u32,
-    vext_s16, vextq_s16, vget_high_s16, vget_high_u8, vget_low_s16, vget_low_u8, vld1_s16,
-    vld1_u8, vld1q_s16, vld1q_u8, vld1q_u8_x4, vld2q_u8, vmlal_s16, vmovl_u8, vmul_s16,
-    vmull_s16, vmulq_s16, vpadalq_s32, vpaddlq_u16, vqtbl4q_u8, vreinterpretq_s16_u8,
-    vreinterpretq_s16_u16, vreinterpretq_u16_s16, vrshrn_n_s32, vshrn_n_u16, vst1_s16, vst1q_s16,
-    vst1q_u8, vsub_s16, vsubq_s16,
+    vext_s16, vextq_s16, vget_high_s16, vget_high_u8, vget_low_s16, vget_low_u8, vld1_s16, vld1_u8,
+    vld1q_s16, vld1q_u8, vld1q_u8_x4, vld2q_u8, vmlal_s16, vmovl_u8, vmul_s16, vmull_s16,
+    vmulq_s16, vpadalq_s32, vpaddlq_u16, vqtbl4q_u8, vreinterpretq_s16_u8, vreinterpretq_s16_u16,
+    vreinterpretq_u16_s16, vrshrn_n_s32, vshrn_n_u16, vst1_s16, vst1q_s16, vst1q_u8, vsub_s16,
+    vsubq_s16,
 };
 #[cfg(target_arch = "arm")]
 use eidos_frame::armv7::neon::{
@@ -212,13 +212,7 @@ unsafe fn load_row_u8_12(p: *const u8) -> (int16x8_t, int16x4_t) {
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon")]
 #[inline]
-unsafe fn weighted4(
-    a: int16x4_t,
-    b: int16x4_t,
-    c: int16x4_t,
-    d: int16x4_t,
-    t: &Taps,
-) -> int32x4_t {
+unsafe fn weighted4(a: int16x4_t, b: int16x4_t, c: int16x4_t, d: int16x4_t, t: &Taps) -> int32x4_t {
     vaddq_s32(
         vmlal_s16(vmull_s16(a, t.w00), b, t.w01),
         vmlal_s16(vmull_s16(c, t.w10), d, t.w11),
@@ -293,8 +287,14 @@ unsafe fn prepare_window_11_neon(
     for r in 0..12usize {
         let (b_lo, b_hi) = load14(r + 2);
         // Vertical Scharr on cols 0..8 and 6..14.
-        let s_lo = vaddq_s16(vmulq_s16(vaddq_s16(a_lo, b_lo), three), vmulq_s16(m_lo, ten));
-        let s_hi = vaddq_s16(vmulq_s16(vaddq_s16(a_hi, b_hi), three), vmulq_s16(m_hi, ten));
+        let s_lo = vaddq_s16(
+            vmulq_s16(vaddq_s16(a_lo, b_lo), three),
+            vmulq_s16(m_lo, ten),
+        );
+        let s_hi = vaddq_s16(
+            vmulq_s16(vaddq_s16(a_hi, b_hi), three),
+            vmulq_s16(m_hi, ten),
+        );
         let d_lo = vsubq_s16(b_lo, a_lo);
         let d_hi = vsubq_s16(b_hi, a_hi);
 
@@ -367,7 +367,10 @@ unsafe fn prepare_window_11_neon(
             // SAFETY: `base + 11 <= 121` in all three output slices.
             unsafe {
                 vst1q_s16(vp.add(base), pv0_7);
-                vst1_s16(vp.add(base + 7), vext_s16::<3>(vget_high_s16(pv0_7), pv8_11));
+                vst1_s16(
+                    vp.add(base + 7),
+                    vext_s16::<3>(vget_high_s16(pv0_7), pv8_11),
+                );
                 vst1q_s16(xp.add(base), xv0_7);
                 vst1_s16(xp.add(base + 7), xv7_10);
                 vst1q_s16(yp.add(base), yv0_7);
@@ -403,9 +406,18 @@ unsafe fn prepare_window_11_neon(
         m_hi = b_hi;
     }
 
-    let txx = vpadalq_s32(vpadalq_s32(vpadalq_s32(vdupq_n_s64(0), gxx_lo), gxx_hi), gxx_t);
-    let txy = vpadalq_s32(vpadalq_s32(vpadalq_s32(vdupq_n_s64(0), gxy_lo), gxy_hi), gxy_t);
-    let tyy = vpadalq_s32(vpadalq_s32(vpadalq_s32(vdupq_n_s64(0), gyy_lo), gyy_hi), gyy_t);
+    let txx = vpadalq_s32(
+        vpadalq_s32(vpadalq_s32(vdupq_n_s64(0), gxx_lo), gxx_hi),
+        gxx_t,
+    );
+    let txy = vpadalq_s32(
+        vpadalq_s32(vpadalq_s32(vdupq_n_s64(0), gxy_lo), gxy_hi),
+        gxy_t,
+    );
+    let tyy = vpadalq_s32(
+        vpadalq_s32(vpadalq_s32(vdupq_n_s64(0), gyy_lo), gyy_hi),
+        gyy_t,
+    );
     (vaddvq_s64(txx), vaddvq_s64(txy), vaddvq_s64(tyy))
 }
 
@@ -1515,8 +1527,15 @@ mod tests {
             let mut got_v = vec![0i16; 121];
             let mut got_dx = vec![0i16; 121];
             let mut got_dy = vec![0i16; 121];
-            let got_gram =
-                prepare_window_11(&pixels, stride, origin, w, &mut got_v, &mut got_dx, &mut got_dy);
+            let got_gram = prepare_window_11(
+                &pixels,
+                stride,
+                origin,
+                w,
+                &mut got_v,
+                &mut got_dx,
+                &mut got_dy,
+            );
 
             assert_eq!(got_v, want_v, "prepare_window_11 values mismatch");
             assert_eq!(got_dx, want_dx, "prepare_window_11 dx mismatch");

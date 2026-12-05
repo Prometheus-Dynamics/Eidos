@@ -1011,9 +1011,9 @@ impl TsdfIntegrator {
                         {
                             let old = f32::from(gw_block[local]) * INV_GREY_WEIGHT_SCALE;
                             let grey_total = old + w;
-                            let average =
-                                (decode_grey_fast(g_block[local]) * old + f32::from(g) * w)
-                                    / grey_total;
+                            let average = (decode_grey_fast(g_block[local]) * old
+                                + f32::from(g) * w)
+                                / grey_total;
                             g_block[local] =
                                 round_pos_u16((average * GREY_SCALE).clamp(0.0, WEIGHT_CODE_MAX));
                             gw_block[local] = round_pos_u16(

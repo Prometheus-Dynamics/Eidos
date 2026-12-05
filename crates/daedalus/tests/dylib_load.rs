@@ -265,11 +265,7 @@ fn cdylib_plugin_runs_tag_and_pose_graphs_identically_to_in_process() {
         .entries()
         .map(|entry| entry.decl.id.to_owned())
         .collect();
-    let plugin_ids: BTreeSet<String> = plugin
-        .nodes()
-        .iter()
-        .map(|decl| decl.id.clone())
-        .collect();
+    let plugin_ids: BTreeSet<String> = plugin.nodes().iter().map(|decl| decl.id.clone()).collect();
     assert_eq!(
         plugin_ids, static_ids,
         "plugin must export the exact full set of nodes registered by eidos_daedalus::register"
@@ -471,7 +467,10 @@ fn cdylib_plugin_runs_tag_and_pose_graphs_identically_to_in_process() {
                 det.detections, expected.detections,
                 "tracked detections shift {shift}"
             );
-            assert_eq!(rej.items, expected.rejected, "tracked rejected shift {shift}");
+            assert_eq!(
+                rej.items, expected.rejected,
+                "tracked rejected shift {shift}"
+            );
             assert_eq!(
                 refined.corners, expected.refined,
                 "tracked refined shift {shift}"

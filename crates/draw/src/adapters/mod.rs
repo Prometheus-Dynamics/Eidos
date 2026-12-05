@@ -202,11 +202,13 @@ impl TagOverlayDrawer {
     pub fn apply(&mut self, args: TagOverlayArgs<'_>) -> EidosResult<()> {
         let style = self.style;
         let config = self.config;
-        let refined = args.refined_corners.filter(|r| r.items.len() == args.detections.items.len());
+        let refined = args
+            .refined_corners
+            .filter(|r| r.items.len() == args.detections.items.len());
         let poses = args.poses;
-        let calibration = args.calibration.filter(|c| {
-            c.status() == eidos_calibration::CalibrationStatus::Calibrated
-        });
+        let calibration = args
+            .calibration
+            .filter(|c| c.status() == eidos_calibration::CalibrationStatus::Calibrated);
         measure_draw(&mut self.metrics, args.frame, |target| {
             match target {
                 DrawTarget::Packed(rows, channels, width, height) => {

@@ -22,12 +22,12 @@ use alloc::vec::Vec;
 use eidos_core::FrameRef;
 use eidos_frame::BorrowedLuma;
 
+#[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
+use crate::response::min_eigen_good_features;
 use crate::response::{
     CornerMeasure, ReachScratch, ResponseScratch, min_eigen_peaks, response_map, response_map_rows,
     validate_block_size,
 };
-#[cfg(not(all(target_pointer_width = "32", not(target_os = "linux"))))]
-use crate::response::min_eigen_good_features;
 use crate::route::Route;
 use crate::{EidosResult, KeyPoint};
 #[allow(unused_imports)]

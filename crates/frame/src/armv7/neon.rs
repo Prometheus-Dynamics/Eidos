@@ -329,7 +329,10 @@ macro_rules! padal {
 
 #[inline(always)]
 pub unsafe fn vpadalq_u8(acc: uint16x8_t, a: uint8x16_t) -> uint16x8_t {
-    uint16x8_t(padal!("vpadal.u8", acc.0, a.0), padal!("vpadal.u8", acc.1, a.1))
+    uint16x8_t(
+        padal!("vpadal.u8", acc.0, a.0),
+        padal!("vpadal.u8", acc.1, a.1),
+    )
 }
 
 #[inline(always)]
@@ -339,7 +342,10 @@ pub unsafe fn vpadal_u8(acc: uint16x4_t, a: uint8x8_t) -> uint16x4_t {
 
 #[inline(always)]
 pub unsafe fn vpadalq_s32(acc: int64x2_t, a: int32x4_t) -> int64x2_t {
-    int64x2_t(padal!("vpadal.s32", acc.0, a.0), padal!("vpadal.s32", acc.1, a.1))
+    int64x2_t(
+        padal!("vpadal.s32", acc.0, a.0),
+        padal!("vpadal.s32", acc.1, a.1),
+    )
 }
 
 // ---------------------------------------------------------------------------

@@ -249,9 +249,9 @@ fn grey_frame(
     height: u32,
     t_ns: u64,
 ) -> Arc<FrameLease> {
-    let reuse = pool.iter_mut().position(|f| {
-        Arc::get_mut(f).is_some_and(|lease| lease.write().is_some())
-    });
+    let reuse = pool
+        .iter_mut()
+        .position(|f| Arc::get_mut(f).is_some_and(|lease| lease.write().is_some()));
     let mut arc = match reuse {
         Some(at) => pool.swap_remove(at),
         None => {
@@ -372,9 +372,10 @@ fn main() -> Result<(), BoxError> {
         "calibration".to_owned(),
         CAMERA_CALIBRATION_TYPE_KEY.to_owned(),
     );
-    bridge
-        .port_types
-        .insert("mesh_chunk".to_owned(), DENSE_MESH_CHUNKS_TYPE_KEY.to_owned());
+    bridge.port_types.insert(
+        "mesh_chunk".to_owned(),
+        DENSE_MESH_CHUNKS_TYPE_KEY.to_owned(),
+    );
     bridge
         .port_types
         .insert("timing".to_owned(), DENSE_TIMING_TYPE_KEY.to_owned());

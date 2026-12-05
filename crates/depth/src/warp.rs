@@ -174,7 +174,10 @@ fn warp_rows_lanes<F: F32x>(
                     let dst = &mut padded[warped_row + xa..warped_row + xb];
                     let mut off = 0usize;
                     let mut t = t0;
-                    if can_gather && px0 < max_x_gather && px1 < max_x_gather && dst.len() >= F::LANES
+                    if can_gather
+                        && px0 < max_x_gather
+                        && px1 < max_x_gather
+                        && dst.len() >= F::LANES
                     {
                         let v_ax = F::splat(ax);
                         let v_ay = F::splat(ay);
@@ -437,7 +440,10 @@ mod tests {
                         );
                     }
                     assert_eq!(scalar_pad, simd_pad, "pad {width}x{height} +{stride_pad}");
-                    assert_eq!(scalar_seen, simd_seen, "seen {width}x{height} +{stride_pad}");
+                    assert_eq!(
+                        scalar_seen, simd_seen,
+                        "seen {width}x{height} +{stride_pad}"
+                    );
                 }
             },
         );

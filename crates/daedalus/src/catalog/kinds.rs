@@ -618,9 +618,18 @@ impl<C: Carrier> OutputSlot for PooledSlot<C> {
             }
             OutputMode::PluginWire => {
                 let Some(wire) = self.wire else {
-                    return Err("eidos catalog output has no wire form to cross the plugin boundary");
+                    return Err(
+                        "eidos catalog output has no wire form to cross the plugin boundary",
+                    );
                 };
-                write_wire_ops(&**carrier, wire, &mut self.wire_pool, cx, output_index, cell);
+                write_wire_ops(
+                    &**carrier,
+                    wire,
+                    &mut self.wire_pool,
+                    cx,
+                    output_index,
+                    cell,
+                );
             }
         }
         Ok(())
@@ -713,7 +722,8 @@ impl OutputSlot for FrameSlot {
             return Err("eidos output frame was already pushed");
         };
         let frame = styx_frame(lease).ok_or("eidos output frame size overflowed")?;
-        if daedalus_abi::foreign_made_here(frame.shared()) && cx.foreign_room(output_index).is_some()
+        if daedalus_abi::foreign_made_here(frame.shared())
+            && cx.foreign_room(output_index).is_some()
         {
             let handle = frame.handle();
             daedalus_runner::put(cell, AbiSlot::EMPTY);

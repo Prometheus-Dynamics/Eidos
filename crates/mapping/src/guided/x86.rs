@@ -121,7 +121,10 @@ fn sample_rows_avx2(
         // SAFETY: `row_off + 8 <= TSIDE * TSIDE`.
         unsafe { _mm256_storeu_ps(out.as_mut_ptr().add(row_off), v) };
 
-        for (col, (tsx, tsy)) in [(8usize, (tail_sx0 + b, tail_sy0 + d)), (9, (tail_sx1 + b, tail_sy1 + d))] {
+        for (col, (tsx, tsy)) in [
+            (8usize, (tail_sx0 + b, tail_sy0 + d)),
+            (9, (tail_sx1 + b, tail_sy1 + d)),
+        ] {
             if !(tsx >= 0.0 && tsy >= 0.0 && tsx < lim && tsy < lim) {
                 return false;
             }
@@ -420,7 +423,10 @@ fn window_zncc_avx2(
         for (j, &row) in rows.iter().enumerate() {
             let k = j * SIDE;
             let v = _mm256_sub_ps(row, vmean);
-            num = _mm256_add_ps(num, _mm256_mul_ps(v, _mm256_loadu_ps(value.as_ptr().add(k))));
+            num = _mm256_add_ps(
+                num,
+                _mm256_mul_ps(v, _mm256_loadu_ps(value.as_ptr().add(k))),
+            );
             nw = _mm256_add_ps(nw, _mm256_mul_ps(v, v));
         }
         (sum8(num), sum8(nw))
@@ -495,18 +501,34 @@ mod tests {
                     inside += 1;
                     assert_eq!(bits(&got), bits(&want), "case {case}");
 
-                    let (mut wv, mut wgx, mut wgy) =
-                        ([0.0f32; SIDE * SIDE], [0.0f32; SIDE * SIDE], [0.0f32; SIDE * SIDE]);
-                    let (mut gv, mut ggx, mut ggy) =
-                        ([0.0f32; SIDE * SIDE], [0.0f32; SIDE * SIDE], [0.0f32; SIDE * SIDE]);
+                    let (mut wv, mut wgx, mut wgy) = (
+                        [0.0f32; SIDE * SIDE],
+                        [0.0f32; SIDE * SIDE],
+                        [0.0f32; SIDE * SIDE],
+                    );
+                    let (mut gv, mut ggx, mut ggy) = (
+                        [0.0f32; SIDE * SIDE],
+                        [0.0f32; SIDE * SIDE],
+                        [0.0f32; SIDE * SIDE],
+                    );
                     let ws = from_samples_scalar(&want, &mut wv, &mut wgx, &mut wgy);
                     let gs = from_samples(&got, &mut gv, &mut ggx, &mut ggy);
                     assert_eq!(bits(&gv), bits(&wv), "from_samples value case {case}");
                     assert_eq!(bits(&ggx), bits(&wgx), "from_samples gx case {case}");
                     assert_eq!(bits(&ggy), bits(&wgy), "from_samples gy case {case}");
                     assert_eq!(
-                        [gs.0.to_bits(), gs.1.to_bits(), gs.2.to_bits(), gs.3.to_bits()],
-                        [ws.0.to_bits(), ws.1.to_bits(), ws.2.to_bits(), ws.3.to_bits()],
+                        [
+                            gs.0.to_bits(),
+                            gs.1.to_bits(),
+                            gs.2.to_bits(),
+                            gs.3.to_bits()
+                        ],
+                        [
+                            ws.0.to_bits(),
+                            ws.1.to_bits(),
+                            ws.2.to_bits(),
+                            ws.3.to_bits()
+                        ],
                         "from_samples sums case {case}"
                     );
                 }
@@ -558,8 +580,16 @@ mod tests {
                 let (mut sx, mut sy) = ([0.0f32; SIDE], [0.0f32; SIDE]);
                 step_sums_scalar(&zero_mean, &value, &gx, &gy, &mut sx, &mut sy);
                 let (gbx, gby) = align_step(&data, top, stride, w, &value, &gx, &gy);
-                assert_eq!(gbx.to_bits(), sx.iter().sum::<f32>().to_bits(), "align_step bx case {case}");
-                assert_eq!(gby.to_bits(), sy.iter().sum::<f32>().to_bits(), "align_step by case {case}");
+                assert_eq!(
+                    gbx.to_bits(),
+                    sx.iter().sum::<f32>().to_bits(),
+                    "align_step bx case {case}"
+                );
+                assert_eq!(
+                    gby.to_bits(),
+                    sy.iter().sum::<f32>().to_bits(),
+                    "align_step by case {case}"
+                );
 
                 let (wnum, wnw) = window_zncc_scalar(&data, top, stride, w, &value);
                 let (gnum, gnw) = window_zncc(&data, top, stride, w, &value);

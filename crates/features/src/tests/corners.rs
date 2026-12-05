@@ -683,11 +683,8 @@ fn bounded_full_good_features_match_exact_map_on_adversarial_images() {
                     if v <= threshold {
                         continue;
                     }
-                    let is_max = (y - 1..=y + 1).all(|yy| {
-                        map[yy * w + x - 1..=yy * w + x + 1]
-                            .iter()
-                            .all(|&n| n <= v)
-                    });
+                    let is_max = (y - 1..=y + 1)
+                        .all(|yy| map[yy * w + x - 1..=yy * w + x + 1].iter().all(|&n| n <= v));
                     if is_max {
                         want.push((x as u32, y as u32, v.to_bits()));
                     }

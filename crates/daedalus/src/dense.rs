@@ -2478,14 +2478,14 @@ fn dense_map_tick_with_level1<'a>(
     let report = mapper
         .push_with_level1(&image, l1_image.as_ref(), t_ns, posed)
         .map_err(|msg| {
-        if let Some(ctx) = ctx {
-            ctx.detail(&msg);
-        }
-        Fault {
-            code: 1,
-            reason: "dense mapper push failed",
-        }
-    })?;
+            if let Some(ctx) = ctx {
+                ctx.detail(&msg);
+            }
+            Fault {
+                code: 1,
+                reason: "dense mapper push failed",
+            }
+        })?;
     let state_name = if posed.is_some() {
         "running"
     } else {

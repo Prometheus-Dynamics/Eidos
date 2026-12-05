@@ -50,9 +50,7 @@ use crate::catalog::node::{
 use crate::catalog::{HAND_WRITTEN, MAX_PORTS, descriptors};
 use crate::frames::{StyxFrame, read_frame};
 use crate::support::{OutputPool, frame_size};
-use crate::types::{
-    Detections, FRAME_TYPE_KEY, PyramidPlacement, RefinedCorners, RejectedMarkers,
-};
+use crate::types::{Detections, FRAME_TYPE_KEY, PyramidPlacement, RefinedCorners, RejectedMarkers};
 
 fn kept<T>(value: T) -> &'static T {
     Box::leak(Box::new(value))
@@ -82,7 +80,10 @@ fn copy_made(node: &MadeNode) -> MadeNode {
 fn lit_as_str(lit: &Lit) -> Option<&str> {
     match lit {
         Lit::Str(s) => Some(s.as_str()),
-        Lit::Enum { name, payload: None } => Some(name.as_str()),
+        Lit::Enum {
+            name,
+            payload: None,
+        } => Some(name.as_str()),
         _ => None,
     }
 }
@@ -110,10 +111,9 @@ fn apply_detector_group_field(
 ) -> Result<(), String> {
     match name {
         "dictionary" | "family" => {
-            let s = lit_as_str(value)
-                .ok_or_else(|| format!("expected string for `{name}`"))?;
-            cfg.dictionary = Dictionary::parse(s)
-                .ok_or_else(|| format!("unknown tag family `{s}`"))?;
+            let s = lit_as_str(value).ok_or_else(|| format!("expected string for `{name}`"))?;
+            cfg.dictionary =
+                Dictionary::parse(s).ok_or_else(|| format!("unknown tag family `{s}`"))?;
         }
         "sampler" => {
             let s = lit_as_str(value).ok_or_else(|| "expected string for `sampler`".to_owned())?;
@@ -132,8 +132,8 @@ fn apply_detector_group_field(
             };
         }
         "loss_search" => {
-            let s = lit_as_str(value)
-                .ok_or_else(|| "expected string for `loss_search`".to_owned())?;
+            let s =
+                lit_as_str(value).ok_or_else(|| "expected string for `loss_search`".to_owned())?;
             cfg.loss_search = match s.to_ascii_lowercase().as_str() {
                 "recover" => LossSearch::Recover,
                 "same_frame" => LossSearch::SameFrame,
@@ -204,8 +204,7 @@ fn apply_detector_group_field(
         }
         "solid_max_side" => {
             cfg.solid_max_side = u32::try_from(
-                lit_as_i64(value)
-                    .ok_or_else(|| "expected int for `solid_max_side`".to_owned())?,
+                lit_as_i64(value).ok_or_else(|| "expected int for `solid_max_side`".to_owned())?,
             )
             .map_err(|_| "`solid_max_side` out of range".to_owned())?;
         }
@@ -289,24 +288,24 @@ fn apply_detector_group_field(
             .map_err(|_| "`min_contrast` out of range".to_owned())?;
         }
         "search_rate" => {
-            cfg.search_rate =
-                lit_as_f64(value).ok_or_else(|| "expected float for `search_rate`".to_owned())?
-                    as f32;
+            cfg.search_rate = lit_as_f64(value)
+                .ok_or_else(|| "expected float for `search_rate`".to_owned())?
+                as f32;
         }
         "min_radius" => {
-            cfg.min_radius =
-                lit_as_f64(value).ok_or_else(|| "expected float for `min_radius`".to_owned())?
-                    as f32;
+            cfg.min_radius = lit_as_f64(value)
+                .ok_or_else(|| "expected float for `min_radius`".to_owned())?
+                as f32;
         }
         "max_radius" => {
-            cfg.max_radius =
-                lit_as_f64(value).ok_or_else(|| "expected float for `max_radius`".to_owned())?
-                    as f32;
+            cfg.max_radius = lit_as_f64(value)
+                .ok_or_else(|| "expected float for `max_radius`".to_owned())?
+                as f32;
         }
         "polish_radius" => {
-            cfg.polish_radius =
-                lit_as_f64(value).ok_or_else(|| "expected float for `polish_radius`".to_owned())?
-                    as f32;
+            cfg.polish_radius = lit_as_f64(value)
+                .ok_or_else(|| "expected float for `polish_radius`".to_owned())?
+                as f32;
         }
         "min_step" => {
             cfg.min_step =
@@ -373,7 +372,8 @@ struct DetectorGroupRepatch {
 
 impl std::fmt::Debug for DetectorGroupRepatch {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DetectorGroupRepatch").finish_non_exhaustive()
+        f.debug_struct("DetectorGroupRepatch")
+            .finish_non_exhaustive()
     }
 }
 
@@ -644,18 +644,27 @@ impl OwnedStep for DetectorGroupStep {
         let (in_cells, out_cells) = all_cells.split_at_mut(1);
         let frame_cell = &in_cells[0];
         if frame_cell.state != SlotState::Full as u32 {
-            cx.fault(Some(self.node), "detector group missing required input `frame`");
+            cx.fault(
+                Some(self.node),
+                "detector group missing required input `frame`",
+            );
             return StepEnd::Fault;
         }
         let Some(shared) = retain_foreign(frame_cell) else {
-            cx.fault(Some(self.node), "detector group input `frame` is not a foreign handle");
+            cx.fault(
+                Some(self.node),
+                "detector group input `frame` is not a foreign handle",
+            );
             return StepEnd::Fault;
         };
         let frame = match StyxFrame::checked(shared) {
             Ok(frame) => frame,
             Err(err) => {
                 cx.detail_fmt(format_args!("frame: {err}"));
-                cx.fault(Some(self.node), "detector group input `frame` is not a styx:frame");
+                cx.fault(
+                    Some(self.node),
+                    "detector group input `frame` is not a styx:frame",
+                );
                 return StepEnd::Fault;
             }
         };
@@ -787,7 +796,10 @@ impl OwnedStep for DetectorGroupStep {
                         )
                         .is_err()
                         {
-                            cx.fault(Some(self.node), "host lent no hand-over room for detections");
+                            cx.fault(
+                                Some(self.node),
+                                "host lent no hand-over room for detections",
+                            );
                             return StepEnd::Fault;
                         }
                     } else {
@@ -815,13 +827,7 @@ impl OwnedStep for DetectorGroupStep {
                             return StepEnd::Fault;
                         }
                     } else {
-                        write_wire_to_cell(
-                            &*rejected,
-                            &mut self.wire_pools[1],
-                            cx,
-                            slot_idx,
-                            cell,
-                        );
+                        write_wire_to_cell(&*rejected, &mut self.wire_pools[1], cx, slot_idx, cell);
                     }
                 }
                 2 => {
@@ -920,7 +926,11 @@ fn make_catalog_node(
     make_plugin_step(descriptor, ask)
 }
 
-fn port_defs_from_decls(ports: &[PortDecl], node: &str, side: &str) -> Result<&'static [PortDef], String> {
+fn port_defs_from_decls(
+    ports: &[PortDecl],
+    node: &str,
+    side: &str,
+) -> Result<&'static [PortDef], String> {
     let mut out = Vec::with_capacity(ports.len());
     for port in ports {
         let TypeRef::Key(key) = &port.ty else {
@@ -1035,9 +1045,8 @@ fn build_definition() -> Result<&'static PluginDef, String> {
     let copy_def = daedalus_cpu_plugin::definition(crate::PLUGIN_ID, crate::COPY_NODES)?;
     let groups = crate::aruco::detector_group_records();
 
-    let mut made = Vec::with_capacity(
-        static_def.made.len() + copy_def.made.len() + groups.len() + 160,
-    );
+    let mut made =
+        Vec::with_capacity(static_def.made.len() + copy_def.made.len() + groups.len() + 160);
     made.extend(static_def.made.iter().map(copy_made));
     made.extend(copy_def.made.iter().map(copy_made));
 

@@ -1120,8 +1120,8 @@ fn finish_rig_into(views: &[RigTargetView], work: &mut RigWork, out: &mut RigCal
     // The cameras are border variables: their block of the inverse normal
     // matrix is the block of the inverse of its Schur complement. Skip the
     // rebuild and factorization when every camera pose is held fixed.
-    let any_camera_variable = (0..camera_count)
-        .any(|camera| slots[find(Variable::Camera(camera))] != usize::MAX);
+    let any_camera_variable =
+        (0..camera_count).any(|camera| slots[find(Variable::Camera(camera))] != usize::MAX);
     let normal = &mut solve_work.normal;
     if !dense && any_camera_variable && columns > 0 {
         normal.rebuild(&problem, state);

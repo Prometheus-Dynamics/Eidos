@@ -421,7 +421,9 @@ fn path_row_lanes<V: I16x>(k: PathRowKernel<'_>) {
                 if zero_sums {
                     add.store(&mut s_row[d..]);
                 } else {
-                    V::load(&s_row[d..]).saturating_add(add).store(&mut s_row[d..]);
+                    V::load(&s_row[d..])
+                        .saturating_add(add)
+                        .store(&mut s_row[d..]);
                 }
                 d += lanes;
             }
@@ -940,12 +942,10 @@ impl BandRows {
                     let from = (at as isize - step) as usize;
                     let delta = i32::from(minima[from * 4]) + p2;
                     let from_start = from * 4 * stride;
-                    let same_band = from != 0
-                        && from != width + 1
-                        && {
-                            let from_pix = y * width + (from - 1);
-                            bands.base[from_pix] == b0 && usize::from(bands.len[from_pix]) == n
-                        };
+                    let same_band = from != 0 && from != width + 1 && {
+                        let from_pix = y * width + (from - 1);
+                        bands.base[from_pix] == b0 && usize::from(bands.len[from_pix]) == n
+                    };
                     if same_band {
                         let (prev_slice, out_slice) = if from_start < out_start {
                             let (left, right) = current.split_at_mut(out_start);
@@ -1137,12 +1137,10 @@ impl BandRows {
                 let from0_start = from0 * 4 * stride;
                 let out0_start = (at * 4) * stride;
                 let out2_start = (at * 4 + 2) * stride;
-                let same0 = from0 != 0
-                    && from0 != width + 1
-                    && {
-                        let fp = row_base + (from0 - 1);
-                        bands.base[fp] == b0 && usize::from(bands.len[fp]) == n
-                    };
+                let same0 = from0 != 0 && from0 != width + 1 && {
+                    let fp = row_base + (from0 - 1);
+                    bands.base[fp] == b0 && usize::from(bands.len[fp]) == n
+                };
                 let (d2, same2, prev2_start) = if let Some(prb) = prev_row_base {
                     let fp = prb + x;
                     let pb = bands.base[fp];
@@ -1229,7 +1227,9 @@ impl BandRows {
                     if zero_sums {
                         add.store(&mut s_row[d..]);
                     } else {
-                        V::load(&s_row[d..]).saturating_add(add).store(&mut s_row[d..]);
+                        V::load(&s_row[d..])
+                            .saturating_add(add)
+                            .store(&mut s_row[d..]);
                     }
                     d += lanes;
                 }
@@ -1300,12 +1300,10 @@ impl BandRows {
                 let d0 = (i32::from(minima[from0 * 4]) + p2) as i16;
                 let from0_start = from0 * 4 * stride;
                 let out_all_start = (at * 4) * stride;
-                let same0 = from0 != 0
-                    && from0 != width + 1
-                    && {
-                        let fp = row_base + (from0 - 1);
-                        bands.base[fp] == b0 && usize::from(bands.len[fp]) == n
-                    };
+                let same0 = from0 != 0 && from0 != width + 1 && {
+                    let fp = row_base + (from0 - 1);
+                    bands.base[fp] == b0 && usize::from(bands.len[fp]) == n
+                };
                 if !same0 {
                     if from0 == 0 || from0 == width + 1 {
                         frame_predecessor(ext0, &self.zeros[..n], b0, b0, n);
@@ -1419,7 +1417,9 @@ impl BandRows {
                     if zero_sums {
                         add.store(&mut s_row[d..]);
                     } else {
-                        V::load(&s_row[d..]).saturating_add(add).store(&mut s_row[d..]);
+                        V::load(&s_row[d..])
+                            .saturating_add(add)
+                            .store(&mut s_row[d..]);
                     }
                     d += lanes;
                 }
@@ -1519,12 +1519,10 @@ impl BandRows {
                     let from = (at as isize - step) as usize;
                     let delta = i32::from(minima[from * 4]) + p2;
                     let from_start = from * 4 * stride;
-                    let same_band = from != 0
-                        && from != width + 1
-                        && {
-                            let from_pix = y * width + (from - 1);
-                            bands.base[from_pix] == b0 && usize::from(bands.len[from_pix]) == n
-                        };
+                    let same_band = from != 0 && from != width + 1 && {
+                        let from_pix = y * width + (from - 1);
+                        bands.base[from_pix] == b0 && usize::from(bands.len[from_pix]) == n
+                    };
                     if same_band {
                         let (prev_slice, out_slice) = if from_start < out_start {
                             let (left, right) = current.split_at_mut(out_start);

@@ -57,9 +57,36 @@ unsafe fn cov_row_avx2(rows: [&[u8]; 3], scale: f32, outputs: [&mut [f32]; 3]) -
     }
     let [cxx, cxy, cyy] = outputs;
     let (s1, s2) = (_mm256_set1_ps(scale), _mm256_set1_ps(scale * 2.0));
-    let mut p0_i = _mm256_setr_epi32(0, 0, 0, 0, 0, 0, i32::from(rows[0][0]), i32::from(rows[0][1]));
-    let mut p1_i = _mm256_setr_epi32(0, 0, 0, 0, 0, 0, i32::from(rows[1][0]), i32::from(rows[1][1]));
-    let mut p2_i = _mm256_setr_epi32(0, 0, 0, 0, 0, 0, i32::from(rows[2][0]), i32::from(rows[2][1]));
+    let mut p0_i = _mm256_setr_epi32(
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        i32::from(rows[0][0]),
+        i32::from(rows[0][1]),
+    );
+    let mut p1_i = _mm256_setr_epi32(
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        i32::from(rows[1][0]),
+        i32::from(rows[1][1]),
+    );
+    let mut p2_i = _mm256_setr_epi32(
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        i32::from(rows[2][0]),
+        i32::from(rows[2][1]),
+    );
     let mut p0_s1 = _mm256_setr_ps(
         0.0,
         0.0,

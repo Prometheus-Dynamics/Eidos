@@ -537,13 +537,7 @@ fn step_sums_scalar(
 /// Fused window sample, zero-mean subtraction, and alignment step lane sums
 /// (`bx`, `by`), bit-identical to [`window`] followed by [`step_sums`].
 #[inline]
-fn align_step(
-    data: &[u8],
-    top: usize,
-    stride: usize,
-    w: [f32; 4],
-    t: &Template,
-) -> (f32, f32) {
+fn align_step(data: &[u8], top: usize, stride: usize, w: [f32; 4], t: &Template) -> (f32, f32) {
     #[cfg(all(feature = "x86", target_arch = "x86_64"))]
     if x86::available() {
         return x86::align_step(data, top, stride, w, &t.value, &t.gx, &t.gy);

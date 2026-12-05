@@ -448,7 +448,11 @@ pub(crate) fn box_span_sums(
             box_column_sums(src, width, height, radius, y, x0, x1, cols);
             match radius {
                 1 => {
-                    let (c0, c1, c2) = (&cols[..len_out], &cols[1..][..len_out], &cols[2..][..len_out]);
+                    let (c0, c1, c2) = (
+                        &cols[..len_out],
+                        &cols[1..][..len_out],
+                        &cols[2..][..len_out],
+                    );
                     for j in 0..len_out {
                         dst[j] = c0[j] + c1[j] + c2[j];
                     }

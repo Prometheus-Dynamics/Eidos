@@ -32,8 +32,9 @@ use eidos_calibration::{
     PnpRansacConfig, PnpRefineConfig, Point2, Point3, PoseCovarianceOptions, PoseCovarianceScratch,
     ProjectionMatrix3x4, Rig, RigCalibrationConfig, RigCalibrationFit, RigCamera, RigPoseConfig,
     RigPoseEstimate, RigPoseSolver, RigTagObservation, RigTarget, RigTargetView, RigViewCache,
-    RobustLoss, RotationMatrix3, Se3Transform, TagCorners, Translation3, calibrate_rig_warm, project_camera_point, project_camera_point_checked, refine_online,
-    refine_online_from, refine_pose_covariance_into, refine_pose_covariance_with, refine_pose_lm,
+    RobustLoss, RotationMatrix3, Se3Transform, TagCorners, Translation3, calibrate_rig_warm,
+    project_camera_point, project_camera_point_checked, refine_online, refine_online_from,
+    refine_pose_covariance_into, refine_pose_covariance_with, refine_pose_lm,
     refine_pose_lm_weighted, reprojection_rms, se3_adjoint_covariance, se3_compose, se3_identity,
     se3_inverse, so3_orthonormalize, solve_pnp_ransac, solve_square_pnp, square_object_corners,
     triangulate_point, unproject_pixel,
@@ -1107,13 +1108,9 @@ fn lk_pass(
                 &mut *flow_out,
             )?;
         }
-        None => flow.track_chained_with_level1_into(
-            args,
-            current_level1,
-            g0,
-            g1,
-            &mut *flow_out,
-        )?,
+        None => {
+            flow.track_chained_with_level1_into(args, current_level1, g0, g1, &mut *flow_out)?
+        }
     }
     // Most tracks failing from the predicted start (a turn the prediction
     // missed) retries from zero motion; the start that tracks more is kept.
@@ -5874,36 +5871,36 @@ impl LiveMapper {
             }
             corners_buf.clear();
             let image = BorrowedLuma::from_frame_ref(current)?;
-            let single_span =
-                |r: usize, occupied: &[u8], quiet: &[u32]| -> Option<(usize, usize)> {
-                    let mut c = 0;
-                    while c < cols
-                        && !(occupied[r * cols + c] < CELL_FULL
-                            && quiet[r * cols + c] as usize <= frame)
-                    {
-                        c += 1;
-                    }
-                    if c == cols {
+            let single_span = |r: usize,
+                               occupied: &[u8],
+                               quiet: &[u32]|
+             -> Option<(usize, usize)> {
+                let mut c = 0;
+                while c < cols
+                    && !(occupied[r * cols + c] < CELL_FULL
+                        && quiet[r * cols + c] as usize <= frame)
+                {
+                    c += 1;
+                }
+                if c == cols {
+                    return None;
+                }
+                let start = c;
+                while c < cols
+                    && occupied[r * cols + c] < CELL_FULL
+                    && quiet[r * cols + c] as usize <= frame
+                {
+                    c += 1;
+                }
+                let end = c;
+                while c < cols {
+                    if occupied[r * cols + c] < CELL_FULL && quiet[r * cols + c] as usize <= frame {
                         return None;
                     }
-                    let start = c;
-                    while c < cols
-                        && occupied[r * cols + c] < CELL_FULL
-                        && quiet[r * cols + c] as usize <= frame
-                    {
-                        c += 1;
-                    }
-                    let end = c;
-                    while c < cols {
-                        if occupied[r * cols + c] < CELL_FULL
-                            && quiet[r * cols + c] as usize <= frame
-                        {
-                            return None;
-                        }
-                        c += 1;
-                    }
-                    Some((start, end))
-                };
+                    c += 1;
+                }
+                Some((start, end))
+            };
             // Scan 1-row strips interleaved across the full frame height (6
             // phases per full sweep) so every replenish tick covers top, middle,
             // and bottom evenly at ~1/6 the peak cost. Under rapid track loss
@@ -7235,9 +7232,7 @@ fn map_work(
             if let Some(c) = cal {
                 map.pending_calibration = Some(c);
             }
-            if !done
-                && let MapJob::TagMap { frame: tf } | MapJob::TagMapStep { frame: tf } = job
-            {
+            if !done && let MapJob::TagMap { frame: tf } | MapJob::TagMapStep { frame: tf } = job {
                 map.jobs.push_front(MapJob::TagMapStep { frame: tf });
             }
         } else {
@@ -7633,9 +7628,8 @@ fn commit_job(
         }
         let point = tri.point;
         let (in_a, in_b) = (apply(&se3_inverse(a), point), apply(&se3_inverse(b), point));
-        let range_ok = |p: Point3| {
-            p.z >= 0.15 && p.z <= 10.0 && (p.x * p.x + p.y * p.y + p.z * p.z) <= 100.0
-        };
+        let range_ok =
+            |p: Point3| p.z >= 0.15 && p.z <= 10.0 && (p.x * p.x + p.y * p.y + p.z * p.z) <= 100.0;
         if !range_ok(in_a) || !range_ok(in_b) {
             continue;
         }
@@ -8041,8 +8035,20 @@ fn window_solve(
         // 2 on `kf+3`, and drain the last <=3 cheap steps + apply on `kf+4`
         // for 6-iter tag windows (and 2+3+3 for 8-iter feature-only windows).
         let max_iters = match more_slices {
-            2 => if *ba_left <= 6 { 1 } else { 2 },
-            1 => if *ba_left <= 6 { 2 } else { 3 },
+            2 => {
+                if *ba_left <= 6 {
+                    1
+                } else {
+                    2
+                }
+            }
+            1 => {
+                if *ba_left <= 6 {
+                    2
+                } else {
+                    3
+                }
+            }
             _ => 2,
         };
         let mut done = 0u32;
@@ -8050,9 +8056,7 @@ fn window_solve(
             solver.resume(&mut *ba_graph, &cfg, 1);
             done += 1;
             *ba_left = if solver.finished() { 0 } else { *ba_left - 1 };
-            if *ba_left == 0
-                || (more_slices == 1 && !solver.last_step_partial() && *ba_left <= 4)
-            {
+            if *ba_left == 0 || (more_slices == 1 && !solver.last_step_partial() && *ba_left <= 4) {
                 break;
             }
         }
@@ -9212,9 +9216,10 @@ fn tag_map_slice(
                 .map(|(old, fit)| remap_fit(fit, old, ids));
             if let Some(start) = start {
                 let tick = Instant::now();
-                solved_ok = calibrate_rig_warm(&[calibration], targets, active_views, config, &start)
-                    .map(|fit| *solved_fit = fit)
-                    .is_ok();
+                solved_ok =
+                    calibrate_rig_warm(&[calibration], targets, active_views, config, &start)
+                        .map(|fit| *solved_fit = fit)
+                        .is_ok();
                 *elapsed_ms = tick.elapsed().as_secs_f64() * 1e3;
             } else {
                 let tick = Instant::now();
@@ -10661,9 +10666,21 @@ mod tag_refinement_tests {
         // Frame 260 is a 2*KEYFRAME_EVERY tick seeing both mapped tags (8 unrefined).
         assert!(tag_map_due(&tags, &refined, &keyframes, &kf_sightings, 260));
         // A keyframe seeing only the lone unrefined tag does not trigger co-visible refit.
-        assert!(!tag_map_due(&tags, &refined, &keyframes, &kf_sightings, 265));
+        assert!(!tag_map_due(
+            &tags,
+            &refined,
+            &keyframes,
+            &kf_sightings,
+            265
+        ));
         // Once tag 8 is refined, frame 260 no longer triggers an extra tag_map solve.
         refined.insert(8);
-        assert!(!tag_map_due(&tags, &refined, &keyframes, &kf_sightings, 260));
+        assert!(!tag_map_due(
+            &tags,
+            &refined,
+            &keyframes,
+            &kf_sightings,
+            260
+        ));
     }
 }

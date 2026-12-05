@@ -15,9 +15,7 @@ use eidos_frame::BorrowedLuma;
 use crate::image::reflect101;
 use crate::route::Route;
 
-use super::{
-    CornerMeasure, REACH_ABSOLUTE, cov_row, derivative_scale, respond, scan_reach_row,
-};
+use super::{CornerMeasure, REACH_ABSOLUTE, cov_row, derivative_scale, respond, scan_reach_row};
 
 /// Buffers of [`min_eigen_peaks`] and [`min_eigen_good_features`]: three-row
 /// ring buffers for the derivative products and responses, plus one row of
@@ -193,9 +191,8 @@ fn exact_column(cov_rows: [[&[f32]; 3]; 3], x: usize, width: usize) -> f32 {
         let mut sums = [0.0f32; 3];
         for c in 0..3 {
             let [r0, r1, r2] = cov_rows[c];
-            sums[c] = (r0[xl] + r0[x] + r0[xr])
-                + (r1[xl] + r1[x] + r1[xr])
-                + (r2[xl] + r2[x] + r2[xr]);
+            sums[c] =
+                (r0[xl] + r0[x] + r0[xr]) + (r1[xl] + r1[x] + r1[xr]) + (r2[xl] + r2[x] + r2[xr]);
         }
         respond(sums[0], sums[1], sums[2], CornerMeasure::MinEigenValue)
     }
@@ -225,7 +222,8 @@ fn for_each_mark(marks: &[f32], mut f: impl FnMut(usize)) {
     let chunks = marks.chunks_exact(4);
     let rem = chunks.remainder();
     for chunk in chunks {
-        let bits = chunk[0].to_bits() | chunk[1].to_bits() | chunk[2].to_bits() | chunk[3].to_bits();
+        let bits =
+            chunk[0].to_bits() | chunk[1].to_bits() | chunk[2].to_bits() | chunk[3].to_bits();
         if bits != 0 {
             for (k, &m) in chunk.iter().enumerate() {
                 if m != 0.0 {
@@ -279,14 +277,7 @@ fn exact_cov_at(image: &BorrowedLuma<'_>, x: usize, y: usize, s1: f32, s2: f32) 
 
 #[cfg(any(test, all(feature = "neon", target_arch = "aarch64")))]
 #[inline(always)]
-fn exact_cov_rows(
-    r0: &[u8],
-    r1: &[u8],
-    r2: &[u8],
-    x: usize,
-    s1: f32,
-    s2: f32,
-) -> [f32; 3] {
+fn exact_cov_rows(r0: &[u8], r1: &[u8], r2: &[u8], x: usize, s1: f32, s2: f32) -> [f32; 3] {
     let xl = x - 1;
     let xr = x + 1;
     let d0 = i32::from(r0[xr]) - i32::from(r0[xl]);
@@ -529,12 +520,7 @@ fn scan_int_reach_u16_row(
                 let t_lo = t_f_int - eps;
                 let (p, q) = (af - t_lo, cf - t_lo);
                 if p > 0.0 && q > 0.0 && p * q * 1.004 >= bf * bf {
-                    let approx = respond(
-                        af * s2,
-                        bf * s2,
-                        cf * s2,
-                        CornerMeasure::MinEigenValue,
-                    );
+                    let approx = respond(af * s2, bf * s2, cf * s2, CornerMeasure::MinEigenValue);
                     if approx > approx_thresh {
                         out_cands.push((x as u32, approx));
                     }
@@ -587,16 +573,7 @@ pub(crate) fn min_eigen_peaks(
                 t_int.min(65_025) as u16
             };
             min_eigen_peaks_u16(
-                image,
-                window,
-                threshold,
-                t_u16,
-                t_f as f32,
-                s,
-                shift,
-                scratch,
-                route,
-                emit,
+                image, window, threshold, t_u16, t_f as f32, s, shift, scratch, route, emit,
             );
             return;
         }
@@ -631,7 +608,9 @@ fn min_eigen_peaks_u16(
         scratch.int_hy.resize(3 * width, 0);
     }
     if scratch.int_cands.capacity() < width {
-        scratch.int_cands.reserve(width - scratch.int_cands.capacity());
+        scratch
+            .int_cands
+            .reserve(width - scratch.int_cands.capacity());
     }
     if !scratch.values_clean {
         scratch.values.fill(f32::NEG_INFINITY);
@@ -861,7 +840,14 @@ fn min_eigen_peaks_f32(
 
     // Prime the 3-row product ring for rows `ry0 - 1` (slot 0) and `ry0` (slot 1),
     // restricted to the window's horizontal halo `sx0..sx1`.
-    scratch.compute_cov_row_slice(image, reflect101(ry0 as isize - 1, height), sx0, sx1, 0, route);
+    scratch.compute_cov_row_slice(
+        image,
+        reflect101(ry0 as isize - 1, height),
+        sx0,
+        sx1,
+        0,
+        route,
+    );
     scratch.compute_cov_row_slice(image, ry0, sx0, sx1, 1, route);
 
     let level = threshold - REACH_ABSOLUTE;
@@ -1319,7 +1305,9 @@ fn min_eigen_good_features_u16(
         scratch.int_hy.resize(3 * width, 0);
     }
     if scratch.int_cands.capacity() < width {
-        scratch.int_cands.reserve(width - scratch.int_cands.capacity());
+        scratch
+            .int_cands
+            .reserve(width - scratch.int_cands.capacity());
     }
     #[cfg(any(test, all(feature = "neon", target_arch = "aarch64")))]
     {
@@ -1550,8 +1538,12 @@ mod tests {
                 // Mix checkerboards, diagonal edges, smooth ramps, and noise.
                 let v = match seed % 4 {
                     0 => (s >> 24) as u8,
-                    1 => if ((x / 5) ^ (y / 5)) & 1 == 0 { 220u8 } else { 30u8 }
-                        .saturating_add(((s >> 28) & 15) as u8),
+                    1 => if ((x / 5) ^ (y / 5)) & 1 == 0 {
+                        220u8
+                    } else {
+                        30u8
+                    }
+                    .saturating_add(((s >> 28) & 15) as u8),
                     2 => if x + y > (w + h) / 2 { 210u8 } else { 40u8 }
                         .saturating_add(((s >> 29) & 7) as u8),
                     _ => ((x * 3 + y * 5) & 255) as u8,
@@ -1583,7 +1575,11 @@ mod tests {
                         let s = derivative_scale(3);
                         let t_f = f64::from(threshold) / (f64::from(s) * f64::from(s));
                         let margin = (t_f * 1e-3).max(256.0);
-                        let t_int = if t_f > margin { (t_f - margin) as i32 } else { 0 };
+                        let t_int = if t_f > margin {
+                            (t_f - margin) as i32
+                        } else {
+                            0
+                        };
                         if (16..=1_040_400).contains(&t_int) {
                             let shift = t_int > 65_025;
                             let t_u16 = if shift {
@@ -1613,9 +1609,16 @@ mod tests {
                                 |x, y, v| got.push((x, y, v.to_bits())),
                             );
                         }
-                        min_eigen_peaks_f32(&img, win, threshold, &mut scratch_f32, Route::best(), |x, y, v| {
-                            want.push((x, y, v.to_bits()));
-                        });
+                        min_eigen_peaks_f32(
+                            &img,
+                            win,
+                            threshold,
+                            &mut scratch_f32,
+                            Route::best(),
+                            |x, y, v| {
+                                want.push((x, y, v.to_bits()));
+                            },
+                        );
                         assert_eq!(
                             got, want,
                             "mismatch w={w} h={h} seed={seed} win={win:?} thresh={threshold}"

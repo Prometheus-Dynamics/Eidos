@@ -17,7 +17,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use daedalus::host::HostValue;
-use daedalus::layers::graph::{EdgeDoc, GraphBody, Lit, LitField, NodeDoc, NodeKindDoc, PortRefDoc};
+use daedalus::layers::graph::{
+    EdgeDoc, GraphBody, Lit, LitField, NodeDoc, NodeKindDoc, PortRefDoc,
+};
 use daedalus::prelude::{Config, LoadOptions, LoadedHost, Registry, plan};
 use daedalus_loader::{Loader, Plugin, PluginBackend};
 use daedalus_types::WireForm;
@@ -29,9 +31,7 @@ use eidos_core::{
     ColorRange, ColorSpace, FourCc, FrameLease, FrameLeaseCompat as _, InlineExecutor, MediaFormat,
     Resolution, frame_from_visible_bytes,
 };
-use eidos_daedalus::aruco::{
-    APRILTAG_DETECTOR_GROUP_ID, APRILTAG_TRACKED_DETECTOR_GROUP_ID, Lens,
-};
+use eidos_daedalus::aruco::{APRILTAG_DETECTOR_GROUP_ID, APRILTAG_TRACKED_DETECTOR_GROUP_ID, Lens};
 use eidos_daedalus::frames::styx_frame;
 use eidos_daedalus::ids;
 use eidos_daedalus::types::{
@@ -67,7 +67,9 @@ fn stats_line(label: &str, samples_ms: &[f64], extra: &str) {
     let n = s.len().max(1);
     let avg = s.iter().sum::<f64>() / n as f64;
     let pct = |p: f64| -> f64 {
-        let idx = ((p * n as f64).ceil() as usize).saturating_sub(1).min(n - 1);
+        let idx = ((p * n as f64).ceil() as usize)
+            .saturating_sub(1)
+            .min(n - 1);
         s[idx]
     };
     let p50 = pct(0.50);
@@ -95,7 +97,10 @@ fn edge(from_node: u32, from_port: &str, to_node: u32, to_port: &str) -> EdgeDoc
     }
 }
 
-fn compile_plugin_graph(plugin: &Arc<Plugin>, mut graph: GraphBody) -> Result<LoadedHost, BoxError> {
+fn compile_plugin_graph(
+    plugin: &Arc<Plugin>,
+    mut graph: GraphBody,
+) -> Result<LoadedHost, BoxError> {
     let mut registry = Registry::new();
     plugin.join(&mut registry).map_err(|e| format!("{e:?}"))?;
 
@@ -149,8 +154,8 @@ fn compile_plugin_graph(plugin: &Arc<Plugin>, mut graph: GraphBody) -> Result<Lo
     }
 
     let backend = PluginBackend::new(Arc::clone(plugin), 0);
-    let planned = plan(&graph, &registry, &[&backend], &Config::default())
-        .map_err(|e| format!("{e:?}"))?;
+    let planned =
+        plan(&graph, &registry, &[&backend], &Config::default()).map_err(|e| format!("{e:?}"))?;
     LoadedHost::load(planned, LoadOptions::default()).map_err(|e| format!("{e:?}").into())
 }
 
@@ -478,7 +483,10 @@ fn main() -> Result<(), BoxError> {
 
     let mut loader = Loader::new();
     let plugin = Arc::new(loader.open(&plugin_path).map_err(|e| format!("{e:?}"))?);
-    let has_tag_overlay = plugin.nodes().iter().any(|n| n.id == "eidos:draw.tag_overlay");
+    let has_tag_overlay = plugin
+        .nodes()
+        .iter()
+        .any(|n| n.id == "eidos:draw.tag_overlay");
     let has_unified = plugin
         .nodes()
         .iter()
@@ -528,15 +536,13 @@ fn main() -> Result<(), BoxError> {
         }
 
         if has_unified {
-            let mut host =
-                compile_plugin_graph(&plugin, build_unified_graph(calib, true, false))?;
+            let mut host = compile_plugin_graph(&plugin, build_unified_graph(calib, true, false))?;
             bench_host("cdylib unified tracked", &mut host, frames, false)?;
 
             let mut host = compile_plugin_graph(&plugin, build_unified_graph(calib, true, true))?;
             bench_host("cdylib unified tracked+ov", &mut host, frames, true)?;
 
-            let mut host =
-                compile_plugin_graph(&plugin, build_unified_graph(calib, false, true))?;
+            let mut host = compile_plugin_graph(&plugin, build_unified_graph(calib, false, true))?;
             bench_host("cdylib unified untracked+ov", &mut host, frames, true)?;
         }
 

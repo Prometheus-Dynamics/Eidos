@@ -1255,7 +1255,8 @@ impl PlaneSweep {
                                         continue;
                                     }
                                     let offset = plane as i32 - pix_base[i];
-                                    if offset < 0 || offset as usize >= usize::from(self.pix_len[i]) {
+                                    if offset < 0 || offset as usize >= usize::from(self.pix_len[i])
+                                    {
                                         continue;
                                     }
                                     let kept = usize::from(count).min(k);
@@ -1436,7 +1437,8 @@ impl PlaneSweep {
                         }
                         let ray = self.rays.rays[i];
                         let z = cand.z;
-                        let (px32, py32, pz32) = ((ray[0] * z) as f32, (ray[1] * z) as f32, z as f32);
+                        let (px32, py32, pz32) =
+                            ((ray[0] * z) as f32, (ray[1] * z) as f32, z as f32);
                         let mut seen = 0usize;
                         for v in 0..nviews {
                             let [cx, cy, cz] = rel_f32[v].apply(px32, py32, pz32);
@@ -1737,8 +1739,11 @@ impl PlaneSweep {
                                 y: ray[1] * z,
                                 z,
                             };
-                            project_camera_point_checked(transform(&relative[v], point), calibration)
-                                .map_or([f32::NAN; 2], |p| [p.u as f32, p.v as f32])
+                            project_camera_point_checked(
+                                transform(&relative[v], point),
+                                calibration,
+                            )
+                            .map_or([f32::NAN; 2], |p| [p.u as f32, p.v as f32])
                         };
                     }
                 } else {
@@ -1796,7 +1801,8 @@ impl PlaneSweep {
             self.tile_hi.resize(tiles, planes - 1);
             self.tile_mask.clear();
             if use_mask {
-                self.tile_mask.resize(tiles, plane_range_mask(0, planes - 1));
+                self.tile_mask
+                    .resize(tiles, plane_range_mask(0, planes - 1));
             }
             if self.band.is_some() {
                 self.tile_lo.fill(planes);
@@ -1980,8 +1986,9 @@ impl PlaneSweep {
             self.pix_len.clear();
             self.pix_len.resize(width * height, 0);
         }
-        let use_mask =
-            self.band.is_some() && planes <= 128 && self.tile_mask.len() == tiles_x * height.div_ceil(TILE);
+        let use_mask = self.band.is_some()
+            && planes <= 128
+            && self.tile_mask.len() == tiles_x * height.div_ceil(TILE);
         let (cw, ch) = (self.coarse_out.width(), self.coarse_out.height());
         let (far, near) = (1.0 / config.max_depth, 1.0 / config.min_depth);
         let scale = (planes - 1) as f64 / (near - far);
@@ -2051,9 +2058,8 @@ impl PlaneSweep {
             self.tile_on
                 .extend((0..n).map(|t| (self.tile_mask[t] & bit) != 0));
         } else {
-            self.tile_on.extend(
-                (0..n).map(|t| self.tile_lo[t] <= plane && plane <= self.tile_hi[t]),
-            );
+            self.tile_on
+                .extend((0..n).map(|t| self.tile_lo[t] <= plane && plane <= self.tile_hi[t]));
         }
         self.active
             .set_tiles(&self.tile_on, tiles_x, TILE, width, height);
@@ -2867,7 +2873,8 @@ impl FastProject {
                 let t4 = t2 * t2;
                 let t6 = t4 * t2;
                 let t8 = t4 * t4;
-                let theta_d = theta * (1.0 + self.k1 * t2 + self.k2 * t4 + self.k3 * t6 + self.k4 * t8);
+                let theta_d =
+                    theta * (1.0 + self.k1 * t2 + self.k2 * t4 + self.k3 * t6 + self.k4 * t8);
                 theta_d / r
             } else {
                 1.0
@@ -2892,7 +2899,10 @@ impl FastProject {
                 y * radial + self.p1 * (r2 + 2.0 * y * y) + self.p2 * xy2,
             )
         };
-        [self.fx * xs + self.skew * ys + self.cx, self.fy * ys + self.cy]
+        [
+            self.fx * xs + self.skew * ys + self.cx,
+            self.fy * ys + self.cy,
+        ]
     }
 }
 

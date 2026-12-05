@@ -140,13 +140,8 @@ impl Brief {
                 descriptors.reset(crate::ORB_DESCRIPTOR_BYTES);
                 eidos_core::CvBackendKind::Scalar
             } else {
-                let backend = pyramid.smooth_level0_around(
-                    &image,
-                    3,
-                    keypoints,
-                    sampler.reach(false),
-                    route,
-                );
+                let backend =
+                    pyramid.smooth_level0_around(&image, 3, keypoints, sampler.reach(false), route);
                 sampler.describe(pyramid, keypoints, descriptors, false, route);
                 backend
             };

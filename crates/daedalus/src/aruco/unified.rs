@@ -238,9 +238,8 @@ pub fn tag_overlay(
     config: TagOverlayConfig,
     state: &mut TagOverlayState,
 ) -> Result<StyxFrame, Fault> {
-    let has_poses = config.draw_axes
-        && poses.is_some_and(|p| !p.poses.items.is_empty())
-        && camera.is_some();
+    let has_poses =
+        config.draw_axes && poses.is_some_and(|p| !p.poses.items.is_empty()) && camera.is_some();
     if detections.detections.items.is_empty() && !has_poses {
         return Ok(frame.clone());
     }
@@ -729,10 +728,7 @@ pub fn apriltag_pose(
     // 1. Ensure detector engine and optional BandExecutor match live config.
     let threads = usize::from(config.threads).clamp(1, MAX_BAND_WORKERS);
     if threads > 1 {
-        let need_exec = state
-            .band_exec
-            .as_ref()
-            .is_none_or(|(n, _)| *n != threads);
+        let need_exec = state.band_exec.as_ref().is_none_or(|(n, _)| *n != threads);
         if need_exec {
             state.band_exec = Some((threads, ScopedThreadExecutor::symmetric(threads)));
         }
@@ -878,34 +874,30 @@ pub fn apriltag_pose(
     let calibrated = cam_status == CalibrationStatus::Calibrated;
 
     let (poses, solutions) = if !calibrated || detections.detections.items.is_empty() {
-        let sol = state
-            .solutions_pool
-            .fill::<Fault>(
-                || Ok(TagPoseSolutions::default()),
-                |out| {
-                    out.solutions.status = cam_status;
-                    out.solutions.items.clear();
-                    out.covariances.clear();
-                    out.alternative_covariances.clear();
-                    Ok(())
-                },
-            )?;
-        let pos = state
-            .poses_pool
-            .fill::<Fault>(
-                || Ok(TagPoses::default()),
-                |out| {
-                    out.poses.items.clear();
-                    out.covariances.clear();
-                    out.family.clear();
-                    out.family.push_str(config.family.as_str());
-                    out.corners.clear();
-                    out.reprojection_errors.clear();
-                    out.ambiguities.clear();
-                    out.decision_margins.clear();
-                    Ok(())
-                },
-            )?;
+        let sol = state.solutions_pool.fill::<Fault>(
+            || Ok(TagPoseSolutions::default()),
+            |out| {
+                out.solutions.status = cam_status;
+                out.solutions.items.clear();
+                out.covariances.clear();
+                out.alternative_covariances.clear();
+                Ok(())
+            },
+        )?;
+        let pos = state.poses_pool.fill::<Fault>(
+            || Ok(TagPoses::default()),
+            |out| {
+                out.poses.items.clear();
+                out.covariances.clear();
+                out.family.clear();
+                out.family.push_str(config.family.as_str());
+                out.corners.clear();
+                out.reprojection_errors.clear();
+                out.ambiguities.clear();
+                out.decision_margins.clear();
+                Ok(())
+            },
+        )?;
         (pos, sol)
     } else if config.refine_iterations == 0 && !config.compute_covariance {
         let cal_f32 = CameraCalibrationF32::from_calibration(&cal);
@@ -919,79 +911,73 @@ pub fn apriltag_pose(
         )
         .map_err(node_error)?;
         let f32_items = &state.f32_poses;
-        let sol = state
-            .solutions_pool
-            .fill::<Fault>(
-                || Ok(TagPoseSolutions::default()),
-                |out| {
-                    out.solutions.status = CalibrationStatus::Calibrated;
-                    out.solutions.items.clear();
-                    out.covariances.clear();
-                    out.alternative_covariances.clear();
-                    for item in f32_items {
-                        let best = PoseCandidate {
-                            camera_from_object: se3_from_f32(
-                                &item.solution.best.camera_from_object,
-                            ),
-                            rms_px: f64::from(item.solution.best.rms_px),
-                        };
-                        let alternative = item.solution.alternative.map(|alt| PoseCandidate {
-                            camera_from_object: se3_from_f32(&alt.camera_from_object),
-                            rms_px: f64::from(alt.rms_px),
-                        });
-                        out.solutions.items.push(TagPoseSolution {
-                            id: item.id,
-                            corners: item.corners.map(|c| PixelCoordinate {
-                                u: f64::from(c[0]),
-                                v: f64::from(c[1]),
-                            }),
-                            solution: SquarePoseSolution {
-                                best,
-                                alternative,
-                                ambiguity: f64::from(item.solution.ambiguity),
-                            },
-                        });
-                    }
-                    Ok(())
-                },
-            )?;
-        let pos = state
-            .poses_pool
-            .fill::<Fault>(
-                || Ok(TagPoses::default()),
-                |out| {
-                    out.poses.items.clear();
-                    out.covariances.clear();
-                    out.family.clear();
-                    out.family.push_str(config.family.as_str());
-                    out.corners.clear();
-                    out.reprojection_errors.clear();
-                    out.ambiguities.clear();
-                    out.decision_margins.clear();
-                    for item in f32_items {
-                        let t = item.solution.best.camera_from_object.translation;
-                        out.poses.items.push(TagPose {
-                            id: item.id,
-                            translation: t,
-                            rotation: quat_xyzw_from_rot_f32(
-                                &item.solution.best.camera_from_object.rotation,
-                            ),
-                        });
-                        out.corners.push(item.corners);
-                        out.reprojection_errors.push(item.solution.best.rms_px);
-                        out.ambiguities.push(item.solution.ambiguity);
-                        let margin = detections
-                            .detections
-                            .items
-                            .iter()
-                            .position(|d| d.id == item.id)
-                            .and_then(|idx| detections.decision_margins.get(idx).copied())
-                            .unwrap_or(0.0);
-                        out.decision_margins.push(margin);
-                    }
-                    Ok(())
-                },
-            )?;
+        let sol = state.solutions_pool.fill::<Fault>(
+            || Ok(TagPoseSolutions::default()),
+            |out| {
+                out.solutions.status = CalibrationStatus::Calibrated;
+                out.solutions.items.clear();
+                out.covariances.clear();
+                out.alternative_covariances.clear();
+                for item in f32_items {
+                    let best = PoseCandidate {
+                        camera_from_object: se3_from_f32(&item.solution.best.camera_from_object),
+                        rms_px: f64::from(item.solution.best.rms_px),
+                    };
+                    let alternative = item.solution.alternative.map(|alt| PoseCandidate {
+                        camera_from_object: se3_from_f32(&alt.camera_from_object),
+                        rms_px: f64::from(alt.rms_px),
+                    });
+                    out.solutions.items.push(TagPoseSolution {
+                        id: item.id,
+                        corners: item.corners.map(|c| PixelCoordinate {
+                            u: f64::from(c[0]),
+                            v: f64::from(c[1]),
+                        }),
+                        solution: SquarePoseSolution {
+                            best,
+                            alternative,
+                            ambiguity: f64::from(item.solution.ambiguity),
+                        },
+                    });
+                }
+                Ok(())
+            },
+        )?;
+        let pos = state.poses_pool.fill::<Fault>(
+            || Ok(TagPoses::default()),
+            |out| {
+                out.poses.items.clear();
+                out.covariances.clear();
+                out.family.clear();
+                out.family.push_str(config.family.as_str());
+                out.corners.clear();
+                out.reprojection_errors.clear();
+                out.ambiguities.clear();
+                out.decision_margins.clear();
+                for item in f32_items {
+                    let t = item.solution.best.camera_from_object.translation;
+                    out.poses.items.push(TagPose {
+                        id: item.id,
+                        translation: t,
+                        rotation: quat_xyzw_from_rot_f32(
+                            &item.solution.best.camera_from_object.rotation,
+                        ),
+                    });
+                    out.corners.push(item.corners);
+                    out.reprojection_errors.push(item.solution.best.rms_px);
+                    out.ambiguities.push(item.solution.ambiguity);
+                    let margin = detections
+                        .detections
+                        .items
+                        .iter()
+                        .position(|d| d.id == item.id)
+                        .and_then(|idx| detections.decision_margins.get(idx).copied())
+                        .unwrap_or(0.0);
+                    out.decision_margins.push(margin);
+                }
+                Ok(())
+            },
+        )?;
         (pos, sol)
     } else {
         let need_est = state.f64_estimator.as_ref().is_none_or(|(sz, it, _)| {
@@ -1036,10 +1022,7 @@ pub fn apriltag_pose(
                             out.alternative_covariances.push(alt.and_then(|cov| {
                                 item.camera_from_tag_alternative().map(|p| {
                                     let t = p.translation;
-                                    eidos_aruco::left_perturbation_covariance(
-                                        &cov,
-                                        [t.x, t.y, t.z],
-                                    )
+                                    eidos_aruco::left_perturbation_covariance(&cov, [t.x, t.y, t.z])
                                 })
                             }));
                         }
@@ -1048,41 +1031,39 @@ pub fn apriltag_pose(
                 },
             )
             .map_err(node_error)?;
-        let pos = state
-            .poses_pool
-            .fill::<Fault>(
-                || Ok(TagPoses::default()),
-                |out| {
-                    out.poses.items.clear();
-                    out.poses
+        let pos = state.poses_pool.fill::<Fault>(
+            || Ok(TagPoses::default()),
+            |out| {
+                out.poses.items.clear();
+                out.poses
+                    .items
+                    .extend(sol.solutions.items.iter().map(TagPoseSolution::tag_pose));
+                out.covariances.clear();
+                out.covariances.extend(sol.covariances.iter().cloned());
+                out.family.clear();
+                out.family.push_str(config.family.as_str());
+                out.corners.clear();
+                out.reprojection_errors.clear();
+                out.ambiguities.clear();
+                out.decision_margins.clear();
+                for s in &sol.solutions.items {
+                    out.corners
+                        .push(s.corners.map(|c| [c.u as f32, c.v as f32]));
+                    out.reprojection_errors
+                        .push(s.reprojection_error_px() as f32);
+                    out.ambiguities.push(s.ambiguity() as f32);
+                    let margin = detections
+                        .detections
                         .items
-                        .extend(sol.solutions.items.iter().map(TagPoseSolution::tag_pose));
-                    out.covariances.clear();
-                    out.covariances.extend(sol.covariances.iter().cloned());
-                    out.family.clear();
-                    out.family.push_str(config.family.as_str());
-                    out.corners.clear();
-                    out.reprojection_errors.clear();
-                    out.ambiguities.clear();
-                    out.decision_margins.clear();
-                    for s in &sol.solutions.items {
-                        out.corners
-                            .push(s.corners.map(|c| [c.u as f32, c.v as f32]));
-                        out.reprojection_errors
-                            .push(s.reprojection_error_px() as f32);
-                        out.ambiguities.push(s.ambiguity() as f32);
-                        let margin = detections
-                            .detections
-                            .items
-                            .iter()
-                            .position(|d| d.id == s.id)
-                            .and_then(|idx| detections.decision_margins.get(idx).copied())
-                            .unwrap_or(0.0);
-                        out.decision_margins.push(margin);
-                    }
-                    Ok(())
-                },
-            )?;
+                        .iter()
+                        .position(|d| d.id == s.id)
+                        .and_then(|idx| detections.decision_margins.get(idx).copied())
+                        .unwrap_or(0.0);
+                    out.decision_margins.push(margin);
+                }
+                Ok(())
+            },
+        )?;
         (pos, sol)
     };
 
@@ -1126,18 +1107,16 @@ pub fn apriltag_pose(
             )
             .map_err(node_error)?
     } else {
-        state
-            .camera_pose_pool
-            .fill::<Fault>(
-                || Ok(MultiTagPose::default()),
-                |out| {
-                    out.pose.valid = false;
-                    out.pose.status = cam_status;
-                    out.pose.tags.clear();
-                    out.covariance = None;
-                    Ok(())
-                },
-            )?
+        state.camera_pose_pool.fill::<Fault>(
+            || Ok(MultiTagPose::default()),
+            |out| {
+                out.pose.valid = false;
+                out.pose.status = cam_status;
+                out.pose.tags.clear();
+                out.covariance = None;
+                Ok(())
+            },
+        )?
     };
 
     // 5. Annotated preview frame (single pass when draw_overlay is enabled and

@@ -681,7 +681,11 @@ fn project_for_covariance(
     camera: Point3,
     calibration: &CameraCalibration,
     need_intrinsics: bool,
-) -> Option<(PixelCoordinate, [[f64; 3]; 2], [[f64; 2]; INTRINSIC_PARAMETERS])> {
+) -> Option<(
+    PixelCoordinate,
+    [[f64; 3]; 2],
+    [[f64; 2]; INTRINSIC_PARAMETERS],
+)> {
     if camera.z.is_nan() || camera.z <= 1e-9 || !camera.x.is_finite() || !camera.y.is_finite() {
         return None;
     }
@@ -1513,11 +1517,9 @@ mod covariance_tests {
                 }
                 for (p, &gp) in g.iter().enumerate() {
                     let step = intrinsic_step(p);
-                    let hi = project_camera_point_checked(
-                        pt,
-                        &shift_intrinsic_parameter(&cal, p, step),
-                    )
-                    .expect("hi");
+                    let hi =
+                        project_camera_point_checked(pt, &shift_intrinsic_parameter(&cal, p, step))
+                            .expect("hi");
                     let lo = project_camera_point_checked(
                         pt,
                         &shift_intrinsic_parameter(&cal, p, -step),

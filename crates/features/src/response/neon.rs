@@ -9,10 +9,10 @@ use core::arch::aarch64::{
     vdupq_n_s32, vdupq_n_u16, vextq_f32, vextq_f64, vextq_s16, vextq_u16, vget_high_s16,
     vget_high_u16, vget_low_f32, vget_low_s16, vget_low_u16, vgetq_lane_f32, vld1_f32, vld1_u8,
     vld1q_f32, vld1q_f64, vld1q_s16, vld1q_u16, vmax_u16, vmaxv_u16, vmaxvq_u16, vmaxvq_u32,
-    vminq_u16, vmlal_s16, vmovl_s16, vmovl_u16, vmovl_u8, vmulq_f32, vmulq_u16, vorrq_u16,
-    vqaddq_u16, vreinterpretq_s16_u16, vreinterpretq_s32_u32, vreinterpretq_u16_s16, vshlq_n_s16, vshrq_n_u16,
-    vsqrtq_f32, vst1q_f32, vst1q_f64, vst1q_s16, vst1q_u16, vst1q_u32, vsubq_f32, vsubq_f64,
-    vsubq_s16, vsubq_s32,
+    vminq_u16, vmlal_s16, vmovl_s16, vmovl_u8, vmovl_u16, vmulq_f32, vmulq_u16, vorrq_u16,
+    vqaddq_u16, vreinterpretq_s16_u16, vreinterpretq_s32_u32, vreinterpretq_u16_s16, vshlq_n_s16,
+    vshrq_n_u16, vsqrtq_f32, vst1q_f32, vst1q_f64, vst1q_s16, vst1q_u16, vst1q_u32, vsubq_f32,
+    vsubq_f64, vsubq_s16, vsubq_s32,
 };
 
 use super::CornerMeasure;
@@ -505,7 +505,13 @@ unsafe fn int_reach_scan_u16_row_neon<const SHIFT: bool>(
             }
             let m_hi = vget_high_u16(mask);
             if vmaxv_u16(m_hi) != 0 {
-                eval4(at + 4, m_hi, vget_high_u16(ax), vget_high_u16(cy), out_cands);
+                eval4(
+                    at + 4,
+                    m_hi,
+                    vget_high_u16(ax),
+                    vget_high_u16(cy),
+                    out_cands,
+                );
             }
         }
         i += 8;
@@ -827,10 +833,7 @@ unsafe fn cov_row_neon(rows: [&[u8]; 3], scale: f32, outputs: [&mut [f32]; 3]) -
             vaddq_f32(vmulq_f32(outer[0], s1), vmulq_f32(inner[0], s2)),
             vaddq_f32(vmulq_f32(outer[1], s1), vmulq_f32(inner[1], s2)),
         ];
-        let dy = [
-            vsubq_f32(below[0], above[0]),
-            vsubq_f32(below[1], above[1]),
-        ];
+        let dy = [vsubq_f32(below[0], above[0]), vsubq_f32(below[1], above[1])];
         store(cxx, x, [vmulq_f32(dx[0], dx[0]), vmulq_f32(dx[1], dx[1])]);
         store(cxy, x, [vmulq_f32(dx[0], dy[0]), vmulq_f32(dx[1], dy[1])]);
         store(cyy, x, [vmulq_f32(dy[0], dy[0]), vmulq_f32(dy[1], dy[1])]);
