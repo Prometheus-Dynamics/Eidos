@@ -144,11 +144,13 @@ The gate runs beside other work on the machine through `scripts/nice-run.sh`:
 
 ```
 systemd-run --user --scope -q -p CPUWeight=100 -p MemoryMax=8G -p MemorySwapMax=0 \
-    taskset -c 6-31 nice -n 10 scripts/gate.sh
+    taskset -c 6-31 nice -n 19 ionice -c 3 env CARGO_BUILD_JOBS=6 scripts/gate.sh
 ```
 
-CPU weight 100 (the default) with nice 10 inside the scope is what every
-dep's heavy work on this machine runs at: `nice` only orders processes within
+At most 6 build jobs, one build at a time: the machine is shared with other
+sessions and the user's desktop. CPU weight 100 (the default) with nice 19
+and the idle I/O class inside the scope is what heavy work on this machine
+runs at: `nice` only orders processes within
 one cgroup and every scope is its own cgroup, so between scopes the weight
 decides the share, and one weight for all keeps any dep from starving
 another's runs. Wall time still varies with the load; the bounds above use CPU

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Runs a heavy command the way this shared machine needs: in its own user
-# scope at CPU weight 100 with nice 10 inside it (the one weight and level
-# every dep's heavy work runs at: between scopes the weight decides the share,
-# inside one the nice level), with a memory cap and no swap, on cores 6-31,
-# with the working area's env.
+# scope at CPU weight 100 with nice 19 and the idle I/O class inside it, at
+# most 6 build jobs (the machine is shared by many sessions and the user's
+# desktop: one build at a time, never more than 6 jobs), with a memory cap and
+# no swap, on cores 6-31, with the working area's env.
 #
 #   scripts/nice-run.sh cargo test -p eidos-mask
 #   NICE_RUN_MEM=16G scripts/nice-run.sh scripts/gate.sh
@@ -25,5 +25,5 @@ for arg in "$@"; do
 done
 job=$(printf '%s' "$job" | tr -c 'A-Za-z0-9_-' '_')
 exec systemd-run --user --scope -q --unit "eidos-$job-$$" -p CPUWeight=100 -p "MemoryMax=${NICE_RUN_MEM:-8G}" -p MemorySwapMax=0 \
-    taskset -c "${NICE_RUN_CPUS:-6-31}" nice -n "${NICE_RUN_NICE:-10}" \
-    env CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-13}" "$@"
+    taskset -c "${NICE_RUN_CPUS:-6-31}" nice -n "${NICE_RUN_NICE:-19}" ionice -c 3 \
+    env CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-6}" "$@"
