@@ -2,7 +2,7 @@
 
 One list for the `next` line. `next` was cut from dev 66b14d66 on 2026-11-21. The port (A1 to A10, with the follow-up fixes) is committed and goes out with the gate-green push of 2026-11-23; the DO queue below is the order from there.
 
-**Targets.** Eidos builds on Styx `next` 5412e898 and Daedalus `next` 826cbeca, the pair Styx pins, with Lemnos 16b8e448 as Styx pins it (Styx moved 2026-12-05 from b6296888, pins only, round 3; the pair moved 2026-12-04 from Styx 765fe56a / Daedalus 842656fe, PIN-PAIR-2; before that from Styx a3b6d256 / Daedalus 4499db76 on 2026-12-03, `PV-REPIN-CHAIN` step 1). The next move of the pair comes from the coordinator. Eidos uses the Daedalus rev that Styx pins, so the graph holds one Daedalus and one type registry; the two pins move together, only as a pair.
+**Targets.** Eidos builds on Styx `next` c5a7d61e and Daedalus `next` 826cbeca, the pair Styx pins, with Lemnos 12207369 as Styx pins it (Styx moved 2026-12-05 from 5412e898, round 4, and from b6296888, pins only, round 3; the pair moved 2026-12-04 from Styx 765fe56a / Daedalus 842656fe, PIN-PAIR-2; before that from Styx a3b6d256 / Daedalus 4499db76 on 2026-12-03, `PV-REPIN-CHAIN` step 1). The next move of the pair comes from the coordinator. Eidos uses the Daedalus rev that Styx pins, so the graph holds one Daedalus and one type registry; the two pins move together, only as a pair.
 
 **Detail behind section A.** The scope note it cited was deleted with the scratch area in the 2026-11-23 cleanup; section A is done except the items still open below, and each open item carries its own detail.
 
@@ -24,6 +24,8 @@ Round 1 of 2026-12-04 (finish what was in flight, onto `next`): the dense_map te
 Round 2 of 2026-12-04 (PIN-PAIR-2): Styx b6296888 with Daedalus 826cbeca and Lemnos 553b481c, one rev of each in the lock. No Eidos source changed for it.
 
 Round 3 of 2026-12-05: Styx 5412e898 (Lemnos 16b8e448), Daedalus 826cbeca unchanged; pins only, no Eidos source changed.
+
+Round 4 of 2026-12-05: Styx c5a7d61e (Lemnos 12207369, Orion d617363f), Daedalus 826cbeca unchanged; one Lemnos rev and one shm set in the lock, no Eidos source changed.
 
 Next, in order:
 - CALIB-SESSION (2026-12-05): real calibration from the board for the calibration page: `calibration.camera` with the solve off the frame path, counters for commands, manual capture, board corners and a same-frame preview, FOV and mean error in the report, no NaN; `templates::calibration_graph`; host calls in `docs/calibration-session.md`. Done on the Eidos side; the board calls are the host's. The detection rate on Raze is measured when a board slot is given.
