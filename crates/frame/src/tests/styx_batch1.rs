@@ -110,15 +110,18 @@ fn b2_progressive_row_advancement_and_wait() {
 
     assert!(lease.advance_progress(6));
     assert_eq!(lease.rows_ready(), 6);
+    // `wait_rows` blocks on a condition variable: Styx has it with `std` only.
+    #[cfg(feature = "std")]
     assert_eq!(
         lease.wait_rows(4, std::time::Duration::from_millis(5)),
-        ProgressWait::Rows(6)
+        crate::ProgressWait::Rows(6)
     );
     assert!(lease.complete_progress());
     assert_eq!(lease.rows_ready(), 12);
+    #[cfg(feature = "std")]
     assert_eq!(
         lease.wait_rows(12, std::time::Duration::from_millis(5)),
-        ProgressWait::Complete
+        crate::ProgressWait::Complete
     );
 }
 
